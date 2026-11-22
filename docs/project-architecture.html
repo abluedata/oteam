@@ -1,0 +1,1936 @@
+<!DOCTYPE html>
+<html lang="zh-CN" data-theme="light">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>ai-team × Octop-Bot 系统架构交互全景图</title>
+  <style>
+    :root, [data-theme="light"] {
+      --bg: #f4f6fb;
+      --surface: #ffffff;
+      --surface-2: #f8fafd;
+      --border: #dfe5f0;
+      --border-soft: #eaeff7;
+      --fg: #111827;
+      --muted: #5b667a;
+      --code: #2563eb;
+      --primary: #2563eb;
+      --primary-fg: #ffffff;
+      --link: #1d4ed8;
+      --c1: #2563eb;
+      --c2: #7c3aed;
+      --c3: #0891b2;
+      --c4: #d97706;
+      --c5: #059669;
+      --ok: #15803d;
+      --warn: #b45309;
+      --err: #dc2626;
+      --shadow: 0 2px 10px rgba(15, 23, 42, 0.05);
+      --shadow-hover: 0 8px 22px rgba(37, 99, 235, 0.12);
+    }
+    [data-theme="dark"] {
+      --bg: #0b0f17;
+      --surface: #131a26;
+      --surface-2: #192233;
+      --border: #263248;
+      --border-soft: #1f2a3d;
+      --fg: #eef2ff;
+      --muted: #94a3b8;
+      --code: #7dd3fc;
+      --primary: #3b82f6;
+      --primary-fg: #ffffff;
+      --link: #60a5fa;
+      --c1: #60a5fa;
+      --c2: #a78bfa;
+      --c3: #22d3ee;
+      --c4: #fbbf24;
+      --c5: #34d399;
+      --ok: #4ade80;
+      --warn: #fbbf24;
+      --err: #f87171;
+      --shadow: 0 2px 12px rgba(0, 0, 0, 0.28);
+      --shadow-hover: 0 8px 24px rgba(59, 130, 246, 0.2);
+    }
+
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    html, body {
+      min-height: 100%;
+      background: var(--bg);
+      color: var(--fg);
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", sans-serif;
+      font-size: 14px;
+      line-height: 1.5;
+      -webkit-font-smoothing: antialiased;
+    }
+    code, .mono {
+      font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", monospace;
+      color: var(--code);
+    }
+    button {
+      font: inherit;
+      color: inherit;
+      background: none;
+      border: none;
+      cursor: pointer;
+    }
+    input { font: inherit; color: inherit; }
+
+    /* Layout Helpers */
+    .container { max-width: 1640px; margin: 0 auto; }
+    .header {
+      position: sticky; top: 0; z-index: 30;
+      background: color-mix(in srgb, var(--surface) 92%, transparent);
+      backdrop-filter: blur(10px);
+      border-bottom: 1px solid var(--border);
+      padding: 12px 20px;
+    }
+    .header-top {
+      display: flex; align-items: center; justify-content: space-between;
+      gap: 12px; flex-wrap: wrap;
+    }
+    .brand { display: flex; align-items: center; gap: 12px; min-width: 0; }
+    .brand-icon {
+      width: 38px; height: 38px; border-radius: 11px; flex-shrink: 0;
+      display: flex; align-items: center; justify-content: center;
+      background: color-mix(in srgb, var(--c1) 14%, transparent);
+      color: var(--c1); border: 1px solid color-mix(in srgb, var(--c1) 30%, transparent);
+    }
+    .brand h1 { font-size: 16px; font-weight: 700; letter-spacing: -0.01em; }
+    .brand-sub { font-size: 12px; color: var(--muted); margin-top: 2px; }
+    .header-actions { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+
+    .search-box { position: relative; }
+    .search-box input {
+      width: 230px; padding: 6px 28px 6px 30px; font-size: 12px;
+      border-radius: 8px; border: 1px solid var(--border);
+      background: var(--surface-2); outline: none;
+    }
+    .search-box input:focus { border-color: var(--primary); }
+    .search-icon {
+      position: absolute; left: 9px; top: 50%; transform: translateY(-50%);
+      color: var(--muted); pointer-events: none;
+    }
+    .search-clear {
+      position: absolute; right: 7px; top: 50%; transform: translateY(-50%);
+      font-size: 12px; color: var(--muted); display: none; padding: 2px 4px;
+    }
+    .search-clear.show { display: block; }
+
+    .btn {
+      display: inline-flex; align-items: center; gap: 6px;
+      padding: 6px 12px; border-radius: 8px; font-size: 12px; font-weight: 500;
+      border: 1px solid var(--border); background: var(--surface-2); color: var(--fg);
+      transition: all 0.15s ease; white-space: nowrap;
+    }
+    .btn:hover { border-color: var(--primary); }
+    .btn.active {
+      background: var(--primary); color: var(--primary-fg); border-color: var(--primary);
+    }
+    .btn-flow.active {
+      background: color-mix(in srgb, var(--c1) 16%, var(--surface));
+      border-color: var(--c1); color: var(--fg);
+      box-shadow: 0 0 0 1px color-mix(in srgb, var(--c1) 35%, transparent);
+    }
+
+    .tabs {
+      display: flex; align-items: center; gap: 8px;
+      margin-top: 10px; overflow-x: auto; padding-bottom: 2px;
+    }
+
+    main { padding: 18px 20px 36px; }
+    .tab-panel { display: none; }
+    .tab-panel.active { display: block; }
+    .stack-4 > * + * { margin-top: 16px; }
+    .stack-3 > * + * { margin-top: 12px; }
+    .stack-2 > * + * { margin-top: 8px; }
+
+    .card {
+      background: var(--surface); border: 1px solid var(--border);
+      border-radius: 14px; box-shadow: var(--shadow);
+    }
+    .card-pad { padding: 16px; }
+    .card-soft {
+      background: var(--surface-2); border: 1px solid var(--border-soft);
+      border-radius: 10px; padding: 10px 12px;
+    }
+
+    /* Badges */
+    .badge {
+      display: inline-flex; align-items: center; gap: 4px;
+      font-size: 12px; padding: 2px 8px; border-radius: 999px;
+      border: 1px solid var(--border); white-space: nowrap; font-weight: 500;
+    }
+    .badge-sq { border-radius: 6px; padding: 1px 6px; }
+    .b-c1 { background: color-mix(in srgb, var(--c1) 13%, transparent); color: var(--c1); border-color: color-mix(in srgb, var(--c1) 34%, transparent); }
+    .b-c2 { background: color-mix(in srgb, var(--c2) 13%, transparent); color: var(--c2); border-color: color-mix(in srgb, var(--c2) 34%, transparent); }
+    .b-c3 { background: color-mix(in srgb, var(--c3) 13%, transparent); color: var(--c3); border-color: color-mix(in srgb, var(--c3) 34%, transparent); }
+    .b-c4 { background: color-mix(in srgb, var(--c4) 15%, transparent); color: var(--c4); border-color: color-mix(in srgb, var(--c4) 36%, transparent); }
+    .b-c5 { background: color-mix(in srgb, var(--c5) 13%, transparent); color: var(--c5); border-color: color-mix(in srgb, var(--c5) 34%, transparent); }
+    .b-ok { background: color-mix(in srgb, var(--ok) 13%, transparent); color: var(--ok); border-color: color-mix(in srgb, var(--ok) 34%, transparent); }
+    .b-warn { background: color-mix(in srgb, var(--warn) 15%, transparent); color: var(--warn); border-color: color-mix(in srgb, var(--warn) 36%, transparent); }
+    .b-err { background: color-mix(in srgb, var(--err) 13%, transparent); color: var(--err); border-color: color-mix(in srgb, var(--err) 36%, transparent); }
+
+    /* KPI Strip */
+    .kpi-grid {
+      display: grid; gap: 12px;
+      grid-template-columns: repeat(6, minmax(0, 1fr));
+    }
+    .kpi-card { padding: 12px 14px; }
+    .kpi-label { font-size: 12px; color: var(--muted); }
+    .kpi-val { font-size: 20px; font-weight: 700; margin-top: 2px; font-variant-numeric: tabular-nums; }
+    .kpi-val span { font-size: 12px; font-weight: 400; color: var(--muted); }
+    .kpi-sub { font-size: 12px; color: var(--muted); margin-top: 2px; }
+
+    /* Two-column Split */
+    .split-main {
+      display: grid; gap: 16px;
+      grid-template-columns: minmax(0, 2fr) minmax(320px, 1fr);
+      align-items: start;
+    }
+    .sticky-panel { position: sticky; top: 112px; overflow: hidden; }
+    .panel-head {
+      padding: 12px 16px; border-bottom: 1px solid var(--border-soft);
+      background: var(--surface-2); display: flex; align-items: center; justify-content: space-between; gap: 8px;
+    }
+    .panel-body {
+      padding: 16px; max-height: calc(100vh - 180px); overflow-y: auto;
+    }
+
+    /* Swimlanes & Nodes */
+    .layer-box { padding: 14px; }
+    .layer-l1 { border-left: 4px solid var(--c1); }
+    .layer-l2 { border-left: 4px solid var(--c2); }
+    .layer-l3 { border-left: 4px solid var(--c3); }
+    .layer-l4 { border-left: 4px solid var(--c4); }
+    .layer-l5 { border-left: 4px solid var(--c5); }
+    .layer-head {
+      display: flex; align-items: center; justify-content: space-between;
+      gap: 8px; flex-wrap: wrap; margin-bottom: 12px;
+    }
+    .layer-title { font-size: 14px; font-weight: 700; }
+    .layer-sub { font-size: 12px; color: var(--muted); margin-top: 2px; }
+
+    .nodes-grid {
+      display: grid; gap: 10px;
+      grid-template-columns: repeat(3, minmax(0, 1fr));
+    }
+    .arch-node {
+      background: var(--surface-2); border: 1px solid var(--border-soft);
+      border-radius: 12px; padding: 12px; cursor: pointer;
+      display: flex; flex-direction: column; justify-content: space-between; gap: 8px;
+      transition: transform 0.16s ease, box-shadow 0.16s ease, border-color 0.16s ease, opacity 0.18s ease;
+    }
+    .arch-node:hover {
+      transform: translateY(-2px); border-color: var(--primary);
+      box-shadow: var(--shadow-hover);
+    }
+    .arch-node.selected {
+      border-color: var(--primary);
+      box-shadow: 0 0 0 2px color-mix(in srgb, var(--primary) 30%, transparent);
+      background: color-mix(in srgb, var(--primary) 7%, var(--surface));
+    }
+    .arch-node.flow-hit {
+      border-color: var(--c1);
+      box-shadow: 0 0 0 2px color-mix(in srgb, var(--c1) 25%, transparent);
+      background: color-mix(in srgb, var(--c1) 8%, var(--surface));
+    }
+    .arch-node.dimmed { opacity: 0.25; filter: saturate(0.35); }
+    .node-head { display: flex; justify-content: space-between; align-items: flex-start; gap: 8px; }
+    .node-title { font-size: 13px; font-weight: 700; line-height: 1.35; }
+    .node-tag { font-size: 12px; margin-top: 4px; }
+    .node-desc { font-size: 12px; color: var(--muted); margin-top: 6px; line-height: 1.5; }
+    .node-foot {
+      display: flex; justify-content: space-between; align-items: center; gap: 8px;
+      padding-top: 8px; border-top: 1px solid var(--border-soft);
+      font-size: 12px; color: var(--muted);
+    }
+    .truncate { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+    /* Flow Narrative */
+    .flow-wrap { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 10px; }
+    .flow-steps {
+      margin-top: 12px; padding-top: 12px; border-top: 1px solid var(--border-soft);
+      display: none;
+    }
+    .flow-steps.show { display: block; }
+    .grid-2 { display: grid; gap: 10px; grid-template-columns: repeat(2, minmax(0, 1fr)); }
+    .grid-3 { display: grid; gap: 12px; grid-template-columns: repeat(3, minmax(0, 1fr)); }
+    .grid-4 { display: grid; gap: 12px; grid-template-columns: repeat(4, minmax(0, 1fr)); }
+
+    /* Inspector */
+    .sec-label { font-size: 12px; font-weight: 600; color: var(--muted); margin-bottom: 6px; }
+    .chip-wrap { display: flex; flex-wrap: wrap; gap: 6px; }
+    .chip {
+      font-size: 12px; padding: 3px 8px; border-radius: 6px;
+      border: 1px solid var(--border); background: var(--surface-2);
+    }
+    .chip-link { color: var(--link); cursor: pointer; }
+    .chip-link:hover { border-color: var(--primary); }
+
+    /* Simulator */
+    .svg-box {
+      background: var(--surface-2); border: 1px solid var(--border-soft);
+      border-radius: 12px; padding: 12px; overflow-x: auto;
+    }
+    .progress-track {
+      width: 100%; height: 8px; border-radius: 999px;
+      background: var(--border); overflow: hidden; margin-top: 4px;
+    }
+    .progress-fill { height: 100%; border-radius: 999px; transition: width 0.25s ease; }
+
+    /* Wireframe */
+    .wf-shell {
+      background: var(--surface-2); border: 1px solid var(--border);
+      border-radius: 16px; padding: 12px;
+    }
+    .wf-cols {
+      display: grid; gap: 10px; grid-template-columns: repeat(12, minmax(0, 1fr));
+      min-height: 360px; margin-top: 10px;
+    }
+    .col-3 { grid-column: span 3; }
+    .col-4 { grid-column: span 4; }
+    .col-5 { grid-column: span 5; }
+    .col-9 { grid-column: span 9; }
+    .wf-zone {
+      background: var(--surface); border: 1px solid var(--border);
+      border-radius: 12px; padding: 10px; cursor: pointer;
+      transition: all 0.15s ease;
+    }
+    .wf-zone:hover { border-color: var(--primary); }
+    .wf-zone.selected {
+      border-color: var(--primary);
+      box-shadow: 0 0 0 2px color-mix(in srgb, var(--primary) 28%, transparent);
+      background: color-mix(in srgb, var(--primary) 6%, var(--surface));
+    }
+
+    /* Tables */
+    .tbl-wrap { border: 1px solid var(--border-soft); border-radius: 10px; overflow-x: auto; }
+    table { width: 100%; border-collapse: collapse; font-size: 12px; text-align: left; }
+    th {
+      background: var(--surface-2); color: var(--muted); font-weight: 600;
+      padding: 9px 12px; border-bottom: 1px solid var(--border);
+    }
+    td { padding: 9px 12px; border-bottom: 1px solid var(--border-soft); vertical-align: top; }
+    tr:last-child td { border-bottom: none; }
+    tbody tr:hover { background: var(--surface-2); }
+
+    /* ER Cards */
+    .er-card {
+      background: var(--surface); border: 1px solid var(--border);
+      border-radius: 12px; padding: 12px; cursor: pointer;
+      transition: all 0.15s ease;
+    }
+    .er-card:hover { border-color: var(--primary); transform: translateY(-1px); }
+    .er-card.selected {
+      border-color: var(--primary);
+      box-shadow: 0 0 0 2px color-mix(in srgb, var(--primary) 28%, transparent);
+    }
+    .er-card.dimmed { opacity: 0.25; }
+
+    /* Directory Tree */
+    .tree-row {
+      display: flex; align-items: flex-start; justify-content: space-between; gap: 8px;
+      padding: 5px 8px; border-radius: 7px; font-size: 12px;
+    }
+    .tree-row:hover { background: var(--surface-2); }
+    .tree-row.hit {
+      background: color-mix(in srgb, var(--primary) 13%, transparent);
+      outline: 1px solid var(--primary);
+    }
+    .tree-toggle { cursor: pointer; user-select: none; }
+
+    /* Responsive */
+    @media (max-width: 1200px) {
+      .kpi-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+      .split-main { grid-template-columns: 1fr; }
+      .sticky-panel { position: static; }
+      .nodes-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+      .grid-4 { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+    }
+    @media (max-width: 760px) {
+      .kpi-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+      .nodes-grid, .grid-2, .grid-3, .grid-4 { grid-template-columns: 1fr; }
+      .col-3, .col-4, .col-5, .col-9 { grid-column: span 12; }
+    }
+  </style>
+</head>
+<body>
+
+  <header class="header">
+    <div class="container">
+      <div class="header-top">
+        <div class="brand">
+          <div class="brand-icon" aria-hidden="true">
+            <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+              <rect x="3" y="3" width="7" height="7" rx="1.5"/>
+              <rect x="14" y="3" width="7" height="7" rx="1.5"/>
+              <rect x="14" y="14" width="7" height="7" rx="1.5"/>
+              <rect x="3" y="14" width="7" height="7" rx="1.5"/>
+              <path d="M10 6.5h4M17.5 10v4M10 17.5h4M6.5 10v4"/>
+            </svg>
+          </div>
+          <div>
+            <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
+              <h1>ai-team × Octop-Bot 系统架构交互全景</h1>
+              <span class="badge b-ok">零依赖离线版 · Schema v28</span>
+            </div>
+            <div class="brand-sub">Python 3.12 · FastAPI (80 路由) · React 18 / AntD 5 / Vite 6 (75 OctopBot 文件) · Electron 45 · SQLite WAL / PostgreSQL</div>
+          </div>
+        </div>
+
+        <div class="header-actions">
+          <div class="search-box">
+            <svg class="search-icon" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+              <circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/>
+            </svg>
+            <input id="globalSearch" type="text" placeholder="搜索模块 / 文件 / 表 / API..." />
+            <button id="clearSearchBtn" class="search-clear" title="清除">✕</button>
+          </div>
+          <button id="themeToggleBtn" class="btn" title="切换浅色/暗色主题">🌙 暗色模式</button>
+        </div>
+      </div>
+
+      <nav class="tabs" aria-label="架构视图切换">
+        <button class="btn active" data-tab="overview">🏛️ 分层全景架构</button>
+        <button class="btn" data-tab="workflow">⚙️ 核心闭环模拟器</button>
+        <button class="btn" data-tab="frontend">🖥️ 前端融合解剖</button>
+        <button class="btn" data-tab="schema">🗄️ 数据模型 &amp; ER 图</button>
+        <button class="btn" data-tab="api">🔌 API 矩阵 &amp; 目录地图</button>
+      </nav>
+    </div>
+  </header>
+
+  <main class="container">
+
+    <!-- ==================== TAB 1: OVERVIEW ==================== -->
+    <section id="tab-overview" class="tab-panel active stack-4">
+      <div class="kpi-grid">
+        <div class="card kpi-card">
+          <div class="kpi-label">融合工作区前端</div>
+          <div class="kpi-val">75 <span>文件</span></div>
+          <div class="kpi-sub">OctopBot/ + 14 顶级页</div>
+        </div>
+        <div class="card kpi-card">
+          <div class="kpi-label">FastAPI 路由模块</div>
+          <div class="kpi-val">80 <span>模块/包</span></div>
+          <div class="kpi-sub">含 25 个 AI-Team 端点</div>
+        </div>
+        <div class="card kpi-card">
+          <div class="kpi-label">领域引擎体量</div>
+          <div class="kpi-val">3,300+ <span>行</span></div>
+          <div class="kpi-sub">ai_team.py + turns.py</div>
+        </div>
+        <div class="card kpi-card">
+          <div class="kpi-label">双引擎数据库迁移</div>
+          <div class="kpi-val">001–028 <span>成对</span></div>
+          <div class="kpi-sub">SQLite WAL + PostgreSQL</div>
+        </div>
+        <div class="card kpi-card">
+          <div class="kpi-label">数据仓储 DI 容器</div>
+          <div class="kpi-val">37 <span>Repos</span></div>
+          <div class="kpi-sub">RepoBundle + 3 加密仓</div>
+        </div>
+        <div class="card kpi-card">
+          <div class="kpi-label">治理与隔离机制</div>
+          <div class="kpi-val">3层·5防线</div>
+          <div class="kpi-sub">多团队隔离 · human_only</div>
+        </div>
+      </div>
+
+      <div class="card card-pad">
+        <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;">
+          <strong style="font-size:13px;">🔍 交互式数据流追踪（点击链路高亮贯穿 5 层的调用路径，点击任意模块卡片查看真实代码详情）</strong>
+          <span id="flowStepCount" style="font-size:12px;color:var(--muted);">当前展示：全量 5 层架构</span>
+        </div>
+        <div id="flowButtons" class="flow-wrap"></div>
+        <div id="flowNarrative" class="flow-steps"></div>
+      </div>
+
+      <div class="split-main">
+        <div id="archLayersContainer" class="stack-3"></div>
+        <aside class="card sticky-panel">
+          <div class="panel-head">
+            <div style="display:flex;align-items:center;gap:8px;">
+              <strong style="font-size:13px;">模块深度剖析</strong>
+              <span id="inspectorBadge" class="badge b-c1">架构节点</span>
+            </div>
+            <span style="font-size:12px;color:var(--muted);">点击左侧卡片切换</span>
+          </div>
+          <div id="inspectorBody" class="panel-body stack-3"></div>
+        </aside>
+      </div>
+    </section>
+
+    <!-- ==================== TAB 2: WORKFLOW SIMULATOR ==================== -->
+    <section id="tab-workflow" class="tab-panel stack-4">
+      <div class="split-main">
+        <div class="card card-pad stack-4">
+          <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;">
+            <div>
+              <h2 style="font-size:15px;font-weight:700;">智能组织任务 7 态状态机 &amp; 闭环模拟器</h2>
+              <p style="font-size:12px;color:var(--muted);margin-top:2px;">
+                模拟真实后端 <code>ai_team.py</code> 执行流程：公开对话确认 → 1~N 动态角色产出交付物 → 退回修订/双熔断 → 经验提炼 → human_only 验收
+              </p>
+            </div>
+            <button id="simResetBtn" class="btn">↺ 重置初始态</button>
+          </div>
+
+          <div style="display:flex;flex-wrap:wrap;gap:8px;">
+            <button data-sim="step1" class="btn">① 小张确认要求 (#M-402 → Tier-2)</button>
+            <button data-sim="step2" class="btn">② 小李发起任务 (1~N 角色产出 v1)</button>
+            <button data-sim="step3" class="btn">③ 退回 v1 (自动修订 v2 + 提炼 #E-13)</button>
+            <button data-sim="step4" class="btn">④ 小张修订原要求 (推送 req_alert)</button>
+            <button data-sim="step5" class="btn">⑤ human_only 验收 v2 + 发布 #E-13</button>
+            <button data-sim="halt" class="btn b-err">⚡ 模拟触发熔断 (→ halted)</button>
+          </div>
+
+          <div class="svg-box">
+            <svg viewBox="0 0 860 255" style="width:100%;min-width:680px;height:auto;display:block;">
+              <defs>
+                <marker id="arrowMuted" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+                  <path d="M 0 1 L 10 5 L 0 9 z" fill="var(--muted)" />
+                </marker>
+                <marker id="arrowErr" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+                  <path d="M 0 1 L 10 5 L 0 9 z" fill="var(--err)" />
+                </marker>
+              </defs>
+              <g fill="none" stroke="var(--border)" stroke-width="2">
+                <path d="M 145 72 L 205 72" marker-end="url(#arrowMuted)" />
+                <path d="M 85 102 L 85 170" marker-end="url(#arrowMuted)" />
+                <path d="M 150 198 Q 260 198 265 104" marker-end="url(#arrowMuted)" />
+                <path d="M 330 72 L 390 72" marker-end="url(#arrowMuted)" />
+                <path d="M 515 72 L 575 72" marker-end="url(#arrowMuted)" />
+                <path d="M 710 72 L 755 72" marker-end="url(#arrowMuted)" />
+                <path d="M 642 42 Q 520 6 452 42" stroke-dasharray="4 3" marker-end="url(#arrowMuted)" />
+                <text x="546" y="18" text-anchor="middle" font-size="11" fill="var(--muted)" stroke="none">退回修改 (≤2轮 &amp; 预算内)</text>
+                <path d="M 800 102 Q 795 148 642 104" stroke-dasharray="3 3" marker-end="url(#arrowMuted)" />
+                <text x="775" y="138" text-anchor="middle" font-size="11" fill="var(--muted)" stroke="none">已批准退回重修</text>
+                <path d="M 642 104 L 545 175" stroke="var(--err)" stroke-opacity="0.65" stroke-dasharray="5 3" marker-end="url(#arrowErr)" />
+                <text x="635" y="152" text-anchor="middle" font-size="11" fill="var(--err)" stroke="none">超2轮 / 超¥25预算熔断</text>
+                <path d="M 595 198 Q 765 215 802 104" stroke-dasharray="4 3" marker-end="url(#arrowMuted)" />
+                <text x="720" y="218" text-anchor="middle" font-size="11" fill="var(--muted)" stroke="none">人工接管验收</text>
+              </g>
+              <g id="smNodes"></g>
+            </svg>
+          </div>
+
+          <div class="grid-3">
+            <div class="card-soft stack-2" style="font-size:12px;">
+              <div style="display:flex;justify-content:space-between;align-items:center;">
+                <strong>熔断保护状态</strong>
+                <span id="simStageLabel" class="badge b-c1">待启动</span>
+              </div>
+              <div>
+                <div style="display:flex;justify-content:space-between;color:var(--muted);">
+                  <span>AI 预算上限</span>
+                  <span id="simBudgetText" class="mono" style="color:var(--fg);">¥0.0 / ¥25.0</span>
+                </div>
+                <div class="progress-track"><div id="simBudgetBar" class="progress-fill" style="width:0%;background:var(--c1);"></div></div>
+              </div>
+              <div style="display:flex;justify-content:space-between;"><span style="color:var(--muted);">自动修订轮次</span><strong id="simRevText" class="mono">0 / 2 轮</strong></div>
+              <div style="display:flex;justify-content:space-between;"><span style="color:var(--muted);">验收权限锁</span><span class="mono">human_only (仅小李)</span></div>
+            </div>
+
+            <div class="card-soft stack-2" style="font-size:12px;">
+              <div style="display:flex;justify-content:space-between;align-items:center;">
+                <strong>deliverable_versions</strong>
+                <span id="simVerBadge" class="mono" style="color:var(--muted);">无版本</span>
+              </div>
+              <div id="simVersionsList" class="stack-2"></div>
+            </div>
+
+            <div class="card-soft stack-2" style="font-size:12px;">
+              <div style="display:flex;justify-content:space-between;align-items:center;">
+                <strong>依据与经验状态</strong>
+                <span style="color:var(--muted);">Tier 1→2→3</span>
+              </div>
+              <div id="simKnowledgeList" class="stack-2"></div>
+            </div>
+          </div>
+        </div>
+
+        <aside class="card card-pad" style="display:flex;flex-direction:column;">
+          <div style="display:flex;justify-content:space-between;align-items:center;padding-bottom:10px;border-bottom:1px solid var(--border-soft);">
+            <strong style="font-size:14px;">后端真实落库与事件追踪</strong>
+            <span style="font-size:12px;color:var(--muted);">SQL / API 映射</span>
+          </div>
+          <div id="simEventLog" class="stack-2" style="margin-top:12px;max-height:460px;overflow-y:auto;font-size:12px;"></div>
+        </aside>
+      </div>
+
+      <div class="grid-2">
+        <div class="card card-pad stack-3">
+          <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:6px;">
+            <strong style="font-size:14px;">三层知识治理与 5 条防污染红线</strong>
+            <span style="font-size:12px;color:var(--muted);">防止 AI 幻觉 &amp; 个人习惯污染组织记忆</span>
+          </div>
+          <div class="grid-3" style="font-size:12px;">
+            <div class="card-soft stack-2">
+              <div style="display:flex;justify-content:space-between;align-items:center;"><strong>Tier-1 · 公开对话</strong><span class="badge badge-sq b-c1">免审即搜</span></div>
+              <p style="color:var(--muted);">个人会话设 <code>visibility='public'</code>，同团队只读可搜。</p>
+              <div style="color:var(--warn);border-top:1px solid var(--border-soft);padding-top:6px;">⚠ AI 回复强制标「AI 建议 · 非约束」，绝不自动当客户要求</div>
+            </div>
+            <div class="card-soft stack-2">
+              <div style="display:flex;justify-content:space-between;align-items:center;"><strong>Tier-2 · 项目要求</strong><span class="badge badge-sq b-ok">仅原主确认</span></div>
+              <p style="color:var(--muted);">仅原消息真人可升格入 <code>project_requirements</code>，经 <code>#M-xxx</code> 绑定版本。</p>
+              <div style="color:var(--c1);border-top:1px solid var(--border-soft);padding-top:6px;">🔔 修订/撤回自动向所有在途任务推送 system:req_alert</div>
+            </div>
+            <div class="card-soft stack-2">
+              <div style="display:flex;justify-content:space-between;align-items:center;"><strong>Tier-3 · 团队经验</strong><span class="badge badge-sq b-c2">先审后用</span></div>
+              <p style="color:var(--muted);">从 <code>v1→v2</code> 退回修正提炼为 <code>candidate</code>，人工审核后生效。</p>
+              <div style="color:var(--c2);border-top:1px solid var(--border-soft);padding-top:6px;">📌 每次运行快照写入 experiences_json，停用不影响回溯</div>
+            </div>
+          </div>
+          <div class="grid-2" style="font-size:12px;">
+            <div class="card-soft"><strong>防线 1 · 只读资料块防越权：</strong><span style="color:var(--muted);"><code>build_readonly_context_prompt_block()</code> 包裹历史引文，严禁改变目标或提权；冲突进 <code>need_info</code>。</span></div>
+            <div class="card-soft"><strong>防线 2 · 个人偏好 &amp; 私密 Bot 隔离：</strong><span style="color:var(--muted);">个人习惯仅绑专属助手；<code>is_private_bot</code> 严禁加入共享任务或群聊。</span></div>
+          </div>
+        </div>
+
+        <div class="card card-pad stack-3">
+          <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:6px;">
+            <strong style="font-size:14px;">4 级 LLM 解析链 &amp; 无 Key 确定性降级</strong>
+            <code style="font-size:12px;">_resolve_provider_endpoint()</code>
+          </div>
+          <div class="stack-2" style="font-size:12px;">
+            <div class="card-soft" style="display:flex;gap:10px;align-items:center;">
+              <span class="badge b-c1" style="width:24px;height:24px;justify-content:center;padding:0;flex-shrink:0;">1</span>
+              <div><strong>自定义角色专属模型 (agent.default_model)</strong><div style="color:var(--muted);">经原生 <code>providers.py</code> 与 <code>SealedProviderRepo</code> 解密端点</div></div>
+            </div>
+            <div class="card-soft" style="display:flex;gap:10px;align-items:center;">
+              <span class="badge b-c2" style="width:24px;height:24px;justify-content:center;padding:0;flex-shrink:0;">2</span>
+              <div><strong>全局活跃模型配置 (providers 默认活跃 Provider)</strong><div style="color:var(--muted);">复用 Octop-Bot 平台级模型供应商与鉴权凭据</div></div>
+            </div>
+            <div class="card-soft" style="display:flex;gap:10px;align-items:center;">
+              <span class="badge b-c3" style="width:24px;height:24px;justify-content:center;padding:0;flex-shrink:0;">3</span>
+              <div><strong>工作台 OpenAI 兼容配置 (settings['ai_team:llm_config'])</strong><div style="color:var(--muted);">支持 DeepSeek / OpenAI 兼容接口，支持未保存直测连通性</div></div>
+            </div>
+            <div class="card-soft" style="display:flex;gap:10px;align-items:center;">
+              <span class="badge b-ok" style="width:24px;height:24px;justify-content:center;padding:0;flex-shrink:0;">4</span>
+              <div><strong>本地确定性协作引擎兜底 (零 API Key 完整闭环)</strong><div style="color:var(--muted);">无 Key / 断网时仍可完整跑通 1~N 角色协同、修订、经验提炼与测试</div></div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- ==================== TAB 3: FRONTEND ANATOMY ==================== -->
+    <section id="tab-frontend" class="tab-panel stack-4">
+      <div class="card card-pad stack-4">
+        <div style="display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;">
+          <div>
+            <h2 style="font-size:15px;font-weight:700;">直接融合式前端工作台解剖（零模式切换 · 75 个 OctopBot 文件全量承接）</h2>
+            <p style="font-size:12px;color:var(--muted);margin-top:2px;">
+              <code>OctopBot/index.tsx</code> 统一托管深链路由与原生弹窗，<code>AiTeamWorkspace.tsx</code> 承载 5 大主视图并内嵌原生 <code>BotChat</code> 与 <code>GroupRoom</code>。点击下方视图及线框区块查看组件映射。
+            </p>
+          </div>
+          <div id="feViewButtons" style="display:flex;flex-wrap:wrap;gap:6px;"></div>
+        </div>
+
+        <div class="split-main">
+          <div class="wf-shell">
+            <div id="wfTopBar" class="wf-zone" data-zone="topbar" style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;font-size:12px;">
+              <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;">
+                <span class="badge badge-sq b-c1">团队切换器 ▼</span>
+                <span class="badge badge-sq">角色与提示词库</span>
+                <span id="wfStagePill" class="badge badge-sq b-warn">● 待测试 · v2</span>
+              </div>
+              <div style="display:flex;align-items:center;gap:6px;color:var(--muted);">
+                <span class="badge badge-sq mono">Cmd+K</span>
+                <span class="badge badge-sq">🧭 5步新需求引导</span>
+                <span class="badge badge-sq">模型 / 账号</span>
+              </div>
+            </div>
+            <div id="wfColumns" class="wf-cols"></div>
+          </div>
+
+          <aside class="card card-pad stack-3" style="font-size:12px;">
+            <div style="display:flex;justify-content:space-between;align-items:center;padding-bottom:8px;border-bottom:1px solid var(--border-soft);">
+              <strong>选中区块 · 组件与权限映射</strong>
+              <span class="badge b-c2">React 组件</span>
+            </div>
+            <div id="wfInspector" class="stack-3"></div>
+          </aside>
+        </div>
+      </div>
+
+      <div class="card card-pad stack-3">
+        <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:6px;">
+          <strong style="font-size:14px;">前端深度融合的 7 大架构风险与工程化解</strong>
+          <span style="font-size:12px;color:var(--muted);">覆盖 Web 完整端 / Electron 独立桌面端 (isBotOnlyDesktop) / PWA 移动端</span>
+        </div>
+        <div id="riskGrid" class="grid-4"></div>
+      </div>
+    </section>
+
+    <!-- ==================== TAB 4: DATABASE SCHEMA & ER ==================== -->
+    <section id="tab-schema" class="tab-panel stack-4">
+      <div class="card card-pad stack-3">
+        <div style="display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap;">
+          <div>
+            <h2 style="font-size:15px;font-weight:700;">双引擎数据库 ER 架构（SQLite WAL + PostgreSQL · 迁移 001 → 028）</h2>
+            <p style="font-size:12px;color:var(--muted);margin-top:2px;">
+              按成对 <code>*.sql</code> + <code>*.pg.sql</code> 演进；敏感密钥经 <code>SealedProviderRepo / SealedBackendRepo / SealedVoiceProviderRepo</code> 透明加密。
+            </p>
+          </div>
+          <div style="display:flex;flex-wrap:wrap;gap:6px;">
+            <button data-sf="all" class="btn btn-flow active">全部核心实体 (12)</button>
+            <button data-sf="v27v28" class="btn btn-flow">v27+v28 智能组织增量</button>
+            <button data-sf="isolation" class="btn btn-flow">多团队隔离与授权</button>
+            <button data-sf="group" class="btn btn-flow">群聊 vs 任务分流 (026+028)</button>
+          </div>
+        </div>
+        <div style="display:flex;flex-wrap:wrap;gap:16px;font-size:12px;color:var(--muted);">
+          <span><span style="display:inline-block;width:10px;height:10px;border-radius:2px;background:var(--c2);margin-right:6px;"></span>Octop 原生基座 (001–025)</span>
+          <span><span style="display:inline-block;width:10px;height:10px;border-radius:2px;background:var(--c3);margin-right:6px;"></span>多 Bot 群聊基座 (026)</span>
+          <span><span style="display:inline-block;width:10px;height:10px;border-radius:2px;background:var(--c1);margin-right:6px;"></span>智能组织新增表 (027)</span>
+          <span><span style="display:inline-block;width:10px;height:10px;border-radius:2px;background:var(--c4);margin-right:6px;"></span>融合扩展字段 (027/028 ALTER)</span>
+        </div>
+      </div>
+
+      <div class="split-main">
+        <div class="stack-4">
+          <div class="card card-pad">
+            <div style="font-size:12px;font-weight:600;color:var(--muted);margin-bottom:8px;">核心外键与隔离拓扑（点击图中或下方任意表查看真实字段与规则）</div>
+            <div style="overflow-x:auto;">
+              <svg viewBox="0 0 800 205" style="width:100%;min-width:650px;height:auto;display:block;">
+                <defs>
+                  <marker id="erArrow" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto">
+                    <path d="M 0 1 L 10 5 L 0 9 z" fill="var(--muted)" />
+                  </marker>
+                </defs>
+                <g fill="none" stroke="var(--border)" stroke-width="1.6" marker-end="url(#erArrow)">
+                  <path d="M 145 45 L 200 45" />
+                  <path d="M 335 45 L 395 45" />
+                  <path d="M 555 45 L 620 45" />
+                  <path d="M 75 72 L 75 135" />
+                  <path d="M 268 72 L 268 135" />
+                  <path d="M 475 72 L 475 135" />
+                  <path d="M 695 72 L 695 135" />
+                  <path d="M 555 162 L 620 162" />
+                  <path d="M 335 162 L 395 162" />
+                </g>
+                <g id="erSvgNodes"></g>
+              </svg>
+            </div>
+          </div>
+          <div id="erCardsGrid" class="grid-2"></div>
+        </div>
+
+        <aside class="card sticky-panel">
+          <div class="panel-head">
+            <strong style="font-size:13px;">表结构与约束详情</strong>
+            <span id="erMigTag" class="badge b-c1">Migration</span>
+          </div>
+          <div id="erInspectorBody" class="panel-body stack-3" style="font-size:12px;"></div>
+        </aside>
+      </div>
+    </section>
+
+    <!-- ==================== TAB 5: API MATRIX & CODEBASE MAP ==================== -->
+    <section id="tab-api" class="tab-panel stack-4">
+      <div class="split-main">
+        <div class="stack-4">
+          <div class="card card-pad stack-3">
+            <div style="display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap;">
+              <div>
+                <h2 style="font-size:15px;font-weight:700;">智能组织核心 API 矩阵 (<code>/api/octop-bot/ai-team/*</code> · 25 端点)</h2>
+                <p style="font-size:12px;color:var(--muted);margin-top:2px;">
+                  定义于 <code>src/octop/api/routers/bot_ai_team.py</code>，经 <code>bot_workspace.py</code> 挂载，全量强制 JWT <code>Depends(current_user)</code>
+                </p>
+              </div>
+              <div id="apiCatBtns" style="display:flex;flex-wrap:wrap;gap:6px;"></div>
+            </div>
+            <div class="tbl-wrap">
+              <table>
+                <thead>
+                  <tr>
+                    <th>方法 &amp; 路径</th>
+                    <th>鉴权 / 权限</th>
+                    <th>领域函数 &amp; 隔离规则</th>
+                  </tr>
+                </thead>
+                <tbody id="apiTableBody"></tbody>
+              </table>
+            </div>
+          </div>
+
+          <div class="card card-pad stack-3">
+            <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:6px;">
+              <strong style="font-size:14px;">Octop-Bot 原生 80 个路由模块全景分组</strong>
+              <span style="font-size:12px;color:var(--muted);">统一注册于 <code>src/octop/api/app.py</code> → <code>build_app()</code></span>
+            </div>
+            <div id="nativeRoutersGrid" class="grid-2" style="font-size:12px;"></div>
+          </div>
+        </div>
+
+        <aside class="card card-pad stack-3">
+          <div style="display:flex;justify-content:space-between;align-items:center;padding-bottom:10px;border-bottom:1px solid var(--border-soft);">
+            <div>
+              <strong style="font-size:14px;">项目目录结构导航</strong>
+              <div style="font-size:12px;color:var(--muted);">d:/workspace/agent/ai-team</div>
+            </div>
+            <button id="toggleAllTreeBtn" class="btn">展开/折叠</button>
+          </div>
+          <div id="codeTreeContainer" class="mono" style="max-height:760px;overflow-y:auto;"></div>
+        </aside>
+      </div>
+    </section>
+
+  </main>
+
+  <script>
+  // Theme Switch
+  const themeBtn = document.getElementById("themeToggleBtn");
+  function setTheme(next) {
+    document.documentElement.setAttribute("data-theme", next);
+    themeBtn.textContent = next === "dark" ? "☀️ 浅色模式" : "🌙 暗色模式";
+  }
+  themeBtn.addEventListener("click", () => {
+    const cur = document.documentElement.getAttribute("data-theme") || "light";
+    setTheme(cur === "dark" ? "light" : "dark");
+  });
+
+  // 1. ARCHITECTURE DATA
+  const LAYERS = [
+    {
+      id: "L1", title: "L1 · 多端接入入口与设计资产层",
+      subtitle: "Web/PWA · Electron 独立/完整桌面端 · CLI/REPL · 多渠道 IM 网关 · Figma 设计资产",
+      barClass: "layer-l1", badgeClass: "b-c1",
+      nodes: [
+        {
+          id: "web-spa", title: "Web / PWA 前端应用", tag: "React 18 · Vite 6", status: "原生+融合",
+          summary: "Ant Design 5 (prefixCls='octop') + Less Modules + i18next + PWA，承载全部管理与协作工作台。",
+          files: ["octop-bot/dashboard/src/App.tsx", "octop-bot/dashboard/src/routes/index.tsx", "octop-bot/dashboard/package.json"],
+          details: [
+            "入口由 AuthGuard → AgentProvider → LayoutModeProvider → VoiceOutputProvider 逐层包裹。",
+            "Web 完整端走 MainLayout，注册 /octop-bot、/my-ai、/team-dialogue、/experiences、/cloud、/guide 等全部路由。",
+            "集成 Monaco Editor、xterm 终端、Mermaid、KaTeX、react-pdf、docx-preview、xlsx 富媒体审阅引擎。"
+          ],
+          symbols: ["App.tsx", "routeConfigs", "FULLSCREEN_PATHS", "ThemeProvider"],
+          upstream: [], downstream: ["octopbot-shell", "fastapi-gateway"]
+        },
+        {
+          id: "electron-desktop", title: "Electron 桌面端 (双形态)", tag: "Electron 45 · pnpm 12", status: "原生复用",
+          summary: "管理 Python Sidecar 生命周期、随机回环端口、系统托盘与独立 Octop Bot 客户端形态。",
+          files: ["octop-bot/desktop/src/main/", "octop-bot/desktop/src/preload/", "octop-bot/desktop/portable/", "octop-bot/dashboard/src/pages/OctopBot/BotClientRoutes.tsx"],
+          details: [
+            "支持完整桌面端与独立「Octop Bot」轻量客户端（isBotOnlyDesktop() === true）。",
+            "独立端默认数据目录 ~/.octop-bot，走 BotClientRoutes 专属路由与 BotClientSetup 引导。",
+            "通过 green portable 打包内置 Python + Octop wheel，支持 Windows/macOS/Linux。"
+          ],
+          symbols: ["isBotOnlyDesktop()", "BotClientRoutes", "BotClientSetupRoute", "DesktopWindowDragBand"],
+          upstream: [], downstream: ["octopbot-shell", "octop-server"]
+        },
+        {
+          id: "cli-repl", title: "CLI & 交互式 REPL", tag: "Click · Rich", status: "原生复用",
+          summary: "20+ 子命令覆盖初始化、启动、代理管理、备份、渠道、定时任务、插件与桥接控制。",
+          files: ["octop-bot/src/octop/cli/main.py", "octop-bot/src/octop/cli/commands/", "octop-bot/src/octop/cli/repl/"],
+          details: [
+            "pyproject.toml 暴露 octop = octop.cli.main:cli 入口。",
+            "支持命令行直接运行本地服务、管理 Agent、查看会话历史与执行运维备份。"
+          ],
+          symbols: ["octop.cli.main:cli", "cli/commands/*"],
+          upstream: [], downstream: ["octop-server"]
+        },
+        {
+          id: "im-channels", title: "外部 IM 渠道 & 网关接入", tag: "octop-gateway", status: "原生复用",
+          summary: "飞书 / 钉钉 / Telegram / 微信 / 元宝及插件扩展渠道双向消息接入与群绑定。",
+          files: ["octop-bot/src/octop/infra/gateway/channels/", "octop-bot/src/octop/infra/gateway/bot_creators/", "octop-bot/src/octop/infra/bot_groups/im.py"],
+          details: [
+            "基于 lark-oapi 与 octop-gateway 实现外部 IM 机器人创建、扫码绑定与消息路由。",
+            "GroupImRouter 将外部 IM 群消息路由进 bot_groups 协作流，任务顶栏通过 GroupChannels 挂载绑定。"
+          ],
+          symbols: ["GroupImRouter", "feishu_bot_creator", "dingtalk_registration", "telegram_bridge"],
+          upstream: [], downstream: ["octop-gateway-runtime", "bot-groups-engine"]
+        },
+        {
+          id: "figma-design-demo", title: "Figma 设计系统 & 离线验证沙箱", tag: "Design Tokens · Demo", status: "设计源+沙箱",
+          summary: "Figma 云端源文件导出资产 + run_ai_team_demo.py / ai_team_app.html 独立 SQLite 验证闭环。",
+          files: ["design/tokens/theme-tokens.css", "design/assets/svg/", "design/preview.html", "octop-bot/run_ai_team_demo.py", "octop-bot/ai_team_app.html"],
+          details: [
+            "Figma Tokens (--bg-*, --accent-*) 与原生 --fn-* 命名空间完全正交零冲突。",
+            "4 个 AI 角色向量头像（规划/执行/检查/专属助手）已迁入 dashboard/public/assets/svg/。",
+            "run_ai_team_demo.py + .ai_team_demo.db 提供零依赖快速体验，阶段 4 完成后逐步下线。"
+          ],
+          symbols: ["theme-tokens.css", "AiTeamDemoHandler", "ensure_demo_seeded"],
+          upstream: [], downstream: ["ai-team-workspace", "ai-team-engine"]
+        }
+      ]
+    },
+    {
+      id: "L2", title: "L2 · 前端融合工作台层 (dashboard/src/)",
+      subtitle: "取消模式开关直接融合 · 5 大工作区视图 · 原生 BotChat/GroupRoom 内嵌 · Bot 工具箱全能力收敛",
+      barClass: "layer-l2", badgeClass: "b-c2",
+      nodes: [
+        {
+          id: "octopbot-shell", title: "OctopBot 统一壳层 (index.tsx)", tag: "深链路由 · 弹窗宿主", status: "已融合",
+          summary: "移除旧 aiTeamMode 早返回，统一解析 /bots/:agentId 与 /groups/:groupId，常驻挂载全部原生弹窗。",
+          files: ["octop-bot/dashboard/src/pages/OctopBot/index.tsx", "octop-bot/dashboard/src/pages/OctopBot/DirectorySearch.tsx", "octop-bot/dashboard/src/pages/OctopBot/SectionEditor.tsx"],
+          details: [
+            "按 group_kind 将 /octop-bot/groups/:groupId 分流为智能组织任务 (task) 或自由多 Bot 群 (chat)。",
+            "全局 Cmd/Ctrl+K 唤起 DirectorySearch（带输入法合成与弹窗防误触守卫）。",
+            "统一托管 GroupForm、BotQuickCreate/ExpertCreateDrawer、ManagedDrawer、AppearanceModal(retryLook)、SectionEditor(409 乐观锁)、RetainedFolders。"
+          ],
+          symbols: ["OctopBotPage", "navForPath()", "DirectorySearch", "useDirectoryContextMenu"],
+          upstream: ["web-spa", "electron-desktop"], downstream: ["ai-team-workspace", "botchat-embed", "grouproom-embed", "api-bot-workspace"]
+        },
+        {
+          id: "ai-team-workspace", title: "智能组织核心工作台", tag: "AiTeamWorkspace.tsx", status: "已融合",
+          summary: "5 视图合一：任务看板/三栏协同详情(Plan C)、我的 AI、团队对话、团队经验、自由群聊 + Bot 工具箱。",
+          files: ["octop-bot/dashboard/src/pages/OctopBot/AiTeamWorkspace.tsx", "octop-bot/dashboard/src/pages/OctopBot/AiTeamWorkspace.module.less", "octop-bot/dashboard/src/pages/OctopBot/aiTeamUtils.ts"],
+          details: [
+            "任务工作台支持 Plan C「组织总览看板 (board) ↔ 三栏协作详情 (detail)」双向切换。",
+            "单行 5 态收敛任务流（进行中/待补充/待测试/已完成/已熔断），严禁混入自由群聊。",
+            "右栏支持 Alt+]/Ctrl+\\ 折叠、340px~62% 拖拽调宽、3 聚焦页签、行级 Diff + SHA256 与导出 .md。"
+          ],
+          symbols: ["AiTeamWorkspace", "taskSubView", "computeLineDiff()", "exportDeliverableMd()", "TOUR_STEPS"],
+          upstream: ["octopbot-shell", "figma-design-demo"], downstream: ["team-role-modals", "botchat-embed", "grouproom-embed", "api-ai-team"]
+        },
+        {
+          id: "team-role-modals", title: "溯源抽屉 · 角色库 · 团队弹窗", tag: "TeamAndRoleModals.tsx", status: "已融合",
+          summary: "承载 520px 原文溯源抽屉、动态 1~N 角色新建任务、团队创建邀请、经验审核编辑与 5 步安全引导。",
+          files: ["octop-bot/dashboard/src/pages/OctopBot/TeamAndRoleModals.tsx", "octop-bot/dashboard/src/pages/OctopBot/AiTeamWorkspace.fusion.test.tsx"],
+          details: [
+            "CitationProvenanceDrawer：按 msg_pk 拉取 seq-2..seq+2 上下文，高亮 #M-xxx，旁观者强制只读锁。",
+            "RoleLibraryDrawer & TeamManagementModal：支持自定义角色名/提示词/形象与团队成员管理。",
+            "生产安全 5 步引导：使用 data-tour-target 语义锚点，生产环境绝不清库。"
+          ],
+          symbols: ["CitationProvenanceDrawer", "RoleLibraryDrawer", "TeamManagementModal", "NewTaskModal", "ExperienceEditModal"],
+          upstream: ["ai-team-workspace"], downstream: ["api-ai-team", "api-auth-rbac"]
+        },
+        {
+          id: "botchat-embed", title: "原生单 Bot 对话 (BotChat + 插槽)", tag: "WS chatStore · Tier-2 插槽", status: "原生增强",
+          summary: "在「我的 AI」直接挂载原生 BotChat/ChatPage，叠加 project_id、公开/私密切换与消息底部确认要求插槽。",
+          files: ["octop-bot/dashboard/src/pages/OctopBot/BotChat.tsx", "octop-bot/dashboard/src/pages/Chat/hooks/chatStore.ts", "octop-bot/dashboard/src/pages/OctopBot/BotDetailsPanel.tsx", "octop-bot/dashboard/src/pages/OctopBot/BotComputerSettings.tsx"],
+          details: [
+            "完整保留原生斜杠命令、HITL 审批、轨迹回放、语音、分享、侧边快照问答(side)、定时与用量弹窗。",
+            "通过 extraHeaderControls / renderMessageBadge / renderMessageFooter 插槽透传 msg_pk，一键升格 Tier-2 项目要求。",
+            "切离「我的 AI」时调用 setFocusedChatSession(null)，防止与群聊轮询冲突。"
+          ],
+          symbols: ["BotChat", "ChatRouteContext", "chatStore", "EmbeddedMessageSlotMeta", "ReferenceDialog"],
+          upstream: ["octopbot-shell", "ai-team-workspace"], downstream: ["api-native-agents", "api-ai-team"]
+        },
+        {
+          id: "grouproom-embed", title: "自由多 Bot 群 & 任务群工具", tag: "GroupRoom · 4 轻量图标", status: "原生复用",
+          summary: "group_kind='chat' 直接渲染原生 GroupRoom；group_kind='task' 顶栏按权限挂载群文件/群记忆/外部渠道/群设置。",
+          files: ["octop-bot/dashboard/src/pages/OctopBot/GroupRoom.tsx", "octop-bot/dashboard/src/pages/OctopBot/GroupFiles.tsx", "octop-bot/dashboard/src/pages/OctopBot/GroupMemory.tsx", "octop-bot/dashboard/src/pages/OctopBot/GroupChannels.tsx"],
+          details: [
+            "GroupRoomDraft 为任务群和自由群提供统一的草稿保活机制。",
+            "任务群顶栏不挂载仅限单 Bot 的 BotDetailsPanel，避免语义混淆与越权 404。",
+            "跨 Bot 引用 (ReferenceDialog) 与团队对话引用 (#M-xxx) 双轨并存。"
+          ],
+          symbols: ["GroupRoom", "GroupFiles", "GroupMemory", "GroupChannels", "GroupForms", "roomDraft"],
+          upstream: ["octopbot-shell", "ai-team-workspace"], downstream: ["api-bot-workspace"]
+        },
+        {
+          id: "toolbox-native-pages", title: "🧰 Bot 工具箱 & 14 原生功能页", tag: "RBAC + 端型过滤", status: "原生收纳",
+          summary: "6 大工具箱分组按 userCan/navAllowed/canAccessPath 与端型动态收敛，确保全站 14 顶级页面零遗漏可达。",
+          files: ["octop-bot/dashboard/src/pages/OctopBot/CloudWorkspace.tsx", "octop-bot/dashboard/src/pages/KnowledgeBases/", "octop-bot/dashboard/src/pages/SkillPackages/", "octop-bot/dashboard/src/pages/Control/", "octop-bot/dashboard/src/pages/Admin/"],
+          details: [
+            "6 大分组：自动化与定时、本地电脑与云端工作区、模型/用量/钱包、知识/技能/连接器、运维控制面、系统管理与指南。",
+            "独立桌面端自动仅显示 BOT_CLOUD / BOT_SETTINGS / BOT_GUIDE；Web 端补注册 /octop-bot/cloud 与 /guide 消除 404。"
+          ],
+          symbols: ["CloudWorkspace", "RetainedFolders", "BotGettingStarted", "userCan()", "canAccessPath()"],
+          upstream: ["ai-team-workspace", "web-spa"], downstream: ["api-native-agents", "api-ops-control"]
+        }
+      ]
+    },
+    {
+      id: "L3", title: "L3 · FastAPI 控制面与安全中间件层 (src/octop/api/)",
+      subtitle: "单一 ASGI 进程托管 REST + WS + SPA · 3 层安全中间件 · 80 个领域路由模块/包",
+      barClass: "layer-l3", badgeClass: "b-c3",
+      nodes: [
+        {
+          id: "fastapi-gateway", title: "FastAPI 应用工厂 & 中间件链", tag: "app.py · 3 级中间件", status: "核心底座",
+          summary: "统一装配 CORS、Setup 锁定、JWT 鉴权、Bridge 代理、统一 OctopError 国际化异常及 Dashboard SPA 回退。",
+          files: ["octop-bot/src/octop/api/app.py", "octop-bot/src/octop/api/middleware/jwt_auth.py", "octop-bot/src/octop/api/middleware/bridge_proxy.py", "octop-bot/src/octop/api/middleware/setup_lockdown.py"],
+          details: [
+            "请求执行序：setup_lockdown → jwt_auth (写入 request.state.octop_user) → bridge_proxy → Router。",
+            "为静态资源 /assets/* 设置 immutable 长缓存，为 index.html/sw.js/monaco 设置 no-cache。",
+            "可选开启 Scalar OpenAPI 文档 (/api/docs) 与 ACME HTTP-01 TLS 质询端点。"
+          ],
+          symbols: ["build_app()", "install_jwt_auth", "install_bridge_proxy", "install_setup_lockdown", "OctopError"],
+          upstream: ["web-spa", "electron-desktop"], downstream: ["api-ai-team", "api-bot-workspace", "api-auth-rbac", "api-native-agents", "api-ops-control"]
+        },
+        {
+          id: "api-ai-team", title: "智能组织路由 (bot_ai_team.py)", tag: "25 端点 · 全 JWT", status: "融合核心",
+          summary: "挂载于 /api/octop-bot/ai-team/*，覆盖任务创建、协同消息、交付物版本锁验、引用溯源、要求变更与经验审核。",
+          files: ["octop-bot/src/octop/api/routers/bot_ai_team.py", "octop-bot/dashboard/src/api/modules/octopBot.ts"],
+          details: [
+            "全部 25 个端点强制接入 Depends(current_user)，彻底移除演示期 X-User-Id 越权头。",
+            "PUT/POST /llm-config 与 /seed-demo 额外要求 require_admin()，/seed-demo 更需 OCTOP_DEMO_MODE=1。",
+            "所有列表与查询均显式接收 team_id 作用域参数，杜绝多团队并集串域。"
+          ],
+          symbols: ["GET /overview", "POST /tasks", "GET /citations/{msg_pk}/context", "POST /deliverables/{v}/approve|reject", "POST /experiences/{id}/publish"],
+          upstream: ["fastapi-gateway", "ai-team-workspace", "team-role-modals", "botchat-embed"], downstream: ["ai-team-engine"]
+        },
+        {
+          id: "api-bot-workspace", title: "Bot 工作区 & 多 Bot 群路由", tag: "9 个 bot_* 路由", status: "原生+扩展",
+          summary: "bot_workspace 伞形聚合头像库/云工作区/本机授权/灵策钱包；bot_groups 对 task 态同团队放行群文件与记忆。",
+          files: ["octop-bot/src/octop/api/routers/bot_workspace.py", "octop-bot/src/octop/api/routers/bot_groups.py", "octop-bot/src/octop/api/routers/bot_computer.py", "octop-bot/src/octop/api/routers/bot_cloud_work.py"],
+          details: [
+            "bot_workspace.py 内部 include ai_team_router、avatar_library、cloud_*、computer、lynxce、wallet。",
+            "bot_groups.py 在 group_kind == 'task' 时基于 same_team_user_ids 放开同团队成员协作访问。"
+          ],
+          symbols: ["bot_workspace.router", "bot_groups.router", "bot_computer.router", "bot_cloud_*.router"],
+          upstream: ["fastapi-gateway", "octopbot-shell", "grouproom-embed"], downstream: ["bot-groups-engine", "octop-server"]
+        },
+        {
+          id: "api-auth-rbac", title: "认证 · RBAC · 团队与邀请路由", tag: "JWT · MFA · SSO · Teams", status: "原生+扩展",
+          summary: "支持密码(Argon2)/MFA(TOTP+WebAuthn)/OIDC/OAuth/LDAP 登录，以及团队(user_groups)与带团队绑定邀请码。",
+          files: ["octop-bot/src/octop/api/routers/auth.py", "octop-bot/src/octop/api/routers/user_groups.py", "octop-bot/src/octop/api/routers/invites.py", "octop-bot/src/octop/api/routers/users.py"],
+          details: [
+            "v28 扩展 user_invites.user_group_id：生成带目标团队的邀请码，注册兑换后自动写入 user_group_member。",
+            "resource_group_grant 控制共享专家/角色对特定团队的可见性授权。"
+          ],
+          symbols: ["auth_mfa", "auth_oidc", "auth_ldap", "user_groups", "invites", "user_roles"],
+          upstream: ["fastapi-gateway", "team-role-modals"], downstream: ["db-dual-engine"]
+        },
+        {
+          id: "api-native-agents", title: "Agent · Chat · 知识库 · 技能与 MCP", tag: "WS/SSE · RAG · MCP", status: "原生底座",
+          summary: "提供单 Bot 实时对话流(透传 msg_pk)、专家库、知识库 RAG/OCR、技能包市场、记忆迁移与内外 MCP 网关。",
+          files: ["octop-bot/src/octop/api/routers/chat/", "octop-bot/src/octop/api/routers/agents.py", "octop-bot/src/octop/api/routers/experts.py", "octop-bot/src/octop/api/routers/knowledge_bases.py", "octop-bot/src/octop/api/routers/internal_mcp.py"],
+          details: [
+            "chat/history 与 streamEnd 事件透传整型 msg_pk (thread_messages.id)，打通 BotChat 原生流与 #M-xxx 溯源。",
+            "支持 agent_mcp / internal_mcp / connectors / skills / skill_packages / subagents / memory 全生态。"
+          ],
+          symbols: ["chat.router", "agents.router", "experts.router", "knowledge_bases.router", "agent_mcp.router"],
+          upstream: ["fastapi-gateway", "botchat-embed", "toolbox-native-pages"], downstream: ["octop-harness-runtime", "octop-memory-rag"]
+        },
+        {
+          id: "api-ops-control", title: "自动化 · 远程控制 · 模型与运维路由", tag: "Cron · Browser · Desktop · Mobile", status: "原生底座",
+          summary: "覆盖定时任务、主动关怀、远程浏览器/桌面/Android 手机、终端、Provider/Ollama/ONNX、语音、插件与备份。",
+          files: ["octop-bot/src/octop/api/routers/cron.py", "octop-bot/src/octop/api/routers/browser/", "octop-bot/src/octop/api/routers/desktop/", "octop-bot/src/octop/api/routers/mobile/", "octop-bot/src/octop/api/routers/providers.py"],
+          details: [
+            "全部能力通过左栏底部「🧰 Bot 工具箱」按权限门控可达，保证原平台运维与控制面能力零丢失。",
+            "mobile.router 按 config.capabilities.mobile.enabled 按需挂载。"
+          ],
+          symbols: ["cron", "proactive_care", "browser", "desktop", "mobile", "terminal", "providers", "plugins", "backup"],
+          upstream: ["fastapi-gateway", "toolbox-native-pages"], downstream: ["octop-server", "octop-control-plane"]
+        }
+      ]
+    },
+    {
+      id: "L4", title: "L4 · 核心运行时与智能组织领域引擎层 (src/octop/infra/)",
+      subtitle: "OctopServer 进程编排 · 智能组织治理引擎 · 原生群聊租约引擎 · LangGraph Harness · Memory & Gateway",
+      barClass: "layer-l4", badgeClass: "b-c4",
+      nodes: [
+        {
+          id: "octop-server", title: "OctopServer 进程级编排器", tag: "server.py · DI 容器", status: "核心底座",
+          summary: "统筹 SharedServices、AgentManager、Gateway、CronManager、ProactiveCare、PluginManager、Trajectory 与 Bridge。",
+          files: ["octop-bot/src/octop/infra/server.py", "octop-bot/src/octop/infra/db/services.py", "octop-bot/src/octop/config.py"],
+          details: [
+            "启动序：双引擎 DB → 迁移 001..028 → 37 RepoBundle → 同步预设模型 → 加载插件 → 启动 AgentManager/Gateway/Cron/Bridge。",
+            "内置日志按日+100MiB 滚动 gzip、TLS 自动续签与定时自动备份作业。"
+          ],
+          symbols: ["OctopServer", "AppRuntime", "SharedServices", "RepoBundle", "PluginManager"],
+          upstream: ["electron-desktop", "cli-repl", "api-bot-workspace", "api-ops-control"], downstream: ["octop-harness-runtime", "octop-gateway-runtime", "db-dual-engine"]
+        },
+        {
+          id: "ai-team-engine", title: "智能组织领域引擎 (ai_team.py)", tag: "核心大脑 · 3300+ 行", status: "融合核心",
+          summary: "实现 1~N 动态角色交付流水线、三层知识治理与防污染、版本哈希锁、双熔断保护、8 字段经验闭环与 4 级 LLM 解析链。",
+          files: ["octop-bot/src/octop/infra/bot_groups/ai_team.py", "octop-bot/tests/test_ai_team_org.py"],
+          details: [
+            "动态 1~N 角色编排：读取 bot_groups.pipeline_roles_json，严禁 is_private_bot 入群。",
+            "4 域物理隔离：same_team_user_ids(db, user_id, team_id) 严格收敛同团队可见数据。",
+            "强契约状态机：新版生成自动将旧 approved 置 superseded；非负责人返 403；超 2 轮或超预算进 halted 人工接管。",
+            "经验版本规则：仅已 published 再编辑发布时 version+1，首发与重启用不升版本。"
+          ],
+          symbols: ["create_task_and_run_pipeline()", "get_citation_provenance()", "confirm_project_requirement()", "update_or_revoke_requirement()", "reject_deliverable_version()", "extract_experience_candidate()", "same_team_user_ids()"],
+          upstream: ["api-ai-team", "figma-design-demo"], downstream: ["db-dual-engine", "storage-sandbox"]
+        },
+        {
+          id: "bot-groups-engine", title: "原生多 Bot 群聊引擎 (turns.py)", tag: "租约锁 · 流式草稿", status: "原生+扩展",
+          summary: "驱动 group_kind='chat' 自由多 Bot 群聊，基于 bot_group_turns 租约锁与 bot_group_drafts 流式草稿协同。",
+          files: ["octop-bot/src/octop/infra/bot_groups/turns.py", "octop-bot/src/octop/infra/bot_groups/service.py", "octop-bot/src/octop/infra/bot_groups/workspace.py"],
+          details: [
+            "解析 @mention 最长名匹配，支持 octop-goal 块校验与成员独立 LangGraph checkpoint。",
+            "经由 Gateway 正常投递回合，支持多实例并发租约锁 (lease_token / lease_until)。"
+          ],
+          symbols: ["mentions()", "_goal_edit()", "eligible_members()", "Group", "Goal"],
+          upstream: ["api-bot-workspace", "im-channels"], downstream: ["octop-gateway-runtime", "db-dual-engine"]
+        },
+        {
+          id: "octop-harness-runtime", title: "Agent 运行时 (octop-harness / LangGraph)", tag: "AgentManager · HITL · Steer", status: "原生底座",
+          summary: "管理多用户多 Agent 实例、LangGraph 状态检查点、工具安全守卫、人机协同审批(HITL)、子代理与 ACP 协议。",
+          files: ["octop-bot/src/octop/infra/agents/manager.py", "octop-bot/src/octop/infra/agents/security/", "octop-bot/src/octop/infra/agents/subagents/", "octop-bot/src/octop/infra/agents/acp/"],
+          details: [
+            "集成 octop-harness[all] + langchain-core + langgraph-checkpoint-postgres，支持空闲自动回收。",
+            "内置 dangerous_shell_commands.yaml 工具守卫与 TrajectoryLiveBus 实时轨迹总线。"
+          ],
+          symbols: ["AgentManager", "TrajectoryService", "ExpertCatalog", "SubagentCatalog", "HitlCoordinator"],
+          upstream: ["octop-server", "api-native-agents", "octop-gateway-runtime"], downstream: ["octop-memory-rag", "octop-control-plane", "storage-sandbox"]
+        },
+        {
+          id: "octop-gateway-runtime", title: "全通道消息网关 & 调度器", tag: "Gateway · WS Hub · Cron", status: "原生底座",
+          summary: "统一处理 WebSocket 会话、斜杠命令、媒体附件、APScheduler 定时投递、主动关怀推送与跨节点 Bridge 隧道。",
+          files: ["octop-bot/src/octop/infra/gateway/gateway.py", "octop-bot/src/octop/infra/cron/manager.py", "octop-bot/src/octop/infra/proactive/scheduler.py", "octop-bot/src/octop/infra/bridge/manager.py"],
+          details: [
+            "ws_hub 负责 Dashboard 实时推送；slash dispatcher 响应内置斜杠指令。",
+            "ProactiveCareScheduler 结合 Agent 忙闲状态智能触发主动关怀。"
+          ],
+          symbols: ["Gateway", "WsHub", "CronManager", "ProactiveCareScheduler", "BridgeManager"],
+          upstream: ["octop-server", "im-channels", "bot-groups-engine"], downstream: ["octop-harness-runtime", "db-dual-engine"]
+        },
+        {
+          id: "octop-memory-rag", title: "长期记忆 & 知识库 RAG / OCR", tag: "octop-memory · FTS5", status: "原生底座",
+          summary: "结合 octop-memory 个人长期记忆与知识库文档解析（PDF/Docx/PPTX/XLSX/OCR/FastEmbed/Rerank）。",
+          files: ["octop-bot/src/octop/infra/knowledge/", "octop-bot/src/octop/infra/agents/memory/", "octop-bot/src/octop/infra/voice/"],
+          details: [
+            "个人偏好记忆仅作用于个人专属助手，不自动渗入团队经验或项目要求。",
+            "支持本地 ONNX / fastembed 向量嵌入与 RapidOCR 文档解析。"
+          ],
+          symbols: ["octop-memory", "KnowledgeRepo", "rapidocr", "fastembed"],
+          upstream: ["api-native-agents", "octop-harness-runtime"], downstream: ["db-dual-engine", "storage-sandbox"]
+        },
+        {
+          id: "octop-control-plane", title: "多模态控制面 (浏览器/桌面/手机/语音)", tag: "Playwright · ADB · TTS/STT", status: "原生底座",
+          summary: "赋予 Agent 操作真实浏览器(CDP/Playwright)、远程桌面流(CUA)、Android ADB 与实时语音(Edge-TTS/腾讯云 ASR)能力。",
+          files: ["octop-bot/src/octop/infra/control/", "octop-bot/src/octop/infra/voice/", "octop-bot/plugins/"],
+          details: [
+            "包含 octop-browser (带空闲超时回收)、桌面流与手机 H.264 投屏控制。",
+            "支持插件市场扩展（内置 6 个示例插件）。"
+          ],
+          symbols: ["octop-browser", "control/desktop", "control/mobile", "VoiceManager", "PluginRegistry"],
+          upstream: ["api-ops-control", "octop-harness-runtime"], downstream: ["storage-sandbox"]
+        }
+      ]
+    },
+    {
+      id: "L5", title: "L5 · 双引擎持久化、存储沙箱与多形态部署层",
+      subtitle: "SQLite WAL / PostgreSQL 双擎 · 37 Repo + 密钥密封 · 多云对象存储与沙箱 · Docker / K8s / fnOS / Electron",
+      barClass: "layer-l5", badgeClass: "b-c5",
+      nodes: [
+        {
+          id: "db-dual-engine", title: "双引擎关系数据库 (v001–v028)", tag: "SQLite WAL · PostgreSQL", status: "已扩展 v28",
+          summary: "28 组成对 SQL 迁移，覆盖用户/多团队/Agent/会话/群聊/交付物/项目要求/经验库，配 37 个强类型 Repo。",
+          files: ["octop-bot/src/octop/infra/db/migrations/027_ai_team_org.sql", "octop-bot/src/octop/infra/db/migrations/028_ai_team_fusion.sql", "octop-bot/src/octop/infra/db/pool.py", "octop-bot/src/octop/infra/db/repos/"],
+          details: [
+            "本地/桌面端用 SQLite WAL (.octop_runtime/octop.db)；生产集群无缝切换 PostgreSQL。",
+            "SealedProviderRepo / SealedBackendRepo / SealedVoiceProviderRepo 透明加密敏感凭据。",
+            "v27 新增 5 张智能组织核心表；v28 新增 group_kind / user_group_id / pipeline_roles_json / 邀请绑团队。"
+          ],
+          symbols: ["DatabasePool", "run_migrations()", "RepoBundle (37)", "027_ai_team_org", "028_ai_team_fusion"],
+          upstream: ["ai-team-engine", "bot-groups-engine", "octop-server", "api-auth-rbac", "octop-memory-rag", "octop-gateway-runtime"], downstream: []
+        },
+        {
+          id: "storage-sandbox", title: "工作区存储后端 & 沙箱执行环境", tag: "Local · S3/TOS · OpenSandbox", status: "原生底座",
+          summary: "为每个 Agent 与群聊提供隔离工作区文件、浏览器 Profile、对象存储对接与 Docker/bwrap 沙箱。",
+          files: ["octop-bot/src/octop/infra/backend/", "octop-bot/.octop_runtime/", "octop-bot/src/octop/infra/backup/"],
+          details: [
+            "支持本地文件系统、火山引擎 TOS、S3 对象存储与 Docker/OpenSandbox 隔离执行环境。",
+            ".octop_runtime/ 保存各 Agent 的 SOUL.md / IDENTITY.md、browser-profiles、logs 与 tool_guard 策略。"
+          ],
+          symbols: ["resolve_backend.py", "tos_backend.py", "opensandbox_deps.py", "workspace_archive.py"],
+          upstream: ["ai-team-engine", "octop-harness-runtime", "octop-memory-rag", "octop-control-plane"], downstream: []
+        },
+        {
+          id: "deploy-targets", title: "多形态交付与运维部署体系", tag: "Docker · K8s · fnOS · CI", status: "原生底座",
+          summary: "支持单机 Docker Compose、Postgres/Cluster 集群、Kubernetes Helm Chart、飞牛 fnOS FPK 与 GitHub Actions 全链路发版。",
+          files: ["octop-bot/deploy/docker/", "octop-bot/deploy/helm/", "octop-bot/deploy/k8s/", "octop-bot/fnos/", "octop-bot/.github/workflows/"],
+          details: [
+            "提供 docker-compose.{yml,postgres,cluster,mobile,cn}.yml 5 种编排模板。",
+            "支持 GitHub Actions 自动构建 CI、CodeQL 安全扫描、Docker 多架构镜像、Helm Chart、fnOS FPK 与 Electron 安装包。"
+          ],
+          symbols: ["docker-compose.cluster.yml", "deploy/helm/octop", "fnos-build-fpk.yml", "octop-desktop.yml"],
+          upstream: ["octop-server"], downstream: []
+        }
+      ]
+    }
+  ];
+
+  const NODE_MAP = {};
+  LAYERS.forEach(l => l.nodes.forEach(n => { NODE_MAP[n.id] = { ...n, layerId: l.id, layerTitle: l.title }; }));
+
+  const FLOWS = [
+    { id: "all", label: "全部模块", nodes: [], steps: [] },
+    {
+      id: "task-pipeline", label: "🚀 路径1: 新建任务 & 1~N 角色交付流",
+      nodes: ["web-spa", "octopbot-shell", "ai-team-workspace", "team-role-modals", "fastapi-gateway", "api-ai-team", "ai-team-engine", "db-dual-engine"],
+      steps: [
+        "1. 用户在 AiTeamWorkspace 打开 NewTaskModal，自选 1~N 个自定义角色（过滤掉 is_private_bot）并填写目标/附件/预算上限。",
+        "2. 前端发起 POST /api/octop-bot/ai-team/tasks（携带 JWT），经 setup_lockdown → jwt_auth 验权后路由至 bot_ai_team.py。",
+        "3. ai_team.py 校验同团队与角色权限，写入 bot_groups (group_kind='task', user_group_id, pipeline_roles_json)。",
+        "4. 按 4 级 LLM 解析链依次执行各角色阶段（若缺关键目标进 need_info），产出 v1 写入 deliverable_versions (SHA256) 与 bot_group_messages，推进至 awaiting_human。"
+      ]
+    },
+    {
+      id: "citation-tier2", label: "🔍 路径2: 公开对话 → 确认要求 → #M-xxx 溯源告警",
+      nodes: ["web-spa", "octopbot-shell", "botchat-embed", "team-role-modals", "fastapi-gateway", "api-native-agents", "api-ai-team", "ai-team-engine", "db-dual-engine"],
+      steps: [
+        "1. 成员 A 在「我的 AI」通过原生 BotChat 对话（透传整型 msg_pk），将会话设为 visibility='public' 并绑定 project_id。",
+        "2. 成员 A 点击真人消息底部的「✓ 确认为项目要求」插槽 → POST /requirements → 写入 project_requirements (Tier-2)。",
+        "3. 成员 B 的任务引用 #M-xxx → 写入 bot_group_citations + group_requirement_bindings；点击引用卡打开 520px 溯源抽屉（旁观者强制只读）。",
+        "4. 若成员 A 修订或撤回要求（PATCH /requirements/{req_id}），ai_team.py 自动向所有同团队非 approved 在途任务推送 system:req_alert 并置 stale_alerted=1。"
+      ]
+    },
+    {
+      id: "reject-exp", label: "🧠 路径3: 退回修订 → 双熔断 / 8字段经验闭环",
+      nodes: ["ai-team-workspace", "team-role-modals", "fastapi-gateway", "api-ai-team", "ai-team-engine", "db-dual-engine"],
+      steps: [
+        "1. 任务负责人（仅 owner，非负责人 403）点击「退回修改」→ POST /groups/{id}/deliverables/{v}/reject。",
+        "2. ai_team.py 先校验双熔断（revision_count < 2 且 budget_used < budget_limit）；触顶则置 pipeline_stage='halted' 转人工接管。",
+        "3. 未熔断时自动修订生成 v2（旧 approved 置 superseded），并调用 extract_experience_candidate() 生成 status='candidate' 的 8 字段经验。",
+        "4. 负责人经审核发布（POST /experiences/{exp_id}/publish）后进入生效池，后续任务执行记录快照至 experiences_json。"
+      ]
+    },
+    {
+      id: "native-chat", label: "💬 路径4: 原生单 Bot (WS) & 自由多 Bot 群",
+      nodes: ["web-spa", "electron-desktop", "im-channels", "octopbot-shell", "botchat-embed", "grouproom-embed", "fastapi-gateway", "api-bot-workspace", "api-native-agents", "octop-server", "bot-groups-engine", "octop-gateway-runtime", "octop-harness-runtime", "octop-memory-rag", "db-dual-engine"],
+      steps: [
+        "1. URL /octop-bot/bots/:agentId/:threadId 进入「我的 AI」原生 BotChat，经 chatStore WS 直连 Gateway → AgentManager → octop-harness (LangGraph)。",
+        "2. URL /octop-bot/groups/:groupId 若 group_kind='chat' 则渲染原生 GroupRoom，走 bot_groups/turns.py 租约锁 + 0.5s 草稿轮询。",
+        "3. 外部飞书/钉钉/Telegram 消息经 GroupImRouter 进入同一多 Bot 协作体系，共享 octop-memory 与工具沙箱。"
+      ]
+    },
+    {
+      id: "security-rbac", label: "🔐 路径5: 鉴权、多团队物理隔离与 RBAC 门控",
+      nodes: ["web-spa", "electron-desktop", "octopbot-shell", "toolbox-native-pages", "fastapi-gateway", "api-auth-rbac", "api-ai-team", "ai-team-engine", "db-dual-engine"],
+      steps: [
+        "1. 请求经 setup_lockdown → jwt_auth 解析 Bearer JWT（支持 MFA / OIDC / OAuth / LDAP）注入当前用户。",
+        "2. 数据隔离：same_team_user_ids(db, user_id, team_id) 仅返回用户所属且启用态的单个团队成员，SQL 层物理隔离。",
+        "3. 权限三重锁：前端工具箱按 userCan/navAllowed/canAccessPath + isBotOnlyDesktop() 过滤；后端 is_private_bot 禁入共享任务；验收与确认强制 owner 校验 (403)。"
+      ]
+    }
+  ];
+
+  // TAB 1 STATE & RENDER
+  let activeFlowId = "all";
+  let selectedNodeId = "ai-team-engine";
+  let searchQuery = "";
+
+  function matchesSearch(text) {
+    if (!searchQuery) return true;
+    return text.toLowerCase().includes(searchQuery.toLowerCase());
+  }
+  function nodeMatchesSearch(n) {
+    if (!searchQuery) return true;
+    return matchesSearch([n.title, n.tag, n.summary, ...(n.files || []), ...(n.symbols || []), ...(n.details || [])].join(" "));
+  }
+
+  function renderFlowButtons() {
+    const wrap = document.getElementById("flowButtons");
+    wrap.innerHTML = FLOWS.map(f => `<button data-flow="${f.id}" class="btn btn-flow ${f.id === activeFlowId ? "active" : ""}">${f.label}</button>`).join("");
+    wrap.querySelectorAll("button").forEach(btn => {
+      btn.addEventListener("click", () => {
+        activeFlowId = btn.dataset.flow;
+        const flow = FLOWS.find(x => x.id === activeFlowId);
+        if (flow && flow.nodes.length && !flow.nodes.includes(selectedNodeId)) {
+          selectedNodeId = flow.nodes[flow.nodes.length - 2] || flow.nodes[0];
+        }
+        renderFlowButtons();
+        renderArchLayers();
+        renderInspector();
+      });
+    });
+
+    const flow = FLOWS.find(x => x.id === activeFlowId);
+    const nar = document.getElementById("flowNarrative");
+    const countEl = document.getElementById("flowStepCount");
+    if (flow && flow.steps.length) {
+      countEl.textContent = `高亮路径：涉及 ${flow.nodes.length} 个核心模块 · ${flow.steps.length} 个执行阶段`;
+      nar.classList.add("show");
+      nar.innerHTML = `
+        <div style="font-size:12px;font-weight:700;color:var(--c1);margin-bottom:8px;">链路执行时序说明：</div>
+        <div class="grid-2" style="font-size:12px;">
+          ${flow.steps.map(s => `<div class="card-soft">${s}</div>`).join("")}
+        </div>
+      `;
+    } else {
+      countEl.textContent = "当前展示：全量 5 层架构（24 个核心架构模块）";
+      nar.classList.remove("show");
+    }
+  }
+
+  function renderArchLayers() {
+    const container = document.getElementById("archLayersContainer");
+    const flow = FLOWS.find(x => x.id === activeFlowId);
+    const hasFlow = flow && flow.nodes.length > 0;
+
+    container.innerHTML = LAYERS.map(layer => {
+      const cardsHtml = layer.nodes.map(node => {
+        const isSel = node.id === selectedNodeId;
+        const inFlow = !hasFlow || flow.nodes.includes(node.id);
+        const dimmed = (hasFlow && !inFlow) || (searchQuery && !nodeMatchesSearch(node));
+        const flowHit = hasFlow && inFlow && !isSel;
+        const stCls = node.status.includes("融合") ? "b-c1" : node.status.includes("扩展") ? "b-c2" : node.status.includes("沙箱") ? "b-warn" : "b-ok";
+        return `
+          <div data-node="${node.id}" class="arch-node ${isSel ? "selected" : ""} ${flowHit ? "flow-hit" : ""} ${dimmed ? "dimmed" : ""}">
+            <div>
+              <div class="node-head">
+                <div class="node-title">${node.title}</div>
+                <span class="badge badge-sq ${stCls}">${node.status}</span>
+              </div>
+              <div class="node-tag mono">${node.tag}</div>
+              <div class="node-desc">${node.summary}</div>
+            </div>
+            <div class="node-foot">
+              <span class="truncate mono">${node.files[0].replace("octop-bot/", "")}</span>
+              <span style="color:var(--link);flex-shrink:0;">详情 →</span>
+            </div>
+          </div>
+        `;
+      }).join("");
+
+      return `
+        <div class="card layer-box ${layer.barClass}">
+          <div class="layer-head">
+            <div>
+              <div class="layer-title">${layer.title}</div>
+              <div class="layer-sub">${layer.subtitle}</div>
+            </div>
+            <span class="badge ${layer.badgeClass} mono">${layer.nodes.length} 模块</span>
+          </div>
+          <div class="nodes-grid">${cardsHtml}</div>
+        </div>
+      `;
+    }).join("");
+
+    container.querySelectorAll("[data-node]").forEach(el => {
+      el.addEventListener("click", () => {
+        selectedNodeId = el.dataset.node;
+        renderArchLayers();
+        renderInspector();
+      });
+    });
+  }
+
+  function renderInspector() {
+    const node = NODE_MAP[selectedNodeId];
+    if (!node) return;
+    document.getElementById("inspectorBadge").textContent = `${node.layerId} · ${node.status}`;
+
+    const renderLinkChips = (ids, emptyText) => {
+      if (!ids || !ids.length) return `<span style="font-size:12px;color:var(--muted);">${emptyText}</span>`;
+      return `<div class="chip-wrap">${ids.map(id => {
+        const target = NODE_MAP[id];
+        return target ? `<button data-jump-node="${id}" class="chip chip-link">${target.title}</button>` : "";
+      }).join("")}</div>`;
+    };
+
+    const body = document.getElementById("inspectorBody");
+    body.innerHTML = `
+      <div>
+        <div style="font-size:12px;color:var(--muted);">${node.layerTitle}</div>
+        <h3 style="font-size:16px;font-weight:700;margin-top:2px;">${node.title}</h3>
+        <div class="mono" style="font-size:12px;margin-top:4px;">${node.tag}</div>
+        <p style="font-size:12px;margin-top:8px;">${node.summary}</p>
+      </div>
+      <div>
+        <div class="sec-label">核心职责与设计要点</div>
+        <div class="stack-2" style="font-size:12px;">
+          ${node.details.map(d => `<div class="card-soft">• ${d}</div>`).join("")}
+        </div>
+      </div>
+      <div>
+        <div class="sec-label">关键代码路径（工作区实测）</div>
+        <div class="stack-2">
+          ${node.files.map(f => `<div class="card-soft mono" style="font-size:12px;word-break:break-all;">${f}</div>`).join("")}
+        </div>
+      </div>
+      <div>
+        <div class="sec-label">关键类 / 函数 / 路由符号</div>
+        <div class="chip-wrap">${node.symbols.map(s => `<span class="chip mono">${s}</span>`).join("")}</div>
+      </div>
+      <div class="stack-3" style="padding-top:10px;border-top:1px solid var(--border-soft);">
+        <div>
+          <div class="sec-label">⬆️ 上游调用方（点击跳转）</div>
+          ${renderLinkChips(node.upstream, "外部用户 / 顶层入口")}
+        </div>
+        <div>
+          <div class="sec-label">⬇️ 下游依赖（点击跳转）</div>
+          ${renderLinkChips(node.downstream, "底层持久化 / 基础设施终点")}
+        </div>
+      </div>
+    `;
+
+    body.querySelectorAll("[data-jump-node]").forEach(btn => {
+      btn.addEventListener("click", () => {
+        selectedNodeId = btn.dataset.jumpNode;
+        renderArchLayers();
+        renderInspector();
+      });
+    });
+  }
+
+  // 2. TAB 2: SIMULATOR
+  const SM_NODES = [
+    { id: "planning", label: "planning", ui: "进行中", x: 20, y: 42, w: 125, h: 60 },
+    { id: "need_info", label: "need_info", ui: "待补充", x: 20, y: 170, w: 130, h: 56 },
+    { id: "executing", label: "executing", ui: "进行中", x: 205, y: 42, w: 125, h: 60 },
+    { id: "checking", label: "checking", ui: "进行中", x: 390, y: 42, w: 125, h: 60 },
+    { id: "awaiting_human", label: "awaiting_human", ui: "待测试", x: 575, y: 42, w: 135, h: 60 },
+    { id: "approved", label: "approved", ui: "已完成", x: 755, y: 42, w: 92, h: 60 },
+    { id: "halted", label: "halted", ui: "已熔断", x: 465, y: 170, w: 130, h: 56 }
+  ];
+  let simState = {};
+
+  function resetSimState() {
+    simState = {
+      stage: "planning", uiStatus: "待启动", budgetCents: 0, budgetLimitCents: 2500,
+      revisionCount: 0, maxRevisions: 2, reqConfirmed: false, reqVersion: 1, reqAlerted: false,
+      versions: [], expCandidate: null,
+      logs: [{ time: "10:00", tag: "INIT", tone: "c1", text: "工作区已初始化（团队：通用 AI 团队 · 小李[负责人] / 小张 · 预算上限 ¥25.0 · 最多自动修订 2 轮）。点击上方 ①~⑤ 按钮演练完整闭环。" }]
+    };
+    renderSim();
+  }
+
+  function runSimAction(action) {
+    if (action === "step1") {
+      simState.reqConfirmed = true; simState.reqVersion = 1; simState.reqAlerted = false;
+      simState.logs.unshift({ time: "10:02", tag: "POST /requirements", tone: "ok", text: "小张在「我的 AI」将真人消息 #M-402 确认为 Tier-2 已确认项目要求（REQ-1 v1），会话自动置 public；AI 回复保留「AI 建议 · 非约束」。" });
+    } else if (action === "step2") {
+      simState.stage = "awaiting_human"; simState.uiStatus = "待测试"; simState.budgetCents = Math.max(simState.budgetCents, 620);
+      simState.versions = [{ v: 1, status: "pending", hash: "a7f3c91e", note: "1~N 角色产出初版 · 引用 #M-402 · 应用经验 #E-12 v1" }];
+      simState.logs.unshift({ time: "10:06", tag: "POST /tasks", tone: "c1", text: "小李发起任务，写入 bot_groups (group_kind='task')，绑定 #M-402 与生效经验 #E-12 v1，产出 v1 (SHA256: a7f3c91e) 进入 awaiting_human（待测试）。" });
+    } else if (action === "step3") {
+      if (!simState.versions.length) runSimAction("step2");
+      if (simState.revisionCount >= simState.maxRevisions || simState.budgetCents >= simState.budgetLimitCents) { runSimAction("halt"); return; }
+      simState.revisionCount += 1; simState.budgetCents = Math.min(simState.budgetLimitCents, simState.budgetCents + 540);
+      simState.versions.forEach(item => { if (item.status === "pending" || item.status === "approved") item.status = item.status === "approved" ? "superseded" : "rejected"; });
+      const nextV = simState.versions.length + 1;
+      simState.versions.unshift({ v: nextV, status: "pending", hash: nextV === 2 ? "9e41b02d" : "c3d82f11", note: `退回自动修订 (${simState.revisionCount}/2) · 补全 6 项离线验收条件` });
+      simState.stage = "awaiting_human"; simState.uiStatus = "待测试";
+      simState.expCandidate = { id: "E-13", status: "candidate", version: 1, title: "客户正式需求文档必须补全离线异常与回滚验收清单" };
+      simState.logs.unshift({ time: "10:12", tag: `POST /deliverables/v${nextV-1}/reject`, tone: "warn", text: `小李退回 v${nextV-1} → 自动修订生成 v${nextV}（旧版标 rejected/superseded）→ 提炼 8 字段候选经验 #E-13 (status='candidate'，审核前绝不生效)。` });
+    } else if (action === "step4") {
+      simState.reqConfirmed = true; simState.reqVersion += 1; simState.reqAlerted = true;
+      simState.logs.unshift({ time: "10:15", tag: "PATCH /requirements/REQ-1", tone: "warn", text: `小张将原要求 #M-402 修订为 v${simState.reqVersion} → 后端扫描 group_requirement_bindings，向所有非 approved 在途任务推送 system:req_alert 并置 stale_alerted=1。` });
+    } else if (action === "step5") {
+      if (!simState.versions.length) runSimAction("step2");
+      const latest = simState.versions[0]; latest.status = "approved";
+      simState.stage = "approved"; simState.uiStatus = "已完成";
+      if (simState.expCandidate) simState.expCandidate.status = "published";
+      else simState.expCandidate = { id: "E-13", status: "published", version: 1, title: "客户正式需求文档必须补全离线异常与回滚验收清单" };
+      simState.logs.unshift({ time: "10:20", tag: "POST /approve & /publish", tone: "ok", text: `小李通过 human_only 权限校验锁定交付物 v${latest.v}（pipeline_stage='approved'），并审核发布 #E-13 v1 进入团队生效经验池。` });
+    } else if (action === "halt") {
+      simState.stage = "halted"; simState.uiStatus = "已熔断"; simState.revisionCount = 2; simState.budgetCents = 2500;
+      simState.logs.unshift({ time: "10:25", tag: "CIRCUIT BREAKER → HALTED", tone: "err", text: "触发双熔断保护（revision_count=2/2 或预算 ¥25.0/¥25.0）：停止 AI 自动修订，保留已有版本，切换为「人工接管 · 验收当前版」。" });
+    }
+    renderSim();
+  }
+
+  function renderSim() {
+    document.getElementById("smNodes").innerHTML = SM_NODES.map(n => {
+      const isCur = simState.stage === n.id;
+      const stroke = isCur ? (n.id === "halted" ? "var(--err)" : n.id === "approved" ? "var(--ok)" : "var(--primary)") : "var(--border)";
+      const fill = isCur ? `color-mix(in srgb, ${stroke} 16%, var(--surface))` : "var(--surface)";
+      return `
+        <g>
+          <rect x="${n.x}" y="${n.y}" width="${n.w}" height="${n.h}" rx="12" fill="${fill}" stroke="${stroke}" stroke-width="${isCur ? 2.5 : 1.5}" />
+          ${isCur ? `<circle cx="${n.x + n.w - 12}" cy="${n.y + 12}" r="4.5" fill="${stroke}" />` : ""}
+          <text x="${n.x + n.w/2}" y="${n.y + 26}" text-anchor="middle" font-size="12" font-weight="700" fill="var(--fg)" font-family="monospace">${n.label}</text>
+          <text x="${n.x + n.w/2}" y="${n.y + 45}" text-anchor="middle" font-size="12" fill="var(--muted)">UI: ${n.ui}</text>
+        </g>
+      `;
+    }).join("");
+
+    const pct = Math.min(100, Math.round((simState.budgetCents / simState.budgetLimitCents) * 100));
+    const barColor = pct >= 90 ? "var(--err)" : pct >= 70 ? "var(--warn)" : "var(--c1)";
+    const sb = document.getElementById("simStageLabel");
+    sb.textContent = `${simState.uiStatus} (${simState.stage})`;
+    sb.className = "badge " + (simState.stage === "approved" ? "b-ok" : simState.stage === "halted" ? "b-err" : simState.stage === "awaiting_human" ? "b-warn" : "b-c1");
+    document.getElementById("simBudgetText").textContent = `¥${(simState.budgetCents/100).toFixed(1)} / ¥${(simState.budgetLimitCents/100).toFixed(1)} (${pct}%)`;
+    const bar = document.getElementById("simBudgetBar");
+    bar.style.width = `${pct}%`; bar.style.background = barColor;
+    document.getElementById("simRevText").textContent = `${simState.revisionCount} / ${simState.maxRevisions} 轮`;
+
+    document.getElementById("simVerBadge").textContent = simState.versions.length ? `当前 v${simState.versions[0].v}` : "无版本";
+    document.getElementById("simVersionsList").innerHTML = simState.versions.length
+      ? simState.versions.map(v => {
+          const cls = v.status === "approved" ? "b-ok" : v.status === "rejected" ? "b-err" : v.status === "superseded" ? "b-warn" : "b-c1";
+          return `<div style="padding:8px;border-radius:8px;background:var(--surface);border:1px solid var(--border-soft);"><div style="display:flex;justify-content:space-between;"><strong class="mono">v${v.v} <span style="font-weight:400;color:var(--muted);">#${v.hash}</span></strong><span class="badge badge-sq ${cls}">${v.status}</span></div><div style="color:var(--muted);margin-top:4px;">${v.note}</div></div>`;
+        }).join("")
+      : `<div style="color:var(--muted);">尚未生成交付物，请点击步骤 ②</div>`;
+
+    const kItems = [
+      `<div style="padding:8px;border-radius:8px;background:var(--surface);border:1px solid var(--border-soft);display:flex;justify-content:space-between;align-items:center;gap:6px;"><span>#M-402 项目要求</span><span class="badge badge-sq ${simState.reqConfirmed ? (simState.reqAlerted ? "b-warn" : "b-ok") : ""}">${simState.reqConfirmed ? (simState.reqAlerted ? `⚠ 已修订 v${simState.reqVersion}` : `Tier-2 有效 v${simState.reqVersion}`) : "待确认"}</span></div>`
+    ];
+    if (simState.reqAlerted) kItems.push(`<div class="badge badge-sq b-warn" style="width:100%;padding:6px 8px;white-space:normal;">🔔 system:req_alert 已推送至在途任务（stale_alerted=1）</div>`);
+    if (simState.expCandidate) {
+      const e = simState.expCandidate;
+      kItems.push(`<div style="padding:8px;border-radius:8px;background:var(--surface);border:1px solid var(--border-soft);"><div style="display:flex;justify-content:space-between;"><strong>经验 #${e.id} v${e.version}</strong><span class="badge badge-sq ${e.status === "published" ? "b-ok" : "b-c2"}">${e.status === "published" ? "已发布生效" : "待审核候选"}</span></div><div style="color:var(--muted);margin-top:4px;">${e.title}</div></div>`);
+    } else {
+      kItems.push(`<div style="padding:8px;border-radius:8px;background:var(--surface);border:1px solid var(--border-soft);color:var(--muted);">生效库已有：#E-12 v1（点击 ③ 提炼候选 #E-13）</div>`);
+    }
+    document.getElementById("simKnowledgeList").innerHTML = kItems.join("");
+
+    document.getElementById("simEventLog").innerHTML = simState.logs.map(l => {
+      const cls = l.tone === "ok" ? "b-ok" : l.tone === "warn" ? "b-warn" : l.tone === "err" ? "b-err" : "b-c1";
+      return `<div class="card-soft stack-2"><div style="display:flex;justify-content:space-between;gap:6px;"><span class="badge badge-sq mono ${cls}">${l.tag}</span><span class="mono" style="color:var(--muted);">${l.time}</span></div><p>${l.text}</p></div>`;
+    }).join("");
+  }
+
+  document.querySelectorAll("[data-sim]").forEach(b => b.addEventListener("click", () => runSimAction(b.dataset.sim)));
+  document.getElementById("simResetBtn").addEventListener("click", resetSimState);
+
+  // 3. TAB 3: FRONTEND ANATOMY
+  const FE_VIEWS = [
+    { id: "task-detail", label: "任务工作台 · 三栏详情", stage: "● 待测试 · v2" },
+    { id: "task-board", label: "任务工作台 · 组织看板 (Plan C)", stage: "📊 组织总览看板" },
+    { id: "myai", label: "我的 AI (原生 BotChat)", stage: "💬 个人专属助手 · WS" },
+    { id: "team", label: "团队对话 (只读公开)", stage: "🌐 团队公开检索" },
+    { id: "exp", label: "团队经验 (8字段治理)", stage: "✦ 团队经验库" },
+    { id: "chatRoom", label: "自由多 Bot 群 (GroupRoom)", stage: "🤖 group_kind='chat'" }
+  ];
+  const WF_ZONES = {
+    topbar: {
+      title: "顶部轻状态栏 (max-width: 1880px)",
+      component: "AiTeamWorkspace.tsx + TeamAndRoleModals.tsx + DirectorySearch.tsx",
+      apis: ["GET /ai-team/my-teams", "GET /ai-team/roles", "POST /user-groups", "POST /users/invites"],
+      rbac: "团队切换全员可用；创建团队需 userCan('user_groups')；邀请码需 userCan('users')；角色库编辑需 navAllowed('experts')",
+      notes: ["<=1140px 自动隐藏 #stagePill 并将「角色与提示词库」收折为图标胶囊。", "Cmd/Ctrl+K 唤起原生 DirectorySearch，跨任务/自由群/Bot/历史对话一键直达。"]
+    },
+    leftbar: {
+      title: "左栏：组织导航 · 单行任务流 · 🧰 Bot 工具箱 (284px)",
+      component: "AiTeamWorkspace.tsx (移动端降级 Antd Drawer)",
+      apis: ["GET /ai-team/overview?team_id=&group_id=", "POST /ai-team/tasks"],
+      rbac: "🧰 Bot 工具箱 6 大分组严格按 userCan / navAllowed / canAccessPath + isBotOnlyDesktop() 过滤",
+      notes: ["2×2 核心导航：任务工作台、我的 AI、团队对话、团队经验。", "任务流仅显示 group_kind='task'，严格单行「选中竖条 + 任务名 + 5态徽章」。", "底栏收敛：AI 预算进度条 + 关联依据快捷跳转 + 🧰 Bot 工具箱抽屉。"]
+    },
+    midTask: {
+      title: "中栏：智能组织协同流 + 实时进度板 + 4 群工具",
+      component: "AiTeamWorkspace.tsx + GroupFiles / GroupMemory / GroupChannels / GroupForms + ReferenceDialog",
+      apis: ["POST /ai-team/groups/{id}/messages", "POST /ai-team/groups/{id}/citations", "GET /octop-bot/groups/{id}/files|memory"],
+      rbac: "同团队成员放行任务群文件与记忆；外部渠道图标按 userCan('channels') 门控；群设置仅 owner",
+      notes: ["动态读取 group.pipeline_roles 渲染单行步进条与 4 场景实时进度板。", "#M-xxx 引用卡挂载首个正文产出阶段消息下方，不写死 ai-executor。", "底部支持「+ 引用团队对话」与原生跨 Bot 引用双轨并存。"]
+    },
+    rightReview: {
+      title: "右栏：交付物审阅 (可折叠/拖拽) + 520px 溯源抽屉",
+      component: "AiTeamWorkspace.tsx + CitationProvenanceDrawer",
+      apis: ["POST /deliverables/{v}/approve", "POST /deliverables/{v}/reject", "GET /citations/{msg_pk}/context"],
+      rbac: "human_only 强锁：仅任务 owner 可批准/退回（非负责人显示 🔒 且后端返 403）",
+      notes: ["Alt+]/Ctrl+\\ 折叠、42px 折叠条、340px~62% 拖拽调宽与双击还原。", "3 页签：交付物正文（行级 Diff + SHA256 + 导出 .md）、经验与审计、关联依据。", "已批准态支持「退回重修」；熔断态切换「人工接管 · 验收 vX」。"]
+    },
+    boardMain: {
+      title: "组织任务总览看板 (Plan C Board)",
+      component: "AiTeamWorkspace.tsx (taskSubView === 'board')",
+      apis: ["GET /ai-team/overview?team_id="],
+      rbac: "仅展示当前激活 team_id 下的 group_kind='task' 交付物任务",
+      notes: ["按 5 态筛选全局团队任务进展、负责人、角色管线与预算占用。", "点击任务卡片切入 taskSubView='detail' 三栏详情视图。"]
+    },
+    myaiMain: {
+      title: "「我的 AI」：原生 Bot 目录 + 直接挂载原生 BotChat",
+      component: "OctopBot/index.tsx + BotChat.tsx (ChatPage + Tier-2 插槽)",
+      apis: ["WS /api/agents/{aid}/chat/ws", "PATCH /ai-team/threads/{tid}/visibility", "POST /ai-team/requirements"],
+      rbac: "仅线程 owner 可切换 public/private 与点击「✓ 确认为项目要求」",
+      notes: ["左侧复用原生 Bot 目录、SectionEditor (409 乐观锁)、右键菜单与「+ 新建自由群聊」。", "右侧直接挂载原生 BotChat，完整保留斜杠命令、HITL、轨迹、语音与侧边快照。", "消息底部注入插槽利用透传 msg_pk 一键升格 Tier-2 项目要求。"]
+    },
+    teamMain: {
+      title: "「团队对话」：同团队公开工作对话只读目录",
+      component: "AiTeamWorkspace.tsx + CitationProvenanceDrawer",
+      apis: ["GET /ai-team/public-threads?project_id=&q=&team_id=", "GET /ai-team/citations/{msg_pk}/context"],
+      rbac: "跨团队物理隔离；同团队旁观者强制只读（无发言框、不可代确认）",
+      notes: ["项目筛选 + 180ms 防抖关键词搜索；区分「已确认项目要求」「AI 建议 · 非约束」「真人记录」。", "原确认人可在抽屉直接修订或撤回要求并告警在途任务。"]
+    },
+    expMain: {
+      title: "「团队经验」：4 态筛选 + 8 字段经验治理库",
+      component: "AiTeamWorkspace.tsx + ExperienceEditModal",
+      apis: ["POST /ai-team/experiences/{exp_id}/publish", "POST /ai-team/experiences/{exp_id}/disable"],
+      rbac: "按 team_id 隔离；candidate 审核前绝不进入任务匹配池",
+      notes: ["全部 / 待审核 / 已发布生效 / 已停用 4 态筛选，完整治理 8 字段。", "仅已 published 再编辑发布时 version+1，首发与重启用不升版本。"]
+    },
+    chatRoomMain: {
+      title: "自由多 Bot 群聊 (group_kind='chat')",
+      component: "OctopBot/GroupRoom.tsx (由 OctopBot/index.tsx 注入)",
+      apis: ["GET/POST /api/octop-bot/groups/{group_id}/*", "GET /api/octop-bot/groups/{group_id}/drafts"],
+      rbac: "原生多 Bot 群聊 100% 完整保留，无交付物右栏",
+      notes: ["/octop-bot/groups/:groupId 按 group_kind 分流：'chat' 进此宽视图；'task' 进智能组织三栏。", "保留 Goal、群文件、群记忆、外部渠道绑定、跨 Bot 引用与 0.5s 草稿轮询。"]
+    }
+  };
+  const FE_RISKS = [
+    { num: "01", title: "早返回切断弹窗与深链", fix: "移除 aiTeamMode 早返回，OctopBot/index.tsx 统一解析 URL 并常驻挂载全部原生弹窗与快捷键。" },
+    { num: "02", title: "BotChat 缺 msg_pk 与确认槽", fix: "chat/history 与 streamEnd 透传整型 msg_pk；Chat/ 新增 renderMessageFooter & Badge 插槽。" },
+    { num: "03", title: "chatStore WS 与群聊冲突", fix: "切离「我的 AI」时显式 setFocusedChatSession(null)，群聊草稿统一走 GroupRoomDraft 保活。" },
+    { num: "04", title: "AgentContext 请求头撕裂", fix: "角色/Bot 变更后静默强刷 AgentContext.refresh()；任务接口以路径 group_id 为准。" },
+    { num: "05", title: "Electron 独立端断链", fix: "保留 botShortcut、首次 BOT_GUIDE 跳转与 BotClientSetupRoute；工具箱按端型自动过滤。" },
+    { num: "06", title: "PWA / 移动端三栏溢出", fix: "100dvh 零外层滚动；<=920px 右栏降级浮层抽屉，移动端左栏降级 Antd Drawer。" },
+    { num: "07", title: "全局 CSS 污染与暗色冲突", fix: "重构为 AiTeamWorkspace.module.less 映射双主题令牌；Toast z-index>=1120 高于 Modal。" }
+  ];
+
+  let activeFeView = "task-detail";
+  let activeWfZone = "midTask";
+
+  function renderFeSection() {
+    const bw = document.getElementById("feViewButtons");
+    bw.innerHTML = FE_VIEWS.map(v => `<button data-fev="${v.id}" class="btn btn-flow ${v.id === activeFeView ? "active" : ""}">${v.label}</button>`).join("");
+    bw.querySelectorAll("button").forEach(b => b.addEventListener("click", () => {
+      activeFeView = b.dataset.fev;
+      activeWfZone = activeFeView === "task-detail" ? "midTask" : activeFeView === "task-board" ? "boardMain" : activeFeView === "myai" ? "myaiMain" : activeFeView === "team" ? "teamMain" : activeFeView === "exp" ? "expMain" : "chatRoomMain";
+      renderFeSection();
+    }));
+
+    document.getElementById("wfStagePill").textContent = FE_VIEWS.find(v => v.id === activeFeView).stage;
+
+    const leftHtml = `
+      <div data-zone="leftbar" class="wf-zone col-3 ${activeWfZone === "leftbar" ? "selected" : ""}" style="display:flex;flex-direction:column;justify-content:space-between;gap:8px;font-size:12px;">
+        <div class="stack-2">
+          <div style="display:flex;justify-content:space-between;align-items:center;"><strong>小李 · 负责人</strong><span class="badge badge-sq b-c1">+ 新建任务</span></div>
+          <div class="grid-2" style="gap:6px;">
+            <div class="card-soft" style="padding:5px 7px;${activeFeView.startsWith("task") ? "border-color:var(--c1);color:var(--c1);font-weight:600;" : ""}">● 任务工作台(3)</div>
+            <div class="card-soft" style="padding:5px 7px;${activeFeView === "myai" ? "border-color:var(--c2);color:var(--c2);font-weight:600;" : ""}">● 我的 AI(4)</div>
+            <div class="card-soft" style="padding:5px 7px;${activeFeView === "team" ? "border-color:var(--ok);color:var(--ok);font-weight:600;" : ""}">● 团队对话(6)</div>
+            <div class="card-soft" style="padding:5px 7px;${activeFeView === "exp" ? "border-color:var(--warn);color:var(--warn);font-weight:600;" : ""}">● 团队经验(1)</div>
+          </div>
+          <div style="border-top:1px solid var(--border-soft);padding-top:6px;" class="stack-2">
+            <div style="color:var(--muted);font-weight:600;">团队任务流 (仅 task)</div>
+            <div class="card-soft" style="padding:5px 7px;border-left:3px solid var(--primary);display:flex;justify-content:space-between;"><span class="truncate">客户A需求规格书</span><span style="color:var(--warn);">待测试</span></div>
+            <div class="card-soft" style="padding:5px 7px;display:flex;justify-content:space-between;"><span class="truncate">支付网关压测</span><span style="color:var(--c1);">进行中</span></div>
+            <div class="card-soft" style="padding:5px 7px;display:flex;justify-content:space-between;"><span class="truncate">Q4 复盘报告</span><span style="color:var(--ok);">已完成</span></div>
+          </div>
+        </div>
+        <div class="stack-2" style="border-top:1px solid var(--border-soft);padding-top:8px;">
+          <div style="display:flex;justify-content:space-between;color:var(--muted);"><span>AI 预算</span><span class="mono">¥6.2 / ¥25</span></div>
+          <div class="progress-track"><div class="progress-fill" style="width:25%;background:var(--c1);"></div></div>
+          <div style="color:var(--link);">关联依据 2 项 · 查看 ›</div>
+          <div class="card-soft" style="text-align:center;font-weight:600;padding:6px;">🧰 Bot 工具箱 ▾</div>
+        </div>
+      </div>
+    `;
+
+    let rightHtml = "";
+    if (activeFeView === "task-detail") {
+      rightHtml = `
+        <div data-zone="midTask" class="wf-zone col-5 ${activeWfZone === "midTask" ? "selected" : ""}" style="display:flex;flex-direction:column;justify-content:space-between;gap:8px;font-size:12px;">
+          <div class="stack-2">
+            <div style="display:flex;justify-content:space-between;padding-bottom:6px;border-bottom:1px solid var(--border-soft);"><strong>← 客户A需求规格书</strong><span style="color:var(--muted);">[文件][记忆][渠道][设置]</span></div>
+            <div class="card-soft" style="color:var(--muted);">✓ 1.规划AI → ✓ 2.执行AI → ✓ 3.检查AI · v2 → <strong style="color:var(--warn);">● 4.人工验收</strong></div>
+            <div class="card-soft stack-2"><strong>执行 AI · 产出交付物 v2</strong><div class="badge badge-sq b-c1" style="white-space:normal;padding:6px;">🔗 #M-402 小张公开对话（已确认要求 v1 · 点开 520px 溯源抽屉 ↗）</div></div>
+            <div class="badge badge-sq b-warn" style="width:100%;padding:7px;white-space:normal;">⚡ 实时阶段进度板 (.exec-stage-card) / 依据变更告警 / 熔断提示</div>
+          </div>
+          <div class="card-soft" style="display:flex;justify-content:space-between;align-items:center;color:var(--muted);"><span>上传 | @角色 | +引用团队对话 | 跨Bot引用</span><span class="badge badge-sq" style="background:var(--primary);color:var(--primary-fg);border-color:var(--primary);">发送</span></div>
+        </div>
+        <div data-zone="rightReview" class="wf-zone col-4 ${activeWfZone === "rightReview" ? "selected" : ""}" style="display:flex;flex-direction:column;justify-content:space-between;gap:8px;font-size:12px;">
+          <div class="stack-2">
+            <div style="display:flex;justify-content:space-between;padding-bottom:6px;border-bottom:1px solid var(--border-soft);"><strong>交付物 v2 ▾</strong><span style="color:var(--muted);">[导出.md][折叠 Alt+]]</span></div>
+            <div style="display:flex;gap:5px;flex-wrap:wrap;"><span class="badge badge-sq b-c1">交付物正文</span><span class="badge badge-sq">经验与审计(1)</span><span class="badge badge-sq">关联依据(2)</span></div>
+            <div class="card-soft stack-2"><div style="display:flex;justify-content:space-between;"><strong>无框白底 .doc-canvas</strong><span style="color:var(--link);">对比 v1 Diff</span></div><div style="color:var(--muted);">🔗 溯源引用 2 处 · ⚡ 应用经验 #E-12 v1</div><div class="badge badge-sq b-ok" style="white-space:normal;padding:5px;">v2 修订高亮块 (.rev-block) + 内联引用药丸</div></div>
+            <div class="badge badge-sq b-c2" style="width:100%;padding:6px;white-space:normal;">✦ 候选经验 #E-13 待审 · 点击切「经验与审计」发布</div>
+          </div>
+          <div class="stack-2" style="border-top:1px solid var(--border-soft);padding-top:8px;">
+            <div style="color:var(--muted);">🛡️ human_only 仅小李可批准</div>
+            <div class="grid-2" style="gap:6px;"><div class="card-soft" style="text-align:center;padding:5px;">退回修改 (1/2)</div><div style="text-align:center;padding:6px;border-radius:8px;background:var(--primary);color:var(--primary-fg);font-weight:600;">验收通过 v2 ✓</div></div>
+          </div>
+        </div>
+      `;
+    } else if (activeFeView === "task-board") {
+      rightHtml = `
+        <div data-zone="boardMain" class="wf-zone col-9 ${activeWfZone === "boardMain" ? "selected" : ""} stack-3" style="font-size:12px;">
+          <div style="display:flex;justify-content:space-between;padding-bottom:8px;border-bottom:1px solid var(--border-soft);"><strong>组织任务总览看板 (Plan C Board)</strong><span style="color:var(--muted);">筛选：全部 | 进行中 | 待补充 | 待测试 | 已完成 | 已熔断</span></div>
+          <div class="grid-3">
+            <div class="card-soft stack-2"><div style="display:flex;justify-content:space-between;"><strong>客户A需求规格书</strong><span class="badge badge-sq b-warn">待测试</span></div><div style="color:var(--muted);">负责人：小李 · 3 角色 · v2 · ¥6.2/¥25</div></div>
+            <div class="card-soft stack-2"><div style="display:flex;justify-content:space-between;"><strong>支付网关压测方案</strong><span class="badge badge-sq b-c1">进行中</span></div><div style="color:var(--muted);">负责人：小张 · 2 自定义角色 · v1</div></div>
+            <div class="card-soft stack-2"><div style="display:flex;justify-content:space-between;"><strong>Q4 复盘报告</strong><span class="badge badge-sq b-ok">已完成</span></div><div style="color:var(--muted);">负责人：小李 · 已锁定 v2 · 经验已发布</div></div>
+          </div>
+        </div>
+      `;
+    } else if (activeFeView === "myai") {
+      rightHtml = `
+        <div data-zone="myaiMain" class="wf-zone col-9 ${activeWfZone === "myaiMain" ? "selected" : ""}" style="display:grid;grid-template-columns:1fr 2fr;gap:10px;font-size:12px;">
+          <div class="card-soft stack-2"><strong>原生 Bot 目录 &amp; 自定义分区</strong><div style="color:var(--muted);">• Chief / 专属助手 / 共享专家</div><div style="color:var(--muted);">• SectionEditor (409 乐观锁)</div><div style="color:var(--link);">+ 新建 Bot / + 新建自由多Bot群</div></div>
+          <div class="card-soft" style="display:flex;flex-direction:column;justify-content:space-between;gap:8px;">
+            <div style="display:flex;justify-content:space-between;padding-bottom:6px;border-bottom:1px solid var(--border-soft);"><strong>原生 &lt;BotChat /&gt; (WS chatStore)</strong><span class="badge badge-sq b-ok">customer-a · 公开</span></div>
+            <div class="stack-2">
+              <div style="padding:8px;border-radius:8px;background:var(--surface);border:1px solid var(--border-soft);"><div>真人消息 (#M-402 · msg_pk 透传)</div><div style="color:var(--link);font-weight:600;margin-top:4px;">[✓ 确认为项目要求 (renderMessageFooter 插槽)]</div></div>
+              <div style="padding:8px;border-radius:8px;background:var(--surface);border:1px solid var(--border-soft);">专属助手回复 <span class="badge badge-sq b-c2">AI 建议 · 非约束</span></div>
+            </div>
+            <div style="color:var(--muted);border-top:1px solid var(--border-soft);padding-top:6px;">保留：斜杠命令 · HITL · 轨迹 · 语音 · 侧边快照(side) · 本地电脑授权</div>
+          </div>
+        </div>
+      `;
+    } else if (activeFeView === "team") {
+      rightHtml = `
+        <div data-zone="teamMain" class="wf-zone col-9 ${activeWfZone === "teamMain" ? "selected" : ""} stack-3" style="font-size:12px;">
+          <div style="display:flex;justify-content:space-between;padding-bottom:8px;border-bottom:1px solid var(--border-soft);"><strong>团队对话目录（同团队 public 会话 · 旁观只读）</strong><span style="color:var(--muted);">项目筛选 ▼ | 180ms 防抖搜索</span></div>
+          <div class="card-soft stack-2"><div style="display:flex;justify-content:space-between;"><strong>小张 × 专属助手 · customer-a</strong><span class="badge badge-sq b-ok">已确认项目要求 v1</span></div><div style="color:var(--muted);">#M-402 原文摘录 · 点击打开 520px 溯源抽屉（旁观者无发言框 🔒）</div></div>
+        </div>
+      `;
+    } else if (activeFeView === "exp") {
+      rightHtml = `
+        <div data-zone="expMain" class="wf-zone col-9 ${activeWfZone === "expMain" ? "selected" : ""} stack-3" style="font-size:12px;">
+          <div style="display:flex;justify-content:space-between;padding-bottom:8px;border-bottom:1px solid var(--border-soft);"><strong>团队经验库（8 字段结构化治理）</strong><span style="color:var(--muted);">全部 | 待审核(1) | 已发布生效 | 已停用</span></div>
+          <div class="grid-2">
+            <div class="card-soft stack-2"><div style="display:flex;justify-content:space-between;"><strong>#E-13 v1</strong><span class="badge badge-sq b-c2">candidate 待审</span></div><div style="color:var(--muted);">适用条件 / 不适用情况 / 执行动作 / 来源修订</div><div style="color:var(--link);">[编辑适用条件] [审核发布生效]</div></div>
+            <div class="card-soft stack-2"><div style="display:flex;justify-content:space-between;"><strong>#E-12 v1</strong><span class="badge badge-sq b-ok">published 已生效</span></div><div style="color:var(--muted);">再编辑发布时 version+1；停用保留历史快照</div></div>
+          </div>
+        </div>
+      `;
+    } else {
+      rightHtml = `
+        <div data-zone="chatRoomMain" class="wf-zone col-9 ${activeWfZone === "chatRoomMain" ? "selected" : ""} stack-3" style="font-size:12px;">
+          <div style="display:flex;justify-content:space-between;padding-bottom:8px;border-bottom:1px solid var(--border-soft);"><strong>原生 &lt;GroupRoom /&gt;（group_kind='chat' 自由多 Bot 群）</strong><span style="color:var(--muted);">Goal · 群文件 · 群记忆 · 外部渠道 · 群设置</span></div>
+          <div class="card-soft" style="color:var(--muted);">由 /octop-bot/groups/:groupId 自动分流至此宽视图（无交付物右栏），100% 保留原生多 Bot 自由讨论、@mention 调度、bot_group_turns 租约锁与 0.5s 草稿流式更新。</div>
+        </div>
+      `;
+    }
+
+    document.getElementById("wfColumns").innerHTML = leftHtml + rightHtml;
+    document.getElementById("wfTopBar").classList.toggle("selected", activeWfZone === "topbar");
+    document.querySelectorAll("[data-zone]").forEach(el => el.addEventListener("click", (e) => {
+      e.stopPropagation(); activeWfZone = el.dataset.zone; renderFeSection();
+    }));
+
+    const info = WF_ZONES[activeWfZone] || WF_ZONES.midTask;
+    document.getElementById("wfInspector").innerHTML = `
+      <div><strong style="font-size:14px;">${info.title}</strong><div class="mono" style="margin-top:4px;">${info.component}</div></div>
+      <div class="stack-2"><div class="sec-label">调用后端接口</div>${info.apis.map(a => `<div class="card-soft mono">${a}</div>`).join("")}</div>
+      <div class="badge badge-sq b-warn" style="white-space:normal;padding:8px;"><strong>权限 / 隔离门控：</strong>${info.rbac}</div>
+      <div class="stack-2"><div class="sec-label">融合架构关键点</div>${info.notes.map(n => `<div class="card-soft">• ${n}</div>`).join("")}</div>
+    `;
+
+    document.getElementById("riskGrid").innerHTML = FE_RISKS.map(r => `
+      <div class="card-soft stack-2" style="font-size:12px;">
+        <div style="display:flex;align-items:center;gap:6px;"><span class="badge badge-sq b-err mono">${r.num}</span><strong>${r.title}</strong></div>
+        <p style="color:var(--muted);">${r.fix}</p>
+      </div>
+    `).join("");
+  }
+
+  // 4. TAB 4: DATABASE SCHEMA & ER
+  const TABLES = [
+    { name: "users & user_group", mig: "001 + 023", group: "isolation", kind: "base", svgPos: { x: 15, y: 20, w: 130, h: 52 }, desc: "多用户身份与组织团队核心隔离域。", cols: ["users(id PK, username, display_name, role, password_hash)", "user_group(id PK, name, status='enabled'|'disabled')", "user_group_member(group_id FK, user_id FK)", "resource_group_grant(resource_type, resource_id, group_id)"], rules: "same_team_user_ids(db, user_id, team_id) 依赖此组表实现跨团队 SQL 级物理隔离。" },
+    { name: "user_invites", mig: "009 + 028 ALTER", group: "isolation", kind: "altered", svgPos: { x: 15, y: 135, w: 130, h: 52 }, desc: "成员注册邀请码表，v28 扩展团队绑定字段。", cols: ["id, token UNIQUE, created_by, expires_at, used_by", "+ user_group_id TEXT NULL (v28 新增) — 兑换注册自动入组"], rules: "生成邀请码按 userCan('users') 门控；兑换成功后自动写入 user_group_member。" },
+    { name: "threads & thread_messages", mig: "001 + 010 + 027 ALTER", group: "v27v28", kind: "altered", svgPos: { x: 200, y: 20, w: 135, h: 52 }, desc: "个人 AI 会话与消息投影表，v27 扩展项目归属与团队公开只读可见性。", cols: ["threads(thread_id PK, user_id FK, agent_id, title, last_active)", "+ project_id TEXT NOT NULL DEFAULT 'default' (v27)", "+ visibility TEXT CHECK('private','public') (v27)", "thread_messages(id PK [即 msg_pk], thread_id, message_id ULID, role, content)"], rules: "idx_threads_project_vis(project_id, visibility, last_active DESC)；BotChat 透传整型 id 作为 #M-{msg_pk} 主键。" },
+    { name: "project_requirements", mig: "027 NEW", group: "v27v28", kind: "new", svgPos: { x: 200, y: 135, w: 135, h: 52 }, desc: "Tier-2 已确认项目要求表（仅原消息真人可升格、修订或撤回）。", cols: ["req_id TEXT PK, project_id, source_thread_id, source_msg_pk", "title, statement, version INT DEFAULT 1", "status CHECK('active','superseded','revoked')", "confirmed_by FK→users(id), confirmed_by_name"], rules: "修订或撤回时自动通过 group_requirement_bindings 反向通知所有同团队非 approved 在途任务。" },
+    { name: "bot_groups", mig: "026 + 027 + 028 ALTER", group: "group", kind: "altered", svgPos: { x: 395, y: 20, w: 160, h: 52 }, desc: "核心融合表：同时承载自由多 Bot 群 ('chat') 与智能组织交付任务 ('task')。", cols: ["group_id UNIQUE, user_id FK, name, admin_id, member_ids, reply_mode, goal, memory (026)", "+ project_id, planner/executor/checker_agent_id, pipeline_stage (7态), revision_count, max_revisions=2, budget_limit_cents=2500, budget_used_cents, current_version (027)", "+ group_kind CHECK('chat','task'), user_group_id, pipeline_roles_json (028)"], rules: "idx_bot_groups_kind(group_kind, user_group_id)；历史交付物任务在 v28 自动回填 group_kind='task'。" },
+    { name: "bot_group_citations & bindings", mig: "027 NEW", group: "v27v28", kind: "new", svgPos: { x: 395, y: 135, w: 160, h: 52 }, desc: "任务对团队公开消息 #M-xxx 的引用溯源关联与 Tier-2 版本变更绑定。", cols: ["bot_group_citations(group_id FK, source_thread_id, source_msg_pk, owner_user_id, quote_excerpt, requirement_id) UNIQUE(group_id, source_msg_pk)", "group_requirement_bindings(group_id FK, req_id FK, bound_version, stale_alerted DEFAULT 0) PK(group_id, req_id)"], rules: "支撑 520px 溯源抽屉展示「被引用任务数」与要求变更时的在途任务精确告警。" },
+    { name: "deliverable_versions", mig: "027 NEW", group: "v27v28", kind: "new", svgPos: { x: 620, y: 20, w: 150, h: 52 }, desc: "交付物多版本正文、SHA256 哈希锁、检查结论、人工验收审计与引用/经验快照。", cols: ["group_id FK, version INT, title, content_md, content_hash (SHA256)", "author_agent_id, checker_agent_id, checker_verdict ('pending'|'passed'|'rejected')", "human_status ('pending'|'approved'|'rejected'|'superseded'), human_reviewer_id, human_comment", "citations_json, experiences_json — 不可变运行版本快照"], rules: "UNIQUE(group_id, version)；创建新版本时自动将所有旧 approved 版本刷为 superseded。" },
+    { name: "team_experiences", mig: "027 NEW", group: "v27v28", kind: "new", svgPos: { x: 620, y: 135, w: 150, h: 52 }, desc: "Tier-3 8 字段团队经验库（候选提炼 → 人工审核发布 → 生效复用 → 停用隔离）。", cols: ["exp_id PK ('E-12','E-13'), project_id, title", "applicable_when, not_applicable_when, action_steps", "source_group_id, source_revision_note, reviewed_by", "status CHECK('candidate','published','disabled'), version INT DEFAULT 1, usage_feedback_json"], rules: "仅已 published 再编辑发布时 version+1；candidate 未审核绝不参与任务自动匹配。" },
+    { name: "bot_group_turns / messages / drafts", mig: "026", group: "group", kind: "group", svgPos: null, desc: "原生群聊回合分布式租约锁、持久化群消息槽位与 0.5s 流式草稿表。", cols: ["bot_group_turns(group_id, request_id, input_json, lease_token, lease_until, finished)", "bot_group_messages(id, message_id, group_id, request_id, slot, role, agent_id, text)", "bot_group_drafts(group_id, request_id, slot, agent_id, text)"], rules: "智能组织任务复用 bot_group_messages 存储阶段消息（slot='stage-2:*' / 'system:req_alert' / 'halt:*'）。" },
+    { name: "agents & published_experts", mig: "001 + 005 + 007", group: "isolation", kind: "base", svgPos: null, desc: "用户自定义 Bot / AI 角色与共享专家定义（含默认 system_prompt、模型与私密标记）。", cols: ["agents(id, user_id, name, config_json[含 is_private_bot / system_prompt / default_model])", "published_experts(id, owner_id, visibility, snapshot_meta)"], rules: "list_available_roles() 聚合 owner 非私密角色 + 经 resource_group_grant 授权团队的共享角色；私密 Bot 禁入共享任务。" },
+    { name: "providers / settings / secrets", mig: "001", group: "all", kind: "base", svgPos: null, desc: "模型供应商配置、全局设置与加密密钥存储。", cols: ["providers(id, kind, base_url, models_json, encrypted_api_key)", "settings(key PK, value_json) — 存 ai_team:llm_config 等", "secrets(key PK, value) — JWT 密钥与主加密材料"], rules: "SealedProviderRepo 自动透明加解密 API Key；GET /llm-config 返回脱敏 api_key_masked。" },
+    { name: "usage_log & audit_log & trajectory_events", mig: "001 + 008 + 012", group: "all", kind: "base", svgPos: null, desc: "Token 用量缓存计费、安全审计日志与 Agent 全链路执行轨迹。", cols: ["usage_log(user_id, agent_id, thread_id, input/output/cache tokens, cost)", "trajectory_events(thread_id, step_type, payload_json)", "audit_log(actor_id, action, target, created_at)"], rules: "支撑单 Bot/全局用量统计仪表盘与任务预算熔断审计。" }
+  ];
+
+  let schemaFilter = "all";
+  let selectedTable = "bot_groups";
+
+  function renderSchemaSection() {
+    document.querySelectorAll("[data-sf]").forEach(b => b.classList.toggle("active", b.dataset.sf === schemaFilter));
+    const isHit = (t) => {
+      if (schemaFilter === "all") return true;
+      if (schemaFilter === "v27v28") return t.mig.includes("027") || t.mig.includes("028");
+      if (schemaFilter === "isolation") return t.group === "isolation" || t.name === "bot_groups" || t.name.includes("threads");
+      if (schemaFilter === "group") return t.group === "group" || t.name === "bot_groups" || t.name === "deliverable_versions";
+      return true;
+    };
+
+    document.getElementById("erSvgNodes").innerHTML = TABLES.filter(t => t.svgPos).map(t => {
+      const p = t.svgPos;
+      const isSel = selectedTable === t.name;
+      const dim = !isHit(t) || (searchQuery && !matchesSearch(t.name + " " + t.desc + " " + t.cols.join(" ")));
+      const color = t.kind === "new" ? "var(--c1)" : t.kind === "altered" ? "var(--c4)" : t.kind === "group" ? "var(--c3)" : "var(--c2)";
+      return `
+        <g data-er-table="${t.name}" style="cursor:pointer;opacity:${dim ? 0.25 : 1};">
+          <rect x="${p.x}" y="${p.y}" width="${p.w}" height="${p.h}" rx="10" fill="${isSel ? `color-mix(in srgb, ${color} 16%, var(--surface))` : "var(--surface)"}" stroke="${isSel ? "var(--primary)" : color}" stroke-width="${isSel ? 2.5 : 1.6}" />
+          <text x="${p.x + p.w/2}" y="${p.y + 22}" text-anchor="middle" font-size="11.5" font-weight="700" fill="var(--fg)" font-family="monospace">${t.name.split(" ")[0]}</text>
+          <text x="${p.x + p.w/2}" y="${p.y + 40}" text-anchor="middle" font-size="11" fill="var(--muted)">${t.mig}</text>
+        </g>
+      `;
+    }).join("");
+
+    document.getElementById("erCardsGrid").innerHTML = TABLES.map(t => {
+      const isSel = selectedTable === t.name;
+      const dim = !isHit(t) || (searchQuery && !matchesSearch(t.name + " " + t.desc + " " + t.cols.join(" ")));
+      const badgeCls = t.kind === "new" ? "b-c1" : t.kind === "altered" ? "b-c4" : t.kind === "group" ? "b-c3" : "b-c2";
+      return `
+        <div data-er-table="${t.name}" class="er-card ${isSel ? "selected" : ""} ${dim ? "dimmed" : ""} stack-2">
+          <div style="display:flex;justify-content:space-between;align-items:center;gap:6px;"><strong class="mono" style="font-size:12px;">${t.name}</strong><span class="badge ${badgeCls}">${t.mig}</span></div>
+          <p style="font-size:12px;color:var(--muted);">${t.desc}</p>
+        </div>
+      `;
+    }).join("");
+
+    document.querySelectorAll("[data-er-table]").forEach(el => el.addEventListener("click", () => {
+      selectedTable = el.dataset.erTable; renderSchemaSection();
+    }));
+
+    const tbl = TABLES.find(t => t.name === selectedTable) || TABLES[0];
+    document.getElementById("erMigTag").textContent = tbl.mig;
+    document.getElementById("erInspectorBody").innerHTML = `
+      <div><strong class="mono" style="font-size:14px;">${tbl.name}</strong><p style="color:var(--muted);margin-top:4px;">${tbl.desc}</p></div>
+      <div class="stack-2"><div class="sec-label">核心字段与约束</div>${tbl.cols.map(c => `<div class="card-soft mono">${c}</div>`).join("")}</div>
+      <div class="badge badge-sq b-c1" style="white-space:normal;padding:8px;"><strong>架构规则：</strong>${tbl.rules}</div>
+    `;
+  }
+  document.querySelectorAll("[data-sf]").forEach(b => b.addEventListener("click", () => { schemaFilter = b.dataset.sf; renderSchemaSection(); }));
+
+  // 5. TAB 5: API & DIRECTORY MAP
+  const AI_TEAM_APIS = [
+    { cat: "工作区与团队", m: "GET", path: "/overview", auth: "current_user", desc: "get_workspace_bundle() — 仅返 group_kind='task' 与当前 team_id 域数据" },
+    { cat: "工作区与团队", m: "GET", path: "/my-teams", auth: "current_user", desc: "list_my_teams() — 普通成员读取自己所属启用态团队" },
+    { cat: "工作区与团队", m: "GET", path: "/roles", auth: "current_user", desc: "list_available_roles() — 聚合本人非私密角色 + 团队授权共享角色" },
+    { cat: "工作区与团队", m: "GET", path: "/users", auth: "current_user", desc: "list_demo_users() — 仅返同 team_id 成员列表" },
+    { cat: "配置与沙箱", m: "GET", path: "/llm-config", auth: "current_user", desc: "get_llm_config(mask_key=True) — 脱敏返回 OpenAI 兼容配置" },
+    { cat: "配置与沙箱", m: "PUT", path: "/llm-config", auth: "require_admin", desc: "save_llm_config() — 留空 api_key 保留原 Key，持久化至 settings" },
+    { cat: "配置与沙箱", m: "POST", path: "/llm-config/test", auth: "require_admin", desc: "test_llm_connection() — 支持未保存表单直测连通性" },
+    { cat: "配置与沙箱", m: "POST", path: "/seed-demo", auth: "admin + DEMO=1", desc: "reset_demo_data() — 生产环境严格禁用，防止误清全站数据" },
+    { cat: "任务与协同流", m: "POST", path: "/tasks", auth: "current_user", desc: "create_task_and_run_pipeline() — 写 group_kind='task'，运行 1~N 角色流水线" },
+    { cat: "任务与协同流", m: "PATCH", path: "/groups/{group_id}", auth: "owner/同团队", desc: "update_task_settings() — 修改预算、修订上限与自定义参与角色" },
+    { cat: "任务与协同流", m: "POST", path: "/groups/{group_id}/messages", auth: "同团队", desc: "post_task_message() — 发消息/传附件/@角色，自动推进 need_info/executing" },
+    { cat: "任务与协同流", m: "POST", path: "/groups/{group_id}/citations", auth: "同团队", desc: "attach_citation_to_group() — 关联同团队公开消息 #M-xxx 作为依据" },
+    { cat: "交付物与验收", m: "POST", path: "/groups/{group_id}/deliverables", auth: "同团队/owner", desc: "create_deliverable_version() — 生成新版本，旧 approved 自动变 superseded" },
+    { cat: "交付物与验收", m: "POST", path: "/groups/{group_id}/deliverables/{v}/approve", auth: "仅任务 owner", desc: "approve_deliverable_version() — human_only 强锁，越权返 403" },
+    { cat: "交付物与验收", m: "POST", path: "/groups/{group_id}/deliverables/{v}/reject", auth: "仅任务 owner", desc: "reject_deliverable_version() — 双熔断校验 → 自动修订 + 提炼候选经验" },
+    { cat: "个人与公开对话", m: "GET", path: "/my-ai/threads", auth: "current_user", desc: "list_my_ai_threads() — 仅返本人专属项目会话" },
+    { cat: "个人与公开对话", m: "POST", path: "/my-ai/threads", auth: "current_user", desc: "create_my_ai_thread() — 创建本人项目会话并记录 project_id/visibility" },
+    { cat: "个人与公开对话", m: "POST", path: "/my-ai/threads/{tid}/messages", auth: "仅 owner", desc: "post_my_ai_message() — 兼容接口；主对话区优先走原生 BotChat WS" },
+    { cat: "个人与公开对话", m: "PATCH", path: "/threads/{tid}/visibility", auth: "仅 owner", desc: "set_thread_visibility() — 切换 public/private 与 project_id" },
+    { cat: "个人与公开对话", m: "GET", path: "/public-threads", auth: "current_user", desc: "list_team_public_threads() — 同团队 public 会话筛选检索（旁观只读）" },
+    { cat: "溯源与要求", m: "GET", path: "/citations/{msg_pk}/context", auth: "同团队+public", desc: "get_citation_provenance() — 520px 抽屉前后文，旁观者只读" },
+    { cat: "溯源与要求", m: "POST", path: "/requirements", auth: "仅消息 owner", desc: "confirm_project_requirement() — 仅真人消息升格 Tier-2，自动置 public" },
+    { cat: "溯源与要求", m: "PATCH", path: "/requirements/{req_id}", auth: "仅原确认人", desc: "update_or_revoke_requirement() — 修订/撤回并广播 system:req_alert" },
+    { cat: "团队经验治理", m: "POST", path: "/experiences/{exp_id}/publish", auth: "同团队", desc: "publish_experience() — 已 published 再编辑 version+1，首发/重启用不变" },
+    { cat: "团队经验治理", m: "POST", path: "/experiences/{exp_id}/disable", auth: "同团队", desc: "disable_experience() — 停用退出自动匹配，保留历史任务版本快照" }
+  ];
+  const NATIVE_ROUTER_GROUPS = [
+    { title: "Bot 工作区与群聊 (10)", color: "b-c1", items: ["bot_workspace.py", "bot_ai_team.py", "bot_groups.py", "bot_avatar_library.py", "bot_computer.py", "bot_cloud_account.py", "bot_cloud_import.py", "bot_cloud_work.py", "bot_lynxce.py", "bot_wallet.py"] },
+    { title: "身份认证与多租户权限 (12)", color: "b-c2", items: ["auth.py", "auth_mfa.py", "auth_oidc.py", "auth_oauth.py", "auth_ldap.py", "auth_device.py", "invites.py", "users.py", "user_groups.py", "user_roles.py", "preferences.py", "security.py"] },
+    { title: "Agent · 对话 · 专家与 MCP (15)", color: "b-c4", items: ["chat/*", "agents.py", "agent_files.py", "agent_tools.py", "agent_mcp.py", "internal_mcp.py", "experts.py", "teams.py", "subagents.py", "managed.py", "acp.py", "mbti.py", "slash.py", "text_assist.py", "uploads.py"] },
+    { title: "记忆 · 知识库 · 技能与连接器 (9)", color: "b-ok", items: ["knowledge_bases.py", "memory.py", "memory_portable.py", "memory_storage.py", "skills.py", "skill_packages.py", "connectors.py", "search.py", "workspace.py"] },
+    { title: "多模态控制面 & 外部渠道 (11)", color: "b-c3", items: ["browser/*", "desktop/*", "mobile/*", "terminal.py", "channels.py", "bridge.py", "cloud.py", "cron.py", "proactive_care.py", "voice.py", "media_generation.py"] },
+    { title: "模型 · 插件 · 存储与系统运维 (23)", color: "b-c5", items: ["providers.py", "ollama_models.py", "onnx_models.py", "plugins.py", "storage_backends.py", "filesystem.py", "admin.py", "app_config.py", "settings.py", "decision.py", "envs.py", "backup.py", "observability.py", "tls.py", "usage.py", "update.py", "setup.py", "health.py", "i18n.py"] }
+  ];
+  const CODE_TREE = [
+    { name: "docs/", note: "融合规范 v1.1 & MVP 方案", open: true, children: [
+      { name: "octop-bot-integration-spec.md", note: "双审查定稿规范" },
+      { name: "基于octop-bot的智能组织协作平台MVP方案.md", note: "MVP 落地方案" },
+      { name: "project-architecture.html", note: "本交互式架构页" }
+    ]},
+    { name: "design/", note: "Figma 导出设计资产", open: true, children: [
+      { name: "tokens/theme-tokens.{css,json}", note: "正交 CSS 变量" },
+      { name: "assets/svg/avatar-ai-*.svg", note: "4 角色向量头像" },
+      { name: "preview.html & screens/*.png", note: "原型与参考图" }
+    ]},
+    { name: "octop-bot/", note: "全栈主工程", open: true, children: [
+      { name: "src/octop/api/", note: "FastAPI + 3 中间件 + 80 路由", open: true, children: [
+        { name: "app.py", note: "build_app() 挂载路由与 SPA" },
+        { name: "middleware/{jwt_auth,bridge_proxy,setup_lockdown}.py", note: "安全管道" },
+        { name: "routers/bot_ai_team.py", note: "25 个智能组织端点" },
+        { name: "routers/bot_workspace.py & bot_groups.py", note: "工作区与群路由" },
+        { name: "routers/{chat,browser,desktop,mobile}/", note: "4 个路由子包" }
+      ]},
+      { name: "src/octop/infra/", note: "运行时与领域服务", open: true, children: [
+        { name: "server.py", note: "OctopServer 进程编排" },
+        { name: "bot_groups/ai_team.py", note: "智能组织核心引擎 (3300+ 行)" },
+        { name: "bot_groups/{turns,service,im,workspace}.py", note: "原生多 Bot 群引擎" },
+        { name: "db/migrations/001..028.{sql,pg.sql}", note: "双引擎迁移" },
+        { name: "db/services.py & repos/", note: "37 RepoBundle + 3 SealedRepo" },
+        { name: "agents/ & gateway/ & knowledge/ & control/", note: "AI 运行时生态" }
+      ]},
+      { name: "dashboard/src/", note: "React 18 + TS + Vite 6 + AntD 5", open: true, children: [
+        { name: "App.tsx & routes/index.tsx", note: "壳层与全站路由" },
+        { name: "pages/OctopBot/ (75 文件)", note: "index / AiTeamWorkspace / TeamAndRoleModals / BotChat / GroupRoom" },
+        { name: "pages/{Chat,Experts,KnowledgeBases,Control,Admin,Settings}/", note: "14 顶级原生页" }
+      ]},
+      { name: "desktop/", note: "Electron 45 壳层 & portable 绿包", open: false, children: [
+        { name: "src/{main,preload,renderer,shared}/", note: "Sidecar 管理与托盘" },
+        { name: "portable/", note: "跨平台绿包脚本" }
+      ]},
+      { name: "deploy/ & fnos/ & plugins/", note: "Docker / K8s Helm / fnOS / 6 插件", open: false, children: [
+        { name: "deploy/docker/docker-compose.*.yml", note: "5 种编排模板" },
+        { name: "deploy/{helm,k8s}/", note: "云原生清单" },
+        { name: "plugins/", note: "内置插件目录" }
+      ]},
+      { name: "run_ai_team_demo.py & ai_team_app.html", note: "独立 SQLite 演示脚本" },
+      { name: "tests/test_ai_team_org.py & tests/unit/", note: "测试套件" }
+    ]}
+  ];
+
+  let activeApiCat = "全部";
+  let allTreeOpen = true;
+
+  function renderApiSection() {
+    const cats = ["全部", ...Array.from(new Set(AI_TEAM_APIS.map(a => a.cat)))];
+    const bw = document.getElementById("apiCatBtns");
+    bw.innerHTML = cats.map(c => `<button data-apicat="${c}" class="btn btn-flow ${c === activeApiCat ? "active" : ""}">${c}</button>`).join("");
+    bw.querySelectorAll("button").forEach(b => b.addEventListener("click", () => { activeApiCat = b.dataset.apicat; renderApiSection(); }));
+
+    const filtered = AI_TEAM_APIS.filter(a => (activeApiCat === "全部" || a.cat === activeApiCat) && (!searchQuery || matchesSearch(`${a.m} ${a.path} ${a.auth} ${a.desc} ${a.cat}`)));
+    document.getElementById("apiTableBody").innerHTML = filtered.length
+      ? filtered.map(a => {
+          const mCls = a.m === "GET" ? "b-c1" : a.m === "POST" ? "b-ok" : a.m === "PATCH" ? "b-warn" : "b-c2";
+          return `<tr><td style="white-space:nowrap;"><span class="badge badge-sq mono ${mCls}" style="margin-right:6px;">${a.m}</span><code>${a.path}</code></td><td style="white-space:nowrap;"><span class="badge badge-sq">${a.auth}</span></td><td style="color:var(--muted);">${a.desc}</td></tr>`;
+        }).join("")
+      : `<tr><td colspan="3" style="text-align:center;color:var(--muted);padding:20px;">没有匹配的 API 端点</td></tr>`;
+
+    document.getElementById("nativeRoutersGrid").innerHTML = NATIVE_ROUTER_GROUPS.map(g => `
+      <div class="card-soft stack-2">
+        <div style="display:flex;justify-content:space-between;align-items:center;"><strong>${g.title}</strong><span class="badge badge-sq ${g.color}">routers</span></div>
+        <div class="chip-wrap">${g.items.map(it => `<span class="chip mono" style="${searchQuery && matchesSearch(it) ? "border-color:var(--primary);" : ""}">${it}</span>`).join("")}</div>
+      </div>
+    `).join("");
+
+    renderCodeTree();
+  }
+
+  function renderTreeNodes(nodes, depth = 0) {
+    return nodes.map((n, idx) => {
+      const hasKids = n.children && n.children.length > 0;
+      const hit = searchQuery && matchesSearch(n.name + " " + (n.note || ""));
+      return `
+        <div>
+          <div data-tree-toggle="${depth}-${idx}-${n.name}" class="tree-row ${hasKids ? "tree-toggle" : ""} ${hit ? "hit" : ""}" style="padding-left:${depth * 14 + 8}px;">
+            <span style="word-break:break-all;">${hasKids ? (n.open ? "▾ 📁 " : "▸ 📁 ") : "  📄 "}${n.name}</span>
+            ${n.note ? `<span style="font-family:sans-serif;color:var(--muted);text-align:right;max-width:48%;" class="truncate" title="${n.note}">${n.note}</span>` : ""}
+          </div>
+          ${hasKids && n.open ? `<div>${renderTreeNodes(n.children, depth + 1)}</div>` : ""}
+        </div>
+      `;
+    }).join("");
+  }
+
+  function toggleTreeByName(nodes, target) {
+    for (const n of nodes) {
+      if (n.children) {
+        if (target === "__ALL__") n.open = allTreeOpen;
+        else if (n.name === target) n.open = !n.open;
+        toggleTreeByName(n.children, target);
+      }
+    }
+  }
+
+  function renderCodeTree() {
+    const wrap = document.getElementById("codeTreeContainer");
+    wrap.innerHTML = renderTreeNodes(CODE_TREE);
+    wrap.querySelectorAll(".tree-toggle").forEach(el => el.addEventListener("click", () => {
+      const name = el.dataset.treeToggle.split("-").slice(2).join("-");
+      toggleTreeByName(CODE_TREE, name);
+      renderCodeTree();
+    }));
+  }
+  document.getElementById("toggleAllTreeBtn").addEventListener("click", () => { allTreeOpen = !allTreeOpen; toggleTreeByName(CODE_TREE, "__ALL__"); renderCodeTree(); });
+
+  // GLOBAL TABS & SEARCH
+  document.querySelectorAll("[data-tab]").forEach(tab => {
+    tab.addEventListener("click", () => {
+      document.querySelectorAll("[data-tab]").forEach(t => t.classList.remove("active"));
+      tab.classList.add("active");
+      const target = tab.dataset.tab;
+      document.querySelectorAll(".tab-panel").forEach(p => p.classList.toggle("active", p.id === `tab-${target}`));
+    });
+  });
+
+  const searchInput = document.getElementById("globalSearch");
+  const clearBtn = document.getElementById("clearSearchBtn");
+  function applySearch(val) {
+    searchQuery = val.trim();
+    clearBtn.classList.toggle("show", !!searchQuery);
+    renderArchLayers(); renderSchemaSection(); renderApiSection();
+  }
+  searchInput.addEventListener("input", e => applySearch(e.target.value));
+  clearBtn.addEventListener("click", () => { searchInput.value = ""; applySearch(""); searchInput.focus(); });
+  window.addEventListener("keydown", e => { if (e.key === "Escape" && searchQuery) { searchInput.value = ""; applySearch(""); } });
+
+  // INIT
+  renderFlowButtons();
+  renderArchLayers();
+  renderInspector();
+  resetSimState();
+  renderFeSection();
+  renderSchemaSection();
+  renderApiSection();
+  </script>
+</body>
+</html>

@@ -1,0 +1,341 @@
+"""Full-stack HTTP integration tests for Octop-Bot × Intelligent Organization fusion.
+
+Exercises the real FastAPI app, real SQLite v28 migrations, real JWT/RBAC
+dependencies, native user_groups/invites/agents/chat/bot_groups endpoints, and
+all 22+3 /api/octop-bot/ai-team/* endpoints end-to-end.
+"""
+
+from __future__ import annotations
+
+import json
+
+from octop.infra.bot_groups import ai_team
+from tests.support.auth import auth_header, create_agent, create_user, resolve_user_id
+
+
+async def test_ai_team_fusion_full_http_lifecycle(
+    env_with_provider, monkeypatch
+) -> None:
+    c, srv, admin_auth = env_with_provider
+    db = srv.services.db
+
+    # 1. All ai-team endpoints enforce JWT current_user (401 without token)
+    assert (await c.get("/api/octop-bot/ai-team/overview")).status_code == 401
+    assert (await c.get("/api/octop-bot/ai-team/my-teams")).status_code == 401
+    assert (await c.get("/api/octop-bot/ai-team/roles")).status_code == 401
+    assert (await c.get("/api/octop-bot/ai-team/users")).status_code == 401
+    assert (await c.get("/api/octop-bot/ai-team/llm-config")).status_code == 401
+
+    # 2. Admin creates Team A via native /api/user-groups and binds an invite code
+    ug_a = await c.post(
+        "/api/user-groups",
+        headers=admin_auth,
+        json={"name": "研发交付一组", "description": "主研发团队"},
+    )
+    assert ug_a.status_code == 201, ug_a.text
+    team_a_id = ug_a.json()["user_group_id"]
+
+    ug_b = await c.post(
+        "/api/user-groups",
+        headers=admin_auth,
+        json={"name": "外部隔离二组", "description": "跨团队隔离对照"},
+    )
+    assert ug_b.status_code == 201, ug_b.text
+    team_b_id = ug_b.json()["user_group_id"]
+
+    admin_uid = await resolve_user_id(c, admin_auth, "admin")
+    assert admin_uid is not None
+    r_mem = await c.put(
+        f"/api/user-groups/{team_a_id}/members",
+        headers=admin_auth,
+        json={"user_ids": [admin_uid]},
+    )
+    assert r_mem.status_code == 200
+
+    inv = await c.post(
+        "/api/users/invites",
+        headers=admin_auth,
+        json={"note": "加入一组", "expires_in_days": 7, "user_group_id": team_a_id},
+    )
+    assert inv.status_code == 201, inv.text
+    assert inv.json()["user_group_id"] == team_a_id
+    redeem = await c.post(
+        "/api/auth/invite/redeem",
+        json={
+            "code": inv.json()["code"],
+            "username": "teammate_b",
+            "password": "InvitePass12",
+            "display_name": "同事小陈",
+        },
+    )
+    assert redeem.status_code == 200, redeem.text
+    b_auth = {"Authorization": f"Bearer {redeem.json()['access_token']}"}
+
+    # Outside user C belongs ONLY to team B
+    await create_user(
+        c,
+        admin_auth,
+        username="outsider_c",
+        permissions=["experts", "tasks"],
+    )
+    outsider_uid = await resolve_user_id(c, admin_auth, "outsider_c")
+    assert outsider_uid is not None
+    await c.put(
+        f"/api/user-groups/{team_b_id}/members",
+        headers=admin_auth,
+        json={"user_ids": [outsider_uid]},
+    )
+    c_auth = await auth_header(c, username="outsider_c")
+
+    # 3. Non-admin member cannot mutate LLM config or run seed-demo (403); prod seed-demo also blocked (403)
+    assert (
+        await c.put(
+            "/api/octop-bot/ai-team/llm-config",
+            headers=b_auth,
+            json={"base_url": "https://x", "model": "m", "enabled": True},
+        )
+    ).status_code == 403
+    assert (
+        await c.post("/api/octop-bot/ai-team/seed-demo", headers=b_auth)
+    ).status_code == 403
+    assert (
+        await c.post("/api/octop-bot/ai-team/seed-demo", headers=admin_auth)
+    ).status_code == 403
+
+    # Any signed-in member can read their own teams via /my-teams
+    b_teams = await c.get("/api/octop-bot/ai-team/my-teams", headers=b_auth)
+    assert b_teams.status_code == 200
+    assert [t["team_id"] for t in b_teams.json()] == [team_a_id]
+
+    # 4. Admin creates a custom shared AI role with custom system_prompt & updates it via /api/agents
+    arch_id = await create_agent(c, admin_auth, name="架构评审专家")
+    patched_agent = await c.patch(
+        f"/api/agents/{arch_id}",
+        headers=admin_auth,
+        json={
+            "description": "负责系统架构与安全评审",
+            "system_prompt": "你是首席架构评审专家，输出高可用方案与可测试边界。",
+            "is_shared": True,
+        },
+    )
+    assert patched_agent.status_code == 200, patched_agent.text
+
+    # Private Bot (marked via native PUT /api/octop-bot/bots/{id}/privacy) must be excluded from eligible roles
+    priv_id = await create_agent(c, admin_auth, name="私人小秘")
+    priv_set = await c.put(
+        f"/api/octop-bot/bots/{priv_id}/privacy",
+        headers=admin_auth,
+        json={"private": True},
+    )
+    assert priv_set.status_code == 200, priv_set.text
+    assert priv_set.json()["is_private"] is True
+    roles_resp = await c.get(
+        f"/api/octop-bot/ai-team/roles?team_id={team_a_id}", headers=admin_auth
+    )
+    assert roles_resp.status_code == 200
+    role_map = {r["agent_id"]: r for r in roles_resp.json()}
+    assert arch_id in role_map
+    assert "首席架构评审专家" in role_map[arch_id]["system_prompt"]
+    assert priv_id not in role_map
+
+    # 5. Native BotChat LangChain wire message (role='human', msg_pk projected) -> Tier-2 requirement
+    ts = ai_team._now()
+    with db.transaction() as conn:
+        conn.execute(
+            """
+            INSERT INTO threads(
+              thread_id, agent_id, user_id, channel_type, session_key,
+              title, pinned, last_active, created_at, project_id, visibility
+            ) VALUES ('th_native_chat_1', ?, ?, 'dashboard', 'dash:native:1',
+                      '原生 BotChat 项目对话', 0, ?, ?, 'proj-x', 'private')
+            """,
+            (arch_id, admin_uid, ts, ts),
+        )
+        cur_m = conn.execute(
+            """
+            INSERT INTO thread_messages(thread_id, seq, message_id, role, message_json, created_at)
+            VALUES ('th_native_chat_1', 1, 'native_msg_ulid_1', 'human', ?, ?)
+            """,
+            (
+                json.dumps(
+                    {
+                        "type": "human",
+                        "data": {
+                            "content": "原生约束：所有财务对账接口必须支持幂等和审计日志。"
+                        },
+                    },
+                    ensure_ascii=False,
+                ),
+                ts,
+            ),
+        )
+        native_msg_pk = int(cur_m.lastrowid)
+
+    # Confirm that native 'human' LangChain wire message as Tier-2 requirement!
+    req_resp = await c.post(
+        "/api/octop-bot/ai-team/requirements",
+        headers=admin_auth,
+        json={
+            "thread_id": "th_native_chat_1",
+            "msg_pk": native_msg_pk,
+            "title": "对账幂等约束",
+            "statement": "所有财务对账接口必须支持幂等和审计日志。",
+            "project_id": "proj-x",
+        },
+    )
+    assert req_resp.status_code == 200, req_resp.text
+    assert req_resp.json()["req_id"] == f"M-{native_msg_pk}"
+
+    # Verify history projection returns msg_pk and public_threads decodes LangChain wire text cleanly
+    pub_resp = await c.get(
+        f"/api/octop-bot/ai-team/public-threads?project_id=proj-x&team_id={team_a_id}",
+        headers=b_auth,
+    )
+    assert pub_resp.status_code == 200
+    assert len(pub_resp.json()) == 1
+    assert pub_resp.json()[0]["observer_readonly"] is True
+    assert "财务对账" in pub_resp.json()[0]["text"]
+
+    # 6. Admin creates custom-role task + edits task settings via PATCH /groups/{gid}
+    task_resp = await c.post(
+        "/api/octop-bot/ai-team/tasks",
+        headers=admin_auth,
+        json={
+            "name": "财务对账系统架构设计",
+            "project_id": "proj-x",
+            "goal": "设计高可用对账系统并附带测试方案",
+            "input_content": "日均 50 万笔订单对账。",
+            "team_id": team_a_id,
+            "member_agent_ids": [arch_id, "ai-checker"],
+        },
+    )
+    assert task_resp.status_code == 200, task_resp.text
+    t_bundle = task_resp.json()
+    task_gid = t_bundle["group"]["group_id"]
+    assert t_bundle["group"]["pipeline_stage"] == "awaiting_human"
+    assert [r["name"] for r in t_bundle["group"]["pipeline_roles"]] == [
+        "架构评审专家",
+        "检查 AI",
+    ]
+    assert t_bundle["deliverable_versions"][0]["version"] == 1
+    assert any(c["msg_pk"] == native_msg_pk for c in t_bundle["group_citations"])
+
+    patch_task = await c.patch(
+        f"/api/octop-bot/ai-team/groups/{task_gid}",
+        headers=admin_auth,
+        json={"name": "财务对账系统架构设计（已定名）", "max_revisions": 3},
+    )
+    assert patch_task.status_code == 200
+    assert patch_task.json()["group"]["name"] == "财务对账系统架构设计（已定名）"
+    assert patch_task.json()["group"]["max_revisions"] == 3
+
+    # 7. Teammate B can collaborate on task messages & access native group files/memory without 404,
+    #    while non-owner B gets 403 on human_only approve/reject; Outsider C gets 403 on everything.
+    msg_b = await c.post(
+        f"/api/octop-bot/ai-team/groups/{task_gid}/messages",
+        headers=b_auth,
+        json={"text": "@架构评审专家 请补充对账异常处理分支"},
+    )
+    assert msg_b.status_code == 200, msg_b.text
+    assert msg_b.json()["assistant_message"]["agent_id"] == arch_id
+
+    files_b = await c.get(f"/api/octop-bot/groups/{task_gid}/files", headers=b_auth)
+    assert files_b.status_code == 200
+    mem_b = await c.get(f"/api/octop-bot/groups/{task_gid}/memory", headers=b_auth)
+    assert mem_b.status_code == 200
+
+    assert (
+        await c.post(
+            f"/api/octop-bot/ai-team/groups/{task_gid}/deliverables/1/approve",
+            headers=b_auth,
+        )
+    ).status_code == 403
+    assert (
+        await c.get(
+            f"/api/octop-bot/ai-team/overview?team_id={team_a_id}",
+            headers=c_auth,
+        )
+    ).status_code == 403
+    assert (
+        await c.post(
+            f"/api/octop-bot/ai-team/groups/{task_gid}/deliverables",
+            headers=c_auth,
+            json={"title": "越权伪造", "content_md": "# hack"},
+        )
+    ).status_code == 403
+
+    # 8. Reject v1 -> v2 + experience candidate -> Approve v2 -> Publish & Disable experience
+    rej = await c.post(
+        f"/api/octop-bot/ai-team/groups/{task_gid}/deliverables/1/reject",
+        headers=admin_auth,
+        json={"comment": "请补全异常告警与重试机制", "auto_revise": True},
+    )
+    assert rej.status_code == 200, rej.text
+    assert rej.json()["new_version"] == 2
+    cand_exp_id = rej.json()["experience_candidate"]["exp_id"]
+
+    app = await c.post(
+        f"/api/octop-bot/ai-team/groups/{task_gid}/deliverables/2/approve",
+        headers=admin_auth,
+    )
+    assert app.status_code == 200
+    assert app.json()["pipeline_stage"] == "approved"
+
+    pub_exp = await c.post(
+        f"/api/octop-bot/ai-team/experiences/{cand_exp_id}/publish",
+        headers=admin_auth,
+        json={"title": "财务对账必含幂等与重试规范"},
+    )
+    assert pub_exp.status_code == 200
+    assert pub_exp.json()["status"] == "published"
+
+    dis_exp = await c.post(
+        f"/api/octop-bot/ai-team/experiences/{cand_exp_id}/disable",
+        headers=admin_auth,
+    )
+    assert dis_exp.status_code == 200
+    assert dis_exp.json()["status"] == "disabled"
+
+    # 9. Native free multi-bot chat room ('chat') stays isolated from ai-team deliverable tasks ('task')
+    bot_private = await create_agent(c, admin_auth, name="自由群成员")
+    free_grp = await c.post(
+        "/api/octop-bot/groups",
+        headers=admin_auth,
+        json={
+            "name": "自由讨论室",
+            "admin_id": bot_private,
+            "member_ids": [bot_private],
+            "reply_mode": "admin_first",
+        },
+    )
+    assert free_grp.status_code == 201, free_grp.text
+    free_gid = free_grp.json()["group_id"]
+    assert free_grp.json()["group_kind"] == "chat"
+
+    native_list = await c.get("/api/octop-bot/groups", headers=admin_auth)
+    assert native_list.status_code == 200
+    native_ids = {g["group_id"] for g in native_list.json()}
+    assert free_gid in native_ids
+    assert task_gid not in native_ids
+
+    ov_after = await c.get(
+        f"/api/octop-bot/ai-team/overview?team_id={team_a_id}",
+        headers=admin_auth,
+    )
+    assert ov_after.status_code == 200
+    ai_task_ids = {t["group_id"] for t in ov_after.json()["tasks"]}
+    assert task_gid in ai_task_ids
+    assert free_gid not in ai_task_ids
+
+    # Teammate B must still NOT access Admin's private free chat room (404)
+    assert (
+        await c.get(f"/api/octop-bot/groups/{free_gid}", headers=b_auth)
+    ).status_code == 404
+
+    # Check OCTOP_DEMO_MODE=1 allows explicit sandbox reset without touching free chat rooms
+    monkeypatch.setenv("OCTOP_DEMO_MODE", "1")
+    seed_ok = await c.post("/api/octop-bot/ai-team/seed-demo", headers=admin_auth)
+    assert seed_ok.status_code == 200
+    assert (
+        await c.get(f"/api/octop-bot/groups/{free_gid}", headers=admin_auth)
+    ).status_code == 200

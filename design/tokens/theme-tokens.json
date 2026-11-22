@@ -1,0 +1,47 @@
+{
+  "$schema": "https://design-tokens.github.io/community-group/format/",
+  "meta": {
+    "source": "https://www.figma.com/design/AFVzperlMj3SGoLF2kaStL",
+    "collection": "Theme Tokens",
+    "mode": "Light",
+    "fonts": ["Noto Sans SC", "Inter"]
+  },
+  "color": {
+    "bg": {
+      "canvas": { "value": "#FAFBFD" },
+      "window": { "value": "#FFFFFF" },
+      "sidebar": { "value": "#F6F7F9" },
+      "subtle": { "value": "#F3F4F6" },
+      "bubble-ai": { "value": "#F3F5F8" },
+      "bubble-human": { "value": "#EBF7EE" },
+      "accent-soft": { "value": "#EBF4FF" },
+      "purple-soft": { "value": "#EFEAFF" },
+      "amber-soft": { "value": "#FFF6E5" },
+      "red-soft": { "value": "#FEF2F2" }
+    },
+    "text": {
+      "primary": { "value": "#181A1F" },
+      "secondary": { "value": "#5F6672" },
+      "tertiary": { "value": "#8E95A2" },
+      "inverse": { "value": "#FFFFFF" }
+    },
+    "accent": {
+      "blue": { "value": "#2563EB" },
+      "purple": { "value": "#6349EB" },
+      "green": { "value": "#15803D" },
+      "amber": { "value": "#D97706" },
+      "red": { "value": "#E11D48" }
+    },
+    "border": {
+      "default": { "value": "#E6E9EF" },
+      "subtle": { "value": "#F0F2F5" }
+    }
+  },
+  "radius": {
+    "window": { "value": "24px" },
+    "card": { "value": "14px" },
+    "bubble": { "value": "14px" },
+    "btn": { "value": "10px" },
+    "pill": { "value": "999px" }
+  }
+}

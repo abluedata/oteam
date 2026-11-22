@@ -1,0 +1,33 @@
+# Local backups & runtime data
+_backup/
+.octop_runtime/
+
+# Databases & local demo state
+*.db
+*.db-wal
+*.db-shm
+*.sqlite
+*.sqlite-wal
+*.sqlite-shm
+*.sqlite-journal
+
+# Secrets & environment
+.env
+.env.*
+!.env.example
+
+# Python / Node / caches
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+node_modules/
+.pytest_cache/
+.ruff_cache/
+.mypy_cache/
+*.log
+
+# OS noise
+.DS_Store
+Thumbs.db
+Desktop.ini
