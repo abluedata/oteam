@@ -1,0 +1,185 @@
+{
+  "checks": [
+    {
+      "name": "migration_v29_schema",
+      "passed": true,
+      "detail": {
+        "schema_version": 29,
+        "has_user_group_id": {
+          "threads": true,
+          "project_requirements": true,
+          "team_experiences": true,
+          "bot_groups": true
+        }
+      }
+    },
+    {
+      "name": "llm_config_encrypted_at_rest",
+      "passed": true,
+      "detail": {
+        "plaintext_hidden": true,
+        "fernet_prefix_present": true
+      }
+    },
+    {
+      "name": "native_provider_decrypted",
+      "passed": true,
+      "detail": {
+        "base_url": "https://api.chiyi.cc",
+        "model": "gpt-6.1-sol"
+      }
+    },
+    {
+      "name": "default_private_thread_and_publish",
+      "passed": true,
+      "detail": {
+        "thread_id": "thread_2_01m8caqgsq6fmydt6nqvaqyghn"
+      }
+    },
+    {
+      "name": "my_ai_live_4_roles",
+      "passed": true,
+      "detail": {
+        "modes": [
+          "live",
+          "live",
+          "live",
+          "live"
+        ]
+      }
+    },
+    {
+      "name": "multi_team_bridge_and_outsider_isolation",
+      "passed": true,
+      "detail": {
+        "no_bridge_leak": true,
+        "outsider_403s": {
+          "overview": 403,
+          "tasks": 403,
+          "requirements": 403,
+          "experiences": 403,
+          "public_threads": 403,
+          "citation_ctx": 403
+        }
+      }
+    },
+    {
+      "name": "split_endpoints_sse_and_bot_groups_guardrails",
+      "passed": true,
+      "detail": {
+        "sse_snapshot": true,
+        "outsider_task_403": 403,
+        "outsider_sse_403": 403,
+        "bot_groups_guard_403s": [
+          403,
+          403,
+          403
+        ]
+      }
+    },
+    {
+      "name": "v1_async_pipeline_and_usage_log",
+      "passed": true,
+      "detail": {
+        "group_id": "group_01m8carxm12cnrzxv4nxvq25bg",
+        "stage": "awaiting_human",
+        "v1_len": 28533,
+        "budget_cents": 9,
+        "usage_log": {
+          "rows": 9,
+          "input_tokens": 5996,
+          "output_tokens": 12275
+        }
+      }
+    },
+    {
+      "name": "followup_reject_revise_experience_and_approve",
+      "passed": true,
+      "detail": {
+        "follow_llm_mode": "live",
+        "v2_version": 2,
+        "v2_len": 30908,
+        "exp_id": "E-27s9tkmhgk",
+        "exp_team_id": "ug_alpha_ticket",
+        "outsider_exp_pub_403": 403,
+        "exp_isolated_from_team_b": true,
+        "final_stage": "approved"
+      }
+    },
+    {
+      "name": "req_stale_alert_and_budget_breaker",
+      "passed": true,
+      "detail": {
+        "alerted_groups": [
+          "group_01m8cb67h30kftx2skw3xej6bv"
+        ],
+        "gid2_stage": "halted",
+        "guard_llm_mode": "halted_budget_guard"
+      }
+    }
+  ],
+  "resolved_endpoint": {
+    "base_url": "https://api.chiyi.cc",
+    "model": "gpt-6.1-sol"
+  },
+  "my_ai_sessions": [
+    {
+      "member": "产品经理-苏",
+      "thread_id": "thread_2_01m8caqgsq6fmydt6nqvaqyghn",
+      "user_msg_pk": 3,
+      "llm_mode": "live",
+      "llm_error": null,
+      "req_id": "M-3"
+    },
+    {
+      "member": "后端研发-陆",
+      "thread_id": "thread_3_01m8caqv1hptmefrsy78njn87q",
+      "user_msg_pk": 5,
+      "llm_mode": "live",
+      "llm_error": null,
+      "req_id": "M-5"
+    },
+    {
+      "member": "前端研发-沈",
+      "thread_id": "thread_4_01m8car6s4fqyqkh181mn475ft",
+      "user_msg_pk": 7,
+      "llm_mode": "live",
+      "llm_error": null,
+      "req_id": "M-7"
+    },
+    {
+      "member": "测试架构-顾",
+      "thread_id": "thread_5_01m8carescpbvaw5h9jrakf2hb",
+      "user_msg_pk": 9,
+      "llm_mode": "live",
+      "llm_error": null,
+      "req_id": "M-9"
+    }
+  ],
+  "group_id": "group_01m8carxm12cnrzxv4nxvq25bg",
+  "team_a": "ug_alpha_ticket",
+  "team_b": "ug_beta_audit",
+  "v1_length": 28533,
+  "v2_length": 30908,
+  "final_pipeline_stage": "approved",
+  "final_version": 2,
+  "final_budget_used_cents": 18,
+  "published_experience": {
+    "exp_id": "E-27s9tkmhgk",
+    "title": "全栈关键约束须落实为数据库、接口与前端的可执行代码和验收证据",
+    "applicable_when": "交付包含审批、状态变更等写操作的全栈方案，且要求请求幂等、重复请求响应一致或操作理由必填时；尤其适用于设计规则已写明，但建表语句、接口分支或表单校验代码尚未完整展示的情况。",
+    "not_applicable_when": "纯查询接口无需套用审批写入的幂等日志机制；创建、提交等未承诺幂等的接口不应自动扩展为同一幂等范围；允许理由为空的审批动作不应套用驳回理由必填规则；已有等效唯一约束的数据库不应为匹配示例重复建表或叠加约束。",
+    "action_steps": "1. 将退回意见拆成可核验清单，逐项关联设计规则、实现代码与测试，避免仅在修订说明中宣称已补全; 2. 提供完整可执行的建表语句，明确幂等键唯一约束及其作用范围，区分新库建表与已有库迁移，不重复添加等效约束; 3. 展示后端重复键处理代码：先比较规范化请求，相同则显式返回 HTTP 200 和首次成功响应快照，不重复更新或写日志，不同则返回冲突；业务更新、日志与响应快照须原子提交; 4. 展示前端操作弹窗的必填及纯空白校验代码，仅在校验成功后发送请求，服务端再次校验，并统一理由规范化与幂等比较规则; 5. 验证同键同请求重放、同键不同请求冲突、竞争写入以及空值和纯空白理由拦截，确认数据库、接口与前端行为一致。",
+    "status": "published",
+    "version": 1,
+    "reviewed_by": 2,
+    "reviewed_by_name": "产品经理-苏",
+    "published_at": 1795710721
+  },
+  "usage_log": {
+    "rows": 9,
+    "input_tokens": 5996,
+    "output_tokens": 12275
+  },
+  "messages_count": 8
+}

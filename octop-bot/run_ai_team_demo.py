@@ -65,7 +65,7 @@ class AiTeamDemoHandler(BaseHTTPRequestHandler):
         self.send_header("Content-Type", "application/json; charset=utf-8")
         self.send_header("Content-Length", str(len(raw)))
         self.send_header("Cache-Control", "no-store")
-        self.send_header("Access-Control-Allow-Origin", "*")
+        self.send_header("Access-Control-Allow-Origin", "http://127.0.0.1:8765")
         self.send_header("Access-Control-Allow-Methods", "GET, POST, PATCH, PUT, DELETE, OPTIONS")
         self.send_header("Access-Control-Allow-Headers", "Content-Type, Authorization, X-User-Id")
         self.end_headers()
@@ -460,10 +460,19 @@ class AiTeamDemoHandler(BaseHTTPRequestHandler):
             self._send_error_exc(exc)
 
 
-if __name__ == "__main__":
+def main() -> None:
+    if not ai_team.demo_mode_enabled():
+        sys.stderr.write(
+            "Refusing to start run_ai_team_demo.py without OCTOP_DEMO_MODE=1.\n"
+        )
+        sys.exit(1)
     init_db()
     port = 8765
     server = ThreadingHTTPServer(("127.0.0.1", port), AiTeamDemoHandler)
     print(f"Octop-Bot Intelligent Organization server listening on http://127.0.0.1:{port}/octop-bot")
     sys.stdout.flush()
     server.serve_forever()
+
+
+if __name__ == "__main__":
+    main()

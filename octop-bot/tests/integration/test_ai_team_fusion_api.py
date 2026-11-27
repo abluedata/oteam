@@ -332,6 +332,32 @@ async def test_ai_team_fusion_full_http_lifecycle(
         await c.get(f"/api/octop-bot/groups/{free_gid}", headers=b_auth)
     ).status_code == 404
 
+    # P0 guards: team-B outsider must not see team-A custom role via /roles, nor bridge task/group writes
+    roles_b = await c.get(f"/api/octop-bot/ai-team/roles?team_id={team_b_id}", headers=c_auth)
+    assert roles_b.status_code == 200
+    assert arch_id not in {r["agent_id"] for r in roles_b.json()}
+
+    assert (
+        await c.get(f"/api/octop-bot/ai-team/tasks/{task_gid}", headers=b_auth)
+    ).status_code == 200
+    assert (
+        await c.get(f"/api/octop-bot/ai-team/tasks/{task_gid}", headers=c_auth)
+    ).status_code == 403
+    assert (
+        await c.put(
+            f"/api/octop-bot/groups/{task_gid}/memory",
+            headers=b_auth,
+            json={"text": "越权修改团队任务共享记忆"},
+        )
+    ).status_code == 403
+    assert (
+        await c.post(
+            f"/api/octop-bot/groups/{task_gid}/messages",
+            headers=b_auth,
+            json={"request_id": "req-bypass-1", "text": "绕过预算门禁直发自由群"},
+        )
+    ).status_code == 403
+
     # Check OCTOP_DEMO_MODE=1 allows explicit sandbox reset without touching free chat rooms
     monkeypatch.setenv("OCTOP_DEMO_MODE", "1")
     seed_ok = await c.post("/api/octop-bot/ai-team/seed-demo", headers=admin_auth)

@@ -30,6 +30,8 @@ import {
 } from "react-router-dom";
 import {
   octopBotApi,
+  type AiTeamExperience,
+  type AiTeamTaskSummary,
   type BotGroup,
   type BotLayout,
   type BotSection,
@@ -127,6 +129,10 @@ export default function OctopBotPage() {
   const revealSection = useRef<string>();
   const sectionNodes = useRef(new Map<string, HTMLElement>());
   const [searchOpen, setSearchOpen] = useState(false);
+  const [aiTeamSearchData, setAiTeamSearchData] = useState<{
+    tasks: AiTeamTaskSummary[];
+    experiences: AiTeamExperience[];
+  }>({ tasks: [], experiences: [] });
   const [previews, setPreviews] = useState<Record<string, string>>({});
   const rememberPreview = useCallback((key: string, value: string) => {
     const preview = value.replace(/\s+/g, " ").trim().slice(0, 160);
@@ -1232,6 +1238,7 @@ export default function OctopBotPage() {
           })
         }
         onRefreshNativeWorkspace={() => void refresh()}
+        onSyncSearchItems={setAiTeamSearchData}
       />
       {mobile && (
         <Drawer
@@ -1249,20 +1256,70 @@ export default function OctopBotPage() {
       {directoryMenu.popup}
       {searchOpen && (
         <DirectorySearch
-          items={all.map((it) => ({
-            key: it.key,
-            name: it.name,
-            preview: previewFor(it),
-            keywords: [
-              assigned.get(it.key),
-              it.bot
-                ? [it.bot.agent_id, it.bot.description].join(" ")
-                : it.group?.member_ids
-                    .map((id) => activity.get(id)?.name ?? id)
-                    .join(" "),
-            ].join(" "),
-            portrait: portrait(it, 30),
-          }))}
+          items={[
+            ...aiTeamSearchData.tasks.map((tk) => ({
+              key: "task:" + tk.group_id,
+              name: tk.name,
+              preview: `交付任务 · ${tk.owner_name} · v${tk.current_version || 0}`,
+              keywords: [tk.project_id, tk.pipeline_stage, tk.owner_name].join(" "),
+              portrait: (
+                <span
+                  style={{
+                    width: 30,
+                    height: 30,
+                    borderRadius: 8,
+                    display: "inline-flex",
+                    alignItems: "center",
+                    justifyContent: "center",
+                    background: "var(--fn-color-brand-light, #fde8ec)",
+                    color: "var(--fn-color-brand, #e85d75)",
+                    fontWeight: 700,
+                    fontSize: 12,
+                  }}
+                >
+                  任
+                </span>
+              ),
+            })),
+            ...aiTeamSearchData.experiences.map((exp) => ({
+              key: "exp:" + exp.exp_id,
+              name: `#${exp.exp_id} ${exp.title}`,
+              preview: `团队经验 · ${exp.applicable_when}`,
+              keywords: [exp.project_id, exp.status, exp.action_steps].join(" "),
+              portrait: (
+                <span
+                  style={{
+                    width: 30,
+                    height: 30,
+                    borderRadius: 8,
+                    display: "inline-flex",
+                    alignItems: "center",
+                    justifyContent: "center",
+                    background: "var(--fn-bg-warning-light, #fffbeb)",
+                    color: "var(--fn-color-warning-text, #d97706)",
+                    fontWeight: 700,
+                    fontSize: 12,
+                  }}
+                >
+                  经
+                </span>
+              ),
+            })),
+            ...all.map((it) => ({
+              key: it.key,
+              name: it.name,
+              preview: previewFor(it),
+              keywords: [
+                assigned.get(it.key),
+                it.bot
+                  ? [it.bot.agent_id, it.bot.description].join(" ")
+                  : it.group?.member_ids
+                      .map((id) => activity.get(id)?.name ?? id)
+                      .join(" "),
+              ].join(" "),
+              portrait: portrait(it, 30),
+            })),
+          ]}
           onClose={() => setSearchOpen(false)}
           onThread={(hit) => {
             setSearchOpen(false);
@@ -1275,6 +1332,21 @@ export default function OctopBotPage() {
             );
           }}
           onPick={(key) => {
+            if (key.startsWith("task:")) {
+              const gid = key.slice(5);
+              setSearchOpen(false);
+              setNavTab("tasks");
+              navigate(BASE + "/groups/" + encodeURIComponent(gid), {
+                replace: true,
+              });
+              return;
+            }
+            if (key.startsWith("exp:")) {
+              setSearchOpen(false);
+              setNavTab("exp");
+              navigate(BASE + "/experiences", { replace: true });
+              return;
+            }
             const item = all.find((it) => it.key === key);
             if (item) pickContact(item);
           }}

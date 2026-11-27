@@ -1,0 +1,372 @@
+"""Multi-user, multi-team isolation and custom role resolution helpers."""
+
+from __future__ import annotations
+
+import json
+from typing import Any
+
+from octop.infra.db.pool import DatabasePool
+from octop.infra.errors import ErrorCode, OctopError
+
+from .common import DEFAULT_PIPELINE_ROLES
+
+_DEMO_JOB_TITLES = {
+    "xiaoli": "产品负责人",
+    "xiaozhang_demo": "客户经理",
+    "wang_external": "外部团队成员",
+}
+_DEMO_AVATAR_CLASSES = {
+    "xiaoli": "ava-li",
+    "xiaozhang_demo": "ava-zhang",
+    "wang_external": "ava-ext",
+}
+
+
+def _job_title(username: str, role: str) -> str:
+    if username in _DEMO_JOB_TITLES:
+        return _DEMO_JOB_TITLES[username]
+    return "管理员" if role == "admin" else "团队成员"
+
+
+def _initial(name: str) -> str:
+    return "L" if "李" in name else ("Z" if "张" in name else (name[:1].upper() or "?"))
+
+
+def list_my_teams(db: DatabasePool, user_id: int) -> list[dict[str, Any]]:
+    """Enabled user groups the caller belongs to (readable by any signed-in member)."""
+    with db.connect() as conn:
+        rows = conn.execute(
+            """
+            SELECT g.user_group_id, g.name, g.description,
+                   (SELECT COUNT(*) FROM user_group_member mm WHERE mm.user_group_id = g.user_group_id) AS member_count
+            FROM user_group_member m
+            JOIN user_group g ON g.user_group_id = m.user_group_id AND COALESCE(g.enabled, 1) = 1
+            WHERE m.user_id = ?
+            ORDER BY g.name ASC
+            """,
+            (user_id,),
+        ).fetchall()
+    return [
+        {
+            "team_id": str(r["user_group_id"]),
+            "name": str(r["name"]),
+            "description": str(r["description"] or ""),
+            "member_count": int(r["member_count"] or 0),
+        }
+        for r in rows
+    ]
+
+
+def same_team_user_ids(
+    db: DatabasePool, user_id: int, team_id: str | None = None
+) -> set[int]:
+    """Return user IDs sharing an enabled user_group with ``user_id``."""
+    with db.connect() as conn:
+        if team_id:
+            member = conn.execute(
+                """
+                SELECT 1 FROM user_group_member m
+                JOIN user_group g ON g.user_group_id = m.user_group_id AND COALESCE(g.enabled, 1) = 1
+                WHERE m.user_id = ? AND m.user_group_id = ?
+                """,
+                (user_id, team_id),
+            ).fetchone()
+            if member is None:
+                raise OctopError(ErrorCode.FORBIDDEN, "无权访问该团队")
+            rows = conn.execute(
+                "SELECT user_id FROM user_group_member WHERE user_group_id = ?",
+                (team_id,),
+            ).fetchall()
+        else:
+            rows = conn.execute(
+                """
+                SELECT DISTINCT m2.user_id
+                FROM user_group_member m1
+                JOIN user_group g ON g.user_group_id = m1.user_group_id AND COALESCE(g.enabled, 1) = 1
+                JOIN user_group_member m2 ON m2.user_group_id = m1.user_group_id
+                WHERE m1.user_id = ?
+                """,
+                (user_id,),
+            ).fetchall()
+    team_ids = {
+        int(r["user_id"] if isinstance(r, dict) or hasattr(r, "keys") else r[0])
+        for r in rows
+    }
+    team_ids.add(int(user_id))
+    return team_ids
+
+
+def _assert_team_member(db: DatabasePool, caller_user_id: int, team_id: str) -> set[int]:
+    """Verify ``caller_user_id`` belongs to enabled ``team_id`` and return its members."""
+    return same_team_user_ids(db, int(caller_user_id), team_id=team_id)
+
+
+def _assert_group_team_access(db: DatabasePool, caller_user_id: int, g_row: Any) -> str | None:
+    """Enforce exact team access when a task carries ``user_group_id`` (no multi-team bridge)."""
+    row_keys = set(g_row.keys()) if hasattr(g_row, "keys") else set()
+    g_team_id = str(g_row["user_group_id"] or "") if "user_group_id" in row_keys else ""
+    if g_team_id:
+        _assert_team_member(db, caller_user_id, g_team_id)
+        return g_team_id
+    if int(g_row["user_id"]) not in same_team_user_ids(db, caller_user_id):
+        raise OctopError.localized(ErrorCode.FORBIDDEN)
+    return None
+
+
+def list_demo_users(
+    db: DatabasePool,
+    *,
+    caller_user_id: int | None = None,
+    team_id: str | None = None,
+) -> list[dict[str, Any]]:
+    """List members. With ``caller_user_id`` only same-team members are returned."""
+    allowed = (
+        same_team_user_ids(db, int(caller_user_id), team_id=team_id)
+        if caller_user_id is not None
+        else None
+    )
+    with db.connect() as conn:
+        rows = conn.execute(
+            """
+            SELECT u.id, u.username, u.display_name, u.role,
+                   COALESCE(g.name, '独立用户') AS team_name
+            FROM users u
+            LEFT JOIN user_group_member m ON m.user_id = u.id
+            LEFT JOIN user_group g ON g.user_group_id = m.user_group_id
+            ORDER BY u.id ASC
+            """
+        ).fetchall()
+    out: list[dict[str, Any]] = []
+    seen: set[int] = set()
+    for r in rows:
+        uid = int(r["id"])
+        if uid in seen or (allowed is not None and uid not in allowed):
+            continue
+        seen.add(uid)
+        name = str(r["display_name"] or r["username"])
+        username = str(r["username"])
+        out.append(
+            {
+                "id": uid,
+                "username": username,
+                "display_name": name,
+                "job_title": _job_title(username, str(r["role"] or "")),
+                "team_name": str(r["team_name"]),
+                "initial": _initial(name),
+                "avatar_class": _DEMO_AVATAR_CLASSES.get(username, "ava-ext"),
+            }
+        )
+    return out
+
+
+def _user_display_name(db: DatabasePool, user_id: int) -> str:
+    with db.connect() as conn:
+        row = conn.execute(
+            "SELECT display_name, username FROM users WHERE id = ?", (user_id,)
+        ).fetchone()
+    if row is None:
+        return f"成员-{user_id}"
+    return str(row["display_name"] or row["username"])
+
+
+def _is_private_agent_config(config_json: Any) -> bool:
+    if not config_json:
+        return False
+    try:
+        parsed = json.loads(str(config_json))
+        ob = parsed.get("octop_bot") if isinstance(parsed, dict) else None
+        return isinstance(ob, dict) and ob.get("private") is True
+    except Exception:
+        return False
+
+
+def list_available_roles(
+    db: DatabasePool,
+    caller_user_id: int,
+    *,
+    team_id: str | None = None,
+) -> list[dict[str, Any]]:
+    """Return all enabled custom AI roles eligible for task orchestration."""
+    team_users = sorted(same_team_user_ids(db, caller_user_id, team_id=team_id))
+    with db.connect() as conn:
+        if team_id:
+            group_ids = [team_id]
+        else:
+            ug_rows = conn.execute(
+                """
+                SELECT m.user_group_id
+                FROM user_group_member m
+                JOIN user_group g ON g.user_group_id = m.user_group_id AND COALESCE(g.enabled, 1) = 1
+                WHERE m.user_id = ?
+                """,
+                (caller_user_id,),
+            ).fetchall()
+            group_ids = [str(r["user_group_id"]) for r in ug_rows]
+
+        granted_agent_ids: set[str] = set()
+        if group_ids:
+            g_ph = ",".join("?" for _ in group_ids)
+            try:
+                g_rows = conn.execute(
+                    f"""
+                    SELECT resource_id FROM resource_group_grant
+                    WHERE resource_type IN ('expert', 'agent') AND user_group_id IN ({g_ph})
+                    """,
+                    tuple(group_ids),
+                ).fetchall()
+                granted_agent_ids = {str(r["resource_id"]) for r in g_rows}
+            except Exception:
+                granted_agent_ids = set()
+
+        rows = conn.execute(
+            """
+            SELECT agent_id, user_id, name, description, system_prompt, default_model,
+                   enabled, config_json, kind, is_shared, color, icon_name
+            FROM agents
+            WHERE COALESCE(enabled, 1) = 1
+              AND COALESCE(kind, 'expert') <> 'team'
+            ORDER BY id ASC
+            """
+        ).fetchall()
+
+    preset_ids = {r["agent_id"] for r in DEFAULT_PIPELINE_ROLES}
+    out: list[dict[str, Any]] = []
+    seen: set[str] = set()
+    for r in rows:
+        aid = str(r["agent_id"])
+        if aid in seen or _is_private_agent_config(r["config_json"]):
+            continue
+        owner_uid = int(r["user_id"]) if r["user_id"] is not None else -1
+        is_shared = bool(r["is_shared"])
+        eligible = (
+            owner_uid == caller_user_id
+            or (is_shared and owner_uid in team_users)
+            or aid in granted_agent_ids
+            or (aid in preset_ids and owner_uid in team_users)
+        )
+        if not eligible:
+            continue
+        seen.add(aid)
+        out.append(
+            {
+                "agent_id": aid,
+                "name": str(r["name"] or aid),
+                "description": str(r["description"] or ""),
+                "system_prompt": str(r["system_prompt"] or ""),
+                "default_model": str(r["default_model"] or ""),
+                "owner_user_id": owner_uid,
+                "is_shared": is_shared,
+                "is_preset": aid in preset_ids,
+                "color": str(r["color"] or ""),
+                "icon_name": str(r["icon_name"] or ""),
+            }
+        )
+    for preset in DEFAULT_PIPELINE_ROLES:
+        if preset["agent_id"] not in seen:
+            out.append(
+                {
+                    "agent_id": preset["agent_id"],
+                    "name": preset["name"],
+                    "description": "智能组织内置预设角色",
+                    "system_prompt": "",
+                    "default_model": "",
+                    "owner_user_id": caller_user_id,
+                    "is_shared": True,
+                    "is_preset": True,
+                    "color": "",
+                    "icon_name": "",
+                }
+            )
+    return out
+
+
+def _parse_pipeline_roles(group_row: Any) -> list[dict[str, Any]]:
+    row_keys = set(group_row.keys()) if hasattr(group_row, "keys") else set()
+    raw = group_row["pipeline_roles_json"] if "pipeline_roles_json" in row_keys else None
+    if raw:
+        try:
+            parsed = json.loads(str(raw))
+            if isinstance(parsed, list) and parsed:
+                return [
+                    {
+                        "agent_id": str(item.get("agent_id") or ""),
+                        "name": str(item.get("name") or item.get("agent_id") or "工作 AI"),
+                        "role_slot": str(item.get("role_slot") or f"role-{idx + 1}"),
+                        "order": int(item.get("order") or (idx + 1)),
+                        "system_prompt": str(item.get("system_prompt") or ""),
+                        "default_model": str(item.get("default_model") or ""),
+                    }
+                    for idx, item in enumerate(parsed)
+                    if isinstance(item, dict) and item.get("agent_id")
+                ]
+        except Exception:
+            pass
+    return [dict(r) for r in DEFAULT_PIPELINE_ROLES]
+
+
+def _resolve_pipeline_roles(
+    db: DatabasePool,
+    caller_user_id: int,
+    member_agent_ids: list[str] | None,
+    *,
+    team_id: str | None = None,
+) -> list[dict[str, Any]]:
+    available = {
+        r["agent_id"]: r for r in list_available_roles(db, caller_user_id, team_id=team_id)
+    }
+    if not member_agent_ids:
+        roles: list[dict[str, Any]] = []
+        for idx, preset in enumerate(DEFAULT_PIPELINE_ROLES):
+            live = available.get(preset["agent_id"])
+            roles.append(
+                {
+                    "agent_id": preset["agent_id"],
+                    "name": live["name"] if live else preset["name"],
+                    "role_slot": preset["role_slot"],
+                    "order": idx + 1,
+                    "system_prompt": live["system_prompt"] if live else "",
+                    "default_model": live["default_model"] if live else "",
+                }
+            )
+        return roles
+
+    deduped = list(dict.fromkeys(aid.strip() for aid in member_agent_ids if aid and aid.strip()))
+    if not deduped:
+        return _resolve_pipeline_roles(db, caller_user_id, None, team_id=team_id)
+
+    resolved: list[dict[str, Any]] = []
+    for idx, aid in enumerate(deduped):
+        role_info = available.get(aid)
+        if role_info is None:
+            raise OctopError(
+                ErrorCode.TEAM_MEMBER_INVALID,
+                f"角色 {aid} 不可用于该任务（不存在、已禁用、私密或无团队权限）",
+            )
+        slot = (
+            "planner"
+            if len(deduped) >= 2 and idx == 0
+            else ("checker" if len(deduped) >= 3 and idx == len(deduped) - 1 else "executor")
+        )
+        if len(deduped) == 1:
+            slot = "executor"
+        resolved.append(
+            {
+                "agent_id": role_info["agent_id"],
+                "name": role_info["name"],
+                "role_slot": slot,
+                "order": idx + 1,
+                "system_prompt": role_info["system_prompt"],
+                "default_model": role_info["default_model"],
+            }
+        )
+    return resolved
+
+
+def _resolve_active_team_id(
+    db: DatabasePool, caller_user_id: int, team_id: str | None = None
+) -> str | None:
+    if team_id:
+        same_team_user_ids(db, caller_user_id, team_id=team_id)
+        return team_id
+    teams = list_my_teams(db, caller_user_id)
+    return teams[0]["team_id"] if teams else None

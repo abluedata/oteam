@@ -39,6 +39,7 @@ vi.mock("../Chat/hooks/chatStore", () => ({
   onStreamEvent: () => () => {},
   subscribe: () => () => {},
   getSnapshot: () => ({ messages: [] }),
+  setFocusedChatSession: () => {},
 }));
 vi.mock("./BotCharacter", () => ({
   BotCharacter: () => null,

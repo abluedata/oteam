@@ -1,6 +1,7 @@
 # Local backups & runtime data
 _backup/
 .octop_runtime/
+.octop-data/
 
 # Databases & local demo state
 *.db

@@ -13,6 +13,7 @@ import {
 } from "react";
 import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
+import type { PluggableList } from "unified";
 import { useTranslation } from "react-i18next";
 import cx from "classnames";
 import {
@@ -242,7 +243,8 @@ function CodeCopyButton({ code }: { code: string }) {
 function useIsDark() {
   const [dark, setDark] = useState(false);
   useEffect(() => {
-    const mql = window.matchMedia("(prefers-color-scheme: dark)");
+    const mql = window.matchMedia?.("(prefers-color-scheme: dark)");
+    if (!mql) return;
     setDark(mql.matches);
     const handler = (e: MediaQueryListEvent) => setDark(e.matches);
     mql.addEventListener("change", handler);
@@ -263,6 +265,10 @@ export interface MarkdownProps {
   shellCommandDisabled?: boolean;
   shellCommandDisabledTitle?: string;
   shellCommandLabel?: string;
+  /** Optional caller-supplied remark plugins (e.g. domain citation pills). */
+  extraRemarkPlugins?: PluggableList;
+  /** Optional custom link renderer; return null to fall back to default <a> behavior. */
+  renderCustomLink?: (href: string, children: ReactNode) => ReactNode | null;
 }
 
 const Markdown = memo(function Markdown({
@@ -274,6 +280,8 @@ const Markdown = memo(function Markdown({
   shellCommandDisabled,
   shellCommandDisabledTitle,
   shellCommandLabel,
+  extraRemarkPlugins,
+  renderCustomLink,
 }: MarkdownProps) {
   const isDark = useIsDark();
   const { t } = useTranslation();
@@ -284,7 +292,13 @@ const Markdown = memo(function Markdown({
   );
   const { remarkPlugins: mathRemark, rehypePlugins: mathRehype } =
     useMathPlugins(renderContent);
-  const remarkPlugins = useMemo(() => [remarkGfm, ...mathRemark], [mathRemark]);
+  const remarkPlugins = useMemo(
+    () =>
+      extraRemarkPlugins?.length
+        ? [remarkGfm, ...mathRemark, ...extraRemarkPlugins]
+        : [remarkGfm, ...mathRemark],
+    [mathRemark, extraRemarkPlugins],
+  );
   const rehypePlugins = useMemo(() => [...mathRehype], [mathRehype]);
 
   return (
@@ -414,6 +428,12 @@ const Markdown = memo(function Markdown({
             children?: ReactNode;
             href?: string;
           } & AnchorHTMLAttributes<HTMLAnchorElement>) {
+            if (href && renderCustomLink) {
+              const custom = renderCustomLink(href, children);
+              if (custom !== null) {
+                return custom;
+              }
+            }
             if (isAuthDownloadHref(href)) {
               return (
                 <AuthFileDownloadLink url={href!} style={{ color: "inherit" }}>

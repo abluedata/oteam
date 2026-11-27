@@ -11,7 +11,7 @@ import {
 } from "../../api/modules/octopBot";
 import { userGroupsApi } from "../../api/modules/userGroups";
 import AiTeamWorkspace from "./AiTeamWorkspace";
-import { computeLineDiff, taskStatusMeta, TOUR_STEPS } from "./aiTeamUtils";
+import { computeLineDiff, detectConstraintHint, taskStatusMeta, TOUR_STEPS } from "./aiTeamUtils";
 
 vi.mock("../../hooks/useCurrentUser", () => ({
   useCurrentUser: () => ({
@@ -528,4 +528,315 @@ describe("AiTeamWorkspace fusion invariants & full interactive flows", () => {
     fireEvent.click(screen.getByRole("button", { name: "最小化" }));
     expect(await screen.findByText(/引导进度 2\/7/)).toBeInTheDocument();
   }, 15000);
+
+  it("polls backend when task is planning/checking and renders system:llm_error alerts", async () => {
+    const runningOv = buildOverview({
+      group: {
+        group_id: "g_async",
+        group_kind: "task",
+        owner_user_id: 1,
+        owner_name: "小李",
+        name: "后台异步任务",
+        project_id: "default",
+        pipeline_stage: "planning",
+        pipeline_roles: [
+          { agent_id: "ai-planner", name: "规划 AI", role_slot: "planner", order: 1 },
+          { agent_id: "ai-executor", name: "执行 AI", role_slot: "executor", order: 2 },
+        ],
+        revision_count: 0,
+        max_revisions: 2,
+        budget_used_cents: 0,
+        budget_limit_cents: 2500,
+        current_version: 0,
+      },
+      group_messages: [
+        {
+          message_id: "err-1",
+          role: "assistant",
+          agent_id: "ai-planner",
+          slot: "system:llm_error:1",
+          sender_name: "规划 AI",
+          text: "⚠️ 【模型调用失败已降级】HTTP 401",
+          time_label: "10:00",
+        },
+      ],
+      deliverable_versions: [],
+    });
+    const ovSpy = vi.spyOn(aiTeamApi, "overview").mockResolvedValue(runningOv);
+
+    renderWorkspace({ urlGroupId: "g_async" });
+    expect(await screen.findByText("后台流水线实时运行中...")).toBeInTheDocument();
+    expect(screen.getByText(/模型调用失败已降级/)).toBeInTheDocument();
+    await waitFor(() => expect(ovSpy).toHaveBeenCalledTimes(2), { timeout: 2500 });
+  });
+
+  it("unifies MyAI view without dual-mode toggle, detects constraint hints, and subscribes via SSE", async () => {
+    expect(detectConstraintHint("所有导出接口必须不超过 5000 行且支持幂等")).toBe(true);
+    expect(detectConstraintHint("你好")).toBe(false);
+
+    const ov = buildOverview({
+      my_ai_threads: [
+        {
+          thread_id: "th_priv",
+          agent_id: "a1",
+          title: "隐私需求草稿",
+          project_id: "customer-a",
+          visibility: "private",
+          last_active: 1700000010,
+          messages: [
+            {
+              msg_pk: 501,
+              citation_code: "#M-501",
+              seq: 1,
+              role: "user",
+              text: "所有导出接口必须不超过 5000 行并校验证书签名",
+              is_ai_suggestion: false,
+              time_label: "10:15",
+            },
+          ],
+        },
+      ],
+    });
+    vi.spyOn(aiTeamApi, "overview").mockResolvedValue(ov);
+
+    renderWorkspace({
+      activeNav: "myai",
+      selectedThreadId: "th_priv",
+      selectedBot: {
+        agent_id: "a1",
+        name: "小李的专属助手",
+        description: "desc",
+        kind: "expert",
+        enabled: true,
+        is_shared: false,
+        config_json: "{}",
+      } as never,
+      renderNativeBotChat: (slots) => (
+        <div data-testid="native-chat">
+          {slots.extraHeaderControls}
+          {slots.renderMessageFooter?.({
+            seq: 1,
+            role: "user",
+            msgPk: 501,
+            content: "所有导出接口必须不超过 5000 行并校验证书签名",
+          } as never)}
+        </div>
+      ),
+    });
+
+    await waitFor(() => expect(screen.getByText("🔒 仅自己可见")).toBeInTheDocument());
+    expect(screen.queryByRole("button", { name: "项目工作会话" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "原生 Bot 目录" })).not.toBeInTheDocument();
+    expect(await screen.findByText(/识别到潜在约束/)).toBeInTheDocument();
+
+    // SSE event callback drives lightweight taskDetail refresh on a running task
+    const runningOv = buildOverview({
+      group: {
+        group_id: "g_sse",
+        group_kind: "task",
+        owner_user_id: 1,
+        owner_name: "小李",
+        name: "SSE 实时任务",
+        project_id: "default",
+        pipeline_stage: "executing",
+        revision_count: 0,
+        max_revisions: 2,
+        budget_used_cents: 0,
+        budget_limit_cents: 2500,
+        current_version: 0,
+      },
+      deliverable_versions: [],
+    });
+    vi.spyOn(aiTeamApi, "overview").mockResolvedValue(runningOv);
+    const detailSpy = vi.spyOn(aiTeamApi, "taskDetail").mockResolvedValue({
+      group: runningOv.group!,
+      group_messages: runningOv.group_messages,
+      group_citations: runningOv.group_citations,
+      deliverable_versions: runningOv.deliverable_versions,
+    });
+    let capturedOnEvent: ((evt: { type: string; group_id: string }) => void) | undefined;
+    const subSpy = vi.spyOn(aiTeamApi, "subscribeTaskEvents").mockImplementation((_gid, cbs) => {
+      capturedOnEvent = cbs.onEvent;
+      return () => undefined;
+    });
+
+    renderWorkspace({ activeNav: "tasks", urlGroupId: "g_sse" });
+    await waitFor(() => expect(subSpy).toHaveBeenCalledWith("g_sse", expect.any(Object), "ug_ai_team_default"));
+    capturedOnEvent?.({ type: "stage", group_id: "g_sse" });
+    await waitFor(() => expect(detailSpy).toHaveBeenCalledWith("g_sse", "ug_ai_team_default"));
+  });
+
+  it("renders rich GFM tables and fenced code blocks while preserving clickable #M-xxx citation pills outside code", async () => {
+    const richMd = [
+      "# 交付方案",
+      "",
+      "必须遵循 #M-402 的页数限制。",
+      "",
+      "| 字段 | 类型 |",
+      "| --- | --- |",
+      "| user_id | BIGINT |",
+      "",
+      "```sql",
+      "-- code block #M-999 must stay plain text",
+      "SELECT * FROM users;",
+      "```",
+    ].join("\n");
+    const ov = buildOverview({
+      deliverable_versions: [
+        {
+          version: 2,
+          title: "富文本交付物",
+          content_md: richMd,
+          content_hash: "abcdef1234567890",
+          page_summary: "v2",
+          input_doc_name: "访谈.md",
+          checker_verdict: "passed",
+          checker_summary: "ok",
+          human_status: "pending",
+          human_comment: "",
+          citations: [],
+          experiences: [],
+        },
+      ],
+    });
+    vi.spyOn(aiTeamApi, "overview").mockResolvedValue(ov);
+
+    renderWorkspace({ urlGroupId: "g1" });
+    expect(await screen.findByText(/必须遵循/)).toBeInTheDocument();
+    // Semantic GFM table and SQL code rendered properly
+    expect(document.querySelector("table")).not.toBeNull();
+    expect(screen.getByText("BIGINT")).toBeInTheDocument();
+    expect(screen.getByText(/SELECT \* FROM users/)).toBeInTheDocument();
+
+    // #M-402 is clickable pill button; #M-999 inside fenced SQL block is NOT a button
+    expect(screen.getByRole("button", { name: "#M-402" })).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "#M-999" })).toBeNull();
+  });
+
+  it("supports halted recovery actions, manual deliverable submit, and archived board toggle", async () => {
+    const haltedOv = buildOverview({
+      group: {
+        group_id: "g_halted",
+        group_kind: "task",
+        owner_user_id: 1,
+        owner_name: "小李",
+        name: "熔断恢复测试任务",
+        project_id: "default",
+        pipeline_stage: "halted",
+        halt_reason: "llm_error",
+        revision_count: 0,
+        max_revisions: 2,
+        budget_used_cents: 100,
+        budget_limit_cents: 2500,
+        current_version: 0,
+      },
+      deliverable_versions: [],
+    });
+    const ovSpy = vi.spyOn(aiTeamApi, "overview").mockResolvedValue(haltedOv);
+    const resumeSpy = vi
+      .spyOn(aiTeamApi, "resumeTask")
+      .mockResolvedValue({ ...haltedOv, async_running: true });
+    const createDelivSpy = vi
+      .spyOn(aiTeamApi, "createDeliverable")
+      .mockResolvedValue({ version: 1, pipeline_stage: "awaiting_human" });
+
+    renderWorkspace({ urlGroupId: "g_halted" });
+    expect(await screen.findByText(/模型调用异常/)).toBeInTheDocument();
+
+    const resumeBtn = screen.getByRole("button", { name: "重新执行流水线" });
+    expect(resumeBtn).toBeEnabled();
+    fireEvent.click(resumeBtn);
+    await waitFor(() => expect(resumeSpy).toHaveBeenCalledWith("g_halted", true));
+
+    // Manual edit modal submits new deliverable version
+    fireEvent.click(screen.getByRole("button", { name: "手动编辑提交新版" }));
+    fireEvent.click(
+      await screen.findByRole("button", { name: "提交新版交付物（进入待测试）" }),
+    );
+    await waitFor(() =>
+      expect(createDelivSpy).toHaveBeenCalledWith(
+        "g_halted",
+        expect.objectContaining({ title: "熔断恢复测试任务" }),
+      ),
+    );
+
+    // Return to board and toggle archived visibility
+    fireEvent.click(screen.getByRole("button", { name: "看板" }));
+    fireEvent.click(await screen.findByRole("button", { name: "显示已归档" }));
+    await waitFor(() =>
+      expect(ovSpy).toHaveBeenCalledWith("g_halted", "ug_ai_team_default", true, true),
+    );
+  });
+
+  it("blocks Enter send during IME composition and copies deliverable Markdown", async () => {
+    vi.spyOn(aiTeamApi, "overview").mockResolvedValue(buildOverview());
+    const postSpy = vi.spyOn(aiTeamApi, "postTaskMessage");
+    const writeTextSpy = vi.fn().mockResolvedValue(undefined);
+    Object.defineProperty(navigator, "clipboard", {
+      value: { writeText: writeTextSpy },
+      configurable: true,
+    });
+
+    renderWorkspace({ urlGroupId: "g1" });
+    const textarea = await screen.findByPlaceholderText(/补充要求或 @指定角色/);
+    fireEvent.change(textarea, { target: { value: "zhongwen" } });
+    fireEvent.keyDown(textarea, { key: "Enter", keyCode: 229, isComposing: true });
+    expect(postSpy).not.toHaveBeenCalled();
+
+    const copyBtn = await screen.findByRole("button", { name: "复制" });
+    fireEvent.click(copyBtn);
+    await waitFor(() => expect(writeTextSpy).toHaveBeenCalledWith(expect.stringContaining("# 客户 A 需求说明")));
+  });
+
+  it("requires Popconfirm before disabling experience and supports toast Undo", async () => {
+    const pubExpOv = buildOverview({
+      team_experiences: [
+        {
+          exp_id: "E-12",
+          project_id: "customer-a",
+          title: "幂等防重规范",
+          applicable_when: "扣减接口",
+          not_applicable_when: "只读接口",
+          action_steps: "校验幂等键",
+          source_group_id: "g1",
+          source_revision_note: "v1->v2",
+          status: "published",
+          version: 1,
+          reviewed_by_name: "小李",
+        },
+      ],
+    });
+    vi.spyOn(aiTeamApi, "overview").mockResolvedValue(pubExpOv);
+    const disableSpy = vi.spyOn(aiTeamApi, "disableExperience").mockResolvedValue({ exp_id: "E-12", status: "disabled" });
+    const publishSpy = vi.spyOn(aiTeamApi, "publishExperience").mockResolvedValue({
+      ...pubExpOv.team_experiences[0],
+      status: "published",
+    });
+
+    renderWorkspace({ activeNav: "exp" });
+    const disableBtn = await screen.findByRole("button", { name: /^停\s*用$/ });
+    fireEvent.click(disableBtn);
+    expect(disableSpy).not.toHaveBeenCalled();
+
+    fireEvent.click(await screen.findByRole("button", { name: "确认停用" }));
+    await waitFor(() => expect(disableSpy).toHaveBeenCalledWith("E-12"));
+
+    const undoBtn = await screen.findByRole("button", { name: "撤销" });
+    fireEvent.click(undoBtn);
+    await waitFor(() => expect(publishSpy).toHaveBeenCalledWith("E-12", {}));
+  });
+
+  it("collapses NewTaskModal advanced options by default and expands on demand", async () => {
+    vi.spyOn(aiTeamApi, "overview").mockResolvedValue(buildOverview());
+    vi.spyOn(aiTeamApi, "roles").mockResolvedValue(buildOverview().available_roles);
+
+    renderWorkspace();
+    fireEvent.click(await screen.findByRole("button", { name: "新建任务" }));
+
+    const advToggle = await screen.findByRole("button", { name: /高级选项/ });
+    expect(advToggle).toHaveAttribute("aria-expanded", "false");
+    fireEvent.click(advToggle);
+    expect(advToggle).toHaveAttribute("aria-expanded", "true");
+    expect(screen.getByText(/参与 AI 角色及执行顺序/)).toBeInTheDocument();
+  });
 });

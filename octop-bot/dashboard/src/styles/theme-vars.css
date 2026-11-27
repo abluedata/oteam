@@ -177,10 +177,18 @@ html[data-theme="light"] {
   --fn-chat-dock-divider-inset-left: 4px;
 
   /* ---- Transitions ---- */
-  --fn-transition-fast: 0.12s cubic-bezier(0.4, 0, 0.2, 1);
-  --fn-transition: 0.18s cubic-bezier(0.4, 0, 0.2, 1);
-  --fn-transition-slow: 0.28s cubic-bezier(0.4, 0, 0.2, 1);
-  --fn-transition-spring: 0.32s cubic-bezier(0.34, 1.56, 0.64, 1);
+  --fn-ease-out: cubic-bezier(0.22, 1, 0.36, 1);
+  --fn-ease-spring: cubic-bezier(0.34, 1.35, 0.64, 1);
+  --fn-transition-fast: 120ms var(--fn-ease-out);
+  --fn-transition: 200ms var(--fn-ease-out);
+  --fn-transition-slow: 280ms var(--fn-ease-out);
+  --fn-transition-spring: 320ms var(--fn-ease-spring);
+
+  /* ---- Diff ---- */
+  --fn-diff-add-bg: rgba(22, 163, 74, 0.12);
+  --fn-diff-add-fg: #15803d;
+  --fn-diff-del-bg: rgba(220, 38, 38, 0.1);
+  --fn-diff-del-fg: #b91c1c;
 
   /* ---- Radius ---- */
   --fn-radius-sm: 5px;
@@ -355,10 +363,18 @@ html[data-theme="dark"] {
   --fn-chat-dock-divider-inset-left: 4px;
 
   /* ---- Transitions ---- */
-  --fn-transition-fast: 0.12s cubic-bezier(0.4, 0, 0.2, 1);
-  --fn-transition: 0.18s cubic-bezier(0.4, 0, 0.2, 1);
-  --fn-transition-slow: 0.28s cubic-bezier(0.4, 0, 0.2, 1);
-  --fn-transition-spring: 0.32s cubic-bezier(0.34, 1.56, 0.64, 1);
+  --fn-ease-out: cubic-bezier(0.22, 1, 0.36, 1);
+  --fn-ease-spring: cubic-bezier(0.34, 1.35, 0.64, 1);
+  --fn-transition-fast: 120ms var(--fn-ease-out);
+  --fn-transition: 200ms var(--fn-ease-out);
+  --fn-transition-slow: 280ms var(--fn-ease-out);
+  --fn-transition-spring: 320ms var(--fn-ease-spring);
+
+  /* ---- Diff ---- */
+  --fn-diff-add-bg: rgba(74, 222, 128, 0.14);
+  --fn-diff-add-fg: #4ade80;
+  --fn-diff-del-bg: rgba(248, 113, 113, 0.14);
+  --fn-diff-del-fg: #fca5a5;
 
   /* ---- Radius ---- */
   --fn-radius-sm: 5px;

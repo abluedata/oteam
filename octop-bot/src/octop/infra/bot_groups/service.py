@@ -109,9 +109,9 @@ def group_row(
     if not owner_only:
         candidate = services.repos.bot_group_repo.get_by_id(group_id)
         if candidate and candidate.get("group_kind") == "task":
-            from octop.infra.bot_groups.ai_team import same_team_user_ids
+            from octop.infra.bot_groups.ai_team_domain import same_team_user_ids
 
-            team_id = candidate.get("user_group_id") or None
+            team_id = str(candidate.get("user_group_id") or "") or None
             try:
                 teammates = same_team_user_ids(services.db, user_id, team_id=team_id)
             except OctopError:

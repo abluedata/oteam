@@ -35,6 +35,7 @@ from octop.infra.bot_groups.workspace import (
     upload_artifact,
 )
 from octop.infra.db.services import SharedServices
+from octop.infra.errors import ErrorCode, OctopError
 from octop.infra.server import OctopServer
 from octop.infra.users.identity import User
 
@@ -175,7 +176,12 @@ def edit(group_id: str, body: GroupPatch, services: Services, user: Owner) -> Gr
 
 @router.delete("/{group_id}", summary="Delete my Bot group", status_code=204)
 def delete(group_id: str, services: Services, user: Owner) -> None:
-    group_row(services, user.id, group_id, owner_only=True)
+    row = group_row(services, user.id, group_id, owner_only=True)
+    if row.get("group_kind") == "task":
+        raise OctopError(
+            ErrorCode.FORBIDDEN,
+            "交付物任务请通过智能组织归档接口处理，以保留审计与经验溯源记录",
+        )
     services.repos.bot_group_repo.delete(group_id, user.id)
 
 
@@ -203,6 +209,9 @@ async def post(
     user: Owner,
     server: OctopServer = Depends(get_server),
 ) -> list[Message]:
+    row = group_row(services, user.id, group_id)
+    if row.get("group_kind") == "task":
+        raise OctopError(ErrorCode.FORBIDDEN, "交付物任务请通过智能组织协同接口发言")
     assert server.app_runtime is not None
     return await send_message(services, server.app_runtime, user, group_id, **body.model_dump())
 
@@ -221,6 +230,9 @@ def save_goal(
     background_tasks: BackgroundTasks,
     server: OctopServer = Depends(get_server),
 ) -> Goal:
+    row = group_row(services, user.id, group_id)
+    if row.get("group_kind") == "task" and int(row["user_id"]) != int(user.id):
+        raise OctopError(ErrorCode.FORBIDDEN, "仅任务负责人可修改交付任务的共享目标")
     prior = get_goal(services, user.id, group_id)
     saved = set_goal(services, user.id, group_id, body)
     if saved.status == "active" and (prior is None or prior.status != "active"):
@@ -239,5 +251,7 @@ def memory(group_id: str, services: Services, user: Owner) -> RoomMemory:
 @router.put("/{group_id}/memory", summary="Edit this group's shared memory")
 def save_memory(group_id: str, body: RoomMemory, services: Services, user: Owner) -> RoomMemory:
     row = group_row(services, user.id, group_id)
+    if row.get("group_kind") == "task" and int(row["user_id"]) != int(user.id):
+        raise OctopError(ErrorCode.FORBIDDEN, "仅任务负责人可修改交付任务的共享记忆")
     services.repos.bot_group_repo.set_memory(group_id, int(row["user_id"]), body.text)
     return body

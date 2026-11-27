@@ -1,4 +1,5 @@
-import { request, requestBlob, requestUpload } from "../request";
+import { getApiUrl } from "../config";
+import { getAuthToken, request, requestBlob, requestUpload } from "../request";
 
 export interface WorkspaceBot {
   avatar?: BotAppearance;
@@ -381,6 +382,8 @@ export interface AiTeamTaskSummary {
     | "awaiting_human"
     | "approved"
     | "halted";
+  halt_reason?: string;
+  archived_at?: number | null;
   pipeline_roles?: AiTeamPipelineRole[];
   revision_count: number;
   max_revisions: number;
@@ -473,6 +476,38 @@ export interface AiTeamOverview {
   public_threads: AiTeamPublicMessage[];
 }
 
+export interface AiTeamTasksListResponse {
+  current_user: AiTeamUser;
+  active_team_id?: string | null;
+  teams: AiTeamTeam[];
+  demo_mode?: boolean;
+  llm_config: AiTeamLlmConfig;
+  tasks: AiTeamTaskSummary[];
+}
+
+export interface AiTeamTaskDetail {
+  group: AiTeamTaskSummary;
+  group_messages: AiTeamGroupMessage[];
+  group_citations: AiTeamGroupCitation[];
+  stale_requirement_ids: string[];
+  deliverable_versions: AiTeamDeliverableVersion[];
+  team_experiences: AiTeamExperience[];
+}
+
+export interface AiTeamTaskEvent {
+  type: string;
+  group_id: string;
+  ts?: number;
+  pipeline_stage?: string;
+  version?: number;
+  slot?: string;
+  agent_id?: string;
+  role_name?: string;
+  reason?: string;
+  error?: string;
+  delta?: string;
+}
+
 export interface AiTeamCitationContext {
   msg_pk: number;
   citation_code: string;
@@ -500,12 +535,130 @@ export interface AiTeamCitationContext {
 }
 
 export const aiTeamApi = {
-  overview: (groupId?: string | null, teamId?: string | null) => {
+  overview: (
+    groupId?: string | null,
+    teamId?: string | null,
+    includeThreads?: boolean,
+    includeArchived?: boolean,
+  ) => {
     const qs = new URLSearchParams();
     if (groupId) qs.set("group_id", groupId);
     if (teamId) qs.set("team_id", teamId);
+    if (includeThreads === false) qs.set("include_threads", "false");
+    if (includeArchived) qs.set("include_archived", "true");
     const suffix = qs.toString() ? "?" + qs.toString() : "";
     return request<AiTeamOverview>(root + "/ai-team/overview" + suffix);
+  },
+  listTasks: (teamId?: string | null, includeArchived?: boolean) => {
+    const qs = new URLSearchParams();
+    if (teamId) qs.set("team_id", teamId);
+    if (includeArchived) qs.set("include_archived", "true");
+    const suffix = qs.toString() ? "?" + qs.toString() : "";
+    return request<AiTeamTasksListResponse>(root + "/ai-team/tasks" + suffix);
+  },
+  taskDetail: (groupId: string, teamId?: string | null) =>
+    request<AiTeamTaskDetail>(
+      root +
+        "/ai-team/tasks/" +
+        encodeURIComponent(groupId) +
+        (teamId ? "?team_id=" + encodeURIComponent(teamId) : ""),
+    ),
+  subscribeTaskEvents: (
+    groupId: string,
+    handlers: {
+      onEvent: (evt: AiTeamTaskEvent) => void;
+      onError?: () => void;
+    },
+    teamId?: string | null,
+  ): (() => void) => {
+    const controller = new AbortController();
+    const qs = teamId ? "?team_id=" + encodeURIComponent(teamId) : "";
+    const apiPath =
+      root + "/ai-team/tasks/" + encodeURIComponent(groupId) + "/events" + qs;
+    void (async () => {
+      try {
+        const url = getApiUrl(apiPath);
+        const headers: Record<string, string> = {
+          Accept: "text/event-stream",
+        };
+        const token = getAuthToken();
+        if (token) {
+          headers.Authorization = `Bearer ${token}`;
+        }
+        const res = await fetch(url, {
+          method: "GET",
+          headers,
+          signal: controller.signal,
+        });
+        if (!res.ok || !res.body) {
+          if (!controller.signal.aborted) handlers.onError?.();
+          return;
+        }
+        const reader = res.body.getReader();
+        const decoder = new TextDecoder();
+        let buffer = "";
+        while (!controller.signal.aborted) {
+          const { value, done } = await reader.read();
+          if (done) break;
+          buffer += decoder.decode(value, { stream: true });
+          const frames = buffer.split(/\r?\n\r?\n/);
+          buffer = frames.pop() ?? "";
+          for (const frame of frames) {
+            const lines = frame.split(/\r?\n/);
+            let eventType = "update";
+            const dataLines: string[] = [];
+            for (const line of lines) {
+              if (line.startsWith("event:")) {
+                eventType = line.slice(6).trim();
+              } else if (line.startsWith("data:")) {
+                dataLines.push(line.slice(5).trim());
+              }
+            }
+            if (!dataLines.length) continue;
+            try {
+              const parsed = JSON.parse(dataLines.join("\n")) as AiTeamTaskEvent;
+              handlers.onEvent({ ...parsed, type: parsed.type || eventType });
+            } catch {
+              // ignore malformed SSE JSON frame
+            }
+          }
+        }
+        if (!controller.signal.aborted) {
+          handlers.onError?.();
+        }
+      } catch {
+        if (!controller.signal.aborted) {
+          handlers.onError?.();
+        }
+      }
+    })();
+    return () => controller.abort();
+  },
+  experiences: (params?: {
+    team_id?: string | null;
+    status?: string;
+    project_id?: string;
+    limit?: number;
+    offset?: number;
+  }) => {
+    const qs = new URLSearchParams();
+    if (params?.team_id) qs.set("team_id", params.team_id);
+    if (params?.status) qs.set("status", params.status);
+    if (params?.project_id) qs.set("project_id", params.project_id);
+    if (params?.limit !== undefined) qs.set("limit", String(params.limit));
+    if (params?.offset !== undefined) qs.set("offset", String(params.offset));
+    const suffix = qs.toString() ? "?" + qs.toString() : "";
+    return request<AiTeamExperience[]>(root + "/ai-team/experiences" + suffix);
+  },
+  requirements: (params?: {
+    team_id?: string | null;
+    project_id?: string;
+  }) => {
+    const qs = new URLSearchParams();
+    if (params?.team_id) qs.set("team_id", params.team_id);
+    if (params?.project_id) qs.set("project_id", params.project_id);
+    const suffix = qs.toString() ? "?" + qs.toString() : "";
+    return request<AiTeamRequirement[]>(root + "/ai-team/requirements" + suffix);
   },
   myTeams: () => request<AiTeamTeam[]>(root + "/ai-team/my-teams"),
   roles: (teamId?: string | null) =>
@@ -555,7 +708,15 @@ export const aiTeamApi = {
     budget_limit_cents?: number;
     team_id?: string | null;
     member_agent_ids?: string[] | null;
-  }) => request<AiTeamOverview>(root + "/ai-team/tasks", body("POST", payload)),
+    async_run?: boolean;
+  }) =>
+    request<
+      AiTeamOverview & {
+        async_running?: boolean;
+        llm_mode?: string;
+        llm_error?: string | null;
+      }
+    >(root + "/ai-team/tasks", body("POST", payload)),
   updateTaskSettings: (
     groupId: string,
     payload: {
@@ -576,6 +737,7 @@ export const aiTeamApi = {
     title?: string;
     project_id?: string;
     visibility?: "public" | "private";
+    team_id?: string | null;
   }) =>
     request<AiTeamMyAiThread>(
       root + "/ai-team/my-ai/threads",
@@ -587,6 +749,8 @@ export const aiTeamApi = {
       user_message: AiTeamMyAiMessage;
       assistant_message: AiTeamMyAiMessage;
       used_real_llm?: boolean;
+      llm_mode?: string;
+      llm_error?: string | null;
     }>(
       root +
         "/ai-team/my-ai/threads/" +
@@ -596,7 +760,11 @@ export const aiTeamApi = {
     ),
   patchThreadVisibility: (
     threadId: string,
-    payload: { visibility: "private" | "public"; project_id: string },
+    payload: {
+      visibility: "private" | "public";
+      project_id: string;
+      team_id?: string | null;
+    },
   ) =>
     request<{ thread_id: string; visibility: string; project_id: string }>(
       root + "/ai-team/threads/" + encodeURIComponent(threadId) + "/visibility",
@@ -606,11 +774,15 @@ export const aiTeamApi = {
     project_id?: string | null;
     q?: string;
     team_id?: string | null;
+    limit?: number;
+    offset?: number;
   }) => {
     const qs = new URLSearchParams();
     if (params?.project_id) qs.set("project_id", params.project_id);
     if (params?.q) qs.set("q", params.q);
     if (params?.team_id) qs.set("team_id", params.team_id);
+    if (params?.limit !== undefined) qs.set("limit", String(params.limit));
+    if (params?.offset !== undefined) qs.set("offset", String(params.offset));
     const suffix = qs.toString() ? "?" + qs.toString() : "";
     return request<AiTeamPublicMessage[]>(
       root + "/ai-team/public-threads" + suffix,
@@ -627,6 +799,7 @@ export const aiTeamApi = {
     statement: string;
     project_id?: string;
     req_id?: string | null;
+    team_id?: string | null;
   }) =>
     request<AiTeamRequirement>(
       root + "/ai-team/requirements",
@@ -657,6 +830,9 @@ export const aiTeamApi = {
       user_message: AiTeamGroupMessage;
       assistant_message: AiTeamGroupMessage;
       generated_version?: { version: number; pipeline_stage: string } | null;
+      used_real_llm?: boolean;
+      llm_mode?: string;
+      llm_error?: string | null;
     }>(
       root + "/ai-team/groups/" + encodeURIComponent(groupId) + "/messages",
       body("POST", payload),
@@ -703,6 +879,7 @@ export const aiTeamApi = {
     version: number,
     comment: string,
     autoRevise = true,
+    asyncRun = false,
   ) =>
     request<{
       group_id: string;
@@ -713,6 +890,9 @@ export const aiTeamApi = {
       pipeline_stage: string;
       halted_reason?: string;
       experience_candidate?: AiTeamExperience;
+      async_running?: boolean;
+      llm_mode?: string;
+      llm_error?: string | null;
     }>(
       root +
         "/ai-team/groups/" +
@@ -720,7 +900,7 @@ export const aiTeamApi = {
         "/deliverables/" +
         version +
         "/reject",
-      body("POST", { comment, auto_revise: autoRevise }),
+      body("POST", { comment, auto_revise: autoRevise, async_run: asyncRun }),
     ),
   publishExperience: (
     expId: string,
@@ -739,5 +919,21 @@ export const aiTeamApi = {
     request<{ exp_id: string; status: string; version?: number }>(
       root + "/ai-team/experiences/" + encodeURIComponent(expId) + "/disable",
       { method: "POST" },
+    ),
+  archiveTask: (groupId: string, archived = true) =>
+    request<{ group_id: string; archived: boolean; archived_at?: number | null }>(
+      root + "/ai-team/tasks/" + encodeURIComponent(groupId) + "/archive",
+      body("POST", { archived }),
+    ),
+  resumeTask: (groupId: string, asyncRun = true) =>
+    request<
+      AiTeamOverview & {
+        async_running?: boolean;
+        llm_mode?: string;
+        llm_error?: string | null;
+      }
+    >(
+      root + "/ai-team/tasks/" + encodeURIComponent(groupId) + "/resume",
+      body("POST", { async_run: asyncRun }),
     ),
 };

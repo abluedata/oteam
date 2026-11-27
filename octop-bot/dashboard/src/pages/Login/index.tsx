@@ -556,7 +556,7 @@ export default function LoginPage() {
           ? publicUrl("logo_horizontal_white.png")
           : publicUrl("logo_horizontal_dark.png")
       }
-      alt="Octop"
+      alt="Oteam"
       style={{
         height: 48,
         width: "auto",

@@ -2461,6 +2461,11 @@ def _apply_sqlite_migration(db: DatabasePool, version: int, path: Path) -> None:
         with db.connect() as conn:
             conn.execute("UPDATE _schema_version SET version = ?", (version,))
         return
+    if version == 30:
+        _ensure_ai_team_lifecycle_schema(db)
+        with db.connect() as conn:
+            conn.execute("UPDATE _schema_version SET version = ?", (version,))
+        return
     sql = path.read_text(encoding="utf-8")
     with db.connect() as conn:
         conn.executescript(sql)
@@ -2612,6 +2617,18 @@ def _ensure_ai_team_fusion_schema(db: DatabasePool) -> None:
                 conn.execute(backfill)
     if _table_exists(db, "user_invites"):
         _ensure_column(db, "user_invites", "user_group_id", "TEXT")
+
+
+def _ensure_ai_team_lifecycle_schema(db: DatabasePool) -> None:
+    """Idempotent schema helper for v30 soft-archive & classified halt reason columns."""
+    if _table_exists(db, "bot_groups"):
+        ts_type = "BIGINT" if db.dialect == "postgres" else "INTEGER"
+        _ensure_column(db, "bot_groups", "archived_at", ts_type)
+        _ensure_column(db, "bot_groups", "halt_reason", "TEXT NOT NULL DEFAULT ''")
+        with db.connect() as conn:
+            conn.execute(
+                "CREATE INDEX IF NOT EXISTS idx_bot_groups_archived ON bot_groups(group_kind, archived_at)"
+            )
 
 
 _NAV_PAGE_PERMISSIONS = ("experts", "tasks", "token_usage")
@@ -2886,6 +2903,7 @@ def run_migrations(db: DatabasePool) -> None:
     _ensure_thread_contributed_schema(db)
     _ensure_ai_team_org_schema(db)
     _ensure_ai_team_fusion_schema(db)
+    _ensure_ai_team_lifecycle_schema(db)
     _grant_default_nav_permissions(db)
     _grant_personalization_tab_permissions(db)
     _grant_bridge_permission(db)

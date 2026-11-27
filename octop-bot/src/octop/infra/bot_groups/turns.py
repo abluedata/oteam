@@ -447,12 +447,20 @@ async def recover_room_turns(services: SharedServices, runtime: AppRuntime) -> N
     pending = await asyncio.to_thread(services.repos.bot_group_repo.unfinished)
 
     async def recover(turn: dict[str, Any]) -> None:
+        try:
+            inputs = json.loads(turn["input_json"])
+        except Exception:
+            inputs = None
+        if isinstance(inputs, dict) and str(inputs.get("mode") or "").startswith("ai_team_"):
+            from octop.infra.bot_groups.ai_team_domain.events import recover_ai_team_turn
+
+            await asyncio.to_thread(recover_ai_team_turn, services.db, turn)
+            return
         await asyncio.sleep(max(0, turn["lease_until"] - time.time() + 0.1))
         user = runtime.user_manager.get_by_id(turn["user_id"])
         if user is None:
             return
         try:
-            inputs = json.loads(turn["input_json"])
             text, explicit, goal_run = inputs[:3]
             await send_message(
                 services,
