@@ -181,11 +181,13 @@ def _reject_shared_memory_namespace(rows: list[Any], agent_id: str) -> None:
 
 
 def skills_disabled_set(cfg: dict[str, Any]) -> set[str]:
-    """Return the set of disabled skill slugs from agent config."""
-    raw = cfg.get("skills_disabled")
-    if isinstance(raw, list):
-        return {str(x) for x in raw}
-    return set()
+    """Return the set of disabled skill slugs from agent config.
+
+    Opt-in built-ins count as disabled until the agent's ``skills_enabled`` lists them.
+    """
+    from octop.infra.agents.builtin_skills import effective_skills_disabled  # noqa: PLC0415
+
+    return effective_skills_disabled(cfg)
 
 
 def tools_disabled_set(cfg: dict[str, Any]) -> set[str]:
@@ -2158,10 +2160,15 @@ class AgentManager:
             room = await asyncio.to_thread(self._bot_room_for_thread, agent_id, thread_id, req)
             account = await asyncio.to_thread(self._account_for_bot_turn, agent_id, thread_id, req)
             await attach_managed_turn(self, agent_id, req)
+            from octop.infra.agents.teams.file_target import (  # noqa: PLC0415
+                bind_turn_file_target,
+            )
+
             with (
                 hitl_thread_scope(thread_id_from_request(req)),
                 turn_model_scope(self._stream_model_label(agent_id, req, thread_id)),
                 self._turn_model_access_from_request(req),
+                bind_turn_file_target(req),
             ):
                 chunk_stream = (
                     self._run_in_bot_room(agent_id, room, req, account=account)
@@ -2392,10 +2399,15 @@ class AgentManager:
             room = await asyncio.to_thread(self._bot_room_for_thread, agent_id, thread_id, req)
             account = await asyncio.to_thread(self._account_for_bot_turn, agent_id, thread_id, req)
             await attach_managed_turn(self, agent_id, req)
+            from octop.infra.agents.teams.file_target import (  # noqa: PLC0415
+                bind_turn_file_target,
+            )
+
             with (
                 hitl_thread_scope(thread_id_from_request(req)),
                 turn_model_scope(self._stream_model_label(agent_id, req, thread_id)),
                 self._turn_model_access_from_request(req),
+                bind_turn_file_target(req),
             ):
                 if room is None and account is None:
                     result = await self._harness_manager.call(agent_id, cast(Any, req))
@@ -3382,10 +3394,12 @@ class AgentManager:
         Unlike :meth:`update_config_json`, this does not schedule a harness reload.
         Skill enable/disable and marketplace install only need the filter set updated.
         """
+        from octop.infra.agents.builtin_skills import store_skills_disabled  # noqa: PLC0415
+
         cfg = self.get_config(agent_id)
-        cfg["skills_disabled"] = sorted(disabled)
+        store_skills_disabled(cfg, disabled)
         self.persist_harness_config(agent_id, cfg)
-        self.sync_skills_disabled(agent_id, disabled)
+        self.sync_skills_disabled(agent_id, skills_disabled_set(cfg))
 
     async def persist_tools_disabled(self, agent_id: str, disabled: set[str]) -> None:
         """Persist builtin ``tools_disabled`` and hot-sync the effective denylist."""
