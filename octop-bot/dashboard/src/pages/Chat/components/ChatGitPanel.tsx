@@ -36,9 +36,10 @@ interface GitDiffPaneProps {
   agentId: string;
   path: string;
   staged: boolean;
+  refreshSeq: number;
 }
 
-function GitDiffPane({ agentId, path, staged }: GitDiffPaneProps) {
+function GitDiffPane({ agentId, path, staged, refreshSeq }: GitDiffPaneProps) {
   const { t } = useTranslation();
   const [data, setData] = useState<GitDiff | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -65,7 +66,7 @@ function GitDiffPane({ agentId, path, staged }: GitDiffPaneProps) {
     return () => {
       cancelled = true;
     };
-  }, [agentId, path, staged, t]);
+  }, [agentId, path, staged, refreshSeq, t]);
 
   return (
     <>
@@ -125,8 +126,12 @@ export default function ChatGitPanel({
   const [log, setLog] = useState<GitCommitEntry[] | null>(null);
   const [logLoading, setLogLoading] = useState(false);
   const [commitOpen, setCommitOpen] = useState(false);
+  const [statusSeq, setStatusSeq] = useState(0);
 
   const { status, loading, error } = git;
+  useEffect(() => {
+    if (status) setStatusSeq((n) => n + 1);
+  }, [status]);
   const isRepo = status?.is_repo ?? false;
   const gitOk = status?.git_available ?? true;
 
@@ -270,8 +275,10 @@ export default function ChatGitPanel({
               onStage={(path) =>
                 void runAct((id) => gitApi.stage(id, [path]), t("git.staged"))
               }
-              onUnstage={(path) =>
-                void runAct((id) => gitApi.unstage(id, [path]))
+              onUnstage={(path, origPath) =>
+                void runAct((id) =>
+                  gitApi.unstage(id, origPath ? [path, origPath] : [path]),
+                )
               }
               onDiscard={(path) =>
                 void runAct((id) => gitApi.discard(id, [path]))
@@ -330,6 +337,7 @@ export default function ChatGitPanel({
               agentId={agentId}
               path={selected.path}
               staged={selected.staged}
+              refreshSeq={statusSeq}
             />
           ) : (
             <div className={styles.gitEmpty} data-testid="git-diff-empty">

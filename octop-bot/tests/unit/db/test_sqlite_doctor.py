@@ -153,3 +153,13 @@ def test_cli_doctor_db_and_fix(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) 
     after = runner.invoke(cli, ["--json", "doctor", "db"])
     assert after.exit_code == 0, after.output
     assert json.loads(after.output)["ok"] is True
+
+
+def test_discover_skips_non_sqlite_unknown_db_files(tmp_path: Path) -> None:
+    managed = tmp_path / "octop.db"
+    _create_sample_db(managed)
+    foreign = tmp_path / "agents" / "ag1" / "notes.db"
+    foreign.parent.mkdir(parents=True, exist_ok=True)
+    foreign.write_bytes(b"custom binary project file")
+    discovered = discover_sqlite_files(tmp_path)
+    assert discovered == [managed.resolve()]

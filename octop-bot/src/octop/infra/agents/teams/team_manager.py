@@ -888,10 +888,19 @@ class TeamManager:
         if not isinstance(cfg, dict):
             cfg = {}
             payload["configurable"] = cfg
-        texts = [_assistant_text(message) for message in payload.get("messages") or []]
-        briefing = cfg.get(BRIEFING_KEY)
-        if isinstance(briefing, str):
-            texts.append(briefing)
+        texts = [
+            _assistant_text(message)
+            for message in payload.get("messages") or []
+            if (
+                str(
+                    message.get("role", message.get("type", ""))
+                    if isinstance(message, dict)
+                    else getattr(message, "role", getattr(message, "type", ""))
+                    or ""
+                ).lower()
+                in ("", "user", "human")
+            )
+        ]
         try:
             texts.append(await self._last_room_user_text(room, host_id))
         except Exception:

@@ -15,6 +15,8 @@ from pathlib import Path
 from typing import Any, Literal
 
 _SQLITE_SUFFIXES = frozenset({".db", ".sqlite"})
+_KNOWN_OCTOP_DB_NAMES = frozenset({"octop.db", "memory.sqlite", "index.sqlite", "graph.sqlite"})
+_SQLITE_HEADER = b"SQLite format 3\x00"
 _SKIP_DIR_NAMES = frozenset({"backups", ".git", "__pycache__"})
 _SKIP_MARKERS = (".bak", ".tmp", ".corrupt", ".recovered", ".recovering", ".migrated-")
 
@@ -53,11 +55,23 @@ class SqliteRecoveryResult:
         return asdict(self)
 
 
+def _looks_like_managed_sqlite(path: Path) -> bool:
+    if path.name.lower() in _KNOWN_OCTOP_DB_NAMES:
+        return True
+    try:
+        with path.open("rb") as handle:
+            return handle.read(len(_SQLITE_HEADER)) == _SQLITE_HEADER
+    except OSError:
+        return False
+
+
 def _is_candidate_sqlite_file(path: Path) -> bool:
     if path.suffix.lower() not in _SQLITE_SUFFIXES:
         return False
     lower = path.name.lower()
-    return not any(marker in lower for marker in _SKIP_MARKERS)
+    if any(marker in lower for marker in _SKIP_MARKERS):
+        return False
+    return _looks_like_managed_sqlite(path)
 
 
 def discover_sqlite_files(root: Path) -> list[Path]:

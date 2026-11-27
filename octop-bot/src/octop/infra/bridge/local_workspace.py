@@ -112,6 +112,18 @@ def clear_local_workspace_state() -> None:
     _THREADS.clear()
 
 
+def revoke_connection_grants(connection_id: str) -> None:
+    """Revoke all local workspace grants tied to *connection_id*."""
+    stale_tokens = [
+        token for token, grant in _GRANTS.items() if grant.connection_id == connection_id
+    ]
+    for token in stale_tokens:
+        _GRANTS.pop(token, None)
+    stale_dirs = [key for key in _BY_DIR if key[0] == connection_id]
+    for key in stale_dirs:
+        _BY_DIR.pop(key, None)
+
+
 def _ensure_default_agent_workspace(path: Path) -> None:
     """Create the agent's default workspace when the chosen path is that default.
 

@@ -35,6 +35,37 @@ def _turn_state(agent_id: str, thread_id: str, message_id: str) -> dict[str, Any
     return load_turn_state(PathLayout.from_env().root, agent_id, thread_id, message_id)
 
 
+def _require_checkpoint_thread(
+    server: Any,
+    agent_id: str,
+    thread_id: str,
+    user: Any,
+    as_user: int | None,
+    *,
+    write: bool = False,
+) -> None:
+    """Enforce thread ownership/visibility when the thread record exists."""
+    runtime = getattr(server, "app_runtime", None)
+    gateway = getattr(runtime, "gateway", None) if runtime is not None else None
+    registry = getattr(gateway, "thread_registry", None) if gateway is not None else None
+    if registry is None or not hasattr(registry, "get_thread"):
+        return
+    row = registry.get_thread(thread_id)
+    if row is None:
+        return
+    if row.agent_id != agent_id:
+        raise OctopError(ErrorCode.AGENT_NOT_FOUND, f"thread {thread_id!r} not found")
+    effective_uid = as_user if as_user is not None else user.id
+    if write:
+        if row.user_id != effective_uid:
+            raise OctopError(ErrorCode.FORBIDDEN, "thread not owned by user")
+    else:
+        from octop.infra.gateway.threads import thread_visible_to
+
+        if not thread_visible_to(row, effective_uid):
+            raise OctopError(ErrorCode.FORBIDDEN, "thread not owned by user")
+
+
 class TurnSummaryFileModel(BaseModel):
     path: str
     added: int = Field(..., description="Added lines in this turn")
@@ -118,6 +149,7 @@ async def latest_turn_message(
     await require_agent_workspace(
         agent_id, user=user, server=server, as_user=as_user, owner_only=True
     )
+    _require_checkpoint_thread(server, agent_id, thread_id, user, as_user)
     message_id = await asyncio.to_thread(
         latest_message_id, PathLayout.from_env().root, agent_id, thread_id
     )
@@ -141,6 +173,7 @@ async def turn_file_summary(
     await require_agent_workspace(
         agent_id, user=user, server=server, as_user=as_user, owner_only=True
     )
+    _require_checkpoint_thread(server, agent_id, thread_id, user, as_user)
     # JSON deserialization plus the per-file LCS are CPU-bound; keep them off
     # the event loop.
     state = await asyncio.to_thread(_turn_state, agent_id, thread_id, message_id)
@@ -186,6 +219,7 @@ async def turn_file_diff(
     await require_agent_workspace(
         agent_id, user=user, server=server, as_user=as_user, owner_only=True
     )
+    _require_checkpoint_thread(server, agent_id, thread_id, user, as_user)
     rel = workspace_api_path(path)
     state = await asyncio.to_thread(_turn_state, agent_id, thread_id, message_id)
     diff = await asyncio.to_thread(_diff_sync, state["changes"], rel)
@@ -239,6 +273,7 @@ async def rewind_preview(
     workspace = await require_agent_workspace(
         agent_id, user=user, server=server, as_user=as_user, owner_only=True
     )
+    _require_checkpoint_thread(server, agent_id, thread_id, user, as_user)
     state = await asyncio.to_thread(_turn_state, agent_id, thread_id, message_id)
     return await asyncio.to_thread(_preview_sync, workspace, state["changes"])
 
@@ -272,6 +307,7 @@ async def rewind_apply(
     workspace = await require_agent_workspace(
         agent_id, user=user, server=server, as_user=as_user, owner_only=True
     )
+    _require_checkpoint_thread(server, agent_id, thread_id, user, as_user, write=True)
     state = await asyncio.to_thread(_turn_state, agent_id, thread_id, message_id)
     result = await asyncio.to_thread(_rewind_sync, workspace, state["changes"])
     if result.applied:

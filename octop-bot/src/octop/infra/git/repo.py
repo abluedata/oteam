@@ -395,12 +395,28 @@ async def stage_paths(target: GitTarget, paths: list[str]) -> None:
     )
 
 
+async def _has_head(target: GitTarget) -> bool:
+    code, _, _ = await _run_git(
+        target,
+        ["rev-parse", "--verify", "HEAD"],
+        timeout=_DIFF_TIMEOUT_S,
+        max_bytes=_SMALL_MAX_BYTES,
+        read_query=True,
+        check=False,
+    )
+    return code == 0
+
+
 async def unstage_paths(target: GitTarget, paths: list[str]) -> None:
     _ensure_repo(target)
     rels = [_normalize_repo_path(p) for p in paths]
+    if await _has_head(target):
+        cmd = ["restore", "--staged", "--", *rels]
+    else:
+        cmd = ["rm", "--cached", "-r", "--ignore-unmatch", "--", *rels]
     await _run_git(
         target,
-        ["restore", "--staged", "--", *rels],
+        cmd,
         timeout=_WRITE_TIMEOUT_S,
         max_bytes=_SMALL_MAX_BYTES,
     )
@@ -409,6 +425,14 @@ async def unstage_paths(target: GitTarget, paths: list[str]) -> None:
 async def discard_paths(target: GitTarget, paths: list[str]) -> None:
     _ensure_repo(target)
     rels = [_normalize_repo_path(p) for p in paths]
+    status = await get_status(target)
+    unstaged_paths = {f.path for f in status.files if not f.staged}
+    for rel in rels:
+        if rel == ".git" or rel.startswith(".git/") or rel not in unstaged_paths:
+            raise OctopError(
+                ErrorCode.SLASH_BAD_ARGS,
+                f"cannot discard {rel!r}: not an unstaged workspace change",
+            )
     tracked: list[str] = []
     untracked: list[str] = []
     for rel in rels:
@@ -437,7 +461,15 @@ async def commit_paths(
     if include_unstaged:
         await _run_git(
             target,
-            ["add", "-A"],
+            [
+                "add",
+                "-A",
+                "--",
+                ".",
+                ":(exclude).octop",
+                ":(exclude).octop-auth",
+                ":(exclude).harness-materialize",
+            ],
             timeout=_WRITE_TIMEOUT_S,
             max_bytes=_SMALL_MAX_BYTES,
         )
@@ -481,9 +513,12 @@ async def push_branch(target: GitTarget) -> dict[str, object]:
     )
     upstream = upstream_out.decode("utf-8", "replace").strip() if code == 0 else ""
 
-    if upstream:
+    if upstream and "/" in upstream:
+        remote, _, upstream_branch = upstream.partition("/")
+        args = ["push", remote, f"HEAD:refs/heads/{upstream_branch}"]
+    elif upstream:
         args = ["push"]
-        remote = upstream.split("/", 1)[0]
+        remote = upstream
     else:
         args = ["push", "--set-upstream", "origin", branch]
         remote = "origin"

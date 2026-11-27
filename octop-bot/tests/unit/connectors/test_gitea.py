@@ -195,6 +195,51 @@ def test_get_pull_request_reports_refs(mock_http: Callable[..., list[httpx.Reque
     assert result["base_ref"] == "tencent/Octop@main"
 
 
+def test_list_pull_requests_reads_top_level_merged(
+    mock_http: Callable[..., list[httpx.Request]],
+) -> None:
+    mock_http(
+        [
+            {
+                "number": 12,
+                "title": "Merged PR",
+                "state": "closed",
+                "merged": True,
+                "user": {"login": "octop"},
+            }
+        ]
+    )
+    result = json.loads(
+        gitea.call_tool(CREDS, "list_pull_requests", {"owner": "octop", "repo": "Octop"})
+    )
+    pr = result["pull_requests"][0]
+    assert pr["is_pull_request"] is True
+    assert pr["merged"] is True
+
+
+def test_read_file_encodes_spaces_in_path(
+    mock_http: Callable[..., list[httpx.Request]],
+) -> None:
+    calls = mock_http(
+        {
+            "type": "file",
+            "size": 5,
+            "sha": "abc",
+            "encoding": "base64",
+            "content": base64.b64encode(b"hello").decode(),
+        }
+    )
+    result = json.loads(
+        gitea.call_tool(
+            CREDS,
+            "read_file",
+            {"owner": "octop", "repo": "docs", "filepath": "my notes/read me.md"},
+        )
+    )
+    assert calls[0].url.raw_path == b"/api/v1/repos/octop/docs/contents/my%20notes/read%20me.md"
+    assert result["content"] == "hello"
+
+
 def test_read_file_decodes_base64_and_truncates(
     mock_http: Callable[..., list[httpx.Request]],
 ) -> None:

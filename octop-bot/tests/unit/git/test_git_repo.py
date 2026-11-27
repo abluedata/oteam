@@ -288,3 +288,39 @@ async def test_push_rejects_detached_head(repo: Path, target: HostGitTarget) -> 
     with pytest.raises(OctopError) as excinfo:
         await push_branch(target)
     assert excinfo.value.code is ErrorCode.GIT_PUSH_DETACHED
+
+
+@needs_git
+async def test_unstage_on_unborn_branch(tmp_path: Path) -> None:
+    _git(tmp_path, "init", "-b", "main")
+    (tmp_path / "first.txt").write_text("hello\n")
+    target = HostGitTarget(tmp_path, resolve_git_binary())
+    await stage_paths(target, ["first.txt"])
+    await unstage_paths(target, ["first.txt"])
+    snapshot = await get_status(target)
+    assert [f for f in snapshot.files if f.staged] == []
+    assert (tmp_path / "first.txt").exists()
+
+
+@needs_git
+async def test_commit_include_unstaged_excludes_octop_runtime_dirs(
+    repo: Path, target: HostGitTarget
+) -> None:
+    (repo / ".octop").mkdir()
+    (repo / ".octop" / "secret.db").write_text("token\n")
+    (repo / "app.py").write_text("print(1)\n")
+    await commit_paths(target, "feat: add app", include_unstaged=True)
+    assert not (repo / ".git" / "index").read_bytes().count(b"secret.db")
+    snapshot = await get_status(target)
+    assert any(f.path == ".octop/secret.db" and not f.staged for f in snapshot.files)
+
+
+@needs_git
+async def test_discard_rejects_git_metadata_and_clean_paths(
+    repo: Path, target: HostGitTarget
+) -> None:
+    with pytest.raises(OctopError):
+        await discard_paths(target, [".git/config"])
+    with pytest.raises(OctopError):
+        await discard_paths(target, ["tracked.txt"])
+    assert (repo / ".git" / "config").is_file()

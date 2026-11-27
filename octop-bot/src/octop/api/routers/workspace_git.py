@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import json
 from typing import Any, Literal
 
@@ -62,7 +63,14 @@ async def _git_target(
     if row is None:
         row = require_agent_owner_row(agent_id, user=user, as_user=as_user, server=server)
     config = _agent_config(row)
-    if spec_uses_docker(config.get("backend")):
+    backend_spec = config.get("backend")
+    storage_repo = getattr(getattr(server, "services", None), "storage_backend_repo", None)
+    if backend_spec is not None and storage_repo is not None:
+        from octop.infra.backend.resolver import resolve_agent_backend_spec
+
+        with contextlib.suppress(ValueError):
+            backend_spec = resolve_agent_backend_spec(backend_spec, repo=storage_repo)
+    if spec_uses_docker(backend_spec):
         workspace = await require_running_workspace(
             agent_id, user=user, as_user=as_user, server=server, owner_only=True
         )

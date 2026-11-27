@@ -400,13 +400,33 @@ class TeamService:
                 continue
             if caller_id and caller_id != team.agent_id and caller_id not in roster:
                 continue
-            if expert_visible_to(
+            if not expert_visible_to(
                 self._repos,
                 team,
                 user_id=user_id,
                 is_admin=is_admin,
             ):
-                return True
+                continue
+            # Private-member exception applies only to experts owned by the team owner.
+            if (
+                member.user_id is not None
+                and team.user_id is not None
+                and int(member.user_id) != int(team.user_id)
+            ):
+                if int(getattr(member, "is_shared", 0) or 0) != 1:
+                    continue
+                team_owner = self._repos.user_repo.get(int(team.user_id))
+                owner_is_admin = bool(getattr(team_owner, "is_admin", False)) or (
+                    str(getattr(team_owner, "role", "") or "") == "admin"
+                )
+                if not expert_visible_to(
+                    self._repos,
+                    member,
+                    user_id=int(team.user_id),
+                    is_admin=owner_is_admin,
+                ):
+                    continue
+            return True
         return False
 
     def list_visible(self, user: Any) -> list[dict[str, Any]]:

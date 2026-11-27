@@ -70,7 +70,7 @@ def database(full: bool, target_path: Path | None, fix: bool, reset: bool, yes: 
             raise click.UsageError("--reset and --yes require --fix.")
         _check_databases(full, target_path)
         return
-    _fix_databases(target_path, reset, yes)
+    _fix_databases(target_path, reset, yes, full=full)
 
 
 def _check_databases(full: bool, target_path: Path | None) -> None:
@@ -114,11 +114,14 @@ def _check_databases(full: bool, target_path: Path | None) -> None:
         raise click.exceptions.Exit(1)
 
 
-def _fix_databases(target_path: Path | None, reset: bool, yes: bool) -> None:
+def _fix_databases(
+    target_path: Path | None, reset: bool, yes: bool, *, full: bool = False
+) -> None:
     """Back up and repair corrupted SQLite files under OCTOP_HOME."""
     if target_path is None:
         reports = [
-            inspect_sqlite_file(p) for p in discover_sqlite_files(PathLayout.from_env().root)
+            inspect_sqlite_file(p, full=full)
+            for p in discover_sqlite_files(PathLayout.from_env().root)
         ]
         targets = [Path(r.path) for r in reports if not r.ok]
     else:

@@ -6,6 +6,7 @@ import base64
 import json
 import re
 from typing import Any
+from urllib.parse import quote
 
 import httpx
 
@@ -215,14 +216,17 @@ def _filepath(creds: dict[str, Any], args: dict[str, Any]) -> str:
     value = str(args.get("filepath") or "").strip().strip("/")
     if not value:
         raise ValueError(_text(creds, "invalid_path"))
+    encoded: list[str] = []
     for segment in value.split("/"):
         if (
-            segment in {".", ".."}
+            not segment
+            or segment in {".", ".."}
             or ".." in segment
-            or not re.fullmatch(r"[A-Za-z0-9._-]+", segment)
+            or any(ch in segment for ch in ("\x00", "\r", "\n", "?", "#"))
         ):
             raise ValueError(_text(creds, "invalid_path"))
-    return value
+        encoded.append(quote(segment, safe=""))
+    return "/".join(encoded)
 
 
 def _ref(args: dict[str, Any]) -> str:
@@ -338,8 +342,11 @@ def _comment(row: dict[str, Any]) -> dict[str, Any]:
 
 def _pull(row: dict[str, Any]) -> dict[str, Any]:
     out = _issue(row)
-    pr = row.get("pull_request") or {}
-    if isinstance(pr, dict):
+    out["is_pull_request"] = True
+    pr = row.get("pull_request")
+    if "merged" in row:
+        out["merged"] = row.get("merged")
+    elif isinstance(pr, dict):
         out["merged"] = pr.get("merged")
     for side in ("head", "base"):
         endpoint = row.get(side) or {}

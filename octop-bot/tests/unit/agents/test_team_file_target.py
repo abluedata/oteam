@@ -413,6 +413,13 @@ def test_execute_is_hidden_and_file_tools_name_the_host_directory() -> None:
     assert "/host/ws" in updated.tools[0].description
     assert updated.tools[1].description == "read a file"
 
+    with patch(
+        "octop.infra.agents.middleware.team_file_target.get_config",
+        return_value={"configurable": {}},
+    ):
+        unstamped = mw._prepare_tools(_Req())
+    assert [tool.name for tool in unstamped.tools] == ["execute", "read_file", "ask_agent"]
+
 
 @pytest.mark.asyncio
 async def test_send_file_is_bound_to_the_host_workspace() -> None:

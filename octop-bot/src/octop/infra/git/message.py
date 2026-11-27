@@ -106,6 +106,16 @@ def validate_commit_message(raw: str) -> str:
     return text
 
 
+_SYSTEM_RUNTIME_PREFIXES = (".octop/", ".octop-auth/", ".harness-materialize/")
+
+
+def _is_system_runtime_path(path: str) -> bool:
+    norm = path.replace("\\", "/").lstrip("/")
+    return norm in {".octop", ".octop-auth", ".harness-materialize"} or norm.startswith(
+        _SYSTEM_RUNTIME_PREFIXES
+    )
+
+
 async def generate_commit_message(
     *,
     models: Any,
@@ -115,7 +125,11 @@ async def generate_commit_message(
     default_model: str | None = None,
 ) -> str:
     status = await get_status(target)
-    files = [f for f in status.files if f.staged or include_unstaged]
+    files = [
+        f
+        for f in status.files
+        if (f.staged or include_unstaged) and not _is_system_runtime_path(f.path)
+    ]
     if not files:
         raise OctopError(ErrorCode.GIT_NO_CHANGES, "there are no changes to commit")
 

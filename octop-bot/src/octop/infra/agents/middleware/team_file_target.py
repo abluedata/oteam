@@ -132,7 +132,14 @@ class TeamFileTargetMiddleware(AgentMiddleware[Any, Any]):
     def _prepare_tools(self, request: ModelRequest[Any]) -> ModelRequest[Any]:
         configurable = _configurable()
         tools = list(request.tools or [])
-        if not capability_enabled(configurable, "execute"):
+        has_workspace_override = bool(
+            configurable.get(HOST_KEY)
+            or configurable.get(BRIDGE_TARGET_KEY)
+            or configurable.get(DIR_KEY)
+            or CAPABILITIES_KEY in configurable
+            or EXECUTE_KEY in configurable
+        )
+        if has_workspace_override and not capability_enabled(configurable, "execute"):
             tools = [tool for tool in tools if _base(_tool_name(tool)) != _EXECUTE]
         directory = configurable.get(DIR_KEY)
         if isinstance(directory, str) and directory.strip():

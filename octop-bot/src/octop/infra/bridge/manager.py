@@ -786,6 +786,9 @@ class BridgeManager:
         sess = self._sessions.pop(connection_id, None)
         if sess is not None:
             await sess.close()
+        from octop.infra.bridge.local_workspace import revoke_connection_grants
+
+        revoke_connection_grants(connection_id)
         if self._repo.get(connection_id) is not None:
             self._repo.update_status(connection_id, status="disconnected", last_error=None)
 
@@ -1338,6 +1341,9 @@ class BridgeManager:
         sess = self._sessions.pop(connection_id, None)
         if sess is not None:
             await sess.close()
+        from octop.infra.bridge.local_workspace import revoke_connection_grants
+
+        revoke_connection_grants(connection_id)
 
     async def _finalize_inbound(self, connection_id: str, session: BridgeSession | None) -> None:
         """Drop this socket only. A replacement for the same id must stay up."""

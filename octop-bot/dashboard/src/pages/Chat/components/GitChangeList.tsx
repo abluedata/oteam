@@ -39,7 +39,7 @@ interface ChangeRowProps {
   onSelect: (path: string, staged: boolean) => void;
   onOpenFile: (path: string) => void;
   onStage: (path: string) => void;
-  onUnstage: (path: string) => void;
+  onUnstage: (path: string, origPath?: string) => void;
   onDiscard: (path: string) => void;
 }
 
@@ -109,7 +109,7 @@ function ChangeRow({
               aria-label={t("git.unstage", "取消暂存")}
               onClick={(e) => {
                 e.stopPropagation();
-                onUnstage(change.path);
+                onUnstage(change.path, change.orig_path ?? undefined);
               }}
             >
               <RotateCcw size={12} strokeWidth={2} />
@@ -174,7 +174,7 @@ export interface GitChangeListProps {
   onSelect: (path: string, staged: boolean) => void;
   onOpenFile: (path: string) => void;
   onStage: (path: string) => void;
-  onUnstage: (path: string) => void;
+  onUnstage: (path: string, origPath?: string) => void;
   onDiscard: (path: string) => void;
 }
 

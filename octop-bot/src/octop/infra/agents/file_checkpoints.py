@@ -316,6 +316,13 @@ def apply_rewind(workspace: Any, safe: list[dict[str, Any]]) -> list[str]:
                 f"rewind aborted for {path}: {exc}"
                 + (f"; compensation failures: {rollback_failures}" if rollback_failures else ""),
             ) from exc
+        if prior != ch.get("after"):
+            rollback_failures = _compensate(workspace, journal)
+            raise OctopError(
+                ErrorCode.INTERNAL_ERROR,
+                f"rewind aborted for {path}: file modified concurrently"
+                + (f"; compensation failures: {rollback_failures}" if rollback_failures else ""),
+            )
         journal.append((path, prior))
         try:
             if before is None:

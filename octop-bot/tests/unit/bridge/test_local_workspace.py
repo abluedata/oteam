@@ -14,6 +14,7 @@ from octop.infra.bridge.local_workspace import (
     open_local_workspace,
     peer_target_for_thread,
     register_peer_target,
+    revoke_connection_grants,
     run_local_workspace_op,
     stamp_bridge_file_target,
 )
@@ -143,3 +144,18 @@ async def test_peer_target_round_trip() -> None:
 
     target = register_peer_target("tok", session=_Session(), directory="/data", execute=False)
     assert await target.call_text("ls", {}) == "saw ls"
+
+
+@pytest.mark.asyncio
+async def test_revoke_connection_grants_blocks_subsequent_calls(tmp_path: Any) -> None:
+    grant = open_local_workspace(str(tmp_path), "conn-live")
+    revoke_connection_grants("conn-live")
+    with pytest.raises(PermissionError):
+        await run_local_workspace_op(
+            token=grant.token,
+            connection_id="conn-live",
+            op="ls",
+            args={},
+        )
+    renewed = open_local_workspace(str(tmp_path), "conn-live")
+    assert renewed.token != grant.token
