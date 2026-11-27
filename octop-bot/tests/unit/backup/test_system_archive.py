@@ -13,7 +13,7 @@ import pytest
 from octop.config import DatabaseConfig
 from octop.infra.backup.manifest import MANIFEST_VERSION, BackupManifest
 from octop.infra.backup.system_archive import create_system_backup, restore_system_backup
-from octop.infra.db.migrate import run_migrations
+from octop.infra.db.migrate import _discover, run_migrations
 from octop.infra.db.pool import SqlitePool
 from octop.infra.errors import ErrorCode, OctopError
 from octop.infra.utils.paths import PathLayout
@@ -1178,7 +1178,8 @@ def test_restore_repairs_old_physical_schema_with_current_watermark(tmp_path: Pa
             "SELECT instance_id, shared FROM connectors WHERE instance_id = 'instance-1'"
         ).fetchone()
 
-    assert result["schema_version"] == 26
+    expected_schema_version = max(v for v, _ in _discover("sqlite"))
+    assert result["schema_version"] == expected_schema_version
     assert "shared" in columns
     assert connector is not None
     assert connector["shared"] == 0
@@ -1229,10 +1230,11 @@ def test_refuse_newer_schema_backup_before_database_replace(
             db_config=DatabaseConfig(),
         )
 
+    expected_schema_version = max(v for v, _ in _discover("sqlite"))
     assert excinfo.value.code == ErrorCode.BACKUP_SCHEMA_INCOMPATIBLE
     assert excinfo.value.details == {
         "archive_schema_version": 999,
-        "runtime_schema_version": 26,
+        "runtime_schema_version": expected_schema_version,
     }
     with pool.connect() as conn:
         assert (
