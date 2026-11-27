@@ -69,8 +69,11 @@ async def _git_target(
         from octop.infra.backend.resolver import resolve_agent_backend_spec
 
         with contextlib.suppress(ValueError):
-            backend_spec = resolve_agent_backend_spec(backend_spec, repo=storage_repo)
-    if spec_uses_docker(backend_spec):
+            backend_spec = await asyncio.to_thread(
+                resolve_agent_backend_spec, backend_spec, repo=storage_repo
+            )
+    root_spec = backend_spec.get("default") if isinstance(backend_spec, dict) and backend_spec.get("type") == "composite" else backend_spec
+    if spec_uses_docker(root_spec):
         workspace = await require_running_workspace(
             agent_id, user=user, as_user=as_user, server=server, owner_only=True
         )

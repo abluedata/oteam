@@ -149,7 +149,9 @@ async def latest_turn_message(
     await require_agent_workspace(
         agent_id, user=user, server=server, as_user=as_user, owner_only=True
     )
-    _require_checkpoint_thread(server, agent_id, thread_id, user, as_user)
+    await asyncio.to_thread(
+        _require_checkpoint_thread, server, agent_id, thread_id, user, as_user
+    )
     message_id = await asyncio.to_thread(
         latest_message_id, PathLayout.from_env().root, agent_id, thread_id
     )
@@ -173,7 +175,9 @@ async def turn_file_summary(
     await require_agent_workspace(
         agent_id, user=user, server=server, as_user=as_user, owner_only=True
     )
-    _require_checkpoint_thread(server, agent_id, thread_id, user, as_user)
+    await asyncio.to_thread(
+        _require_checkpoint_thread, server, agent_id, thread_id, user, as_user
+    )
     # JSON deserialization plus the per-file LCS are CPU-bound; keep them off
     # the event loop.
     state = await asyncio.to_thread(_turn_state, agent_id, thread_id, message_id)
@@ -219,7 +223,9 @@ async def turn_file_diff(
     await require_agent_workspace(
         agent_id, user=user, server=server, as_user=as_user, owner_only=True
     )
-    _require_checkpoint_thread(server, agent_id, thread_id, user, as_user)
+    await asyncio.to_thread(
+        _require_checkpoint_thread, server, agent_id, thread_id, user, as_user
+    )
     rel = workspace_api_path(path)
     state = await asyncio.to_thread(_turn_state, agent_id, thread_id, message_id)
     diff = await asyncio.to_thread(_diff_sync, state["changes"], rel)
@@ -273,7 +279,9 @@ async def rewind_preview(
     workspace = await require_agent_workspace(
         agent_id, user=user, server=server, as_user=as_user, owner_only=True
     )
-    _require_checkpoint_thread(server, agent_id, thread_id, user, as_user)
+    await asyncio.to_thread(
+        _require_checkpoint_thread, server, agent_id, thread_id, user, as_user
+    )
     state = await asyncio.to_thread(_turn_state, agent_id, thread_id, message_id)
     return await asyncio.to_thread(_preview_sync, workspace, state["changes"])
 
@@ -307,7 +315,9 @@ async def rewind_apply(
     workspace = await require_agent_workspace(
         agent_id, user=user, server=server, as_user=as_user, owner_only=True
     )
-    _require_checkpoint_thread(server, agent_id, thread_id, user, as_user, write=True)
+    await asyncio.to_thread(
+        _require_checkpoint_thread, server, agent_id, thread_id, user, as_user, write=True
+    )
     state = await asyncio.to_thread(_turn_state, agent_id, thread_id, message_id)
     result = await asyncio.to_thread(_rewind_sync, workspace, state["changes"])
     if result.applied:

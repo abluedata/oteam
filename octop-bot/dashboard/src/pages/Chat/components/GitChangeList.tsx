@@ -109,7 +109,12 @@ function ChangeRow({
               aria-label={t("git.unstage", "取消暂存")}
               onClick={(e) => {
                 e.stopPropagation();
-                onUnstage(change.path, change.orig_path ?? undefined);
+                onUnstage(
+                  change.path,
+                  change.status === "renamed"
+                    ? (change.orig_path ?? undefined)
+                    : undefined,
+                );
               }}
             >
               <RotateCcw size={12} strokeWidth={2} />

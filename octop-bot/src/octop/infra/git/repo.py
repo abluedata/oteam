@@ -425,10 +425,32 @@ async def unstage_paths(target: GitTarget, paths: list[str]) -> None:
 async def discard_paths(target: GitTarget, paths: list[str]) -> None:
     _ensure_repo(target)
     rels = [_normalize_repo_path(p) for p in paths]
-    status = await get_status(target)
-    unstaged_paths = {f.path for f in status.files if not f.staged}
     for rel in rels:
-        if rel == ".git" or rel.startswith(".git/") or rel not in unstaged_paths:
+        if rel == ".git" or rel.startswith(".git/"):
+            raise OctopError(
+                ErrorCode.SLASH_BAD_ARGS,
+                f"cannot discard {rel!r}: not an unstaged workspace change",
+            )
+    _, status_out, _ = await _run_git(
+        target,
+        ["status", "--porcelain=v2", "-z", "-uall", "--", *rels],
+        timeout=_STATUS_TIMEOUT_S,
+        max_bytes=_STATUS_MAX_BYTES,
+        read_query=True,
+    )
+    info = _parse_status_porcelain(status_out)
+    unstaged_paths = [
+        entry.path
+        for entry in info.entries
+        if entry.untracked
+        or entry.unmerged
+        or "U" in entry.xy
+        or entry.xy in ("AA", "DD")
+        or (len(entry.xy) > 1 and entry.xy[1] != ".")
+    ]
+    for rel in rels:
+        prefix = rel.rstrip("/") + "/"
+        if not any(p == rel or p.startswith(prefix) for p in unstaged_paths):
             raise OctopError(
                 ErrorCode.SLASH_BAD_ARGS,
                 f"cannot discard {rel!r}: not an unstaged workspace change",
@@ -513,12 +535,9 @@ async def push_branch(target: GitTarget) -> dict[str, object]:
     )
     upstream = upstream_out.decode("utf-8", "replace").strip() if code == 0 else ""
 
-    if upstream and "/" in upstream:
-        remote, _, upstream_branch = upstream.partition("/")
-        args = ["push", remote, f"HEAD:refs/heads/{upstream_branch}"]
-    elif upstream:
+    if upstream:
         args = ["push"]
-        remote = upstream
+        remote = upstream.split("/", 1)[0]
     else:
         args = ["push", "--set-upstream", "origin", branch]
         remote = "origin"

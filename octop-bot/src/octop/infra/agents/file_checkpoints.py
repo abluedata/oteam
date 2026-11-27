@@ -280,11 +280,17 @@ def _read_prior_content(workspace: Any, path: str) -> str:
     return coerce_read_content(workspace.read_text(path))
 
 
-def _compensate(workspace: Any, journal: list[tuple[str, str | None]]) -> str | None:
+def _compensate(
+    workspace: Any, journal: list[tuple[str, str | None, str | None]]
+) -> str | None:
     """Roll back already-restored files in reverse; return a failure summary."""
     failures: list[str] = []
-    for path, prior in reversed(journal):
+    for path, prior, written in reversed(journal):
         try:
+            current = _read_prior_content(workspace, path) if workspace.exists(path) else None
+            if current != written:
+                failures.append(f"{path}: modified concurrently during compensation")
+                continue
             if prior is None:
                 if workspace.exists(path):
                     workspace.delete(path)
@@ -303,7 +309,7 @@ def apply_rewind(workspace: Any, safe: list[dict[str, Any]]) -> list[str]:
     the workspace is never left half-rewound.
     """
     applied: list[str] = []
-    journal: list[tuple[str, str | None]] = []
+    journal: list[tuple[str, str | None, str | None]] = []
     for ch in safe:
         path = ch["path"]
         before = ch.get("before")
@@ -323,7 +329,7 @@ def apply_rewind(workspace: Any, safe: list[dict[str, Any]]) -> list[str]:
                 f"rewind aborted for {path}: file modified concurrently"
                 + (f"; compensation failures: {rollback_failures}" if rollback_failures else ""),
             )
-        journal.append((path, prior))
+        journal.append((path, prior, before))
         try:
             if before is None:
                 if workspace.exists(path):

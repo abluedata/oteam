@@ -15,7 +15,16 @@ from pathlib import Path
 from typing import Any, Literal
 
 _SQLITE_SUFFIXES = frozenset({".db", ".sqlite"})
-_KNOWN_OCTOP_DB_NAMES = frozenset({"octop.db", "memory.sqlite", "index.sqlite", "graph.sqlite"})
+_KNOWN_OCTOP_DB_NAMES = frozenset(
+    {
+        "octop.db",
+        "checkpoints.sqlite",
+        "checkpoints.db",
+        "memory.sqlite",
+        "index.sqlite",
+        "graph.sqlite",
+    }
+)
 _SQLITE_HEADER = b"SQLite format 3\x00"
 _SKIP_DIR_NAMES = frozenset({"backups", ".git", "__pycache__"})
 _SKIP_MARKERS = (".bak", ".tmp", ".corrupt", ".recovered", ".recovering", ".migrated-")

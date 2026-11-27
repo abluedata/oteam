@@ -216,7 +216,6 @@ def _filepath(creds: dict[str, Any], args: dict[str, Any]) -> str:
     value = str(args.get("filepath") or "").strip().strip("/")
     if not value:
         raise ValueError(_text(creds, "invalid_path"))
-    encoded: list[str] = []
     for segment in value.split("/"):
         if (
             not segment
@@ -225,8 +224,7 @@ def _filepath(creds: dict[str, Any], args: dict[str, Any]) -> str:
             or any(ch in segment for ch in ("\x00", "\r", "\n", "?", "#"))
         ):
             raise ValueError(_text(creds, "invalid_path"))
-        encoded.append(quote(segment, safe=""))
-    return "/".join(encoded)
+    return value
 
 
 def _ref(args: dict[str, Any]) -> str:
@@ -523,7 +521,10 @@ def _read_file(creds: dict[str, Any], args: dict[str, Any]) -> dict[str, Any]:
     ref = _ref(args)
     if ref:
         params["ref"] = ref
-    _, payload = _request(creds, "GET", f"/repos/{owner}/{repo}/contents/{filepath}", params=params)
+    encoded_path = "/".join(quote(segment, safe="") for segment in filepath.split("/"))
+    _, payload = _request(
+        creds, "GET", f"/repos/{owner}/{repo}/contents/{encoded_path}", params=params
+    )
     if isinstance(payload, list):
         return {
             "owner": owner,
