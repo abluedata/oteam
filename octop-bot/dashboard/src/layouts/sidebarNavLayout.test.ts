@@ -38,7 +38,6 @@ describe("sidebarNavLayout", () => {
       "chat",
       "octop-bot",
       "octop-bot-myai",
-      "octop-bot-team",
       "octop-bot-exp",
       "experts",
       "tasks",
@@ -76,7 +75,6 @@ describe("sidebarNavLayout", () => {
       "chat",
       "octop-bot",
       "octop-bot-myai",
-      "octop-bot-team",
       "octop-bot-exp",
     ]);
     expect(applied[1]?.title).toBe("配置");
@@ -95,7 +93,6 @@ describe("sidebarNavLayout", () => {
       "chat",
       "octop-bot",
       "octop-bot-myai",
-      "octop-bot-team",
       "octop-bot-exp",
     ]);
     expect(editor.hidden).toContain("experts");
@@ -114,7 +111,10 @@ describe("sidebarNavLayout", () => {
     const editor = editorFromCatalog(catalog(), null);
     const next = deleteGroup(editor, "settings");
     expect(next.groups.map((group) => group.id)).toEqual(["control", "admin"]);
-    expect(next.ungrouped.slice(0, 2)).toEqual(["personalization", "connectors"]);
+    expect(next.ungrouped.slice(0, 2)).toEqual([
+      "personalization",
+      "connectors",
+    ]);
     expect(next.ungrouped).toContain("chat");
   });
 

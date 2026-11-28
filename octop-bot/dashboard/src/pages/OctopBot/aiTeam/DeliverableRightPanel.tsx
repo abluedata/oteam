@@ -1,190 +1,180 @@
-import { useMemo, useState } from "react";
-import { Button, Popconfirm, Space, Tag, Tooltip } from "antd";
+import { useEffect, useState } from "react";
+import { Space, Tooltip } from "antd";
 import {
   Check,
   Copy,
   Download,
-  Lock,
   PanelRightClose,
   PanelRightOpen,
+  Pencil,
+  Sparkles,
 } from "lucide-react";
-import { motion } from "motion/react";
-import {
-  aiTeamApi,
-  type AiTeamDeliverableVersion,
-  type AiTeamExperience,
-  type AiTeamGroupCitation,
-  type AiTeamPipelineRole,
-  type AiTeamTaskSummary,
+import type {
+  AiTeamDeliverableVersion,
+  AiTeamGroupCitation,
+  AiTeamHumanRequest,
+  AiTeamPipelineRole,
+  AiTeamTaskSummary,
 } from "../../../api/modules/octopBot";
-import {
-  computeLineDiff,
-  exportDeliverableMd,
-  humanVersionStatusLabel,
-  taskStatusMeta,
-} from "../aiTeamUtils";
+import { exportDeliverableMd } from "../aiTeamUtils";
 import type { ToastFn } from "../TeamAndRoleModals";
-import { DeliverableMarkdown } from "./DeliverableMarkdown";
-import type { LiveExecState } from "./TaskDetailMiddle";
+import {
+  DeliverableMarkdown,
+  DeliverableMarkdownDiff,
+} from "./DeliverableMarkdown";
+import { HumanAvatar } from "./TaskBoardView";
 import styles from "../AiTeamWorkspace.module.less";
 
-function haltReasonLabel(code?: string): string {
-  switch (code) {
-    case "restart":
-      return "服务重启中断";
-    case "llm_error":
-      return "模型调用异常";
-    case "budget":
-      return "已达预算上限";
-    case "revision_limit":
-      return "已达修订轮次上限";
-    case "manual":
-      return "已转人工接管";
-    default:
-      return "已触发熔断";
-  }
-}
-
 export interface DeliverableRightPanelProps {
+  currentUserId: number;
+  currentUserDisplayName: string;
+  currentUserRoleTitle?: string;
   activeGroup: AiTeamTaskSummary | null;
   activeRoles: AiTeamPipelineRole[];
   versions: AiTeamDeliverableVersion[];
   curVer: AiTeamDeliverableVersion | null;
   prevVer: AiTeamDeliverableVersion | null;
   isLatestVersion: boolean;
-  isTaskOwner: boolean;
+  isTaskApprover: boolean;
   rightCollapsed: boolean;
-  rightTab: "doc" | "audit" | "basis";
-  diffVisible: boolean;
+  docMode: "doc" | "diff";
+  onlyChanges: boolean;
   resizing: boolean;
-  showExecStageBoard: boolean;
-  liveExec: LiveExecState;
-  sendingMsg: boolean;
-  resuming?: boolean;
   approving?: boolean;
   streamingDraft?: string;
-  onDisableExperience?: (exp: AiTeamExperience) => Promise<void>;
+  countdownLeft: number;
   groupCitations: AiTeamGroupCitation[];
   staleReqSet: Set<string>;
-  taskExperiences: AiTeamExperience[];
-  taskCandidateExps: AiTeamExperience[];
-  basisCount: number;
+  humanRequests: AiTeamHumanRequest[];
   onToggleRightCollapsed: (next?: boolean) => void;
-  onSetRightTab: (tab: "doc" | "audit" | "basis") => void;
   onSelectVersion: (v: number | null) => void;
-  onToggleDiff: () => void;
+  onChangeDocMode: (mode: "doc" | "diff") => void;
+  onToggleOnlyChanges: () => void;
   onSetResizing: (next: boolean) => void;
   onResetWidth: () => void;
-  onSkipLiveExec: () => void;
-  onAdvanceExecuting: () => void;
-  onResumeHalted: () => void;
   onOpenManualEdit: () => void;
   onOpenCiteDrawer: (msgPk: number) => void;
-  onOpenCitePicker: () => void;
-  onOpenRejectModal: () => void;
-  onApprove: () => void;
-  onEditExperience: (exp: AiTeamExperience) => void;
-  onReloadGroup: (gid: string) => Promise<unknown>;
+  onSubmitRevision: (comment: string) => Promise<void>;
+  onConfirmCollaborator: () => Promise<void>;
+  onRequestApprove: () => void;
+  onStartExecNow: () => Promise<void>;
+  onCancelExecCountdown: () => Promise<void>;
+  onEmergencyStopExec: () => Promise<void>;
+  onRollbackExec: () => Promise<void>;
   toast: ToastFn;
 }
 
+const REVISION_QUICK_SAMPLES = [
+  "补充异常情况与失败退回验证条件",
+  "补充接口防重与高并发限流说明",
+  "细化用户前台提示文案与边界条件",
+];
+
 export function DeliverableRightPanel({
+  currentUserId,
+  currentUserDisplayName,
+  currentUserRoleTitle,
   activeGroup,
   activeRoles,
   versions,
   curVer,
   prevVer,
   isLatestVersion,
-  isTaskOwner,
+  isTaskApprover,
   rightCollapsed,
-  rightTab,
-  diffVisible,
+  docMode,
+  onlyChanges,
   resizing,
-  showExecStageBoard,
-  liveExec,
-  sendingMsg,
-  resuming = false,
   approving = false,
   streamingDraft = "",
-  onDisableExperience,
+  countdownLeft,
   groupCitations,
   staleReqSet,
-  taskExperiences,
-  taskCandidateExps,
-  basisCount,
+  humanRequests,
   onToggleRightCollapsed,
-  onSetRightTab,
   onSelectVersion,
-  onToggleDiff,
+  onChangeDocMode,
+  onToggleOnlyChanges,
   onSetResizing,
   onResetWidth,
-  onSkipLiveExec,
-  onAdvanceExecuting,
-  onResumeHalted,
   onOpenManualEdit,
   onOpenCiteDrawer,
-  onOpenCitePicker,
-  onOpenRejectModal,
-  onApprove,
-  onEditExperience,
-  onReloadGroup,
+  onSubmitRevision,
+  onConfirmCollaborator,
+  onRequestApprove,
+  onStartExecNow,
+  onCancelExecCountdown,
+  onEmergencyStopExec,
+  onRollbackExec,
   toast,
 }: DeliverableRightPanelProps) {
   const [copied, setCopied] = useState(false);
-  const [disablingExpId, setDisablingExpId] = useState<string | null>(null);
-  const diffLines = useMemo(
-    () =>
-      diffVisible && prevVer && curVer
-        ? computeLineDiff(prevVer.content_md, curVer.content_md)
-        : [],
-    [diffVisible, prevVer, curVer],
-  );
+  const [drawerOpen, setDrawerOpen] = useState(false);
+  const [revisionDraft, setRevisionDraft] = useState("");
+  const [submittingRev, setSubmittingRev] = useState(false);
+  const [signingOff, setSigningOff] = useState(false);
+
+  useEffect(() => {
+    setDrawerOpen(false);
+    setRevisionDraft("");
+  }, [activeGroup?.group_id]);
 
   const handleCopyDoc = async () => {
     if (!curVer) return;
     try {
       await navigator.clipboard?.writeText(curVer.content_md || "");
       setCopied(true);
-      toast("已复制交付物 Markdown 全文", "success");
+      toast(`已复制第 ${curVer.version} 版内容`, "success");
       window.setTimeout(() => setCopied(false), 1600);
     } catch {
       toast("复制失败，请使用导出 .md", "warn");
     }
   };
 
-  const activeStageMeta = taskStatusMeta(activeGroup?.pipeline_stage);
-  const budgetBlocked = Boolean(
-    activeGroup &&
-      (activeGroup.budget_used_cents || 0) >=
-        (activeGroup.budget_limit_cents || 2500),
-  );
-  const revisionBlocked = Boolean(
-    activeGroup &&
-      activeGroup.halt_reason === "revision_limit" &&
-      (activeGroup.revision_count || 0) >= (activeGroup.max_revisions || 2),
-  );
-  const resumeDisabledReason = budgetBlocked
-    ? "预算已触顶，请先在任务设置中调高预算上限"
-    : revisionBlocked
-    ? "已达修订轮次上限，请先在任务设置中调高轮次或手动编辑提交"
-    : "";
-
   if (rightCollapsed) {
     return (
       <div
         className={styles.rightCollapsedRail}
-        title="展开交付物审阅（Alt+]）"
+        title="展开成果审阅（Alt+]）"
         onClick={() => onToggleRightCollapsed(false)}
       >
         <PanelRightOpen size={16} />
-        <span className={styles.railDot} />
         <span className={styles.railVer}>
-          {curVer ? `v${curVer.version}` : "空"}
+          {curVer ? `第${curVer.version}版` : "成果"}
         </span>
-        <span className={styles.railLabel}>展开交付物审阅</span>
+        <span className={styles.railLabel}>展开成果审阅</span>
       </div>
     );
   }
+
+  const stage = activeGroup?.pipeline_stage;
+  const isWorking =
+    stage === "planning" || stage === "executing" || stage === "checking";
+  const approverName =
+    activeGroup?.approver_name || activeGroup?.owner_name || "负责人";
+  const collabs = activeGroup?.collaborators ?? [];
+  const unconfirmedCollabs = collabs.filter((c) => c.status !== "confirmed");
+  const pendingReqs = humanRequests.filter(
+    (r) => r.group_id === activeGroup?.group_id && r.status === "pending",
+  );
+  const myCollab = collabs.find((c) => c.user_id === currentUserId);
+  const effectiveDocMode = docMode === "diff" && prevVer ? "diff" : "doc";
+
+  const handleSendRevision = async () => {
+    const clean = revisionDraft.trim();
+    if (!clean || submittingRev) {
+      toast("请写一句需要修改的地方", "warn");
+      return;
+    }
+    setSubmittingRev(true);
+    try {
+      await onSubmitRevision(clean);
+      setRevisionDraft("");
+      setDrawerOpen(false);
+    } finally {
+      setSubmittingRev(false);
+    }
+  };
 
   return (
     <aside className={styles.rightCol}>
@@ -199,715 +189,699 @@ export function DeliverableRightPanel({
         }}
         onDoubleClick={onResetWidth}
       />
+
+      {/* Right Panel Header */}
       <div className={styles.rightHeader}>
-        <select
-          className={styles.versionSelect}
-          aria-label="选择交付物版本"
-          value={curVer ? String(curVer.version) : ""}
-          disabled={!versions.length}
-          onChange={(e) => {
-            onSelectVersion(Number(e.target.value));
+        <div
+          style={{
+            display: "flex",
+            alignItems: "center",
+            gap: 8,
+            flexWrap: "wrap",
           }}
         >
-          {!activeGroup ? (
-            <option value="">无版本</option>
-          ) : !versions.length ? (
-            <option value="">暂无版本</option>
+          {versions.length > 0 ? (
+            <select
+              className={styles.versionSelect}
+              aria-label="选择成果版本"
+              value={curVer ? String(curVer.version) : ""}
+              onChange={(e) => onSelectVersion(Number(e.target.value))}
+            >
+              {versions.map((v, idx) => (
+                <option key={v.version} value={String(v.version)}>
+                  第 {v.version} 版{idx === 0 ? "（最新）" : ""}
+                </option>
+              ))}
+            </select>
           ) : (
-            versions.map((v) => (
-              <option key={v.version} value={String(v.version)}>
-                v{v.version} · {humanVersionStatusLabel(v.human_status)}
-              </option>
-            ))
+            <span style={{ fontSize: 13.5, fontWeight: 700 }}>成果审阅</span>
           )}
-        </select>
+
+          {versions.length >= 2 && prevVer && !isWorking && (
+            <div className={styles.segmentedWrap}>
+              <button
+                type="button"
+                className={`${styles.segmentedBtn} ${
+                  effectiveDocMode === "diff" ? styles.segmentedBtnActive : ""
+                }`}
+                onClick={() => onChangeDocMode("diff")}
+              >
+                对比改动
+              </button>
+              <button
+                type="button"
+                className={`${styles.segmentedBtn} ${
+                  effectiveDocMode === "doc" ? styles.segmentedBtnActive : ""
+                }`}
+                onClick={() => onChangeDocMode("doc")}
+              >
+                查看全文
+              </button>
+            </div>
+          )}
+        </div>
+
         <Space size={6}>
-          {curVer && (
+          {curVer && !isWorking && (
             <>
-              <Tooltip title="复制交付物 Markdown 全文">
+              <Tooltip title="复制当前版本全文">
                 <button
                   type="button"
                   className={styles.iconChipBtn}
-                  style={
-                    copied
-                      ? {
-                          color: "var(--accent-green)",
-                          borderColor: "var(--accent-green)",
-                        }
-                      : undefined
-                  }
                   onClick={() => void handleCopyDoc()}
                 >
-                  {copied ? <Check size={14} /> : <Copy size={14} />}
+                  {copied ? <Check size={13} /> : <Copy size={13} />}
                   <span>{copied ? "已复制" : "复制"}</span>
                 </button>
               </Tooltip>
-              <Tooltip title="导出当前版本 Markdown">
+              <Tooltip title="导出 Markdown 文件">
                 <button
                   type="button"
                   className={styles.iconChipBtn}
                   onClick={() =>
                     exportDeliverableMd(
-                      curVer.title,
+                      activeGroup?.name || curVer.title,
                       curVer.version,
                       curVer.content_md,
                     )
                   }
                 >
-                  <Download size={14} />
+                  <Download size={13} />
                   <span>导出 .md</span>
                 </button>
               </Tooltip>
             </>
           )}
-          <Tooltip title="收起交付物栏（Alt+]）">
+          <Tooltip title="收起成果栏（Alt+]）">
             <button
               type="button"
               className={styles.iconChipBtn}
               aria-label="收起右栏"
               onClick={() => onToggleRightCollapsed(true)}
             >
-              <PanelRightClose size={15} />
+              <PanelRightClose size={14} />
             </button>
           </Tooltip>
         </Space>
       </div>
 
-      {activeGroup && (
-        <div className={styles.rightTabs}>
-          <button
-            type="button"
-            className={`${styles.rightTab} ${
-              rightTab === "doc" ? styles.rightTabActive : ""
-            }`}
-            onClick={() => onSetRightTab("doc")}
-          >
-            交付物正文
-            {rightTab === "doc" && (
-              <motion.span
-                layoutId="right-tab-underline"
-                className={styles.rightTabIndicator}
-                transition={{ type: "spring", stiffness: 520, damping: 38 }}
-              />
-            )}
-          </button>
-          <button
-            type="button"
-            data-tour-target="rtab-audit"
-            className={`${styles.rightTab} ${
-              rightTab === "audit" ? styles.rightTabActive : ""
-            }`}
-            onClick={() => onSetRightTab("audit")}
-          >
-            经验与审计
-            {taskCandidateExps.length > 0 && (
-              <span className={`${styles.cntPill} ${styles.cntPillAmber}`}>
-                {taskCandidateExps.length}
-              </span>
-            )}
-            {rightTab === "audit" && (
-              <motion.span
-                layoutId="right-tab-underline"
-                className={styles.rightTabIndicator}
-                transition={{ type: "spring", stiffness: 520, damping: 38 }}
-              />
-            )}
-          </button>
-          <button
-            type="button"
-            className={`${styles.rightTab} ${
-              rightTab === "basis" ? styles.rightTabActive : ""
-            }`}
-            onClick={() => onSetRightTab("basis")}
-          >
-            关联依据
-            <span className={styles.cntPill}>{basisCount}</span>
-            {rightTab === "basis" && (
-              <motion.span
-                layoutId="right-tab-underline"
-                className={styles.rightTabIndicator}
-                transition={{ type: "spring", stiffness: 520, damping: 38 }}
-              />
-            )}
-          </button>
-        </div>
-      )}
-
+      {/* Right Panel Body */}
       <div className={styles.rightBody}>
         {!activeGroup ? (
           <div className={styles.emptyBox}>
-            选择或新建交付任务后，可在此审阅版本正文、对比行级变更并由负责人完成最终验收。
+            选择或新建团队任务后，可在此实时查看方案正文、对比版本改动并完成确认。
           </div>
-        ) : rightTab === "doc" ? (
+        ) : isWorking ? (
           <div className={styles.docCanvas}>
-            {showExecStageBoard && (
-              <div className={styles.execStageCard}>
-                <div
-                  style={{
-                    display: "flex",
-                    justifyContent: "space-between",
-                    alignItems: "center",
-                    fontSize: 13,
-                    fontWeight: 700,
-                  }}
-                >
-                  <span>⚡ 实时协同执行进度</span>
-                  {liveExec.active ? (
-                    <Button size="small" type="link" onClick={onSkipLiveExec}>
-                      跳过进度动画 ›
-                    </Button>
-                  ) : activeGroup.pipeline_stage === "executing" ? (
-                    <Button
-                      size="small"
-                      type="primary"
-                      loading={sendingMsg}
-                      onClick={onAdvanceExecuting}
-                    >
-                      ▶ 完成执行并提交检查
-                    </Button>
-                  ) : (
-                    <Tag color="processing">后台流水线实时运行中...</Tag>
-                  )}
-                </div>
-                {activeRoles.map((r, idx) => {
-                  const backendActiveIdx =
-                    activeGroup.pipeline_stage === "planning"
-                      ? 0
-                      : activeGroup.pipeline_stage === "checking"
-                      ? Math.max(0, activeRoles.length - 1)
-                      : Math.min(1, Math.max(0, activeRoles.length - 1));
-                  const status = liveExec.active
-                    ? idx < liveExec.stageIndex
-                      ? "done"
-                      : idx === liveExec.stageIndex
-                      ? "active"
-                      : "pending"
-                    : idx < backendActiveIdx
+            <div className={styles.execStageCard}>
+              <div style={{ fontSize: 13, fontWeight: 700 }}>
+                ⚡ AI 团队正在协同起草
+              </div>
+              {activeRoles.map((r, idx) => {
+                const activeIdx =
+                  stage === "planning"
+                    ? 0
+                    : stage === "checking"
+                    ? Math.max(0, activeRoles.length - 1)
+                    : Math.min(1, Math.max(0, activeRoles.length - 1));
+                const st =
+                  idx < activeIdx
                     ? "done"
-                    : idx === backendActiveIdx
+                    : idx === activeIdx
                     ? "active"
                     : "pending";
-                  return (
-                    <div key={r.agent_id} className={styles.execStageRow}>
-                      <span>
-                        阶段 {idx + 1} · <strong>{r.name}</strong>
-                      </span>
-                      <Tag
-                        color={
-                          status === "done"
-                            ? "green"
-                            : status === "active"
-                            ? "blue"
-                            : "default"
-                        }
-                      >
-                        {status === "done"
-                          ? "已完成 ✓"
-                          : status === "active"
-                          ? "执行中..."
-                          : "等待中"}
-                      </Tag>
-                    </div>
-                  );
-                })}
-              </div>
-            )}
-
-            {showExecStageBoard && streamingDraft && (
-              <div className={styles.streamingDraftCard}>
-                <div
-                  style={{
-                    fontSize: 11.5,
-                    fontWeight: 700,
-                    color: "var(--accent-blue)",
-                    marginBottom: 6,
-                  }}
-                >
-                  ✦ 实时生成预览
-                </div>
-                {streamingDraft}
-              </div>
-            )}
-
-            {!curVer ? (
-              <div className={styles.emptyBox}>
-                当前任务尚无交付物版本（处于「{activeStageMeta.label}」状态）。
-                <br />
-                请在中栏补充任务目标或上传参考资料，角色流水线将自动产出 v1 交付物。
-              </div>
-            ) : (
-              <>
-                <div className={styles.docHeaderRow}>
-                  <div>
-                    <div className={styles.docTitle}>{curVer.title}</div>
-                    <div
-                      style={{
-                        fontSize: 12,
-                        color: "var(--text-muted)",
-                        marginTop: 4,
-                      }}
-                    >
-                      {curVer.page_summary} · 校验码{" "}
-                      <code>{curVer.content_hash.slice(0, 10)}</code>
-                    </div>
-                  </div>
-                  {prevVer && (
-                    <button
-                      type="button"
-                      className={styles.miniBtn}
-                      onClick={onToggleDiff}
-                    >
-                      {diffVisible
-                        ? "返回正文视图"
-                        : `对比 v${prevVer.version} 变更`}
-                    </button>
-                  )}
-                </div>
-
-                <div className={styles.provLine}>
-                  <button
-                    type="button"
-                    className={styles.provLink}
-                    onClick={() => onSetRightTab("basis")}
-                  >
-                    溯源引用 {groupCitations.length} 处
-                  </button>
-                  {(curVer.experiences ?? []).map((e) => (
-                    <button
-                      key={e.exp_id}
-                      type="button"
-                      className={styles.provLink}
-                      onClick={() => onSetRightTab("basis")}
-                    >
-                      应用经验 #{e.exp_id} v{e.version}
-                    </button>
-                  ))}
-                </div>
-
-                {diffVisible && prevVer ? (
-                  <div className={styles.diffBox}>
-                    {diffLines.map((line, i) => (
-                      <div
-                        key={i}
-                        className={
-                          line.kind === "add"
-                            ? styles.diffAdd
-                            : line.kind === "del"
-                            ? styles.diffDel
-                            : styles.diffSame
-                        }
-                      >
-                        {line.kind === "add"
-                          ? "+ "
-                          : line.kind === "del"
-                          ? "- "
-                          : "  "}
-                        {line.text}
-                      </div>
-                    ))}
-                  </div>
-                ) : (
-                  <DeliverableMarkdown
-                    contentMd={curVer.content_md}
-                    groupCitations={groupCitations}
-                    staleReqSet={staleReqSet}
-                    onOpenCiteDrawer={onOpenCiteDrawer}
-                  />
-                )}
-
-                {taskCandidateExps.length > 0 && (
-                  <div
-                    className={`${styles.typingRow} ${styles.typingRowClickable}`}
-                    onClick={() => onSetRightTab("audit")}
-                  >
+                return (
+                  <div key={r.agent_id} className={styles.execStageRow}>
                     <span>
-                      ✨ 发现 {taskCandidateExps.length} 条待审核团队经验候选
+                      {idx + 1}. <strong>{r.name}</strong>
                     </span>
-                    <strong style={{ color: "var(--accent-blue)" }}>
-                      前往「经验与审计」›
-                    </strong>
+                    <span
+                      className={`${styles.pipeStep} ${
+                        st === "done"
+                          ? styles.pipeDone
+                          : st === "active"
+                          ? styles.pipeActive
+                          : ""
+                      }`}
+                    >
+                      {st === "done"
+                        ? "已完成 ✓"
+                        : st === "active"
+                        ? stage === "checking"
+                          ? "核对中…"
+                          : "写作中…"
+                        : "等待中"}
+                    </span>
                   </div>
-                )}
-              </>
-            )}
-          </div>
-        ) : rightTab === "audit" ? (
-          <div style={{ display: "flex", flexDirection: "column", gap: 16 }}>
-            <div>
-              <div style={{ fontSize: 13.5, fontWeight: 700, marginBottom: 8 }}>
-                本任务提炼的团队经验（8 字段独立审核）
-              </div>
-              {taskExperiences.length === 0 ? (
-                <div className={styles.emptyBox}>
-                  本任务尚未提炼经验候选（退回修订时自动提取）。
-                </div>
+                );
+              })}
+            </div>
+
+            <div className={styles.streamingDraftCard}>
+              {streamingDraft ? (
+                <DeliverableMarkdown
+                  contentMd={streamingDraft}
+                  groupCitations={groupCitations}
+                  staleReqSet={staleReqSet}
+                  onOpenCiteDrawer={onOpenCiteDrawer}
+                />
               ) : (
+                <span style={{ color: "var(--text-muted)" }}>
+                  正在整理要求并生成内容…
+                </span>
+              )}
+              <span className={styles.caret} />
+            </div>
+          </div>
+        ) : !curVer ? (
+          <div
+            className={styles.emptyBox}
+            style={{
+              display: "flex",
+              flexDirection: "column",
+              alignItems: "center",
+              gap: 8,
+            }}
+          >
+            <Sparkles size={18} />
+            <div>
+              {stage === "need_info"
+                ? "回答左侧问题后，AI 团队会立即生成第 1 版方案。"
+                : "本次生成尚未完成，可在左侧点击「重试」或补充说明。"}
+            </div>
+          </div>
+        ) : (
+          <div className={styles.docCanvas}>
+            {/* Post-Approval Step-by-Step Execution Monitor */}
+            {activeGroup.execution &&
+              (stage === "exec_countdown" ||
+                stage === "executing_actions" ||
+                stage === "exec_stopped") && (
                 <div
-                  style={{ display: "flex", flexDirection: "column", gap: 10 }}
+                  className={styles.execStageCard}
+                  style={
+                    stage === "exec_stopped"
+                      ? {
+                          borderColor: "rgba(220, 38, 38, 0.35)",
+                          background: "var(--accent-red-bg)",
+                        }
+                      : stage === "exec_countdown"
+                      ? {
+                          borderColor: "rgba(217, 119, 6, 0.35)",
+                          background: "var(--accent-amber-bg)",
+                        }
+                      : undefined
+                  }
                 >
-                  {taskExperiences.map((exp) => (
-                    <div key={exp.exp_id} className={styles.expCard}>
-                      <div
-                        style={{
-                          display: "flex",
-                          justifyContent: "space-between",
-                          alignItems: "center",
-                        }}
-                      >
-                        <strong>
-                          #{exp.exp_id} v{exp.version} · {exp.title}
-                        </strong>
-                        <Tag
-                          color={
-                            exp.status === "published"
-                              ? "green"
-                              : exp.status === "disabled"
-                              ? "default"
-                              : "orange"
-                          }
+                  <div
+                    style={{
+                      display: "flex",
+                      alignItems: "center",
+                      justifyContent: "space-between",
+                      gap: 8,
+                    }}
+                  >
+                    <strong style={{ fontSize: 13 }}>
+                      {stage === "exec_countdown"
+                        ? "⏳ 即将执行的动作清单（8 秒内可撤销）"
+                        : stage === "executing_actions"
+                        ? "⚡ AI 正在分步执行（可随时紧急停止）"
+                        : "⛔ AI 执行已紧急停止"}
+                    </strong>
+                    <span
+                      className={`${styles.riskTag} ${
+                        stage === "exec_stopped"
+                          ? styles.riskHigh
+                          : stage === "exec_countdown"
+                          ? styles.riskMid
+                          : styles.riskLow
+                      }`}
+                    >
+                      {stage === "exec_stopped"
+                        ? "已拦截后续步骤"
+                        : stage === "exec_countdown"
+                        ? `剩 ${countdownLeft} 秒`
+                        : "分步执行中"}
+                    </span>
+                  </div>
+
+                  <div className={styles.execActionList}>
+                    {activeGroup.execution.steps.map((s, idx) => {
+                      const stBadge =
+                        s.status === "done" ? (
+                          s.reversible || stage !== "exec_stopped" ? (
+                            <span
+                              className={`${styles.pipeStep} ${styles.pipeDone}`}
+                            >
+                              {stage === "exec_stopped"
+                                ? "已完成 · 可撤回"
+                                : "已完成 ✓"}
+                            </span>
+                          ) : (
+                            <span
+                              className={`${styles.pipeStep} ${styles.pipeWarn}`}
+                            >
+                              已完成 · 需手动处理
+                            </span>
+                          )
+                        ) : s.status === "running" ? (
+                          <span
+                            className={`${styles.pipeStep} ${styles.pipeActive}`}
+                          >
+                            执行中…
+                          </span>
+                        ) : s.status === "cancelled" ? (
+                          <span
+                            className={`${styles.pipeStep} ${styles.pipeRed}`}
+                          >
+                            已拦截，未执行
+                          </span>
+                        ) : s.status === "reverted" ? (
+                          <span
+                            className={`${styles.pipeStep} ${styles.pipeWarn}`}
+                          >
+                            已撤回
+                          </span>
+                        ) : (
+                          <span className={styles.pipeStep}>等待执行</span>
+                        );
+
+                      return (
+                        <div
+                          key={s.id}
+                          className={styles.execActionRow}
+                          style={{ background: "var(--bg-surface)" }}
                         >
-                          {exp.status === "published"
-                            ? "已发布生效"
-                            : exp.status === "disabled"
-                            ? "已停用"
-                            : "待审核"}
-                        </Tag>
-                      </div>
-                      <div style={{ fontSize: 12.5 }}>
-                        <strong>适用：</strong>
-                        {exp.applicable_when}
-                      </div>
-                      <div style={{ fontSize: 12.5 }}>
-                        <strong>不适用：</strong>
-                        {exp.not_applicable_when}
-                      </div>
-                      <div style={{ fontSize: 12.5 }}>
-                        <strong>步骤：</strong>
-                        {exp.action_steps}
-                      </div>
-                      <Space size={8}>
-                        <Button
-                          size="small"
-                          type="primary"
-                          data-tour-target="publish-exp-btn"
-                          onClick={() => onEditExperience(exp)}
-                        >
-                          {exp.status === "published"
-                            ? "编辑并升级"
-                            : "审核并发布"}
-                        </Button>
-                        {exp.status === "published" && (
-                          <Popconfirm
-                            title="确认停用这条团队经验？"
-                            description="停用后不再自动应用到后续新任务。"
-                            okText="确认停用"
-                            cancelText="取消"
-                            okButtonProps={{ danger: true }}
-                            onConfirm={() => {
-                              setDisablingExpId(exp.exp_id);
-                              const run = onDisableExperience
-                                ? onDisableExperience(exp)
-                                : aiTeamApi
-                                    .disableExperience(exp.exp_id)
-                                    .then(() => {
-                                      toast(`已停用经验 #${exp.exp_id}`, "info");
-                                      return onReloadGroup(activeGroup.group_id);
-                                    });
-                              void Promise.resolve(run).finally(() =>
-                                setDisablingExpId(null),
-                              );
+                          <div style={{ minWidth: 0, flex: 1 }}>
+                            <div
+                              style={{
+                                fontWeight: 600,
+                                color: "var(--text-primary)",
+                              }}
+                            >
+                              {idx + 1}. {s.label}
+                            </div>
+                            <div
+                              style={{
+                                fontSize: 11.5,
+                                color: "var(--text-muted)",
+                                marginTop: 2,
+                              }}
+                            >
+                              {s.risk_note}
+                            </div>
+                          </div>
+                          <div
+                            style={{
+                              display: "flex",
+                              alignItems: "center",
+                              gap: 6,
+                              flexShrink: 0,
                             }}
                           >
-                            <Button
-                              size="small"
-                              danger
-                              loading={disablingExpId === exp.exp_id}
+                            <span
+                              className={`${styles.riskTag} ${
+                                s.risk === "high"
+                                  ? styles.riskHigh
+                                  : s.risk === "medium"
+                                  ? styles.riskMid
+                                  : styles.riskLow
+                              }`}
                             >
-                              停用
-                            </Button>
-                          </Popconfirm>
-                        )}
-                      </Space>
-                    </div>
-                  ))}
+                              {s.risk === "high"
+                                ? "高风险"
+                                : s.risk === "medium"
+                                ? "中风险"
+                                : "低风险"}
+                            </span>
+                            {stBadge}
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
                 </div>
               )}
-            </div>
 
-            <div>
-              <div style={{ fontSize: 13.5, fontWeight: 700, marginBottom: 8 }}>
-                交付版本与验收审计记录
-              </div>
-              <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
-                {versions.map((v) => (
-                  <div
-                    key={v.version}
-                    style={{
-                      padding: "10px 12px",
-                      borderRadius: 10,
-                      border: "1px solid var(--border-default)",
-                      cursor: "pointer",
-                    }}
-                    onClick={() => {
-                      onSelectVersion(v.version);
-                      onSetRightTab("doc");
-                    }}
-                  >
-                    <div
-                      style={{
-                        display: "flex",
-                        justifyContent: "space-between",
-                        fontSize: 13,
-                        fontWeight: 600,
-                      }}
-                    >
-                      <span>
-                        v{v.version} · {humanVersionStatusLabel(v.human_status)}
-                      </span>
-                      <span style={{ fontSize: 12, opacity: 0.65 }}>
-                        {v.time_label || ""}
-                      </span>
-                    </div>
-                    {v.checker_summary && (
-                      <div style={{ fontSize: 12, opacity: 0.78, marginTop: 4 }}>
-                        自检：{v.checker_summary}
-                      </div>
-                    )}
-                    {v.human_comment && (
-                      <div
-                        style={{
-                          fontSize: 12,
-                          color: "var(--accent-amber)",
-                          marginTop: 3,
-                        }}
-                      >
-                        退回意见：{v.human_comment}
-                      </div>
-                    )}
+            {/* Checker Self-Check Summary Card */}
+            {(curVer.check_fixed ||
+              curVer.check_attention ||
+              curVer.checker_summary) && (
+              <div className={styles.selfCheckCard}>
+                {curVer.check_fixed && (
+                  <div>
+                    <strong style={{ color: "var(--text-primary)" }}>
+                      检查 AI 已处理：
+                    </strong>
+                    {curVer.check_fixed}
                   </div>
-                ))}
-              </div>
-            </div>
-          </div>
-        ) : (
-          <div style={{ display: "flex", flexDirection: "column", gap: 14 }}>
-            <div
-              style={{
-                display: "flex",
-                justifyContent: "space-between",
-                alignItems: "center",
-              }}
-            >
-              <strong style={{ fontSize: 13.5 }}>
-                关联团队公开对话（{groupCitations.length}）
-              </strong>
-              <Button size="small" type="primary" onClick={onOpenCitePicker}>
-                + 引入团队公开对话
-              </Button>
-            </div>
-            {groupCitations.length === 0 ? (
-              <div className={styles.emptyBox}>
-                当前任务未关联外部公开对话。
-              </div>
-            ) : (
-              groupCitations.map((c) => {
-                const isStale = Boolean(
-                  (c.requirement_id && staleReqSet.has(c.requirement_id)) ||
-                    c.requirement_status === "revoked",
-                );
-                return (
-                  <div
-                    key={c.msg_pk}
-                    className={`${styles.citeCard} ${
-                      isStale ? styles.citeCardStale : ""
-                    }`}
-                    onClick={() => onOpenCiteDrawer(c.msg_pk)}
-                  >
-                    <div className={styles.citeHead}>
-                      <strong>
-                        {c.owner_name} · {c.citation_code}
-                      </strong>
-                      <span>展开溯源 ↗</span>
-                    </div>
-                    <div className={styles.citeQuote}>{c.quote_excerpt}</div>
+                )}
+                {(curVer.check_attention || curVer.checker_summary) && (
+                  <div>
+                    <strong style={{ color: "var(--text-primary)" }}>
+                      建议重点确认：
+                    </strong>
+                    {curVer.check_attention || curVer.checker_summary}
                   </div>
-                );
-              })
+                )}
+              </div>
             )}
 
-            <strong style={{ fontSize: 13.5 }}>
-              本版本应用的团队经验快照（{curVer?.experiences?.length ?? 0}）
-            </strong>
-            {(curVer?.experiences ?? []).length === 0 ? (
-              <div className={styles.emptyBox}>
-                本版本暂无自动应用的生效团队经验。
-              </div>
+            {/* Rendered Markdown Document or Visual Markdown Diff */}
+            {effectiveDocMode === "diff" && prevVer ? (
+              <DeliverableMarkdownDiff
+                oldVersion={prevVer.version}
+                newVersion={curVer.version}
+                oldMd={prevVer.content_md}
+                newMd={curVer.content_md}
+                onlyChanges={onlyChanges}
+                onToggleOnlyChanges={onToggleOnlyChanges}
+                rejectionReason={prevVer.human_comment || undefined}
+                groupCitations={groupCitations}
+                staleReqSet={staleReqSet}
+                onOpenCiteDrawer={onOpenCiteDrawer}
+              />
             ) : (
-              curVer!.experiences.map((e) => (
-                <div
-                  key={e.exp_id}
-                  style={{
-                    padding: "10px 12px",
-                    borderRadius: 10,
-                    border: "1px solid var(--border-default)",
-                    fontSize: 13,
-                  }}
-                >
-                  <strong>
-                    #{e.exp_id} v{e.version}
-                  </strong>{" "}
-                  · {e.title}
-                </div>
-              ))
+              <DeliverableMarkdown
+                contentMd={curVer.content_md}
+                groupCitations={groupCitations}
+                staleReqSet={staleReqSet}
+                onOpenCiteDrawer={onOpenCiteDrawer}
+              />
             )}
           </div>
         )}
       </div>
 
-      <div className={styles.acceptBar}>
-        {!activeGroup ? (
-          <div className={styles.acceptInfo}>
-            创建任务后可由负责人执行最终验收
-          </div>
-        ) : activeGroup.pipeline_stage === "halted" ? (
-          !isTaskOwner ? (
-            <div className={styles.acceptInfo}>
-              <Lock
-                size={13}
-                style={{ verticalAlign: "-2px", marginRight: 4 }}
-              />
-              {haltReasonLabel(activeGroup.halt_reason)} · 仅任务负责人{" "}
-              <strong>{activeGroup.owner_name}</strong> 可恢复执行或验收
-            </div>
-          ) : (
-            <>
-              <div
-                className={styles.acceptInfo}
-                style={{ color: "var(--accent-red)" }}
-              >
-                {haltReasonLabel(activeGroup.halt_reason)} · 交由负责人接管
+      {/* Right Panel Footer + Inline Revision Drawer */}
+      {activeGroup && curVer && !isWorking && (
+        <div className={styles.acceptFooter}>
+          {drawerOpen && (
+            <div className={styles.revisionDrawer}>
+              <div style={{ fontSize: 13, fontWeight: 600 }}>
+                {isTaskApprover
+                  ? `对第 ${curVer.version} 版提出修改要求`
+                  : `以 ${currentUserDisplayName}${
+                      currentUserRoleTitle ? `（${currentUserRoleTitle}）` : ""
+                    } 身份提修改意见`}
               </div>
-              <Space size={8} wrap>
-                <Tooltip title={resumeDisabledReason || "解除熔断并重新执行 AI 流水线"}>
+              <textarea
+                className={styles.composerTextarea}
+                style={{ minHeight: 74, background: "var(--bg-surface)" }}
+                placeholder="写下哪里需要补充、调整做法或统一意见……"
+                value={revisionDraft}
+                onChange={(e) => setRevisionDraft(e.target.value)}
+              />
+              <div
+                style={{
+                  display: "flex",
+                  alignItems: "center",
+                  justifyContent: "space-between",
+                  gap: 8,
+                  flexWrap: "wrap",
+                }}
+              >
+                <div style={{ display: "flex", gap: 6, flexWrap: "wrap" }}>
+                  {REVISION_QUICK_SAMPLES.map((s) => (
+                    <button
+                      key={s}
+                      type="button"
+                      className={styles.miniBtn}
+                      onClick={() => setRevisionDraft(s)}
+                    >
+                      + {s}
+                    </button>
+                  ))}
+                </div>
+                <div style={{ display: "flex", gap: 8 }}>
                   <button
                     type="button"
-                    className={styles.btnSecondary}
-                    disabled={Boolean(resumeDisabledReason) || resuming}
-                    onClick={onResumeHalted}
+                    className={`${styles.btnSecondary} ${styles.btnSm}`}
+                    onClick={() => setDrawerOpen(false)}
                   >
-                    {resuming ? "恢复中..." : "重新执行流水线"}
+                    取消
                   </button>
-                </Tooltip>
+                  <button
+                    type="button"
+                    disabled={submittingRev}
+                    className={`${styles.btnPrimary} ${styles.btnSm}`}
+                    onClick={() => void handleSendRevision()}
+                  >
+                    {submittingRev ? "提交中…" : "提交给 AI 修改"}
+                  </button>
+                </div>
+              </div>
+            </div>
+          )}
+
+          <div className={styles.acceptBar}>
+            {!isLatestVersion ? (
+              <>
+                <span className={styles.acceptInfo}>
+                  正在查看历史版本（第 {curVer.version} 版）
+                </span>
                 <button
                   type="button"
-                  className={styles.btnSecondary}
-                  onClick={onOpenManualEdit}
+                  className={`${styles.btnPrimary} ${styles.btnSm}`}
+                  onClick={() => onSelectVersion(versions[0].version)}
                 >
-                  手动编辑提交新版
+                  回到最新版
                 </button>
-                {curVer && isLatestVersion && (
+              </>
+            ) : stage === "exec_countdown" ? (
+              <>
+                <span
+                  style={{
+                    fontSize: 12.5,
+                    fontWeight: 600,
+                    color: "var(--accent-amber)",
+                  }}
+                >
+                  {countdownLeft > 0
+                    ? `⏳ 还剩 ${countdownLeft} 秒可撤回`
+                    : "⏳ 正在确认执行状态…"}
+                </span>
+                <div style={{ display: "flex", gap: 8 }}>
                   <button
                     type="button"
-                    className={styles.btnPrimary}
-                    disabled={approving}
-                    onClick={onApprove}
+                    disabled={countdownLeft <= 0}
+                    className={`${styles.btnSecondary} ${styles.btnSm}`}
+                    onClick={() => void onStartExecNow()}
                   >
-                    {approving
-                      ? "验收中..."
-                      : `人工接管 · 验收 v${curVer.version}`}
+                    立即开始
                   </button>
-                )}
-              </Space>
-            </>
-          )
-        ) : !curVer ? (
-          <>
-            <div className={styles.acceptInfo}>
-              等待产出首版交付物后开放验收
-            </div>
-            <button type="button" className={styles.btnPrimary} disabled>
-              等待生成交付物
-            </button>
-          </>
-        ) : !isLatestVersion && latestVerUrlHint(versions) ? (
-          <>
-            <div className={styles.acceptInfo}>
-              当前查看历史版本 v{curVer.version}（仅最新版可验收）
-            </div>
-            <button
-              type="button"
-              className={styles.btnPrimary}
-              onClick={() => {
-                onSelectVersion(versions[0].version);
-              }}
-            >
-              切回最新版 v{versions[0].version}
-            </button>
-          </>
-        ) : !isTaskOwner ? (
-          <div className={styles.acceptInfo}>
-            <Lock
-              size={13}
-              style={{ verticalAlign: "-2px", marginRight: 4 }}
-            />
-            仅任务负责人 <strong>{activeGroup.owner_name}</strong> 可执行验收或退回
+                  <button
+                    type="button"
+                    disabled={countdownLeft <= 0}
+                    className={`${styles.btnDanger} ${styles.btnSm}`}
+                    onClick={() => void onCancelExecCountdown()}
+                  >
+                    撤销审批
+                  </button>
+                </div>
+              </>
+            ) : stage === "executing_actions" && activeGroup.execution ? (
+              <>
+                <span
+                  style={{
+                    fontSize: 12.5,
+                    fontWeight: 600,
+                    color: "var(--accent-blue)",
+                  }}
+                >
+                  ⚡ AI 正在执行第{" "}
+                  {Math.min(
+                    (activeGroup.execution.current_step_idx ?? 0) + 1,
+                    activeGroup.execution.steps.length,
+                  )}{" "}
+                  / {activeGroup.execution.steps.length} 步
+                </span>
+                <button
+                  type="button"
+                  className={styles.btnDanger}
+                  onClick={() => void onEmergencyStopExec()}
+                >
+                  紧急停止
+                </button>
+              </>
+            ) : stage === "exec_stopped" && activeGroup.execution ? (
+              <>
+                <span
+                  style={{
+                    fontSize: 12.5,
+                    fontWeight: 600,
+                    color: "var(--accent-red)",
+                  }}
+                >
+                  {activeGroup.execution.steps.some(
+                    (s) => s.status === "done" && !s.reversible,
+                  )
+                    ? "⛔ 已停止，含需手动处理项，请核对清单"
+                    : "⛔ 已停止，剩余动作未执行"}
+                </span>
+                <button
+                  type="button"
+                  className={`${styles.btnPrimary} ${styles.btnSm}`}
+                  onClick={() => void onRollbackExec()}
+                >
+                  {activeGroup.execution.steps.some(
+                    (s) => s.status === "done" && !s.reversible,
+                  )
+                    ? "撤回可恢复操作并退回修改"
+                    : "撤回已做操作并退回修改"}
+                </button>
+              </>
+            ) : stage === "approved" ? (
+              <>
+                <span
+                  style={{
+                    fontSize: 13,
+                    fontWeight: 600,
+                    color: "var(--accent-green)",
+                    display: "inline-flex",
+                    alignItems: "center",
+                    gap: 5,
+                  }}
+                >
+                  <Check size={14} />
+                  <span>
+                    已由 {approverName} 确认完成（第 {curVer.version} 版）
+                  </span>
+                </span>
+                <div style={{ display: "flex", gap: 8 }}>
+                  {isTaskApprover && (
+                    <button
+                      type="button"
+                      className={`${styles.btnSecondary} ${styles.btnSm}`}
+                      onClick={onOpenManualEdit}
+                    >
+                      直接编辑
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    className={`${styles.btnSecondary} ${styles.btnSm}`}
+                    onClick={() => setDrawerOpen((v) => !v)}
+                  >
+                    {isTaskApprover ? "退回重改" : "提修改意见"}
+                  </button>
+                </div>
+              </>
+            ) : isTaskApprover ? (
+              (() => {
+                const blockedByConflict = Boolean(activeGroup.conflict);
+                const blockedByCollabs =
+                  unconfirmedCollabs.length > 0 || pendingReqs.length > 0;
+                const waitNames =
+                  unconfirmedCollabs.map((c) => c.user_name).join("、") ||
+                  (pendingReqs[0]?.target_user_name ?? "");
+                const approveDisabled =
+                  approving || blockedByConflict || blockedByCollabs;
+                const approveLabel = blockedByConflict
+                  ? "先统一意见"
+                  : blockedByCollabs
+                  ? `等 ${waitNames} 确认后完成`
+                  : "确认并交给 AI 执行";
+
+                return (
+                  <>
+                    <button
+                      type="button"
+                      className={styles.iconChipBtn}
+                      onClick={onOpenManualEdit}
+                    >
+                      <Pencil size={13} />
+                      <span>直接编辑</span>
+                    </button>
+                    <div style={{ display: "flex", gap: 8 }}>
+                      <button
+                        type="button"
+                        className={styles.btnSecondary}
+                        onClick={() => setDrawerOpen((v) => !v)}
+                      >
+                        提修改意见
+                      </button>
+                      <button
+                        type="button"
+                        disabled={approveDisabled}
+                        className={styles.btnPrimary}
+                        onClick={onRequestApprove}
+                      >
+                        <Check size={14} />
+                        <span>{approving ? "提交中…" : approveLabel}</span>
+                      </button>
+                    </div>
+                  </>
+                );
+              })()
+            ) : (
+              (() => {
+                const signed = myCollab?.status === "confirmed";
+                const focusHint = myCollab
+                  ? `重点看：${myCollab.focus}`
+                  : `由 ${approverName} 最终确认 · 你也可以提修改意见`;
+                return (
+                  <>
+                    <span
+                      style={{
+                        fontSize: 12,
+                        color: "var(--text-secondary)",
+                        display: "inline-flex",
+                        alignItems: "center",
+                        gap: 6,
+                        maxWidth: 320,
+                        minWidth: 0,
+                      }}
+                    >
+                      <HumanAvatar
+                        userId={currentUserId}
+                        name={currentUserDisplayName}
+                      />
+                      <span
+                        style={{
+                          overflow: "hidden",
+                          textOverflow: "ellipsis",
+                          whiteSpace: "nowrap",
+                        }}
+                        title={focusHint}
+                      >
+                        {focusHint}
+                      </span>
+                    </span>
+                    <div style={{ display: "flex", gap: 8 }}>
+                      <button
+                        type="button"
+                        className={styles.btnSecondary}
+                        onClick={() => setDrawerOpen((v) => !v)}
+                      >
+                        提修改意见
+                      </button>
+                      <button
+                        type="button"
+                        disabled={signed || signingOff}
+                        className={
+                          signed ? styles.btnSecondary : styles.btnPrimary
+                        }
+                        onClick={() => {
+                          setSigningOff(true);
+                          void onConfirmCollaborator().finally(() =>
+                            setSigningOff(false),
+                          );
+                        }}
+                      >
+                        <Check size={14} />
+                        <span>
+                          {signed ? "你已确认没问题" : "我负责的部分没问题"}
+                        </span>
+                      </button>
+                    </div>
+                  </>
+                );
+              })()
+            )}
           </div>
-        ) : activeGroup.pipeline_stage === "approved" ? (
-          <>
-            <div className={styles.acceptInfo}>
-              {staleReqSet.size > 0
-                ? "⚠️ 关联依据有新变更，可按需退回重修"
-                : `✓ v${curVer.version} 已验收锁定`}
-            </div>
-            <Space size={8}>
-              <button
-                type="button"
-                className={styles.btnSecondary}
-                onClick={onOpenRejectModal}
-              >
-                退回重修
-              </button>
-              <button type="button" className={styles.btnPrimary} disabled>
-                已完成 v{curVer.version} ✓
-              </button>
-            </Space>
-          </>
-        ) : (
-          <>
-            <div className={styles.acceptInfo}>
-              {staleReqSet.size > 0
-                ? "⚠️ 关联项目要求已变更，请核对后验收"
-                : `负责人验收 · 修订 ${activeGroup.revision_count}/${activeGroup.max_revisions}`}
-            </div>
-            <Space size={8}>
-              <button
-                type="button"
-                data-tour-target="reject-btn"
-                className={styles.btnSecondary}
-                onClick={onOpenRejectModal}
-              >
-                退回修改 ({activeGroup.revision_count}/
-                {activeGroup.max_revisions})
-              </button>
-              <button
-                type="button"
-                data-tour-target="approve-btn"
-                className={styles.btnPrimary}
-                disabled={approving}
-                onClick={onApprove}
-              >
-                {approving
-                  ? "验收中..."
-                  : `批准验收 v${curVer.version} ✓`}
-              </button>
-            </Space>
-          </>
-        )}
-      </div>
+        </div>
+      )}
     </aside>
   );
-}
-
-function latestVerUrlHint(versions: AiTeamDeliverableVersion[]): boolean {
-  return Boolean(versions[0]);
 }

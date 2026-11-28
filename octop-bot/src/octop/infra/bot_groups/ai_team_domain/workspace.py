@@ -1,92 +1,130 @@
-"""Workspace bundle aggregation and split lightweight read endpoints."""
+"""Read models for the task board, task detail, and team knowledge."""
 
 from __future__ import annotations
 
 import json
-import os
+import time
 from typing import Any
 
 from octop.infra.db.pool import DatabasePool
 from octop.infra.errors import ErrorCode, OctopError
 
-from .common import _hhmm
+from .collaboration import (
+    _list_human_requests,
+    _member_title,
+    list_human_requests,
+    list_task_collaborators,
+)
+from .common import _hhmm, _json_object
+from .deliverables import _person_name, build_execution_plan
 from .experiences import list_team_experiences
 from .isolation import (
     _assert_group_team_access,
-    _initial,
-    _job_title,
     _parse_pipeline_roles,
+    _team_scope,
     list_available_roles,
     list_demo_users,
     list_my_teams,
-    same_team_user_ids,
 )
 from .llm import get_llm_config
 from .threads import list_my_ai_threads, list_team_public_threads
 
+_TASK_SELECT = """
+    SELECT g.*,
+           (SELECT m.text FROM bot_group_messages m WHERE m.group_id = g.group_id ORDER BY m.id DESC LIMIT 1) AS last_msg,
+           (SELECT m.created_at FROM bot_group_messages m WHERE m.group_id = g.group_id ORDER BY m.id DESC LIMIT 1) AS last_msg_at,
+           d.content_md, d.experiences_json, d.citations_json
+    FROM bot_groups g LEFT JOIN deliverable_versions d ON d.group_id = g.group_id AND d.version = g.current_version
+    WHERE g.group_kind = 'task'
+"""
 
-def _demo_enabled() -> bool:
-    return os.environ.get("OCTOP_DEMO_MODE", "").strip().lower() in {"1", "true", "yes", "on"}
 
-
-def _batch_owner_names(conn: Any, user_ids: set[int]) -> dict[int, str]:
-    if not user_ids:
-        return {}
-    ph = ",".join("?" for _ in user_ids)
-    rows = conn.execute(
-        f"SELECT id, display_name, username FROM users WHERE id IN ({ph})",
-        tuple(sorted(user_ids)),
+def _format_task_summary(conn: Any, task: Any) -> dict[str, Any]:
+    gid = str(task["group_id"])
+    creator = int(task["creator_user_id"] or task["user_id"])
+    approver = int(task["approver_user_id"] or task["user_id"])
+    version = int(task["current_version"])
+    stage = str(task["pipeline_stage"])
+    latest = task if task["content_md"] is not None else None
+    execution = _json_object(task["execution_json"]) or None
+    if execution and stage == "exec_countdown":
+        execution["countdown_left"] = min(
+            int(execution["countdown_seconds"]),
+            max(0, int(execution["countdown_until"]) - int(time.time())),
+        )
+    refs = conn.execute(
+        """
+        SELECT r.req_id, r.confirmed_by FROM project_requirements r
+        WHERE r.status = 'active' AND (
+            EXISTS (SELECT 1 FROM group_requirement_bindings b WHERE b.group_id = ? AND b.req_id = r.req_id)
+            OR EXISTS (SELECT 1 FROM bot_group_citations c WHERE c.group_id = ? AND c.requirement_id = r.req_id)
+        )
+        """,
+        (gid, gid),
     ).fetchall()
-    return {
-        int(r["id"]): str(r["display_name"] or r["username"] or f"成员-{r['id']}")
-        for r in rows
+    authors = {int(r["confirmed_by"]) for r in refs}
+    experience_snapshots = json.loads(task["experiences_json"] or "[]")
+    authors.update(
+        int(item["author_user_id"])
+        for item in experience_snapshots
+        if item.get("author_user_id") is not None
+    )
+    legacy_exp_ids = {
+        str(item["exp_id"])
+        for item in experience_snapshots
+        if item.get("exp_id") and item.get("author_user_id") is None
     }
-
-
-def _format_task_summary(t: Any, owner_names: dict[int, str]) -> dict[str, Any]:
-    stage = str(t["pipeline_stage"] or "awaiting_human")
-    gid_str = str(t["group_id"])
-    cur_v = int(t["current_version"] or 0)
-    last_msg_text = str(t["last_msg"] or "").replace("\n", " ")
+    if legacy_exp_ids:
+        placeholders = ",".join("?" for _ in legacy_exp_ids)
+        source_authors = conn.execute(
+            f"SELECT COALESCE(author_user_id, reviewed_by, 1) AS author "
+            f"FROM team_experiences WHERE exp_id IN ({placeholders})",
+            tuple(sorted(legacy_exp_ids)),
+        ).fetchall()
+        authors.update(int(row["author"]) for row in source_authors)
+    goal = str(task["goal"] or "")
+    if goal.lstrip().startswith("{"):
+        goal = str(_json_object(goal).get("goal") or "")
+    preview = str(task["last_msg"] or "").replace("\n", " ")[:36] or "等待工作 AI 协同"
     if stage == "approved":
-        preview_text = f"已验收通过 · v{cur_v} 已锁定"
-    elif stage == "halted":
-        preview_text = "已触发熔断 · 待人工接管"
-    else:
-        preview_text = last_msg_text[:36] if last_msg_text else "等待工作 AI 协同"
-    t_roles = _parse_pipeline_roles(t)
-    t_keys = set(t.keys()) if hasattr(t, "keys") else set()
-    owner_uid = int(t["user_id"])
+        preview = f"已验收通过 · v{version} 已锁定"
+    elif stage == "error" and task["error_message"]:
+        preview = str(task["error_message"])
+    approver_name = _person_name(conn, approver)
     return {
-        "group_id": gid_str,
+        "group_id": gid,
         "group_kind": "task",
-        "user_group_id": str(t["user_group_id"] or "") if "user_group_id" in t_keys else "",
-        "owner_user_id": owner_uid,
-        "owner_name": owner_names.get(owner_uid, f"成员-{owner_uid}"),
-        "name": str(t["name"]),
-        "project_id": str(t["project_id"] or "default"),
+        "user_group_id": str(task["user_group_id"] or ""),
+        "creator_user_id": creator,
+        "creator_name": _person_name(conn, creator),
+        "approver_user_id": approver,
+        "approver_name": approver_name,
+        "owner_user_id": approver,
+        "owner_name": approver_name,
+        "name": str(task["name"]),
+        "project_id": str(task["project_id"]),
+        "goal": goal,
         "pipeline_stage": stage,
-        "halt_reason": str(t["halt_reason"] or "") if "halt_reason" in t_keys else "",
-        "archived_at": (
-            int(t["archived_at"])
-            if ("archived_at" in t_keys and t["archived_at"] is not None)
-            else None
-        ),
-        "pipeline_roles": t_roles,
-        "revision_count": int(t["revision_count"] or 0),
-        "max_revisions": int(t["max_revisions"] or 2),
-        "budget_used_cents": int(t["budget_used_cents"] or 0),
-        "budget_limit_cents": int(t["budget_limit_cents"] or 2500),
-        "current_version": cur_v,
-        "preview": preview_text,
-        "time_label": _hhmm(int(t["last_msg_at"] or t["created_at"])),
+        "error_message": str(task["error_message"]),
+        "archived_at": task["archived_at"],
+        "pipeline_roles": _parse_pipeline_roles(task),
+        "revision_count": int(task["revision_count"]),
+        "current_version": version,
+        "collaborators": list_task_collaborators(conn, gid, task["user_group_id"]),
+        "conflict": _json_object(task["conflict_json"]) or None,
+        "execution": execution,
+        "execution_plan": build_execution_plan(task, latest),
+        "applied_author_ids": sorted(authors),
+        "referenced_rules_count": len(refs),
+        "preview": preview,
+        "time_label": _hhmm(int(task["last_msg_at"] or task["created_at"])),
     }
 
 
 def _load_task_detail_parts(
     conn: Any,
     selected_gid: str,
-    active_group: dict[str, Any] | None,
+    active_group: dict[str, Any],
 ) -> tuple[list[dict[str, Any]], list[dict[str, Any]], list[dict[str, Any]], list[str]]:
     agent_name_map: dict[str, str] = {
         "ai-planner": "规划 AI",
@@ -111,7 +149,18 @@ def _load_task_detail_parts(
             "content_hash": str(v["content_hash"]),
             "page_summary": str(v["page_summary"]),
             "input_doc_name": str(v["input_doc_name"]),
-            "checker_verdict": str(v["checker_verdict"]),
+            "author_label": str(
+                v["author_label"] or agent_name_map.get(str(v["author_agent_id"]), "工作 AI")
+            ),
+            "checker_verdict": (
+                "self_fixed"
+                if str(v["check_fixed"]).startswith("已自动补齐：")
+                else "passed"
+                if v["checker_verdict"] == "passed"
+                else "pending"
+            ),
+            "check_fixed": str(v["check_fixed"]),
+            "check_attention": str(v["check_attention"]),
             "checker_summary": str(v["checker_summary"]),
             "human_status": str(v["human_status"]),
             "human_comment": str(v["human_comment"] or ""),
@@ -131,11 +180,13 @@ def _load_task_detail_parts(
         aid = str(m["agent_id"] or "")
         role = str(m["role"])
         slot = str(m["slot"])
+        sender_id = None
         sender_name = "成员"
         if role == "user":
             if aid.startswith("user:"):
                 parts = aid.split(":", 2)
                 sender_name = parts[2] if len(parts) == 3 else "成员"
+                sender_id = int(parts[1]) if parts[1].isdigit() else None
         elif aid in agent_name_map:
             sender_name = agent_name_map[aid]
         else:
@@ -148,6 +199,10 @@ def _load_task_detail_parts(
                 "agent_id": aid,
                 "slot": slot,
                 "sender_name": sender_name,
+                "sender_user_id": sender_id,
+                "sender_role_title": _member_title(conn, sender_id, active_group["user_group_id"])
+                if sender_id is not None
+                else "",
                 "text": str(m["text"]),
                 "time_label": _hhmm(int(m["created_at"] or 0)),
             }
@@ -167,6 +222,7 @@ def _load_task_detail_parts(
         {
             "msg_pk": int(c["source_msg_pk"]),
             "citation_code": f"#M-{c['source_msg_pk']}",
+            "owner_user_id": int(c["owner_user_id"]),
             "owner_name": str(c["owner_name"] or "成员"),
             "quote_excerpt": str(c["req_statement"] or c["quote_excerpt"]),
             "requirement_id": str(c["requirement_id"] or ""),
@@ -176,12 +232,80 @@ def _load_task_detail_parts(
         for c in c_rows
     ]
 
+    bound = conn.execute(
+        """
+        SELECT r.* FROM project_requirements r JOIN group_requirement_bindings b ON r.req_id = b.req_id
+        WHERE b.group_id = ? ORDER BY r.updated_at DESC, r.req_id
+        """,
+        (selected_gid,),
+    ).fetchall()
+    cited_req_ids = {citation["requirement_id"] for citation in cite_list}
+    cite_list.extend(
+        {
+            "msg_pk": int(r["source_msg_pk"]),
+            "citation_code": f"#{r['req_id']}",
+            "owner_user_id": int(r["confirmed_by"]),
+            "owner_name": str(r["confirmed_by_name"]),
+            "quote_excerpt": str(r["statement"]),
+            "requirement_id": str(r["req_id"]),
+            "requirement_status": str(r["status"]),
+            "requirement_version": int(r["version"]),
+        }
+        for r in bound
+        if r["req_id"] not in cited_req_ids
+    )
     stale_rows = conn.execute(
         "SELECT req_id FROM group_requirement_bindings WHERE group_id = ? AND stale_alerted = 1",
         (selected_gid,),
     ).fetchall()
     stale_req_ids = [str(r["req_id"]) for r in stale_rows]
     return ver_list, msg_list, cite_list, stale_req_ids
+
+
+def _list_task_rows(
+    db: DatabasePool,
+    caller_user_id: int,
+    team_id: str | None,
+    *,
+    include_archived: bool,
+) -> list[dict[str, Any]]:
+    scope, params = _team_scope(db, caller_user_id, team_id, "g.user_group_id", "g.user_id")
+    sql = f"{_TASK_SELECT} AND {scope}"
+    if not include_archived:
+        sql += " AND g.archived_at IS NULL"
+    sql += " ORDER BY g.created_at DESC, g.id DESC"
+    with db.connect() as conn:
+        rows = conn.execute(sql, tuple(params)).fetchall()
+        return [_format_task_summary(conn, row) for row in rows]
+
+
+def _board(
+    db: DatabasePool,
+    caller_user_id: int,
+    team_id: str | None,
+    *,
+    include_archived: bool,
+) -> tuple[dict[str, Any], list[dict[str, Any]]]:
+    from .demo_seed import demo_mode_enabled
+
+    teams = list_my_teams(db, caller_user_id)
+    active_team = team_id or (str(teams[0]["team_id"]) if teams else None)
+    users = list_demo_users(db, caller_user_id=caller_user_id, team_id=team_id)
+    current_user = next((user for user in users if user["id"] == caller_user_id), None)
+    if current_user is None:
+        raise OctopError.localized(ErrorCode.NOT_FOUND)
+    tasks = _list_task_rows(db, caller_user_id, team_id, include_archived=include_archived)
+    return (
+        {
+            "current_user": current_user,
+            "active_team_id": active_team,
+            "teams": teams,
+            "demo_mode": demo_mode_enabled(),
+            "llm_config": get_llm_config(db, mask_key=True),
+            "tasks": tasks,
+        },
+        users,
+    )
 
 
 def list_team_tasks(
@@ -191,68 +315,8 @@ def list_team_tasks(
     team_id: str | None = None,
     include_archived: bool = False,
 ) -> dict[str, Any]:
-    """Lightweight task board listing without full deliverable markdown or thread histories."""
-    teams = list_my_teams(db, caller_user_id)
-    active_team_id: str | None = team_id or (teams[0]["team_id"] if teams else None)
-    team_users = sorted(same_team_user_ids(db, caller_user_id, team_id=team_id))
-    placeholders = ",".join("?" for _ in team_users)
-
-    with db.connect() as conn:
-        u_row = conn.execute(
-            """
-            SELECT u.id, u.username, u.display_name, u.role,
-                   COALESCE(g.name, '独立用户') AS team_name
-            FROM users u
-            LEFT JOIN user_group_member m ON m.user_id = u.id
-            LEFT JOIN user_group g ON g.user_group_id = m.user_group_id
-            WHERE u.id = ?
-            """,
-            (caller_user_id,),
-        ).fetchone()
-        if u_row is None:
-            raise OctopError(ErrorCode.NOT_FOUND, "user not found")
-
-        task_sql = """
-            SELECT g.*,
-                   (SELECT m.text FROM bot_group_messages m WHERE m.group_id = g.group_id ORDER BY m.id DESC LIMIT 1) AS last_msg,
-                   (SELECT m.created_at FROM bot_group_messages m WHERE m.group_id = g.group_id ORDER BY m.id DESC LIMIT 1) AS last_msg_at
-            FROM bot_groups g
-            WHERE COALESCE(g.group_kind, 'task') = 'task'
-        """
-        if not include_archived:
-            task_sql += " AND g.archived_at IS NULL"
-        if team_id:
-            task_sql += f" AND (g.user_group_id = ? OR (g.user_group_id IS NULL AND g.user_id IN ({placeholders})))"
-            task_params: list[Any] = [team_id, *team_users]
-        else:
-            task_sql += f" AND g.user_id IN ({placeholders})"
-            task_params = list(team_users)
-        task_sql += " ORDER BY g.created_at DESC, g.id DESC"
-        task_rows = conn.execute(task_sql, tuple(task_params)).fetchall()
-        owner_names = _batch_owner_names(conn, {int(t["user_id"]) for t in task_rows})
-
-    tasks = [_format_task_summary(t, owner_names) for t in task_rows]
-    cur_name = str(u_row["display_name"] or u_row["username"])
-    cur_username = str(u_row["username"])
-    active_team_name = (
-        next((t["name"] for t in teams if t["team_id"] == active_team_id), None)
-        or str(u_row["team_name"])
-    )
-    return {
-        "current_user": {
-            "id": int(u_row["id"]),
-            "username": cur_username,
-            "display_name": cur_name,
-            "job_title": _job_title(cur_username, str(u_row["role"] or "")),
-            "team_name": active_team_name,
-            "initial": _initial(cur_name),
-        },
-        "active_team_id": active_team_id,
-        "teams": teams,
-        "demo_mode": _demo_enabled(),
-        "llm_config": get_llm_config(db, mask_key=True),
-        "tasks": tasks,
-    }
+    board, _ = _board(db, caller_user_id, team_id, include_archived=include_archived)
+    return board
 
 
 def get_task_detail(
@@ -262,38 +326,26 @@ def get_task_detail(
     *,
     team_id: str | None = None,
 ) -> dict[str, Any]:
-    """Return full detail for a single deliverable task (for SSE incremental updates & drill-down)."""
     with db.connect() as conn:
-        g_row = conn.execute(
-            """
-            SELECT g.*,
-                   (SELECT m.text FROM bot_group_messages m WHERE m.group_id = g.group_id ORDER BY m.id DESC LIMIT 1) AS last_msg,
-                   (SELECT m.created_at FROM bot_group_messages m WHERE m.group_id = g.group_id ORDER BY m.id DESC LIMIT 1) AS last_msg_at
-            FROM bot_groups g
-            WHERE g.group_id = ? AND COALESCE(g.group_kind, 'task') = 'task'
-            """,
-            (group_id,),
-        ).fetchone()
-        if g_row is None:
+        task = conn.execute(f"{_TASK_SELECT} AND g.group_id = ?", (group_id,)).fetchone()
+        if task is None:
             raise OctopError.localized(ErrorCode.TEAM_NOT_FOUND)
-        resolved_team = _assert_group_team_access(db, caller_user_id, g_row)
+        resolved_team = _assert_group_team_access(db, caller_user_id, task)
         if team_id and resolved_team and resolved_team != team_id:
             raise OctopError.localized(ErrorCode.FORBIDDEN)
-        owner_names = _batch_owner_names(conn, {int(g_row["user_id"])})
-        active_group = _format_task_summary(g_row, owner_names)
-        ver_list, msg_list, cite_list, stale_req_ids = _load_task_detail_parts(
-            conn, group_id, active_group
-        )
-    task_exps = list_team_experiences(
-        db, caller_user_id=caller_user_id, team_id=team_id or resolved_team
-    )
+        group = _format_task_summary(conn, task)
+        versions, messages, citations, stale_ids = _load_task_detail_parts(conn, group_id, group)
+        requests = list_human_requests(conn, group_id)
     return {
-        "group": active_group,
-        "group_messages": msg_list,
-        "group_citations": cite_list,
-        "stale_requirement_ids": stale_req_ids,
-        "deliverable_versions": ver_list,
-        "team_experiences": task_exps,
+        "group": group,
+        "group_messages": messages,
+        "group_citations": citations,
+        "stale_requirement_ids": stale_ids,
+        "deliverable_versions": versions,
+        "human_requests": requests,
+        "team_experiences": list_team_experiences(
+            db, caller_user_id=caller_user_id, team_id=team_id or resolved_team
+        ),
     }
 
 
@@ -304,23 +356,29 @@ def list_team_requirements(
     team_id: str | None = None,
     project_id: str | None = None,
 ) -> list[dict[str, Any]]:
-    """List confirmed project requirements strictly scoped to the caller's team."""
-    team_users = sorted(same_team_user_ids(db, caller_user_id, team_id=team_id))
-    placeholders = ",".join("?" for _ in team_users)
-    params: list[Any] = []
-    if team_id:
-        scope = f"(user_group_id = ? OR (user_group_id IS NULL AND confirmed_by IN ({placeholders})))"
-        params.extend([team_id, *team_users])
-    else:
-        scope = f"confirmed_by IN ({placeholders})"
-        params.extend(team_users)
-    sql = f"SELECT * FROM project_requirements WHERE {scope}"
+    req_scope, req_params = _team_scope(
+        db, caller_user_id, team_id, "r.user_group_id", "r.confirmed_by"
+    )
+    task_scope, task_params = _team_scope(
+        db, caller_user_id, team_id, "g.user_group_id", "g.user_id"
+    )
+    sql = f"""
+        SELECT r.*, (
+            SELECT COUNT(*) FROM bot_groups g
+            WHERE g.group_kind = 'task' AND g.archived_at IS NULL AND {task_scope} AND (
+                EXISTS (SELECT 1 FROM group_requirement_bindings b WHERE b.group_id = g.group_id AND b.req_id = r.req_id)
+                OR EXISTS (SELECT 1 FROM bot_group_citations c WHERE c.group_id = g.group_id AND c.requirement_id = r.req_id)
+            )
+        ) AS used_task_count FROM project_requirements r WHERE {req_scope}
+    """
+    params = [*task_params, *req_params]
     if project_id and project_id != "all":
-        sql += " AND project_id = ?"
+        sql += " AND r.project_id = ?"
         params.append(project_id)
-    sql += " ORDER BY updated_at DESC"
     with db.connect() as conn:
-        rows = conn.execute(sql, tuple(params)).fetchall()
+        rows = conn.execute(
+            sql + " ORDER BY r.updated_at DESC, r.req_id DESC", tuple(params)
+        ).fetchall()
     return [
         {
             "req_id": str(r["req_id"]),
@@ -333,6 +391,7 @@ def list_team_requirements(
             "version": int(r["version"]),
             "confirmed_by": int(r["confirmed_by"]),
             "confirmed_by_name": str(r["confirmed_by_name"] or "成员"),
+            "used_task_count": int(r["used_task_count"]),
         }
         for r in rows
     ]
@@ -356,118 +415,54 @@ def get_workspace_bundle(
     include_threads: bool = True,
     include_archived: bool = False,
 ) -> dict[str, Any]:
-    """Return the complete live DB-backed state for the active user, team & active task."""
-    teams = list_my_teams(db, caller_user_id)
-    active_team_id: str | None = team_id or (teams[0]["team_id"] if teams else None)
-    team_users = sorted(same_team_user_ids(db, caller_user_id, team_id=team_id))
-    placeholders = ",".join("?" for _ in team_users)
-
-    with db.connect() as conn:
-        u_row = conn.execute(
-            """
-            SELECT u.id, u.username, u.display_name, u.role,
-                   COALESCE(g.name, '独立用户') AS team_name
-            FROM users u
-            LEFT JOIN user_group_member m ON m.user_id = u.id
-            LEFT JOIN user_group g ON g.user_group_id = m.user_group_id
-            WHERE u.id = ?
-            """,
-            (caller_user_id,),
-        ).fetchone()
-        if u_row is None:
-            if not _demo_enabled():
-                raise OctopError(ErrorCode.NOT_FOUND, "user not found")
-            from .demo_seed import ensure_demo_seeded
-
-            ensure_demo_seeded(db, 1, "小李")
-            caller_user_id = 1
-            teams = list_my_teams(db, caller_user_id)
-            active_team_id = team_id or (teams[0]["team_id"] if teams else None)
-            team_users = sorted(same_team_user_ids(db, caller_user_id, team_id=team_id))
-            placeholders = ",".join("?" for _ in team_users)
-            u_row = conn.execute(
-                """
-                SELECT u.id, u.username, u.display_name, u.role,
-                       COALESCE(g.name, '独立用户') AS team_name
-                FROM users u
-                LEFT JOIN user_group_member m ON m.user_id = u.id
-                LEFT JOIN user_group g ON g.user_group_id = m.user_group_id
-                WHERE u.id = ?
-                """,
-                (caller_user_id,),
-            ).fetchone()
-
-        task_sql = """
-            SELECT g.*,
-                   (SELECT m.text FROM bot_group_messages m WHERE m.group_id = g.group_id ORDER BY m.id DESC LIMIT 1) AS last_msg,
-                   (SELECT m.created_at FROM bot_group_messages m WHERE m.group_id = g.group_id ORDER BY m.id DESC LIMIT 1) AS last_msg_at
-            FROM bot_groups g
-            WHERE COALESCE(g.group_kind, 'task') = 'task'
-        """
-        if not include_archived:
-            task_sql += " AND g.archived_at IS NULL"
-        if team_id:
-            task_sql += f" AND (g.user_group_id = ? OR (g.user_group_id IS NULL AND g.user_id IN ({placeholders})))"
-            task_params: list[Any] = [team_id, *team_users]
-        else:
-            task_sql += f" AND g.user_id IN ({placeholders})"
-            task_params = list(team_users)
-        task_sql += " ORDER BY g.created_at DESC, g.id DESC"
-        task_rows = conn.execute(task_sql, tuple(task_params)).fetchall()
-        owner_names = _batch_owner_names(conn, {int(t["user_id"]) for t in task_rows})
-        tasks = [_format_task_summary(t, owner_names) for t in task_rows]
-
-        selected_gid = group_id
-        if not selected_gid or not any(t["group_id"] == selected_gid for t in tasks):
-            selected_gid = tasks[0]["group_id"] if tasks else None
-
-        active_group = next((t for t in tasks if t["group_id"] == selected_gid), None)
-
-        ver_list: list[dict[str, Any]] = []
-        msg_list: list[dict[str, Any]] = []
-        cite_list: list[dict[str, Any]] = []
-        stale_req_ids: list[str] = []
-        if selected_gid:
-            ver_list, msg_list, cite_list, stale_req_ids = _load_task_detail_parts(
-                conn, selected_gid, active_group
-            )
-
-    req_list = list_team_requirements(db, caller_user_id, team_id=team_id)
-    exp_list = list_team_experiences(db, caller_user_id=caller_user_id, team_id=team_id, limit=500)
-
-    cur_name = str(u_row["display_name"] or u_row["username"])
-    cur_username = str(u_row["username"])
-    active_team_name = (
-        next((t["name"] for t in teams if t["team_id"] == active_team_id), None)
-        or str(u_row["team_name"])
+    board, users = _board(db, caller_user_id, team_id, include_archived=include_archived)
+    tasks = board["tasks"]
+    selected = next(
+        (task for task in tasks if task["group_id"] == group_id), tasks[0] if tasks else None
     )
+    versions: list[dict[str, Any]] = []
+    messages: list[dict[str, Any]] = []
+    citations: list[dict[str, Any]] = []
+    stale_ids: list[str] = []
+    request_scope, request_params = _team_scope(
+        db, caller_user_id, team_id, "g.user_group_id", "g.user_id"
+    )
+    with db.connect() as conn:
+        requests = _list_human_requests(conn, request_scope, tuple(request_params))
+        if selected:
+            versions, messages, citations, stale_ids = _load_task_detail_parts(
+                conn, selected["group_id"], selected
+            )
     return {
-        "current_user": {
-            "id": int(u_row["id"]),
-            "username": cur_username,
-            "display_name": cur_name,
-            "job_title": _job_title(cur_username, str(u_row["role"] or "")),
-            "team_name": active_team_name,
-            "initial": _initial(cur_name),
-        },
-        "active_team_id": active_team_id,
-        "teams": teams,
+        **board,
+        "group": selected,
+        "users": users,
         "available_roles": list_available_roles(db, caller_user_id, team_id=team_id),
-        "demo_mode": _demo_enabled(),
-        "users": list_demo_users(db, caller_user_id=caller_user_id, team_id=team_id),
-        "llm_config": get_llm_config(db, mask_key=True),
-        "tasks": tasks,
-        "group": active_group,
-        "group_messages": msg_list,
-        "group_citations": cite_list,
-        "stale_requirement_ids": stale_req_ids,
-        "deliverable_versions": ver_list,
-        "project_requirements": req_list,
-        "team_experiences": exp_list,
-        "my_ai_threads": list_my_ai_threads(db, caller_user_id=caller_user_id) if include_threads else [],
-        "public_threads": (
-            list_team_public_threads(db, caller_user_id=caller_user_id, team_id=team_id)
-            if include_threads
-            else []
+        "group_messages": messages,
+        "group_citations": citations,
+        "stale_requirement_ids": stale_ids,
+        "deliverable_versions": versions,
+        "human_requests": requests,
+        "pending_collaborations": [
+            task
+            for task in tasks
+            if task["pipeline_stage"] == "awaiting_human"
+            and task["archived_at"] is None
+            and any(
+                item["user_id"] == caller_user_id and item["status"] != "confirmed"
+                for item in task["collaborators"]
+            )
+        ],
+        "project_requirements": list_team_requirements(db, caller_user_id, team_id=team_id),
+        "team_experiences": list_team_experiences(
+            db, caller_user_id=caller_user_id, team_id=team_id, limit=500
         ),
+        "my_ai_threads": list_my_ai_threads(db, caller_user_id=caller_user_id)
+        if include_threads
+        else [],
+        "public_threads": list_team_public_threads(
+            db, caller_user_id=caller_user_id, team_id=team_id
+        )
+        if include_threads
+        else [],
     }

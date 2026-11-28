@@ -1,4 +1,4 @@
-"""Multi-role task pipeline orchestration, task messages, citations, and pre-flight budget guard."""
+"""Task intake, asynchronous planning, drafting, checking and revision."""
 
 from __future__ import annotations
 
@@ -6,504 +6,831 @@ import asyncio
 import json
 import logging
 import re
-from concurrent.futures import ThreadPoolExecutor
 from typing import Any
 
 from octop.infra.db.pool import DatabasePool
 from octop.infra.errors import ErrorCode, OctopError
 from octop.infra.utils.ulid import new_ulid
 
-from .common import _now
-from .deliverables import _append_group_msg_local, create_deliverable_version
+from .common import _append_group_msg, _insert_group_message, _json_object, _now, _task_row
+from .deliverables import create_deliverable_version
 from .events import (
-    acquire_task_lease,
     acquire_task_lease_in_conn,
-    has_active_task_lease,
-    refresh_task_lease,
     release_task_lease,
+    spawn_ai_team_task,
     task_event_hub,
     task_lease_heartbeat,
 )
+from .experiences import list_team_experiences
 from .isolation import (
     _assert_group_team_access,
     _parse_pipeline_roles,
     _resolve_active_team_id,
     _resolve_pipeline_roles,
     _user_display_name,
-    same_team_user_ids,
+    list_demo_users,
 )
-from .llm import execute_role_turn_async
+from .llm import call_llm_chat_async
 from .threads import (
     build_readonly_context_prompt_block,
     get_citation_provenance,
     list_team_public_threads,
 )
-from .workspace import get_workspace_bundle
 
 logger = logging.getLogger(__name__)
+_DRAFT_STAGES = {"planning", "executing", "checking"}
+_EXEC_STAGES = {"exec_countdown", "executing_actions", "exec_stopped"}
+_HUMAN_REQUEST_BLOCK = re.compile(r"<human_requests>(.*?)</human_requests>", re.S)
 
-_PIPELINE_EXECUTOR = ThreadPoolExecutor(max_workers=8, thread_name_prefix="ai-team-worker")
-_BACKGROUND_PIPELINE_TASKS: set[asyncio.Task[Any]] = set()
+
+def _clean_title(text: str, fallback: str = "新任务") -> str:
+    cleaned = re.sub(r"^[\s#>*\-\d.、]+", "", text.strip())
+    cleaned = re.sub(r"^(?:请帮我|请|帮我)(?:撰写|编写|生成|整理)?\s*", "", cleaned)
+    return (re.split(r"[\n。！？；]", cleaned, maxsplit=1)[0].strip() or fallback)[:22]
 
 
-def _append_group_msg(
-    db: DatabasePool,
-    *,
-    group_id: str,
-    role: str,
-    agent_id: str | None,
-    slot: str,
-    text: str,
-    request_id: str | None = None,
-    created_at: int | None = None,
-) -> dict[str, Any]:
-    return _append_group_msg_local(
-        db,
-        group_id=group_id,
-        role=role,
-        agent_id=agent_id,
-        slot=slot,
-        text=text,
-        request_id=request_id,
-        created_at=created_at,
+def _topic_keywords(text: str) -> set[str]:
+    words = re.findall(r"[a-z0-9]{3,}|[\u4e00-\u9fff]+", text.lower())
+    return {
+        word[i : i + 2] if re.match(r"[\u4e00-\u9fff]", word) else word
+        for word in words
+        for i in range(max(1, len(word) - 1) if re.match(r"[\u4e00-\u9fff]", word) else 1)
+    } - {"需要", "必须", "方案", "项目", "负责", "任务", "团队", "相关", "确认"}
+
+
+def _matches(words: set[str], *fields: str) -> bool:
+    return bool(words & _topic_keywords(" ".join(fields)))
+
+
+def _role_agents(roles: list[dict[str, Any]]) -> tuple[str, str, str]:
+    planner = roles[0]["agent_id"]
+    executor = next(
+        (role["agent_id"] for role in roles if role["role_slot"] == "executor"), planner
+    )
+    checker = roles[-1]["agent_id"]
+    return str(planner), str(executor), str(checker)
+
+
+def _apply_stage(conn: Any, group_id: str, stage: str) -> None:
+    conn.execute(
+        "UPDATE bot_groups SET pipeline_stage = ?, error_message = '' WHERE group_id = ?",
+        (stage, group_id),
     )
 
 
-def _extract_search_keywords(text: str) -> set[str]:
-    cleaned = (text or "").lower()
-    tokens: set[str] = set(re.findall(r"[a-z0-9_]{2,}", cleaned))
-    for seg in re.findall(r"[\u4e00-\u9fff]{2,}", cleaned):
-        if len(seg) <= 4:
-            tokens.add(seg)
-        for idx in range(len(seg) - 1):
-            tokens.add(seg[idx : idx + 2])
-    return tokens
-
-
-def _select_relevant_citations(
-    public_msgs: list[dict[str, Any]],
+def _prepare_pipeline(
+    conn: Any,
+    db: DatabasePool,
+    group: Any,
     *,
-    name: str,
-    goal: str,
-    input_content: str,
-    project_id: str,
-    max_items: int = 4,
-) -> list[dict[str, Any]]:
-    """Select the most relevant same-team public human messages for a new task."""
-    keywords = _extract_search_keywords(f"{name}\n{goal}\n{input_content[:1200]}")
-    scored: list[tuple[tuple[int, int, int, int], dict[str, Any]]] = []
-    for idx, m in enumerate(public_msgs):
-        if m.get("msg_role") != "user":
-            continue
-        is_active_req = 1 if m.get("requirement_status") == "active" else 0
-        same_proj = 1 if str(m.get("project_id") or "") == str(project_id or "") else 0
-        haystack = f"{m.get('thread_title', '')} {m.get('text', '')}".lower()
-        kw_hits = sum(1 for kw in keywords if kw in haystack) if keywords else 0
-        if is_active_req == 0 and kw_hits == 0 and same_proj == 0:
-            continue
-        score = (is_active_req, kw_hits, same_proj, -idx)
-        scored.append((score, m))
+    note: str = "",
+    reviewer_id: int | None = None,
+) -> tuple[str, str]:
+    group_id = str(group["group_id"])
+    if group["archived_at"] is not None:
+        raise ValueError("已归档任务请先恢复归档")
+    if group["pipeline_stage"] in _EXEC_STAGES:
+        raise ValueError("请先结束当前执行流程")
+    lease = acquire_task_lease_in_conn(
+        conn,
+        db.dialect,
+        group_id,
+        "revision" if group["current_version"] else "task",
+        {"note": note, "reviewer_id": reviewer_id},
+    )
+    _apply_stage(conn, group_id, "planning")
+    return lease
 
-    if not scored:
-        for idx, m in enumerate(public_msgs):
-            if m.get("msg_role") == "user" and m.get("requirement_status") == "active":
-                scored.append(((1, 0, 0, -idx), m))
 
-    scored.sort(key=lambda item: item[0], reverse=True)
-    cited_items: list[dict[str, Any]] = []
-    for _, m in scored[:max_items]:
-        cited_items.append(
+def _revision_response(group_id: str, *, running: bool, stage: str = "planning") -> dict[str, Any]:
+    return {
+        "group_id": group_id,
+        "pipeline_stage": stage,
+        "async_running": running,
+        "llm_mode": "pending" if running else "none",
+        "llm_error": None,
+    }
+
+
+def _updated_task_detail(
+    db: DatabasePool,
+    group_id: str,
+    caller_user_id: int,
+    *,
+    running: bool,
+    stage: str = "planning",
+) -> dict[str, Any]:
+    from .workspace import get_task_detail
+
+    detail = get_task_detail(db, caller_user_id, group_id)
+    detail.update(_revision_response(group_id, running=running, stage=stage))
+    return detail
+
+
+def _launch_pipeline(
+    db: DatabasePool,
+    group_id: str,
+    lease: tuple[str, str],
+    *,
+    caller_user_id: int,
+    runtime: Any | None,
+    caller_user: Any | None,
+    note: str = "",
+    reviewer_id: int | None = None,
+) -> None:
+    task_event_hub.publish(group_id, "stage_changed", {"pipeline_stage": "planning"})
+    spawn_ai_team_task(
+        _run_pipeline(
+            db,
+            group_id,
+            lease,
+            caller_user_id=caller_user_id,
+            runtime=runtime,
+            caller_user=caller_user,
+            note=note,
+            reviewer_id=reviewer_id,
+        )
+    )
+
+
+class _ModelError(Exception):
+    pass
+
+
+class _ExpiredPipelineLease(Exception):
+    pass
+
+
+def _check_pipeline_lease(conn: Any, group_id: str, lease: tuple[str, str]) -> None:
+    active = conn.execute(
+        "SELECT 1 FROM bot_group_turns WHERE group_id = ? AND request_id = ? AND lease_token = ? "
+        "AND finished = 0 AND lease_until > ?",
+        (group_id, *lease, _now()),
+    ).fetchone()
+    if active is None:
+        raise _ExpiredPipelineLease
+
+
+def _check_result(text: str) -> tuple[str, str, str]:
+    result = _extract_json_object(text)
+    gap = str(result.get("fixed_gap") or "").strip()
+    needs_fix = result.get("verdict") == "needs_fix" or (
+        not result.get("verdict") and ("needs_fix" in text or "遗漏" in text)
+    )
+    if needs_fix and gap:
+        return (
+            str(result.get("summary") or f"检查发现遗漏：{gap}")[:200],
+            gap,
+            str(result.get("attention") or "请参与人重点核对各自负责部分是否符合预期"),
+        )
+    return (
+        str(result.get("summary") or ("已完成验收检查" if result else text))[:200],
+        "",
+        str(result.get("attention") or "请参与人重点核对各自负责部分是否符合预期"),
+    )
+
+
+def _extract_json_object(text: str) -> dict[str, Any]:
+    decoder = json.JSONDecoder()
+    for match in re.finditer(r"\{", text):
+        try:
+            parsed, _ = decoder.raw_decode(text[match.start() :])
+        except ValueError:
+            continue
+        if isinstance(parsed, dict):
+            return parsed
+    return {}
+
+
+def _planner_requests(
+    db: DatabasePool,
+    gid: str,
+    group: Any,
+    planner_text: str,
+    team_users: list[dict[str, Any]],
+    lease: tuple[str, str],
+) -> str:
+    from .collaboration import _insert_human_request
+
+    allowed = {int(user["id"]) for user in team_users}
+    for match in _HUMAN_REQUEST_BLOCK.finditer(planner_text):
+        try:
+            data = json.loads(match.group(1))
+        except ValueError:
+            continue
+        if not isinstance(data, list):
+            continue
+        with db.transaction() as conn:
+            _task_row(conn, db, gid, lock=True)
+            _check_pipeline_lease(conn, gid, lease)
+            for item in data:
+                if not isinstance(item, dict):
+                    continue
+                target = item.get("target_user_id")
+                question = item.get("question")
+                if (
+                    type(target) is not int
+                    or target not in allowed
+                    or not isinstance(question, str)
+                    or not question.strip()
+                ):
+                    continue
+                if conn.execute(
+                    "SELECT 1 FROM task_human_requests WHERE group_id = ? AND target_user_id = ? AND question = ?",
+                    (gid, target, question.strip()),
+                ).fetchone():
+                    continue
+                options = item.get("options")
+                _insert_human_request(
+                    conn,
+                    gid,
+                    int(group["creator_user_id"] or group["user_id"]),
+                    target,
+                    question.strip()[:4000],
+                    str(item.get("context") or "")[:4000],
+                    [str(option)[:400] for option in options[:12]]
+                    if isinstance(options, list)
+                    else [],
+                )
+    return _HUMAN_REQUEST_BLOCK.sub("", planner_text).strip()
+
+
+def _load_context(
+    db: DatabasePool,
+    group: Any,
+) -> tuple[list[dict[str, Any]], list[dict[str, Any]], list[dict[str, Any]], str]:
+    gid = str(group["group_id"])
+    owner = int(group["user_id"])
+    team = group["user_group_id"]
+    members = list_demo_users(db, caller_user_id=owner, team_id=team)
+    experiences = [
+        exp
+        for exp in list_team_experiences(
+            db, caller_user_id=owner, team_id=team, status="published", limit=500
+        )
+        if exp["project_id"] in (group["project_id"], "default")
+    ]
+    with db.connect() as conn:
+        requirements = conn.execute(
+            """
+            SELECT r.* FROM project_requirements r
+            JOIN group_requirement_bindings b ON r.req_id = b.req_id
+            WHERE b.group_id = ? AND r.status = 'active'
+            ORDER BY r.req_id
+            """,
+            (gid,),
+        ).fetchall()
+        replies = conn.execute(
+            "SELECT question, answer FROM task_human_requests WHERE group_id = ? AND status = 'answered' ORDER BY id",
+            (gid,),
+        ).fetchall()
+    citations = _load_active_group_citations(db, gid)
+    existing = {c["requirement_id"] for c in citations}
+    for req in requirements:
+        if req["req_id"] in existing:
+            continue
+        citations.append(
             {
-                "msg_pk": m["msg_pk"],
-                "citation_code": m["citation_code"],
-                "thread_id": m["thread_id"],
-                "owner_user_id": m["owner_user_id"],
-                "owner_name": m["owner_name"],
-                "quote_excerpt": str(m["text"])[:360],
-                "requirement_id": m["requirement_id"],
-                "requirement_version": int(m.get("requirement_version") or 1),
-                "authority_tag": m["authority_tag"],
+                "msg_pk": int(req["source_msg_pk"]),
+                "citation_code": f"#{req['req_id']}",
+                "thread_id": str(req["source_thread_id"]),
+                "owner_user_id": int(req["confirmed_by"]),
+                "owner_name": str(req["confirmed_by_name"]),
+                "quote_excerpt": str(req["statement"]),
+                "requirement_id": str(req["req_id"]),
+                "requirement_version": int(req["version"]),
+                "authority_tag": f"已确认项目要求 v{req['version']}",
             }
         )
-    return cited_items
+    exp_text = "\n".join(
+        f"- #{exp['exp_id']} {exp['title']}（适用：{exp['applicable_when']}，不适用：{exp['not_applicable_when']}）：{exp['action_steps']}"
+        for exp in experiences
+    )
+    member_text = "\n".join(
+        f"- {member['id']} {member['display_name']}（{member['role_title']}）：{member['responsibility']}"
+        for member in members
+    )
+    replies_text = "\n".join(f"- {reply['question']}：{reply['answer']}" for reply in replies)
+    refs = build_readonly_context_prompt_block(citations)
+    return (
+        citations,
+        experiences,
+        members,
+        (
+            f"团队成员与职责：\n{member_text}\n\n项目依据：\n{refs}\n\n"
+            f"生效团队经验：\n{exp_text}\n\n同事确认回复：\n{replies_text}"
+        ),
+    )
 
 
-async def _run_task_pipeline_stages_async(
+async def _run_pipeline(
+    db: DatabasePool,
+    gid: str,
+    lease: tuple[str, str],
+    *,
+    caller_user_id: int,
+    runtime: Any | None,
+    caller_user: Any | None,
+    note: str,
+    reviewer_id: int | None,
+) -> None:
+    async def ask(
+        role: dict[str, Any], instruction: str, prompt: str, *, stream: bool = False
+    ) -> str:
+        def on_delta(piece: str) -> None:
+            task_event_hub.publish(
+                gid,
+                "draft_delta",
+                {"agent_id": role["agent_id"], "role_name": role["name"], "delta": piece},
+            )
+
+        system = "\n\n".join(filter(None, [str(role.get("system_prompt") or ""), instruction]))
+        result = await call_llm_chat_async(
+            db,
+            [{"role": "system", "content": system}, {"role": "user", "content": prompt}],
+            runtime=runtime,
+            caller_user=caller_user,
+            caller_user_id=caller_user_id,
+            group_id=gid,
+            agent_id=role["agent_id"],
+            preferred_model=role.get("default_model") or None,
+            max_tokens=2800 if stream else 1200,
+            on_delta=on_delta if stream else None,
+        )
+        if not result.text:
+            raise _ModelError(result.error or "模型返回内容为空，请重试")
+        return result.text
+
+    def set_stage(stage: str) -> None:
+        with db.transaction() as conn:
+            _task_row(conn, db, gid, lock=True)
+            _check_pipeline_lease(conn, gid, lease)
+            _apply_stage(conn, gid, stage)
+        task_event_hub.publish(gid, "stage_changed", {"pipeline_stage": stage})
+
+    def post(role: dict[str, Any], slot: str, text: str) -> None:
+        if not text:
+            return
+        with db.transaction() as conn:
+            _task_row(conn, db, gid, lock=True)
+            _check_pipeline_lease(conn, gid, lease)
+            _insert_group_message(
+                conn,
+                gid,
+                role="assistant",
+                agent_id=role["agent_id"],
+                slot=slot,
+                text=text,
+                request_id=lease[0],
+            )
+        task_event_hub.publish(
+            gid, "message_appended", {"slot": slot, "agent_id": role["agent_id"]}
+        )
+
+    cancelled = False
+    try:
+        async with task_lease_heartbeat(db, gid, lease):
+            with db.connect() as conn:
+                group = _task_row(conn, db, gid)
+                previous = conn.execute(
+                    "SELECT content_md, input_doc_name FROM deliverable_versions WHERE group_id = ? AND version = ?",
+                    (gid, group["current_version"]),
+                ).fetchone()
+            raw_goal = str(group["goal"] or "")
+            goal = _extract_json_object(raw_goal)
+            input_doc = str(
+                goal.get("input_doc_name")
+                or (previous["input_doc_name"] if previous else "任务输入资料.md")
+            )
+            citations, experiences, members, context = _load_context(db, group)
+            prompt = (
+                f"任务：{group['name']}\n项目：{group['project_id']}\n目标：{goal.get('goal', raw_goal)}\n"
+                f"验收标准：{goal.get('criteria', '')}\n输入资料（{input_doc}）：\n{group['memory'] or ''}\n\n"
+                f"{context}\n\n本轮修订意见：{note}\n"
+            )
+            if previous:
+                prompt += f"\n上一版交付物（保留其中有效内容）：\n{previous['content_md']}"
+            roles = _parse_pipeline_roles(group)
+            planner, checker = roles[0], roles[-1]
+            executors = [role for role in roles if role["role_slot"] == "executor"] or [roles[0]]
+            plan = ""
+            if planner["role_slot"] == "planner":
+                plan = await ask(
+                    planner,
+                    "你是规划 AI。输出交付大纲与验收要点。若必须找同事确认，可附 "
+                    '<human_requests>[{"target_user_id":1,"question":"…","context":"…","options":["…"]}]</human_requests>，'
+                    "成员编号从团队职责中选择，问题不应阻止初稿继续。",
+                    prompt,
+                )
+                plan = _planner_requests(db, gid, group, plan, members, lease)
+                post(planner, "stage-1:planner", plan)
+
+            set_stage("executing")
+            draft = plan
+            for idx, executor in enumerate(executors):
+                draft = await ask(
+                    executor,
+                    "输出完整 Markdown 交付物。遵循项目要求和验收标准，标注引用编号，保留并融合前序有效内容。",
+                    f"{prompt}\n\n前序方案：\n{draft}",
+                    stream=True,
+                )
+                post(executor, f"stage-{idx + 2}:executor", f"{executor['name']}已完成交付物正文。")
+
+            summary = fixed_gap = attention = ""
+            if checker["role_slot"] == "checker":
+                set_stage("checking")
+                checked = await ask(
+                    checker,
+                    '核对交付物，输出 JSON：{"verdict":"passed 或 needs_fix","fixed_gap":"待补齐项","attention":"请人工重点核对项"}。',
+                    f"{prompt}\n\n交付物：\n{draft}",
+                )
+                summary, fixed_gap, attention = _check_result(checked)
+                if fixed_gap:
+                    draft = await ask(
+                        executors[-1],
+                        "按检查意见补齐遗漏，保留已有有效内容，输出完整 Markdown。",
+                        f"{prompt}\n检查指出的遗漏：{fixed_gap}\n\n当前交付物：\n{draft}",
+                        stream=True,
+                    )
+                post(checker, "stage-3:checker", summary)
+            create_deliverable_version(
+                db,
+                group_id=gid,
+                title=str(group["name"]),
+                content_md=draft,
+                author_agent_id=executors[-1]["agent_id"],
+                author_label=executors[-1]["name"],
+                checker_agent_id=checker["agent_id"],
+                checker_verdict="self_fixed" if fixed_gap else "passed",
+                checker_summary=summary,
+                check_fixed=f"已自动补齐：{fixed_gap}"
+                if fixed_gap
+                else "已核对核心流程与团队要求一致",
+                check_attention=attention,
+                citations=citations,
+                experiences=experiences,
+                input_doc_name=input_doc,
+                lease=lease,
+                reviewer_id=reviewer_id,
+                reviewer_comment=note,
+            )
+    except _ExpiredPipelineLease:
+        return
+    except asyncio.CancelledError:
+        cancelled = True
+        with db.transaction() as conn:
+            conn.execute(
+                "UPDATE bot_group_turns SET lease_until = 0 WHERE group_id = ? AND request_id = ? "
+                "AND lease_token = ? AND finished = 0",
+                (gid, *lease),
+            )
+        raise
+    except Exception as exc:
+        error = str(exc) if isinstance(exc, _ModelError) else "任务生成失败，请稍后重试"
+        if not isinstance(exc, _ModelError):
+            logger.exception("AI team pipeline failed for %s", gid)
+        with db.transaction() as conn:
+            changed = conn.execute(
+                "UPDATE bot_groups SET pipeline_stage = 'error', error_message = ? WHERE group_id = ? "
+                "AND EXISTS (SELECT 1 FROM bot_group_turns WHERE group_id = ? AND request_id = ? "
+                "AND lease_token = ? AND finished = 0 AND lease_until > ?)",
+                (error, gid, gid, *lease, _now()),
+            ).rowcount
+            if changed:
+                _insert_group_message(
+                    conn,
+                    gid,
+                    role="system",
+                    agent_id="ai-planner",
+                    slot="system:llm_error",
+                    text=error,
+                    request_id=lease[0],
+                )
+        if changed:
+            task_event_hub.publish(
+                gid, "error", {"pipeline_stage": "error", "error_message": error}
+            )
+    finally:
+        if not cancelled:
+            release_task_lease(db, gid, *lease)
+
+
+async def create_task_and_run_pipeline_async(
     db: DatabasePool,
     *,
-    gid: str,
     caller_user_id: int,
-    owner_name: str,
-    name: str,
-    project_id: str,
-    goal: str,
-    input_doc_name: str,
-    input_content: str,
-    acceptance_criteria: str,
-    pipeline_roles: list[dict[str, Any]],
-    cited_items: list[dict[str, Any]],
-    active_exps: list[dict[str, Any]],
-    lease_info: tuple[str, str] | None = None,
+    name: str = "",
+    project_id: str = "default",
+    goal: str = "",
+    input_doc_name: str = "任务输入资料.md",
+    input_content: str = "",
+    acceptance_criteria: str = "",
+    approver_user_id: int | None = None,
+    team_id: str | None = None,
+    member_agent_ids: list[str] | None = None,
     runtime: Any | None = None,
     caller_user: Any | None = None,
 ) -> dict[str, Any]:
-    """Execute the 1~N role pipeline stages with DB lease, pre-flight budget guard, and SSE events."""
+    from .collaboration import _bind_requirement, _put_collaborator
+    from .workspace import get_workspace_bundle, list_team_requirements
+
     ts = _now()
-    first_role = pipeline_roles[0]
-    exec_role = (
-        next((r for r in pipeline_roles if r["role_slot"] == "executor"), None)
-        or (pipeline_roles[1] if len(pipeline_roles) >= 2 else first_role)
-    )
-    last_role = pipeline_roles[-1]
-
-    ref_block = build_readonly_context_prompt_block(cited_items) if cited_items else "无关联公开对话记录。"
-    exp_block = (
-        "\n".join(
-            f"- [团队经验 #{e['exp_id']} v{e['version']}] {e['title']}（适用：{e['applicable_when']}；不适用：{e['not_applicable_when']}）"
-            for e in active_exps
+    gid = f"group_{new_ulid().lower()}"
+    requested_name = name.strip()
+    name = requested_name or _clean_title(goal.strip() or input_content)
+    project_id = project_id.strip() or "default"
+    team = _resolve_active_team_id(db, caller_user_id, team_id=team_id)
+    members = list_demo_users(db, caller_user_id=caller_user_id, team_id=team)
+    approver = approver_user_id if approver_user_id is not None else caller_user_id
+    if not any(user["id"] == approver for user in members):
+        raise OctopError(ErrorCode.FORBIDDEN, "验收人必须是同团队成员")
+    roles = _resolve_pipeline_roles(db, caller_user_id, member_agent_ids, team_id=team)
+    planner, executor, checker = _role_agents(roles)
+    words = _topic_keywords(f"{name} {goal} {input_content} {acceptance_criteria}")
+    requirements = [
+        req
+        for req in list_team_requirements(db, caller_user_id, team_id=team)
+        if req["status"] == "active"
+        and req["project_id"] in (project_id, "default")
+        and _matches(words, req["title"], req["statement"])
+    ]
+    experiences = [
+        exp
+        for exp in list_team_experiences(
+            db, caller_user_id=caller_user_id, team_id=team, status="published", limit=500
         )
-        if active_exps
-        else "暂无已发布的团队经验。"
+        if exp["project_id"] in (project_id, "default")
+        and _matches(words, exp["title"], exp["applicable_when"])
+    ]
+    known_reqs = {req["req_id"] for req in requirements}
+    public_messages = list_team_public_threads(
+        db, caller_user_id=caller_user_id, team_id=team, limit=200
     )
-
-    total_cost = 0
-    llm_errors: list[str] = []
-    used_real_llm = False
-    cite_hint = "、".join(c["citation_code"] for c in cited_items) if cited_items else "无"
-    exp_hint = "、".join(f"#{e['exp_id']} v{e['version']}" for e in active_exps) if active_exps else "无"
-    cite_lines = "\n".join(
-        f"- 引{idx + 1} · {c['owner_name']}公开对话 {c['citation_code']}（{c['authority_tag']}）：「{c['quote_excerpt']}」"
-        for idx, c in enumerate(cited_items)
-    )
-    exp_lines = "\n".join(
-        f"- ⚡ 自动遵循团队经验 #{e['exp_id']} v{e['version']}：{e['title']}"
-        for e in active_exps
-    )
-    default_doc_md = (
-        f"# {name}\n\n"
-        f"## 1. 项目交付约束与范围\n"
-        f"{goal or '围绕本次任务输入资料形成可审阅、可溯源的正式交付文档。'}\n"
-        f"{(chr(10) + cite_lines) if cite_lines else ''}\n\n"
-        f"## 2. 输入资料要点整理（{input_doc_name}）\n"
-        f"{input_content[:1200] or '已结合团队背景与公开讨论完成结构化整理。'}\n\n"
-        f"## 3. 核心功能与可测试验收标准\n"
-        f"{exp_lines or '- 明确每项交付项的输入、输出与边界条件。'}\n"
-        f"① 交付完整性：覆盖任务目标与关键约束，来源依据可追溯至原消息 ID；\n"
-        f"② 边界清晰度：{acceptance_criteria or '核心功能均具备可测试、可核验的验收标准；'}\n"
-        f"③ 版本锁验：交付物修订后旧版本批准自动失效，须由负责人 {owner_name} 确认。\n"
-    )
-
-    plan_text = ""
-    doc_md = default_doc_md
-    check_text = ""
-
-    def _set_stage(stage: str) -> None:
-        with db.transaction() as conn:
-            if stage == "halted":
-                conn.execute(
-                    "UPDATE bot_groups SET pipeline_stage = ?, halt_reason = 'llm_error' WHERE group_id = ?",
-                    (stage, gid),
-                )
-            else:
-                conn.execute(
-                    "UPDATE bot_groups SET pipeline_stage = ?, halt_reason = '' WHERE group_id = ?",
-                    (stage, gid),
-                )
-        task_event_hub.publish(gid, "stage_changed", {"pipeline_stage": stage})
-
-    def _check_budget_gate() -> tuple[bool, int, int]:
-        with db.connect() as conn:
-            row = conn.execute(
-                "SELECT budget_used_cents, budget_limit_cents FROM bot_groups WHERE group_id = ?",
-                (gid,),
-            ).fetchone()
-        base_used = int(row["budget_used_cents"] or 0) if row else 0
-        lim = int(row["budget_limit_cents"] or 2500) if row else 2500
-        return (base_used + total_cost) >= lim, base_used + total_cost, lim
-
-    def _halt_on_budget(used_c: int, lim_c: int) -> dict[str, Any]:
-        with db.transaction() as conn:
-            conn.execute(
-                "UPDATE bot_groups SET budget_used_cents = ?, pipeline_stage = 'halted', halt_reason = 'budget' WHERE group_id = ?",
-                (used_c, gid),
-            )
-        _append_group_msg(
-            db,
-            group_id=gid,
-            role="assistant",
-            agent_id="ai-planner",
-            slot=f"halt:budget:{_now()}",
-            text=(
-                f"⚠️ 流水线阶段前校验触及预算上限（¥{used_c/100:.2f}/¥{lim_c/100:.2f}），"
-                "已立即熔断后续 AI 调用并保存已产出内容，请调整预算或人工接管。"
-            ),
-            created_at=_now(),
-        )
-        task_event_hub.publish(gid, "halted", {"pipeline_stage": "halted", "reason": "budget"})
-        return {"llm_mode": "halted_budget_guard", "llm_error": None, "used_real_llm": used_real_llm}
-
-    def _record_llm_error(role_name: str, err: str) -> None:
-        llm_errors.append(f"{role_name}: {err}")
-        _append_group_msg(
-            db,
-            group_id=gid,
-            role="assistant",
-            agent_id="ai-planner",
-            slot=f"system:llm_error:{_now()}",
-            text=f"⚠️ 【模型调用失败已降级】{role_name}：{err}。本阶段已降级为本地结构化草稿，请检查模型配置或网络后重试。",
-            created_at=_now(),
-        )
-
-    try:
-      async with task_lease_heartbeat(db, gid, lease_info):
-        if len(pipeline_roles) == 1:
-            over, used_c, lim_c = await asyncio.to_thread(_check_budget_gate)
-            if over:
-                return await asyncio.to_thread(_halt_on_budget, used_c, lim_c)
-            await asyncio.to_thread(_set_stage, "executing")
-            r0 = pipeline_roles[0]
-            sys_p = (
-                r0["system_prompt"].strip()
-                or f"你是智能组织中的「{r0['name']}」。请根据任务目标、公开对话依据（只读）与团队经验，输出高质量的 Markdown 正式交付文档。"
-            )
-            llm_out, cost0, err0, _ = await execute_role_turn_async(
-                db,
-                runtime=runtime,
-                caller_user=caller_user,
-                caller_user_id=caller_user_id,
-                group_id=gid,
-                agent_id=r0["agent_id"],
-                role_name=r0["name"],
-                system_prompt=sys_p,
-                user_prompt=(
-                    f"任务名称：{name}\n项目：{project_id}\n目标：{goal}\n验收标准：{acceptance_criteria or '交付结构清晰、有依据可溯源的正式文档'}\n"
-                    f"输入资料（{input_doc_name}）：\n{input_content[:4000]}\n\n{ref_block}\n\n已生效团队经验：\n{exp_block}"
+    ranked = [
+        (len(words & _topic_keywords(f"{message['thread_title']} {message['text']}")), message)
+        for message in public_messages
+        if message["msg_role"] == "user"
+        and message["project_id"] in (project_id, "default")
+        and (not message["requirement_id"] or message["requirement_id"] in known_reqs)
+    ]
+    cited = [
+        message for hits, message in sorted(ranked, key=lambda pair: pair[0], reverse=True) if hits
+    ][:4]
+    authors = {req["confirmed_by"] for req in requirements} | {
+        exp["author_user_id"] for exp in experiences
+    }
+    candidates = [user for user in members if user["id"] not in (approver, caller_user_id)]
+    collaborators = [
+        user
+        for user in candidates
+        if user["id"] in authors or _matches(words, user["role_title"], user["responsibility"])
+    ] or candidates
+    need_info = len((goal + input_content).strip()) < 10 and len(requested_name) < 10
+    lease = None
+    with db.transaction() as conn:
+        conn.execute(
+            """
+            INSERT INTO bot_groups(
+                group_id, user_id, creator_user_id, approver_user_id, name, admin_id, member_ids,
+                reply_mode, goal, memory, created_at, project_id, planner_agent_id, executor_agent_id,
+                checker_agent_id, pipeline_stage, group_kind, user_group_id, pipeline_roles_json
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, 'admin_first', ?, ?, ?, ?, ?, ?, ?, ?, 'task', ?, ?)
+            """,
+            (
+                gid,
+                approver,
+                caller_user_id,
+                approver,
+                name,
+                planner,
+                json.dumps([role["agent_id"] for role in roles]),
+                json.dumps(
+                    {
+                        "goal": goal,
+                        "criteria": acceptance_criteria,
+                        "input_doc_name": input_doc_name,
+                    },
+                    ensure_ascii=False,
                 ),
-                preferred_model=r0.get("default_model") or None,
-                max_tokens=1500,
+                input_content,
+                ts,
+                project_id,
+                planner,
+                executor,
+                checker,
+                "need_info" if need_info else "planning",
+                team,
+                json.dumps(roles, ensure_ascii=False),
+            ),
+        )
+        for user in collaborators:
+            _put_collaborator(
+                conn, gid, int(user["id"]), status="pending", focus=str(user["responsibility"])
             )
-            total_cost += cost0
-            if llm_out:
-                used_real_llm = True
-                doc_md = llm_out
-            elif err0:
-                await asyncio.to_thread(_record_llm_error, r0["name"], err0)
-            check_text = (
-                f"{r0['name']} 已基于《{input_doc_name}》完成 v1 交付文档并核验依据（{cite_hint}）与经验（{exp_hint}），现提交负责人 {owner_name} 验收。"
+        if caller_user_id != approver:
+            _put_collaborator(conn, gid, caller_user_id, status="confirmed")
+        for req in requirements:
+            _bind_requirement(conn, gid, req)
+        for message in cited:
+            conn.execute(
+                """
+                INSERT INTO bot_group_citations(group_id, source_thread_id, source_msg_pk,
+                    source_message_id, owner_user_id, owner_name, quote_excerpt, requirement_id, created_at)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+                """,
+                (
+                    gid,
+                    message["thread_id"],
+                    message["msg_pk"],
+                    message["citation_code"],
+                    message["owner_user_id"],
+                    message["owner_name"],
+                    message["text"][:360],
+                    message["requirement_id"],
+                    ts,
+                ),
             )
-            await asyncio.to_thread(
-                _append_group_msg,
-                db,
-                group_id=gid,
+        if need_info:
+            _insert_group_message(
+                conn,
+                gid,
                 role="assistant",
-                agent_id=r0["agent_id"],
-                slot="stage-2:executor",
-                text=check_text,
-                created_at=_now(),
+                agent_id="ai-planner",
+                slot="stage-1:planner",
+                text="请补充任务目标与背景资料。需要交付什么成果？有哪些必须满足的验收条件？",
             )
         else:
-            over, used_c, lim_c = await asyncio.to_thread(_check_budget_gate)
-            if over:
-                return await asyncio.to_thread(_halt_on_budget, used_c, lim_c)
-            await asyncio.to_thread(_set_stage, "planning")
-            p_sys = (
-                first_role["system_prompt"].strip()
-                or f"你是智能组织中的「{first_role['name']}」。请基于任务目标、输入资料、团队公开对话依据（只读）与已生效团队经验，用简洁的 3~4 条要点输出文档规划大纲和验收检查项。"
-            )
-            plan_llm, cost1, err1, _ = await execute_role_turn_async(
-                db,
-                runtime=runtime,
-                caller_user=caller_user,
-                caller_user_id=caller_user_id,
-                group_id=gid,
-                agent_id=first_role["agent_id"],
-                role_name=first_role["name"],
-                system_prompt=p_sys,
-                user_prompt=(
-                    f"任务名称：{name}\n项目：{project_id}\n目标：{goal}\n验收标准：{acceptance_criteria or '交付结构清晰、有依据可溯源的正式文档'}\n"
-                    f"输入资料（{input_doc_name}）：\n{input_content[:3000]}\n\n{ref_block}\n\n已生效团队经验：\n{exp_block}"
-                ),
-                preferred_model=first_role.get("default_model") or None,
-                max_tokens=500,
-            )
-            total_cost += cost1
-            if plan_llm:
-                used_real_llm = True
-            elif err1:
-                await asyncio.to_thread(_record_llm_error, first_role["name"], err1)
-            plan_text = plan_llm or (
-                f"已完成任务拆解与上下文核对：检索到公开对话依据（{cite_hint}），匹配已生效团队经验（{exp_hint}）。"
-                f"规划结构：1. 项目交付约束与范围；2. 输入资料核心提炼（{input_doc_name}）；3. 核心功能与可测试验收标准。"
-            )
-            await asyncio.to_thread(
-                _append_group_msg,
-                db,
-                group_id=gid,
-                role="assistant",
-                agent_id=first_role["agent_id"],
-                slot="stage-1:planner",
-                text=plan_text,
-                created_at=ts,
-            )
-
-            await asyncio.to_thread(_set_stage, "executing")
-            exec_roles = (
-                pipeline_roles[1:-1] if len(pipeline_roles) >= 3 else [pipeline_roles[-1]]
-            )
-            accumulated_context = plan_text
-            for e_idx, r_exec in enumerate(exec_roles):
-                if lease_info:
-                    await asyncio.to_thread(refresh_task_lease, db, gid, lease_info[0], lease_info[1])
-                over, used_c, lim_c = await asyncio.to_thread(_check_budget_gate)
-                if over:
-                    return await asyncio.to_thread(_halt_on_budget, used_c, lim_c)
-
-                base_sys = (
-                    r_exec["system_prompt"].strip()
-                    or (
-                        f"你是智能组织中的「{r_exec['name']}」。请严格按照前序规划、已确认项目要求和已生效团队经验，"
-                        "输出一份高质量的 Markdown 正式交付文档。必须在相关约束后标注引用编号（如 [引1 · #M-402]），"
-                        "并在核心功能章节中严格落实团队经验要求（如补充可测试的验收条件）。"
-                    )
-                )
-                merge_hint = (
-                    "\n\n【多研发协同合并规则】你是流水线中的接力研发角色：必须完整保留并融合前序角色已经产出的方案、SQL 与代码，在此基础上补充你负责的模块和测试用例，输出一份统一、完整、可直接落地的 Markdown 正式交付物（严禁丢弃前序代码）。"
-                    if len(exec_roles) > 1 and e_idx > 0
-                    else ""
-                )
-                e_sys = base_sys + merge_hint
-                exec_llm, cost_e, err_e, _ = await execute_role_turn_async(
-                    db,
-                    runtime=runtime,
-                    caller_user=caller_user,
-                    caller_user_id=caller_user_id,
-                    group_id=gid,
-                    agent_id=r_exec["agent_id"],
-                    role_name=r_exec["name"],
-                    system_prompt=e_sys,
-                    user_prompt=(
-                        f"任务名称：{name}\n目标：{goal}\n验收标准：{acceptance_criteria or '交付结构清晰、有依据可溯源的正式文档'}\n"
-                        f"前序上下文（请保留并融合已产出的有效内容）：\n{accumulated_context[:6000]}\n\n"
-                        f"输入资料（{input_doc_name}）：\n{input_content[:4000]}\n\n{ref_block}\n\n已生效团队经验：\n{exp_block}"
-                    ),
-                    preferred_model=r_exec.get("default_model") or None,
-                    max_tokens=2200,
-                )
-                total_cost += cost_e
-                if exec_llm:
-                    used_real_llm = True
-                    doc_md = exec_llm
-                    accumulated_context = exec_llm
-                elif err_e:
-                    await asyncio.to_thread(_record_llm_error, r_exec["name"], err_e)
-                slot_name = "stage-2:executor" if e_idx == 0 else f"stage-{e_idx + 2}:role"
-                await asyncio.to_thread(
-                    _append_group_msg,
-                    db,
-                    group_id=gid,
-                    role="assistant",
-                    agent_id=r_exec["agent_id"],
-                    slot=slot_name,
-                    text=f"已基于《{input_doc_name}》完成 v1 正式文档生成，自动引用团队公开依据（{cite_hint}）并应用已生效团队经验（{exp_hint}）。",
-                    created_at=ts + 1 + e_idx,
-                )
-
-            if len(pipeline_roles) >= 3:
-                if lease_info:
-                    await asyncio.to_thread(refresh_task_lease, db, gid, lease_info[0], lease_info[1])
-                over, used_c, lim_c = await asyncio.to_thread(_check_budget_gate)
-                if over:
-                    return await asyncio.to_thread(_halt_on_budget, used_c, lim_c)
-                await asyncio.to_thread(_set_stage, "checking")
-                c_sys = (
-                    last_role["system_prompt"].strip()
-                    or f"你是智能组织中的「{last_role['name']}」。请用 2~4 句话简明总结对这份交付文档的核对结论（确认是否符合引用约束、验收标准及已生效团队经验）。"
-                )
-                check_llm, cost3, err3, _ = await execute_role_turn_async(
-                    db,
-                    runtime=runtime,
-                    caller_user=caller_user,
-                    caller_user_id=caller_user_id,
-                    group_id=gid,
-                    agent_id=last_role["agent_id"],
-                    role_name=last_role["name"],
-                    system_prompt=c_sys,
-                    user_prompt=f"文档内容：\n{doc_md[:5000]}\n\n要求：\n{ref_block}\n经验：\n{exp_block}",
-                    preferred_model=last_role.get("default_model") or None,
-                    max_tokens=800,
-                )
-                total_cost += cost3
-                if check_llm:
-                    used_real_llm = True
-                elif err3:
-                    await asyncio.to_thread(_record_llm_error, last_role["name"], err3)
-                check_text = check_llm or (
-                    f"已完成 v1 全面核对：已核验引用依据（{cite_hint}）与团队经验（{exp_hint}），"
-                    f"满足可测试验收条件与约束要求，现提交负责人 {owner_name} 人工验收。"
-                )
-                await asyncio.to_thread(
-                    _append_group_msg,
-                    db,
-                    group_id=gid,
-                    role="assistant",
-                    agent_id=last_role["agent_id"],
-                    slot=f"stage-{len(pipeline_roles)}:checker",
-                    text=check_text,
-                    created_at=ts + len(pipeline_roles),
-                )
-            else:
-                check_text = f"{last_role['name']} 已完成 v1 交付文档并提交负责人 {owner_name} 人工验收。"
-
-        ver_out = await asyncio.to_thread(
-            create_deliverable_version,
-            db,
-            group_id=gid,
-            title=name.strip(),
-            content_md=doc_md,
-            author_agent_id=exec_role["agent_id"],
-            checker_agent_id=last_role["agent_id"],
-            checker_verdict="passed",
-            checker_summary=check_text[:120],
-            citations=cited_items,
-            experiences=active_exps,
-            page_summary=f"v1 已生成 · {len(doc_md)} 字",
-            input_doc_name=input_doc_name,
-            cost_cents_delta=total_cost,
+            lease = _prepare_pipeline(conn, db, _task_row(conn, db, gid))
+    if lease is not None:
+        _launch_pipeline(
+            db, gid, lease, caller_user_id=caller_user_id, runtime=runtime, caller_user=caller_user
         )
-        task_event_hub.publish(
-            gid,
-            "completed" if ver_out["pipeline_stage"] != "halted" else "halted",
-            {"pipeline_stage": ver_out["pipeline_stage"], "version": ver_out["version"]},
+    bundle = get_workspace_bundle(db, caller_user_id, group_id=gid, team_id=team)
+    bundle.update(
+        _revision_response(
+            gid, running=lease is not None, stage="need_info" if need_info else "planning"
         )
-    except Exception as exc:
-        logger.exception("ai_team task pipeline failed for %s", gid)
-        await asyncio.to_thread(_set_stage, "halted")
-        await asyncio.to_thread(
-            _append_group_msg,
-            db,
-            group_id=gid,
-            role="assistant",
-            agent_id="ai-planner",
-            slot=f"system:pipeline_error:{_now()}",
-            text=f"⚠️ 流水线执行异常中断：{exc}。任务已切为「已熔断」，请人工接管或重试。",
-            created_at=_now(),
-        )
-        task_event_hub.publish(gid, "halted", {"pipeline_stage": "halted", "error": str(exc)})
-        llm_errors.append(str(exc))
-    finally:
-        if lease_info:
-            await asyncio.to_thread(release_task_lease, db, gid, lease_info[0], lease_info[1])
-
-    llm_mode = (
-        "live"
-        if used_real_llm and not llm_errors
-        else ("fallback_error" if llm_errors else "fallback_unconfigured")
     )
-    return {
-        "llm_mode": llm_mode,
-        "llm_error": "；".join(llm_errors) if llm_errors else None,
-        "used_real_llm": used_real_llm,
-    }
+    return bundle
+
+
+async def _submit_task_feedback(
+    db: DatabasePool,
+    *,
+    caller_user_id: int,
+    group_id: str,
+    comment: str,
+    runtime: Any | None,
+    caller_user: Any | None,
+    version: int | None = None,
+    attachment_name: str | None = None,
+    attachment_content: str | None = None,
+) -> dict[str, Any]:
+    from .collaboration import _put_collaborator, detect_opinion_conflict
+
+    text = comment.strip()
+    if attachment_content:
+        text = f"{text}\n\n附件《{attachment_name or '补充资料'}》\n{attachment_content}".strip()
+    if not text:
+        raise ValueError("请填写任务意见或补充资料")
+    name = _user_display_name(db, caller_user_id)
+    conflict = None
+    lease = None
+    with db.transaction() as conn:
+        group = _task_row(conn, db, group_id, lock=True)
+        _assert_group_team_access(db, caller_user_id, group)
+        stage = str(group["pipeline_stage"])
+        current = int(group["current_version"])
+        if group["archived_at"] is not None or stage in _EXEC_STAGES:
+            raise ValueError("请恢复归档或结束当前执行流程后再提交意见")
+        if version is not None and (version != current or current < 1):
+            raise ValueError(f"请对最新交付物版本 v{current} 提交意见")
+        if group["conflict_json"]:
+            raise ValueError("请先解决任务中的意见冲突")
+        latest = conn.execute(
+            "SELECT content_md FROM deliverable_versions WHERE group_id = ? AND version = ?",
+            (group_id, current),
+        ).fetchone()
+        if latest and stage != "need_info":
+            conflict = detect_opinion_conflict(
+                conn, group, str(latest["content_md"]), caller_user_id, name, text
+            )
+        if conflict:
+            conn.execute(
+                "UPDATE bot_groups SET conflict_json = ? WHERE group_id = ?",
+                (json.dumps(conflict, ensure_ascii=False), group_id),
+            )
+            _insert_group_message(
+                conn,
+                group_id,
+                role="assistant",
+                agent_id="ai-planner",
+                slot="system:conflict",
+                text=f"发现关于「{conflict['topic']}」的意见冲突，请团队统一决定后再修订。",
+            )
+        else:
+            lease = _prepare_pipeline(
+                conn,
+                db,
+                group,
+                note=text,
+                reviewer_id=caller_user_id if version is not None else None,
+            )
+            if stage == "need_info":
+                goal = _json_object(group["goal"])
+                goal["goal"] = "\n".join(filter(None, [goal.get("goal"), text]))
+                conn.execute(
+                    "UPDATE bot_groups SET goal = ? WHERE group_id = ?",
+                    (json.dumps(goal, ensure_ascii=False), group_id),
+                )
+        _insert_group_message(
+            conn,
+            group_id,
+            role="user",
+            agent_id=f"user:{caller_user_id}:{name}",
+            slot="human:reject" if version is not None else "human:message",
+            text=text,
+        )
+        if caller_user_id != int(group["approver_user_id"]):
+            _put_collaborator(conn, group_id, caller_user_id, status="revised", comment=text)
+    task_event_hub.publish(group_id, "message_appended")
+    if conflict:
+        task_event_hub.publish(group_id, "conflict_detected", {"conflict": conflict})
+        return {**_revision_response(group_id, running=False, stage=stage), "conflict": conflict}
+    assert lease is not None
+    _launch_pipeline(
+        db,
+        group_id,
+        lease,
+        caller_user_id=caller_user_id,
+        runtime=runtime,
+        caller_user=caller_user,
+        note=text,
+        reviewer_id=caller_user_id if version is not None else None,
+    )
+    return _updated_task_detail(db, group_id, caller_user_id, running=True)
+
+
+async def post_task_message_async(
+    db: DatabasePool,
+    *,
+    caller_user_id: int,
+    group_id: str,
+    text: str,
+    attachment_name: str | None = None,
+    attachment_content: str | None = None,
+    runtime: Any | None = None,
+    caller_user: Any | None = None,
+) -> dict[str, Any]:
+    return await _submit_task_feedback(
+        db,
+        caller_user_id=caller_user_id,
+        group_id=group_id,
+        comment=text,
+        attachment_name=attachment_name,
+        attachment_content=attachment_content,
+        runtime=runtime,
+        caller_user=caller_user,
+    )
+
+
+async def retry_failed_task_async(
+    db: DatabasePool,
+    group_id: str,
+    *,
+    caller_user_id: int,
+    runtime: Any | None = None,
+    caller_user: Any | None = None,
+) -> dict[str, Any]:
+    with db.transaction() as conn:
+        group = _task_row(conn, db, group_id, lock=True)
+        _assert_group_team_access(db, caller_user_id, group)
+        if caller_user_id not in (group["creator_user_id"], group["approver_user_id"]):
+            raise OctopError(ErrorCode.FORBIDDEN, "仅创建人或验收人可以重试任务")
+        if group["pipeline_stage"] != "error":
+            raise ValueError("仅失败任务可以重试")
+        if group["conflict_json"]:
+            raise ValueError("请先解决任务中的意见冲突")
+        prior = conn.execute(
+            "SELECT input_json FROM bot_group_turns WHERE group_id = ? AND request_id LIKE 'ai-team:%' "
+            "ORDER BY substr(request_id, length(request_id) - 25) DESC LIMIT 1",
+            (group_id,),
+        ).fetchone()
+        data = _json_object(prior["input_json"]) if prior else {}
+        note = str(data.get("note") or "")
+        reviewer = data.get("reviewer_id")
+        lease = _prepare_pipeline(conn, db, group, note=note, reviewer_id=reviewer)
+    _launch_pipeline(
+        db,
+        group_id,
+        lease,
+        caller_user_id=caller_user_id,
+        runtime=runtime,
+        caller_user=caller_user,
+        note=note,
+        reviewer_id=reviewer,
+    )
+    return _updated_task_detail(db, group_id, caller_user_id, running=True)
 
 
 def _load_active_group_citations(db: DatabasePool, group_id: str) -> list[dict[str, Any]]:
@@ -517,7 +844,7 @@ def _load_active_group_citations(db: DatabasePool, group_id: str) -> list[dict[s
             FROM bot_group_citations c
             LEFT JOIN project_requirements r ON r.req_id = c.requirement_id
             WHERE c.group_id = ?
-              AND COALESCE(r.status, 'active') <> 'revoked'
+              AND COALESCE(r.status, 'active') = 'active'
             ORDER BY c.id ASC
             """,
             (group_id,),
@@ -542,349 +869,6 @@ def _load_active_group_citations(db: DatabasePool, group_id: str) -> list[dict[s
     return out
 
 
-def _load_published_team_experiences(
-    db: DatabasePool,
-    caller_user_id: int,
-    project_id: str,
-    team_id: str | None,
-) -> list[dict[str, Any]]:
-    """Load published team experiences scoped to the task's project and team."""
-    team_users = sorted(same_team_user_ids(db, caller_user_id, team_id=team_id))
-    team_ph = ",".join("?" for _ in team_users)
-    with db.connect() as conn:
-        if team_id:
-            exp_rows = conn.execute(
-                f"""
-                SELECT DISTINCT e.exp_id, e.title, e.version, e.applicable_when, e.not_applicable_when, e.action_steps
-                FROM team_experiences e
-                LEFT JOIN bot_groups g ON g.group_id = e.source_group_id
-                WHERE e.status = 'published'
-                  AND (e.project_id = ? OR e.project_id = 'default')
-                  AND (e.user_group_id = ? OR (e.user_group_id IS NULL AND (COALESCE(g.user_id, -1) IN ({team_ph}) OR COALESCE(e.reviewed_by, -1) IN ({team_ph}))))
-                ORDER BY e.exp_id ASC
-                """,
-                (project_id, team_id, *team_users, *team_users),
-            ).fetchall()
-        else:
-            exp_rows = conn.execute(
-                f"""
-                SELECT DISTINCT e.exp_id, e.title, e.version, e.applicable_when, e.not_applicable_when, e.action_steps
-                FROM team_experiences e
-                LEFT JOIN bot_groups g ON g.group_id = e.source_group_id
-                WHERE e.status = 'published'
-                  AND (e.project_id = ? OR e.project_id = 'default')
-                  AND (COALESCE(g.user_id, -1) IN ({team_ph}) OR COALESCE(e.reviewed_by, -1) IN ({team_ph}))
-                ORDER BY e.exp_id ASC
-                """,
-                (project_id, *team_users, *team_users),
-            ).fetchall()
-    return [
-        {
-            "exp_id": str(r["exp_id"]),
-            "version": int(r["version"]),
-            "title": str(r["title"]),
-            "applicable_when": str(r["applicable_when"]),
-            "not_applicable_when": str(r["not_applicable_when"]),
-            "action_steps": str(r["action_steps"]),
-        }
-        for r in exp_rows
-    ]
-
-
-def _create_task_record(
-    db: DatabasePool,
-    *,
-    caller_user_id: int,
-    name: str,
-    project_id: str,
-    goal: str,
-    input_doc_name: str,
-    input_content: str,
-    acceptance_criteria: str,
-    budget_limit_cents: int,
-    team_id: str | None,
-    member_agent_ids: list[str] | None,
-) -> dict[str, Any]:
-    ts = _now()
-    gid = f"group_{new_ulid().lower()}"
-    owner_name = _user_display_name(db, caller_user_id)
-    resolved_team_id = _resolve_active_team_id(db, caller_user_id, team_id=team_id)
-    pipeline_roles = _resolve_pipeline_roles(
-        db, caller_user_id, member_agent_ids, team_id=team_id
-    )
-    member_ids = [r["agent_id"] for r in pipeline_roles]
-    first_role = pipeline_roles[0]
-    exec_role = (
-        next((r for r in pipeline_roles if r["role_slot"] == "executor"), None)
-        or (pipeline_roles[1] if len(pipeline_roles) >= 2 else first_role)
-    )
-    last_role = pipeline_roles[-1]
-
-    public_msgs = list_team_public_threads(
-        db,
-        caller_user_id=caller_user_id,
-        project_id=None,
-        team_id=team_id,
-        limit=200,
-    )
-    cited_items = _select_relevant_citations(
-        public_msgs,
-        name=name,
-        goal=goal,
-        input_content=input_content,
-        project_id=project_id,
-        max_items=4,
-    )
-
-    active_exps = _load_published_team_experiences(
-        db, caller_user_id, project_id, resolved_team_id
-    )
-
-    with db.transaction() as conn:
-        conn.execute(
-            """
-            INSERT INTO bot_groups(
-              group_id, user_id, name, admin_id, member_ids, reply_mode,
-              goal, memory, created_at, project_id,
-              planner_agent_id, executor_agent_id, checker_agent_id,
-              pipeline_stage, revision_count, max_revisions,
-              budget_limit_cents, budget_used_cents, current_version,
-              group_kind, user_group_id, pipeline_roles_json
-            ) VALUES (
-              ?, ?, ?, ?,
-              ?, 'admin_first',
-              ?, ?, ?, ?,
-              ?, ?, ?,
-              'planning', 0, 2, ?, 0, 0,
-              'task', ?, ?
-            )
-            """,
-            (
-                gid,
-                caller_user_id,
-                name.strip(),
-                first_role["agent_id"],
-                json.dumps(member_ids, ensure_ascii=False),
-                json.dumps({"goal": goal, "criteria": acceptance_criteria}, ensure_ascii=False),
-                input_content[:12000],
-                ts,
-                project_id,
-                first_role["agent_id"],
-                exec_role["agent_id"],
-                last_role["agent_id"],
-                max(500, int(budget_limit_cents)),
-                resolved_team_id,
-                json.dumps(pipeline_roles, ensure_ascii=False),
-            ),
-        )
-        for c in cited_items:
-            conn.execute(
-                """
-                INSERT INTO bot_group_citations(
-                  group_id, source_thread_id, source_msg_pk, source_message_id,
-                  owner_user_id, owner_name, quote_excerpt, requirement_id, created_at
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
-                ON CONFLICT(group_id, source_msg_pk) DO NOTHING
-                """,
-                (
-                    gid,
-                    c["thread_id"],
-                    c["msg_pk"],
-                    c["citation_code"],
-                    c["owner_user_id"],
-                    c["owner_name"],
-                    c["quote_excerpt"],
-                    c["requirement_id"],
-                    ts,
-                ),
-            )
-            if c.get("requirement_id"):
-                conn.execute(
-                    """
-                    INSERT INTO group_requirement_bindings(group_id, req_id, bound_version, stale_alerted)
-                    VALUES (?, ?, ?, 0)
-                    ON CONFLICT(group_id, req_id) DO NOTHING
-                    """,
-                    (gid, c["requirement_id"], int(c.get("requirement_version") or 1)),
-                )
-
-    if not goal.strip() and not input_content.strip():
-        _append_group_msg(
-            db,
-            group_id=gid,
-            role="assistant",
-            agent_id=first_role["agent_id"],
-            slot="stage-1:planner",
-            text=f"⚠️ {first_role['name']}发现任务缺少具体目标与输入资料，已进入「待补充」状态。请负责人补充任务目标、背景材料或交付要求后继续。",
-        )
-        with db.transaction() as conn:
-            conn.execute(
-                "UPDATE bot_groups SET pipeline_stage = 'need_info' WHERE group_id = ?", (gid,)
-            )
-        bundle = get_workspace_bundle(db, caller_user_id, group_id=gid, team_id=team_id)
-        bundle["async_running"] = False
-        bundle["llm_mode"] = "none"
-        bundle["llm_error"] = None
-        return {"need_info": True, "bundle": bundle}
-
-    lease_info = acquire_task_lease(db, gid, "task", {"project_id": project_id, "name": name.strip()})
-    return {
-        "need_info": False,
-        "gid": gid,
-        "owner_name": owner_name,
-        "pipeline_roles": pipeline_roles,
-        "cited_items": cited_items,
-        "active_exps": active_exps,
-        "lease_info": lease_info,
-    }
-
-
-async def create_task_and_run_pipeline_async(
-    db: DatabasePool,
-    *,
-    caller_user_id: int,
-    name: str,
-    project_id: str = "default",
-    goal: str = "",
-    input_doc_name: str = "任务输入资料.md",
-    input_content: str = "",
-    acceptance_criteria: str = "",
-    budget_limit_cents: int = 2500,
-    team_id: str | None = None,
-    member_agent_ids: list[str] | None = None,
-    async_run: bool = False,
-    runtime: Any | None = None,
-    caller_user: Any | None = None,
-) -> dict[str, Any]:
-    """Create a new deliverable task and run its 1~N role pipeline asynchronously."""
-    prep = await asyncio.to_thread(
-        _create_task_record,
-        db,
-        caller_user_id=caller_user_id,
-        name=name,
-        project_id=project_id,
-        goal=goal,
-        input_doc_name=input_doc_name,
-        input_content=input_content,
-        acceptance_criteria=acceptance_criteria,
-        budget_limit_cents=budget_limit_cents,
-        team_id=team_id,
-        member_agent_ids=member_agent_ids,
-    )
-    if prep["need_info"]:
-        return dict(prep["bundle"])
-
-    gid = prep["gid"]
-    coro = _run_task_pipeline_stages_async(
-        db,
-        gid=gid,
-        caller_user_id=caller_user_id,
-        owner_name=prep["owner_name"],
-        name=name,
-        project_id=project_id,
-        goal=goal,
-        input_doc_name=input_doc_name,
-        input_content=input_content,
-        acceptance_criteria=acceptance_criteria,
-        pipeline_roles=prep["pipeline_roles"],
-        cited_items=prep["cited_items"],
-        active_exps=prep["active_exps"],
-        lease_info=prep["lease_info"],
-        runtime=runtime,
-        caller_user=caller_user,
-    )
-    if async_run:
-        task = asyncio.create_task(coro)
-        _BACKGROUND_PIPELINE_TASKS.add(task)
-        task.add_done_callback(_BACKGROUND_PIPELINE_TASKS.discard)
-        bundle = await asyncio.to_thread(
-            get_workspace_bundle, db, caller_user_id, group_id=gid, team_id=team_id
-        )
-        bundle["async_running"] = True
-        bundle["llm_mode"] = "pending"
-        bundle["llm_error"] = None
-        return bundle
-
-    run_meta = await coro
-    bundle = await asyncio.to_thread(
-        get_workspace_bundle, db, caller_user_id, group_id=gid, team_id=team_id
-    )
-    bundle["async_running"] = False
-    bundle["llm_mode"] = run_meta["llm_mode"]
-    bundle["llm_error"] = run_meta["llm_error"]
-    return bundle
-
-
-def create_task_and_run_pipeline(
-    db: DatabasePool,
-    *,
-    caller_user_id: int,
-    name: str,
-    project_id: str = "default",
-    goal: str = "",
-    input_doc_name: str = "任务输入资料.md",
-    input_content: str = "",
-    acceptance_criteria: str = "",
-    budget_limit_cents: int = 2500,
-    team_id: str | None = None,
-    member_agent_ids: list[str] | None = None,
-    async_run: bool = False,
-) -> dict[str, Any]:
-    """Synchronous task creation entrypoint (used by direct Python callers and sync tests)."""
-    prep = _create_task_record(
-        db,
-        caller_user_id=caller_user_id,
-        name=name,
-        project_id=project_id,
-        goal=goal,
-        input_doc_name=input_doc_name,
-        input_content=input_content,
-        acceptance_criteria=acceptance_criteria,
-        budget_limit_cents=budget_limit_cents,
-        team_id=team_id,
-        member_agent_ids=member_agent_ids,
-    )
-    if prep["need_info"]:
-        return dict(prep["bundle"])
-
-    gid = prep["gid"]
-
-    def _run_sync() -> dict[str, Any]:
-        return asyncio.run(
-            _run_task_pipeline_stages_async(
-                db,
-                gid=gid,
-                caller_user_id=caller_user_id,
-                owner_name=prep["owner_name"],
-                name=name,
-                project_id=project_id,
-                goal=goal,
-                input_doc_name=input_doc_name,
-                input_content=input_content,
-                acceptance_criteria=acceptance_criteria,
-                pipeline_roles=prep["pipeline_roles"],
-                cited_items=prep["cited_items"],
-                active_exps=prep["active_exps"],
-                lease_info=prep["lease_info"],
-            )
-        )
-
-    if async_run:
-        _PIPELINE_EXECUTOR.submit(_run_sync)
-        bundle = get_workspace_bundle(db, caller_user_id, group_id=gid, team_id=team_id)
-        bundle["async_running"] = True
-        bundle["llm_mode"] = "pending"
-        bundle["llm_error"] = None
-        return bundle
-
-    run_meta = _run_sync()
-    bundle = get_workspace_bundle(db, caller_user_id, group_id=gid, team_id=team_id)
-    bundle["async_running"] = False
-    bundle["llm_mode"] = run_meta["llm_mode"]
-    bundle["llm_error"] = run_meta["llm_error"]
-    return bundle
-
-
 def update_task_settings(
     db: DatabasePool,
     *,
@@ -892,35 +876,31 @@ def update_task_settings(
     group_id: str,
     name: str | None = None,
     project_id: str | None = None,
-    budget_limit_cents: int | None = None,
-    max_revisions: int | None = None,
     member_agent_ids: list[str] | None = None,
 ) -> dict[str, Any]:
-    """Update a deliverable task's metadata, budget cap, or custom role pipeline."""
+    """Update a deliverable task's metadata and custom role pipeline."""
+    from .workspace import get_workspace_bundle
+
     with db.connect() as conn:
-        g_row = conn.execute(
-            "SELECT * FROM bot_groups WHERE group_id = ?", (group_id,)
-        ).fetchone()
+        g_row = conn.execute("SELECT * FROM bot_groups WHERE group_id = ?", (group_id,)).fetchone()
     if g_row is None:
         raise OctopError.localized(ErrorCode.TEAM_NOT_FOUND)
-    if int(g_row["user_id"]) != int(caller_user_id):
-        raise OctopError(ErrorCode.FORBIDDEN, "仅任务负责人可修改任务设置与参与角色")
+    allowed_owners = {
+        int(g_row["user_id"]),
+        int(g_row["creator_user_id"] or g_row["user_id"]),
+        int(g_row["approver_user_id"] or g_row["user_id"]),
+    }
+    if int(caller_user_id) not in allowed_owners:
+        raise OctopError(ErrorCode.FORBIDDEN, "仅任务发起人或最终确认人可修改任务设置与参与角色")
 
     new_name = (name or "").strip() or str(g_row["name"])
     new_project = (project_id or "").strip() or str(g_row["project_id"] or "default")
-    new_budget = (
-        max(500, int(budget_limit_cents))
-        if budget_limit_cents is not None
-        else int(g_row["budget_limit_cents"] or 2500)
-    )
-    new_max_rev = (
-        max(1, min(10, int(max_revisions)))
-        if max_revisions is not None
-        else int(g_row["max_revisions"] or 2)
-    )
-
     row_keys = set(g_row.keys()) if hasattr(g_row, "keys") else set()
-    task_team_id = str(g_row["user_group_id"]) if "user_group_id" in row_keys and g_row["user_group_id"] else None
+    task_team_id = (
+        str(g_row["user_group_id"])
+        if "user_group_id" in row_keys and g_row["user_group_id"]
+        else None
+    )
     if member_agent_ids is not None:
         pipeline_roles = _resolve_pipeline_roles(
             db, caller_user_id, member_agent_ids, team_id=task_team_id
@@ -930,9 +910,8 @@ def update_task_settings(
 
     member_ids = [r["agent_id"] for r in pipeline_roles]
     first_role = pipeline_roles[0]
-    exec_role = (
-        next((r for r in pipeline_roles if r.get("role_slot") == "executor"), None)
-        or (pipeline_roles[1] if len(pipeline_roles) >= 2 else first_role)
+    exec_role = next((r for r in pipeline_roles if r.get("role_slot") == "executor"), None) or (
+        pipeline_roles[1] if len(pipeline_roles) >= 2 else first_role
     )
     last_role = pipeline_roles[-1]
 
@@ -942,8 +921,6 @@ def update_task_settings(
             UPDATE bot_groups
             SET name = ?,
                 project_id = ?,
-                budget_limit_cents = ?,
-                max_revisions = ?,
                 admin_id = ?,
                 member_ids = ?,
                 planner_agent_id = ?,
@@ -955,8 +932,6 @@ def update_task_settings(
             (
                 new_name,
                 new_project,
-                new_budget,
-                new_max_rev,
                 first_role["agent_id"],
                 json.dumps(member_ids, ensure_ascii=False),
                 first_role["agent_id"],
@@ -967,352 +942,6 @@ def update_task_settings(
             ),
         )
     return get_workspace_bundle(db, caller_user_id, group_id=group_id, team_id=task_team_id)
-
-
-async def post_task_message_async(
-    db: DatabasePool,
-    *,
-    caller_user_id: int,
-    group_id: str,
-    text: str,
-    attachment_name: str | None = None,
-    attachment_content: str | None = None,
-    runtime: Any | None = None,
-    caller_user: Any | None = None,
-) -> dict[str, Any]:
-    """Post a human message into a task stream with budget/halted & lease-race protection."""
-    clean = text.strip()
-    if not clean and not attachment_content:
-        raise ValueError("消息内容不能为空")
-
-    def _load_and_save_human() -> tuple[Any, list[Any], str, dict[str, Any], bool, bool]:
-        with db.connect() as conn:
-            g_row = conn.execute("SELECT * FROM bot_groups WHERE group_id = ?", (group_id,)).fetchone()
-            if g_row is None:
-                raise OctopError.localized(ErrorCode.TEAM_NOT_FOUND)
-            _assert_group_team_access(db, caller_user_id, g_row)
-            history = conn.execute(
-                "SELECT role, agent_id, text FROM bot_group_messages WHERE group_id = ? ORDER BY id DESC LIMIT 10",
-                (group_id,),
-            ).fetchall()
-
-        sender_name = _user_display_name(db, caller_user_id)
-        full_user_text = clean
-        if attachment_name:
-            full_user_text = (clean + f"\n📎 已上传补充资料：《{attachment_name}》").strip()
-            if attachment_content:
-                with db.transaction() as conn:
-                    old_mem = str(g_row["memory"] or "")
-                    conn.execute(
-                        "UPDATE bot_groups SET memory = ? WHERE group_id = ?",
-                        ((old_mem + f"\n\n--- {attachment_name} ---\n" + attachment_content[:6000]).strip(), group_id),
-                    )
-        ts = _now()
-        user_msg = _append_group_msg(
-            db,
-            group_id=group_id,
-            role="user",
-            agent_id=f"user:{caller_user_id}:{sender_name}",
-            slot="user",
-            text=full_user_text,
-            created_at=ts,
-        )
-        current_stage = str(g_row["pipeline_stage"] or "")
-        budget_used = int(g_row["budget_used_cents"] or 0)
-        budget_limit = int(g_row["budget_limit_cents"] or 2500)
-        over_budget = budget_used >= budget_limit
-        if over_budget and current_stage not in ("approved", "halted"):
-            with db.transaction() as conn:
-                conn.execute(
-                    "UPDATE bot_groups SET pipeline_stage = 'halted', halt_reason = 'budget' WHERE group_id = ?",
-                    (group_id,),
-                )
-        blocked_by_budget = current_stage == "halted" or over_budget
-        active_lease = has_active_task_lease(db, group_id)
-        return g_row, history, sender_name, user_msg, blocked_by_budget, active_lease
-
-    g_row, history, sender_name, user_msg, blocked_by_budget, active_lease = await asyncio.to_thread(
-        _load_and_save_human
-    )
-    ts = int(user_msg["created_at"])
-    full_user_text = str(user_msg["text"])
-
-    pipeline_roles = _parse_pipeline_roles(g_row)
-    target_role = pipeline_roles[-1]
-    for r_item in pipeline_roles:
-        r_name = str(r_item.get("name") or "")
-        short_prefix = r_name.replace(" AI", "").strip()
-        if (r_name and f"@{r_name}" in clean) or (
-            short_prefix and len(short_prefix) >= 2 and f"@{short_prefix}" in clean
-        ):
-            target_role = r_item
-            break
-    target_agent = str(target_role["agent_id"])
-    target_label = str(target_role["name"])
-
-    if blocked_by_budget:
-        guard_msg = await asyncio.to_thread(
-            _append_group_msg,
-            db,
-            group_id=group_id,
-            role="assistant",
-            agent_id="ai-planner",
-            slot=f"halt:guard:{ts}",
-            text="⚠️ 当前任务已处于「已熔断」或已达到预算上限，已记录你的消息，不再触发自动 AI 调用。请调整预算或人工接管。",
-            created_at=ts + 1,
-        )
-        return {
-            "used_real_llm": False,
-            "llm_mode": "halted_budget_guard",
-            "llm_error": None,
-            "user_message": user_msg,
-            "assistant_message": guard_msg,
-            "generated_version": None,
-        }
-
-    if active_lease:
-        queued_msg = await asyncio.to_thread(
-            _append_group_msg,
-            db,
-            group_id=group_id,
-            role="assistant",
-            agent_id="ai-planner",
-            slot=f"lease:queue:{ts}",
-            text=f"⏳ 当前任务处于执行队列中，已记录 {sender_name} 的补充说明（不并发抢占执行锁），待本轮阶段结束后处理。",
-            created_at=ts + 1,
-        )
-        return {
-            "used_real_llm": False,
-            "llm_mode": "queued_active_lease",
-            "llm_error": None,
-            "user_message": user_msg,
-            "assistant_message": queued_msg,
-            "generated_version": None,
-        }
-
-    role_sys_prompt = str(target_role.get("system_prompt") or "").strip()
-    hist_lines = "\n".join(
-        f"[{'成员' if str(h['role']) == 'user' else 'AI'}]: {h['text']}"
-        for h in reversed(history)
-    )
-    sys_prompt = (
-        (role_sys_prompt + "\n\n" if role_sys_prompt else "")
-        + f"你是任务「{g_row['name']}」中的「{target_label}」。请结合任务上下文简洁、专业地回复成员「{sender_name}」的发言。"
-    )
-    user_prompt = (f"近期协作记录：\n{hist_lines}\n\n" if hist_lines else "") + f"成员最新发言：\n{full_user_text}"
-
-    ai_text, cost, llm_error, _ = await execute_role_turn_async(
-        db,
-        runtime=runtime,
-        caller_user=caller_user,
-        caller_user_id=caller_user_id,
-        group_id=group_id,
-        agent_id=target_agent,
-        role_name=target_label,
-        system_prompt=sys_prompt,
-        user_prompt=user_prompt,
-        preferred_model=str(target_role.get("default_model") or "") or None,
-        max_tokens=500,
-    )
-    used_real_llm = ai_text is not None
-    if llm_error:
-        await asyncio.to_thread(
-            _append_group_msg,
-            db,
-            group_id=group_id,
-            role="assistant",
-            agent_id="ai-planner",
-            slot=f"system:llm_error:{ts}",
-            text=f"⚠️ 【模型调用失败已降级】{target_label}：{llm_error}。",
-            created_at=ts,
-        )
-    if not ai_text:
-        ai_text = (
-            f"收到 {sender_name} 的补充说明，已归档至任务「{g_row['name']}」可追溯上下文。"
-            + (f"已解析上传资料《{attachment_name}》并同步更新参考依据。" if attachment_name else "已交叉核对关联公开对话与已生效团队经验。")
-        )
-
-    if cost:
-        with db.transaction() as conn:
-            conn.execute(
-                "UPDATE bot_groups SET budget_used_cents = budget_used_cents + ? WHERE group_id = ?",
-                (cost, group_id),
-            )
-
-    ai_msg = await asyncio.to_thread(
-        _append_group_msg,
-        db,
-        group_id=group_id,
-        role="assistant",
-        agent_id=target_agent,
-        slot=f"reply:{target_agent}",
-        text=ai_text,
-        created_at=ts + 1,
-    )
-
-    current_stage = str(g_row["pipeline_stage"] or "")
-    generated_version = None
-    draft_err: str | None = None
-    can_auto_advance = current_stage == "need_info" or (
-        current_stage == "executing" and not active_lease and not has_active_task_lease(db, group_id)
-    )
-    if can_auto_advance:
-        with db.connect() as conn:
-            fresh_g = conn.execute(
-                "SELECT budget_used_cents, budget_limit_cents, current_version FROM bot_groups WHERE group_id = ?",
-                (group_id,),
-            ).fetchone()
-            old_ver = conn.execute(
-                "SELECT * FROM deliverable_versions WHERE group_id = ? ORDER BY version DESC LIMIT 1",
-                (group_id,),
-            ).fetchone()
-        b_used = int(fresh_g["budget_used_cents"] or 0) if fresh_g else 0
-        b_lim = int(fresh_g["budget_limit_cents"] or 2500) if fresh_g else 2500
-        if b_used < b_lim:
-            base_title = str(old_ver["title"]) if old_ver else str(g_row["name"])
-            base_doc = str(old_ver["input_doc_name"]) if old_ver else (attachment_name or "补充资料.md")
-            next_v_num = int((fresh_g["current_version"] if fresh_g else g_row["current_version"]) or 0) + 1
-            exec_role = (
-                next((r for r in pipeline_roles if r.get("role_slot") == "executor"), None)
-                or pipeline_roles[0]
-            )
-            check_role = pipeline_roles[-1]
-            g_keys = set(g_row.keys()) if hasattr(g_row, "keys") else set()
-            task_team_id = (
-                str(g_row["user_group_id"])
-                if "user_group_id" in g_keys and g_row["user_group_id"]
-                else None
-            )
-            task_proj_id = str(g_row["project_id"] or "default")
-            active_citations = await asyncio.to_thread(_load_active_group_citations, db, group_id)
-            active_exps = await asyncio.to_thread(
-                _load_published_team_experiences,
-                db,
-                int(g_row["user_id"]),
-                task_proj_id,
-                task_team_id,
-            )
-            ref_block = (
-                build_readonly_context_prompt_block(active_citations)
-                if active_citations
-                else "无关联公开对话记录。"
-            )
-            exp_block = (
-                "\n".join(
-                    f"- [团队经验 #{e['exp_id']} v{e['version']}] {e['title']}（适用：{e['applicable_when']}；不适用：{e['not_applicable_when']}）"
-                    for e in active_exps
-                )
-                if active_exps
-                else "暂无已发布的团队经验。"
-            )
-            exec_sys_prompt = str(exec_role.get("system_prompt") or "").strip()
-            advance_sys_prompt = (
-                (exec_sys_prompt + "\n\n" if exec_sys_prompt else "")
-                + f"你是任务「{g_row['name']}」中的「{exec_role['name']}」。负责人刚补充了缺失信息，请结合任务目标、公开对话依据（只读）与已生效团队经验，输出一份完整的正式 Markdown 交付文档，包含清晰的章节与可测试的验收条件。"
-            )
-            draft_llm, draft_cost, draft_err, _ = await execute_role_turn_async(
-                db,
-                runtime=runtime,
-                caller_user=caller_user,
-                caller_user_id=caller_user_id,
-                group_id=group_id,
-                agent_id=str(exec_role["agent_id"]),
-                role_name=str(exec_role["name"]),
-                system_prompt=advance_sys_prompt,
-                user_prompt=(
-                    f"任务：{g_row['name']}\n原草稿：\n{old_ver['content_md'] if old_ver else ''}\n\n"
-                    f"最新补充信息：\n{full_user_text}\n{(attachment_content or '')[:3000]}\n\n"
-                    f"{ref_block}\n\n已生效团队经验：\n{exp_block}"
-                ),
-                preferred_model=str(exec_role.get("default_model") or "") or None,
-                max_tokens=1400,
-            )
-            if draft_llm:
-                used_real_llm = True
-            elif draft_err:
-                await asyncio.to_thread(
-                    _append_group_msg,
-                    db,
-                    group_id=group_id,
-                    role="assistant",
-                    agent_id="ai-planner",
-                    slot=f"system:llm_error:{ts + 1}",
-                    text=f"⚠️ 【模型调用失败已降级】生成新版交付物：{draft_err}。已使用结构化草稿占位，请检查模型配置后重试。",
-                    created_at=ts + 1,
-                )
-            new_md = draft_llm or (
-                f"# {base_title} (v{next_v_num} 已补全)\n\n"
-                f"## 1. 补充约束与输入确认\n"
-                f"- 成员 {sender_name} 补充：{clean or '已上传补充附件'}\n"
-                + (f"- 附件资料：《{attachment_name}》\n" if attachment_name else "")
-                + "\n## 2. 核心交付内容与可测试验收标准\n"
-                "① 关键边界与周期约束已完整纳入正文；\n"
-                "② 历史依据与讨论记录已自动归档可溯源；\n"
-                "③ 交付物修订后旧版本批准自动失效，需负责人确认。\n"
-            )
-            generated_version = await asyncio.to_thread(
-                create_deliverable_version,
-                db,
-                group_id=group_id,
-                title=base_title,
-                content_md=new_md,
-                author_agent_id=str(exec_role["agent_id"]),
-                checker_agent_id=str(check_role["agent_id"]),
-                checker_verdict="passed",
-                checker_summary=f"根据 {sender_name} 补充信息生成 v{next_v_num} 并完成检查，待测试验收",
-                citations=active_citations,
-                experiences=active_exps,
-                page_summary=f"v{next_v_num} 已补全 · {len(new_md)} 字",
-                input_doc_name=attachment_name or base_doc,
-                cost_cents_delta=draft_cost,
-            )
-            await asyncio.to_thread(
-                _append_group_msg,
-                db,
-                group_id=group_id,
-                role="assistant",
-                agent_id=str(check_role["agent_id"]),
-                slot=f"advance:v{next_v_num}",
-                text=f"✓ 已根据 {sender_name} 补充的约束完成 v{next_v_num} 生成与自检，任务状态已流转至「待测试」。",
-                created_at=ts + 2,
-            )
-
-    combined_err = "；".join(e for e in (llm_error, draft_err) if e) or None
-    llm_mode = (
-        "live"
-        if used_real_llm and not combined_err
-        else ("fallback_error" if combined_err else "fallback_unconfigured")
-    )
-    return {
-        "used_real_llm": used_real_llm,
-        "llm_mode": llm_mode,
-        "llm_error": combined_err,
-        "user_message": user_msg,
-        "assistant_message": ai_msg,
-        "generated_version": generated_version,
-    }
-
-
-def post_task_message(
-    db: DatabasePool,
-    *,
-    caller_user_id: int,
-    group_id: str,
-    text: str,
-    attachment_name: str | None = None,
-    attachment_content: str | None = None,
-) -> dict[str, Any]:
-    """Synchronous task message entrypoint (used by direct Python callers and sync tests)."""
-    return asyncio.run(
-        post_task_message_async(
-            db,
-            caller_user_id=caller_user_id,
-            group_id=group_id,
-            text=text,
-            attachment_name=attachment_name,
-            attachment_content=attachment_content,
-        )
-    )
 
 
 def attach_citation_to_group(
@@ -1328,7 +957,11 @@ def attach_citation_to_group(
         g_row = conn.execute("SELECT * FROM bot_groups WHERE group_id = ?", (group_id,)).fetchone()
         if g_row is None:
             raise OctopError.localized(ErrorCode.TEAM_NOT_FOUND)
-        _assert_group_team_access(db, caller_user_id, g_row)
+        task_team = _assert_group_team_access(db, caller_user_id, g_row)
+        if prov["visibility"] != "public" or (
+            prov["user_group_id"] and prov["user_group_id"] != task_team
+        ):
+            raise OctopError.localized(ErrorCode.FORBIDDEN)
 
     target_msg = next((m for m in prov["context_messages"] if m["is_target"]), None)
     excerpt = str(target_msg["text"] if target_msg else "")[:200]
@@ -1375,7 +1008,12 @@ def attach_citation_to_group(
         text=f"已关联 {caller_name} 引入的团队公开依据 {prov['citation_code']}（{prov['owner_name']}）：「{excerpt[:90]}」",
         created_at=ts,
     )
-    return {"group_id": group_id, "msg_pk": msg_pk, "citation_code": prov["citation_code"], "requirement_id": req_id}
+    return {
+        "group_id": group_id,
+        "msg_pk": msg_pk,
+        "citation_code": prov["citation_code"],
+        "requirement_id": req_id,
+    }
 
 
 def archive_task(
@@ -1386,25 +1024,22 @@ def archive_task(
     archived: bool = True,
 ) -> dict[str, Any]:
     """Soft-archive or unarchive an ai-team task while preserving audit history and experiences."""
-    with db.connect() as conn:
-        g_row = conn.execute(
-            "SELECT user_id, group_kind FROM bot_groups WHERE group_id = ? AND COALESCE(group_kind, 'task') = 'task'",
-            (group_id,),
-        ).fetchone()
-    if g_row is None:
-        raise OctopError.localized(ErrorCode.TEAM_NOT_FOUND)
-    if int(g_row["user_id"]) != int(caller_user_id):
-        raise OctopError(ErrorCode.FORBIDDEN, "仅任务负责人可归档或恢复归档任务")
-    if archived and has_active_task_lease(db, group_id):
-        raise OctopError(
-            ErrorCode.THREAD_TURN_ACTIVE,
-            "任务流水线正在执行中，请等待当前阶段结束后再归档",
-        )
     archived_at = _now() if archived else None
     with db.transaction() as conn:
+        task = _task_row(conn, db, group_id, lock=True)
+        _assert_group_team_access(db, caller_user_id, task)
+        if caller_user_id != task["approver_user_id"]:
+            raise OctopError(ErrorCode.FORBIDDEN, "仅任务验收人可归档或恢复归档任务")
+        if archived and (
+            task["pipeline_stage"] in _EXEC_STAGES
+            or conn.execute(
+                "SELECT 1 FROM bot_group_turns WHERE group_id = ? AND finished = 0 AND lease_until > ?",
+                (group_id, _now()),
+            ).fetchone()
+        ):
+            raise OctopError(ErrorCode.THREAD_TURN_ACTIVE, "请等待当前执行结束后再归档")
         conn.execute(
-            "UPDATE bot_groups SET archived_at = ? WHERE group_id = ?",
-            (archived_at, group_id),
+            "UPDATE bot_groups SET archived_at = ? WHERE group_id = ?", (archived_at, group_id)
         )
     task_event_hub.publish(
         group_id,
@@ -1412,223 +1047,3 @@ def archive_task(
         {"archived_at": archived_at},
     )
     return {"group_id": group_id, "archived": archived, "archived_at": archived_at}
-
-
-def _prepare_resume_halted_task(
-    db: DatabasePool,
-    *,
-    caller_user_id: int,
-    group_id: str,
-) -> dict[str, Any]:
-    with db.transaction() as conn:
-        select_sql = (
-            "SELECT * FROM bot_groups WHERE group_id = ? AND COALESCE(group_kind, 'task') = 'task' FOR UPDATE"
-            if db.dialect == "postgres"
-            else "SELECT * FROM bot_groups WHERE group_id = ? AND COALESCE(group_kind, 'task') = 'task'"
-        )
-        g_row = conn.execute(select_sql, (group_id,)).fetchone()
-        if g_row is None:
-            raise OctopError.localized(ErrorCode.TEAM_NOT_FOUND)
-        if int(g_row["user_id"]) != int(caller_user_id):
-            raise OctopError(ErrorCode.FORBIDDEN, "仅任务负责人可解除熔断并恢复执行")
-        row_keys = set(g_row.keys()) if hasattr(g_row, "keys") else set()
-        if "archived_at" in row_keys and g_row["archived_at"] is not None:
-            raise ValueError("任务已归档，请先取消归档后再恢复执行")
-        if str(g_row["pipeline_stage"] or "") != "halted":
-            raise ValueError("当前任务未处于已熔断状态，无需恢复执行")
-
-        used_cents = int(g_row["budget_used_cents"] or 0)
-        limit_cents = int(g_row["budget_limit_cents"] or 2500)
-        if used_cents >= limit_cents:
-            raise ValueError("当前任务预算已触顶，请先在「任务设置」中调高预算上限后再恢复执行")
-
-        halt_code = str(g_row["halt_reason"] or "") if "halt_reason" in row_keys else ""
-        rev_count = int(g_row["revision_count"] or 0)
-        max_rev = int(g_row["max_revisions"] or 2)
-        if halt_code == "revision_limit" and rev_count >= max_rev:
-            raise ValueError(
-                "已达最大自动修订轮次，请先在「任务设置」中调高修订上限，或直接手动编辑提交新版交付物"
-            )
-
-        lease_info = acquire_task_lease_in_conn(
-            conn, db.dialect, group_id, "resume", {"halt_reason": halt_code}
-        )
-        conn.execute(
-            "UPDATE bot_groups SET pipeline_stage = 'planning', halt_reason = '' WHERE group_id = ?",
-            (group_id,),
-        )
-
-    goal_text = ""
-    criteria_text = ""
-    raw_goal = str(g_row["goal"] or "")
-    if raw_goal:
-        try:
-            parsed_goal = json.loads(raw_goal)
-            if isinstance(parsed_goal, dict):
-                goal_text = str(parsed_goal.get("goal") or "")
-                criteria_text = str(parsed_goal.get("criteria") or "")
-            else:
-                goal_text = raw_goal
-        except Exception:
-            goal_text = raw_goal
-
-    team_id = (
-        str(g_row["user_group_id"])
-        if "user_group_id" in row_keys and g_row["user_group_id"]
-        else None
-    )
-    project_id = str(g_row["project_id"] or "default")
-    pipeline_roles = _parse_pipeline_roles(g_row)
-    cited_items = _load_active_group_citations(db, group_id)
-    active_exps = _load_published_team_experiences(db, caller_user_id, project_id, team_id)
-    owner_name = _user_display_name(db, caller_user_id)
-    ts = _now()
-    _append_group_msg(
-        db,
-        group_id=group_id,
-        role="assistant",
-        agent_id=pipeline_roles[0]["agent_id"],
-        slot=f"resume:{ts}",
-        text="🔄 负责人已解除熔断并重新触发流水线执行。",
-        created_at=ts,
-    )
-    task_event_hub.publish(group_id, "stage_changed", {"pipeline_stage": "planning"})
-    return {
-        "gid": group_id,
-        "team_id": team_id,
-        "name": str(g_row["name"]),
-        "project_id": project_id,
-        "goal": goal_text,
-        "input_doc_name": "任务输入资料.md",
-        "input_content": str(g_row["memory"] or ""),
-        "acceptance_criteria": criteria_text,
-        "owner_name": owner_name,
-        "pipeline_roles": pipeline_roles,
-        "cited_items": cited_items,
-        "active_exps": active_exps,
-        "lease_info": lease_info,
-    }
-
-
-async def resume_halted_task_async(
-    db: DatabasePool,
-    *,
-    caller_user_id: int,
-    group_id: str,
-    async_run: bool = False,
-    runtime: Any | None = None,
-    caller_user: Any | None = None,
-) -> dict[str, Any]:
-    """Resume a halted task pipeline after verifying budget and revision caps."""
-    prep = await asyncio.to_thread(
-        _prepare_resume_halted_task,
-        db,
-        caller_user_id=caller_user_id,
-        group_id=group_id,
-    )
-    coro = _run_task_pipeline_stages_async(
-        db,
-        gid=prep["gid"],
-        caller_user_id=caller_user_id,
-        owner_name=prep["owner_name"],
-        name=prep["name"],
-        project_id=prep["project_id"],
-        goal=prep["goal"],
-        input_doc_name=prep["input_doc_name"],
-        input_content=prep["input_content"],
-        acceptance_criteria=prep["acceptance_criteria"],
-        pipeline_roles=prep["pipeline_roles"],
-        cited_items=prep["cited_items"],
-        active_exps=prep["active_exps"],
-        lease_info=prep["lease_info"],
-        runtime=runtime,
-        caller_user=caller_user,
-    )
-    if async_run:
-        task = asyncio.create_task(coro)
-        _BACKGROUND_PIPELINE_TASKS.add(task)
-        task.add_done_callback(_BACKGROUND_PIPELINE_TASKS.discard)
-        bundle = await asyncio.to_thread(
-            get_workspace_bundle,
-            db,
-            caller_user_id,
-            group_id=group_id,
-            team_id=prep["team_id"],
-        )
-        bundle["async_running"] = True
-        bundle["llm_mode"] = "pending"
-        bundle["llm_error"] = None
-        return bundle
-
-    run_meta = await coro
-    bundle = await asyncio.to_thread(
-        get_workspace_bundle,
-        db,
-        caller_user_id,
-        group_id=group_id,
-        team_id=prep["team_id"],
-    )
-    bundle["async_running"] = False
-    bundle["llm_mode"] = run_meta["llm_mode"]
-    bundle["llm_error"] = run_meta["llm_error"]
-    return bundle
-
-
-def resume_halted_task(
-    db: DatabasePool,
-    *,
-    caller_user_id: int,
-    group_id: str,
-    async_run: bool = False,
-) -> dict[str, Any]:
-    """Synchronous entrypoint for resuming a halted task (used by direct Python callers/tests)."""
-    prep = _prepare_resume_halted_task(
-        db,
-        caller_user_id=caller_user_id,
-        group_id=group_id,
-    )
-
-    def _run_sync() -> dict[str, Any]:
-        return asyncio.run(
-            _run_task_pipeline_stages_async(
-                db,
-                gid=prep["gid"],
-                caller_user_id=caller_user_id,
-                owner_name=prep["owner_name"],
-                name=prep["name"],
-                project_id=prep["project_id"],
-                goal=prep["goal"],
-                input_doc_name=prep["input_doc_name"],
-                input_content=prep["input_content"],
-                acceptance_criteria=prep["acceptance_criteria"],
-                pipeline_roles=prep["pipeline_roles"],
-                cited_items=prep["cited_items"],
-                active_exps=prep["active_exps"],
-                lease_info=prep["lease_info"],
-            )
-        )
-
-    if async_run:
-        _PIPELINE_EXECUTOR.submit(_run_sync)
-        bundle = get_workspace_bundle(
-            db,
-            caller_user_id,
-            group_id=group_id,
-            team_id=prep["team_id"],
-        )
-        bundle["async_running"] = True
-        bundle["llm_mode"] = "pending"
-        bundle["llm_error"] = None
-        return bundle
-
-    run_meta = _run_sync()
-    bundle = get_workspace_bundle(
-        db,
-        caller_user_id,
-        group_id=group_id,
-        team_id=prep["team_id"],
-    )
-    bundle["async_running"] = False
-    bundle["llm_mode"] = run_meta["llm_mode"]
-    bundle["llm_error"] = run_meta["llm_error"]
-    return bundle

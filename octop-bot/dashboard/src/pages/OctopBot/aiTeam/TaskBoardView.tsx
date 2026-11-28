@@ -1,250 +1,1002 @@
+import { useState } from "react";
+import { Check, Plus, Sparkles } from "lucide-react";
 import { motion } from "motion/react";
-import type { AiTeamTaskSummary } from "../../../api/modules/octopBot";
-import { DEFAULT_ROLES, fmtYuan, taskStatusMeta } from "../aiTeamUtils";
+import type {
+  AiTeamExperience,
+  AiTeamHumanRequest,
+  AiTeamRequirement,
+  AiTeamTaskSummary,
+  AiTeamUser,
+} from "../../../api/modules/octopBot";
+import {
+  avatarColorForUser,
+  initialForName,
+  STARTER_EXAMPLES,
+  taskStatusMeta,
+} from "../aiTeamUtils";
 import styles from "../AiTeamWorkspace.module.less";
 
-export type BoardStatusFilter =
-  | "all"
-  | "running"
-  | "need_info"
-  | "awaiting_human"
-  | "approved"
-  | "halted";
+export type BoardStatusFilter = "all" | "mine" | "approved";
 
 export interface TaskBoardViewProps {
+  currentUser: AiTeamUser | null;
+  users: AiTeamUser[];
   tasks: AiTeamTaskSummary[];
   activeGroup: AiTeamTaskSummary | null;
+  humanRequests: AiTeamHumanRequest[];
+  pendingCollaborations: AiTeamTaskSummary[];
+  requirements: AiTeamRequirement[];
+  experiences: AiTeamExperience[];
   boardStatusFilter: BoardStatusFilter;
   showArchived?: boolean;
+  searchQuery?: string;
   onToggleShowArchived?: (next: boolean) => void;
   onChangeFilter: (next: BoardStatusFilter) => void;
   onSelectTask: (groupId: string) => void;
+  onQuickConfirmCollaborator: (groupId: string) => Promise<void>;
+  onReplyHumanRequest: (
+    requestId: string,
+    answer: string,
+    saveAsRule: boolean,
+  ) => Promise<void>;
+  onJumpToRules: () => void;
+  onOpenNewTask: (prefillPrompt?: string) => void;
+}
+
+export function HumanAvatar({
+  userId,
+  name,
+  roleTitle,
+  size = "sm",
+}: {
+  userId?: number | null;
+  name?: string;
+  roleTitle?: string;
+  size?: "sm" | "md" | "lg";
+}) {
+  const cls =
+    size === "sm"
+      ? styles.hAvatarSm
+      : size === "lg"
+      ? styles.hAvatarLg
+      : styles.hAvatar;
+  return (
+    <span
+      className={cls}
+      style={{ background: avatarColorForUser(userId, name) }}
+      title={roleTitle ? `${name || "成员"} · ${roleTitle}` : name || "成员"}
+    >
+      {initialForName(name)}
+    </span>
+  );
+}
+
+export function DecisionRequestCard({
+  req,
+  inFeed = false,
+  onOpenTask,
+  onReply,
+}: {
+  req: AiTeamHumanRequest;
+  inFeed?: boolean;
+  onOpenTask?: (groupId: string) => void;
+  onReply: (
+    requestId: string,
+    answer: string,
+    saveAsRule: boolean,
+  ) => Promise<void>;
+}) {
+  const [customAns, setCustomAns] = useState("");
+  const [saveAsRule, setSaveAsRule] = useState(true);
+  const [submitting, setSubmitting] = useState(false);
+
+  const submitAnswer = async (val: string) => {
+    const clean = val.trim();
+    if (!clean || submitting) return;
+    setSubmitting(true);
+    try {
+      await onReply(req.request_id, clean, saveAsRule);
+      setCustomAns("");
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
+  return (
+    <div
+      className={styles.boardCardStatic}
+      style={inFeed ? { maxWidth: 640 } : undefined}
+    >
+      <div
+        className={styles.boardCardAccent}
+        style={{ background: "var(--accent-amber)" }}
+      />
+      <div className={styles.boardCardBody}>
+        <div className={styles.boardCardHead}>
+          <div
+            style={{
+              display: "flex",
+              alignItems: "center",
+              gap: 7,
+              fontSize: 12.5,
+              color: "var(--text-secondary)",
+              minWidth: 0,
+            }}
+          >
+            <HumanAvatar userId={req.from_user_id} name={req.from_user_name} />
+            <span style={{ overflow: "hidden", textOverflow: "ellipsis" }}>
+              <strong style={{ color: "var(--text-primary)" }}>
+                {req.from_user_name}
+              </strong>
+              {req.task_title
+                ? ` 的《${req.task_title}》请你确认`
+                : " 请你确认"}
+            </span>
+          </div>
+          {!inFeed && onOpenTask && (
+            <button
+              type="button"
+              className={styles.iconChipBtn}
+              onClick={() => onOpenTask(req.group_id)}
+            >
+              看任务 ›
+            </button>
+          )}
+        </div>
+
+        <div className={styles.decisionQ}>{req.question}</div>
+        {!inFeed && req.context && (
+          <div className={styles.decisionCtx}>{req.context}</div>
+        )}
+
+        {req.options && req.options.length > 0 && (
+          <div className={styles.decisionOpts}>
+            {req.options.map((opt) => (
+              <button
+                key={opt}
+                type="button"
+                disabled={submitting}
+                className={styles.decisionOptBtn}
+                onClick={() => void submitAnswer(opt)}
+              >
+                <span>{opt}</span>
+                <span style={{ fontSize: 11.5, color: "var(--text-muted)" }}>
+                  选这个
+                </span>
+              </button>
+            ))}
+          </div>
+        )}
+
+        <div className={styles.decisionCustomRow}>
+          <input
+            type="text"
+            className={styles.textInputInline}
+            placeholder="或者写一句你的决定…"
+            value={customAns}
+            onChange={(e) => setCustomAns(e.target.value)}
+            onKeyDown={(e) => {
+              if (e.key === "Enter" && customAns.trim()) {
+                e.preventDefault();
+                void submitAnswer(customAns);
+              }
+            }}
+          />
+          <button
+            type="button"
+            disabled={submitting || !customAns.trim()}
+            className={`${styles.btnPrimary} ${styles.btnSm}`}
+            onClick={() => void submitAnswer(customAns)}
+          >
+            确认
+          </button>
+        </div>
+
+        <label className={styles.checkLabel}>
+          <input
+            type="checkbox"
+            checked={saveAsRule}
+            onChange={(e) => setSaveAsRule(e.target.checked)}
+          />
+          <span>同时记为团队要求，以后自动按此执行</span>
+        </label>
+      </div>
+    </div>
+  );
 }
 
 export function TaskBoardView({
+  currentUser,
+  users,
   tasks,
   activeGroup,
+  humanRequests,
+  pendingCollaborations,
+  requirements,
+  experiences,
   boardStatusFilter,
   showArchived = false,
+  searchQuery = "",
   onToggleShowArchived,
   onChangeFilter,
   onSelectTask,
+  onQuickConfirmCollaborator,
+  onReplyHumanRequest,
+  onJumpToRules,
+  onOpenNewTask,
 }: TaskBoardViewProps) {
-  let running = 0;
-  let awaiting = 0;
-  let attention = 0;
-  let usedSum = 0;
-  let limitSum = 0;
-  for (const t of tasks) {
-    const st = taskStatusMeta(t.pipeline_stage);
-    if (st.label === "进行中") running += 1;
-    else if (st.label === "待测试") awaiting += 1;
-    else if (st.label === "待补充" || st.label === "已熔断") attention += 1;
-    usedSum += t.budget_used_cents || 0;
-    limitSum += t.budget_limit_cents || 2500;
-  }
+  const [confirmingGid, setConfirmingGid] = useState<string | null>(null);
+  const myId = currentUser?.id ?? 0;
+  const q = searchQuery.trim().toLowerCase();
 
-  const filteredBoardTasks =
-    boardStatusFilter === "all"
-      ? tasks
-      : tasks.filter((t) => {
-          const label = taskStatusMeta(t.pipeline_stage).label;
-          if (boardStatusFilter === "running") return label === "进行中";
-          if (boardStatusFilter === "need_info") return label === "待补充";
-          if (boardStatusFilter === "awaiting_human") return label === "待测试";
-          if (boardStatusFilter === "approved") return label === "已完成";
-          if (boardStatusFilter === "halted") return label === "已熔断";
-          return true;
-        });
+  const myPendingReqs = humanRequests.filter(
+    (r) => r.status === "pending" && r.target_user_id === myId,
+  );
+  const reqGroupIds = new Set(myPendingReqs.map((r) => r.group_id));
+
+  const derivedCollabs =
+    pendingCollaborations.length > 0
+      ? pendingCollaborations
+      : tasks.filter(
+          (t) =>
+            !t.archived_at &&
+            t.pipeline_stage === "awaiting_human" &&
+            (t.collaborators ?? []).some(
+              (c) => c.user_id === myId && c.status !== "confirmed",
+            ),
+        );
+  const myCollabTasks = derivedCollabs.filter(
+    (t) => !reqGroupIds.has(t.group_id),
+  );
+  myCollabTasks.forEach((t) => reqGroupIds.add(t.group_id));
+
+  const myOwnerWaitingTasks = tasks.filter((t) => {
+    if (t.archived_at || reqGroupIds.has(t.group_id)) return false;
+    const approverId = t.approver_user_id ?? t.owner_user_id;
+    if (approverId !== myId) return false;
+    if (
+      t.pipeline_stage === "need_info" ||
+      t.pipeline_stage === "error" ||
+      t.pipeline_stage === "exec_stopped" ||
+      t.pipeline_stage === "exec_countdown" ||
+      Boolean(t.conflict)
+    ) {
+      return true;
+    }
+    if (t.pipeline_stage === "awaiting_human") {
+      const hasUnconfirmed = (t.collaborators ?? []).some(
+        (c) => c.status !== "confirmed",
+      );
+      const hasPendingReqs = humanRequests.some(
+        (r) => r.group_id === t.group_id && r.status === "pending",
+      );
+      return !hasUnconfirmed && !hasPendingReqs;
+    }
+    return false;
+  });
+
+  const totalTodoCount =
+    myPendingReqs.length + myCollabTasks.length + myOwnerWaitingTasks.length;
+
+  const visibleTasks = tasks.filter((t) => {
+    if (!q) return true;
+    return (
+      t.name.toLowerCase().includes(q) ||
+      (t.goal || "").toLowerCase().includes(q) ||
+      (t.owner_name || "").toLowerCase().includes(q) ||
+      (t.creator_name || "").toLowerCase().includes(q)
+    );
+  });
+
+  const filteredTasks = visibleTasks.filter((t) => {
+    if (boardStatusFilter === "approved") {
+      return t.pipeline_stage === "approved";
+    }
+    if (boardStatusFilter === "mine") {
+      const isCollab = (t.collaborators ?? []).some((c) => c.user_id === myId);
+      const approverId = t.approver_user_id ?? t.owner_user_id;
+      const creatorId = t.creator_user_id ?? t.owner_user_id;
+      return (
+        t.pipeline_stage !== "approved" &&
+        (approverId === myId || creatorId === myId || isCollab)
+      );
+    }
+    return t.pipeline_stage !== "approved";
+  });
+
+  const recentRules = [
+    ...requirements
+      .filter((r) => r.status === "active")
+      .map((r) => ({
+        id: `req:${r.req_id}`,
+        kindLabel: "团队要求",
+        authorId: r.confirmed_by,
+        authorName: r.confirmed_by_name || "团队成员",
+        title: r.title,
+        statement: r.statement,
+        usedCount: r.used_task_count ?? 0,
+      })),
+    ...experiences
+      .filter((e) => e.status === "published")
+      .map((e) => ({
+        id: `exp:${e.exp_id}`,
+        kindLabel: "总结的经验",
+        authorId: e.author_user_id,
+        authorName: e.author_name || e.reviewed_by_name || "团队成员",
+        title: e.title,
+        statement: e.action_steps || e.applicable_when,
+        usedCount: e.used_task_count ?? 0,
+      })),
+  ].slice(0, 3);
+
+  const findUserName = (uid?: number) => {
+    if (!uid) return "成员";
+    const found = users.find((u) => u.id === uid);
+    return found?.display_name || found?.username || "成员";
+  };
+
+  if (tasks.length === 0 && myPendingReqs.length === 0) {
+    return (
+      <section className={`${styles.boardWrap} ${styles.viewEnter}`}>
+        <div className={styles.centerStage}>
+          <div
+            style={{
+              width: "100%",
+              maxWidth: 700,
+              display: "flex",
+              flexDirection: "column",
+              gap: 18,
+            }}
+          >
+            <div style={{ textAlign: "center" }}>
+              <h2 style={{ fontSize: 21, fontWeight: 700, margin: 0 }}>
+                把一件事交给 AI 团队
+              </h2>
+              <p
+                style={{
+                  fontSize: 13.5,
+                  color: "var(--text-secondary)",
+                  marginTop: 6,
+                }}
+              >
+                提出需求后，AI
+                会自动邀请相关同事一起修改和确认（也可指定他人最终确认），大家确认前不会自己直接通过。
+              </p>
+              <button
+                type="button"
+                className={styles.btnPrimary}
+                style={{ marginTop: 12 }}
+                onClick={() => onOpenNewTask()}
+              >
+                <Plus size={15} />
+                <span>新建任务</span>
+              </button>
+            </div>
+
+            <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
+              <div
+                style={{
+                  fontSize: 12,
+                  fontWeight: 600,
+                  color: "var(--text-muted)",
+                  display: "flex",
+                  alignItems: "center",
+                  gap: 5,
+                }}
+              >
+                <Sparkles size={14} />
+                <span>点一个示例快速发起任务</span>
+              </div>
+              <div className={styles.examplesGrid}>
+                {STARTER_EXAMPLES.map((ex) => (
+                  <button
+                    key={ex.id}
+                    type="button"
+                    className={styles.exampleCard}
+                    onClick={() => onOpenNewTask(ex.prompt)}
+                  >
+                    <span
+                      style={{
+                        fontSize: 11,
+                        fontWeight: 600,
+                        color: ex.toneColor,
+                      }}
+                    >
+                      {ex.tag}
+                    </span>
+                    <span style={{ fontSize: 13.5, fontWeight: 700 }}>
+                      {ex.title}
+                    </span>
+                    <span
+                      style={{
+                        fontSize: 12,
+                        color: "var(--text-secondary)",
+                        lineHeight: 1.5,
+                      }}
+                    >
+                      {ex.desc}
+                    </span>
+                  </button>
+                ))}
+              </div>
+            </div>
+          </div>
+        </div>
+      </section>
+    );
+  }
 
   return (
     <section className={`${styles.boardWrap} ${styles.viewEnter}`}>
-      <div className={styles.boardKpiStrip}>
-        <div className={styles.boardKpiCard}>
-          <span className={styles.boardKpiLabel}>进行中任务</span>
-          <span
-            className={styles.boardKpiVal}
-            style={{ color: "var(--fn-color-info, #3b82f6)" }}
-          >
-            {running}
-          </span>
-        </div>
-        <div className={styles.boardKpiCard}>
-          <span className={styles.boardKpiLabel}>待测试确认</span>
-          <span
-            className={styles.boardKpiVal}
-            style={{ color: "var(--accent-blue)" }}
-          >
-            {awaiting}
-          </span>
-        </div>
-        <div className={styles.boardKpiCard}>
-          <span className={styles.boardKpiLabel}>待补充 / 已熔断</span>
-          <span
-            className={styles.boardKpiVal}
-            style={{ color: "var(--accent-amber)" }}
-          >
-            {attention}
-          </span>
-        </div>
-        <div className={styles.boardKpiCard}>
-          <span className={styles.boardKpiLabel}>团队任务总预算</span>
-          <span className={styles.boardKpiVal}>
-            {fmtYuan(usedSum)}{" "}
-            <span
+      <div className={styles.boardScroll}>
+        {/* Section 1: 待你处理 */}
+        <section>
+          <div className={styles.boardSectionHead}>
+            <div className={styles.boardSectionTitle}>
+              <HumanAvatar
+                userId={currentUser?.id}
+                name={currentUser?.display_name || currentUser?.username}
+              />
+              <span>待你处理</span>
+              <span className={`${styles.statusPill} ${styles.pillAmber}`}>
+                {totalTodoCount}
+              </span>
+            </div>
+            <span className={styles.boardSectionSub}>
+              不用翻长篇记录，AI 已标出需要你看的重点，直接修改或确认就行
+            </span>
+          </div>
+
+          {totalTodoCount === 0 ? (
+            <div
+              className={styles.boardCardStatic}
               style={{
-                fontSize: 12,
-                fontWeight: 500,
-                color: "var(--text-muted)",
+                padding: "14px 18px",
+                color: "var(--text-secondary)",
+                fontSize: 13,
               }}
             >
-              / {fmtYuan(limitSum)}
-            </span>
-          </span>
-        </div>
-      </div>
-
-      <div className={styles.boardFilterRow}>
-        <div className={styles.boardFilterPills}>
-          <span
-            style={{
-              fontSize: 13.5,
-              fontWeight: 700,
-              color: "var(--text-primary)",
-              marginRight: 6,
-            }}
-          >
-            组织任务巡检看板
-          </span>
-          {(
-            [
-              ["all", "全部状态"],
-              ["running", "进行中"],
-              ["need_info", "待补充"],
-              ["awaiting_human", "待测试"],
-              ["approved", "已完成"],
-              ["halted", "已熔断"],
-            ] as const
-          ).map(([key, label]) => (
-            <button
-              key={key}
-              type="button"
-              className={`${styles.boardFilterPill} ${
-                boardStatusFilter === key ? styles.boardFilterPillActive : ""
-              }`}
-              onClick={() => onChangeFilter(key)}
-            >
-              {boardStatusFilter === key && (
-                <motion.span
-                  layoutId="board-filter-pill"
-                  className={styles.filterActiveBg}
-                  transition={{ type: "spring", stiffness: 520, damping: 38 }}
+              当前没有需要你处理的事项。你可以查看下方正在推进的团队任务，或点击右上角「新建任务」。
+            </div>
+          ) : (
+            <div className={styles.boardGridSection}>
+              {myPendingReqs.map((req) => (
+                <DecisionRequestCard
+                  key={req.request_id}
+                  req={req}
+                  onOpenTask={onSelectTask}
+                  onReply={onReplyHumanRequest}
                 />
-              )}
-              <span className={styles.filterLabelText}>{label}</span>
-            </button>
-          ))}
-        </div>
-        <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
-          {onToggleShowArchived && (
-            <button
-              type="button"
-              className={`${styles.boardFilterPill} ${
-                showArchived ? styles.boardFilterPillActive : ""
-              }`}
-              onClick={() => onToggleShowArchived(!showArchived)}
-            >
-              {showArchived ? "隐藏已归档" : "显示已归档"}
-            </button>
-          )}
-          <span style={{ fontSize: 12, color: "var(--text-muted)" }}>
-            显示 {filteredBoardTasks.length} / {tasks.length} 个团队交付任务
-          </span>
-        </div>
-      </div>
+              ))}
 
-      <div className={styles.boardGrid}>
-        {filteredBoardTasks.length === 0 ? (
-          <div className={styles.emptyBox} style={{ gridColumn: "1 / -1" }}>
-            {tasks.length === 0
-              ? "当前团队还没有交付任务。点击右上「新建任务」发起协作。"
-              : "当前筛选状态下暂无匹配任务。"}
-          </div>
-        ) : (
-          filteredBoardTasks.map((task) => {
-            const st = taskStatusMeta(task.pipeline_stage);
-            const pillCls =
-              st.tone === "amber"
-                ? styles.pillAmber
-                : st.tone === "green"
-                ? styles.pillGreen
-                : st.tone === "red"
-                ? styles.pillRed
-                : styles.pillBlue;
-            const accentColor =
-              st.tone === "amber"
-                ? "var(--accent-amber)"
-                : st.tone === "green"
-                ? "var(--accent-green)"
-                : st.tone === "red"
-                ? "var(--accent-red)"
-                : "var(--accent-blue)";
-            const roleNames =
-              task.pipeline_roles && task.pipeline_roles.length > 0
-                ? task.pipeline_roles.map((r) => r.name).join(" → ")
-                : DEFAULT_ROLES.map((r) => r.name).join(" → ");
-            const selected = activeGroup?.group_id === task.group_id;
-            return (
-              <button
-                key={task.group_id}
-                type="button"
-                className={`${styles.boardCard} ${
-                  selected ? styles.boardCardSelected : ""
-                }`}
-                onClick={() => onSelectTask(task.group_id)}
-              >
-                <div
-                  className={styles.boardCardAccent}
-                  style={{ background: accentColor }}
-                />
-                <div className={styles.boardCardBody}>
-                  <div className={styles.boardCardHead}>
-                    <span className={styles.boardCardTitle}>{task.name}</span>
-                    <div style={{ display: "inline-flex", gap: 4, alignItems: "center" }}>
-                      {task.archived_at && (
-                        <span className={styles.boardMetaChip}>已归档</span>
-                      )}
-                      <span className={`${styles.statusPill} ${pillCls}`}>
-                        {st.label}
-                      </span>
+              {myCollabTasks.map((t) => {
+                const creatorName = t.creator_name || t.owner_name;
+                const approverName = t.approver_name || t.owner_name;
+                const myCol = (t.collaborators ?? []).find(
+                  (c) => c.user_id === myId,
+                );
+                const verNum = t.current_version || 1;
+                return (
+                  <div key={t.group_id} className={styles.boardCardStatic}>
+                    <div
+                      className={styles.boardCardAccent}
+                      style={{ background: "var(--accent-blue)" }}
+                    />
+                    <div className={styles.boardCardBody}>
+                      <div className={styles.boardCardHead}>
+                        <div
+                          style={{
+                            display: "flex",
+                            alignItems: "center",
+                            gap: 7,
+                            fontSize: 12.5,
+                            color: "var(--text-secondary)",
+                          }}
+                        >
+                          <HumanAvatar
+                            userId={t.creator_user_id ?? t.owner_user_id}
+                            name={creatorName}
+                          />
+                          <span>
+                            <strong style={{ color: "var(--text-primary)" }}>
+                              {creatorName}
+                            </strong>{" "}
+                            发起 · 请你一起确认（第 {verNum} 版）
+                          </span>
+                        </div>
+                        <span
+                          className={`${styles.statusPill} ${styles.pillBlue}`}
+                        >
+                          {myCol?.status === "revised"
+                            ? "等你核对新版"
+                            : "等你确认"}
+                        </span>
+                      </div>
+                      <div className={styles.decisionQ}>{t.name}</div>
+                      <div className={styles.decisionCtx}>
+                        你需要重点看：
+                        {myCol?.focus ||
+                          currentUser?.responsibility ||
+                          "核对本岗位相关内容"}
+                      </div>
+                      <div
+                        style={{
+                          display: "flex",
+                          alignItems: "center",
+                          justifyContent: "space-between",
+                          gap: 8,
+                          marginTop: 4,
+                        }}
+                      >
+                        <button
+                          type="button"
+                          className={`${styles.btnSecondary} ${styles.btnSm}`}
+                          onClick={() => onSelectTask(t.group_id)}
+                        >
+                          进入修改方案
+                        </button>
+                        <button
+                          type="button"
+                          disabled={confirmingGid === t.group_id}
+                          className={`${styles.btnPrimary} ${styles.btnSm}`}
+                          onClick={() => {
+                            setConfirmingGid(t.group_id);
+                            void onQuickConfirmCollaborator(t.group_id).finally(
+                              () => setConfirmingGid(null),
+                            );
+                          }}
+                        >
+                          <Check size={13} />
+                          <span>我负责的部分没问题</span>
+                        </button>
+                      </div>
+                    </div>
+                    <div className={styles.boardCardFoot}>
+                      <span>最终确认：{approverName}</span>
+                      <button
+                        type="button"
+                        className={styles.linkInlineBtn}
+                        onClick={() => onSelectTask(t.group_id)}
+                      >
+                        看详情 ›
+                      </button>
                     </div>
                   </div>
-                  <div className={styles.boardCardPipeline}>
-                    协作管线：{roleNames}
-                  </div>
-                  <div className={styles.boardCardMeta}>
-                    <span className={styles.boardMetaChip}>
-                      版本 v{task.current_version || 0}
-                    </span>
-                    <span className={styles.boardMetaChip}>
-                      负责人：{task.owner_name}
-                    </span>
-                    <span className={styles.boardMetaChip}>
-                      预算 {fmtYuan(task.budget_used_cents)} /{" "}
-                      {fmtYuan(task.budget_limit_cents)}
-                    </span>
-                  </div>
-                </div>
-                <div className={styles.boardCardFoot}>
-                  <span>
-                    修订 {task.revision_count}/{task.max_revisions} 轮
-                  </span>
-                  <span className={styles.boardCardEnter}>进入协作 ›</span>
-                </div>
+                );
+              })}
+
+              {myOwnerWaitingTasks.map((t) => {
+                const verNum = t.current_version || 1;
+                const stage = t.pipeline_stage;
+                const desc =
+                  stage === "exec_stopped"
+                    ? `已由${
+                        t.execution?.stopped_by_name || "成员"
+                      }紧急停止 AI 执行，等你撤回并退回修改`
+                    : stage === "exec_countdown"
+                    ? `AI 将在 ${
+                        t.execution?.countdown_left ?? 8
+                      } 秒后开始执行，点错可进入立即撤销`
+                    : t.conflict
+                    ? `大家意见不一致（${t.conflict.topic}），等你一起选定方案`
+                    : stage === "need_info"
+                    ? "AI 需要你补充关键信息后即可出初稿"
+                    : stage === "error"
+                    ? `AI 未能生成方案（${
+                        t.error_message || "请检查模型连接"
+                      }），点击进入重试`
+                    : `参与人都已确认，第 ${verNum} 版等你确认并交给 AI 执行`;
+                const isRed =
+                  stage === "error" ||
+                  stage === "exec_stopped" ||
+                  Boolean(t.conflict);
+                const isAmber =
+                  stage === "need_info" || stage === "exec_countdown";
+                const badgeTxt =
+                  stage === "exec_stopped"
+                    ? "已紧急停止"
+                    : stage === "exec_countdown"
+                    ? "可撤销执行"
+                    : t.conflict
+                    ? "意见不一致"
+                    : stage === "error"
+                    ? "AI 出错"
+                    : stage === "need_info"
+                    ? "等你回答"
+                    : `可交给 AI · 第 ${verNum} 版`;
+
+                return (
+                  <button
+                    key={t.group_id}
+                    type="button"
+                    className={styles.boardCard}
+                    onClick={() => onSelectTask(t.group_id)}
+                  >
+                    <div
+                      className={styles.boardCardAccent}
+                      style={{
+                        background: isRed
+                          ? "var(--accent-red)"
+                          : isAmber
+                          ? "var(--accent-amber)"
+                          : "var(--accent-green)",
+                      }}
+                    />
+                    <div className={styles.boardCardBody}>
+                      <div className={styles.boardCardHead}>
+                        <span className={styles.boardCardTitle}>{t.name}</span>
+                        <span
+                          className={`${styles.statusPill} ${
+                            isRed
+                              ? styles.pillRed
+                              : isAmber
+                              ? styles.pillAmber
+                              : styles.pillGreen
+                          }`}
+                        >
+                          {badgeTxt}
+                        </span>
+                      </div>
+                      <div className={styles.decisionCtx}>{desc}</div>
+                    </div>
+                    <div className={styles.boardCardFoot}>
+                      <span>最终确认：{t.approver_name || t.owner_name}</span>
+                      <span className={styles.boardCardEnter}>打开处理 ›</span>
+                    </div>
+                  </button>
+                );
+              })}
+            </div>
+          )}
+        </section>
+
+        {/* Section 2: 所有团队任务 */}
+        <section>
+          <div className={styles.boardFilterRowInline}>
+            <div className={styles.boardFilterPills}>
+              <span
+                className={styles.boardSectionTitle}
+                style={{ marginRight: 6 }}
+              >
+                所有团队任务
+              </span>
+              {(
+                [
+                  ["all", "全部进行中"],
+                  ["mine", "与我相关"],
+                  ["approved", "已完成"],
+                ] as const
+              ).map(([key, label]) => (
+                <button
+                  key={key}
+                  type="button"
+                  className={`${styles.boardFilterPill} ${
+                    boardStatusFilter === key
+                      ? styles.boardFilterPillActive
+                      : ""
+                  }`}
+                  onClick={() => onChangeFilter(key)}
+                >
+                  {boardStatusFilter === key && (
+                    <motion.span
+                      layoutId="board-filter-pill"
+                      className={styles.filterActiveBg}
+                      transition={{
+                        type: "spring",
+                        stiffness: 520,
+                        damping: 38,
+                      }}
+                    />
+                  )}
+                  <span className={styles.filterLabelText}>{label}</span>
+                </button>
+              ))}
+            </div>
+            <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
+              {onToggleShowArchived && (
+                <button
+                  type="button"
+                  className={`${styles.boardFilterPill} ${
+                    showArchived ? styles.boardFilterPillActive : ""
+                  }`}
+                  onClick={() => onToggleShowArchived(!showArchived)}
+                >
+                  {showArchived ? "隐藏已归档" : "显示已归档"}
+                </button>
+              )}
+              <span className={styles.boardSectionSub}>
+                共 {filteredTasks.length} 个团队任务
+              </span>
+            </div>
+          </div>
+
+          <div className={styles.boardGridSection}>
+            {filteredTasks.length === 0 ? (
+              <div className={styles.emptyBox} style={{ gridColumn: "1 / -1" }}>
+                当前筛选下暂无任务
+              </div>
+            ) : (
+              filteredTasks.map((task) => {
+                const st = taskStatusMeta(task.pipeline_stage, task);
+                const pillCls =
+                  st.tone === "amber"
+                    ? styles.pillAmber
+                    : st.tone === "green"
+                    ? styles.pillGreen
+                    : st.tone === "red"
+                    ? styles.pillRed
+                    : styles.pillBlue;
+                const accentColor =
+                  st.tone === "amber"
+                    ? "var(--accent-amber)"
+                    : st.tone === "green"
+                    ? "var(--accent-green)"
+                    : st.tone === "red"
+                    ? "var(--accent-red)"
+                    : "var(--accent-blue)";
+
+                const creatorId = task.creator_user_id ?? task.owner_user_id;
+                const creatorName = task.creator_name || task.owner_name;
+                const approverId = task.approver_user_id ?? task.owner_user_id;
+                const approverName = task.approver_name || task.owner_name;
+                const collabs = task.collaborators ?? [];
+                const confirmedCnt = collabs.filter(
+                  (c) => c.status === "confirmed",
+                ).length;
+                const hasDraft = (task.current_version || 0) > 0;
+                const refCount = task.referenced_rules_count ?? 0;
+                const authorIds = task.applied_author_ids ?? [];
+                const selected = activeGroup?.group_id === task.group_id;
+
+                return (
+                  <button
+                    key={task.group_id}
+                    type="button"
+                    className={`${styles.boardCard} ${
+                      selected ? styles.boardCardSelected : ""
+                    }`}
+                    onClick={() => onSelectTask(task.group_id)}
+                  >
+                    <div
+                      className={styles.boardCardAccent}
+                      style={{ background: accentColor }}
+                    />
+                    <div className={styles.boardCardBody}>
+                      <div className={styles.boardCardHead}>
+                        <div
+                          style={{
+                            display: "flex",
+                            alignItems: "center",
+                            gap: 8,
+                            minWidth: 0,
+                          }}
+                        >
+                          <HumanAvatar userId={creatorId} name={creatorName} />
+                          <span className={styles.boardCardTitle}>
+                            {task.name}
+                          </span>
+                        </div>
+                        <div
+                          style={{
+                            display: "inline-flex",
+                            gap: 4,
+                            alignItems: "center",
+                            flexShrink: 0,
+                          }}
+                        >
+                          {task.archived_at && (
+                            <span className={styles.boardMetaChip}>已归档</span>
+                          )}
+                          <span className={`${styles.statusPill} ${pillCls}`}>
+                            {st.label}
+                          </span>
+                        </div>
+                      </div>
+
+                      <div className={styles.relayStrip}>
+                        <span
+                          className={`${styles.pipeStep} ${styles.pipeDone}`}
+                        >
+                          ✓ {creatorName}提出
+                        </span>
+                        <span className={styles.pipeArrow}>→</span>
+                        <span
+                          className={`${styles.pipeStep} ${
+                            hasDraft ? styles.pipeDone : styles.pipeActive
+                          }`}
+                        >
+                          {hasDraft ? "✓ AI 初稿" : "AI 起草中"}
+                        </span>
+                        <span className={styles.pipeArrow}>→</span>
+                        {collabs.length > 0 && (
+                          <>
+                            <span
+                              className={`${styles.pipeStep} ${
+                                confirmedCnt === collabs.length
+                                  ? styles.pipeDone
+                                  : styles.pipeWarn
+                              }`}
+                            >
+                              确认 {confirmedCnt}/{collabs.length}
+                            </span>
+                            <span className={styles.pipeArrow}>→</span>
+                          </>
+                        )}
+                        <span
+                          className={`${styles.pipeStep} ${
+                            task.pipeline_stage === "approved"
+                              ? styles.pipeDone
+                              : confirmedCnt === collabs.length &&
+                                !task.conflict
+                              ? styles.pipeWarn
+                              : ""
+                          }`}
+                        >
+                          {task.pipeline_stage === "approved"
+                            ? `✓ ${approverName}已完成`
+                            : `待${approverName}确认`}
+                        </span>
+                      </div>
+
+                      <div
+                        style={{
+                          display: "flex",
+                          alignItems: "center",
+                          justifyContent: "space-between",
+                          gap: 8,
+                          fontSize: 12,
+                          color: "var(--text-secondary)",
+                        }}
+                      >
+                        <div
+                          style={{
+                            display: "flex",
+                            alignItems: "center",
+                            gap: 6,
+                          }}
+                        >
+                          {refCount > 0 ? (
+                            <>
+                              {authorIds.length > 0 && (
+                                <span className={styles.avatarStack}>
+                                  {authorIds.slice(0, 3).map((aid) => (
+                                    <HumanAvatar
+                                      key={aid}
+                                      userId={aid}
+                                      name={findUserName(aid)}
+                                    />
+                                  ))}
+                                </span>
+                              )}
+                              <span>参考 {refCount} 条团队要求</span>
+                            </>
+                          ) : (
+                            <span>暂无关联要求</span>
+                          )}
+                        </div>
+                        {collabs.length > 0 && (
+                          <span className={styles.avatarStack} title="参与人">
+                            {collabs.map((c) => (
+                              <HumanAvatar
+                                key={c.user_id}
+                                userId={c.user_id}
+                                name={c.user_name}
+                                roleTitle={c.role_title}
+                              />
+                            ))}
+                          </span>
+                        )}
+                      </div>
+                    </div>
+                    <div className={styles.boardCardFoot}>
+                      <span>
+                        {creatorId === approverId
+                          ? `发起/最终确认：${approverName}`
+                          : `发起：${creatorName} · 最终确认：${approverName}`}
+                      </span>
+                      <span className={styles.boardCardEnter}>进入修改 ›</span>
+                    </div>
+                  </button>
+                );
+              })
+            )}
+          </div>
+        </section>
+
+        {/* Section 3: 最近新增的团队要求 */}
+        <section>
+          <div className={styles.boardSectionHead}>
+            <span className={styles.boardSectionTitle}>最近新增的团队要求</span>
+            <span className={styles.boardSectionSub}>
+              AI 会遵循已生效的团队要求，并参考相关经验
+            </span>
+          </div>
+          {recentRules.length === 0 ? (
+            <div
+              className={styles.boardCardStatic}
+              style={{
+                padding: "14px 18px",
+                color: "var(--text-secondary)",
+                fontSize: 13,
+                display: "flex",
+                alignItems: "center",
+                justifyContent: "space-between",
+                gap: 12,
+              }}
+            >
+              <span>暂无生效中的团队要求或总结的经验。</span>
+              <button
+                type="button"
+                className={styles.linkInlineBtn}
+                onClick={onJumpToRules}
+              >
+                查看团队要求 ›
               </button>
-            );
-          })
-        )}
+            </div>
+          ) : (
+            <div className={styles.boardGridSection}>
+              {recentRules.map((item) => (
+                <div
+                  key={item.id}
+                  className={styles.expCard}
+                  style={{ cursor: "pointer" }}
+                  onClick={onJumpToRules}
+                >
+                  <div
+                    style={{
+                      display: "flex",
+                      alignItems: "center",
+                      justifyContent: "space-between",
+                      gap: 8,
+                    }}
+                  >
+                    <div
+                      style={{
+                        display: "flex",
+                        alignItems: "center",
+                        gap: 7,
+                      }}
+                    >
+                      <HumanAvatar
+                        userId={item.authorId}
+                        name={item.authorName}
+                      />
+                      <strong style={{ fontSize: 12.5 }}>
+                        {item.authorName} · {item.kindLabel}
+                      </strong>
+                    </div>
+                    <span
+                      className={`${styles.statusPill} ${styles.pillGreen}`}
+                    >
+                      生效中
+                    </span>
+                  </div>
+                  <div style={{ fontSize: 13.5, fontWeight: 700 }}>
+                    {item.title}
+                  </div>
+                  <div
+                    style={{
+                      fontSize: 12.5,
+                      color: "var(--text-secondary)",
+                      lineHeight: 1.55,
+                    }}
+                  >
+                    {item.statement}
+                  </div>
+                  <div
+                    style={{
+                      fontSize: 12,
+                      color: "var(--accent-purple)",
+                      fontWeight: 600,
+                    }}
+                  >
+                    已有 {item.usedCount} 个任务自动按此执行
+                  </div>
+                </div>
+              ))}
+            </div>
+          )}
+        </section>
       </div>
     </section>
   );

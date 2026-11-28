@@ -1,21 +1,16 @@
-"""Full-stack HTTP integration tests for Octop-Bot × Intelligent Organization fusion.
-
-Exercises the real FastAPI app, real SQLite v28 migrations, real JWT/RBAC
-dependencies, native user_groups/invites/agents/chat/bot_groups endpoints, and
-all 22+3 /api/octop-bot/ai-team/* endpoints end-to-end.
-"""
+"""Full-stack HTTP coverage for Intelligent Organization v031 and native Octop Bot."""
 
 from __future__ import annotations
 
+import io
 import json
 
 from octop.infra.bot_groups import ai_team
+from octop.infra.bot_groups.ai_team_domain import deliverables
 from tests.support.auth import auth_header, create_agent, create_user, resolve_user_id
 
 
-async def test_ai_team_fusion_full_http_lifecycle(
-    env_with_provider, monkeypatch
-) -> None:
+async def test_ai_team_fusion_full_http_lifecycle(env_with_provider, monkeypatch) -> None:
     c, srv, admin_auth = env_with_provider
     db = srv.services.db
 
@@ -95,12 +90,8 @@ async def test_ai_team_fusion_full_http_lifecycle(
             json={"base_url": "https://x", "model": "m", "enabled": True},
         )
     ).status_code == 403
-    assert (
-        await c.post("/api/octop-bot/ai-team/seed-demo", headers=b_auth)
-    ).status_code == 403
-    assert (
-        await c.post("/api/octop-bot/ai-team/seed-demo", headers=admin_auth)
-    ).status_code == 403
+    assert (await c.post("/api/octop-bot/ai-team/seed-demo", headers=b_auth)).status_code == 403
+    assert (await c.post("/api/octop-bot/ai-team/seed-demo", headers=admin_auth)).status_code == 403
 
     # Any signed-in member can read their own teams via /my-teams
     b_teams = await c.get("/api/octop-bot/ai-team/my-teams", headers=b_auth)
@@ -160,9 +151,7 @@ async def test_ai_team_fusion_full_http_lifecycle(
                 json.dumps(
                     {
                         "type": "human",
-                        "data": {
-                            "content": "原生约束：所有财务对账接口必须支持幂等和审计日志。"
-                        },
+                        "data": {"content": "原生约束：所有财务对账接口必须支持幂等和审计日志。"},
                     },
                     ensure_ascii=False,
                 ),
@@ -196,6 +185,19 @@ async def test_ai_team_fusion_full_http_lifecycle(
     assert pub_resp.json()[0]["observer_readonly"] is True
     assert "财务对账" in pub_resp.json()[0]["text"]
 
+    async def native_stream(inbound):
+        yield {"type": "token", "content": "# 财务对账系统方案"}
+        yield {"type": "token", "content": "\n附上异常重试与审计验收。"}
+
+    monkeypatch.setattr(srv.app_runtime.gateway.processor, "iter_turn_chunks", native_stream)
+    monkeypatch.setattr(
+        "urllib.request.urlopen",
+        lambda *args, **kwargs: io.BytesIO(
+            json.dumps(
+                {"choices": [{"message": {"content": "# 财务对账交付\n追踪幂等与异常告警。"}}]}
+            ).encode()
+        ),
+    )
     # 6. Admin creates custom-role task + edits task settings via PATCH /groups/{gid}
     task_resp = await c.post(
         "/api/octop-bot/ai-team/tasks",
@@ -212,32 +214,36 @@ async def test_ai_team_fusion_full_http_lifecycle(
     assert task_resp.status_code == 200, task_resp.text
     t_bundle = task_resp.json()
     task_gid = t_bundle["group"]["group_id"]
-    assert t_bundle["group"]["pipeline_stage"] == "awaiting_human"
+    assert t_bundle["async_running"] and t_bundle["group"]["pipeline_stage"] == "planning"
+    await ai_team.drain_background_tasks()
     assert [r["name"] for r in t_bundle["group"]["pipeline_roles"]] == [
         "架构评审专家",
         "检查 AI",
     ]
-    assert t_bundle["deliverable_versions"][0]["version"] == 1
-    assert any(c["msg_pk"] == native_msg_pk for c in t_bundle["group_citations"])
+    detail_url = f"/api/octop-bot/ai-team/tasks/{task_gid}"
+    task = (await c.get(detail_url, headers=admin_auth)).json()
+    assert task["group"]["pipeline_stage"] == "awaiting_human"
+    assert task["deliverable_versions"][0]["version"] == 1
+    assert any(c["msg_pk"] == native_msg_pk for c in task["group_citations"])
 
     patch_task = await c.patch(
         f"/api/octop-bot/ai-team/groups/{task_gid}",
         headers=admin_auth,
-        json={"name": "财务对账系统架构设计（已定名）", "max_revisions": 3},
+        json={"name": "财务对账系统架构设计（已定名）"},
     )
     assert patch_task.status_code == 200
     assert patch_task.json()["group"]["name"] == "财务对账系统架构设计（已定名）"
-    assert patch_task.json()["group"]["max_revisions"] == 3
 
     # 7. Teammate B can collaborate on task messages & access native group files/memory without 404,
-    #    while non-owner B gets 403 on human_only approve/reject; Outsider C gets 403 on everything.
+    #    while only the approver can approve the current version.
     msg_b = await c.post(
         f"/api/octop-bot/ai-team/groups/{task_gid}/messages",
         headers=b_auth,
         json={"text": "@架构评审专家 请补充对账异常处理分支"},
     )
     assert msg_b.status_code == 200, msg_b.text
-    assert msg_b.json()["assistant_message"]["agent_id"] == arch_id
+    assert msg_b.json()["async_running"]
+    await ai_team.drain_background_tasks()
 
     files_b = await c.get(f"/api/octop-bot/groups/{task_gid}/files", headers=b_auth)
     assert files_b.status_code == 200
@@ -264,37 +270,57 @@ async def test_ai_team_fusion_full_http_lifecycle(
         )
     ).status_code == 403
 
-    # 8. Reject v1 -> v2 + experience candidate -> Approve v2 -> Publish & Disable experience
+    # 8. Teammate rejection is accepted, and approval waits for confirmation.
     rej = await c.post(
-        f"/api/octop-bot/ai-team/groups/{task_gid}/deliverables/1/reject",
-        headers=admin_auth,
-        json={"comment": "请补全异常告警与重试机制", "auto_revise": True},
+        f"/api/octop-bot/ai-team/groups/{task_gid}/deliverables/2/reject",
+        headers=b_auth,
+        json={"comment": "请补全异常告警与重试机制"},
     )
     assert rej.status_code == 200, rej.text
-    assert rej.json()["new_version"] == 2
-    cand_exp_id = rej.json()["experience_candidate"]["exp_id"]
-
-    app = await c.post(
-        f"/api/octop-bot/ai-team/groups/{task_gid}/deliverables/2/approve",
-        headers=admin_auth,
+    assert rej.json()["async_running"]
+    await ai_team.drain_background_tasks()
+    task = (await c.get(detail_url, headers=admin_auth)).json()
+    assert task["deliverable_versions"][0]["version"] == 3
+    assert task["deliverable_versions"][1]["human_status"] == "rejected"
+    approve_url = f"/api/octop-bot/ai-team/groups/{task_gid}/deliverables/3/approve"
+    blocked = await c.post(approve_url, headers=admin_auth)
+    assert blocked.status_code == 400 and "同事小陈" in blocked.text
+    confirm = await c.post(
+        f"{detail_url}/collaborators", headers=b_auth, json={"action": "confirm"}
     )
-    assert app.status_code == 200
-    assert app.json()["pipeline_stage"] == "approved"
+    assert confirm.status_code == 200
+    counted = await c.post(approve_url, headers=admin_auth)
+    assert counted.status_code == 200 and counted.json()["pipeline_stage"] == "exec_countdown"
+    cancelled = await c.post(f"{detail_url}/execution/cancel", headers=admin_auth)
+    assert cancelled.status_code == 200 and cancelled.json()["pipeline_stage"] == "awaiting_human"
+    assert cancelled.json()["execution"] is None
+    monkeypatch.setattr(deliverables, "_EXEC_COUNTDOWN_SECONDS", 0.02)
+    monkeypatch.setattr(deliverables, "_EXEC_STEP_SECONDS", 0.02)
+    approved = await c.post(approve_url, headers=admin_auth)
+    assert approved.status_code == 200, approved.text
+    assert approved.json()["pipeline_stage"] == "exec_countdown"
+    await ai_team.drain_execution_timers()
+    assert (await c.get(detail_url, headers=admin_auth)).json()["group"][
+        "pipeline_stage"
+    ] == "approved"
 
-    pub_exp = await c.post(
-        f"/api/octop-bot/ai-team/experiences/{cand_exp_id}/publish",
+    experience = await c.post(
+        "/api/octop-bot/ai-team/experiences",
         headers=admin_auth,
-        json={"title": "财务对账必含幂等与重试规范"},
+        json={
+            "title": "财务对账必含幂等与重试规范",
+            "statement": "记录幂等冲突及重放结果",
+            "source_group_id": task_gid,
+        },
     )
-    assert pub_exp.status_code == 200
-    assert pub_exp.json()["status"] == "published"
-
-    dis_exp = await c.post(
-        f"/api/octop-bot/ai-team/experiences/{cand_exp_id}/disable",
-        headers=admin_auth,
+    assert experience.status_code == 200, experience.text
+    assert experience.json()["status"] == "published"
+    assert experience.json()["author_user_id"] == admin_uid
+    exp_id = experience.json()["exp_id"]
+    disabled = await c.post(
+        f"/api/octop-bot/ai-team/experiences/{exp_id}/disable", headers=admin_auth
     )
-    assert dis_exp.status_code == 200
-    assert dis_exp.json()["status"] == "disabled"
+    assert disabled.status_code == 200 and disabled.json()["status"] == "disabled"
 
     # 9. Native free multi-bot chat room ('chat') stays isolated from ai-team deliverable tasks ('task')
     bot_private = await create_agent(c, admin_auth, name="自由群成员")
@@ -328,9 +354,7 @@ async def test_ai_team_fusion_full_http_lifecycle(
     assert free_gid not in ai_task_ids
 
     # Teammate B must still NOT access Admin's private free chat room (404)
-    assert (
-        await c.get(f"/api/octop-bot/groups/{free_gid}", headers=b_auth)
-    ).status_code == 404
+    assert (await c.get(f"/api/octop-bot/groups/{free_gid}", headers=b_auth)).status_code == 404
 
     # P0 guards: team-B outsider must not see team-A custom role via /roles, nor bridge task/group writes
     roles_b = await c.get(f"/api/octop-bot/ai-team/roles?team_id={team_b_id}", headers=c_auth)
@@ -354,7 +378,7 @@ async def test_ai_team_fusion_full_http_lifecycle(
         await c.post(
             f"/api/octop-bot/groups/{task_gid}/messages",
             headers=b_auth,
-            json={"request_id": "req-bypass-1", "text": "绕过预算门禁直发自由群"},
+            json={"request_id": "req-bypass-1", "text": "绕过任务协作接口直发自由群"},
         )
     ).status_code == 403
 
@@ -362,6 +386,4 @@ async def test_ai_team_fusion_full_http_lifecycle(
     monkeypatch.setenv("OCTOP_DEMO_MODE", "1")
     seed_ok = await c.post("/api/octop-bot/ai-team/seed-demo", headers=admin_auth)
     assert seed_ok.status_code == 200
-    assert (
-        await c.get(f"/api/octop-bot/groups/{free_gid}", headers=admin_auth)
-    ).status_code == 200
+    assert (await c.get(f"/api/octop-bot/groups/{free_gid}", headers=admin_auth)).status_code == 200

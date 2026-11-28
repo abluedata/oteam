@@ -1,7 +1,8 @@
-import { memo, useCallback, type ReactNode } from "react";
+import { memo, useCallback, useMemo, type ReactNode } from "react";
 import type { PluggableList } from "unified";
 import type { AiTeamGroupCitation } from "../../../api/modules/octopBot";
 import Markdown from "../../../components/Markdown";
+import { buildMarkdownDiffSummary } from "../aiTeamUtils";
 import styles from "../AiTeamWorkspace.module.less";
 
 interface MdAstNode {
@@ -17,12 +18,20 @@ const CITE_HREF_RE = /^#cite-m-(\d+)$/;
 
 function transformTextNodes(node: MdAstNode): void {
   if (!node.children || !Array.isArray(node.children)) return;
-  if (node.type === "code" || node.type === "inlineCode" || node.type === "link") {
+  if (
+    node.type === "code" ||
+    node.type === "inlineCode" ||
+    node.type === "link"
+  ) {
     return;
   }
   const nextChildren: MdAstNode[] = [];
   for (const child of node.children) {
-    if (child.type === "text" && typeof child.value === "string" && child.value.includes("#M-")) {
+    if (
+      child.type === "text" &&
+      typeof child.value === "string" &&
+      child.value.includes("#M-")
+    ) {
       const parts = child.value.split(CITE_TOKEN_RE);
       for (const part of parts) {
         if (!part) continue;
@@ -55,14 +64,14 @@ const CITATION_REMARK_PLUGINS: PluggableList = [remarkCitationPills];
 
 export interface DeliverableMarkdownProps {
   contentMd: string;
-  groupCitations: AiTeamGroupCitation[];
-  staleReqSet: Set<string>;
-  onOpenCiteDrawer: (msgPk: number) => void;
+  groupCitations?: AiTeamGroupCitation[];
+  staleReqSet?: Set<string>;
+  onOpenCiteDrawer?: (msgPk: number) => void;
 }
 
 export const DeliverableMarkdown = memo(function DeliverableMarkdown({
   contentMd,
-  groupCitations,
+  groupCitations = [],
   staleReqSet,
   onOpenCiteDrawer,
 }: DeliverableMarkdownProps) {
@@ -73,7 +82,7 @@ export const DeliverableMarkdown = memo(function DeliverableMarkdown({
       const pk = Number(match[1]);
       const cite = groupCitations.find((c) => c.msg_pk === pk);
       const isStale = Boolean(
-        cite?.requirement_id && staleReqSet.has(cite.requirement_id),
+        cite?.requirement_id && staleReqSet?.has(cite.requirement_id),
       );
       return (
         <button
@@ -81,7 +90,7 @@ export const DeliverableMarkdown = memo(function DeliverableMarkdown({
           className={`${styles.docCitePill} ${
             isStale ? styles.docCitePillStale : ""
           }`}
-          onClick={() => onOpenCiteDrawer(pk)}
+          onClick={() => onOpenCiteDrawer?.(pk)}
         >
           {isStale ? "⚠️ " : ""}
           {children}
@@ -98,5 +107,129 @@ export const DeliverableMarkdown = memo(function DeliverableMarkdown({
       extraRemarkPlugins={CITATION_REMARK_PLUGINS}
       renderCustomLink={renderCustomLink}
     />
+  );
+});
+
+export interface DeliverableMarkdownDiffProps {
+  oldVersion: number;
+  newVersion: number;
+  oldMd: string;
+  newMd: string;
+  onlyChanges: boolean;
+  onToggleOnlyChanges: () => void;
+  rejectionReason?: string;
+  groupCitations?: AiTeamGroupCitation[];
+  staleReqSet?: Set<string>;
+  onOpenCiteDrawer?: (msgPk: number) => void;
+}
+
+export const DeliverableMarkdownDiff = memo(function DeliverableMarkdownDiff({
+  oldVersion,
+  newVersion,
+  oldMd,
+  newMd,
+  onlyChanges,
+  onToggleOnlyChanges,
+  rejectionReason,
+  groupCitations = [],
+  staleReqSet,
+  onOpenCiteDrawer,
+}: DeliverableMarkdownDiffProps) {
+  const summary = useMemo(
+    () => buildMarkdownDiffSummary(oldMd, newMd, onlyChanges),
+    [oldMd, newMd, onlyChanges],
+  );
+
+  return (
+    <div style={{ display: "flex", flexDirection: "column", gap: 10 }}>
+      {rejectionReason && (
+        <div className={styles.rejectBanner}>
+          本次修改原因：<strong>「{rejectionReason}」</strong>
+        </div>
+      )}
+      <div className={styles.mdDiffWrap}>
+        <div className={styles.mdDiffToolbar}>
+          <div className={styles.mdDiffStats}>
+            <strong style={{ color: "var(--text-primary)" }}>
+              第 {oldVersion} 版 → 第 {newVersion} 版
+            </strong>
+            {summary.modBlocks > 0 && (
+              <span className={styles.mdDiffStatAdd}>
+                修改 {summary.modBlocks} 处
+              </span>
+            )}
+            {summary.addBlocks > 0 && (
+              <span className={styles.mdDiffStatAdd}>
+                新增 {summary.addBlocks} 处
+              </span>
+            )}
+            {summary.delBlocks > 0 && (
+              <span className={styles.mdDiffStatDel}>
+                删去 {summary.delBlocks} 处
+              </span>
+            )}
+          </div>
+          <button
+            type="button"
+            className={styles.iconChipBtn}
+            onClick={onToggleOnlyChanges}
+          >
+            {onlyChanges ? "看完整对比" : "只看改动"}
+          </button>
+        </div>
+
+        <div className={styles.mdDiffBody}>
+          {summary.addLines === 0 && summary.delLines === 0 ? (
+            <div className={styles.mdDiffCollapsed}>
+              两个版本内容相同，没有文字改动
+            </div>
+          ) : (
+            summary.segments.map((seg, idx) => {
+              if (seg.kind === "collapsed") {
+                return (
+                  <div key={idx} className={styles.mdDiffCollapsed}>
+                    已折叠 {seg.collapsedCount} 行未变动的上下文
+                  </div>
+                );
+              }
+              if (seg.kind === "same") {
+                return (
+                  <DeliverableMarkdown
+                    key={idx}
+                    contentMd={seg.markdown}
+                    groupCitations={groupCitations}
+                    staleReqSet={staleReqSet}
+                    onOpenCiteDrawer={onOpenCiteDrawer}
+                  />
+                );
+              }
+              const isAdd = seg.kind === "add";
+              return (
+                <div
+                  key={idx}
+                  className={`${styles.mdDiffBlock} ${
+                    isAdd ? styles.mdDiffBlockAdd : styles.mdDiffBlockDel
+                  }`}
+                >
+                  <span
+                    className={`${styles.mdDiffBadge} ${
+                      isAdd ? styles.mdDiffBadgeAdd : styles.mdDiffBadgeDel
+                    }`}
+                  >
+                    {seg.badge}
+                  </span>
+                  <DeliverableMarkdown
+                    contentMd={seg.markdown}
+                    groupCitations={groupCitations}
+                    staleReqSet={staleReqSet}
+                    onOpenCiteDrawer={onOpenCiteDrawer}
+                  />
+                </div>
+              );
+            })
+          )}
+        </div>
+      </div>
+    </div>
   );
 });

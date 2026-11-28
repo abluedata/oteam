@@ -454,7 +454,8 @@ async def recover_room_turns(services: SharedServices, runtime: AppRuntime) -> N
         if isinstance(inputs, dict) and str(inputs.get("mode") or "").startswith("ai_team_"):
             from octop.infra.bot_groups.ai_team_domain.events import recover_ai_team_turn
 
-            await asyncio.to_thread(recover_ai_team_turn, services.db, turn)
+            await asyncio.sleep(max(0, turn["lease_until"] - time.time() + 0.1))
+            recover_ai_team_turn(services.db, turn, runtime=runtime)
             return
         await asyncio.sleep(max(0, turn["lease_until"] - time.time() + 0.1))
         user = runtime.user_manager.get_by_id(turn["user_id"])

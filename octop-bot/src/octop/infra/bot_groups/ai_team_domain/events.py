@@ -5,8 +5,9 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import json
+import logging
 import threading
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Coroutine
 from contextlib import asynccontextmanager, suppress
 from typing import Any
 
@@ -24,7 +25,9 @@ class TaskEventHub:
 
     def __init__(self) -> None:
         self._lock = threading.Lock()
-        self._subs: dict[str, set[tuple[asyncio.AbstractEventLoop, asyncio.Queue[dict[str, Any]]]]] = {}
+        self._subs: dict[
+            str, set[tuple[asyncio.AbstractEventLoop, asyncio.Queue[dict[str, Any]]]]
+        ] = {}
 
     @asynccontextmanager
     async def subscribe(self, group_id: str) -> AsyncIterator[asyncio.Queue[dict[str, Any]]]:
@@ -43,7 +46,9 @@ class TaskEventHub:
                     if not group_subs:
                         self._subs.pop(group_id, None)
 
-    def publish(self, group_id: str, event_type: str, payload: dict[str, Any] | None = None) -> None:
+    def publish(
+        self, group_id: str, event_type: str, payload: dict[str, Any] | None = None
+    ) -> None:
         evt = {
             "type": event_type,
             "group_id": group_id,
@@ -54,7 +59,10 @@ class TaskEventHub:
             targets = list(self._subs.get(group_id, ()))
         for loop, queue in targets:
             with suppress(RuntimeError):
-                def _deliver(q: asyncio.Queue[dict[str, Any]] = queue, item: dict[str, Any] = evt) -> None:
+
+                def _deliver(
+                    q: asyncio.Queue[dict[str, Any]] = queue, item: dict[str, Any] = evt
+                ) -> None:
                     if q.full():
                         with suppress(asyncio.QueueEmpty):
                             q.get_nowait()
@@ -90,7 +98,7 @@ def acquire_task_lease_in_conn(
     request_id = f"ai-team:{kind}:{new_ulid().lower()}"
     token = new_ulid()
     input_json = json.dumps({"mode": f"ai_team_{kind}", **(payload or {})}, ensure_ascii=False)
-    if db_dialect == "postgres":
+    if db_dialect in ("postgres", "postgresql"):
         conn.execute(
             "SELECT group_id FROM bot_groups WHERE group_id = ? FOR UPDATE",
             (group_id,),
@@ -182,54 +190,83 @@ def release_task_lease(db: DatabasePool, group_id: str, request_id: str, token: 
         )
 
 
-def recover_ai_team_turn(db: DatabasePool, turn: dict[str, Any]) -> None:
-    """Close interrupted ai-team turns on startup recovery and halt stuck tasks safely."""
+_BACKGROUND_TASKS: set[asyncio.Task[Any]] = set()
+_TIMER_TASKS: set[asyncio.Task[Any]] = set()
+
+
+def _track_task(coro: Coroutine[Any, Any, Any], tasks: set[asyncio.Task[Any]]) -> asyncio.Task[Any]:
+    task = asyncio.create_task(coro)
+    tasks.add(task)
+
+    def finished(done: asyncio.Task[Any]) -> None:
+        tasks.discard(done)
+        if not done.cancelled() and (error := done.exception()) is not None:
+            logging.getLogger(__name__).error("AI team background task failed", exc_info=error)
+
+    task.add_done_callback(finished)
+    return task
+
+
+def spawn_ai_team_task(coro: Coroutine[Any, Any, Any]) -> None:
+    _track_task(coro, _BACKGROUND_TASKS)
+
+
+def spawn_execution_timer(coro: Coroutine[Any, Any, Any]) -> asyncio.Task[Any]:
+    return _track_task(coro, _TIMER_TASKS)
+
+
+async def _drain_tasks(*sets: set[asyncio.Task[Any]], timeout: float) -> None:
+    loop = asyncio.get_running_loop()
+    async with asyncio.timeout(timeout):
+        while tasks := {
+            task for group in sets for task in group if task.get_loop() is loop and not task.done()
+        }:
+            await asyncio.wait(tasks)
+
+
+async def drain_background_tasks(timeout: float = 10.0, *, include_timers: bool = False) -> None:
+    sets = (_BACKGROUND_TASKS, _TIMER_TASKS) if include_timers else (_BACKGROUND_TASKS,)
+    await _drain_tasks(*sets, timeout=timeout)
+
+
+async def drain_execution_timers(timeout: float = 5.0) -> None:
+    await _drain_tasks(_TIMER_TASKS, timeout=timeout)
+
+
+def recover_ai_team_turn(
+    db: DatabasePool, turn: dict[str, Any], runtime: Any | None = None
+) -> None:
     gid = str(turn["group_id"])
-    rid = str(turn["request_id"])
-    ts = _now()
-    recovery_msg_added = False
     with db.transaction() as conn:
-        conn.execute(
-            "UPDATE bot_group_turns SET finished = 1, lease_until = 0 WHERE group_id = ? AND request_id = ?",
-            (gid, rid),
+        released = conn.execute(
+            "UPDATE bot_group_turns SET finished = 1, lease_until = 0 "
+            "WHERE group_id = ? AND request_id = ? AND finished = 0 AND lease_until <= ?",
+            (gid, turn["request_id"], _now()),
         )
-        g_row = conn.execute(
-            "SELECT pipeline_stage FROM bot_groups WHERE group_id = ?",
-            (gid,),
+        if not released.rowcount:
+            return
+        row = conn.execute(
+            "SELECT approver_user_id, pipeline_stage FROM bot_groups WHERE group_id = ?", (gid,)
         ).fetchone()
-        if g_row is not None and str(g_row["pipeline_stage"] or "") in (
-            "planning",
-            "executing",
-            "checking",
-        ):
-            conn.execute(
-                "UPDATE bot_groups SET pipeline_stage = 'halted', halt_reason = 'restart' WHERE group_id = ?",
-                (gid,),
-            )
-            rec_rid = f"ai-team-recovery-{ts}-{new_ulid().lower()[:6]}"
-            conn.execute(
-                """
-                INSERT INTO bot_group_turns(group_id, request_id, input_json, lease_token, lease_until, finished)
-                VALUES (?, ?, '[]', NULL, 0, 1)
-                ON CONFLICT(group_id, request_id) DO NOTHING
-                """,
-                (gid, rec_rid),
-            )
-            conn.execute(
-                """
-                INSERT INTO bot_group_messages(message_id, group_id, request_id, slot, role, agent_id, text, created_at)
-                VALUES (?, ?, ?, ?, 'assistant', 'ai-planner', ?, ?)
-                ON CONFLICT(group_id, request_id, slot) DO NOTHING
-                """,
-                (
-                    new_ulid(),
-                    gid,
-                    rec_rid,
-                    f"system:recovery:{ts}",
-                    "⚠️ 检测到上次任务执行因服务重启中断，已自动释放任务锁并保存当前状态，请人工接管或重新触发。",
-                    ts,
-                ),
-            )
-            recovery_msg_added = True
-    if recovery_msg_added:
-        task_event_hub.publish(gid, "halted", {"pipeline_stage": "halted", "reason": "recovery"})
+        if row is None or row["pipeline_stage"] not in ("planning", "executing", "checking"):
+            return
+        if conn.execute(
+            "SELECT 1 FROM bot_group_turns WHERE group_id = ? AND finished = 0 AND lease_until > ?",
+            (gid, _now()),
+        ).fetchone():
+            return
+        conn.execute(
+            "UPDATE bot_groups SET pipeline_stage = 'error', error_message = ? WHERE group_id = ?",
+            ("服务重启中断了任务，请重新运行。", gid),
+        )
+    try:
+        asyncio.get_running_loop()
+    except RuntimeError:
+        return
+    from .pipeline import retry_failed_task_async
+
+    spawn_ai_team_task(
+        retry_failed_task_async(
+            db, gid, caller_user_id=int(row["approver_user_id"]), runtime=runtime
+        )
+    )

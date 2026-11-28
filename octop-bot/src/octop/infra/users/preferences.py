@@ -25,7 +25,6 @@ SIDEBAR_NAV_KEYS = frozenset(
         "chat",
         "octop-bot",
         "octop-bot-myai",
-        "octop-bot-team",
         "octop-bot-exp",
         "experts",
         "tasks",

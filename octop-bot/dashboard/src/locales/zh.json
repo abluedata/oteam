@@ -750,10 +750,9 @@
   },
   "nav": {
     "octopBot": "Oteam Bot",
-    "octopBotBoard": "组织看板",
+    "octopBotBoard": "团队任务",
     "octopBotMyAi": "我的 AI",
-    "octopBotTeam": "团队对话",
-    "octopBotExp": "团队经验",
+    "octopBotExp": "团队要求",
     "chat": "对话",
     "common": "常用",
     "control": "控制",

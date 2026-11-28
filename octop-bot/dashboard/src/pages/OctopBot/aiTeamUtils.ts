@@ -1,53 +1,81 @@
 /**
- * Pure domain/UI utilities for the Intelligent Organization × Octop-Bot Workspace.
- * Preserves 100% parity with the verified ai_team_app.html specification:
- * - 5 converged task statuses (进行中 / 待补充 / 待测试 / 已完成 / 已熔断)
- * - Exact LCS line-level diff for deliverable version comparison
- * - Safe Markdown export (<title>-v<version>.md)
- * - 5-step "develop a new requirement" guided tour using stable data-tour-target anchors
+ * Pure domain & UI utilities for the 3-Space Intelligent Organization Workspace:
+ * - Plain-language status labels (zero machine jargon)
+ * - Structured Markdown-rendered visual diff blocks with "only changes" mode
+ * - Safe Markdown export (<title>-第<version>版.md)
+ * - Starter examples & human avatar styling helpers
  */
 
-export type ConvergedStatusTone = "blue" | "amber" | "green" | "red";
+import type { AiTeamTaskSummary } from "../../api/modules/octopBot";
+
+export type ConvergedStatusTone = "brand" | "amber" | "green" | "red";
 
 export interface TaskStatusMeta {
-  label: "进行中" | "待补充" | "待测试" | "已完成" | "已熔断";
+  label: string;
   tone: ConvergedStatusTone;
 }
 
-/** Strict 7-backend-stage -> 5-converged-UI-status mapping. */
-export function taskStatusMeta(stage?: string | null): TaskStatusMeta {
+export function taskStatusMeta(
+  stage?: string | null,
+  task?: AiTeamTaskSummary | null,
+): TaskStatusMeta {
+  if (task?.conflict) {
+    return { label: "意见不一致", tone: "red" };
+  }
   switch (stage) {
     case "need_info":
       return { label: "待补充", tone: "amber" };
-    case "awaiting_human":
-      return { label: "待测试", tone: "amber" };
+    case "exec_countdown": {
+      const sec = task?.execution?.countdown_left;
+      return {
+        label:
+          typeof sec === "number" && sec > 0
+            ? `${sec} 秒后执行`
+            : "倒计时可撤回",
+        tone: "amber",
+      };
+    }
+    case "executing_actions":
+      return { label: "AI 执行中", tone: "brand" };
+    case "exec_stopped":
+      return { label: "已紧急停止", tone: "red" };
     case "approved":
       return { label: "已完成", tone: "green" };
-    case "halted":
-      return { label: "已熔断", tone: "red" };
+    case "error":
+      return { label: "AI 出错", tone: "red" };
+    case "awaiting_human": {
+      const collabs = task?.collaborators ?? [];
+      const unconfirmed = collabs.filter((c) => c.status !== "confirmed");
+      if (unconfirmed.length > 0) {
+        return {
+          label: `已确认 ${collabs.length - unconfirmed.length}/${
+            collabs.length
+          }`,
+          tone: "amber",
+        };
+      }
+      const approverName = task?.approver_name || task?.owner_name || "负责人";
+      return { label: `待${approverName}确认`, tone: "amber" };
+    }
     case "planning":
     case "executing":
     case "checking":
     default:
-      return { label: "进行中", tone: "blue" };
+      return { label: "AI 在写", tone: "brand" };
   }
 }
 
 export function humanVersionStatusLabel(status?: string): string {
   switch (status) {
     case "approved":
-      return "已完成 ✓";
+      return "已完成";
     case "rejected":
-      return "已退回";
+      return "已按意见修改";
     case "superseded":
-      return "旧版失效";
+      return "历史版本";
     default:
-      return "待测试";
+      return "最新草稿";
   }
-}
-
-export function fmtYuan(cents?: number | null): string {
-  return "¥" + ((cents || 0) / 100).toFixed(2);
 }
 
 export interface DiffLine {
@@ -55,7 +83,7 @@ export interface DiffLine {
   text: string;
 }
 
-/** Exact LCS line diff matching ai_team_app.html computeLineDiffHtml. */
+/** Exact LCS line diff between two Markdown versions. */
 export function computeLineDiff(oldText: string, newText: string): DiffLine[] {
   const a = (oldText || "").split(/\r?\n/);
   const b = (newText || "").split(/\r?\n/);
@@ -97,14 +125,159 @@ export function computeLineDiff(oldText: string, newText: string): DiffLine[] {
   return out;
 }
 
+export interface MarkdownDiffSegment {
+  kind: "same" | "add" | "del" | "collapsed";
+  badge?: "新增" | "改为" | "原内容";
+  markdown: string;
+  collapsedCount?: number;
+}
+
+export interface MarkdownDiffSummary {
+  segments: MarkdownDiffSegment[];
+  addLines: number;
+  delLines: number;
+  addBlocks: number;
+  delBlocks: number;
+  modBlocks: number;
+}
+
+function extractTableHeaderPair(lines: string[]): [string, string] | null {
+  for (let idx = 0; idx < lines.length - 1; idx++) {
+    const cur = lines[idx].trim();
+    const nxt = lines[idx + 1].trim();
+    if (
+      cur.startsWith("|") &&
+      nxt.startsWith("|") &&
+      /^\|[\s:|-]+\|/.test(nxt) &&
+      nxt.includes("-")
+    ) {
+      return [lines[idx], lines[idx + 1]];
+    }
+  }
+  return null;
+}
+
+function isPureTableRows(lines: string[]): boolean {
+  const nonEmpty = lines.filter((ln) => ln.trim().length > 0);
+  return (
+    nonEmpty.length > 0 && nonEmpty.every((ln) => ln.trim().startsWith("|"))
+  );
+}
+
+/**
+ * Groups line-level diff into Markdown-renderable blocks so reviewers read
+ * formatted headings, lists, bold text, and tables instead of raw +/- symbols.
+ */
+export function buildMarkdownDiffSummary(
+  oldMd: string,
+  newMd: string,
+  onlyChanges = false,
+): MarkdownDiffSummary {
+  const diffRows = computeLineDiff(oldMd, newMd);
+  const groups: { kind: "same" | "add" | "del"; lines: string[] }[] = [];
+  for (const row of diffRows) {
+    const last = groups[groups.length - 1];
+    if (last && last.kind === row.kind) {
+      last.lines.push(row.text);
+    } else {
+      groups.push({ kind: row.kind, lines: [row.text] });
+    }
+  }
+
+  let addLines = 0;
+  let delLines = 0;
+  let addBlocks = 0;
+  let delBlocks = 0;
+  let modBlocks = 0;
+  let prevNonEmptyKind: "same" | "add" | "del" | null = null;
+  let activeTableHeader: [string, string] | null = null;
+  const segments: MarkdownDiffSegment[] = [];
+
+  for (const g of groups) {
+    const foundHeader = extractTableHeaderPair(g.lines);
+    if (foundHeader) {
+      activeTableHeader = foundHeader;
+    } else if (
+      g.lines.some((ln) => ln.trim().length > 0 && !ln.trim().startsWith("|"))
+    ) {
+      activeTableHeader = null;
+    }
+
+    const nonEmptyCount = g.lines.filter((ln) => ln.trim().length > 0).length;
+    if (nonEmptyCount === 0) continue;
+
+    const needsTableHeader =
+      Boolean(activeTableHeader) &&
+      isPureTableRows(g.lines) &&
+      !extractTableHeaderPair(g.lines);
+    const blockText =
+      needsTableHeader && activeTableHeader
+        ? `${activeTableHeader[0]}\n${activeTableHeader[1]}\n${g.lines.join(
+            "\n",
+          )}`
+        : g.lines.join("\n");
+
+    if (g.kind === "same") {
+      if (onlyChanges) {
+        const headings = g.lines.filter((ln) => /^#{1,3}\s+/.test(ln.trim()));
+        if (headings.length > 0) {
+          segments.push({
+            kind: "same",
+            markdown: headings.join("\n"),
+          });
+        }
+        const hiddenCount = nonEmptyCount - headings.length;
+        if (hiddenCount > 0) {
+          segments.push({
+            kind: "collapsed",
+            markdown: "",
+            collapsedCount: hiddenCount,
+          });
+        }
+      } else {
+        segments.push({
+          kind: "same",
+          markdown: g.lines.join("\n"),
+        });
+      }
+      prevNonEmptyKind = "same";
+    } else if (g.kind === "add") {
+      addLines += nonEmptyCount;
+      const isReplacement = prevNonEmptyKind === "del";
+      if (isReplacement) {
+        modBlocks += 1;
+        delBlocks = Math.max(0, delBlocks - 1);
+      } else {
+        addBlocks += 1;
+      }
+      segments.push({
+        kind: "add",
+        badge: isReplacement ? "改为" : "新增",
+        markdown: blockText,
+      });
+      prevNonEmptyKind = "add";
+    } else {
+      delLines += nonEmptyCount;
+      delBlocks += 1;
+      segments.push({
+        kind: "del",
+        badge: "原内容",
+        markdown: blockText,
+      });
+      prevNonEmptyKind = "del";
+    }
+  }
+
+  return { segments, addLines, delLines, addBlocks, delBlocks, modBlocks };
+}
+
 export function exportDeliverableMd(
   title: string,
   version: number,
   contentMd: string,
 ): void {
   const safeName =
-    (title || "deliverable").replace(/[\\/:*?"<>|]/g, "_") +
-    `-v${version}.md`;
+    (title || "成果方案").replace(/[\\/:*?"<>|]/g, "_") + `-第${version}版.md`;
   const blob = new Blob([contentMd || ""], {
     type: "text/markdown;charset=utf-8",
   });
@@ -118,150 +291,98 @@ export function exportDeliverableMd(
   URL.revokeObjectURL(url);
 }
 
-export type TourStepId =
-  | "team_roles_ready"
-  | "requirement_updated"
-  | "task_created"
-  | "citation_attached"
-  | "deliverable_rejected"
-  | "deliverable_approved"
-  | "experience_published";
-
-export interface TourStepDef {
-  id: TourStepId;
-  stepNo: number;
-  stageLabel: string;
-  title: string;
-  goal: string;
-  actionHint: string;
-  targetAttr: string;
-  fallbackTargetAttr?: string;
-  navTarget: "tasks" | "myai" | "team" | "exp";
-  subViewTarget?: "board" | "detail";
-  rightTabTarget?: "doc" | "audit" | "basis";
-  assistLabel: string;
+export function extractTaskTitle(
+  promptText: string,
+  attachName?: string,
+): string {
+  const clean = (promptText || "").trim();
+  if (!clean && attachName) {
+    return attachName.replace(/\.[^.]+$/, "").slice(0, 24) || "未命名任务";
+  }
+  const firstLine = clean
+    .split(/\r?\n/)[0]
+    .replace(/^(帮我|请帮我|给|为|设计|写一个|写一份|整理)/, "")
+    .trim();
+  const clause = firstLine.split(/[，。！？；,.;!?]/)[0].trim();
+  return (clause.length >= 4 ? clause : clean).slice(0, 24) || "未命名任务";
 }
 
-/**
- * 7-step end-to-end "Intelligent Organization" guided tour.
- * Covers the complete closed loop:
- * Team & Roles -> My AI Requirement -> Board Task & v1 -> Team Dialogue Citation ->
- * Reject & Auto-Revise v2 -> Diff & human_only Approval -> Independent Experience Publish.
- * Runs safely on the signed-in user's own workspace (zero destructive DB wipe).
- */
-export const TOUR_STEPS: TourStepDef[] = [
-  {
-    id: "team_roles_ready",
-    stepNo: 1,
-    stageLabel: "组织与角色",
-    title: "认识团队与 AI 角色库",
-    goal: "查看当前协作团队与可自由编排的 AI 角色提示词库（支持 1~N 自定义角色与系统提示词）。",
-    actionHint: "点击顶栏「角色与提示词库」查看或编辑角色定义，也可直接一键体验。",
-    targetAttr: "roles-btn",
-    navTarget: "tasks",
-    subViewTarget: "board",
-    assistLabel: "打开角色库并进入下一步",
-  },
-  {
-    id: "requirement_updated",
-    stepNo: 2,
-    stageLabel: "我的 AI",
-    title: "提炼可溯源的正式需求约束",
-    goal: "在「我的 AI」记录需求背景，并将本人关键发言升格为不可篡改的 Tier-2 项目要求（#M-xxx）。",
-    actionHint: "在「我的 AI」项目工作会话中，点击本人消息下方的「✓ 确认为项目要求」。",
-    targetAttr: "confirm-req-btn",
-    fallbackTargetAttr: "myai-new-thread-btn",
-    navTarget: "myai",
-    assistLabel: "一键写入并确认新需求约束",
-  },
-  {
-    id: "task_created",
-    stepNo: 3,
-    stageLabel: "组织看板",
-    title: "发起新需求交付任务并产出 v1",
-    goal: "在「组织看板」创建「客户 A 会员积分系统需求方案」，观看多角色流水线自动产出交付物 v1。",
-    actionHint: "点击右上角「+ 新建任务」，编排角色流水线并提交发起。",
-    targetAttr: "new-task-btn",
-    navTarget: "tasks",
-    subViewTarget: "board",
-    assistLabel: "一键发起新需求任务并产出 v1",
-  },
-  {
-    id: "citation_attached",
-    stepNo: 4,
-    stageLabel: "团队对话",
-    title: "团队公开对话只读溯源与引用",
-    goal: "在「团队对话」浏览同团队成员公开记录（旁观严格只读），将 #M-xxx 引用为当前任务依据。",
-    actionHint: "点击任意团队公开记录下方的「+ 引用到当前任务」，将其挂入任务依据。",
-    targetAttr: "cite-to-task-btn",
-    navTarget: "team",
-    assistLabel: "一键引用团队要求到当前任务",
-  },
-  {
-    id: "deliverable_rejected",
-    stepNo: 5,
-    stageLabel: "协作修订",
-    title: "审阅 v1 并退回触发自动修订 v2",
-    goal: "在协作详情右栏审阅交付物 v1 并提出修订意见，AI 自动生成 v2 并提炼 8 字段团队经验候选。",
-    actionHint: "点击右栏底部「退回修改」，填写具体意见提交修订。",
-    targetAttr: "reject-btn",
-    navTarget: "tasks",
-    subViewTarget: "detail",
-    rightTabTarget: "doc",
-    assistLabel: "一键退回 v1 触发自动修订 v2",
-  },
-  {
-    id: "deliverable_approved",
-    stepNo: 6,
-    stageLabel: "人工验收",
-    title: "行级 Diff 对比与 human_only 验收",
-    goal: "查看 v1→v2 行级变更对比与哈希指纹，由任务负责人执行 human_only 人工验收锁定。",
-    actionHint: "点击「对比 v1 变更」核验后，点击右栏底部「批准验收」。",
-    targetAttr: "approve-btn",
-    navTarget: "tasks",
-    subViewTarget: "detail",
-    rightTabTarget: "doc",
-    assistLabel: "一键开启对比并完成人工验收",
-  },
-  {
-    id: "experience_published",
-    stepNo: 7,
-    stageLabel: "经验闭环",
-    title: "独立审核发布团队经验，完成组织进化",
-    goal: "验收与经验发布解耦：审核发布本次提炼的 8 字段团队经验，后续新任务将自动匹配复用。",
-    actionHint: "在右栏「经验与审计」点击待审核经验卡的「审核并发布」。",
-    targetAttr: "publish-exp-btn",
-    fallbackTargetAttr: "rtab-audit",
-    navTarget: "tasks",
-    subViewTarget: "detail",
-    rightTabTarget: "audit",
-    assistLabel: "一键审核发布团队经验完成闭环",
-  },
+export function distillExperienceSentence(comment: string): string {
+  const clean = (comment || "").trim().replace(/[。！!]+$/, "");
+  if (!clean) {
+    return "涉及核心流程的功能方案，必须补齐可验证的验收条件与异常退回处理。";
+  }
+  if (/验收|边界|异常|对账/.test(clean)) {
+    return `输出方案或接口说明时，${clean.replace(/^(请|麻烦|需要)/, "")}。`;
+  }
+  if (/必须|需要|补充/.test(clean)) {
+    return `团队同类任务中，${clean.replace(/^(请|麻烦)/, "")}。`;
+  }
+  return `后续同类方案需满足：${clean}。`;
+}
+
+const AVATAR_PALETTE = [
+  "#2c5282",
+  "#9c4221",
+  "#276749",
+  "#6b46c1",
+  "#b83280",
+  "#0f766e",
 ];
 
-/** Heuristic detector for potential project constraints in personal AI messages. */
-const CONSTRAINT_HINT_RE =
-  /(必须|不得|严禁|禁止|不超过|上限|至少|最多|幂等|验收|约束|要求|只能|不可)/;
-
-export function detectConstraintHint(text: string): boolean {
-  const cleaned = (text || "").trim();
-  if (cleaned.length < 6) return false;
-  return CONSTRAINT_HINT_RE.test(cleaned);
+export function avatarColorForUser(
+  userId?: number | null,
+  name?: string,
+): string {
+  const str = String(name || "");
+  if (str.includes("小李")) return "#2c5282";
+  if (str.includes("小张")) return "#9c4221";
+  if (str.includes("陈敏")) return "#276749";
+  const idx = Math.abs(Number(userId || 0)) % AVATAR_PALETTE.length;
+  return AVATAR_PALETTE[idx];
 }
+
+export function initialForName(name?: string | null): string {
+  const clean = (name || "").trim();
+  if (!clean) return "成";
+  if (clean.startsWith("小") && clean.length >= 2) return clean.slice(1, 2);
+  return clean.slice(0, 1).toUpperCase();
+}
+
+export const STARTER_EXAMPLES = [
+  {
+    id: "ex_promo",
+    tag: "自动邀请同事确认",
+    toneColor: "var(--accent-blue)",
+    title: "客户 A 积分活动运营方案",
+    desc: "AI 起草初稿同时，识别到并发防刷问题会自动发给后端同事确认。",
+    prompt:
+      "帮我设计客户 A 周年庆积分抽奖与翻倍活动方案，需要涵盖活动参与门槛、奖池发放规则和并发防刷要求。",
+  },
+  {
+    id: "ex_vague",
+    tag: "信息不足主动追问",
+    toneColor: "var(--accent-amber)",
+    title: "写一个新功能需求",
+    desc: "只有一句话时，规划 AI 先问清关键方向再出初稿。",
+    prompt: "写一个新功能需求",
+  },
+  {
+    id: "ex_notify",
+    tag: "自动按团队要求执行",
+    toneColor: "var(--accent-purple)",
+    title: "会员等级升级通知方案",
+    desc: "自动参考大家定下的团队要求与经验，写进对应章节。",
+    prompt:
+      "设计会员积分达到门槛自动升级并发送通知的方案，需明确触发时机、消息通道与异常补偿逻辑。",
+  },
+] as const;
 
 export const DEFAULT_ROLES = [
   { agent_id: "ai-planner", name: "规划 AI", role_slot: "planner", order: 1 },
   { agent_id: "ai-executor", name: "执行 AI", role_slot: "executor", order: 2 },
   { agent_id: "ai-checker", name: "检查 AI", role_slot: "checker", order: 3 },
 ];
-
-export const TOUR_STORAGE_KEYS = {
-  active: "ai_team_tour_active_v3",
-  step: "ai_team_tour_step_v3",
-  minimized: "ai_team_tour_min_v3",
-  seen: "ai_team_tour_seen_v3",
-  completed: "ai_team_tour_completed_v3",
-} as const;
 
 export const RIGHT_PANEL_STORAGE_KEYS = {
   collapsed: "ai_team_right_collapsed",

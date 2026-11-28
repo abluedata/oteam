@@ -297,9 +297,12 @@ export interface AiTeamUser {
   username: string;
   display_name: string;
   job_title: string;
+  role_title?: string;
+  responsibility?: string;
   team_name: string;
   initial: string;
   avatar_class?: string;
+  pending_count?: number;
 }
 
 export interface AiTeamLlmConfig {
@@ -312,6 +315,79 @@ export interface AiTeamLlmConfig {
   has_api_key: boolean;
 }
 
+export interface AiTeamCollaborator {
+  user_id: number;
+  user_name: string;
+  role_title: string;
+  initial?: string;
+  focus: string;
+  status: "pending" | "revised" | "confirmed";
+  last_comment: string;
+}
+
+export interface AiTeamHumanRequest {
+  request_id: string;
+  group_id: string;
+  task_title?: string;
+  from_user_id: number;
+  from_user_name: string;
+  target_user_id: number;
+  target_user_name: string;
+  target_role_title?: string;
+  question: string;
+  context: string;
+  options: string[];
+  status: "pending" | "answered";
+  answer: string;
+  saved_req_id?: string | null;
+  time_label?: string;
+  created_at?: number;
+}
+
+export interface AiTeamConflictSide {
+  user_id: number;
+  user_name: string;
+  role_title: string;
+  stance: string;
+}
+
+export interface AiTeamConflict {
+  id: string;
+  topic: string;
+  sides: AiTeamConflictSide[];
+  ai_suggestion: string;
+  options: string[];
+}
+
+export interface AiTeamExecutionStep {
+  id: string;
+  label: string;
+  risk: "low" | "medium" | "high";
+  reversible: boolean;
+  status: "pending" | "running" | "done" | "cancelled" | "reverted";
+  risk_note: string;
+}
+
+export interface AiTeamExecutionPlan {
+  steps: AiTeamExecutionStep[];
+  has_high_risk: boolean;
+}
+
+export interface AiTeamExecutionState {
+  approved_by_user_id: number;
+  approved_by_name: string;
+  countdown_seconds: number;
+  countdown_until: number;
+  countdown_left: number;
+  current_step_idx: number;
+  run_token: number;
+  stopped_by_user_id?: number | null;
+  stopped_by_name?: string | null;
+  rolled_back: boolean;
+  has_high_risk: boolean;
+  steps: AiTeamExecutionStep[];
+}
+
 export interface AiTeamDeliverableVersion {
   version: number;
   title: string;
@@ -319,8 +395,11 @@ export interface AiTeamDeliverableVersion {
   content_hash: string;
   page_summary: string;
   input_doc_name: string;
-  checker_verdict: "pending" | "passed" | "rejected";
+  author_label?: string;
+  checker_verdict: "pending" | "passed" | "rejected" | "self_fixed";
   checker_summary: string;
+  check_fixed?: string;
+  check_attention?: string;
   human_status: "pending" | "approved" | "rejected" | "superseded";
   human_comment: string;
   time_label?: string;
@@ -351,6 +430,9 @@ export interface AiTeamExperience {
   status: "candidate" | "published" | "disabled";
   version: number;
   reviewed_by_name: string;
+  author_user_id?: number;
+  author_name?: string;
+  used_task_count?: number;
 }
 
 export interface AiTeamRequirement {
@@ -364,32 +446,46 @@ export interface AiTeamRequirement {
   version: number;
   confirmed_by?: number;
   confirmed_by_name: string;
+  used_task_count?: number;
 }
+
+export type AiTeamPipelineStage =
+  | "planning"
+  | "need_info"
+  | "executing"
+  | "checking"
+  | "awaiting_human"
+  | "exec_countdown"
+  | "executing_actions"
+  | "exec_stopped"
+  | "approved"
+  | "error";
 
 export interface AiTeamTaskSummary {
   group_id: string;
   group_kind?: "task" | "chat";
   user_group_id?: string;
+  creator_user_id?: number;
+  creator_name?: string;
+  approver_user_id?: number;
+  approver_name?: string;
   owner_user_id: number;
   owner_name: string;
   name: string;
   project_id: string;
-  pipeline_stage:
-    | "planning"
-    | "need_info"
-    | "executing"
-    | "checking"
-    | "awaiting_human"
-    | "approved"
-    | "halted";
-  halt_reason?: string;
+  goal?: string;
+  pipeline_stage: AiTeamPipelineStage;
+  error_message?: string;
   archived_at?: number | null;
   pipeline_roles?: AiTeamPipelineRole[];
   revision_count: number;
-  max_revisions: number;
-  budget_used_cents: number;
-  budget_limit_cents: number;
   current_version: number;
+  collaborators?: AiTeamCollaborator[];
+  conflict?: AiTeamConflict | null;
+  execution?: AiTeamExecutionState | null;
+  execution_plan?: AiTeamExecutionPlan;
+  applied_author_ids?: number[];
+  referenced_rules_count?: number;
   preview?: string;
   time_label?: string;
 }
@@ -400,6 +496,8 @@ export interface AiTeamGroupMessage {
   agent_id: string;
   slot: string;
   sender_name: string;
+  sender_user_id?: number | null;
+  sender_role_title?: string;
   text: string;
   time_label: string;
 }
@@ -465,6 +563,8 @@ export interface AiTeamOverview {
   users: AiTeamUser[];
   llm_config: AiTeamLlmConfig;
   tasks: AiTeamTaskSummary[];
+  human_requests?: AiTeamHumanRequest[];
+  pending_collaborations?: AiTeamTaskSummary[];
   group: AiTeamTaskSummary | null;
   group_messages: AiTeamGroupMessage[];
   group_citations: AiTeamGroupCitation[];
@@ -473,7 +573,7 @@ export interface AiTeamOverview {
   project_requirements: AiTeamRequirement[];
   team_experiences: AiTeamExperience[];
   my_ai_threads: AiTeamMyAiThread[];
-  public_threads: AiTeamPublicMessage[];
+  public_threads?: AiTeamPublicMessage[];
 }
 
 export interface AiTeamTasksListResponse {
@@ -483,6 +583,8 @@ export interface AiTeamTasksListResponse {
   demo_mode?: boolean;
   llm_config: AiTeamLlmConfig;
   tasks: AiTeamTaskSummary[];
+  human_requests?: AiTeamHumanRequest[];
+  pending_collaborations?: AiTeamTaskSummary[];
 }
 
 export interface AiTeamTaskDetail {
@@ -492,6 +594,7 @@ export interface AiTeamTaskDetail {
   stale_requirement_ids: string[];
   deliverable_versions: AiTeamDeliverableVersion[];
   team_experiences: AiTeamExperience[];
+  human_requests?: AiTeamHumanRequest[];
 }
 
 export interface AiTeamTaskEvent {
@@ -616,7 +719,9 @@ export const aiTeamApi = {
             }
             if (!dataLines.length) continue;
             try {
-              const parsed = JSON.parse(dataLines.join("\n")) as AiTeamTaskEvent;
+              const parsed = JSON.parse(
+                dataLines.join("\n"),
+              ) as AiTeamTaskEvent;
               handlers.onEvent({ ...parsed, type: parsed.type || eventType });
             } catch {
               // ignore malformed SSE JSON frame
@@ -650,15 +755,14 @@ export const aiTeamApi = {
     const suffix = qs.toString() ? "?" + qs.toString() : "";
     return request<AiTeamExperience[]>(root + "/ai-team/experiences" + suffix);
   },
-  requirements: (params?: {
-    team_id?: string | null;
-    project_id?: string;
-  }) => {
+  requirements: (params?: { team_id?: string | null; project_id?: string }) => {
     const qs = new URLSearchParams();
     if (params?.team_id) qs.set("team_id", params.team_id);
     if (params?.project_id) qs.set("project_id", params.project_id);
     const suffix = qs.toString() ? "?" + qs.toString() : "";
-    return request<AiTeamRequirement[]>(root + "/ai-team/requirements" + suffix);
+    return request<AiTeamRequirement[]>(
+      root + "/ai-team/requirements" + suffix,
+    );
   },
   myTeams: () => request<AiTeamTeam[]>(root + "/ai-team/my-teams"),
   roles: (teamId?: string | null) =>
@@ -699,16 +803,15 @@ export const aiTeamApi = {
       payload ? body("POST", payload) : { method: "POST" },
     ),
   createTask: (payload: {
-    name: string;
+    name?: string;
     project_id?: string;
     goal?: string;
     input_doc_name?: string;
     input_content?: string;
     acceptance_criteria?: string;
-    budget_limit_cents?: number;
+    approver_user_id?: number | null;
     team_id?: string | null;
     member_agent_ids?: string[] | null;
-    async_run?: boolean;
   }) =>
     request<
       AiTeamOverview & {
@@ -722,13 +825,30 @@ export const aiTeamApi = {
     payload: {
       name?: string;
       project_id?: string;
-      budget_limit_cents?: number;
-      max_revisions?: number;
+      goal?: string;
       member_agent_ids?: string[] | null;
     },
   ) =>
     request<AiTeamOverview>(
       root + "/ai-team/groups/" + encodeURIComponent(groupId),
+      body("PATCH", payload),
+    ),
+  deleteTask: (groupId: string) =>
+    request<{ group_id: string; deleted: boolean }>(
+      root + "/ai-team/tasks/" + encodeURIComponent(groupId),
+      { method: "DELETE" },
+    ),
+  updateMemberDuty: (
+    teamId: string,
+    memberUserId: number,
+    payload: { role_title: string; responsibility: string },
+  ) =>
+    request<{ user_id: number; role_title: string; responsibility: string }>(
+      root +
+        "/ai-team/teams/" +
+        encodeURIComponent(teamId) +
+        "/members/" +
+        memberUserId,
       body("PATCH", payload),
     ),
   listMyAiThreads: () =>
@@ -805,9 +925,26 @@ export const aiTeamApi = {
       root + "/ai-team/requirements",
       body("POST", payload),
     ),
+  promoteMyAiRule: (payload: {
+    title?: string;
+    statement: string;
+    thread_id?: string;
+    msg_pk?: number;
+    project_id?: string;
+    team_id?: string | null;
+  }) =>
+    request<AiTeamRequirement>(
+      root + "/ai-team/my-ai/promote-rule",
+      body("POST", payload),
+    ),
   updateRequirement: (
     reqId: string,
-    payload: { statement?: string; revoke?: boolean },
+    payload: {
+      title?: string;
+      statement?: string;
+      revoke?: boolean;
+      enable?: boolean;
+    },
   ) =>
     request<{
       req_id: string;
@@ -827,9 +964,11 @@ export const aiTeamApi = {
     },
   ) =>
     request<{
-      user_message: AiTeamGroupMessage;
-      assistant_message: AiTeamGroupMessage;
+      user_message?: AiTeamGroupMessage;
+      assistant_message?: AiTeamGroupMessage;
       generated_version?: { version: number; pipeline_stage: string } | null;
+      conflict?: AiTeamConflict | null;
+      async_running?: boolean;
       used_real_llm?: boolean;
       llm_mode?: string;
       llm_error?: string | null;
@@ -842,6 +981,93 @@ export const aiTeamApi = {
       root + "/ai-team/groups/" + encodeURIComponent(groupId) + "/citations",
       body("POST", { msg_pk: msgPk }),
     ),
+  manageCollaborator: (
+    groupId: string,
+    payload: {
+      action: "add" | "remove" | "confirm";
+      user_id?: number;
+      focus?: string;
+    },
+  ) =>
+    request<{ group_id: string; collaborators: AiTeamCollaborator[] }>(
+      root + "/ai-team/tasks/" + encodeURIComponent(groupId) + "/collaborators",
+      body("POST", payload),
+    ),
+  setApprover: (groupId: string, approverUserId: number) =>
+    request<{
+      group_id: string;
+      approver_user_id: number;
+      approver_name: string;
+      collaborators?: AiTeamCollaborator[];
+    }>(
+      root + "/ai-team/tasks/" + encodeURIComponent(groupId) + "/set-approver",
+      body("POST", { approver_user_id: approverUserId }),
+    ),
+  resolveConflict: (groupId: string, chosenOption: string) =>
+    request<{
+      group_id: string;
+      pipeline_stage: string;
+      async_running?: boolean;
+    }>(
+      root +
+        "/ai-team/tasks/" +
+        encodeURIComponent(groupId) +
+        "/conflict/resolve",
+      body("POST", { chosen_option: chosenOption }),
+    ),
+  syncRequirement: (groupId: string, reqId: string) =>
+    request<{
+      group_id: string;
+      req_id: string;
+      pipeline_stage: string;
+      async_running?: boolean;
+    }>(
+      root +
+        "/ai-team/tasks/" +
+        encodeURIComponent(groupId) +
+        "/sync-requirement",
+      body("POST", { req_id: reqId }),
+    ),
+  manageRequirementRef: (
+    groupId: string,
+    action: "attach" | "detach",
+    reqId: string,
+  ) =>
+    request<{ group_id: string; req_id: string; action: string }>(
+      root +
+        "/ai-team/tasks/" +
+        encodeURIComponent(groupId) +
+        "/requirement-refs",
+      body("POST", { action, req_id: reqId }),
+    ),
+  createHumanRequest: (payload: {
+    group_id: string;
+    target_user_id: number;
+    question: string;
+    context?: string;
+    options?: string[];
+  }) =>
+    request<AiTeamHumanRequest>(
+      root + "/ai-team/human-requests",
+      body("POST", payload),
+    ),
+  replyHumanRequest: (
+    requestId: string,
+    payload: { answer: string; save_as_rule?: boolean },
+  ) =>
+    request<{
+      request_id: string;
+      group_id: string;
+      status: string;
+      saved_req_id?: string | null;
+      async_running?: boolean;
+    }>(
+      root +
+        "/ai-team/human-requests/" +
+        encodeURIComponent(requestId) +
+        "/reply",
+      body("POST", payload),
+    ),
   createDeliverable: (
     groupId: string,
     payload: {
@@ -849,22 +1075,23 @@ export const aiTeamApi = {
       content_md: string;
       page_summary?: string;
       input_doc_name?: string;
-      cost_cents_delta?: number;
     },
   ) =>
     request<{ version: number; pipeline_stage: string }>(
-      root +
-        "/ai-team/groups/" +
-        encodeURIComponent(groupId) +
-        "/deliverables",
+      root + "/ai-team/groups/" + encodeURIComponent(groupId) + "/deliverables",
       body("POST", payload),
     ),
-  approveDeliverable: (groupId: string, version: number) =>
+  approveDeliverable: (
+    groupId: string,
+    version: number,
+    confirmedHighRisk = false,
+  ) =>
     request<{
       group_id: string;
       version: number;
-      human_status: string;
+      human_status?: string;
       pipeline_stage: string;
+      execution?: AiTeamExecutionState | null;
     }>(
       root +
         "/ai-team/groups/" +
@@ -872,23 +1099,65 @@ export const aiTeamApi = {
         "/deliverables/" +
         version +
         "/approve",
-      { method: "POST" },
+      body("POST", { confirmed_high_risk: confirmedHighRisk }),
     ),
-  rejectDeliverable: (
-    groupId: string,
-    version: number,
-    comment: string,
-    autoRevise = true,
-    asyncRun = false,
-  ) =>
+  startExecutionNow: (groupId: string) =>
     request<{
       group_id: string;
-      rejected_version: number;
+      pipeline_stage: string;
+      execution?: AiTeamExecutionState | null;
+    }>(
+      root +
+        "/ai-team/tasks/" +
+        encodeURIComponent(groupId) +
+        "/execution/start-now",
+      { method: "POST" },
+    ),
+  cancelExecution: (groupId: string) =>
+    request<{
+      group_id: string;
+      pipeline_stage: string;
+    }>(
+      root +
+        "/ai-team/tasks/" +
+        encodeURIComponent(groupId) +
+        "/execution/cancel",
+      { method: "POST" },
+    ),
+  stopExecution: (groupId: string) =>
+    request<{
+      group_id: string;
+      pipeline_stage: string;
+      execution?: AiTeamExecutionState | null;
+    }>(
+      root +
+        "/ai-team/tasks/" +
+        encodeURIComponent(groupId) +
+        "/execution/stop",
+      { method: "POST" },
+    ),
+  rollbackExecution: (groupId: string) =>
+    request<{
+      group_id: string;
+      pipeline_stage: string;
+      reverted_count: number;
+      irreversible_count: number;
+      execution?: AiTeamExecutionState | null;
+    }>(
+      root +
+        "/ai-team/tasks/" +
+        encodeURIComponent(groupId) +
+        "/execution/rollback",
+      { method: "POST" },
+    ),
+  rejectDeliverable: (groupId: string, version: number, comment: string) =>
+    request<{
+      group_id: string;
+      rejected_version?: number;
       new_version?: number;
       revision_count?: number;
-      max_revisions?: number;
       pipeline_stage: string;
-      halted_reason?: string;
+      conflict?: AiTeamConflict | null;
       experience_candidate?: AiTeamExperience;
       async_running?: boolean;
       llm_mode?: string;
@@ -900,7 +1169,18 @@ export const aiTeamApi = {
         "/deliverables/" +
         version +
         "/reject",
-      body("POST", { comment, auto_revise: autoRevise, async_run: asyncRun }),
+      body("POST", { comment }),
+    ),
+  createExperience: (payload: {
+    title: string;
+    statement: string;
+    project_id?: string;
+    source_group_id?: string | null;
+    team_id?: string | null;
+  }) =>
+    request<AiTeamExperience>(
+      root + "/ai-team/experiences",
+      body("POST", payload),
     ),
   publishExperience: (
     expId: string,
@@ -921,19 +1201,22 @@ export const aiTeamApi = {
       { method: "POST" },
     ),
   archiveTask: (groupId: string, archived = true) =>
-    request<{ group_id: string; archived: boolean; archived_at?: number | null }>(
+    request<{
+      group_id: string;
+      archived: boolean;
+      archived_at?: number | null;
+    }>(
       root + "/ai-team/tasks/" + encodeURIComponent(groupId) + "/archive",
       body("POST", { archived }),
     ),
-  resumeTask: (groupId: string, asyncRun = true) =>
+  retryTask: (groupId: string) =>
     request<
       AiTeamOverview & {
         async_running?: boolean;
         llm_mode?: string;
         llm_error?: string | null;
       }
-    >(
-      root + "/ai-team/tasks/" + encodeURIComponent(groupId) + "/resume",
-      body("POST", { async_run: asyncRun }),
-    ),
+    >(root + "/ai-team/tasks/" + encodeURIComponent(groupId) + "/retry", {
+      method: "POST",
+    }),
 };

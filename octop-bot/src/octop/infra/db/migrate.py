@@ -129,14 +129,16 @@ _AGENT_PROFILE_COLUMNS = (
 )
 
 
-def _drop_column(db: DatabasePool, table: str, column: str) -> None:
+def _drop_column(db: DatabasePool, table: str, column: str, *, conn: Any | None = None) -> None:
     if column not in _table_columns(db, table):
         return
-    with db.connect() as conn:
-        if db.dialect == "postgresql":
-            conn.execute(f"ALTER TABLE {table} DROP COLUMN IF EXISTS {column}")
-        else:
-            conn.execute(f"ALTER TABLE {table} DROP COLUMN {column}")
+    clause = "IF EXISTS " if db.dialect in ("postgres", "postgresql") else ""
+    sql = f"ALTER TABLE {table} DROP COLUMN {clause}{column}"
+    if conn is None:
+        with db.connect() as connection:
+            connection.execute(sql)
+    else:
+        conn.execute(sql)
 
 
 def _ensure_agent_profile_columns(db: DatabasePool) -> None:
@@ -2452,7 +2454,7 @@ def _apply_sqlite_migration(db: DatabasePool, version: int, path: Path) -> None:
             conn.execute("UPDATE _schema_version SET version = ?", (version,))
         return
     if version == 27:
-        _ensure_ai_team_org_schema(db)
+        _ensure_ai_team_org_schema(db, historical=True)
         with db.connect() as conn:
             conn.execute("UPDATE _schema_version SET version = ?", (version,))
         return
@@ -2461,8 +2463,18 @@ def _apply_sqlite_migration(db: DatabasePool, version: int, path: Path) -> None:
         with db.connect() as conn:
             conn.execute("UPDATE _schema_version SET version = ?", (version,))
         return
+    if version == 29:
+        _ensure_ai_team_isolation_schema(db)
+        with db.connect() as conn:
+            conn.execute("UPDATE _schema_version SET version = ?", (version,))
+        return
+    if version == 31:
+        _ensure_ai_team_collab_org_schema(db)
+        with db.connect() as conn:
+            conn.execute("UPDATE _schema_version SET version = ?", (version,))
+        return
     if version == 30:
-        _ensure_ai_team_lifecycle_schema(db)
+        _ensure_ai_team_lifecycle_schema(db, historical=True)
         with db.connect() as conn:
             conn.execute("UPDATE _schema_version SET version = ?", (version,))
         return
@@ -2471,7 +2483,7 @@ def _apply_sqlite_migration(db: DatabasePool, version: int, path: Path) -> None:
         conn.executescript(sql)
 
 
-def _ensure_ai_team_org_schema(db: DatabasePool) -> None:
+def _ensure_ai_team_org_schema(db: DatabasePool, *, historical: bool = False) -> None:
     """Idempotent schema helper for v27 Intelligent Organization (ai-team) tables."""
     if _table_exists(db, "threads"):
         _ensure_column(db, "threads", "project_id", "TEXT NOT NULL DEFAULT 'default'")
@@ -2483,9 +2495,10 @@ def _ensure_ai_team_org_schema(db: DatabasePool) -> None:
         _ensure_column(db, "bot_groups", "checker_agent_id", "TEXT")
         _ensure_column(db, "bot_groups", "pipeline_stage", "TEXT NOT NULL DEFAULT 'planning'")
         _ensure_column(db, "bot_groups", "revision_count", "INTEGER NOT NULL DEFAULT 0")
-        _ensure_column(db, "bot_groups", "max_revisions", "INTEGER NOT NULL DEFAULT 2")
-        _ensure_column(db, "bot_groups", "budget_limit_cents", "INTEGER NOT NULL DEFAULT 2500")
-        _ensure_column(db, "bot_groups", "budget_used_cents", "INTEGER NOT NULL DEFAULT 0")
+        if historical:
+            _ensure_column(db, "bot_groups", "max_revisions", "INTEGER NOT NULL DEFAULT 2")
+            _ensure_column(db, "bot_groups", "budget_limit_cents", "INTEGER NOT NULL DEFAULT 2500")
+            _ensure_column(db, "bot_groups", "budget_used_cents", "INTEGER NOT NULL DEFAULT 0")
         _ensure_column(db, "bot_groups", "current_version", "INTEGER NOT NULL DEFAULT 0")
     pk = _integer_pk_sql(db)
     ts_type = "BIGINT" if db.dialect == "postgresql" else "INTEGER"
@@ -2611,24 +2624,98 @@ def _ensure_ai_team_fusion_schema(db: DatabasePool) -> None:
                 "CREATE INDEX IF NOT EXISTS idx_bot_groups_kind ON bot_groups(group_kind, user_group_id)"
             )
             if not had_kind:
-                backfill = "UPDATE bot_groups SET group_kind = 'task' WHERE planner_agent_id IS NOT NULL"
+                backfill = (
+                    "UPDATE bot_groups SET group_kind = 'task' WHERE planner_agent_id IS NOT NULL"
+                )
                 if _table_exists(db, "deliverable_versions"):
-                    backfill += " OR group_id IN (SELECT DISTINCT group_id FROM deliverable_versions)"
+                    backfill += (
+                        " OR group_id IN (SELECT DISTINCT group_id FROM deliverable_versions)"
+                    )
                 conn.execute(backfill)
     if _table_exists(db, "user_invites"):
         _ensure_column(db, "user_invites", "user_group_id", "TEXT")
 
 
-def _ensure_ai_team_lifecycle_schema(db: DatabasePool) -> None:
+def _ensure_ai_team_lifecycle_schema(db: DatabasePool, *, historical: bool = False) -> None:
     """Idempotent schema helper for v30 soft-archive & classified halt reason columns."""
     if _table_exists(db, "bot_groups"):
-        ts_type = "BIGINT" if db.dialect == "postgres" else "INTEGER"
+        ts_type = "BIGINT" if db.dialect in ("postgres", "postgresql") else "INTEGER"
         _ensure_column(db, "bot_groups", "archived_at", ts_type)
-        _ensure_column(db, "bot_groups", "halt_reason", "TEXT NOT NULL DEFAULT ''")
+        if historical:
+            _ensure_column(db, "bot_groups", "halt_reason", "TEXT NOT NULL DEFAULT ''")
         with db.connect() as conn:
             conn.execute(
                 "CREATE INDEX IF NOT EXISTS idx_bot_groups_archived ON bot_groups(group_kind, archived_at)"
             )
+
+
+def _ensure_ai_team_isolation_schema(db: DatabasePool) -> None:
+    for table in ("bot_groups", "threads", "project_requirements", "team_experiences"):
+        _ensure_column(db, table, "user_group_id", "TEXT")
+    _ensure_column(db, "threads", "visibility", "TEXT NOT NULL DEFAULT 'private'")
+    sql = (_MIGRATIONS_DIR / "029_ai_team_isolation.sql").read_text(encoding="utf-8")
+    sql = sql[sql.index("CREATE INDEX") : sql.index("UPDATE _schema_version")]
+    with db.transaction() as conn:
+        for statement in _split_pg_sql(sql):
+            conn.execute(statement)
+
+
+def _ensure_ai_team_collab_org_schema(db: DatabasePool) -> None:
+    postgres = db.dialect in ("postgres", "postgresql")
+    suffix = ".pg.sql" if postgres else ".sql"
+    sql = (_MIGRATIONS_DIR / f"031_ai_team_collab_org{suffix}").read_text(encoding="utf-8")
+    stage_start = "DROP CONSTRAINT" if postgres else "ADD COLUMN pipeline_stage_v30"
+    added_columns = sql[: sql.index(f"ALTER TABLE bot_groups {stage_start}")]
+    for statement in _split_pg_sql(added_columns):
+        table, definition = statement.removeprefix("ALTER TABLE ").split(" ADD COLUMN ", 1)
+        column, column_type = definition.removeprefix("IF NOT EXISTS ").split(maxsplit=1)
+        _ensure_column(db, table, column, column_type)
+    columns = _table_columns(db, "bot_groups")
+    author_source = (
+        "COALESCE(reviewed_by, 1)"
+        if "reviewed_by" in _table_columns(db, "team_experiences")
+        else "1"
+    )
+    with db.transaction() as conn:
+        if postgres:
+            conn.execute(
+                "ALTER TABLE bot_groups DROP CONSTRAINT IF EXISTS bot_groups_pipeline_stage_check"
+            )
+        else:
+            row = conn.execute(
+                "SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'bot_groups'"
+            ).fetchone()
+            if row and re.search(r"CHECK\s*\(\s*pipeline_stage\b", row["sql"], re.IGNORECASE):
+                conn.execute("ALTER TABLE bot_groups ADD COLUMN pipeline_stage_v30 TEXT")
+                conn.execute("UPDATE bot_groups SET pipeline_stage_v30 = pipeline_stage")
+                _drop_column(db, "bot_groups", "pipeline_stage", conn=conn)
+                conn.execute(
+                    "ALTER TABLE bot_groups ADD COLUMN pipeline_stage TEXT NOT NULL DEFAULT 'planning'"
+                )
+                conn.execute("UPDATE bot_groups SET pipeline_stage = pipeline_stage_v30")
+                _drop_column(db, "bot_groups", "pipeline_stage_v30", conn=conn)
+        conn.execute(
+            "UPDATE bot_groups SET creator_user_id = user_id WHERE creator_user_id IS NULL"
+        )
+        conn.execute(
+            "UPDATE bot_groups SET approver_user_id = user_id WHERE approver_user_id IS NULL"
+        )
+        conn.execute(
+            f"UPDATE team_experiences SET author_user_id = {author_source} WHERE author_user_id IS NULL"
+        )
+        reason = (
+            "COALESCE(NULLIF(halt_reason, ''), error_message)"
+            if "halt_reason" in columns
+            else "error_message"
+        )
+        conn.execute(
+            f"UPDATE bot_groups SET pipeline_stage = 'error', error_message = {reason} WHERE pipeline_stage = 'halted'"
+        )
+        table_sql = sql[sql.index("CREATE TABLE") : sql.index("UPDATE _schema_version")]
+        for statement in _split_pg_sql(table_sql):
+            conn.execute(statement)
+    for column in ("budget_limit_cents", "budget_used_cents", "max_revisions", "halt_reason"):
+        _drop_column(db, "bot_groups", column)
 
 
 _NAV_PAGE_PERMISSIONS = ("experts", "tasks", "token_usage")
@@ -2833,6 +2920,11 @@ def run_migrations(db: DatabasePool) -> None:
                 else:
                     conn.execute("UPDATE _schema_version SET version = ?", (version,))
             continue
+        if version == 31 and db.dialect in ("postgres", "postgresql"):
+            _ensure_ai_team_collab_org_schema(db)
+            with db.connect() as conn:
+                conn.execute("UPDATE _schema_version SET version = ?", (version,))
+            continue
         if db.dialect == "postgresql":
             sql = path.read_text(encoding="utf-8")
             with db.connect() as conn, conn.transaction():
@@ -2904,6 +2996,8 @@ def run_migrations(db: DatabasePool) -> None:
     _ensure_ai_team_org_schema(db)
     _ensure_ai_team_fusion_schema(db)
     _ensure_ai_team_lifecycle_schema(db)
+    _ensure_ai_team_isolation_schema(db)
+    _ensure_ai_team_collab_org_schema(db)
     _grant_default_nav_permissions(db)
     _grant_personalization_tab_permissions(db)
     _grant_bridge_permission(db)

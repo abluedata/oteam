@@ -750,10 +750,9 @@
   },
   "nav": {
     "octopBot": "Oteam Bot",
-    "octopBotBoard": "Organization Board",
+    "octopBotBoard": "Team Tasks",
     "octopBotMyAi": "My AI",
-    "octopBotTeam": "Team Dialogue",
-    "octopBotExp": "Team Experiences",
+    "octopBotExp": "Team Rules",
     "chat": "Conversation",
     "common": "Common",
     "control": "Control",

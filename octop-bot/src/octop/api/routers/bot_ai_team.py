@@ -13,13 +13,17 @@ from pydantic import BaseModel, Field
 
 from octop.api.deps import current_user, get_server, require_admin
 from octop.infra.bot_groups.ai_team_domain import (
-    approve_deliverable_version,
+    approve_deliverable_version_async,
     archive_task,
     attach_citation_to_group,
+    change_task_execution,
     confirm_project_requirement,
     create_deliverable_version,
+    create_human_request,
     create_my_ai_thread,
     create_task_and_run_pipeline_async,
+    create_team_experience,
+    delete_task,
     disable_experience,
     get_citation_provenance,
     get_llm_config,
@@ -33,21 +37,30 @@ from octop.infra.bot_groups.ai_team_domain import (
     list_team_public_threads,
     list_team_requirements,
     list_team_tasks,
+    manage_requirement_ref,
+    manage_task_collaborator,
     post_my_ai_message,
     post_task_message_async,
+    promote_my_ai_rule,
     publish_experience,
     reject_deliverable_version_async,
+    reply_human_request_async,
     reset_demo_data,
-    resume_halted_task_async,
+    resolve_task_conflict_async,
+    retry_failed_task_async,
     save_llm_config,
+    set_task_approver,
     set_thread_visibility,
+    sync_task_requirement_async,
     task_event_hub,
     test_llm_connection,
     update_or_revoke_requirement,
     update_task_settings,
+    update_team_member_duties,
 )
 from octop.infra.errors import ErrorCode, OctopError
 from octop.infra.users.identity import User
+from octop.infra.utils.locale import Locale
 
 router = APIRouter(prefix="/ai-team", tags=["octop-bot-ai-team"])
 
@@ -70,23 +83,20 @@ class MyAiMessageInput(BaseModel):
 
 
 class CreateTaskInput(BaseModel):
-    name: str = Field(min_length=1, max_length=200)
+    name: str = Field(default="", max_length=200)
     project_id: str = Field(default="default", min_length=1, max_length=120)
     goal: str = Field(default="", max_length=4000)
     input_doc_name: str = Field(default="任务输入资料.md", max_length=200)
     input_content: str = Field(default="", max_length=20000)
     acceptance_criteria: str = Field(default="", max_length=4000)
-    budget_limit_cents: int = Field(default=2500, ge=500, le=100000)
+    approver_user_id: int | None = Field(default=None, ge=1)
     team_id: str | None = Field(default=None, max_length=120)
     member_agent_ids: list[str] | None = Field(default=None, max_length=16)
-    async_run: bool = False
 
 
 class TaskSettingsPatchInput(BaseModel):
     name: str | None = Field(default=None, min_length=1, max_length=200)
     project_id: str | None = Field(default=None, min_length=1, max_length=120)
-    budget_limit_cents: int | None = Field(default=None, ge=500, le=100000)
-    max_revisions: int | None = Field(default=None, ge=1, le=10)
     member_agent_ids: list[str] | None = Field(default=None, max_length=16)
 
 
@@ -111,14 +121,14 @@ class ConfirmRequirementInput(BaseModel):
 
 
 class RequirementUpdateInput(BaseModel):
+    title: str | None = Field(default=None, max_length=200)
     statement: str | None = Field(default=None, max_length=4000)
     revoke: bool = False
+    enable: bool = False
 
 
 class DeliverableRejectInput(BaseModel):
     comment: str = Field(min_length=1, max_length=4000)
-    auto_revise: bool = True
-    async_run: bool = False
 
 
 class DeliverableCreateInput(BaseModel):
@@ -126,7 +136,6 @@ class DeliverableCreateInput(BaseModel):
     content_md: str = Field(min_length=1)
     page_summary: str = ""
     input_doc_name: str = "任务输入资料.md"
-    cost_cents_delta: int = 0
 
 
 class ExperiencePublishInput(BaseModel):
@@ -148,12 +157,74 @@ class TaskArchiveInput(BaseModel):
     archived: bool = True
 
 
-class TaskResumeInput(BaseModel):
-    async_run: bool = True
+class DeliverableApproveInput(BaseModel):
+    confirmed_high_risk: bool = False
+
+
+class CollaboratorInput(BaseModel):
+    action: Literal["add", "remove", "confirm"]
+    user_id: int | None = Field(default=None, ge=1)
+    focus: str | None = Field(default=None, max_length=4000)
+
+
+class ApproverInput(BaseModel):
+    approver_user_id: int = Field(ge=1)
+
+
+class ConflictDecisionInput(BaseModel):
+    chosen_option: str = Field(min_length=1, max_length=4000)
+
+
+class RequirementReferenceInput(BaseModel):
+    req_id: str = Field(min_length=1, max_length=200)
+
+
+class RequirementActionInput(RequirementReferenceInput):
+    action: Literal["attach", "detach"]
+
+
+class HumanRequestInput(BaseModel):
+    group_id: str = Field(min_length=1, max_length=200)
+    target_user_id: int = Field(ge=1)
+    question: str = Field(min_length=1, max_length=4000)
+    context: str = Field(default="", max_length=4000)
+    options: list[str] = Field(default_factory=list, max_length=12)
+
+
+class HumanReplyInput(BaseModel):
+    answer: str = Field(min_length=1, max_length=4000)
+    save_as_rule: bool = True
+
+
+class PromoteRuleInput(BaseModel):
+    title: str | None = Field(default=None, max_length=200)
+    statement: str = Field(min_length=1, max_length=4000)
+    thread_id: str | None = None
+    msg_pk: int | None = Field(default=None, ge=1)
+    project_id: str | None = Field(default=None, max_length=120)
+    team_id: str | None = Field(default=None, max_length=120)
+
+
+class DirectExperienceInput(BaseModel):
+    title: str = Field(min_length=1, max_length=200)
+    statement: str = Field(min_length=1, max_length=4000)
+    project_id: str | None = Field(default=None, max_length=120)
+    source_group_id: str | None = None
+    team_id: str | None = Field(default=None, max_length=120)
+
+
+class TeamMemberDutiesInput(BaseModel):
+    role_title: str = Field(max_length=120)
+    responsibility: str = Field(max_length=4000)
+
+
+class _AiTeamBadRequest(OctopError):
+    def localized_message(self, locale: str | Locale, **kwargs: object) -> str:
+        return self.message
 
 
 def _bad_request(exc: ValueError) -> OctopError:
-    return OctopError(ErrorCode.SLASH_BAD_ARGS, str(exc), status=400)
+    return _AiTeamBadRequest(ErrorCode.SLASH_BAD_ARGS, str(exc), status=400)
 
 
 @router.get("/overview", summary="Load the Intelligent Organization workspace state")
@@ -268,7 +339,9 @@ def experiences(
     )
 
 
-@router.get("/requirements", summary="List confirmed project requirements scoped to the caller's team")
+@router.get(
+    "/requirements", summary="List confirmed project requirements scoped to the caller's team"
+)
 def requirements(
     team_id: str | None = Query(default=None),
     project_id: str | None = Query(default=None),
@@ -341,7 +414,9 @@ def put_llm(
     )
 
 
-@router.post("/llm-config/test", summary="Test configured OpenAI-compatible LLM connectivity (admin)")
+@router.post(
+    "/llm-config/test", summary="Test configured OpenAI-compatible LLM connectivity (admin)"
+)
 async def test_llm(
     body: LlmConfigInput | None = None,
     _: User = Depends(require_admin()),
@@ -372,10 +447,9 @@ async def create_task(
             input_doc_name=body.input_doc_name,
             input_content=body.input_content,
             acceptance_criteria=body.acceptance_criteria,
-            budget_limit_cents=body.budget_limit_cents,
+            approver_user_id=body.approver_user_id,
             team_id=body.team_id,
             member_agent_ids=body.member_agent_ids,
-            async_run=body.async_run,
             runtime=getattr(server, "app_runtime", None),
             caller_user=user,
         )
@@ -467,7 +541,9 @@ def get_public_threads(
     )
 
 
-@router.get("/citations/{msg_pk}/context", summary="Read citation provenance context for the 520px drawer")
+@router.get(
+    "/citations/{msg_pk}/context", summary="Read citation provenance context for the 520px drawer"
+)
 def citation_context(
     msg_pk: int,
     user: User = Depends(current_user),
@@ -480,7 +556,9 @@ def citation_context(
     )
 
 
-@router.post("/requirements", summary="Confirm a public conversation message as a project requirement")
+@router.post(
+    "/requirements", summary="Confirm a public conversation message as a project requirement"
+)
 def create_requirement(
     body: ConfirmRequirementInput,
     user: User = Depends(current_user),
@@ -511,13 +589,18 @@ def patch_requirement(
     user: User = Depends(current_user),
     server: Any = Depends(get_server),
 ) -> dict[str, Any]:
-    return update_or_revoke_requirement(
-        server.services.db,
-        caller_user_id=user.id,
-        req_id=req_id,
-        new_statement=body.statement,
-        revoke=body.revoke,
-    )
+    try:
+        return update_or_revoke_requirement(
+            server.services.db,
+            caller_user_id=user.id,
+            req_id=req_id,
+            new_statement=body.statement,
+            title=body.title,
+            revoke=body.revoke,
+            enable=body.enable,
+        )
+    except ValueError as exc:
+        raise _bad_request(exc) from exc
 
 
 @router.patch("/groups/{group_id}", summary="Update a deliverable task's settings and custom roles")
@@ -533,13 +616,13 @@ def patch_task_settings(
         group_id=group_id,
         name=body.name,
         project_id=body.project_id,
-        budget_limit_cents=body.budget_limit_cents,
-        max_revisions=body.max_revisions,
         member_agent_ids=body.member_agent_ids,
     )
 
 
-@router.post("/groups/{group_id}/messages", summary="Post a human message into a task collaboration stream")
+@router.post(
+    "/groups/{group_id}/messages", summary="Post a human message into a task collaboration stream"
+)
 async def send_task_message(
     group_id: str,
     body: TaskMessageInput,
@@ -561,7 +644,9 @@ async def send_task_message(
         raise _bad_request(exc) from exc
 
 
-@router.post("/groups/{group_id}/citations", summary="Attach a same-team public message as a task citation")
+@router.post(
+    "/groups/{group_id}/citations", summary="Attach a same-team public message as a task citation"
+)
 def attach_citation(
     group_id: str,
     body: AttachCitationInput,
@@ -576,7 +661,10 @@ def attach_citation(
     )
 
 
-@router.post("/groups/{group_id}/deliverables", summary="Create a new deliverable version (invalidates old approvals)")
+@router.post(
+    "/groups/{group_id}/deliverables",
+    summary="Create a new deliverable version (invalidates old approvals)",
+)
 def create_deliverable(
     group_id: str,
     body: DeliverableCreateInput,
@@ -590,30 +678,37 @@ def create_deliverable(
         content_md=body.content_md,
         page_summary=body.page_summary,
         input_doc_name=body.input_doc_name,
-        cost_cents_delta=body.cost_cents_delta,
         caller_user_id=user.id,
     )
 
 
-@router.post("/groups/{group_id}/deliverables/{version}/approve", summary="Human-only approval of a specific deliverable version")
-def approve_deliverable(
+@router.post(
+    "/groups/{group_id}/deliverables/{version}/approve",
+    summary="Human-only approval of a specific deliverable version",
+)
+async def approve_deliverable(
     group_id: str,
     version: int,
+    body: DeliverableApproveInput | None = None,
     user: User = Depends(current_user),
     server: Any = Depends(get_server),
 ) -> dict[str, Any]:
     try:
-        return approve_deliverable_version(
+        return await approve_deliverable_version_async(
             server.services.db,
             caller_user_id=user.id,
             group_id=group_id,
             version=version,
+            confirmed_high_risk=bool(body and body.confirmed_high_risk),
         )
     except ValueError as exc:
         raise _bad_request(exc) from exc
 
 
-@router.post("/groups/{group_id}/deliverables/{version}/reject", summary="Reject deliverable version and trigger bounded auto-revision")
+@router.post(
+    "/groups/{group_id}/deliverables/{version}/reject",
+    summary="Submit deliverable feedback and schedule revision",
+)
 async def reject_deliverable(
     group_id: str,
     version: int,
@@ -621,17 +716,13 @@ async def reject_deliverable(
     user: User = Depends(current_user),
     server: Any = Depends(get_server),
 ) -> dict[str, Any]:
-    name = getattr(user, "display_name", None) or user.username or "成员"
     try:
         return await reject_deliverable_version_async(
             server.services.db,
             caller_user_id=user.id,
-            caller_name=name,
             group_id=group_id,
             version=version,
             comment=body.comment,
-            auto_revise=body.auto_revise,
-            async_run=body.async_run,
             runtime=getattr(server, "app_runtime", None),
             caller_user=user,
         )
@@ -639,7 +730,9 @@ async def reject_deliverable(
         raise _bad_request(exc) from exc
 
 
-@router.post("/experiences/{exp_id}/publish", summary="Audit and publish a candidate team experience")
+@router.post(
+    "/experiences/{exp_id}/publish", summary="Audit and publish a candidate team experience"
+)
 def publish_team_experience(
     exp_id: str,
     body: ExperiencePublishInput,
@@ -674,19 +767,17 @@ def archive_team_task(
     )
 
 
-@router.post("/tasks/{group_id}/resume", summary="Resume a halted deliverable task pipeline")
-async def resume_team_task(
+@router.post("/tasks/{group_id}/retry", summary="Retry a failed task pipeline")
+async def retry_team_task(
     group_id: str,
-    body: TaskResumeInput | None = None,
     user: User = Depends(current_user),
     server: Any = Depends(get_server),
 ) -> dict[str, Any]:
     try:
-        return await resume_halted_task_async(
+        return await retry_failed_task_async(
             server.services.db,
             caller_user_id=user.id,
             group_id=group_id,
-            async_run=body.async_run if body else True,
             runtime=getattr(server, "app_runtime", None),
             caller_user=user,
         )
@@ -694,7 +785,9 @@ async def resume_team_task(
         raise _bad_request(exc) from exc
 
 
-@router.post("/experiences/{exp_id}/disable", summary="Disable a team experience from future task matching")
+@router.post(
+    "/experiences/{exp_id}/disable", summary="Disable a team experience from future task matching"
+)
 def disable_team_experience(
     exp_id: str,
     user: User = Depends(current_user),
@@ -705,3 +798,272 @@ def disable_team_experience(
         caller_user_id=user.id,
         exp_id=exp_id,
     )
+
+
+@router.post("/tasks/{group_id}/collaborators")
+def task_collaborator(
+    group_id: str,
+    body: CollaboratorInput,
+    user: User = Depends(current_user),
+    server: Any = Depends(get_server),
+) -> dict[str, Any]:
+    try:
+        return manage_task_collaborator(
+            server.services.db,
+            caller_user_id=user.id,
+            group_id=group_id,
+            action=body.action,
+            user_id=body.user_id,
+            focus=body.focus,
+        )
+    except ValueError as exc:
+        raise _bad_request(exc) from exc
+
+
+@router.post("/tasks/{group_id}/set-approver")
+def task_approver(
+    group_id: str,
+    body: ApproverInput,
+    user: User = Depends(current_user),
+    server: Any = Depends(get_server),
+) -> dict[str, Any]:
+    try:
+        return set_task_approver(
+            server.services.db,
+            caller_user_id=user.id,
+            group_id=group_id,
+            approver_user_id=body.approver_user_id,
+        )
+    except ValueError as exc:
+        raise _bad_request(exc) from exc
+
+
+@router.post("/tasks/{group_id}/conflict/resolve")
+async def task_conflict_decision(
+    group_id: str,
+    body: ConflictDecisionInput,
+    user: User = Depends(current_user),
+    server: Any = Depends(get_server),
+) -> dict[str, Any]:
+    try:
+        return await resolve_task_conflict_async(
+            server.services.db,
+            caller_user_id=user.id,
+            group_id=group_id,
+            chosen_option=body.chosen_option,
+            runtime=getattr(server, "app_runtime", None),
+            caller_user=user,
+        )
+    except ValueError as exc:
+        raise _bad_request(exc) from exc
+
+
+@router.post("/tasks/{group_id}/sync-requirement")
+async def task_requirement_sync(
+    group_id: str,
+    body: RequirementReferenceInput,
+    user: User = Depends(current_user),
+    server: Any = Depends(get_server),
+) -> dict[str, Any]:
+    try:
+        return await sync_task_requirement_async(
+            server.services.db,
+            caller_user_id=user.id,
+            group_id=group_id,
+            req_id=body.req_id,
+            runtime=getattr(server, "app_runtime", None),
+            caller_user=user,
+        )
+    except ValueError as exc:
+        raise _bad_request(exc) from exc
+
+
+@router.post("/tasks/{group_id}/requirement-refs")
+def task_requirement_ref(
+    group_id: str,
+    body: RequirementActionInput,
+    user: User = Depends(current_user),
+    server: Any = Depends(get_server),
+) -> dict[str, Any]:
+    try:
+        return manage_requirement_ref(
+            server.services.db,
+            caller_user_id=user.id,
+            group_id=group_id,
+            req_id=body.req_id,
+            action=body.action,
+        )
+    except ValueError as exc:
+        raise _bad_request(exc) from exc
+
+
+@router.post("/human-requests")
+def post_human_request(
+    body: HumanRequestInput,
+    user: User = Depends(current_user),
+    server: Any = Depends(get_server),
+) -> dict[str, Any]:
+    try:
+        return create_human_request(
+            server.services.db,
+            caller_user_id=user.id,
+            group_id=body.group_id,
+            target_user_id=body.target_user_id,
+            question=body.question,
+            context=body.context,
+            options=body.options,
+        )
+    except ValueError as exc:
+        raise _bad_request(exc) from exc
+
+
+@router.post("/human-requests/{request_id}/reply")
+async def reply_human_request(
+    request_id: str,
+    body: HumanReplyInput,
+    user: User = Depends(current_user),
+    server: Any = Depends(get_server),
+) -> dict[str, Any]:
+    try:
+        return await reply_human_request_async(
+            server.services.db,
+            caller_user_id=user.id,
+            request_id=request_id,
+            answer=body.answer,
+            save_as_rule=body.save_as_rule,
+            runtime=getattr(server, "app_runtime", None),
+            caller_user=user,
+        )
+    except ValueError as exc:
+        raise _bad_request(exc) from exc
+
+
+@router.post("/my-ai/promote-rule")
+def promote_rule(
+    body: PromoteRuleInput,
+    user: User = Depends(current_user),
+    server: Any = Depends(get_server),
+) -> dict[str, Any]:
+    try:
+        return promote_my_ai_rule(
+            server.services.db,
+            caller_user_id=user.id,
+            title=body.title,
+            statement=body.statement,
+            thread_id=body.thread_id,
+            msg_pk=body.msg_pk,
+            project_id=body.project_id,
+            team_id=body.team_id,
+        )
+    except ValueError as exc:
+        raise _bad_request(exc) from exc
+
+
+@router.post("/experiences")
+def post_team_experience(
+    body: DirectExperienceInput,
+    user: User = Depends(current_user),
+    server: Any = Depends(get_server),
+) -> dict[str, Any]:
+    try:
+        return create_team_experience(
+            server.services.db,
+            caller_user_id=user.id,
+            title=body.title,
+            statement=body.statement,
+            project_id=body.project_id,
+            source_group_id=body.source_group_id,
+            team_id=body.team_id,
+        )
+    except ValueError as exc:
+        raise _bad_request(exc) from exc
+
+
+@router.patch("/teams/{team_id}/members/{member_user_id}")
+def patch_team_member_duties(
+    team_id: str,
+    member_user_id: int,
+    body: TeamMemberDutiesInput,
+    user: User = Depends(current_user),
+    server: Any = Depends(get_server),
+) -> dict[str, Any]:
+    try:
+        return update_team_member_duties(
+            server.services.db,
+            caller_user_id=user.id,
+            team_id=team_id,
+            member_user_id=member_user_id,
+            role_title=body.role_title,
+            responsibility=body.responsibility,
+        )
+    except ValueError as exc:
+        raise _bad_request(exc) from exc
+
+
+@router.delete("/tasks/{group_id}")
+def remove_task(
+    group_id: str,
+    user: User = Depends(current_user),
+    server: Any = Depends(get_server),
+) -> dict[str, Any]:
+    try:
+        return delete_task(
+            server.services.db,
+            caller_user_id=user.id,
+            group_id=group_id,
+        )
+    except ValueError as exc:
+        raise _bad_request(exc) from exc
+
+
+async def _task_execution(
+    group_id: str,
+    action: Literal["start-now", "cancel", "stop", "rollback"],
+    user: User,
+    server: Any,
+) -> dict[str, Any]:
+    try:
+        return await change_task_execution(
+            server.services.db,
+            caller_user_id=user.id,
+            group_id=group_id,
+            action=action,
+        )
+    except ValueError as exc:
+        raise _bad_request(exc) from exc
+
+
+@router.post("/tasks/{group_id}/execution/start-now")
+async def start_task_execution(
+    group_id: str,
+    user: User = Depends(current_user),
+    server: Any = Depends(get_server),
+) -> dict[str, Any]:
+    return await _task_execution(group_id, "start-now", user, server)
+
+
+@router.post("/tasks/{group_id}/execution/cancel")
+async def cancel_task_execution(
+    group_id: str,
+    user: User = Depends(current_user),
+    server: Any = Depends(get_server),
+) -> dict[str, Any]:
+    return await _task_execution(group_id, "cancel", user, server)
+
+
+@router.post("/tasks/{group_id}/execution/stop")
+async def stop_task_execution(
+    group_id: str,
+    user: User = Depends(current_user),
+    server: Any = Depends(get_server),
+) -> dict[str, Any]:
+    return await _task_execution(group_id, "stop", user, server)
+
+
+@router.post("/tasks/{group_id}/execution/rollback")
+async def rollback_task_execution(
+    group_id: str,
+    user: User = Depends(current_user),
+    server: Any = Depends(get_server),
+) -> dict[str, Any]:
+    return await _task_execution(group_id, "rollback", user, server)

@@ -57,7 +57,6 @@ export const pathToKey: Record<string, string> = {
   "/chat": "chat",
   "/octop-bot": "octop-bot",
   "/octop-bot/my-ai": "octop-bot-myai",
-  "/octop-bot/team-dialogue": "octop-bot-team",
   "/octop-bot/experiences": "octop-bot-exp",
   // Common
   "/experts": "experts",
@@ -117,7 +116,6 @@ export const FULLSCREEN_PATHS = new Set([
   "/chat",
   "/octop-bot",
   "/octop-bot/my-ai",
-  "/octop-bot/team-dialogue",
   "/octop-bot/experiences",
   "/octop-bot/cloud",
   "/octop-bot/guide",
@@ -172,7 +170,10 @@ export const routeConfigs: RouteConfig[] = [
 
   { path: "/octop-bot", element: <OctopBotPage /> },
   { path: "/octop-bot/my-ai", element: <OctopBotPage /> },
-  { path: "/octop-bot/team-dialogue", element: <OctopBotPage /> },
+  {
+    path: "/octop-bot/team-dialogue",
+    element: <RedirectPreserveSearch to="/octop-bot/experiences" />,
+  },
   { path: "/octop-bot/experiences", element: <OctopBotPage /> },
   { path: "/octop-bot/cloud", element: <CloudWorkspacePage /> },
   { path: "/octop-bot/guide", element: <BotGettingStartedPage /> },

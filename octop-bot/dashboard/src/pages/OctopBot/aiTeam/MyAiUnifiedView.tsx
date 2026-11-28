@@ -1,6 +1,6 @@
-import { Button, Input, Select, Space, Tag } from "antd";
-import { Plus } from "lucide-react";
 import { useState } from "react";
+import { Button, Select } from "antd";
+import { Check, Plus, Shield } from "lucide-react";
 import {
   aiTeamApi,
   type AiTeamMyAiThread,
@@ -8,14 +8,14 @@ import {
   type WorkspaceBot,
 } from "../../../api/modules/octopBot";
 import type { EmbeddedMessageSlotMeta } from "../../Chat/ChatRouteContext";
-import { detectConstraintHint } from "../aiTeamUtils";
 import type { ToastFn } from "../TeamAndRoleModals";
+import { HumanAvatar } from "./TaskBoardView";
 import styles from "../AiTeamWorkspace.module.less";
 
 export interface ReqModalTargetPayload {
   mode: "confirm" | "edit";
-  thread_id: string;
-  msg_pk: number;
+  thread_id?: string;
+  msg_pk?: number;
   project_id: string;
   req_id?: string;
   title: string;
@@ -25,6 +25,7 @@ export interface ReqModalTargetPayload {
 export interface MyAiUnifiedViewProps {
   standalone: boolean;
   activeTeamId: string | null;
+  currentUserId?: number;
   currentUserName: string;
   selectedBot?: WorkspaceBot | null;
   selectedThreadId?: string;
@@ -37,13 +38,14 @@ export interface MyAiUnifiedViewProps {
   threads: AiTeamMyAiThread[];
   activeThread: AiTeamMyAiThread | null;
   requirements: AiTeamRequirement[];
-  nativeThreadProjectId: string;
-  nativeThreadPublic: boolean;
-  onChangeNativeProjectId: (val: string) => void;
-  onToggleNativeVisibility: (isPublic: boolean) => void;
   onSelectThreadId: (tid: string) => void;
   onOpenCreateFreeGroup: () => void;
-  onOpenReqModal: (target: ReqModalTargetPayload) => void;
+  onPromoteRule: (payload: {
+    statement: string;
+    thread_id?: string;
+    msg_pk?: number;
+  }) => Promise<void>;
+  onTurnIntoTask: (promptText: string) => void;
   onReloadBundle: () => Promise<unknown>;
   toast: ToastFn;
 }
@@ -51,6 +53,7 @@ export interface MyAiUnifiedViewProps {
 export function MyAiUnifiedView({
   standalone,
   activeTeamId,
+  currentUserId,
   currentUserName,
   selectedBot,
   selectedThreadId,
@@ -59,18 +62,17 @@ export function MyAiUnifiedView({
   threads,
   activeThread,
   requirements,
-  nativeThreadProjectId,
-  nativeThreadPublic,
-  onChangeNativeProjectId,
-  onToggleNativeVisibility,
   onSelectThreadId,
   onOpenCreateFreeGroup,
-  onOpenReqModal,
+  onPromoteRule,
+  onTurnIntoTask,
   onReloadBundle,
   toast,
 }: MyAiUnifiedViewProps) {
   const [draft, setDraft] = useState("");
   const [sending, setSending] = useState(false);
+  const [promotingKey, setPromotingKey] = useState<string | null>(null);
+  const [localSavedKeys, setLocalSavedKeys] = useState<Set<string>>(new Set());
 
   const hasNativeChat = Boolean(renderNativeBotChat && nativeBotDirectory);
 
@@ -81,7 +83,7 @@ export function MyAiUnifiedView({
       .postMyAiMessage(activeThread.thread_id, draft.trim())
       .then((res) => {
         if (res.llm_error) {
-          toast(`模型调用失败已降级：${res.llm_error}`, "warn");
+          toast(res.llm_error, "error");
         }
         setDraft("");
         return onReloadBundle();
@@ -92,24 +94,46 @@ export function MyAiUnifiedView({
       .finally(() => setSending(false));
   };
 
+  const handlePromote = async (
+    key: string,
+    statement: string,
+    threadId?: string,
+    msgPk?: number,
+  ) => {
+    if (promotingKey) return;
+    setPromotingKey(key);
+    try {
+      await onPromoteRule({ statement, thread_id: threadId, msg_pk: msgPk });
+      setLocalSavedKeys((prev) => new Set(prev).add(key));
+    } finally {
+      setPromotingKey(null);
+    }
+  };
+
   return (
     <section className={`${styles.widePane} ${styles.viewEnter}`}>
       <div className={styles.colHeader}>
         <div className={styles.colTitleGroup}>
-          <div className={styles.colTitle}>我的 AI · 专属助手与工作空间</div>
+          <div className={styles.colTitle}>我的 AI · 私密思考工作区</div>
           <div className={styles.colSub}>
-            默认私密对话（保护日常思考），可按项目一键设为团队公开，并将关键约束升格为可溯源项目要求
+            默认仅自己可见 ·
+            聊出结论后可一键记为团队要求，或直接交给团队做成任务
           </div>
         </div>
-        {standalone && (
-          <Button
-            size="small"
-            icon={<Plus size={14} />}
-            onClick={onOpenCreateFreeGroup}
-          >
-            新建自由多 Bot 群
-          </Button>
-        )}
+        <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
+          <span className={`${styles.statusPill} ${styles.pillBlue}`}>
+            私密思考区
+          </span>
+          {standalone && (
+            <Button
+              size="small"
+              icon={<Plus size={14} />}
+              onClick={onOpenCreateFreeGroup}
+            >
+              新建自由群
+            </Button>
+          )}
+        </div>
       </div>
 
       <div className={styles.myAiSplit}>
@@ -138,28 +162,39 @@ export function MyAiUnifiedView({
                 gap: 8,
               }}
             >
-              <Button
-                type="primary"
-                size="small"
-                icon={<Plus size={14} />}
-                data-tour-target="myai-new-thread-btn"
-                onClick={() =>
-                  void aiTeamApi
-                    .createMyAiThread({
-                      title: "新需求梳理",
-                      project_id: "default",
-                      visibility: "private",
-                      team_id: activeTeamId,
-                    })
-                    .then((th) => {
-                      onSelectThreadId(th.thread_id);
-                      toast("已新建私密工作会话", "success");
-                      return onReloadBundle();
-                    })
-                }
+              <div
+                style={{
+                  display: "flex",
+                  alignItems: "center",
+                  justifyContent: "space-between",
+                  padding: "2px 4px 4px",
+                }}
               >
-                新建工作会话
-              </Button>
+                <strong style={{ fontSize: 13 }}>
+                  {currentUserName}的私密会话
+                </strong>
+                <button
+                  type="button"
+                  className={styles.iconChipBtn}
+                  onClick={() =>
+                    void aiTeamApi
+                      .createMyAiThread({
+                        title: `新思考会话 ${threads.length + 1}`,
+                        project_id: "default",
+                        visibility: "private",
+                        team_id: activeTeamId,
+                      })
+                      .then((th) => {
+                        onSelectThreadId(th.thread_id);
+                        toast("已新建私密会话", "success");
+                        return onReloadBundle();
+                      })
+                  }
+                >
+                  <Plus size={13} />
+                  <span>新建</span>
+                </button>
+              </div>
               {threads.map((th) => {
                 const active = activeThread?.thread_id === th.thread_id;
                 return (
@@ -173,9 +208,6 @@ export function MyAiUnifiedView({
                   >
                     {active && <span className={styles.activeBar} />}
                     <span className={styles.taskName}>{th.title}</span>
-                    <span style={{ fontSize: 12 }}>
-                      {th.visibility === "public" ? "🌐" : "🔒"}
-                    </span>
                   </button>
                 );
               })}
@@ -190,11 +222,11 @@ export function MyAiUnifiedView({
                 size="small"
                 style={{ flex: 1, minWidth: 0 }}
                 value={activeThread?.thread_id}
-                placeholder="选择工作会话"
+                placeholder="选择私密会话"
                 onChange={(tid) => onSelectThreadId(tid)}
                 options={threads.map((th) => ({
                   value: th.thread_id,
-                  label: `${th.visibility === "public" ? "🌐" : "🔒"} ${th.title}`,
+                  label: th.title,
                 }))}
               />
               <Button
@@ -204,14 +236,14 @@ export function MyAiUnifiedView({
                 onClick={() =>
                   void aiTeamApi
                     .createMyAiThread({
-                      title: "新需求梳理",
+                      title: `新思考会话 ${threads.length + 1}`,
                       project_id: "default",
                       visibility: "private",
                       team_id: activeTeamId,
                     })
                     .then((th) => {
                       onSelectThreadId(th.thread_id);
-                      toast("已新建私密工作会话", "success");
+                      toast("已新建私密会话", "success");
                       return onReloadBundle();
                     })
                 }
@@ -220,86 +252,75 @@ export function MyAiUnifiedView({
               </Button>
             </div>
           )}
+
           {renderNativeBotChat && selectedBot ? (
             renderNativeBotChat({
               extraHeaderControls: (
-                <Space size={6} style={{ marginRight: 6 }}>
-                  <Input
-                    size="small"
-                    style={{ width: 112 }}
-                    prefix="项目"
-                    value={nativeThreadProjectId}
-                    onChange={(e) => onChangeNativeProjectId(e.target.value)}
-                  />
-                  <Button
-                    size="small"
-                    onClick={() =>
-                      onToggleNativeVisibility(!nativeThreadPublic)
-                    }
-                  >
-                    {nativeThreadPublic ? "🌐 团队公开只读" : "🔒 仅自己可见"}
-                  </Button>
-                </Space>
+                <span
+                  className={`${styles.statusPill} ${styles.pillBlue}`}
+                  style={{ marginRight: 6 }}
+                >
+                  默认仅自己可见
+                </span>
               ),
-              renderMessageBadge: (msg) =>
-                msg.role === "assistant" ? (
-                  <div style={{ padding: "0 16px 2px" }}>
-                    <Tag color="default" style={{ fontSize: 11.5 }}>
-                      AI 建议 · 非约束
-                    </Tag>
-                  </div>
-                ) : null,
+              renderMessageBadge: () => null,
               renderMessageFooter: (msg) => {
-                if (msg.role !== "user" || !msg.msgPk || !selectedThreadId) {
+                if (!msg.content.trim()) {
                   return null;
                 }
-                const req = requirements.find(
-                  (r) => r.source_msg_pk === msg.msgPk,
-                );
-                const hasHint = !req && detectConstraintHint(msg.content);
+                const key = `native:${msg.msgPk ?? msg.content.slice(0, 24)}`;
+                const req = msg.msgPk
+                  ? requirements.find((r) => r.source_msg_pk === msg.msgPk)
+                  : requirements.find(
+                      (r) =>
+                        r.statement.trim() === msg.content.trim() &&
+                        r.status === "active",
+                    );
+                const isSaved = Boolean(req) || localSavedKeys.has(key);
                 return (
                   <div
                     style={{
-                      padding: "2px 16px 6px",
+                      padding: "4px 16px 6px",
                       display: "flex",
                       justifyContent: "flex-end",
                       alignItems: "center",
                       gap: 8,
+                      flexWrap: "wrap",
                     }}
                   >
-                    {req && (
-                      <Tag color={req.status === "revoked" ? "red" : "green"}>
-                        已确认项目要求 {req.req_id} v{req.version}
-                      </Tag>
+                    {isSaved ? (
+                      <span
+                        className={`${styles.bridgePill} ${styles.bridgePillSaved}`}
+                      >
+                        <Check size={12} />
+                        <span>已记为团队要求</span>
+                      </span>
+                    ) : (
+                      <button
+                        type="button"
+                        disabled={promotingKey === key}
+                        className={styles.bridgePill}
+                        onClick={() =>
+                          void handlePromote(
+                            key,
+                            msg.content,
+                            selectedThreadId,
+                            msg.msgPk,
+                          )
+                        }
+                      >
+                        <Shield size={12} />
+                        <span>记为团队要求</span>
+                      </button>
                     )}
-                    {hasHint && (
-                      <Tag color="blue" style={{ marginInlineEnd: 0 }}>
-                        ✦ 识别到潜在约束
-                      </Tag>
-                    )}
-                    <Button
-                      size="small"
-                      type="link"
-                      data-tour-target="confirm-req-btn"
-                      onClick={() =>
-                        onOpenReqModal({
-                          mode: req ? "edit" : "confirm",
-                          thread_id: selectedThreadId,
-                          msg_pk: msg.msgPk!,
-                          project_id: nativeThreadProjectId || "default",
-                          req_id: req?.req_id,
-                          title:
-                            req?.title || msg.content.slice(0, 28) || "项目要求",
-                          statement: req?.statement || msg.content,
-                        })
-                      }
+                    <button
+                      type="button"
+                      className={styles.bridgePill}
+                      onClick={() => onTurnIntoTask(msg.content)}
                     >
-                      {req
-                        ? "修订 / 撤回要求"
-                        : hasHint
-                        ? "✓ 一键确认为项目要求"
-                        : "✓ 确认为项目要求"}
-                    </Button>
+                      <Plus size={12} />
+                      <span>交给团队做成任务</span>
+                    </button>
                   </div>
                 );
               },
@@ -307,109 +328,116 @@ export function MyAiUnifiedView({
           ) : activeThread ? (
             <>
               <div className={styles.colHeader}>
-                <div className={styles.colTitleGroup}>
-                  <div className={styles.colTitle}>{activeThread.title}</div>
-                  <div className={styles.colSub}>
-                    项目：{activeThread.project_id} ·{" "}
-                    {activeThread.visibility === "public"
-                      ? "🌐 团队公开只读（同团队任务 AI 可溯源引用）"
-                      : "🔒 仅自己可见（私密隔离）"}
+                <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
+                  <HumanAvatar
+                    userId={currentUserId}
+                    name={currentUserName}
+                    size="md"
+                  />
+                  <div>
+                    <div style={{ fontSize: 15, fontWeight: 700 }}>
+                      {activeThread.title}
+                    </div>
+                    <div style={{ fontSize: 12, color: "var(--text-muted)" }}>
+                      默认仅自己可见 · 聊出结论后可一键记为团队要求或发起任务
+                    </div>
                   </div>
                 </div>
-                <Button
-                  size="small"
-                  onClick={() =>
-                    void aiTeamApi
-                      .patchThreadVisibility(activeThread.thread_id, {
-                        visibility:
-                          activeThread.visibility === "public"
-                            ? "private"
-                            : "public",
-                        project_id: activeThread.project_id,
-                        team_id: activeTeamId,
-                      })
-                      .then(() => {
-                        toast("会话可见性已更新", "success");
-                        return onReloadBundle();
-                      })
-                  }
-                >
-                  {activeThread.visibility === "public"
-                    ? "切换为 🔒 仅自己可见"
-                    : "切换为 🌐 团队公开只读"}
-                </Button>
               </div>
+
               <div className={styles.feed}>
                 {activeThread.messages.map((m) => {
-                  const hasHint =
-                    m.role === "user" &&
-                    !m.requirement_id &&
-                    detectConstraintHint(m.text);
+                  const isMe = m.role === "user";
+                  const key = `th:${m.msg_pk}`;
+                  const matchedReq = requirements.find(
+                    (r) =>
+                      (m.requirement_id && r.req_id === m.requirement_id) ||
+                      (r.source_msg_pk === m.msg_pk && r.status === "active"),
+                  );
+                  const isSaved =
+                    Boolean(m.requirement_id || matchedReq) ||
+                    localSavedKeys.has(key);
+
                   return (
-                    <div key={m.msg_pk} className={`${styles.msgItem} ${styles.msgEnter}`}>
+                    <div
+                      key={m.msg_pk}
+                      className={`${styles.msgItem} ${styles.msgEnter}`}
+                    >
                       <div className={styles.msgMeta}>
-                        <span className={styles.msgSender}>
-                          {m.role === "user" ? currentUserName : "专属助手"}
-                        </span>
-                        {m.is_ai_suggestion && <Tag>AI 建议 · 非约束</Tag>}
-                        {m.requirement_id && (
-                          <Tag
-                            color={
-                              m.requirement_status === "revoked"
-                                ? "red"
-                                : "green"
-                            }
-                          >
-                            已确认项目要求 {m.requirement_id} v
-                            {m.requirement_version || 1}
-                          </Tag>
+                        {isMe ? (
+                          <HumanAvatar
+                            userId={currentUserId}
+                            name={currentUserName}
+                          />
+                        ) : (
+                          <span className={styles.aiBadgeAssistant}>助</span>
                         )}
-                        {hasHint && <Tag color="blue">✦ 识别到潜在约束</Tag>}
-                        <span className={styles.msgTime}>
-                          {m.citation_code} · {m.time_label}
+                        <span className={styles.msgSender}>
+                          {isMe ? currentUserName : "专属助手"}
                         </span>
+                        <span className={styles.msgTime}>{m.time_label}</span>
                       </div>
                       <div
                         className={`${styles.bubble} ${
-                          m.role === "user" ? styles.bubbleHuman : ""
+                          isMe ? styles.bubbleHuman : ""
                         }`}
                       >
                         {m.text}
                       </div>
-                      {m.role === "user" && (
-                        <div>
-                          <Button
-                            size="small"
-                            data-tour-target="confirm-req-btn"
-                            onClick={() =>
-                              onOpenReqModal({
-                                mode: m.requirement_id ? "edit" : "confirm",
-                                thread_id: activeThread.thread_id,
-                                msg_pk: m.msg_pk,
-                                project_id: activeThread.project_id,
-                                req_id: m.requirement_id || undefined,
-                                title: m.text.slice(0, 28),
-                                statement: m.text,
-                              })
-                            }
+                      {m.text.trim() && (
+                        <div
+                          style={{
+                            display: "flex",
+                            gap: 8,
+                            flexWrap: "wrap",
+                            marginTop: 2,
+                          }}
+                        >
+                          {isSaved ? (
+                            <span
+                              className={`${styles.bridgePill} ${styles.bridgePillSaved}`}
+                            >
+                              <Check size={12} />
+                              <span>已记为团队要求</span>
+                            </span>
+                          ) : (
+                            <button
+                              type="button"
+                              disabled={promotingKey === key}
+                              className={styles.bridgePill}
+                              onClick={() =>
+                                void handlePromote(
+                                  key,
+                                  m.text,
+                                  activeThread.thread_id,
+                                  m.msg_pk,
+                                )
+                              }
+                            >
+                              <Shield size={12} />
+                              <span>记为团队要求</span>
+                            </button>
+                          )}
+                          <button
+                            type="button"
+                            className={styles.bridgePill}
+                            onClick={() => onTurnIntoTask(m.text)}
                           >
-                            {m.requirement_id
-                              ? "修订 / 撤回要求"
-                              : hasHint
-                              ? "✓ 一键确认为项目要求"
-                              : "✓ 确认为项目要求"}
-                          </Button>
+                            <Plus size={12} />
+                            <span>交给团队做成任务</span>
+                          </button>
                         </div>
                       )}
                     </div>
                   );
                 })}
               </div>
+
               <div className={styles.composer}>
                 <div className={styles.composerInputRow}>
                   <textarea
                     className={styles.composerTextarea}
-                    placeholder="记录需求背景、与专属助手梳理方案..."
+                    placeholder="和你的助手理一理想法…"
                     value={draft}
                     onChange={(e) => setDraft(e.target.value)}
                     onKeyDown={(e) => {
@@ -430,7 +458,7 @@ export function MyAiUnifiedView({
                     disabled={sending || !draft.trim()}
                     onClick={sendThreadMessage}
                   >
-                    {sending ? "回复中..." : "发送"}
+                    {sending ? "回复中…" : "发送"}
                   </button>
                 </div>
               </div>
@@ -438,7 +466,7 @@ export function MyAiUnifiedView({
           ) : (
             <div style={{ padding: 24 }}>
               <div className={styles.emptyBox}>
-                请从左侧选择一个 Bot 或新建工作会话开始对话。
+                点击左侧「新建」开始私密梳理，聊出结论后可一键记为团队要求。
               </div>
             </div>
           )}

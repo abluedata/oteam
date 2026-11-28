@@ -1,19 +1,21 @@
-"""Comprehensive Route A verification tests for Intelligent Organization (ai-team) on Octop Bot (v27)."""
+"""Intelligent Organization v031 domain behavior, migrations, and model integration."""
 
 from __future__ import annotations
 
+import asyncio
 import io
 import json
 import pathlib
 import tempfile
-import time
 import urllib.error
+from types import SimpleNamespace
 from unittest.mock import patch
 
 import pytest
 
 from octop.infra.bot_groups import ai_team
-from octop.infra.db.migrate import run_migrations
+from octop.infra.bot_groups.ai_team_domain import deliverables
+from octop.infra.db.migrate import _apply_sqlite_migration, _discover, run_migrations
 from octop.infra.db.pool import SqlitePool
 from octop.infra.errors import ErrorCode, OctopError
 
@@ -23,361 +25,15 @@ def _expect_error(fn, expected_status: int | None = None) -> None:
         fn()
     except OctopError as exc:
         if expected_status is not None:
-            assert exc.status == expected_status, f"Expected HTTP {expected_status}, got {exc.status}"
+            assert exc.status == expected_status, (
+                f"Expected HTTP {expected_status}, got {exc.status}"
+            )
         return
     except ValueError:
         if expected_status is None:
             return
         raise
     raise AssertionError("Expected exception was not raised")
-
-
-def run_all_tests() -> None:
-    with tempfile.TemporaryDirectory() as tmp:
-        db_path = pathlib.Path(tmp) / "test_octop_route_a.db"
-        pool = SqlitePool(db_path)
-        try:
-            # 1. Migration & 3-user / 4-task Seeding
-            run_migrations(pool)
-            with pool.connect() as conn:
-                ver = conn.execute("SELECT version FROM _schema_version").fetchone()[0]
-                assert ver >= 28, f"Expected schema version >= 28, got {ver}"
-            bundle = ai_team.ensure_demo_seeded(pool, 1, "小李")
-            same_team_users = {u["username"]: u for u in bundle["users"]}
-            assert {"xiaoli", "xiaozhang_demo"}.issubset(same_team_users.keys())
-            assert "wang_external" not in same_team_users, "Isolated external user must not leak into team member list"
-            users = {u["username"]: u for u in ai_team.list_demo_users(pool)}
-            assert {"xiaoli", "xiaozhang_demo", "wang_external"}.issubset(users.keys())
-            li_id = users["xiaoli"]["id"]
-            zhang_id = users["xiaozhang_demo"]["id"]
-            ext_id = users["wang_external"]["id"]
-            assert len(bundle["tasks"]) == 4
-            assert bundle["group"]["pipeline_stage"] == "awaiting_human"
-            assert bundle["group"]["current_version"] == 2
-            print("[1/14] Migration v28 + 3 users + 4 tasks seeded OK")
-
-            # 2. Citation Provenance Drawer (#M-402)
-            prov_li = ai_team.get_citation_provenance(pool, caller_user_id=li_id, msg_pk=402)
-            assert prov_li["observer_readonly"] is True
-            assert prov_li["requirement"]["req_id"] == "M-402"
-            assert any(
-                m["is_ai_suggestion"] and m["badge"] == "AI 建议 · 非约束"
-                for m in prov_li["context_messages"]
-            )
-            prov_zhang = ai_team.get_citation_provenance(pool, caller_user_id=zhang_id, msg_pk=402)
-            assert prov_zhang["observer_readonly"] is False
-            print("[2/10] Citation provenance drawer & AI non-binding tag verified OK")
-
-            # 3. Bystander Read-Only & Non-Owner Approval Lock (403)
-            _expect_error(
-                lambda: ai_team.confirm_project_requirement(
-                    pool,
-                    caller_user_id=li_id,
-                    caller_name="小李",
-                    thread_id="thread_zhang_customer_a",
-                    msg_pk=402,
-                    title="越权",
-                    statement="越权",
-                ),
-                expected_status=403,
-            )
-            _expect_error(
-                lambda: ai_team.update_or_revoke_requirement(
-                    pool, caller_user_id=li_id, req_id="M-402", new_statement="小李越权改小张要求"
-                ),
-                expected_status=403,
-            )
-            _expect_error(
-                lambda: ai_team.approve_deliverable_version(
-                    pool, caller_user_id=zhang_id, group_id="group_customer_a_spec", version=2
-                ),
-                expected_status=403,
-            )
-            print("[3/10] Bystander & non-owner 403 write locks verified OK")
-
-            # 4. Cross-Team Physical Isolation (王外部 vs 通用 AI 团队)
-            ext_bundle = ai_team.get_workspace_bundle(pool, ext_id)
-            assert len(ext_bundle["tasks"]) == 0
-            assert len(ext_bundle["public_threads"]) == 0
-            assert len(ext_bundle["team_experiences"]) == 0
-            _expect_error(
-                lambda: ai_team.get_citation_provenance(pool, caller_user_id=ext_id, msg_pk=402),
-                expected_status=403,
-            )
-            _expect_error(
-                lambda: ai_team.publish_experience(
-                    pool, caller_user_id=ext_id, caller_name="王外部", exp_id="E-13"
-                ),
-                expected_status=403,
-            )
-            ext_task = ai_team.create_task_and_run_pipeline(
-                pool,
-                caller_user_id=ext_id,
-                name="外部团队独立方案",
-                project_id="customer-a",
-                goal="测试跨团队不泄露经验与公开对话",
-                input_content="外部团队资料正文",
-            )
-            assert len(ext_task["group_citations"]) == 0
-            assert len(ext_task["deliverable_versions"][0]["experiences"]) == 0
-            print("[4/10] Cross-team physical isolation (tasks/dialogues/experiences) verified OK")
-
-            # 5. 我的 AI: create thread, visibility toggle, chat, confirm/revise requirement -> stale alert
-            th = ai_team.create_my_ai_thread(
-                pool,
-                caller_user_id=zhang_id,
-                title="小张 × 专属助手 · 新客户约束",
-                project_id="customer-a",
-                visibility="private",
-            )
-            chat_res = ai_team.post_my_ai_message(
-                pool,
-                caller_user_id=zhang_id,
-                thread_id=th["thread_id"],
-                content="客户额外要求：附录需包含风险评估矩阵。",
-            )
-            user_pk = chat_res["user_message"]["msg_pk"]
-            ai_pk = chat_res["assistant_message"]["msg_pk"]
-            # Private thread invisible to 小李
-            assert all(t["msg_pk"] != user_pk for t in ai_team.list_team_public_threads(pool, caller_user_id=li_id))
-            # Cannot confirm AI suggestion as formal requirement
-            _expect_error(
-                lambda: ai_team.confirm_project_requirement(
-                    pool,
-                    caller_user_id=zhang_id,
-                    caller_name="小张",
-                    thread_id=th["thread_id"],
-                    msg_pk=ai_pk,
-                    title="AI 建议",
-                    statement="不能直接确认 AI 建议",
-                )
-            )
-            # Confirm human message -> auto-sets thread public & searchable by 小李
-            req_new = ai_team.confirm_project_requirement(
-                pool,
-                caller_user_id=zhang_id,
-                caller_name="小张",
-                thread_id=th["thread_id"],
-                msg_pk=user_pk,
-                title="附录风险评估要求",
-                statement="附录需包含风险评估矩阵。",
-                project_id="customer-a",
-            )
-            assert req_new["status"] == "active"
-            assert any(t["msg_pk"] == user_pk for t in ai_team.list_team_public_threads(pool, caller_user_id=li_id))
-
-            # Revise #M-402 as 小张 -> active task group_customer_a_spec gets stale alert
-            rev_req = ai_team.update_or_revoke_requirement(
-                pool,
-                caller_user_id=zhang_id,
-                req_id="M-402",
-                new_statement="客户最新确认：报告正文不超过 8 页，详细数据放附录。",
-            )
-            assert rev_req["version"] == 2
-            assert "group_customer_a_spec" in rev_req["alerted_groups"]
-            b_alert = ai_team.get_workspace_bundle(pool, li_id, group_id="group_customer_a_spec")
-            assert "M-402" in b_alert["stale_requirement_ids"]
-            assert any("依据变更联动提醒" in m["text"] for m in b_alert["group_messages"])
-            print("[5/10] My AI thread + private/public + requirement confirm & stale alert verified OK")
-
-            # 6. Create Task & Run Fixed 3-Role Pipeline (auto-citing active reqs & published exps only)
-            empty_task = ai_team.create_task_and_run_pipeline(
-                pool, caller_user_id=li_id, name="信息不足任务", project_id="customer-a", goal="", input_content=""
-            )
-            assert empty_task["group"]["pipeline_stage"] == "need_info"
-
-            full_task = ai_team.create_task_and_run_pipeline(
-                pool,
-                caller_user_id=li_id,
-                name="客户 A 架构评审说明",
-                project_id="customer-a",
-                goal="输出客户 A 架构评审正式文档",
-                input_doc_name="架构访谈.md",
-                input_content="客户重点关注数据隔离与版本可追溯。",
-            )
-            assert full_task["group"]["pipeline_stage"] == "awaiting_human"
-            assert len(full_task["group_citations"]) >= 1
-            exp_ids_applied = {e["exp_id"] for e in full_task["deliverable_versions"][0]["experiences"]}
-            assert "E-12" in exp_ids_applied
-            assert "E-13" not in exp_ids_applied, "Unreviewed candidate E-13 must NOT enter active matching"
-            print("[6/10] 3-role pipeline + need_info + candidate experience isolation verified OK")
-
-            # 7. Posting info on a need_info task auto-advances to awaiting_human
-            sup_res = ai_team.post_task_message(
-                pool,
-                caller_user_id=li_id,
-                group_id="group_supplier_list",
-                text="最短交付周期 14 天，逾期每天扣款 0.5%。",
-            )
-            assert sup_res["generated_version"] is not None
-            assert sup_res["generated_version"]["pipeline_stage"] == "awaiting_human"
-            print("[7/10] Task composer + need_info auto-advance to awaiting_human verified OK")
-
-            # 8. Attach citation to task
-            cite_att = ai_team.attach_citation_to_group(
-                pool, caller_user_id=li_id, group_id="group_supplier_list", msg_pk=402
-            )
-            assert cite_att["citation_code"] == "#M-402"
-            print("[8/10] Manual citation attachment (+ 引用团队对话) verified OK")
-
-            # 9. Version Lock & 2-Revision Circuit Breaker
-            app_res = ai_team.approve_deliverable_version(
-                pool, caller_user_id=li_id, group_id="group_customer_a_spec", version=2
-            )
-            assert app_res["human_status"] == "approved"
-            v3_res = ai_team.create_deliverable_version(
-                pool, group_id="group_customer_a_spec", title="客户 A 需求说明", content_md="# v3 正文"
-            )
-            assert v3_res["version"] == 3
-            ov3 = ai_team.get_workspace_bundle(pool, li_id, group_id="group_customer_a_spec")
-            statuses = {v["version"]: v["human_status"] for v in ov3["deliverable_versions"]}
-            assert statuses[2] == "superseded" and statuses[3] == "pending"
-
-            rej1 = ai_team.reject_deliverable_version(
-                pool,
-                caller_user_id=li_id,
-                caller_name="小李",
-                group_id="group_customer_a_spec",
-                version=3,
-                comment="补充异常边界测试条件",
-            )
-            assert rej1["new_version"] == 4 and rej1["revision_count"] == 2
-            rej2 = ai_team.reject_deliverable_version(
-                pool,
-                caller_user_id=li_id,
-                caller_name="小李",
-                group_id="group_customer_a_spec",
-                version=4,
-                comment="再次退回触发 2/2 熔断",
-            )
-            assert rej2["pipeline_stage"] == "halted"
-            print("[9/10] Version lock + 2-revision circuit breaker verified OK")
-
-            # 10. Experience publish/disable + LLM config persistence across reset_demo_data
-            pub_res = ai_team.publish_experience(pool, caller_user_id=li_id, caller_name="小李", exp_id="E-13")
-            assert pub_res["status"] == "published"
-            dis_res = ai_team.disable_experience(pool, caller_user_id=li_id, exp_id="E-13")
-            assert dis_res["status"] == "disabled"
-
-            saved_llm = ai_team.save_llm_config(
-                pool,
-                base_url="https://api.deepseek.com/v1",
-                model="deepseek-chat",
-                api_key="sk-test1234567890abcd",
-                enabled=True,
-            )
-            assert saved_llm["has_api_key"] is True and saved_llm["api_key"] == ""
-            assert saved_llm["api_key_masked"].startswith("sk-t")
-
-            # 11. Production safety guard on reset_demo_data & preservation of free 'chat' rooms
-            _expect_error(lambda: ai_team.reset_demo_data(pool), expected_status=403)
-            with pool.transaction() as conn:
-                conn.execute(
-                    """
-                    INSERT INTO bot_groups(group_id, user_id, name, admin_id, member_ids, reply_mode, created_at, group_kind)
-                    VALUES ('chat_free_room_1', ?, '原生自由多Bot群', 'ai-planner', '["ai-planner"]', 'admin_first', 1700000000, 'chat')
-                    """,
-                    (li_id,),
-                )
-            # Free chat room must NOT leak into ai-team tasks
-            b_with_chat = ai_team.get_workspace_bundle(pool, li_id)
-            assert all(t["group_id"] != "chat_free_room_1" for t in b_with_chat["tasks"])
-
-            ai_team.reset_demo_data(pool, force=True)
-            after_reset_llm = ai_team.get_llm_config(pool, mask_key=True)
-            assert after_reset_llm["has_api_key"] is True, "reset_demo_data must preserve LLM config"
-            with pool.connect() as conn:
-                still_chat = conn.execute(
-                    "SELECT group_kind FROM bot_groups WHERE group_id = 'chat_free_room_1'"
-                ).fetchone()
-                assert still_chat is not None and still_chat["group_kind"] == "chat"
-            print("[10-11/14] Experience lifecycle + LLM persistence + prod reset guard & chat room safety OK")
-
-            # 12. Multi-team scoping (team_id) & cross-team create_deliverable 403
-            _expect_error(
-                lambda: ai_team.create_deliverable_version(
-                    pool,
-                    group_id="group_customer_a_spec",
-                    title="跨团队伪造交付物",
-                    content_md="# forged",
-                    caller_user_id=ext_id,
-                ),
-                expected_status=403,
-            )
-            li_teams = ai_team.list_my_teams(pool, li_id)
-            assert any(t["team_id"] == "ug_ai_team_default" for t in li_teams)
-            _expect_error(
-                lambda: ai_team.get_workspace_bundle(pool, li_id, team_id="ug_external_isolated"),
-                expected_status=403,
-            )
-            print("[12/14] Multi-team team_id scoping + cross-team deliverable write lock OK")
-
-            # 13. Custom 1~N roles with custom system_prompt & private bot exclusion
-            with pool.transaction() as conn:
-                conn.execute(
-                    """
-                    INSERT INTO agents(agent_id, user_id, name, description, system_prompt, enabled, config_json, kind, is_shared, created_at, updated_at)
-                    VALUES
-                      ('role_arch', ?, '架构师 AI', '负责系统架构设计', '你是资深架构师，专注高可用与数据隔离。', 1, '{}', 'expert', 1, 1700000000, 1700000000),
-                      ('role_qa', ?, '测试专家 AI', '负责边界与验收测试', '你是测试专家，输出可执行测试用例。', 1, '{}', 'expert', 1, 1700000000, 1700000000),
-                      ('role_secret', ?, '私密助理', '私密不可入群', 'private', 1, '{"octop_bot":{"private":true}}', 'expert', 0, 1700000000, 1700000000)
-                    """,
-                    (li_id, li_id, li_id),
-                )
-            avail = {r["agent_id"] for r in ai_team.list_available_roles(pool, li_id)}
-            assert "role_arch" in avail and "role_qa" in avail
-            assert "role_secret" not in avail, "Private bots must never be eligible for shared tasks"
-            _expect_error(
-                lambda: ai_team.create_task_and_run_pipeline(
-                    pool,
-                    caller_user_id=li_id,
-                    name="尝试塞入私密角色",
-                    goal="测试拦截",
-                    member_agent_ids=["role_secret"],
-                )
-            )
-            custom_bundle = ai_team.create_task_and_run_pipeline(
-                pool,
-                caller_user_id=li_id,
-                name="会员积分架构与测试方案",
-                project_id="loyalty",
-                goal="输出积分系统架构设计与测试方案",
-                input_content="需要支持积分获取、核销与幂等防重。",
-                member_agent_ids=["role_arch", "role_qa"],
-            )
-            assert custom_bundle["group"]["pipeline_stage"] == "awaiting_human"
-            role_names = [r["name"] for r in custom_bundle["group"]["pipeline_roles"]]
-            assert role_names == ["架构师 AI", "测试专家 AI"]
-            assert any(m["sender_name"] == "架构师 AI" for m in custom_bundle["group_messages"])
-            print("[13/14] Custom 1~N roles with system_prompt & private bot guard OK")
-
-            # 14. Invite user_group_id auto-join on redemption
-            from octop.infra.db.repos.invites import InviteRepo
-
-            inv_repo = InviteRepo(pool)
-            inv = inv_repo.create(
-                code="TEAMINV1234",
-                created_by=li_id,
-                expires_at=ai_team._now() + 86400,
-                user_group_id="ug_ai_team_default",
-            )
-            assert inv.user_group_id == "ug_ai_team_default"
-            new_uid, _ = inv_repo.redeem_creating_user(
-                code="TEAMINV1234",
-                username="invited_member",
-                password_hash="hashed_pw",
-                display_name="新同事",
-                locale="zh-CN",
-            )
-            assert li_id in ai_team.same_team_user_ids(pool, new_uid, team_id="ug_ai_team_default")
-            print("[14/14] Invite user_group_id auto-join verified OK")
-            print("\nALL 14 ROUTE-A & FUSION BACKEND TESTS PASSED!")
-        finally:
-            pool.close()
-
-
-def test_ai_team_org_route_a_and_fusion() -> None:
-    run_all_tests()
 
 
 def test_missing_thread_raises_not_found_not_attribute_error() -> None:
@@ -414,60 +70,6 @@ def test_missing_thread_raises_not_found_not_attribute_error() -> None:
             pool.close()
 
 
-def test_llm_error_visible_and_unconfigured_zero_fake_cost() -> None:
-    with tempfile.TemporaryDirectory() as tmp:
-        pool = SqlitePool(pathlib.Path(tmp) / "llm_err.db")
-        try:
-            run_migrations(pool)
-            ai_team.ensure_demo_seeded(pool, 1, "小李")
-
-            # 1. Unconfigured LLM -> fallback_unconfigured, zero fake budget cost
-            t_unconf = ai_team.create_task_and_run_pipeline(
-                pool,
-                caller_user_id=1,
-                name="无模型配置任务",
-                project_id="default",
-                goal="验证无 Key 时不虚增成本",
-                input_content="测试输入内容",
-            )
-            assert t_unconf["llm_mode"] == "fallback_unconfigured"
-            assert t_unconf["llm_error"] is None
-            assert t_unconf["group"]["budget_used_cents"] == 0
-
-            # 2. Configured LLM failing with HTTP 401 -> explicit llm_error & system:llm_error message
-            ai_team.save_llm_config(
-                pool,
-                base_url="https://api.example.com/v1",
-                model="test-model",
-                api_key="sk-invalid-key-1234",
-                enabled=True,
-            )
-            err_body = io.BytesIO(b'{"error":{"message":"invalid api key"}}')
-            http_err = urllib.error.HTTPError(
-                url="https://api.example.com/v1/chat/completions",
-                code=401,
-                msg="Unauthorized",
-                hdrs=None,  # type: ignore[arg-type]
-                fp=err_body,
-            )
-            with patch("urllib.request.urlopen", side_effect=http_err):
-                t_err = ai_team.create_task_and_run_pipeline(
-                    pool,
-                    caller_user_id=1,
-                    name="模型报错显性化任务",
-                    project_id="default",
-                    goal="验证模型报错不会静默吞掉",
-                    input_content="测试输入内容",
-                )
-            assert t_err["llm_mode"] == "fallback_error"
-            assert t_err["llm_error"] and "HTTP 401" in t_err["llm_error"]
-            assert any(
-                m["slot"].startswith("system:llm_error") for m in t_err["group_messages"]
-            )
-        finally:
-            pool.close()
-
-
 class _FakeResp:
     def __init__(self, payload: dict) -> None:
         self._raw = json.dumps(payload, ensure_ascii=False).encode("utf-8")
@@ -480,178 +82,6 @@ class _FakeResp:
 
     def __exit__(self, *args: object) -> None:
         return None
-
-
-def test_llm_experience_extraction_json_and_generic_fallback() -> None:
-    with tempfile.TemporaryDirectory() as tmp:
-        pool = SqlitePool(pathlib.Path(tmp) / "exp_llm.db")
-        try:
-            run_migrations(pool)
-            ai_team.ensure_demo_seeded(pool, 1, "小李")
-
-            # Unconfigured fallback should be generic (no hardcoded "仅整理原始访谈记录")
-            fields_fb, cost_fb, err_fb = ai_team._extract_experience_with_llm(
-                pool,
-                task_name="供应链风控方案",
-                old_md="# old",
-                revised_md="# new",
-                comment="补充供应商黑名单校验",
-            )
-            assert cost_fb == 0 and err_fb is None
-            assert "仅整理原始访谈记录" not in fields_fb["not_applicable_when"]
-            assert "供应链风控方案" in fields_fb["title"]
-
-            # Live LLM returns structured JSON experience
-            ai_team.save_llm_config(
-                pool,
-                base_url="https://api.example.com/v1",
-                model="test-model",
-                api_key="sk-valid-key-1234",
-                enabled=True,
-            )
-            llm_payload = {
-                "choices": [
-                    {
-                        "message": {
-                            "content": (
-                                "```json\n"
-                                + json.dumps(
-                                    {
-                                        "title": "风控方案需校验黑名单",
-                                        "applicable_when": "编写供应商准入或风控方案时",
-                                        "not_applicable_when": "处理纯财务报表汇总时",
-                                        "action_steps": "1. 查询黑名单库；2. 阻断高风险主体",
-                                    },
-                                    ensure_ascii=False,
-                                )
-                                + "\n```"
-                            )
-                        }
-                    }
-                ],
-                "usage": {"prompt_tokens": 500, "completion_tokens": 200, "total_tokens": 700},
-            }
-            with patch("urllib.request.urlopen", return_value=_FakeResp(llm_payload)):
-                fields_live, cost_live, err_live = ai_team._extract_experience_with_llm(
-                    pool,
-                    task_name="供应链风控方案",
-                    old_md="# old",
-                    revised_md="# new",
-                    comment="补充供应商黑名单校验",
-                )
-            assert err_live is None
-            assert cost_live >= 1
-            assert fields_live["title"] == "风控方案需校验黑名单"
-            assert fields_live["not_applicable_when"] == "处理纯财务报表汇总时"
-        finally:
-            pool.close()
-
-
-def test_async_task_and_reject_pipeline_completion() -> None:
-    with tempfile.TemporaryDirectory() as tmp:
-        pool = SqlitePool(pathlib.Path(tmp) / "async_pipe.db")
-        try:
-            run_migrations(pool)
-            ai_team.ensure_demo_seeded(pool, 1, "小李")
-
-            res = ai_team.create_task_and_run_pipeline(
-                pool,
-                caller_user_id=1,
-                name="异步流水线任务",
-                project_id="default",
-                goal="验证后台异步执行到待测试",
-                input_content="背景材料正文",
-                async_run=True,
-            )
-            assert res["async_running"] is True
-            gid = res["group"]["group_id"]
-
-            # Wait up to 3s for background thread completion
-            for _ in range(30):
-                latest = ai_team.get_workspace_bundle(pool, 1, group_id=gid)
-                if latest["group"]["pipeline_stage"] == "awaiting_human":
-                    break
-                time.sleep(0.1)
-            assert latest["group"]["pipeline_stage"] == "awaiting_human"
-            assert len(latest["deliverable_versions"]) == 1
-
-            rej = ai_team.reject_deliverable_version(
-                pool,
-                caller_user_id=1,
-                caller_name="小李",
-                group_id=gid,
-                version=1,
-                comment="异步补充异常重试机制",
-                async_run=True,
-            )
-            assert rej["async_running"] is True
-            assert rej["pipeline_stage"] == "checking"
-
-            for _ in range(30):
-                latest2 = ai_team.get_workspace_bundle(pool, 1, group_id=gid)
-                if (
-                    latest2["group"]["pipeline_stage"] == "awaiting_human"
-                    and latest2["group"]["current_version"] == 2
-                ):
-                    break
-                time.sleep(0.1)
-            assert latest2["group"]["pipeline_stage"] == "awaiting_human"
-            assert latest2["group"]["current_version"] == 2
-        finally:
-            pool.close()
-
-
-def test_public_threads_pagination_and_citation_relevance() -> None:
-    with tempfile.TemporaryDirectory() as tmp:
-        pool = SqlitePool(pathlib.Path(tmp) / "search_cite.db")
-        try:
-            run_migrations(pool)
-            ai_team.ensure_demo_seeded(pool, 1, "小李")
-            th = ai_team.create_my_ai_thread(
-                pool, caller_user_id=1, title="支付网关幂等规范", project_id="pay", visibility="public"
-            )
-            m1 = ai_team.post_my_ai_message(
-                pool, caller_user_id=1, thread_id=th["thread_id"], content="支付回调必须校验证书签名与幂等流水号"
-            )
-            ai_team.post_my_ai_message(
-                pool, caller_user_id=1, thread_id=th["thread_id"], content="普通背景记录：周会时间调整"
-            )
-            ai_team.confirm_project_requirement(
-                pool,
-                caller_user_id=1,
-                caller_name="小李",
-                thread_id=th["thread_id"],
-                msg_pk=m1["user_message"]["msg_pk"],
-                title="支付回调验签与幂等",
-                statement="支付回调必须校验证书签名与幂等流水号",
-                project_id="pay",
-            )
-
-            all_hits = ai_team.list_team_public_threads(
-                pool, caller_user_id=1, query="幂等", limit=10, offset=0
-            )
-            assert len(all_hits) >= 1
-            page1 = ai_team.list_team_public_threads(
-                pool, caller_user_id=1, limit=1, offset=0
-            )
-            page2 = ai_team.list_team_public_threads(
-                pool, caller_user_id=1, limit=1, offset=1
-            )
-            assert len(page1) == 1 and len(page2) == 1
-            assert page1[0]["msg_pk"] != page2[0]["msg_pk"]
-
-            task = ai_team.create_task_and_run_pipeline(
-                pool,
-                caller_user_id=1,
-                name="支付回调接入方案",
-                project_id="pay",
-                goal="设计支付回调验签与幂等流水号防重方案",
-                input_content="需要对接第三方支付异步通知回调。",
-            )
-            cited_pks = {c["msg_pk"] for c in task["group_citations"]}
-            assert m1["user_message"]["msg_pk"] in cited_pks
-        finally:
-            pool.close()
 
 
 def test_sealed_provider_decryption_and_auto_fallback_resolution() -> None:
@@ -688,201 +118,7 @@ def test_sealed_provider_decryption_and_auto_fallback_resolution() -> None:
             pool.close()
 
 
-def test_reject_revision_uses_executor_role_not_checker() -> None:
-    with tempfile.TemporaryDirectory() as tmp:
-        pool = SqlitePool(pathlib.Path(tmp) / "reject_role.db")
-        try:
-            run_migrations(pool)
-            ai_team.ensure_demo_seeded(pool, 1, "小李")
-            with pool.transaction() as conn:
-                conn.execute(
-                    """
-                    INSERT INTO agents(agent_id, user_id, name, description, system_prompt, enabled, config_json, kind, is_shared, created_at, updated_at)
-                    VALUES
-                      ('role_req', 1, '需求 AI', 'desc', '需求系统提示', 1, '{}', 'expert', 1, 1700000000, 1700000000),
-                      ('role_dev', 1, '全栈研发 AI', 'desc', '全栈代码实现提示', 1, '{}', 'expert', 1, 1700000000, 1700000000),
-                      ('role_pm_chk', 1, '项目经理审核 AI', 'desc', '只做审核清单不做开发', 1, '{}', 'expert', 1, 1700000000, 1700000000)
-                    """
-                )
-            task = ai_team.create_task_and_run_pipeline(
-                pool,
-                caller_user_id=1,
-                name="CRUD 页面开发",
-                project_id="default",
-                goal="输出完整 CRUD 代码",
-                input_content="字段：姓名、工号。",
-                member_agent_ids=["role_req", "role_dev", "role_pm_chk"],
-            )
-            gid = task["group"]["group_id"]
-
-            ai_team.save_llm_config(
-                pool,
-                base_url="https://api.example.com/v1",
-                model="test-model",
-                api_key="sk-valid-key-1234",
-                enabled=True,
-            )
-            captured_sys: list[str] = []
-
-            def _fake_urlopen(req, timeout=0, context=None):  # noqa: ARG001
-                body = json.loads(req.data.decode("utf-8"))
-                captured_sys.append(body["messages"][0]["content"])
-                if len(captured_sys) == 1:
-                    return _FakeResp(
-                        {
-                            "choices": [{"message": {"content": "# CRUD 完整修订版 v2\n```python\n# 409 check\n```"}}],
-                            "usage": {"prompt_tokens": 100, "completion_tokens": 80, "total_tokens": 180},
-                        }
-                    )
-                return _FakeResp(
-                    {
-                        "choices": [
-                            {
-                                "message": {
-                                    "content": json.dumps(
-                                        {
-                                            "title": "退回修订须补全代码",
-                                            "applicable_when": "代码交付被退回时",
-                                            "not_applicable_when": "纯文档评审时",
-                                            "action_steps": "1. 补全代码；2. 核验用例",
-                                        },
-                                        ensure_ascii=False,
-                                    )
-                                }
-                            }
-                        ],
-                        "usage": {"prompt_tokens": 80, "completion_tokens": 60, "total_tokens": 140},
-                    }
-                )
-
-            with patch("urllib.request.urlopen", side_effect=_fake_urlopen):
-                rej = ai_team.reject_deliverable_version(
-                    pool,
-                    caller_user_id=1,
-                    caller_name="小李",
-                    group_id=gid,
-                    version=1,
-                    comment="补充 409 冲突代码",
-                )
-            assert rej["new_version"] == 2
-            assert captured_sys, "Expected LLM call during revision"
-            assert "全栈研发 AI" in captured_sys[0]
-            assert "全栈代码实现提示" in captured_sys[0]
-            assert "严禁只输出“审核不通过清单”" in captured_sys[0]
-
-            ov = ai_team.get_workspace_bundle(pool, 1, group_id=gid)
-            rev_msgs = [m for m in ov["group_messages"] if m["slot"] == "revise:v2"]
-            assert rev_msgs and rev_msgs[0]["agent_id"] == "role_dev"
-        finally:
-            pool.close()
-
-
-class _FakeSseResp:
-    def __init__(self, chunks: list[str]) -> None:
-        self._lines = [c.encode("utf-8") for c in chunks]
-        self.headers = {"Content-Type": "text/event-stream; charset=utf-8"}
-
-    def __iter__(self):
-        return iter(self._lines)
-
-    def __enter__(self) -> _FakeSseResp:
-        return self
-
-    def __exit__(self, *args: object) -> None:
-        return None
-
-
-def test_call_llm_chat_detailed_parses_sse_stream() -> None:
-    with tempfile.TemporaryDirectory() as tmp:
-        pool = SqlitePool(pathlib.Path(tmp) / "sse.db")
-        try:
-            run_migrations(pool)
-            ai_team.save_llm_config(
-                pool,
-                base_url="https://api.example.com/v1",
-                model="stream-model",
-                api_key="sk-stream-test-1234",
-                enabled=True,
-            )
-            sse_chunks = [
-                'data: {"choices":[{"delta":{"content":"```sql\\nCREATE TABLE "}}]}\n\n',
-                'data: {"choices":[{"delta":{"content":"employees(id INT);\\n```"}}]}\n\n',
-                "data: [DONE]\n\n",
-            ]
-            with patch("urllib.request.urlopen", return_value=_FakeSseResp(sse_chunks)):
-                txt, cost, err, usage = ai_team.call_llm_chat_detailed(
-                    pool, [{"role": "user", "content": "输出建表SQL"}]
-                )
-            assert err is None
-            assert txt == "```sql\nCREATE TABLE employees(id INT);\n```"
-            assert usage["total_tokens"] >= 2
-            assert cost >= 1
-        finally:
-            pool.close()
-
-
-def test_confirm_requirement_rejects_arbitrary_req_id_overwrite(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    monkeypatch.setenv("OCTOP_DEMO_MODE", "1")
-    with tempfile.TemporaryDirectory() as tmp:
-        pool = SqlitePool(pathlib.Path(tmp) / "req_guard.db")
-        try:
-            run_migrations(pool)
-            ai_team.ensure_demo_seeded(pool, 1, "小李")
-            users = {u["username"]: u["id"] for u in ai_team.list_demo_users(pool)}
-            li_id = users["xiaoli"]
-            th = ai_team.create_my_ai_thread(pool, caller_user_id=li_id, title="需求测试会话")
-            m1 = ai_team.post_my_ai_message(
-                pool, caller_user_id=li_id, thread_id=th["thread_id"], content="要求1：导出必须异步生成"
-            )
-            m2 = ai_team.post_my_ai_message(
-                pool, caller_user_id=li_id, thread_id=th["thread_id"], content="要求2：必须校验证书签名"
-            )
-
-            # Cannot hijack another user's requirement ID (#M-402) using one's own message
-            _expect_error(
-                lambda: ai_team.confirm_project_requirement(
-                    pool,
-                    caller_user_id=li_id,
-                    caller_name="小李",
-                    thread_id=th["thread_id"],
-                    msg_pk=m1["user_message"]["msg_pk"],
-                    title="劫持",
-                    statement="劫持 M-402",
-                    req_id="M-402",
-                ),
-                expected_status=403,
-            )
-
-            # Valid confirmation creates own req_id; trying to overwrite that req_id with a different msg_pk fails with 403
-            r1 = ai_team.confirm_project_requirement(
-                pool,
-                caller_user_id=li_id,
-                caller_name="小李",
-                thread_id=th["thread_id"],
-                msg_pk=m1["user_message"]["msg_pk"],
-                title="异步导出",
-                statement="导出必须异步生成",
-            )
-            _expect_error(
-                lambda: ai_team.confirm_project_requirement(
-                    pool,
-                    caller_user_id=li_id,
-                    caller_name="小李",
-                    thread_id=th["thread_id"],
-                    msg_pk=m2["user_message"]["msg_pk"],
-                    title="错绑",
-                    statement="错绑原要求",
-                    req_id=r1["req_id"],
-                ),
-                expected_status=403,
-            )
-        finally:
-            pool.close()
-
-
-def test_multi_team_bridge_isolation() -> None:
+async def test_multi_team_bridge_isolation() -> None:
     with tempfile.TemporaryDirectory() as tmp:
         pool = SqlitePool(pathlib.Path(tmp) / "bridge.db")
         try:
@@ -928,10 +164,18 @@ def test_multi_team_bridge_isolation() -> None:
 
             # Work created strictly inside ug_x by mem_x
             th_x = ai_team.create_my_ai_thread(
-                pool, caller_user_id=101, title="X团队公开背景", project_id="px", visibility="public", team_id="ug_x"
+                pool,
+                caller_user_id=101,
+                title="X团队公开背景",
+                project_id="px",
+                visibility="public",
+                team_id="ug_x",
             )
             msg_x = ai_team.post_my_ai_message(
-                pool, caller_user_id=101, thread_id=th_x["thread_id"], content="X团队核心约束：禁止跨团队读取"
+                pool,
+                caller_user_id=101,
+                thread_id=th_x["thread_id"],
+                content="X团队核心约束：禁止跨团队读取",
             )
             req_x = ai_team.confirm_project_requirement(
                 pool,
@@ -944,7 +188,7 @@ def test_multi_team_bridge_isolation() -> None:
                 project_id="px",
                 team_id="ug_x",
             )
-            task_x = ai_team.create_task_and_run_pipeline(
+            task_x = await ai_team.create_task_and_run_pipeline_async(
                 pool,
                 caller_user_id=101,
                 name="X团队机密任务",
@@ -954,6 +198,7 @@ def test_multi_team_bridge_isolation() -> None:
                 team_id="ug_x",
             )
             gid_x = task_x["group"]["group_id"]
+            await ai_team.drain_background_tasks()
             exp_x = ai_team.extract_experience_candidate(
                 pool,
                 project_id="px",
@@ -974,10 +219,22 @@ def test_multi_team_bridge_isolation() -> None:
                 lambda: ai_team.get_task_detail(pool, caller_user_id=102, group_id=gid_x),
                 expected_status=403,
             )
-            assert all(m["thread_id"] != th_x["thread_id"] for m in ai_team.list_team_public_threads(pool, caller_user_id=102, team_id="ug_y"))
-            assert all(r["req_id"] != req_x["req_id"] for r in ai_team.list_team_requirements(pool, caller_user_id=102, team_id="ug_y"))
-            assert all(e["exp_id"] != exp_x["exp_id"] for e in ai_team.list_team_experiences(pool, caller_user_id=102, team_id="ug_y"))
-            assert all(r["agent_id"] != "role_x_only" for r in ai_team.list_available_roles(pool, caller_user_id=102, team_id="ug_y"))
+            assert all(
+                m["thread_id"] != th_x["thread_id"]
+                for m in ai_team.list_team_public_threads(pool, caller_user_id=102, team_id="ug_y")
+            )
+            assert all(
+                r["req_id"] != req_x["req_id"]
+                for r in ai_team.list_team_requirements(pool, caller_user_id=102, team_id="ug_y")
+            )
+            assert all(
+                e["exp_id"] != exp_x["exp_id"]
+                for e in ai_team.list_team_experiences(pool, caller_user_id=102, team_id="ug_y")
+            )
+            assert all(
+                r["agent_id"] != "role_x_only"
+                for r in ai_team.list_available_roles(pool, caller_user_id=102, team_id="ug_y")
+            )
         finally:
             pool.close()
 
@@ -1000,7 +257,9 @@ def test_orphan_experience_fails_closed_and_concurrent_ids_unique() -> None:
                     (ts, ts),
                 )
             _expect_error(
-                lambda: ai_team.publish_experience(pool, caller_user_id=1, caller_name="小李", exp_id="E-ORPHAN"),
+                lambda: ai_team.publish_experience(
+                    pool, caller_user_id=1, caller_name="小李", exp_id="E-ORPHAN"
+                ),
                 expected_status=403,
             )
             _expect_error(
@@ -1057,12 +316,12 @@ def test_llm_config_encrypted_at_rest_and_usage_recorded() -> None:
                 }
             )
             with patch("urllib.request.urlopen", return_value=fake):
-                txt, cost, err, usage = ai_team.call_llm_chat_detailed(
+                result = ai_team.call_llm_chat_detailed(
                     pool,
                     [{"role": "user", "content": "hi"}],
                     record_usage={"agent_id": "ai-planner", "user_id": 1, "group_id": "g_usage"},
                 )
-            assert err is None and txt == "ok" and cost >= 1 and usage["total_tokens"] == 160
+            assert result.error is None and result.text == "ok" and result.used_real_llm
             with pool.connect() as conn:
                 u_row = conn.execute(
                     "SELECT agent_id, input_tokens, output_tokens, model, source FROM usage_log WHERE source = 'ai_team'"
@@ -1074,104 +333,6 @@ def test_llm_config_encrypted_at_rest_and_usage_recorded() -> None:
             pool.close()
 
 
-def test_preflight_budget_gate_and_halted_blocks_post_task_message() -> None:
-    with tempfile.TemporaryDirectory() as tmp:
-        pool = SqlitePool(pathlib.Path(tmp) / "budget_gate.db")
-        try:
-            run_migrations(pool)
-            ai_team.ensure_demo_seeded(pool, 1, "小李")
-            gid = "group_customer_a_spec"
-            ai_team.save_llm_config(
-                pool,
-                base_url="https://api.example.com/v1",
-                model="budget-model",
-                api_key="sk-budget-test-1234",
-                enabled=True,
-            )
-
-            with pool.transaction() as conn:
-                conn.execute(
-                    "UPDATE bot_groups SET pipeline_stage = 'halted', budget_limit_cents = 50, budget_used_cents = 10 WHERE group_id = ?",
-                    (gid,),
-                )
-            with patch("urllib.request.urlopen") as mock_open:
-                res_halted = ai_team.post_task_message(
-                    pool, caller_user_id=1, group_id=gid, text="熔断后不应触发LLM"
-                )
-                assert mock_open.call_count == 0
-                assert res_halted["llm_mode"] == "halted_budget_guard"
-
-            with pool.transaction() as conn:
-                conn.execute(
-                    "UPDATE bot_groups SET pipeline_stage = 'need_info', budget_limit_cents = 50, budget_used_cents = 50 WHERE group_id = ?",
-                    (gid,),
-                )
-            with patch("urllib.request.urlopen") as mock_open2:
-                res_over = ai_team.post_task_message(
-                    pool, caller_user_id=1, group_id=gid, text="预算已用尽不应触发LLM"
-                )
-                assert mock_open2.call_count == 0
-                assert res_over["llm_mode"] == "halted_budget_guard"
-            with pool.connect() as conn:
-                stage_now = conn.execute(
-                    "SELECT pipeline_stage FROM bot_groups WHERE group_id = ?", (gid,)
-                ).fetchone()["pipeline_stage"]
-            assert stage_now == "halted"
-        finally:
-            pool.close()
-
-
-def test_task_lease_prevents_race_and_crash_recovery_halts_stuck_task() -> None:
-    import asyncio
-    from types import SimpleNamespace
-
-    from octop.infra.bot_groups.turns import recover_room_turns
-
-    with tempfile.TemporaryDirectory() as tmp:
-        pool = SqlitePool(pathlib.Path(tmp) / "lease_rec.db")
-        try:
-            run_migrations(pool)
-            ai_team.ensure_demo_seeded(pool, 1, "小李")
-            gid = "group_customer_a_spec"
-            with pool.transaction() as conn:
-                conn.execute("UPDATE bot_groups SET pipeline_stage = 'executing' WHERE group_id = ?", (gid,))
-
-            req_id, tok = ai_team.acquire_task_lease(pool, gid, "run", {"caller_user_id": 1})
-            assert req_id.startswith("ai-team:run:") and tok
-            assert ai_team.has_active_task_lease(pool, gid) is True
-
-            _expect_error(
-                lambda: ai_team.acquire_task_lease(pool, gid, "revise"),
-                expected_status=409,
-            )
-
-            with patch("urllib.request.urlopen") as mock_open:
-                res_msg = ai_team.post_task_message(
-                    pool, caller_user_id=1, group_id=gid, text="运行中追加信息"
-                )
-                assert mock_open.call_count == 0
-                assert "执行队列" in res_msg["assistant_message"]["text"]
-
-            with pool.connect() as conn:
-                unfinished_turns = [
-                    dict(r)
-                    for r in conn.execute(
-                        "SELECT * FROM bot_group_turns WHERE finished = 0"
-                    ).fetchall()
-                ]
-            services_stub = SimpleNamespace(
-                db=pool,
-                repos=SimpleNamespace(bot_group_repo=SimpleNamespace(unfinished=lambda: unfinished_turns)),
-            )
-            asyncio.run(recover_room_turns(services_stub, None))
-            assert ai_team.has_active_task_lease(pool, gid) is False
-            ov = ai_team.get_task_detail(pool, 1, group_id=gid)
-            assert ov["group"]["pipeline_stage"] == "halted"
-            assert any(str(m["slot"]).startswith("system:recovery:") for m in ov["group_messages"])
-        finally:
-            pool.close()
-
-
 def test_reset_demo_data_preserves_real_web_threads(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("OCTOP_DEMO_MODE", "1")
     with tempfile.TemporaryDirectory() as tmp:
@@ -1179,14 +340,16 @@ def test_reset_demo_data_preserves_real_web_threads(monkeypatch: pytest.MonkeyPa
         try:
             run_migrations(pool)
             ai_team.ensure_demo_seeded(pool, 1, "小李")
+            thread = ai_team.create_my_ai_thread(pool, caller_user_id=1, title="真实生产会话")
             with pool.transaction() as conn:
                 conn.execute(
                     """
                     INSERT INTO threads(
                       thread_id, agent_id, user_id, channel_type, session_key,
                       title, pinned, last_active, created_at, project_id, visibility
-                    ) VALUES ('thread_real_prod_user_1', 'ai-planner', 1, 'web', 'web:1:real', '真实生产会话', 0, 1700000100, 1700000100, 'prod', 'private')
-                    """
+                    ) VALUES ('thread_real_prod_user_1', ?, 1, 'web', 'web:1:real', '真实生产会话', 0, 1700000100, 1700000100, 'prod', 'private')
+                    """,
+                    (thread["agent_id"],),
                 )
                 conn.execute(
                     """
@@ -1196,8 +359,12 @@ def test_reset_demo_data_preserves_real_web_threads(monkeypatch: pytest.MonkeyPa
                 )
             ai_team.reset_demo_data(pool, force=False)
             with pool.connect() as conn:
-                th = conn.execute("SELECT thread_id FROM threads WHERE thread_id = 'thread_real_prod_user_1'").fetchone()
-                msg = conn.execute("SELECT message_id FROM thread_messages WHERE thread_id = 'thread_real_prod_user_1'").fetchone()
+                th = conn.execute(
+                    "SELECT thread_id FROM threads WHERE thread_id = 'thread_real_prod_user_1'"
+                ).fetchone()
+                msg = conn.execute(
+                    "SELECT message_id FROM thread_messages WHERE thread_id = 'thread_real_prod_user_1'"
+                ).fetchone()
             assert th is not None and msg is not None
         finally:
             pool.close()
@@ -1215,178 +382,495 @@ def test_default_my_ai_thread_is_private() -> None:
             pool.close()
 
 
-def test_v30_archive_preserves_experiences_and_enforces_guards() -> None:
-    with tempfile.TemporaryDirectory() as tmp:
-        pool = SqlitePool(pathlib.Path(tmp) / "archive_v30.db")
-        try:
+@pytest.fixture
+def workspace(tmp_path):
+    pool = SqlitePool(tmp_path / "org.db")
+    try:
+        run_migrations(pool)
+        bundle = ai_team.ensure_demo_seeded(pool)
+        yield pool, {user["username"]: user["id"] for user in bundle["users"]}
+    finally:
+        pool.close()
+
+
+def _detail(pool, uid, gid):
+    return ai_team.get_task_detail(pool, uid, gid)
+
+
+def _configure(pool):
+    ai_team.save_llm_config(
+        pool,
+        base_url="https://unit.example/v1",
+        model="mock-model",
+        api_key="test-key",
+        enabled=True,
+    )
+
+
+def _reply(text):
+    return _FakeResp({"choices": [{"message": {"content": text}}]})
+
+
+async def test_background_streaming_planner_requests_and_self_fix(workspace, monkeypatch):
+    pool, users = workspace
+    li, zhang = users["xiaoli"], users["xiaozhang_demo"]
+    _configure(pool)
+    planned = (
+        "先核对兑换要求。<human_requests>"
+        + json.dumps(
+            [
+                {
+                    "target_user_id": zhang,
+                    "question": "幂等键约束？",
+                    "options": ["会员级", "系统级"],
+                }
+            ],
+            ensure_ascii=False,
+        )
+        + "</human_requests>"
+    )
+    responses = iter(
+        [
+            planned,
+            "# 积分方案\n草稿",
+            '{"verdict":"needs_fix","fixed_gap":"记账失败退回","attention":"核对重放结果"}',
+            "# 积分方案\n补齐记账失败退回",
+        ]
+    )
+    calls = []
+
+    def fake_open(request, **kwargs):
+        calls.append(json.loads(request.data))
+        return _reply(next(responses))
+
+    monkeypatch.setattr("urllib.request.urlopen", fake_open)
+    created = await ai_team.create_task_and_run_pipeline_async(
+        pool,
+        caller_user_id=li,
+        goal="请帮我生成积分兑换幂等与退款核验方案。附上可测试的交付验收标准。",
+        project_id="customer-a",
+    )
+    gid = created["group_id"]
+    assert created["async_running"] and created["pipeline_stage"] == "planning"
+    assert len(created["group"]["name"]) <= 22 and "请帮我" not in created["group"]["name"]
+    assert created["group"]["referenced_rules_count"] == 1
+    assert zhang in {x["user_id"] for x in created["group"]["collaborators"]}
+    async with ai_team.task_event_hub.subscribe(gid) as events:
+        await ai_team.drain_background_tasks()
+        received = []
+        while not events.empty():
+            received.append(events.get_nowait())
+    assert [e["delta"] for e in received if e["type"] == "draft_delta"] == [
+        "# 积分方案\n草稿",
+        "# 积分方案\n补齐记账失败退回",
+    ]
+    assert [call["stream"] for call in calls] == [False, True, False, True]
+    assert "后端负责人" in calls[0]["messages"][1]["content"]
+    assert "相同请求不得重复扣减积分" in calls[0]["messages"][1]["content"]
+    detail = _detail(pool, li, gid)
+    assert detail["group"]["pipeline_stage"] == "awaiting_human"
+    assert detail["human_requests"][0]["question"] == "幂等键约束？"
+    assert "<human_requests>" not in "".join(x["text"] for x in detail["group_messages"])
+    version = detail["deliverable_versions"][0]
+    assert version["checker_verdict"] == "self_fixed"
+    assert version["check_fixed"] == "已自动补齐：记账失败退回"
+    assert version["check_attention"] == "核对重放结果"
+    with pool.connect() as conn:
+        assert (
+            conn.execute(
+                "SELECT checker_verdict FROM deliverable_versions WHERE group_id = ?", (gid,)
+            ).fetchone()[0]
+            == "passed"
+        )
+
+
+async def test_unconfigured_http_error_and_retry_leave_no_fake_drafts(workspace, monkeypatch):
+    pool, users = workspace
+    li = users["xiaoli"]
+    initial = await ai_team.create_task_and_run_pipeline_async(
+        pool, caller_user_id=li, goal="请生成一份可以讨论的交付方案"
+    )
+    gid = initial["group_id"]
+    await ai_team.drain_background_tasks()
+    detail = _detail(pool, li, gid)
+    assert detail["group"]["pipeline_stage"] == "error"
+    assert "尚未连接可用模型" in detail["group"]["error_message"]
+    assert detail["deliverable_versions"] == []
+    assert detail["group_messages"][-1]["slot"] == "system:llm_error"
+
+    _configure(pool)
+
+    def fail(*args, **kwargs):
+        raise urllib.error.HTTPError("https://unit.example", 401, "unauthorized", {}, io.BytesIO())
+
+    monkeypatch.setattr("urllib.request.urlopen", fail)
+    retry = await ai_team.retry_failed_task_async(pool, gid, caller_user_id=li)
+    assert retry["async_running"]
+    await ai_team.drain_background_tasks()
+    detail = _detail(pool, li, gid)
+    assert detail["deliverable_versions"] == []
+    assert "HTTP 401" in detail["group"]["error_message"]
+
+    monkeypatch.setattr("urllib.request.urlopen", lambda *a, **kw: _reply("# 验收与回归方案"))
+    await ai_team.retry_failed_task_async(pool, gid, caller_user_id=li)
+    await ai_team.drain_background_tasks()
+    detail = _detail(pool, li, gid)
+    assert detail["group"]["pipeline_stage"] == "awaiting_human"
+    assert detail["group"]["error_message"] == ""
+    assert detail["deliverable_versions"][0]["version"] == 1
+
+
+async def test_lease_recovery_requeues_and_expired_worker_cannot_publish(workspace, monkeypatch):
+    pool, users = workspace
+    li = users["xiaoli"]
+    _configure(pool)
+    started, resume = asyncio.Event(), asyncio.Event()
+
+    async def stalled(*args, **kwargs):
+        started.set()
+        await resume.wait()
+        return ai_team.LLMCallResult("# 旧执行结果", True, "live")
+
+    monkeypatch.setattr(
+        "octop.infra.bot_groups.ai_team_domain.pipeline.call_llm_chat_async", stalled
+    )
+    result = await ai_team.create_task_and_run_pipeline_async(
+        pool, caller_user_id=li, goal="验证任务恢复后的租约独占能力"
+    )
+    gid = result["group_id"]
+    await started.wait()
+    with pytest.raises(OctopError) as blocked:
+        await ai_team.post_task_message_async(
+            pool, caller_user_id=li, group_id=gid, text="追加需要处理的意见"
+        )
+    assert blocked.value.code == ErrorCode.THREAD_TURN_ACTIVE
+    with pool.transaction() as conn:
+        conn.execute(
+            "UPDATE bot_group_turns SET lease_until = 0 WHERE group_id = ? AND finished = 0", (gid,)
+        )
+        turn = conn.execute(
+            "SELECT * FROM bot_group_turns WHERE group_id = ? AND finished = 0", (gid,)
+        ).fetchone()
+        conn.execute(
+            "UPDATE bot_group_turns SET finished = 1 WHERE group_id = ? AND finished = 0", (gid,)
+        )
+    resume.set()
+    await ai_team.drain_background_tasks()
+    with pool.transaction() as conn:
+        conn.execute(
+            "UPDATE bot_group_turns SET finished = 0 WHERE group_id = ? AND request_id = ?",
+            (gid, turn["request_id"]),
+        )
+        conn.execute("UPDATE bot_groups SET pipeline_stage = 'checking' WHERE group_id = ?", (gid,))
+    from octop.infra.bot_groups.ai_team_domain.llm import call_llm_chat_async
+
+    monkeypatch.setattr(
+        "octop.infra.bot_groups.ai_team_domain.pipeline.call_llm_chat_async", call_llm_chat_async
+    )
+    monkeypatch.setattr("urllib.request.urlopen", lambda *a, **kw: _reply("# 恢复后的结果"))
+    ai_team.recover_ai_team_turn(pool, dict(turn))
+    await ai_team.drain_background_tasks()
+    detail = _detail(pool, li, gid)
+    assert detail["group"]["pipeline_stage"] == "awaiting_human"
+    assert [v["content_md"] for v in detail["deliverable_versions"]] == ["# 恢复后的结果"]
+
+
+async def test_conflict_and_reply_rule_launch_revision(workspace, monkeypatch):
+    pool, users = workspace
+    li, zhang, chen = (users[key] for key in ("xiaoli", "xiaozhang_demo", "chenmin_demo"))
+    gid = "group_customer_a_spec"
+    _configure(pool)
+    monkeypatch.setattr(
+        "urllib.request.urlopen", lambda *a, **kw: _reply("# 统一口径\n余额不能为负。")
+    )
+    result = await ai_team.reject_deliverable_version_async(
+        pool,
+        caller_user_id=zhang,
+        group_id=gid,
+        version=2,
+        comment="允许记负，先兑后扣。",
+    )
+    assert result["conflict"]["topic"] == "积分是否允许为负"
+    assert result["async_running"] is False
+    assert _detail(pool, li, gid)["deliverable_versions"][0]["version"] == 2
+    await ai_team.resolve_task_conflict_async(
+        pool,
+        caller_user_id=zhang,
+        group_id=gid,
+        chosen_option=result["conflict"]["options"][0],
+    )
+    await ai_team.drain_background_tasks()
+    detail = _detail(pool, li, gid)
+    assert detail["group"]["conflict"] is None and detail["group"]["current_version"] == 3
+    assert {c["user_id"]: c["status"] for c in detail["group"]["collaborators"]} == {
+        zhang: "confirmed",
+        chen: "pending",
+    }
+    req = detail["human_requests"][0]
+    with pytest.raises(OctopError) as exc:
+        await ai_team.reply_human_request_async(
+            pool, caller_user_id=chen, request_id=req["request_id"], answer="会员级"
+        )
+    assert exc.value.status == 403
+    reply = await ai_team.reply_human_request_async(
+        pool,
+        caller_user_id=zhang,
+        request_id=req["request_id"],
+        answer="每个会员的兑换请求编号唯一",
+    )
+    assert reply["async_running"] and reply["saved_req_id"]
+    await ai_team.drain_background_tasks()
+    detail = _detail(pool, li, gid)
+    assert detail["group"]["current_version"] == 4
+    assert detail["human_requests"][0]["status"] == "answered"
+    rule = next(
+        r for r in ai_team.list_team_requirements(pool, li) if r["req_id"] == reply["saved_req_id"]
+    )
+    assert rule["used_task_count"] == 1
+    edited = ai_team.update_or_revoke_requirement(
+        pool, caller_user_id=zhang, req_id=rule["req_id"], title="新的幂等规则"
+    )
+    assert edited["version"] == 2
+    assert rule["req_id"] in _detail(pool, li, gid)["stale_requirement_ids"]
+    assert (
+        await ai_team.sync_task_requirement_async(
+            pool, caller_user_id=li, group_id=gid, req_id=rule["req_id"]
+        )
+    )["async_running"]
+    await ai_team.drain_background_tasks()
+    assert _detail(pool, li, gid)["group"]["current_version"] == 5
+    assert not _detail(pool, li, gid)["stale_requirement_ids"]
+
+
+async def test_execution_countdown_stop_rollback_and_finish(workspace, monkeypatch):
+    pool, users = workspace
+    li, zhang = users["xiaoli"], users["xiaozhang_demo"]
+    result = await ai_team.create_task_and_run_pipeline_async(pool, caller_user_id=li)
+    gid = result["group_id"]
+    assert result["pipeline_stage"] == "need_info"
+    version = ai_team.create_deliverable_version(
+        pool,
+        caller_user_id=li,
+        group_id=gid,
+        title="交付方案",
+        content_md="# 交付方案\n将最终报告发送给客户，属于高风险不可撤回动作。",
+    )["version"]
+
+    async def approve(**kwargs):
+        return await ai_team.approve_deliverable_version_async(
+            pool, caller_user_id=li, group_id=gid, version=version, **kwargs
+        )
+
+    with pytest.raises(ValueError, match="小张"):
+        await approve()
+    for member in _detail(pool, li, gid)["group"]["collaborators"]:
+        ai_team.manage_task_collaborator(
+            pool, caller_user_id=member["user_id"], group_id=gid, action="confirm"
+        )
+    with pytest.raises(ValueError, match="高风险"):
+        await approve()
+    with pytest.raises(OctopError) as exc:
+        await ai_team.approve_deliverable_version_async(
+            pool, caller_user_id=zhang, group_id=gid, version=version
+        )
+    assert exc.value.status == 403
+    approved = await approve(confirmed_high_risk=True)
+    assert approved["pipeline_stage"] == "exec_countdown"
+    assert approved["execution"]["countdown_seconds"] == 8
+    assert all(s["status"] == "pending" for s in approved["execution"]["steps"])
+    await ai_team.drain_background_tasks(timeout=0.1)
+    changed = await ai_team.change_task_execution(
+        pool, caller_user_id=li, group_id=gid, action="cancel"
+    )
+    assert changed["execution"] is None and changed["pipeline_stage"] == "awaiting_human"
+    await ai_team.drain_execution_timers(timeout=0.1)
+
+    monkeypatch.setattr(deliverables, "_EXEC_STEP_SECONDS", 0.02)
+    await approve(confirmed_high_risk=True)
+    async with ai_team.task_event_hub.subscribe(gid) as queue:
+        changed = await ai_team.change_task_execution(
+            pool, caller_user_id=li, group_id=gid, action="start-now"
+        )
+        assert changed["pipeline_stage"] == "executing_actions"
+        async with asyncio.timeout(3):
+            while True:
+                event = await queue.get()
+                execution = event.get("execution") or {}
+                if any(s["status"] == "done" for s in execution.get("steps", [])):
+                    break
+        stopped = await ai_team.change_task_execution(
+            pool, caller_user_id=li, group_id=gid, action="stop"
+        )
+    assert stopped["pipeline_stage"] == "exec_stopped"
+    assert stopped["execution"]["stopped_by_user_id"] == li
+    assert {s["status"] for s in stopped["execution"]["steps"]} == {"done", "cancelled"}
+    rolled = await ai_team.change_task_execution(
+        pool, caller_user_id=li, group_id=gid, action="rollback"
+    )
+    assert rolled["pipeline_stage"] == "awaiting_human"
+    assert rolled["reverted_count"] >= 1 and rolled["irreversible_count"] == 0
+    assert rolled["execution"]["rolled_back"]
+
+    await approve(confirmed_high_risk=True)
+    async with ai_team.task_event_hub.subscribe(gid) as queue:
+        changed = await ai_team.change_task_execution(
+            pool, caller_user_id=li, group_id=gid, action="start-now"
+        )
+        assert changed["execution"]["steps"][0]["status"] == "running"
+        async with asyncio.timeout(3):
+            while True:
+                event = await queue.get()
+                execution = event.get("execution") or {}
+                if any(
+                    s["status"] == "done" and not s["reversible"]
+                    for s in execution.get("steps", [])
+                ):
+                    break
+        await ai_team.change_task_execution(pool, caller_user_id=li, group_id=gid, action="stop")
+    rolled = await ai_team.change_task_execution(
+        pool, caller_user_id=li, group_id=gid, action="rollback"
+    )
+    assert rolled["irreversible_count"] == 1
+    assert any(s["status"] == "done" and not s["reversible"] for s in rolled["execution"]["steps"])
+
+    monkeypatch.setattr(deliverables, "_EXEC_COUNTDOWN_SECONDS", 0.02)
+    await approve(confirmed_high_risk=True)
+    await ai_team.drain_execution_timers()
+    detail = _detail(pool, li, gid)
+    assert detail["group"]["pipeline_stage"] == "approved"
+    assert all(s["status"] == "done" for s in detail["group"]["execution"]["steps"])
+    assert detail["deliverable_versions"][0]["human_status"] == "approved"
+
+
+@pytest.mark.parametrize("raw_sql", [False, True])
+def test_v30_sqlite_check_and_data_migrate_to_v31(tmp_path, raw_sql):
+    pool = SqlitePool(tmp_path / "v30.db")
+    try:
+        for version, path in _discover():
+            if version > 30:
+                break
+            if version == 27:
+                with pool.connect() as conn:
+                    conn.executescript(path.read_text(encoding="utf-8"))
+            else:
+                _apply_sqlite_migration(pool, version, path)
+        with pool.transaction() as conn:
+            conn.execute(
+                "INSERT INTO users(id, username, password_hash, role, created_at) VALUES (1, 'member', 'h', 'user', 10)"
+            )
+            conn.execute(
+                """
+                INSERT INTO bot_groups(group_id, user_id, name, admin_id, member_ids, reply_mode,
+                    created_at, group_kind, pipeline_stage, halt_reason)
+                VALUES ('old', 1, '原任务', 'agent', '[]', 'admin_first', 10, 'task', 'halted', '模型连接失败')
+                """
+            )
+            conn.execute(
+                "INSERT INTO deliverable_versions(group_id, version, title, content_md, content_hash, author_agent_id, created_at) "
+                "VALUES ('old', 1, '旧交付物', '原文', 'hash', 'agent', 10)"
+            )
+            conn.execute(
+                """
+                INSERT INTO team_experiences(exp_id, title, applicable_when, not_applicable_when,
+                    action_steps, reviewed_by, status, created_at, updated_at)
+                VALUES ('E-OLD', '旧经验', '旧场景', '', '核对记录', 1, 'published', 10, 10)
+                """
+            )
+            conn.execute(
+                "UPDATE deliverable_versions SET experiences_json = ? WHERE group_id = 'old'",
+                (json.dumps([{"exp_id": "E-OLD"}]),),
+            )
+            conn.execute("UPDATE bot_groups SET current_version = 1 WHERE group_id = 'old'")
+        if raw_sql:
+            migration = next(path for version, path in _discover() if version == 31)
+            with pool.connect() as conn:
+                conn.executescript(migration.read_text(encoding="utf-8"))
+        for _ in range(2):
             run_migrations(pool)
-            with pool.connect() as conn:
-                ver = conn.execute("SELECT version FROM _schema_version").fetchone()[0]
-                assert ver >= 30
-                cols = {r[1] for r in conn.execute("PRAGMA table_info(bot_groups)").fetchall()}
-                assert {"archived_at", "halt_reason"}.issubset(cols)
-            ai_team.ensure_demo_seeded(pool, 1, "小李")
-            users = {u["username"]: u for u in ai_team.list_demo_users(pool)}
-            li_id = users["xiaoli"]["id"]
-            zhang_id = users["xiaozhang_demo"]["id"]
-            gid = "group_customer_a_spec"
-
-            # Non-owner cannot archive
-            _expect_error(
-                lambda: ai_team.archive_task(pool, caller_user_id=zhang_id, group_id=gid, archived=True),
-                expected_status=403,
+        with pool.transaction() as conn:
+            assert conn.execute("SELECT version FROM _schema_version").fetchone()[0] == 31
+            task = conn.execute("SELECT * FROM bot_groups WHERE group_id = 'old'").fetchone()
+            assert tuple(
+                task[k]
+                for k in ("creator_user_id", "approver_user_id", "pipeline_stage", "error_message")
+            ) == (
+                1,
+                1,
+                "error",
+                "模型连接失败",
             )
-
-            # Active lease blocks archive
-            req_id, tok = ai_team.acquire_task_lease(pool, gid, "run", {"caller_user_id": li_id})
-            _expect_error(
-                lambda: ai_team.archive_task(pool, caller_user_id=li_id, group_id=gid, archived=True),
-                expected_status=409,
-            )
-            ai_team.release_task_lease(pool, gid, req_id, tok)
-
-            # Soft archive hides from default list but preserves experiences & detail
-            arch = ai_team.archive_task(pool, caller_user_id=li_id, group_id=gid, archived=True)
-            assert arch["archived"] is True and arch["archived_at"] is not None
-            default_list = ai_team.list_team_tasks(pool, li_id)
-            assert all(t["group_id"] != gid for t in default_list["tasks"])
-            all_list = ai_team.list_team_tasks(pool, li_id, include_archived=True)
-            assert any(t["group_id"] == gid and t["archived_at"] is not None for t in all_list["tasks"])
-            assert ai_team.get_task_detail(pool, li_id, gid)["group"]["group_id"] == gid
-            exps = ai_team.list_team_experiences(pool, caller_user_id=li_id)
-            assert any(e["source_group_id"] == gid for e in exps)
-
-            # Unarchive restores visibility
-            unarch = ai_team.archive_task(pool, caller_user_id=li_id, group_id=gid, archived=False)
-            assert unarch["archived"] is False and unarch["archived_at"] is None
-            assert any(t["group_id"] == gid for t in ai_team.list_team_tasks(pool, li_id)["tasks"])
-        finally:
-            pool.close()
-
-
-def test_halted_classified_resume_atomic_reject_and_need_info_context() -> None:
-    with tempfile.TemporaryDirectory() as tmp:
-        pool = SqlitePool(pathlib.Path(tmp) / "resume_atomic.db")
-        try:
-            run_migrations(pool)
-            ai_team.ensure_demo_seeded(pool, 1, "小李")
-            users = {u["username"]: u for u in ai_team.list_demo_users(pool)}
-            li_id = users["xiaoli"]["id"]
-            gid = "group_customer_a_spec"
-
-            # 1. Atomic reject guard: active lease prevents mutating revision_count or human_status
-            with pool.connect() as conn:
-                before = conn.execute(
-                    "SELECT revision_count, current_version FROM bot_groups WHERE group_id = ?",
-                    (gid,),
-                ).fetchone()
-                cur_v = int(before["current_version"])
-                before_ver = conn.execute(
-                    "SELECT human_status FROM deliverable_versions WHERE group_id = ? AND version = ?",
-                    (gid, cur_v),
-                ).fetchone()
-            req_id, tok = ai_team.acquire_task_lease(pool, gid, "run", {"caller_user_id": li_id})
-            _expect_error(
-                lambda: ai_team.reject_deliverable_version(
-                    pool,
-                    caller_user_id=li_id,
-                    caller_name="小李",
-                    group_id=gid,
-                    version=cur_v,
-                    comment="并发退回测试",
-                ),
-                expected_status=409,
-            )
-            ai_team.release_task_lease(pool, gid, req_id, tok)
-            with pool.connect() as conn:
-                after = conn.execute(
-                    "SELECT revision_count FROM bot_groups WHERE group_id = ?", (gid,)
-                ).fetchone()
-                after_ver = conn.execute(
-                    "SELECT human_status FROM deliverable_versions WHERE group_id = ? AND version = ?",
-                    (gid, cur_v),
-                ).fetchone()
-            assert int(after["revision_count"]) == int(before["revision_count"])
-            assert after_ver["human_status"] == before_ver["human_status"]
-
-            # 2. Classified halt resume gates (budget vs revision_limit)
-            with pool.transaction() as conn:
+            assert not {
+                "halt_reason",
+                "budget_limit_cents",
+                "budget_used_cents",
+                "max_revisions",
+            } & set(task.keys())
+            assert (
                 conn.execute(
-                    "UPDATE bot_groups SET pipeline_stage = 'halted', halt_reason = 'budget', budget_used_cents = 2500, budget_limit_cents = 2500 WHERE group_id = ?",
-                    (gid,),
-                )
-            _expect_error(
-                lambda: ai_team.resume_halted_task(pool, caller_user_id=li_id, group_id=gid),
-                expected_status=None,
+                    "SELECT content_md FROM deliverable_versions WHERE group_id = 'old'"
+                ).fetchone()[0]
+                == "原文"
             )
-            ai_team.update_task_settings(pool, caller_user_id=li_id, group_id=gid, budget_limit_cents=5000)
-            resumed = ai_team.resume_halted_task(pool, caller_user_id=li_id, group_id=gid)
-            assert resumed["group"]["pipeline_stage"] == "awaiting_human"
-            assert resumed["group"]["current_version"] > cur_v
-
-            with pool.transaction() as conn:
+            conn.execute(
+                "UPDATE bot_groups SET pipeline_stage = 'exec_countdown' WHERE group_id = 'old'"
+            )
+            assert (
                 conn.execute(
-                    "UPDATE bot_groups SET pipeline_stage = 'halted', halt_reason = 'revision_limit', revision_count = 2, max_revisions = 2 WHERE group_id = ?",
-                    (gid,),
-                )
-            _expect_error(
-                lambda: ai_team.resume_halted_task(pool, caller_user_id=li_id, group_id=gid),
-                expected_status=None,
+                    "SELECT author_user_id FROM team_experiences WHERE exp_id = 'E-OLD'"
+                ).fetchone()[0]
+                == 1
             )
-            ai_team.update_task_settings(pool, caller_user_id=li_id, group_id=gid, max_revisions=4)
-            resumed2 = ai_team.resume_halted_task(pool, caller_user_id=li_id, group_id=gid)
-            assert resumed2["group"]["pipeline_stage"] == "awaiting_human"
-
-            # 3. need_info advance preserves custom system_prompt and injects active citations
-            with pool.transaction() as conn:
-                conn.execute(
-                    """
-                    INSERT INTO agents(agent_id, user_id, name, description, system_prompt, enabled, is_shared, created_at, updated_at)
-                    VALUES ('role_custom_sec', ?, '安全架构师', '自定义角色', 'SECRET_CUSTOM_ROLE_PROMPT', 1, 1, 1700000000, 1700000000)
-                    """,
-                    (li_id,),
-                )
-            ai_team.save_llm_config(
-                pool,
-                base_url="https://api.example.com/v1",
-                model="test-model",
-                api_key="sk-test-1234",
-                enabled=True,
-            )
-            need_task = ai_team.create_task_and_run_pipeline(
-                pool,
-                caller_user_id=li_id,
-                name="待补充上下文保留测试",
-                project_id="customer-a",
-                goal="",
-                input_content="",
-                member_agent_ids=["role_custom_sec"],
-            )
-            ni_gid = need_task["group"]["group_id"]
-            assert need_task["group"]["pipeline_stage"] == "need_info"
-            ai_team.attach_citation_to_group(pool, caller_user_id=li_id, group_id=ni_gid, msg_pk=402)
-
-            captured_payloads: list[dict[str, object]] = []
-
-            def _fake_urlopen(req, timeout=0, context=None):  # noqa: ANN001, ANN202
-                captured_payloads.append(json.loads(req.data.decode("utf-8")))
-                return _FakeResp({"choices": [{"message": {"content": "# 补全交付\n引用 #M-402"}}]})
-
-            with patch("urllib.request.urlopen", side_effect=_fake_urlopen):
-                adv = ai_team.post_task_message(
-                    pool,
-                    caller_user_id=li_id,
-                    group_id=ni_gid,
-                    text="补充周期要求：7天内交付",
-                )
-            assert adv["generated_version"] is not None
-            assert len(captured_payloads) >= 2
-            draft_msgs = captured_payloads[-1]["messages"]
-            assert "SECRET_CUSTOM_ROLE_PROMPT" in str(draft_msgs[0]["content"])
-            assert "#M-402" in str(draft_msgs[1]["content"])
-        finally:
-            pool.close()
+        assert _detail(pool, 1, "old")["group"]["applied_author_ids"] == [1]
+    finally:
+        pool.close()
 
 
-if __name__ == "__main__":
-    run_all_tests()
+async def test_native_model_stream_passes_actual_chunks(workspace):
+    pool, users = workspace
+    zhang = users["xiaozhang_demo"]
+
+    async def stream(_):
+        yield {"type": "token", "content": "一"}
+        yield {"type": "delta", "text": "二"}
+
+    async def thread(**kwargs):
+        return "unit-native-thread"
+
+    native = SimpleNamespace(
+        gateway=SimpleNamespace(
+            processor=SimpleNamespace(iter_turn_chunks=stream),
+            thread_registry=SimpleNamespace(get_or_create_by_key=thread),
+        )
+    )
+    pieces = []
+    result = await ai_team.call_llm_chat_async(
+        pool,
+        [{"role": "user", "content": "开始"}],
+        runtime=native,
+        caller_user_id=zhang,
+        group_id="unit-native",
+        agent_id=f"agent_assistant_u{zhang}",
+        on_delta=pieces.append,
+    )
+    assert result.text == "一二" and result.used_real_llm
+    assert pieces == ["一", "二"]
+
+
+def test_http_sse_and_json_with_sse_header(workspace, monkeypatch):
+    pool, _ = workspace
+    _configure(pool)
+    chunks = io.BytesIO(
+        b'data: {"choices":[{"delta":{"content":"A"}}]}\n\ndata: {"choices":[{"delta":{"content":"B"}}]}\n\ndata: [DONE]\n'
+    )
+    chunks.headers = {"Content-Type": "text/event-stream"}
+    monkeypatch.setattr("urllib.request.urlopen", lambda *a, **kw: chunks)
+    seen = []
+    result = ai_team.call_llm_chat_detailed(
+        pool, [{"role": "user", "content": "draft"}], on_delta=seen.append
+    )
+    assert result.text == "AB" and seen == ["A", "B"]
+    response = io.BytesIO(b'{"choices":[{"message":{"content":"C"}}]}')
+    response.headers = {"Content-Type": "text/event-stream"}
+    monkeypatch.setattr("urllib.request.urlopen", lambda *a, **kw: response)
+    result = ai_team.call_llm_chat_detailed(pool, [], on_delta=seen.append)
+    assert result.text == "C" and seen == ["A", "B", "C"]

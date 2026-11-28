@@ -1,12 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import {
-  Alert,
-  Button,
-  Drawer,
-  Dropdown,
-  Spin,
-  type MenuProps,
-} from "antd";
+import { Alert, Button, Drawer, Dropdown, Spin, type MenuProps } from "antd";
 import {
   Search,
   ArrowDown,
@@ -31,6 +24,7 @@ import {
 import {
   octopBotApi,
   type AiTeamExperience,
+  type AiTeamRequirement,
   type AiTeamTaskSummary,
   type BotGroup,
   type BotLayout,
@@ -90,7 +84,6 @@ const urlFor = (item: Item) =>
 
 function navForPath(pathname: string, agentId?: string): WorkspaceNavView {
   if (agentId || pathname === "/octop-bot/my-ai") return "myai";
-  if (pathname === "/octop-bot/team-dialogue") return "team";
   if (pathname === "/octop-bot/experiences") return "exp";
   return "tasks";
 }
@@ -131,8 +124,9 @@ export default function OctopBotPage() {
   const [searchOpen, setSearchOpen] = useState(false);
   const [aiTeamSearchData, setAiTeamSearchData] = useState<{
     tasks: AiTeamTaskSummary[];
+    requirements?: AiTeamRequirement[];
     experiences: AiTeamExperience[];
-  }>({ tasks: [], experiences: [] });
+  }>({ tasks: [], requirements: [], experiences: [] });
   const [previews, setPreviews] = useState<Record<string, string>>({});
   const rememberPreview = useCallback((key: string, value: string) => {
     const preview = value.replace(/\s+/g, " ").trim().slice(0, 160);
@@ -370,9 +364,10 @@ export default function OctopBotPage() {
   useEffect(() => {
     if (agentId || location.pathname === "/octop-bot/my-ai") {
       setNavTab("myai");
-    } else if (location.pathname === "/octop-bot/team-dialogue") {
-      setNavTab("team");
-    } else if (location.pathname === "/octop-bot/experiences") {
+    } else if (
+      location.pathname === "/octop-bot/experiences" ||
+      location.pathname === "/octop-bot/team-dialogue"
+    ) {
       setNavTab("exp");
     } else if (groupId && workspace) {
       const isFreeChat = workspace.groups.some((g) => g.group_id === groupId);
@@ -1147,8 +1142,6 @@ export default function OctopBotPage() {
           : BASE + "/my-ai",
         { replace: true },
       );
-    } else if (next === "team") {
-      navigate(BASE + "/team-dialogue", { replace: true });
     } else if (next === "exp") {
       navigate(BASE + "/experiences", { replace: true });
     } else if (next === "tasks") {
@@ -1157,7 +1150,14 @@ export default function OctopBotPage() {
   };
 
   return (
-    <div style={{ width: "100%", height: "100%", minHeight: 0, position: "relative" }}>
+    <div
+      style={{
+        width: "100%",
+        height: "100%",
+        minHeight: 0,
+        position: "relative",
+      }}
+    >
       <AiTeamWorkspace
         activeNav={navTab}
         onChangeNav={handleChangeNav}
@@ -1200,7 +1200,14 @@ export default function OctopBotPage() {
         }
         nativeGroupRoom={
           selectedGroup ? (
-            <div style={{ display: "flex", flexDirection: "column", height: "100%", minHeight: 0 }}>
+            <div
+              style={{
+                display: "flex",
+                flexDirection: "column",
+                height: "100%",
+                minHeight: 0,
+              }}
+            >
               {!standalone && (
                 <header className={styles.header}>
                   {title}
@@ -1219,7 +1226,9 @@ export default function OctopBotPage() {
                 title={standalone ? title : undefined}
                 onOpenList={listButton}
                 onOpenSettings={() => setDialog("editGroup")}
-                onMember={(id) => jump(BASE + "/bots/" + encodeURIComponent(id))}
+                onMember={(id) =>
+                  jump(BASE + "/bots/" + encodeURIComponent(id))
+                }
                 onPreview={rememberPreview}
               />
             </div>
@@ -1260,8 +1269,15 @@ export default function OctopBotPage() {
             ...aiTeamSearchData.tasks.map((tk) => ({
               key: "task:" + tk.group_id,
               name: tk.name,
-              preview: `交付任务 · ${tk.owner_name} · v${tk.current_version || 0}`,
-              keywords: [tk.project_id, tk.pipeline_stage, tk.owner_name].join(" "),
+              preview: `团队任务 · ${tk.owner_name} · 第 ${
+                tk.current_version || 1
+              } 版`,
+              keywords: [
+                tk.project_id,
+                tk.pipeline_stage,
+                tk.owner_name,
+                tk.creator_name || "",
+              ].join(" "),
               portrait: (
                 <span
                   style={{
@@ -1281,11 +1297,43 @@ export default function OctopBotPage() {
                 </span>
               ),
             })),
+            ...(aiTeamSearchData.requirements ?? []).map((req) => ({
+              key: "req:" + req.req_id,
+              name: req.title,
+              preview: `团队要求 · ${req.confirmed_by_name} · ${req.statement}`,
+              keywords: [
+                req.project_id,
+                req.confirmed_by_name,
+                req.statement,
+              ].join(" "),
+              portrait: (
+                <span
+                  style={{
+                    width: 30,
+                    height: 30,
+                    borderRadius: 8,
+                    display: "inline-flex",
+                    alignItems: "center",
+                    justifyContent: "center",
+                    background: "var(--fn-bg-success-light, #ecfdf5)",
+                    color: "var(--fn-color-success, #10b981)",
+                    fontWeight: 700,
+                    fontSize: 12,
+                  }}
+                >
+                  规
+                </span>
+              ),
+            })),
             ...aiTeamSearchData.experiences.map((exp) => ({
               key: "exp:" + exp.exp_id,
-              name: `#${exp.exp_id} ${exp.title}`,
-              preview: `团队经验 · ${exp.applicable_when}`,
-              keywords: [exp.project_id, exp.status, exp.action_steps].join(" "),
+              name: exp.title,
+              preview: `总结的经验 · ${
+                exp.action_steps || exp.applicable_when
+              }`,
+              keywords: [exp.project_id, exp.status, exp.action_steps].join(
+                " ",
+              ),
               portrait: (
                 <span
                   style={{
@@ -1341,7 +1389,7 @@ export default function OctopBotPage() {
               });
               return;
             }
-            if (key.startsWith("exp:")) {
+            if (key.startsWith("exp:") || key.startsWith("req:")) {
               setSearchOpen(false);
               setNavTab("exp");
               navigate(BASE + "/experiences", { replace: true });

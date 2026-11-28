@@ -1,12 +1,10 @@
 import { useEffect, useState } from "react";
 import {
   Alert,
-  AutoComplete,
   Button,
   Checkbox,
   Drawer,
   Input,
-  InputNumber,
   Modal,
   Popconfirm,
   Select,
@@ -15,18 +13,28 @@ import {
   Switch,
   Tag,
 } from "antd";
-import { ArrowDown, ArrowUp, ChevronRight, Copy, Plus, Sparkles, Users } from "lucide-react";
+import {
+  ArrowDown,
+  ArrowUp,
+  ChevronRight,
+  Copy,
+  Paperclip,
+  Plus,
+  Sparkles,
+  Users,
+} from "lucide-react";
 import {
   aiTeamApi,
   type AiTeamAvailableRole,
   type AiTeamCitationContext,
   type AiTeamDeliverableVersion,
+  type AiTeamExecutionPlan,
   type AiTeamExperience,
   type AiTeamLlmConfig,
-  type AiTeamOverview,
-  type AiTeamPublicMessage,
+  type AiTeamRequirement,
   type AiTeamTaskSummary,
   type AiTeamTeam,
+  type AiTeamUser,
 } from "../../api/modules/octopBot";
 import { invitesApi, localInviteUrl } from "../../api/modules/invites";
 import { octopAgentsApi } from "../../api/modules/octopAgents";
@@ -35,6 +43,9 @@ import { useAgent } from "../../context/AgentContext";
 import { useCurrentUser } from "../../hooks/useCurrentUser";
 import { isBotOnlyDesktop } from "../../utils/desktopBridge";
 import { navAllowed, userCan } from "../../utils/permissions";
+import { extractTaskTitle, STARTER_EXAMPLES } from "./aiTeamUtils";
+import { HumanAvatar } from "./aiTeam/TaskBoardView";
+import styles from "./AiTeamWorkspace.module.less";
 
 export interface ToastAction {
   label: string;
@@ -47,12 +58,13 @@ export type ToastFn = (
   action?: ToastAction,
 ) => void;
 
-/* ── 1. Team Switcher / Creator / Member Invite Modal ────────────────────── */
+/* ── 1. Team Switcher, Human Member Duties & Invite Modal ────────────────── */
 
 export function TeamManagementModal({
   open,
   onClose,
   teams,
+  members = [],
   activeTeamId,
   onSelectTeam,
   onChanged,
@@ -61,6 +73,7 @@ export function TeamManagementModal({
   open: boolean;
   onClose: () => void;
   teams: AiTeamTeam[];
+  members?: AiTeamUser[];
   activeTeamId?: string | null;
   onSelectTeam: (teamId: string | null) => void;
   onChanged: () => void;
@@ -78,11 +91,55 @@ export function TeamManagementModal({
   const [inviteNote, setInviteNote] = useState("");
   const [inviteUrl, setInviteUrl] = useState("");
   const [inviting, setInviting] = useState(false);
+  const [dutyDrafts, setDutyDrafts] = useState<
+    Record<number, { roleTitle: string; responsibility: string }>
+  >({});
+  const [savingDuties, setSavingDuties] = useState(false);
 
   useEffect(() => {
     if (activeTeamId) setInviteTeamId(activeTeamId);
     else if (teams[0]?.team_id) setInviteTeamId(teams[0].team_id);
   }, [activeTeamId, teams]);
+
+  useEffect(() => {
+    if (!open) return;
+    const next: Record<number, { roleTitle: string; responsibility: string }> =
+      {};
+    for (const m of members) {
+      next[m.id] = {
+        roleTitle: m.role_title || m.job_title || "",
+        responsibility: m.responsibility || "",
+      };
+    }
+    setDutyDrafts(next);
+  }, [open, members]);
+
+  const handleSaveDuties = async () => {
+    const tid = activeTeamId || teams[0]?.team_id;
+    if (!tid) return;
+    setSavingDuties(true);
+    try {
+      for (const m of members) {
+        const d = dutyDrafts[m.id];
+        if (!d) continue;
+        if (
+          d.roleTitle !== (m.role_title || m.job_title || "") ||
+          d.responsibility !== (m.responsibility || "")
+        ) {
+          await aiTeamApi.updateMemberDuty(tid, m.id, {
+            role_title: d.roleTitle.trim(),
+            responsibility: d.responsibility.trim(),
+          });
+        }
+      }
+      toast("成员岗位分工已保存，AI 会按最新职责自动拉对人确认", "success");
+      onChanged();
+    } catch (err) {
+      toast(err instanceof Error ? err.message : "保存成员职责失败", "error");
+    } finally {
+      setSavingDuties(false);
+    }
+  };
 
   const handleCreateTeam = async () => {
     const trimmed = newName.trim();
@@ -101,7 +158,7 @@ export function TeamManagementModal({
         try {
           await userGroupsApi.replaceMembers(created.user_group_id, [user.id]);
         } catch {
-          // Creator may already be auto-joined or member update optional
+          // ignore if auto-joined
         }
       }
       setNewName("");
@@ -120,13 +177,13 @@ export function TeamManagementModal({
     setInviting(true);
     try {
       const row = await invitesApi.create({
-        note: inviteNote.trim() || "邀请加入智能组织团队",
+        note: inviteNote.trim() || "邀请加入协作团队",
         expires_in_days: 7,
         user_group_id: inviteTeamId || null,
       });
       const url = localInviteUrl(row.code);
       setInviteUrl(url);
-      toast("已生成团队绑定邀请链接（注册后自动入组）", "success");
+      toast("已生成团队邀请链接（注册后自动入组）", "success");
     } catch (err) {
       toast(err instanceof Error ? err.message : "生成邀请链接失败", "error");
     } finally {
@@ -139,19 +196,19 @@ export function TeamManagementModal({
       open={open}
       onCancel={onClose}
       footer={null}
-      title="团队切换、创建与成员邀请"
-      width={560}
+      title="团队设置 · 成员职责与邀请"
+      width={620}
     >
       <div style={{ display: "flex", flexDirection: "column", gap: 18 }}>
         <div>
           <div style={{ fontSize: 13, fontWeight: 600, marginBottom: 8 }}>
-            我所属的团队（切换后严格按团队隔离任务、公开对话与经验）
+            当前所属团队（不同团队的任务与要求彼此独立）
           </div>
           {teams.length === 0 ? (
             <Alert
               type="info"
               showIcon
-              message="您尚未加入任何启用态团队，当前以个人独立工作区视角运行。"
+              message="您暂未加入团队，当前处于个人工作区。"
             />
           ) : (
             <div style={{ display: "flex", flexDirection: "column", gap: 6 }}>
@@ -167,9 +224,11 @@ export function TeamManagementModal({
                       padding: "10px 12px",
                       borderRadius: 12,
                       border: active
-                        ? "1px solid #2563eb"
-                        : "1px solid var(--octop-border, #e5e7eb)",
-                      background: active ? "rgba(37,99,235,0.06)" : "transparent",
+                        ? "1px solid var(--fn-color-brand, #e85d75)"
+                        : "1px solid var(--fn-border-primary, #e5e7eb)",
+                      background: active
+                        ? "var(--fn-color-brand-bg, rgba(232,93,117,0.07))"
+                        : "transparent",
                     }}
                   >
                     <div>
@@ -202,12 +261,91 @@ export function TeamManagementModal({
           )}
         </div>
 
+        {members.length > 0 && (activeTeamId || teams[0]?.team_id) && (
+          <div
+            style={{
+              padding: 12,
+              borderRadius: 12,
+              border: "1px solid var(--fn-border-primary, #e5e7eb)",
+            }}
+          >
+            <div
+              style={{
+                display: "flex",
+                alignItems: "center",
+                justifyContent: "space-between",
+                marginBottom: 8,
+              }}
+            >
+              <span style={{ fontSize: 13, fontWeight: 600 }}>
+                真人成员职责分工（AI 据此自动拉对人一起确认）
+              </span>
+              <Button
+                size="small"
+                type="primary"
+                loading={savingDuties}
+                onClick={() => void handleSaveDuties()}
+              >
+                保存分工
+              </Button>
+            </div>
+            <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
+              {members.map((mb) => {
+                const draft = dutyDrafts[mb.id] || {
+                  roleTitle: mb.role_title || mb.job_title || "",
+                  responsibility: mb.responsibility || "",
+                };
+                return (
+                  <div
+                    key={mb.id}
+                    style={{
+                      display: "grid",
+                      gridTemplateColumns: "150px 1fr",
+                      gap: 8,
+                      padding: 8,
+                      borderRadius: 10,
+                      background: "var(--fn-bg-secondary, #f7f8fa)",
+                    }}
+                  >
+                    <Input
+                      size="small"
+                      addonBefore={mb.display_name || mb.username}
+                      placeholder="岗位头衔"
+                      value={draft.roleTitle}
+                      onChange={(e) =>
+                        setDutyDrafts((prev) => ({
+                          ...prev,
+                          [mb.id]: { ...draft, roleTitle: e.target.value },
+                        }))
+                      }
+                    />
+                    <Input
+                      size="small"
+                      placeholder="负责范围，如：负责接口说明、数据账本与高并发处理"
+                      value={draft.responsibility}
+                      onChange={(e) =>
+                        setDutyDrafts((prev) => ({
+                          ...prev,
+                          [mb.id]: {
+                            ...draft,
+                            responsibility: e.target.value,
+                          },
+                        }))
+                      }
+                    />
+                  </div>
+                );
+              })}
+            </div>
+          </div>
+        )}
+
         {canManageGroups && (
           <div
             style={{
               padding: 12,
               borderRadius: 12,
-              border: "1px solid var(--octop-border, #e5e7eb)",
+              border: "1px solid var(--fn-border-primary, #e5e7eb)",
             }}
           >
             <div
@@ -220,11 +358,11 @@ export function TeamManagementModal({
                 gap: 6,
               }}
             >
-              <Users size={15} /> 创建新团队（复用原生 user_groups）
+              <Users size={15} /> 创建新团队
             </div>
             <Space direction="vertical" style={{ width: "100%" }}>
               <Input
-                placeholder="团队名称，如：产品研发交付组"
+                placeholder="团队名称，如：产品研发团队"
                 value={newName}
                 onChange={(e) => setNewName(e.target.value)}
               />
@@ -250,16 +388,16 @@ export function TeamManagementModal({
             style={{
               padding: 12,
               borderRadius: 12,
-              border: "1px solid var(--octop-border, #e5e7eb)",
+              border: "1px solid var(--fn-border-primary, #e5e7eb)",
             }}
           >
             <div style={{ fontSize: 13, fontWeight: 600, marginBottom: 8 }}>
-              生成团队专属邀请码（成员注册后自动入组）
+              生成团队邀请链接（同事注册后自动加入）
             </div>
             <Space direction="vertical" style={{ width: "100%" }}>
               <Select
                 style={{ width: "100%" }}
-                placeholder="选择受邀成员自动加入的团队（可选）"
+                placeholder="选择受邀同事自动加入的团队"
                 allowClear
                 value={inviteTeamId || undefined}
                 onChange={(v) => setInviteTeamId(v || "")}
@@ -277,7 +415,7 @@ export function TeamManagementModal({
                 loading={inviting}
                 onClick={() => void handleCreateInvite()}
               >
-                生成一次性邀请链接
+                生成邀请链接
               </Button>
               {inviteUrl && (
                 <div style={{ display: "flex", gap: 6, alignItems: "center" }}>
@@ -301,7 +439,7 @@ export function TeamManagementModal({
   );
 }
 
-/* ── 2. Custom Roles & Default System Prompt Drawer ──────────────────────── */
+/* ── 2. AI Roles & Prompt Drawer ─────────────────────────────────────────── */
 
 export function RoleLibraryDrawer({
   open,
@@ -350,16 +488,11 @@ export function RoleLibraryDrawer({
         default_model: model.trim() || null,
       });
       await refreshAgents({ silent: true, force: true });
-      toast(`已更新角色「${name.trim() || editing.name}」及默认系统提示词`, "success");
+      toast(`已更新 AI 成员「${name.trim() || editing.name}」`, "success");
       setEditing(null);
       onChanged();
     } catch (err) {
-      toast(
-        err instanceof Error
-          ? err.message
-          : "更新失败（仅角色所有者或管理员可编辑系统提示词）",
-        "error",
-      );
+      toast(err instanceof Error ? err.message : "更新失败", "error");
     } finally {
       setSaving(false);
     }
@@ -369,8 +502,8 @@ export function RoleLibraryDrawer({
     <Drawer
       open={open}
       onClose={onClose}
-      title="自定义 AI 角色与默认系统提示词"
-      width={540}
+      title="团队 AI 成员分工"
+      width={520}
       extra={
         canCreate ? (
           <Space size={6}>
@@ -383,7 +516,7 @@ export function RoleLibraryDrawer({
                 onCreateNativeBot();
               }}
             >
-              新建自定义角色
+              新增 AI 成员
             </Button>
             {!standalone && (
               <Button
@@ -393,7 +526,7 @@ export function RoleLibraryDrawer({
                   onCreateManagedBot();
                 }}
               >
-                + 托管 Agent
+                + 外部助手
               </Button>
             )}
           </Space>
@@ -404,7 +537,7 @@ export function RoleLibraryDrawer({
         <Alert
           type="info"
           showIcon
-          message="发起交付任务时可从下方自由编排 1~N 个自定义角色及执行顺序；私密 Bot 不会出现在共享任务角色库中。"
+          message="团队任务默认由「规划 AI → 执行 AI → 检查 AI」配合完成，也可按需自定义工作说明。"
         />
         {roles.map((r) => (
           <div
@@ -412,7 +545,7 @@ export function RoleLibraryDrawer({
             style={{
               padding: "12px 14px",
               borderRadius: 12,
-              border: "1px solid var(--octop-border, #e5e7eb)",
+              border: "1px solid var(--fn-border-primary, #e5e7eb)",
               display: "flex",
               flexDirection: "column",
               gap: 6,
@@ -427,33 +560,19 @@ export function RoleLibraryDrawer({
               }}
             >
               <div style={{ display: "flex", alignItems: "center", gap: 6 }}>
-                <Sparkles size={15} color="#2563eb" />
+                <Sparkles size={15} color="var(--fn-color-brand, #e85d75)" />
                 <strong style={{ fontSize: 14 }}>{r.name}</strong>
-                {r.is_preset && <Tag color="blue">内置预设</Tag>}
-                {r.is_shared && <Tag color="green">团队共享</Tag>}
+                {r.is_preset && <Tag color="blue">默认</Tag>}
               </div>
               <Button size="small" onClick={() => openEdit(r)}>
-                编辑提示词
+                修改分工说明
               </Button>
             </div>
             {r.description && (
-              <div style={{ fontSize: 12.5, opacity: 0.78 }}>{r.description}</div>
+              <div style={{ fontSize: 12.5, opacity: 0.78 }}>
+                {r.description}
+              </div>
             )}
-            <div
-              style={{
-                fontSize: 12,
-                padding: "6px 10px",
-                borderRadius: 8,
-                background: "rgba(15,23,42,0.04)",
-                whiteSpace: "pre-wrap",
-                maxHeight: 92,
-                overflow: "auto",
-              }}
-            >
-              {r.system_prompt?.trim()
-                ? r.system_prompt
-                : "（使用阶段默认系统提示词，点击「编辑提示词」自定义）"}
-            </div>
           </div>
         ))}
       </div>
@@ -463,38 +582,32 @@ export function RoleLibraryDrawer({
         onCancel={() => setEditing(null)}
         onOk={() => void handleSave()}
         confirmLoading={saving}
-        title={`编辑角色 · ${editing?.name ?? ""}`}
-        okText="保存角色与提示词"
+        title={`修改 AI 成员 · ${editing?.name ?? ""}`}
+        okText="保存"
       >
         <Space direction="vertical" style={{ width: "100%" }} size={12}>
           <div>
-            <div style={{ fontSize: 12, marginBottom: 4 }}>角色名称</div>
+            <div style={{ fontSize: 12, marginBottom: 4 }}>名称</div>
             <Input value={name} onChange={(e) => setName(e.target.value)} />
           </div>
           <div>
-            <div style={{ fontSize: 12, marginBottom: 4 }}>角色职责简介</div>
+            <div style={{ fontSize: 12, marginBottom: 4 }}>职责说明</div>
             <Input value={desc} onChange={(e) => setDesc(e.target.value)} />
           </div>
           <div>
-            <div style={{ fontSize: 12, marginBottom: 4 }}>
-              默认系统提示词（System Prompt）
-            </div>
+            <div style={{ fontSize: 12, marginBottom: 4 }}>工作要求说明</div>
             <Input.TextArea
-              rows={6}
-              placeholder="定义该角色的思考原则、输出结构、验收标准偏好等..."
+              rows={5}
+              placeholder="说明这位 AI 成员重点关注什么、输出什么格式…"
               value={prompt}
               onChange={(e) => setPrompt(e.target.value)}
             />
           </div>
           <div>
             <div style={{ fontSize: 12, marginBottom: 4 }}>
-              默认模型标识（可选，留空跟随全局活跃模型）
+              指定模型（可选，留空使用团队默认模型）
             </div>
-            <Input
-              placeholder="例如 deepseek/deepseek-chat"
-              value={model}
-              onChange={(e) => setModel(e.target.value)}
-            />
+            <Input value={model} onChange={(e) => setModel(e.target.value)} />
           </div>
         </Space>
       </Modal>
@@ -502,40 +615,40 @@ export function RoleLibraryDrawer({
   );
 }
 
-/* ── 3. New Task Modal (supports 1~N custom roles + ordering + file upload) ── */
+/* ── 3. New Task Modal ("把一件事交给 AI 团队" — zero budget knobs) ─────── */
 
 export function NewTaskModal({
   open,
   onClose,
+  currentUserId,
+  users = [],
   availableRoles,
   activeTeamId,
   prefill,
-  knownProjects = [],
   onCreated,
   toast,
 }: {
   open: boolean;
   onClose: () => void;
+  currentUserId?: number;
+  users?: AiTeamUser[];
   availableRoles: AiTeamAvailableRole[];
   activeTeamId?: string | null;
   prefill?: {
     name?: string;
-    project_id?: string;
     goal?: string;
     input_content?: string;
-    acceptance_criteria?: string;
   } | null;
-  knownProjects?: string[];
   onCreated: (bundle: Awaited<ReturnType<typeof aiTeamApi.createTask>>) => void;
   toast: ToastFn;
 }) {
-  const [name, setName] = useState("");
-  const [projectId, setProjectId] = useState("default");
-  const [goal, setGoal] = useState("");
-  const [inputDocName, setInputDocName] = useState("任务输入资料.md");
-  const [inputContent, setInputContent] = useState("");
-  const [criteria, setCriteria] = useState("");
-  const [budgetYuan, setBudgetYuan] = useState(25);
+  const [promptText, setPromptText] = useState("");
+  const [customTitle, setCustomTitle] = useState("");
+  const [attachFile, setAttachFile] = useState<{
+    name: string;
+    content: string;
+  } | null>(null);
+  const [approverId, setApproverId] = useState<number>(currentUserId || 0);
   const [selectedRoleIds, setSelectedRoleIds] = useState<string[]>([
     "ai-planner",
     "ai-executor",
@@ -546,44 +659,20 @@ export function NewTaskModal({
 
   useEffect(() => {
     if (!open) return;
-    setName(prefill?.name ?? "");
-    setProjectId(prefill?.project_id ?? "default");
-    setGoal(prefill?.goal ?? "");
-    setInputContent(prefill?.input_content ?? "");
-    setCriteria(prefill?.acceptance_criteria ?? "");
-    setInputDocName("任务输入资料.md");
-    setBudgetYuan(25);
+    setPromptText(prefill?.goal || prefill?.input_content || "");
+    setCustomTitle(prefill?.name || "");
+    setAttachFile(null);
+    setApproverId(currentUserId || users[0]?.id || 0);
     setAdvancedOpen(false);
-    const defaultIds = ["ai-planner", "ai-executor", "ai-checker"].filter((id) =>
-      availableRoles.some((r) => r.agent_id === id),
+    const defaultIds = ["ai-planner", "ai-executor", "ai-checker"].filter(
+      (id) => availableRoles.some((r) => r.agent_id === id),
     );
     setSelectedRoleIds(
       defaultIds.length
         ? defaultIds
         : availableRoles.slice(0, 3).map((r) => r.agent_id),
     );
-  }, [open, prefill, availableRoles]);
-
-  const isDirty = Boolean(
-    name.trim() !== (prefill?.name ?? "").trim() ||
-      goal.trim() !== (prefill?.goal ?? "").trim() ||
-      inputContent.trim() !== (prefill?.input_content ?? "").trim(),
-  );
-
-  const handleRequestClose = () => {
-    if (!isDirty || submitting) {
-      onClose();
-      return;
-    }
-    Modal.confirm({
-      title: "放弃未保存的新任务？",
-      content: "当前填写的任务内容尚未发起，关闭后将不会保留。",
-      okText: "放弃并关闭",
-      cancelText: "继续编辑",
-      okButtonProps: { danger: true },
-      onOk: onClose,
-    });
-  };
+  }, [open, prefill, currentUserId, users, availableRoles]);
 
   const toggleRole = (aid: string) => {
     setSelectedRoleIds((prev) =>
@@ -604,41 +693,32 @@ export function NewTaskModal({
   const handleFile = (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     if (!file) return;
-    setInputDocName(file.name);
     const reader = new FileReader();
-    reader.onload = () => setInputContent(String(reader.result || ""));
+    reader.onload = () =>
+      setAttachFile({ name: file.name, content: String(reader.result || "") });
     reader.readAsText(file);
   };
 
   const handleSubmit = async () => {
-    if (!name.trim()) {
-      toast("请填写任务名称", "warn");
+    const raw = promptText.trim();
+    if (!raw && !attachFile) {
+      toast("先写几句要让 AI 团队做什么", "warn");
       return;
     }
-    if (selectedRoleIds.length === 0) {
-      toast("请至少选择 1 个参与执行的 AI 角色", "warn");
-      return;
-    }
+    const title = customTitle.trim() || extractTaskTitle(raw, attachFile?.name);
     setSubmitting(true);
     try {
       const res = await aiTeamApi.createTask({
-        name: name.trim(),
-        project_id: projectId.trim() || "default",
-        goal: goal.trim(),
-        input_doc_name: inputDocName,
-        input_content: inputContent.trim(),
-        acceptance_criteria: criteria.trim(),
-        budget_limit_cents: Math.round((budgetYuan || 25) * 100),
+        name: title,
+        goal: raw,
+        input_doc_name: attachFile?.name || "任务输入资料.md",
+        input_content: attachFile?.content || "",
+        approver_user_id: approverId || undefined,
         team_id: activeTeamId || undefined,
-        member_agent_ids: selectedRoleIds,
-        async_run: true,
+        member_agent_ids:
+          selectedRoleIds.length > 0 ? selectedRoleIds : undefined,
       });
-      toast(
-        res.async_running
-          ? `任务「${name.trim()}」已发起，正在后台执行角色协同...`
-          : `任务「${name.trim()}」已发起`,
-        "success",
-      );
+      toast(`已交给 AI 团队处理「${title}」`, "success");
       onCreated(res);
       onClose();
     } catch (err) {
@@ -649,74 +729,92 @@ export function NewTaskModal({
   };
 
   const roleMap = new Map(availableRoles.map((r) => [r.agent_id, r]));
-  const projectOptions = Array.from(
-    new Set(["default", ...knownProjects].filter(Boolean)),
-  ).map((value) => ({ value }));
 
   return (
     <Modal
       open={open}
-      onCancel={handleRequestClose}
+      onCancel={onClose}
       onOk={() => void handleSubmit()}
       confirmLoading={submitting}
-      title="发起团队交付任务"
-      okText="创建并启动角色协同"
-      width={560}
+      title="把一件事交给 AI 团队"
+      okText="交给 AI 团队"
+      width={620}
     >
       <Space direction="vertical" style={{ width: "100%" }} size={12}>
-        <div>
-          <div style={{ fontSize: 12, marginBottom: 4 }}>任务名称 *</div>
-          <Input
-            placeholder="如：客户 A 会员积分系统需求方案"
-            value={name}
-            onChange={(e) => setName(e.target.value)}
-          />
+        <div style={{ fontSize: 12.5, color: "var(--fn-text-secondary)" }}>
+          提出需求后，AI
+          会自动邀请相关同事一起修改和确认（也可指定他人最终确认），大家确认前不会自己直接通过。
         </div>
 
-        <div>
-          <div style={{ fontSize: 12, marginBottom: 4 }}>
-            任务目标（留空则自动进入「待补充」状态）
-          </div>
-          <Input.TextArea
-            rows={2}
-            placeholder="说明交付目标与受众..."
-            value={goal}
-            onChange={(e) => setGoal(e.target.value)}
-          />
+        <Input.TextArea
+          rows={4}
+          placeholder="说说要做什么、给谁看、有哪些必须满足的要求……也可以把背景资料直接粘进来"
+          value={promptText}
+          onChange={(e) => setPromptText(e.target.value)}
+        />
+
+        {attachFile && (
+          <Tag closable color="processing" onClose={() => setAttachFile(null)}>
+            📎 {attachFile.name}（{attachFile.content.length} 字）
+          </Tag>
+        )}
+
+        <div
+          style={{
+            display: "flex",
+            alignItems: "center",
+            justifyContent: "space-between",
+            flexWrap: "wrap",
+            gap: 8,
+          }}
+        >
+          <label className={styles.iconChipBtn} style={{ cursor: "pointer" }}>
+            <Paperclip size={13} />
+            <span>上传资料 (.txt/.md/.csv/.json)</span>
+            <input
+              type="file"
+              accept=".txt,.md,.csv,.json"
+              style={{ display: "none" }}
+              onChange={handleFile}
+            />
+          </label>
+
+          {users.length > 0 && (
+            <Select
+              size="small"
+              style={{ minWidth: 260 }}
+              value={approverId || users[0]?.id}
+              onChange={(val) => setApproverId(val)}
+              options={users.map((u) => {
+                const uname = u.display_name || u.username;
+                const isMe = u.id === currentUserId;
+                return {
+                  value: u.id,
+                  label: `最终确认：${uname}（${
+                    isMe ? "同事确认后我来通过" : "指定由他最终确认"
+                  }）`,
+                };
+              })}
+            />
+          )}
         </div>
 
-        <div>
-          <div
-            style={{
-              fontSize: 12,
-              marginBottom: 4,
-              display: "flex",
-              justifyContent: "space-between",
-            }}
-          >
-            <span>输入资料（{inputDocName}）</span>
-            <label
-              style={{
-                color: "var(--fn-color-brand, #e85d75)",
-                cursor: "pointer",
-                fontWeight: 500,
-              }}
-            >
-              📎 上传 .txt/.md/.csv/.json
-              <input
-                type="file"
-                accept=".txt,.md,.csv,.json"
-                style={{ display: "none" }}
-                onChange={handleFile}
-              />
-            </label>
+        <div style={{ display: "flex", flexDirection: "column", gap: 6 }}>
+          <div style={{ fontSize: 12, color: "var(--fn-text-tertiary)" }}>
+            点一个示例可快速填入：
           </div>
-          <Input.TextArea
-            rows={3}
-            placeholder="粘贴访谈纪要、业务规则或点击右上角上传文件..."
-            value={inputContent}
-            onChange={(e) => setInputContent(e.target.value)}
-          />
+          <div style={{ display: "flex", flexWrap: "wrap", gap: 6 }}>
+            {STARTER_EXAMPLES.map((ex) => (
+              <button
+                key={ex.id}
+                type="button"
+                className={styles.miniBtn}
+                onClick={() => setPromptText(ex.prompt)}
+              >
+                {ex.title}
+              </button>
+            ))}
+          </div>
         </div>
 
         <div
@@ -733,192 +831,389 @@ export function NewTaskModal({
             onClick={() => setAdvancedOpen((v) => !v)}
             style={{
               width: "100%",
-              padding: "9px 12px",
+              padding: "8px 12px",
               border: "none",
               background: "transparent",
               display: "flex",
               alignItems: "center",
               justifyContent: "space-between",
-              fontSize: 12.5,
+              fontSize: 12,
               fontWeight: 600,
               color: "var(--fn-text-secondary, #4b5563)",
               cursor: "pointer",
-              textAlign: "left",
             }}
           >
-            <span style={{ display: "inline-flex", alignItems: "center", gap: 6 }}>
+            <span
+              style={{ display: "inline-flex", alignItems: "center", gap: 6 }}
+            >
               <ChevronRight
-                size={14}
+                size={13}
                 style={{
                   transform: advancedOpen ? "rotate(90deg)" : "rotate(0deg)",
-                  transition: "transform 200ms cubic-bezier(0.22, 1, 0.36, 1)",
+                  transition: "transform 180ms ease",
                 }}
               />
-              高级选项（默认：{selectedRoleIds.length} 个协作角色 · 预算 ¥
-              {budgetYuan} · 项目 {projectId || "default"}）
+              可选设置（自定义任务标题 / 调整 AI 成员顺序）
             </span>
             <span style={{ color: "var(--fn-color-brand, #e85d75)" }}>
               {advancedOpen ? "收起" : "展开"}
             </span>
           </button>
 
-          <div
-            style={{
-              display: "grid",
-              gridTemplateRows: advancedOpen ? "1fr" : "0fr",
-              transition: "grid-template-rows 240ms cubic-bezier(0.22, 1, 0.36, 1)",
-            }}
-          >
+          {advancedOpen && (
             <div
               style={{
-                overflow: "hidden",
-                visibility: advancedOpen ? "visible" : "hidden",
+                padding: "10px 12px 12px",
+                borderTop: "1px solid var(--fn-border-secondary, #f3f4f6)",
+                display: "flex",
+                flexDirection: "column",
+                gap: 10,
               }}
             >
-              <Space
-                direction="vertical"
-                style={{
-                  width: "100%",
-                  padding: "10px 12px 12px",
-                  borderTop: "1px solid var(--fn-border-secondary, #f3f4f6)",
-                }}
-                size={12}
-              >
+              <div>
+                <div style={{ fontSize: 12, marginBottom: 4 }}>
+                  自定义任务标题（留空则自动根据内容提炼）
+                </div>
+                <Input
+                  placeholder="例如：客户 A 会员积分系统方案"
+                  value={customTitle}
+                  onChange={(e) => setCustomTitle(e.target.value)}
+                />
+              </div>
+              <div>
+                <div style={{ fontSize: 12, marginBottom: 6 }}>
+                  参与的 AI 成员及顺序（已选 {selectedRoleIds.length} 个）
+                </div>
                 <div
                   style={{
-                    display: "grid",
-                    gridTemplateColumns: "1fr 1fr",
-                    gap: 10,
+                    display: "flex",
+                    flexWrap: "wrap",
+                    gap: 6,
+                    marginBottom: 8,
                   }}
                 >
-                  <div>
-                    <div style={{ fontSize: 12, marginBottom: 4 }}>所属项目</div>
-                    <AutoComplete
-                      style={{ width: "100%" }}
-                      options={projectOptions}
-                      value={projectId}
-                      onChange={setProjectId}
-                      placeholder="输入或选择项目名称"
-                    />
-                  </div>
-                  <div>
-                    <div style={{ fontSize: 12, marginBottom: 4 }}>
-                      AI 预算上限（元）
-                    </div>
-                    <InputNumber
-                      min={5}
-                      max={1000}
-                      value={budgetYuan}
-                      onChange={(v) => setBudgetYuan(Number(v || 25))}
-                      style={{ width: "100%" }}
-                    />
-                  </div>
-                </div>
-
-                <div>
-                  <div style={{ fontSize: 12, marginBottom: 4 }}>验收标准</div>
-                  <Input
-                    placeholder="如：可测试验收条件、正文 <= 10 页"
-                    value={criteria}
-                    onChange={(e) => setCriteria(e.target.value)}
-                  />
-                </div>
-
-                <div>
-                  <div
-                    style={{
-                      fontSize: 12,
-                      marginBottom: 6,
-                      display: "flex",
-                      justifyContent: "space-between",
-                      alignItems: "center",
-                    }}
-                  >
-                    <span>
-                      参与 AI 角色及执行顺序（已选 {selectedRoleIds.length} 个）
-                    </span>
-                    <Button
-                      type="link"
-                      size="small"
-                      onClick={() =>
-                        setSelectedRoleIds([
-                          "ai-planner",
-                          "ai-executor",
-                          "ai-checker",
-                        ])
-                      }
+                  {availableRoles.map((r) => (
+                    <Checkbox
+                      key={r.agent_id}
+                      checked={selectedRoleIds.includes(r.agent_id)}
+                      onChange={() => toggleRole(r.agent_id)}
                     >
-                      恢复三角色默认预设
-                    </Button>
-                  </div>
-                  <div
-                    style={{
-                      display: "flex",
-                      flexWrap: "wrap",
-                      gap: 6,
-                      marginBottom: 8,
-                    }}
-                  >
-                    {availableRoles.map((r) => (
-                      <Checkbox
-                        key={r.agent_id}
-                        checked={selectedRoleIds.includes(r.agent_id)}
-                        onChange={() => toggleRole(r.agent_id)}
-                      >
-                        {r.name}
-                      </Checkbox>
-                    ))}
-                  </div>
-                  {selectedRoleIds.length > 0 && (
-                    <div
+                      {r.name}
+                    </Checkbox>
+                  ))}
+                </div>
+                <div style={{ display: "flex", flexWrap: "wrap", gap: 6 }}>
+                  {selectedRoleIds.map((aid, idx) => (
+                    <Tag
+                      key={aid}
+                      color="blue"
                       style={{
-                        display: "flex",
-                        flexWrap: "wrap",
-                        gap: 6,
-                        padding: "8px 10px",
-                        borderRadius: 10,
-                        background: "var(--fn-color-brand-bg, rgba(232, 93, 117, 0.06))",
+                        display: "inline-flex",
+                        alignItems: "center",
+                        gap: 4,
                       }}
                     >
-                      {selectedRoleIds.map((aid, idx) => (
-                        <Tag
-                          key={aid}
-                          color="blue"
-                          style={{
-                            display: "inline-flex",
-                            alignItems: "center",
-                            gap: 4,
-                            padding: "2px 8px",
-                          }}
-                        >
-                          <span>
-                            {idx + 1}. {roleMap.get(aid)?.name || aid}
-                          </span>
-                          <ArrowUp
-                            size={12}
-                            style={{ cursor: "pointer" }}
-                            onClick={() => moveRole(idx, -1)}
-                          />
-                          <ArrowDown
-                            size={12}
-                            style={{ cursor: "pointer" }}
-                            onClick={() => moveRole(idx, 1)}
-                          />
-                        </Tag>
-                      ))}
-                    </div>
-                  )}
+                      <span>
+                        {idx + 1}. {roleMap.get(aid)?.name || aid}
+                      </span>
+                      <ArrowUp
+                        size={12}
+                        style={{ cursor: "pointer" }}
+                        onClick={() => moveRole(idx, -1)}
+                      />
+                      <ArrowDown
+                        size={12}
+                        style={{ cursor: "pointer" }}
+                        onClick={() => moveRole(idx, 1)}
+                      />
+                    </Tag>
+                  ))}
                 </div>
-              </Space>
+              </div>
             </div>
-          </div>
+          )}
         </div>
       </Space>
     </Modal>
   );
 }
 
-/* ── 4. Citation Provenance 540px Drawer ─────────────────────────────────── */
+/* ── 4. Layer-1 Pre-Approval Execution Checklist Modal ──────────────────── */
+
+export function ApproveExecutionModal({
+  open,
+  taskName,
+  plan,
+  approving,
+  onClose,
+  onConfirm,
+}: {
+  open: boolean;
+  taskName: string;
+  plan: AiTeamExecutionPlan | null;
+  approving: boolean;
+  onClose: () => void;
+  onConfirm: (confirmedHighRisk: boolean) => void;
+}) {
+  const [checkedHighRisk, setCheckedHighRisk] = useState(false);
+  const requiresCheck = Boolean(
+    plan && (plan.has_high_risk || plan.steps.some((s) => !s.reversible)),
+  );
+
+  useEffect(() => {
+    if (open) {
+      setCheckedHighRisk(!requiresCheck);
+    }
+  }, [open, requiresCheck]);
+
+  if (!plan) return null;
+
+  const canStart = !requiresCheck || checkedHighRisk;
+
+  return (
+    <Modal
+      open={open}
+      onCancel={onClose}
+      title="确认交由 AI 执行"
+      width={640}
+      footer={
+        <div
+          style={{
+            display: "flex",
+            justifyContent: "flex-end",
+            gap: 8,
+          }}
+        >
+          <button
+            type="button"
+            className={styles.btnSecondary}
+            onClick={onClose}
+          >
+            先不执行，回去再看
+          </button>
+          <button
+            type="button"
+            disabled={!canStart || approving}
+            className={styles.btnPrimary}
+            onClick={() => onConfirm(checkedHighRisk)}
+          >
+            {approving ? "提交中…" : "确认并开始（8 秒内可撤回）"}
+          </button>
+        </div>
+      }
+    >
+      <div style={{ display: "flex", flexDirection: "column", gap: 14 }}>
+        <div style={{ fontSize: 13, color: "var(--fn-text-secondary)" }}>
+          批准《<strong>{taskName}</strong>》后，AI
+          将按顺序执行以下动作，请先核对影响范围：
+        </div>
+
+        <div className={styles.execActionList}>
+          {plan.steps.map((s, idx) => (
+            <div key={s.id} className={styles.execActionRow}>
+              <div style={{ minWidth: 0, flex: 1 }}>
+                <div
+                  style={{ fontWeight: 700, color: "var(--fn-text-primary)" }}
+                >
+                  {idx + 1}. {s.label}
+                </div>
+                <div
+                  style={{
+                    fontSize: 12,
+                    color: "var(--fn-text-secondary)",
+                    marginTop: 2,
+                  }}
+                >
+                  {s.risk_note}
+                </div>
+              </div>
+              <span
+                className={`${styles.riskTag} ${
+                  s.risk === "high" || !s.reversible
+                    ? styles.riskHigh
+                    : s.risk === "medium"
+                    ? styles.riskMid
+                    : styles.riskLow
+                }`}
+              >
+                {`${
+                  s.risk === "high"
+                    ? "高风险"
+                    : s.risk === "medium"
+                    ? "中风险"
+                    : "低风险"
+                } · ${s.reversible ? "可撤回" : "不可自动撤回"}`}
+              </span>
+            </div>
+          ))}
+        </div>
+
+        {requiresCheck && (
+          <label
+            className={styles.checkLabel}
+            style={{
+              padding: "10px 12px",
+              borderRadius: 10,
+              background: "var(--fn-bg-danger-light, #fef2f2)",
+              border: "1px solid rgba(220, 38, 38, 0.28)",
+              color: "var(--fn-text-primary)",
+              fontWeight: 600,
+            }}
+          >
+            <input
+              type="checkbox"
+              checked={checkedHighRisk}
+              onChange={(e) => setCheckedHighRisk(e.target.checked)}
+            />
+            <span>我已核对以上动作和影响范围，确认由 AI 执行</span>
+          </label>
+        )}
+
+        <div style={{ fontSize: 12, color: "var(--fn-text-tertiary)" }}>
+          安全提示：批准后仍有 <strong>8 秒可撤回时间</strong>
+          ，开始执行后也可随时点「紧急停止」。
+        </div>
+      </div>
+    </Modal>
+  );
+}
+
+/* ── 5. Transfer Final Approver Modal ("换人确认") ──────────────────────── */
+
+export function TransferApproverModal({
+  open,
+  currentApproverId,
+  users,
+  onClose,
+  onSelectApprover,
+}: {
+  open: boolean;
+  currentApproverId: number;
+  users: AiTeamUser[];
+  onClose: () => void;
+  onSelectApprover: (userId: number) => Promise<void>;
+}) {
+  const candidates = users.filter((u) => u.id !== currentApproverId);
+  const [busyId, setBusyId] = useState<number | null>(null);
+
+  return (
+    <Modal
+      open={open}
+      onCancel={onClose}
+      footer={null}
+      title="指定最终确认人"
+      width={500}
+    >
+      <div style={{ display: "flex", flexDirection: "column", gap: 10 }}>
+        <div style={{ fontSize: 13, color: "var(--fn-text-secondary)" }}>
+          指定后由他负责最后点「确认并交给 AI
+          执行」，原发起人和其他同事继续在任务里一起看和修改。
+        </div>
+        {candidates.map((c) => {
+          const uname = c.display_name || c.username;
+          return (
+            <button
+              key={c.id}
+              type="button"
+              disabled={busyId !== null}
+              className={styles.dropdownItem}
+              style={{
+                border: "1px solid var(--fn-border-primary, #e5e7eb)",
+                padding: "10px 12px",
+                borderRadius: 10,
+              }}
+              onClick={() => {
+                setBusyId(c.id);
+                void onSelectApprover(c.id).finally(() => setBusyId(null));
+              }}
+            >
+              <HumanAvatar userId={c.id} name={uname} size="md" />
+              <div style={{ flex: 1, minWidth: 0 }}>
+                <div style={{ fontWeight: 700 }}>
+                  {uname} · {c.role_title || c.job_title}
+                </div>
+                {c.responsibility && (
+                  <div
+                    style={{
+                      fontSize: 11.5,
+                      color: "var(--fn-text-secondary)",
+                    }}
+                  >
+                    {c.responsibility}
+                  </div>
+                )}
+              </div>
+              <span
+                style={{
+                  color: "var(--fn-color-brand, #e85d75)",
+                  fontWeight: 600,
+                }}
+              >
+                {busyId === c.id ? "切换中…" : "由他确认"}
+              </span>
+            </button>
+          );
+        })}
+      </div>
+    </Modal>
+  );
+}
+
+/* ── 6. Post-Approval Optional Distill Experience Modal ──────────────────── */
+
+export function RememberExperienceModal({
+  open,
+  userName,
+  initialSentence,
+  onClose,
+  onSave,
+}: {
+  open: boolean;
+  userName: string;
+  initialSentence: string;
+  onClose: () => void;
+  onSave: (sentence: string) => Promise<void>;
+}) {
+  const [text, setText] = useState(initialSentence);
+  const [saving, setSaving] = useState(false);
+
+  useEffect(() => {
+    if (open) setText(initialSentence);
+  }, [open, initialSentence]);
+
+  return (
+    <Modal
+      open={open}
+      onCancel={onClose}
+      title="已完成！顺手记一条团队经验？"
+      okText="记住这条"
+      cancelText="这次不用"
+      confirmLoading={saving}
+      onOk={() => {
+        if (!text.trim()) {
+          onClose();
+          return;
+        }
+        setSaving(true);
+        void onSave(text.trim()).finally(() => setSaving(false));
+      }}
+    >
+      <div style={{ display: "flex", flexDirection: "column", gap: 10 }}>
+        <div style={{ fontSize: 13, color: "var(--fn-text-secondary)" }}>
+          将带着 <strong>{userName}</strong>{" "}
+          的署名存进「团队要求」，下次同事派类似任务时 AI 会自动按这条来做：
+        </div>
+        <Input.TextArea
+          rows={3}
+          value={text}
+          onChange={(e) => setText(e.target.value)}
+        />
+      </div>
+    </Modal>
+  );
+}
+
+/* ── 7. Citation Provenance Drawer ──────────────────────────────────────── */
 
 export function CitationProvenanceDrawer({
   msgPk,
@@ -948,7 +1243,7 @@ export function CitationProvenanceDrawer({
         if (alive) setData(res);
       })
       .catch((e) => {
-        if (alive) setErr(e instanceof Error ? e.message : "加载溯源上下文失败");
+        if (alive) setErr(e instanceof Error ? e.message : "加载来源记录失败");
       })
       .finally(() => {
         if (alive) setLoading(false);
@@ -962,12 +1257,8 @@ export function CitationProvenanceDrawer({
     <Drawer
       open={Boolean(msgPk)}
       onClose={onClose}
-      width={540}
-      title={
-        data
-          ? `引用原文溯源 · ${data.citation_code}（${data.owner_name}）`
-          : "引用原文溯源"
-      }
+      width={520}
+      title={data ? `要求来源 · ${data.owner_name}` : "要求来源"}
       footer={
         data ? (
           <div
@@ -979,14 +1270,11 @@ export function CitationProvenanceDrawer({
           >
             {data.observer_readonly ? (
               <span style={{ fontSize: 12.5, opacity: 0.78 }}>
-                🔒 旁观只读边界：仅原会话所有者可编辑或修订此要求
+                仅原作者可修改此条团队要求
               </span>
             ) : (
-              <Button
-                type="primary"
-                onClick={() => onEditRequirement(data)}
-              >
-                {data.requirement ? "修订 / 撤回要求" : "✓ 确认为项目要求"}
+              <Button type="primary" onClick={() => onEditRequirement(data)}>
+                {data.requirement ? "修改要求" : "记为团队要求"}
               </Button>
             )}
             <Button onClick={onClose}>关闭</Button>
@@ -994,14 +1282,10 @@ export function CitationProvenanceDrawer({
         ) : null
       }
     >
-      {loading && (
-        <div style={{ padding: 12 }}>
-          <Skeleton active paragraph={{ rows: 4 }} />
-        </div>
-      )}
+      {loading && <Skeleton active paragraph={{ rows: 4 }} />}
       {err && <Alert type="error" message={err} />}
       {data && !loading && (
-        <div style={{ display: "flex", flexDirection: "column", gap: 14 }}>
+        <div style={{ display: "flex", flexDirection: "column", gap: 12 }}>
           <div
             style={{
               padding: "10px 12px",
@@ -1015,113 +1299,66 @@ export function CitationProvenanceDrawer({
             }}
           >
             <strong>{data.thread_title}</strong>
-            <Tag color="blue">项目：{data.project_id}</Tag>
-            <Tag>被 {data.referenced_task_count} 个任务引用</Tag>
-            {data.requirement ? (
-              <Tag
-                color={
-                  data.requirement.status === "active"
-                    ? "green"
-                    : data.requirement.status === "revoked"
-                    ? "red"
-                    : "orange"
-                }
-              >
-                已确认项目要求 {data.requirement.req_id} v{data.requirement.version} ·{" "}
-                {data.requirement.status === "active"
-                  ? "生效中"
-                  : data.requirement.status === "revoked"
-                  ? "已撤回"
-                  : "已修订"}
-              </Tag>
-            ) : (
-              <Tag>团队公开对话</Tag>
-            )}
+            <Tag>已有 {data.referenced_task_count} 个任务参考</Tag>
           </div>
-
-          <div style={{ display: "flex", flexDirection: "column", gap: 10 }}>
-            {data.context_messages.map((m) => (
-              <div
-                key={m.msg_pk}
-                style={{
-                  padding: "10px 12px",
-                  borderRadius: 12,
-                  border: m.is_target
-                    ? "1.5px solid var(--fn-color-brand, #e85d75)"
-                    : "1px solid var(--fn-border-primary, #e5e7eb)",
-                  background: m.is_target
-                    ? "var(--fn-color-brand-bg, rgba(232, 93, 117, 0.06))"
-                    : "transparent",
-                }}
-              >
-                <div
-                  style={{
-                    display: "flex",
-                    justifyContent: "space-between",
-                    fontSize: 12,
-                    marginBottom: 4,
-                  }}
-                >
-                  <span>
-                    <strong>{m.speaker}</strong>{" "}
-                    <Tag
-                      color={m.is_ai_suggestion ? "default" : "blue"}
-                      style={{ marginLeft: 4 }}
-                    >
-                      {m.badge}
-                    </Tag>
-                  </span>
-                  <span style={{ opacity: 0.65 }}>
-                    {m.citation_code} · {m.time_label}
-                  </span>
-                </div>
-                <div style={{ fontSize: 14, lineHeight: 1.65, whiteSpace: "pre-wrap" }}>
-                  {m.text}
-                </div>
-              </div>
-            ))}
-          </div>
-
-          {data.security_rules?.length > 0 && (
+          {data.context_messages.map((m) => (
             <div
+              key={m.msg_pk}
               style={{
                 padding: "10px 12px",
-                borderRadius: 10,
-                background: "rgba(15,23,42,0.03)",
-                fontSize: 12,
+                borderRadius: 12,
+                border: m.is_target
+                  ? "1.5px solid var(--fn-color-brand, #e85d75)"
+                  : "1px solid var(--fn-border-primary, #e5e7eb)",
               }}
             >
-              <div style={{ fontWeight: 600, marginBottom: 4 }}>
-                安全与联动规则
+              <div
+                style={{
+                  display: "flex",
+                  justifyContent: "space-between",
+                  fontSize: 12,
+                  marginBottom: 4,
+                }}
+              >
+                <strong>{m.speaker}</strong>
+                <span style={{ opacity: 0.65 }}>{m.time_label}</span>
               </div>
-              {data.security_rules.map((r, i) => (
-                <div key={i}>• {r}</div>
-              ))}
+              <div
+                style={{
+                  fontSize: 14,
+                  lineHeight: 1.65,
+                  whiteSpace: "pre-wrap",
+                }}
+              >
+                {m.text}
+              </div>
             </div>
-          )}
+          ))}
         </div>
       )}
     </Drawer>
   );
 }
 
-/* ── 5. Confirm / Revise / Revoke Requirement Modal ──────────────────────── */
+/* ── 8. Create / Edit Team Requirement Modal ────────────────────────────── */
 
 export function RequirementModal({
   target,
+  activeTeamId,
   onClose,
   onDone,
   toast,
 }: {
   target: {
     mode: "confirm" | "edit";
-    thread_id: string;
-    msg_pk: number;
+    thread_id?: string;
+    msg_pk?: number;
     project_id: string;
     req_id?: string;
     title: string;
     statement: string;
   } | null;
+  activeTeamId?: string | null;
   onClose: () => void;
   onDone: () => void;
   toast: ToastFn;
@@ -1138,33 +1375,42 @@ export function RequirementModal({
 
   const handleSave = async (revoke = false) => {
     if (!target) return;
+    if (!revoke && !statement.trim()) {
+      toast("请填写具体要求内容", "warn");
+      return;
+    }
     setSaving(true);
     try {
       if (target.mode === "edit" && target.req_id) {
         const res = await aiTeamApi.updateRequirement(target.req_id, {
+          title: revoke ? undefined : title.trim() || undefined,
           statement: revoke ? undefined : statement.trim(),
           revoke,
         });
         toast(
           revoke
-            ? `已撤回要求 ${res.req_id}，联动提醒 ${res.alerted_groups.length} 个在途任务`
-            : `已修订要求 ${res.req_id} 至 v${res.version}，联动提醒 ${res.alerted_groups.length} 个在途任务`,
+            ? "已停用此条团队要求"
+            : res.alerted_groups.length > 0
+            ? `团队要求已更新，已提醒 ${res.alerted_groups.length} 个进行中的任务同步改一版`
+            : "团队要求已更新",
           "success",
         );
       } else {
-        await aiTeamApi.confirmRequirement({
+        await aiTeamApi.promoteMyAiRule({
+          title:
+            title.trim() || statement.trim().slice(0, 18) || "新增团队要求",
+          statement: statement.trim(),
           thread_id: target.thread_id,
           msg_pk: target.msg_pk,
-          title: title.trim() || "已确认项目要求",
-          statement: statement.trim(),
-          project_id: target.project_id || "customer-a",
+          project_id: target.project_id || "default",
+          team_id: activeTeamId,
         });
-        toast("已升格为正式项目要求（所属会话自动置为团队公开）", "success");
+        toast("已记为团队要求，新任务会自动按此执行", "success");
       }
       onDone();
       onClose();
     } catch (err) {
-      toast(err instanceof Error ? err.message : "操作失败", "error");
+      toast(err instanceof Error ? err.message : "保存失败", "error");
     } finally {
       setSaving(false);
     }
@@ -1174,25 +1420,20 @@ export function RequirementModal({
     <Modal
       open={Boolean(target)}
       onCancel={onClose}
-      title={
-        target?.mode === "edit"
-          ? `修订 / 撤回项目要求 · ${target.req_id}`
-          : "确认为正式项目要求"
-      }
+      title={target?.mode === "edit" ? "修改我的团队要求" : "新增团队要求"}
       footer={
         <div style={{ display: "flex", justifyContent: "space-between" }}>
           <div>
             {target?.mode === "edit" && (
               <Popconfirm
-                title="确认撤回此项目要求？"
-                description="撤回后将自动向同团队在途任务发送变更告警。"
-                okText="确认撤回"
+                title="确认停用这条团队要求？"
+                okText="确认停用"
                 cancelText="取消"
                 okButtonProps={{ danger: true }}
                 onConfirm={() => void handleSave(true)}
               >
                 <Button danger loading={saving}>
-                  撤回此要求
+                  停用此要求
                 </Button>
               </Popconfirm>
             )}
@@ -1204,23 +1445,31 @@ export function RequirementModal({
               loading={saving}
               onClick={() => void handleSave(false)}
             >
-              {target?.mode === "edit" ? "保存修订并联动提醒" : "确认升格"}
+              {target?.mode === "edit" ? "保存并提醒相关任务" : "保存要求"}
             </Button>
           </Space>
         </div>
       }
     >
       <Space direction="vertical" style={{ width: "100%" }} size={12}>
-        {target?.mode === "confirm" && (
-          <div>
-            <div style={{ fontSize: 12, marginBottom: 4 }}>要求标题</div>
-            <Input value={title} onChange={(e) => setTitle(e.target.value)} />
+        {target?.mode === "edit" && (
+          <div style={{ fontSize: 12.5, color: "var(--fn-text-secondary)" }}>
+            保存后，正在进行中且参考了这条要求的任务会收到更新提醒，可一键按新要求改一版。
           </div>
         )}
         <div>
-          <div style={{ fontSize: 12, marginBottom: 4 }}>正式约束内容</div>
+          <div style={{ fontSize: 12, marginBottom: 4 }}>要求标题</div>
+          <Input
+            placeholder="例如：积分兑换必须防止重复扣减"
+            value={title}
+            onChange={(e) => setTitle(e.target.value)}
+          />
+        </div>
+        <div>
+          <div style={{ fontSize: 12, marginBottom: 4 }}>具体内容</div>
           <Input.TextArea
             rows={4}
+            placeholder="写清楚遇到什么场景必须怎么做…"
             value={statement}
             onChange={(e) => setStatement(e.target.value)}
           />
@@ -1230,72 +1479,7 @@ export function RequirementModal({
   );
 }
 
-/* ── 6. Reject Deliverable Modal ─────────────────────────────────────────── */
-
-export function RejectDeliverableModal({
-  open,
-  version,
-  revisionCount,
-  maxRevisions,
-  onClose,
-  onConfirm,
-}: {
-  open: boolean;
-  version: number;
-  revisionCount: number;
-  maxRevisions: number;
-  onClose: () => void;
-  onConfirm: (comment: string) => Promise<void>;
-}) {
-  const [comment, setComment] = useState("");
-  const [saving, setSaving] = useState(false);
-
-  useEffect(() => {
-    if (open) setComment("");
-  }, [open]);
-
-  const submit = async () => {
-    if (!comment.trim()) return;
-    setSaving(true);
-    try {
-      await onConfirm(comment.trim());
-      onClose();
-    } finally {
-      setSaving(false);
-    }
-  };
-
-  return (
-    <Modal
-      open={open}
-      onCancel={onClose}
-      onOk={() => void submit()}
-      confirmLoading={saving}
-      title={`退回 v${version} 并修订（已修订 ${revisionCount}/${maxRevisions} 轮）`}
-      okText="提交退回意见"
-    >
-      <Space direction="vertical" style={{ width: "100%" }}>
-        <Alert
-          type={revisionCount >= maxRevisions ? "warning" : "info"}
-          showIcon
-          message={
-            revisionCount >= maxRevisions
-              ? "本任务已达自动修订轮次上限，本次退回将触发熔断保护并交由人工接管。"
-              : "退回后 AI 将自动生成新版本，旧版批准自动失效，并提炼一条 8 字段团队经验候选。"
-          }
-        />
-        <Input.TextArea
-          rows={4}
-          placeholder="请输入具体修订意见，例如：请为每个功能模块补充可测试的验收条件与异常边界..."
-          value={comment}
-          onChange={(e) => setComment(e.target.value)}
-        />
-      </Space>
-    </Modal>
-  );
-}
-
-/* ── 7. Experience Governance Edit/Publish Modal ─────────────────────────── */
+/* ── 9. Edit Team Experience Modal (Simplified Plain Chinese) ───────────── */
 
 export function ExperienceEditModal({
   exp,
@@ -1309,37 +1493,32 @@ export function ExperienceEditModal({
   toast: ToastFn;
 }) {
   const [title, setTitle] = useState("");
-  const [appWhen, setAppWhen] = useState("");
-  const [notAppWhen, setNotAppWhen] = useState("");
   const [steps, setSteps] = useState("");
+  const [appWhen, setAppWhen] = useState("");
   const [saving, setSaving] = useState(false);
 
   useEffect(() => {
     if (!exp) return;
     setTitle(exp.title);
-    setAppWhen(exp.applicable_when);
-    setNotAppWhen(exp.not_applicable_when);
     setSteps(exp.action_steps);
+    setAppWhen(exp.applicable_when);
   }, [exp]);
 
   const handlePublish = async () => {
     if (!exp) return;
     setSaving(true);
     try {
-      const res = await aiTeamApi.publishExperience(exp.exp_id, {
+      await aiTeamApi.publishExperience(exp.exp_id, {
         title: title.trim(),
-        applicable_when: appWhen.trim(),
-        not_applicable_when: notAppWhen.trim(),
+        applicable_when: appWhen.trim() || "同类团队任务",
+        not_applicable_when: exp.not_applicable_when || "无关场景",
         action_steps: steps.trim(),
       });
-      toast(
-        `经验 #${res.exp_id} v${res.version} 已审核发布，将自动参与后续同类任务匹配`,
-        "success",
-      );
+      toast("团队经验已保存生效，后续相关任务会自动参考", "success");
       onSaved();
       onClose();
     } catch (err) {
-      toast(err instanceof Error ? err.message : "发布经验失败", "error");
+      toast(err instanceof Error ? err.message : "保存失败", "error");
     } finally {
       setSaving(false);
     }
@@ -1351,78 +1530,70 @@ export function ExperienceEditModal({
       onCancel={onClose}
       onOk={() => void handlePublish()}
       confirmLoading={saving}
-      title={`审核 / 编辑团队经验 · #${exp?.exp_id ?? ""}`}
-      okText={exp?.status === "published" ? "保存并递增版本" : "审核并发布生效"}
-      width={580}
+      title="修改总结的经验"
+      okText="保存生效"
+      width={540}
     >
-      <Space direction="vertical" style={{ width: "100%" }} size={10}>
-        {exp?.source_revision_note && (
-          <div style={{ fontSize: 12, opacity: 0.72 }}>
-            {exp.source_revision_note}
-          </div>
-        )}
+      <Space direction="vertical" style={{ width: "100%" }} size={12}>
         <div>
           <div style={{ fontSize: 12, marginBottom: 4 }}>经验标题</div>
           <Input value={title} onChange={(e) => setTitle(e.target.value)} />
         </div>
         <div>
-          <div style={{ fontSize: 12, marginBottom: 4 }}>适用条件</div>
-          <Input value={appWhen} onChange={(e) => setAppWhen(e.target.value)} />
-        </div>
-        <div>
-          <div style={{ fontSize: 12, marginBottom: 4 }}>不适用条件</div>
-          <Input
-            value={notAppWhen}
-            onChange={(e) => setNotAppWhen(e.target.value)}
-          />
-        </div>
-        <div>
-          <div style={{ fontSize: 12, marginBottom: 4 }}>执行步骤</div>
+          <div style={{ fontSize: 12, marginBottom: 4 }}>具体做法</div>
           <Input.TextArea
             rows={4}
             value={steps}
             onChange={(e) => setSteps(e.target.value)}
           />
         </div>
+        <div>
+          <div style={{ fontSize: 12, marginBottom: 4 }}>适用场景（可选）</div>
+          <Input value={appWhen} onChange={(e) => setAppWhen(e.target.value)} />
+        </div>
       </Space>
     </Modal>
   );
 }
 
-/* ── 8. Cite Picker Modal (+ 引用团队对话) ───────────────────────────────── */
+/* ── 10. Cite Team Requirement Picker Modal ("引用团队要求到当前任务") ──── */
 
 export function CitePickerModal({
   open,
-  publicThreads,
+  requirements,
+  attachedReqIds,
   onClose,
-  onPick,
+  onAttachReq,
 }: {
   open: boolean;
-  publicThreads: AiTeamPublicMessage[];
+  requirements: AiTeamRequirement[];
+  attachedReqIds: Set<string>;
   onClose: () => void;
-  onPick: (msgPk: number) => Promise<void>;
+  onAttachReq: (reqId: string) => Promise<void>;
 }) {
   const [q, setQ] = useState("");
-  const filtered = publicThreads.filter((m) => {
-    if (!q.trim()) return true;
-    const kw = q.trim().toLowerCase();
-    return (
-      m.text.toLowerCase().includes(kw) ||
-      m.owner_name.toLowerCase().includes(kw) ||
-      m.citation_code.toLowerCase().includes(kw)
-    );
-  });
+  const activeReqs = requirements
+    .filter((r) => r.status === "active")
+    .filter((r) => {
+      if (!q.trim()) return true;
+      const kw = q.trim().toLowerCase();
+      return (
+        r.title.toLowerCase().includes(kw) ||
+        r.statement.toLowerCase().includes(kw) ||
+        (r.confirmed_by_name || "").toLowerCase().includes(kw)
+      );
+    });
 
   return (
     <Modal
       open={open}
       onCancel={onClose}
       footer={null}
-      title="引用团队公开对话作为可溯源依据"
-      width={580}
+      title="引用团队要求到当前任务"
+      width={560}
     >
       <Input.Search
-        placeholder="搜索发言人、#M-编号或关键词..."
+        placeholder="搜索要求标题、内容或提出人…"
         value={q}
         onChange={(e) => setQ(e.target.value)}
         style={{ marginBottom: 12 }}
@@ -1436,60 +1607,64 @@ export function CitePickerModal({
           gap: 8,
         }}
       >
-        {filtered.length === 0 ? (
+        {activeReqs.length === 0 ? (
           <div style={{ padding: 20, textAlign: "center", opacity: 0.65 }}>
-            暂无可引用的同团队公开对话
+            暂无生效中的团队要求
           </div>
         ) : (
-          filtered.map((m) => (
-            <div
-              key={m.msg_pk}
-              style={{
-                padding: "10px 12px",
-                borderRadius: 10,
-                border: "1px solid var(--octop-border, #e5e7eb)",
-                display: "flex",
-                justifyContent: "space-between",
-                gap: 10,
-                alignItems: "center",
-              }}
-            >
-              <div style={{ minWidth: 0, flex: 1 }}>
-                <div style={{ fontSize: 12, marginBottom: 3 }}>
-                  <strong>{m.owner_name}</strong> · {m.citation_code}{" "}
-                  <Tag color={m.is_ai_suggestion ? "default" : "blue"}>
-                    {m.authority_tag}
-                  </Tag>
+          activeReqs.map((item) => {
+            const added = attachedReqIds.has(item.req_id);
+            return (
+              <div
+                key={item.req_id}
+                style={{
+                  padding: "11px 12px",
+                  borderRadius: 10,
+                  border: "1px solid var(--fn-border-primary, #e5e7eb)",
+                  background: "var(--fn-bg-secondary, #f7f8fa)",
+                }}
+              >
+                <div
+                  style={{
+                    display: "flex",
+                    alignItems: "center",
+                    justifyContent: "space-between",
+                    gap: 8,
+                    marginBottom: 4,
+                  }}
+                >
+                  <span style={{ fontSize: 13, fontWeight: 700 }}>
+                    {item.confirmed_by_name}：{item.title}
+                  </span>
+                  <Button
+                    size="small"
+                    type={added ? "default" : "primary"}
+                    disabled={added}
+                    onClick={() => {
+                      void onAttachReq(item.req_id).then(onClose);
+                    }}
+                  >
+                    {added ? "已加入" : "+ 加入参考"}
+                  </Button>
                 </div>
                 <div
                   style={{
-                    fontSize: 13.5,
-                    overflow: "hidden",
-                    textOverflow: "ellipsis",
-                    whiteSpace: "nowrap",
+                    fontSize: 12.5,
+                    color: "var(--fn-text-secondary)",
                   }}
                 >
-                  {m.text}
+                  {item.statement}
                 </div>
               </div>
-              <Button
-                size="small"
-                type="primary"
-                onClick={() => {
-                  void onPick(m.msg_pk).then(onClose);
-                }}
-              >
-                引用
-              </Button>
-            </div>
-          ))
+            );
+          })
         )}
       </div>
     </Modal>
   );
 }
 
-/* ── 9. LLM Shortcut Config Modal (with direct test-before-save) ─────────── */
+/* ── 11. LLM Connection Modal ───────────────────────────────────────────── */
 
 export function LlmConfigModal({
   open,
@@ -1504,7 +1679,7 @@ export function LlmConfigModal({
   onSaved: () => void;
   toast: ToastFn;
 }) {
-  const [providerName, setProviderName] = useState("DeepSeek / OpenAI 兼容");
+  const [providerName, setProviderName] = useState("OpenAI 兼容接口");
   const [baseUrl, setBaseUrl] = useState("https://api.deepseek.com/v1");
   const [model, setModel] = useState("deepseek-chat");
   const [apiKey, setApiKey] = useState("");
@@ -1518,7 +1693,7 @@ export function LlmConfigModal({
 
   useEffect(() => {
     if (!open || !config) return;
-    setProviderName(config.provider_name || "DeepSeek / OpenAI 兼容");
+    setProviderName(config.provider_name || "OpenAI 兼容接口");
     setBaseUrl(config.base_url || "https://api.deepseek.com/v1");
     setModel(config.model || "deepseek-chat");
     setApiKey("");
@@ -1540,7 +1715,7 @@ export function LlmConfigModal({
     } catch (err) {
       setTestResult({
         ok: false,
-        message: err instanceof Error ? err.message : "测试失败",
+        message: err instanceof Error ? err.message : "连接失败",
       });
     } finally {
       setTesting(false);
@@ -1557,12 +1732,12 @@ export function LlmConfigModal({
         api_key: apiKey.trim() || undefined,
         enabled,
       });
-      toast("LLM 快捷配置已保存", "success");
+      toast("模型连接已保存", "success");
       onSaved();
       onClose();
     } catch (err) {
       toast(
-        err instanceof Error ? err.message : "保存失败（需要管理员权限）",
+        err instanceof Error ? err.message : "保存失败（需管理员权限）",
         "error",
       );
     } finally {
@@ -1574,11 +1749,11 @@ export function LlmConfigModal({
     <Modal
       open={open}
       onCancel={onClose}
-      title="模型与 LLM 快捷配置（优先复用原生供应商，未配置自动降级）"
+      title="模型连接设置"
       footer={
         <div style={{ display: "flex", justifyContent: "space-between" }}>
           <Button loading={testing} onClick={() => void handleTest()}>
-            测试连通性
+            测试连接
           </Button>
           <Space>
             <Button onClick={onClose}>取消</Button>
@@ -1587,7 +1762,7 @@ export function LlmConfigModal({
               loading={saving}
               onClick={() => void handleSave()}
             >
-              保存配置
+              保存并启用
             </Button>
           </Space>
         </div>
@@ -1595,23 +1770,27 @@ export function LlmConfigModal({
     >
       <Space direction="vertical" style={{ width: "100%" }} size={12}>
         <div>
-          <div style={{ fontSize: 12, marginBottom: 4 }}>供应商名称</div>
+          <div style={{ fontSize: 12, marginBottom: 4 }}>名称</div>
           <Input
             value={providerName}
             onChange={(e) => setProviderName(e.target.value)}
           />
         </div>
         <div>
-          <div style={{ fontSize: 12, marginBottom: 4 }}>Base URL</div>
+          <div style={{ fontSize: 12, marginBottom: 4 }}>接口地址</div>
           <Input value={baseUrl} onChange={(e) => setBaseUrl(e.target.value)} />
         </div>
         <div>
-          <div style={{ fontSize: 12, marginBottom: 4 }}>模型名</div>
+          <div style={{ fontSize: 12, marginBottom: 4 }}>默认模型</div>
           <Input value={model} onChange={(e) => setModel(e.target.value)} />
         </div>
         <div>
           <div style={{ fontSize: 12, marginBottom: 4 }}>
-            API Key（{config?.has_api_key ? `已存 ${config.api_key_masked}，留空保持不变` : "未配置"}）
+            密钥（
+            {config?.has_api_key
+              ? `已保存 ${config.api_key_masked}，留空保持不变`
+              : "未填写"}
+            ）
           </div>
           <Input.Password
             placeholder="sk-..."
@@ -1621,7 +1800,7 @@ export function LlmConfigModal({
         </div>
         <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
           <Switch checked={enabled} onChange={setEnabled} />
-          <span style={{ fontSize: 13 }}>启用真实模型调用</span>
+          <span style={{ fontSize: 13 }}>启用模型调用</span>
         </div>
         {testResult && (
           <Alert
@@ -1635,237 +1814,7 @@ export function LlmConfigModal({
   );
 }
 
-/* ── 10. Task Group Settings Modal (name, budget, maxRevisions, custom roles) ── */
-
-export function TaskSettingsModal({
-  open,
-  task,
-  availableRoles,
-  isOwner = false,
-  onClose,
-  onSaved,
-  onArchiveToggle,
-  toast,
-}: {
-  open: boolean;
-  task: AiTeamTaskSummary | null;
-  availableRoles: AiTeamAvailableRole[];
-  isOwner?: boolean;
-  onClose: () => void;
-  onSaved: (bundle: AiTeamOverview) => void;
-  onArchiveToggle?: (archived: boolean) => Promise<void>;
-  toast: ToastFn;
-}) {
-  const [name, setName] = useState("");
-  const [projectId, setProjectId] = useState("");
-  const [budgetYuan, setBudgetYuan] = useState(25);
-  const [maxRevisions, setMaxRevisions] = useState(2);
-  const [roleIds, setRoleIds] = useState<string[]>([]);
-  const [saving, setSaving] = useState(false);
-  const [archiving, setArchiving] = useState(false);
-
-  useEffect(() => {
-    if (!open || !task) return;
-    setName(task.name);
-    setProjectId(task.project_id || "customer-a");
-    setBudgetYuan(Math.max(5, Math.round((task.budget_limit_cents || 2500) / 100)));
-    setMaxRevisions(task.max_revisions || 2);
-    setRoleIds(
-      task.pipeline_roles?.length
-        ? task.pipeline_roles.map((r) => r.agent_id)
-        : ["ai-planner", "ai-executor", "ai-checker"],
-    );
-  }, [open, task]);
-
-  const roleMap = new Map(availableRoles.map((r) => [r.agent_id, r]));
-
-  const toggleRole = (aid: string) => {
-    setRoleIds((prev) =>
-      prev.includes(aid) ? prev.filter((id) => id !== aid) : [...prev, aid],
-    );
-  };
-
-  const moveRole = (idx: number, delta: -1 | 1) => {
-    setRoleIds((prev) => {
-      const next = [...prev];
-      const target = idx + delta;
-      if (target < 0 || target >= next.length) return prev;
-      [next[idx], next[target]] = [next[target], next[idx]];
-      return next;
-    });
-  };
-
-  const handleSave = async () => {
-    if (!task) return;
-    if (!name.trim() || roleIds.length === 0) {
-      toast("请填写任务名称并至少保留 1 个参与角色", "warn");
-      return;
-    }
-    setSaving(true);
-    try {
-      const res = await aiTeamApi.updateTaskSettings(task.group_id, {
-        name: name.trim(),
-        project_id: projectId.trim() || "customer-a",
-        budget_limit_cents: Math.round((budgetYuan || 25) * 100),
-        max_revisions: maxRevisions || 2,
-        member_agent_ids: roleIds,
-      });
-      toast("任务设置与参与角色已保存", "success");
-      onSaved(res);
-      onClose();
-    } catch (err) {
-      toast(
-        err instanceof Error ? err.message : "仅任务负责人可更新任务设置",
-        "error",
-      );
-    } finally {
-      setSaving(false);
-    }
-  };
-
-  return (
-    <Modal
-      open={open && Boolean(task)}
-      onCancel={onClose}
-      onOk={() => void handleSave()}
-      confirmLoading={saving}
-      title="任务设置与自定义角色编排"
-      okText="保存设置"
-      width={560}
-    >
-      <Space direction="vertical" style={{ width: "100%" }} size={12}>
-        <div style={{ display: "grid", gridTemplateColumns: "2fr 1fr", gap: 10 }}>
-          <div>
-            <div style={{ fontSize: 12, marginBottom: 4 }}>任务名称</div>
-            <Input value={name} onChange={(e) => setName(e.target.value)} />
-          </div>
-          <div>
-            <div style={{ fontSize: 12, marginBottom: 4 }}>项目 ID</div>
-            <Input
-              value={projectId}
-              onChange={(e) => setProjectId(e.target.value)}
-            />
-          </div>
-        </div>
-        <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 10 }}>
-          <div>
-            <div style={{ fontSize: 12, marginBottom: 4 }}>AI 预算上限（元）</div>
-            <InputNumber
-              min={5}
-              max={1000}
-              value={budgetYuan}
-              onChange={(v) => setBudgetYuan(Number(v || 25))}
-              style={{ width: "100%" }}
-            />
-          </div>
-          <div>
-            <div style={{ fontSize: 12, marginBottom: 4 }}>最大自动修订轮次</div>
-            <InputNumber
-              min={1}
-              max={10}
-              value={maxRevisions}
-              onChange={(v) => setMaxRevisions(Number(v || 2))}
-              style={{ width: "100%" }}
-            />
-          </div>
-        </div>
-        <div>
-          <div style={{ fontSize: 12, marginBottom: 6 }}>
-            参与角色及流水线顺序（{roleIds.length} 个）
-          </div>
-          <div
-            style={{
-              display: "flex",
-              flexWrap: "wrap",
-              gap: 6,
-              marginBottom: 8,
-            }}
-          >
-            {availableRoles.map((r) => (
-              <Checkbox
-                key={r.agent_id}
-                checked={roleIds.includes(r.agent_id)}
-                onChange={() => toggleRole(r.agent_id)}
-              >
-                {r.name}
-              </Checkbox>
-            ))}
-          </div>
-          <div style={{ display: "flex", flexWrap: "wrap", gap: 6 }}>
-            {roleIds.map((aid, idx) => (
-              <Tag
-                key={aid}
-                color="blue"
-                style={{
-                  display: "inline-flex",
-                  alignItems: "center",
-                  gap: 4,
-                }}
-              >
-                <span>
-                  {idx + 1}. {roleMap.get(aid)?.name || aid}
-                </span>
-                <ArrowUp
-                  size={12}
-                  style={{ cursor: "pointer" }}
-                  onClick={() => moveRole(idx, -1)}
-                />
-                <ArrowDown
-                  size={12}
-                  style={{ cursor: "pointer" }}
-                  onClick={() => moveRole(idx, 1)}
-                />
-              </Tag>
-            ))}
-          </div>
-        </div>
-        {isOwner && task && onArchiveToggle && (
-          <div
-            style={{
-              display: "flex",
-              justifyContent: "space-between",
-              alignItems: "center",
-              padding: "10px 12px",
-              borderRadius: 10,
-              background: "var(--fn-bg-danger-light, rgba(239, 68, 68, 0.06))",
-              border: "1px solid var(--fn-color-danger-border, rgba(239, 68, 68, 0.22))",
-            }}
-          >
-            <div style={{ fontSize: 12.5 }}>
-              <strong>{task.archived_at ? "任务已归档" : "归档任务"}</strong>
-              <div style={{ opacity: 0.72 }}>
-                {task.archived_at
-                  ? "取消归档后任务将重新显示在默认看板中。"
-                  : "软归档隐藏任务，完整保留历史交付物、审计轨迹与团队经验溯源。"}
-              </div>
-            </div>
-            <Popconfirm
-              title={
-                task.archived_at
-                  ? "确认取消归档该任务？"
-                  : "确认归档该任务？（保留所有审计与经验记录）"
-              }
-              okText="确认"
-              cancelText="取消"
-              onConfirm={() => {
-                setArchiving(true);
-                void onArchiveToggle(!task.archived_at)
-                  .then(() => onClose())
-                  .finally(() => setArchiving(false));
-              }}
-            >
-              <Button size="small" danger={!task.archived_at} loading={archiving}>
-                {task.archived_at ? "取消归档" : "归档任务"}
-              </Button>
-            </Popconfirm>
-          </div>
-        )}
-      </Space>
-    </Modal>
-  );
-}
-
-/* ── 11. Manual Deliverable Edit / Submit Modal (halted takeover) ────────── */
+/* ── 12. Direct Manual Edit Modal ("直接编辑成果内容") ──────────────────── */
 
 export function ManualDeliverableModal({
   open,
@@ -1882,94 +1831,55 @@ export function ManualDeliverableModal({
   onSubmitted: (newVersion: number) => Promise<void>;
   toast: ToastFn;
 }) {
-  const [title, setTitle] = useState("");
   const [contentMd, setContentMd] = useState("");
   const [submitting, setSubmitting] = useState(false);
 
   useEffect(() => {
     if (!open || !task) return;
-    setTitle(latestVersion?.title || task.name);
-    setContentMd(
-      latestVersion?.content_md ||
-        `# ${task.name}\n\n## 1. 交付正文\n请补充正式交付内容。\n\n## 2. 验收标准\n- 请填写可测试的验收条件。`,
-    );
+    setContentMd(latestVersion?.content_md || `# ${task.name}\n\n`);
   }, [open, task, latestVersion]);
 
   const handleSubmit = async () => {
     if (!task) return;
-    if (!title.trim() || !contentMd.trim()) {
-      toast("请填写交付物标题和 Markdown 正文", "warn");
+    if (!contentMd.trim()) {
+      toast("内容不能为空", "warn");
       return;
     }
     setSubmitting(true);
     try {
       const res = await aiTeamApi.createDeliverable(task.group_id, {
-        title: title.trim(),
+        title: latestVersion?.title || task.name,
         content_md: contentMd,
-        page_summary: `人工接管编辑 · ${contentMd.trim().length} 字`,
-        input_doc_name: latestVersion?.input_doc_name || "人工修订稿.md",
+        page_summary: `人工直接编辑 · ${contentMd.trim().length} 字`,
+        input_doc_name: latestVersion?.input_doc_name || "直接编辑稿.md",
       });
-      toast(`已提交人工修订版 v${res.version}，进入「待测试」`, "success");
+      toast(`已保存第 ${res.version} 版`, "success");
       await onSubmitted(res.version);
       onClose();
     } catch (err) {
-      toast(err instanceof Error ? err.message : "提交交付物失败", "error");
+      toast(err instanceof Error ? err.message : "保存失败", "error");
     } finally {
       setSubmitting(false);
     }
   };
 
-  const initialContent =
-    latestVersion?.content_md ||
-    (task
-      ? `# ${task.name}\n\n## 1. 交付正文\n请补充正式交付内容。\n\n## 2. 验收标准\n- 请填写可测试的验收条件。`
-      : "");
-
-  const handleRequestClose = () => {
-    if (contentMd === initialContent || submitting) {
-      onClose();
-      return;
-    }
-    Modal.confirm({
-      title: "放弃未提交的修改？",
-      content: "当前编辑的交付物正文尚未提交，关闭后将丢失。",
-      okText: "放弃并关闭",
-      cancelText: "继续编辑",
-      okButtonProps: { danger: true },
-      onOk: onClose,
-    });
-  };
-
   return (
     <Modal
       open={open && Boolean(task)}
-      onCancel={handleRequestClose}
+      onCancel={onClose}
       onOk={() => void handleSubmit()}
       confirmLoading={submitting}
-      title="人工接管 · 编辑并提交新版交付物"
-      okText="提交新版交付物（进入待测试）"
+      title="直接编辑成果内容"
+      okText="保存为新版本"
+      cancelText="取消"
       width={680}
     >
-      <Space direction="vertical" style={{ width: "100%" }} size={12}>
-        <Alert
-          type="info"
-          showIcon
-          message="手动提交新版本后，旧版本批准将自动失效，任务将从「已熔断」恢复为「待测试」供负责人验收。"
-        />
-        <div>
-          <div style={{ fontSize: 12, marginBottom: 4 }}>交付物标题</div>
-          <Input value={title} onChange={(e) => setTitle(e.target.value)} />
-        </div>
-        <div>
-          <div style={{ fontSize: 12, marginBottom: 4 }}>Markdown 正文</div>
-          <Input.TextArea
-            rows={12}
-            value={contentMd}
-            onChange={(e) => setContentMd(e.target.value)}
-            style={{ fontFamily: "ui-monospace, SFMono-Regular, Menlo, monospace" }}
-          />
-        </div>
-      </Space>
+      <Input.TextArea
+        rows={15}
+        value={contentMd}
+        onChange={(e) => setContentMd(e.target.value)}
+        style={{ fontFamily: "ui-monospace, SFMono-Regular, Menlo, monospace" }}
+      />
     </Modal>
   );
 }

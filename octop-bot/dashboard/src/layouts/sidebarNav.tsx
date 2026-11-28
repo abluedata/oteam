@@ -3,7 +3,6 @@ import {
   Award,
   Monitor,
   MessageSquareText,
-  MessagesSquare,
   Timer,
   SlidersHorizontal,
   Link2,
@@ -70,7 +69,6 @@ export const SIDEBAR_NAV_KEYS = [
   "chat",
   "octop-bot",
   "octop-bot-myai",
-  "octop-bot-team",
   "octop-bot-exp",
   "experts",
   "tasks",
@@ -173,12 +171,6 @@ export function buildNavSections(
       path: "/octop-bot/my-ai",
       icon: <Sparkles size={iconSize} strokeWidth={iconStroke} />,
       labelKey: "nav.octopBotMyAi",
-    },
-    {
-      key: "octop-bot-team",
-      path: "/octop-bot/team-dialogue",
-      icon: <MessagesSquare size={iconSize} strokeWidth={iconStroke} />,
-      labelKey: "nav.octopBotTeam",
     },
     {
       key: "octop-bot-exp",

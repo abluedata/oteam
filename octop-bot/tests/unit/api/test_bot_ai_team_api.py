@@ -2,9 +2,10 @@
 
 from __future__ import annotations
 
+import io
+import json
 import pathlib
 import tempfile
-import time
 from collections.abc import Iterator
 from types import SimpleNamespace
 
@@ -56,7 +57,11 @@ def ai_team_api_env() -> Iterator[tuple[TestClient, dict[str, User], SqlitePool]
             app.dependency_overrides[current_user] = lambda: state["current"]
 
             with TestClient(app) as client:
-                yield client, {"admin": admin_user, "member": member_user, "ext": ext_user, "state": state}, pool
+                yield (
+                    client,
+                    {"admin": admin_user, "member": member_user, "ext": ext_user, "state": state},
+                    pool,
+                )
         finally:
             pool.close()
 
@@ -120,41 +125,41 @@ def test_cross_team_overview_returns_403_and_public_threads_paginates(
 
 def test_async_task_creation_and_completion_over_http(
     ai_team_api_env: tuple[TestClient, dict, SqlitePool],
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    client, ctx, _ = ai_team_api_env
-    ctx["state"]["current"] = ctx["admin"]
-
+    client, _, pool = ai_team_api_env
+    ai_team.save_llm_config(
+        pool,
+        base_url="https://unit.example/v1",
+        model="test",
+        api_key="unit-key",
+        enabled=True,
+    )
+    monkeypatch.setattr(
+        "urllib.request.urlopen",
+        lambda *a, **kw: io.BytesIO(
+            json.dumps({"choices": [{"message": {"content": "# 测试方案"}}]}).encode()
+        ),
+    )
     res = client.post(
         "/api/octop-bot/ai-team/tasks",
-        json={
-            "name": "HTTP 异步任务测试",
-            "project_id": "default",
-            "goal": "验证 async_run 通过 HTTP 正常流转",
-            "input_content": "输入材料内容",
-            "async_run": True,
-        },
+        json={"goal": "验证通过 HTTP 提交任务后由后台流水线异步生成交付物"},
     )
     assert res.status_code == 200
     body = res.json()
-    assert body["async_running"] is True
+    assert body["async_running"] and body["group"]["pipeline_stage"] == "planning"
     gid = body["group"]["group_id"]
 
-    final_stage = ""
-    for _ in range(30):
-        ov = client.get(f"/api/octop-bot/ai-team/overview?group_id={gid}")
-        assert ov.status_code == 200
-        final_stage = ov.json()["group"]["pipeline_stage"]
-        if final_stage == "awaiting_human":
-            break
-        time.sleep(0.1)
-    assert final_stage == "awaiting_human"
+    assert client.portal is not None
+    client.portal.call(ai_team.drain_background_tasks)
+    detail = client.get(f"/api/octop-bot/ai-team/tasks/{gid}").json()
+    assert detail["group"]["pipeline_stage"] == "awaiting_human"
+    assert detail["deliverable_versions"][0]["version"] == 1
 
 
 def test_split_endpoints_and_sse_events_enforce_isolation(
     ai_team_api_env: tuple[TestClient, dict, SqlitePool],
 ) -> None:
-    import json as _json
-
     client, ctx, _ = ai_team_api_env
     ctx["state"]["current"] = ctx["admin"]
 
@@ -169,6 +174,9 @@ def test_split_endpoints_and_sse_events_enforce_isolation(
     )
     assert created.status_code == 200
     gid = created.json()["group"]["group_id"]
+
+    assert client.portal is not None
+    client.portal.call(ai_team.drain_background_tasks)
 
     # Same-team member & admin can access split endpoints and light overview
     assert client.get("/api/octop-bot/ai-team/overview?include_threads=false").status_code == 200
@@ -185,14 +193,14 @@ def test_split_endpoints_and_sse_events_enforce_isolation(
         seen_snapshot = False
         for line in sse_resp.iter_lines():
             if line.startswith("data:"):
-                payload = _json.loads(line[5:].strip())
+                payload = json.loads(line[5:].strip())
                 if payload.get("type") == "snapshot":
                     assert payload["group_id"] == gid
                     seen_snapshot = True
                     break
         assert seen_snapshot
 
-    # Confirming with foreign req_id M-402 on own thread is rejected with 403
+    # Confirming with foreign requirement ID on own thread is rejected with 403
     th_res = client.post("/api/octop-bot/ai-team/my-ai/threads", json={"title": "自测会话"})
     assert th_res.status_code == 200 and th_res.json()["visibility"] == "private"
     msg_res = client.post(
@@ -208,7 +216,7 @@ def test_split_endpoints_and_sse_events_enforce_isolation(
             "msg_pk": own_msg_pk,
             "title": "越权覆盖",
             "statement": "越权覆盖",
-            "req_id": "M-402",
+            "req_id": "R-POINTS-IDEMPOTENCY",
         },
     )
     assert hijack.status_code == 403
@@ -218,11 +226,17 @@ def test_split_endpoints_and_sse_events_enforce_isolation(
     assert client.get(f"/api/octop-bot/ai-team/tasks/{gid}").status_code == 403
     assert client.get(f"/api/octop-bot/ai-team/tasks/{gid}/events").status_code == 403
     assert client.get("/api/octop-bot/ai-team/tasks?team_id=ug_ai_team_default").status_code == 403
-    assert client.get("/api/octop-bot/ai-team/experiences?team_id=ug_ai_team_default").status_code == 403
-    assert client.get("/api/octop-bot/ai-team/requirements?team_id=ug_ai_team_default").status_code == 403
+    assert (
+        client.get("/api/octop-bot/ai-team/experiences?team_id=ug_ai_team_default").status_code
+        == 403
+    )
+    assert (
+        client.get("/api/octop-bot/ai-team/requirements?team_id=ug_ai_team_default").status_code
+        == 403
+    )
 
 
-def test_http_archive_resume_and_bot_groups_delete_guard(
+def test_http_archive_retry_delete_and_native_delete_guard(
     ai_team_api_env: tuple[TestClient, dict, SqlitePool],
 ) -> None:
     from octop.api.routers import bot_groups
@@ -237,12 +251,15 @@ def test_http_archive_resume_and_bot_groups_delete_guard(
         json={
             "name": "HTTP 归档与恢复测试",
             "project_id": "default",
-            "goal": "测试软归档与熔断恢复接口",
+            "goal": "测试软归档和失败任务重试接口",
             "input_content": "背景材料",
         },
     )
     assert created.status_code == 200
     gid = created.json()["group"]["group_id"]
+
+    assert client.portal is not None
+    client.portal.call(ai_team.drain_background_tasks)
 
     # Hard delete via bot_groups.delete must be forbidden for task groups
     with pytest.raises(OctopError) as exc_info:
@@ -259,21 +276,122 @@ def test_http_archive_resume_and_bot_groups_delete_guard(
     # Archive -> omitted from default list, present with include_archived=true
     r_arch = client.post(f"/api/octop-bot/ai-team/tasks/{gid}/archive", json={"archived": True})
     assert r_arch.status_code == 200 and r_arch.json()["archived"] is True
-    assert all(t["group_id"] != gid for t in client.get("/api/octop-bot/ai-team/tasks").json()["tasks"])
+    assert all(
+        t["group_id"] != gid for t in client.get("/api/octop-bot/ai-team/tasks").json()["tasks"]
+    )
     assert any(
         t["group_id"] == gid
         for t in client.get("/api/octop-bot/ai-team/tasks?include_archived=true").json()["tasks"]
     )
 
-    # Unarchive & test halted resume
-    r_unarch = client.post(f"/api/octop-bot/ai-team/tasks/{gid}/archive", json={"archived": False})
-    assert r_unarch.status_code == 200 and r_unarch.json()["archived"] is False
+    unarchived = client.post(
+        f"/api/octop-bot/ai-team/tasks/{gid}/archive", json={"archived": False}
+    )
+    assert unarchived.status_code == 200 and unarchived.json()["archived"] is False
+    detail = client.get(f"/api/octop-bot/ai-team/tasks/{gid}").json()
+    assert detail["group"]["pipeline_stage"] == "error"
+    assert detail["deliverable_versions"] == []
+    retry = client.post(f"/api/octop-bot/ai-team/tasks/{gid}/retry")
+    assert retry.status_code == 200 and retry.json()["async_running"]
+    client.portal.call(ai_team.drain_background_tasks)
+    ctx["state"]["current"] = ctx["member"]
+    assert client.delete(f"/api/octop-bot/ai-team/tasks/{gid}").status_code == 403
+    ctx["state"]["current"] = ctx["admin"]
+    assert client.delete(f"/api/octop-bot/ai-team/tasks/{gid}").json()["deleted"] is True
 
-    with pool.transaction() as conn:
-        conn.execute(
-            "UPDATE bot_groups SET pipeline_stage = 'halted', halt_reason = 'llm_error' WHERE group_id = ?",
-            (gid,),
-        )
-    r_res = client.post(f"/api/octop-bot/ai-team/tasks/{gid}/resume", json={"async_run": False})
-    assert r_res.status_code == 200
-    assert r_res.json()["group"]["pipeline_stage"] == "awaiting_human"
+
+def test_v031_members_handoff_requests_and_private_rule_promotion(ai_team_api_env) -> None:
+    client, ctx, _ = ai_team_api_env
+    root = "/api/octop-bot/ai-team"
+    team = "ug_ai_team_default"
+    admin, member, external = (ctx[key] for key in ("admin", "member", "ext"))
+    overview = client.get(f"{root}/overview?team_id={team}").json()
+    assert {u["display_name"] for u in overview["users"]} == {"小李", "小张", "陈敏"}
+    assert len(overview["tasks"]) == 3 and len(overview["human_requests"]) == 2
+    assert len(overview["pending_collaborations"]) == 1
+    assert overview["current_user"]["role_title"] == "产品负责人"
+    member_patch = client.patch(
+        f"{root}/teams/{team}/members/{member.id}",
+        json={"role_title": "账务负责人", "responsibility": "确认账本一致性"},
+    )
+    assert member_patch.status_code == 200
+    assert client.post(f"{root}/tasks", json={"approver_user_id": external.id}).status_code == 403
+
+    created = client.post(f"{root}/tasks", json={"name": "账务", "approver_user_id": member.id})
+    assert created.status_code == 200
+    group = created.json()["group"]
+    gid = group["group_id"]
+    task_url = f"{root}/tasks/{gid}"
+    assert group["creator_user_id"] == admin.id
+    assert group["owner_user_id"] == group["approver_user_id"] == member.id
+    assert group["pipeline_stage"] == "need_info"
+    assert {c["user_id"]: c["status"] for c in group["collaborators"]}[admin.id] == "confirmed"
+    changed = client.post(f"{task_url}/set-approver", json={"approver_user_id": admin.id})
+    assert changed.status_code == 200 and changed.json()["approver_user_id"] == admin.id
+    collaborators = {item["user_id"]: item for item in changed.json()["collaborators"]}
+    assert collaborators[member.id]["role_title"] == "账务负责人"
+    assert collaborators[member.id]["status"] == "pending"
+    assert admin.id not in collaborators
+
+    request = client.post(
+        f"{root}/human-requests",
+        json={"group_id": gid, "target_user_id": member.id, "question": "如何核对账本？"},
+    )
+    assert request.status_code == 200
+    assert request.json()["target_role_title"] == "账务负责人"
+    reply_url = f"{root}/human-requests/{request.json()['request_id']}/reply"
+    assert client.post(reply_url, json={"answer": "对照流水号"}).status_code == 403
+    ctx["state"]["current"] = member
+    response = client.post(reply_url, json={"answer": "对照流水号"})
+    assert response.status_code == 200 and response.json()["status"] == "answered"
+    assert response.json()["saved_req_id"] and not response.json()["async_running"]
+
+    thread = client.post(f"{root}/my-ai/threads", json={"title": "私人草稿"}).json()
+    thread_id = thread["thread_id"]
+    message = client.post(
+        f"{root}/my-ai/threads/{thread_id}/messages", json={"content": "账本以流水号关联"}
+    ).json()
+    assert message["assistant_message"] is None and message["llm_mode"] == "unconfigured"
+    promoted = client.post(
+        f"{root}/my-ai/promote-rule",
+        json={
+            "thread_id": thread_id,
+            "msg_pk": message["user_message"]["msg_pk"],
+            "statement": "账本以流水号关联",
+        },
+    )
+    assert promoted.status_code == 200 and promoted.json()["status"] == "active"
+    assert (
+        next(
+            row
+            for row in client.get(f"{root}/my-ai/threads").json()
+            if row["thread_id"] == thread_id
+        )["visibility"]
+        == "private"
+    )
+    req_id = promoted.json()["req_id"]
+    assert (
+        client.post(
+            f"{task_url}/requirement-refs", json={"action": "attach", "req_id": req_id}
+        ).status_code
+        == 200
+    )
+    assert (
+        next(r for r in client.get(f"{root}/requirements").json() if r["req_id"] == req_id)[
+            "used_task_count"
+        ]
+        == 1
+    )
+    assert (
+        client.post(
+            f"{task_url}/requirement-refs", json={"action": "detach", "req_id": req_id}
+        ).status_code
+        == 200
+    )
+    req_url = f"{root}/requirements/{req_id}"
+    assert client.patch(req_url, json={"revoke": True}).json()["status"] == "revoked"
+    assert client.patch(req_url, json={"enable": True}).json()["status"] == "active"
+
+    ctx["state"]["current"] = external
+    assert client.get(task_url).status_code == 403
+    assert client.get(f"{root}/overview").json()["human_requests"] == []

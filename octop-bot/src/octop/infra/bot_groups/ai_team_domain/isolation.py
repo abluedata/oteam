@@ -12,7 +12,8 @@ from .common import DEFAULT_PIPELINE_ROLES
 
 _DEMO_JOB_TITLES = {
     "xiaoli": "产品负责人",
-    "xiaozhang_demo": "客户经理",
+    "xiaozhang_demo": "后端负责人",
+    "chenmin_demo": "质量负责人",
     "wang_external": "外部团队成员",
 }
 _DEMO_AVATAR_CLASSES = {
@@ -57,9 +58,7 @@ def list_my_teams(db: DatabasePool, user_id: int) -> list[dict[str, Any]]:
     ]
 
 
-def same_team_user_ids(
-    db: DatabasePool, user_id: int, team_id: str | None = None
-) -> set[int]:
+def same_team_user_ids(db: DatabasePool, user_id: int, team_id: str | None = None) -> set[int]:
     """Return user IDs sharing an enabled user_group with ``user_id``."""
     with db.connect() as conn:
         if team_id:
@@ -89,8 +88,7 @@ def same_team_user_ids(
                 (user_id,),
             ).fetchall()
     team_ids = {
-        int(r["user_id"] if isinstance(r, dict) or hasattr(r, "keys") else r[0])
-        for r in rows
+        int(r["user_id"] if isinstance(r, dict) or hasattr(r, "keys") else r[0]) for r in rows
     }
     team_ids.add(int(user_id))
     return team_ids
@@ -113,29 +111,91 @@ def _assert_group_team_access(db: DatabasePool, caller_user_id: int, g_row: Any)
     return None
 
 
+def _team_scope(
+    db: DatabasePool,
+    caller_user_id: int,
+    team_id: str | None,
+    team_column: str,
+    owner_column: str,
+) -> tuple[str, list[Any]]:
+    owners = sorted(same_team_user_ids(db, caller_user_id, team_id=team_id))
+    placeholders = ",".join("?" for _ in owners)
+    params: list[Any]
+    if team_id:
+        team_filter, params = f"{team_column} = ?", [team_id]
+    else:
+        team_filter = f"""
+            {team_column} IN (
+                SELECT m.user_group_id FROM user_group_member m JOIN user_group g
+                  ON g.user_group_id = m.user_group_id AND g.enabled = 1 WHERE m.user_id = ?
+            )
+        """
+        params = [caller_user_id]
+    return (
+        f"(({team_filter}) OR ({team_column} IS NULL AND {owner_column} IN ({placeholders})))",
+        [*params, *owners],
+    )
+
+
 def list_demo_users(
     db: DatabasePool,
     *,
     caller_user_id: int | None = None,
     team_id: str | None = None,
 ) -> list[dict[str, Any]]:
-    """List members. With ``caller_user_id`` only same-team members are returned."""
+    """List enabled-team members with their duties and outstanding work."""
     allowed = (
-        same_team_user_ids(db, int(caller_user_id), team_id=team_id)
+        same_team_user_ids(db, caller_user_id, team_id=team_id)
         if caller_user_id is not None
         else None
     )
+    display_team = team_id or (
+        _resolve_active_team_id(db, caller_user_id) if caller_user_id is not None else None
+    )
+    team_filter = "AND m.user_group_id = ?" if display_team else ""
+    params: list[Any] = [display_team] if display_team else []
+    scope = "1 = 1"
+    scope_params: list[Any] = []
+    if caller_user_id is not None:
+        scope, scope_params = _team_scope(
+            db, caller_user_id, team_id, "g.user_group_id", "g.user_id"
+        )
     with db.connect() as conn:
         rows = conn.execute(
-            """
-            SELECT u.id, u.username, u.display_name, u.role,
+            f"""
+            SELECT u.id, u.username, u.display_name, u.role, m.role_title, m.responsibility,
                    COALESCE(g.name, '独立用户') AS team_name
             FROM users u
-            LEFT JOIN user_group_member m ON m.user_id = u.id
-            LEFT JOIN user_group g ON g.user_group_id = m.user_group_id
-            ORDER BY u.id ASC
-            """
+            LEFT JOIN user_group_member m ON m.user_id = u.id {team_filter}
+            LEFT JOIN user_group g ON g.user_group_id = m.user_group_id AND g.enabled = 1
+            ORDER BY u.id, g.name, m.user_group_id
+            """,
+            tuple(params),
         ).fetchall()
+        pending_rows = conn.execute(
+            f"""
+            WITH visible AS (
+                SELECT g.* FROM bot_groups g
+                WHERE g.group_kind = 'task' AND g.archived_at IS NULL AND {scope}
+            ), pending AS (
+                SELECT r.target_user_id AS user_id FROM task_human_requests r
+                JOIN visible g ON g.group_id = r.group_id WHERE r.status = 'pending'
+                UNION ALL
+                SELECT c.user_id FROM task_collaborators c JOIN visible g ON g.group_id = c.group_id
+                WHERE c.status <> 'confirmed' AND g.pipeline_stage = 'awaiting_human'
+                UNION ALL
+                SELECT g.approver_user_id FROM visible g
+                WHERE g.pipeline_stage IN ('need_info', 'error', 'exec_stopped') OR (
+                    g.pipeline_stage = 'awaiting_human' AND g.conflict_json IS NULL
+                    AND NOT EXISTS (SELECT 1 FROM task_collaborators c WHERE c.group_id = g.group_id AND c.status <> 'confirmed')
+                    AND NOT EXISTS (SELECT 1 FROM task_human_requests r WHERE r.group_id = g.group_id AND r.status = 'pending')
+                )
+            )
+            SELECT user_id, COUNT(*) AS pending_count FROM pending GROUP BY user_id
+            """,
+            tuple(scope_params),
+        ).fetchall()
+    counts = {r["user_id"]: int(r["pending_count"]) for r in pending_rows}
     out: list[dict[str, Any]] = []
     seen: set[int] = set()
     for r in rows:
@@ -145,15 +205,24 @@ def list_demo_users(
         seen.add(uid)
         name = str(r["display_name"] or r["username"])
         username = str(r["username"])
+        title = str(r["role_title"] or "").strip() or _job_title(username, str(r["role"] or ""))
+        fallback = {
+            "产品负责人": "确认业务规则与验收范围",
+            "后端负责人": "确认接口、数据一致性与实现边界",
+            "质量负责人": "核对测试覆盖与回归风险",
+        }.get(title, "核对本人负责的范围与团队协作事项")
         out.append(
             {
                 "id": uid,
                 "username": username,
                 "display_name": name,
-                "job_title": _job_title(username, str(r["role"] or "")),
+                "job_title": title,
+                "role_title": title,
+                "responsibility": str(r["responsibility"] or "").strip() or fallback,
                 "team_name": str(r["team_name"]),
                 "initial": _initial(name),
                 "avatar_class": _DEMO_AVATAR_CLASSES.get(username, "ava-ext"),
+                "pending_count": counts.get(uid, 0),
             }
         )
     return out

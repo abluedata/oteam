@@ -166,7 +166,7 @@ describe("组织协作导航平铺项", () => {
     localStorage.removeItem(LAYOUT_MODE_KEY);
   });
 
-  it("直接平铺组织看板/我的 AI/团队对话/团队经验且不再显示 Octop Bot 父级", () => {
+  it("直接平铺团队任务/我的 AI/团队要求且不再显示 Octop Bot 父级或旧团队对话入口", () => {
     render(
       <LayoutModeProvider>
         <MemoryRouter initialEntries={["/octop-bot/my-ai"]}>
@@ -184,9 +184,17 @@ describe("组织协作导航平铺项", () => {
       screen.queryByRole("group", { name: "Octop Bot 功能目录" }),
     ).not.toBeInTheDocument();
     expect(screen.queryByText("nav.octopBot")).not.toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "nav.octopBotBoard" })).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "nav.octopBotMyAi" })).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "nav.octopBotTeam" })).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "nav.octopBotExp" })).toBeInTheDocument();
+    expect(
+      screen.queryByRole("button", { name: "nav.octopBotTeam" }),
+    ).not.toBeInTheDocument();
+    expect(
+      screen.getByRole("button", { name: "nav.octopBotBoard" }),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByRole("button", { name: "nav.octopBotMyAi" }),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByRole("button", { name: "nav.octopBotExp" }),
+    ).toBeInTheDocument();
   });
 });

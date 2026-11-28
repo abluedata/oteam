@@ -8,10 +8,11 @@ import json
 import logging
 import os
 import ssl
-import time
 import urllib.error
 import urllib.request
-from typing import Any
+from collections.abc import Callable
+from dataclasses import dataclass
+from typing import Any, Literal
 
 from octop.infra.crypto.fernet import PURPOSE_SETTINGS, open_text, seal_text
 from octop.infra.crypto.sealed_repos import SealedProviderRepo
@@ -20,10 +21,20 @@ from octop.infra.db.repos.providers import ProviderRepo
 from octop.infra.db.repos.secrets import SecretRepo
 from octop.infra.db.repos.usage import UsageRepo
 
-from .common import LLM_CONFIG_KEY
-from .events import task_event_hub
+from .common import DEFAULT_PIPELINE_ROLES, LLM_CONFIG_KEY, _now
 
 logger = logging.getLogger(__name__)
+
+
+_UNCONFIGURED = "尚未连接可用模型，请先连接模型后再试"
+
+
+@dataclass(frozen=True)
+class LLMCallResult:
+    text: str | None
+    used_real_llm: bool
+    mode: Literal["live", "unconfigured", "error"]
+    error: str | None = None
 
 
 def _seal_api_key(db: DatabasePool, plain_key: str) -> str:
@@ -48,9 +59,7 @@ def _open_api_key(db: DatabasePool, stored_key: str) -> str:
 
 def get_llm_config(db: DatabasePool, *, mask_key: bool = False) -> dict[str, Any]:
     with db.connect() as conn:
-        row = conn.execute(
-            "SELECT value FROM settings WHERE key = ?", (LLM_CONFIG_KEY,)
-        ).fetchone()
+        row = conn.execute("SELECT value FROM settings WHERE key = ?", (LLM_CONFIG_KEY,)).fetchone()
     cfg: dict[str, Any] = {
         "provider_name": "DeepSeek / OpenAI 兼容",
         "base_url": "https://api.deepseek.com/v1",
@@ -248,7 +257,9 @@ def _resolve_provider_endpoint(
             return hit
 
     cfg = get_llm_config(db, mask_key=False)
-    if cfg.get("enabled") and cfg.get("api_key"):
+    if cfg.get("enabled") and all(
+        str(cfg.get(key) or "").strip() for key in ("base_url", "api_key", "model")
+    ):
         return str(cfg["base_url"]), str(cfg["api_key"]), str(cfg["model"])
 
     for p in prov_rows:
@@ -267,24 +278,6 @@ def _resolve_provider_endpoint(
     return None
 
 
-def _compute_token_cost_cents(usage: dict[str, Any]) -> tuple[int, dict[str, int]]:
-    prompt_tokens = int(usage.get("prompt_tokens") or 0)
-    completion_tokens = int(usage.get("completion_tokens") or 0)
-    total_tokens = int(usage.get("total_tokens") or (prompt_tokens + completion_tokens))
-    norm_usage = {
-        "prompt_tokens": prompt_tokens,
-        "completion_tokens": completion_tokens,
-        "total_tokens": total_tokens,
-    }
-    if total_tokens <= 0:
-        return 0, norm_usage
-    if prompt_tokens > 0 or completion_tokens > 0:
-        cents = max(1, round((prompt_tokens * 0.2 + completion_tokens * 0.6) / 1000))
-    else:
-        cents = max(1, round(total_tokens * 0.0003))
-    return cents, norm_usage
-
-
 def _record_ai_team_usage(
     db: DatabasePool,
     *,
@@ -292,23 +285,40 @@ def _record_ai_team_usage(
     user_id: int,
     group_id: str,
     model: str,
-    usage: dict[str, int],
+    usage: dict[str, Any],
 ) -> None:
-    if usage.get("total_tokens", 0) <= 0:
+    input_tokens = int(usage.get("prompt_tokens") or 0)
+    output_tokens = int(usage.get("completion_tokens") or 0)
+    if input_tokens + output_tokens <= 0:
         return
-    with contextlib.suppress(Exception):
+    try:
+        preset = next(
+            (role for role in DEFAULT_PIPELINE_ROLES if role["agent_id"] == agent_id), None
+        )
+        if preset is not None:
+            with db.transaction() as conn:
+                now = _now()
+                conn.execute(
+                    "INSERT INTO agents(agent_id, name, enabled, created_at, updated_at) "
+                    "VALUES (?, ?, 0, ?, ?) ON CONFLICT(agent_id) DO NOTHING",
+                    (agent_id, preset["name"], now, now),
+                )
         UsageRepo(db).record(
             agent_id=agent_id,
             user_id=user_id,
-            input_tokens=int(usage.get("prompt_tokens") or 0),
-            output_tokens=int(usage.get("completion_tokens") or 0),
+            input_tokens=input_tokens,
+            output_tokens=output_tokens,
             model=model,
             thread_id=f"ai_team:{group_id}" if group_id else "ai_team",
             source="ai_team",
         )
+    except Exception:
+        logger.exception("Could not record model usage for AI team role %s", agent_id)
 
 
-def _parse_sse_lines(lines: Any) -> tuple[str, dict[str, Any]]:
+def _parse_sse_lines(
+    lines: Any, on_delta: Callable[[str], None] | None = None
+) -> tuple[str, dict[str, Any]]:
     """Parse OpenAI-compatible SSE lines into ``(content, usage)``."""
     parts: list[str] = []
     usage: dict[str, Any] = {}
@@ -341,6 +351,8 @@ def _parse_sse_lines(lines: Any) -> tuple[str, dict[str, Any]]:
                 )
                 if isinstance(piece, str) and piece:
                     parts.append(piece)
+                    if on_delta is not None:
+                        on_delta(piece)
     return "".join(parts).strip(), usage
 
 
@@ -353,13 +365,15 @@ def call_llm_chat_detailed(
     timeout: int | None = None,
     preferred_model: str | None = None,
     record_usage: dict[str, Any] | None = None,
-) -> tuple[str | None, int, str | None, dict[str, int]]:
+    on_delta: Callable[[str], None] | None = None,
+) -> LLMCallResult:
     """Call the resolved OpenAI-compatible chat completions endpoint with explicit error reporting."""
     eff_timeout = timeout if timeout is not None else _llm_timeout_seconds()
-    empty_usage = {"prompt_tokens": 0, "completion_tokens": 0, "total_tokens": 0}
     resolved = _resolve_provider_endpoint(db, preferred_model=preferred_model)
     if resolved is None:
-        return None, 0, None, empty_usage
+        return LLMCallResult(
+            text=None, used_real_llm=False, mode="unconfigured", error=_UNCONFIGURED
+        )
     raw_url, api_key, model_name = resolved
     url = raw_url.rstrip("/")
     if not url.endswith("/chat/completions"):
@@ -370,7 +384,7 @@ def call_llm_chat_detailed(
             "messages": messages,
             "temperature": temperature,
             "max_tokens": max_tokens,
-            "stream": True,
+            "stream": on_delta is not None,
         },
         ensure_ascii=False,
     ).encode("utf-8")
@@ -391,25 +405,34 @@ def call_llm_chat_detailed(
         with urllib.request.urlopen(req, timeout=eff_timeout, context=_build_ssl_context()) as resp:
             headers = getattr(resp, "headers", None)
             ctype = str(headers.get("Content-Type") or "").lower() if headers else ""
-            if "text/event-stream" in ctype:
-                content, usage = _parse_sse_lines(resp)
+            first = (
+                resp.readline()
+                if "text/event-stream" in ctype and hasattr(resp, "readline")
+                else b""
+            )
+            if first and not first.lstrip().startswith(b"{") and "application/json" not in ctype:
+                from itertools import chain
+
+                content, usage = _parse_sse_lines(chain((first,), resp), on_delta)
             else:
-                raw_text = resp.read().decode("utf-8", errors="ignore")
-                if raw_text.lstrip().startswith("data:"):
-                    content, usage = _parse_sse_lines(raw_text.splitlines())
+                raw_text = (first + resp.read()).decode("utf-8", errors="ignore")
+                if raw_text.lstrip().startswith(("data:", ":")):
+                    content, usage = _parse_sse_lines(raw_text.splitlines(), on_delta)
                 else:
                     data = json.loads(raw_text)
                     choices = data.get("choices") or []
                     if not choices:
-                        err = f"模型 {model_name} 未返回有效结果（choices 为空）"
-                        logger.warning("ai_team LLM empty choices from %s", url)
-                        return None, 0, err, empty_usage
+                        return LLMCallResult(
+                            None, False, "error", "模型未返回有效结果，请检查模型配置后重试"
+                        )
                     content = str(choices[0].get("message", {}).get("content") or "").strip()
                     usage = data.get("usage") or {}
+                    if content and on_delta is not None:
+                        on_delta(content)
         if not content:
             err = f"模型 {model_name} 返回内容为空"
             logger.warning("ai_team LLM empty content from %s", url)
-            return None, 0, err, empty_usage
+            return LLMCallResult(None, False, "error", err)
         if not usage:
             prompt_chars = sum(len(str(m.get("content") or "")) for m in messages)
             usage = {
@@ -417,7 +440,6 @@ def call_llm_chat_detailed(
                 "completion_tokens": max(1, len(content) // 3),
                 "total_tokens": max(2, (prompt_chars + len(content)) // 3),
             }
-        cost_cents, norm_usage = _compute_token_cost_cents(usage)
         if record_usage is not None:
             _record_ai_team_usage(
                 db,
@@ -425,41 +447,19 @@ def call_llm_chat_detailed(
                 user_id=int(record_usage.get("user_id") or 1),
                 group_id=str(record_usage.get("group_id") or ""),
                 model=model_name,
-                usage=norm_usage,
+                usage=usage,
             )
-        return content, cost_cents, None, norm_usage
-    except urllib.error.HTTPError as e:
-        detail = ""
-        with contextlib.suppress(Exception):
-            detail = e.read().decode("utf-8", errors="ignore")[:180].strip()
-        err = f"模型 {model_name} 调用失败（HTTP {e.code}）：{detail or e.reason}"
-        logger.warning("ai_team LLM HTTP error (%s): %s", model_name, err)
-        return None, 0, err, empty_usage
+        return LLMCallResult(content, True, "live")
+    except urllib.error.HTTPError as exc:
+        logger.warning("ai_team LLM HTTP error: %s", exc.code)
+        return LLMCallResult(
+            None, False, "error", f"模型请求失败（HTTP {exc.code}），请检查模型配置后重试"
+        )
+    except TimeoutError:
+        return LLMCallResult(None, False, "error", "模型响应超时，请稍后重试")
     except Exception as exc:
-        err = f"模型 {model_name} 调用异常：{exc}"
-        logger.warning("ai_team LLM request failed (%s): %s", model_name, exc)
-        return None, 0, err, empty_usage
-
-
-def call_llm_chat(
-    db: DatabasePool,
-    messages: list[dict[str, str]],
-    *,
-    temperature: float = 0.4,
-    max_tokens: int = 1600,
-    timeout: int | None = None,
-    preferred_model: str | None = None,
-) -> tuple[str | None, int]:
-    """Backward-compatible wrapper returning ``(reply_text, cost_cents)``."""
-    content, cost_cents, _err, _usage = call_llm_chat_detailed(
-        db,
-        messages,
-        temperature=temperature,
-        max_tokens=max_tokens,
-        timeout=timeout,
-        preferred_model=preferred_model,
-    )
-    return content, cost_cents
+        logger.warning("ai_team LLM request failed: %s", type(exc).__name__)
+        return LLMCallResult(None, False, "error", "模型调用失败，请检查模型配置和网络后重试")
 
 
 def test_llm_connection(
@@ -500,6 +500,8 @@ def test_llm_connection(
         with urllib.request.urlopen(req, timeout=20, context=_build_ssl_context()) as resp:
             data = json.loads(resp.read().decode("utf-8"))
         text = str((data.get("choices") or [{}])[0].get("message", {}).get("content") or "").strip()
+        if not text:
+            return {"ok": False, "message": "模型返回内容为空，请检查当前模型配置"}
         return {"ok": True, "message": f"模型 {use_model} 连接成功：{text[:60]}"}
     except urllib.error.HTTPError as e:
         detail = ""
@@ -522,145 +524,85 @@ def _agent_exists(db: DatabasePool, agent_id: str) -> bool:
         return False
 
 
-async def execute_role_turn_async(
+async def call_llm_chat_async(
     db: DatabasePool,
+    messages: list[dict[str, str]],
     *,
-    runtime: Any | None,
-    caller_user: Any | None,
-    caller_user_id: int,
-    group_id: str,
-    agent_id: str,
-    role_name: str,
-    system_prompt: str,
-    user_prompt: str,
+    runtime: Any | None = None,
+    caller_user: Any | None = None,
+    caller_user_id: int | None = None,
+    group_id: str = "",
+    agent_id: str = "",
     preferred_model: str | None = None,
     max_tokens: int = 1600,
     temperature: float = 0.4,
-) -> tuple[str | None, int, str | None, dict[str, int]]:
-    """Execute one role turn via native ``AppRuntime`` (octop-harness) when available,
-    falling back to OpenAI-compatible HTTP client and deterministic local fallback."""
-    empty_usage = {"prompt_tokens": 0, "completion_tokens": 0, "total_tokens": 0}
-
-    gateway = getattr(runtime, "gateway", None) if runtime is not None else None
-    processor = getattr(gateway, "processor", None) if gateway is not None else None
-    thread_registry = getattr(gateway, "thread_registry", None) if gateway is not None else None
-
+    on_delta: Callable[[str], None] | None = None,
+) -> LLMCallResult:
+    gateway = getattr(runtime, "gateway", None)
+    processor = getattr(gateway, "processor", None)
+    registry = getattr(gateway, "thread_registry", None)
     if (
         runtime is not None
-        and caller_user is not None
+        and caller_user_id is not None
         and processor is not None
-        and thread_registry is not None
+        and registry is not None
         and await asyncio.to_thread(_agent_exists, db, agent_id)
     ):
         try:
             from octop_gateway.models import ChannelSubject, InboundMessage, TextContent
 
-            channel_type = "ai_team"
-            session_key = f"ai_team:{group_id}:{agent_id}:{caller_user.id}"
-            thread_id = await thread_registry.get_or_create_by_key(
+            session_key = f"ai_team:{group_id}:{agent_id}:{caller_user_id}"
+            thread_id = await registry.get_or_create_by_key(
                 session_key=session_key,
                 agent_id=agent_id,
-                user_id=caller_user.id,
-                channel_type=channel_type,
+                user_id=caller_user_id,
+                channel_type="ai_team",
                 channel_channel_id="ai-team",
             )
-            combined_prompt = f"{system_prompt}\n\n---\n\n{user_prompt}" if system_prompt else user_prompt
             inbound = InboundMessage(
                 channel_id="ai-team",
-                channel_type=channel_type,
+                channel_type="dashboard",
                 tenant_id=agent_id,
-                channel_subject=ChannelSubject(subject_id=str(caller_user.id)),
+                channel_subject=ChannelSubject(subject_id=str(caller_user_id)),
                 channel_session_id=session_key,
-                content=[TextContent(text=combined_prompt)],
+                content=[TextContent(text="\n\n".join(m["content"] for m in messages))],
                 metadata={
                     "thread_id": thread_id,
                     "session_key": session_key,
                     "user_is_admin": bool(getattr(caller_user, "is_admin", False)),
+                    "mcp_servers": [],
+                    "knowledge_base_ids": [],
                 },
             )
             pieces: list[str] = []
-            stream_err: str | None = None
-            last_emit = 0.0
-            since_ts = int(time.time()) - 1
             async for chunk in processor.iter_turn_chunks(inbound):
-                kind = chunk.get("type")
-                if kind in {"token", "delta"}:
+                if chunk.get("type") == "error":
+                    return LLMCallResult(None, False, "error", "模型执行失败，请检查模型配置后重试")
+                if chunk.get("type") in {"token", "delta"}:
                     piece = str(chunk.get("content") or chunk.get("text") or "")
                     if piece:
                         pieces.append(piece)
-                        now_m = time.monotonic()
-                        if now_m - last_emit >= 0.45:
-                            task_event_hub.publish(
-                                group_id,
-                                "draft_delta",
-                                {"agent_id": agent_id, "role_name": role_name, "delta_len": len("".join(pieces))},
-                            )
-                            last_emit = now_m
-                elif kind == "error":
-                    stream_err = str(chunk.get("message") or "模型执行异常")
+                        if on_delta is not None:
+                            on_delta(piece)
             content = "".join(pieces).strip()
-            if content and not stream_err:
-                usage_row = None
-                with contextlib.suppress(Exception), db.connect() as conn:
-                    usage_row = conn.execute(
-                        "SELECT COALESCE(SUM(input_tokens), 0) AS inp, COALESCE(SUM(output_tokens), 0) AS outp "
-                        "FROM usage_log WHERE thread_id = ? AND ts >= ?",
-                        (thread_id, since_ts),
-                    ).fetchone()
-                inp = int(usage_row["inp"] or 0) if usage_row else max(1, len(combined_prompt) // 3)
-                outp = int(usage_row["outp"] or 0) if usage_row else max(1, len(content) // 3)
-                usage = {
-                    "prompt_tokens": inp,
-                    "completion_tokens": outp,
-                    "total_tokens": inp + outp,
-                }
-                cost_cents, norm_usage = _compute_token_cost_cents(usage)
-                return content, cost_cents, None, norm_usage
-            # If runtime failed because provider is unconfigured or errored, try ai_team:llm_config shortcut if configured
-            cfg = await asyncio.to_thread(get_llm_config, db, mask_key=False)
-            if not cfg.get("enabled"):
-                return None, 0, stream_err, empty_usage
-        except Exception as exc:
-            logger.warning("ai_team native runtime turn failed for %s: %s", agent_id, exc)
-            cfg = await asyncio.to_thread(get_llm_config, db, mask_key=False)
-            if not cfg.get("enabled"):
-                return None, 0, str(exc), empty_usage
+            if content:
+                return LLMCallResult(content, True, "live")
+            return LLMCallResult(None, False, "error", "模型返回内容为空，请重试")
+        except Exception:
+            logger.exception("ai_team native runtime turn failed for %s", agent_id)
+            return LLMCallResult(None, False, "error", "模型执行失败，请检查模型配置后重试")
 
     return await asyncio.to_thread(
         call_llm_chat_detailed,
         db,
-        [
-            {"role": "system", "content": system_prompt},
-            {"role": "user", "content": user_prompt},
-        ],
+        messages,
         temperature=temperature,
         max_tokens=max_tokens,
         preferred_model=preferred_model,
-        record_usage={"agent_id": agent_id, "user_id": caller_user_id, "group_id": group_id},
-    )
-
-
-def execute_role_turn(
-    db: DatabasePool,
-    *,
-    caller_user_id: int,
-    group_id: str,
-    agent_id: str,
-    system_prompt: str,
-    user_prompt: str,
-    preferred_model: str | None = None,
-    max_tokens: int = 1600,
-    temperature: float = 0.4,
-) -> tuple[str | None, int, str | None, dict[str, int]]:
-    """Synchronous role turn helper using ``call_llm_chat_detailed`` and ``usage_log``."""
-    return call_llm_chat_detailed(
-        db,
-        [
-            {"role": "system", "content": system_prompt},
-            {"role": "user", "content": user_prompt},
-        ],
-        temperature=temperature,
-        max_tokens=max_tokens,
-        preferred_model=preferred_model,
-        record_usage={"agent_id": agent_id, "user_id": caller_user_id, "group_id": group_id},
+        record_usage=(
+            {"agent_id": agent_id, "user_id": caller_user_id, "group_id": group_id}
+            if agent_id and caller_user_id is not None
+            else None
+        ),
+        on_delta=on_delta,
     )

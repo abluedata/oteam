@@ -8,10 +8,16 @@ import {
   aiTeamApi,
   type AiTeamCitationContext,
   type AiTeamOverview,
+  type AiTeamTaskSummary,
 } from "../../api/modules/octopBot";
 import { userGroupsApi } from "../../api/modules/userGroups";
 import AiTeamWorkspace from "./AiTeamWorkspace";
-import { computeLineDiff, detectConstraintHint, taskStatusMeta, TOUR_STEPS } from "./aiTeamUtils";
+import {
+  buildMarkdownDiffSummary,
+  distillExperienceSentence,
+  extractTaskTitle,
+  taskStatusMeta,
+} from "./aiTeamUtils";
 
 vi.mock("../../hooks/useCurrentUser", () => ({
   useCurrentUser: () => ({
@@ -29,41 +35,173 @@ vi.mock("../../hooks/useCurrentUser", () => ({
     ],
   }),
 }));
+
 vi.mock("../../context/AgentContext", () => ({
   useAgent: () => ({ agents: [], refresh: vi.fn() }),
 }));
+
 vi.mock("../../hooks/useIsMobile", () => ({
   useIsMobile: () => false,
 }));
+
 vi.mock("../../utils/desktopBridge", () => ({
   isBotOnlyDesktop: () => false,
 }));
 
+function buildTaskSummary(
+  overrides?: Partial<AiTeamTaskSummary>,
+): AiTeamTaskSummary {
+  return {
+    group_id: "g1",
+    group_kind: "task",
+    user_group_id: "ug_ai_team_default",
+    creator_user_id: 1,
+    creator_name: "小李",
+    approver_user_id: 1,
+    approver_name: "小李",
+    owner_user_id: 1,
+    owner_name: "小李",
+    name: "客户 A 会员积分系统方案",
+    project_id: "customer-a",
+    goal: "为老客户设计积分兑换方案",
+    pipeline_stage: "awaiting_human",
+    pipeline_roles: [
+      {
+        agent_id: "role_arch",
+        name: "规划 AI",
+        role_slot: "planner",
+        order: 1,
+      },
+      {
+        agent_id: "ai-executor",
+        name: "执行 AI",
+        role_slot: "executor",
+        order: 2,
+      },
+      {
+        agent_id: "ai-checker",
+        name: "检查 AI",
+        role_slot: "checker",
+        order: 3,
+      },
+    ],
+    revision_count: 1,
+    current_version: 2,
+    collaborators: [
+      {
+        user_id: 2,
+        user_name: "小张",
+        role_title: "后端负责人",
+        initial: "张",
+        focus: "核对接口防重与高并发扣减",
+        status: "pending",
+        last_comment: "",
+      },
+      {
+        user_id: 3,
+        user_name: "陈敏",
+        role_title: "质量负责人",
+        initial: "陈",
+        focus: "核对对账与退回验证",
+        status: "confirmed",
+        last_comment: "验收条件清晰",
+      },
+    ],
+    conflict: null,
+    execution: null,
+    execution_plan: {
+      has_high_risk: true,
+      steps: [
+        {
+          id: "act_doc",
+          label: "归档最新版方案并同步给所有参与人",
+          risk: "low",
+          reversible: true,
+          status: "pending",
+          risk_note: "可随时撤回",
+        },
+        {
+          id: "act_external",
+          label: "同步正式规则至外部业务配置中心",
+          risk: "high",
+          reversible: false,
+          status: "pending",
+          risk_note: "对外生效后不可自动撤回",
+        },
+      ],
+    },
+    applied_author_ids: [2, 3],
+    referenced_rules_count: 2,
+    ...overrides,
+  };
+}
+
 function buildOverview(overrides?: Partial<AiTeamOverview>): AiTeamOverview {
+  const g1 = buildTaskSummary();
+  const g2 = buildTaskSummary({
+    group_id: "g2",
+    creator_user_id: 2,
+    creator_name: "小张",
+    approver_user_id: 3,
+    approver_name: "陈敏",
+    owner_user_id: 3,
+    owner_name: "陈敏",
+    name: "积分兑换接口联调说明",
+    pipeline_stage: "awaiting_human",
+    current_version: 1,
+    collaborators: [
+      {
+        user_id: 1,
+        user_name: "小李",
+        role_title: "产品负责人",
+        initial: "李",
+        focus: "确认前台提示文案与兑换规则",
+        status: "pending",
+        last_comment: "",
+      },
+    ],
+  });
+  const g3 = buildTaskSummary({
+    group_id: "g3",
+    creator_user_id: 3,
+    creator_name: "陈敏",
+    approver_user_id: 3,
+    approver_name: "陈敏",
+    owner_user_id: 3,
+    owner_name: "陈敏",
+    name: "Q4 渠道复盘报告",
+    pipeline_stage: "approved",
+    current_version: 1,
+    collaborators: [],
+  });
+
   return {
     current_user: {
       id: 1,
       username: "xiaoli",
       display_name: "小李",
       job_title: "产品负责人",
-      team_name: "通用 AI 团队",
-      initial: "L",
+      role_title: "产品负责人",
+      responsibility: "负责用户场景、业务规则与上线范围确认",
+      team_name: "产品研发团队",
+      initial: "李",
+      pending_count: 2,
     },
     active_team_id: "ug_ai_team_default",
     teams: [
       {
         team_id: "ug_ai_team_default",
-        name: "通用 AI 团队",
-        description: "测试团队",
-        member_count: 2,
+        name: "产品研发团队",
+        description: "核心产研协作团队",
+        member_count: 3,
       },
     ],
     available_roles: [
       {
         agent_id: "role_arch",
-        name: "架构师 AI",
-        description: "负责架构",
-        system_prompt: "你是架构师",
+        name: "规划 AI",
+        description: "拆解需求与梳理团队要求",
+        system_prompt: "你是规划 AI",
         default_model: "",
         owner_user_id: 1,
         is_shared: true,
@@ -72,9 +210,21 @@ function buildOverview(overrides?: Partial<AiTeamOverview>): AiTeamOverview {
         icon_name: "",
       },
       {
+        agent_id: "ai-executor",
+        name: "执行 AI",
+        description: "起草与修订方案正文",
+        system_prompt: "",
+        default_model: "",
+        owner_user_id: 1,
+        is_shared: true,
+        is_preset: true,
+        color: "",
+        icon_name: "",
+      },
+      {
         agent_id: "ai-checker",
         name: "检查 AI",
-        description: "内置预设",
+        description: "核对遗漏并自动补齐",
         system_prompt: "",
         default_model: "",
         owner_user_id: 1,
@@ -85,7 +235,38 @@ function buildOverview(overrides?: Partial<AiTeamOverview>): AiTeamOverview {
       },
     ],
     demo_mode: false,
-    users: [],
+    users: [
+      {
+        id: 1,
+        username: "xiaoli",
+        display_name: "小李",
+        job_title: "产品负责人",
+        role_title: "产品负责人",
+        responsibility: "负责用户场景与上线范围确认",
+        team_name: "产品研发团队",
+        initial: "李",
+      },
+      {
+        id: 2,
+        username: "xiaozhang",
+        display_name: "小张",
+        job_title: "后端负责人",
+        role_title: "后端负责人",
+        responsibility: "负责接口防重与高并发扣减",
+        team_name: "产品研发团队",
+        initial: "张",
+      },
+      {
+        id: 3,
+        username: "chenmin",
+        display_name: "陈敏",
+        role_title: "质量负责人",
+        job_title: "质量负责人",
+        responsibility: "负责异常退回与对账验证",
+        team_name: "产品研发团队",
+        initial: "陈",
+      },
+    ],
     llm_config: {
       provider_name: "DeepSeek",
       base_url: "https://api.deepseek.com/v1",
@@ -94,100 +275,16 @@ function buildOverview(overrides?: Partial<AiTeamOverview>): AiTeamOverview {
       enabled: false,
       has_api_key: false,
     },
-    tasks: [
-      {
-        group_id: "g1",
-        group_kind: "task",
-        owner_user_id: 1,
-        owner_name: "小李",
-        name: "客户 A 需求说明",
-        project_id: "customer-a",
-        pipeline_stage: "awaiting_human",
-        pipeline_roles: [
-          {
-            agent_id: "role_arch",
-            name: "架构师 AI",
-            role_slot: "planner",
-            order: 1,
-          },
-          {
-            agent_id: "ai-checker",
-            name: "检查 AI",
-            role_slot: "checker",
-            order: 2,
-          },
-        ],
-        revision_count: 1,
-        max_revisions: 2,
-        budget_used_cents: 650,
-        budget_limit_cents: 2500,
-        current_version: 2,
-      },
-      {
-        group_id: "g2",
-        group_kind: "task",
-        owner_user_id: 1,
-        owner_name: "小李",
-        name: "已完成复盘文档",
-        project_id: "customer-a",
-        pipeline_stage: "approved",
-        revision_count: 0,
-        max_revisions: 2,
-        budget_used_cents: 400,
-        budget_limit_cents: 2500,
-        current_version: 1,
-      },
-      {
-        group_id: "g3",
-        group_kind: "task",
-        owner_user_id: 1,
-        owner_name: "小李",
-        name: "缺失信息任务",
-        project_id: "customer-a",
-        pipeline_stage: "need_info",
-        revision_count: 0,
-        max_revisions: 2,
-        budget_used_cents: 100,
-        budget_limit_cents: 2500,
-        current_version: 0,
-      },
-    ],
-    group: {
-      group_id: "g1",
-      group_kind: "task",
-      owner_user_id: 1,
-      owner_name: "小李",
-      name: "客户 A 需求说明",
-      project_id: "customer-a",
-      pipeline_stage: "awaiting_human",
-      pipeline_roles: [
-        {
-          agent_id: "role_arch",
-          name: "架构师 AI",
-          role_slot: "planner",
-          order: 1,
-        },
-        {
-          agent_id: "ai-checker",
-          name: "检查 AI",
-          role_slot: "checker",
-          order: 2,
-        },
-      ],
-      revision_count: 1,
-      max_revisions: 2,
-      budget_used_cents: 650,
-      budget_limit_cents: 2500,
-      current_version: 2,
-    },
+    tasks: [g1, g2, g3],
+    group: g1,
     group_messages: [
       {
         message_id: "m1",
         role: "assistant",
-        agent_id: "role_arch",
+        agent_id: "ai-executor",
         slot: "stage-2:executor",
-        sender_name: "架构师 AI",
-        text: "已完成 v2 修订。",
+        sender_name: "执行 AI",
+        text: "已完成第 2 版方案修订，补充了对账与退回验证说明。",
         time_label: "19:06",
       },
     ],
@@ -196,105 +293,146 @@ function buildOverview(overrides?: Partial<AiTeamOverview>): AiTeamOverview {
         msg_pk: 402,
         citation_code: "#M-402",
         owner_name: "小张",
-        quote_excerpt: "正文不超过 10 页",
+        quote_excerpt: "积分兑换必须防止重复扣减",
         requirement_id: "M-402",
         requirement_status: "active",
         requirement_version: 1,
       },
     ],
     stale_requirement_ids: [],
+    human_requests: [
+      {
+        request_id: "hr-1",
+        group_id: "g2",
+        task_title: "积分兑换接口联调说明",
+        from_user_id: 2,
+        from_user_name: "小张",
+        target_user_id: 1,
+        target_user_name: "小李",
+        target_role_title: "产品负责人",
+        question: "优惠券与双倍积分活动能否同时叠加？",
+        context: "关系到兑换结算金额计算顺序",
+        options: ["不可叠加，优先抵扣优惠券", "允许同时叠加"],
+        status: "pending",
+        answer: "",
+        time_label: "刚刚",
+      },
+    ],
+    pending_collaborations: [g2],
     deliverable_versions: [
       {
         version: 2,
-        title: "客户 A 需求说明",
-        content_md: "# 客户 A 需求说明\n正文符合 #M-402 约束。\n### v2 修订\n- 增加验收条件",
+        title: "客户 A 会员积分系统方案",
+        content_md: [
+          "# 客户 A 会员积分系统方案",
+          "",
+          "必须遵循 #M-402 的防重保护要求。",
+          "",
+          "## 核心结算规则",
+          "- **新增幂等校验**：同一请求单号 5 分钟内不重复扣减积分",
+          "- 扣减失败时立即退回预占额度",
+          "",
+          "| 字段 | 说明 |",
+          "| --- | --- |",
+          "| request_id | 幂等单号 |",
+        ].join("\n"),
         content_hash: "abcdef1234567890",
-        page_summary: "正文 8/10 页 ✓",
+        page_summary: "第 2 版",
         input_doc_name: "访谈.md",
+        author_label: "AI 结合陈敏意见修订",
         checker_verdict: "passed",
-        checker_summary: "v2 检查通过",
+        checker_summary: "已核对核心流程",
+        check_fixed: "已自动补齐：弱网连续点击下的前端禁用提示",
+        check_attention: "请小张重点核对幂等单号有效期是否满足网关重试窗口",
         human_status: "pending",
         human_comment: "",
         citations: [],
-        experiences: [{ exp_id: "E-12", version: 1, title: "补充验收标准" }],
+        experiences: [{ exp_id: "E-12", version: 1, title: "对账与退回验证" }],
       },
       {
         version: 1,
-        title: "客户 A 需求说明",
-        content_md: "# 客户 A 需求说明\n初版内容。",
+        title: "客户 A 会员积分系统方案",
+        content_md: [
+          "# 客户 A 会员积分系统方案",
+          "",
+          "必须遵循 #M-402 的防重保护要求。",
+          "",
+          "## 核心结算规则",
+          "- 直接扣减账户可用积分",
+        ].join("\n"),
         content_hash: "1111222233334444",
-        page_summary: "正文 8/10 页 ✓",
+        page_summary: "第 1 版",
         input_doc_name: "访谈.md",
         checker_verdict: "passed",
-        checker_summary: "v1 检查通过",
+        checker_summary: "初稿完成",
         human_status: "rejected",
-        human_comment: "缺少验收条件",
+        human_comment: "补充幂等单号与失败退回说明",
         citations: [],
         experiences: [],
       },
     ],
-    project_requirements: [],
+    project_requirements: [
+      {
+        req_id: "M-402",
+        project_id: "customer-a",
+        source_thread_id: "th1",
+        source_msg_pk: 402,
+        title: "积分兑换防重保护",
+        statement: "积分兑换必须防止重复扣减",
+        status: "active",
+        version: 1,
+        confirmed_by: 2,
+        confirmed_by_name: "小张",
+        used_task_count: 2,
+      },
+    ],
     team_experiences: [
       {
-        exp_id: "E-13",
+        exp_id: "E-12",
         project_id: "customer-a",
-        title: "候选经验",
-        applicable_when: "正式交付",
-        not_applicable_when: "草稿",
-        action_steps: "检查边界",
+        title: "对账与退回验证",
+        applicable_when: "资金或积分变更",
+        not_applicable_when: "纯展示页",
+        action_steps: "资金或积分变更需列出对账与退回验证",
         source_group_id: "g1",
-        source_revision_note: "来源 v1->v2",
-        status: "candidate",
+        source_revision_note: "v1->v2",
+        status: "published",
         version: 1,
-        reviewed_by_name: "",
+        reviewed_by_name: "陈敏",
+        author_user_id: 3,
+        author_name: "陈敏",
+        used_task_count: 1,
       },
     ],
     my_ai_threads: [
       {
         thread_id: "th1",
         agent_id: "a1",
-        title: "客户 A 需求梳理",
+        title: "积分方案私密梳理",
         project_id: "customer-a",
-        visibility: "public",
+        visibility: "private",
         last_active: 1700000000,
         messages: [
           {
-            msg_pk: 402,
-            citation_code: "#M-402",
+            msg_pk: 501,
+            citation_code: "#M-501",
             seq: 1,
             role: "user",
-            text: "正文不超过 10 页",
+            text: "所有对外兑换接口必须校验幂等单号并保留对账流水",
             is_ai_suggestion: false,
             time_label: "10:00",
           },
         ],
       },
     ],
-    public_threads: [
-      {
-        thread_id: "th1",
-        thread_title: "客户 A 需求梳理",
-        project_id: "customer-a",
-        owner_user_id: 2,
-        owner_name: "小张",
-        observer_readonly: true,
-        msg_pk: 402,
-        citation_code: "#M-402",
-        msg_role: "user",
-        is_ai_suggestion: false,
-        authority_tag: "已确认项目要求 v1",
-        requirement_id: "M-402",
-        requirement_status: "active",
-        requirement_version: 1,
-        text: "正文不超过 10 页",
-        time_label: "10:00",
-      },
-    ],
+    public_threads: [],
     ...overrides,
   };
 }
 
-function renderWorkspace(props?: Partial<React.ComponentProps<typeof AiTeamWorkspace>>) {
+function renderWorkspace(
+  props?: Partial<React.ComponentProps<typeof AiTeamWorkspace>>,
+) {
   return render(
     <ConfigProvider>
       <MemoryRouter>
@@ -315,86 +453,341 @@ function renderWorkspace(props?: Partial<React.ComponentProps<typeof AiTeamWorks
   );
 }
 
-describe("AiTeamWorkspace fusion invariants & full interactive flows", () => {
+describe("AiTeamWorkspace intelligent organization flows & execution guardrails", () => {
   beforeEach(() => {
     vi.restoreAllMocks();
     localStorage.clear();
     sessionStorage.clear();
   });
 
-  it("maps all 7 backend pipeline stages strictly to 5 converged UI statuses", () => {
-    expect(taskStatusMeta("planning").label).toBe("进行中");
-    expect(taskStatusMeta("executing").label).toBe("进行中");
-    expect(taskStatusMeta("checking").label).toBe("进行中");
+  it("maps all pipeline stages to plain-Chinese labels and builds structured Markdown diff blocks", () => {
+    expect(taskStatusMeta("planning").label).toBe("AI 在写");
+    expect(taskStatusMeta("executing").label).toBe("AI 在写");
+    expect(taskStatusMeta("checking").label).toBe("AI 在写");
     expect(taskStatusMeta("need_info").label).toBe("待补充");
-    expect(taskStatusMeta("awaiting_human").label).toBe("待测试");
+    expect(taskStatusMeta("awaiting_human", buildTaskSummary()).label).toBe(
+      "已确认 1/2",
+    );
+    expect(
+      taskStatusMeta("awaiting_human", buildTaskSummary({ collaborators: [] }))
+        .label,
+    ).toBe("待小李确认");
+    expect(taskStatusMeta("exec_countdown").label).toBe("倒计时可撤回");
+    expect(
+      taskStatusMeta(
+        "exec_countdown",
+        buildTaskSummary({
+          execution: {
+            approved_by_user_id: 1,
+            approved_by_name: "小李",
+            countdown_seconds: 8,
+            countdown_left: 6,
+            current_step_idx: 0,
+            has_high_risk: false,
+            steps: [],
+          },
+        }),
+      ).label,
+    ).toBe("6 秒后执行");
+    expect(taskStatusMeta("executing_actions").label).toBe("AI 执行中");
+    expect(taskStatusMeta("exec_stopped").label).toBe("已紧急停止");
     expect(taskStatusMeta("approved").label).toBe("已完成");
-    expect(taskStatusMeta("halted").label).toBe("已熔断");
+    expect(taskStatusMeta("error").label).toBe("AI 出错");
+    expect(
+      taskStatusMeta(
+        "awaiting_human",
+        buildTaskSummary({
+          conflict: {
+            id: "c1",
+            topic: "规则分歧",
+            sides: [],
+            ai_suggestion: "",
+            options: [],
+          },
+        }),
+      ).label,
+    ).toBe("意见不一致");
+
+    const oldMd = [
+      "# 标题",
+      "",
+      "## 第一节",
+      "保持不变",
+      "",
+      "## 第二节",
+      "- 旧规则",
+    ].join("\n");
+    const newMd = [
+      "# 标题",
+      "",
+      "## 第一节",
+      "保持不变",
+      "",
+      "## 第二节",
+      "- 新规则",
+      "- 新增补充项",
+    ].join("\n");
+
+    const fullDiff = buildMarkdownDiffSummary(oldMd, newMd, false);
+    expect(fullDiff.addLines).toBeGreaterThanOrEqual(2);
+    expect(fullDiff.delLines).toBeGreaterThanOrEqual(1);
+    expect(
+      fullDiff.segments.some((s) => s.kind === "add" && s.badge === "改为"),
+    ).toBe(true);
+
+    const changesOnly = buildMarkdownDiffSummary(oldMd, newMd, true);
+    expect(
+      changesOnly.segments.some(
+        (s) => s.kind === "same" && s.markdown.includes("## 第二节"),
+      ),
+    ).toBe(true);
+    expect(
+      changesOnly.segments.some((s) => s.markdown.includes("保持不变")),
+    ).toBe(false);
+    expect(changesOnly.segments.some((s) => s.kind === "collapsed")).toBe(true);
+
+    // Table diff preserves column headers inside modified row segments even in onlyChanges mode
+    const oldTable = [
+      "## 配额表",
+      "| 字段 | 上限 |",
+      "| --- | --- |",
+      "| 单日兑换 | 2 |",
+    ].join("\n");
+    const newTable = [
+      "## 配额表",
+      "| 字段 | 上限 |",
+      "| --- | --- |",
+      "| 单日兑换 | 3 |",
+    ].join("\n");
+    const tblDiff = buildMarkdownDiffSummary(oldTable, newTable, true);
+    expect(tblDiff.modBlocks).toBe(1);
+    expect(tblDiff.addBlocks).toBe(0);
+    expect(tblDiff.delBlocks).toBe(0);
+    const modSeg = tblDiff.segments.find((s) => s.badge === "改为");
+    expect(modSeg?.markdown).toContain("| 字段 | 上限 |");
+    expect(modSeg?.markdown).toContain("| 单日兑换 | 3 |");
+
+    expect(extractTaskTitle("请帮我设计一套老客户积分兑换方案。")).toContain(
+      "一套老客户积分兑换方案",
+    );
+    expect(distillExperienceSentence("增加幂等校验")).toContain("增加幂等校验");
   });
 
-  it("computes exact LCS line diff and exposes 7 stable end-to-end tour steps", () => {
-    const diff = computeLineDiff("a\nb\nc", "a\nb2\nc\nd");
-    expect(diff.some((l) => l.kind === "del" && l.text === "b")).toBe(true);
-    expect(diff.some((l) => l.kind === "add" && l.text === "b2")).toBe(true);
-    expect(diff.some((l) => l.kind === "add" && l.text === "d")).toBe(true);
-    expect(TOUR_STEPS).toHaveLength(7);
-    expect(TOUR_STEPS.every((s) => Boolean(s.targetAttr) && Boolean(s.navTarget))).toBe(true);
-  });
-
-  it("renders Plan C Organization Board overview, switches into 5-status task detail, custom roles, diff, and panel collapse", async () => {
-    vi.spyOn(aiTeamApi, "overview").mockResolvedValue(buildOverview());
+  it("renders 3-section Organization Panorama, replies to decision request, confirms collaborator sign-off, and navigates into task detail", async () => {
+    const ov = buildOverview();
+    const ovSpy = vi.spyOn(aiTeamApi, "overview").mockResolvedValue(ov);
+    const replySpy = vi
+      .spyOn(aiTeamApi, "replyHumanRequest")
+      .mockResolvedValue({ request_id: "hr-1", status: "answered" });
+    const collabSpy = vi
+      .spyOn(aiTeamApi, "manageCollaborator")
+      .mockResolvedValue({ ok: true, collaborators: [] });
 
     renderWorkspace();
 
     await waitFor(() =>
-      expect(screen.getByText("组织任务巡检看板")).toBeInTheDocument(),
+      expect(screen.getByText("待你处理")).toBeInTheDocument(),
     );
-    expect(screen.queryByText("团队任务流")).not.toBeInTheDocument();
-    expect(screen.getAllByText("客户 A 需求说明").length).toBeGreaterThan(0);
-    expect(screen.getAllByText("待测试").length).toBeGreaterThan(0);
-    expect(screen.getAllByText("已完成").length).toBeGreaterThan(0);
-    expect(screen.getAllByText("待补充").length).toBeGreaterThan(0);
-    expect(screen.queryByText("待验收")).not.toBeInTheDocument();
-    expect(screen.queryByText("原生 Bot 模式")).not.toBeInTheDocument();
-    expect(screen.queryByRole("button", { name: /Bot 工具箱/ })).not.toBeInTheDocument();
+    expect(screen.getByText("所有团队任务")).toBeInTheDocument();
+    expect(screen.getByText("最近新增的团队要求")).toBeInTheDocument();
 
-    // Filter by status in Plan C Board, then drill into detail view by clicking a task card
+    // Forbidden legacy jargon must never appear
+    expect(screen.queryByText("组织任务巡检看板")).not.toBeInTheDocument();
+    expect(screen.queryByText("角色与提示词库")).not.toBeInTheDocument();
+    expect(screen.queryByText("待测试")).not.toBeInTheDocument();
+    expect(screen.queryByText("已熔断")).not.toBeInTheDocument();
+
+    // 1-click reply to colleague's DecisionRequestCard in 待你处理
+    fireEvent.click(
+      screen.getByRole("button", { name: /不可叠加，优先抵扣优惠券/ }),
+    );
+    await waitFor(() =>
+      expect(replySpy).toHaveBeenCalledWith("hr-1", {
+        answer: "不可叠加，优先抵扣优惠券",
+        save_as_rule: true,
+      }),
+    );
+
+    // Filter tasks in 所有团队任务 & toggle archived
     fireEvent.click(screen.getByRole("button", { name: "已完成" }));
-    expect(screen.getByText("显示 1 / 3 个团队交付任务")).toBeInTheDocument();
-    fireEvent.click(screen.getByRole("button", { name: "全部状态" }));
+    expect(screen.getByText("共 1 个团队任务")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "全部进行中" }));
+    expect(screen.getByText("共 2 个团队任务")).toBeInTheDocument();
 
-    fireEvent.click(screen.getByText("客户 A 需求说明"));
+    fireEvent.click(screen.getByRole("button", { name: "显示已归档" }));
+    await waitFor(() =>
+      expect(ovSpy).toHaveBeenCalledWith(
+        "g1",
+        "ug_ai_team_default",
+        true,
+        true,
+      ),
+    );
 
-    // Custom role pipeline + #M-402 citation mounts without ai-executor hardcode
-    expect(await screen.findByText(/正文不超过 10 页/)).toBeInTheDocument();
-    expect(screen.getAllByText(/架构师 AI/).length).toBeGreaterThan(0);
+    // Drill into g2 where current user (小李) is a collaborator -> sign off from right panel
+    ovSpy.mockResolvedValue(buildOverview({ group: ov.tasks[1] }));
+    fireEvent.click(screen.getAllByText("积分兑换接口联调说明")[0]);
+    const signOffBtns = await screen.findAllByRole("button", {
+      name: /我负责的部分没问题/,
+    });
+    fireEvent.click(signOffBtns[0]);
+    await waitFor(() =>
+      expect(collabSpy).toHaveBeenCalledWith("g2", { action: "confirm" }),
+    );
 
-    // Diff toggle works
-    fireEvent.click(screen.getByRole("button", { name: "对比 v1 变更" }));
-    expect(screen.getByRole("button", { name: "返回正文视图" })).toBeInTheDocument();
-
-    // Right panel collapses via button & expands via mid-header pill
+    // Collapse & expand right deliverable panel, then return to board
     fireEvent.click(screen.getByRole("button", { name: "收起右栏" }));
-    const expandBtn = await screen.findByRole("button", { name: /展开交付物/ });
-    fireEvent.click(expandBtn);
-    expect(await screen.findByRole("button", { name: "交付物正文" })).toBeInTheDocument();
-
-    // Return back to Organization Board via detail header back button
-    fireEvent.click(screen.getByRole("button", { name: "看板" }));
-    expect(await screen.findByText("组织任务巡检看板")).toBeInTheDocument();
+    fireEvent.click(await screen.findByText("展开成果审阅"));
+    fireEvent.click(screen.getByRole("button", { name: /看板/ }));
+    expect(await screen.findByText("待你处理")).toBeInTheDocument();
   });
 
-  it("opens 540px Citation Provenance Drawer, enforces human_only lock for non-owner, and handles need_info empty deliverable", async () => {
+  it("renders visual Markdown diff with formatted GFM tables, citation pills, and changes-only toggle", async () => {
+    const richOv = buildOverview({
+      deliverable_versions: [
+        {
+          version: 2,
+          title: "富文本交付物",
+          content_md: [
+            "# 交付方案",
+            "",
+            "必须遵循 #M-402 的防重限制。",
+            "",
+            "| 字段 | 类型 |",
+            "| --- | --- |",
+            "| user_id | BIGINT |",
+            "",
+            "```sql",
+            "-- code block #M-999 stays plain text",
+            "SELECT * FROM users;",
+            "```",
+          ].join("\n"),
+          content_hash: "abcdef1234567890",
+          page_summary: "v2",
+          input_doc_name: "访谈.md",
+          checker_verdict: "passed",
+          checker_summary: "ok",
+          check_fixed: "已自动补齐：表结构索引说明",
+          check_attention: "请后端确认字段类型",
+          human_status: "pending",
+          human_comment: "",
+          citations: [],
+          experiences: [],
+        },
+        {
+          version: 1,
+          title: "富文本交付物",
+          content_md: "# 交付方案\n\n初版简述。",
+          content_hash: "1111222233334444",
+          page_summary: "v1",
+          input_doc_name: "访谈.md",
+          checker_verdict: "passed",
+          checker_summary: "ok",
+          human_status: "rejected",
+          human_comment: "请补充数据库表结构",
+          citations: [],
+          experiences: [],
+        },
+      ],
+    });
+    vi.spyOn(aiTeamApi, "overview").mockResolvedValue(richOv);
+
+    renderWorkspace({ urlGroupId: "g1" });
+
+    // v2 defaults to visual Markdown diff mode ("对比改动")
+    expect(await screen.findByText(/第 1 版 → 第 2 版/)).toBeInTheDocument();
+    expect(screen.getByText(/检查 AI 已处理：/)).toBeInTheDocument();
+    expect(document.querySelector("table")).not.toBeNull();
+    expect(screen.getByText("BIGINT")).toBeInTheDocument();
+
+    // Toggle 只看改动 -> 看完整对比
+    fireEvent.click(screen.getByRole("button", { name: "只看改动" }));
+    expect(
+      screen.getByRole("button", { name: "看完整对比" }),
+    ).toBeInTheDocument();
+
+    // Switch to 查看全文 -> verify #M-402 is clickable button while #M-999 in SQL block is not
+    fireEvent.click(screen.getByRole("button", { name: "查看全文" }));
+    expect(screen.getByRole("button", { name: "#M-402" })).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "#M-999" })).toBeNull();
+  });
+
+  it("supports multi-human collaboration: invite collaborator, transfer approver, opinion conflict resolution, ask colleague, and stale rule sync", async () => {
+    const conflictTask = buildTaskSummary({
+      collaborators: [
+        {
+          user_id: 2,
+          user_name: "小张",
+          role_title: "后端负责人",
+          initial: "张",
+          focus: "接口防重",
+          status: "revised",
+          last_comment: "严禁负积分",
+        },
+      ],
+      conflict: {
+        id: "conf-1",
+        topic: "积分不足时的处理方式",
+        sides: [
+          {
+            user_id: 2,
+            user_name: "小张",
+            role_title: "后端负责人",
+            stance: "账户余额严禁扣成负积分",
+          },
+          {
+            user_id: 1,
+            user_name: "小李",
+            role_title: "产品负责人",
+            stance: "老客户差少量积分时希望支持先兑后补",
+          },
+        ],
+        ai_suggestion: "采用积分预冻结方案，既不产生负账又能保留兑换体验",
+        options: [
+          "按后端要求：严禁负积分，余额不足直接拦截",
+          "采用折中方案：预冻结下次入账抵扣，账本不记负数",
+        ],
+      },
+    });
+
+    const ov = buildOverview({
+      tasks: [conflictTask],
+      group: conflictTask,
+      stale_requirement_ids: ["M-402"],
+    });
+    vi.spyOn(aiTeamApi, "overview").mockResolvedValue(ov);
+    const inviteSpy = vi
+      .spyOn(aiTeamApi, "manageCollaborator")
+      .mockResolvedValue({ ok: true, collaborators: [] });
+    const setApproverSpy = vi
+      .spyOn(aiTeamApi, "setApprover")
+      .mockResolvedValue({ group_id: "g1", approver_user_id: 3 });
+    const resolveSpy = vi
+      .spyOn(aiTeamApi, "resolveConflict")
+      .mockResolvedValue(buildOverview());
+    const askSpy = vi.spyOn(aiTeamApi, "createHumanRequest").mockResolvedValue({
+      request_id: "hr-new",
+      group_id: "g1",
+      from_user_id: 1,
+      from_user_name: "小李",
+      target_user_id: 2,
+      target_user_name: "小张",
+      question: "网关超时时间是多少？",
+      status: "pending",
+    });
+    const syncSpy = vi
+      .spyOn(aiTeamApi, "syncRequirement")
+      .mockResolvedValue(buildOverview());
     const provCtx: AiTeamCitationContext = {
       msg_pk: 402,
       citation_code: "#M-402",
       thread_id: "th1",
-      thread_title: "客户 A 需求梳理",
+      thread_title: "积分方案私密梳理",
       project_id: "customer-a",
       owner_user_id: 2,
       owner_name: "小张",
       observer_readonly: true,
-      referenced_task_count: 1,
+      referenced_task_count: 2,
       requirement: null,
       context_messages: [
         {
@@ -403,53 +796,321 @@ describe("AiTeamWorkspace fusion invariants & full interactive flows", () => {
           seq: 1,
           role: "user",
           speaker: "小张",
-          badge: "真人 · 原文 #M-402",
+          badge: "原始记录",
           is_ai_suggestion: false,
           is_target: true,
-          text: "正文不超过 10 页",
+          text: "积分兑换必须防止重复扣减",
           time_label: "10:00",
         },
       ],
-      security_rules: ["旁观者只读不可修改原要求"],
+      security_rules: [],
     };
-    vi.spyOn(aiTeamApi, "overview").mockResolvedValue(
-      buildOverview({
-        // Logged in as owner 1, viewing task owned by user 2 -> locked
-        group: {
-          group_id: "g_other",
-          group_kind: "task",
-          owner_user_id: 2,
-          owner_name: "小张",
-          name: "他人负责的任务",
-          project_id: "customer-a",
-          pipeline_stage: "need_info",
-          revision_count: 0,
-          max_revisions: 2,
-          budget_used_cents: 0,
-          budget_limit_cents: 2500,
-          current_version: 0,
+    const citeSpy = vi
+      .spyOn(aiTeamApi, "citationContext")
+      .mockResolvedValue(provCtx);
+
+    renderWorkspace({ urlGroupId: "g1" });
+
+    // Conflict blocks approval button ("先统一意见" disabled)
+    const blockedBtn = await screen.findByRole("button", {
+      name: /先统一意见/,
+    });
+    expect(blockedBtn).toBeDisabled();
+
+    // Resolve opinion conflict with 1 click
+    fireEvent.click(
+      screen.getByRole("button", {
+        name: /采用折中方案：预冻结下次入账抵扣/,
+      }),
+    );
+    await waitFor(() =>
+      expect(resolveSpy).toHaveBeenCalledWith(
+        "g1",
+        "采用折中方案：预冻结下次入账抵扣，账本不记负数",
+      ),
+    );
+
+    // Invite remaining colleague 陈敏 (id=3)
+    fireEvent.click(screen.getByRole("button", { name: "+ 邀请同事" }));
+    fireEvent.click(await screen.findByRole("button", { name: /陈敏/ }));
+    await waitFor(() =>
+      expect(inviteSpy).toHaveBeenCalledWith("g1", {
+        action: "add",
+        user_id: 3,
+      }),
+    );
+
+    // Transfer final approver ("换人确认")
+    fireEvent.click(screen.getByRole("button", { name: /换人确认/ }));
+    expect(await screen.findByText("指定最终确认人")).toBeInTheDocument();
+    const pickBtns = screen.getAllByRole("button", { name: /由他确认/ });
+    fireEvent.click(pickBtns[0]);
+    await waitFor(() => expect(setApproverSpy).toHaveBeenCalledWith("g1", 2));
+
+    // Stale requirement sync ("按新要求自动改一版")
+    fireEvent.click(screen.getByRole("button", { name: "按新要求自动改一版" }));
+    await waitFor(() => expect(syncSpy).toHaveBeenCalledWith("g1", "M-402"));
+
+    // Ask colleague ("找同事确认")
+    fireEvent.click(screen.getByRole("button", { name: /找同事确认/ }));
+    const askInput = await screen.findByPlaceholderText(/高并发兑换超出库存时/);
+    fireEvent.change(askInput, { target: { value: "网关超时时间是多少？" } });
+    fireEvent.click(screen.getByRole("button", { name: "发给同事" }));
+    await waitFor(() =>
+      expect(askSpy).toHaveBeenCalledWith(
+        expect.objectContaining({
+          group_id: "g1",
+          target_user_id: 2,
+          question: "网关超时时间是多少？",
+        }),
+      ),
+    );
+
+    // Click referenced rule chip -> opens provenance drawer
+    fireEvent.click(
+      screen.getByRole("button", { name: /小张：积分兑换必须防止重复扣减/ }),
+    );
+    await waitFor(() => expect(citeSpy).toHaveBeenCalledWith(402));
+  });
+
+  it("enforces all 3 post-approval AI execution interception layers and explicit error retry", async () => {
+    // 1. Collaborator gate blocks premature self-approval when 小张 is still pending
+    const unconfirmedOv = buildOverview();
+    const ovSpy = vi
+      .spyOn(aiTeamApi, "overview")
+      .mockResolvedValue(unconfirmedOv);
+    const approveSpy = vi
+      .spyOn(aiTeamApi, "approveDeliverable")
+      .mockResolvedValue({ version: 2, pipeline_stage: "exec_countdown" });
+    const cancelExecSpy = vi
+      .spyOn(aiTeamApi, "cancelExecution")
+      .mockResolvedValue({ group_id: "g1", pipeline_stage: "awaiting_human" });
+    const stopExecSpy = vi
+      .spyOn(aiTeamApi, "stopExecution")
+      .mockResolvedValue({ group_id: "g1", pipeline_stage: "exec_stopped" });
+    const rollbackExecSpy = vi
+      .spyOn(aiTeamApi, "rollbackExecution")
+      .mockResolvedValue({
+        group_id: "g1",
+        pipeline_stage: "awaiting_human",
+        reverted_count: 1,
+        irreversible_count: 0,
+      });
+    const retrySpy = vi
+      .spyOn(aiTeamApi, "retryTask")
+      .mockResolvedValue({ ...unconfirmedOv, async_running: true });
+
+    const { unmount } = renderWorkspace({ urlGroupId: "g1" });
+    const gatedBtn = await screen.findByRole("button", {
+      name: /等 小张 确认后完成/,
+    });
+    expect(gatedBtn).toBeDisabled();
+    unmount();
+
+    // 2. Layer 1: All collaborators confirmed -> opens ApproveExecutionModal -> high-risk checkbox required
+    const readyTask = buildTaskSummary({
+      collaborators: [
+        {
+          user_id: 2,
+          user_name: "小张",
+          role_title: "后端负责人",
+          initial: "张",
+          focus: "接口防重",
+          status: "confirmed",
         },
+      ],
+    });
+    ovSpy.mockResolvedValue(
+      buildOverview({ tasks: [readyTask], group: readyTask }),
+    );
+    const view1 = renderWorkspace({ urlGroupId: "g1" });
+    const readyApproveBtn = await screen.findByRole("button", {
+      name: /确认并交给 AI 执行/,
+    });
+    expect(readyApproveBtn).toBeEnabled();
+    fireEvent.click(readyApproveBtn);
+
+    expect(await screen.findByText("确认交由 AI 执行")).toBeInTheDocument();
+    expect(screen.getByText("高风险 · 不可自动撤回")).toBeInTheDocument();
+    const confirmStartBtn = screen.getByRole("button", {
+      name: "确认并开始（8 秒内可撤回）",
+    });
+    expect(confirmStartBtn).toBeDisabled();
+
+    fireEvent.click(
+      screen.getByLabelText("我已核对以上动作和影响范围，确认由 AI 执行"),
+    );
+    expect(confirmStartBtn).toBeEnabled();
+    fireEvent.click(confirmStartBtn);
+    await waitFor(() => expect(approveSpy).toHaveBeenCalledWith("g1", 2, true));
+    view1.unmount();
+
+    // 3. Layer 2: 8-second undo countdown ("撤销审批")
+    const countdownTask = buildTaskSummary({
+      pipeline_stage: "exec_countdown",
+      collaborators: [],
+      execution: {
+        approved_by_user_id: 1,
+        approved_by_name: "小李",
+        countdown_seconds: 8,
+        countdown_left: 7,
+        current_step_idx: 0,
+        has_high_risk: false,
+        steps: [
+          {
+            id: "s1",
+            label: "归档方案",
+            risk: "low",
+            reversible: true,
+            status: "pending",
+            risk_note: "可撤回",
+          },
+        ],
+      },
+    });
+    ovSpy.mockResolvedValue(
+      buildOverview({ tasks: [countdownTask], group: countdownTask }),
+    );
+    const view2 = renderWorkspace({ urlGroupId: "g1" });
+    expect(
+      await screen.findByText(/秒后 AI 开始执行已批准的操作/),
+    ).toBeInTheDocument();
+    fireEvent.click(screen.getAllByRole("button", { name: "撤销审批" })[0]);
+    await waitFor(() => expect(cancelExecSpy).toHaveBeenCalledWith("g1"));
+    view2.unmount();
+
+    // 4. Layer 3a: Live step execution -> Emergency Stop ("紧急停止")
+    const runningExecTask = buildTaskSummary({
+      pipeline_stage: "executing_actions",
+      collaborators: [],
+      execution: {
+        approved_by_user_id: 1,
+        approved_by_name: "小李",
+        countdown_seconds: 8,
+        current_step_idx: 1,
+        has_high_risk: false,
+        steps: [
+          {
+            id: "s1",
+            label: "归档方案",
+            risk: "low",
+            reversible: true,
+            status: "done",
+            risk_note: "可撤回",
+          },
+          {
+            id: "s2",
+            label: "创建研发任务单",
+            risk: "medium",
+            reversible: true,
+            status: "running",
+            risk_note: "可撤回",
+          },
+        ],
+      },
+    });
+    ovSpy.mockResolvedValue(
+      buildOverview({ tasks: [runningExecTask], group: runningExecTask }),
+    );
+    const view3 = renderWorkspace({ urlGroupId: "g1" });
+    expect(
+      await screen.findByText(/正在执行「创建研发任务单」/),
+    ).toBeInTheDocument();
+    fireEvent.click(screen.getAllByRole("button", { name: "紧急停止" })[0]);
+    await waitFor(() => expect(stopExecSpy).toHaveBeenCalledWith("g1"));
+    view3.unmount();
+
+    // 5. Layer 3b: Stopped -> Rollback ("撤回已做操作并退回修改")
+    const stoppedExecTask = buildTaskSummary({
+      pipeline_stage: "exec_stopped",
+      collaborators: [],
+      execution: {
+        approved_by_user_id: 1,
+        approved_by_name: "小李",
+        stopped_by_user_id: 2,
+        stopped_by_name: "小张",
+        countdown_seconds: 8,
+        current_step_idx: 1,
+        has_high_risk: false,
+        steps: [
+          {
+            id: "s1",
+            label: "归档方案",
+            risk: "low",
+            reversible: true,
+            status: "done",
+            risk_note: "可撤回",
+          },
+          {
+            id: "s2",
+            label: "创建研发任务单",
+            risk: "medium",
+            reversible: true,
+            status: "cancelled",
+            risk_note: "已拦截",
+          },
+        ],
+      },
+    });
+    ovSpy.mockResolvedValue(
+      buildOverview({ tasks: [stoppedExecTask], group: stoppedExecTask }),
+    );
+    const view4 = renderWorkspace({ urlGroupId: "g1" });
+    expect(await screen.findByText(/已由 小张 紧急停止/)).toBeInTheDocument();
+    fireEvent.click(
+      screen.getAllByRole("button", { name: "撤回已做操作并退回修改" })[0],
+    );
+    await waitFor(() => expect(rollbackExecSpy).toHaveBeenCalledWith("g1"));
+    view4.unmount();
+
+    // 6. Explicit real LLM error stage -> Retry ("重试")
+    const errorTask = buildTaskSummary({
+      pipeline_stage: "error",
+      error_message: "尚未连接可用模型，请先连接模型后再试",
+      current_version: 0,
+    });
+    ovSpy.mockResolvedValue(
+      buildOverview({
+        tasks: [errorTask],
+        group: errorTask,
         deliverable_versions: [],
       }),
     );
-    const citeSpy = vi.spyOn(aiTeamApi, "citationContext").mockResolvedValue(provCtx);
-
-    renderWorkspace({ urlGroupId: "g_other" });
-    await waitFor(() => expect(screen.getByText("他人负责的任务")).toBeInTheDocument());
-    expect(screen.getByText(/当前任务尚无交付物版本/)).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "等待生成交付物" })).toBeDisabled();
-
-    // Click citation card -> opens 540px provenance drawer in read-only mode
-    fireEvent.click(screen.getByText(/查看原文溯源/));
-    await waitFor(() => expect(citeSpy).toHaveBeenCalledWith(402));
-    expect(await screen.findByText(/旁观只读边界/)).toBeInTheDocument();
+    renderWorkspace({ urlGroupId: "g1" });
+    expect(
+      await screen.findByText(/AI 没能完成：尚未连接可用模型/),
+    ).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: /重试/ }));
+    await waitFor(() => expect(retrySpy).toHaveBeenCalledWith("g1"));
   });
 
-  it("supports Team creation, Invite generation, Role system_prompt editing, Task settings & 5-step Guided Tour", async () => {
+  it("bridges My AI to Team Rules & New Task (zero budget fields), manages unified Team Rules, updates member duties, streams SSE draft_delta, and guards IME Enter", async () => {
     const ov = buildOverview();
     vi.spyOn(aiTeamApi, "overview").mockResolvedValue(ov);
     vi.spyOn(aiTeamApi, "roles").mockResolvedValue(ov.available_roles);
-    const updateRoleSpy = vi.spyOn(octopAgentsApi, "updateRole").mockResolvedValue({});
+    const promoteSpy = vi
+      .spyOn(aiTeamApi, "promoteMyAiRule")
+      .mockResolvedValue({
+        req_id: "M-501",
+        project_id: "customer-a",
+        source_thread_id: "th1",
+        source_msg_pk: 501,
+        title: "幂等单号要求",
+        statement: "所有对外兑换接口必须校验幂等单号并保留对账流水",
+        status: "active",
+        version: 1,
+        confirmed_by: 1,
+        confirmed_by_name: "小李",
+      });
+    const disableExpSpy = vi
+      .spyOn(aiTeamApi, "disableExperience")
+      .mockResolvedValue({ exp_id: "E-12", status: "disabled" });
+    const publishExpSpy = vi
+      .spyOn(aiTeamApi, "publishExperience")
+      .mockResolvedValue({ ...ov.team_experiences[0], status: "published" });
+    const dutySpy = vi
+      .spyOn(aiTeamApi, "updateMemberDuty")
+      .mockResolvedValue({ ok: true });
     const createTeamSpy = vi.spyOn(userGroupsApi, "create").mockResolvedValue({
       user_group_id: "ug_new",
       name: "增长组",
@@ -474,369 +1135,146 @@ describe("AiTeamWorkspace fusion invariants & full interactive flows", () => {
       invite_url: "http://localhost/invite?code=INVTEAM99",
       user_group_id: "ug_ai_team_default",
     });
+    const updateRoleSpy = vi
+      .spyOn(octopAgentsApi, "updateRole")
+      .mockResolvedValue({});
+    const postMsgSpy = vi.spyOn(aiTeamApi, "postTaskMessage");
 
-    renderWorkspace();
-    await waitFor(() => expect(screen.getByText(/通用 AI 团队 ▾/)).toBeInTheDocument());
-
-    // 1. Open Team modal -> create team & invite
-    fireEvent.click(screen.getByRole("button", { name: /通用 AI 团队/ }));
-    const teamInput = await screen.findByPlaceholderText(/产品研发交付组/);
-    fireEvent.change(teamInput, { target: { value: "增长组" } });
-    fireEvent.click(screen.getByRole("button", { name: /创建团队并切换/ }));
+    // 1. My AI: promote to team rule + turn into task (with zero budget fields)
+    const myAiView = renderWorkspace({ activeNav: "myai" });
+    expect(
+      await screen.findByText("我的 AI · 私密思考工作区"),
+    ).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: /记为团队要求/ }));
     await waitFor(() =>
-      expect(createTeamSpy).toHaveBeenCalledWith(
-        expect.objectContaining({ name: "增长组" }),
+      expect(promoteSpy).toHaveBeenCalledWith(
+        expect.objectContaining({
+          statement: "所有对外兑换接口必须校验幂等单号并保留对账流水",
+          thread_id: "th1",
+          msg_pk: 501,
+        }),
       ),
     );
-    fireEvent.click(screen.getByRole("button", { name: /生成一次性邀请链接/ }));
-    await waitFor(() => expect(inviteSpy).toHaveBeenCalledTimes(1));
-    expect(inviteSpy).toHaveBeenCalledWith(
-      expect.objectContaining({
-        note: "邀请加入智能组织团队",
-      }),
-    );
-    expect(["ug_ai_team_default", "ug_new"]).toContain(
-      inviteSpy.mock.calls[0][0]?.user_group_id,
-    );
+    expect(await screen.findByText("已记为团队要求")).toBeInTheDocument();
 
-    // 2. Open Role Library Drawer -> edit system_prompt
-    fireEvent.click(screen.getByRole("button", { name: /角色与提示词库/ }));
-    const editBtns = await screen.findAllByRole("button", { name: "编辑提示词" });
-    fireEvent.click(editBtns[0]);
-    const promptArea = await screen.findByPlaceholderText(/定义该角色的思考原则/);
-    fireEvent.change(promptArea, { target: { value: "新的架构系统提示词" } });
-    fireEvent.click(screen.getByRole("button", { name: "保存角色与提示词" }));
-    await waitFor(() =>
-      expect(updateRoleSpy).toHaveBeenCalledWith(
-        "role_arch",
-        expect.objectContaining({ system_prompt: "新的架构系统提示词" }),
-      ),
-    );
+    fireEvent.click(screen.getByRole("button", { name: /交给团队做成任务/ }));
+    expect(await screen.findByText("把一件事交给 AI 团队")).toBeInTheDocument();
+    expect(screen.queryByText(/预算/)).not.toBeInTheDocument();
+    expect(screen.queryByText(/熔断/)).not.toBeInTheDocument();
 
-    // 3. Start 7-step Guided Tour & verify non-blocking dock + stepper + step highlight (NEVER wipes production DB)
-    const seedSpy = vi.spyOn(aiTeamApi, "seedDemo");
-    fireEvent.click(screen.getByRole("button", { name: /全流程引导/ }));
-    fireEvent.click(await screen.findByRole("button", { name: "开始 7 步引导" }));
-    expect(await screen.findByText(/智能组织全流程 · 1\/7/)).toBeInTheDocument();
-    expect(seedSpy).not.toHaveBeenCalled();
-
-    // Advance step 1 via 1-click assist -> moves to step 2
-    fireEvent.click(screen.getByRole("button", { name: /打开角色库并进入下一步/ }));
-    expect(await screen.findByText(/智能组织全流程 · 2\/7/)).toBeInTheDocument();
-
-    // Minimize -> shows "引导进度 2/7"
-    fireEvent.click(screen.getByRole("button", { name: "最小化" }));
-    expect(await screen.findByText(/引导进度 2\/7/)).toBeInTheDocument();
-  }, 15000);
-
-  it("polls backend when task is planning/checking and renders system:llm_error alerts", async () => {
-    const runningOv = buildOverview({
-      group: {
-        group_id: "g_async",
-        group_kind: "task",
-        owner_user_id: 1,
-        owner_name: "小李",
-        name: "后台异步任务",
-        project_id: "default",
-        pipeline_stage: "planning",
-        pipeline_roles: [
-          { agent_id: "ai-planner", name: "规划 AI", role_slot: "planner", order: 1 },
-          { agent_id: "ai-executor", name: "执行 AI", role_slot: "executor", order: 2 },
-        ],
-        revision_count: 0,
-        max_revisions: 2,
-        budget_used_cents: 0,
-        budget_limit_cents: 2500,
-        current_version: 0,
-      },
-      group_messages: [
-        {
-          message_id: "err-1",
-          role: "assistant",
-          agent_id: "ai-planner",
-          slot: "system:llm_error:1",
-          sender_name: "规划 AI",
-          text: "⚠️ 【模型调用失败已降级】HTTP 401",
-          time_label: "10:00",
-        },
-      ],
-      deliverable_versions: [],
-    });
-    const ovSpy = vi.spyOn(aiTeamApi, "overview").mockResolvedValue(runningOv);
-
-    renderWorkspace({ urlGroupId: "g_async" });
-    expect(await screen.findByText("后台流水线实时运行中...")).toBeInTheDocument();
-    expect(screen.getByText(/模型调用失败已降级/)).toBeInTheDocument();
-    await waitFor(() => expect(ovSpy).toHaveBeenCalledTimes(2), { timeout: 2500 });
-  });
-
-  it("unifies MyAI view without dual-mode toggle, detects constraint hints, and subscribes via SSE", async () => {
-    expect(detectConstraintHint("所有导出接口必须不超过 5000 行且支持幂等")).toBe(true);
-    expect(detectConstraintHint("你好")).toBe(false);
-
-    const ov = buildOverview({
-      my_ai_threads: [
-        {
-          thread_id: "th_priv",
-          agent_id: "a1",
-          title: "隐私需求草稿",
-          project_id: "customer-a",
-          visibility: "private",
-          last_active: 1700000010,
-          messages: [
-            {
-              msg_pk: 501,
-              citation_code: "#M-501",
-              seq: 1,
-              role: "user",
-              text: "所有导出接口必须不超过 5000 行并校验证书签名",
-              is_ai_suggestion: false,
-              time_label: "10:15",
-            },
-          ],
-        },
-      ],
-    });
-    vi.spyOn(aiTeamApi, "overview").mockResolvedValue(ov);
-
-    renderWorkspace({
-      activeNav: "myai",
-      selectedThreadId: "th_priv",
-      selectedBot: {
-        agent_id: "a1",
-        name: "小李的专属助手",
-        description: "desc",
-        kind: "expert",
-        enabled: true,
-        is_shared: false,
-        config_json: "{}",
-      } as never,
-      renderNativeBotChat: (slots) => (
-        <div data-testid="native-chat">
-          {slots.extraHeaderControls}
-          {slots.renderMessageFooter?.({
-            seq: 1,
-            role: "user",
-            msgPk: 501,
-            content: "所有导出接口必须不超过 5000 行并校验证书签名",
-          } as never)}
-        </div>
-      ),
-    });
-
-    await waitFor(() => expect(screen.getByText("🔒 仅自己可见")).toBeInTheDocument());
-    expect(screen.queryByRole("button", { name: "项目工作会话" })).not.toBeInTheDocument();
-    expect(screen.queryByRole("button", { name: "原生 Bot 目录" })).not.toBeInTheDocument();
-    expect(await screen.findByText(/识别到潜在约束/)).toBeInTheDocument();
-
-    // SSE event callback drives lightweight taskDetail refresh on a running task
-    const runningOv = buildOverview({
-      group: {
-        group_id: "g_sse",
-        group_kind: "task",
-        owner_user_id: 1,
-        owner_name: "小李",
-        name: "SSE 实时任务",
-        project_id: "default",
-        pipeline_stage: "executing",
-        revision_count: 0,
-        max_revisions: 2,
-        budget_used_cents: 0,
-        budget_limit_cents: 2500,
-        current_version: 0,
-      },
-      deliverable_versions: [],
-    });
-    vi.spyOn(aiTeamApi, "overview").mockResolvedValue(runningOv);
-    const detailSpy = vi.spyOn(aiTeamApi, "taskDetail").mockResolvedValue({
-      group: runningOv.group!,
-      group_messages: runningOv.group_messages,
-      group_citations: runningOv.group_citations,
-      deliverable_versions: runningOv.deliverable_versions,
-    });
-    let capturedOnEvent: ((evt: { type: string; group_id: string }) => void) | undefined;
-    const subSpy = vi.spyOn(aiTeamApi, "subscribeTaskEvents").mockImplementation((_gid, cbs) => {
-      capturedOnEvent = cbs.onEvent;
-      return () => undefined;
-    });
-
-    renderWorkspace({ activeNav: "tasks", urlGroupId: "g_sse" });
-    await waitFor(() => expect(subSpy).toHaveBeenCalledWith("g_sse", expect.any(Object), "ug_ai_team_default"));
-    capturedOnEvent?.({ type: "stage", group_id: "g_sse" });
-    await waitFor(() => expect(detailSpy).toHaveBeenCalledWith("g_sse", "ug_ai_team_default"));
-  });
-
-  it("renders rich GFM tables and fenced code blocks while preserving clickable #M-xxx citation pills outside code", async () => {
-    const richMd = [
-      "# 交付方案",
-      "",
-      "必须遵循 #M-402 的页数限制。",
-      "",
-      "| 字段 | 类型 |",
-      "| --- | --- |",
-      "| user_id | BIGINT |",
-      "",
-      "```sql",
-      "-- code block #M-999 must stay plain text",
-      "SELECT * FROM users;",
-      "```",
-    ].join("\n");
-    const ov = buildOverview({
-      deliverable_versions: [
-        {
-          version: 2,
-          title: "富文本交付物",
-          content_md: richMd,
-          content_hash: "abcdef1234567890",
-          page_summary: "v2",
-          input_doc_name: "访谈.md",
-          checker_verdict: "passed",
-          checker_summary: "ok",
-          human_status: "pending",
-          human_comment: "",
-          citations: [],
-          experiences: [],
-        },
-      ],
-    });
-    vi.spyOn(aiTeamApi, "overview").mockResolvedValue(ov);
-
-    renderWorkspace({ urlGroupId: "g1" });
-    expect(await screen.findByText(/必须遵循/)).toBeInTheDocument();
-    // Semantic GFM table and SQL code rendered properly
-    expect(document.querySelector("table")).not.toBeNull();
-    expect(screen.getByText("BIGINT")).toBeInTheDocument();
-    expect(screen.getByText(/SELECT \* FROM users/)).toBeInTheDocument();
-
-    // #M-402 is clickable pill button; #M-999 inside fenced SQL block is NOT a button
-    expect(screen.getByRole("button", { name: "#M-402" })).toBeInTheDocument();
-    expect(screen.queryByRole("button", { name: "#M-999" })).toBeNull();
-  });
-
-  it("supports halted recovery actions, manual deliverable submit, and archived board toggle", async () => {
-    const haltedOv = buildOverview({
-      group: {
-        group_id: "g_halted",
-        group_kind: "task",
-        owner_user_id: 1,
-        owner_name: "小李",
-        name: "熔断恢复测试任务",
-        project_id: "default",
-        pipeline_stage: "halted",
-        halt_reason: "llm_error",
-        revision_count: 0,
-        max_revisions: 2,
-        budget_used_cents: 100,
-        budget_limit_cents: 2500,
-        current_version: 0,
-      },
-      deliverable_versions: [],
-    });
-    const ovSpy = vi.spyOn(aiTeamApi, "overview").mockResolvedValue(haltedOv);
-    const resumeSpy = vi
-      .spyOn(aiTeamApi, "resumeTask")
-      .mockResolvedValue({ ...haltedOv, async_running: true });
-    const createDelivSpy = vi
-      .spyOn(aiTeamApi, "createDeliverable")
-      .mockResolvedValue({ version: 1, pipeline_stage: "awaiting_human" });
-
-    renderWorkspace({ urlGroupId: "g_halted" });
-    expect(await screen.findByText(/模型调用异常/)).toBeInTheDocument();
-
-    const resumeBtn = screen.getByRole("button", { name: "重新执行流水线" });
-    expect(resumeBtn).toBeEnabled();
-    fireEvent.click(resumeBtn);
-    await waitFor(() => expect(resumeSpy).toHaveBeenCalledWith("g_halted", true));
-
-    // Manual edit modal submits new deliverable version
-    fireEvent.click(screen.getByRole("button", { name: "手动编辑提交新版" }));
-    fireEvent.click(
-      await screen.findByRole("button", { name: "提交新版交付物（进入待测试）" }),
-    );
-    await waitFor(() =>
-      expect(createDelivSpy).toHaveBeenCalledWith(
-        "g_halted",
-        expect.objectContaining({ title: "熔断恢复测试任务" }),
-      ),
-    );
-
-    // Return to board and toggle archived visibility
-    fireEvent.click(screen.getByRole("button", { name: "看板" }));
-    fireEvent.click(await screen.findByRole("button", { name: "显示已归档" }));
-    await waitFor(() =>
-      expect(ovSpy).toHaveBeenCalledWith("g_halted", "ug_ai_team_default", true, true),
-    );
-  });
-
-  it("blocks Enter send during IME composition and copies deliverable Markdown", async () => {
-    vi.spyOn(aiTeamApi, "overview").mockResolvedValue(buildOverview());
-    const postSpy = vi.spyOn(aiTeamApi, "postTaskMessage");
-    const writeTextSpy = vi.fn().mockResolvedValue(undefined);
-    Object.defineProperty(navigator, "clipboard", {
-      value: { writeText: writeTextSpy },
-      configurable: true,
-    });
-
-    renderWorkspace({ urlGroupId: "g1" });
-    const textarea = await screen.findByPlaceholderText(/补充要求或 @指定角色/);
-    fireEvent.change(textarea, { target: { value: "zhongwen" } });
-    fireEvent.keyDown(textarea, { key: "Enter", keyCode: 229, isComposing: true });
-    expect(postSpy).not.toHaveBeenCalled();
-
-    const copyBtn = await screen.findByRole("button", { name: "复制" });
-    fireEvent.click(copyBtn);
-    await waitFor(() => expect(writeTextSpy).toHaveBeenCalledWith(expect.stringContaining("# 客户 A 需求说明")));
-  });
-
-  it("requires Popconfirm before disabling experience and supports toast Undo", async () => {
-    const pubExpOv = buildOverview({
-      team_experiences: [
-        {
-          exp_id: "E-12",
-          project_id: "customer-a",
-          title: "幂等防重规范",
-          applicable_when: "扣减接口",
-          not_applicable_when: "只读接口",
-          action_steps: "校验幂等键",
-          source_group_id: "g1",
-          source_revision_note: "v1->v2",
-          status: "published",
-          version: 1,
-          reviewed_by_name: "小李",
-        },
-      ],
-    });
-    vi.spyOn(aiTeamApi, "overview").mockResolvedValue(pubExpOv);
-    const disableSpy = vi.spyOn(aiTeamApi, "disableExperience").mockResolvedValue({ exp_id: "E-12", status: "disabled" });
-    const publishSpy = vi.spyOn(aiTeamApi, "publishExperience").mockResolvedValue({
-      ...pubExpOv.team_experiences[0],
-      status: "published",
-    });
-
-    renderWorkspace({ activeNav: "exp" });
-    const disableBtn = await screen.findByRole("button", { name: /^停\s*用$/ });
-    fireEvent.click(disableBtn);
-    expect(disableSpy).not.toHaveBeenCalled();
-
-    fireEvent.click(await screen.findByRole("button", { name: "确认停用" }));
-    await waitFor(() => expect(disableSpy).toHaveBeenCalledWith("E-12"));
-
-    const undoBtn = await screen.findByRole("button", { name: "撤销" });
-    fireEvent.click(undoBtn);
-    await waitFor(() => expect(publishSpy).toHaveBeenCalledWith("E-12", {}));
-  });
-
-  it("collapses NewTaskModal advanced options by default and expands on demand", async () => {
-    vi.spyOn(aiTeamApi, "overview").mockResolvedValue(buildOverview());
-    vi.spyOn(aiTeamApi, "roles").mockResolvedValue(buildOverview().available_roles);
-
-    renderWorkspace();
-    fireEvent.click(await screen.findByRole("button", { name: "新建任务" }));
-
-    const advToggle = await screen.findByRole("button", { name: /高级选项/ });
+    const advToggle = screen.getByRole("button", { name: /可选设置/ });
     expect(advToggle).toHaveAttribute("aria-expanded", "false");
     fireEvent.click(advToggle);
     expect(advToggle).toHaveAttribute("aria-expanded", "true");
-    expect(screen.getByText(/参与 AI 角色及执行顺序/)).toBeInTheDocument();
-  });
+    myAiView.unmount();
+
+    // 2. Unified Team Rules ("团队要求"): filter + 1-click disable + Undo toast
+    const expView = renderWorkspace({ activeNav: "exp" });
+    expect(
+      await screen.findByText("团队要求 · 大家定下的要求和总结的经验"),
+    ).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "总结的经验" }));
+    expect(screen.getByText("对账与退回验证")).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("button", { name: "停用" }));
+    await waitFor(() => expect(disableExpSpy).toHaveBeenCalledWith("E-12"));
+    fireEvent.click(await screen.findByRole("button", { name: "撤销" }));
+    await waitFor(() => expect(publishExpSpy).toHaveBeenCalledWith("E-12", {}));
+    expView.unmount();
+
+    // 3. Team modal duties + Role drawer + SSE draft_delta + IME guard
+    const runningTask = buildTaskSummary({
+      group_id: "g_sse",
+      pipeline_stage: "executing",
+      current_version: 0,
+    });
+    vi.spyOn(aiTeamApi, "overview").mockResolvedValue(
+      buildOverview({
+        tasks: [runningTask],
+        group: runningTask,
+        deliverable_versions: [],
+      }),
+    );
+    let capturedOnEvent:
+      | ((evt: { type: string; group_id: string; delta?: string }) => void)
+      | undefined;
+    vi.spyOn(aiTeamApi, "subscribeTaskEvents").mockImplementation(
+      (_gid, cbs) => {
+        capturedOnEvent = cbs.onEvent;
+        return () => undefined;
+      },
+    );
+
+    renderWorkspace({ activeNav: "tasks", urlGroupId: "g_sse" });
+    await waitFor(() =>
+      expect(screen.getByText(/AI 团队正在协同起草/)).toBeInTheDocument(),
+    );
+
+    capturedOnEvent?.({
+      type: "draft_delta",
+      group_id: "g_sse",
+      delta: "## 实时流式生成的章节标题",
+    });
+    expect(
+      await screen.findByText("实时流式生成的章节标题"),
+    ).toBeInTheDocument();
+
+    // Team Management Modal: edit member duty & save + create team + invite
+    fireEvent.click(screen.getByRole("button", { name: /产品研发团队 ▾/ }));
+    const dutyInputs = await screen.findAllByPlaceholderText(/负责范围/);
+    fireEvent.change(dutyInputs[0], {
+      target: { value: "负责核心场景验收与最终范围确认" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: /保存分工/ }));
+    await waitFor(() =>
+      expect(dutySpy).toHaveBeenCalledWith(
+        "ug_ai_team_default",
+        1,
+        expect.objectContaining({
+          responsibility: "负责核心场景验收与最终范围确认",
+        }),
+      ),
+    );
+
+    fireEvent.change(screen.getByPlaceholderText(/团队名称/), {
+      target: { value: "增长组" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: /创建团队并切换/ }));
+    await waitFor(() => expect(createTeamSpy).toHaveBeenCalled());
+
+    fireEvent.click(screen.getByRole("button", { name: /生成邀请链接/ }));
+    await waitFor(() => expect(inviteSpy).toHaveBeenCalled());
+
+    // Role drawer ("AI 分工")
+    fireEvent.click(screen.getByRole("button", { name: /AI 分工/ }));
+    const editRoleBtns = await screen.findAllByRole("button", {
+      name: "修改分工说明",
+    });
+    fireEvent.click(editRoleBtns[0]);
+    fireEvent.change(
+      await screen.findByPlaceholderText(/说明这位 AI 成员重点关注什么/),
+      { target: { value: "重点拆解岗位职责与风险项" } },
+    );
+    fireEvent.click(screen.getByRole("button", { name: /^保\s*存$/ }));
+    await waitFor(() =>
+      expect(updateRoleSpy).toHaveBeenCalledWith(
+        "role_arch",
+        expect.objectContaining({ system_prompt: "重点拆解岗位职责与风险项" }),
+      ),
+    );
+
+    // IME guard check on a non-working task
+    vi.spyOn(aiTeamApi, "overview").mockResolvedValue(buildOverview());
+    renderWorkspace({ urlGroupId: "g1" });
+    const composer = await screen.findByPlaceholderText(
+      /补充说明或提出修改意见/,
+    );
+    fireEvent.change(composer, { target: { value: "pinyin" } });
+    fireEvent.keyDown(composer, {
+      key: "Enter",
+      keyCode: 229,
+      isComposing: true,
+    });
+    expect(postMsgSpy).not.toHaveBeenCalled();
+  }, 15000);
 });
