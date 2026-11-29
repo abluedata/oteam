@@ -1,0 +1,234 @@
+{
+  "checks": [
+    {
+      "code": "01_schema_v31_and_clean_contract",
+      "title": "数据库升级与多人协作结构就绪",
+      "passed": true,
+      "detail": {
+        "cloned_runtime_db": true,
+        "schema_version": 31,
+        "new_tables": [
+          "task_collaborators",
+          "task_human_requests"
+        ]
+      }
+    },
+    {
+      "code": "02_honest_llm_error_and_retry",
+      "title": "密钥加密存储、未配模型真实报错与一键重试恢复",
+      "passed": true,
+      "detail": {
+        "encrypted_at_rest": true,
+        "unconfigured_stage": "error",
+        "fake_versions_when_unconfigured": 0,
+        "stage_after_retry": "awaiting_human",
+        "version_after_retry": 1
+      }
+    },
+    {
+      "code": "03_my_ai_private_and_promote_rule",
+      "title": "「我的 AI」默认私密思考与一键记为团队要求",
+      "passed": true,
+      "detail": {
+        "promoted_rule_ids": [
+          "R-01m8jex8bs7vj7dbj0dpg440tt",
+          "R-01m8jex8nyw2zj83mr4hr7m7eh"
+        ],
+        "cross_member_overwrite_blocked": 403
+      }
+    },
+    {
+      "code": "04_cross_team_isolation_and_private_bot_guard",
+      "title": "跨团队数据物理隔离与私密助手保护",
+      "passed": true,
+      "detail": {
+        "no_bridge_rule_leak": true,
+        "private_bot_rejected": 400,
+        "outsider_403s": {
+          "overview": 403,
+          "tasks": 403,
+          "requirements": 403,
+          "experiences": 403
+        }
+      }
+    },
+    {
+      "code": "05_need_info_supplement_to_v1",
+      "title": "简略任务先提问补充、补齐背景后自动生成初稿",
+      "passed": true,
+      "detail": {
+        "initial_stage": "need_info",
+        "after_supplement_stage": "awaiting_human",
+        "version": 1
+      }
+    },
+    {
+      "code": "06_duty_routing_and_separated_approver",
+      "title": "发起人与最终确认人分离、按职责自动匹配参与同事并引用团队要求",
+      "passed": true,
+      "detail": {
+        "creator": "林悦",
+        "approver": "周岚",
+        "auto_collaborators": [
+          "林悦",
+          "陈默",
+          "顾言"
+        ],
+        "referenced_rules_count": 2,
+        "legacy_fields_leaked": []
+      }
+    },
+    {
+      "code": "07_colleague_revision_v2_and_experience",
+      "title": "非确认人同事直接提修改意见生成第 2 版并沉淀团队经验（含停用与恢复）",
+      "passed": true,
+      "detail": {
+        "new_version": 2,
+        "chen_status": "revised",
+        "has_markdown_table": true,
+        "experience_id": "E-01m8jexbwgq8xzwfpfwjnwyjyw",
+        "experiences_count": 1
+      }
+    },
+    {
+      "code": "08_opinion_conflict_detection_and_resolution",
+      "title": "同事意见冲突自动拦截并统一拍板生成第 3 版",
+      "passed": true,
+      "detail": {
+        "conflict_topic": "接口一致性与阻塞策略",
+        "approve_blocked_on_conflict": 400,
+        "resolved_version": 3
+      }
+    },
+    {
+      "code": "09_ask_colleague_decision_and_save_rule",
+      "title": "「@找同事确认」阻塞把关、答复自动改稿并同步记为团队要求",
+      "passed": true,
+      "detail": {
+        "request_id": "request_01m8jexcw5f5nevsjk8d17qyfp",
+        "blocked_while_pending": 400,
+        "version_after_reply": 4,
+        "total_active_rules": 3
+      }
+    },
+    {
+      "code": "10_stale_rule_alert_and_one_click_sync",
+      "title": "团队要求更新提醒并一键按最新要求自动改稿",
+      "passed": true,
+      "detail": {
+        "stale_before_sync": [
+          "R-01m8jex8nyw2zj83mr4hr7m7eh"
+        ],
+        "stale_after_sync": [],
+        "synced_version": 5
+      }
+    },
+    {
+      "code": "11_multi_human_collaborator_signoff_gate",
+      "title": "参与人未全部确认前拦截自我审批、支持换人确认与全员核对放行",
+      "passed": true,
+      "detail": {
+        "premature_approve_blocked": 400,
+        "non_approver_blocked": 403,
+        "confirmed_collaborators": [
+          "陈默",
+          "顾言",
+          "林悦"
+        ]
+      }
+    },
+    {
+      "code": "12_exec_guard_layer1_risk_checklist",
+      "title": "审批后第 1 层拦截：包含对外通知等不可自动撤回动作时强制勾选确认",
+      "passed": true,
+      "detail": {
+        "has_high_risk": true,
+        "steps": [
+          {
+            "label": "锁定已验收交付物",
+            "risk": "low",
+            "reversible": true
+          },
+          {
+            "label": "归档任务执行记录",
+            "risk": "low",
+            "reversible": true
+          },
+          {
+            "label": "执行高风险动作",
+            "risk": "high",
+            "reversible": false
+          },
+          {
+            "label": "记录团队交付结果",
+            "risk": "medium",
+            "reversible": true
+          }
+        ],
+        "unconfirmed_blocked": 400
+      }
+    },
+    {
+      "code": "13_exec_guard_layer2_countdown_undo",
+      "title": "审批后第 2 层拦截：8 秒缓冲倒计时内一键撤销，外部动作零执行",
+      "passed": true,
+      "detail": {
+        "countdown_stage": "exec_countdown",
+        "after_cancel_stage": "awaiting_human"
+      }
+    },
+    {
+      "code": "14_exec_guard_layer3_colleague_stop_rollback_and_complete",
+      "title": "审批后第 3 层拦截：同事紧急停止、撤回已做操作与最终执行完成锁定",
+      "passed": true,
+      "detail": {
+        "executing_stage": "executing_actions",
+        "stopped_by": "顾言",
+        "after_rollback_stage": "awaiting_human",
+        "final_completed_stage": "approved"
+      }
+    },
+    {
+      "code": "15_browser_desktop_mobile_light_dark_and_plain_copy",
+      "title": "桌面与手机端深浅色真实页面走查、可视化改动对比与零生僻词守卫",
+      "passed": true,
+      "detail": {
+        "screenshots": [
+          "v31_ui_board_light.png",
+          "v31_ui_detail_diff_light.png",
+          "v31_ui_detail_diff_dark.png",
+          "v31_ui_rules_dark.png",
+          "v31_ui_mobile_dark.png"
+        ],
+        "page_errors": [],
+        "forbidden_hits": []
+      }
+    }
+  ],
+  "scenario": "连锁门店会员储值与退卡结算方案 (member-stored-value)",
+  "team_a": "ug_v31_retail_core",
+  "team_b": "ug_v31_franchise_ext",
+  "primary_group_id": "group_01m8jex9rmw1m0syeaycat4c7v",
+  "v1_length": 387,
+  "v2_length": 564,
+  "v3_length": 634,
+  "final_version": 5,
+  "final_length": 671,
+  "final_pipeline_stage": "approved",
+  "usage_log": {
+    "rows": 23,
+    "input_tokens": 5980,
+    "output_tokens": 9660
+  },
+  "ui_walkthrough": {
+    "screenshots": [
+      "v31_ui_board_light.png",
+      "v31_ui_detail_diff_light.png",
+      "v31_ui_detail_diff_dark.png",
+      "v31_ui_rules_dark.png",
+      "v31_ui_mobile_dark.png"
+    ],
+    "page_errors": [],
+    "forbidden_hits": []
+  }
+}
