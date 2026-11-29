@@ -175,6 +175,7 @@ export function MyAiUnifiedView({
                 </strong>
                 <button
                   type="button"
+                  data-tour-target="myai-new-thread-btn"
                   className={styles.iconChipBtn}
                   onClick={() =>
                     void aiTeamApi
@@ -215,7 +216,7 @@ export function MyAiUnifiedView({
           )}
         </div>
 
-        <div className={styles.myAiRight}>
+        <div className={styles.myAiRight} data-tour-target="myai-area">
           {!hasNativeChat && (
             <div className={styles.myAiMobileSwitcher}>
               <Select
@@ -298,6 +299,7 @@ export function MyAiUnifiedView({
                     ) : (
                       <button
                         type="button"
+                        data-tour-target="myai-promote-btn"
                         disabled={promotingKey === key}
                         className={styles.bridgePill}
                         onClick={() =>
@@ -403,6 +405,7 @@ export function MyAiUnifiedView({
                           ) : (
                             <button
                               type="button"
+                              data-tour-target="myai-promote-btn"
                               disabled={promotingKey === key}
                               className={styles.bridgePill}
                               onClick={() =>
@@ -436,6 +439,7 @@ export function MyAiUnifiedView({
               <div className={styles.composer}>
                 <div className={styles.composerInputRow}>
                   <textarea
+                    data-tour-target="myai-composer"
                     className={styles.composerTextarea}
                     placeholder="和你的助手理一理想法…"
                     value={draft}

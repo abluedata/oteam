@@ -162,6 +162,7 @@ export function ExperienceLibraryView({
           </div>
           <button
             type="button"
+            data-tour-target="create-rule-btn"
             className={`${styles.btnPrimary} ${styles.btnSm}`}
             onClick={onCreateRule}
           >

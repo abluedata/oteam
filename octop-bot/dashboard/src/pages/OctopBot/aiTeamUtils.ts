@@ -460,3 +460,96 @@ export const RIGHT_PANEL_STORAGE_KEYS = {
   collapsed: "ai_team_right_collapsed",
   width: "ai_team_right_width",
 } as const;
+
+export type TourStepId =
+  | "define_rule"
+  | "create_task"
+  | "revise_diff"
+  | "confirm_approve"
+  | "team_rules";
+
+export interface TourStepDef {
+  id: TourStepId;
+  stepNo: number;
+  actLabel: string;
+  title: string;
+  why: string;
+  todo: string;
+  expect: string;
+  targetNav: "myai" | "tasks" | "exp";
+  requiresDetail?: boolean;
+  targetAttr: string;
+  fallbackTargets?: readonly string[];
+  focusBtnLabel: string;
+}
+
+export const TOUR_STEPS: readonly TourStepDef[] = [
+  {
+    id: "define_rule",
+    stepNo: 1,
+    actLabel: "交代清楚",
+    title: "定下团队要求",
+    why: "常用要求写一次，后续任务可以参考。",
+    todo: "在「我的 AI」聊清楚，再点消息下方的「记为团队要求」。",
+    expect: "这条要求会出现在「团队要求」里。",
+    targetNav: "myai",
+    targetAttr: "myai-promote-btn",
+    fallbackTargets: ["myai-composer", "myai-new-thread-btn", "myai-area"],
+    focusBtnLabel: "去我的 AI",
+  },
+  {
+    id: "create_task",
+    stepNo: 2,
+    actLabel: "交代清楚",
+    title: "把任务交给 AI 团队",
+    why: "说清要做什么，AI 团队就能分工起草。",
+    todo: "点「新建任务」，写清目标，再点「交给 AI 团队」。",
+    expect: "进入任务详情。AI 有疑问会先追问，初稿出来后可以请同事核对。",
+    targetNav: "tasks",
+    targetAttr: "new-task-btn",
+    focusBtnLabel: "找到新建任务",
+  },
+  {
+    id: "revise_diff",
+    stepNo: 3,
+    actLabel: "一起把关",
+    title: "提意见，看看改了什么",
+    why: "核对新版有没有改到你关心的地方。",
+    todo: "点「提修改意见」，写清要改什么。新版出来后点「对比改动」。",
+    expect: "可以对照新旧两版，查看改了哪里。",
+    targetNav: "tasks",
+    requiresDetail: true,
+    targetAttr: "revise-btn",
+    fallbackTargets: ["diff-toggle"],
+    focusBtnLabel: "找到修改与对比",
+  },
+  {
+    id: "confirm_approve",
+    stepNo: 4,
+    actLabel: "一起把关",
+    title: "同事核对，负责人确认",
+    why: "先核对方案，再决定是否执行。",
+    todo: "同事点「我负责的部分没问题」。负责人点「确认并交给 AI 执行」，核对操作清单后再确认。",
+    expect: "确认后有 8 秒可点「撤销审批」。",
+    targetNav: "tasks",
+    requiresDetail: true,
+    targetAttr: "approve-or-confirm-btn",
+    focusBtnLabel: "找到确认按钮",
+  },
+  {
+    id: "team_rules",
+    stepNo: 5,
+    actLabel: "越做越好",
+    title: "把好做法留给团队",
+    why: "下次做类似任务，可以参考这次的做法。",
+    todo: "把可复用的做法写下来，到「团队要求」点「新增要求」。",
+    expect: "保存后的要求会出现在列表里。",
+    targetNav: "exp",
+    targetAttr: "create-rule-btn",
+    focusBtnLabel: "去团队要求",
+  },
+] as const;
+
+export function tourStorageKey(userId: number | null): string {
+  return `ai_team_guided_tour_v2_${userId ?? "anon"}`;
+}

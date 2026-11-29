@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { ConfigProvider } from "antd";
 import { MemoryRouter } from "react-router-dom";
 import { beforeEach, describe, expect, it, vi } from "vitest";
@@ -1394,7 +1394,7 @@ describe("AiTeamWorkspace intelligent organization flows & execution guardrails"
 
     const errView = renderWorkspace({ urlGroupId: "g_err_user" });
     expect(
-      await screen.findByText("请联系管理员检查模型连接，完成后在此重试"),
+      await screen.findByText("请联系管理员检查模型配置，完成后点「重试」"),
     ).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "检查模型配置" })).toBeNull();
     expect(screen.queryByRole("button", { name: /连接模型/ })).toBeNull();
@@ -1668,57 +1668,159 @@ describe("AiTeamWorkspace intelligent organization flows & execution guardrails"
     expect(retainedBorderless?.markdown).toContain("项目 | 状态\n--- | ---");
   });
 
-  it("LlmConfigModal keeps admin edits across background config refreshes and blocks enabling without a key", async () => {
-    const { LlmConfigModal } = await import("./TeamAndRoleModals");
-    const toastSpy = vi.fn();
-    const onSavedSpy = vi.fn();
-    const baseCfg = {
-      provider_name: "OpenAI 兼容接口",
-      base_url: "https://api.deepseek.com/v1",
-      model: "deepseek-chat",
-      has_api_key: false,
-      api_key_masked: "",
-      enabled: false,
+  it("removes top-bar model button, navigates directly to model settings from error recovery, and gates Retry by role", async () => {
+    const onOpenBotSettingsSpy = vi.fn();
+    const errTask = buildTaskSummary({
+      group_id: "g_err_jump",
+      name: "模型跳转验收任务",
+      pipeline_stage: "error",
+      error_message: "模型执行失败，请检查模型配置后重试",
+      current_version: 0,
+      creator_user_id: 1,
+      approver_user_id: 1,
+      owner_user_id: 1,
+    });
+    const errDetail = {
+      group: errTask,
+      group_messages: [
+        {
+          message_id: "m_err_1",
+          role: "assistant" as const,
+          agent_id: "ai-planner",
+          slot: "system:llm_error",
+          sender_name: "规划 AI",
+          text: "模型执行失败，请检查模型配置后重试",
+          time_label: "10:05",
+        },
+      ],
+      group_citations: [],
+      stale_requirement_ids: [],
+      deliverable_versions: [],
+      human_requests: [],
+      team_experiences: [],
     };
-
-    const { rerender } = render(
-      <LlmConfigModal
-        open={true}
-        config={baseCfg}
-        canEdit={true}
-        onClose={vi.fn()}
-        onSaved={onSavedSpy}
-        toast={toastSpy}
-      />,
+    vi.spyOn(aiTeamApi, "taskDetail").mockResolvedValue(errDetail);
+    vi.spyOn(aiTeamApi, "overview").mockResolvedValue(
+      buildOverview({
+        tasks: [errTask],
+        group: errTask,
+        group_messages: errDetail.group_messages,
+        deliverable_versions: [],
+      }),
     );
 
-    const urlInput = screen.getByDisplayValue("https://api.deepseek.com/v1");
-    fireEvent.change(urlInput, {
-      target: { value: "http://127.0.0.1:9001/v1" },
+    // 1. Admin: no top-bar "连接模型" button; clicking "检查模型配置" in bubble OR error card jumps to model settings
+    const adminView = renderWorkspace({
+      urlGroupId: "g_err_jump",
+      onOpenBotSettings: onOpenBotSettingsSpy,
+    });
+    expect(await screen.findByText(/AI 没能完成：模型执行失败/)).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /连接模型/ })).toBeNull();
+    const checkBtns = screen.getAllByRole("button", { name: "检查模型配置" });
+    expect(checkBtns.length).toBe(2); // 1 inline in assistant error bubble + 1 in error card
+    fireEvent.click(checkBtns[0]);
+    fireEvent.click(checkBtns[1]);
+    expect(onOpenBotSettingsSpy).toHaveBeenCalledTimes(2);
+    adminView.unmount();
+
+    // 2. Regular collaborator (neither model-admin nor creator/approver): sees role hint, no Check Config & no Retry
+    mockAuthUser = {
+      id: 2,
+      role: "user",
+      username: "colleague",
+      display_name: "同事乙",
+      permissions: ["experts"],
+    };
+    vi.spyOn(aiTeamApi, "overview").mockResolvedValue(
+      buildOverview({
+        current_user: {
+          ...buildOverview().current_user,
+          id: 2,
+          username: "colleague",
+          display_name: "同事乙",
+        },
+        tasks: [errTask],
+        group: errTask,
+        group_messages: errDetail.group_messages,
+        deliverable_versions: [],
+      }),
+    );
+    const collabView = renderWorkspace({
+      urlGroupId: "g_err_jump",
+      onOpenBotSettings: onOpenBotSettingsSpy,
+    });
+    expect(
+      await screen.findByText(
+        "请联系管理员检查模型配置，完成后请任务创建人或验收人重试",
+      ),
+    ).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "检查模型配置" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "重试" })).toBeNull();
+    collabView.unmount();
+  }, 15000);
+
+  it("provides the 5-step guided tour from top bar, handles empty workspace gracefully, and supports minimize and completion", async () => {
+    const onChangeNavSpy = vi.fn();
+    vi.spyOn(aiTeamApi, "overview").mockResolvedValue(
+      buildOverview({
+        tasks: [],
+        group: null,
+        deliverable_versions: [],
+      }),
+    );
+    vi.spyOn(aiTeamApi, "listTasks").mockResolvedValue({
+      current_user: buildOverview().current_user,
+      active_team_id: "ug_default",
+      teams: buildOverview().teams,
+      demo_mode: false,
+      llm_config: buildOverview().llm_config,
+      tasks: [],
+      human_requests: [],
+      pending_collaborations: [],
     });
 
-    // Simulate a 3s board poll passing a brand-new config object reference
-    rerender(
-      <LlmConfigModal
-        open={true}
-        config={{ ...baseCfg }}
-        canEdit={true}
-        onClose={vi.fn()}
-        onSaved={onSavedSpy}
-        toast={toastSpy}
-      />,
-    );
-    expect(
-      (screen.getByDisplayValue("http://127.0.0.1:9001/v1") as HTMLInputElement)
-        .value,
-    ).toBe("http://127.0.0.1:9001/v1");
+    renderWorkspace({ onChangeNav: onChangeNavSpy });
+    const entryBtn = await screen.findByRole("button", { name: "全程引导" });
+    fireEvent.click(entryBtn);
 
-    // Trying to save & enable without filling API key is blocked with explicit error
-    fireEvent.click(screen.getByRole("button", { name: /保存并启用/ }));
-    expect(toastSpy).toHaveBeenCalledWith(
-      expect.stringContaining("密钥"),
-      "error",
+    expect(await screen.findByText("5 步上手团队任务")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "开始引导" }));
+
+    const dock = await screen.findByRole("region", { name: "团队任务全程引导" });
+    expect(within(dock).getByText("1. 定下团队要求")).toBeInTheDocument();
+    expect(onChangeNavSpy).toHaveBeenCalledWith("myai");
+
+    // Step 2 -> Step 3 on empty workspace shows clear empty-state prompt and "新建任务" CTA
+    fireEvent.click(within(dock).getByRole("button", { name: "下一步" }));
+    expect(within(dock).getByText("2. 把任务交给 AI 团队")).toBeInTheDocument();
+    fireEvent.click(within(dock).getByRole("button", { name: "下一步" }));
+    expect(within(dock).getByText("3. 提意见，看看改了什么")).toBeInTheDocument();
+    expect(
+      within(dock).getByText(/当前还没有带初稿的任务，先新建任务/),
+    ).toBeInTheDocument();
+
+    // Minimize into compact pill and expand back
+    fireEvent.click(within(dock).getByRole("button", { name: "收起引导" }));
+    const pill = await screen.findByRole("button", {
+      name: /展开全程引导，当前第 3 步/,
+    });
+    fireEvent.click(pill);
+    const dockRestored = await screen.findByRole("region", {
+      name: "团队任务全程引导",
+    });
+    expect(
+      within(dockRestored).getByText("3. 提意见，看看改了什么"),
+    ).toBeInTheDocument();
+
+    // Step 4 -> Step 5 -> Finish
+    fireEvent.click(within(dockRestored).getByRole("button", { name: "下一步" }));
+    fireEvent.click(within(dockRestored).getByRole("button", { name: "下一步" }));
+    expect(
+      within(dockRestored).getByText("5. 把好做法留给团队"),
+    ).toBeInTheDocument();
+    fireEvent.click(
+      within(dockRestored).getByRole("button", { name: "完成引导" }),
     );
-    expect(onSavedSpy).not.toHaveBeenCalled();
-  });
+    expect(await screen.findByText("引导已结束")).toBeInTheDocument();
+  }, 15000);
 });

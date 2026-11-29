@@ -2054,11 +2054,277 @@
   -webkit-backdrop-filter: blur(2px);
 }
 
+/* 5-Step Guided Tour Dock */
+.tourDock {
+  position: fixed;
+  right: 24px;
+  bottom: 24px;
+  z-index: 950;
+  width: min(404px, calc(100vw - 24px));
+  background: var(--bg-surface);
+  border: 1px solid var(--border-default);
+  border-radius: 14px;
+  box-shadow: var(--fn-shadow-xl, 0 18px 44px -12px rgba(15, 23, 42, 0.2));
+  padding: 0;
+  overflow: hidden;
+}
+.tourDockAccent {
+  height: 3px;
+  width: 100%;
+  background: linear-gradient(
+    90deg,
+    var(--accent-blue) 0%,
+    #f07b8f 65%,
+    var(--accent-brand-light) 100%
+  );
+}
+.tourDockBody {
+  padding: 14px 16px 15px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.tourDockHeader {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 8px;
+}
+.tourDockBadges {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+.tourBrandBadge {
+  padding: 2px 8px;
+  border-radius: 6px;
+  background: var(--accent-brand-light);
+  color: var(--text-primary);
+  font-size: 11.5px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+.tourDockActions {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  flex-shrink: 0;
+}
+.tourIconBtn {
+  width: 28px;
+  height: 28px;
+  border: none;
+  border-radius: 7px;
+  background: transparent;
+  color: var(--text-secondary);
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  transition: background-color 0.15s ease, color 0.15s ease;
+}
+.tourIconBtn:hover {
+  background: var(--bg-hover);
+  color: var(--text-primary);
+}
+.tourIconBtn:focus-visible {
+  outline: 2px solid var(--accent-blue);
+  outline-offset: 2px;
+}
+.tourStepStrip {
+  display: grid;
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+  gap: 5px;
+}
+.tourStepSegBtn {
+  height: 20px;
+  padding: 0;
+  border: none;
+  background: transparent;
+  cursor: pointer;
+  display: flex;
+  align-items: center;
+}
+.tourStepSegBtn:focus-visible {
+  outline: 2px solid var(--accent-blue);
+  outline-offset: 2px;
+  border-radius: 4px;
+}
+.tourStepSegBar {
+  width: 100%;
+  height: 5px;
+  border-radius: 999px;
+  background: var(--border-default);
+  transition: background-color 0.15s ease;
+}
+.tourStepSegDone {
+  background: var(--accent-green);
+}
+.tourStepSegActive {
+  background: var(--accent-blue);
+}
+.tourTitle {
+  font-size: 15px;
+  font-weight: 700;
+  color: var(--text-primary);
+  line-height: 1.35;
+}
+.tourGoal {
+  font-size: 12.5px;
+  line-height: 1.6;
+  color: var(--text-secondary);
+}
+.tourHintBox {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  padding: 9px 11px;
+  border-radius: 10px;
+  background: var(--bg-surface-2);
+  border: 1px solid var(--border-subtle);
+  font-size: 12px;
+  line-height: 1.55;
+  color: var(--text-primary);
+}
+.tourHintIcon {
+  color: var(--accent-blue);
+  flex-shrink: 0;
+  margin-top: 2px;
+}
+.tourHintLines {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+}
+.tourExpectLine {
+  color: var(--text-secondary);
+}
+.tourDockFooter {
+  padding-top: 10px;
+  border-top: 1px solid var(--border-subtle);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+.tourPrimaryBtn {
+  height: 32px !important;
+  padding: 0 13px !important;
+  border-radius: var(--fn-radius-md, 8px) !important;
+  font-size: 12.5px !important;
+  font-weight: 600 !important;
+  display: inline-flex !important;
+  align-items: center;
+  gap: 6px;
+}
+.tourFooterSecondary {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+}
+.tourGhostBtn {
+  height: 30px;
+  padding: 0 10px;
+  border: none;
+  border-radius: 7px;
+  background: transparent;
+  color: var(--text-secondary);
+  font-size: 12px;
+  font-weight: 500;
+  cursor: pointer;
+  transition: background-color 0.15s ease, color 0.15s ease;
+}
+.tourGhostBtn:hover {
+  background: var(--bg-hover);
+  color: var(--text-primary);
+}
+.tourGhostBtn:focus-visible {
+  outline: 2px solid var(--accent-blue);
+  outline-offset: 2px;
+}
+.tourMiniPill {
+  position: fixed;
+  right: 24px;
+  bottom: 24px;
+  z-index: 950;
+  border-radius: 999px;
+  border: 1px solid var(--border-default);
+  background: var(--bg-surface);
+  color: var(--text-primary);
+  padding: 8px 15px;
+  font-size: 12.5px;
+  font-weight: 600;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  box-shadow: 0 10px 28px -8px rgba(15, 23, 42, 0.2);
+  transition: border-color 0.15s ease, transform 0.15s ease;
+}
+.tourMiniPill:hover {
+  border-color: var(--accent-brand-border);
+}
+.tourMiniPill:focus-visible {
+  outline: 2px solid var(--accent-blue);
+  outline-offset: 2px;
+}
+.tourMiniIcon {
+  color: var(--accent-blue);
+  flex-shrink: 0;
+}
+
+@media (max-width: 640px) {
+  .tourDock {
+    right: 12px;
+    left: 12px;
+    bottom: 72px;
+    width: auto;
+  }
+  .tourMiniPill {
+    right: 12px;
+    bottom: 72px;
+    padding: 7px 13px;
+    font-size: 12px;
+  }
+}
+
+@keyframes tourSpotlightPulse {
+  0%,
+  100% {
+    opacity: 0.72;
+    transform: scale(1);
+  }
+  50% {
+    opacity: 1;
+    transform: scale(1.03);
+  }
+}
+:global(.ai-team-tour-spotlight) {
+  position: relative;
+  z-index: 4;
+}
+:global(.ai-team-tour-spotlight)::after {
+  content: "";
+  position: absolute;
+  inset: -4px;
+  border-radius: 10px;
+  border: 2px solid var(--fn-color-brand, #e85d75);
+  pointer-events: none;
+  animation: tourSpotlightPulse 2s ease-out infinite;
+}
+
 @media (prefers-reduced-motion: reduce) {
   .root,
   .root * {
     animation-duration: 0.01ms !important;
     animation-iteration-count: 1 !important;
     transition-duration: 0.01ms !important;
+  }
+  :global(.ai-team-tour-spotlight)::after {
+    animation: none !important;
+    opacity: 1 !important;
   }
 }

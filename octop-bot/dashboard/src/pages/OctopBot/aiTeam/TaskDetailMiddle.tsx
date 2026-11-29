@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { Fragment, useEffect, useState } from "react";
 import { Tooltip } from "antd";
 import {
   AlertCircle,
@@ -229,6 +229,34 @@ export function TaskDetailMiddle({
     if (trimmed && activeGroup && trimmed !== activeGroup.name) {
       void onRenameTask(trimmed);
     }
+  };
+
+  const renderModelConfigText = (text: string) => {
+    if (!canManageLlm || !text.includes("检查模型配置")) {
+      return text;
+    }
+    const parts = text.split("检查模型配置");
+    return parts.map((part, idx) => (
+      <Fragment key={idx}>
+        {part}
+        {idx < parts.length - 1 && (
+          <button
+            type="button"
+            className={styles.linkInlineBtn}
+            style={{
+              display: "inline",
+              padding: 0,
+              margin: "0 1px",
+              textDecoration: "underline",
+              fontWeight: 600,
+            }}
+            onClick={onOpenLlmConfig}
+          >
+            检查模型配置
+          </button>
+        )}
+      </Fragment>
+    ));
   };
 
   return (
@@ -902,7 +930,7 @@ export function TaskDetailMiddle({
                         : ""
                     }`}
                   >
-                    {msg.text}
+                    {isErrorMsg ? renderModelConfigText(msg.text) : msg.text}
                   </div>
 
                   {isNeedInfoPrompt && (
@@ -1104,7 +1132,8 @@ export function TaskDetailMiddle({
                   <AlertCircle size={15} />
                   <span>
                     AI 没能完成：
-                    {activeGroup.error_message || "模型连接失败"}
+                    {activeGroup.error_message ||
+                      "模型执行失败，请检查模型配置后重试"}
                   </span>
                 </div>
                 {!canManageLlm && (
@@ -1115,39 +1144,45 @@ export function TaskDetailMiddle({
                       marginTop: 6,
                     }}
                   >
-                    请联系管理员检查模型连接，完成后在此重试
+                    {canManage
+                      ? "请联系管理员检查模型配置，完成后点「重试」"
+                      : "请联系管理员检查模型配置，完成后请任务创建人或验收人重试"}
                   </div>
                 )}
-                <div
-                  style={{
-                    display: "flex",
-                    alignItems: "center",
-                    gap: 10,
-                    marginTop: 8,
-                  }}
-                >
-                  <button
-                    type="button"
-                    className={`${styles.btnSecondary} ${styles.btnSm}`}
+                {(canManage || canManageLlm) && (
+                  <div
                     style={{
-                      borderColor: "var(--accent-red)",
-                      color: "var(--accent-red)",
+                      display: "flex",
+                      alignItems: "center",
+                      gap: 10,
+                      marginTop: 8,
                     }}
-                    onClick={() => void onRetryTask()}
                   >
-                    <RefreshCw size={13} />
-                    <span>重试</span>
-                  </button>
-                  {canManageLlm && (
-                    <button
-                      type="button"
-                      className={styles.linkInlineBtn}
-                      onClick={onOpenLlmConfig}
-                    >
-                      检查模型配置
-                    </button>
-                  )}
-                </div>
+                    {canManageLlm && (
+                      <button
+                        type="button"
+                        className={`${styles.btnSecondary} ${styles.btnSm}`}
+                        onClick={onOpenLlmConfig}
+                      >
+                        检查模型配置
+                      </button>
+                    )}
+                    {canManage && (
+                      <button
+                        type="button"
+                        className={`${styles.btnSecondary} ${styles.btnSm}`}
+                        style={{
+                          borderColor: "var(--accent-red)",
+                          color: "var(--accent-red)",
+                        }}
+                        onClick={() => void onRetryTask()}
+                      >
+                        <RefreshCw size={13} />
+                        <span>重试</span>
+                      </button>
+                    )}
+                  </div>
+                )}
               </div>
             )}
           </>

@@ -221,6 +221,7 @@ export function DeliverableRightPanel({
             <div className={styles.segmentedWrap}>
               <button
                 type="button"
+                data-tour-target="diff-toggle"
                 className={`${styles.segmentedBtn} ${
                   effectiveDocMode === "diff" ? styles.segmentedBtnActive : ""
                 }`}
@@ -796,6 +797,7 @@ export function DeliverableRightPanel({
                     <div style={{ display: "flex", gap: 8 }}>
                       <button
                         type="button"
+                        data-tour-target="revise-btn"
                         className={styles.btnSecondary}
                         onClick={() => setDrawerOpen((v) => !v)}
                       >
@@ -803,6 +805,7 @@ export function DeliverableRightPanel({
                       </button>
                       <button
                         type="button"
+                        data-tour-target="approve-or-confirm-btn"
                         disabled={approveDisabled}
                         className={styles.btnPrimary}
                         onClick={onRequestApprove}
@@ -851,6 +854,7 @@ export function DeliverableRightPanel({
                     <div style={{ display: "flex", gap: 8 }}>
                       <button
                         type="button"
+                        data-tour-target="revise-btn"
                         className={styles.btnSecondary}
                         onClick={() => setDrawerOpen((v) => !v)}
                       >
@@ -858,6 +862,7 @@ export function DeliverableRightPanel({
                       </button>
                       <button
                         type="button"
+                        data-tour-target="approve-or-confirm-btn"
                         disabled={signed || signingOff}
                         className={
                           signed ? styles.btnSecondary : styles.btnPrimary

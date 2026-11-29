@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Button, Drawer, Popconfirm } from "antd";
-import { Cpu, Menu, Plus, Search, Sparkles, Users, X } from "lucide-react";
+import { Compass, Menu, Plus, Search, Sparkles, Users, X } from "lucide-react";
 import { AnimatePresence, motion, MotionConfig } from "motion/react";
 import {
   aiTeamApi,
@@ -25,12 +25,16 @@ import {
   distillExperienceSentence,
   RIGHT_PANEL_STORAGE_KEYS,
   taskStatusMeta,
+  TOUR_STEPS,
+  tourStorageKey,
+  type TourStepId,
 } from "./aiTeamUtils";
 import { DeliverableRightPanel } from "./aiTeam/DeliverableRightPanel";
 import {
   ExperienceLibraryView,
   type ExpStatusFilter,
 } from "./aiTeam/ExperienceLibraryView";
+import { GuidedTourDock } from "./aiTeam/GuidedTourDock";
 import {
   MyAiUnifiedView,
   type ReqModalTargetPayload,
@@ -50,7 +54,6 @@ import {
   CitationProvenanceDrawer,
   CitePickerModal,
   ExperienceEditModal,
-  LlmConfigModal,
   ManualDeliverableModal,
   NewTaskModal,
   RememberExperienceModal,
@@ -147,7 +150,7 @@ export default function AiTeamWorkspace({
   onOpenCreateBot,
   onOpenCreateManaged,
   onOpenCreateFreeGroup,
-  onOpenBotSettings: _onOpenBotSettings,
+  onOpenBotSettings,
   onRefreshNativeWorkspace,
   onSyncSearchItems,
 }: AiTeamWorkspaceProps) {
@@ -238,7 +241,6 @@ export default function AiTeamWorkspace({
   const [expEditTarget, setExpEditTarget] = useState<AiTeamExperience | null>(
     null,
   );
-  const [llmModalOpen, setLlmModalOpen] = useState(false);
   const [manualEditOpen, setManualEditOpen] = useState(false);
   const [approveModalOpen, setApproveModalOpen] = useState(false);
   const [transferApproverOpen, setTransferApproverOpen] = useState(false);
@@ -246,6 +248,17 @@ export default function AiTeamWorkspace({
     groupId: string;
     sentence: string;
   } | null>(null);
+  const [tourActive, setTourActive] = useState(false);
+  const [tourMinimized, setTourMinimized] = useState(false);
+  const [tourStepIdx, setTourStepIdx] = useState(0);
+  const [tourCompletedIds, setTourCompletedIds] = useState<string[]>([]);
+  const [tourWelcomeOpen, setTourWelcomeOpen] = useState(false);
+  const [tourFinishOpen, setTourFinishOpen] = useState(false);
+  const markTourStepDone = useCallback((stepId: TourStepId) => {
+    setTourCompletedIds((prev) =>
+      prev.includes(stepId) ? prev : [...prev, stepId],
+    );
+  }, []);
 
   const [approvingTask, setApprovingTask] = useState(false);
   const [streamingDraft, setStreamingDraft] = useState("");
@@ -592,7 +605,8 @@ export default function AiTeamWorkspace({
     activeGroup?.execution?.countdown_left,
   ]);
 
-  const canManageLlm = canAccessKeys(authUser, "admin");
+  const canManageAdmin = canAccessKeys(authUser, "admin");
+  const canManageLlm = canAccessKeys(authUser, ["providers", "ollama_models"]);
 
   const selectedVersionRef = useRef<number | null>(selectedVersion);
   selectedVersionRef.current = selectedVersion;
@@ -1078,6 +1092,7 @@ export default function AiTeamWorkspace({
       if (res.conflict) {
         toast("发现意见不一致，请先在左侧卡片选定统一方案", "warn");
       } else {
+        markTourStepDone("revise_diff");
         toast("已提交修改意见，AI 正在按意见生成新版…", "info");
       }
     } catch (err) {
@@ -1096,6 +1111,7 @@ export default function AiTeamWorkspace({
         confirmedHighRisk,
       );
       setApproveModalOpen(false);
+      markTourStepDone("confirm_approve");
       await loadBundle(gid);
       toast("已批准！8 秒后由 AI 开始执行，点错可立即撤销", "warn", {
         label: "立即撤销",
@@ -1162,6 +1178,7 @@ export default function AiTeamWorkspace({
   const handleQuickConfirmCollaborator = async (gid: string) => {
     try {
       await aiTeamApi.manageCollaborator(gid, { action: "confirm" });
+      markTourStepDone("confirm_approve");
       await loadBundle(activeGroup?.group_id ?? undefined);
       toast("已确认你负责的部分没问题 ✓", "success");
     } catch (err) {
@@ -1388,6 +1405,7 @@ export default function AiTeamWorkspace({
         team_id: activeTeamId,
       });
       await loadBundle(activeGroup?.group_id);
+      markTourStepDone("define_rule");
       toast(
         `已以 ${currentUserName} 署名记为团队要求，新任务会自动按此执行`,
         "success",
@@ -1557,6 +1575,239 @@ export default function AiTeamWorkspace({
 
   const canChannels = userCan(authUser, "channels");
 
+  const tourAnyModalOpen = Boolean(
+    mobileSidebarOpen ||
+      taskDrawer ||
+      teamsModalOpen ||
+      rolesDrawerOpen ||
+      newTaskOpen ||
+      citeDrawerMsgPk !== null ||
+      citePickerOpen ||
+      reqModalTarget ||
+      expEditTarget ||
+      manualEditOpen ||
+      approveModalOpen ||
+      transferApproverOpen ||
+      rememberModalState,
+  );
+
+  // Restore saved guided-tour progress for this user
+  useEffect(() => {
+    try {
+      const raw = localStorage.getItem(tourStorageKey(draftUserId));
+      if (!raw) return;
+      const parsed = JSON.parse(raw) as {
+        completed?: string[];
+        stepIdx?: number;
+      };
+      if (Array.isArray(parsed.completed)) {
+        setTourCompletedIds(
+          parsed.completed.filter((id): id is string => typeof id === "string"),
+        );
+      }
+      if (
+        typeof parsed.stepIdx === "number" &&
+        parsed.stepIdx >= 0 &&
+        parsed.stepIdx < TOUR_STEPS.length
+      ) {
+        setTourStepIdx(parsed.stepIdx);
+      }
+    } catch {
+      // ignore invalid storage
+    }
+  }, [draftUserId]);
+
+  useEffect(() => {
+    try {
+      localStorage.setItem(
+        tourStorageKey(draftUserId),
+        JSON.stringify({ completed: tourCompletedIds, stepIdx: tourStepIdx }),
+      );
+    } catch {
+      // ignore storage quota failure
+    }
+  }, [draftUserId, tourCompletedIds, tourStepIdx]);
+
+  const hasDraftTask = useMemo(
+    () =>
+      Boolean(
+        (activeGroup && activeGroup.current_version > 0) ||
+          tasks.some((t) => !t.archived_at && t.current_version > 0),
+      ),
+    [activeGroup, tasks],
+  );
+  const currentTourStep = TOUR_STEPS[tourStepIdx];
+  const tourNeedsTaskFirst = Boolean(
+    currentTourStep?.requiresDetail && !hasDraftTask,
+  );
+  const tourHasSavedProgress = tourStepIdx > 0 || tourCompletedIds.length > 0;
+
+  const spotlightTimerRef = useRef<number | null>(null);
+  const clearTourSpotlight = useCallback(() => {
+    if (spotlightTimerRef.current !== null) {
+      window.clearTimeout(spotlightTimerRef.current);
+      spotlightTimerRef.current = null;
+    }
+    if (typeof document === "undefined") return;
+    document
+      .querySelectorAll(".ai-team-tour-spotlight")
+      .forEach((el) => el.classList.remove("ai-team-tour-spotlight"));
+  }, []);
+
+  const highlightTourStepTarget = useCallback(
+    (idx: number, focusTarget = false) => {
+      const step = TOUR_STEPS[idx];
+      if (!step || typeof document === "undefined") return;
+      clearTourSpotlight();
+      const selectors = [step.targetAttr, ...(step.fallbackTargets ?? [])].map(
+        (attr) => `[data-tour-target="${attr}"]`,
+      );
+      let attempt = 0;
+      const tryLocate = () => {
+        let el: HTMLElement | null = null;
+        for (const sel of selectors) {
+          const hit = document.querySelector(sel);
+          if (hit instanceof HTMLElement) {
+            el = hit;
+            break;
+          }
+        }
+        if (el) {
+          el.classList.add("ai-team-tour-spotlight");
+          if (typeof el.scrollIntoView === "function") {
+            el.scrollIntoView({ behavior: "smooth", block: "center" });
+          }
+          if (focusTarget && typeof el.focus === "function") {
+            const tabIdx = el.getAttribute("tabindex");
+            if (
+              el.tagName === "BUTTON" ||
+              el.tagName === "TEXTAREA" ||
+              el.tagName === "INPUT" ||
+              el.tagName === "A" ||
+              (tabIdx !== null && tabIdx !== "-1")
+            ) {
+              el.focus({ preventScroll: true });
+            }
+          }
+          return;
+        }
+        attempt += 1;
+        if (attempt < 5) {
+          spotlightTimerRef.current = window.setTimeout(tryLocate, 160);
+        }
+      };
+      spotlightTimerRef.current = window.setTimeout(tryLocate, 80);
+    },
+    [clearTourSpotlight],
+  );
+
+  const syncTourStepView = useCallback(
+    (idx: number, userTriggeredFocus = false) => {
+      const step = TOUR_STEPS[idx];
+      if (!step) return;
+      if (step.targetNav === "myai") {
+        if (activeNav !== "myai") onChangeNav("myai");
+      } else if (step.targetNav === "exp") {
+        if (activeNav !== "exp") onChangeNav("exp");
+      } else if (step.requiresDetail) {
+        const candidate =
+          (activeGroup && activeGroup.current_version > 0
+            ? activeGroup
+            : null) ??
+          tasks.find((t) => !t.archived_at && t.current_version > 0);
+        if (!candidate) {
+          if (userTriggeredFocus) {
+            setNewTaskPrefill(null);
+            setNewTaskOpen(true);
+          }
+          return;
+        }
+        if (activeNav !== "tasks") onChangeNav("tasks");
+        if (
+          taskSubView !== "detail" ||
+          activeGroup?.group_id !== candidate.group_id
+        ) {
+          openTaskDetail(candidate.group_id);
+        }
+        if (rightCollapsed) {
+          toggleRightCollapsed(false);
+        }
+        if (userTriggeredFocus && (mobile || narrowViewport)) {
+          setTourMinimized(true);
+        }
+      } else {
+        if (activeNav !== "tasks") onChangeNav("tasks");
+        if (taskSubView !== "board") {
+          setUrlTaskError(null);
+          setSelectedGroupId(null);
+          setTaskSubView("board");
+          onChangeNav("tasks");
+        }
+      }
+      highlightTourStepTarget(idx, userTriggeredFocus);
+    },
+    [
+      activeGroup,
+      activeNav,
+      highlightTourStepTarget,
+      mobile,
+      narrowViewport,
+      onChangeNav,
+      openTaskDetail,
+      rightCollapsed,
+      taskSubView,
+      tasks,
+      toggleRightCollapsed,
+    ],
+  );
+
+  const handleStartTour = useCallback(() => {
+    setTourWelcomeOpen(false);
+    setTourFinishOpen(false);
+    setTourActive(true);
+    setTourMinimized(false);
+    setTourStepIdx(0);
+    syncTourStepView(0, false);
+  }, [syncTourStepView]);
+
+  const handleResumeTour = useCallback(() => {
+    setTourWelcomeOpen(false);
+    setTourFinishOpen(false);
+    setTourActive(true);
+    setTourMinimized(false);
+    syncTourStepView(tourStepIdx, false);
+  }, [syncTourStepView, tourStepIdx]);
+
+  const handleGoToTourStep = useCallback(
+    (idx: number) => {
+      const safeIdx = Math.max(0, Math.min(TOUR_STEPS.length - 1, idx));
+      setTourStepIdx(safeIdx);
+      setTourMinimized(false);
+      syncTourStepView(safeIdx, false);
+    },
+    [syncTourStepView],
+  );
+
+  useEffect(() => {
+    if (!tourActive || tourMinimized || tourAnyModalOpen) {
+      clearTourSpotlight();
+      return;
+    }
+    highlightTourStepTarget(tourStepIdx, false);
+    return clearTourSpotlight;
+  }, [
+    tourActive,
+    tourMinimized,
+    tourAnyModalOpen,
+    tourStepIdx,
+    activeNav,
+    taskSubView,
+    activeGroupId,
+    rightCollapsed,
+    clearTourSpotlight,
+    highlightTourStepTarget,
+  ]);
+
   return (
     <MotionConfig reducedMotion="user">
       <div
@@ -1712,30 +1963,32 @@ export default function AiTeamWorkspace({
               <span className={styles.hideOnNarrow}>AI 分工</span>
             </button>
 
-            {canManageLlm && (
-              <button
-                type="button"
-                className={styles.stageBtn}
-                aria-label={
-                  bundle?.llm_config?.enabled && bundle.llm_config.has_api_key
-                    ? `模型连接：${bundle.llm_config.model}`
-                    : "连接模型"
+            <button
+              type="button"
+              data-tour-entry="top-bar"
+              className={styles.stageBtn}
+              aria-label="全程引导"
+              onClick={() => {
+                if (tourActive) {
+                  setTourMinimized(false);
+                } else {
+                  setTourWelcomeOpen(true);
                 }
-                onClick={() => setLlmModalOpen(true)}
-              >
-                <Cpu size={14} />
-                <span className={styles.hideOnNarrow}>
-                  {bundle?.llm_config?.enabled && bundle.llm_config.has_api_key
-                    ? bundle.llm_config.model
-                    : "连接模型"}
-                </span>
-              </button>
-            )}
+              }}
+            >
+              <Compass size={14} />
+              <span className={styles.hideOnNarrow}>
+                {tourActive
+                  ? `全程引导 ${tourStepIdx + 1}/${TOUR_STEPS.length}`
+                  : "全程引导"}
+              </span>
+            </button>
 
             <span className={styles.stageDivider} aria-hidden="true" />
 
             <Button
               type="primary"
+              data-tour-target="new-task-btn"
               className={styles.stagePrimaryCta}
               icon={<Plus size={14} />}
               onClick={() => {
@@ -1746,7 +1999,7 @@ export default function AiTeamWorkspace({
               新建任务
             </Button>
 
-            {bundle?.demo_mode && canManageLlm && (
+            {bundle?.demo_mode && canManageAdmin && (
               <Popconfirm
                 title="确认恢复初始示例数据？"
                 description="将重置示例任务与团队要求（模型连接配置保留）。"
@@ -1935,7 +2188,7 @@ export default function AiTeamWorkspace({
                   onReplyHumanRequest={handleReplyHumanRequest}
                   onCreateHumanRequest={handleCreateHumanRequest}
                   onRetryTask={handleRetryTask}
-                  onOpenLlmConfig={() => setLlmModalOpen(true)}
+                  onOpenLlmConfig={onOpenBotSettings}
                   onStartExecNow={handleStartExecNow}
                   onCancelExecCountdown={() => handleCancelExecCountdown()}
                   onEmergencyStopExec={handleEmergencyStopExec}
@@ -1998,6 +2251,7 @@ export default function AiTeamWorkspace({
                   }}
                   onChangeDocMode={(mode) => {
                     if (!activeGroupId) return;
+                    if (mode === "diff") markTourStepDone("revise_diff");
                     setDocModeByTask((prev) => ({
                       ...prev,
                       [activeGroupId]: mode,
@@ -2174,6 +2428,7 @@ export default function AiTeamWorkspace({
           activeTeamId={activeTeamId ?? bundle?.active_team_id ?? null}
           prefill={newTaskPrefill}
           onCreated={(res) => {
+            markTourStepDone("create_task");
             if (res.group?.group_id) {
               openTaskDetail(res.group.group_id, res);
               toggleRightCollapsed(false);
@@ -2248,14 +2503,20 @@ export default function AiTeamWorkspace({
           target={reqModalTarget}
           activeTeamId={activeTeamId}
           onClose={() => setReqModalTarget(null)}
-          onDone={() => void loadBundle()}
+          onDone={() => {
+            markTourStepDone("team_rules");
+            void loadBundle();
+          }}
           toast={toast}
         />
 
         <ExperienceEditModal
           exp={expEditTarget}
           onClose={() => setExpEditTarget(null)}
-          onSaved={() => void loadBundle()}
+          onSaved={() => {
+            markTourStepDone("team_rules");
+            void loadBundle();
+          }}
           toast={toast}
         />
 
@@ -2267,13 +2528,42 @@ export default function AiTeamWorkspace({
           onAttachReq={(reqId) => handleManageReqRef("attach", reqId)}
         />
 
-        <LlmConfigModal
-          open={llmModalOpen && canManageLlm}
-          config={bundle?.llm_config ?? null}
-          canEdit={canManageLlm}
-          onClose={() => setLlmModalOpen(false)}
-          onSaved={() => void loadBundle()}
-          toast={toast}
+        <GuidedTourDock
+          tourActive={tourActive}
+          tourMinimized={tourMinimized}
+          tourStepIdx={tourStepIdx}
+          tourCompletedIds={tourCompletedIds}
+          tourWelcomeOpen={tourWelcomeOpen}
+          tourFinishOpen={tourFinishOpen}
+          occluded={tourAnyModalOpen}
+          needsTaskFirst={tourNeedsTaskFirst}
+          hasSavedProgress={tourHasSavedProgress}
+          onSetMinimized={setTourMinimized}
+          onSetActive={(next) => {
+            setTourActive(next);
+            if (!next) clearTourSpotlight();
+          }}
+          onSetWelcomeOpen={setTourWelcomeOpen}
+          onSetFinishOpen={setTourFinishOpen}
+          onStartTour={handleStartTour}
+          onResumeTour={handleResumeTour}
+          onGoToStep={handleGoToTourStep}
+          onFocusStepTarget={(idx) => syncTourStepView(idx, true)}
+          onOpenNewTask={() => {
+            setNewTaskPrefill(null);
+            setNewTaskOpen(true);
+          }}
+          onJumpToRules={() => {
+            setTourFinishOpen(false);
+            onChangeNav("exp");
+          }}
+          onJumpToBoard={() => {
+            setTourFinishOpen(false);
+            setUrlTaskError(null);
+            setSelectedGroupId(null);
+            setTaskSubView("board");
+            onChangeNav("tasks");
+          }}
         />
 
         <ManualDeliverableModal
