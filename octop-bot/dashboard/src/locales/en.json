@@ -6985,7 +6985,7 @@
     "forgotPasswordDockerCommand": "docker exec -it <container> octop user passwd <username> --password <new-password>",
     "forgotPasswordOk": "Got it",
     "failed": "Login failed",
-    "slideHint": "Slide to the end to verify",
+    "slideHint": "Slide right, or use arrows / End",
     "slideVerified": "Verified",
     "unsupportedCaptcha": "This captcha provider is not supported in this client. Use a supported client to sign in.",
     "or": "or",

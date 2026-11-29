@@ -19,21 +19,23 @@ import {
   taskStatusMeta,
 } from "./aiTeamUtils";
 
+let mockAuthUser = {
+  id: 1,
+  role: "admin",
+  username: "xiaoli",
+  display_name: "小李",
+  permissions: [
+    "experts",
+    "tasks",
+    "token_usage",
+    "channels",
+    "user_groups",
+    "users",
+  ],
+};
+
 vi.mock("../../hooks/useCurrentUser", () => ({
-  useCurrentUser: () => ({
-    id: 1,
-    role: "admin",
-    username: "xiaoli",
-    display_name: "小李",
-    permissions: [
-      "experts",
-      "tasks",
-      "token_usage",
-      "channels",
-      "user_groups",
-      "users",
-    ],
-  }),
+  useCurrentUser: () => mockAuthUser,
 }));
 
 vi.mock("../../context/AgentContext", () => ({
@@ -458,6 +460,54 @@ describe("AiTeamWorkspace intelligent organization flows & execution guardrails"
     vi.restoreAllMocks();
     localStorage.clear();
     sessionStorage.clear();
+    mockAuthUser = {
+      id: 1,
+      role: "admin",
+      username: "xiaoli",
+      display_name: "小李",
+      permissions: [
+        "experts",
+        "tasks",
+        "token_usage",
+        "channels",
+        "user_groups",
+        "users",
+      ],
+    };
+    vi.spyOn(aiTeamApi, "subscribeTaskEvents").mockImplementation(
+      () => () => undefined,
+    );
+    vi.spyOn(aiTeamApi, "listTasks").mockImplementation(async () => {
+      const ov = await aiTeamApi.overview();
+      return {
+        current_user: ov.current_user,
+        active_team_id: ov.active_team_id,
+        teams: ov.teams,
+        demo_mode: ov.demo_mode,
+        llm_config: ov.llm_config,
+        tasks: ov.tasks,
+        human_requests: ov.human_requests,
+        pending_collaborations: ov.pending_collaborations,
+      };
+    });
+    vi.spyOn(aiTeamApi, "taskDetail").mockImplementation(async (gid) => {
+      const ov = await aiTeamApi.overview(gid);
+      const grp =
+        ov.group ??
+        ov.tasks.find((t) => t.group_id === gid) ??
+        buildTaskSummary({ group_id: gid });
+      return {
+        group: grp,
+        group_messages: ov.group_messages,
+        group_citations: ov.group_citations,
+        stale_requirement_ids: ov.stale_requirement_ids,
+        deliverable_versions: ov.deliverable_versions,
+        team_experiences: ov.team_experiences,
+        human_requests: (ov.human_requests ?? []).filter(
+          (r) => r.group_id === grp.group_id,
+        ),
+      };
+    });
   });
 
   it("maps all pipeline stages to plain-Chinese labels and builds structured Markdown diff blocks", () => {
@@ -566,6 +616,43 @@ describe("AiTeamWorkspace intelligent organization flows & execution guardrails"
     const modSeg = tblDiff.segments.find((s) => s.badge === "改为");
     expect(modSeg?.markdown).toContain("| 字段 | 上限 |");
     expect(modSeg?.markdown).toContain("| 单日兑换 | 3 |");
+
+    // Full diff keeps table headers for unchanged middle rows (replace attachments, keep links & perms, append sampling)
+    const oldMigrationTable = [
+      "| 核对项 | 验收标准 |",
+      "| --- | --- |",
+      "| 附件 | 校验附件可下载 |",
+      "| 链接 | 站内链接无 404 |",
+      "| 权限 | 继承原有空间权限 |",
+    ].join("\n");
+    const newMigrationTable = [
+      "| 核对项 | 验收标准 |",
+      "| --- | --- |",
+      "| 附件 | 校验附件可下载并记录异常附件清单 |",
+      "| 链接 | 站内链接无 404 |",
+      "| 权限 | 继承原有空间权限 |",
+      "| 文档抽检 | 抽检五篇知识文档核对排版 |",
+    ].join("\n");
+    const fullTableDiff = buildMarkdownDiffSummary(
+      oldMigrationTable,
+      newMigrationTable,
+      false,
+    );
+    expect(fullTableDiff.modBlocks).toBe(1);
+    expect(fullTableDiff.addBlocks).toBe(1);
+    expect(fullTableDiff.delBlocks).toBe(0);
+    const middleSameSeg = fullTableDiff.segments.find(
+      (s) => s.kind === "same" && s.markdown.includes("站内链接无 404"),
+    );
+    expect(middleSameSeg?.markdown).toContain("| 核对项 | 验收标准 |");
+    expect(middleSameSeg?.markdown).toContain("| --- | --- |");
+    expect(middleSameSeg?.markdown).toContain("| 链接 | 站内链接无 404 |");
+    expect(middleSameSeg?.markdown).toContain("| 权限 | 继承原有空间权限 |");
+    const addedSamplingSeg = fullTableDiff.segments.find(
+      (s) => s.kind === "add" && s.badge === "新增",
+    );
+    expect(addedSamplingSeg?.markdown).toContain("| 核对项 | 验收标准 |");
+    expect(addedSamplingSeg?.markdown).toContain("抽检五篇知识文档");
 
     expect(extractTaskTitle("请帮我设计一套老客户积分兑换方案。")).toContain(
       "一套老客户积分兑换方案",
@@ -1277,4 +1364,361 @@ describe("AiTeamWorkspace intelligent organization flows & execution guardrails"
     });
     expect(postMsgSpy).not.toHaveBeenCalled();
   }, 15000);
+
+  it("enforces role-gated LLM error recovery, live collaborator sync on board & detail, URL task targeting, and full table diff rendering", async () => {
+    // 1. Regular member (non-admin) sees guidance + Retry on error task, NO model edit button
+    mockAuthUser = {
+      id: 1,
+      role: "user",
+      username: "xuning",
+      display_name: "许宁",
+      permissions: ["experts", "tasks"],
+    };
+    const errorTask = buildTaskSummary({
+      group_id: "g_err_user",
+      name: "知识库迁移验收清单",
+      pipeline_stage: "error",
+      error_message: "尚未配置可用大模型",
+      current_version: 0,
+    });
+    const retrySpy = vi
+      .spyOn(aiTeamApi, "retryTask")
+      .mockResolvedValue({ group_id: "g_err_user", async_running: true });
+    vi.spyOn(aiTeamApi, "overview").mockResolvedValue(
+      buildOverview({
+        tasks: [errorTask],
+        group: errorTask,
+        deliverable_versions: [],
+      }),
+    );
+
+    const errView = renderWorkspace({ urlGroupId: "g_err_user" });
+    expect(
+      await screen.findByText("请联系管理员检查模型连接，完成后在此重试"),
+    ).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "检查模型配置" })).toBeNull();
+    expect(screen.queryByRole("button", { name: /连接模型/ })).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "重试" }));
+    await waitFor(() => expect(retrySpy).toHaveBeenCalledWith("g_err_user"));
+    errView.unmount();
+
+    // 2. Detail SSE stays subscribed in awaiting_human, updates on collaborators_updated, and preserves draft & selected historical version
+    const v1Md = [
+      "| 核对项 | 验收标准 |",
+      "| --- | --- |",
+      "| 附件 | 校验附件可下载 |",
+      "| 链接 | 站内链接无 404 |",
+      "| 权限 | 继承原有空间权限 |",
+    ].join("\n");
+    const v2Md = [
+      "| 核对项 | 验收标准 |",
+      "| --- | --- |",
+      "| 附件 | 校验附件可下载并记录异常附件清单 |",
+      "| 链接 | 站内链接无 404 |",
+      "| 权限 | 继承原有空间权限 |",
+      "| 文档抽检 | 抽检五篇知识文档核对排版 |",
+    ].join("\n");
+    const taskPending = buildTaskSummary({
+      group_id: "g_sync",
+      name: "知识库迁移验收清单",
+      pipeline_stage: "awaiting_human",
+      current_version: 2,
+      collaborators: [
+        {
+          user_id: 2,
+          user_name: "陈然",
+          role_title: "质量负责人",
+          initial: "陈",
+          focus: "核对迁移抽检",
+          status: "pending",
+          last_comment: "",
+        },
+      ],
+    });
+    const taskConfirmed = {
+      ...taskPending,
+      collaborators: [
+        {
+          ...taskPending.collaborators![0],
+          status: "confirmed" as const,
+          last_comment: "已核对，我负责的部分没问题 ✓",
+        },
+      ],
+    };
+    const versions2 = [
+      {
+        version: 2,
+        title: "知识库迁移验收清单",
+        content_md: v2Md,
+        content_hash: "h2",
+        page_summary: "v2",
+        input_doc_name: "需求.md",
+        checker_verdict: "passed",
+        checker_summary: "ok",
+        check_fixed: "",
+        check_attention: "",
+        human_status: "pending",
+        human_comment: "",
+        citations: [],
+        experiences: [],
+      },
+      {
+        version: 1,
+        title: "知识库迁移验收清单",
+        content_md: v1Md,
+        content_hash: "h1",
+        page_summary: "v1",
+        input_doc_name: "需求.md",
+        checker_verdict: "passed",
+        checker_summary: "ok",
+        check_fixed: "",
+        check_attention: "",
+        human_status: "rejected",
+        human_comment: "补充异常附件清单与五篇抽检",
+        citations: [],
+        experiences: [],
+      },
+    ];
+    let currentDetailTask = taskPending;
+    vi.spyOn(aiTeamApi, "overview").mockImplementation(async () =>
+      buildOverview({
+        tasks: [currentDetailTask],
+        group: currentDetailTask,
+        deliverable_versions: versions2,
+        human_requests: [],
+      }),
+    );
+    vi.spyOn(aiTeamApi, "taskDetail").mockImplementation(async () => ({
+      group: currentDetailTask,
+      group_messages: [],
+      group_citations: [],
+      stale_requirement_ids: [],
+      deliverable_versions: versions2,
+      team_experiences: [],
+      human_requests: [],
+    }));
+    let detailOnEvent:
+      | ((evt: { type: string; group_id: string }) => void)
+      | undefined;
+    vi.spyOn(aiTeamApi, "subscribeTaskEvents").mockImplementation(
+      (_gid, cbs) => {
+        detailOnEvent = cbs.onEvent;
+        return () => undefined;
+      },
+    );
+
+    const detailView = renderWorkspace({ urlGroupId: "g_sync" });
+    expect(await screen.findByText("站内链接无 404")).toBeInTheDocument();
+    // Unchanged middle table rows must be inside real <table> elements, not raw pipe text
+    const tables = Array.from(document.querySelectorAll("table"));
+    expect(
+      tables.some((tbl) => tbl.textContent?.includes("站内链接无 404")),
+    ).toBe(true);
+    expect(
+      screen.queryByText(/\| 链接 \| 站内链接无 404 \|/),
+    ).not.toBeInTheDocument();
+
+    // Type a draft before SSE collaborator confirmation arrives
+    const draftBox = screen.getByPlaceholderText(/补充说明或提出修改意见/);
+    fireEvent.change(draftBox, { target: { value: "保留我的未发送草稿" } });
+    expect(
+      screen.getByRole("button", { name: /等 陈然 确认后完成/ }),
+    ).toBeDisabled();
+
+    // Colleague confirms -> SSE triggers detail refresh -> approve button unlocks while draft stays intact
+    currentDetailTask = taskConfirmed;
+    detailOnEvent?.({ type: "collaborators_updated", group_id: "g_sync" });
+    const approveBtn = await screen.findByRole("button", {
+      name: /确认并交给 AI 执行/,
+    });
+    expect(approveBtn).not.toBeDisabled();
+    expect(draftBox).toHaveValue("保留我的未发送草稿");
+    detailView.unmount();
+
+    // 3. Invalid or forbidden URL task renders explicit error state instead of falling back to tasks[0]
+    vi.spyOn(aiTeamApi, "taskDetail").mockRejectedValueOnce(
+      new Error("你没有权限访问该任务"),
+    );
+    const forbiddenView = renderWorkspace({ urlGroupId: "g_forbidden" });
+    expect(await screen.findByText("无法打开该任务")).toBeInTheDocument();
+    expect(screen.getByText("你没有权限访问该任务")).toBeInTheDocument();
+    forbiddenView.unmount();
+
+    // 4. Creating a new task navigates directly via onSelectTaskUrl without clobbering URL via onChangeNav("tasks")
+    const onChangeNavSpy = vi.fn();
+    const onSelectTaskUrlSpy = vi.fn();
+    const createdTask = buildTaskSummary({
+      group_id: "g_created_99",
+      name: "新建迁移清单",
+      pipeline_stage: "need_info",
+      current_version: 0,
+    });
+    vi.spyOn(aiTeamApi, "overview").mockResolvedValue(
+      buildOverview({ tasks: [], group: null, deliverable_versions: [] }),
+    );
+    vi.spyOn(aiTeamApi, "listTasks").mockResolvedValue({
+      current_user: buildOverview().current_user,
+      active_team_id: "ug_ai_team_default",
+      teams: buildOverview().teams,
+      llm_config: buildOverview().llm_config,
+      tasks: [],
+      human_requests: [],
+      pending_collaborations: [],
+    });
+    vi.spyOn(aiTeamApi, "createTask").mockResolvedValue(
+      buildOverview({
+        tasks: [createdTask],
+        group: createdTask,
+        deliverable_versions: [],
+      }),
+    );
+
+    renderWorkspace({
+      onChangeNav: onChangeNavSpy,
+      onSelectTaskUrl: onSelectTaskUrlSpy,
+    });
+    const newTaskBtns = await screen.findAllByRole("button", {
+      name: /新建任务/,
+    });
+    fireEvent.click(newTaskBtns[0]);
+    const goalInput = await screen.findByPlaceholderText(/说说要做什么/);
+    fireEvent.change(goalInput, { target: { value: "整理验收清单" } });
+    fireEvent.click(screen.getByRole("button", { name: /交给 AI 团队/ }));
+    await waitFor(() =>
+      expect(onSelectTaskUrlSpy).toHaveBeenCalledWith("g_created_99"),
+    );
+    expect(onChangeNavSpy).not.toHaveBeenCalledWith("tasks");
+  }, 15000);
+
+  it("handles multi-table diffs, retained table rows before prose, standalone pipes, and borderless tables", () => {
+    const oldMd = [
+      "## 表一：附件核对",
+      "| 核对项 | 标准 |",
+      "| --- | --- |",
+      "| 附件 | 可下载 |",
+      "",
+      "## 表二：发布审批",
+      "| 环节 | 审批人 |",
+      "| --- | --- |",
+      "| 灰度 | 研发 |",
+      "| 正式 | 负责人 |",
+      "",
+      "补充说明：保留一行正文",
+      "",
+      "纯文本 A | B 不属于表格",
+    ].join("\n");
+
+    const newMd = [
+      "## 表一：附件核对",
+      "| 核对项 | 标准 |",
+      "| --- | --- |",
+      "| 附件 | 可下载 |",
+      "",
+      "## 表二：发布审批",
+      "| 环节 | 审批人 |",
+      "| --- | --- |",
+      "| 灰度 | 研发与测试 |",
+      "| 正式 | 负责人 |",
+      "",
+      "补充说明：保留一行正文",
+      "",
+      "纯文本 A | B 已修改",
+    ].join("\n");
+
+    const fullDiff = buildMarkdownDiffSummary(oldMd, newMd, false);
+    const secondTableChanged = fullDiff.segments.find(
+      (s) => s.kind === "add" && s.markdown.includes("研发与测试"),
+    );
+    expect(secondTableChanged).toBeTruthy();
+    expect(secondTableChanged?.markdown).toContain("| 环节 | 审批人 |");
+    expect(secondTableChanged?.markdown).not.toContain("| 核对项 | 标准 |");
+
+    const retainedSecondTableRow = fullDiff.segments.find(
+      (s) => s.kind === "same" && s.markdown.includes("| 正式 | 负责人 |"),
+    );
+    expect(retainedSecondTableRow?.markdown).toContain("| 环节 | 审批人 |");
+    expect(retainedSecondTableRow?.markdown).not.toContain("补充说明");
+
+    const pipeProseChanged = fullDiff.segments.find(
+      (s) => s.kind === "add" && s.markdown.includes("纯文本 A | B 已修改"),
+    );
+    expect(pipeProseChanged?.markdown).not.toContain("| 环节 | 审批人 |");
+
+    // Borderless valid GFM table
+    const oldBorderless = [
+      "项目 | 状态",
+      "--- | ---",
+      "迁移 | 待办",
+      "验收 | 保留",
+    ].join("\n");
+    const newBorderless = [
+      "项目 | 状态",
+      "--- | ---",
+      "迁移 | 完成",
+      "验收 | 保留",
+    ].join("\n");
+    const borderlessDiff = buildMarkdownDiffSummary(
+      oldBorderless,
+      newBorderless,
+      false,
+    );
+    const retainedBorderless = borderlessDiff.segments.find(
+      (s) => s.kind === "same" && s.markdown.includes("验收 | 保留"),
+    );
+    expect(retainedBorderless?.markdown).toContain("项目 | 状态\n--- | ---");
+  });
+
+  it("LlmConfigModal keeps admin edits across background config refreshes and blocks enabling without a key", async () => {
+    const { LlmConfigModal } = await import("./TeamAndRoleModals");
+    const toastSpy = vi.fn();
+    const onSavedSpy = vi.fn();
+    const baseCfg = {
+      provider_name: "OpenAI 兼容接口",
+      base_url: "https://api.deepseek.com/v1",
+      model: "deepseek-chat",
+      has_api_key: false,
+      api_key_masked: "",
+      enabled: false,
+    };
+
+    const { rerender } = render(
+      <LlmConfigModal
+        open={true}
+        config={baseCfg}
+        canEdit={true}
+        onClose={vi.fn()}
+        onSaved={onSavedSpy}
+        toast={toastSpy}
+      />,
+    );
+
+    const urlInput = screen.getByDisplayValue("https://api.deepseek.com/v1");
+    fireEvent.change(urlInput, {
+      target: { value: "http://127.0.0.1:9001/v1" },
+    });
+
+    // Simulate a 3s board poll passing a brand-new config object reference
+    rerender(
+      <LlmConfigModal
+        open={true}
+        config={{ ...baseCfg }}
+        canEdit={true}
+        onClose={vi.fn()}
+        onSaved={onSavedSpy}
+        toast={toastSpy}
+      />,
+    );
+    expect(
+      (screen.getByDisplayValue("http://127.0.0.1:9001/v1") as HTMLInputElement)
+        .value,
+    ).toBe("http://127.0.0.1:9001/v1");
+
+    // Trying to save & enable without filling API key is blocked with explicit error
+    fireEvent.click(screen.getByRole("button", { name: /保存并启用/ }));
+    expect(toastSpy).toHaveBeenCalledWith(
+      expect.stringContaining("密钥"),
+      "error",
+    );
+    expect(onSavedSpy).not.toHaveBeenCalled();
+  });
 });

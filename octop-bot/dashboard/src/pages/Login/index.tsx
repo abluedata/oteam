@@ -287,11 +287,13 @@ export default function LoginPage() {
       if (event.data.access_token) {
         setAuthToken(event.data.access_token, event.data.remember ?? true);
       }
-      window.location.replace(loginDestination(event.data.redirect || "/chat"));
+      navigate(loginDestination(event.data.redirect || "/chat"), {
+        replace: true,
+      });
     };
     window.addEventListener("message", onMessage);
     return () => window.removeEventListener("message", onMessage);
-  }, [t]);
+  }, [navigate, t]);
 
   const resetCaptcha = () => {
     setCaptchaReady(false);

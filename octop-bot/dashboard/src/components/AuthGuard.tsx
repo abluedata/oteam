@@ -38,7 +38,9 @@ interface AuthGuardProps {
  */
 export default function AuthGuard({ children }: AuthGuardProps) {
   const navigate = useNavigate();
-  const currentPath = useRef(useLocation().pathname);
+  const location = useLocation();
+  const currentPath = useRef(location.pathname);
+  currentPath.current = location.pathname;
   const navigateRef = useRef(navigate);
   navigateRef.current = navigate;
 

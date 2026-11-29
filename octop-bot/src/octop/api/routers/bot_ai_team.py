@@ -29,6 +29,7 @@ from octop.infra.bot_groups.ai_team_domain import (
     get_llm_config,
     get_task_detail,
     get_workspace_bundle,
+    has_task_access,
     list_available_roles,
     list_demo_users,
     list_my_ai_threads,
@@ -285,25 +286,48 @@ async def task_events(
     )
 
     async def _stream() -> AsyncIterator[str]:
-        snap = {
-            "type": "snapshot",
-            "group_id": group_id,
-            "pipeline_stage": initial["group"]["pipeline_stage"],
-            "current_version": initial["group"]["current_version"],
-        }
-        yield f"event: snapshot\ndata: {json.dumps(snap, ensure_ascii=False)}\n\n"
         if once:
+            snap = {
+                "type": "snapshot",
+                "group_id": group_id,
+                "pipeline_stage": initial["group"]["pipeline_stage"],
+                "current_version": initial["group"]["current_version"],
+            }
+            yield f"event: snapshot\ndata: {json.dumps(snap, ensure_ascii=False)}\n\n"
             return
         async with task_event_hub.subscribe(group_id) as queue:
+            try:
+                fresh = await asyncio.to_thread(
+                    get_task_detail, server.services.db, user.id, group_id, team_id=team_id
+                )
+            except OctopError:
+                return
+            snap = {
+                "type": "snapshot",
+                "group_id": group_id,
+                "pipeline_stage": fresh["group"]["pipeline_stage"],
+                "current_version": fresh["group"]["current_version"],
+            }
+            yield f"event: snapshot\ndata: {json.dumps(snap, ensure_ascii=False)}\n\n"
             while True:
                 if await request.is_disconnected():
                     break
                 try:
                     evt = await asyncio.wait_for(queue.get(), timeout=2.0)
+                    allowed = await asyncio.to_thread(
+                        has_task_access, server.services.db, user.id, group_id, team_id=team_id
+                    )
+                    if not allowed:
+                        break
                     evt_type = str(evt.get("type") or "update")
                     yield f"event: {evt_type}\ndata: {json.dumps(evt, ensure_ascii=False)}\n\n"
                 except TimeoutError:
                     if await request.is_disconnected():
+                        break
+                    allowed = await asyncio.to_thread(
+                        has_task_access, server.services.db, user.id, group_id, team_id=team_id
+                    )
+                    if not allowed:
                         break
                     yield ": keepalive\n\n"
 

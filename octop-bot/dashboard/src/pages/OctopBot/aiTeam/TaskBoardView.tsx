@@ -28,6 +28,7 @@ export interface TaskBoardViewProps {
   requirements: AiTeamRequirement[];
   experiences: AiTeamExperience[];
   boardStatusFilter: BoardStatusFilter;
+  canManageLlm?: boolean;
   showArchived?: boolean;
   searchQuery?: string;
   onToggleShowArchived?: (next: boolean) => void;
@@ -215,6 +216,7 @@ export function TaskBoardView({
   requirements,
   experiences,
   boardStatusFilter,
+  canManageLlm = false,
   showArchived = false,
   searchQuery = "",
   onToggleShowArchived,
@@ -229,8 +231,14 @@ export function TaskBoardView({
   const myId = currentUser?.id ?? 0;
   const q = searchQuery.trim().toLowerCase();
 
+  const archivedTaskIds = new Set(
+    tasks.filter((t) => Boolean(t.archived_at)).map((t) => t.group_id),
+  );
   const myPendingReqs = humanRequests.filter(
-    (r) => r.status === "pending" && r.target_user_id === myId,
+    (r) =>
+      r.status === "pending" &&
+      r.target_user_id === myId &&
+      !archivedTaskIds.has(r.group_id),
   );
   const reqGroupIds = new Set(myPendingReqs.map((r) => r.group_id));
 
@@ -582,9 +590,13 @@ export function TaskBoardView({
                     : stage === "need_info"
                     ? "AI 需要你补充关键信息后即可出初稿"
                     : stage === "error"
-                    ? `AI 未能生成方案（${
-                        t.error_message || "请检查模型连接"
-                      }），点击进入重试`
+                    ? canManageLlm
+                      ? `AI 未能生成方案（${
+                          t.error_message || "请检查模型连接"
+                        }），点击进入检查或重试`
+                      : `AI 未能生成方案（${
+                          t.error_message || "模型连接失败"
+                        }），请联系管理员检查模型连接，完成后进入重试`
                     : `参与人都已确认，第 ${verNum} 版等你确认并交给 AI 执行`;
                 const isRed =
                   stage === "error" ||

@@ -211,10 +211,24 @@ async def test_multi_team_bridge_isolation() -> None:
             )
 
             # mem_y (in ug_y only) must NOT see any ug_x artifacts despite bridge user 1
-            assert all(
-                t["group_id"] != gid_x
-                for t in ai_team.list_team_tasks(pool, caller_user_id=102, team_id="ug_y")["tasks"]
+            tasks_y = ai_team.list_team_tasks(pool, caller_user_id=102, team_id="ug_y")
+            assert all(t["group_id"] != gid_x for t in tasks_y["tasks"])
+            assert all(r["group_id"] != gid_x for r in tasks_y["human_requests"])
+            assert all(t["group_id"] != gid_x for t in tasks_y["pending_collaborations"])
+            # Bridge user 1 querying ug_x via list_team_tasks receives human_requests & pending_collaborations
+            ai_team.create_human_request(
+                pool,
+                caller_user_id=101,
+                group_id=gid_x,
+                target_user_id=1,
+                question="X团队待确认事项",
             )
+            tasks_x_for_bridge = ai_team.list_team_tasks(pool, caller_user_id=1, team_id="ug_x")
+            assert any(r["group_id"] == gid_x for r in tasks_x_for_bridge["human_requests"])
+            # Bridge user 1 querying ug_y must still NOT receive ug_x's human_requests or pending_collaborations
+            tasks_y_for_bridge = ai_team.list_team_tasks(pool, caller_user_id=1, team_id="ug_y")
+            assert all(r["group_id"] != gid_x for r in tasks_y_for_bridge["human_requests"])
+            assert all(t["group_id"] != gid_x for t in tasks_y_for_bridge["pending_collaborations"])
             _expect_error(
                 lambda: ai_team.get_task_detail(pool, caller_user_id=102, group_id=gid_x),
                 expected_status=403,

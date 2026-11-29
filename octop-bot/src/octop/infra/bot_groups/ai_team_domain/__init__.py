@@ -109,6 +109,7 @@ from .workspace import (
     get_ai_team_overview,
     get_task_detail,
     get_workspace_bundle,
+    has_task_access,
     list_team_requirements,
     list_team_tasks,
 )
@@ -170,6 +171,7 @@ __all__ = [
     "get_task_detail",
     "get_workspace_bundle",
     "has_active_task_lease",
+    "has_task_access",
     "list_available_roles",
     "list_demo_users",
     "list_my_ai_threads",

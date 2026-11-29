@@ -1,8 +1,10 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   botClientDestination,
+  isWebTeamReturnPath,
   loginDestination,
   rememberBotLoginPath,
+  sanitizeInternalRedirect,
 } from "./botClientRoute";
 
 afterEach(() => {
@@ -35,5 +37,36 @@ describe("standalone Bot navigation", () => {
   it("preserves normal dashboard login destinations", () => {
     rememberBotLoginPath("/octop-bot/settings");
     expect(loginDestination("/tasks")).toBe("/tasks");
+  });
+  it("preserves web team-task paths across login and OAuth peek, then consumes once", () => {
+    rememberBotLoginPath("/octop-bot/groups/group_kb_123");
+    expect(loginDestination("/chat", false)).toBe(
+      "/octop-bot/groups/group_kb_123",
+    );
+    expect(loginDestination()).toBe("/octop-bot/groups/group_kb_123");
+    expect(loginDestination()).toBe("/chat");
+  });
+  it("rejects external or disallowed web return paths", () => {
+    expect(isWebTeamReturnPath("/octop-bot")).toBe(true);
+    expect(isWebTeamReturnPath("/octop-bot/groups/g-1")).toBe(true);
+    expect(isWebTeamReturnPath("/octop-bot/my-ai")).toBe(true);
+    expect(isWebTeamReturnPath("/octop-bot/experiences")).toBe(true);
+    expect(isWebTeamReturnPath("//evil.example/octop-bot")).toBe(false);
+    expect(isWebTeamReturnPath("/octop-bot/groups/a/b")).toBe(false);
+    expect(isWebTeamReturnPath("/octop-bot/settings")).toBe(false);
+    sessionStorage.setItem("octop.bot.login-return", "//evil.example");
+    expect(loginDestination()).toBe("/chat");
+  });
+  it("sanitizes fallback redirects against control chars and external origins", () => {
+    expect(sanitizeInternalRedirect("/octop-bot/groups/g-1")).toBe(
+      "/octop-bot/groups/g-1",
+    );
+    expect(sanitizeInternalRedirect("/\tevil.example")).toBe("/chat");
+    expect(sanitizeInternalRedirect("/\n/evil.example")).toBe("/chat");
+    expect(sanitizeInternalRedirect("//evil.example/path")).toBe("/chat");
+    expect(sanitizeInternalRedirect("https://evil.example/path")).toBe("/chat");
+    expect(sanitizeInternalRedirect("/\\evil.example")).toBe("/chat");
+    expect(loginDestination("/\t/evil.example")).toBe("/chat");
+    expect(loginDestination("https://evil.example")).toBe("/chat");
   });
 });

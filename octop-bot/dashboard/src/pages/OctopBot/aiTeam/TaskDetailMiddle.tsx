@@ -42,6 +42,7 @@ export interface TaskDetailMiddleProps {
   activeRoles: AiTeamPipelineRole[];
   curVer: AiTeamDeliverableVersion | null;
   canChannels: boolean;
+  canManageLlm: boolean;
   rightCollapsed: boolean;
   messages: AiTeamGroupMessage[];
   groupCitations: AiTeamGroupCitation[];
@@ -124,6 +125,7 @@ export function TaskDetailMiddle({
   activeRoles,
   curVer,
   canChannels,
+  canManageLlm,
   rightCollapsed,
   messages,
   groupCitations,
@@ -1102,9 +1104,20 @@ export function TaskDetailMiddle({
                   <AlertCircle size={15} />
                   <span>
                     AI 没能完成：
-                    {activeGroup.error_message || "模型连接失败，请检查后重试"}
+                    {activeGroup.error_message || "模型连接失败"}
                   </span>
                 </div>
+                {!canManageLlm && (
+                  <div
+                    style={{
+                      fontSize: 12.5,
+                      color: "var(--text-secondary)",
+                      marginTop: 6,
+                    }}
+                  >
+                    请联系管理员检查模型连接，完成后在此重试
+                  </div>
+                )}
                 <div
                   style={{
                     display: "flex",
@@ -1125,13 +1138,15 @@ export function TaskDetailMiddle({
                     <RefreshCw size={13} />
                     <span>重试</span>
                   </button>
-                  <button
-                    type="button"
-                    className={styles.linkInlineBtn}
-                    onClick={onOpenLlmConfig}
-                  >
-                    检查模型配置
-                  </button>
+                  {canManageLlm && (
+                    <button
+                      type="button"
+                      className={styles.linkInlineBtn}
+                      onClick={onOpenLlmConfig}
+                    >
+                      检查模型配置
+                    </button>
+                  )}
                 </div>
               </div>
             )}

@@ -22,14 +22,68 @@ export function botClientDestination(path: string): string {
   return BOT_HOME;
 }
 
+function hasControlChars(value: string): boolean {
+  for (let i = 0; i < value.length; i += 1) {
+    const code = value.charCodeAt(i);
+    if (code <= 0x1f || code === 0x7f) return true;
+  }
+  return false;
+}
+
+/** Allowed in-app team workspace routes preserved across web login / session expiry. */
+export function isWebTeamReturnPath(path: string): boolean {
+  if (hasControlChars(path)) return false;
+  return /^\/octop-bot(?:\/(?:groups\/[^/?#\\]+|my-ai|experiences|bots\/[^/?#\\]+(?:\/[^/?#\\]+)?))?\/?$/.test(
+    path,
+  );
+}
+
+/** Validate an in-app relative redirect path (same-origin, no control chars or protocol tricks). */
+export function sanitizeInternalRedirect(
+  path: string | null | undefined,
+  fallback = "/chat",
+): string {
+  if (!path || typeof path !== "string") return fallback;
+  if (hasControlChars(path)) return fallback;
+  if (
+    !path.startsWith("/") ||
+    path.startsWith("//") ||
+    path.includes("\\") ||
+    path.includes("://") ||
+    /^\/?[a-zA-Z][a-zA-Z0-9+.-]*:/.test(path)
+  ) {
+    return fallback;
+  }
+  try {
+    const parsed = new URL(path, "https://octop.local");
+    if (parsed.origin !== "https://octop.local") return fallback;
+    return `${parsed.pathname}${parsed.search}${parsed.hash}`;
+  } catch {
+    return fallback;
+  }
+}
+
 const RETURN_KEY = "octop.bot.login-return";
 export function rememberBotLoginPath(path: string) {
-  if (isBotOnlyDesktop())
+  if (hasControlChars(path)) return;
+  if (isBotOnlyDesktop()) {
     sessionStorage.setItem(RETURN_KEY, botClientDestination(path));
+    return;
+  }
+  if (isWebTeamReturnPath(path)) {
+    sessionStorage.setItem(RETURN_KEY, path);
+  }
 }
+
 export function loginDestination(fallback = "/chat", consume = true): string {
-  if (!isBotOnlyDesktop()) return fallback;
   const saved = sessionStorage.getItem(RETURN_KEY);
   if (consume) sessionStorage.removeItem(RETURN_KEY);
-  return botClientDestination(saved ?? fallback);
+  const safeFallback = sanitizeInternalRedirect(fallback, "/chat");
+  if (isBotOnlyDesktop()) {
+    return botClientDestination(saved ?? safeFallback);
+  }
+  if (saved && isWebTeamReturnPath(saved)) {
+    return saved;
+  }
+  return safeFallback;
 }

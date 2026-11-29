@@ -6985,7 +6985,7 @@
     "forgotPasswordDockerCommand": "docker exec -it <容器名> octop user passwd <用户名> --password <新密码>",
     "forgotPasswordOk": "知道了",
     "failed": "登录失败",
-    "slideHint": "拖动滑块到最右侧完成验证",
+    "slideHint": "向右拖动，或按方向键 / End 验证",
     "slideVerified": "验证通过",
     "unsupportedCaptcha": "当前客户端不支持此验证码。请使用支持的客户端登录。",
     "or": "或",

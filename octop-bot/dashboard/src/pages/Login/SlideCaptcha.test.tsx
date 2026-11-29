@@ -53,7 +53,7 @@ describe("SlideCaptcha", () => {
     await dragThumb(20, 290);
 
     expect(onVerified).toHaveBeenCalledTimes(1);
-    expect(screen.getByText("OK")).toBeInTheDocument();
+    expect(screen.getAllByText("OK").length).toBeGreaterThan(0);
   });
 
   it("resets when resetKey changes", async () => {
@@ -68,7 +68,7 @@ describe("SlideCaptcha", () => {
     );
 
     await dragThumb(20, 290);
-    expect(screen.getByText("OK")).toBeInTheDocument();
+    expect(screen.getAllByText("OK").length).toBeGreaterThan(0);
 
     rerender(
       <SlideCaptcha
@@ -81,5 +81,66 @@ describe("SlideCaptcha", () => {
 
     expect(screen.queryByText("OK")).not.toBeInTheDocument();
     expect(screen.getByText("Slide")).toBeInTheDocument();
+  });
+
+  it("supports keyboard focus, Arrow/Home/End completion, and resetKey retry", () => {
+    const onVerified = vi.fn();
+    const { rerender } = render(
+      <SlideCaptcha
+        hint="Slide or use keyboard"
+        verifiedLabel="Verified"
+        onVerified={onVerified}
+        resetKey={0}
+      />,
+    );
+
+    const slider = screen.getByRole("slider");
+    mockTrackRect(slider, 300);
+    expect(slider).toHaveAttribute("tabindex", "0");
+    expect(slider).toHaveAttribute("aria-valuenow", "0");
+
+    act(() => {
+      slider.focus();
+    });
+    expect(slider).toHaveFocus();
+
+    fireEvent.keyDown(slider, { key: "ArrowRight" });
+    expect(slider).toHaveAttribute("aria-valuenow", "20");
+    expect(onVerified).not.toHaveBeenCalled();
+
+    fireEvent.keyDown(slider, { key: "ArrowLeft" });
+    expect(slider).toHaveAttribute("aria-valuenow", "0");
+
+    fireEvent.keyDown(slider, { key: "ArrowRight" });
+    fireEvent.keyDown(slider, { key: "Home" });
+    expect(slider).toHaveAttribute("aria-valuenow", "0");
+
+    fireEvent.keyDown(slider, { key: "End" });
+    expect(slider).toHaveAttribute("aria-valuenow", "100");
+    expect(slider).toHaveAttribute("aria-valuetext", "Verified");
+    expect(onVerified).toHaveBeenCalledTimes(1);
+    expect(screen.getByRole("status")).toHaveTextContent("Verified");
+
+    // Repeated End does not fire onVerified again
+    fireEvent.keyDown(slider, { key: "End" });
+    expect(onVerified).toHaveBeenCalledTimes(1);
+
+    // Password-error resetKey returns slider to 0 and allows keyboard completion again
+    rerender(
+      <SlideCaptcha
+        hint="Slide or use keyboard"
+        verifiedLabel="Verified"
+        onVerified={onVerified}
+        resetKey={1}
+      />,
+    );
+    expect(slider).toHaveAttribute("aria-valuenow", "0");
+    expect(screen.getByRole("status")).toHaveTextContent("");
+
+    for (let i = 0; i < 5; i++) {
+      fireEvent.keyDown(slider, { key: "ArrowRight" });
+    }
+    expect(slider).toHaveAttribute("aria-valuenow", "100");
+    expect(onVerified).toHaveBeenCalledTimes(2);
   });
 });

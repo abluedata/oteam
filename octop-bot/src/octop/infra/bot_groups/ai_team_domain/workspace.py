@@ -295,6 +295,23 @@ def _board(
     if current_user is None:
         raise OctopError.localized(ErrorCode.NOT_FOUND)
     tasks = _list_task_rows(db, caller_user_id, team_id, include_archived=include_archived)
+    request_scope, request_params = _team_scope(
+        db, caller_user_id, team_id, "g.user_group_id", "g.user_id"
+    )
+    with db.connect() as conn:
+        requests = _list_human_requests(
+            conn, f"({request_scope}) AND g.archived_at IS NULL", tuple(request_params)
+        )
+    pending_collaborations = [
+        task
+        for task in tasks
+        if task["pipeline_stage"] == "awaiting_human"
+        and task["archived_at"] is None
+        and any(
+            item["user_id"] == caller_user_id and item["status"] != "confirmed"
+            for item in task["collaborators"]
+        )
+    ]
     return (
         {
             "current_user": current_user,
@@ -303,6 +320,8 @@ def _board(
             "demo_mode": demo_mode_enabled(),
             "llm_config": get_llm_config(db, mask_key=True),
             "tasks": tasks,
+            "human_requests": requests,
+            "pending_collaborations": pending_collaborations,
         },
         users,
     )
@@ -317,6 +336,25 @@ def list_team_tasks(
 ) -> dict[str, Any]:
     board, _ = _board(db, caller_user_id, team_id, include_archived=include_archived)
     return board
+
+
+def has_task_access(
+    db: DatabasePool,
+    caller_user_id: int,
+    group_id: str,
+    *,
+    team_id: str | None = None,
+) -> bool:
+    """Return True if ``caller_user_id`` still has team access to ``group_id``."""
+    with db.connect() as conn:
+        task = conn.execute(f"{_TASK_SELECT} AND g.group_id = ?", (group_id,)).fetchone()
+        if task is None:
+            return False
+    try:
+        resolved_team = _assert_group_team_access(db, caller_user_id, task)
+    except OctopError:
+        return False
+    return not (team_id and resolved_team and resolved_team != team_id)
 
 
 def get_task_detail(
@@ -415,53 +453,78 @@ def get_workspace_bundle(
     include_threads: bool = True,
     include_archived: bool = False,
 ) -> dict[str, Any]:
-    board, users = _board(db, caller_user_id, team_id, include_archived=include_archived)
+    resolved_team_id = team_id
+    if group_id and resolved_team_id is None:
+        with db.connect() as conn:
+            target_row = conn.execute(
+                "SELECT user_group_id FROM bot_groups WHERE group_id = ? AND group_kind = 'task'",
+                (group_id,),
+            ).fetchone()
+        if target_row is not None and target_row["user_group_id"]:
+            candidate_team = str(target_row["user_group_id"])
+            if any(str(t["team_id"]) == candidate_team for t in list_my_teams(db, caller_user_id)):
+                resolved_team_id = candidate_team
+    board, users = _board(db, caller_user_id, resolved_team_id, include_archived=include_archived)
     tasks = board["tasks"]
-    selected = next(
-        (task for task in tasks if task["group_id"] == group_id), tasks[0] if tasks else None
-    )
+    selected: dict[str, Any] | None
+    if group_id:
+        selected = next((task for task in tasks if task["group_id"] == group_id), None)
+        if selected is None:
+            with db.connect() as conn:
+                explicit_row = conn.execute(
+                    f"{_TASK_SELECT} AND g.group_id = ?", (group_id,)
+                ).fetchone()
+                if explicit_row is not None:
+                    try:
+                        explicit_team = _assert_group_team_access(db, caller_user_id, explicit_row)
+                    except OctopError:
+                        explicit_team = None
+                    else:
+                        if (
+                            not resolved_team_id
+                            or not explicit_team
+                            or explicit_team == resolved_team_id
+                        ):
+                            selected = _format_task_summary(conn, explicit_row)
+    else:
+        selected = tasks[0] if tasks else None
     versions: list[dict[str, Any]] = []
     messages: list[dict[str, Any]] = []
     citations: list[dict[str, Any]] = []
     stale_ids: list[str] = []
-    request_scope, request_params = _team_scope(
-        db, caller_user_id, team_id, "g.user_group_id", "g.user_id"
-    )
+    human_requests = list(board["human_requests"])
     with db.connect() as conn:
-        requests = _list_human_requests(conn, request_scope, tuple(request_params))
         if selected:
             versions, messages, citations, stale_ids = _load_task_detail_parts(
                 conn, selected["group_id"], selected
             )
+            if selected.get("archived_at"):
+                selected_reqs = list_human_requests(conn, selected["group_id"])
+                seen_ids = {str(r["request_id"]) for r in human_requests}
+                human_requests.extend(
+                    r for r in selected_reqs if str(r["request_id"]) not in seen_ids
+                )
     return {
         **board,
+        "human_requests": human_requests,
         "group": selected,
         "users": users,
-        "available_roles": list_available_roles(db, caller_user_id, team_id=team_id),
+        "available_roles": list_available_roles(db, caller_user_id, team_id=resolved_team_id),
         "group_messages": messages,
         "group_citations": citations,
         "stale_requirement_ids": stale_ids,
         "deliverable_versions": versions,
-        "human_requests": requests,
-        "pending_collaborations": [
-            task
-            for task in tasks
-            if task["pipeline_stage"] == "awaiting_human"
-            and task["archived_at"] is None
-            and any(
-                item["user_id"] == caller_user_id and item["status"] != "confirmed"
-                for item in task["collaborators"]
-            )
-        ],
-        "project_requirements": list_team_requirements(db, caller_user_id, team_id=team_id),
+        "project_requirements": list_team_requirements(
+            db, caller_user_id, team_id=resolved_team_id
+        ),
         "team_experiences": list_team_experiences(
-            db, caller_user_id=caller_user_id, team_id=team_id, limit=500
+            db, caller_user_id=caller_user_id, team_id=resolved_team_id, limit=500
         ),
         "my_ai_threads": list_my_ai_threads(db, caller_user_id=caller_user_id)
         if include_threads
         else [],
         "public_threads": list_team_public_threads(
-            db, caller_user_id=caller_user_id, team_id=team_id
+            db, caller_user_id=caller_user_id, team_id=resolved_team_id
         )
         if include_threads
         else [],

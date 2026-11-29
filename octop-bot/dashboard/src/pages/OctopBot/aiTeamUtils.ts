@@ -81,6 +81,8 @@ export function humanVersionStatusLabel(status?: string): string {
 export interface DiffLine {
   kind: "same" | "add" | "del";
   text: string;
+  oldIdx?: number;
+  newIdx?: number;
 }
 
 /** Exact LCS line diff between two Markdown versions. */
@@ -105,22 +107,24 @@ export function computeLineDiff(oldText: string, newText: string): DiffLine[] {
   let j = 0;
   while (i < m && j < n) {
     if (a[i] === b[j]) {
-      out.push({ kind: "same", text: a[i] });
+      out.push({ kind: "same", text: a[i], oldIdx: i, newIdx: j });
       i++;
       j++;
     } else if (dp[i + 1][j] >= dp[i][j + 1]) {
-      out.push({ kind: "del", text: a[i] });
+      out.push({ kind: "del", text: a[i], oldIdx: i });
       i++;
     } else {
-      out.push({ kind: "add", text: b[j] });
+      out.push({ kind: "add", text: b[j], newIdx: j });
       j++;
     }
   }
   while (i < m) {
-    out.push({ kind: "del", text: a[i++] });
+    out.push({ kind: "del", text: a[i], oldIdx: i });
+    i++;
   }
   while (j < n) {
-    out.push({ kind: "add", text: b[j++] });
+    out.push({ kind: "add", text: b[j], newIdx: j });
+    j++;
   }
   return out;
 }
@@ -141,27 +145,73 @@ export interface MarkdownDiffSummary {
   modBlocks: number;
 }
 
-function extractTableHeaderPair(lines: string[]): [string, string] | null {
-  for (let idx = 0; idx < lines.length - 1; idx++) {
-    const cur = lines[idx].trim();
-    const nxt = lines[idx + 1].trim();
-    if (
-      cur.startsWith("|") &&
-      nxt.startsWith("|") &&
-      /^\|[\s:|-]+\|/.test(nxt) &&
-      nxt.includes("-")
-    ) {
-      return [lines[idx], lines[idx + 1]];
-    }
-  }
-  return null;
+interface TableLineMeta {
+  tableKey: string;
+  header: [string, string];
+  isHeaderPart: boolean;
 }
 
-function isPureTableRows(lines: string[]): boolean {
-  const nonEmpty = lines.filter((ln) => ln.trim().length > 0);
+function splitTableCells(line: string): string[] {
+  const trimmed = line.trim();
+  const body = trimmed.replace(/^\|/, "").replace(/\|$/, "");
+  return body.split("|").map((c) => c.trim());
+}
+
+function isTableSeparatorLine(line: string): boolean {
+  const trimmed = line.trim();
+  if (!trimmed || !trimmed.includes("|") || !trimmed.includes("-")) return false;
+  if (!/^[\s|:-]+$/.test(trimmed)) return false;
+  const cells = splitTableCells(trimmed);
   return (
-    nonEmpty.length > 0 && nonEmpty.every((ln) => ln.trim().startsWith("|"))
+    cells.length >= 2 &&
+    cells.every((cell) => /^:?-{1,}:?$/.test(cell))
   );
+}
+
+function looksLikeTableRow(line: string): boolean {
+  const trimmed = line.trim();
+  if (!trimmed || !trimmed.includes("|")) return false;
+  if (/^(#{1,6}\s|>\s?|```|~~~)/.test(trimmed)) return false;
+  return splitTableCells(trimmed).length >= 2;
+}
+
+function mapTableLines(lines: string[]): Array<TableLineMeta | null> {
+  const meta: Array<TableLineMeta | null> = new Array(lines.length).fill(null);
+  let inFence = false;
+  let i = 0;
+  while (i < lines.length) {
+    const trimmed = lines[i].trim();
+    if (/^(```|~~~)/.test(trimmed)) {
+      inFence = !inFence;
+      i++;
+      continue;
+    }
+    if (
+      !inFence &&
+      i + 1 < lines.length &&
+      looksLikeTableRow(lines[i]) &&
+      isTableSeparatorLine(lines[i + 1])
+    ) {
+      const header: [string, string] = [lines[i], lines[i + 1]];
+      const tableKey = `${i}:${header[0]}\n${header[1]}`;
+      meta[i] = { tableKey, header, isHeaderPart: true };
+      meta[i + 1] = { tableKey, header, isHeaderPart: true };
+      let j = i + 2;
+      while (
+        j < lines.length &&
+        lines[j].trim().length > 0 &&
+        !/^(```|~~~)/.test(lines[j].trim()) &&
+        looksLikeTableRow(lines[j])
+      ) {
+        meta[j] = { tableKey, header, isHeaderPart: false };
+        j++;
+      }
+      i = j;
+      continue;
+    }
+    i++;
+  }
+  return meta;
 }
 
 /**
@@ -173,14 +223,44 @@ export function buildMarkdownDiffSummary(
   newMd: string,
   onlyChanges = false,
 ): MarkdownDiffSummary {
+  const oldLines = (oldMd || "").split(/\r?\n/);
+  const newLines = (newMd || "").split(/\r?\n/);
+  const oldTableMeta = mapTableLines(oldLines);
+  const newTableMeta = mapTableLines(newLines);
   const diffRows = computeLineDiff(oldMd, newMd);
-  const groups: { kind: "same" | "add" | "del"; lines: string[] }[] = [];
+
+  interface DiffGroup {
+    kind: "same" | "add" | "del";
+    lines: string[];
+    tableKey: string | null;
+    tableHeader: [string, string] | null;
+    allHeaderParts: boolean;
+  }
+
+  const groups: DiffGroup[] = [];
   for (const row of diffRows) {
+    const lineMeta =
+      row.kind === "del"
+        ? row.oldIdx !== undefined
+          ? oldTableMeta[row.oldIdx]
+          : null
+        : row.newIdx !== undefined
+        ? newTableMeta[row.newIdx]
+        : null;
+    const tKey = lineMeta?.tableKey ?? null;
+    const isHdr = Boolean(lineMeta?.isHeaderPart);
     const last = groups[groups.length - 1];
-    if (last && last.kind === row.kind) {
+    if (last && last.kind === row.kind && last.tableKey === tKey) {
       last.lines.push(row.text);
+      if (!isHdr) last.allHeaderParts = false;
     } else {
-      groups.push({ kind: row.kind, lines: [row.text] });
+      groups.push({
+        kind: row.kind,
+        lines: [row.text],
+        tableKey: tKey,
+        tableHeader: lineMeta?.header ?? null,
+        allHeaderParts: isHdr,
+      });
     }
   }
 
@@ -190,31 +270,23 @@ export function buildMarkdownDiffSummary(
   let delBlocks = 0;
   let modBlocks = 0;
   let prevNonEmptyKind: "same" | "add" | "del" | null = null;
-  let activeTableHeader: [string, string] | null = null;
   const segments: MarkdownDiffSegment[] = [];
 
   for (const g of groups) {
-    const foundHeader = extractTableHeaderPair(g.lines);
-    if (foundHeader) {
-      activeTableHeader = foundHeader;
-    } else if (
-      g.lines.some((ln) => ln.trim().length > 0 && !ln.trim().startsWith("|"))
-    ) {
-      activeTableHeader = null;
-    }
-
     const nonEmptyCount = g.lines.filter((ln) => ln.trim().length > 0).length;
     if (nonEmptyCount === 0) continue;
 
+    const alreadyStartsWithHeader =
+      g.lines.length >= 2 &&
+      looksLikeTableRow(g.lines[0]) &&
+      isTableSeparatorLine(g.lines[1]);
     const needsTableHeader =
-      Boolean(activeTableHeader) &&
-      isPureTableRows(g.lines) &&
-      !extractTableHeaderPair(g.lines);
+      Boolean(g.tableHeader) && !g.allHeaderParts && !alreadyStartsWithHeader;
     const blockText =
-      needsTableHeader && activeTableHeader
-        ? `${activeTableHeader[0]}\n${activeTableHeader[1]}\n${g.lines.join(
-            "\n",
-          )}`
+      needsTableHeader && g.tableHeader
+        ? `${g.tableHeader[0]}\n${g.tableHeader[1]}\n${g.lines
+            .filter((ln) => !isTableSeparatorLine(ln))
+            .join("\n")}`
         : g.lines.join("\n");
 
     if (g.kind === "same") {
@@ -237,7 +309,7 @@ export function buildMarkdownDiffSummary(
       } else {
         segments.push({
           kind: "same",
-          markdown: g.lines.join("\n"),
+          markdown: blockText,
         });
       }
       prevNonEmptyKind = "same";

@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import {
   Alert,
   Button,
@@ -1669,12 +1669,14 @@ export function CitePickerModal({
 export function LlmConfigModal({
   open,
   config,
+  canEdit = false,
   onClose,
   onSaved,
   toast,
 }: {
   open: boolean;
   config: AiTeamLlmConfig | null;
+  canEdit?: boolean;
   onClose: () => void;
   onSaved: () => void;
   toast: ToastFn;
@@ -1690,14 +1692,20 @@ export function LlmConfigModal({
     ok: boolean;
     message: string;
   } | null>(null);
+  const wasOpenRef = useRef(false);
 
   useEffect(() => {
-    if (!open || !config) return;
+    if (!open) {
+      wasOpenRef.current = false;
+      return;
+    }
+    if (wasOpenRef.current || !config) return;
+    wasOpenRef.current = true;
     setProviderName(config.provider_name || "OpenAI 兼容接口");
     setBaseUrl(config.base_url || "https://api.deepseek.com/v1");
     setModel(config.model || "deepseek-chat");
     setApiKey("");
-    setEnabled(config.enabled);
+    setEnabled(config.has_api_key ? config.enabled : true);
     setTestResult(null);
   }, [open, config]);
 
@@ -1723,16 +1731,23 @@ export function LlmConfigModal({
   };
 
   const handleSave = async () => {
+    if (enabled && !apiKey.trim() && !config?.has_api_key) {
+      toast("请先填写密钥后再启用模型", "error");
+      return;
+    }
     setSaving(true);
     try {
-      await aiTeamApi.saveLlmConfig({
+      const saved = await aiTeamApi.saveLlmConfig({
         provider_name: providerName,
         base_url: baseUrl,
         model,
         api_key: apiKey.trim() || undefined,
         enabled,
       });
-      toast("模型连接已保存", "success");
+      toast(
+        saved?.enabled ? "模型连接已保存并启用" : "模型配置已保存（未启用）",
+        "success",
+      );
       onSaved();
       onClose();
     } catch (err) {
@@ -1751,65 +1766,83 @@ export function LlmConfigModal({
       onCancel={onClose}
       title="模型连接设置"
       footer={
-        <div style={{ display: "flex", justifyContent: "space-between" }}>
-          <Button loading={testing} onClick={() => void handleTest()}>
-            测试连接
-          </Button>
-          <Space>
-            <Button onClick={onClose}>取消</Button>
-            <Button
-              type="primary"
-              loading={saving}
-              onClick={() => void handleSave()}
-            >
-              保存并启用
+        canEdit ? (
+          <div style={{ display: "flex", justifyContent: "space-between" }}>
+            <Button loading={testing} onClick={() => void handleTest()}>
+              测试连接
             </Button>
-          </Space>
-        </div>
+            <Space>
+              <Button onClick={onClose}>取消</Button>
+              <Button
+                type="primary"
+                loading={saving}
+                onClick={() => void handleSave()}
+              >
+                {enabled ? "保存并启用" : "保存配置"}
+              </Button>
+            </Space>
+          </div>
+        ) : (
+          <div style={{ display: "flex", justifyContent: "flex-end" }}>
+            <Button onClick={onClose}>知道了</Button>
+          </div>
+        )
       }
     >
-      <Space direction="vertical" style={{ width: "100%" }} size={12}>
-        <div>
-          <div style={{ fontSize: 12, marginBottom: 4 }}>名称</div>
-          <Input
-            value={providerName}
-            onChange={(e) => setProviderName(e.target.value)}
-          />
-        </div>
-        <div>
-          <div style={{ fontSize: 12, marginBottom: 4 }}>接口地址</div>
-          <Input value={baseUrl} onChange={(e) => setBaseUrl(e.target.value)} />
-        </div>
-        <div>
-          <div style={{ fontSize: 12, marginBottom: 4 }}>默认模型</div>
-          <Input value={model} onChange={(e) => setModel(e.target.value)} />
-        </div>
-        <div>
-          <div style={{ fontSize: 12, marginBottom: 4 }}>
-            密钥（
-            {config?.has_api_key
-              ? `已保存 ${config.api_key_masked}，留空保持不变`
-              : "未填写"}
-            ）
+      {canEdit ? (
+        <Space direction="vertical" style={{ width: "100%" }} size={12}>
+          <div>
+            <div style={{ fontSize: 12, marginBottom: 4 }}>名称</div>
+            <Input
+              value={providerName}
+              onChange={(e) => setProviderName(e.target.value)}
+            />
           </div>
-          <Input.Password
-            placeholder="sk-..."
-            value={apiKey}
-            onChange={(e) => setApiKey(e.target.value)}
-          />
-        </div>
-        <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
-          <Switch checked={enabled} onChange={setEnabled} />
-          <span style={{ fontSize: 13 }}>启用模型调用</span>
-        </div>
-        {testResult && (
-          <Alert
-            type={testResult.ok ? "success" : "error"}
-            showIcon
-            message={testResult.message}
-          />
-        )}
-      </Space>
+          <div>
+            <div style={{ fontSize: 12, marginBottom: 4 }}>接口地址</div>
+            <Input
+              value={baseUrl}
+              onChange={(e) => setBaseUrl(e.target.value)}
+            />
+          </div>
+          <div>
+            <div style={{ fontSize: 12, marginBottom: 4 }}>默认模型</div>
+            <Input value={model} onChange={(e) => setModel(e.target.value)} />
+          </div>
+          <div>
+            <div style={{ fontSize: 12, marginBottom: 4 }}>
+              密钥（
+              {config?.has_api_key
+                ? `已保存 ${config.api_key_masked}，留空保持不变`
+                : "未填写"}
+              ）
+            </div>
+            <Input.Password
+              placeholder="sk-..."
+              value={apiKey}
+              onChange={(e) => setApiKey(e.target.value)}
+            />
+          </div>
+          <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
+            <Switch checked={enabled} onChange={setEnabled} />
+            <span style={{ fontSize: 13 }}>启用模型调用</span>
+          </div>
+          {testResult && (
+            <Alert
+              type={testResult.ok ? "success" : "error"}
+              showIcon
+              message={testResult.message}
+            />
+          )}
+        </Space>
+      ) : (
+        <Alert
+          type="info"
+          showIcon
+          message="仅管理员可修改团队模型连接"
+          description="请联系管理员检查模型连接，完成后回到原任务点击「重试」。"
+        />
+      )}
     </Modal>
   );
 }

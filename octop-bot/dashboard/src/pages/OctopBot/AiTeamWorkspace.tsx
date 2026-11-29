@@ -18,7 +18,7 @@ import {
 import { useCurrentUser } from "../../hooks/useCurrentUser";
 import { useIsMobile } from "../../hooks/useIsMobile";
 import { isBotOnlyDesktop } from "../../utils/desktopBridge";
-import { userCan } from "../../utils/permissions";
+import { canAccessKeys, userCan } from "../../utils/permissions";
 import type { EmbeddedMessageSlotMeta } from "../Chat/ChatRouteContext";
 import {
   DEFAULT_ROLES,
@@ -147,7 +147,7 @@ export default function AiTeamWorkspace({
   onOpenCreateBot,
   onOpenCreateManaged,
   onOpenCreateFreeGroup,
-  onOpenBotSettings,
+  onOpenBotSettings: _onOpenBotSettings,
   onRefreshNativeWorkspace,
   onSyncSearchItems,
 }: AiTeamWorkspaceProps) {
@@ -257,21 +257,106 @@ export default function AiTeamWorkspace({
   const [selectedMyAiThreadId, setSelectedMyAiThreadId] = useState<
     string | null
   >(null);
+  const [urlTaskError, setUrlTaskError] = useState<string | null>(null);
+  const loadSeqRef = useRef(0);
 
   const loadBundle = useCallback(
     async (
       gid?: string | null,
       tid?: string | null,
       includeArchivedOverride?: boolean,
+      strictUrlTarget = false,
     ) => {
+      const seq = ++loadSeqRef.current;
       const incArch = includeArchivedOverride ?? showArchived;
       try {
+        if (strictUrlTarget && gid) {
+          let detail;
+          try {
+            detail = await aiTeamApi.taskDetail(gid);
+          } catch (err) {
+            if (seq !== loadSeqRef.current) return null;
+            const msg =
+              err instanceof Error && err.message
+                ? err.message
+                : "任务不存在或你没有权限查看该任务";
+            setUrlTaskError(msg);
+            setSelectedGroupId(null);
+            try {
+              const fallbackOv = await aiTeamApi.overview(
+                undefined,
+                tid !== undefined ? tid : activeTeamId,
+                true,
+                incArch || undefined,
+              );
+              if (seq === loadSeqRef.current) {
+                setBundle({ ...fallbackOv, group: null });
+              }
+            } catch {
+              // ignore secondary overview load failure
+            }
+            return null;
+          }
+          if (seq !== loadSeqRef.current) return null;
+          setUrlTaskError(null);
+          const taskTeamId =
+            detail.group.user_group_id ||
+            (tid !== undefined ? tid : activeTeamId) ||
+            null;
+          if (taskTeamId && taskTeamId !== activeTeamId) {
+            setActiveTeamId(taskTeamId);
+          }
+          const ov = await aiTeamApi.overview(
+            gid,
+            taskTeamId,
+            true,
+            incArch || undefined,
+          );
+          if (seq !== loadSeqRef.current) return null;
+          const mergedRequests = [
+            ...(ov.human_requests ?? []).filter((r) => r.group_id !== gid),
+            ...(detail.human_requests ?? []),
+          ];
+          const mergedTasks = ov.tasks.some(
+            (t) => t.group_id === detail.group.group_id,
+          )
+            ? ov.tasks.map((t) =>
+                t.group_id === detail.group.group_id ? detail.group : t,
+              )
+            : [detail.group, ...ov.tasks];
+          const merged: AiTeamOverview = {
+            ...ov,
+            group: detail.group,
+            group_messages: detail.group_messages,
+            group_citations: detail.group_citations,
+            stale_requirement_ids: detail.stale_requirement_ids,
+            deliverable_versions: detail.deliverable_versions,
+            team_experiences: detail.team_experiences,
+            human_requests: mergedRequests,
+            tasks: mergedTasks,
+          };
+          setBundle(merged);
+          setSelectedGroupId(detail.group.group_id);
+          if (merged.my_ai_threads?.length && !selectedMyAiThreadId) {
+            setSelectedMyAiThreadId(merged.my_ai_threads[0].thread_id);
+          }
+          return merged;
+        }
+
+        const requestedGid = gid ?? selectedGroupId ?? undefined;
         const res = await aiTeamApi.overview(
-          gid ?? selectedGroupId ?? undefined,
+          requestedGid,
           tid !== undefined ? tid : activeTeamId,
           true,
           incArch || undefined,
         );
+        if (seq !== loadSeqRef.current) return null;
+        if (requestedGid && res.group?.group_id !== requestedGid) {
+          setUrlTaskError("任务不存在或你没有权限查看该任务");
+          setBundle({ ...res, group: null });
+          return null;
+        }
+        setUrlTaskError(null);
         setBundle(res);
         if (res.group?.group_id) {
           setSelectedGroupId(res.group.group_id);
@@ -284,26 +369,36 @@ export default function AiTeamWorkspace({
         }
         return res;
       } catch (err) {
+        if (seq !== loadSeqRef.current) return null;
         toast(
           err instanceof Error ? err.message : "加载协作工作台失败",
           "error",
         );
         return null;
       } finally {
-        setLoading(false);
+        if (seq === loadSeqRef.current) {
+          setLoading(false);
+        }
       }
     },
     [selectedGroupId, activeTeamId, selectedMyAiThreadId, showArchived, toast],
   );
 
+  const lastUrlLoadedRef = useRef<string | undefined>(undefined);
   useEffect(() => {
     if (urlGroupId) {
       setSelectedGroupId(urlGroupId);
       setTaskSubView("detail");
+      if (lastUrlLoadedRef.current !== urlGroupId) {
+        lastUrlLoadedRef.current = urlGroupId;
+        void loadBundle(urlGroupId, undefined, undefined, true);
+      }
     } else {
+      lastUrlLoadedRef.current = undefined;
+      setUrlTaskError(null);
       setTaskSubView("board");
+      void loadBundle(null);
     }
-    void loadBundle(urlGroupId ?? null);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [urlGroupId, activeTeamId]);
 
@@ -321,21 +416,52 @@ export default function AiTeamWorkspace({
       });
   }, [rolesDrawerOpen, newTaskOpen, bots.length, activeTeamId]);
 
-  const selectTask = useCallback(
-    (gid: string) => {
+  const openTaskDetail = useCallback(
+    (gid: string, preloaded?: AiTeamOverview) => {
+      setUrlTaskError(null);
+      lastUrlLoadedRef.current = gid;
       setSelectedGroupId(gid);
       setTaskSubView("detail");
       setSelectedVersion(null);
-      onChangeNav("tasks");
-      onSelectTaskUrl?.(gid);
       setMobileSidebarOpen(false);
-      void loadBundle(gid);
+      if (preloaded) {
+        setBundle(preloaded);
+      }
+      if (onSelectTaskUrl) {
+        onSelectTaskUrl(gid);
+      } else {
+        onChangeNav("tasks");
+      }
+      if (!preloaded) {
+        void loadBundle(gid, undefined, undefined, true);
+      }
     },
     [loadBundle, onChangeNav, onSelectTaskUrl],
   );
 
-  const activeGroup = bundle?.group ?? null;
+  const selectTask = useCallback(
+    (gid: string) => {
+      openTaskDetail(gid);
+    },
+    [openTaskDetail],
+  );
+
+  const expectedGroupId =
+    taskSubView === "detail"
+      ? urlGroupId || selectedGroupId || null
+      : selectedGroupId;
+  const activeGroup =
+    bundle?.group &&
+    (!expectedGroupId || bundle.group.group_id === expectedGroupId)
+      ? bundle.group
+      : null;
   const activeGroupId = activeGroup?.group_id ?? null;
+  const switchingTask =
+    activeNav === "tasks" &&
+    taskSubView === "detail" &&
+    !urlTaskError &&
+    Boolean(expectedGroupId) &&
+    bundle?.group?.group_id !== expectedGroupId;
   const draftUserId = authUser?.id ?? bundle?.current_user?.id ?? null;
 
   useEffect(() => {
@@ -466,17 +592,21 @@ export default function AiTeamWorkspace({
     activeGroup?.execution?.countdown_left,
   ]);
 
-  // Real-time SSE stream for pipeline drafting AND post-approval execution steps
-  const prevStageRef = useRef<{ groupId: string; stage: string } | null>(null);
+  const canManageLlm = canAccessKeys(authUser, "admin");
+
+  const selectedVersionRef = useRef<number | null>(selectedVersion);
+  selectedVersionRef.current = selectedVersion;
+
+  // Stage transition notifications & remember-experience prompt
+  const prevStageRef = useRef<{
+    groupId: string;
+    stage: string;
+    version: number;
+  } | null>(null);
   useEffect(() => {
     const gid = activeGroup?.group_id;
     const stage = activeGroup?.pipeline_stage;
-    const isLiveStage =
-      stage === "planning" ||
-      stage === "executing" ||
-      stage === "checking" ||
-      stage === "exec_countdown" ||
-      stage === "executing_actions";
+    const curVersionNum = activeGroup?.current_version ?? 0;
 
     if (
       gid &&
@@ -485,19 +615,29 @@ export default function AiTeamWorkspace({
       prevStageRef.current.stage !== stage
     ) {
       const prev = prevStageRef.current.stage;
+      const prevVerNum = prevStageRef.current.version;
       if (
         (prev === "planning" || prev === "executing" || prev === "checking") &&
         stage === "awaiting_human"
       ) {
-        setSelectedVersion(null);
+        const picked = selectedVersionRef.current;
+        const followingLatest = picked === null || picked >= prevVerNum;
+        if (followingLatest) {
+          setSelectedVersion(null);
+        }
+        setStreamingDraft("");
         const ver = activeGroup?.current_version ?? 1;
-        if (ver >= 2) {
+        if (ver >= 2 && followingLatest) {
           setDocModeByTask((m) => ({ ...m, [gid]: "diff" }));
         }
         toast(`第 ${ver} 版方案已生成，请大家核对确认`, "success");
       } else if (stage === "error") {
+        setStreamingDraft("");
         toast(
-          activeGroup?.error_message || "AI 未能完成，请检查模型配置或重试",
+          activeGroup?.error_message ||
+            (canManageLlm
+              ? "AI 未能完成，请检查模型配置或重试"
+              : "AI 未能完成，请联系管理员检查模型连接，完成后在此重试"),
           "error",
         );
       } else if (
@@ -525,43 +665,201 @@ export default function AiTeamWorkspace({
         }
       }
     }
-    prevStageRef.current = gid && stage ? { groupId: gid, stage } : null;
+    prevStageRef.current =
+      gid && stage ? { groupId: gid, stage, version: curVersionNum } : null;
 
-    if (!gid || !isLiveStage) {
+    if (stage !== "planning" && stage !== "executing" && stage !== "checking") {
       setStreamingDraft("");
+    }
+  }, [
+    activeGroup?.group_id,
+    activeGroup?.pipeline_stage,
+    activeGroup?.current_version,
+    activeGroup?.error_message,
+    activeGroup?.name,
+    activeGroup?.approver_user_id,
+    activeGroup?.owner_user_id,
+    authUser?.id,
+    bundle?.current_user?.id,
+    bundle?.deliverable_versions,
+    canManageLlm,
+    toast,
+  ]);
+
+  // Board auto-refresh: poll lightweight /tasks summary every 3s when visible (chained after completion)
+  useEffect(() => {
+    if (
+      activeNav !== "tasks" ||
+      taskSubView !== "board" ||
+      typeof aiTeamApi.listTasks !== "function"
+    ) {
       return;
     }
-
-    if (stage === "planning" || stage === "executing" || stage === "checking") {
-      setStreamingDraft("");
-    }
-
-    let reconnectTimer: number | null = null;
     let disposed = false;
+    let inFlight = false;
+    let pendingFocusPoll = false;
+    let timer: number | null = null;
+    const reqTeamId = activeTeamId;
+    const reqArchived = showArchived;
 
-    const refreshTask = async () => {
+    const clearTimer = () => {
+      if (timer !== null) {
+        window.clearTimeout(timer);
+        timer = null;
+      }
+    };
+
+    const scheduleNext = () => {
+      clearTimer();
+      if (
+        disposed ||
+        (typeof document !== "undefined" &&
+          document.visibilityState !== "visible")
+      ) {
+        return;
+      }
+      timer = window.setTimeout(() => {
+        void pollOnce();
+      }, 3000);
+    };
+
+    const pollOnce = async () => {
+      if (disposed) return;
+      if (inFlight) {
+        pendingFocusPoll = true;
+        return;
+      }
+      if (
+        typeof document !== "undefined" &&
+        document.visibilityState !== "visible"
+      ) {
+        return;
+      }
+      clearTimer();
+      inFlight = true;
       try {
-        const detail = await aiTeamApi.taskDetail(gid, activeTeamId);
+        const res = await aiTeamApi.listTasks(
+          reqTeamId,
+          reqArchived || undefined,
+        );
         if (disposed) return;
+        if (
+          reqTeamId &&
+          res.active_team_id &&
+          res.active_team_id !== reqTeamId
+        ) {
+          return;
+        }
         setBundle((prev) =>
           prev
             ? {
                 ...prev,
-                group: detail.group,
-                group_messages: detail.group_messages,
-                group_citations: detail.group_citations,
-                stale_requirement_ids: detail.stale_requirement_ids,
-                deliverable_versions: detail.deliverable_versions,
-                team_experiences: detail.team_experiences,
-                human_requests: detail.human_requests ?? prev.human_requests,
-                tasks: prev.tasks.map((t) =>
-                  t.group_id === detail.group.group_id ? detail.group : t,
-                ),
+                current_user: res.current_user ?? prev.current_user,
+                active_team_id: res.active_team_id ?? prev.active_team_id,
+                teams: res.teams ?? prev.teams,
+                demo_mode: res.demo_mode ?? prev.demo_mode,
+                llm_config: res.llm_config ?? prev.llm_config,
+                tasks: res.tasks,
+                human_requests: res.human_requests ?? prev.human_requests,
+                pending_collaborations:
+                  res.pending_collaborations ?? prev.pending_collaborations,
               }
             : prev,
         );
       } catch {
+        // ignore transient poll failure
+      } finally {
+        inFlight = false;
+        if (pendingFocusPoll && !disposed) {
+          pendingFocusPoll = false;
+          void pollOnce();
+        } else {
+          scheduleNext();
+        }
+      }
+    };
+
+    const onVisibleOrFocus = () => {
+      if (
+        typeof document === "undefined" ||
+        document.visibilityState === "visible"
+      ) {
+        void pollOnce();
+      }
+    };
+
+    void pollOnce();
+    document.addEventListener("visibilitychange", onVisibleOrFocus);
+    window.addEventListener("focus", onVisibleOrFocus);
+
+    return () => {
+      disposed = true;
+      clearTimer();
+      document.removeEventListener("visibilitychange", onVisibleOrFocus);
+      window.removeEventListener("focus", onVisibleOrFocus);
+    };
+  }, [activeNav, taskSubView, activeTeamId, showArchived]);
+
+  // Persistent detail SSE stream across ALL stages (including awaiting_human collaborator sign-off & revisions)
+  useEffect(() => {
+    setStreamingDraft("");
+    const gid = activeGroupId;
+    if (activeNav !== "tasks" || taskSubView !== "detail" || !gid) {
+      return;
+    }
+
+    let reconnectTimer: number | null = null;
+    let disposed = false;
+    let refreshing = false;
+    let pendingRefresh = false;
+
+    const refreshTask = async () => {
+      if (disposed) return;
+      if (refreshing) {
+        pendingRefresh = true;
+        return;
+      }
+      refreshing = true;
+      try {
+        const detail = await aiTeamApi.taskDetail(gid, activeTeamId);
+        if (disposed) return;
+        setBundle((prev) => {
+          if (!prev) return prev;
+          if (prev.group && prev.group.group_id !== gid) return prev;
+          const otherReqs = (prev.human_requests ?? []).filter(
+            (r) => r.group_id !== detail.group.group_id,
+          );
+          const nextReqs =
+            detail.human_requests !== undefined
+              ? [...otherReqs, ...detail.human_requests]
+              : prev.human_requests;
+          const nextTasks = prev.tasks.some(
+            (t) => t.group_id === detail.group.group_id,
+          )
+            ? prev.tasks.map((t) =>
+                t.group_id === detail.group.group_id ? detail.group : t,
+              )
+            : [detail.group, ...prev.tasks];
+          return {
+            ...prev,
+            group: detail.group,
+            group_messages: detail.group_messages,
+            group_citations: detail.group_citations,
+            stale_requirement_ids: detail.stale_requirement_ids,
+            deliverable_versions: detail.deliverable_versions,
+            team_experiences: detail.team_experiences,
+            human_requests: nextReqs,
+            tasks: nextTasks,
+          };
+        });
+      } catch {
         // ignore transient refresh failure
+      } finally {
+        refreshing = false;
+        if (pendingRefresh && !disposed) {
+          pendingRefresh = false;
+          void refreshTask();
+        }
       }
     };
 
@@ -574,6 +872,7 @@ export default function AiTeamWorkspace({
         gid,
         {
           onEvent: (evt) => {
+            if (evt.group_id && evt.group_id !== gid) return;
             if (evt.type === "draft_delta") {
               if (typeof evt.delta === "string" && evt.delta) {
                 setStreamingDraft((prev) => prev + evt.delta);
@@ -592,27 +891,27 @@ export default function AiTeamWorkspace({
       );
     };
 
+    const onVisibleOrFocus = () => {
+      if (
+        typeof document === "undefined" ||
+        document.visibilityState === "visible"
+      ) {
+        void refreshTask();
+      }
+    };
+
     connectSse();
+    document.addEventListener("visibilitychange", onVisibleOrFocus);
+    window.addEventListener("focus", onVisibleOrFocus);
 
     return () => {
       disposed = true;
       unsub?.();
       if (reconnectTimer !== null) window.clearTimeout(reconnectTimer);
+      document.removeEventListener("visibilitychange", onVisibleOrFocus);
+      window.removeEventListener("focus", onVisibleOrFocus);
     };
-  }, [
-    activeGroup?.group_id,
-    activeGroup?.pipeline_stage,
-    activeGroup?.current_version,
-    activeGroup?.error_message,
-    activeGroup?.name,
-    activeGroup?.approver_user_id,
-    activeGroup?.owner_user_id,
-    activeTeamId,
-    authUser?.id,
-    bundle?.current_user?.id,
-    bundle?.deliverable_versions,
-    toast,
-  ]);
+  }, [activeNav, taskSubView, activeGroupId, activeTeamId]);
 
   const tasks = useMemo(() => bundle?.tasks ?? [], [bundle?.tasks]);
   useEffect(() => {
@@ -1406,26 +1705,32 @@ export default function AiTeamWorkspace({
             <button
               type="button"
               className={styles.stageBtn}
+              aria-label="AI 分工"
               onClick={() => setRolesDrawerOpen(true)}
             >
               <Sparkles size={14} />
               <span className={styles.hideOnNarrow}>AI 分工</span>
             </button>
 
-            <button
-              type="button"
-              className={styles.stageBtn}
-              onClick={() =>
-                standalone ? onOpenBotSettings() : setLlmModalOpen(true)
-              }
-            >
-              <Cpu size={14} />
-              <span className={styles.hideOnNarrow}>
-                {bundle?.llm_config?.enabled && bundle.llm_config.has_api_key
-                  ? bundle.llm_config.model
-                  : "连接模型"}
-              </span>
-            </button>
+            {canManageLlm && (
+              <button
+                type="button"
+                className={styles.stageBtn}
+                aria-label={
+                  bundle?.llm_config?.enabled && bundle.llm_config.has_api_key
+                    ? `模型连接：${bundle.llm_config.model}`
+                    : "连接模型"
+                }
+                onClick={() => setLlmModalOpen(true)}
+              >
+                <Cpu size={14} />
+                <span className={styles.hideOnNarrow}>
+                  {bundle?.llm_config?.enabled && bundle.llm_config.has_api_key
+                    ? bundle.llm_config.model
+                    : "连接模型"}
+                </span>
+              </button>
+            )}
 
             <span className={styles.stageDivider} aria-hidden="true" />
 
@@ -1441,7 +1746,7 @@ export default function AiTeamWorkspace({
               新建任务
             </Button>
 
-            {bundle?.demo_mode && (
+            {bundle?.demo_mode && canManageLlm && (
               <Popconfirm
                 title="确认恢复初始示例数据？"
                 description="将重置示例任务与团队要求（模型连接配置保留）。"
@@ -1506,6 +1811,7 @@ export default function AiTeamWorkspace({
               requirements={bundle?.project_requirements ?? []}
               experiences={bundle?.team_experiences ?? []}
               boardStatusFilter={boardStatusFilter}
+              canManageLlm={canManageLlm}
               showArchived={showArchived}
               searchQuery={searchQuery}
               onToggleShowArchived={(next) => {
@@ -1526,146 +1832,211 @@ export default function AiTeamWorkspace({
             />
           )}
 
-          {activeNav === "tasks" && taskSubView === "detail" && (
-            <>
-              <TaskDetailMiddle
-                loading={loading}
-                currentUserId={currentUserId}
-                currentUserDisplayName={currentUserName}
-                users={users}
-                activeGroup={activeGroup}
-                activeRoles={activeRoles}
-                curVer={curVer}
-                canChannels={canChannels}
-                rightCollapsed={rightCollapsed}
-                messages={bundle?.group_messages ?? []}
-                groupCitations={groupCitations}
-                requirements={bundle?.project_requirements ?? []}
-                staleReqIds={staleReqIds}
-                humanRequests={humanRequests}
-                composerText={composerText}
-                pendingAttach={pendingAttach}
-                sendingMsg={sendingMsg}
-                countdownLeft={countdownLeft}
-                onBackToBoard={() => setTaskSubView("board")}
-                onExpandRightPanel={() => toggleRightCollapsed(false)}
-                onRenameTask={handleRenameTask}
-                onOpenTransferApprover={() => setTransferApproverOpen(true)}
-                onArchiveToggle={handleArchiveToggle}
-                onDeleteTask={handleDeleteTask}
-                onOpenTaskDrawer={setTaskDrawer}
-                onInviteCollaborator={handleInviteCollaborator}
-                onRemoveCollaborator={handleRemoveCollaborator}
-                onDetachRequirement={(reqId) =>
-                  handleManageReqRef("detach", reqId)
-                }
-                onSyncStaleRequirement={handleSyncStaleRequirement}
-                onResolveConflict={handleResolveConflict}
-                onReplyHumanRequest={handleReplyHumanRequest}
-                onCreateHumanRequest={handleCreateHumanRequest}
-                onRetryTask={handleRetryTask}
-                onOpenLlmConfig={() => setLlmModalOpen(true)}
-                onStartExecNow={handleStartExecNow}
-                onCancelExecCountdown={() => handleCancelExecCountdown()}
-                onEmergencyStopExec={handleEmergencyStopExec}
-                onRollbackExec={handleRollbackExec}
-                onOpenCiteDrawer={setCiteDrawerMsgPk}
-                onOpenCitePicker={() => setCitePickerOpen(true)}
-                onUpdateComposerText={updateComposerText}
-                onSetPendingAttach={setPendingAttach}
-                onSendMessage={(text) => void handleSendTaskMessage(text)}
-                onOpenNewTask={() => {
-                  setNewTaskPrefill(null);
-                  setNewTaskOpen(true);
-                }}
-              />
+          {activeNav === "tasks" &&
+            taskSubView === "detail" &&
+            urlTaskError && (
+              <section className={styles.widePane}>
+                <div
+                  style={{ padding: 32, maxWidth: 520, margin: "40px auto" }}
+                >
+                  <div className={styles.emptyBox}>
+                    <div
+                      style={{
+                        fontSize: 15,
+                        fontWeight: 700,
+                        color: "var(--text-primary)",
+                        marginBottom: 8,
+                      }}
+                    >
+                      无法打开该任务
+                    </div>
+                    <div
+                      style={{
+                        fontSize: 13,
+                        color: "var(--text-secondary)",
+                        marginBottom: 16,
+                      }}
+                    >
+                      {urlTaskError}
+                    </div>
+                    <Button
+                      type="primary"
+                      onClick={() => {
+                        setUrlTaskError(null);
+                        setSelectedGroupId(null);
+                        setTaskSubView("board");
+                        onChangeNav("tasks");
+                      }}
+                    >
+                      返回团队任务看板
+                    </Button>
+                  </div>
+                </div>
+              </section>
+            )}
 
-              <AnimatePresence>
-                {narrowViewport && !rightCollapsed && (
-                  <motion.div
-                    key="mobile-right-backdrop"
-                    initial={{ opacity: 0 }}
-                    animate={{ opacity: 1 }}
-                    exit={{ opacity: 0 }}
-                    transition={{ duration: 0.18 }}
-                    className={styles.mobileRightBackdrop}
-                    onClick={() => toggleRightCollapsed(true)}
-                  />
-                )}
-              </AnimatePresence>
+          {activeNav === "tasks" &&
+            taskSubView === "detail" &&
+            !urlTaskError &&
+            switchingTask && (
+              <section className={styles.widePane}>
+                <div
+                  style={{ padding: 32, maxWidth: 520, margin: "40px auto" }}
+                >
+                  <div className={styles.emptyBox}>正在加载目标任务详情…</div>
+                </div>
+              </section>
+            )}
 
-              <DeliverableRightPanel
-                currentUserId={currentUserId}
-                currentUserDisplayName={currentUserName}
-                currentUserRoleTitle={currentUserRoleTitle}
-                activeGroup={activeGroup}
-                activeRoles={activeRoles}
-                versions={versions}
-                curVer={curVer}
-                prevVer={prevVer}
-                isLatestVersion={isLatestVersion}
-                isTaskApprover={isTaskApprover}
-                rightCollapsed={rightCollapsed}
-                docMode={activeDocMode}
-                onlyChanges={activeOnlyChanges}
-                resizing={resizing}
-                approving={approvingTask}
-                streamingDraft={streamingDraft}
-                countdownLeft={countdownLeft}
-                groupCitations={groupCitations}
-                staleReqSet={staleReqSet}
-                humanRequests={humanRequests}
-                onToggleRightCollapsed={toggleRightCollapsed}
-                onSelectVersion={(v) => {
-                  setSelectedVersion(v);
-                  if (activeGroupId && v) {
+          {activeNav === "tasks" &&
+            taskSubView === "detail" &&
+            !urlTaskError &&
+            !switchingTask && (
+              <>
+                <TaskDetailMiddle
+                  loading={loading}
+                  currentUserId={currentUserId}
+                  currentUserDisplayName={currentUserName}
+                  users={users}
+                  activeGroup={activeGroup}
+                  activeRoles={activeRoles}
+                  curVer={curVer}
+                  canChannels={canChannels}
+                  canManageLlm={canManageLlm}
+                  rightCollapsed={rightCollapsed}
+                  messages={bundle?.group_messages ?? []}
+                  groupCitations={groupCitations}
+                  requirements={bundle?.project_requirements ?? []}
+                  staleReqIds={staleReqIds}
+                  humanRequests={humanRequests}
+                  composerText={composerText}
+                  pendingAttach={pendingAttach}
+                  sendingMsg={sendingMsg}
+                  countdownLeft={countdownLeft}
+                  onBackToBoard={() => {
+                    setUrlTaskError(null);
+                    setSelectedGroupId(null);
+                    setTaskSubView("board");
+                    onChangeNav("tasks");
+                  }}
+                  onExpandRightPanel={() => toggleRightCollapsed(false)}
+                  onRenameTask={handleRenameTask}
+                  onOpenTransferApprover={() => setTransferApproverOpen(true)}
+                  onArchiveToggle={handleArchiveToggle}
+                  onDeleteTask={handleDeleteTask}
+                  onOpenTaskDrawer={setTaskDrawer}
+                  onInviteCollaborator={handleInviteCollaborator}
+                  onRemoveCollaborator={handleRemoveCollaborator}
+                  onDetachRequirement={(reqId) =>
+                    handleManageReqRef("detach", reqId)
+                  }
+                  onSyncStaleRequirement={handleSyncStaleRequirement}
+                  onResolveConflict={handleResolveConflict}
+                  onReplyHumanRequest={handleReplyHumanRequest}
+                  onCreateHumanRequest={handleCreateHumanRequest}
+                  onRetryTask={handleRetryTask}
+                  onOpenLlmConfig={() => setLlmModalOpen(true)}
+                  onStartExecNow={handleStartExecNow}
+                  onCancelExecCountdown={() => handleCancelExecCountdown()}
+                  onEmergencyStopExec={handleEmergencyStopExec}
+                  onRollbackExec={handleRollbackExec}
+                  onOpenCiteDrawer={setCiteDrawerMsgPk}
+                  onOpenCitePicker={() => setCitePickerOpen(true)}
+                  onUpdateComposerText={updateComposerText}
+                  onSetPendingAttach={setPendingAttach}
+                  onSendMessage={(text) => void handleSendTaskMessage(text)}
+                  onOpenNewTask={() => {
+                    setNewTaskPrefill(null);
+                    setNewTaskOpen(true);
+                  }}
+                />
+
+                <AnimatePresence>
+                  {narrowViewport && !rightCollapsed && (
+                    <motion.div
+                      key="mobile-right-backdrop"
+                      initial={{ opacity: 0 }}
+                      animate={{ opacity: 1 }}
+                      exit={{ opacity: 0 }}
+                      transition={{ duration: 0.18 }}
+                      className={styles.mobileRightBackdrop}
+                      onClick={() => toggleRightCollapsed(true)}
+                    />
+                  )}
+                </AnimatePresence>
+
+                <DeliverableRightPanel
+                  currentUserId={currentUserId}
+                  currentUserDisplayName={currentUserName}
+                  currentUserRoleTitle={currentUserRoleTitle}
+                  activeGroup={activeGroup}
+                  activeRoles={activeRoles}
+                  versions={versions}
+                  curVer={curVer}
+                  prevVer={prevVer}
+                  isLatestVersion={isLatestVersion}
+                  isTaskApprover={isTaskApprover}
+                  rightCollapsed={rightCollapsed}
+                  docMode={activeDocMode}
+                  onlyChanges={activeOnlyChanges}
+                  resizing={resizing}
+                  approving={approvingTask}
+                  streamingDraft={streamingDraft}
+                  countdownLeft={countdownLeft}
+                  groupCitations={groupCitations}
+                  staleReqSet={staleReqSet}
+                  humanRequests={humanRequests}
+                  onToggleRightCollapsed={toggleRightCollapsed}
+                  onSelectVersion={(v) => {
+                    setSelectedVersion(v);
+                    if (activeGroupId && v) {
+                      setDocModeByTask((prev) => ({
+                        ...prev,
+                        [activeGroupId]: v >= 2 ? "diff" : "doc",
+                      }));
+                    }
+                  }}
+                  onChangeDocMode={(mode) => {
+                    if (!activeGroupId) return;
                     setDocModeByTask((prev) => ({
                       ...prev,
-                      [activeGroupId]: v >= 2 ? "diff" : "doc",
+                      [activeGroupId]: mode,
                     }));
+                  }}
+                  onToggleOnlyChanges={() => {
+                    if (!activeGroupId) return;
+                    setOnlyChangesByTask((prev) => ({
+                      ...prev,
+                      [activeGroupId]: !prev[activeGroupId],
+                    }));
+                  }}
+                  onSetResizing={setResizing}
+                  onResetWidth={() => {
+                    setRightWidth(null);
+                    try {
+                      localStorage.removeItem(RIGHT_PANEL_STORAGE_KEYS.width);
+                    } catch {
+                      // ignore
+                    }
+                    toast("已恢复默认宽度", "info");
+                  }}
+                  onOpenManualEdit={() => setManualEditOpen(true)}
+                  onOpenCiteDrawer={setCiteDrawerMsgPk}
+                  onSubmitRevision={handleSubmitRevision}
+                  onConfirmCollaborator={() =>
+                    activeGroup
+                      ? handleQuickConfirmCollaborator(activeGroup.group_id)
+                      : Promise.resolve()
                   }
-                }}
-                onChangeDocMode={(mode) => {
-                  if (!activeGroupId) return;
-                  setDocModeByTask((prev) => ({
-                    ...prev,
-                    [activeGroupId]: mode,
-                  }));
-                }}
-                onToggleOnlyChanges={() => {
-                  if (!activeGroupId) return;
-                  setOnlyChangesByTask((prev) => ({
-                    ...prev,
-                    [activeGroupId]: !prev[activeGroupId],
-                  }));
-                }}
-                onSetResizing={setResizing}
-                onResetWidth={() => {
-                  setRightWidth(null);
-                  try {
-                    localStorage.removeItem(RIGHT_PANEL_STORAGE_KEYS.width);
-                  } catch {
-                    // ignore
-                  }
-                  toast("已恢复默认宽度", "info");
-                }}
-                onOpenManualEdit={() => setManualEditOpen(true)}
-                onOpenCiteDrawer={setCiteDrawerMsgPk}
-                onSubmitRevision={handleSubmitRevision}
-                onConfirmCollaborator={() =>
-                  activeGroup
-                    ? handleQuickConfirmCollaborator(activeGroup.group_id)
-                    : Promise.resolve()
-                }
-                onRequestApprove={() => setApproveModalOpen(true)}
-                onStartExecNow={handleStartExecNow}
-                onCancelExecCountdown={() => handleCancelExecCountdown()}
-                onEmergencyStopExec={handleEmergencyStopExec}
-                onRollbackExec={handleRollbackExec}
-                toast={toast}
-              />
-            </>
-          )}
+                  onRequestApprove={() => setApproveModalOpen(true)}
+                  onStartExecNow={handleStartExecNow}
+                  onCancelExecCountdown={() => handleCancelExecCountdown()}
+                  onEmergencyStopExec={handleEmergencyStopExec}
+                  onRollbackExec={handleRollbackExec}
+                  toast={toast}
+                />
+              </>
+            )}
 
           {activeNav === "chatRoom" && (
             <section className={styles.widePane}>
@@ -1765,7 +2136,15 @@ export default function AiTeamWorkspace({
           teams={bundle?.teams ?? []}
           members={users}
           activeTeamId={activeTeamId ?? bundle?.active_team_id ?? null}
-          onSelectTeam={(tid) => setActiveTeamId(tid)}
+          onSelectTeam={(tid) => {
+            setUrlTaskError(null);
+            setSelectedGroupId(null);
+            setTaskSubView("board");
+            setActiveTeamId(tid);
+            if (urlGroupId) {
+              onChangeNav("tasks");
+            }
+          }}
           onChanged={() => {
             void loadBundle(null, activeTeamId);
             onRefreshNativeWorkspace();
@@ -1795,15 +2174,14 @@ export default function AiTeamWorkspace({
           activeTeamId={activeTeamId ?? bundle?.active_team_id ?? null}
           prefill={newTaskPrefill}
           onCreated={(res) => {
-            setBundle(res);
             if (res.group?.group_id) {
-              setSelectedGroupId(res.group.group_id);
-              onSelectTaskUrl?.(res.group.group_id);
+              openTaskDetail(res.group.group_id, res);
+              toggleRightCollapsed(false);
+            } else {
+              setBundle(res);
+              onChangeNav("tasks");
+              setTaskSubView("board");
             }
-            onChangeNav("tasks");
-            setTaskSubView("detail");
-            toggleRightCollapsed(false);
-            setSelectedVersion(null);
           }}
           toast={toast}
         />
@@ -1890,8 +2268,9 @@ export default function AiTeamWorkspace({
         />
 
         <LlmConfigModal
-          open={llmModalOpen}
+          open={llmModalOpen && canManageLlm}
           config={bundle?.llm_config ?? null}
+          canEdit={canManageLlm}
           onClose={() => setLlmModalOpen(false)}
           onSaved={() => void loadBundle()}
           toast={toast}

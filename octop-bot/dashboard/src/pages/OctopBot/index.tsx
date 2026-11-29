@@ -1163,6 +1163,7 @@ export default function OctopBotPage() {
         onChangeNav={handleChangeNav}
         urlGroupId={selectedGroup ? undefined : groupId}
         onSelectTaskUrl={(gid) => {
+          setNavTab("tasks");
           navigate(BASE + "/groups/" + encodeURIComponent(gid), {
             replace: true,
           });

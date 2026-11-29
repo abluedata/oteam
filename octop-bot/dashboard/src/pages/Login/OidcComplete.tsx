@@ -1,4 +1,7 @@
-import { loginDestination } from "../../utils/botClientRoute";
+import {
+  loginDestination,
+  sanitizeInternalRedirect,
+} from "../../utils/botClientRoute";
 import { useEffect, useRef, useState } from "react";
 import { Button, Result, Spin } from "antd";
 import { message } from "@/utils/antdMessage";
@@ -19,17 +22,7 @@ const DEFAULT_REDIRECT = "/chat";
 
 /** Return an internal destination, never an absolute or protocol-relative URL. */
 export function safeRedirect(path: string | null): string {
-  if (
-    !path ||
-    !path.startsWith("/") ||
-    path.startsWith("//") ||
-    path.includes("\\") ||
-    path.includes("://") ||
-    path.startsWith("http:")
-  ) {
-    return DEFAULT_REDIRECT;
-  }
-  return path;
+  return sanitizeInternalRedirect(path, DEFAULT_REDIRECT);
 }
 
 /** Prefer URL fragment (not sent to servers); fall back to query for old links. */

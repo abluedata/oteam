@@ -83,6 +83,17 @@ def test_admin_endpoints_reject_non_admin_with_403(
     )
     assert res_put.status_code == 403
 
+    res_test = client.post(
+        "/api/octop-bot/ai-team/llm-config/test",
+        json={
+            "provider_name": "Test",
+            "base_url": "https://api.example.com/v1",
+            "model": "m1",
+            "enabled": True,
+        },
+    )
+    assert res_test.status_code == 403
+
     res_seed = client.post("/api/octop-bot/ai-team/seed-demo")
     assert res_seed.status_code == 403
 
@@ -395,3 +406,119 @@ def test_v031_members_handoff_requests_and_private_rule_promotion(ai_team_api_en
     ctx["state"]["current"] = external
     assert client.get(task_url).status_code == 403
     assert client.get(f"{root}/overview").json()["human_requests"] == []
+
+
+def test_archived_task_requests_hidden_from_board_and_explicit_detail_no_fallback(
+    ai_team_api_env: tuple[TestClient, dict, SqlitePool],
+) -> None:
+    client, ctx, _ = ai_team_api_env
+    root = "/api/octop-bot/ai-team"
+    admin, member = ctx["admin"], ctx["member"]
+    ctx["state"]["current"] = admin
+
+    created = client.post(
+        f"{root}/tasks",
+        json={"name": "归档待办测试任务", "goal": "验证归档任务不污染看板待办"},
+    )
+    assert created.status_code == 200
+    gid = created.json()["group"]["group_id"]
+    assert client.portal is not None
+    client.portal.call(ai_team.drain_background_tasks)
+
+    req_res = client.post(
+        f"{root}/human-requests",
+        json={"group_id": gid, "target_user_id": member.id, "question": "归档前待确认问题"},
+    )
+    assert req_res.status_code == 200
+    req_id = req_res.json()["request_id"]
+
+    # Before archiving, member sees the pending request on /tasks board
+    ctx["state"]["current"] = member
+    before_tasks = client.get(f"{root}/tasks").json()
+    assert any(r["request_id"] == req_id for r in before_tasks["human_requests"])
+
+    # Archive the task
+    ctx["state"]["current"] = admin
+    assert client.post(f"{root}/tasks/{gid}/archive", json={"archived": True}).status_code == 200
+
+    # After archiving, /tasks board excludes archived task's human_request
+    ctx["state"]["current"] = member
+    after_tasks = client.get(f"{root}/tasks").json()
+    assert not any(r["request_id"] == req_id for r in after_tasks["human_requests"])
+
+    # Explicit overview?group_id=<archived> returns that exact archived task instead of tasks[0]
+    ov_archived = client.get(f"{root}/overview?group_id={gid}").json()
+    assert ov_archived["group"] is not None
+    assert ov_archived["group"]["group_id"] == gid
+    assert any(r["request_id"] == req_id for r in ov_archived["human_requests"])
+
+    # Explicit overview?group_id=nonexistent returns group=None instead of falling back to tasks[0]
+    ov_missing = client.get(f"{root}/overview?group_id=no_such_group_999").json()
+    assert ov_missing["group"] is None
+
+
+def test_sse_stream_stops_after_team_membership_revoked(
+    ai_team_api_env: tuple[TestClient, dict, SqlitePool],
+) -> None:
+    import asyncio
+
+    from octop.infra.bot_groups.ai_team_domain import task_event_hub
+
+    client, ctx, pool = ai_team_api_env
+    root = "/api/octop-bot/ai-team"
+    admin, member = ctx["admin"], ctx["member"]
+    ctx["state"]["current"] = admin
+
+    created = client.post(
+        f"{root}/tasks",
+        json={"name": "SSE 撤权隔离测试", "goal": "验证被移出团队后不再收到后续事件"},
+    )
+    assert created.status_code == 200
+    gid = created.json()["group"]["group_id"]
+    assert client.portal is not None
+    client.portal.call(ai_team.drain_background_tasks)
+
+    ctx["state"]["current"] = member
+
+    async def _run_sse_revocation() -> list[dict[str, object]]:
+        class _FakeReq:
+            async def is_disconnected(self) -> bool:
+                return False
+
+        resp = await bot_ai_team.task_events(
+            group_id=gid,
+            request=_FakeReq(),  # type: ignore[arg-type]
+            team_id=None,
+            once=False,
+            user=member,
+            server=SimpleNamespace(services=SimpleNamespace(db=pool)),
+        )
+        received: list[dict[str, object]] = []
+
+        async def _consume() -> None:
+            async for chunk in resp.body_iterator:
+                text = (
+                    chunk.decode("utf-8") if isinstance(chunk, (bytes, bytearray)) else str(chunk)
+                )
+                for line in text.splitlines():
+                    if line.startswith("data:"):
+                        received.append(json.loads(line[5:].strip()))
+
+        consumer = asyncio.create_task(_consume())
+        for _ in range(50):
+            if received:
+                break
+            await asyncio.sleep(0.02)
+        assert len(received) == 1 and received[0]["type"] == "snapshot"
+
+        # Revoke member's team membership while SSE is still open
+        with pool.transaction() as conn:
+            conn.execute("DELETE FROM user_group_member WHERE user_id = ?", (member.id,))
+
+        # Publish a sensitive event; stream must close without delivering it
+        task_event_hub.publish(gid, {"type": "collaborators_updated", "secret": "should-not-leak"})
+        await asyncio.wait_for(consumer, timeout=3.0)
+        return received
+
+    events = asyncio.run(_run_sse_revocation())
+    assert [e["type"] for e in events] == ["snapshot"]
