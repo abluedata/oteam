@@ -20,6 +20,8 @@ import {
   Paperclip,
   Plus,
   Sparkles,
+  Trash2,
+  UserPlus,
   Users,
 } from "lucide-react";
 import {
@@ -37,6 +39,7 @@ import {
 import { invitesApi, localInviteUrl } from "../../api/modules/invites";
 import { octopAgentsApi } from "../../api/modules/octopAgents";
 import { userGroupsApi } from "../../api/modules/userGroups";
+import { request } from "../../api/request";
 import { useAgent } from "../../context/AgentContext";
 import { useCurrentUser } from "../../hooks/useCurrentUser";
 import { isBotOnlyDesktop } from "../../utils/desktopBridge";
@@ -93,6 +96,48 @@ export function TeamManagementModal({
     Record<number, { roleTitle: string; responsibility: string }>
   >({});
   const [savingDuties, setSavingDuties] = useState(false);
+  const [allUsers, setAllUsers] = useState<
+    Array<{
+      id: number;
+      username: string;
+      display_name?: string | null;
+      disabled?: boolean;
+    }>
+  >([]);
+  const [selectedAddUserId, setSelectedAddUserId] = useState<
+    number | undefined
+  >(undefined);
+  const [addingMember, setAddingMember] = useState(false);
+  const [removingUserId, setRemovingUserId] = useState<number | null>(null);
+  const [showCreateUserForm, setShowCreateUserForm] = useState(false);
+  const [newUsername, setNewUsername] = useState("");
+  const [newDisplayName, setNewDisplayName] = useState("");
+  const [newPassword, setNewPassword] = useState("");
+  const [creatingUser, setCreatingUser] = useState(false);
+
+  const currentTeamId = activeTeamId || teams[0]?.team_id || "";
+
+  useEffect(() => {
+    if (!open || !canInvite || !canManageGroups) return;
+    let cancelled = false;
+    request<
+      Array<{
+        id: number;
+        username: string;
+        display_name?: string | null;
+        disabled?: boolean;
+      }>
+    >("/users")
+      .then((rows) => {
+        if (!cancelled) setAllUsers(Array.isArray(rows) ? rows : []);
+      })
+      .catch(() => {
+        if (!cancelled) setAllUsers([]);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [open, canInvite, canManageGroups]);
 
   useEffect(() => {
     if (activeTeamId) setInviteTeamId(activeTeamId);
@@ -189,6 +234,96 @@ export function TeamManagementModal({
     }
   };
 
+  const handleAddExistingMember = async () => {
+    if (!currentTeamId || !selectedAddUserId) return;
+    setAddingMember(true);
+    try {
+      const existing = await userGroupsApi.members(currentTeamId);
+      const nextIds = Array.from(
+        new Set([...(existing.user_ids || []), selectedAddUserId]),
+      );
+      await userGroupsApi.replaceMembers(currentTeamId, nextIds);
+      setSelectedAddUserId(undefined);
+      toast("已将成员加入当前团队", "success");
+      onChanged();
+    } catch (err) {
+      toast(err instanceof Error ? err.message : "添加成员失败", "error");
+    } finally {
+      setAddingMember(false);
+    }
+  };
+
+  const handleCreateAndAddMember = async () => {
+    if (!currentTeamId) return;
+    const uname = newUsername.trim();
+    if (!uname) {
+      toast("请输入用户名", "warn");
+      return;
+    }
+    if (!newPassword) {
+      toast("请输入初始密码（至少8位，含字母和数字）", "warn");
+      return;
+    }
+    setCreatingUser(true);
+    try {
+      const created = await request<{
+        id: number;
+        username: string;
+        display_name?: string | null;
+      }>("/users", {
+        method: "POST",
+        body: JSON.stringify({
+          username: uname,
+          display_name: newDisplayName.trim() || null,
+          password: newPassword,
+          role: "user",
+        }),
+      });
+      const existing = await userGroupsApi.members(currentTeamId);
+      const nextIds = Array.from(
+        new Set([...(existing.user_ids || []), created.id]),
+      );
+      await userGroupsApi.replaceMembers(currentTeamId, nextIds);
+      setAllUsers((prev) => [
+        ...prev,
+        {
+          id: created.id,
+          username: created.username,
+          display_name: created.display_name,
+        },
+      ]);
+      setNewUsername("");
+      setNewDisplayName("");
+      setNewPassword("");
+      setShowCreateUserForm(false);
+      toast(
+        `已创建账号「${created.display_name || created.username}」并加入当前团队`,
+        "success",
+      );
+      onChanged();
+    } catch (err) {
+      toast(err instanceof Error ? err.message : "创建账号失败", "error");
+    } finally {
+      setCreatingUser(false);
+    }
+  };
+
+  const handleRemoveMember = async (memberId: number, label: string) => {
+    if (!currentTeamId) return;
+    setRemovingUserId(memberId);
+    try {
+      const existing = await userGroupsApi.members(currentTeamId);
+      const nextIds = (existing.user_ids || []).filter((id) => id !== memberId);
+      await userGroupsApi.replaceMembers(currentTeamId, nextIds);
+      toast(`已将「${label}」移出当前团队`, "success");
+      onChanged();
+    } catch (err) {
+      toast(err instanceof Error ? err.message : "移出成员失败", "error");
+    } finally {
+      setRemovingUserId(null);
+    }
+  };
+
   return (
     <Modal
       open={open}
@@ -259,84 +394,206 @@ export function TeamManagementModal({
           )}
         </div>
 
-        {members.length > 0 && (activeTeamId || teams[0]?.team_id) && (
-          <div
-            style={{
-              padding: 12,
-              borderRadius: 12,
-              border: "1px solid var(--fn-border-primary, #e5e7eb)",
-            }}
-          >
+        {(members.length > 0 || (canManageGroups && canInvite)) &&
+          currentTeamId && (
             <div
               style={{
-                display: "flex",
-                alignItems: "center",
-                justifyContent: "space-between",
-                marginBottom: 8,
+                padding: 12,
+                borderRadius: 12,
+                border: "1px solid var(--fn-border-primary, #e5e7eb)",
               }}
             >
-              <span style={{ fontSize: 13, fontWeight: 600 }}>
-                真人成员职责分工（AI 据此自动拉对人一起确认）
-              </span>
-              <Button
-                size="small"
-                type="primary"
-                loading={savingDuties}
-                onClick={() => void handleSaveDuties()}
+              <div
+                style={{
+                  display: "flex",
+                  alignItems: "center",
+                  justifyContent: "space-between",
+                  marginBottom: 8,
+                }}
               >
-                保存分工
-              </Button>
-            </div>
-            <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
-              {members.map((mb) => {
-                const draft = dutyDrafts[mb.id] || {
-                  roleTitle: mb.role_title || mb.job_title || "",
-                  responsibility: mb.responsibility || "",
-                };
-                return (
-                  <div
-                    key={mb.id}
-                    style={{
-                      display: "grid",
-                      gridTemplateColumns: "150px 1fr",
-                      gap: 8,
-                      padding: 8,
-                      borderRadius: 10,
-                      background: "var(--fn-bg-secondary, #f7f8fa)",
-                    }}
+                <span style={{ fontSize: 13, fontWeight: 600 }}>
+                  真人成员职责分工（AI 据此自动拉对人一起确认）
+                </span>
+                {members.length > 0 && (
+                  <Button
+                    size="small"
+                    type="primary"
+                    loading={savingDuties}
+                    onClick={() => void handleSaveDuties()}
                   >
-                    <Input
+                    保存分工
+                  </Button>
+                )}
+              </div>
+              <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
+                {members.map((mb) => {
+                  const draft = dutyDrafts[mb.id] || {
+                    roleTitle: mb.role_title || mb.job_title || "",
+                    responsibility: mb.responsibility || "",
+                  };
+                  const displayLabel = mb.display_name || mb.username;
+                  return (
+                    <div
+                      key={mb.id}
+                      style={{
+                        display: "grid",
+                        gridTemplateColumns:
+                          canManageGroups && mb.id !== user?.id
+                            ? "150px 1fr auto"
+                            : "150px 1fr",
+                        gap: 8,
+                        padding: 8,
+                        borderRadius: 10,
+                        background: "var(--fn-bg-secondary, #f7f8fa)",
+                        alignItems: "center",
+                      }}
+                    >
+                      <Input
+                        size="small"
+                        addonBefore={displayLabel}
+                        placeholder="岗位头衔"
+                        value={draft.roleTitle}
+                        onChange={(e) =>
+                          setDutyDrafts((prev) => ({
+                            ...prev,
+                            [mb.id]: { ...draft, roleTitle: e.target.value },
+                          }))
+                        }
+                      />
+                      <Input
+                        size="small"
+                        placeholder="负责范围，如：负责接口说明、数据账本与高并发处理"
+                        value={draft.responsibility}
+                        onChange={(e) =>
+                          setDutyDrafts((prev) => ({
+                            ...prev,
+                            [mb.id]: {
+                              ...draft,
+                              responsibility: e.target.value,
+                            },
+                          }))
+                        }
+                      />
+                      {canManageGroups && mb.id !== user?.id && (
+                        <Popconfirm
+                          title={`确定将「${displayLabel}」移出当前团队？`}
+                          okText="移出"
+                          cancelText="取消"
+                          onConfirm={() =>
+                            void handleRemoveMember(mb.id, displayLabel)
+                          }
+                        >
+                          <Button
+                            size="small"
+                            type="text"
+                            danger
+                            icon={<Trash2 size={13} />}
+                            loading={removingUserId === mb.id}
+                            title="移出当前团队"
+                          />
+                        </Popconfirm>
+                      )}
+                    </div>
+                  );
+                })}
+              </div>
+
+              {canManageGroups && canInvite && (
+                <div
+                  style={{
+                    marginTop: 10,
+                    paddingTop: 10,
+                    borderTop: "1px dashed var(--fn-border-primary, #e5e7eb)",
+                    display: "flex",
+                    flexDirection: "column",
+                    gap: 8,
+                  }}
+                >
+                  <div style={{ display: "flex", gap: 8, alignItems: "center" }}>
+                    <Select
                       size="small"
-                      addonBefore={mb.display_name || mb.username}
-                      placeholder="岗位头衔"
-                      value={draft.roleTitle}
-                      onChange={(e) =>
-                        setDutyDrafts((prev) => ({
-                          ...prev,
-                          [mb.id]: { ...draft, roleTitle: e.target.value },
-                        }))
-                      }
+                      showSearch
+                      allowClear
+                      style={{ flex: 1 }}
+                      placeholder="选择已有账号手动加入当前团队"
+                      optionFilterProp="label"
+                      value={selectedAddUserId}
+                      onChange={(v) => setSelectedAddUserId(v)}
+                      options={allUsers
+                        .filter(
+                          (u) =>
+                            !u.disabled &&
+                            !members.some((m) => m.id === u.id),
+                        )
+                        .map((u) => ({
+                          value: u.id,
+                          label: u.display_name
+                            ? `${u.display_name} (${u.username})`
+                            : u.username,
+                        }))}
                     />
-                    <Input
+                    <Button
                       size="small"
-                      placeholder="负责范围，如：负责接口说明、数据账本与高并发处理"
-                      value={draft.responsibility}
-                      onChange={(e) =>
-                        setDutyDrafts((prev) => ({
-                          ...prev,
-                          [mb.id]: {
-                            ...draft,
-                            responsibility: e.target.value,
-                          },
-                        }))
-                      }
-                    />
+                      icon={<UserPlus size={13} />}
+                      disabled={!selectedAddUserId}
+                      loading={addingMember}
+                      onClick={() => void handleAddExistingMember()}
+                    >
+                      加入团队
+                    </Button>
+                    <Button
+                      size="small"
+                      type="link"
+                      onClick={() => setShowCreateUserForm((v) => !v)}
+                    >
+                      {showCreateUserForm ? "收起新建" : "+ 新建账号"}
+                    </Button>
                   </div>
-                );
-              })}
+
+                  {showCreateUserForm && (
+                    <div
+                      style={{
+                        display: "grid",
+                        gridTemplateColumns: "1fr 1fr 1fr auto",
+                        gap: 6,
+                        padding: 8,
+                        borderRadius: 8,
+                        background: "var(--fn-bg-secondary, #f7f8fa)",
+                        alignItems: "center",
+                      }}
+                    >
+                      <Input
+                        size="small"
+                        placeholder="用户名（必填）"
+                        value={newUsername}
+                        onChange={(e) => setNewUsername(e.target.value)}
+                      />
+                      <Input
+                        size="small"
+                        placeholder="姓名/显示名（可选）"
+                        value={newDisplayName}
+                        onChange={(e) => setNewDisplayName(e.target.value)}
+                      />
+                      <Input.Password
+                        size="small"
+                        placeholder="初始密码（≥8位含字母数字）"
+                        value={newPassword}
+                        onChange={(e) => setNewPassword(e.target.value)}
+                      />
+                      <Button
+                        size="small"
+                        type="primary"
+                        loading={creatingUser}
+                        onClick={() => void handleCreateAndAddMember()}
+                      >
+                        创建并加入
+                      </Button>
+                    </div>
+                  )}
+                </div>
+              )}
             </div>
-          </div>
-        )}
+          )}
 
         {canManageGroups && (
           <div

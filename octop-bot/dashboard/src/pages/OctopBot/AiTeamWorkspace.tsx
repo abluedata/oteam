@@ -168,7 +168,7 @@ export default function AiTeamWorkspace({
     urlGroupId ? "detail" : "board",
   );
   const [boardStatusFilter, setBoardStatusFilter] =
-    useState<BoardStatusFilter>("all");
+    useState<BoardStatusFilter>("pending");
   const [expStatusFilter, setExpStatusFilter] =
     useState<ExpStatusFilter>("all");
   const [searchQuery, setSearchQuery] = useState("");

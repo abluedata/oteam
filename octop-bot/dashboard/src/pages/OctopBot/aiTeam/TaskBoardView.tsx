@@ -16,7 +16,7 @@ import {
 } from "../aiTeamUtils";
 import styles from "../AiTeamWorkspace.module.less";
 
-export type BoardStatusFilter = "all" | "mine" | "approved";
+export type BoardStatusFilter = "pending" | "in_progress" | "approved";
 
 export interface TaskBoardViewProps {
   currentUser: AiTeamUser | null;
@@ -88,7 +88,7 @@ export function DecisionRequestCard({
   ) => Promise<void>;
 }) {
   const [customAns, setCustomAns] = useState("");
-  const [saveAsRule, setSaveAsRule] = useState(true);
+  const [saveAsRule, setSaveAsRule] = useState(false);
   const [submitting, setSubmitting] = useState(false);
 
   const submitAnswer = async (val: string) => {
@@ -283,9 +283,6 @@ export function TaskBoardView({
     return false;
   });
 
-  const totalTodoCount =
-    myPendingReqs.length + myCollabTasks.length + myOwnerWaitingTasks.length;
-
   const visibleTasks = tasks.filter((t) => {
     if (!q) return true;
     return (
@@ -295,12 +292,33 @@ export function TaskBoardView({
       (t.creator_name || "").toLowerCase().includes(q)
     );
   });
+  const visibleTaskIds = new Set(visibleTasks.map((t) => t.group_id));
+
+  const filteredPendingReqs = myPendingReqs.filter((r) => {
+    if (!q) return true;
+    return (
+      visibleTaskIds.has(r.group_id) ||
+      (r.task_title || "").toLowerCase().includes(q) ||
+      r.question.toLowerCase().includes(q) ||
+      (r.from_user_name || "").toLowerCase().includes(q)
+    );
+  });
+  const filteredCollabTasks = myCollabTasks.filter((t) =>
+    visibleTaskIds.has(t.group_id),
+  );
+  const filteredOwnerWaitingTasks = myOwnerWaitingTasks.filter((t) =>
+    visibleTaskIds.has(t.group_id),
+  );
+  const pendingCount =
+    filteredPendingReqs.length +
+    filteredCollabTasks.length +
+    filteredOwnerWaitingTasks.length;
 
   const filteredTasks = visibleTasks.filter((t) => {
     if (boardStatusFilter === "approved") {
       return t.pipeline_stage === "approved";
     }
-    if (boardStatusFilter === "mine") {
+    if (boardStatusFilter === "in_progress") {
       const isCollab = (t.collaborators ?? []).some((c) => c.user_id === myId);
       const approverId = t.approver_user_id ?? t.owner_user_id;
       const creatorId = t.creator_user_id ?? t.owner_user_id;
@@ -309,8 +327,11 @@ export function TaskBoardView({
         (approverId === myId || creatorId === myId || isCollab)
       );
     }
-    return t.pipeline_stage !== "approved";
+    return false;
   });
+
+  const displayTaskCount =
+    boardStatusFilter === "pending" ? pendingCount : filteredTasks.length;
 
   const recentRules = [
     ...requirements
@@ -437,232 +458,7 @@ export function TaskBoardView({
   return (
     <section className={`${styles.boardWrap} ${styles.viewEnter}`}>
       <div className={styles.boardScroll}>
-        {/* Section 1: 待你处理 */}
-        <section>
-          <div className={styles.boardSectionHead}>
-            <div className={styles.boardSectionTitle}>
-              <HumanAvatar
-                userId={currentUser?.id}
-                name={currentUser?.display_name || currentUser?.username}
-              />
-              <span>待你处理</span>
-              <span className={`${styles.statusPill} ${styles.pillAmber}`}>
-                {totalTodoCount}
-              </span>
-            </div>
-            <span className={styles.boardSectionSub}>
-              不用翻长篇记录，AI 已标出需要你看的重点，直接修改或确认就行
-            </span>
-          </div>
-
-          {totalTodoCount === 0 ? (
-            <div
-              className={styles.boardCardStatic}
-              style={{
-                padding: "14px 18px",
-                color: "var(--text-secondary)",
-                fontSize: 13,
-              }}
-            >
-              当前没有需要你处理的事项。你可以查看下方正在推进的团队任务，或点击右上角「新建任务」。
-            </div>
-          ) : (
-            <div className={styles.boardGridSection}>
-              {myPendingReqs.map((req) => (
-                <DecisionRequestCard
-                  key={req.request_id}
-                  req={req}
-                  onOpenTask={onSelectTask}
-                  onReply={onReplyHumanRequest}
-                />
-              ))}
-
-              {myCollabTasks.map((t) => {
-                const creatorName = t.creator_name || t.owner_name;
-                const approverName = t.approver_name || t.owner_name;
-                const myCol = (t.collaborators ?? []).find(
-                  (c) => c.user_id === myId,
-                );
-                const verNum = t.current_version || 1;
-                return (
-                  <div key={t.group_id} className={styles.boardCardStatic}>
-                    <div
-                      className={styles.boardCardAccent}
-                      style={{ background: "var(--accent-blue)" }}
-                    />
-                    <div className={styles.boardCardBody}>
-                      <div className={styles.boardCardHead}>
-                        <div
-                          style={{
-                            display: "flex",
-                            alignItems: "center",
-                            gap: 7,
-                            fontSize: 12.5,
-                            color: "var(--text-secondary)",
-                          }}
-                        >
-                          <HumanAvatar
-                            userId={t.creator_user_id ?? t.owner_user_id}
-                            name={creatorName}
-                          />
-                          <span>
-                            <strong style={{ color: "var(--text-primary)" }}>
-                              {creatorName}
-                            </strong>{" "}
-                            发起 · 请你一起确认（第 {verNum} 版）
-                          </span>
-                        </div>
-                        <span
-                          className={`${styles.statusPill} ${styles.pillBlue}`}
-                        >
-                          {myCol?.status === "revised"
-                            ? "等你核对新版"
-                            : "等你确认"}
-                        </span>
-                      </div>
-                      <div className={styles.decisionQ}>{t.name}</div>
-                      <div className={styles.decisionCtx}>
-                        你需要重点看：
-                        {myCol?.focus ||
-                          currentUser?.responsibility ||
-                          "核对本岗位相关内容"}
-                      </div>
-                      <div
-                        style={{
-                          display: "flex",
-                          alignItems: "center",
-                          justifyContent: "space-between",
-                          gap: 8,
-                          marginTop: 4,
-                        }}
-                      >
-                        <button
-                          type="button"
-                          className={`${styles.btnSecondary} ${styles.btnSm}`}
-                          onClick={() => onSelectTask(t.group_id)}
-                        >
-                          进入修改方案
-                        </button>
-                        <button
-                          type="button"
-                          disabled={confirmingGid === t.group_id}
-                          className={`${styles.btnPrimary} ${styles.btnSm}`}
-                          onClick={() => {
-                            setConfirmingGid(t.group_id);
-                            void onQuickConfirmCollaborator(t.group_id).finally(
-                              () => setConfirmingGid(null),
-                            );
-                          }}
-                        >
-                          <Check size={13} />
-                          <span>我负责的部分没问题</span>
-                        </button>
-                      </div>
-                    </div>
-                    <div className={styles.boardCardFoot}>
-                      <span>最终确认：{approverName}</span>
-                      <button
-                        type="button"
-                        className={styles.linkInlineBtn}
-                        onClick={() => onSelectTask(t.group_id)}
-                      >
-                        看详情 ›
-                      </button>
-                    </div>
-                  </div>
-                );
-              })}
-
-              {myOwnerWaitingTasks.map((t) => {
-                const verNum = t.current_version || 1;
-                const stage = t.pipeline_stage;
-                const desc =
-                  stage === "exec_stopped"
-                    ? `已由${
-                        t.execution?.stopped_by_name || "成员"
-                      }紧急停止 AI 执行，等你撤回并退回修改`
-                    : stage === "exec_countdown"
-                    ? `AI 将在 ${
-                        t.execution?.countdown_left ?? 8
-                      } 秒后开始执行，点错可进入立即撤销`
-                    : t.conflict
-                    ? `大家意见不一致（${t.conflict.topic}），等你一起选定方案`
-                    : stage === "need_info"
-                    ? "AI 需要你补充关键信息后即可出初稿"
-                    : stage === "error"
-                    ? canManageLlm
-                      ? `AI 未能生成方案（${
-                          t.error_message || "请检查模型连接"
-                        }），点击进入检查或重试`
-                      : `AI 未能生成方案（${
-                          t.error_message || "模型连接失败"
-                        }），请联系管理员检查模型连接，完成后进入重试`
-                    : `参与人都已确认，第 ${verNum} 版等你确认并交给 AI 执行`;
-                const isRed =
-                  stage === "error" ||
-                  stage === "exec_stopped" ||
-                  Boolean(t.conflict);
-                const isAmber =
-                  stage === "need_info" || stage === "exec_countdown";
-                const badgeTxt =
-                  stage === "exec_stopped"
-                    ? "已紧急停止"
-                    : stage === "exec_countdown"
-                    ? "可撤销执行"
-                    : t.conflict
-                    ? "意见不一致"
-                    : stage === "error"
-                    ? "AI 出错"
-                    : stage === "need_info"
-                    ? "等你回答"
-                    : `可交给 AI · 第 ${verNum} 版`;
-
-                return (
-                  <button
-                    key={t.group_id}
-                    type="button"
-                    className={styles.boardCard}
-                    onClick={() => onSelectTask(t.group_id)}
-                  >
-                    <div
-                      className={styles.boardCardAccent}
-                      style={{
-                        background: isRed
-                          ? "var(--accent-red)"
-                          : isAmber
-                          ? "var(--accent-amber)"
-                          : "var(--accent-green)",
-                      }}
-                    />
-                    <div className={styles.boardCardBody}>
-                      <div className={styles.boardCardHead}>
-                        <span className={styles.boardCardTitle}>{t.name}</span>
-                        <span
-                          className={`${styles.statusPill} ${
-                            isRed
-                              ? styles.pillRed
-                              : isAmber
-                              ? styles.pillAmber
-                              : styles.pillGreen
-                          }`}
-                        >
-                          {badgeTxt}
-                        </span>
-                      </div>
-                      <div className={styles.decisionCtx}>{desc}</div>
-                    </div>
-                    <div className={styles.boardCardFoot}>
-                      <span>最终确认：{t.approver_name || t.owner_name}</span>
-                      <span className={styles.boardCardEnter}>打开处理 ›</span>
-                    </div>
-                  </button>
-                );
-              })}
-            </div>
-          )}
-        </section>
-
-        {/* Section 2: 所有团队任务 */}
+        {/* 所有团队任务 */}
         <section>
           <div className={styles.boardFilterRowInline}>
             <div className={styles.boardFilterPills}>
@@ -674,8 +470,8 @@ export function TaskBoardView({
               </span>
               {(
                 [
-                  ["all", "全部进行中"],
-                  ["mine", "与我相关"],
+                  ["pending", "待处理"],
+                  ["in_progress", "进行中"],
                   ["approved", "已完成"],
                 ] as const
               ).map(([key, label]) => (
@@ -717,13 +513,194 @@ export function TaskBoardView({
                 </button>
               )}
               <span className={styles.boardSectionSub}>
-                共 {filteredTasks.length} 个团队任务
+                共 {displayTaskCount} 个团队任务
               </span>
             </div>
           </div>
 
           <div className={styles.boardGridSection}>
-            {filteredTasks.length === 0 ? (
+            {boardStatusFilter === "pending" ? (
+              pendingCount === 0 ? (
+                <div className={styles.emptyBox} style={{ gridColumn: "1 / -1" }}>
+                  当前暂无待处理任务
+                </div>
+              ) : (
+                <>
+                  {filteredPendingReqs.map((req) => (
+                    <DecisionRequestCard
+                      key={req.request_id}
+                      req={req}
+                      onOpenTask={onSelectTask}
+                      onReply={onReplyHumanRequest}
+                    />
+                  ))}
+
+                  {filteredCollabTasks.map((t) => {
+                    const creatorName = t.creator_name || t.owner_name;
+                    const approverName = t.approver_name || t.owner_name;
+                    const myCol = (t.collaborators ?? []).find(
+                      (c) => c.user_id === myId,
+                    );
+                    const verNum = t.current_version || 1;
+                    return (
+                      <div key={t.group_id} className={styles.boardCardStatic}>
+                        <div
+                          className={styles.boardCardAccent}
+                          style={{ background: "var(--accent-amber)" }}
+                        />
+                        <div className={styles.boardCardBody}>
+                          <div className={styles.boardCardHead}>
+                            <div
+                              style={{
+                                display: "flex",
+                                alignItems: "center",
+                                gap: 7,
+                                fontSize: 12.5,
+                                color: "var(--text-secondary)",
+                              }}
+                            >
+                              <HumanAvatar
+                                userId={t.creator_user_id ?? t.owner_user_id}
+                                name={creatorName}
+                              />
+                              <span>
+                                <strong style={{ color: "var(--text-primary)" }}>
+                                  {creatorName}
+                                </strong>{" "}
+                                发起 · 请你一起确认（第 {verNum} 版）
+                              </span>
+                            </div>
+                            <span
+                              className={`${styles.statusPill} ${styles.pillAmber}`}
+                            >
+                              待处理
+                            </span>
+                          </div>
+                          <div className={styles.decisionQ}>{t.name}</div>
+                          <div className={styles.decisionCtx}>
+                            你需要重点看：
+                            {myCol?.focus ||
+                              currentUser?.responsibility ||
+                              "核对本岗位相关内容"}
+                          </div>
+                          <div
+                            style={{
+                              display: "flex",
+                              alignItems: "center",
+                              justifyContent: "space-between",
+                              gap: 8,
+                              marginTop: 4,
+                            }}
+                          >
+                            <button
+                              type="button"
+                              className={`${styles.btnSecondary} ${styles.btnSm}`}
+                              onClick={() => onSelectTask(t.group_id)}
+                            >
+                              进入修改方案
+                            </button>
+                            <button
+                              type="button"
+                              disabled={confirmingGid === t.group_id}
+                              className={`${styles.btnPrimary} ${styles.btnSm}`}
+                              onClick={() => {
+                                setConfirmingGid(t.group_id);
+                                void onQuickConfirmCollaborator(
+                                  t.group_id,
+                                ).finally(() => setConfirmingGid(null));
+                              }}
+                            >
+                              <Check size={13} />
+                              <span>我负责的部分没问题</span>
+                            </button>
+                          </div>
+                        </div>
+                        <div className={styles.boardCardFoot}>
+                          <span>最终确认：{approverName}</span>
+                          <button
+                            type="button"
+                            className={styles.linkInlineBtn}
+                            onClick={() => onSelectTask(t.group_id)}
+                          >
+                            看详情 ›
+                          </button>
+                        </div>
+                      </div>
+                    );
+                  })}
+
+                  {filteredOwnerWaitingTasks.map((t) => {
+                    const verNum = t.current_version || 1;
+                    const stage = t.pipeline_stage;
+                    const desc =
+                      stage === "exec_stopped"
+                        ? `已由${
+                            t.execution?.stopped_by_name || "成员"
+                          }紧急停止 AI 执行，等你撤回并退回修改`
+                        : stage === "exec_countdown"
+                        ? `AI 将在 ${
+                            t.execution?.countdown_left ?? 8
+                          } 秒后开始执行，点错可进入立即撤销`
+                        : t.conflict
+                        ? `大家意见不一致（${t.conflict.topic}），等你一起选定方案`
+                        : stage === "need_info"
+                        ? "AI 需要你补充关键信息后即可出初稿"
+                        : stage === "error"
+                        ? canManageLlm
+                          ? `AI 未能生成方案（${
+                              t.error_message || "请检查模型连接"
+                            }），点击进入检查或重试`
+                          : `AI 未能生成方案（${
+                              t.error_message || "模型连接失败"
+                            }），请联系管理员检查模型连接，完成后进入重试`
+                        : `参与人都已确认，第 ${verNum} 版等你确认并交给 AI 执行`;
+                    const isRed =
+                      stage === "error" ||
+                      stage === "exec_stopped" ||
+                      Boolean(t.conflict);
+
+                    return (
+                      <button
+                        key={t.group_id}
+                        type="button"
+                        className={styles.boardCard}
+                        onClick={() => onSelectTask(t.group_id)}
+                      >
+                        <div
+                          className={styles.boardCardAccent}
+                          style={{
+                            background: isRed
+                              ? "var(--accent-red)"
+                              : "var(--accent-amber)",
+                          }}
+                        />
+                        <div className={styles.boardCardBody}>
+                          <div className={styles.boardCardHead}>
+                            <span className={styles.boardCardTitle}>
+                              {t.name}
+                            </span>
+                            <span
+                              className={`${styles.statusPill} ${
+                                isRed ? styles.pillRed : styles.pillAmber
+                              }`}
+                            >
+                              待处理
+                            </span>
+                          </div>
+                          <div className={styles.decisionCtx}>{desc}</div>
+                        </div>
+                        <div className={styles.boardCardFoot}>
+                          <span>最终确认：{t.approver_name || t.owner_name}</span>
+                          <span className={styles.boardCardEnter}>
+                            打开处理 ›
+                          </span>
+                        </div>
+                      </button>
+                    );
+                  })}
+                </>
+              )
+            ) : filteredTasks.length === 0 ? (
               <div className={styles.emptyBox} style={{ gridColumn: "1 / -1" }}>
                 当前筛选下暂无任务
               </div>

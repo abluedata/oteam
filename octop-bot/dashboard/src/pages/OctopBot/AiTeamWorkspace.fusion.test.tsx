@@ -510,39 +510,32 @@ describe("AiTeamWorkspace intelligent organization flows & execution guardrails"
     });
   });
 
-  it("maps all pipeline stages to plain-Chinese labels and builds structured Markdown diff blocks", () => {
-    expect(taskStatusMeta("planning").label).toBe("AI 在写");
-    expect(taskStatusMeta("executing").label).toBe("AI 在写");
-    expect(taskStatusMeta("checking").label).toBe("AI 在写");
-    expect(taskStatusMeta("need_info").label).toBe("待补充");
-    expect(taskStatusMeta("awaiting_human", buildTaskSummary()).label).toBe(
-      "已确认 1/2",
-    );
+  it("maps all pipeline stages to 3 converged labels and builds structured Markdown diff blocks", () => {
+    expect(taskStatusMeta("planning")).toEqual({ label: "进行中", tone: "brand" });
+    expect(taskStatusMeta("executing")).toEqual({ label: "进行中", tone: "brand" });
+    expect(taskStatusMeta("checking")).toEqual({ label: "进行中", tone: "brand" });
+    expect(taskStatusMeta("executing_actions")).toEqual({
+      label: "进行中",
+      tone: "brand",
+    });
+    expect(taskStatusMeta("need_info")).toEqual({ label: "待处理", tone: "amber" });
+    expect(taskStatusMeta("awaiting_human", buildTaskSummary())).toEqual({
+      label: "待处理",
+      tone: "amber",
+    });
     expect(
-      taskStatusMeta("awaiting_human", buildTaskSummary({ collaborators: [] }))
-        .label,
-    ).toBe("待小李确认");
-    expect(taskStatusMeta("exec_countdown").label).toBe("倒计时可撤回");
-    expect(
-      taskStatusMeta(
-        "exec_countdown",
-        buildTaskSummary({
-          execution: {
-            approved_by_user_id: 1,
-            approved_by_name: "小李",
-            countdown_seconds: 8,
-            countdown_left: 6,
-            current_step_idx: 0,
-            has_high_risk: false,
-            steps: [],
-          },
-        }),
-      ).label,
-    ).toBe("6 秒后执行");
-    expect(taskStatusMeta("executing_actions").label).toBe("AI 执行中");
-    expect(taskStatusMeta("exec_stopped").label).toBe("已紧急停止");
-    expect(taskStatusMeta("approved").label).toBe("已完成");
-    expect(taskStatusMeta("error").label).toBe("AI 出错");
+      taskStatusMeta("awaiting_human", buildTaskSummary({ collaborators: [] })),
+    ).toEqual({ label: "待处理", tone: "amber" });
+    expect(taskStatusMeta("exec_countdown")).toEqual({
+      label: "待处理",
+      tone: "amber",
+    });
+    expect(taskStatusMeta("exec_stopped")).toEqual({
+      label: "待处理",
+      tone: "red",
+    });
+    expect(taskStatusMeta("approved")).toEqual({ label: "已完成", tone: "green" });
+    expect(taskStatusMeta("error")).toEqual({ label: "待处理", tone: "red" });
     expect(
       taskStatusMeta(
         "awaiting_human",
@@ -555,8 +548,8 @@ describe("AiTeamWorkspace intelligent organization flows & execution guardrails"
             options: [],
           },
         }),
-      ).label,
-    ).toBe("意见不一致");
+      ),
+    ).toEqual({ label: "待处理", tone: "red" });
 
     const oldMd = [
       "# 标题",
@@ -673,9 +666,9 @@ describe("AiTeamWorkspace intelligent organization flows & execution guardrails"
     renderWorkspace();
 
     await waitFor(() =>
-      expect(screen.getByText("待你处理")).toBeInTheDocument(),
+      expect(screen.getByText("所有团队任务")).toBeInTheDocument(),
     );
-    expect(screen.getByText("所有团队任务")).toBeInTheDocument();
+    expect(screen.queryByText("待你处理")).not.toBeInTheDocument();
     expect(screen.getByText("最近新增的团队要求")).toBeInTheDocument();
 
     // Forbidden legacy jargon must never appear
@@ -684,21 +677,21 @@ describe("AiTeamWorkspace intelligent organization flows & execution guardrails"
     expect(screen.queryByText("待测试")).not.toBeInTheDocument();
     expect(screen.queryByText("已熔断")).not.toBeInTheDocument();
 
-    // 1-click reply to colleague's DecisionRequestCard in 待你处理
+    // 1-click reply to colleague's DecisionRequestCard in default 待处理 view
     fireEvent.click(
       screen.getByRole("button", { name: /不可叠加，优先抵扣优惠券/ }),
     );
     await waitFor(() =>
       expect(replySpy).toHaveBeenCalledWith("hr-1", {
         answer: "不可叠加，优先抵扣优惠券",
-        save_as_rule: true,
+        save_as_rule: false,
       }),
     );
 
     // Filter tasks in 所有团队任务 & toggle archived
     fireEvent.click(screen.getByRole("button", { name: "已完成" }));
     expect(screen.getByText("共 1 个团队任务")).toBeInTheDocument();
-    fireEvent.click(screen.getByRole("button", { name: "全部进行中" }));
+    fireEvent.click(screen.getByRole("button", { name: "进行中" }));
     expect(screen.getByText("共 2 个团队任务")).toBeInTheDocument();
 
     fireEvent.click(screen.getByRole("button", { name: "显示已归档" }));
@@ -726,7 +719,7 @@ describe("AiTeamWorkspace intelligent organization flows & execution guardrails"
     fireEvent.click(screen.getByRole("button", { name: "收起右栏" }));
     fireEvent.click(await screen.findByText("展开成果审阅"));
     fireEvent.click(screen.getByRole("button", { name: /看板/ }));
-    expect(await screen.findByText("待你处理")).toBeInTheDocument();
+    expect(await screen.findByText("所有团队任务")).toBeInTheDocument();
   });
 
   it("renders visual Markdown diff with formatted GFM tables, citation pills, and changes-only toggle", async () => {

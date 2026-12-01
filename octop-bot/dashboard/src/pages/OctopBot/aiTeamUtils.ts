@@ -20,48 +20,24 @@ export function taskStatusMeta(
   task?: AiTeamTaskSummary | null,
 ): TaskStatusMeta {
   if (task?.conflict) {
-    return { label: "意见不一致", tone: "red" };
+    return { label: "待处理", tone: "red" };
   }
   switch (stage) {
-    case "need_info":
-      return { label: "待补充", tone: "amber" };
-    case "exec_countdown": {
-      const sec = task?.execution?.countdown_left;
-      return {
-        label:
-          typeof sec === "number" && sec > 0
-            ? `${sec} 秒后执行`
-            : "倒计时可撤回",
-        tone: "amber",
-      };
-    }
-    case "executing_actions":
-      return { label: "AI 执行中", tone: "brand" };
+    case "error":
     case "exec_stopped":
-      return { label: "已紧急停止", tone: "red" };
+      return { label: "待处理", tone: "red" };
+    case "need_info":
+    case "exec_countdown":
+    case "awaiting_human":
+      return { label: "待处理", tone: "amber" };
     case "approved":
       return { label: "已完成", tone: "green" };
-    case "error":
-      return { label: "AI 出错", tone: "red" };
-    case "awaiting_human": {
-      const collabs = task?.collaborators ?? [];
-      const unconfirmed = collabs.filter((c) => c.status !== "confirmed");
-      if (unconfirmed.length > 0) {
-        return {
-          label: `已确认 ${collabs.length - unconfirmed.length}/${
-            collabs.length
-          }`,
-          tone: "amber",
-        };
-      }
-      const approverName = task?.approver_name || task?.owner_name || "负责人";
-      return { label: `待${approverName}确认`, tone: "amber" };
-    }
     case "planning":
     case "executing":
     case "checking":
+    case "executing_actions":
     default:
-      return { label: "AI 在写", tone: "brand" };
+      return { label: "进行中", tone: "brand" };
   }
 }
 
