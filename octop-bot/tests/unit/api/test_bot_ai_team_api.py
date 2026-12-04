@@ -595,3 +595,85 @@ def test_ai_team_write_routes_enforce_space_permissions(
         == 403
     )
 
+
+def test_http_pause_and_resume_task_endpoints_and_isolation(
+    ai_team_api_env: tuple[TestClient, dict, SqlitePool],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import asyncio as _asyncio
+
+    client, ctx, pool = ai_team_api_env
+    ctx["state"]["current"] = ctx["admin"]
+    ai_team.save_llm_config(
+        pool,
+        base_url="https://unit.example/v1",
+        model="test",
+        api_key="unit-key",
+        enabled=True,
+    )
+
+    gate = _asyncio.Event()
+
+    async def stalled(*args, **kwargs):
+        await gate.wait()
+        return ai_team.LLMCallResult("# 被暂停的旧结果", True, "live")
+
+    monkeypatch.setattr(
+        "octop.infra.bot_groups.ai_team_domain.pipeline.call_llm_chat_async", stalled
+    )
+
+    created = client.post(
+        "/api/octop-bot/ai-team/tasks",
+        json={"goal": "测试通过 HTTP 暂停正在运行的新建任务并随后继续或删除"},
+    )
+    assert created.status_code == 200
+    gid = created.json()["group"]["group_id"]
+    assert created.json()["group"]["pipeline_stage"] == "planning"
+
+    # External user cannot pause
+    ctx["state"]["current"] = ctx["ext"]
+    assert client.post(f"/api/octop-bot/ai-team/tasks/{gid}/pause").status_code == 403
+
+    # Same-team user can pause
+    ctx["state"]["current"] = ctx["member"]
+    paused = client.post(f"/api/octop-bot/ai-team/tasks/{gid}/pause")
+    assert paused.status_code == 200, paused.text
+    assert paused.json()["group"]["pipeline_stage"] == "paused"
+    assert paused.json()["async_running"] is False
+
+    # Pausing again returns 400
+    assert client.post(f"/api/octop-bot/ai-team/tasks/{gid}/pause").status_code == 400
+
+    # External user cannot resume
+    ctx["state"]["current"] = ctx["ext"]
+    assert client.post(f"/api/octop-bot/ai-team/tasks/{gid}/resume").status_code == 403
+
+    # Restore real LLM call + fake HTTP response and resume
+    from octop.infra.bot_groups.ai_team_domain.llm import call_llm_chat_async
+
+    monkeypatch.setattr(
+        "octop.infra.bot_groups.ai_team_domain.pipeline.call_llm_chat_async",
+        call_llm_chat_async,
+    )
+    monkeypatch.setattr(
+        "urllib.request.urlopen",
+        lambda *a, **kw: io.BytesIO(
+            json.dumps({"choices": [{"message": {"content": "# 恢复完成方案"}}]}).encode()
+        ),
+    )
+
+    ctx["state"]["current"] = ctx["admin"]
+    resumed = client.post(f"/api/octop-bot/ai-team/tasks/{gid}/resume")
+    assert resumed.status_code == 200, resumed.text
+    assert resumed.json()["async_running"] is True
+    assert client.portal is not None
+    client.portal.call(ai_team.drain_background_tasks)
+
+    detail = client.get(f"/api/octop-bot/ai-team/tasks/{gid}").json()
+    assert detail["group"]["pipeline_stage"] == "awaiting_human"
+    assert detail["deliverable_versions"][0]["version"] == 1
+
+    # Resuming a non-paused task returns 400
+    assert client.post(f"/api/octop-bot/ai-team/tasks/{gid}/resume").status_code == 400
+
+

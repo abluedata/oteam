@@ -48,6 +48,7 @@ from octop.infra.bot_groups.ai_team_domain import (
     list_team_tasks,
     manage_requirement_ref,
     manage_task_collaborator,
+    pause_task_pipeline_async,
     post_my_ai_message,
     post_task_message_async,
     promote_my_ai_rule,
@@ -56,6 +57,7 @@ from octop.infra.bot_groups.ai_team_domain import (
     reply_human_request_async,
     reset_demo_data,
     resolve_task_conflict_async,
+    resume_paused_task_async,
     retry_failed_task_async,
     save_llm_config,
     set_task_approver,
@@ -866,6 +868,40 @@ def archive_team_task(
         group_id=group_id,
         archived=body.archived,
     )
+
+
+@router.post("/tasks/{group_id}/pause", summary="Pause an active task drafting pipeline")
+async def pause_team_task(
+    group_id: str,
+    user: User = Depends(require_permission("octop_bot")),
+    server: Any = Depends(get_server),
+) -> dict[str, Any]:
+    try:
+        return await pause_task_pipeline_async(
+            server.services.db,
+            caller_user_id=user.id,
+            group_id=group_id,
+        )
+    except ValueError as exc:
+        raise _bad_request(exc) from exc
+
+
+@router.post("/tasks/{group_id}/resume", summary="Resume a paused task pipeline")
+async def resume_team_task(
+    group_id: str,
+    user: User = Depends(require_permission("octop_bot")),
+    server: Any = Depends(get_server),
+) -> dict[str, Any]:
+    try:
+        return await resume_paused_task_async(
+            server.services.db,
+            caller_user_id=user.id,
+            group_id=group_id,
+            runtime=getattr(server, "app_runtime", None),
+            caller_user=user,
+        )
+    except ValueError as exc:
+        raise _bad_request(exc) from exc
 
 
 @router.post("/tasks/{group_id}/retry", summary="Retry a failed task pipeline")

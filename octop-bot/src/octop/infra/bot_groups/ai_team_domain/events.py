@@ -7,8 +7,9 @@ import contextlib
 import json
 import logging
 import threading
-from collections.abc import AsyncIterator, Coroutine
+from collections.abc import AsyncIterator, Callable, Coroutine
 from contextlib import asynccontextmanager, suppress
+from dataclasses import dataclass, field
 from typing import Any
 
 from octop.infra.db.pool import DatabasePool
@@ -192,6 +193,60 @@ def release_task_lease(db: DatabasePool, group_id: str, request_id: str, token: 
 
 _BACKGROUND_TASKS: set[asyncio.Task[Any]] = set()
 _TIMER_TASKS: set[asyncio.Task[Any]] = set()
+_PIPELINE_RUNS_LOCK = threading.Lock()
+
+
+@dataclass
+class PipelineRunHandle:
+    """In-process handle for cancelling an active AI team drafting pipeline."""
+
+    request_id: str
+    token: str
+    task: asyncio.Task[Any]
+    cancel_event: threading.Event
+    _lock: threading.Lock = field(default_factory=threading.Lock)
+    _cancel_hooks: list[Callable[[], None]] = field(default_factory=list)
+
+    def add_cancel_hook(self, hook: Callable[[], None]) -> Callable[[], None]:
+        with self._lock:
+            if self.cancel_event.is_set():
+                already = True
+            else:
+                already = False
+                self._cancel_hooks.append(hook)
+        if already:
+            with contextlib.suppress(Exception):
+                hook()
+            return lambda: None
+
+        def _remove() -> None:
+            with self._lock, contextlib.suppress(ValueError):
+                self._cancel_hooks.remove(hook)
+
+        return _remove
+
+    def cancel(self) -> None:
+        with self._lock:
+            self.cancel_event.set()
+            hooks = list(self._cancel_hooks)
+            self._cancel_hooks.clear()
+        for hook in hooks:
+            with contextlib.suppress(Exception):
+                hook()
+        if not self.task.done():
+            with contextlib.suppress(RuntimeError):
+                loop = self.task.get_loop()
+                try:
+                    running = asyncio.get_running_loop()
+                except RuntimeError:
+                    running = None
+                if running is loop:
+                    self.task.cancel()
+                else:
+                    loop.call_soon_threadsafe(self.task.cancel)
+
+
+_PIPELINE_RUNS: dict[tuple[int, str], PipelineRunHandle] = {}
 
 
 def _track_task(coro: Coroutine[Any, Any, Any], tasks: set[asyncio.Task[Any]]) -> asyncio.Task[Any]:
@@ -207,8 +262,45 @@ def _track_task(coro: Coroutine[Any, Any, Any], tasks: set[asyncio.Task[Any]]) -
     return task
 
 
-def spawn_ai_team_task(coro: Coroutine[Any, Any, Any]) -> None:
-    _track_task(coro, _BACKGROUND_TASKS)
+def spawn_ai_team_task(coro: Coroutine[Any, Any, Any]) -> asyncio.Task[Any]:
+    return _track_task(coro, _BACKGROUND_TASKS)
+
+
+def register_pipeline_run(
+    db: DatabasePool,
+    group_id: str,
+    request_id: str,
+    token: str,
+    task: asyncio.Task[Any],
+    cancel_event: threading.Event,
+) -> PipelineRunHandle:
+    key = (id(db), group_id)
+    handle = PipelineRunHandle(
+        request_id=request_id,
+        token=token,
+        task=task,
+        cancel_event=cancel_event,
+    )
+    with _PIPELINE_RUNS_LOCK:
+        _PIPELINE_RUNS[key] = handle
+
+    def _cleanup(done: asyncio.Task[Any]) -> None:
+        with _PIPELINE_RUNS_LOCK:
+            if _PIPELINE_RUNS.get(key) is handle:
+                _PIPELINE_RUNS.pop(key, None)
+
+    task.add_done_callback(_cleanup)
+    return handle
+
+
+def cancel_running_pipeline(db: DatabasePool, group_id: str) -> bool:
+    key = (id(db), group_id)
+    with _PIPELINE_RUNS_LOCK:
+        handle = _PIPELINE_RUNS.pop(key, None)
+    if handle is None:
+        return False
+    handle.cancel()
+    return True
 
 
 def spawn_execution_timer(coro: Coroutine[Any, Any, Any]) -> asyncio.Task[Any]:

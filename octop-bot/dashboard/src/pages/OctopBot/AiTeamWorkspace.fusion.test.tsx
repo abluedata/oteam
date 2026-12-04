@@ -525,6 +525,7 @@ describe("AiTeamWorkspace intelligent organization flows & execution guardrails"
       tone: "brand",
     });
     expect(taskStatusMeta("need_info")).toEqual({ label: "待处理", tone: "amber" });
+    expect(taskStatusMeta("paused")).toEqual({ label: "待处理", tone: "amber" });
     expect(taskStatusMeta("awaiting_human", buildTaskSummary())).toEqual({
       label: "待处理",
       tone: "amber",
@@ -2063,5 +2064,201 @@ describe("AiTeamWorkspace intelligent organization flows & execution guardrails"
       .querySelector("textarea") as HTMLTextAreaElement;
     expect(goalTextarea.value).toContain("商城需要接入企业微信回调通知");
     expect(goalTextarea.value).toContain("采用异步重试队列并记录幂等日志");
+  });
+
+  it("enforces single pause/resume entry across expanded and collapsed panels, blocks concurrent Enter, and handles resume errors", async () => {
+    const runningTask = buildTaskSummary({
+      group_id: "g_pause",
+      name: "新建待暂停任务",
+      pipeline_stage: "planning",
+      current_version: 0,
+      collaborators: [],
+    });
+    const pausedTask = buildTaskSummary({
+      group_id: "g_pause",
+      name: "新建待暂停任务",
+      pipeline_stage: "paused",
+      current_version: 0,
+      collaborators: [],
+    });
+    const resumedTask = buildTaskSummary({
+      group_id: "g_pause",
+      name: "新建待暂停任务",
+      pipeline_stage: "planning",
+      current_version: 0,
+      collaborators: [],
+    });
+
+    const runningOv = buildOverview({
+      tasks: [runningTask],
+      group: runningTask,
+      deliverable_versions: [],
+      group_messages: [],
+    });
+    const pausedOv = buildOverview({
+      tasks: [pausedTask],
+      group: pausedTask,
+      deliverable_versions: [],
+      group_messages: [
+        {
+          message_id: "m_pause_sys",
+          role: "system",
+          agent_id: "ai-planner",
+          slot: "system:paused",
+          sender_name: "规划 AI",
+          text: "小李 暂停了任务",
+          time_label: "10:15",
+        },
+      ],
+    });
+    const resumedOv = buildOverview({
+      tasks: [resumedTask],
+      group: resumedTask,
+      deliverable_versions: [],
+      group_messages: [
+        ...pausedOv.group_messages,
+        {
+          message_id: "m_resume_sys",
+          role: "system",
+          agent_id: "ai-planner",
+          slot: "system:resumed",
+          sender_name: "规划 AI",
+          text: "小李 继续了任务",
+          time_label: "10:16",
+        },
+      ],
+    });
+
+    let currentOv = runningOv;
+    const ovSpy = vi
+      .spyOn(aiTeamApi, "overview")
+      .mockImplementation(async () => currentOv);
+    const pauseSpy = vi
+      .spyOn(aiTeamApi, "pauseTask")
+      .mockImplementation(async () => {
+        currentOv = pausedOv;
+        return {
+          group: pausedTask,
+          group_messages: pausedOv.group_messages,
+          group_citations: [],
+          stale_requirement_ids: [],
+          deliverable_versions: [],
+          team_experiences: [],
+          human_requests: [],
+          pipeline_stage: "paused",
+          async_running: false,
+        };
+      });
+    const resumeSpy = vi
+      .spyOn(aiTeamApi, "resumeTask")
+      .mockRejectedValueOnce(new Error("网络波动，请稍后再试"))
+      .mockImplementation(async () => {
+        currentOv = resumedOv;
+        return {
+          group: resumedTask,
+          group_messages: resumedOv.group_messages,
+          group_citations: [],
+          stale_requirement_ids: [],
+          deliverable_versions: [],
+          team_experiences: [],
+          human_requests: [],
+          pipeline_stage: "planning",
+          async_running: true,
+        };
+      });
+    let resolvePost!: () => void;
+    const postSpy = vi
+      .spyOn(aiTeamApi, "postTaskMessage")
+      .mockImplementation(
+        () =>
+          new Promise((resolve) => {
+            resolvePost = () =>
+              resolve({
+                async_running: true,
+              });
+          }),
+      );
+
+    // 1. Desktop expanded right panel: single "暂停任务" button, toolbar disabled while generating
+    const view = renderWorkspace({ urlGroupId: "g_pause" });
+    expect(await screen.findByText(/AI 团队正在协同起草/)).toBeInTheDocument();
+    const expandedPauseBtns = screen.getAllByRole("button", { name: /^暂停任务$/ });
+    expect(expandedPauseBtns).toHaveLength(1);
+    expect(screen.getByRole("button", { name: /引用团队要求/ })).toBeDisabled();
+
+    fireEvent.click(expandedPauseBtns[0]);
+    await waitFor(() => expect(pauseSpy).toHaveBeenCalledWith("g_pause"));
+
+    // Paused state: single "继续任务" button in expanded view, composer unlocked with "发送并生成"
+    expect(await screen.findByText("AI 起草已暂停")).toBeInTheDocument();
+    expect(screen.getAllByText("任务已暂停").length).toBeGreaterThanOrEqual(1);
+    expect(screen.getByText("待小李确认")).toBeInTheDocument();
+    expect(screen.getAllByRole("button", { name: /^继续任务$/ })).toHaveLength(1);
+    const sendGenBtn = screen.getByRole("button", { name: /发送并生成/ });
+    expect(sendGenBtn).toBeDisabled();
+
+    // Failed resume keeps paused state and recovery button available
+    fireEvent.click(screen.getByRole("button", { name: /^继续任务$/ }));
+    await waitFor(() => expect(resumeSpy).toHaveBeenCalledTimes(1));
+    expect(await screen.findByText("网络波动，请稍后再试")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: /^继续任务$/ })).toBeEnabled();
+
+    // Rapid double Enter only dispatches one postTaskMessage request
+    const input = screen.getByPlaceholderText(/补充说明后发送，AI 将重新生成/);
+    expect(input).toBeEnabled();
+    fireEvent.change(input, { target: { value: "补充异常处理边界" } });
+    fireEvent.keyDown(input, { key: "Enter" });
+    fireEvent.keyDown(input, { key: "Enter" });
+    await waitFor(() => expect(postSpy).toHaveBeenCalledTimes(1));
+    resolvePost();
+    await waitFor(() => expect(input).toHaveValue(""));
+
+    // Second resume succeeds
+    fireEvent.click(screen.getByRole("button", { name: /^继续任务$/ }));
+    await waitFor(() => expect(resumeSpy).toHaveBeenCalledTimes(2));
+    view.unmount();
+
+    // 2. Collapsed right panel (narrow / mobile): single "暂停任务" moves to composer, "继续任务" to middle card
+    localStorage.setItem("octop_ai_team_right_collapsed", "1");
+    currentOv = runningOv;
+    const collapsedView = renderWorkspace({ urlGroupId: "g_pause" });
+    const composerPauseBtns = await screen.findAllByRole("button", {
+      name: /^暂停任务$/,
+    });
+    expect(composerPauseBtns).toHaveLength(1);
+    fireEvent.click(composerPauseBtns[0]);
+    await waitFor(() => expect(pauseSpy).toHaveBeenCalledTimes(2));
+    expect(
+      await screen.findAllByRole("button", { name: /^继续任务$/ }),
+    ).toHaveLength(1);
+    collapsedView.unmount();
+    localStorage.removeItem("octop_ai_team_right_collapsed");
+
+    // 3. Revision pause with existing v2 keeps doc readable, blocks direct approve, and uses "发送并生成新版"
+    const revisionPausedTask = buildTaskSummary({
+      group_id: "g_rev_pause",
+      name: "改稿暂停任务",
+      pipeline_stage: "paused",
+      current_version: 2,
+      collaborators: [],
+    });
+    ovSpy.mockResolvedValue(
+      buildOverview({
+        tasks: [revisionPausedTask],
+        group: revisionPausedTask,
+      }),
+    );
+    const revView = renderWorkspace({ urlGroupId: "g_rev_pause" });
+    expect(
+      await screen.findByText("本轮改稿已暂停，当前显示第 2 版"),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByRole("button", { name: /发送并生成新版/ }),
+    ).toBeInTheDocument();
+    expect(
+      screen.queryByRole("button", { name: /确认并交给 AI 执行/ }),
+    ).not.toBeInTheDocument();
+    expect(screen.getAllByRole("button", { name: /^继续任务$/ })).toHaveLength(1);
+    revView.unmount();
   });
 });

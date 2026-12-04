@@ -88,6 +88,8 @@ def _format_task_summary(conn: Any, task: Any) -> dict[str, Any]:
     preview = str(task["last_msg"] or "").replace("\n", " ")[:36] or "等待工作 AI 协同"
     if stage == "approved":
         preview = f"已验收通过 · v{version} 已锁定"
+    elif stage == "paused":
+        preview = "已暂停 · 可继续或补充说明"
     elif stage == "error" and task["error_message"]:
         preview = str(task["error_message"])
     approver_name = _person_name(conn, approver)

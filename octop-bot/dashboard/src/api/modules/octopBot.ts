@@ -454,6 +454,7 @@ export type AiTeamPipelineStage =
   | "need_info"
   | "executing"
   | "checking"
+  | "paused"
   | "awaiting_human"
   | "exec_countdown"
   | "executing_actions"
@@ -1219,6 +1220,26 @@ export const aiTeamApi = {
       root + "/ai-team/tasks/" + encodeURIComponent(groupId) + "/archive",
       body("POST", { archived }),
     ),
+  pauseTask: (groupId: string) =>
+    request<
+      AiTeamTaskDetail & {
+        group_id?: string;
+        pipeline_stage: string;
+        async_running?: boolean;
+      }
+    >(root + "/ai-team/tasks/" + encodeURIComponent(groupId) + "/pause", {
+      method: "POST",
+    }),
+  resumeTask: (groupId: string) =>
+    request<
+      AiTeamTaskDetail & {
+        group_id?: string;
+        pipeline_stage: string;
+        async_running?: boolean;
+      }
+    >(root + "/ai-team/tasks/" + encodeURIComponent(groupId) + "/resume", {
+      method: "POST",
+    }),
   retryTask: (groupId: string) =>
     request<
       AiTeamOverview & {

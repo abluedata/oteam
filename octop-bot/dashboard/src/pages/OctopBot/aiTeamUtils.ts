@@ -27,6 +27,7 @@ export function taskStatusMeta(
     case "exec_stopped":
       return { label: "待处理", tone: "red" };
     case "need_info":
+    case "paused":
     case "exec_countdown":
     case "awaiting_human":
       return { label: "待处理", tone: "amber" };

@@ -8,6 +8,7 @@ import json
 import logging
 import os
 import ssl
+import threading
 import urllib.error
 import urllib.request
 from collections.abc import Callable
@@ -317,12 +318,17 @@ def _record_ai_team_usage(
 
 
 def _parse_sse_lines(
-    lines: Any, on_delta: Callable[[str], None] | None = None
+    lines: Any,
+    on_delta: Callable[[str], None] | None = None,
+    *,
+    cancel_event: threading.Event | None = None,
 ) -> tuple[str, dict[str, Any]]:
     """Parse OpenAI-compatible SSE lines into ``(content, usage)``."""
     parts: list[str] = []
     usage: dict[str, Any] = {}
     for raw_line in lines:
+        if cancel_event is not None and cancel_event.is_set():
+            break
         line = (
             raw_line.decode("utf-8", errors="ignore")
             if isinstance(raw_line, (bytes, bytearray))
@@ -351,7 +357,7 @@ def _parse_sse_lines(
                 )
                 if isinstance(piece, str) and piece:
                     parts.append(piece)
-                    if on_delta is not None:
+                    if on_delta is not None and (cancel_event is None or not cancel_event.is_set()):
                         on_delta(piece)
     return "".join(parts).strip(), usage
 
@@ -366,8 +372,12 @@ def call_llm_chat_detailed(
     preferred_model: str | None = None,
     record_usage: dict[str, Any] | None = None,
     on_delta: Callable[[str], None] | None = None,
+    cancel_event: threading.Event | None = None,
+    register_cancel_hook: Callable[[Callable[[], None]], Callable[[], None]] | None = None,
 ) -> LLMCallResult:
     """Call the resolved OpenAI-compatible chat completions endpoint with explicit error reporting."""
+    if cancel_event is not None and cancel_event.is_set():
+        return LLMCallResult(None, False, "error", "任务已暂停")
     eff_timeout = timeout if timeout is not None else _llm_timeout_seconds()
     resolved = _resolve_provider_endpoint(db, preferred_model=preferred_model)
     if resolved is None:
@@ -403,32 +413,56 @@ def call_llm_chat_detailed(
         content = ""
         usage: dict[str, Any] = {}
         with urllib.request.urlopen(req, timeout=eff_timeout, context=_build_ssl_context()) as resp:
-            headers = getattr(resp, "headers", None)
-            ctype = str(headers.get("Content-Type") or "").lower() if headers else ""
-            first = (
-                resp.readline()
-                if "text/event-stream" in ctype and hasattr(resp, "readline")
-                else b""
+            close_resp = getattr(resp, "close", None)
+            remove_hook = (
+                register_cancel_hook(close_resp)
+                if callable(close_resp) and register_cancel_hook is not None
+                else None
             )
-            if first and not first.lstrip().startswith(b"{") and "application/json" not in ctype:
-                from itertools import chain
+            try:
+                if cancel_event is not None and cancel_event.is_set():
+                    return LLMCallResult(None, False, "error", "任务已暂停")
+                headers = getattr(resp, "headers", None)
+                ctype = str(headers.get("Content-Type") or "").lower() if headers else ""
+                first = (
+                    resp.readline()
+                    if "text/event-stream" in ctype and hasattr(resp, "readline")
+                    else b""
+                )
+                if first and not first.lstrip().startswith(b"{") and "application/json" not in ctype:
+                    from itertools import chain
 
-                content, usage = _parse_sse_lines(chain((first,), resp), on_delta)
-            else:
-                raw_text = (first + resp.read()).decode("utf-8", errors="ignore")
-                if raw_text.lstrip().startswith(("data:", ":")):
-                    content, usage = _parse_sse_lines(raw_text.splitlines(), on_delta)
+                    content, usage = _parse_sse_lines(
+                        chain((first,), resp), on_delta, cancel_event=cancel_event
+                    )
                 else:
-                    data = json.loads(raw_text)
-                    choices = data.get("choices") or []
-                    if not choices:
-                        return LLMCallResult(
-                            None, False, "error", "模型未返回有效结果，请检查模型配置后重试"
+                    raw_text = (first + resp.read()).decode("utf-8", errors="ignore")
+                    if cancel_event is not None and cancel_event.is_set():
+                        return LLMCallResult(None, False, "error", "任务已暂停")
+                    if raw_text.lstrip().startswith(("data:", ":")):
+                        content, usage = _parse_sse_lines(
+                            raw_text.splitlines(), on_delta, cancel_event=cancel_event
                         )
-                    content = str(choices[0].get("message", {}).get("content") or "").strip()
-                    usage = data.get("usage") or {}
-                    if content and on_delta is not None:
-                        on_delta(content)
+                    else:
+                        data = json.loads(raw_text)
+                        choices = data.get("choices") or []
+                        if not choices:
+                            return LLMCallResult(
+                                None, False, "error", "模型未返回有效结果，请检查模型配置后重试"
+                            )
+                        content = str(choices[0].get("message", {}).get("content") or "").strip()
+                        usage = data.get("usage") or {}
+                        if (
+                            content
+                            and on_delta is not None
+                            and (cancel_event is None or not cancel_event.is_set())
+                        ):
+                            on_delta(content)
+            finally:
+                if remove_hook is not None:
+                    remove_hook()
+        if cancel_event is not None and cancel_event.is_set():
+            return LLMCallResult(None, False, "error", "任务已暂停")
         if not content:
             err = f"模型 {model_name} 返回内容为空"
             logger.warning("ai_team LLM empty content from %s", url)
@@ -451,13 +485,19 @@ def call_llm_chat_detailed(
             )
         return LLMCallResult(content, True, "live")
     except urllib.error.HTTPError as exc:
+        if cancel_event is not None and cancel_event.is_set():
+            return LLMCallResult(None, False, "error", "任务已暂停")
         logger.warning("ai_team LLM HTTP error: %s", exc.code)
         return LLMCallResult(
             None, False, "error", f"模型请求失败（HTTP {exc.code}），请检查模型配置后重试"
         )
     except TimeoutError:
+        if cancel_event is not None and cancel_event.is_set():
+            return LLMCallResult(None, False, "error", "任务已暂停")
         return LLMCallResult(None, False, "error", "模型响应超时，请稍后重试")
     except Exception as exc:
+        if cancel_event is not None and cancel_event.is_set():
+            return LLMCallResult(None, False, "error", "任务已暂停")
         logger.warning("ai_team LLM request failed: %s", type(exc).__name__)
         return LLMCallResult(None, False, "error", "模型调用失败，请检查模型配置和网络后重试")
 
@@ -537,7 +577,11 @@ async def call_llm_chat_async(
     max_tokens: int = 1600,
     temperature: float = 0.4,
     on_delta: Callable[[str], None] | None = None,
+    cancel_event: threading.Event | None = None,
+    register_cancel_hook: Callable[[Callable[[], None]], Callable[[], None]] | None = None,
 ) -> LLMCallResult:
+    if cancel_event is not None and cancel_event.is_set():
+        raise asyncio.CancelledError
     gateway = getattr(runtime, "gateway", None)
     processor = getattr(gateway, "processor", None)
     registry = getattr(gateway, "thread_registry", None)
@@ -559,6 +603,8 @@ async def call_llm_chat_async(
                 channel_type="ai_team",
                 channel_channel_id="ai-team",
             )
+            if cancel_event is not None and cancel_event.is_set():
+                raise asyncio.CancelledError
             inbound = InboundMessage(
                 channel_id="ai-team",
                 channel_type="dashboard",
@@ -574,25 +620,52 @@ async def call_llm_chat_async(
                     "knowledge_base_ids": [],
                 },
             )
+            cancel_fn = getattr(processor, "cancel_agent_stream", None)
+            remove_hook = (
+                register_cancel_hook(lambda: cancel_fn(agent_id, thread_id))
+                if callable(cancel_fn) and register_cancel_hook is not None
+                else None
+            )
             pieces: list[str] = []
-            async for chunk in processor.iter_turn_chunks(inbound):
-                if chunk.get("type") == "error":
-                    return LLMCallResult(None, False, "error", "模型执行失败，请检查模型配置后重试")
-                if chunk.get("type") in {"token", "delta"}:
-                    piece = str(chunk.get("content") or chunk.get("text") or "")
-                    if piece:
-                        pieces.append(piece)
-                        if on_delta is not None:
-                            on_delta(piece)
+            stream = processor.iter_turn_chunks(inbound)
+            try:
+                async for chunk in stream:
+                    if cancel_event is not None and cancel_event.is_set():
+                        break
+                    if chunk.get("type") == "error":
+                        return LLMCallResult(
+                            None, False, "error", "模型执行失败，请检查模型配置后重试"
+                        )
+                    if chunk.get("type") in {"token", "delta"}:
+                        piece = str(chunk.get("content") or chunk.get("text") or "")
+                        if piece:
+                            pieces.append(piece)
+                            if on_delta is not None and (
+                                cancel_event is None or not cancel_event.is_set()
+                            ):
+                                on_delta(piece)
+            finally:
+                if remove_hook is not None:
+                    remove_hook()
+                aclose = getattr(stream, "aclose", None)
+                if callable(aclose):
+                    with contextlib.suppress(Exception):
+                        await aclose()
+            if cancel_event is not None and cancel_event.is_set():
+                raise asyncio.CancelledError
             content = "".join(pieces).strip()
             if content:
                 return LLMCallResult(content, True, "live")
             return LLMCallResult(None, False, "error", "模型返回内容为空，请重试")
+        except asyncio.CancelledError:
+            raise
         except Exception:
+            if cancel_event is not None and cancel_event.is_set():
+                raise asyncio.CancelledError from None
             logger.exception("ai_team native runtime turn failed for %s", agent_id)
             return LLMCallResult(None, False, "error", "模型执行失败，请检查模型配置后重试")
 
-    return await asyncio.to_thread(
+    result = await asyncio.to_thread(
         call_llm_chat_detailed,
         db,
         messages,
@@ -605,4 +678,9 @@ async def call_llm_chat_async(
             else None
         ),
         on_delta=on_delta,
+        cancel_event=cancel_event,
+        register_cancel_hook=register_cancel_hook,
     )
+    if cancel_event is not None and cancel_event.is_set():
+        raise asyncio.CancelledError
+    return result

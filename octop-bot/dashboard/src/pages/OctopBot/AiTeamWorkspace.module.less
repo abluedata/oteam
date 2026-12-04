@@ -1068,6 +1068,10 @@
   background: var(--accent-red-bg);
   border-color: rgba(220, 38, 38, 0.35);
 }
+.bubblePaused {
+  background: var(--accent-amber-bg);
+  border-color: rgba(217, 119, 6, 0.32);
+}
 
 .conflictCard {
   max-width: 640px;
@@ -1103,6 +1107,16 @@
 }
 .composerNeedInfo {
   background: var(--accent-amber-bg);
+}
+.pausedComposerBar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 7px 10px;
+  border-radius: 9px;
+  background: var(--accent-amber-bg);
+  border: 1px solid rgba(217, 119, 6, 0.32);
 }
 .composerPod {
   border: 1px solid var(--border-default);
@@ -1153,9 +1167,15 @@
     border-color var(--fn-transition-fast),
     color var(--fn-transition-fast);
 }
-.miniBtn:hover {
+.miniBtn:hover:not(:disabled) {
   border-color: var(--accent-blue);
   color: var(--accent-blue);
+}
+.miniBtn:disabled,
+.miniBtnDisabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+  pointer-events: none;
 }
 .composerInputRow {
   display: flex;
@@ -1637,6 +1657,10 @@
 .btnDanger:hover:not(:disabled) {
   opacity: 0.92;
 }
+.btnDanger:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
 
 .btnAmber {
   height: 30px;
@@ -1652,6 +1676,14 @@
   align-items: center;
   gap: 5px;
   white-space: nowrap;
+  transition: filter var(--fn-transition-fast);
+}
+.btnAmber:hover:not(:disabled) {
+  filter: brightness(1.06);
+}
+.btnAmber:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
 }
 
 .btnSm {

@@ -273,6 +273,8 @@ export default function AiTeamWorkspace({
   }, []);
 
   const [approvingTask, setApprovingTask] = useState(false);
+  const [pausingTask, setPausingTask] = useState(false);
+  const [resumingTask, setResumingTask] = useState(false);
   const [streamingDraft, setStreamingDraft] = useState("");
   const [countdownLeft, setCountdownLeft] = useState(8);
   const [showArchived, setShowArchived] = useState(false);
@@ -907,6 +909,12 @@ export default function AiTeamWorkspace({
                 setStreamingDraft((prev) => prev + evt.delta);
               }
             } else {
+              if (
+                evt.type === "stage_changed" &&
+                evt.pipeline_stage === "paused"
+              ) {
+                setStreamingDraft("");
+              }
               void refreshTask();
             }
           },
@@ -1033,6 +1041,10 @@ export default function AiTeamWorkspace({
     const ownerReady = tasks.filter((t) => {
       if (t.archived_at || seen.has(t.group_id)) return false;
       const aid = t.approver_user_id ?? t.owner_user_id;
+      const cid = t.creator_user_id ?? t.owner_user_id;
+      if (t.pipeline_stage === "paused") {
+        return aid === currentUserId || cid === currentUserId;
+      }
       if (aid !== currentUserId) return false;
       if (
         t.pipeline_stage === "need_info" ||
@@ -1070,7 +1082,7 @@ export default function AiTeamWorkspace({
   /* ── Action Handlers ── */
 
   const handleSendTaskMessage = async (overrideText?: string) => {
-    if (!activeGroup) return;
+    if (!activeGroup || sendingMsg || pausingTask || resumingTask) return;
     const text = (overrideText ?? composerText).trim();
     if (!text && !pendingAttach) return;
     setSendingMsg(true);
@@ -1298,6 +1310,60 @@ export default function AiTeamWorkspace({
       toast("已发给同事确认，会出现在他的「待你处理」中", "success");
     } catch (err) {
       toast(err instanceof Error ? err.message : "发送问题失败", "error");
+    }
+  };
+
+  const handlePauseTask = async () => {
+    if (!activeGroup || pausingTask) return;
+    setPausingTask(true);
+    const gid = activeGroup.group_id;
+    try {
+      const detail = await aiTeamApi.pauseTask(gid);
+      setStreamingDraft("");
+      if (detail?.group) {
+        setBundle((prev) => {
+          if (!prev) return prev;
+          const nextTasks = prev.tasks.some((t) => t.group_id === detail.group.group_id)
+            ? prev.tasks.map((t) =>
+                t.group_id === detail.group.group_id ? detail.group : t,
+              )
+            : [detail.group, ...prev.tasks];
+          return {
+            ...prev,
+            group: prev.group?.group_id === gid ? detail.group : prev.group,
+            group_messages:
+              prev.group?.group_id === gid
+                ? detail.group_messages
+                : prev.group_messages,
+            deliverable_versions:
+              prev.group?.group_id === gid
+                ? detail.deliverable_versions
+                : prev.deliverable_versions,
+            tasks: nextTasks,
+          };
+        });
+      }
+      await loadBundle(gid);
+      toast("任务已暂停", "info");
+    } catch (err) {
+      toast(err instanceof Error ? err.message : "暂停失败", "error");
+    } finally {
+      setPausingTask(false);
+    }
+  };
+
+  const handleResumeTask = async () => {
+    if (!activeGroup || resumingTask) return;
+    setResumingTask(true);
+    const gid = activeGroup.group_id;
+    try {
+      await aiTeamApi.resumeTask(gid);
+      await loadBundle(gid);
+      toast("任务已继续，AI 正在生成", "info");
+    } catch (err) {
+      toast(err instanceof Error ? err.message : "继续任务失败", "error");
+    } finally {
+      setResumingTask(false);
     }
   };
 
@@ -2233,6 +2299,8 @@ export default function AiTeamWorkspace({
                   composerText={composerText}
                   pendingAttach={pendingAttach}
                   sendingMsg={sendingMsg}
+                  pausingTask={pausingTask}
+                  resumingTask={resumingTask}
                   countdownLeft={countdownLeft}
                   onBackToBoard={() => {
                     setUrlTaskError(null);
@@ -2256,6 +2324,8 @@ export default function AiTeamWorkspace({
                   onReplyHumanRequest={handleReplyHumanRequest}
                   canSaveAsRule={canTeamExp}
                   onCreateHumanRequest={handleCreateHumanRequest}
+                  onPauseTask={handlePauseTask}
+                  onResumeTask={handleResumeTask}
                   onRetryTask={handleRetryTask}
                   onOpenLlmConfig={onOpenBotSettings}
                   onStartExecNow={handleStartExecNow}
@@ -2303,6 +2373,8 @@ export default function AiTeamWorkspace({
                   onlyChanges={activeOnlyChanges}
                   resizing={resizing}
                   approving={approvingTask}
+                  pausingTask={pausingTask}
+                  resumingTask={resumingTask}
                   streamingDraft={streamingDraft}
                   countdownLeft={countdownLeft}
                   groupCitations={groupCitations}
@@ -2352,6 +2424,8 @@ export default function AiTeamWorkspace({
                       : Promise.resolve()
                   }
                   onRequestApprove={() => setApproveModalOpen(true)}
+                  onPauseTask={handlePauseTask}
+                  onResumeTask={handleResumeTask}
                   onStartExecNow={handleStartExecNow}
                   onCancelExecCountdown={() => handleCancelExecCountdown()}
                   onEmergencyStopExec={handleEmergencyStopExec}

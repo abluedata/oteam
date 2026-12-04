@@ -283,6 +283,10 @@ export function TaskBoardView({
   const myOwnerWaitingTasks = tasks.filter((t) => {
     if (t.archived_at || reqGroupIds.has(t.group_id)) return false;
     const approverId = t.approver_user_id ?? t.owner_user_id;
+    const creatorId = t.creator_user_id ?? t.owner_user_id;
+    if (t.pipeline_stage === "paused") {
+      return approverId === myId || creatorId === myId;
+    }
     if (approverId !== myId) return false;
     if (
       t.pipeline_stage === "need_info" ||
@@ -688,6 +692,10 @@ export function TaskBoardView({
                         ? `大家意见不一致（${t.conflict.topic}），等你一起选定方案`
                         : stage === "need_info"
                         ? "AI 需要你补充关键信息后即可出初稿"
+                        : stage === "paused"
+                        ? t.current_version > 0
+                          ? `本轮改稿已暂停（当前第 ${verNum} 版），可进入继续任务或补充修改意见`
+                          : "任务已暂停，可进入继续任务或补充说明"
                         : stage === "error"
                         ? canManageLlm
                           ? `AI 未能生成方案（${
@@ -832,10 +840,20 @@ export function TaskBoardView({
                         <span className={styles.pipeArrow}>→</span>
                         <span
                           className={`${styles.pipeStep} ${
-                            hasDraft ? styles.pipeDone : styles.pipeActive
+                            task.pipeline_stage === "paused"
+                              ? styles.pipeWarn
+                              : hasDraft
+                              ? styles.pipeDone
+                              : styles.pipeActive
                           }`}
                         >
-                          {hasDraft ? "✓ AI 初稿" : "AI 起草中"}
+                          {task.pipeline_stage === "paused"
+                            ? hasDraft
+                              ? `本轮改稿已暂停 · 当前第 ${task.current_version} 版`
+                              : "AI 起草已暂停"
+                            : hasDraft
+                            ? "✓ AI 初稿"
+                            : "AI 起草中"}
                         </span>
                         <span className={styles.pipeArrow}>→</span>
                         {collabs.length > 0 && (

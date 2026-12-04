@@ -6,7 +6,9 @@ import {
   Download,
   PanelRightClose,
   PanelRightOpen,
+  Pause,
   Pencil,
+  Play,
   Sparkles,
 } from "lucide-react";
 import type {
@@ -41,6 +43,8 @@ export interface DeliverableRightPanelProps {
   onlyChanges: boolean;
   resizing: boolean;
   approving?: boolean;
+  pausingTask?: boolean;
+  resumingTask?: boolean;
   streamingDraft?: string;
   countdownLeft: number;
   groupCitations: AiTeamGroupCitation[];
@@ -57,6 +61,8 @@ export interface DeliverableRightPanelProps {
   onSubmitRevision: (comment: string) => Promise<void>;
   onConfirmCollaborator: () => Promise<void>;
   onRequestApprove: () => void;
+  onPauseTask?: () => Promise<void>;
+  onResumeTask?: () => Promise<void>;
   onStartExecNow: () => Promise<void>;
   onCancelExecCountdown: () => Promise<void>;
   onEmergencyStopExec: () => Promise<void>;
@@ -86,6 +92,8 @@ export function DeliverableRightPanel({
   onlyChanges,
   resizing,
   approving = false,
+  pausingTask = false,
+  resumingTask = false,
   streamingDraft = "",
   countdownLeft,
   groupCitations,
@@ -102,6 +110,8 @@ export function DeliverableRightPanel({
   onSubmitRevision,
   onConfirmCollaborator,
   onRequestApprove,
+  onPauseTask,
+  onResumeTask,
   onStartExecNow,
   onCancelExecCountdown,
   onEmergencyStopExec,
@@ -295,8 +305,28 @@ export function DeliverableRightPanel({
         ) : isWorking ? (
           <div className={styles.docCanvas}>
             <div className={styles.execStageCard}>
-              <div style={{ fontSize: 13, fontWeight: 700 }}>
-                ⚡ AI 团队正在协同起草
+              <div
+                style={{
+                  display: "flex",
+                  alignItems: "center",
+                  justifyContent: "space-between",
+                  gap: 8,
+                }}
+              >
+                <div style={{ fontSize: 13, fontWeight: 700 }}>
+                  ⚡ AI 团队正在协同起草
+                </div>
+                {onPauseTask && (
+                  <button
+                    type="button"
+                    disabled={pausingTask}
+                    className={`${styles.btnAmber} ${styles.btnSm}`}
+                    onClick={() => void onPauseTask()}
+                  >
+                    <Pause size={12} />
+                    <span>{pausingTask ? "正在暂停…" : "暂停任务"}</span>
+                  </button>
+                )}
               </div>
               {activeRoles.map((r, idx) => {
                 const activeIdx =
@@ -368,8 +398,21 @@ export function DeliverableRightPanel({
             <div>
               {stage === "need_info"
                 ? "回答左侧问题后，AI 团队会立即生成第 1 版方案。"
+                : stage === "paused"
+                ? "任务已暂停。继续任务将按原要求重新生成；也可以在左侧补充说明后再生成。"
                 : "本次生成尚未完成，可在左侧点击「重试」或补充说明。"}
             </div>
+            {stage === "paused" && onResumeTask && (
+              <button
+                type="button"
+                disabled={resumingTask}
+                className={`${styles.btnPrimary} ${styles.btnSm}`}
+                onClick={() => void onResumeTask()}
+              >
+                <Play size={13} />
+                <span>{resumingTask ? "正在继续…" : "继续任务"}</span>
+              </button>
+            )}
           </div>
         ) : (
           <div className={styles.docCanvas}>
@@ -766,6 +809,51 @@ export function DeliverableRightPanel({
                   >
                     {isTaskApprover ? "退回重改" : "提修改意见"}
                   </button>
+                </div>
+              </>
+            ) : stage === "paused" ? (
+              <>
+                <span
+                  style={{
+                    fontSize: 12.5,
+                    fontWeight: 600,
+                    color: "var(--accent-amber)",
+                    display: "inline-flex",
+                    alignItems: "center",
+                    gap: 5,
+                  }}
+                >
+                  <Pause size={14} />
+                  <span>本轮改稿已暂停，当前显示第 {curVer.version} 版</span>
+                </span>
+                <div style={{ display: "flex", gap: 8 }}>
+                  {isTaskApprover && (
+                    <button
+                      type="button"
+                      className={`${styles.btnSecondary} ${styles.btnSm}`}
+                      onClick={onOpenManualEdit}
+                    >
+                      直接编辑
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    className={`${styles.btnSecondary} ${styles.btnSm}`}
+                    onClick={() => setDrawerOpen((v) => !v)}
+                  >
+                    提修改意见
+                  </button>
+                  {onResumeTask && (
+                    <button
+                      type="button"
+                      disabled={resumingTask}
+                      className={`${styles.btnPrimary} ${styles.btnSm}`}
+                      onClick={() => void onResumeTask()}
+                    >
+                      <Play size={13} />
+                      <span>{resumingTask ? "正在继续…" : "继续任务"}</span>
+                    </button>
+                  )}
                 </div>
               </>
             ) : isTaskApprover ? (

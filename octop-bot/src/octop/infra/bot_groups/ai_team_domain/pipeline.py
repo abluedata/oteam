@@ -6,6 +6,8 @@ import asyncio
 import json
 import logging
 import re
+import threading
+from collections.abc import Callable
 from typing import Any
 
 from octop.infra.db.pool import DatabasePool
@@ -15,7 +17,10 @@ from octop.infra.utils.ulid import new_ulid
 from .common import _append_group_msg, _insert_group_message, _json_object, _now, _task_row
 from .deliverables import create_deliverable_version
 from .events import (
+    PipelineRunHandle,
     acquire_task_lease_in_conn,
+    cancel_running_pipeline,
+    register_pipeline_run,
     release_task_lease,
     spawn_ai_team_task,
     task_event_hub,
@@ -139,7 +144,17 @@ def _launch_pipeline(
     reviewer_id: int | None = None,
 ) -> None:
     task_event_hub.publish(group_id, "stage_changed", {"pipeline_stage": "planning"})
-    spawn_ai_team_task(
+    cancel_event = threading.Event()
+    handle_box: list[PipelineRunHandle] = []
+
+    def _register_cancel_hook(hook: Callable[[], None]) -> Callable[[], None]:
+        if handle_box:
+            return handle_box[0].add_cancel_hook(hook)
+        if cancel_event.is_set():
+            hook()
+        return lambda: None
+
+    task = spawn_ai_team_task(
         _run_pipeline(
             db,
             group_id,
@@ -149,8 +164,11 @@ def _launch_pipeline(
             caller_user=caller_user,
             note=note,
             reviewer_id=reviewer_id,
+            cancel_event=cancel_event,
+            register_cancel_hook=_register_cancel_hook,
         )
     )
+    handle_box.append(register_pipeline_run(db, group_id, lease[0], lease[1], task, cancel_event))
 
 
 class _ModelError(Exception):
@@ -333,11 +351,24 @@ async def _run_pipeline(
     caller_user: Any | None,
     note: str,
     reviewer_id: int | None,
+    cancel_event: threading.Event | None = None,
+    register_cancel_hook: Callable[[Callable[[], None]], Callable[[], None]] | None = None,
 ) -> None:
+    def _is_paused() -> bool:
+        return cancel_event is not None and cancel_event.is_set()
+
+    def _ensure_not_paused() -> None:
+        if _is_paused():
+            raise _ExpiredPipelineLease
+
     async def ask(
         role: dict[str, Any], instruction: str, prompt: str, *, stream: bool = False
     ) -> str:
+        _ensure_not_paused()
+
         def on_delta(piece: str) -> None:
+            if _is_paused():
+                return
             task_event_hub.publish(
                 gid,
                 "draft_delta",
@@ -356,12 +387,16 @@ async def _run_pipeline(
             preferred_model=role.get("default_model") or None,
             max_tokens=2800 if stream else 1200,
             on_delta=on_delta if stream else None,
+            cancel_event=cancel_event,
+            register_cancel_hook=register_cancel_hook,
         )
+        _ensure_not_paused()
         if not result.text:
             raise _ModelError(result.error or "模型返回内容为空，请重试")
         return result.text
 
     def set_stage(stage: str) -> None:
+        _ensure_not_paused()
         with db.transaction() as conn:
             _task_row(conn, db, gid, lock=True)
             _check_pipeline_lease(conn, gid, lease)
@@ -371,6 +406,7 @@ async def _run_pipeline(
     def post(role: dict[str, Any], slot: str, text: str) -> None:
         if not text:
             return
+        _ensure_not_paused()
         with db.transaction() as conn:
             _task_row(conn, db, gid, lock=True)
             _check_pipeline_lease(conn, gid, lease)
@@ -478,14 +514,17 @@ async def _run_pipeline(
         return
     except asyncio.CancelledError:
         cancelled = True
-        with db.transaction() as conn:
-            conn.execute(
-                "UPDATE bot_group_turns SET lease_until = 0 WHERE group_id = ? AND request_id = ? "
-                "AND lease_token = ? AND finished = 0",
-                (gid, *lease),
-            )
+        if not _is_paused():
+            with db.transaction() as conn:
+                conn.execute(
+                    "UPDATE bot_group_turns SET lease_until = 0 WHERE group_id = ? AND request_id = ? "
+                    "AND lease_token = ? AND finished = 0",
+                    (gid, *lease),
+                )
         raise
     except Exception as exc:
+        if _is_paused():
+            return
         error = str(exc) if isinstance(exc, _ModelError) else "任务生成失败，请稍后重试"
         if not isinstance(exc, _ModelError):
             logger.exception("AI team pipeline failed for %s", gid)
@@ -511,7 +550,7 @@ async def _run_pipeline(
                 gid, "error", {"pipeline_stage": "error", "error_message": error}
             )
     finally:
-        if not cancelled:
+        if not cancelled and not _is_paused():
             release_task_lease(db, gid, *lease)
 
 
@@ -794,6 +833,102 @@ async def post_task_message_async(
     )
 
 
+def _latest_pipeline_input(conn: Any, group_id: str) -> tuple[str, int | None]:
+    prior = conn.execute(
+        "SELECT input_json FROM bot_group_turns WHERE group_id = ? AND request_id LIKE 'ai-team:%' "
+        "ORDER BY substr(request_id, length(request_id) - 25) DESC LIMIT 1",
+        (group_id,),
+    ).fetchone()
+    data = _json_object(prior["input_json"]) if prior else {}
+    note = str(data.get("note") or "")
+    reviewer = data.get("reviewer_id")
+    return note, int(reviewer) if isinstance(reviewer, int) else None
+
+
+async def pause_task_pipeline_async(
+    db: DatabasePool,
+    group_id: str,
+    *,
+    caller_user_id: int,
+) -> dict[str, Any]:
+    """Pause an active drafting/revision pipeline and release its execution lease."""
+    caller_name = _user_display_name(db, caller_user_id)
+    with db.transaction() as conn:
+        group = _task_row(conn, db, group_id, lock=True)
+        _assert_group_team_access(db, caller_user_id, group)
+        if group["archived_at"] is not None:
+            raise ValueError("已归档任务无法暂停")
+        if str(group["pipeline_stage"]) not in _DRAFT_STAGES:
+            raise ValueError("当前任务未在运行中，无需暂停")
+        conn.execute(
+            "UPDATE bot_group_turns SET finished = 1, lease_until = 0 "
+            "WHERE group_id = ? AND finished = 0 AND request_id LIKE 'ai-team:%'",
+            (group_id,),
+        )
+        _apply_stage(conn, group_id, "paused")
+        _insert_group_message(
+            conn,
+            group_id,
+            role="system",
+            agent_id="ai-planner",
+            slot="system:paused",
+            text=f"{caller_name} 暂停了任务",
+        )
+    cancel_running_pipeline(db, group_id)
+    task_event_hub.publish(
+        group_id, "stage_changed", {"pipeline_stage": "paused", "paused_by": caller_name}
+    )
+    task_event_hub.publish(
+        group_id, "message_appended", {"slot": "system:paused", "agent_id": "ai-planner"}
+    )
+    return _updated_task_detail(db, group_id, caller_user_id, running=False, stage="paused")
+
+
+async def resume_paused_task_async(
+    db: DatabasePool,
+    group_id: str,
+    *,
+    caller_user_id: int,
+    runtime: Any | None = None,
+    caller_user: Any | None = None,
+) -> dict[str, Any]:
+    """Resume a paused task pipeline using its latest task/revision context."""
+    caller_name = _user_display_name(db, caller_user_id)
+    with db.transaction() as conn:
+        group = _task_row(conn, db, group_id, lock=True)
+        _assert_group_team_access(db, caller_user_id, group)
+        if group["archived_at"] is not None:
+            raise ValueError("已归档任务请先恢复归档")
+        if str(group["pipeline_stage"]) != "paused":
+            raise ValueError("仅已暂停的任务可以继续")
+        if group["conflict_json"]:
+            raise ValueError("请先解决任务中的意见冲突")
+        note, reviewer = _latest_pipeline_input(conn, group_id)
+        lease = _prepare_pipeline(conn, db, group, note=note, reviewer_id=reviewer)
+        _insert_group_message(
+            conn,
+            group_id,
+            role="system",
+            agent_id="ai-planner",
+            slot="system:resumed",
+            text=f"{caller_name} 继续了任务",
+        )
+    task_event_hub.publish(
+        group_id, "message_appended", {"slot": "system:resumed", "agent_id": "ai-planner"}
+    )
+    _launch_pipeline(
+        db,
+        group_id,
+        lease,
+        caller_user_id=caller_user_id,
+        runtime=runtime,
+        caller_user=caller_user,
+        note=note,
+        reviewer_id=reviewer,
+    )
+    return _updated_task_detail(db, group_id, caller_user_id, running=True)
+
+
 async def retry_failed_task_async(
     db: DatabasePool,
     group_id: str,
@@ -811,14 +946,7 @@ async def retry_failed_task_async(
             raise ValueError("仅失败任务可以重试")
         if group["conflict_json"]:
             raise ValueError("请先解决任务中的意见冲突")
-        prior = conn.execute(
-            "SELECT input_json FROM bot_group_turns WHERE group_id = ? AND request_id LIKE 'ai-team:%' "
-            "ORDER BY substr(request_id, length(request_id) - 25) DESC LIMIT 1",
-            (group_id,),
-        ).fetchone()
-        data = _json_object(prior["input_json"]) if prior else {}
-        note = str(data.get("note") or "")
-        reviewer = data.get("reviewer_id")
+        note, reviewer = _latest_pipeline_input(conn, group_id)
         lease = _prepare_pipeline(conn, db, group, note=note, reviewer_id=reviewer)
     _launch_pipeline(
         db,

@@ -9,7 +9,9 @@ import {
   MoreHorizontal,
   PanelRightOpen,
   Paperclip,
+  Pause,
   Pencil,
+  Play,
   Radio,
   RefreshCw,
   Repeat,
@@ -53,6 +55,8 @@ export interface TaskDetailMiddleProps {
   composerText: string;
   pendingAttach: { name: string; content: string } | null;
   sendingMsg: boolean;
+  pausingTask?: boolean;
+  resumingTask?: boolean;
   countdownLeft: number;
   onBackToBoard: () => void;
   onExpandRightPanel: () => void;
@@ -76,6 +80,8 @@ export interface TaskDetailMiddleProps {
     targetUserId: number,
     question: string,
   ) => Promise<void>;
+  onPauseTask?: () => Promise<void>;
+  onResumeTask?: () => Promise<void>;
   onRetryTask: () => Promise<void>;
   onOpenLlmConfig: () => void;
   onStartExecNow: () => Promise<void>;
@@ -163,6 +169,8 @@ export function TaskDetailMiddle({
   composerText,
   pendingAttach,
   sendingMsg,
+  pausingTask = false,
+  resumingTask = false,
   countdownLeft,
   onBackToBoard,
   onExpandRightPanel,
@@ -179,6 +187,8 @@ export function TaskDetailMiddle({
   onReplyHumanRequest,
   canSaveAsRule = true,
   onCreateHumanRequest,
+  onPauseTask,
+  onResumeTask,
   onRetryTask,
   onOpenLlmConfig,
   onStartExecNow,
@@ -218,6 +228,12 @@ export function TaskDetailMiddle({
   const stage = activeGroup?.pipeline_stage;
   const isWorking =
     stage === "planning" || stage === "executing" || stage === "checking";
+
+  useEffect(() => {
+    if (isWorking && openMenu === "ask") {
+      setOpenMenu(null);
+    }
+  }, [isWorking, openMenu]);
 
   const activeStageMeta = taskStatusMeta(stage, activeGroup);
   const activePillCls =
@@ -360,6 +376,8 @@ export function TaskDetailMiddle({
             <span className={`${styles.statusPill} ${activePillCls}`}>
               {stage === "exec_countdown"
                 ? `⏳ ${countdownLeft} 秒后执行`
+                : stage === "paused"
+                ? "已暂停"
                 : activeStageMeta.label}
             </span>
           )}
@@ -549,6 +567,15 @@ export function TaskDetailMiddle({
               </span>
             );
           })}
+
+          {stage === "paused" && (
+            <>
+              <span className={`${styles.pipeStep} ${styles.pipeWarn}`}>
+                {curVer ? "本轮改稿已暂停" : "AI 起草已暂停"}
+              </span>
+              <span className={styles.pipeArrow}>→</span>
+            </>
+          )}
 
           {collabs.length > 0 && (
             <>
@@ -1145,6 +1172,38 @@ export function TaskDetailMiddle({
               ),
             )}
 
+            {/* Paused Task Recovery Card (when right panel is expanded, middle feed shows guidance; when collapsed, composer bar pins the action) */}
+            {stage === "paused" && !rightCollapsed && (
+              <div
+                className={`${styles.bubble} ${styles.bubblePaused}`}
+                style={{ maxWidth: 640 }}
+              >
+                <div
+                  style={{
+                    display: "flex",
+                    alignItems: "center",
+                    gap: 8,
+                    color: "var(--accent-amber)",
+                    fontWeight: 600,
+                  }}
+                >
+                  <Pause size={15} />
+                  <span>任务已暂停</span>
+                </div>
+                <div
+                  style={{
+                    fontSize: 12.5,
+                    color: "var(--text-secondary)",
+                    marginTop: 6,
+                  }}
+                >
+                  {curVer
+                    ? `当前仍显示第 ${curVer.version} 版。继续任务将按原要求重新生成新版；也可以补充修改意见后再生成。`
+                    : "继续任务将按原要求重新生成；也可以在下方补充说明后再生成。"}
+                </div>
+              </div>
+            )}
+
             {/* Explicit Model Error Recovery Card */}
             {stage === "error" && (
               <div
@@ -1239,6 +1298,44 @@ export function TaskDetailMiddle({
             </div>
           )}
 
+          {stage === "paused" && rightCollapsed && (
+            <div className={styles.pausedComposerBar}>
+              <div
+                style={{
+                  display: "flex",
+                  alignItems: "center",
+                  gap: 6,
+                  minWidth: 0,
+                  flex: 1,
+                }}
+              >
+                <Pause
+                  size={14}
+                  style={{ color: "var(--accent-amber)", flexShrink: 0 }}
+                />
+                <span style={{ fontSize: 12.5, color: "var(--text-primary)" }}>
+                  <strong>任务已暂停</strong>
+                  <span style={{ color: "var(--text-secondary)" }}>
+                    {curVer
+                      ? ` · 当前第 ${curVer.version} 版，可继续或下方补充意见`
+                      : " · 可直接继续或下方补充说明"}
+                  </span>
+                </span>
+              </div>
+              {onResumeTask && (
+                <button
+                  type="button"
+                  disabled={resumingTask}
+                  className={`${styles.btnPrimary} ${styles.btnSm}`}
+                  onClick={() => void onResumeTask()}
+                >
+                  <Play size={13} />
+                  <span>{resumingTask ? "正在继续…" : "继续任务"}</span>
+                </button>
+              )}
+            </div>
+          )}
+
           {openMenu === "ask" && otherMembers.length > 0 && (
             <div
               className={styles.popoverMenu}
@@ -1322,12 +1419,22 @@ export function TaskDetailMiddle({
             {stage !== "need_info" && (
               <div className={styles.composerToolbar}>
                 <div className={styles.composerLeftBtns}>
-                  <label className={styles.miniBtn}>
+                  <label
+                    className={`${styles.miniBtn} ${
+                      isWorking ? styles.miniBtnDisabled : ""
+                    }`}
+                    title={
+                      isWorking
+                        ? "AI 生成中，如需调整请先暂停任务"
+                        : undefined
+                    }
+                  >
                     <Paperclip size={13} />
                     <span>补充资料</span>
                     <input
                       type="file"
                       accept=".txt,.md,.csv,.json"
+                      disabled={isWorking}
                       style={{ display: "none" }}
                       onChange={(e) => {
                         const f = e.target.files?.[0];
@@ -1345,6 +1452,12 @@ export function TaskDetailMiddle({
 
                   <button
                     type="button"
+                    disabled={isWorking}
+                    title={
+                      isWorking
+                        ? "AI 生成中，如需调整请先暂停任务"
+                        : undefined
+                    }
                     className={styles.miniBtn}
                     onClick={onOpenCitePicker}
                   >
@@ -1355,6 +1468,12 @@ export function TaskDetailMiddle({
                   {otherMembers.length > 0 && (
                     <button
                       type="button"
+                      disabled={isWorking}
+                      title={
+                        isWorking
+                          ? "AI 生成中，如需调整请先暂停任务"
+                          : undefined
+                      }
                       className={styles.miniBtn}
                       onClick={(e) => {
                         e.stopPropagation();
@@ -1397,10 +1516,18 @@ export function TaskDetailMiddle({
               <textarea
                 className={styles.composerTextarea}
                 rows={1}
-                disabled={isWorking}
+                disabled={isWorking || pausingTask || resumingTask}
                 placeholder={
-                  stage === "need_info"
+                  isWorking
+                    ? rightCollapsed
+                      ? "AI 正在生成，如需调整请先点击暂停任务…"
+                      : "AI 正在生成，如需调整请先点右侧「暂停任务」…"
+                    : stage === "need_info"
                     ? "回答上面的问题，AI 会接着完成初稿…"
+                    : stage === "paused"
+                    ? curVer
+                      ? "补充修改意见后发送，AI 将重新生成新版…"
+                      : "补充说明后发送，AI 将重新生成…"
                     : "补充说明或提出修改意见（Enter 发送，Shift+Enter 换行）…"
                 }
                 value={composerText}
@@ -1413,29 +1540,56 @@ export function TaskDetailMiddle({
                     e.keyCode !== 229
                   ) {
                     e.preventDefault();
+                    if (
+                      sendingMsg ||
+                      isWorking ||
+                      pausingTask ||
+                      resumingTask ||
+                      (!composerText.trim() && !pendingAttach)
+                    ) {
+                      return;
+                    }
                     onSendMessage();
                   }
                 }}
               />
-              <button
-                type="button"
-                className={`${styles.btnPrimary} ${styles.composerSendBtn}`}
-                disabled={
-                  sendingMsg ||
-                  isWorking ||
-                  (!composerText.trim() && !pendingAttach)
-                }
-                onClick={() => onSendMessage()}
-              >
-                <Send size={13} />
-                <span>
-                  {sendingMsg
-                    ? "发送中…"
-                    : stage === "need_info"
-                    ? "发送并继续"
-                    : "发送"}
-                </span>
-              </button>
+              {isWorking && rightCollapsed && onPauseTask ? (
+                <button
+                  type="button"
+                  className={`${styles.btnAmber} ${styles.composerSendBtn}`}
+                  disabled={pausingTask}
+                  onClick={() => void onPauseTask()}
+                >
+                  <Pause size={13} />
+                  <span>{pausingTask ? "正在暂停…" : "暂停任务"}</span>
+                </button>
+              ) : (
+                <button
+                  type="button"
+                  className={`${styles.btnPrimary} ${styles.composerSendBtn}`}
+                  disabled={
+                    sendingMsg ||
+                    isWorking ||
+                    pausingTask ||
+                    resumingTask ||
+                    (!composerText.trim() && !pendingAttach)
+                  }
+                  onClick={() => onSendMessage()}
+                >
+                  <Send size={13} />
+                  <span>
+                    {sendingMsg
+                      ? "发送中…"
+                      : stage === "need_info"
+                      ? "发送并继续"
+                      : stage === "paused"
+                      ? curVer
+                        ? "发送并生成新版"
+                        : "发送并生成"
+                      : "发送"}
+                  </span>
+                </button>
+              )}
             </div>
           </div>
         </div>

@@ -929,3 +929,102 @@ def test_extract_task_attachment_text_supports_docx_xlsx_gbk_and_rejects_empty()
     with pytest.raises(ValueError, match="is empty"):
         extract_task_attachment_text("empty.md", b"", locale="en")
 
+
+async def test_pause_and_resume_drafting_pipeline_cancels_active_stream_and_allows_actions(
+    workspace, monkeypatch
+):
+    pool, users = workspace
+    li, zhang = users["xiaoli"], users["xiaozhang_demo"]
+    _configure(pool)
+
+    started = asyncio.Event()
+    cancelled_streams: list[tuple[str, str]] = []
+
+    async def slow_stream(inbound):
+        started.set()
+        yield {"type": "token", "content": "# 部分草稿"}
+        await asyncio.sleep(30)
+        yield {"type": "token", "content": "\n绝不应在暂停后落库"}
+
+    async def fake_thread(**kwargs):
+        return "unit-pause-thread"
+
+    native = SimpleNamespace(
+        gateway=SimpleNamespace(
+            processor=SimpleNamespace(
+                iter_turn_chunks=slow_stream,
+                cancel_agent_stream=lambda agent_id, thread_id: cancelled_streams.append(
+                    (agent_id, thread_id)
+                ),
+            ),
+            thread_registry=SimpleNamespace(get_or_create_by_key=fake_thread),
+        )
+    )
+    # Seed planner agent so native runtime path is exercised
+    with pool.transaction() as conn:
+        conn.execute(
+            "INSERT INTO agents(agent_id, name, enabled, created_at, updated_at) "
+            "VALUES ('ai-planner', '规划 AI', 1, 1, 1) ON CONFLICT(agent_id) DO UPDATE SET enabled = 1"
+        )
+
+    created = await ai_team.create_task_and_run_pipeline_async(
+        pool,
+        caller_user_id=li,
+        goal="新建任务后测试运行中一键暂停和恢复生成能力",
+        runtime=native,
+    )
+    gid = created["group_id"]
+    assert created["pipeline_stage"] == "planning"
+    await asyncio.wait_for(started.wait(), timeout=3.0)
+
+    paused = await ai_team.pause_task_pipeline_async(pool, gid, caller_user_id=zhang)
+    assert paused["pipeline_stage"] == "paused"
+    assert paused["group"]["pipeline_stage"] == "paused"
+    assert paused["async_running"] is False
+    assert cancelled_streams == [("ai-planner", "unit-pause-thread")]
+    assert ai_team.has_active_task_lease(pool, gid) is False
+
+    await ai_team.drain_background_tasks()
+    after_pause = _detail(pool, li, gid)
+    assert after_pause["group"]["pipeline_stage"] == "paused"
+    assert after_pause["group"]["error_message"] == ""
+    assert after_pause["deliverable_versions"] == []
+    assert any(
+        m["slot"] == "system:paused" and m["text"] == "小张 暂停了任务"
+        for m in after_pause["group_messages"]
+    )
+
+    # Pausing an already paused task raises a clear ValueError
+    with pytest.raises(ValueError, match="未在运行中"):
+        await ai_team.pause_task_pipeline_async(pool, gid, caller_user_id=li)
+
+    # Restart recovery must NOT auto-restart a manually paused task
+    with pool.connect() as conn:
+        last_turn = conn.execute(
+            "SELECT * FROM bot_group_turns WHERE group_id = ? AND request_id LIKE 'ai-team:%' ORDER BY rowid DESC LIMIT 1",
+            (gid,),
+        ).fetchone()
+    assert last_turn is not None and last_turn["finished"] == 1
+    ai_team.recover_ai_team_turn(pool, dict(last_turn))
+    assert _detail(pool, li, gid)["group"]["pipeline_stage"] == "paused"
+
+    # Paused task can be archived and unarchived cleanly
+    assert ai_team.archive_task(pool, caller_user_id=li, group_id=gid, archived=True)["archived"] is True
+    assert ai_team.archive_task(pool, caller_user_id=li, group_id=gid, archived=False)["archived"] is False
+
+    # Resume with normal HTTP reply finishes cleanly
+    monkeypatch.setattr("urllib.request.urlopen", lambda *a, **kw: _reply("# 恢复后的正式交付方案"))
+    resumed = await ai_team.resume_paused_task_async(pool, gid, caller_user_id=li)
+    assert resumed["async_running"] is True
+    assert resumed["pipeline_stage"] == "planning"
+    await ai_team.drain_background_tasks()
+    final = _detail(pool, li, gid)
+    assert final["group"]["pipeline_stage"] == "awaiting_human"
+    assert any(
+        m["slot"] == "system:resumed" and m["text"] == "小李 继续了任务"
+        for m in final["group_messages"]
+    )
+    assert final["deliverable_versions"][0]["version"] == 1
+    assert "恢复后的正式交付方案" in final["deliverable_versions"][0]["content_md"]
+
+
