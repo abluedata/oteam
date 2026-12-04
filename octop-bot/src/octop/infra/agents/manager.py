@@ -160,6 +160,9 @@ def _model_retry_on_failure(
 _PROVIDER_RELOAD_CONCURRENCY = 6
 # One hung remote backend must not block ``octop run`` from serving HTTP.
 _AGENT_BOOT_START_TIMEOUT = 60.0
+# Agents started at once during boot. Remote workspaces (OSS/S3) spend most of a
+# start waiting on storage, so overlapping starts shortens boot.
+_AGENT_BOOT_CONCURRENCY = 8
 
 _AGENT_STATES_NEEDING_MODEL_RELOAD = frozenset({"failed", "created"})
 
@@ -727,9 +730,14 @@ class AgentManager:
             self._harness_manager.set_security_policy(self._security.harness_policy())
 
         rows = self._repos.agent_repo.list_all(include_disabled=False)
-        for row in rows:
-            if row.last_state == "stopped":
-                continue
+        sem = asyncio.Semaphore(_AGENT_BOOT_CONCURRENCY)
+        await asyncio.gather(
+            *(self._boot_start_agent(row, sem) for row in rows if row.last_state != "stopped")
+        )
+
+    async def _boot_start_agent(self, row: AgentRow, sem: asyncio.Semaphore) -> None:
+        """Start one agent at boot; the timeout covers the start, not the wait for a slot."""
+        async with sem:
             try:
                 await asyncio.wait_for(
                     self._start_agent(row),
@@ -743,7 +751,7 @@ class AgentManager:
                         row.agent_id,
                         _AGENT_BOOT_START_TIMEOUT,
                     )
-                    continue
+                    return
                 logger.error(
                     "Agent %s start timed out after %.0fs; continuing boot",
                     row.agent_id,

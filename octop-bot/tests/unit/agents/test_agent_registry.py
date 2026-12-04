@@ -211,6 +211,45 @@ async def test_boot_start_timeout_keeps_registered_agent_running(
     assert not row.last_error
 
 
+@pytest.mark.asyncio
+async def test_boot_overlaps_starts_up_to_the_cap(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Boot overlaps slow (remote storage) starts, never more than the cap at once.
+
+    Waiting for a free slot does not count against an agent's start timeout.
+    """
+    services = _make_services(tmp_path)
+    _patch_harness(monkeypatch)
+    ids = [f"bot{i}" for i in range(5)]
+    for agent_id in ids:
+        services.repos.agent_repo.create(agent_id=agent_id, user_id=None, name=agent_id)
+    registry = AgentManager(repos=services.repos, paths=services.paths)
+    running = 0
+    peak = 0
+
+    async def slow_start(row: Any) -> None:
+        nonlocal running, peak
+        running += 1
+        peak = max(peak, running)
+        await asyncio.sleep(0.3)
+        running -= 1
+        services.repos.agent_repo.set_state(row.agent_id, "running", error=None)
+
+    monkeypatch.setattr(registry, "_start_agent", slow_start)
+    monkeypatch.setattr("octop.infra.agents.manager._AGENT_BOOT_CONCURRENCY", 2)
+    # Each start takes 0.3 s; the last agents queue 0.6 s first, past this timeout.
+    monkeypatch.setattr("octop.infra.agents.manager._AGENT_BOOT_START_TIMEOUT", 0.5)
+
+    await asyncio.wait_for(registry.boot(), timeout=5)
+
+    assert peak == 2
+    for agent_id in ids:
+        row = services.repos.agent_repo.get(agent_id)
+        assert row is not None
+        assert row.last_state == "running"
+
+
 # ---------------------------------------------------------------------------
 # shutdown()
 # ---------------------------------------------------------------------------

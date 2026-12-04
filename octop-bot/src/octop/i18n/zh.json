@@ -564,6 +564,7 @@
     "KNOWLEDGE_NAME_TAKEN": "您已有同名知识库。",
     "KNOWLEDGE_GRAPH_NOT_READY": "请先在知识库设置中为知识图谱选择一个可用的对话模型。",
     "KNOWLEDGE_NAME_INVALID": "名称无效。",
+    "KNOWLEDGE_PATH_INVALID": "路径无效。",
     "KNOWLEDGE_MOVE_INVALID": "不能把文件夹移动到它自身或其子文件夹中。",
     "KNOWLEDGE_MOVE_NAME_TAKEN": "目标文件夹中已有同名项目。",
     "KNOWLEDGE_RERANK_NOT_READY": "所选的重排序模型不可用，请选择已启用且提供重排序模型的供应商。",
@@ -1321,5 +1322,8 @@
     "summary_dry_run": "将迁移 {migrated} 项，跳过 {skipped} 项，失败 {failed} 项。",
     "dry_run_hint": "预演模式：没有写入任何内容。去掉 --dry-run 后再运行即可执行迁移。",
     "restart_hint": "如果 `octop run` 正在运行，请重启以加载迁移的模型供应商和通道。"
+  },
+  "workspace_archive": {
+    "skipped_sqlite_shm": "已跳过 {count} 个 SQLite 共享内存文件，SQLite 会根据数据库和 WAL 重新生成。"
   }
 }

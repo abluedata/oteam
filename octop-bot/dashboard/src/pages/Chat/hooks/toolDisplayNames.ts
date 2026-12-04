@@ -37,7 +37,7 @@ export function useToolDisplayNames(): (name?: string) => string {
     if (!raw) return t("tools.unknown", "unknown");
     const key = `tools.${raw}`;
     // No catalog entry: show the name the tool already used.
-    if (!i18n.exists(key)) return raw;
+    if (!i18n?.exists?.(key)) return raw;
     const translated = t(key);
     return translated === key ? raw : translated;
   };

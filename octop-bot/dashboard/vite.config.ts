@@ -6,6 +6,7 @@ import { VitePWA } from "vite-plugin-pwa";
 import path from "path";
 
 import { monacoSameOrigin } from "./vite/monaco.ts";
+import { precompress } from "./vite/precompress.ts";
 import { suppressViteDisconnectReload } from "./vite/suppress-disconnect-reload.ts";
 
 // serialize-javascript@7 (pulled in by vite-plugin-pwa → @rollup/plugin-terser)
@@ -79,7 +80,7 @@ export default defineConfig(({ mode }) => {
       rollupOptions: {
         maxParallelFileOps: 3,
         output: {
-          entryFileNames: "assets/index.[hash].js",
+          entryFileNames: "assets/app-entry.[hash].js",
           chunkFileNames: "assets/[name].[hash].js",
           assetFileNames: "assets/[name].[hash].[ext]",
           manualChunks(id) {
@@ -180,14 +181,18 @@ export default defineConfig(({ mode }) => {
           // Notification clicks are handled here. The production worker must
           // not skipWaiting; notify-sw.js only does that when it is the worker.
           importScripts: ["notify-sw.js"],
-          // Precache hashed entry + vendor chunks. Do NOT precache index.html:
-          // Cache-First on the shell pins a stale HTML that points at deleted
-          // hashes after deploy (white screen until a hard refresh).
+          // Precache hashed entry + core vendor chunks only. Do NOT match
+          // `assets/index.*.js` (which matches every lazy route page) and do
+          // NOT precache index.html (Cache-First pins stale shells after deploy).
           globPatterns: [
-            "assets/index.*.js",
-            "assets/vendor-*.js",
-            "assets/*.{css,woff2}",
+            "assets/app-entry.*.js",
+            "assets/vendor-react.*.js",
+            "assets/vendor-antd.*.js",
+            "assets/vendor-utils.*.js",
+            "assets/vendor-icons.*.js",
+            "assets/*.woff2",
           ],
+          globIgnores: ["**/*.br", "**/*.gz"],
           // vendor-antd (incl. the ColorPicker color engine) exceeds the
           // 2 MiB workbox default; raise the precache limit so it stays
           // offline-available instead of silently skipped.
@@ -261,6 +266,7 @@ export default defineConfig(({ mode }) => {
         },
       }),
       ...extraPlugins,
+      precompress({ disabled: fast }),
     ],
     css: {
       modules: {

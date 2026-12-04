@@ -57,6 +57,7 @@ import BrowserViewer, {
 import { browserApi } from "../../../api/modules/browser";
 import * as chatStore from "../../Chat/hooks/chatStore";
 import { request } from "../../../api/request";
+import { resolveDefaultBrowserUrl } from "../../../utils/defaultBrowserUrl";
 import { normalizeUrl } from "../../../utils/normalizeUrl";
 import { clearCanvas } from "../../../utils/browserCanvas";
 import {
@@ -127,7 +128,6 @@ const LEGACY_SESSION_STORAGE_KEY = "octop:remote-browser:session-id";
 /** Whether the user left the remote-browser stream open last time. */
 const STREAM_ACTIVE_KEY = "octop:remote-browser:stream-active";
 const DEFAULT_REFRESH_INTERVAL = 500;
-const DEFAULT_START_URL = "https://cloud.tencent.com";
 const BROWSER_AI_PANEL_KEY = "octop:remote-browser:ai-panel-open";
 const BROWSER_AI_PLACEMENT_KEY = "octop:remote-browser:ai-placement";
 
@@ -324,7 +324,7 @@ export default function RemoteBrowserPage({
 
   const [session, setSession] = useState<ViewSession | null>(null);
   const [creating, setCreating] = useState(false);
-  const [navUrl, setNavUrl] = useState(DEFAULT_START_URL);
+  const [navUrl, setNavUrl] = useState(() => resolveDefaultBrowserUrl());
   const urlEditingRef = useRef(false);
   // Default to closed; only auto-open when the user explicitly opened it last
   // time (so the choice survives page switches via localStorage).
@@ -674,7 +674,10 @@ export default function RemoteBrowserPage({
     if (!browserProfile) return;
     setCreating(true);
     try {
-      startStream(browserProfile, normalizeUrl(navUrl) || DEFAULT_START_URL);
+      startStream(
+        browserProfile,
+        normalizeUrl(navUrl) || resolveDefaultBrowserUrl(),
+      );
     } catch (err: unknown) {
       showApiError(err, t("remoteBrowser.createSessionFailed"), t);
     } finally {
@@ -686,6 +689,7 @@ export default function RemoteBrowserPage({
     disconnect();
     profileIdRef.current = null;
     setSession(null);
+    setNavUrl(resolveDefaultBrowserUrl());
     setFrameReady(false);
     setStreamActive(false);
     try {

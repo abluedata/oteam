@@ -401,7 +401,8 @@ function emitSlashAction(event: SlashActionEvent) {
 export type SessionEventKind =
   | "sessionDeleted"
   | "sessionsChanged"
-  | "sessionRenamed";
+  | "sessionRenamed"
+  | "turnSettled";
 export interface SessionEvent {
   kind: SessionEventKind;
   sessionId: string;
@@ -1129,6 +1130,15 @@ export function cancelStream(
     live?.agentId || target?.agentId || "",
     live?.threadId || target?.threadId || sessionId,
   );
+  const settled = new Set<string>();
+  if (sessionId) settled.add(sessionId);
+  if (live?.threadId) settled.add(live.threadId);
+  if (target?.threadId) settled.add(target.threadId);
+  for (const id of settled) {
+    if (!id || id === "__empty__") continue;
+    emitStreamEvent({ kind: "streamEnd", sessionId: id });
+    emitSessionEvent({ kind: "turnSettled", sessionId: id });
+  }
   if (!state) return;
   const hadAbort = Boolean(state.abortController);
   const hadStreaming = state.isStreaming;

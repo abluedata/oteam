@@ -205,6 +205,32 @@ def test_observe_merges_tool_call_and_result(tmp_path: Path) -> None:
     assert ev.payload["result"] == "ok"
 
 
+def test_streamed_tool_chunks_without_id_join_their_call(tmp_path: Path) -> None:
+    service, _bus = _service(tmp_path)
+
+    # OpenAI-style streams send the id and name on a call's first chunk only.
+    chunks: list[dict[str, Any]] = [
+        {"id": "call_a", "name": "ls", "args": '{"pa', "index": 0},
+        {"id": "call_b", "name": "read_file", "args": '{"pa', "index": 1},
+        {"id": "", "name": "", "args": 'th":"."}', "index": 0},
+        {"id": "", "name": "", "args": 'th":"a.py"}', "index": 1},
+    ]
+    for chunk in chunks:
+        service.observe_chunk("A1", "T1", {"type": "tool_call_chunk", "request_seq": 1, **chunk})
+    for call_id, name in (("call_a", "ls"), ("call_b", "read_file")):
+        service.observe_chunk(
+            "A1", "T1", {"type": "tool_result", "id": call_id, "name": name, "content": "ok"}
+        )
+    service.finish_turn("T1", None)
+
+    tools = service.list_events("T1", before_seq=None, limit=10, kinds=["tool"])
+    assert [(t.payload["call_id"], t.payload["name"], t.payload["args"]) for t in tools] == [
+        ("call_a", "ls", '{"path":"."}'),
+        ("call_b", "read_file", '{"path":"a.py"}'),
+    ]
+    assert all("_tool_index" not in t.payload for t in tools)
+
+
 def test_observe_tool_burst_shares_one_tool_call_only_parent(tmp_path: Path) -> None:
     service, _bus = _service(tmp_path)
 

@@ -32,6 +32,7 @@ import {
   useViewportMode,
   VIEWPORT_MODE_OPTIONS,
 } from "../../hooks/useViewportMode";
+import { resolveDefaultBrowserUrl } from "../../utils/defaultBrowserUrl";
 import { normalizeUrl } from "../../utils/normalizeUrl";
 import { viewportModeLabel } from "../../utils/browserViewport";
 import { showApiError } from "../../utils/showApiToast";
@@ -39,8 +40,6 @@ import BrowserViewer, { type BrowserViewerHandle } from "../BrowserViewer";
 import styles from "./index.module.less";
 
 export type PanelMode = "hidden" | "bottom" | "right" | "popup";
-
-const DEFAULT_URL = "https://cloud.tencent.com";
 
 interface BrowserWorkspaceProps {
   /** Harness profile for the current user. Server enforces the same mapping. */
@@ -93,7 +92,7 @@ const BrowserWorkspace: React.FC<BrowserWorkspaceProps> = ({
   const canvasContainerRef = useRef<HTMLDivElement | null>(null);
   const panelRef = useRef<HTMLDivElement | null>(null);
 
-  const [url, setUrl] = useState(DEFAULT_URL);
+  const [url, setUrl] = useState(() => resolveDefaultBrowserUrl());
   const urlEditingRef = useRef(false);
   const [session, setSession] = useState<BrowserSession | null>(null);
   const [authAlert, setAuthAlert] = useState<string | null>(null);
@@ -121,6 +120,10 @@ const BrowserWorkspace: React.FC<BrowserWorkspaceProps> = ({
     onError: (msg) => showApiError(msg, t("browserViewer.connectFailed"), t),
     bridgeConnectionId,
   });
+
+  useEffect(() => {
+    setUrl(resolveDefaultBrowserUrl());
+  }, [sessionId, bridgeConnectionId]);
 
   // Connect on mount and whenever the attached session or viewport mode
   // changes. The caller controls visibility by mounting/unmounting.
@@ -271,7 +274,7 @@ const BrowserWorkspace: React.FC<BrowserWorkspaceProps> = ({
 
   const handleRetry = useCallback(() => {
     // Pass an empty url so the backend reattaches to whatever tab the
-    // agent already has open instead of force-navigating to DEFAULT_URL.
+    // agent already has open instead of force-navigating to the default URL.
     // The user can still explicitly navigate via the URL bar (which calls
     // streamNavigate / startStream(finalUrl)).
     disconnect();

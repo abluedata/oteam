@@ -5,6 +5,9 @@ from typing import Any, TypedDict
 
 from octop.infra.history.trajectory.types import TrajectoryEvent, TrajectoryKind
 
+#: Transient payload key: a streamed tool call's index within one model response.
+TOOL_INDEX_KEY = "_tool_index"
+
 _IGNORED_TYPES = frozenset(
     {
         "reasoning",
@@ -72,17 +75,23 @@ def _project_harness_chunk(
     if ctype == "tool_call_chunk":
         call_id = str(chunk.get("id") or chunk.get("index", 0))
         name = str(chunk.get("name") or "")
+        payload: dict[str, Any] = {
+            "call_id": call_id,
+            "name": name or "tool",
+            "args": chunk.get("args"),
+        }
+        index = chunk.get("index")
+        if isinstance(index, int) and not isinstance(index, bool):
+            # Streamed calls carry the id on their first chunk only; the service maps later
+            # index-only chunks back to it. Not stored.
+            payload[TOOL_INDEX_KEY] = index
         return [
             _event(
                 **common,
                 kind="tool",
                 suffix=f"tool:{call_id}",
                 summary=f"tool {name or 'tool'}",
-                payload={
-                    "call_id": call_id,
-                    "name": name or "tool",
-                    "args": chunk.get("args"),
-                },
+                payload=payload,
             )
         ]
 

@@ -428,7 +428,9 @@ export function ToolDetailsInline({
     ? "error"
     : toolData.output !== undefined
     ? "done"
-    : "running";
+    : isStreaming
+    ? "running"
+    : "cancelled";
 
   let args: unknown = toolData.arguments;
   if (typeof toolData.arguments === "string") {
