@@ -115,7 +115,7 @@ export function editorFromCatalog(
   }
   // Older saved layouts predate the Bot workspace items. Keep explicit hiding
   // and placement once the user saves the new items in their layout.
-  const flatDefaults = ["octop-bot", "octop-bot-myai", "octop-bot-exp"];
+  const flatDefaults = ["octop-bot", "octop-bot-exp"];
   let insertAfter = ungrouped.indexOf("chat");
   for (const fk of flatDefaults) {
     if (catalogKeys.has(fk) && !seen.has(fk)) {

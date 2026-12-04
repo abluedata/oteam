@@ -11,11 +11,15 @@ export function botGuideSeenKey(userId: number) {
 
 export function botClientDestination(path: string): string {
   if (
-    /^\/octop-bot(?:\/my-ai|\/experiences|\/settings|\/cloud|\/guide|\/bots\/[^/?#\\]+(?:\/[^/?#\\]+)?|\/groups\/[^/?#\\]+)?\/?$/i.test(
+    /^\/octop-bot(?:\/my-ai|\/experiences|\/settings|\/cloud|\/guide|\/bots(?:\/[^/?#\\]+(?:\/[^/?#\\]+)?)?|\/groups\/[^/?#\\]+)?\/?$/i.test(
       path,
     )
-  )
-    return path.replace(/\/+$/, "") || BOT_HOME;
+  ) {
+    const cleaned = path.replace(/\/+$/, "") || BOT_HOME;
+    return cleaned === "/octop-bot/my-ai" ? "/octop-bot/bots" : cleaned;
+  }
+  const chatGroup = /^\/chat\/groups\/([^/?#\\]+)\/?$/i.exec(path);
+  if (chatGroup) return BOT_HOME + "/groups/" + chatGroup[1];
   const chat = /^\/chat\/([^/?#\\]+)(?:\/([^/?#\\]+))?\/?$/i.exec(path);
   if (chat)
     return BOT_HOME + "/bots/" + chat[1] + (chat[2] ? "/" + chat[2] : "");
@@ -33,8 +37,10 @@ function hasControlChars(value: string): boolean {
 /** Allowed in-app team workspace routes preserved across web login / session expiry. */
 export function isWebTeamReturnPath(path: string): boolean {
   if (hasControlChars(path)) return false;
-  return /^\/octop-bot(?:\/(?:groups\/[^/?#\\]+|my-ai|experiences|bots\/[^/?#\\]+(?:\/[^/?#\\]+)?))?\/?$/.test(
-    path,
+  return (
+    /^\/octop-bot(?:\/(?:groups\/[^/?#\\]+|my-ai|experiences|bots(?:\/[^/?#\\]+(?:\/[^/?#\\]+)?)?))?\/?$/.test(
+      path,
+    ) || /^\/chat\/groups\/[^/?#\\]+\/?$/.test(path)
   );
 }
 

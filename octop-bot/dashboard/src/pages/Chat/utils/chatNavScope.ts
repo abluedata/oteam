@@ -2,10 +2,11 @@ import { isRemoteShadowAgent } from "../../../utils/remoteExpert";
 import { isTeamAgent } from "../../../utils/teamAgent";
 
 /** Classic chat-nav filter under the search box. */
-export type ChatNavScope = "experts" | "teams" | "cloud";
+export type ChatNavScope = "experts" | "groups" | "teams" | "cloud";
 
 export const CHAT_NAV_SCOPES: readonly ChatNavScope[] = [
   "experts",
+  "groups",
   "cloud",
 ];
 
@@ -15,10 +16,12 @@ type NavAgent = {
   agent_id?: string | null;
 };
 
-/** Open the cloud tab when the current chat is a remote shadow; otherwise experts. */
+/** Open groups when viewing an AI group room, cloud for remote shadow, otherwise experts. */
 export function initialChatNavScope(
   agent: NavAgent | null | undefined,
+  activeGroupId?: string | null,
 ): ChatNavScope {
+  if (activeGroupId) return "groups";
   return agent && isRemoteShadowAgent(agent) ? "cloud" : "experts";
 }
 
@@ -30,6 +33,7 @@ export function matchesChatNavScope(
   agent: NavAgent,
   scope: ChatNavScope,
 ): boolean {
+  if (scope === "groups") return false;
   if (scope === "cloud") return isRemoteShadowAgent(agent);
   if (scope === "teams") return isTeamAgent(agent);
   return !isTeamAgent(agent);

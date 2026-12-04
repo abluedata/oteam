@@ -1,5 +1,5 @@
 import { lazy } from "react";
-import { Navigate, useLocation } from "react-router-dom";
+import { Navigate, useLocation, useParams } from "react-router-dom";
 import { useCurrentUser } from "../hooks/useCurrentUser";
 import { useServerCapabilities } from "../hooks/useServerCapabilities";
 import { resolveLandingPath } from "../utils/permissions";
@@ -46,7 +46,30 @@ const NotFoundPage = lazy(() => import("../components/NotFoundPage"));
 
 function RedirectPreserveSearch({ to }: { to: string }) {
   const location = useLocation();
-  return <Navigate to={`${to}${location.search}${location.hash}`} replace />;
+  return (
+    <Navigate
+      to={`${to}${location.search}${location.hash}`}
+      state={location.state}
+      replace
+    />
+  );
+}
+
+function RedirectLegacyBotToChat() {
+  const location = useLocation();
+  const { agentId, threadId } = useParams();
+  const base = agentId
+    ? `/chat/${encodeURIComponent(agentId)}${
+        threadId ? `/${encodeURIComponent(threadId)}` : ""
+      }`
+    : "/chat";
+  return (
+    <Navigate
+      to={`${base}${location.search}${location.hash}`}
+      state={location.state}
+      replace
+    />
+  );
 }
 
 function DefaultHomeRedirect() {
@@ -72,7 +95,6 @@ export interface RouteConfig {
 export const pathToKey: Record<string, string> = {
   "/chat": "chat",
   "/octop-bot": "octop-bot",
-  "/octop-bot/my-ai": "octop-bot-myai",
   "/octop-bot/experiences": "octop-bot-exp",
   // Common
   "/experts": "experts",
@@ -131,7 +153,6 @@ export const FULLSCREEN_PATHS = new Set([
   "/workbench/cloud",
   "/chat",
   "/octop-bot",
-  "/octop-bot/my-ai",
   "/octop-bot/experiences",
   "/octop-bot/cloud",
   "/octop-bot/guide",
@@ -171,7 +192,9 @@ export function isPersonalizationPath(pathname: string): boolean {
 export function resolveSelectedKey(pathname: string): string {
   const norm = normalizeRoutePath(pathname);
   if (pathToKey[norm]) return pathToKey[norm];
-  if (norm.startsWith("/octop-bot/bots")) return "octop-bot-myai";
+  if (norm === "/octop-bot/my-ai" || norm.startsWith("/octop-bot/bots")) {
+    return "chat";
+  }
   if (norm.startsWith("/octop-bot/")) return "octop-bot";
   if (norm.startsWith("/chat/")) return "chat";
   if (norm.startsWith("/workbench/")) return "workbench";
@@ -183,11 +206,15 @@ export function resolveSelectedKey(pathname: string): string {
 export const routeConfigs: RouteConfig[] = [
   // Chat (handled via ChatWithKey wrapper in MainLayout)
   { path: "/chat", element: null, useWrapper: true },
+  { path: "/chat/groups/:groupId", element: null, useWrapper: true },
   { path: "/chat/:agentId", element: null, useWrapper: true },
   { path: "/chat/:agentId/:threadId", element: null, useWrapper: true },
 
   { path: "/octop-bot", element: <OctopBotPage /> },
-  { path: "/octop-bot/my-ai", element: <OctopBotPage /> },
+  {
+    path: "/octop-bot/my-ai",
+    element: <RedirectPreserveSearch to="/chat" />,
+  },
   {
     path: "/octop-bot/team-dialogue",
     element: <RedirectPreserveSearch to="/octop-bot/experiences" />,
@@ -199,7 +226,14 @@ export const routeConfigs: RouteConfig[] = [
     path: "/octop-bot/settings",
     element: <RedirectPreserveSearch to="/admin/models" />,
   },
-  { path: "/octop-bot/bots/:agentId/:threadId?", element: <OctopBotPage /> },
+  {
+    path: "/octop-bot/bots",
+    element: <RedirectPreserveSearch to="/chat" />,
+  },
+  {
+    path: "/octop-bot/bots/:agentId/:threadId?",
+    element: <RedirectLegacyBotToChat />,
+  },
   { path: "/octop-bot/groups/:groupId", element: <OctopBotPage /> },
 
   // Common

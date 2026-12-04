@@ -26,6 +26,8 @@ interface UseChatNavigationParams {
   ensureThreadInList: (threadId: string) => Promise<ThreadProbeResult>;
   fetchSessions: (activeId?: string) => Promise<Session[]>;
   refreshAgents: (opts?: { silent?: boolean }) => Promise<void>;
+  /** True while viewing an AI free group (`/chat/groups/:groupId`) so auto-redirect to 1:1 chat stays paused. */
+  skipAutoNav?: boolean;
 }
 
 export function useChatNavigation({
@@ -41,6 +43,7 @@ export function useChatNavigation({
   ensureThreadInList,
   fetchSessions,
   refreshAgents,
+  skipAutoNav = false,
 }: UseChatNavigationParams) {
   const navigate = useChatNavigate();
   const location = useLocation();
@@ -136,7 +139,7 @@ export function useChatNavigation({
   }, [routeAgentId, threadId, navigate, clearMessages]);
 
   useEffect(() => {
-    if (sessionsLoading || prefillInputRef.current) return;
+    if (skipAutoNav || sessionsLoading || prefillInputRef.current) return;
     const agent = resolvedAgentId;
     if (!agent) return;
     if (threadId) {
@@ -159,6 +162,7 @@ export function useChatNavigation({
       navigate(`/chat/${agent}`, { replace: true });
     }
   }, [
+    skipAutoNav,
     sessions,
     sessionsLoading,
     threadId,

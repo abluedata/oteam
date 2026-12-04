@@ -22,11 +22,6 @@ const NAV_PERMISSION_CHIPS: readonly {
     permissions: ["octop_bot"],
   },
   {
-    key: "octop-bot-myai",
-    labelKey: "nav.octopBotMyAi",
-    permissions: ["octop_bot_myai"],
-  },
-  {
     key: "octop-bot-exp",
     labelKey: "nav.octopBotExp",
     permissions: ["octop_bot_exp"],
@@ -151,7 +146,6 @@ const NAV_PERMISSION_CHIPS: readonly {
 const DEFAULT_UNGROUPED = [
   "chat",
   "octop-bot",
-  "octop-bot-myai",
   "octop-bot-exp",
   "experts",
   "tasks",

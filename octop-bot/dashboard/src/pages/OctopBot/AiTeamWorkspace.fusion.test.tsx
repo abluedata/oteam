@@ -25,8 +25,8 @@ import {
     username: "xiaoli",
     display_name: "小李",
     permissions: [
+      "chat",
       "octop_bot",
-      "octop_bot_myai",
       "octop_bot_exp",
       "experts",
       "tasks",
@@ -409,27 +409,6 @@ function buildOverview(overrides?: Partial<AiTeamOverview>): AiTeamOverview {
         used_task_count: 1,
       },
     ],
-    my_ai_threads: [
-      {
-        thread_id: "th1",
-        agent_id: "a1",
-        title: "积分方案私密梳理",
-        project_id: "customer-a",
-        visibility: "private",
-        last_active: 1700000000,
-        messages: [
-          {
-            msg_pk: 501,
-            citation_code: "#M-501",
-            seq: 1,
-            role: "user",
-            text: "所有对外兑换接口必须校验幂等单号并保留对账流水",
-            is_ai_suggestion: false,
-            time_label: "10:00",
-          },
-        ],
-      },
-    ],
     public_threads: [],
     ...overrides,
   };
@@ -444,11 +423,11 @@ function renderWorkspace(
         <AiTeamWorkspace
           activeNav="tasks"
           onChangeNav={vi.fn()}
+          onOpenChat={vi.fn()}
           bots={[]}
           onOpenSearch={vi.fn()}
           onOpenCreateBot={vi.fn()}
           onOpenCreateManaged={vi.fn()}
-          onOpenCreateFreeGroup={vi.fn()}
           onOpenBotSettings={vi.fn()}
           onRefreshNativeWorkspace={vi.fn()}
           {...props}
@@ -469,8 +448,8 @@ describe("AiTeamWorkspace intelligent organization flows & execution guardrails"
       username: "xiaoli",
       display_name: "小李",
       permissions: [
+        "chat",
         "octop_bot",
-        "octop_bot_myai",
         "octop_bot_exp",
         "experts",
         "tasks",
@@ -706,7 +685,7 @@ describe("AiTeamWorkspace intelligent organization flows & execution guardrails"
       expect(ovSpy).toHaveBeenCalledWith(
         "g1",
         "ug_ai_team_default",
-        true,
+        false,
         true,
       ),
     );
@@ -1171,24 +1150,10 @@ describe("AiTeamWorkspace intelligent organization flows & execution guardrails"
     await waitFor(() => expect(retrySpy).toHaveBeenCalledWith("g1"));
   });
 
-  it("bridges My AI to Team Rules & New Task (zero budget fields), manages unified Team Rules, updates member duties, streams SSE draft_delta, and guards IME Enter", async () => {
+  it("manages unified Team Rules, New Task modal without budget fields, updates member duties, streams SSE draft_delta, and guards IME Enter", async () => {
     const ov = buildOverview();
     vi.spyOn(aiTeamApi, "overview").mockResolvedValue(ov);
     vi.spyOn(aiTeamApi, "roles").mockResolvedValue(ov.available_roles);
-    const promoteSpy = vi
-      .spyOn(aiTeamApi, "promoteMyAiRule")
-      .mockResolvedValue({
-        req_id: "M-501",
-        project_id: "customer-a",
-        source_thread_id: "th1",
-        source_msg_pk: 501,
-        title: "幂等单号要求",
-        statement: "所有对外兑换接口必须校验幂等单号并保留对账流水",
-        status: "active",
-        version: 1,
-        confirmed_by: 1,
-        confirmed_by_name: "小李",
-      });
     const disableExpSpy = vi
       .spyOn(aiTeamApi, "disableExperience")
       .mockResolvedValue({ exp_id: "E-12", status: "disabled" });
@@ -1227,26 +1192,9 @@ describe("AiTeamWorkspace intelligent organization flows & execution guardrails"
       .mockResolvedValue({});
     const postMsgSpy = vi.spyOn(aiTeamApi, "postTaskMessage");
 
-    // 1. My AI: promote to team rule + turn into task (with zero budget fields)
-    const myAiView = renderWorkspace({ activeNav: "myai" });
-    expect(
-      await screen.findByText("我的 AI · 个人工作区"),
-    ).toBeInTheDocument();
-    expect(screen.getByText("个人工作区")).toBeInTheDocument();
-    expect(screen.queryByText(/私密思考/)).not.toBeInTheDocument();
-    fireEvent.click(screen.getByRole("button", { name: /记为团队要求/ }));
-    await waitFor(() =>
-      expect(promoteSpy).toHaveBeenCalledWith(
-        expect.objectContaining({
-          statement: "所有对外兑换接口必须校验幂等单号并保留对账流水",
-          thread_id: "th1",
-          msg_pk: 501,
-        }),
-      ),
-    );
-    expect(await screen.findByText("已记为团队要求")).toBeInTheDocument();
-
-    fireEvent.click(screen.getByRole("button", { name: /交给团队做成任务/ }));
+    // 1. New Task modal has zero budget/circuit-breaker fields and collapsed advanced settings
+    const boardView = renderWorkspace({ activeNav: "tasks" });
+    fireEvent.click((await screen.findAllByRole("button", { name: /新建任务/ }))[0]);
     expect(await screen.findByText("把一件事交给 AI 团队")).toBeInTheDocument();
     expect(screen.queryByText(/预算/)).not.toBeInTheDocument();
     expect(screen.queryByText(/熔断/)).not.toBeInTheDocument();
@@ -1255,7 +1203,7 @@ describe("AiTeamWorkspace intelligent organization flows & execution guardrails"
     expect(advToggle).toHaveAttribute("aria-expanded", "false");
     fireEvent.click(advToggle);
     expect(advToggle).toHaveAttribute("aria-expanded", "true");
-    myAiView.unmount();
+    boardView.unmount();
 
     // 2. Unified Team Rules ("团队要求"): filter + 1-click disable + Undo toast
     const expView = renderWorkspace({ activeNav: "exp" });
@@ -1761,8 +1709,9 @@ describe("AiTeamWorkspace intelligent organization flows & execution guardrails"
     collabView.unmount();
   }, 15000);
 
-  it("provides the 5-step guided tour from top bar, handles empty workspace gracefully, and supports minimize and completion", async () => {
+  it("provides the 5-step guided tour from top bar, links Step 1 to Conversation, handles empty workspace gracefully, and supports minimize and completion", async () => {
     const onChangeNavSpy = vi.fn();
+    const onOpenChatSpy = vi.fn();
     vi.spyOn(aiTeamApi, "overview").mockResolvedValue(
       buildOverview({
         tasks: [],
@@ -1781,7 +1730,10 @@ describe("AiTeamWorkspace intelligent organization flows & execution guardrails"
       pending_collaborations: [],
     });
 
-    renderWorkspace({ onChangeNav: onChangeNavSpy });
+    renderWorkspace({
+      onChangeNav: onChangeNavSpy,
+      onOpenChat: onOpenChatSpy,
+    });
     const entryBtn = await screen.findByRole("button", { name: "全程引导" });
     fireEvent.click(entryBtn);
 
@@ -1790,7 +1742,8 @@ describe("AiTeamWorkspace intelligent organization flows & execution guardrails"
 
     const dock = await screen.findByRole("region", { name: "团队任务全程引导" });
     expect(within(dock).getByText("1. 定下团队要求")).toBeInTheDocument();
-    expect(onChangeNavSpy).toHaveBeenCalledWith("myai");
+    fireEvent.click(within(dock).getByRole("button", { name: "去对话" }));
+    expect(onOpenChatSpy).toHaveBeenCalledTimes(1);
 
     // Step 2 -> Step 3 on empty workspace shows clear empty-state prompt and "新建任务" CTA
     fireEvent.click(within(dock).getByRole("button", { name: "下一步" }));
@@ -1826,7 +1779,7 @@ describe("AiTeamWorkspace intelligent organization flows & execution guardrails"
     expect(await screen.findByText("引导已结束")).toBeInTheDocument();
   }, 15000);
 
-  it("opens NewTaskModal from My AI quick-start entry and uploads dropped/selected files inside dialog", async () => {
+  it("uploads dropped/selected files inside NewTaskModal and blocks combined attachment overflow", async () => {
     const overviewData = buildOverview();
     vi.spyOn(aiTeamApi, "overview").mockResolvedValue(overviewData);
     vi.spyOn(aiTeamApi, "users").mockResolvedValue([
@@ -1867,34 +1820,9 @@ describe("AiTeamWorkspace intelligent organization flows & execution guardrails"
       .spyOn(aiTeamApi, "createTask")
       .mockResolvedValue(overviewData);
 
-    renderWorkspace({
-      activeNav: "myai",
-      selectedBot: {
-        agent_id: "bot_chief",
-        name: "Chief",
-        is_main: true,
-        is_private: false,
-      },
-      nativeBotDirectory: <div>Bot Directory</div>,
-      renderNativeBotChat: (slots) => (
-        <div>
-          {slots.extraHeaderControls}
-          <button
-            type="button"
-            onClick={() => slots.onOpenNewTask?.()}
-          >
-            快速开始-新建任务
-          </button>
-        </div>
-      ),
-    });
-
-    expect(await screen.findByText("我的 AI · 个人工作区")).toBeInTheDocument();
-    fireEvent.click(screen.getByRole("button", { name: "快速开始-新建任务" }));
-
-    expect(
-      await screen.findByText("把一件事交给 AI 团队"),
-    ).toBeInTheDocument();
+    const view1 = renderWorkspace({ activeNav: "tasks" });
+    fireEvent.click((await screen.findAllByRole("button", { name: /新建任务/ }))[0]);
+    expect(await screen.findByText("把一件事交给 AI 团队")).toBeInTheDocument();
 
     const composerBox = screen.getByTestId("new-task-composer-box");
     const mdFile = new File(["# 背景说明\n需要在下周三前输出初稿"], "背景说明.md", {
@@ -1925,62 +1853,18 @@ describe("AiTeamWorkspace intelligent organization flows & execution guardrails"
         }),
       ),
     );
-  });
+    view1.unmount();
 
-  it("hides My AI task creation actions without octop_bot permission and blocks combined attachment overflow", async () => {
-    const overviewData = buildOverview();
-    vi.spyOn(aiTeamApi, "overview").mockResolvedValue(overviewData);
-    vi.spyOn(aiTeamApi, "users").mockResolvedValue([]);
-    vi.spyOn(aiTeamApi, "roles").mockResolvedValue([]);
-    const createTaskSpy = vi
-      .spyOn(aiTeamApi, "createTask")
-      .mockResolvedValue(overviewData);
-
-    // 1. User with ONLY octop_bot_myai does NOT receive onOpenNewTask or see "交给团队做成任务"
-    mockAuthUser = {
-      id: 2,
-      role: "user",
-      username: "xiaozhang",
-      display_name: "小张",
-      permissions: ["octop_bot_myai"],
-    };
-    let receivedOpenNewTask: (() => void) | undefined = () => undefined;
-    const restrictedView = renderWorkspace({
-      activeNav: "myai",
-      selectedBot: {
-        agent_id: "bot_chief",
-        name: "Chief",
-        is_main: true,
-        is_private: false,
-      },
-      nativeBotDirectory: <div>Bot Directory</div>,
-      renderNativeBotChat: (slots) => {
-        receivedOpenNewTask = slots.onOpenNewTask;
-        return <div>{slots.renderMessageFooter({ id: "m1", role: "user", content: "结论文本", msgPk: 10 })}</div>;
-      },
-    });
-    expect(await screen.findByText("我的 AI · 个人工作区")).toBeInTheDocument();
-    expect(receivedOpenNewTask).toBeUndefined();
-    expect(screen.queryByRole("button", { name: /交给团队做成任务/ })).not.toBeInTheDocument();
-    expect(screen.queryByRole("button", { name: /记为团队要求/ })).not.toBeInTheDocument();
-    restrictedView.unmount();
-
-    // 2. Combined attachment length > 50,000 chars blocks submission instead of silently dropping files
-    mockAuthUser = {
-      id: 1,
-      role: "admin",
-      username: "xiaoli",
-      display_name: "小李",
-      permissions: ["octop_bot", "octop_bot_myai", "octop_bot_exp"],
-    };
+    // Combined attachment length > 50,000 chars blocks submission instead of silently dropping files
+    createTaskSpy.mockClear();
     renderWorkspace({ activeNav: "tasks" });
     fireEvent.click((await screen.findAllByRole("button", { name: /新建任务/ }))[0]);
     expect(await screen.findByText("把一件事交给 AI 团队")).toBeInTheDocument();
 
-    const composerBox = screen.getByTestId("new-task-composer-box");
+    const composerBox2 = screen.getByTestId("new-task-composer-box");
     const bigA = new File(["A".repeat(30000)], "part1.txt", { type: "text/plain" });
     const bigB = new File(["B".repeat(25000)], "part2.txt", { type: "text/plain" });
-    fireEvent.drop(composerBox, {
+    fireEvent.drop(composerBox2, {
       dataTransfer: { types: ["Files"], files: [bigA, bigB] },
     });
 
@@ -1988,82 +1872,6 @@ describe("AiTeamWorkspace intelligent organization flows & execution guardrails"
     const submitBtn = screen.getByRole("button", { name: /交给 AI 团队/ });
     expect(submitBtn).toBeDisabled();
     expect(createTaskSpy).not.toHaveBeenCalled();
-  });
-
-  it("suppresses team capture actions on error messages and merges multi-selected messages into a single task", async () => {
-    const overviewData = buildOverview();
-    vi.spyOn(aiTeamApi, "overview").mockResolvedValue(overviewData);
-    vi.spyOn(aiTeamApi, "users").mockResolvedValue([]);
-    vi.spyOn(aiTeamApi, "roles").mockResolvedValue([]);
-
-    renderWorkspace({
-      activeNav: "myai",
-      selectedBot: {
-        agent_id: "bot_chief",
-        name: "Chief",
-        is_main: true,
-        is_private: false,
-      },
-      nativeBotDirectory: <div>Bot Directory</div>,
-      renderNativeBotChat: (slots) => (
-        <div>
-          <div data-testid="header-controls">{slots.extraHeaderControls}</div>
-          <div data-testid="top-banner">{slots.subHeaderBanner}</div>
-          <div data-testid="err-slot">
-            {slots.renderMessageActions?.({
-              id: "m_err",
-              role: "assistant",
-              content: "连接模型服务超时或网络异常",
-              isError: true,
-            })}
-          </div>
-          <div data-testid="msg-1">
-            {slots.renderMessageActions?.({
-              id: "m1",
-              role: "user",
-              content: "背景：商城需要接入企业微信回调通知",
-              msgPk: 701,
-            })}
-          </div>
-          <div data-testid="msg-2">
-            {slots.renderMessageActions?.({
-              id: "m2",
-              role: "assistant",
-              content: "结论：采用异步重试队列并记录幂等日志",
-              msgPk: 702,
-              isLatestAssistant: true,
-            })}
-          </div>
-        </div>
-      ),
-    });
-
-    expect(await screen.findByText("我的 AI · 个人工作区")).toBeInTheDocument();
-    // Error slot renders zero team capture buttons
-    expect(screen.getByTestId("err-slot")).toBeEmptyDOMElement();
-    // Zero repeated action text pills across messages in default reading mode
-    expect(screen.queryAllByRole("button", { name: /交给团队做成任务/ })).toHaveLength(0);
-    expect(screen.queryAllByRole("button", { name: /记为团队要求/ })).toHaveLength(0);
-
-    // Enter multi-select via header toggle — messages only show checkboxes, top banner holds the single action pair
-    fireEvent.click(screen.getByRole("button", { name: /多选流转/ }));
-    const checkButtons = screen.getAllByRole("button", { name: "勾选此条消息" });
-    expect(checkButtons).toHaveLength(2);
-    expect(screen.getAllByRole("button", { name: /交给团队做成任务/ })).toHaveLength(1);
-
-    fireEvent.click(checkButtons[0]);
-    fireEvent.click(checkButtons[1]);
-
-    expect(await screen.findByText("已选 2 段内容")).toBeInTheDocument();
-    expect(screen.getAllByRole("button", { name: /合并交给团队做任务/ })).toHaveLength(1);
-    fireEvent.click(screen.getByRole("button", { name: /合并交给团队做任务/ }));
-
-    expect(await screen.findByText("把一件事交给 AI 团队")).toBeInTheDocument();
-    const goalTextarea = screen
-      .getByTestId("new-task-composer-box")
-      .querySelector("textarea") as HTMLTextAreaElement;
-    expect(goalTextarea.value).toContain("商城需要接入企业微信回调通知");
-    expect(goalTextarea.value).toContain("采用异步重试队列并记录幂等日志");
   });
 
   it("enforces single pause/resume entry across expanded and collapsed panels, blocks concurrent Enter, and handles resume errors", async () => {

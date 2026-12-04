@@ -47,6 +47,8 @@ interface ChatTitleBarProps {
     bridge_connection_name?: string | null;
     bridge_connection_icon?: string | null;
   } | null;
+  /** Optional trailing actions placed left of the side-panel toggle. */
+  extraActions?: ReactNode;
   /** Top-right control, usually the side-panel toggle. */
   sideSlot?: ReactNode;
 }
@@ -103,6 +105,7 @@ export default function ChatTitleBar({
   forkDisabledHint,
   isTeam = false,
   agent = null,
+  extraActions = null,
   sideSlot = null,
 }: ChatTitleBarProps) {
   const { t } = useTranslation();
@@ -313,7 +316,19 @@ export default function ChatTitleBar({
           </div>
         </div>
       </div>
-      {sideSlot}
+      {extraActions || sideSlot ? (
+        <div
+          style={{
+            marginInlineStart: "auto",
+            display: "inline-flex",
+            alignItems: "center",
+            flexShrink: 0,
+          }}
+        >
+          {extraActions}
+          {sideSlot}
+        </div>
+      ) : null}
     </div>
   );
 }

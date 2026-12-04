@@ -118,12 +118,6 @@ def test_missing_thread_returns_404_not_500(
     )
     assert r1.status_code == 404
 
-    r2 = client.post(
-        "/api/octop-bot/ai-team/my-ai/threads/no-such-thread/messages",
-        json={"content": "hello"},
-    )
-    assert r2.status_code == 404
-
 
 def test_cross_team_overview_returns_403_and_public_threads_paginates(
     ai_team_api_env: tuple[TestClient, dict, SqlitePool],
@@ -176,10 +170,54 @@ def test_async_task_creation_and_completion_over_http(
     assert detail["deliverable_versions"][0]["version"] == 1
 
 
+def _insert_chat_message(
+    pool: SqlitePool,
+    *,
+    user_id: int,
+    thread_id: str,
+    content: str,
+    title: str = "自测会话",
+    visibility: str = "private",
+) -> int:
+    ts = ai_team._now()
+    with pool.transaction() as conn:
+        conn.execute(
+            """
+            INSERT OR IGNORE INTO agents(
+              agent_id, user_id, name, description, system_prompt,
+              enabled, config_json, kind, is_shared, created_at, updated_at
+            ) VALUES ('test-chat-agent', ?, '测试助手', 'desc', 'prompt', 1, '{}', 'expert', 0, ?, ?)
+            """,
+            (user_id, ts, ts),
+        )
+        conn.execute(
+            """
+            INSERT INTO threads(
+              thread_id, agent_id, user_id, channel_type, session_key,
+              title, pinned, last_active, created_at, project_id, visibility
+            ) VALUES (?, 'test-chat-agent', ?, 'dashboard', ?, ?, 0, ?, ?, 'default', ?)
+            """,
+            (thread_id, user_id, f"dash:{user_id}:{thread_id}", title, ts, ts, visibility),
+        )
+        cur = conn.execute(
+            """
+            INSERT INTO thread_messages(thread_id, seq, message_id, role, message_json, created_at)
+            VALUES (?, 1, ?, 'user', ?, ?)
+            """,
+            (
+                thread_id,
+                f"m_{thread_id}_1",
+                json.dumps({"role": "user", "content": content}, ensure_ascii=False),
+                ts,
+            ),
+        )
+        return int(cur.lastrowid or 0)
+
+
 def test_split_endpoints_and_sse_events_enforce_isolation(
     ai_team_api_env: tuple[TestClient, dict, SqlitePool],
 ) -> None:
-    client, ctx, _ = ai_team_api_env
+    client, ctx, pool = ai_team_api_env
     ctx["state"]["current"] = ctx["admin"]
 
     created = client.post(
@@ -220,18 +258,16 @@ def test_split_endpoints_and_sse_events_enforce_isolation(
         assert seen_snapshot
 
     # Confirming with foreign requirement ID on own thread is rejected with 403
-    th_res = client.post("/api/octop-bot/ai-team/my-ai/threads", json={"title": "自测会话"})
-    assert th_res.status_code == 200 and th_res.json()["visibility"] == "private"
-    msg_res = client.post(
-        f"/api/octop-bot/ai-team/my-ai/threads/{th_res.json()['thread_id']}/messages",
-        json={"content": "需求说明"},
+    own_msg_pk = _insert_chat_message(
+        pool,
+        user_id=ctx["admin"].id,
+        thread_id="th_own_hijack_test",
+        content="需求说明",
     )
-    assert msg_res.status_code == 200
-    own_msg_pk = msg_res.json()["user_message"]["msg_pk"]
     hijack = client.post(
         "/api/octop-bot/ai-team/requirements",
         json={
-            "thread_id": th_res.json()["thread_id"],
+            "thread_id": "th_own_hijack_test",
             "msg_pk": own_msg_pk,
             "title": "越权覆盖",
             "statement": "越权覆盖",
@@ -320,7 +356,7 @@ def test_http_archive_retry_delete_and_native_delete_guard(
 
 
 def test_v031_members_handoff_requests_and_private_rule_promotion(ai_team_api_env) -> None:
-    client, ctx, _ = ai_team_api_env
+    client, ctx, pool = ai_team_api_env
     root = "/api/octop-bot/ai-team"
     team = "ug_ai_team_default"
     admin, member, external = (ctx[key] for key in ("admin", "member", "ext"))
@@ -365,29 +401,28 @@ def test_v031_members_handoff_requests_and_private_rule_promotion(ai_team_api_en
     assert response.status_code == 200 and response.json()["status"] == "answered"
     assert response.json()["saved_req_id"] and not response.json()["async_running"]
 
-    thread = client.post(f"{root}/my-ai/threads", json={"title": "私人草稿"}).json()
-    thread_id = thread["thread_id"]
-    message = client.post(
-        f"{root}/my-ai/threads/{thread_id}/messages", json={"content": "账本以流水号关联"}
-    ).json()
-    assert message["assistant_message"] is None and message["llm_mode"] == "unconfigured"
+    thread_id = "th_private_draft_v031"
+    msg_pk = _insert_chat_message(
+        pool,
+        user_id=member.id,
+        thread_id=thread_id,
+        title="私人草稿",
+        content="账本以流水号关联",
+    )
     promoted = client.post(
-        f"{root}/my-ai/promote-rule",
+        f"{root}/promote-rule",
         json={
             "thread_id": thread_id,
-            "msg_pk": message["user_message"]["msg_pk"],
+            "msg_pk": msg_pk,
             "statement": "账本以流水号关联",
         },
     )
     assert promoted.status_code == 200 and promoted.json()["status"] == "active"
-    assert (
-        next(
-            row
-            for row in client.get(f"{root}/my-ai/threads").json()
-            if row["thread_id"] == thread_id
-        )["visibility"]
-        == "private"
-    )
+    with pool.connect() as conn:
+        vis_row = conn.execute(
+            "SELECT visibility FROM threads WHERE thread_id = ?", (thread_id,)
+        ).fetchone()
+    assert vis_row is not None and vis_row["visibility"] == "private"
     req_id = promoted.json()["req_id"]
     assert (
         client.post(
@@ -535,50 +570,27 @@ def test_sse_stream_stops_after_team_membership_revoked(
 def test_ai_team_write_routes_enforce_space_permissions(
     ai_team_api_env: tuple[TestClient, dict, SqlitePool],
 ) -> None:
-    client, ctx, _ = ai_team_api_env
+    client, ctx, pool = ai_team_api_env
     member: User = ctx["member"]
-    myai_only = _make_user(
+    legacy_myai_only = _make_user(
         member.id,
         member.username,
         "user",
         permissions=("octop_bot_myai",),
     )
-    ctx["state"]["current"] = myai_only
+    ctx["state"]["current"] = legacy_myai_only
 
-    ov_resp = client.get("/api/octop-bot/ai-team/overview")
-    assert ov_resp.status_code == 200
-    ov_data = ov_resp.json()
-    assert ov_data["tasks"] == []
-    assert ov_data["group"] is None
-    assert ov_data["team_experiences"] == []
+    # Legacy octop_bot_myai maps to chat only — team workspace endpoints stay 403
+    assert client.get("/api/octop-bot/ai-team/overview").status_code == 403
     assert client.get("/api/octop-bot/ai-team/tasks").status_code == 403
     assert client.get("/api/octop-bot/ai-team/experiences").status_code == 403
     assert client.get("/api/octop-bot/ai-team/requirements").status_code == 403
     assert (
         client.post(
-            "/api/octop-bot/ai-team/my-ai/promote-rule",
+            "/api/octop-bot/ai-team/promote-rule",
             json={"title": "越权要求", "statement": "无团队要求权限不应沉淀"},
         ).status_code
         == 403
-    )
-
-    no_ai_team = _make_user(
-        member.id,
-        member.username,
-        "user",
-        permissions=("chat", "experts"),
-    )
-    ctx["state"]["current"] = no_ai_team
-    assert client.get("/api/octop-bot/ai-team/overview").status_code == 403
-    assert client.get("/api/octop-bot/ai-team/my-ai/threads").status_code == 403
-
-    ctx["state"]["current"] = myai_only
-    assert (
-        client.post(
-            "/api/octop-bot/ai-team/my-ai/threads",
-            json={"title": "个人草稿", "project_id": "default", "visibility": "private"},
-        ).status_code
-        == 200
     )
     assert (
         client.post(
@@ -594,6 +606,48 @@ def test_ai_team_write_routes_enforce_space_permissions(
         ).status_code
         == 403
     )
+
+    # Pure chat user also cannot access team overview or promote without octop_bot_exp
+    chat_only = _make_user(
+        member.id,
+        member.username,
+        "user",
+        permissions=("chat", "experts"),
+    )
+    ctx["state"]["current"] = chat_only
+    assert client.get("/api/octop-bot/ai-team/overview").status_code == 403
+    assert (
+        client.post(
+            "/api/octop-bot/ai-team/promote-rule",
+            json={"title": "越权要求", "statement": "纯对话用户不应写入团队要求"},
+        ).status_code
+        == 403
+    )
+
+    # Chat + octop_bot_exp user (or legacy octop_bot_myai + octop_bot_exp) can promote rules from chat
+    tid = "th_perm_promote"
+    msg_pk = _insert_chat_message(
+        pool,
+        user_id=member.id,
+        thread_id=tid,
+        content="统一接口错误码",
+    )
+    chat_and_exp = _make_user(
+        member.id,
+        member.username,
+        "user",
+        permissions=("octop_bot_myai", "octop_bot_exp"),
+    )
+    ctx["state"]["current"] = chat_and_exp
+    ov_resp = client.get("/api/octop-bot/ai-team/overview")
+    assert ov_resp.status_code == 200
+    assert ov_resp.json()["tasks"] == []
+    assert ov_resp.json()["group"] is None
+    promoted = client.post(
+        "/api/octop-bot/ai-team/promote-rule",
+        json={"thread_id": tid, "msg_pk": msg_pk, "statement": "统一接口错误码"},
+    )
+    assert promoted.status_code == 200 and promoted.json()["status"] == "active"
 
 
 def test_http_pause_and_resume_task_endpoints_and_isolation(

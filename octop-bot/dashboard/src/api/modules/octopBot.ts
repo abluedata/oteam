@@ -162,6 +162,8 @@ export const octopBotApi = {
     request<BotGroup>(root + "/groups", body("POST", group)),
   updateGroup: (id: string, group: Omit<BotGroup, "group_id">) =>
     request<BotGroup>(groupPath(id), body("PATCH", group)),
+  deleteGroup: (id: string) =>
+    request<void>(groupPath(id), { method: "DELETE" }),
   messages: (id: string, after?: string) =>
     request<GroupMessage[]>(
       groupPath(id) +
@@ -573,7 +575,6 @@ export interface AiTeamOverview {
   deliverable_versions: AiTeamDeliverableVersion[];
   project_requirements: AiTeamRequirement[];
   team_experiences: AiTeamExperience[];
-  my_ai_threads: AiTeamMyAiThread[];
   public_threads?: AiTeamPublicMessage[];
 }
 
@@ -862,33 +863,6 @@ export const aiTeamApi = {
         memberUserId,
       body("PATCH", payload),
     ),
-  listMyAiThreads: () =>
-    request<AiTeamMyAiThread[]>(root + "/ai-team/my-ai/threads"),
-  createMyAiThread: (payload: {
-    title?: string;
-    project_id?: string;
-    visibility?: "public" | "private";
-    team_id?: string | null;
-  }) =>
-    request<AiTeamMyAiThread>(
-      root + "/ai-team/my-ai/threads",
-      body("POST", payload),
-    ),
-  postMyAiMessage: (threadId: string, content: string) =>
-    request<{
-      thread_id: string;
-      user_message: AiTeamMyAiMessage;
-      assistant_message: AiTeamMyAiMessage;
-      used_real_llm?: boolean;
-      llm_mode?: string;
-      llm_error?: string | null;
-    }>(
-      root +
-        "/ai-team/my-ai/threads/" +
-        encodeURIComponent(threadId) +
-        "/messages",
-      body("POST", { content }),
-    ),
   patchThreadVisibility: (
     threadId: string,
     payload: {
@@ -945,7 +919,7 @@ export const aiTeamApi = {
     team_id?: string | null;
   }) =>
     request<AiTeamRequirement>(
-      root + "/ai-team/my-ai/promote-rule",
+      root + "/ai-team/promote-rule",
       body("POST", payload),
     ),
   updateRequirement: (

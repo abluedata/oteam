@@ -28,6 +28,14 @@ export const ChatRouteContext = createContext<{
 } | null>(null);
 
 export const useEmbeddedChat = () => useContext(ChatRouteContext);
+
+export const ChatMessageActionsContext = createContext<{
+  renderMessageActions?: (msg: EmbeddedMessageSlotMeta) => React.ReactNode;
+} | null>(null);
+
+export const useChatMessageActions = () =>
+  useContext(ChatMessageActionsContext);
+
 export const QuoteMessageContext = createContext<
   ((quote: string) => void) | null
 >(null);

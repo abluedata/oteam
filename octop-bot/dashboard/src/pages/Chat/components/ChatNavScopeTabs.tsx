@@ -23,6 +23,14 @@ const NAV_SCOPE_LABELS: Record<
     hintKey: "chat.noAgentsHint",
     hintFallback: "从专家列表选择模板，快速创建你的第一个 AI 专家。",
   },
+  groups: {
+    key: "chat.navScopeGroups",
+    fallback: "群聊",
+    emptyKey: "chat.navScopeEmptyGroups",
+    emptyFallback: "还没有 AI 群聊",
+    hintKey: "chat.navScopeEmptyGroupsHint",
+    hintFallback: "把几位 AI 助手拉进同一个群聊，一起讨论和配合处理问题。",
+  },
   teams: {
     key: "chat.navScopeTeams",
     fallback: "团队",
@@ -46,6 +54,10 @@ const NAV_SCOPE_CREATE: Record<
   { key: string; fallback: string }
 > = {
   experts: { key: "chat.createExpert", fallback: "去创建专家" },
+  groups: {
+    key: "chat.navScopeCreateGroup",
+    fallback: "新建 AI 群聊",
+  },
   teams: {
     key: "chat.navScopeCreateTeam",
     fallback: "创建第一个团队",
@@ -61,6 +73,7 @@ const NAV_CREATE_BUTTON: Record<
   { key: string; fallback: string }
 > = {
   experts: { key: "chat.navCreateExpert", fallback: "创建专家" },
+  groups: { key: "chat.navCreateGroup", fallback: "新建群聊" },
   teams: { key: "chat.navCreateTeam", fallback: "创建团队" },
   cloud: { key: "chat.navCreateCloud", fallback: "添加云端" },
 };

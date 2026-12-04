@@ -147,6 +147,17 @@ def test_sidebar_nav_clear_and_invalid_payload() -> None:
     assert get_sidebar_nav_from_json("{}") is None
 
 
+def test_sidebar_nav_silently_strips_retired_myai_key_on_read() -> None:
+    raw = (
+        '{"sidebar_nav": {"groups": [], "items": ['
+        '{"key": "chat"}, {"key": "octop-bot-myai"}, {"key": "octop-bot"}'
+        "]}}"
+    )
+    saved = get_sidebar_nav_from_json(raw)
+    assert saved is not None
+    assert [item["key"] for item in saved["items"]] == ["chat", "octop-bot"]
+
+
 def test_clear_preferred_model_keeps_reasoning_defaults() -> None:
     raw = merge_model_preferences_json(
         "{}",

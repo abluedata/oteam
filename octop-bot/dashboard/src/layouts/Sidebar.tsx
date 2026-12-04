@@ -160,7 +160,6 @@ const ACTIVE_PILL_TRANSITION = {
 
 function iconPopClassForKey(key: string): string {
   if (key === "chat") return styles.navIconPopChat;
-  if (key === "octop-bot-myai") return styles.navIconPopSparkle;
   return styles.navIconPopDefault;
 }
 
@@ -211,7 +210,7 @@ function NavItemButton({
         active && suppressActivePill && styles.navItemRowStaticActive,
       )}
       data-nav-key={item.key}
-      data-tour-target={item.key === "octop-bot-myai" ? "nav-myai" : undefined}
+      data-tour-target={item.key === "chat" ? "nav-chat" : undefined}
       onMouseEnter={() => {
         prefetchRoute(item.path);
       }}

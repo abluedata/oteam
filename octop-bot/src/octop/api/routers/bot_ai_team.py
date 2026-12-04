@@ -27,7 +27,6 @@ from octop.infra.bot_groups.ai_team_domain import (
     confirm_project_requirement,
     create_deliverable_version,
     create_human_request,
-    create_my_ai_thread,
     create_task_and_run_pipeline_async,
     create_team_experience,
     delete_task,
@@ -40,7 +39,6 @@ from octop.infra.bot_groups.ai_team_domain import (
     has_task_access,
     list_available_roles,
     list_demo_users,
-    list_my_ai_threads,
     list_my_teams,
     list_team_experiences,
     list_team_public_threads,
@@ -49,7 +47,6 @@ from octop.infra.bot_groups.ai_team_domain import (
     manage_requirement_ref,
     manage_task_collaborator,
     pause_task_pipeline_async,
-    post_my_ai_message,
     post_task_message_async,
     promote_my_ai_rule,
     publish_experience,
@@ -81,17 +78,6 @@ class ThreadVisibilityPatch(BaseModel):
     visibility: Literal["private", "public"]
     project_id: str = Field(default="default", min_length=1, max_length=120)
     team_id: str | None = Field(default=None, max_length=120)
-
-
-class CreateMyAiThreadInput(BaseModel):
-    title: str = Field(default="", max_length=200)
-    project_id: str = Field(default="default", min_length=1, max_length=120)
-    visibility: Literal["private", "public"] = "private"
-    team_id: str | None = Field(default=None, max_length=120)
-
-
-class MyAiMessageInput(BaseModel):
-    content: str = Field(min_length=1, max_length=8000)
 
 
 class CreateTaskInput(BaseModel):
@@ -239,9 +225,7 @@ def _bad_request(exc: ValueError) -> OctopError:
     return _AiTeamBadRequest(ErrorCode.SLASH_BAD_ARGS, str(exc), status=400)
 
 
-_ANY_AI_TEAM_PERM = require_any_permission(
-    "octop_bot", "octop_bot_myai", "octop_bot_exp"
-)
+_ANY_AI_TEAM_PERM = require_any_permission("octop_bot", "octop_bot_exp")
 
 
 def _require_perm_key(user: User, key: str) -> None:
@@ -255,7 +239,6 @@ def _require_perm_key(user: User, key: str) -> None:
 
 def _crop_overview_for_user(bundle: dict[str, Any], user: User) -> dict[str, Any]:
     can_tasks = user_has_permission(user, "octop_bot")
-    can_myai = user_has_permission(user, "octop_bot_myai")
     can_exp = user_has_permission(user, "octop_bot_exp")
     if not can_tasks:
         bundle["tasks"] = []
@@ -267,8 +250,6 @@ def _crop_overview_for_user(bundle: dict[str, Any], user: User) -> dict[str, Any
         bundle["task_conflicts"] = []
         bundle["human_requests"] = []
         bundle["available_roles"] = []
-    if not can_myai:
-        bundle["my_ai_threads"] = []
     if not can_exp and not can_tasks:
         bundle["team_experiences"] = []
     return bundle
@@ -278,7 +259,7 @@ def _crop_overview_for_user(bundle: dict[str, Any], user: User) -> dict[str, Any
 def overview(
     group_id: str | None = Query(default=None),
     team_id: str | None = Query(default=None),
-    include_threads: bool = Query(default=True),
+    include_threads: bool = Query(default=False),
     include_archived: bool = Query(default=False),
     user: User = Depends(_ANY_AI_TEAM_PERM),
     server: Any = Depends(get_server),
@@ -290,7 +271,7 @@ def overview(
         user.id,
         group_id=group_id if user_has_permission(user, "octop_bot") else None,
         team_id=team_id,
-        include_threads=include_threads and user_has_permission(user, "octop_bot_myai"),
+        include_threads=include_threads,
         include_archived=include_archived,
     )
     return _crop_overview_for_user(bundle, user)
@@ -560,54 +541,11 @@ async def create_task(
         raise _bad_request(exc) from exc
 
 
-@router.get("/my-ai/threads", summary="List current member's personal assistant work threads")
-def get_my_ai_threads(
-    user: User = Depends(require_permission("octop_bot_myai")),
-    server: Any = Depends(get_server),
-) -> list[dict[str, Any]]:
-    return list_my_ai_threads(server.services.db, caller_user_id=user.id)
-
-
-@router.post("/my-ai/threads", summary="Create a personal assistant work thread")
-def post_my_ai_thread(
-    body: CreateMyAiThreadInput,
-    user: User = Depends(require_permission("octop_bot_myai")),
-    server: Any = Depends(get_server),
-) -> dict[str, Any]:
-    return create_my_ai_thread(
-        server.services.db,
-        caller_user_id=user.id,
-        title=body.title,
-        project_id=body.project_id,
-        visibility=body.visibility,
-        team_id=body.team_id,
-    )
-
-
-@router.post("/my-ai/threads/{thread_id}/messages", summary="Chat with personal AI assistant")
-async def send_my_ai_message(
-    thread_id: str,
-    body: MyAiMessageInput,
-    user: User = Depends(require_permission("octop_bot_myai")),
-    server: Any = Depends(get_server),
-) -> dict[str, Any]:
-    try:
-        return await asyncio.to_thread(
-            post_my_ai_message,
-            server.services.db,
-            caller_user_id=user.id,
-            thread_id=thread_id,
-            content=body.content,
-        )
-    except ValueError as exc:
-        raise _bad_request(exc) from exc
-
-
 @router.patch("/threads/{thread_id}/visibility", summary="Set a thread's public/private visibility")
 def patch_thread_visibility(
     thread_id: str,
     body: ThreadVisibilityPatch,
-    user: User = Depends(require_permission("octop_bot_myai")),
+    user: User = Depends(require_permission("chat")),
     server: Any = Depends(get_server),
 ) -> dict[str, Any]:
     try:
@@ -1077,10 +1015,10 @@ async def reply_human_request(
         raise _bad_request(exc) from exc
 
 
-@router.post("/my-ai/promote-rule")
+@router.post("/promote-rule", summary="Promote a chat conclusion into a confirmed team requirement")
 def promote_rule(
     body: PromoteRuleInput,
-    user: User = Depends(require_permission("octop_bot_myai")),
+    user: User = Depends(require_permission("chat")),
     server: Any = Depends(get_server),
 ) -> dict[str, Any]:
     _require_perm_key(user, "octop_bot_exp")

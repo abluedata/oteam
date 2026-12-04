@@ -68,7 +68,6 @@ export interface NavSection {
 export const SIDEBAR_NAV_KEYS = [
   "chat",
   "octop-bot",
-  "octop-bot-myai",
   "octop-bot-exp",
   "experts",
   "tasks",
@@ -168,14 +167,6 @@ export function buildNavSections(
       path: "/octop-bot",
       icon: <LayoutGrid size={iconSize} strokeWidth={iconStroke} />,
       labelKey: "nav.octopBotBoard",
-    });
-  }
-  if (navAllowed(user, "octop-bot-myai")) {
-    topItems.push({
-      key: "octop-bot-myai",
-      path: "/octop-bot/my-ai",
-      icon: <Sparkles size={iconSize} strokeWidth={iconStroke} />,
-      labelKey: "nav.octopBotMyAi",
     });
   }
   if (navAllowed(user, "octop-bot-exp")) {

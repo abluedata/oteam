@@ -11,9 +11,11 @@ from octop.infra.db.migrate import (
     _NAV_PAGE_PERMISSIONS_FLAG,
     _PERSONALIZATION_TAB_PERMISSIONS,
     _PERSONALIZATION_TAB_PERMISSIONS_FLAG,
+    _RETIRE_MYAI_PERMISSION_FLAG,
     _grant_ai_team_nav_permissions,
     _grant_default_nav_permissions,
     _grant_personalization_tab_permissions,
+    _retire_myai_nav_permission,
     run_migrations,
 )
 from octop.infra.db.pool import SqlitePool
@@ -200,3 +202,44 @@ def test_ai_team_and_chat_nav_permissions_are_granted_once(tmp_path: Path) -> No
         ("ada",),
     )
     assert ada_after == ["octop_bot"]
+
+
+def test_retire_myai_nav_permission_expands_legacy_grant_once(tmp_path: Path) -> None:
+    pool = SqlitePool(tmp_path / "octop.db")
+    run_migrations(pool)
+    with pool.transaction() as conn:
+        conn.execute(
+            "DELETE FROM settings WHERE key = ?",
+            (_RETIRE_MYAI_PERMISSION_FLAG,),
+        )
+        conn.execute(
+            "INSERT INTO users(username, password_hash, role, created_at, permissions) "
+            "VALUES (?, ?, 'user', 0, ?)",
+            ("legacy_user", "x", json.dumps(["octop_bot_myai", "octop_bot"])),
+        )
+        conn.execute(
+            "INSERT INTO user_role("
+            "user_role_id, user_role_name, permissions, policies, created_at, updated_at"
+            ") VALUES ('c_legacy', 'LegacyMyAi', ?, '[]', 0, 0)",
+            (json.dumps(["octop_bot_myai", "experts"]),),
+        )
+
+    _retire_myai_nav_permission(pool)
+
+    user_perms = _perms(
+        pool,
+        "SELECT permissions FROM users WHERE username = ?",
+        ("legacy_user",),
+    )
+    assert "chat" in user_perms
+    assert "octop_bot" in user_perms
+    assert "octop_bot_myai" not in user_perms
+
+    role_perms = _perms(
+        pool,
+        "SELECT permissions FROM user_role WHERE user_role_id = ?",
+        ("c_legacy",),
+    )
+    assert "chat" in role_perms
+    assert "experts" in role_perms
+    assert "octop_bot_myai" not in role_perms

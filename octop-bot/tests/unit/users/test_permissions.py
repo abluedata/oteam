@@ -56,7 +56,7 @@ def test_baseline_is_settings_group() -> None:
     assert BASELINE_PERMISSIONS
     assert "chat" in BASELINE_PERMISSIONS
     assert "octop_bot" in BASELINE_PERMISSIONS
-    assert "octop_bot_myai" in BASELINE_PERMISSIONS
+    assert "octop_bot_myai" not in BASELINE_PERMISSIONS
     assert "octop_bot_exp" in BASELINE_PERMISSIONS
     assert "experts" in BASELINE_PERMISSIONS
     assert "tasks" in BASELINE_PERMISSIONS
@@ -78,7 +78,7 @@ def test_categories_match_nav_groups() -> None:
     }
     assert PERMISSIONS["chat"].label_zh == "对话"
     assert PERMISSIONS["octop_bot"].label_zh == "团队任务"
-    assert PERMISSIONS["octop_bot_myai"].label_zh == "我的 AI"
+    assert not PERMISSIONS["octop_bot_myai"].assignable
     assert PERMISSIONS["octop_bot_exp"].label_zh == "团队要求"
     assert {k for k, p in PERMISSIONS.items() if p.category == "settings"} == {
         "skills",
@@ -159,3 +159,12 @@ def test_connector_tab_satisfies_legacy_route_key() -> None:
     user = _FakeUser(is_admin=False, permissions=["connector_custom"])
     assert user_has_permission(user, "connectors") is True
     assert user_has_permission(user, "connector_enabled") is False
+
+
+def test_retired_myai_permission_grants_chat() -> None:
+    user = _FakeUser(is_admin=False, permissions=["octop_bot_myai"])
+    assert user_has_permission(user, "chat") is True
+    shown = effective_permissions(user)
+    assert "chat" in shown
+    assert "octop_bot_myai" not in shown
+    assert validate_permission_keys(["octop_bot_myai"]) == ["chat"]

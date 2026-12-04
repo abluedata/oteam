@@ -532,7 +532,6 @@ async def test_new_directory_user_gets_the_preset_role_template(
         "memory",
         "octop_bot",
         "octop_bot_exp",
-        "octop_bot_myai",
         "skill_builtin",
         "skill_market",
         "skill_packages",

@@ -77,8 +77,20 @@ describe("sidebarNav", () => {
     const keys = buildNavSections(teamMember).flatMap((section) =>
       section.items.map((item) => item.key),
     );
-    expect(keys).toEqual(["octop-bot", "octop-bot-myai"]);
-    expect(keys).not.toContain("chat");
+    // Legacy octop_bot_myai seamlessly grants the unified chat nav item
+    expect(keys).toEqual(["chat", "octop-bot"]);
     expect(keys).not.toContain("octop-bot-exp");
+
+    const tasksOnly = {
+      id: 4,
+      username: "tasks",
+      role: "user",
+      permissions: ["octop_bot"],
+    } as OctopUser;
+    const tasksKeys = buildNavSections(tasksOnly).flatMap((section) =>
+      section.items.map((item) => item.key),
+    );
+    expect(tasksKeys).toEqual(["octop-bot"]);
+    expect(tasksKeys).not.toContain("chat");
   });
 });

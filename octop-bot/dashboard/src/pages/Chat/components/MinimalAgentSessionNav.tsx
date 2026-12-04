@@ -45,7 +45,9 @@ import AgentUnreadBadge from "./AgentUnreadBadge";
 import ChatNavScopeTabs, {
   ChatNavScopeEmpty,
 } from "./ChatNavScopeTabs";
+import ChatFreeGroupList from "./ChatFreeGroupList";
 import ExpertSortMenu from "./ExpertSortMenu";
+import type { BotGroup, WorkspaceBot } from "../../../api/modules/octopBot";
 import {
   expertVisibleInNavSearch,
   matchesNavQuery,
@@ -133,6 +135,14 @@ interface MinimalAgentSessionNavProps {
   onShare?: (id: string, agentId?: string | null) => void;
   activeForkDisabled?: boolean;
   activeForkDisabledHint?: string;
+  freeGroups?: BotGroup[];
+  freeGroupBots?: WorkspaceBot[];
+  freeGroupsLoading?: boolean;
+  activeGroupId?: string | null;
+  onSelectGroup?: (groupId: string) => void;
+  onCreateGroup?: () => void;
+  onEditGroup?: (group: BotGroup) => void;
+  onDeleteGroup?: (group: BotGroup) => Promise<void>;
 }
 
 const PreviewSessionRow = memo(function PreviewSessionRow({
@@ -370,6 +380,14 @@ export default function MinimalAgentSessionNav({
   onShare,
   activeForkDisabled,
   activeForkDisabledHint,
+  freeGroups = [],
+  freeGroupBots = [],
+  freeGroupsLoading = false,
+  activeGroupId = null,
+  onSelectGroup,
+  onCreateGroup,
+  onEditGroup,
+  onDeleteGroup,
 }: MinimalAgentSessionNavProps) {
   const { t } = useTranslation();
   const [byAgent, setByAgent] = useState<Record<string, Session[]>>({});
@@ -404,8 +422,14 @@ export default function MinimalAgentSessionNav({
   const [navScope, setNavScope] = useState<ChatNavScope>(() =>
     initialChatNavScope(
       agents.find((agent) => agent.agent_id === activeAgentId),
+      activeGroupId,
     ),
   );
+  useEffect(() => {
+    if (activeGroupId) {
+      setNavScope("groups");
+    }
+  }, [activeGroupId]);
   const { pinnedIds, isPinned, togglePin } = usePinnedExperts();
   const { mode: sortMode, setMode: setSortMode } = useExpertSort();
   const navCreate = useChatNavDrawers();
@@ -751,26 +775,44 @@ export default function MinimalAgentSessionNav({
       <div className={styles.sessionScopeRow}>
         <ChatNavScopeTabs value={navScope} onChange={setNavScope} />
       </div>
-      <div className={styles.sessionCreateRow}>
-        <ExpertSortMenu mode={sortMode} onChange={setSortMode} />
-      </div>
-      {navCreate.drawers}
-      {visibleAgents.length === 0 &&
-      (searching || loading || hiddenAgents.length === 0) ? (
-        searching ? (
-          <div className={styles.minimalAgentEmpty}>
-            {catalog.loading
-              ? t("common.loading")
-              : t("chat.noSearchResults", "没有匹配的会话")}
-          </div>
-        ) : (
-          <ChatNavScopeEmpty
-            scope={navScope}
-            onCreate={() => navCreate.open(navScope)}
-          />
-        )
+      {navScope !== "groups" ? (
+        <div className={styles.sessionCreateRow}>
+          <ExpertSortMenu mode={sortMode} onChange={setSortMode} />
+        </div>
       ) : null}
-      {navBlocks.map((block) => {
+      {navCreate.drawers}
+      {navScope === "groups" ? (
+        <ChatFreeGroupList
+          groups={freeGroups}
+          bots={freeGroupBots}
+          activeGroupId={activeGroupId}
+          searchQuery={searchQuery}
+          loading={freeGroupsLoading}
+          onSelectGroup={(groupId) => onSelectGroup?.(groupId)}
+          onCreateGroup={() => onCreateGroup?.()}
+          onEditGroup={(group) => onEditGroup?.(group)}
+          onDeleteGroup={(group) =>
+            onDeleteGroup ? onDeleteGroup(group) : Promise.resolve()
+          }
+        />
+      ) : (
+        <>
+          {visibleAgents.length === 0 &&
+          (searching || loading || hiddenAgents.length === 0) ? (
+            searching ? (
+              <div className={styles.minimalAgentEmpty}>
+                {catalog.loading
+                  ? t("common.loading")
+                  : t("chat.noSearchResults", "没有匹配的会话")}
+              </div>
+            ) : (
+              <ChatNavScopeEmpty
+                scope={navScope}
+                onCreate={() => navCreate.open(navScope)}
+              />
+            )
+          ) : null}
+          {navBlocks.map((block) => {
         if (block.kind === "toggle") {
           return (
             <HiddenExpertsToggle
@@ -952,6 +994,8 @@ export default function MinimalAgentSessionNav({
           </section>
         );
       })}
+        </>
+      )}
     </div>
   );
 }

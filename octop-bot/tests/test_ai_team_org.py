@@ -36,6 +36,67 @@ def _expect_error(fn, expected_status: int | None = None) -> None:
     raise AssertionError("Expected exception was not raised")
 
 
+def _seed_chat_thread(
+    pool: SqlitePool,
+    *,
+    user_id: int,
+    thread_id: str,
+    title: str = "会话",
+    project_id: str = "default",
+    visibility: str = "private",
+    content: str | None = None,
+    agent_id: str = "test-chat-agent",
+    team_id: str | None = None,
+) -> tuple[str, int | None]:
+    ts = ai_team._now()
+    msg_pk: int | None = None
+    with pool.transaction() as conn:
+        conn.execute(
+            """
+            INSERT OR IGNORE INTO agents(
+              agent_id, user_id, name, description, system_prompt,
+              enabled, config_json, kind, is_shared, created_at, updated_at
+            ) VALUES (?, ?, '测试助手', 'desc', 'prompt', 1, '{}', 'expert', 0, ?, ?)
+            """,
+            (agent_id, user_id, ts, ts),
+        )
+        conn.execute(
+            """
+            INSERT INTO threads(
+              thread_id, agent_id, user_id, channel_type, session_key,
+              title, pinned, last_active, created_at, project_id, visibility, user_group_id
+            ) VALUES (?, ?, ?, 'dashboard', ?, ?, 0, ?, ?, ?, ?, ?)
+            """,
+            (
+                thread_id,
+                agent_id,
+                user_id,
+                f"dash:{user_id}:{thread_id}",
+                title,
+                ts,
+                ts,
+                project_id,
+                visibility,
+                team_id,
+            ),
+        )
+        if content is not None:
+            cur = conn.execute(
+                """
+                INSERT INTO thread_messages(thread_id, seq, message_id, role, message_json, created_at)
+                VALUES (?, 1, ?, 'user', ?, ?)
+                """,
+                (
+                    thread_id,
+                    f"m_{thread_id}_1",
+                    json.dumps({"role": "user", "content": content}, ensure_ascii=False),
+                    ts,
+                ),
+            )
+            msg_pk = int(cur.lastrowid or 0)
+    return thread_id, msg_pk
+
+
 def test_missing_thread_raises_not_found_not_attribute_error() -> None:
     with tempfile.TemporaryDirectory() as tmp:
         pool = SqlitePool(pathlib.Path(tmp) / "missing_thread.db")
@@ -48,12 +109,6 @@ def test_missing_thread_raises_not_found_not_attribute_error() -> None:
                 )
             assert ei1.value.code is ErrorCode.NOT_FOUND
             assert ei1.value.status == 404
-
-            with pytest.raises(OctopError) as ei2:
-                ai_team.post_my_ai_message(
-                    pool, caller_user_id=1, thread_id="nonexistent_tid", content="hello"
-                )
-            assert ei2.value.code is ErrorCode.NOT_FOUND
 
             with pytest.raises(OctopError) as ei3:
                 ai_team.confirm_project_requirement(
@@ -163,26 +218,23 @@ async def test_multi_team_bridge_isolation() -> None:
                 )
 
             # Work created strictly inside ug_x by mem_x
-            th_x = ai_team.create_my_ai_thread(
+            th_x_id, msg_x_pk = _seed_chat_thread(
                 pool,
-                caller_user_id=101,
+                user_id=101,
+                thread_id="th_x_public",
                 title="X团队公开背景",
                 project_id="px",
                 visibility="public",
+                content="X团队核心约束：禁止跨团队读取",
                 team_id="ug_x",
             )
-            msg_x = ai_team.post_my_ai_message(
-                pool,
-                caller_user_id=101,
-                thread_id=th_x["thread_id"],
-                content="X团队核心约束：禁止跨团队读取",
-            )
+            assert msg_x_pk is not None
             req_x = ai_team.confirm_project_requirement(
                 pool,
                 caller_user_id=101,
                 caller_name="X成员",
-                thread_id=th_x["thread_id"],
-                msg_pk=msg_x["user_message"]["msg_pk"],
+                thread_id=th_x_id,
+                msg_pk=msg_x_pk,
                 title="X要求",
                 statement="仅限X团队",
                 project_id="px",
@@ -234,7 +286,7 @@ async def test_multi_team_bridge_isolation() -> None:
                 expected_status=403,
             )
             assert all(
-                m["thread_id"] != th_x["thread_id"]
+                m["thread_id"] != th_x_id
                 for m in ai_team.list_team_public_threads(pool, caller_user_id=102, team_id="ug_y")
             )
             assert all(
@@ -354,16 +406,24 @@ def test_reset_demo_data_preserves_real_web_threads(monkeypatch: pytest.MonkeyPa
         try:
             run_migrations(pool)
             ai_team.ensure_demo_seeded(pool, 1, "小李")
-            thread = ai_team.create_my_ai_thread(pool, caller_user_id=1, title="真实生产会话")
+            ts = ai_team._now()
             with pool.transaction() as conn:
+                conn.execute(
+                    """
+                    INSERT OR IGNORE INTO agents(
+                      agent_id, user_id, name, description, system_prompt,
+                      enabled, config_json, kind, is_shared, created_at, updated_at
+                    ) VALUES ('test-chat-agent', 1, '测试助手', 'desc', 'prompt', 1, '{}', 'expert', 0, ?, ?)
+                    """,
+                    (ts, ts),
+                )
                 conn.execute(
                     """
                     INSERT INTO threads(
                       thread_id, agent_id, user_id, channel_type, session_key,
                       title, pinned, last_active, created_at, project_id, visibility
-                    ) VALUES ('thread_real_prod_user_1', ?, 1, 'web', 'web:1:real', '真实生产会话', 0, 1700000100, 1700000100, 'prod', 'private')
+                    ) VALUES ('thread_real_prod_user_1', 'test-chat-agent', 1, 'web', 'web:1:real', '真实生产会话', 0, 1700000100, 1700000100, 'prod', 'private')
                     """,
-                    (thread["agent_id"],),
                 )
                 conn.execute(
                     """
@@ -384,14 +444,33 @@ def test_reset_demo_data_preserves_real_web_threads(monkeypatch: pytest.MonkeyPa
             pool.close()
 
 
-def test_default_my_ai_thread_is_private() -> None:
+def test_promote_chat_rule_keeps_thread_private() -> None:
     with tempfile.TemporaryDirectory() as tmp:
         pool = SqlitePool(pathlib.Path(tmp) / "priv_def.db")
         try:
             run_migrations(pool)
             ai_team.ensure_demo_seeded(pool, 1, "小李")
-            th = ai_team.create_my_ai_thread(pool, caller_user_id=1, title="默认隐私会话")
-            assert th["visibility"] == "private"
+            tid, msg_pk = _seed_chat_thread(
+                pool,
+                user_id=1,
+                thread_id="th_priv_check",
+                title="默认隐私会话",
+                content="敏感内部约定：不要外传",
+            )
+            req = ai_team.promote_my_ai_rule(
+                pool,
+                caller_user_id=1,
+                title="敏感约定",
+                statement="对外输出前必须脱敏",
+                thread_id=tid,
+                msg_pk=msg_pk,
+            )
+            assert req["status"] == "active"
+            with pool.connect() as conn:
+                row = conn.execute(
+                    "SELECT visibility FROM threads WHERE thread_id = ?", (tid,)
+                ).fetchone()
+            assert row is not None and row["visibility"] == "private"
         finally:
             pool.close()
 

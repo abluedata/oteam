@@ -14,6 +14,8 @@ afterEach(() => {
 describe("standalone Bot navigation", () => {
   it.each([
     ["/chat/expert/previous", "/octop-bot/bots/expert/previous"],
+    ["/chat/groups/free-1", "/octop-bot/groups/free-1"],
+    ["/octop-bot/my-ai", "/octop-bot/bots"],
     ["/octop-bot/groups/team", "/octop-bot/groups/team"],
     ["/octop-bot/settings", "/octop-bot/settings"],
     ["/octop-bot/cloud", "/octop-bot/cloud"],

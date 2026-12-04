@@ -57,7 +57,8 @@ PERMISSIONS: dict[str, PermissionDef] = {
     # Ungrouped directory-tree pages. Default-on for new users; each can be unchecked.
     "chat": _p("chat", "nav", "对话", "Conversation"),
     "octop_bot": _p("octop_bot", "nav", "团队任务", "Team Tasks"),
-    "octop_bot_myai": _p("octop_bot_myai", "nav", "我的 AI", "My AI"),
+    # Retired after merging My AI into Conversation. Still honored via LEGACY_GRANTS.
+    "octop_bot_myai": _p("octop_bot_myai", "nav", "我的 AI", "My AI", assignable=False),
     "octop_bot_exp": _p("octop_bot_exp", "nav", "团队要求", "Team Rules"),
     "experts": _p("experts", "nav", "专家", "Experts"),
     "tasks": _p("tasks", "nav", "自动化", "Automation"),
@@ -473,6 +474,7 @@ LEGACY_GRANTS: dict[str, tuple[str, ...]] = {
         "security_skill_scan",
     ),
     "connectors": ("connector_enabled", "connector_builtin", "connector_custom"),
+    "octop_bot_myai": ("chat",),
 }
 
 # One-time grant expansion. ``retire`` drops the parent so a later uncheck sticks.
@@ -481,6 +483,7 @@ PAGE_TAB_EXPANSIONS: tuple[tuple[str, tuple[str, ...], bool], ...] = (
     ("sso", LEGACY_GRANTS["sso"], True),
     ("security", LEGACY_GRANTS["security"], True),
     ("connectors", LEGACY_GRANTS["connectors"], True),
+    ("octop_bot_myai", LEGACY_GRANTS["octop_bot_myai"], True),
     ("users", ("user_roles", "user_groups"), False),
     ("plugins", ("plugin_market",), False),
     ("providers", ("model_generation", "model_decision"), False),

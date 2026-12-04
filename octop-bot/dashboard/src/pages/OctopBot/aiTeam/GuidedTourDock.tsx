@@ -303,7 +303,7 @@ export function GuidedTourDock({
         }
       >
         <p style={{ fontSize: 13.5, lineHeight: 1.7, marginBottom: 12 }}>
-          从「我的 AI」定要求，到「团队任务」发起、修改和核对，最后把好做法存进「团队要求」。你可以边看边做，也可以随时收起。
+          从「对话」定要求，到「团队任务」发起、修改和核对，最后把好做法存进「团队要求」。你可以边看边做，也可以随时收起。
         </p>
         <div
           style={{

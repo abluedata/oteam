@@ -214,9 +214,9 @@ describe("选中态微渐变胶囊与流光动效", () => {
     rerender(
       <CurrentUserProvider user={defaultUser} setUser={() => undefined}>
         <LayoutModeProvider>
-          <MemoryRouter initialEntries={["/octop-bot/my-ai"]}>
+          <MemoryRouter initialEntries={["/octop-bot"]}>
             <Sidebar
-              selectedKey="octop-bot-myai"
+              selectedKey="octop-bot"
               collapsed={false}
               onToggle={() => undefined}
               isMobile={false}
@@ -231,9 +231,9 @@ describe("选中态微渐变胶囊与流光动效", () => {
         .querySelector('[data-nav-key="chat"]')
         ?.querySelector(`.${styles.navActivePill}`),
     ).toBeFalsy();
-    const myAiRow = container.querySelector('[data-nav-key="octop-bot-myai"]')!;
-    expect(myAiRow.querySelector(`.${styles.navActivePill}`)).toBeTruthy();
-    expect(myAiRow.querySelector(`.${styles.navIconPopSparkle}`)).toBeTruthy();
+    const tasksRow = container.querySelector('[data-nav-key="octop-bot"]')!;
+    expect(tasksRow.querySelector(`.${styles.navActivePill}`)).toBeTruthy();
+    expect(tasksRow.querySelector(`.${styles.navIconPopDefault}`)).toBeTruthy();
   });
 
   it("收起态在当前选中图标按钮渲染微渐变胶囊与流光层", () => {
@@ -251,13 +251,13 @@ describe("组织协作导航平铺项", () => {
     localStorage.removeItem(LAYOUT_MODE_KEY);
   });
 
-  it("直接平铺团队任务/我的 AI/团队要求且不再显示 Octop Bot 父级或旧团队对话入口", () => {
+  it("直接平铺对话/团队任务/团队要求且不再显示我的 AI 或旧父级入口", () => {
     render(
       <CurrentUserProvider user={defaultUser} setUser={() => undefined}>
         <LayoutModeProvider>
-          <MemoryRouter initialEntries={["/octop-bot/my-ai"]}>
+          <MemoryRouter initialEntries={["/chat"]}>
             <Sidebar
-              selectedKey="octop-bot-myai"
+              selectedKey="chat"
               collapsed={false}
               onToggle={() => undefined}
               isMobile={false}
@@ -275,10 +275,13 @@ describe("组织协作导航平铺项", () => {
       screen.queryByRole("button", { name: "nav.octopBotTeam" }),
     ).not.toBeInTheDocument();
     expect(
-      screen.getByRole("button", { name: "nav.octopBotBoard" }),
+      screen.queryByRole("button", { name: "nav.octopBotMyAi" }),
+    ).not.toBeInTheDocument();
+    expect(
+      screen.getByRole("button", { name: "nav.chat" }),
     ).toBeInTheDocument();
     expect(
-      screen.getByRole("button", { name: "nav.octopBotMyAi" }),
+      screen.getByRole("button", { name: "nav.octopBotBoard" }),
     ).toBeInTheDocument();
     expect(
       screen.getByRole("button", { name: "nav.octopBotExp" }),
@@ -299,9 +302,6 @@ describe("组织协作导航平铺项", () => {
     expect(
       screen.getByRole("button", { name: "nav.octopBotBoard" }),
     ).toBeInTheDocument();
-    expect(
-      screen.queryByRole("button", { name: "nav.octopBotMyAi" }),
-    ).not.toBeInTheDocument();
     expect(
       screen.queryByRole("button", { name: "nav.octopBotExp" }),
     ).not.toBeInTheDocument();

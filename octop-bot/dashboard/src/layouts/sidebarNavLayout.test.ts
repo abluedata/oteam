@@ -37,7 +37,6 @@ describe("sidebarNavLayout", () => {
     expect(editor.ungrouped).toEqual([
       "chat",
       "octop-bot",
-      "octop-bot-myai",
       "octop-bot-exp",
       "experts",
       "tasks",
@@ -74,7 +73,6 @@ describe("sidebarNavLayout", () => {
     expect(applied[0]?.items.map((item) => item.key)).toEqual([
       "chat",
       "octop-bot",
-      "octop-bot-myai",
       "octop-bot-exp",
     ]);
     expect(applied[1]?.title).toBe("配置");
@@ -92,7 +90,6 @@ describe("sidebarNavLayout", () => {
     expect(editor.ungrouped).toEqual([
       "chat",
       "octop-bot",
-      "octop-bot-myai",
       "octop-bot-exp",
     ]);
     expect(editor.hidden).toContain("experts");

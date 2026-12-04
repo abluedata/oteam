@@ -57,7 +57,9 @@ import {
 import ChatNavScopeTabs, {
   ChatNavScopeEmpty,
 } from "./ChatNavScopeTabs";
+import ChatFreeGroupList from "./ChatFreeGroupList";
 import { useChatNavDrawers } from "./ChatNavDrawers";
+import type { BotGroup, WorkspaceBot } from "../../../api/modules/octopBot";
 import ExpertSortMenu from "./ExpertSortMenu";
 import AgentUnreadBadge from "./AgentUnreadBadge";
 import ExpertNameLabel from "./ExpertNameLabel";
@@ -622,6 +624,14 @@ interface SessionListProps {
   onShare?: (id: string, agentId?: string | null) => void;
   activeForkDisabled?: boolean;
   activeForkDisabledHint?: string;
+  freeGroups?: BotGroup[];
+  freeGroupBots?: WorkspaceBot[];
+  freeGroupsLoading?: boolean;
+  activeGroupId?: string | null;
+  onSelectGroup?: (groupId: string) => void;
+  onCreateGroup?: () => void;
+  onEditGroup?: (group: BotGroup) => void;
+  onDeleteGroup?: (group: BotGroup) => Promise<void>;
 }
 
 export default function SessionList({
@@ -644,6 +654,14 @@ export default function SessionList({
   onShare,
   activeForkDisabled,
   activeForkDisabledHint,
+  freeGroups = [],
+  freeGroupBots = [],
+  freeGroupsLoading = false,
+  activeGroupId = null,
+  onSelectGroup,
+  onCreateGroup,
+  onEditGroup,
+  onDeleteGroup,
 }: SessionListProps) {
   const { t } = useTranslation();
   const navigate = useNavigate();
@@ -654,8 +672,14 @@ export default function SessionList({
   const [navScope, setNavScope] = useState<ChatNavScope>(() =>
     initialChatNavScope(
       agents.find((agent) => agent.agent_id === activeAgentId),
+      activeGroupId,
     ),
   );
+  useEffect(() => {
+    if (activeGroupId) {
+      setNavScope("groups");
+    }
+  }, [activeGroupId]);
   const { filterVisible, pickHidden, hide, unhide, canHide } =
     useHiddenSharedExperts();
   const { pinnedIds, isPinned, togglePin } = usePinnedExperts();
@@ -887,7 +911,7 @@ export default function SessionList({
         agent={editAgent}
         onClose={() => setEditAgent(null)}
       />
-      {agents.length > 0 ? (
+      {agents.length > 0 || freeGroups.length > 0 ? (
         <div className={styles.sessionHeaderRow}>
           <div className={styles.sessionSearchWrap} data-octop-no-drag>
             <Search
@@ -910,55 +934,75 @@ export default function SessionList({
       <div className={styles.sessionScopeRow}>
         <ChatNavScopeTabs value={navScope} onChange={setNavScope} />
       </div>
-      <div className={styles.sessionCreateRow}>
-        <ExpertSortMenu mode={sortMode} onChange={setSortMode} />
-      </div>
+      {navScope !== "groups" ? (
+        <div className={styles.sessionCreateRow}>
+          <ExpertSortMenu mode={sortMode} onChange={setSortMode} />
+        </div>
+      ) : null}
       {navCreate.drawers}
 
       <div className={styles.sessionItems}>
-        {listedAgents.length === 0 &&
-        (searching || catalog.loading || hiddenAgents.length === 0) ? (
-          searching || catalog.loading ? (
-            <div className={styles.agentCardSessionsEmpty}>
-              {catalog.loading
-                ? t("common.loading")
-                : t("chat.noSearchResults", "没有匹配的会话")}
-            </div>
-          ) : navScope === "experts" && unreadyExperts > 0 ? (
-            <div className={styles.sessionEmptyAgents}>
-              <p className={styles.sessionEmptyAgentsTitle}>
-                {t("chat.noAgentsTitle")}
-              </p>
-              <p className={styles.sessionEmptyAgentsText}>
-                {t("chat.noChattableAgentsHint")}
-              </p>
-              <button
-                type="button"
-                className={styles.sessionEmptyAgentsLink}
-                onClick={() => navigate("/experts")}
-              >
-                {t("chat.goToExperts")}
-              </button>
-            </div>
-          ) : (
-            <ChatNavScopeEmpty
-              scope={navScope}
-              onCreate={() => navCreate.open(navScope)}
-            />
-          )
+        {navScope === "groups" ? (
+          <ChatFreeGroupList
+            groups={freeGroups}
+            bots={freeGroupBots}
+            activeGroupId={activeGroupId}
+            searchQuery={searchQuery}
+            loading={freeGroupsLoading}
+            onSelectGroup={(groupId) => onSelectGroup?.(groupId)}
+            onCreateGroup={() => onCreateGroup?.()}
+            onEditGroup={(group) => onEditGroup?.(group)}
+            onDeleteGroup={(group) =>
+              onDeleteGroup ? onDeleteGroup(group) : Promise.resolve()
+            }
+          />
         ) : (
-          listedAgents.map((agent) => renderAgentRow(agent, false))
-        )}
-        {hiddenAgents.length > 0 ? (
           <>
-            <HiddenExpertsToggle
-              expanded={showingHidden}
-              count={hiddenAgents.length}
-              onToggle={() => setShowingHidden((open) => !open)}
-            />
-            {listedHiddenAgents.map((agent) => renderAgentRow(agent, true))}
+            {listedAgents.length === 0 &&
+            (searching || catalog.loading || hiddenAgents.length === 0) ? (
+              searching || catalog.loading ? (
+                <div className={styles.agentCardSessionsEmpty}>
+                  {catalog.loading
+                    ? t("common.loading")
+                    : t("chat.noSearchResults", "没有匹配的会话")}
+                </div>
+              ) : navScope === "experts" && unreadyExperts > 0 ? (
+                <div className={styles.sessionEmptyAgents}>
+                  <p className={styles.sessionEmptyAgentsTitle}>
+                    {t("chat.noAgentsTitle")}
+                  </p>
+                  <p className={styles.sessionEmptyAgentsText}>
+                    {t("chat.noChattableAgentsHint")}
+                  </p>
+                  <button
+                    type="button"
+                    className={styles.sessionEmptyAgentsLink}
+                    onClick={() => navigate("/experts")}
+                  >
+                    {t("chat.goToExperts")}
+                  </button>
+                </div>
+              ) : (
+                <ChatNavScopeEmpty
+                  scope={navScope}
+                  onCreate={() => navCreate.open(navScope)}
+                />
+              )
+            ) : (
+              listedAgents.map((agent) => renderAgentRow(agent, false))
+            )}
+            {hiddenAgents.length > 0 ? (
+              <>
+                <HiddenExpertsToggle
+                  expanded={showingHidden}
+                  count={hiddenAgents.length}
+                  onToggle={() => setShowingHidden((open) => !open)}
+                />
+                {listedHiddenAgents.map((agent) => renderAgentRow(agent, true))}
+              </>
+            ) : null}
           </>
-        ) : null}
+        )}
       </div>
     </div>
   );

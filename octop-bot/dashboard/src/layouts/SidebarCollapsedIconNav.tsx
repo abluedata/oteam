@@ -15,7 +15,6 @@ const COLLAPSED_PILL_TRANSITION = {
 
 function collapsedIconPopClass(key: string): string {
   if (key === "chat") return styles.navIconPopChat;
-  if (key === "octop-bot-myai") return styles.navIconPopSparkle;
   return styles.navIconPopDefault;
 }
 

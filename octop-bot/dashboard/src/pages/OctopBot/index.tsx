@@ -83,10 +83,11 @@ const urlFor = (item: Item) =>
     ? BASE + "/bots/" + encodeURIComponent(item.bot.agent_id)
     : BASE + "/groups/" + encodeURIComponent(item.group!.group_id);
 
-function navForPath(pathname: string, agentId?: string): WorkspaceNavView {
+function navForPath(pathname: string): WorkspaceNavView {
   const norm = normalizeRoutePath(pathname);
-  if (agentId || norm === "/octop-bot/my-ai") return "myai";
-  if (norm === "/octop-bot/experiences") return "exp";
+  if (norm === "/octop-bot/experiences" || norm === "/octop-bot/team-dialogue") {
+    return "exp";
+  }
   return "tasks";
 }
 
@@ -96,7 +97,7 @@ export default function OctopBotPage() {
   const location = useLocation();
   const { agentId, threadId, groupId } = useParams();
   const [navTab, setNavTab] = useState<WorkspaceNavView>(() =>
-    navForPath(location.pathname, agentId),
+    navForPath(location.pathname),
   );
   const standalone = isBotOnlyDesktop();
   const motion = useBotMotion(threadId);
@@ -362,30 +363,40 @@ export default function OctopBotPage() {
       setSearchOpen(shortcut === "search");
     }
   }, [shortcut, workspace, agentId, groupId, navigate, location.pathname]);
-  // Sync URL params / route path -> active workspace view (no mode toggle, direct fusion)
+  // Sync URL params / route path -> active workspace view
   useEffect(() => {
     const norm = normalizeRoutePath(location.pathname);
-    if (agentId || norm === "/octop-bot/my-ai") {
-      setNavTab("myai");
-    } else if (
+    if (
       norm === "/octop-bot/experiences" ||
       norm === "/octop-bot/team-dialogue"
     ) {
       setNavTab("exp");
-    } else if (groupId && workspace) {
-      const isFreeChat = workspace.groups.some((g) => g.group_id === groupId);
-      setNavTab(isFreeChat ? "chatRoom" : "tasks");
-    } else if (norm === "/octop-bot") {
+    } else if (norm === "/octop-bot" || groupId) {
       setNavTab("tasks");
     }
-  }, [agentId, groupId, location.pathname, workspace]);
+  }, [groupId, location.pathname]);
 
-  // Clear focused single-Bot chat session when leaving My AI to prevent idle WS leak
+  // Clear focused single-Bot chat session when not in standalone bot chat to prevent idle WS leak
   useEffect(() => {
-    if (navTab !== "myai") {
+    const norm = normalizeRoutePath(location.pathname);
+    const inBotChat = standalone && (Boolean(agentId) || norm === "/octop-bot/bots");
+    if (!inBotChat) {
       chatStore.setFocusedChatSession?.(null);
     }
-  }, [navTab]);
+  }, [standalone, agentId, location.pathname]);
+
+  const normPath = normalizeRoutePath(location.pathname);
+  if (!standalone) {
+    if (agentId) {
+      const target = threadId
+        ? `/chat/${encodeURIComponent(agentId)}/${encodeURIComponent(threadId)}`
+        : `/chat/${encodeURIComponent(agentId)}`;
+      return <Navigate replace to={target} state={location.state} />;
+    }
+    if (normPath === "/octop-bot/my-ai" || normPath === "/octop-bot/bots") {
+      return <Navigate replace to="/chat" state={location.state} />;
+    }
+  }
 
   if (!workspace)
     return (
@@ -423,7 +434,11 @@ export default function OctopBotPage() {
         <Navigate
           replace
           state={location.state}
-          to={BASE + "/bots/" + encodeURIComponent(workspace.chief_id)}
+          to={
+            standalone
+              ? BASE + "/bots/" + encodeURIComponent(workspace.chief_id)
+              : "/chat/" + encodeURIComponent(workspace.chief_id)
+          }
         />
       );
     }
@@ -433,11 +448,19 @@ export default function OctopBotPage() {
   const selectedGroup = groups.find((group) => group.group_id === groupId);
   if (groupId && user) {
     const allowedForGroup = selectedGroup
-      ? navAllowed(user, "octop-bot-myai")
+      ? navAllowed(user, "chat")
       : navAllowed(user, "octop-bot");
     if (!allowedForGroup) {
       return <ForbiddenPage />;
     }
+  }
+  if (!standalone && groupId && selectedGroup) {
+    return (
+      <Navigate
+        replace
+        to={`/chat/groups/${encodeURIComponent(selectedGroup.group_id)}`}
+      />
+    );
   }
   const all: Item[] = [
     ...bots.map((bot) => ({ key: "bot:" + bot.agent_id, name: bot.name, bot })),
@@ -1146,19 +1169,21 @@ export default function OctopBotPage() {
 
   const handleChangeNav = (next: WorkspaceNavView) => {
     setNavTab(next);
-    if (next === "myai") {
-      navigate(
-        agentId
-          ? BASE + "/bots/" + encodeURIComponent(agentId)
-          : BASE + "/my-ai",
-        { replace: true },
-      );
-    } else if (next === "exp") {
+    if (next === "exp") {
       navigate(BASE + "/experiences", { replace: true });
-    } else if (next === "tasks") {
+    } else {
       navigate(BASE, { replace: true });
     }
   };
+
+  const inStandalonePersonalView =
+    standalone &&
+    (normPath === "/octop-bot/bots" ||
+      Boolean(agentId) ||
+      Boolean(selectedGroup) ||
+      (normPath === "/octop-bot" &&
+        !groupId &&
+        Boolean(user && !navAllowed(user, "octop-bot") && navAllowed(user, "chat"))));
 
   return (
     <div
@@ -1169,76 +1194,28 @@ export default function OctopBotPage() {
         position: "relative",
       }}
     >
-      <AiTeamWorkspace
-        activeNav={navTab}
-        onChangeNav={handleChangeNav}
-        urlGroupId={selectedGroup ? undefined : groupId}
-        onSelectTaskUrl={(gid) => {
-          setNavTab("tasks");
-          navigate(BASE + "/groups/" + encodeURIComponent(gid), {
-            replace: true,
-          });
-        }}
-        bots={bots}
-        selectedBot={activeBot}
-        selectedThreadId={threadId}
-        selectedChatGroup={selectedGroup ?? null}
-        nativeBotDirectory={
-          <>
-            {((mobile && !showList) || compactDirectory) && layoutAlert}
-            {!mobile && sidebar}
-          </>
-        }
-        renderNativeBotChat={
-          activeBot
-            ? (slots) => (
-                <BotChat
-                  bot={activeBot}
-                  motion={motion}
-                  roster={bots}
-                  threadId={threadId}
-                  title={title}
-                  onOpenList={listButton}
-                  inGroup={groups.some((g) =>
-                    g.member_ids.includes(activeBot.agent_id),
-                  )}
-                  onChanged={() => void refresh()}
-                  extraHeaderControls={slots.extraHeaderControls}
-                  subHeaderBanner={slots.subHeaderBanner}
-                  renderMessageBadge={slots.renderMessageBadge}
-                  renderMessageActions={slots.renderMessageActions}
-                  renderMessageFooter={slots.renderMessageFooter}
-                  onOpenNewTask={slots.onOpenNewTask}
-                />
-              )
-            : undefined
-        }
-        nativeGroupRoom={
-          selectedGroup ? (
-            <div
-              style={{
-                display: "flex",
-                flexDirection: "column",
-                height: "100%",
-                minHeight: 0,
-              }}
-            >
-              {!standalone && (
-                <header className={styles.header}>
-                  {title}
-                  <Button
-                    type="text"
-                    icon={<Settings2 size={17} />}
-                    aria-label={t("octopBot.groupSettings")}
-                    onClick={() => setDialog("editGroup")}
-                  />
-                </header>
-              )}
+      {inStandalonePersonalView ? (
+        <div
+          className={directory.shell}
+          style={{ width: "100%", height: "100%", minHeight: 0 }}
+        >
+          {((mobile && !showList) || compactDirectory) && layoutAlert}
+          {!mobile && sidebar}
+          <main
+            style={{
+              flex: 1,
+              minWidth: 0,
+              minHeight: 0,
+              display: "flex",
+              flexDirection: "column",
+            }}
+          >
+            {selectedGroup ? (
               <GroupRoom
                 key={selectedGroup.group_id}
                 group={selectedGroup}
                 bots={bots}
-                title={standalone ? title : undefined}
+                title={title}
                 onOpenList={listButton}
                 onOpenSettings={() => setDialog("editGroup")}
                 onMember={(id) =>
@@ -1246,31 +1223,54 @@ export default function OctopBotPage() {
                 }
                 onPreview={rememberPreview}
               />
-            </div>
-          ) : undefined
-        }
-        onOpenSearch={() => setSearchOpen(true)}
-        onOpenCreateBot={() => setDialog("bot")}
-        onOpenCreateManaged={() => setDialog("managed")}
-        onOpenCreateFreeGroup={() => {
-          setGroupSeed(undefined);
-          setDialog("group");
-        }}
-        onOpenBotSettings={() =>
-          navigate(standalone ? BOT_SETTINGS : "/admin/models", {
-            state: { from: location.pathname },
-          })
-        }
-        onRefreshNativeWorkspace={() => void refresh()}
-        onSyncSearchItems={setAiTeamSearchData}
-      />
-      {mobile && (
+            ) : activeBot ? (
+              <BotChat
+                bot={activeBot}
+                motion={motion}
+                roster={bots}
+                threadId={threadId}
+                title={title}
+                onOpenList={listButton}
+                inGroup={groups.some((g) =>
+                  g.member_ids.includes(activeBot.agent_id),
+                )}
+                onChanged={() => void refresh()}
+              />
+            ) : null}
+          </main>
+        </div>
+      ) : (
+        <AiTeamWorkspace
+          activeNav={navTab}
+          onChangeNav={handleChangeNav}
+          onOpenChat={() => navigate(standalone ? BASE + "/bots" : "/chat")}
+          urlGroupId={selectedGroup ? undefined : groupId}
+          onSelectTaskUrl={(gid) => {
+            setNavTab("tasks");
+            navigate(BASE + "/groups/" + encodeURIComponent(gid), {
+              replace: true,
+            });
+          }}
+          bots={bots}
+          onOpenSearch={() => setSearchOpen(true)}
+          onOpenCreateBot={() => setDialog("bot")}
+          onOpenCreateManaged={() => setDialog("managed")}
+          onOpenBotSettings={() =>
+            navigate(standalone ? BOT_SETTINGS : "/admin/models", {
+              state: { from: location.pathname },
+            })
+          }
+          onRefreshNativeWorkspace={() => void refresh()}
+          onSyncSearchItems={setAiTeamSearchData}
+        />
+      )}
+      {mobile && standalone && (
         <Drawer
           open={showList}
           title={null}
           closable={false}
           placement="left"
-          width={standalone ? 244 : 270}
+          width={244}
           onClose={() => setShowList(false)}
           styles={{ body: { padding: 0 } }}
         >
@@ -1280,7 +1280,7 @@ export default function OctopBotPage() {
       {directoryMenu.popup}
       {searchOpen && (
         <DirectorySearch
-          allowHistory={!user || navAllowed(user, "octop-bot-myai")}
+          allowHistory={!user || navAllowed(user, "chat")}
           items={[
             ...(!user || navAllowed(user, "octop-bot")
               ? aiTeamSearchData.tasks.map((tk) => ({
@@ -1377,7 +1377,7 @@ export default function OctopBotPage() {
                   })),
                 ]
               : []),
-            ...(!user || navAllowed(user, "octop-bot-myai")
+            ...(!user || navAllowed(user, "chat")
               ? all.map((it) => ({
                   key: it.key,
                   name: it.name,
@@ -1396,11 +1396,10 @@ export default function OctopBotPage() {
           ]}
           onClose={() => setSearchOpen(false)}
           onThread={(hit) => {
-            if (user && !navAllowed(user, "octop-bot-myai")) return;
+            if (user && !navAllowed(user, "chat")) return;
             setSearchOpen(false);
             jump(
-              BASE +
-                "/bots/" +
+              (standalone ? BASE + "/bots/" : "/chat/") +
                 encodeURIComponent(hit.agent_id) +
                 "/" +
                 encodeURIComponent(hit.thread_id),
@@ -1424,9 +1423,21 @@ export default function OctopBotPage() {
               navigate(BASE + "/experiences", { replace: true });
               return;
             }
-            if (user && !navAllowed(user, "octop-bot-myai")) return;
+            if (user && !navAllowed(user, "chat")) return;
             const item = all.find((it) => it.key === key);
-            if (item) pickContact(item);
+            if (!item) return;
+            if (!standalone) {
+              setSearchOpen(false);
+              if (item.bot) {
+                navigate("/chat/" + encodeURIComponent(item.bot.agent_id));
+              } else if (item.group) {
+                navigate(
+                  "/chat/groups/" + encodeURIComponent(item.group.group_id),
+                );
+              }
+              return;
+            }
+            pickContact(item);
           }}
         />
       )}

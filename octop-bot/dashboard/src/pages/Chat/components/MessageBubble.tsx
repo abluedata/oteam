@@ -9,7 +9,11 @@ import {
 } from "react";
 import { Image, Tooltip } from "antd";
 import { CopyButton, QuoteButton } from "./MessageTextActions";
-import { QuoteMessageContext, useEmbeddedChat } from "../ChatRouteContext";
+import {
+  QuoteMessageContext,
+  useChatMessageActions,
+  useEmbeddedChat,
+} from "../ChatRouteContext";
 
 import Markdown from "../../../components/Markdown/LazyMarkdown";
 import botStyles from "../../OctopBot/botConversation.module.less";
@@ -586,6 +590,10 @@ function MessageBubble({
   const botOnly = isBotOnlyDesktop();
   const quoteMessage = useContext(QuoteMessageContext);
   const embeddedChat = useEmbeddedChat();
+  const chatMessageActions = useChatMessageActions();
+  const renderMsgActions =
+    embeddedChat?.renderMessageActions ??
+    chatMessageActions?.renderMessageActions;
   const user = useCurrentUser();
   const isOwnMessage =
     message.author == null ||
@@ -1111,8 +1119,8 @@ function MessageBubble({
             !isError &&
             !isStreaming &&
             !isEditing &&
-            embeddedChat?.renderMessageActions
-              ? embeddedChat.renderMessageActions({
+            renderMsgActions
+              ? renderMsgActions({
                   id: message.id,
                   role: message.role,
                   content: textContent || message.content,

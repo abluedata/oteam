@@ -5,6 +5,7 @@ import SessionList from "./SessionList";
 import MinimalAgentSessionNav from "./MinimalAgentSessionNav";
 import type { Session } from "../hooks/useSessions";
 import type { OctopAgent } from "../../../context/AgentContext";
+import type { BotGroup, WorkspaceBot } from "../../../api/modules/octopBot";
 import RailEdgeControl from "../../../components/RailEdgeControl";
 import { EXPAND_CHAT_RAIL_EVENT } from "../chatRailEvents";
 import {
@@ -53,6 +54,14 @@ interface ChatSidebarPanelProps {
    * (no second rail chrome / mobile overlay).
    */
   navEmbedded?: boolean;
+  freeGroups?: BotGroup[];
+  freeGroupBots?: WorkspaceBot[];
+  freeGroupsLoading?: boolean;
+  activeGroupId?: string | null;
+  onSelectGroup?: (groupId: string) => void;
+  onCreateGroup?: () => void;
+  onEditGroup?: (group: BotGroup) => void;
+  onDeleteGroup?: (group: BotGroup) => Promise<void>;
 }
 
 export default function ChatSidebarPanel({
@@ -84,6 +93,14 @@ export default function ChatSidebarPanel({
   onSidebarResizeStart,
   layoutRail = false,
   navEmbedded = false,
+  freeGroups = [],
+  freeGroupBots = [],
+  freeGroupsLoading = false,
+  activeGroupId = null,
+  onSelectGroup,
+  onCreateGroup,
+  onEditGroup,
+  onDeleteGroup,
 }: ChatSidebarPanelProps) {
   const { t } = useTranslation();
 
@@ -122,6 +139,14 @@ export default function ChatSidebarPanel({
       onShare={onShareSession}
       activeForkDisabled={forkDisabled}
       activeForkDisabledHint={forkDisabledHint}
+      freeGroups={freeGroups}
+      freeGroupBots={freeGroupBots}
+      freeGroupsLoading={freeGroupsLoading}
+      activeGroupId={activeGroupId}
+      onSelectGroup={onSelectGroup}
+      onCreateGroup={onCreateGroup}
+      onEditGroup={onEditGroup}
+      onDeleteGroup={onDeleteGroup}
     />
   ) : (
     <SessionList
@@ -144,6 +169,14 @@ export default function ChatSidebarPanel({
       onShare={onShareSession}
       activeForkDisabled={forkDisabled}
       activeForkDisabledHint={forkDisabledHint}
+      freeGroups={freeGroups}
+      freeGroupBots={freeGroupBots}
+      freeGroupsLoading={freeGroupsLoading}
+      activeGroupId={activeGroupId}
+      onSelectGroup={onSelectGroup}
+      onCreateGroup={onCreateGroup}
+      onEditGroup={onEditGroup}
+      onDeleteGroup={onDeleteGroup}
     />
   );
 

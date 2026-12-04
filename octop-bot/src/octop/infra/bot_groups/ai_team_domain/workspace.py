@@ -27,7 +27,7 @@ from .isolation import (
     list_my_teams,
 )
 from .llm import get_llm_config
-from .threads import list_my_ai_threads, list_team_public_threads
+from .threads import list_team_public_threads
 
 _TASK_SELECT = """
     SELECT g.*,
@@ -522,9 +522,6 @@ def get_workspace_bundle(
         "team_experiences": list_team_experiences(
             db, caller_user_id=caller_user_id, team_id=resolved_team_id, limit=500
         ),
-        "my_ai_threads": list_my_ai_threads(db, caller_user_id=caller_user_id)
-        if include_threads
-        else [],
         "public_threads": list_team_public_threads(
             db, caller_user_id=caller_user_id, team_id=resolved_team_id
         )

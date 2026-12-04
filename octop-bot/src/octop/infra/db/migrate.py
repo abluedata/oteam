@@ -2720,8 +2720,9 @@ def _ensure_ai_team_collab_org_schema(db: DatabasePool) -> None:
 
 _NAV_PAGE_PERMISSIONS = ("experts", "tasks", "token_usage")
 _NAV_PAGE_PERMISSIONS_FLAG = "granted_nav_page_permissions"
-_AI_TEAM_NAV_PERMISSIONS = ("chat", "octop_bot", "octop_bot_myai", "octop_bot_exp")
+_AI_TEAM_NAV_PERMISSIONS = ("chat", "octop_bot", "octop_bot_exp")
 _AI_TEAM_NAV_PERMISSIONS_FLAG = "granted_ai_team_nav_permissions"
+_RETIRE_MYAI_PERMISSION_FLAG = "retired_myai_nav_permission_v1"
 _PERSONALIZATION_TAB_PERMISSIONS = (
     "skills",
     "subagents",
@@ -2848,22 +2849,20 @@ def _grant_bridge_permission(db: DatabasePool) -> None:
 _PAGE_TAB_EXPANSIONS_FLAG = "expanded_page_tab_permissions_v1"
 
 
-def _expand_page_tab_permissions(db: DatabasePool) -> None:
-    """Copy collapsed page tabs onto grants that already had the parent key.
-
-    Runs once. Removing a tab afterwards stays removed.
-    """
+def _expand_permission_rules_once(
+    db: DatabasePool,
+    flag: str,
+    rules: tuple[tuple[str, tuple[str, ...], bool], ...],
+) -> None:
     if not _table_exists(db, "settings"):
         return
     with db.connect() as conn:
         existing = conn.execute(
             "SELECT value FROM settings WHERE key = ?",
-            (_PAGE_TAB_EXPANSIONS_FLAG,),
+            (flag,),
         ).fetchone()
     if existing is not None:
         return
-
-    from octop.infra.users.permissions import PAGE_TAB_EXPANSIONS
 
     def expand(table: str, id_col: str, skip_where: str) -> None:
         if not _table_exists(db, table):
@@ -2879,7 +2878,7 @@ def _expand_page_tab_permissions(db: DatabasePool) -> None:
                 continue
             merged = list(current)
             changed = False
-            for parent, children, retire in PAGE_TAB_EXPANSIONS:
+            for parent, children, retire in rules:
                 if parent not in merged:
                     continue
                 for child in children:
@@ -2906,13 +2905,32 @@ def _expand_page_tab_permissions(db: DatabasePool) -> None:
         if db.dialect == "postgresql":
             conn.execute(
                 "INSERT INTO settings(key, value) VALUES (?, ?) ON CONFLICT (key) DO NOTHING",
-                (_PAGE_TAB_EXPANSIONS_FLAG, "1"),
+                (flag, "1"),
             )
         else:
             conn.execute(
                 "INSERT OR IGNORE INTO settings(key, value) VALUES (?, ?)",
-                (_PAGE_TAB_EXPANSIONS_FLAG, "1"),
+                (flag, "1"),
             )
+
+
+def _expand_page_tab_permissions(db: DatabasePool) -> None:
+    """Copy collapsed page tabs onto grants that already had the parent key.
+
+    Runs once. Removing a tab afterwards stays removed.
+    """
+    from octop.infra.users.permissions import PAGE_TAB_EXPANSIONS
+
+    _expand_permission_rules_once(db, _PAGE_TAB_EXPANSIONS_FLAG, PAGE_TAB_EXPANSIONS)
+
+
+def _retire_myai_nav_permission(db: DatabasePool) -> None:
+    """Expand legacy ``octop_bot_myai`` grants into ``chat`` once after merging My AI."""
+    _expand_permission_rules_once(
+        db,
+        _RETIRE_MYAI_PERMISSION_FLAG,
+        (("octop_bot_myai", ("chat",), True),),
+    )
 
 
 def run_migrations(db: DatabasePool) -> None:
@@ -3014,4 +3032,5 @@ def run_migrations(db: DatabasePool) -> None:
     _grant_personalization_tab_permissions(db)
     _grant_bridge_permission(db)
     _expand_page_tab_permissions(db)
+    _retire_myai_nav_permission(db)
     _repair_connector_text_credentials(db)

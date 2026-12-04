@@ -80,20 +80,17 @@ describe("pathPermissionKeys", () => {
     expect(pathPermissionKeys("/chat/agent-1/thread-2")).toEqual([
       ...PERM.chat,
     ]);
+    expect(pathPermissionKeys("/chat/groups/g-free-1")).toEqual([...PERM.chat]);
     expect(pathPermissionKeys("/sessions")).toEqual([...PERM.chat]);
     expect(pathPermissionKeys("/octop-bot")).toEqual([...PERM.octopBot]);
     expect(pathPermissionKeys("/octop-bot/groups/g1")).toEqual([
       ...PERM.octopBotGroups,
     ]);
-    expect(pathPermissionKeys("/OCTOP-BOT/MY-AI/")).toEqual([
-      ...PERM.octopBotMyAi,
-    ]);
+    expect(pathPermissionKeys("/OCTOP-BOT/MY-AI/")).toEqual([...PERM.chat]);
     expect(pathPermissionKeys("/CHAT/")).toEqual([...PERM.chat]);
-    expect(pathPermissionKeys("/octop-bot/my-ai")).toEqual([
-      ...PERM.octopBotMyAi,
-    ]);
+    expect(pathPermissionKeys("/octop-bot/my-ai")).toEqual([...PERM.chat]);
     expect(pathPermissionKeys("/octop-bot/bots/agent-1")).toEqual([
-      ...PERM.octopBotMyAi,
+      ...PERM.chat,
     ]);
     expect(pathPermissionKeys("/octop-bot/experiences")).toEqual([
       ...PERM.octopBotExp,
@@ -103,6 +100,7 @@ describe("pathPermissionKeys", () => {
     expect(pathPermissionKeys("/token-usage")).toEqual([...PERM.tokenUsage]);
     expect(routeNeedsPermission("/chat")).toBe(true);
     expect(routeNeedsPermission("/chat/:agentId/:threadId")).toBe(true);
+    expect(routeNeedsPermission("/chat/groups/:groupId")).toBe(true);
     expect(routeNeedsPermission("/octop-bot")).toBe(true);
     expect(routeNeedsPermission("/octop-bot/my-ai")).toBe(true);
     expect(routeNeedsPermission("/octop-bot/experiences")).toBe(true);
@@ -117,6 +115,12 @@ describe("pathPermissionKeys", () => {
     expect(canAccessPath(teamOnlyUser, "/octop-bot/experiences")).toBe(false);
     expect(firstAccessibleNavPath(teamOnlyUser)).toBe("/octop-bot");
     expect(resolveLandingPath(teamOnlyUser, "/chat")).toBe("/octop-bot");
+
+    const legacyMyAiUser = { role: "user", permissions: ["octop_bot_myai"] };
+    expect(canAccessPath(legacyMyAiUser, "/chat")).toBe(true);
+    expect(canAccessPath(legacyMyAiUser, "/chat/groups/g1")).toBe(true);
+    expect(canAccessPath(legacyMyAiUser, "/octop-bot")).toBe(false);
+    expect(firstAccessibleNavPath(legacyMyAiUser)).toBe("/chat");
 
     const mobileAndUsersHolder = {
       role: "user",
@@ -138,7 +142,7 @@ describe("pathPermissionKeys", () => {
         role: "user",
         permissions: ["octop_bot_myai", "octop_bot_exp"],
       }),
-    ).toBe("/octop-bot/my-ai");
+    ).toBe("/octop-bot/bots");
   });
 
   it("gates settings modules", () => {

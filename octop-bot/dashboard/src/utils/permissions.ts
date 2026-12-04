@@ -77,12 +77,11 @@ export const PERM = {
     "captcha",
     "app_config",
   ],
-  chat: ["chat"],
+  chat: ["chat", "octop_bot_myai"],
   octopBot: ["octop_bot"],
-  octopBotMyAi: ["octop_bot_myai"],
   octopBotExp: ["octop_bot_exp"],
-  octopBotGroups: ["octop_bot", "octop_bot_myai"],
-  octopBotShared: ["octop_bot", "octop_bot_myai", "octop_bot_exp"],
+  octopBotGroups: ["octop_bot", "chat", "octop_bot_myai"],
+  octopBotShared: ["octop_bot", "octop_bot_exp", "chat", "octop_bot_myai"],
   experts: ["experts"],
   tasks: ["tasks"],
   tokenUsage: ["token_usage"],
@@ -112,7 +111,6 @@ export const PLUGIN_TAB_PERMISSIONS = {
 export const NAV_PERMISSIONS = {
   chat: PERM.chat,
   "octop-bot": PERM.octopBot,
-  "octop-bot-myai": PERM.octopBotMyAi,
   "octop-bot-exp": PERM.octopBotExp,
   experts: PERM.experts,
   tasks: PERM.tasks,
@@ -357,7 +355,7 @@ export function pathPermissionKeys(rawPathname: string): PermissionKeys | null {
     pathname === "/octop-bot/bots" ||
     pathname.startsWith("/octop-bot/bots/")
   ) {
-    return PERM.octopBotMyAi;
+    return PERM.chat;
   }
   if (
     pathname === "/octop-bot/experiences" ||
@@ -435,7 +433,7 @@ export function firstAccessibleBotSpacePath(
 ): string | null {
   if (!user) return null;
   if (navAllowed(user, "octop-bot")) return "/octop-bot";
-  if (navAllowed(user, "octop-bot-myai")) return "/octop-bot/my-ai";
+  if (navAllowed(user, "chat")) return "/octop-bot/bots";
   if (navAllowed(user, "octop-bot-exp")) return "/octop-bot/experiences";
   return null;
 }
@@ -448,7 +446,6 @@ export function firstAccessibleNavPath(
   if (!user) return null;
   if (navAllowed(user, "chat")) return "/chat";
   if (navAllowed(user, "octop-bot")) return "/octop-bot";
-  if (navAllowed(user, "octop-bot-myai")) return "/octop-bot/my-ai";
   if (navAllowed(user, "octop-bot-exp")) return "/octop-bot/experiences";
   if (navAllowed(user, "experts")) return "/experts";
   if (navAllowed(user, "tasks")) return "/tasks";

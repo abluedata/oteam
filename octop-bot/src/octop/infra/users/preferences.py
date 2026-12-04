@@ -24,7 +24,6 @@ SIDEBAR_NAV_KEYS = frozenset(
     {
         "chat",
         "octop-bot",
-        "octop-bot-myai",
         "octop-bot-exp",
         "experts",
         "tasks",
@@ -45,6 +44,8 @@ SIDEBAR_NAV_KEYS = frozenset(
         "admin-advanced",
     }
 )
+# Retired sidebar keys dropped quietly when reading legacy saved layouts.
+_RETIRED_SIDEBAR_NAV_KEYS = frozenset({"octop-bot-myai"})
 _BUILTIN_SIDEBAR_GROUP_IDS = frozenset({"settings", "control", "admin"})
 _CUSTOM_SIDEBAR_GROUP_ID = re.compile(r"^c_[a-z0-9]{8,32}$")
 _MAX_SIDEBAR_GROUPS = 24
@@ -298,6 +299,16 @@ def get_sidebar_nav_from_json(raw: str | None) -> dict[str, Any] | None:
     value = parse_preferences_json(raw).get(PREFERENCES_KEY_SIDEBAR_NAV)
     if value is None:
         return None
+    if isinstance(value, dict) and isinstance(value.get("items"), list):
+        filtered_items = [
+            item
+            for item in value["items"]
+            if not (
+                isinstance(item, dict)
+                and str(item.get("key") or "").strip() in _RETIRED_SIDEBAR_NAV_KEYS
+            )
+        ]
+        value = {**value, "items": filtered_items}
     try:
         groups, items = validate_sidebar_nav(value)
     except OctopError:

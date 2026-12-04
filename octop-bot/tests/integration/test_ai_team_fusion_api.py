@@ -50,7 +50,7 @@ async def test_ai_team_fusion_full_http_lifecycle(env_with_provider, monkeypatch
     inv = await c.post(
         "/api/users/invites",
         headers=admin_auth,
-        json={"note": "加入一组", "expires_in_days": 7, "user_group_id": team_a_id},
+        json={"note": "加入一组", "expires_in_days": 7, "role": "user", "user_group_id": team_a_id},
     )
     assert inv.status_code == 201, inv.text
     assert inv.json()["user_group_id"] == team_a_id

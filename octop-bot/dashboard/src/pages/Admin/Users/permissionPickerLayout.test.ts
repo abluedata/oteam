@@ -4,7 +4,6 @@ import { buildPermissionPickerGroups } from "./permissionPickerLayout";
 const CATALOG = [
   "chat",
   "octop_bot",
-  "octop_bot_myai",
   "octop_bot_exp",
   "experts",
   "tasks",
@@ -106,7 +105,6 @@ describe("buildPermissionPickerGroups", () => {
             keys: [
               "chat",
               "octop_bot",
-              "octop_bot_myai",
               "octop_bot_exp",
               "experts",
               "tasks",
@@ -278,7 +276,6 @@ describe("buildPermissionPickerGroups", () => {
         keys: [
           "chat",
           "octop_bot",
-          "octop_bot_myai",
           "octop_bot_exp",
           "experts",
           "tasks",

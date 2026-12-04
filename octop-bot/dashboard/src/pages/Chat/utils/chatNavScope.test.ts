@@ -1,5 +1,9 @@
 import { describe, expect, it } from "vitest";
-import { matchesChatNavScope } from "./chatNavScope";
+import {
+  CHAT_NAV_SCOPES,
+  initialChatNavScope,
+  matchesChatNavScope,
+} from "./chatNavScope";
 
 const localExpert = { agent_id: "e1", kind: "expert" };
 const cloudExpert = { agent_id: "bridge:c1:e2", kind: "expert", bridge: true };
@@ -24,5 +28,12 @@ describe("matchesChatNavScope", () => {
     expect(matchesChatNavScope(cloudTeam, "cloud")).toBe(true);
     expect(matchesChatNavScope(localExpert, "cloud")).toBe(false);
     expect(matchesChatNavScope(localTeam, "cloud")).toBe(false);
+  });
+
+  it("includes AI free groups tab and defaults to groups when activeGroupId is set", () => {
+    expect(CHAT_NAV_SCOPES).toEqual(["experts", "groups", "cloud"]);
+    expect(initialChatNavScope(localExpert, "grp-1")).toBe("groups");
+    expect(initialChatNavScope(localExpert, null)).toBe("experts");
+    expect(matchesChatNavScope(localExpert, "groups")).toBe(false);
   });
 });

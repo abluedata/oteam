@@ -10,6 +10,7 @@ import BotClientWelcome, {
 } from "../OctopBot/BotClientWelcome";
 import botStyles from "../OctopBot/botConversation.module.less";
 import {
+  ChatMessageActionsContext,
   QuoteMessageContext,
   useChatNavigate,
   useEmbeddedChat,
@@ -26,6 +27,7 @@ import {
   Link2,
   GitFork,
   ArrowLeft,
+  Settings2,
   X,
 } from "lucide-react";
 import {
@@ -33,7 +35,7 @@ import {
   getForkLineage,
   saveForkLineage,
 } from "../../utils/forkLineage";
-import { Alert, Button, Tooltip } from "antd";
+import { Alert, Button, Empty, Spin, Tooltip } from "antd";
 import cx from "classnames";
 import { message as antMessage } from "@/utils/antdMessage";
 import { showConfirmModal } from "../../utils/confirmModal";
@@ -143,6 +145,13 @@ import {
   usePluginToolUis,
   setPluginUiDockHandlers,
 } from "../../plugins/toolRenderers";
+import type { BotGroup } from "../../api/modules/octopBot";
+import GroupRoom from "../OctopBot/GroupRoom";
+import { GroupForm } from "../OctopBot/GroupForms";
+import { GroupCharacter } from "../OctopBot/BotCharacter";
+import { useChatFreeGroups } from "./hooks/useChatFreeGroups";
+import { useChatTeamBridge } from "./hooks/useChatTeamBridge";
+import teamBridgeStyles from "./components/ChatTeamBridge.module.less";
 import styles from "./index.module.less";
 
 export default function ChatPage() {
@@ -154,9 +163,10 @@ function ChatPageInner() {
   const navigate = useChatNavigate();
   const location = useLocation();
   prefetchVoiceConfig();
-  const { agentId: routeAgentId, threadId } = useParams<{
+  const { agentId: routeAgentId, threadId, groupId } = useParams<{
     agentId?: string;
     threadId?: string;
+    groupId?: string;
   }>();
   usePluginToolUis({
     agentId: routeAgentId ?? null,
@@ -169,7 +179,20 @@ function ChatPageInner() {
   const canTerminal = userCan(user, "terminal");
   const chatHistoryRail = useChatHistoryRail();
   const embedded = useEmbeddedChat();
+  const inFreeGroup = !embedded && Boolean(groupId);
   const focused = Boolean(embedded) && isBotOnlyDesktop();
+  const freeGroups = useChatFreeGroups(!embedded);
+  const activeGroup = useMemo(
+    () =>
+      inFreeGroup && groupId
+        ? freeGroups.groups.find((g) => g.group_id === groupId) ?? null
+        : null,
+    [inFreeGroup, groupId, freeGroups.groups],
+  );
+  const [groupDialog, setGroupDialog] = useState<
+    { mode: "create" } | { mode: "edit"; group: BotGroup } | null
+  >(null);
+  const chatContentRef = useRef<HTMLDivElement>(null);
   const account = useLynxceStatus(focused);
   const canConfigureModels = focused || navAllowed(user, "models");
   const [shareTarget, setShareTarget] = useState<{
@@ -764,6 +787,15 @@ function ChatPageInner() {
     ensureThreadInList,
     fetchSessions,
     refreshAgents,
+    skipAutoNav: inFreeGroup,
+  });
+
+  const teamBridge = useChatTeamBridge({
+    enabled: !embedded && !inFreeGroup,
+    activeAgentId: resolvedAgentId,
+    activeAgentName: activeAgent?.name,
+    activeThreadId,
+    hostRef: chatContentRef,
   });
 
   // Full projection — used by surfaces that render an *existing* agent chip
@@ -1528,7 +1560,7 @@ function ChatPageInner() {
       agents={sidebarAgents}
       unreadyExperts={unreadyExperts}
       sessions={sessions}
-      activeThreadId={activeThreadId}
+      activeThreadId={inFreeGroup ? null : activeThreadId}
       resolvedAgentId={resolvedAgentId}
       sessionsHasMore={sessionsHasMore}
       sessionsLoadingMore={sessionsLoadingMore}
@@ -1536,7 +1568,7 @@ function ChatPageInner() {
       onFetchAllSessions={handleFetchAllSessions}
       onSelectSession={(sessionId, agentId) => {
         setActiveAgent(agentId);
-        if (agentId && agentId !== resolvedAgentId) {
+        if (agentId && (agentId !== resolvedAgentId || inFreeGroup)) {
           void octopThreadsApi.rebind(agentId, sessionId).catch(() => {});
           navigate(`/chat/${agentId}/${sessionId}`);
           if (isMobile) setSidebarOpen(false);
@@ -1560,6 +1592,28 @@ function ChatPageInner() {
       onSidebarResizeStart={handleSidebarResizeStart}
       layoutRail={!isMinimalLayout}
       navEmbedded={isMinimalLayout}
+      freeGroups={freeGroups.groups}
+      freeGroupBots={freeGroups.bots}
+      freeGroupsLoading={freeGroups.loading}
+      activeGroupId={inFreeGroup ? groupId ?? null : null}
+      onSelectGroup={(id) => {
+        navigate("/chat/groups/" + encodeURIComponent(id));
+        if (isMobile) setSidebarOpen(false);
+      }}
+      onCreateGroup={() => {
+        if (!freeGroups.loaded) void freeGroups.refresh();
+        setGroupDialog({ mode: "create" });
+        if (isMobile) setSidebarOpen(false);
+      }}
+      onEditGroup={(group) => {
+        setGroupDialog({ mode: "edit", group });
+      }}
+      onDeleteGroup={async (group) => {
+        await freeGroups.removeGroup(group.group_id);
+        if (groupId === group.group_id) {
+          navigate("/chat", { replace: true });
+        }
+      }}
     />
   );
 
@@ -1594,9 +1648,13 @@ function ChatPageInner() {
         <div
           className={cx(
             styles.chatPage,
-            dockIsResizing && styles.panelResizeActive,
-            dockOpen && dockMode === "bottom" && styles.chatPageWithBottomDock,
-            dockOpen &&
+            !inFreeGroup && dockIsResizing && styles.panelResizeActive,
+            !inFreeGroup &&
+              dockOpen &&
+              dockMode === "bottom" &&
+              styles.chatPageWithBottomDock,
+            !inFreeGroup &&
+              dockOpen &&
               dockMode === "right" &&
               !isMobile &&
               styles.chatPageWithRightDock,
@@ -1607,10 +1665,120 @@ function ChatPageInner() {
             className={cx(
               styles.chatMain,
               focused && botStyles.conversation,
-              turnRailVisible && styles.chatMainWithTurnRail,
+              !inFreeGroup && turnRailVisible && styles.chatMainWithTurnRail,
             )}
           >
-            {/* Mobile toolbar — session list + optional title + agent profile */}
+            {inFreeGroup ? (
+              <>
+                <header className={teamBridgeStyles.freeGroupHeader}>
+                  <div className={teamBridgeStyles.freeGroupHeaderLeft}>
+                    {isMobile ? (
+                      <button
+                        type="button"
+                        className={styles.menuBtn}
+                        onClick={() => {
+                          if (isMinimalLayout) {
+                            window.dispatchEvent(
+                              new Event(OPEN_NAV_RECORDS_EVENT),
+                            );
+                            return;
+                          }
+                          setSidebarOpen(!sidebarOpen);
+                        }}
+                        title={t("nav.chatHistory") || "会话列表"}
+                      >
+                        <PanelLeftOpen size={18} strokeWidth={1.8} />
+                      </button>
+                    ) : null}
+                    {activeGroup ? (
+                      <>
+                        <GroupCharacter
+                          members={activeGroup.member_ids.flatMap((id) =>
+                            freeGroups.bots.filter((b) => b.agent_id === id),
+                          )}
+                          size={30}
+                        />
+                        <div className={teamBridgeStyles.freeGroupHeaderMeta}>
+                          <h1 className={teamBridgeStyles.freeGroupHeaderTitle}>
+                            {activeGroup.name}
+                          </h1>
+                          <span className={teamBridgeStyles.freeGroupHeaderSub}>
+                            {t("octopBot.memberCount", {
+                              count: activeGroup.member_ids.length,
+                            })}
+                          </span>
+                        </div>
+                      </>
+                    ) : (
+                      <div className={teamBridgeStyles.freeGroupHeaderMeta}>
+                        <h1 className={teamBridgeStyles.freeGroupHeaderTitle}>
+                          {t("chat.navScopeGroups", "群聊")}
+                        </h1>
+                      </div>
+                    )}
+                  </div>
+                  {activeGroup ? (
+                    <div className={teamBridgeStyles.freeGroupHeaderActions}>
+                      <Button
+                        type="text"
+                        icon={<Settings2 size={17} />}
+                        aria-label={t("octopBot.groupSettings", "群聊设置")}
+                        onClick={() =>
+                          setGroupDialog({ mode: "edit", group: activeGroup })
+                        }
+                      />
+                    </div>
+                  ) : null}
+                </header>
+                <div className={teamBridgeStyles.freeGroupRoomWrap}>
+                  {activeGroup ? (
+                    <GroupRoom
+                      key={activeGroup.group_id}
+                      group={activeGroup}
+                      bots={freeGroups.bots}
+                      onOpenSettings={() =>
+                        setGroupDialog({ mode: "edit", group: activeGroup })
+                      }
+                      onMember={(id) =>
+                        navigate("/chat/" + encodeURIComponent(id))
+                      }
+                    />
+                  ) : !freeGroups.loaded || freeGroups.loading ? (
+                    <div
+                      style={{
+                        flex: 1,
+                        display: "flex",
+                        alignItems: "center",
+                        justifyContent: "center",
+                      }}
+                    >
+                      <Spin />
+                    </div>
+                  ) : (
+                    <div
+                      style={{
+                        flex: 1,
+                        display: "flex",
+                        flexDirection: "column",
+                        alignItems: "center",
+                        justifyContent: "center",
+                        gap: 12,
+                      }}
+                    >
+                      <Empty
+                        image={Empty.PRESENTED_IMAGE_SIMPLE}
+                        description="未找到该 AI 群聊或已被删除"
+                      />
+                      <Button onClick={() => navigate("/chat")}>
+                        返回对话
+                      </Button>
+                    </div>
+                  )}
+                </div>
+              </>
+            ) : (
+              <>
+                {/* Mobile toolbar — session list + optional title + agent profile */}
             {isMobile && !embedded && (
               <div className={styles.mobileToolbar}>
                 <button
@@ -1743,6 +1911,7 @@ function ChatPageInner() {
                   forkDisabledHint={sessionForkDisabledHint}
                   isTeam={isTeamChat}
                   agent={activeAgent}
+                  extraActions={hasMessages ? teamBridge.titleBarAction : null}
                   sideSlot={sidePanelToggle}
                 />
               ) : (
@@ -1839,7 +2008,21 @@ function ChatPageInner() {
                 }
               />
             )}
+            {teamBridge.selectionBanner}
             <div
+              ref={chatContentRef}
+              style={teamBridge.active ? { position: "relative" } : undefined}
+              onMouseUp={
+                teamBridge.active ? teamBridge.handleTextSelection : undefined
+              }
+              onKeyUp={
+                teamBridge.active ? teamBridge.handleTextSelection : undefined
+              }
+              onScrollCapture={
+                teamBridge.active
+                  ? teamBridge.dismissSelectionPopover
+                  : undefined
+              }
               className={cx(
                 styles.chatContent,
                 focused && botStyles.chatContent,
@@ -1897,60 +2080,74 @@ function ChatPageInner() {
                     }}
                     isTeam={isTeamChat}
                   >
-                    <MessageList
-                      introduction={
-                        focused ? (
-                          <BotConversationIntro
-                            avatar={embedded?.renderAvatar?.(
-                              resolvedAgentId,
-                              28,
-                              false,
-                            )}
-                            name={activeAgent?.name}
-                            text={
-                              activeAgent?.welcome_message ||
-                              welcomeSuffix ||
-                              activeAgent?.description
+                    <ChatMessageActionsContext.Provider
+                      value={
+                        teamBridge.active
+                          ? {
+                              renderMessageActions:
+                                teamBridge.renderMessageActions,
                             }
-                            timestamp={messages[0]?.timestamp}
-                          />
-                        ) : undefined
+                          : null
                       }
-                      messages={messages}
-                      agentId={resolvedAgentId}
-                      composerLookups={composerLookups}
-                      loading={awaitingThreadHistory}
-                      historyHasMore={historyHasMore}
-                      historyLoadingMore={historyLoadingMore}
-                      historyRefreshing={historyRefreshing}
-                      onLoadMoreHistory={loadMoreHistory}
-                      onRefreshHistory={refreshHistory}
-                      isStreaming={isStreaming}
-                      liveSpeakers={liveSpeakers}
-                      thinkingStartedAt={thinkingStartedAt}
-                      sessionKey={activeThreadId ?? undefined}
-                      onRegenerate={handleRegenerate}
-                      onDisableStreamUsage={
-                        personalModel ? undefined : handleDisableStreamUsage
-                      }
-                      onEditUserMessage={handleEditUserMessage}
-                      onWithdrawSteer={handleWithdrawSteer}
-                      onForkAssistantMessage={handleForkAssistantMessage}
-                      forkDisabled={forkDisabled}
-                      forkDisabledHint={forkDisabledHint}
-                      onAcpPermissionSelect={handleAcpPermissionSelect}
-                      onHitlDecision={handleHitlDecision}
-                      onTurnRailVisibilityChange={setTurnRailVisible}
-                      onOpenBrowser={
-                        !focused && hasBrowserTool ? openBrowserTab : undefined
-                      }
-                      onEditFile={
-                        focused || sharedExpertViewer ? undefined : openFileList
-                      }
-                    />
+                    >
+                      <MessageList
+                        introduction={
+                          focused ? (
+                            <BotConversationIntro
+                              avatar={embedded?.renderAvatar?.(
+                                resolvedAgentId,
+                                28,
+                                false,
+                              )}
+                              name={activeAgent?.name}
+                              text={
+                                activeAgent?.welcome_message ||
+                                welcomeSuffix ||
+                                activeAgent?.description
+                              }
+                              timestamp={messages[0]?.timestamp}
+                            />
+                          ) : undefined
+                        }
+                        messages={messages}
+                        agentId={resolvedAgentId}
+                        composerLookups={composerLookups}
+                        loading={awaitingThreadHistory}
+                        historyHasMore={historyHasMore}
+                        historyLoadingMore={historyLoadingMore}
+                        historyRefreshing={historyRefreshing}
+                        onLoadMoreHistory={loadMoreHistory}
+                        onRefreshHistory={refreshHistory}
+                        isStreaming={isStreaming}
+                        liveSpeakers={liveSpeakers}
+                        thinkingStartedAt={thinkingStartedAt}
+                        sessionKey={activeThreadId ?? undefined}
+                        onRegenerate={handleRegenerate}
+                        onDisableStreamUsage={
+                          personalModel ? undefined : handleDisableStreamUsage
+                        }
+                        onEditUserMessage={handleEditUserMessage}
+                        onWithdrawSteer={handleWithdrawSteer}
+                        onForkAssistantMessage={handleForkAssistantMessage}
+                        forkDisabled={forkDisabled}
+                        forkDisabledHint={forkDisabledHint}
+                        onAcpPermissionSelect={handleAcpPermissionSelect}
+                        onHitlDecision={handleHitlDecision}
+                        onTurnRailVisibilityChange={setTurnRailVisible}
+                        onOpenBrowser={
+                          !focused && hasBrowserTool ? openBrowserTab : undefined
+                        }
+                        onEditFile={
+                          focused || sharedExpertViewer
+                            ? undefined
+                            : openFileList
+                        }
+                      />
+                    </ChatMessageActionsContext.Provider>
                   </ChatAgentProfileProvider>
                 </QuoteMessageContext.Provider>
               )}
+              {teamBridge.selectionFloatingBar}
             </div>
 
             {!focused &&
@@ -2313,34 +2510,38 @@ function ChatPageInner() {
               contextMaxTokens={personalModel ? undefined : contextMaxTokens}
               decisionSaved={decisionSaved}
             />
+              </>
+            )}
           </div>
 
-          <ChatDockPanels
-            isMobile={isMobile}
-            dockOpen={dockOpen}
-            dockMode={dockMode}
-            isResizing={dockIsResizing}
-            panelSizes={dockPanelSizes}
-            agentId={resolvedAgentId ?? ""}
-            filePaths={sharedExpertViewer ? [] : panelFilePaths}
-            agentNameById={dockAgentNameById}
-            openTabs={openTabs}
-            activeTabId={activeTabId}
-            onSelectTab={setDockActiveTab}
-            onCloseTab={closeDockTab}
-            onOpenFile={openFileAt}
-            onOpenGitHistory={openGitHistoryTab}
-            browserEnvironment={browserEnvironment}
-            bridgeConnectionId={bridgeConnectionId}
-            threadId={activeThreadId}
-            isStreamingTurn={isStreaming}
-            onModeChange={handleDockModeChange}
-            onClose={handleDockClose}
-            onResizeStart={dockHandleResizeStart}
-            addTab={dockAddTab}
-          />
+          {!inFreeGroup ? (
+            <ChatDockPanels
+              isMobile={isMobile}
+              dockOpen={dockOpen}
+              dockMode={dockMode}
+              isResizing={dockIsResizing}
+              panelSizes={dockPanelSizes}
+              agentId={resolvedAgentId ?? ""}
+              filePaths={sharedExpertViewer ? [] : panelFilePaths}
+              agentNameById={dockAgentNameById}
+              openTabs={openTabs}
+              activeTabId={activeTabId}
+              onSelectTab={setDockActiveTab}
+              onCloseTab={closeDockTab}
+              onOpenFile={openFileAt}
+              onOpenGitHistory={openGitHistoryTab}
+              browserEnvironment={browserEnvironment}
+              bridgeConnectionId={bridgeConnectionId}
+              threadId={activeThreadId}
+              isStreamingTurn={isStreaming}
+              onModeChange={handleDockModeChange}
+              onClose={handleDockClose}
+              onResizeStart={dockHandleResizeStart}
+              addTab={dockAddTab}
+            />
+          ) : null}
 
-          {!focused && !sharedExpertViewer && (
+          {!inFreeGroup && !focused && !sharedExpertViewer && (
             <AgentProfileDrawer
               open={agentProfileOpen}
               agent={profileAgent}
@@ -2351,7 +2552,7 @@ function ChatPageInner() {
               }}
             />
           )}
-          {!focused && trajectoryEnabled && (
+          {!inFreeGroup && !focused && trajectoryEnabled && (
             <TrajectoryDrawer
               agentId={resolvedAgentId ?? ""}
               threadId={activeThreadId}
@@ -2367,6 +2568,24 @@ function ChatPageInner() {
               onClose={() => setShareTarget(null)}
             />
           ) : null}
+          {groupDialog ? (
+            <GroupForm
+              bots={freeGroups.bots}
+              chiefId={
+                freeGroups.chiefId || freeGroups.bots[0]?.agent_id || ""
+              }
+              group={
+                groupDialog.mode === "edit" ? groupDialog.group : undefined
+              }
+              onClose={() => setGroupDialog(null)}
+              onSaved={(saved) => {
+                freeGroups.upsertGroup(saved);
+                setGroupDialog(null);
+                navigate("/chat/groups/" + encodeURIComponent(saved.group_id));
+              }}
+            />
+          ) : null}
+          {teamBridge.modal}
         </div>
       </ChatToolDockProvider>
     </ChatFilePreviewProvider>

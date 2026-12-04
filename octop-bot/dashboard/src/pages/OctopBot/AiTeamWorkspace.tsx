@@ -21,14 +21,11 @@ import {
   type AiTeamPipelineRole,
   type AiTeamRequirement,
   type AiTeamTaskSummary,
-  type BotGroup,
   type WorkspaceBot,
 } from "../../api/modules/octopBot";
 import { useCurrentUser } from "../../hooks/useCurrentUser";
 import { useIsMobile } from "../../hooks/useIsMobile";
-import { isBotOnlyDesktop } from "../../utils/desktopBridge";
 import { canAccessKeys, navAllowed, userCan } from "../../utils/permissions";
-import type { EmbeddedMessageSlotMeta } from "../Chat/ChatRouteContext";
 import {
   DEFAULT_ROLES,
   distillExperienceSentence,
@@ -44,10 +41,6 @@ import {
   type ExpStatusFilter,
 } from "./aiTeam/ExperienceLibraryView";
 import { GuidedTourDock } from "./aiTeam/GuidedTourDock";
-import {
-  MyAiUnifiedView,
-  type ReqModalTargetPayload,
-} from "./aiTeam/MyAiUnifiedView";
 import {
   HumanAvatar,
   TaskBoardView,
@@ -75,31 +68,28 @@ import {
 } from "./TeamAndRoleModals";
 import styles from "./AiTeamWorkspace.module.less";
 
-export type WorkspaceNavView = "tasks" | "myai" | "exp" | "chatRoom";
+interface ReqModalTargetPayload {
+  mode: "confirm" | "edit";
+  thread_id?: string;
+  msg_pk?: number;
+  project_id: string;
+  req_id?: string;
+  title: string;
+  statement: string;
+}
+
+export type WorkspaceNavView = "tasks" | "exp";
 
 export interface AiTeamWorkspaceProps {
   activeNav: WorkspaceNavView;
   onChangeNav: (next: WorkspaceNavView) => void;
+  onOpenChat?: () => void;
   urlGroupId?: string;
   onSelectTaskUrl?: (groupId: string) => void;
   bots: WorkspaceBot[];
-  selectedBot?: WorkspaceBot | null;
-  selectedThreadId?: string;
-  selectedChatGroup?: BotGroup | null;
-  nativeBotDirectory?: React.ReactNode;
-  renderNativeBotChat?: (slots: {
-    extraHeaderControls: React.ReactNode;
-    subHeaderBanner?: React.ReactNode;
-    renderMessageBadge: (msg: EmbeddedMessageSlotMeta) => React.ReactNode;
-    renderMessageActions?: (msg: EmbeddedMessageSlotMeta) => React.ReactNode;
-    renderMessageFooter: (msg: EmbeddedMessageSlotMeta) => React.ReactNode;
-    onOpenNewTask?: () => void;
-  }) => React.ReactNode;
-  nativeGroupRoom?: React.ReactNode;
   onOpenSearch: () => void;
   onOpenCreateBot: () => void;
   onOpenCreateManaged: () => void;
-  onOpenCreateFreeGroup: () => void;
   onOpenBotSettings: () => void;
   onRefreshNativeWorkspace: () => void;
   onSyncSearchItems?: (items: {
@@ -149,26 +139,19 @@ const FALLBACK_EXECUTION_PLAN: AiTeamExecutionPlan = {
 export default function AiTeamWorkspace({
   activeNav,
   onChangeNav,
+  onOpenChat,
   urlGroupId,
   onSelectTaskUrl,
   bots,
-  selectedBot,
-  selectedThreadId,
-  selectedChatGroup,
-  nativeBotDirectory,
-  renderNativeBotChat,
-  nativeGroupRoom,
   onOpenSearch,
   onOpenCreateBot,
   onOpenCreateManaged,
-  onOpenCreateFreeGroup,
   onOpenBotSettings,
   onRefreshNativeWorkspace,
   onSyncSearchItems,
 }: AiTeamWorkspaceProps) {
   const authUser = useCurrentUser();
   const mobile = useIsMobile();
-  const standalone = isBotOnlyDesktop();
 
   const [bundle, setBundle] = useState<AiTeamOverview | null>(null);
   const [loading, setLoading] = useState(true);
@@ -281,9 +264,6 @@ export default function AiTeamWorkspace({
   const [narrowViewport, setNarrowViewport] = useState(
     () => typeof window !== "undefined" && window.innerWidth <= 920,
   );
-  const [selectedMyAiThreadId, setSelectedMyAiThreadId] = useState<
-    string | null
-  >(null);
   const [urlTaskError, setUrlTaskError] = useState<string | null>(null);
   const loadSeqRef = useRef(0);
 
@@ -313,7 +293,7 @@ export default function AiTeamWorkspace({
               const fallbackOv = await aiTeamApi.overview(
                 undefined,
                 tid !== undefined ? tid : activeTeamId,
-                true,
+                false,
                 incArch || undefined,
               );
               if (seq === loadSeqRef.current) {
@@ -336,7 +316,7 @@ export default function AiTeamWorkspace({
           const ov = await aiTeamApi.overview(
             gid,
             taskTeamId,
-            true,
+            false,
             incArch || undefined,
           );
           if (seq !== loadSeqRef.current) return null;
@@ -364,9 +344,6 @@ export default function AiTeamWorkspace({
           };
           setBundle(merged);
           setSelectedGroupId(detail.group.group_id);
-          if (merged.my_ai_threads?.length && !selectedMyAiThreadId) {
-            setSelectedMyAiThreadId(merged.my_ai_threads[0].thread_id);
-          }
           return merged;
         }
 
@@ -374,7 +351,7 @@ export default function AiTeamWorkspace({
         const res = await aiTeamApi.overview(
           requestedGid,
           tid !== undefined ? tid : activeTeamId,
-          true,
+          false,
           incArch || undefined,
         );
         if (seq !== loadSeqRef.current) return null;
@@ -391,9 +368,6 @@ export default function AiTeamWorkspace({
         if (res.active_team_id && tid === undefined && !activeTeamId) {
           setActiveTeamId(res.active_team_id);
         }
-        if (res.my_ai_threads?.length && !selectedMyAiThreadId) {
-          setSelectedMyAiThreadId(res.my_ai_threads[0].thread_id);
-        }
         return res;
       } catch (err) {
         if (seq !== loadSeqRef.current) return null;
@@ -408,7 +382,7 @@ export default function AiTeamWorkspace({
         }
       }
     },
-    [selectedGroupId, activeTeamId, selectedMyAiThreadId, showArchived, toast],
+    [selectedGroupId, activeTeamId, showArchived, toast],
   );
 
   const lastUrlLoadedRef = useRef<string | undefined>(undefined);
@@ -621,8 +595,8 @@ export default function AiTeamWorkspace({
 
   const canManageAdmin = canAccessKeys(authUser, "admin");
   const canManageLlm = canAccessKeys(authUser, ["providers", "ollama_models"]);
+  const canChat = !authUser || navAllowed(authUser, "chat");
   const canTeamTasks = !authUser || navAllowed(authUser, "octop-bot");
-  const canMyAi = !authUser || navAllowed(authUser, "octop-bot-myai");
   const canTeamExp = !authUser || navAllowed(authUser, "octop-bot-exp");
 
   const selectedVersionRef = useRef<number | null>(selectedVersion);
@@ -1472,31 +1446,6 @@ export default function AiTeamWorkspace({
     });
   };
 
-  const handlePromoteMyAiRule = async (payload: {
-    statement: string;
-    thread_id?: string;
-    msg_pk?: number;
-  }) => {
-    try {
-      await aiTeamApi.promoteMyAiRule({
-        title: payload.statement.trim().slice(0, 18),
-        statement: payload.statement.trim(),
-        thread_id: payload.thread_id,
-        msg_pk: payload.msg_pk,
-        team_id: activeTeamId,
-      });
-      await loadBundle(activeGroup?.group_id);
-      markTourStepDone("define_rule");
-      toast(
-        `已以 ${currentUserName} 署名记为团队要求，新任务会自动按此执行`,
-        "success",
-      );
-    } catch (err) {
-      toast(err instanceof Error ? err.message : "保存团队要求失败", "error");
-      throw err;
-    }
-  };
-
   /* ── Mobile Navigation Drawer ── */
   const sidebarContent = (
     <aside className={styles.sidebar}>
@@ -1526,6 +1475,22 @@ export default function AiTeamWorkspace({
       </div>
 
       <nav className={styles.navStack} aria-label="核心空间">
+        {canChat && onOpenChat && (
+          <button
+            type="button"
+            className={styles.navTile}
+            onClick={() => {
+              setMobileSidebarOpen(false);
+              onOpenChat();
+            }}
+          >
+            <span className={styles.navTileLabel}>
+              <span className={`${styles.navDot} ${styles.dotPurple}`} />
+              对话
+            </span>
+          </button>
+        )}
+
         {canTeamTasks && (
           <button
             type="button"
@@ -1547,24 +1512,6 @@ export default function AiTeamWorkspace({
                 {myPendingCount}
               </span>
             )}
-          </button>
-        )}
-
-        {canMyAi && (
-          <button
-            type="button"
-            className={`${styles.navTile} ${
-              activeNav === "myai" ? styles.navTileActive : ""
-            }`}
-            onClick={() => {
-              onChangeNav("myai");
-              setMobileSidebarOpen(false);
-            }}
-          >
-            <span className={styles.navTileLabel}>
-              <span className={`${styles.navDot} ${styles.dotPurple}`} />
-              我的 AI
-            </span>
           </button>
         )}
 
@@ -1630,16 +1577,6 @@ export default function AiTeamWorkspace({
         </>
       )}
     </aside>
-  );
-
-  const activeMyAiThread = useMemo(
-    () =>
-      (bundle?.my_ai_threads ?? []).find(
-        (th) => th.thread_id === selectedMyAiThreadId,
-      ) ??
-      bundle?.my_ai_threads?.[0] ??
-      null,
-    [bundle?.my_ai_threads, selectedMyAiThreadId],
   );
 
   const attachedReqIds = useMemo(
@@ -1732,13 +1669,13 @@ export default function AiTeamWorkspace({
   const availableTourSteps = useMemo(
     () =>
       TOUR_STEPS.filter((st) =>
-        st.targetNav === "myai"
-          ? canMyAi
+        st.targetNav === "chat"
+          ? canChat && Boolean(onOpenChat)
           : st.targetNav === "exp"
           ? canTeamExp
           : canTeamTasks,
       ),
-    [canMyAi, canTeamExp, canTeamTasks],
+    [canChat, onOpenChat, canTeamExp, canTeamTasks],
   );
   const safeTourIdx =
     availableTourSteps.length > 0
@@ -1815,8 +1752,13 @@ export default function AiTeamWorkspace({
     (idx: number, userTriggeredFocus = false) => {
       const step = availableTourSteps[idx];
       if (!step) return;
-      if (step.targetNav === "myai") {
-        if (activeNav !== "myai") onChangeNav("myai");
+      if (step.targetNav === "chat") {
+        if (userTriggeredFocus && onOpenChat) {
+          onOpenChat();
+          return;
+        }
+        highlightTourStepTarget(idx, false);
+        return;
       } else if (step.targetNav === "exp") {
         if (activeNav !== "exp") onChangeNav("exp");
       } else if (step.requiresDetail) {
@@ -1864,6 +1806,7 @@ export default function AiTeamWorkspace({
       mobile,
       narrowViewport,
       onChangeNav,
+      onOpenChat,
       openTaskDetail,
       rightCollapsed,
       taskSubView,
@@ -1988,22 +1931,12 @@ export default function AiTeamWorkspace({
             )}
 
             <span className={styles.stageBrand}>
-              {activeNav === "myai"
-                ? "我的 AI · 个人工作区"
-                : activeNav === "exp"
+              {activeNav === "exp"
                 ? "团队要求"
-                : activeNav === "chatRoom"
-                ? `自由群 · ${selectedChatGroup?.name || "群聊"}`
                 : taskSubView === "detail"
                 ? "任务详情"
                 : "团队任务"}
             </span>
-
-            {activeNav === "myai" && (
-              <span className={`${styles.statusPill} ${styles.pillBlue}`}>
-                个人工作区
-              </span>
-            )}
 
             <button
               type="button"
@@ -2434,53 +2367,6 @@ export default function AiTeamWorkspace({
                 />
               </>
             )}
-
-          {activeNav === "chatRoom" && (
-            <section className={styles.widePane}>
-              {nativeGroupRoom ?? (
-                <div style={{ padding: 24 }}>
-                  <div className={styles.emptyBox}>未找到对应的群聊房间。</div>
-                </div>
-              )}
-            </section>
-          )}
-
-          {activeNav === "myai" && (
-            <MyAiUnifiedView
-              standalone={standalone}
-              activeTeamId={activeTeamId}
-              currentUserId={currentUserId}
-              currentUserName={currentUserName}
-              selectedBot={selectedBot}
-              selectedThreadId={selectedThreadId}
-              nativeBotDirectory={nativeBotDirectory}
-              renderNativeBotChat={renderNativeBotChat}
-              threads={bundle?.my_ai_threads ?? []}
-              activeThread={activeMyAiThread}
-              requirements={bundle?.project_requirements ?? []}
-              onSelectThreadId={setSelectedMyAiThreadId}
-              onOpenCreateFreeGroup={onOpenCreateFreeGroup}
-              onPromoteRule={canTeamExp ? handlePromoteMyAiRule : undefined}
-              onOpenNewTask={
-                canTeamTasks
-                  ? () => {
-                      setNewTaskPrefill(null);
-                      setNewTaskOpen(true);
-                    }
-                  : undefined
-              }
-              onTurnIntoTask={
-                canTeamTasks
-                  ? (promptText) => {
-                      setNewTaskPrefill(promptText ? { goal: promptText } : null);
-                      setNewTaskOpen(true);
-                    }
-                  : undefined
-              }
-              onReloadBundle={() => loadBundle()}
-              toast={toast}
-            />
-          )}
 
           {activeNav === "exp" && (
             <ExperienceLibraryView

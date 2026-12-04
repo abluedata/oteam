@@ -117,6 +117,10 @@ export default function BotClientRoutes() {
           />
           <Route
             path="/octop-bot/my-ai"
+            element={<Navigate replace to="/octop-bot/bots" />}
+          />
+          <Route
+            path="/octop-bot/bots"
             element={
               <GuardedBotElement>
                 <Workspace />

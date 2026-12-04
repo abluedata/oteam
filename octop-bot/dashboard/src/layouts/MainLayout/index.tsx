@@ -65,10 +65,8 @@ export default function MainLayout() {
   const isMobile = useIsMobile();
   const { layoutMode } = useLayoutMode();
   const canChatNav = Boolean(user && navAllowed(user, "chat"));
-  const canBotMyAiNav = Boolean(user && navAllowed(user, "octop-bot-myai"));
   useDashboardPushToast({
-    enabled: canChatNav || canBotMyAiNav,
-    preferBotPath: !canChatNav && canBotMyAiNav,
+    enabled: canChatNav,
   });
   useKeyboardOffset();
   const isMinimalLayout = layoutMode === "minimal";

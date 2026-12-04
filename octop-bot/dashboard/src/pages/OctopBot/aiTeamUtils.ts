@@ -453,7 +453,7 @@ export interface TourStepDef {
   why: string;
   todo: string;
   expect: string;
-  targetNav: "myai" | "tasks" | "exp";
+  targetNav: "chat" | "tasks" | "exp";
   requiresDetail?: boolean;
   targetAttr: string;
   fallbackTargets?: readonly string[];
@@ -467,12 +467,11 @@ export const TOUR_STEPS: readonly TourStepDef[] = [
     actLabel: "交代清楚",
     title: "定下团队要求",
     why: "常用要求写一次，后续任务可以参考。",
-    todo: "在「我的 AI」聊清楚，再点消息下方的「记为团队要求」。",
+    todo: "在「对话」里和 AI 聊清楚，再点消息旁的「流转到团队 → 记为团队要求」。",
     expect: "这条要求会出现在「团队要求」里。",
-    targetNav: "myai",
-    targetAttr: "myai-promote-btn",
-    fallbackTargets: ["myai-composer", "myai-new-thread-btn", "myai-area"],
-    focusBtnLabel: "去我的 AI",
+    targetNav: "chat",
+    targetAttr: "nav-chat",
+    focusBtnLabel: "去对话",
   },
   {
     id: "create_task",
