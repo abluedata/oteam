@@ -147,9 +147,48 @@ export function writeStoredAppearance(
   }
 }
 
+/** One-shot migration marker upgrading legacy default "rose" sessions to Orbit Indigo. */
+export const OTEAM_ORBIT_MIGRATION_KEY = "oteam:orbit-brand-v1";
+
 /** One-shot boot read + migrate for ThemeProvider initial state. */
 export function loadAppearanceOnBoot(): StoredAppearance {
+  const hadExplicitLegacyRose =
+    localStorage.getItem(LEGACY_PALETTE_STORAGE_KEY) === "rose";
   const appearance = readStoredAppearance();
+
+  if (localStorage.getItem(OTEAM_ORBIT_MIGRATION_KEY) !== "1") {
+    localStorage.setItem(OTEAM_ORBIT_MIGRATION_KEY, "1");
+    if (appearance.palette === "rose" && !hadExplicitLegacyRose) {
+      appearance.palette = DEFAULT_PALETTE;
+    }
+
+    const userKeyPrefix = `${THEME_STORAGE_KEY}:user:`;
+    const userKeys: string[] = [];
+    for (let i = 0; i < localStorage.length; i++) {
+      const key = localStorage.key(i);
+      if (key && key.startsWith(userKeyPrefix)) {
+        userKeys.push(key);
+      }
+    }
+    for (const key of userKeys) {
+      const rawUser = localStorage.getItem(key);
+      if (!rawUser) continue;
+      const parsedUser = parseUserAppearance(rawUser);
+      if (parsedUser.palette === "rose") {
+        localStorage.setItem(
+          key,
+          JSON.stringify({
+            preference: parsedUser.preference,
+            palette: DEFAULT_PALETTE,
+            customColor:
+              normalizeHexColor(parsedUser.customColor ?? "") ??
+              DEFAULT_CUSTOM_COLOR,
+          }),
+        );
+      }
+    }
+  }
+
   writeStoredAppearance(appearance);
   return appearance;
 }

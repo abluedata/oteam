@@ -1,21 +1,39 @@
 import type { TFunction } from "i18next";
 import { Tooltip } from "antd";
+import { motion } from "motion/react";
 import cx from "classnames";
 import { prefetchRoute } from "../routes/prefetch";
 import type { NavItem } from "./sidebarNav";
 import styles from "./Sidebar.module.less";
 
+const COLLAPSED_PILL_TRANSITION = {
+  type: "spring",
+  stiffness: 460,
+  damping: 35,
+  mass: 0.8,
+} as const;
+
+function collapsedIconPopClass(key: string): string {
+  if (key === "chat") return styles.navIconPopChat;
+  if (key === "octop-bot-myai") return styles.navIconPopSparkle;
+  return styles.navIconPopDefault;
+}
+
 export default function SidebarCollapsedIconNav({
   items,
   selectedKey,
+  animSeq = 0,
   onNavigate,
+  onReclickActive,
   role,
   hasUpdate,
   t,
 }: {
   items: NavItem[];
   selectedKey: string;
+  animSeq?: number;
   onNavigate: (path: string) => void;
+  onReclickActive?: () => void;
   role: string | null;
   hasUpdate: boolean;
   t: TFunction<"translation", undefined>;
@@ -47,12 +65,42 @@ export default function SidebarCollapsedIconNav({
                   ? `${styles.collapsedNavBtn} ${styles.collapsedNavBtnActive}`
                   : styles.collapsedNavBtn
               }
-              onClick={() => onNavigate(item.path)}
+              onClick={() => {
+                if (active) {
+                  onReclickActive?.();
+                }
+                onNavigate(item.path);
+              }}
               onMouseEnter={() => prefetchRoute(item.path)}
               aria-label={t(item.labelKey)}
               aria-current={active ? "page" : undefined}
             >
-              {item.icon}
+              {active ? (
+                <motion.span
+                  layoutId="sidebar-collapsed-active-pill"
+                  className={styles.collapsedNavActivePill}
+                  initial={false}
+                  transition={COLLAPSED_PILL_TRANSITION}
+                  aria-hidden
+                >
+                  {animSeq > 0 ? (
+                    <span
+                      key={`sheen-${animSeq}`}
+                      className={styles.navActiveSheen}
+                    />
+                  ) : null}
+                </motion.span>
+              ) : null}
+              <span
+                key={active ? `icon-${animSeq}` : "icon-idle"}
+                className={cx(
+                  styles.collapsedNavIcon,
+                  active && styles.navItemIconActive,
+                  active && animSeq > 0 && collapsedIconPopClass(item.key),
+                )}
+              >
+                {item.icon}
+              </span>
               {showUpdateBadge ? (
                 <span
                   className={cx(

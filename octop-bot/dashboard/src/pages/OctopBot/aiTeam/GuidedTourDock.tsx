@@ -9,10 +9,13 @@ import {
   X,
 } from "lucide-react";
 import { AnimatePresence, motion } from "motion/react";
-import { TOUR_STEPS } from "../aiTeamUtils";
+import { TOUR_STEPS, type TourStepDef } from "../aiTeamUtils";
 import styles from "../AiTeamWorkspace.module.less";
 
 export interface GuidedTourDockProps {
+  steps?: readonly TourStepDef[];
+  canTeamTasks?: boolean;
+  canTeamExp?: boolean;
   tourActive: boolean;
   tourMinimized: boolean;
   tourStepIdx: number;
@@ -36,6 +39,9 @@ export interface GuidedTourDockProps {
 }
 
 export function GuidedTourDock({
+  steps = TOUR_STEPS,
+  canTeamTasks = true,
+  canTeamExp = true,
   tourActive,
   tourMinimized,
   tourStepIdx,
@@ -57,7 +63,7 @@ export function GuidedTourDock({
   onJumpToRules,
   onJumpToBoard,
 }: GuidedTourDockProps) {
-  const step = TOUR_STEPS[tourStepIdx];
+  const step = steps[tourStepIdx];
   const miniPillRef = useRef<HTMLButtonElement | null>(null);
 
   useEffect(() => {
@@ -94,7 +100,7 @@ export function GuidedTourDock({
               <div className={styles.tourDockHeader}>
                 <div className={styles.tourDockBadges}>
                   <span className={styles.tourBrandBadge}>
-                    {step.actLabel} · {tourStepIdx + 1}/{TOUR_STEPS.length}
+                    {step.actLabel} · {tourStepIdx + 1}/{steps.length}
                   </span>
                 </div>
                 <div className={styles.tourDockActions}>
@@ -141,7 +147,7 @@ export function GuidedTourDock({
               </div>
 
               <div className={styles.tourStepStrip} aria-label="引导步骤进度">
-                {TOUR_STEPS.map((st, idx) => {
+                {steps.map((st, idx) => {
                   const done = tourCompletedIds.includes(st.id);
                   const active = idx === tourStepIdx;
                   return (
@@ -233,7 +239,7 @@ export function GuidedTourDock({
                     type="button"
                     className={styles.tourGhostBtn}
                     onClick={() => {
-                      if (tourStepIdx + 1 >= TOUR_STEPS.length) {
+                      if (tourStepIdx + 1 >= steps.length) {
                         onSetActive(false);
                         onSetFinishOpen(true);
                       } else {
@@ -241,7 +247,7 @@ export function GuidedTourDock({
                       }
                     }}
                   >
-                    {tourStepIdx + 1 >= TOUR_STEPS.length ? "完成引导" : "下一步"}
+                    {tourStepIdx + 1 >= steps.length ? "完成引导" : "下一步"}
                   </button>
                 </div>
               </div>
@@ -256,7 +262,7 @@ export function GuidedTourDock({
             ref={miniPillRef}
             key="tour-mini-pill"
             type="button"
-            aria-label={`展开全程引导，当前第 ${tourStepIdx + 1} 步，共 ${TOUR_STEPS.length} 步`}
+            aria-label={`展开全程引导，当前第 ${tourStepIdx + 1} 步，共 ${steps.length} 步`}
             initial={{ opacity: 0, y: 10, scale: 0.95 }}
             animate={{ opacity: 1, y: 0, scale: 1 }}
             exit={{ opacity: 0, y: 8, scale: 0.95 }}
@@ -266,7 +272,7 @@ export function GuidedTourDock({
           >
             <Compass size={14} className={styles.tourMiniIcon} />
             <span>
-              全程引导 {tourStepIdx + 1}/{TOUR_STEPS.length}
+              全程引导 {tourStepIdx + 1}/{steps.length}
             </span>
           </motion.button>
         )}
@@ -312,7 +318,7 @@ export function GuidedTourDock({
             marginBottom: 12,
           }}
         >
-          {TOUR_STEPS.map((st) => {
+          {steps.map((st) => {
             const done = tourCompletedIds.includes(st.id);
             return (
               <div
@@ -360,12 +366,28 @@ export function GuidedTourDock({
         onCancel={() => onSetFinishOpen(false)}
         title="引导已结束"
         footer={[
-          <Button key="rules" onClick={onJumpToRules}>
-            查看团队要求
-          </Button>,
-          <Button key="board" type="primary" onClick={onJumpToBoard}>
-            回到团队任务
-          </Button>,
+          ...(canTeamExp
+            ? [
+                <Button key="rules" onClick={onJumpToRules}>
+                  查看团队要求
+                </Button>,
+              ]
+            : []),
+          ...(canTeamTasks
+            ? [
+                <Button key="board" type="primary" onClick={onJumpToBoard}>
+                  回到团队任务
+                </Button>,
+              ]
+            : [
+                <Button
+                  key="close"
+                  type="primary"
+                  onClick={() => onSetFinishOpen(false)}
+                >
+                  关闭
+                </Button>,
+              ]),
         ]}
       >
         <p style={{ fontSize: 13.5, lineHeight: 1.75 }}>

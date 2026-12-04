@@ -11,9 +11,16 @@ import {
   Spin,
   Switch,
 } from "antd";
-import { History, MessagesSquare, Settings2, Shield } from "lucide-react";
+import {
+  GitFork,
+  History,
+  MessagesSquare,
+  Settings2,
+  Shield,
+} from "lucide-react";
 import { useNavigate } from "react-router-dom";
 import { useTranslation } from "react-i18next";
+import { readForkLineageMap } from "../../utils/forkLineage";
 import {
   octopBotApi,
   type SideMessage,
@@ -45,11 +52,24 @@ import RoomIdentity from "./RoomIdentity";
 import BotDetailsPanel from "./BotDetailsPanel";
 import directory from "./directory.module.less";
 
+function formatHistoryTime(ts?: number): string {
+  if (!ts || !Number.isFinite(ts)) return "";
+  const ms = ts > 1e12 ? ts : ts * 1000;
+  const d = new Date(ms);
+  if (Number.isNaN(d.getTime())) return "";
+  const pad = (n: number) => String(n).padStart(2, "0");
+  return `${pad(d.getMonth() + 1)}/${pad(d.getDate())} ${pad(
+    d.getHours(),
+  )}:${pad(d.getMinutes())}`;
+}
+
 function ThreadHistory({
   agentId,
+  activeThreadId,
   onClose,
 }: {
   agentId: string;
+  activeThreadId?: string;
   onClose: () => void;
 }) {
   const { t } = useTranslation();
@@ -76,31 +96,74 @@ function ThreadHistory({
       current = false;
     };
   }, [agentId, limit, t]);
+
+  const resolvedActiveId =
+    activeThreadId || rows.find((r) => r.is_active)?.thread_id;
+  const forkMap = readForkLineageMap();
+  const activeForkRecord = resolvedActiveId ? forkMap[resolvedActiveId] : null;
+
   return (
     <Drawer open onClose={onClose} title={t("octopBot.history")}>
       {error && <Alert type="error" message={error} />}
       <List
         loading={loading}
+        split={false}
         dataSource={rows.slice(0, limit)}
-        renderItem={(row) => (
-          <List.Item>
-            <Button
-              className={styles.historyItem}
-              type="text"
-              onClick={() => {
-                navigate(
-                  "/octop-bot/bots/" +
-                    encodeURIComponent(agentId) +
-                    "/" +
-                    encodeURIComponent(row.thread_id),
-                );
-                onClose();
-              }}
-            >
-              {row.title || t("chatWelcome.newChat")}
-            </Button>
-          </List.Item>
-        )}
+        renderItem={(row) => {
+          const isCurrent = row.thread_id === resolvedActiveId;
+          const isSourceParent =
+            Boolean(activeForkRecord) &&
+            activeForkRecord?.sourceThreadId === row.thread_id;
+          const forkMeta = forkMap[row.thread_id];
+          const timeStr = formatHistoryTime(row.last_active || row.created_at);
+
+          return (
+            <List.Item style={{ padding: "4px 0" }}>
+              <button
+                type="button"
+                aria-current={isCurrent ? "true" : undefined}
+                className={`${styles.historyCard} ${
+                  isCurrent ? styles.historyCardActive : ""
+                }`}
+                onClick={() => {
+                  navigate(
+                    "/octop-bot/bots/" +
+                      encodeURIComponent(agentId) +
+                      "/" +
+                      encodeURIComponent(row.thread_id),
+                  );
+                  onClose();
+                }}
+              >
+                <div className={styles.historyCardTop}>
+                  <span className={styles.historyCardTitle}>
+                    {row.title || t("chatWelcome.newChat")}
+                  </span>
+                  {isCurrent && (
+                    <span className={styles.historyBadgeCurrent}>当前会话</span>
+                  )}
+                  {isSourceParent && !isCurrent && (
+                    <span className={styles.historyBadgeSource}>原对话</span>
+                  )}
+                  {forkMeta && (
+                    <span className={styles.historyBadgeFork}>
+                      <GitFork size={10} />
+                      <span>分叉</span>
+                    </span>
+                  )}
+                </div>
+                <div className={styles.historyCardSub}>
+                  {forkMeta ? (
+                    <span>源自「{forkMeta.sourceTitle}」</span>
+                  ) : (
+                    <span>{row.has_messages === false ? "空白会话" : "历史对话"}</span>
+                  )}
+                  {timeStr && <span>{timeStr}</span>}
+                </div>
+              </button>
+            </List.Item>
+          );
+        }}
       />
       {rows.length > limit && (
         <Button
@@ -129,8 +192,11 @@ export default function BotChat({
   inGroup,
   onChanged,
   extraHeaderControls,
+  subHeaderBanner,
   renderMessageBadge,
+  renderMessageActions,
   renderMessageFooter,
+  onOpenNewTask,
 }: {
   bot: WorkspaceBot;
   roster: WorkspaceBot[];
@@ -141,8 +207,11 @@ export default function BotChat({
   inGroup: boolean;
   onChanged: () => void;
   extraHeaderControls?: React.ReactNode;
+  subHeaderBanner?: React.ReactNode;
   renderMessageBadge?: (msg: EmbeddedMessageSlotMeta) => React.ReactNode;
+  renderMessageActions?: (msg: EmbeddedMessageSlotMeta) => React.ReactNode;
   renderMessageFooter?: (msg: EmbeddedMessageSlotMeta) => React.ReactNode;
+  onOpenNewTask?: () => void;
 }) {
   const { t } = useTranslation();
   const { agents, refresh } = useAgent();
@@ -242,7 +311,9 @@ export default function BotChat({
       openSide,
       openReference,
       renderMessageBadge,
+      renderMessageActions,
       renderMessageFooter,
+      onOpenNewTask,
       renderAvatar: (
         id: string | null | undefined,
         size: number,
@@ -270,7 +341,9 @@ export default function BotChat({
       openSide,
       openReference,
       renderMessageBadge,
+      renderMessageActions,
       renderMessageFooter,
+      onOpenNewTask,
       bot,
       roster,
       motion,
@@ -386,6 +459,7 @@ export default function BotChat({
               </Space>
             </header>
           )}
+          {subHeaderBanner}
           <div className={styles.chat}>
             <ChatRouteContext.Provider value={host}>
               <ChatPage />
@@ -411,7 +485,11 @@ export default function BotChat({
         )}
       </div>
       {panel === "history" && (
-        <ThreadHistory agentId={bot.agent_id} onClose={() => setPanel(null)} />
+        <ThreadHistory
+          agentId={bot.agent_id}
+          activeThreadId={threadId}
+          onClose={() => setPanel(null)}
+        />
       )}
       {panel === "appearance" && (
         <AppearanceModal

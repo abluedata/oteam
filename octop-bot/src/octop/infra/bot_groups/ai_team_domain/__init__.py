@@ -1,5 +1,9 @@
 """Intelligent Organization domain API."""
 
+from .attachments import (
+    MAX_TASK_ATTACHMENT_CHARS,
+    extract_task_attachment_text,
+)
 from .collaboration import (
     create_human_request,
     delete_task,
@@ -118,6 +122,7 @@ __all__ = [
     "DEFAULT_PIPELINE_ROLES",
     "LLMCallResult",
     "LLM_CONFIG_KEY",
+    "MAX_TASK_ATTACHMENT_CHARS",
     "TaskEventHub",
     "_append_group_msg",
     "_assert_group_team_access",
@@ -165,6 +170,7 @@ __all__ = [
     "drain_execution_timers",
     "ensure_demo_seeded",
     "extract_experience_candidate",
+    "extract_task_attachment_text",
     "get_ai_team_overview",
     "get_citation_provenance",
     "get_llm_config",

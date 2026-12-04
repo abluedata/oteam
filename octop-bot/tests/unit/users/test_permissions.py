@@ -37,8 +37,12 @@ def test_user_has_permission_admin_bypass() -> None:
 
 
 def test_user_has_permission_normal_hit_and_miss() -> None:
-    u = _FakeUser(is_admin=False, permissions=["browser", "users"])
+    u = _FakeUser(is_admin=False, permissions=["browser", "users", "octop_bot"])
     assert user_has_permission(u, "browser") is True
+    assert user_has_permission(u, "octop_bot") is True
+    assert user_has_permission(u, "chat") is False
+    assert user_has_permission(u, "octop_bot_myai") is False
+    assert user_has_permission(u, "octop_bot_exp") is False
     assert user_has_permission(u, "providers") is False
     assert user_has_permission(u, "unknown_key") is False
 
@@ -50,6 +54,10 @@ def test_baseline_is_settings_group() -> None:
         if perm.assignable and perm.category in {"settings", "nav"}
     } == BASELINE_PERMISSIONS
     assert BASELINE_PERMISSIONS
+    assert "chat" in BASELINE_PERMISSIONS
+    assert "octop_bot" in BASELINE_PERMISSIONS
+    assert "octop_bot_myai" in BASELINE_PERMISSIONS
+    assert "octop_bot_exp" in BASELINE_PERMISSIONS
     assert "experts" in BASELINE_PERMISSIONS
     assert "tasks" in BASELINE_PERMISSIONS
     assert "token_usage" in BASELINE_PERMISSIONS
@@ -59,6 +67,19 @@ def test_categories_match_nav_groups() -> None:
     allowed = {"settings", "control", "admin", "nav"}
     for p in PERMISSIONS.values():
         assert p.category in allowed
+    assert {k for k, p in PERMISSIONS.items() if p.category == "nav"} == {
+        "chat",
+        "octop_bot",
+        "octop_bot_myai",
+        "octop_bot_exp",
+        "experts",
+        "tasks",
+        "token_usage",
+    }
+    assert PERMISSIONS["chat"].label_zh == "对话"
+    assert PERMISSIONS["octop_bot"].label_zh == "团队任务"
+    assert PERMISSIONS["octop_bot_myai"].label_zh == "我的 AI"
+    assert PERMISSIONS["octop_bot_exp"].label_zh == "团队要求"
     assert {k for k, p in PERMISSIONS.items() if p.category == "settings"} == {
         "skills",
         "skill_builtin",

@@ -210,6 +210,7 @@ function renderMessageGroup(
             shellCommandDisabled={ctx.shellCommandDisabled}
             shellCommandDisabledTitle={ctx.shellCommandDisabledTitle}
             compactProcess={ctx.compactProcess}
+            isLatestAssistantTurn={groupIndex === ctx.lastAssistantGroupIndex}
           />
           {ctx.renderMessageFooter?.(slotMeta)}
         </div>
@@ -285,6 +286,7 @@ function renderMessageGroup(
         shellCommandDisabled={ctx.shellCommandDisabled}
         shellCommandDisabledTitle={ctx.shellCommandDisabledTitle}
         compactProcess={ctx.compactProcess}
+        isLatestAssistantTurn={groupIndex === ctx.lastAssistantGroupIndex}
       />
       {groupSlotMeta && ctx.renderMessageFooter?.(groupSlotMeta)}
     </div>
@@ -854,7 +856,9 @@ export default function MessageList(props: MessageListProps) {
       compactProcess,
       registerBubbleRef,
       renderMessageBadge: embeddedChat?.renderMessageBadge,
-      renderMessageFooter: embeddedChat?.renderMessageFooter,
+      renderMessageFooter: embeddedChat?.renderMessageActions
+        ? undefined
+        : embeddedChat?.renderMessageFooter,
     }),
     [
       agentId,
@@ -881,6 +885,7 @@ export default function MessageList(props: MessageListProps) {
       compactProcess,
       registerBubbleRef,
       embeddedChat?.renderMessageBadge,
+      embeddedChat?.renderMessageActions,
       embeddedChat?.renderMessageFooter,
     ],
   );

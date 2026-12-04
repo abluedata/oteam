@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
   ANTD_BRAND_TOKENS,
+  DEFAULT_PALETTE,
   VALID_PALETTES,
   brandPrimary,
 } from "./themePalettes";
@@ -36,7 +37,13 @@ describe("theme palettes", () => {
     ]);
   });
 
-  it("keeps the historic Elegant Rose default brand tokens", () => {
+  it("uses Orbit Synergy Indigo as the default brand palette", () => {
+    expect(DEFAULT_PALETTE).toBe("indigo");
+    expect(ANTD_BRAND_TOKENS.indigo.light.colorPrimary).toBe("#4F46E5");
+    expect(ANTD_BRAND_TOKENS.indigo.dark.colorLink).toBe("#818CF8");
+  });
+
+  it("keeps the historic Elegant Rose brand tokens", () => {
     expect(ANTD_BRAND_TOKENS.rose.light.colorPrimary).toBe("#E85D75");
     expect(ANTD_BRAND_TOKENS.rose.light.colorPrimaryHover).toBe("#D14A62");
     expect(ANTD_BRAND_TOKENS.rose.light.colorPrimaryActive).toBe("#B83A50");

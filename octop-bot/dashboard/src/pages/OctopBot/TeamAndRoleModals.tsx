@@ -1,4 +1,6 @@
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
+import type { TFunction } from "i18next";
+import { useTranslation } from "react-i18next";
 import {
   Alert,
   Button,
@@ -357,10 +359,10 @@ export function TeamManagementModal({
                       padding: "10px 12px",
                       borderRadius: 12,
                       border: active
-                        ? "1px solid var(--fn-color-brand, #e85d75)"
+                        ? "1px solid var(--fn-color-brand, #4f46e5)"
                         : "1px solid var(--fn-border-primary, #e5e7eb)",
                       background: active
-                        ? "var(--fn-color-brand-bg, rgba(232,93,117,0.07))"
+                        ? "var(--fn-color-brand-bg, rgba(79, 70, 229, 0.07))"
                         : "transparent",
                     }}
                   >
@@ -815,7 +817,7 @@ export function RoleLibraryDrawer({
               }}
             >
               <div style={{ display: "flex", alignItems: "center", gap: 6 }}>
-                <Sparkles size={15} color="var(--fn-color-brand, #e85d75)" />
+                <Sparkles size={15} color="var(--fn-color-brand, #4f46e5)" />
                 <strong style={{ fontSize: 14 }}>{r.name}</strong>
                 {r.is_preset && <Tag color="blue">默认</Tag>}
               </div>
@@ -872,6 +874,128 @@ export function RoleLibraryDrawer({
 
 /* ── 3. New Task Modal ("把一件事交给 AI 团队" — zero budget knobs) ─────── */
 
+const TASK_FILE_ACCEPT =
+  ".pdf,.doc,.docx,.wps,.xls,.xlsx,.xlsm,.pptx,.txt,.md,.markdown,.csv,.tsv,.json,.jsonl,.yaml,.yml,.html,.htm,.xml,.rst,.log";
+
+const DIRECT_UTF8_TEXT_EXTS = new Set([
+  ".txt",
+  ".md",
+  ".markdown",
+  ".csv",
+  ".tsv",
+  ".json",
+  ".jsonl",
+  ".yaml",
+  ".yml",
+  ".xml",
+  ".rst",
+  ".log",
+]);
+
+const MAX_TASK_INPUT_CHARS = 50000;
+const MAX_TASK_ATTACH_COUNT = 8;
+const MAX_UPLOAD_FILE_BYTES = 20 * 1024 * 1024;
+const MAX_DIRECT_TEXT_BYTES = 256 * 1024;
+
+interface TaskUploadedDoc {
+  id: string;
+  name: string;
+  content: string;
+  truncated?: boolean;
+}
+
+function fileExt(name: string): string {
+  const idx = name.lastIndexOf(".");
+  return idx >= 0 ? name.slice(idx).toLowerCase() : "";
+}
+
+function readBlobArrayBufferCompat(blob: Blob): Promise<ArrayBuffer> {
+  if (typeof blob.arrayBuffer === "function") {
+    return blob.arrayBuffer();
+  }
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => resolve(reader.result as ArrayBuffer);
+    reader.onerror = () => reject(reader.error ?? new Error("Read failed"));
+    reader.readAsArrayBuffer(blob);
+  });
+}
+
+function decodeBoundedUtf8(buf: ArrayBuffer, clipped: boolean): string {
+  const bytes = new Uint8Array(buf);
+  if (!clipped) {
+    return new TextDecoder("utf-8", { fatal: true }).decode(bytes);
+  }
+  for (let trim = 0; trim < 4 && trim <= bytes.length; trim++) {
+    try {
+      const view = trim === 0 ? bytes : bytes.subarray(0, bytes.length - trim);
+      return new TextDecoder("utf-8", { fatal: true }).decode(view);
+    } catch {
+      // trim trailing incomplete UTF-8 byte
+    }
+  }
+  throw new TypeError("Invalid UTF-8 byte sequence");
+}
+
+async function parseUploadedTaskFile(
+  file: File,
+  t: TFunction,
+): Promise<{
+  name: string;
+  content: string;
+  truncated?: boolean;
+}> {
+  if (file.size > MAX_UPLOAD_FILE_BYTES) {
+    throw new Error(
+      t("aiTeamModal.fileTooLarge", {
+        name: file.name,
+        maxMb: 20,
+        defaultValue: `文件「${file.name}」超过 20MB 大小上限，请精简后再上传`,
+      }),
+    );
+  }
+  const ext = fileExt(file.name);
+  if (DIRECT_UTF8_TEXT_EXTS.has(ext)) {
+    const emptyMsg = t("aiTeamModal.fileEmpty", {
+      name: file.name,
+      defaultValue: `文件「${file.name}」内容为空`,
+    });
+    if (file.size === 0) {
+      throw new Error(emptyMsg);
+    }
+    const byteClipped = file.size > MAX_DIRECT_TEXT_BYTES;
+    const slice = byteClipped ? file.slice(0, MAX_DIRECT_TEXT_BYTES) : file;
+    let decodedUtf8: string | null = null;
+    try {
+      const buf = await readBlobArrayBufferCompat(slice);
+      decodedUtf8 = decodeBoundedUtf8(buf, byteClipped);
+    } catch {
+      decodedUtf8 = null;
+    }
+    if (decodedUtf8 !== null) {
+      const raw = decodedUtf8.replace(/\r\n/g, "\n").replace(/\r/g, "\n").trim();
+      if (!raw) {
+        throw new Error(emptyMsg);
+      }
+      const truncated = byteClipped || raw.length > MAX_TASK_INPUT_CHARS;
+      return {
+        name: file.name,
+        content:
+          raw.length > MAX_TASK_INPUT_CHARS
+            ? raw.slice(0, MAX_TASK_INPUT_CHARS)
+            : raw,
+        truncated,
+      };
+    }
+  }
+  const parsed = await aiTeamApi.parseTaskFile(file);
+  return {
+    name: parsed.name || file.name,
+    content: parsed.content,
+    truncated: parsed.truncated,
+  };
+}
+
 export function NewTaskModal({
   open,
   onClose,
@@ -897,12 +1021,12 @@ export function NewTaskModal({
   onCreated: (bundle: Awaited<ReturnType<typeof aiTeamApi.createTask>>) => void;
   toast: ToastFn;
 }) {
+  const { t } = useTranslation();
   const [promptText, setPromptText] = useState("");
   const [customTitle, setCustomTitle] = useState("");
-  const [attachFile, setAttachFile] = useState<{
-    name: string;
-    content: string;
-  } | null>(null);
+  const [attachFiles, setAttachFiles] = useState<TaskUploadedDoc[]>([]);
+  const [uploadingCount, setUploadingCount] = useState(0);
+  const [dragActive, setDragActive] = useState(false);
   const [approverId, setApproverId] = useState<number>(currentUserId || 0);
   const [selectedRoleIds, setSelectedRoleIds] = useState<string[]>([
     "ai-planner",
@@ -911,12 +1035,21 @@ export function NewTaskModal({
   ]);
   const [advancedOpen, setAdvancedOpen] = useState(false);
   const [submitting, setSubmitting] = useState(false);
+  const draftEpochRef = useRef(0);
+  const uploadingFiles = uploadingCount > 0;
 
   useEffect(() => {
-    if (!open) return;
+    draftEpochRef.current += 1;
+    if (!open) {
+      setUploadingCount(0);
+      setDragActive(false);
+      return;
+    }
     setPromptText(prefill?.goal || prefill?.input_content || "");
     setCustomTitle(prefill?.name || "");
-    setAttachFile(null);
+    setAttachFiles([]);
+    setUploadingCount(0);
+    setDragActive(false);
     setApproverId(currentUserId || users[0]?.id || 0);
     setAdvancedOpen(false);
     const defaultIds = ["ai-planner", "ai-executor", "ai-checker"].filter(
@@ -945,29 +1078,126 @@ export function NewTaskModal({
     });
   };
 
+  const combinedAttachmentText = useMemo(() => {
+    if (attachFiles.length === 0) return "";
+    if (attachFiles.length === 1) return attachFiles[0].content;
+    const headerLabel = t("aiTeamModal.attachmentHeading", "附件");
+    return attachFiles
+      .map((f) => `### ${headerLabel}：${f.name}\n${f.content}`)
+      .join("\n\n");
+  }, [attachFiles, t]);
+
+  const overCharLimit = combinedAttachmentText.length > MAX_TASK_INPUT_CHARS;
+
+  const ingestFiles = async (incoming: File[]) => {
+    if (!incoming.length || uploadingFiles) return;
+    const epoch = draftEpochRef.current;
+    const slotsLeft = MAX_TASK_ATTACH_COUNT - attachFiles.length;
+    if (slotsLeft <= 0) {
+      toast(
+        t("aiTeamModal.maxFilesWarn", {
+          max: MAX_TASK_ATTACH_COUNT,
+          defaultValue: `最多可上传 ${MAX_TASK_ATTACH_COUNT} 份文件`,
+        }),
+        "warn",
+      );
+      return;
+    }
+    const batch = incoming.slice(0, slotsLeft);
+    if (incoming.length > slotsLeft) {
+      toast(
+        t("aiTeamModal.maxFilesClippedWarn", {
+          max: MAX_TASK_ATTACH_COUNT,
+          kept: slotsLeft,
+          defaultValue: `最多可上传 ${MAX_TASK_ATTACH_COUNT} 份文件，已截取前 ${slotsLeft} 份`,
+        }),
+        "warn",
+      );
+    }
+    setUploadingCount((c) => c + 1);
+    try {
+      const parsedDocs: TaskUploadedDoc[] = [];
+      for (const file of batch) {
+        if (draftEpochRef.current !== epoch) return;
+        try {
+          const doc = await parseUploadedTaskFile(file, t);
+          if (draftEpochRef.current !== epoch) return;
+          parsedDocs.push({
+            id: `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
+            ...doc,
+          });
+        } catch (err) {
+          if (draftEpochRef.current !== epoch) return;
+          toast(
+            err instanceof Error
+              ? err.message
+              : t("aiTeamModal.uploadFailed", {
+                  name: file.name,
+                  defaultValue: `上传「${file.name}」失败`,
+                }),
+            "error",
+          );
+        }
+      }
+      if (draftEpochRef.current === epoch && parsedDocs.length > 0) {
+        setAttachFiles((prev) => [...prev, ...parsedDocs]);
+      }
+    } finally {
+      if (draftEpochRef.current === epoch) {
+        setUploadingCount((c) => Math.max(0, c - 1));
+      }
+    }
+  };
+
   const handleFile = (e: React.ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0];
-    if (!file) return;
-    const reader = new FileReader();
-    reader.onload = () =>
-      setAttachFile({ name: file.name, content: String(reader.result || "") });
-    reader.readAsText(file);
+    const files = Array.from(e.target.files ?? []);
+    e.target.value = "";
+    if (!files.length) return;
+    void ingestFiles(files);
   };
 
   const handleSubmit = async () => {
     const raw = promptText.trim();
-    if (!raw && !attachFile) {
-      toast("先写几句要让 AI 团队做什么", "warn");
+    if (!raw && attachFiles.length === 0) {
+      toast(
+        t(
+          "aiTeamModal.emptyTaskWarn",
+          "先写几句要让 AI 团队做什么，或上传任务资料文件",
+        ),
+        "warn",
+      );
       return;
     }
-    const title = customTitle.trim() || extractTaskTitle(raw, attachFile?.name);
+    if (overCharLimit) {
+      toast(
+        t("aiTeamModal.totalCharsExceededWarn", {
+          current: combinedAttachmentText.length,
+          max: MAX_TASK_INPUT_CHARS,
+          defaultValue: `已上传资料合计 ${combinedAttachmentText.length} 字，超过 ${MAX_TASK_INPUT_CHARS} 字上限，请移除或精简部分文件后再提交`,
+        }),
+        "warn",
+      );
+      return;
+    }
+    const primaryFileName = attachFiles[0]?.name;
+    const inputDocName =
+      attachFiles.length === 0
+        ? "任务输入资料.md"
+        : attachFiles.length === 1
+        ? attachFiles[0].name
+        : t("aiTeamModal.multiDocName", {
+            first: attachFiles[0].name,
+            count: attachFiles.length,
+            defaultValue: `${attachFiles[0].name} 等 ${attachFiles.length} 份文件`,
+          }).slice(0, 200);
+    const title = customTitle.trim() || extractTaskTitle(raw, primaryFileName);
     setSubmitting(true);
     try {
       const res = await aiTeamApi.createTask({
         name: title,
         goal: raw,
-        input_doc_name: attachFile?.name || "任务输入资料.md",
-        input_content: attachFile?.content || "",
+        input_doc_name: inputDocName,
+        input_content: combinedAttachmentText,
         approver_user_id: approverId || undefined,
         team_id: activeTeamId || undefined,
         member_agent_ids:
@@ -990,6 +1220,7 @@ export function NewTaskModal({
       open={open}
       onCancel={onClose}
       onOk={() => void handleSubmit()}
+      okButtonProps={{ disabled: uploadingFiles || overCharLimit }}
       confirmLoading={submitting}
       title="把一件事交给 AI 团队"
       okText="交给 AI 团队"
@@ -1001,40 +1232,185 @@ export function NewTaskModal({
           会自动邀请相关同事一起修改和确认（也可指定他人最终确认），大家确认前不会自己直接通过。
         </div>
 
-        <Input.TextArea
-          rows={4}
-          placeholder="说说要做什么、给谁看、有哪些必须满足的要求……也可以把背景资料直接粘进来"
-          value={promptText}
-          onChange={(e) => setPromptText(e.target.value)}
-        />
-
-        {attachFile && (
-          <Tag closable color="processing" onClose={() => setAttachFile(null)}>
-            📎 {attachFile.name}（{attachFile.content.length} 字）
-          </Tag>
-        )}
-
         <div
+          data-testid="new-task-composer-box"
+          onDragEnter={(e) => {
+            if (e.dataTransfer?.types?.includes("Files")) {
+              e.preventDefault();
+              setDragActive(true);
+            }
+          }}
+          onDragOver={(e) => {
+            if (e.dataTransfer?.types?.includes("Files")) {
+              e.preventDefault();
+              if (!dragActive) setDragActive(true);
+            }
+          }}
+          onDragLeave={(e) => {
+            if (!e.currentTarget.contains(e.relatedTarget as Node | null)) {
+              setDragActive(false);
+            }
+          }}
+          onDrop={(e) => {
+            e.preventDefault();
+            setDragActive(false);
+            const dropped = Array.from(e.dataTransfer?.files ?? []);
+            if (dropped.length > 0) {
+              void ingestFiles(dropped);
+            }
+          }}
           style={{
-            display: "flex",
-            alignItems: "center",
-            justifyContent: "space-between",
-            flexWrap: "wrap",
-            gap: 8,
+            borderRadius: 12,
+            border: dragActive
+              ? "1.5px dashed var(--fn-color-brand, #4f46e5)"
+              : overCharLimit
+              ? "1px solid #ef4444"
+              : "1px solid var(--fn-border-primary, #d9d9d9)",
+            background: dragActive
+              ? "rgba(79, 70, 229, 0.04)"
+              : "var(--fn-bg-elevated, #ffffff)",
+            padding: "8px 10px",
+            transition: "border-color 150ms ease, background 150ms ease",
           }}
         >
-          <label className={styles.iconChipBtn} style={{ cursor: "pointer" }}>
-            <Paperclip size={13} />
-            <span>上传资料 (.txt/.md/.csv/.json)</span>
-            <input
-              type="file"
-              accept=".txt,.md,.csv,.json"
-              style={{ display: "none" }}
-              onChange={handleFile}
-            />
-          </label>
+          <Input.TextArea
+            rows={4}
+            variant="borderless"
+            style={{ padding: "2px 2px 6px", resize: "vertical" }}
+            placeholder={t(
+              "aiTeamModal.taskGoalPlaceholder",
+              "说说要做什么、给谁看、有哪些必须满足的要求……支持直接拖入或粘贴文件到此处上传",
+            )}
+            value={promptText}
+            onChange={(e) => setPromptText(e.target.value)}
+            onPaste={(e) => {
+              const pastedFiles = Array.from(e.clipboardData?.files ?? []);
+              if (pastedFiles.length > 0) {
+                e.preventDefault();
+                void ingestFiles(pastedFiles);
+              }
+            }}
+          />
 
-          {users.length > 0 && (
+          {attachFiles.length > 0 && (
+            <div
+              style={{
+                display: "flex",
+                flexDirection: "column",
+                gap: 4,
+                padding: "4px 2px 6px",
+              }}
+            >
+              <div style={{ display: "flex", flexWrap: "wrap", gap: 6 }}>
+                {attachFiles.map((f) => (
+                  <Tag
+                    key={f.id}
+                    closable={!uploadingFiles && !submitting}
+                    color="processing"
+                    style={{ margin: 0 }}
+                    onClose={() =>
+                      setAttachFiles((prev) =>
+                        prev.filter((item) => item.id !== f.id),
+                      )
+                    }
+                  >
+                    📎 {f.name}（
+                    {t("aiTeamModal.charCountLabel", {
+                      count: f.content.length,
+                      defaultValue: `${f.content.length} 字`,
+                    })}
+                    {f.truncated
+                      ? ` · ${t("aiTeamModal.truncatedBadge", "已截断")}`
+                      : ""}
+                    ）
+                  </Tag>
+                ))}
+              </div>
+              <div
+                style={{
+                  fontSize: 11.5,
+                  color: overCharLimit
+                    ? "#dc2626"
+                    : "var(--fn-text-tertiary, #5b6678)",
+                }}
+              >
+                {overCharLimit
+                  ? t("aiTeamModal.totalCharsExceededHint", {
+                      files: attachFiles.length,
+                      current: combinedAttachmentText.length,
+                      max: MAX_TASK_INPUT_CHARS,
+                      defaultValue: `已上传 ${attachFiles.length} 份文件，合计 ${combinedAttachmentText.length} / ${MAX_TASK_INPUT_CHARS} 字（超出上限，请先移除部分文件）`,
+                    })
+                  : t("aiTeamModal.totalCharsSummary", {
+                      files: attachFiles.length,
+                      current: combinedAttachmentText.length,
+                      max: MAX_TASK_INPUT_CHARS,
+                      defaultValue: `共 ${attachFiles.length} 份文件 · 合计 ${combinedAttachmentText.length} / ${MAX_TASK_INPUT_CHARS} 字`,
+                    })}
+              </div>
+            </div>
+          )}
+
+          <div
+            style={{
+              display: "flex",
+              alignItems: "center",
+              justifyContent: "space-between",
+              flexWrap: "wrap",
+              gap: 8,
+              paddingTop: 6,
+              borderTop: "1px solid var(--fn-border-secondary, #f3f4f6)",
+            }}
+          >
+            <label
+              className={styles.iconChipBtn}
+              style={{
+                cursor: uploadingFiles ? "not-allowed" : "pointer",
+                opacity: uploadingFiles ? 0.65 : 1,
+              }}
+            >
+              <Paperclip size={13} />
+              <span>
+                {uploadingFiles
+                  ? t("aiTeamModal.parsingFiles", "正在解析文件…")
+                  : t(
+                      "aiTeamModal.uploadFilesBtn",
+                      "上传文件（支持 PDF / Word / Excel / PPTX / MD / TXT / CSV）",
+                    )}
+              </span>
+              <input
+                type="file"
+                multiple
+                disabled={uploadingFiles || submitting}
+                accept={TASK_FILE_ACCEPT}
+                style={{ display: "none" }}
+                onChange={handleFile}
+              />
+            </label>
+
+            <span
+              style={{
+                fontSize: 11.5,
+                color: dragActive
+                  ? "var(--fn-color-brand, #4f46e5)"
+                  : "var(--fn-text-tertiary, #5b6678)",
+              }}
+            >
+              {dragActive
+                ? t("aiTeamModal.dropReleaseHint", "松开鼠标即可上传文件")
+                : t("aiTeamModal.dropOrPasteHint", "可拖拽或粘贴文件到框内")}
+            </span>
+          </div>
+        </div>
+
+        {users.length > 0 && (
+          <div
+            style={{
+              display: "flex",
+              alignItems: "center",
+              justifyContent: "flex-end",
+            }}
+          >
             <Select
               size="small"
               style={{ minWidth: 260 }}
@@ -1051,8 +1427,8 @@ export function NewTaskModal({
                 };
               })}
             />
-          )}
-        </div>
+          </div>
+        )}
 
         <div style={{ display: "flex", flexDirection: "column", gap: 6 }}>
           <div style={{ fontSize: 12, color: "var(--fn-text-tertiary)" }}>
@@ -1110,7 +1486,7 @@ export function NewTaskModal({
               />
               可选设置（自定义任务标题 / 调整 AI 成员顺序）
             </span>
-            <span style={{ color: "var(--fn-color-brand, #e85d75)" }}>
+            <span style={{ color: "var(--fn-color-brand, #4f46e5)" }}>
               {advancedOpen ? "收起" : "展开"}
             </span>
           </button>
@@ -1400,7 +1776,7 @@ export function TransferApproverModal({
               </div>
               <span
                 style={{
-                  color: "var(--fn-color-brand, #e85d75)",
+                  color: "var(--fn-color-brand, #4f46e5)",
                   fontWeight: 600,
                 }}
               >
@@ -1477,7 +1853,7 @@ export function CitationProvenanceDrawer({
 }: {
   msgPk: number | null;
   onClose: () => void;
-  onEditRequirement: (ctx: AiTeamCitationContext) => void;
+  onEditRequirement?: (ctx: AiTeamCitationContext) => void;
 }) {
   const [loading, setLoading] = useState(false);
   const [data, setData] = useState<AiTeamCitationContext | null>(null);
@@ -1527,11 +1903,11 @@ export function CitationProvenanceDrawer({
               <span style={{ fontSize: 12.5, opacity: 0.78 }}>
                 仅原作者可修改此条团队要求
               </span>
-            ) : (
+            ) : onEditRequirement ? (
               <Button type="primary" onClick={() => onEditRequirement(data)}>
                 {data.requirement ? "修改要求" : "记为团队要求"}
               </Button>
-            )}
+            ) : null}
             <Button onClick={onClose}>关闭</Button>
           </div>
         ) : null
@@ -1545,7 +1921,7 @@ export function CitationProvenanceDrawer({
             style={{
               padding: "10px 12px",
               borderRadius: 12,
-              background: "var(--fn-color-brand-bg, rgba(232, 93, 117, 0.06))",
+              background: "var(--fn-color-brand-bg, rgba(79, 70, 229, 0.06))",
               fontSize: 13,
               display: "flex",
               flexWrap: "wrap",
@@ -1563,7 +1939,7 @@ export function CitationProvenanceDrawer({
                 padding: "10px 12px",
                 borderRadius: 12,
                 border: m.is_target
-                  ? "1.5px solid var(--fn-color-brand, #e85d75)"
+                  ? "1.5px solid var(--fn-color-brand, #4f46e5)"
                   : "1px solid var(--fn-border-primary, #e5e7eb)",
               }}
             >

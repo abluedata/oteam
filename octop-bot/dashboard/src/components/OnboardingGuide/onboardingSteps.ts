@@ -27,9 +27,15 @@ export interface OnboardingStep {
 export function buildOnboardingSteps(
   user: PermissionHolder | null | undefined,
 ): OnboardingStep[] {
-  const steps: OnboardingStep[] = [
-    { key: "chat", path: "/chat", navKey: "chat", variant: "default" },
-  ];
+  const steps: OnboardingStep[] = [];
+  if (navAllowed(user, "chat")) {
+    steps.push({
+      key: "chat",
+      path: "/chat",
+      navKey: "chat",
+      variant: "default",
+    });
+  }
   if (navAllowed(user, "experts")) {
     steps.push({
       key: "experts",
@@ -38,16 +44,21 @@ export function buildOnboardingSteps(
       variant: "default",
     });
   }
-  steps.push(
-    navAllowed(user, "models")
-      ? {
-          key: "models",
-          path: "/admin/models",
-          navKey: "models",
-          variant: "default",
-        }
-      : { key: "models", path: "/chat", navKey: "chat", variant: "member" },
-  );
+  if (navAllowed(user, "models")) {
+    steps.push({
+      key: "models",
+      path: "/admin/models",
+      navKey: "models",
+      variant: "default",
+    });
+  } else if (navAllowed(user, "chat")) {
+    steps.push({
+      key: "models",
+      path: "/chat",
+      navKey: "chat",
+      variant: "member",
+    });
+  }
   if (navAllowed(user, "channels")) {
     steps.push({
       key: "channels",

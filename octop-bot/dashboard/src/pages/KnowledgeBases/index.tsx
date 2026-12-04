@@ -1311,7 +1311,10 @@ export default function KnowledgeBasesPage() {
     });
   };
 
+  const canChat = userCan(user, "chat");
+
   const addBaseToChat = (base: KnowledgeBase) => {
+    if (!canChat) return;
     setPendingAttachKnowledgeBaseId(base.id);
     navigate("/chat", { state: { attachKnowledgeBaseId: base.id } });
   };
@@ -1319,7 +1322,7 @@ export default function KnowledgeBasesPage() {
   const baseMenuItems = (base: KnowledgeBase): MenuProps["items"] => {
     const canManage = canManageKnowledgeBase(base, user);
     const items: MenuProps["items"] = [];
-    if (usable) {
+    if (usable && canChat) {
       items.push({
         key: "addToChat",
         icon: <MessageSquarePlus size={14} />,

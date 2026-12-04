@@ -28,6 +28,11 @@ import {
 } from "../../api/modules/botCloud";
 import { octopBotApi, type WorkspaceBot } from "../../api/modules/octopBot";
 import { BOT_HOME, botClientDestination } from "../../utils/botClientRoute";
+import { useCurrentUser } from "../../hooks/useCurrentUser";
+import {
+  canAccessPath,
+  firstAccessibleBotSpacePath,
+} from "../../utils/permissions";
 import { apiErrorMessage } from "../../utils/apiError";
 import { BotCharacter, octopCharacter } from "./BotCharacter";
 import WalletBalance from "./WalletBalance";
@@ -41,6 +46,7 @@ export default function CloudWorkspace() {
   const { t } = useTranslation();
   const navigate = useNavigate();
   const location = useLocation();
+  const currentUser = useCurrentUser();
   const state = location.state as {
     from?: string;
     botId?: string;
@@ -105,9 +111,14 @@ export default function CloudWorkspace() {
         <Button
           type="text"
           icon={<ArrowLeft size={16} />}
-          onClick={() =>
-            navigate(botClientDestination(state?.from || BOT_HOME))
-          }
+          onClick={() => {
+            const candidate = botClientDestination(state?.from || BOT_HOME);
+            const target =
+              !currentUser || canAccessPath(currentUser, candidate)
+                ? candidate
+                : firstAccessibleBotSpacePath(currentUser) ?? BOT_HOME;
+            navigate(target);
+          }}
         >
           {t("botDirectory.teamTab")}
         </Button>

@@ -1,4 +1,4 @@
-import { lazy, Suspense, useEffect } from "react";
+import { lazy, Suspense, useEffect, type ReactElement } from "react";
 import {
   Navigate,
   Route,
@@ -7,6 +7,8 @@ import {
   useNavigate,
 } from "react-router-dom";
 import BrandLoading from "../../components/BrandLoading";
+import ForbiddenPage from "../../components/ForbiddenPage";
+import { useCurrentUser } from "../../hooks/useCurrentUser";
 import {
   BOT_HOME,
   BOT_CLOUD,
@@ -15,6 +17,10 @@ import {
   botClientDestination,
 } from "../../utils/botClientRoute";
 import { getDesktopBridge } from "../../utils/desktopBridge";
+import {
+  canAccessPath,
+  firstAccessibleBotSpacePath,
+} from "../../utils/permissions";
 import styles from "./index.module.less";
 
 const Workspace = lazy(() => import("./index"));
@@ -33,18 +39,43 @@ export function BotClientSetupRoute() {
 
 function LegacyChat() {
   const location = useLocation();
-  return (
-    <Navigate
-      replace
-      to={botClientDestination(location.pathname)}
-      state={location.state}
-    />
-  );
+  const user = useCurrentUser();
+  const candidate = botClientDestination(location.pathname);
+  const target =
+    user && !canAccessPath(user, candidate)
+      ? firstAccessibleBotSpacePath(user) ?? BOT_HOME
+      : candidate;
+  return <Navigate replace to={target} state={location.state} />;
+}
+
+function GuardedBotElement({ children }: { children: ReactElement }) {
+  const user = useCurrentUser();
+  const location = useLocation();
+  if (user === null) {
+    return <BrandLoading viewport />;
+  }
+  if (!canAccessPath(user, location.pathname)) {
+    return <ForbiddenPage />;
+  }
+  return children;
+}
+
+function BotWildcardRedirect() {
+  const user = useCurrentUser();
+  if (user === null) {
+    return <BrandLoading viewport />;
+  }
+  const fallback = firstAccessibleBotSpacePath(user);
+  if (!fallback || !canAccessPath(user, fallback)) {
+    return <ForbiddenPage />;
+  }
+  return <Navigate replace to={fallback} />;
 }
 
 export default function BotClientRoutes() {
   const navigate = useNavigate();
   const location = useLocation();
+  const user = useCurrentUser();
   useEffect(
     () =>
       getDesktopBridge()?.onBotShortcut?.((action) => {
@@ -53,15 +84,16 @@ export default function BotClientRoutes() {
             navigate(BOT_CLOUD, { state: { from: location.pathname } });
           return;
         }
-        const inDirectory = /^\/octop-bot\/(bots|groups)\//.test(
+        const inDirectory = /^\/octop-bot\/(bots|groups|my-ai|experiences)(?:\/|$)/i.test(
           location.pathname,
         );
-        navigate(inDirectory ? location.pathname : BOT_HOME, {
+        const home = firstAccessibleBotSpacePath(user) ?? BOT_HOME;
+        navigate(inDirectory ? location.pathname : home, {
           state: { botShortcut: action },
           replace: inDirectory,
         });
       }),
-    [location.pathname, navigate],
+    [location.pathname, navigate, user],
   );
   useEffect(
     () =>
@@ -75,21 +107,69 @@ export default function BotClientRoutes() {
     <div className={styles.client} data-bot-client>
       <Suspense fallback={<BrandLoading viewport />}>
         <Routes>
-          <Route path={BOT_HOME} element={<Workspace />} />
-          <Route path={BOT_CLOUD} element={<CloudWorkspace />} />
-          <Route path={BOT_GUIDE} element={<Guide />} />
+          <Route
+            path={BOT_HOME}
+            element={
+              <GuardedBotElement>
+                <Workspace />
+              </GuardedBotElement>
+            }
+          />
+          <Route
+            path="/octop-bot/my-ai"
+            element={
+              <GuardedBotElement>
+                <Workspace />
+              </GuardedBotElement>
+            }
+          />
+          <Route
+            path="/octop-bot/experiences"
+            element={
+              <GuardedBotElement>
+                <Workspace />
+              </GuardedBotElement>
+            }
+          />
+          <Route
+            path={BOT_CLOUD}
+            element={
+              <GuardedBotElement>
+                <CloudWorkspace />
+              </GuardedBotElement>
+            }
+          />
+          <Route
+            path={BOT_GUIDE}
+            element={
+              <GuardedBotElement>
+                <Guide />
+              </GuardedBotElement>
+            }
+          />
           <Route
             path="/octop-bot/bots/:agentId/:threadId?"
-            element={<Workspace />}
+            element={
+              <GuardedBotElement>
+                <Workspace />
+              </GuardedBotElement>
+            }
           />
-          <Route path="/octop-bot/groups/:groupId" element={<Workspace />} />
+          <Route
+            path="/octop-bot/groups/:groupId"
+            element={
+              <GuardedBotElement>
+                <Workspace />
+              </GuardedBotElement>
+            }
+          />
           <Route path={BOT_SETTINGS} element={<Settings />} />
           <Route
             path="/admin/models"
             element={<Navigate replace to={BOT_SETTINGS} />}
           />
           <Route path="/chat/:agentId?/:threadId?" element={<LegacyChat />} />
-          <Route path="*" element={<Navigate replace to={BOT_HOME} />} />
+          <Route path="*" element={<BotWildcardRedirect />} />
         </Routes>
       </Suspense>
     </div>

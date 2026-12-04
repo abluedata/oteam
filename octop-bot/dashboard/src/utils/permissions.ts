@@ -77,6 +77,12 @@ export const PERM = {
     "captcha",
     "app_config",
   ],
+  chat: ["chat"],
+  octopBot: ["octop_bot"],
+  octopBotMyAi: ["octop_bot_myai"],
+  octopBotExp: ["octop_bot_exp"],
+  octopBotGroups: ["octop_bot", "octop_bot_myai"],
+  octopBotShared: ["octop_bot", "octop_bot_myai", "octop_bot_exp"],
   experts: ["experts"],
   tasks: ["tasks"],
   tokenUsage: ["token_usage"],
@@ -104,6 +110,10 @@ export const PLUGIN_TAB_PERMISSIONS = {
 } as const;
 
 export const NAV_PERMISSIONS = {
+  chat: PERM.chat,
+  "octop-bot": PERM.octopBot,
+  "octop-bot-myai": PERM.octopBotMyAi,
+  "octop-bot-exp": PERM.octopBotExp,
   experts: PERM.experts,
   tasks: PERM.tasks,
   "token-usage": PERM.tokenUsage,
@@ -202,12 +212,19 @@ export function userCanKey(
   return typeof key === "string" ? userCan(user, key) : userCanAny(user, key);
 }
 
+export function normalizeRoutePath(pathname: string): string {
+  const raw = (pathname || "/").split(/[?#]/, 1)[0] || "/";
+  const trimmed = raw.replace(/\/+$/, "");
+  return (trimmed || "/").toLowerCase();
+}
+
 /**
  * Permissions that unlock a dashboard path (any-of).
  * ``"admin"`` means role===admin only (no module key this round).
  * ``null`` means no special gate.
  */
-export function pathPermissionKeys(pathname: string): PermissionKeys | null {
+export function pathPermissionKeys(rawPathname: string): PermissionKeys | null {
+  const pathname = normalizeRoutePath(rawPathname);
   if (pathname.startsWith("/admin/users") || pathname === "/admin/sso") {
     return PERM.usersPage;
   }
@@ -324,6 +341,49 @@ export function pathPermissionKeys(pathname: string): PermissionKeys | null {
   if (pathname === "/acp" || pathname.startsWith("/acp/")) {
     return "admin";
   }
+  if (
+    pathname === "/chat" ||
+    pathname.startsWith("/chat/") ||
+    pathname === "/sessions"
+  ) {
+    return PERM.chat;
+  }
+  if (pathname === "/octop-bot/settings") {
+    return null;
+  }
+  if (
+    pathname === "/octop-bot/my-ai" ||
+    pathname.startsWith("/octop-bot/my-ai/") ||
+    pathname === "/octop-bot/bots" ||
+    pathname.startsWith("/octop-bot/bots/")
+  ) {
+    return PERM.octopBotMyAi;
+  }
+  if (
+    pathname === "/octop-bot/experiences" ||
+    pathname.startsWith("/octop-bot/experiences/") ||
+    pathname === "/octop-bot/team-dialogue" ||
+    pathname.startsWith("/octop-bot/team-dialogue/")
+  ) {
+    return PERM.octopBotExp;
+  }
+  if (
+    pathname === "/octop-bot/groups" ||
+    pathname.startsWith("/octop-bot/groups/")
+  ) {
+    return PERM.octopBotGroups;
+  }
+  if (
+    pathname === "/octop-bot/cloud" ||
+    pathname.startsWith("/octop-bot/cloud/") ||
+    pathname === "/octop-bot/guide" ||
+    pathname.startsWith("/octop-bot/guide/")
+  ) {
+    return PERM.octopBotShared;
+  }
+  if (pathname === "/octop-bot" || pathname.startsWith("/octop-bot/")) {
+    return PERM.octopBot;
+  }
   if (pathname === "/experts" || pathname.startsWith("/experts/")) {
     return PERM.experts;
   }
@@ -355,4 +415,78 @@ export function canAccessPath(
   const req = pathPermissionKeys(pathname);
   if (req === null) return true;
   return canAccessKeys(user, req);
+}
+
+const PERSONALIZATION_LANDING_TABS: readonly {
+  key: string | readonly string[];
+  path: string;
+}[] = [
+  { key: PERSONALIZATION_TAB_PERMISSIONS.skills, path: "/personalization/skills" },
+  { key: "subagents", path: "/personalization/subagents" },
+  { key: "tools", path: "/personalization/tools" },
+  { key: "agent_plugins", path: "/personalization/plugins" },
+  { key: "mbti", path: "/personalization/mbti" },
+  { key: "memory", path: "/personalization/memory" },
+];
+
+/** First Bot / AI-team workspace route the user is permitted to open, or ``null``. */
+export function firstAccessibleBotSpacePath(
+  user: PermissionHolder | null | undefined,
+): string | null {
+  if (!user) return null;
+  if (navAllowed(user, "octop-bot")) return "/octop-bot";
+  if (navAllowed(user, "octop-bot-myai")) return "/octop-bot/my-ai";
+  if (navAllowed(user, "octop-bot-exp")) return "/octop-bot/experiences";
+  return null;
+}
+
+/** First sidebar directory-tree route the user is permitted to open, or ``null``. */
+export function firstAccessibleNavPath(
+  user: PermissionHolder | null | undefined,
+  opts?: { mobileEnabled?: boolean },
+): string | null {
+  if (!user) return null;
+  if (navAllowed(user, "chat")) return "/chat";
+  if (navAllowed(user, "octop-bot")) return "/octop-bot";
+  if (navAllowed(user, "octop-bot-myai")) return "/octop-bot/my-ai";
+  if (navAllowed(user, "octop-bot-exp")) return "/octop-bot/experiences";
+  if (navAllowed(user, "experts")) return "/experts";
+  if (navAllowed(user, "tasks")) return "/tasks";
+  if (navAllowed(user, "token-usage")) return "/token-usage";
+  if (navAllowed(user, "personalization")) {
+    for (const tab of PERSONALIZATION_LANDING_TABS) {
+      if (userCanKey(user, tab.key)) return tab.path;
+    }
+  }
+  if (navAllowed(user, "channels")) return "/personalization/channels";
+  if (navAllowed(user, "connectors")) return "/connectors";
+  if (navAllowed(user, "skill-packages")) return "/skill-packages";
+  if (navAllowed(user, "knowledge-bases")) return "/knowledge-bases";
+  if (navAllowed(user, "bridge")) return "/bridge";
+  if (navAllowed(user, "workbench")) return "/workbench";
+  if (userCan(user, "desktop")) return "/remote-desktop";
+  if (Boolean(opts?.mobileEnabled) && userCan(user, "mobile")) {
+    return "/remote-desktop/phone";
+  }
+  if (navAllowed(user, "acp")) return "/acp";
+  if (navAllowed(user, "admin-users")) return "/admin/users";
+  if (navAllowed(user, "models")) return "/admin/models";
+  if (navAllowed(user, "admin-storage")) return "/admin/backend";
+  if (navAllowed(user, "admin-plugins")) return "/admin/plugins";
+  if (navAllowed(user, "admin-security")) return "/admin/security";
+  if (navAllowed(user, "admin-advanced")) return "/admin/advanced";
+  return null;
+}
+
+/** Keep ``preferred`` when accessible; otherwise fall back to the first allowed nav route. */
+export function resolveLandingPath(
+  user: PermissionHolder | null | undefined,
+  preferred = "/chat",
+  opts?: { mobileEnabled?: boolean },
+): string {
+  const pathname = preferred.split(/[?#]/, 1)[0] || "/";
+  if (pathname !== "/" && canAccessPath(user, pathname)) {
+    return preferred;
+  }
+  return firstAccessibleNavPath(user, opts) ?? "/chat";
 }

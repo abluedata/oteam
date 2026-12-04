@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it } from "vitest";
 import {
+  OTEAM_ORBIT_MIGRATION_KEY,
   loadAppearanceOnBoot,
   readStoredAppearance,
   userAppearanceStorageKey,
@@ -15,15 +16,17 @@ import {
 afterEach(() => {
   localStorage.removeItem(THEME_STORAGE_KEY);
   localStorage.removeItem(LEGACY_PALETTE_STORAGE_KEY);
+  localStorage.removeItem(OTEAM_ORBIT_MIGRATION_KEY);
   localStorage.removeItem(userAppearanceStorageKey(1));
   localStorage.removeItem(userAppearanceStorageKey(2));
   localStorage.removeItem(userAppearanceStorageKey(3));
 });
 
 describe("appearanceStorage", () => {
-  it("defaults to system preference and rose palette", () => {
+  it("defaults to system preference and indigo palette", () => {
     expect(readStoredAppearance().preference).toBe("system");
     expect(readStoredAppearance().palette).toBe(DEFAULT_PALETTE);
+    expect(readStoredAppearance().palette).toBe("indigo");
   });
 
   it("migrates legacy plain theme string + palette key", () => {
@@ -146,5 +149,51 @@ describe("appearanceStorage", () => {
     expect(readStoredAppearance(2).palette).toBe("indigo");
     expect(readStoredAppearance(3).palette).toBe(DEFAULT_PALETTE);
     expect(readStoredAppearance().palette).toBe("tech");
+  });
+
+  it("upgrades legacy default rose to indigo once on boot and respects subsequent manual rose", () => {
+    localStorage.setItem(
+      THEME_STORAGE_KEY,
+      JSON.stringify({ preference: "dark", palette: "rose" }),
+    );
+    writeStoredAppearance(
+      {
+        preference: "dark",
+        palette: "rose",
+        customColor: DEFAULT_CUSTOM_COLOR,
+      },
+      1,
+    );
+    writeStoredAppearance(
+      {
+        preference: "light",
+        palette: "teal",
+        customColor: DEFAULT_CUSTOM_COLOR,
+      },
+      2,
+    );
+
+    const firstBoot = loadAppearanceOnBoot();
+    expect(firstBoot.preference).toBe("dark");
+    expect(firstBoot.palette).toBe("indigo");
+    expect(localStorage.getItem(OTEAM_ORBIT_MIGRATION_KEY)).toBe("1");
+    expect(readStoredAppearance(1).palette).toBe("indigo");
+    expect(readStoredAppearance(2).palette).toBe("teal");
+
+    // Manual selection of rose after migration is preserved on later boots.
+    writeStoredAppearance({ preference: "dark", palette: "rose" });
+    writeStoredAppearance({ preference: "dark", palette: "rose" }, 1);
+
+    const secondBoot = loadAppearanceOnBoot();
+    expect(secondBoot.palette).toBe("rose");
+    expect(readStoredAppearance(1).palette).toBe("rose");
+  });
+
+  it("preserves explicit legacy octop:ui-palette rose during first orbit boot migration", () => {
+    localStorage.setItem(LEGACY_PALETTE_STORAGE_KEY, "rose");
+
+    const booted = loadAppearanceOnBoot();
+    expect(booted.palette).toBe("rose");
+    expect(localStorage.getItem(OTEAM_ORBIT_MIGRATION_KEY)).toBe("1");
   });
 });

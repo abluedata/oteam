@@ -802,6 +802,16 @@ export const aiTeamApi = {
       root + "/ai-team/llm-config/test",
       payload ? body("POST", payload) : { method: "POST" },
     ),
+  parseTaskFile: (file: File) => {
+    const form = new FormData();
+    form.append("file", file);
+    return requestUpload<{
+      name: string;
+      content: string;
+      truncated: boolean;
+      char_count: number;
+    }>(root + "/ai-team/parse-file", form);
+  },
   createTask: (payload: {
     name?: string;
     project_id?: string;

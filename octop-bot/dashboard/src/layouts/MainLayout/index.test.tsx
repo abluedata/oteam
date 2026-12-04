@@ -61,6 +61,7 @@ vi.mock("../../components/RequirePermission", () => ({
 }));
 
 vi.mock("../../utils/permissions", () => ({
+  navAllowed: () => true,
   routeNeedsPermission: () => false,
 }));
 

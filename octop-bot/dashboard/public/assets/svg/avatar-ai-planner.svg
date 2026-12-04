@@ -1,14 +1,22 @@
 <svg width="32" height="32" viewBox="0 0 32 32" fill="none" xmlns="http://www.w3.org/2000/svg">
-  <circle cx="16" cy="16" r="16" fill="#FFF0E8"/>
-  <g transform="translate(5 5) scale(0.9167)">
-    <rect x="5" y="7" width="14" height="10" rx="4" fill="#EA580C"/>
-    <rect x="3" y="10" width="2" height="5" rx="1" fill="#EA580C"/>
-    <rect x="19" y="10" width="2" height="5" rx="1" fill="#EA580C"/>
-    <rect x="8" y="17" width="2" height="3" rx="1" fill="#EA580C"/>
-    <rect x="14" y="17" width="2" height="3" rx="1" fill="#EA580C"/>
-    <circle cx="9.5" cy="11.5" r="1.4" fill="#FFFFFF"/>
-    <circle cx="14.5" cy="11.5" r="1.4" fill="#FFFFFF"/>
-    <circle cx="9.8" cy="11.5" r="0.6" fill="#181A1F"/>
-    <circle cx="14.8" cy="11.5" r="0.6" fill="#181A1F"/>
-  </g>
+  <defs>
+    <linearGradient id="pl_head" x1="8" y1="9" x2="24" y2="24" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#0284C7"/>
+      <stop offset="100%" stop-color="#2563EB"/>
+    </linearGradient>
+    <linearGradient id="pl_ring" x1="8" y1="11" x2="24" y2="8" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#38BDF8"/>
+      <stop offset="100%" stop-color="#60A5FA"/>
+    </linearGradient>
+  </defs>
+  <circle cx="16" cy="16" r="16" fill="#E0F2FE"/>
+  <path d="M9.2 9.8C10.5 7.4 13.8 6.1 17.3 6.5C20.5 6.9 22.8 8.5 23.1 10.4" stroke="#38BDF8" stroke-width="1.5" stroke-linecap="round" opacity="0.55"/>
+  <rect x="6.2" y="14.2" width="2.6" height="5.2" rx="1.3" fill="#0284C7"/>
+  <rect x="23.2" y="14.2" width="2.6" height="5.2" rx="1.3" fill="#2563EB"/>
+  <rect x="7.8" y="9.6" width="16.4" height="14.6" rx="6.2" fill="url(#pl_head)"/>
+  <path d="M8.6 10.6C9.8 12.2 13.3 13.0 17.0 12.5C20.4 12.0 22.9 10.7 23.3 9.2" stroke="url(#pl_ring)" stroke-width="1.6" stroke-linecap="round"/>
+  <circle cx="22.8" cy="8.2" r="1.7" fill="#38BDF8"/>
+  <rect x="9.8" y="13.4" width="12.4" height="8.2" rx="4.1" fill="#0B1936"/>
+  <path d="M13.2 15.0L13.85 16.85L15.7 17.5L13.85 18.15L13.2 20.0L12.55 18.15L10.7 17.5L12.55 16.85L13.2 15.0Z" fill="#FFFFFF"/>
+  <path d="M18.8 15.0L19.45 16.85L21.3 17.5L19.45 18.15L18.8 20.0L18.15 18.15L16.3 17.5L18.15 16.85L18.8 15.0Z" fill="#FFFFFF"/>
 </svg>

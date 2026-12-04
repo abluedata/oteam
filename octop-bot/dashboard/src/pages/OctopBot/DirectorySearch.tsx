@@ -36,11 +36,13 @@ function highlight(text: string, query: string) {
 
 export default function DirectorySearch({
   items,
+  allowHistory = true,
   onPick,
   onThread,
   onClose,
 }: {
   items: SearchContact[];
+  allowHistory?: boolean;
   onPick: (key: string) => void;
   onThread: (ref: ChatReference) => void;
   onClose: () => void;
@@ -48,11 +50,12 @@ export default function DirectorySearch({
   const { t } = useTranslation();
   const [query, setQuery] = useState("");
   const [scope, setScope] = useState<"team" | "history">("team");
+  const effectiveScope = allowHistory ? scope : "team";
   const [hover, setHover] = useState(0);
   const input = useRef<InputRef>(null);
   const results = useRef<HTMLDivElement>(null);
   const needle = query.trim();
-  const history = useHistorySearch(scope === "history" ? needle : "");
+  const history = useHistorySearch(effectiveScope === "history" ? needle : "");
   const contacts = items.filter((item) =>
     [item.name, item.preview, item.keywords]
       .join(" ")
@@ -64,7 +67,7 @@ export default function DirectorySearch({
     if (!threads.has(hit.thread_id)) threads.set(hit.thread_id, hit);
   }
   const choices =
-    scope === "team"
+    effectiveScope === "team"
       ? contacts.map((item) => ({ ...item, open: () => onPick(item.key) }))
       : Array.from(threads.values(), (hit) => {
           const bot = items.find((it) => it.key === "bot:" + hit.agent_id);
@@ -108,7 +111,7 @@ export default function DirectorySearch({
           aria-label={t("botDirectory.find")}
           maxLength={160}
           placeholder={t(
-            scope === "team"
+            effectiveScope === "team"
               ? "botDirectory.contactHint"
               : "botDirectory.historyHint",
           )}
@@ -145,20 +148,22 @@ export default function DirectorySearch({
           icon={<X size={16} />}
         />
       </div>
-      <div className={styles.searchScopes}>
-        <Segmented
-          value={scope}
-          options={[
-            { value: "team", label: t("botDirectory.teamTab") },
-            { value: "history", label: t("botDirectory.historyTab") },
-          ]}
-          onChange={(value) => {
-            setScope(value as typeof scope);
-            setHover(0);
-            input.current?.focus();
-          }}
-        />
-      </div>
+      {allowHistory && (
+        <div className={styles.searchScopes}>
+          <Segmented
+            value={effectiveScope}
+            options={[
+              { value: "team", label: t("botDirectory.teamTab") },
+              { value: "history", label: t("botDirectory.historyTab") },
+            ]}
+            onChange={(value) => {
+              setScope(value as typeof scope);
+              setHover(0);
+              input.current?.focus();
+            }}
+          />
+        </div>
+      )}
       <div
         id="bot-directory-matches"
         role="listbox"

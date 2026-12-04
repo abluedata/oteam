@@ -71,7 +71,7 @@ async def test_ai_team_fusion_full_http_lifecycle(env_with_provider, monkeypatch
         c,
         admin_auth,
         username="outsider_c",
-        permissions=["experts", "tasks"],
+        permissions=["experts", "tasks", "octop_bot"],
     )
     outsider_uid = await resolve_user_id(c, admin_auth, "outsider_c")
     assert outsider_uid is not None

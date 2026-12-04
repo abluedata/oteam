@@ -36,7 +36,13 @@ describe("buildOnboardingSteps", () => {
   it("points members without the models page at the chat model picker", () => {
     const steps = buildOnboardingSteps({
       role: "user",
-      permissions: ["experts", "channels", "knowledge_bases", "skill_packages"],
+      permissions: [
+        "chat",
+        "experts",
+        "channels",
+        "knowledge_bases",
+        "skill_packages",
+      ],
     });
     expect(keys(steps)).toEqual([
       "chat",
@@ -54,11 +60,23 @@ describe("buildOnboardingSteps", () => {
     });
   });
 
-  it("drops steps for pages the user cannot open", () => {
-    const steps = buildOnboardingSteps({
-      role: "user",
-      permissions: ["knowledge_bases"],
-    });
-    expect(keys(steps)).toEqual(["chat", "models", "knowledgeBases"]);
+  it("drops steps for pages the user cannot open, including chat", () => {
+    expect(
+      keys(
+        buildOnboardingSteps({
+          role: "user",
+          permissions: ["chat", "knowledge_bases"],
+        }),
+      ),
+    ).toEqual(["chat", "models", "knowledgeBases"]);
+
+    expect(
+      keys(
+        buildOnboardingSteps({
+          role: "user",
+          permissions: ["octop_bot", "knowledge_bases"],
+        }),
+      ),
+    ).toEqual(["knowledgeBases"]);
   });
 });

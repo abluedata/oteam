@@ -2133,9 +2133,35 @@ export default function UsersListPanel() {
     };
   }, [createOpen, form, i18n.language]);
 
+  const createSeededFromTemplateRef = useRef(false);
+
+  useEffect(() => {
+    if (!createOpen || createSeededFromTemplateRef.current) return;
+    const userRole = userRoles.find((role) => role.user_role_id === "user");
+    if (!userRole) return;
+    if (
+      form.getFieldValue("role") === "user" &&
+      !form.isFieldTouched("role") &&
+      !form.isFieldTouched("permissions")
+    ) {
+      createSeededFromTemplateRef.current = true;
+      form.setFieldsValue({
+        role: userRole.user_role_id,
+        permissions: [...userRole.permissions],
+        role_name: userRole.user_role_name,
+        ...policyFieldsFromRole(userRole, workspaceRootAllowed),
+      });
+    }
+  }, [createOpen, form, userRoles, workspaceRootAllowed]);
+
   const onCreate = async (values: CreateValues) => {
     setSubmitting(true);
     try {
+      const omitUntouchedDefaultPerms =
+        !createSeededFromTemplateRef.current &&
+        values.role === "user" &&
+        !form.isFieldTouched("role") &&
+        !form.isFieldTouched("permissions");
       const created = await request<UserRow>("/users", {
         method: "POST",
         body: JSON.stringify({
@@ -2146,8 +2172,14 @@ export default function UsersListPanel() {
             ? { directory: true }
             : { password: values.password }),
           role: values.role,
-          permissions: values.role === "admin" ? [] : values.permissions ?? [],
-          role_name: values.role_name?.trim() || null,
+          ...(values.role === "admin"
+            ? { permissions: [] }
+            : omitUntouchedDefaultPerms
+            ? {}
+            : { permissions: values.permissions ?? [] }),
+          ...(omitUntouchedDefaultPerms && !form.isFieldTouched("role_name")
+            ? {}
+            : { role_name: values.role_name?.trim() || null }),
           ...policyPayload(values, { workspaceRootAllowed }),
           create_default_expert: Boolean(values.create_default_expert),
           expert_template_id: values.create_default_expert
@@ -2192,6 +2224,7 @@ export default function UsersListPanel() {
 
   const openCreate = () => {
     const userRole = userRoles.find((role) => role.user_role_id === "user");
+    createSeededFromTemplateRef.current = Boolean(userRole);
     form.setFieldsValue({
       role: userRole?.user_role_id ?? "user",
       permissions: userRole
@@ -2219,6 +2252,14 @@ export default function UsersListPanel() {
     setPendingUserAvatar(null);
     setPendingUserIcon(null);
     setCreateOpen(true);
+    if (!userRole) {
+      void userRolesApi
+        .list()
+        .then((roles) => {
+          setUserRoles(roles);
+        })
+        .catch(() => {});
+    }
   };
 
   const openEdit = (row: UserRow) => {

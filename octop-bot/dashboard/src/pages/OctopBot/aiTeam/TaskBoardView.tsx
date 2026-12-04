@@ -40,7 +40,8 @@ export interface TaskBoardViewProps {
     answer: string,
     saveAsRule: boolean,
   ) => Promise<void>;
-  onJumpToRules: () => void;
+  canSaveAsRule?: boolean;
+  onJumpToRules?: () => void;
   onOpenNewTask: (prefillPrompt?: string) => void;
 }
 
@@ -75,11 +76,13 @@ export function HumanAvatar({
 export function DecisionRequestCard({
   req,
   inFeed = false,
+  canSaveAsRule = true,
   onOpenTask,
   onReply,
 }: {
   req: AiTeamHumanRequest;
   inFeed?: boolean;
+  canSaveAsRule?: boolean;
   onOpenTask?: (groupId: string) => void;
   onReply: (
     requestId: string,
@@ -96,7 +99,7 @@ export function DecisionRequestCard({
     if (!clean || submitting) return;
     setSubmitting(true);
     try {
-      await onReply(req.request_id, clean, saveAsRule);
+      await onReply(req.request_id, clean, canSaveAsRule ? saveAsRule : false);
       setCustomAns("");
     } finally {
       setSubmitting(false);
@@ -108,10 +111,7 @@ export function DecisionRequestCard({
       className={styles.boardCardStatic}
       style={inFeed ? { maxWidth: 640 } : undefined}
     >
-      <div
-        className={styles.boardCardAccent}
-        style={{ background: "var(--accent-amber)" }}
-      />
+      <div className={styles.boardCardAccent} />
       <div className={styles.boardCardBody}>
         <div className={styles.boardCardHead}>
           <div
@@ -169,7 +169,10 @@ export function DecisionRequestCard({
           </div>
         )}
 
-        <div className={styles.decisionCustomRow}>
+        <div
+          className={styles.decisionCustomRow}
+          style={!inFeed ? { marginTop: "auto", paddingTop: 2 } : undefined}
+        >
           <input
             type="text"
             className={styles.textInputInline}
@@ -193,15 +196,33 @@ export function DecisionRequestCard({
           </button>
         </div>
 
-        <label className={styles.checkLabel}>
-          <input
-            type="checkbox"
-            checked={saveAsRule}
-            onChange={(e) => setSaveAsRule(e.target.checked)}
-          />
-          <span>同时记为团队要求，以后自动按此执行</span>
-        </label>
+        {canSaveAsRule && (
+          <label className={styles.checkLabel}>
+            <input
+              type="checkbox"
+              checked={saveAsRule}
+              onChange={(e) => setSaveAsRule(e.target.checked)}
+            />
+            <span>同时记为团队要求，以后自动按此执行</span>
+          </label>
+        )}
       </div>
+      {!inFeed && (
+        <div className={styles.boardCardFoot}>
+          <span>关联任务：{req.task_title || "团队协作决策"}</span>
+          {onOpenTask ? (
+            <button
+              type="button"
+              className={styles.linkInlineBtn}
+              onClick={() => onOpenTask(req.group_id)}
+            >
+              进入任务 ›
+            </button>
+          ) : (
+            <span className={styles.boardCardEnter}>待你决定</span>
+          )}
+        </div>
+      )}
     </div>
   );
 }
@@ -224,6 +245,7 @@ export function TaskBoardView({
   onSelectTask,
   onQuickConfirmCollaborator,
   onReplyHumanRequest,
+  canSaveAsRule = true,
   onJumpToRules,
   onOpenNewTask,
 }: TaskBoardViewProps) {
@@ -314,21 +336,31 @@ export function TaskBoardView({
     filteredCollabTasks.length +
     filteredOwnerWaitingTasks.length;
 
-  const filteredTasks = visibleTasks.filter((t) => {
-    if (boardStatusFilter === "approved") {
-      return t.pipeline_stage === "approved";
-    }
-    if (boardStatusFilter === "in_progress") {
-      const isCollab = (t.collaborators ?? []).some((c) => c.user_id === myId);
-      const approverId = t.approver_user_id ?? t.owner_user_id;
-      const creatorId = t.creator_user_id ?? t.owner_user_id;
-      return (
-        t.pipeline_stage !== "approved" &&
-        (approverId === myId || creatorId === myId || isCollab)
-      );
-    }
-    return false;
+  const inProgressTasks = visibleTasks.filter((t) => {
+    const isCollab = (t.collaborators ?? []).some((c) => c.user_id === myId);
+    const approverId = t.approver_user_id ?? t.owner_user_id;
+    const creatorId = t.creator_user_id ?? t.owner_user_id;
+    return (
+      t.pipeline_stage !== "approved" &&
+      (approverId === myId || creatorId === myId || isCollab)
+    );
   });
+  const approvedTasks = visibleTasks.filter(
+    (t) => t.pipeline_stage === "approved",
+  );
+
+  const filteredTasks =
+    boardStatusFilter === "approved"
+      ? approvedTasks
+      : boardStatusFilter === "in_progress"
+      ? inProgressTasks
+      : [];
+
+  const filterCounts: Record<BoardStatusFilter, number> = {
+    pending: pendingCount,
+    in_progress: inProgressTasks.length,
+    approved: approvedTasks.length,
+  };
 
   const displayTaskCount =
     boardStatusFilter === "pending" ? pendingCount : filteredTasks.length;
@@ -461,46 +493,56 @@ export function TaskBoardView({
         {/* 所有团队任务 */}
         <section>
           <div className={styles.boardFilterRowInline}>
-            <div className={styles.boardFilterPills}>
-              <span
-                className={styles.boardSectionTitle}
-                style={{ marginRight: 6 }}
-              >
-                所有团队任务
-              </span>
-              {(
-                [
-                  ["pending", "待处理"],
-                  ["in_progress", "进行中"],
-                  ["approved", "已完成"],
-                ] as const
-              ).map(([key, label]) => (
-                <button
-                  key={key}
-                  type="button"
-                  className={`${styles.boardFilterPill} ${
-                    boardStatusFilter === key
-                      ? styles.boardFilterPillActive
-                      : ""
-                  }`}
-                  onClick={() => onChangeFilter(key)}
-                >
-                  {boardStatusFilter === key && (
-                    <motion.span
-                      layoutId="board-filter-pill"
-                      className={styles.filterActiveBg}
-                      transition={{
-                        type: "spring",
-                        stiffness: 520,
-                        damping: 38,
-                      }}
-                    />
-                  )}
-                  <span className={styles.filterLabelText}>{label}</span>
-                </button>
-              ))}
+            <div className={styles.boardFilterLeft}>
+              <span className={styles.boardSectionTitle}>所有团队任务</span>
+              <div className={styles.boardSegmentedTrack}>
+                {(
+                  [
+                    ["pending", "待处理"],
+                    ["in_progress", "进行中"],
+                    ["approved", "已完成"],
+                  ] as const
+                ).map(([key, label]) => {
+                  const active = boardStatusFilter === key;
+                  const count = filterCounts[key];
+                  return (
+                    <button
+                      key={key}
+                      type="button"
+                      aria-label={label}
+                      className={`${styles.boardSegBtn} ${
+                        active ? styles.boardSegBtnActive : ""
+                      }`}
+                      onClick={() => onChangeFilter(key)}
+                    >
+                      {active && (
+                        <motion.span
+                          layoutId="board-filter-pill"
+                          className={styles.boardSegActiveBg}
+                          transition={{
+                            type: "spring",
+                            stiffness: 520,
+                            damping: 38,
+                          }}
+                        />
+                      )}
+                      <span className={styles.filterLabelText}>{label}</span>
+                      {count > 0 && (
+                        <span
+                          aria-hidden="true"
+                          className={`${styles.filterCountBadge} ${
+                            active ? styles.filterCountBadgeActive : ""
+                          }`}
+                        >
+                          {count}
+                        </span>
+                      )}
+                    </button>
+                  );
+                })}
+              </div>
             </div>
-            <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
+            <div className={styles.boardFilterRight}>
               {onToggleShowArchived && (
                 <button
                   type="button"
@@ -530,6 +572,7 @@ export function TaskBoardView({
                     <DecisionRequestCard
                       key={req.request_id}
                       req={req}
+                      canSaveAsRule={canSaveAsRule}
                       onOpenTask={onSelectTask}
                       onReply={onReplyHumanRequest}
                     />
@@ -545,8 +588,7 @@ export function TaskBoardView({
                     return (
                       <div key={t.group_id} className={styles.boardCardStatic}>
                         <div
-                          className={styles.boardCardAccent}
-                          style={{ background: "var(--accent-amber)" }}
+                          className={`${styles.boardCardAccent} ${styles.boardCardAccentAmber}`}
                         />
                         <div className={styles.boardCardBody}>
                           <div className={styles.boardCardHead}>
@@ -589,7 +631,8 @@ export function TaskBoardView({
                               alignItems: "center",
                               justifyContent: "space-between",
                               gap: 8,
-                              marginTop: 4,
+                              marginTop: "auto",
+                              paddingTop: 4,
                             }}
                           >
                             <button
@@ -667,12 +710,11 @@ export function TaskBoardView({
                         onClick={() => onSelectTask(t.group_id)}
                       >
                         <div
-                          className={styles.boardCardAccent}
-                          style={{
-                            background: isRed
-                              ? "var(--accent-red)"
-                              : "var(--accent-amber)",
-                          }}
+                          className={`${styles.boardCardAccent} ${
+                            isRed
+                              ? styles.boardCardAccentRed
+                              : styles.boardCardAccentAmber
+                          }`}
                         />
                         <div className={styles.boardCardBody}>
                           <div className={styles.boardCardHead}>
@@ -715,14 +757,14 @@ export function TaskBoardView({
                     : st.tone === "red"
                     ? styles.pillRed
                     : styles.pillBlue;
-                const accentColor =
+                const accentCls =
                   st.tone === "amber"
-                    ? "var(--accent-amber)"
+                    ? styles.boardCardAccentAmber
                     : st.tone === "green"
-                    ? "var(--accent-green)"
+                    ? styles.boardCardAccentGreen
                     : st.tone === "red"
-                    ? "var(--accent-red)"
-                    : "var(--accent-blue)";
+                    ? styles.boardCardAccentRed
+                    : "";
 
                 const creatorId = task.creator_user_id ?? task.owner_user_id;
                 const creatorName = task.creator_name || task.owner_name;
@@ -747,8 +789,7 @@ export function TaskBoardView({
                     onClick={() => onSelectTask(task.group_id)}
                   >
                     <div
-                      className={styles.boardCardAccent}
-                      style={{ background: accentColor }}
+                      className={`${styles.boardCardAccent} ${accentCls}`.trim()}
                     />
                     <div className={styles.boardCardBody}>
                       <div className={styles.boardCardHead}>
@@ -827,16 +868,7 @@ export function TaskBoardView({
                         </span>
                       </div>
 
-                      <div
-                        style={{
-                          display: "flex",
-                          alignItems: "center",
-                          justifyContent: "space-between",
-                          gap: 8,
-                          fontSize: 12,
-                          color: "var(--text-secondary)",
-                        }}
-                      >
+                      <div className={styles.boardCardMetaRow}>
                         <div
                           style={{
                             display: "flex",
@@ -914,13 +946,15 @@ export function TaskBoardView({
               }}
             >
               <span>暂无生效中的团队要求或总结的经验。</span>
-              <button
-                type="button"
-                className={styles.linkInlineBtn}
-                onClick={onJumpToRules}
-              >
-                查看团队要求 ›
-              </button>
+              {onJumpToRules && (
+                <button
+                  type="button"
+                  className={styles.linkInlineBtn}
+                  onClick={onJumpToRules}
+                >
+                  查看团队要求 ›
+                </button>
+              )}
             </div>
           ) : (
             <div className={styles.boardGridSection}>
@@ -928,7 +962,7 @@ export function TaskBoardView({
                 <div
                   key={item.id}
                   className={styles.expCard}
-                  style={{ cursor: "pointer" }}
+                  style={{ cursor: onJumpToRules ? "pointer" : "default" }}
                   onClick={onJumpToRules}
                 >
                   <div
@@ -968,18 +1002,16 @@ export function TaskBoardView({
                       fontSize: 12.5,
                       color: "var(--text-secondary)",
                       lineHeight: 1.55,
+                      flex: 1,
                     }}
                   >
                     {item.statement}
                   </div>
-                  <div
-                    style={{
-                      fontSize: 12,
-                      color: "var(--accent-purple)",
-                      fontWeight: 600,
-                    }}
-                  >
-                    已有 {item.usedCount} 个任务自动按此执行
+                  <div className={styles.expCardFoot}>
+                    <span>已有 {item.usedCount} 个任务自动按此执行</span>
+                    {onJumpToRules && (
+                      <span className={styles.boardCardEnter}>查看 ›</span>
+                    )}
                   </div>
                 </div>
               ))}

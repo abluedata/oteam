@@ -29,6 +29,7 @@ import type {
   AiTeamTaskSummary,
   AiTeamUser,
 } from "../../../api/modules/octopBot";
+import { publicUrl } from "../../../utils/publicUrl";
 import { taskStatusMeta } from "../aiTeamUtils";
 import { DecisionRequestCard, HumanAvatar } from "./TaskBoardView";
 import styles from "../AiTeamWorkspace.module.less";
@@ -70,6 +71,7 @@ export interface TaskDetailMiddleProps {
     answer: string,
     saveAsRule: boolean,
   ) => Promise<void>;
+  canSaveAsRule?: boolean;
   onCreateHumanRequest: (
     targetUserId: number,
     question: string,
@@ -93,7 +95,7 @@ const NEED_INFO_QUICK_ANSWERS = [
   "给前后端联调用，需要接口字段和异常保护说明",
 ];
 
-function AiRoleSquareBadge({
+function AiRoleAvatar({
   agentId,
   senderName,
 }: {
@@ -103,17 +105,43 @@ function AiRoleSquareBadge({
   const lower = `${agentId} ${senderName}`.toLowerCase();
   if (lower.includes("plan") || senderName.includes("规划")) {
     return (
-      <span className={`${styles.aiBadgeSq} ${styles.aiBadgePlanner}`}>规</span>
+      <img
+        src={publicUrl("assets/svg/avatar-ai-planner.svg")}
+        alt=""
+        className={styles.aiRoleAvatar}
+      />
     );
   }
   if (lower.includes("check") || senderName.includes("检查")) {
     return (
-      <span className={`${styles.aiBadgeSq} ${styles.aiBadgeChecker}`}>检</span>
+      <img
+        src={publicUrl("assets/svg/avatar-ai-checker.svg")}
+        alt=""
+        className={styles.aiRoleAvatar}
+      />
     );
   }
   return (
-    <span className={`${styles.aiBadgeSq} ${styles.aiBadgeExecutor}`}>执</span>
+    <img
+      src={publicUrl("assets/svg/avatar-ai-executor.svg")}
+      alt=""
+      className={styles.aiRoleAvatar}
+    />
   );
+}
+
+function aiRoleBadgeMeta(
+  agentId: string,
+  senderName: string,
+): { label: string; cls: string } {
+  const lower = `${agentId} ${senderName}`.toLowerCase();
+  if (lower.includes("plan") || senderName.includes("规划")) {
+    return { label: "星轨拆解", cls: styles.aiRoleTagPlan };
+  }
+  if (lower.includes("check") || senderName.includes("检查")) {
+    return { label: "翠绿核验", cls: styles.aiRoleTagCheck };
+  }
+  return { label: "靛紫智核", cls: styles.aiRoleTagExec };
 }
 
 export function TaskDetailMiddle({
@@ -149,6 +177,7 @@ export function TaskDetailMiddle({
   onSyncStaleRequirement,
   onResolveConflict,
   onReplyHumanRequest,
+  canSaveAsRule = true,
   onCreateHumanRequest,
   onRetryTask,
   onOpenLlmConfig,
@@ -267,7 +296,7 @@ export function TaskDetailMiddle({
       }}
     >
       {/* Header */}
-      <div className={styles.colHeader}>
+      <div className={`${styles.colHeader} ${styles.detailHeader}`}>
         <div className={styles.colTitleRow}>
           <button
             type="button"
@@ -314,9 +343,8 @@ export function TaskDetailMiddle({
               {canManage && activeGroup && (
                 <button
                   type="button"
-                  className={styles.iconChipBtn}
+                  className={`${styles.iconChipBtn} ${styles.iconSqBtn}`}
                   aria-label="修改任务标题"
-                  style={{ padding: "0 6px" }}
                   onClick={() => {
                     setTitleDraft(activeGroup.name);
                     setEditingTitle(true);
@@ -389,7 +417,7 @@ export function TaskDetailMiddle({
             <Tooltip title="任务文件">
               <button
                 type="button"
-                className={styles.iconChipBtn}
+                className={`${styles.iconChipBtn} ${styles.iconSqBtn}`}
                 aria-label="任务文件"
                 onClick={() => onOpenTaskDrawer("files")}
               >
@@ -401,7 +429,7 @@ export function TaskDetailMiddle({
               <Tooltip title="外部渠道">
                 <button
                   type="button"
-                  className={styles.iconChipBtn}
+                  className={`${styles.iconChipBtn} ${styles.iconSqBtn}`}
                   aria-label="外部渠道"
                   onClick={() => onOpenTaskDrawer("channels")}
                 >
@@ -413,7 +441,7 @@ export function TaskDetailMiddle({
             <div style={{ position: "relative" }}>
               <button
                 type="button"
-                className={styles.iconChipBtn}
+                className={`${styles.iconChipBtn} ${styles.iconSqBtn}`}
                 aria-label="更多操作"
                 onClick={(e) => {
                   e.stopPropagation();
@@ -484,6 +512,7 @@ export function TaskDetailMiddle({
       {/* Human + AI Relay Bar */}
       {activeGroup && (
         <div className={styles.pipelineBar}>
+          <span className={styles.stripLabel}>协同进度：</span>
           <span className={`${styles.pipeStep} ${styles.pipeDone}`}>
             ✓ {creatorName}提出
           </span>
@@ -672,15 +701,7 @@ export function TaskDetailMiddle({
       {/* Collaborator Strip */}
       {activeGroup && (
         <div className={styles.collabStrip}>
-          <span
-            style={{
-              color: "var(--text-secondary)",
-              fontWeight: 600,
-              display: "inline-flex",
-              alignItems: "center",
-              gap: 4,
-            }}
-          >
+          <span className={styles.stripLabel}>
             <Users size={13} />
             <span>参与人：</span>
           </span>
@@ -790,15 +811,7 @@ export function TaskDetailMiddle({
       {/* Referenced Team Rules Strip */}
       {activeGroup && groupCitations.length > 0 && (
         <div className={styles.contextStrip}>
-          <span
-            style={{
-              color: "var(--text-secondary)",
-              fontWeight: 600,
-              display: "inline-flex",
-              alignItems: "center",
-              gap: 4,
-            }}
-          >
+          <span className={styles.stripLabel}>
             <Shield size={13} />
             <span>已自动参考：</span>
           </span>
@@ -892,68 +905,86 @@ export function TaskDetailMiddle({
                 stage === "need_info" &&
                 msg.message_id === messages[messages.length - 1]?.message_id;
 
+              const roleTag = !isHuman
+                ? aiRoleBadgeMeta(msg.agent_id, msg.sender_name)
+                : null;
+
               return (
                 <div
                   key={msg.message_id}
-                  className={`${styles.msgItem} ${styles.msgEnter}`}
+                  className={`${styles.msgItem} ${styles.msgHangRow} ${styles.msgEnter}`}
                 >
-                  <div className={styles.msgMeta}>
+                  <div className={styles.msgAvatarCol}>
                     {isHuman ? (
                       <HumanAvatar
                         userId={msg.sender_user_id}
                         name={msg.sender_name}
                         roleTitle={msg.sender_role_title}
+                        size="md"
                       />
                     ) : (
-                      <AiRoleSquareBadge
+                      <AiRoleAvatar
                         agentId={msg.agent_id}
                         senderName={msg.sender_name}
                       />
                     )}
-                    <span className={styles.msgSender}>
-                      {msg.sender_name}
-                      {isHuman && msg.sender_role_title
-                        ? ` · ${msg.sender_role_title}`
-                        : ""}
-                    </span>
-                    <span className={styles.msgTime}>{msg.time_label}</span>
                   </div>
 
-                  <div
-                    className={`${styles.bubble} ${
-                      isErrorMsg
-                        ? styles.bubbleHalt
-                        : isHuman
-                        ? isMe
-                          ? styles.bubbleHuman
-                          : styles.bubbleColleague
-                        : ""
-                    }`}
-                  >
-                    {isErrorMsg ? renderModelConfigText(msg.text) : msg.text}
-                  </div>
-
-                  {isNeedInfoPrompt && (
-                    <div
-                      style={{
-                        display: "flex",
-                        flexWrap: "wrap",
-                        gap: 6,
-                        marginTop: 2,
-                      }}
-                    >
-                      {NEED_INFO_QUICK_ANSWERS.map((ans) => (
-                        <button
-                          key={ans}
-                          type="button"
-                          className={styles.miniBtn}
-                          onClick={() => onUpdateComposerText(ans)}
+                  <div className={styles.msgBodyCol}>
+                    <div className={styles.msgMeta}>
+                      <span className={styles.msgSender}>
+                        {msg.sender_name}
+                        {isHuman && msg.sender_role_title
+                          ? ` · ${msg.sender_role_title}`
+                          : ""}
+                      </span>
+                      {roleTag && (
+                        <span
+                          aria-hidden="true"
+                          className={`${styles.aiRoleTag} ${roleTag.cls}`}
                         >
-                          一键填入：{ans}
-                        </button>
-                      ))}
+                          {roleTag.label}
+                        </span>
+                      )}
+                      <span className={styles.msgTime}>{msg.time_label}</span>
                     </div>
-                  )}
+
+                    <div
+                      className={`${styles.bubble} ${
+                        isErrorMsg
+                          ? styles.bubbleHalt
+                          : isHuman
+                          ? isMe
+                            ? styles.bubbleHuman
+                            : styles.bubbleColleague
+                          : ""
+                      }`}
+                    >
+                      {isErrorMsg ? renderModelConfigText(msg.text) : msg.text}
+                    </div>
+
+                    {isNeedInfoPrompt && (
+                      <div
+                        style={{
+                          display: "flex",
+                          flexWrap: "wrap",
+                          gap: 6,
+                          marginTop: 2,
+                        }}
+                      >
+                        {NEED_INFO_QUICK_ANSWERS.map((ans) => (
+                          <button
+                            key={ans}
+                            type="button"
+                            className={styles.miniBtn}
+                            onClick={() => onUpdateComposerText(ans)}
+                          >
+                            一键填入：{ans}
+                          </button>
+                        ))}
+                      </div>
+                    )}
+                  </div>
                 </div>
               );
             })}
@@ -1067,6 +1098,7 @@ export function TaskDetailMiddle({
                   key={req.request_id}
                   req={req}
                   inFeed
+                  canSaveAsRule={canSaveAsRule}
                   onReply={onReplyHumanRequest}
                 />
               ) : (
@@ -1076,8 +1108,7 @@ export function TaskDetailMiddle({
                   style={{ maxWidth: 640 }}
                 >
                   <div
-                    className={styles.boardCardAccent}
-                    style={{ background: "var(--accent-amber)" }}
+                    className={`${styles.boardCardAccent} ${styles.boardCardAccentAmber}`}
                   />
                   <div className={styles.boardCardBody}>
                     <div className={styles.boardCardHead}>
@@ -1287,122 +1318,125 @@ export function TaskDetailMiddle({
             </div>
           )}
 
-          {stage !== "need_info" && (
-            <div className={styles.composerToolbar}>
-              <div className={styles.composerLeftBtns}>
-                <label className={styles.miniBtn}>
-                  <Paperclip size={13} />
-                  <span>补充资料</span>
-                  <input
-                    type="file"
-                    accept=".txt,.md,.csv,.json"
-                    style={{ display: "none" }}
-                    onChange={(e) => {
-                      const f = e.target.files?.[0];
-                      if (!f) return;
-                      const reader = new FileReader();
-                      reader.onload = () =>
-                        onSetPendingAttach({
-                          name: f.name,
-                          content: String(reader.result || ""),
-                        });
-                      reader.readAsText(f);
-                    }}
-                  />
-                </label>
+          <div className={styles.composerPod}>
+            {stage !== "need_info" && (
+              <div className={styles.composerToolbar}>
+                <div className={styles.composerLeftBtns}>
+                  <label className={styles.miniBtn}>
+                    <Paperclip size={13} />
+                    <span>补充资料</span>
+                    <input
+                      type="file"
+                      accept=".txt,.md,.csv,.json"
+                      style={{ display: "none" }}
+                      onChange={(e) => {
+                        const f = e.target.files?.[0];
+                        if (!f) return;
+                        const reader = new FileReader();
+                        reader.onload = () =>
+                          onSetPendingAttach({
+                            name: f.name,
+                            content: String(reader.result || ""),
+                          });
+                        reader.readAsText(f);
+                      }}
+                    />
+                  </label>
 
-                <button
-                  type="button"
-                  className={styles.miniBtn}
-                  onClick={onOpenCitePicker}
-                >
-                  <Shield size={13} />
-                  <span>引用团队要求</span>
-                </button>
-
-                {otherMembers.length > 0 && (
                   <button
                     type="button"
                     className={styles.miniBtn}
-                    onClick={(e) => {
-                      e.stopPropagation();
-                      setOpenMenu((cur) => (cur === "ask" ? null : "ask"));
-                    }}
+                    onClick={onOpenCitePicker}
                   >
-                    <AtSign size={13} />
-                    <span>找同事确认</span>
+                    <Shield size={13} />
+                    <span>引用团队要求</span>
                   </button>
-                )}
-              </div>
 
-              <div
-                style={{
-                  display: "flex",
-                  alignItems: "center",
-                  gap: 8,
-                  fontSize: 11.5,
-                  color: "var(--text-muted)",
-                }}
-              >
-                {pendingAttach && (
-                  <span className={styles.provChip}>
-                    <span>📎 {pendingAttach.name}</span>
+                  {otherMembers.length > 0 && (
                     <button
                       type="button"
-                      className={styles.chipCloseBtn}
-                      onClick={() => onSetPendingAttach(null)}
+                      className={styles.miniBtn}
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        setOpenMenu((cur) => (cur === "ask" ? null : "ask"));
+                      }}
                     >
-                      <X size={12} />
+                      <AtSign size={13} />
+                      <span>找同事确认</span>
                     </button>
-                  </span>
-                )}
-                <span>以 {currentUserDisplayName} 身份参与</span>
-              </div>
-            </div>
-          )}
+                  )}
+                </div>
 
-          <div className={styles.composerInputRow}>
-            <textarea
-              className={styles.composerTextarea}
-              disabled={isWorking}
-              placeholder={
-                stage === "need_info"
-                  ? "回答上面的问题，AI 会接着完成初稿…"
-                  : "补充说明或提出修改意见（Enter 发送，Shift+Enter 换行）…"
-              }
-              value={composerText}
-              onChange={(e) => onUpdateComposerText(e.target.value)}
-              onKeyDown={(e) => {
-                if (
-                  e.key === "Enter" &&
-                  !e.shiftKey &&
-                  !e.nativeEvent.isComposing &&
-                  e.keyCode !== 229
-                ) {
-                  e.preventDefault();
-                  onSendMessage();
+                <div
+                  style={{
+                    display: "flex",
+                    alignItems: "center",
+                    gap: 8,
+                    fontSize: 11.5,
+                    color: "var(--text-muted)",
+                  }}
+                >
+                  {pendingAttach && (
+                    <span className={styles.provChip}>
+                      <span>📎 {pendingAttach.name}</span>
+                      <button
+                        type="button"
+                        className={styles.chipCloseBtn}
+                        onClick={() => onSetPendingAttach(null)}
+                      >
+                        <X size={12} />
+                      </button>
+                    </span>
+                  )}
+                  <span>以 {currentUserDisplayName} 身份参与</span>
+                </div>
+              </div>
+            )}
+
+            <div className={styles.composerInputRow}>
+              <textarea
+                className={styles.composerTextarea}
+                rows={1}
+                disabled={isWorking}
+                placeholder={
+                  stage === "need_info"
+                    ? "回答上面的问题，AI 会接着完成初稿…"
+                    : "补充说明或提出修改意见（Enter 发送，Shift+Enter 换行）…"
                 }
-              }}
-            />
-            <button
-              type="button"
-              className={styles.btnPrimary}
-              disabled={
-                sendingMsg ||
-                isWorking ||
-                (!composerText.trim() && !pendingAttach)
-              }
-              onClick={() => onSendMessage()}
-            >
-              <Send size={13} />
-              <span>
-                {sendingMsg
-                  ? "发送中…"
-                  : stage === "need_info"
-                  ? "发送并继续"
-                  : "发送"}
-              </span>
-            </button>
+                value={composerText}
+                onChange={(e) => onUpdateComposerText(e.target.value)}
+                onKeyDown={(e) => {
+                  if (
+                    e.key === "Enter" &&
+                    !e.shiftKey &&
+                    !e.nativeEvent.isComposing &&
+                    e.keyCode !== 229
+                  ) {
+                    e.preventDefault();
+                    onSendMessage();
+                  }
+                }}
+              />
+              <button
+                type="button"
+                className={`${styles.btnPrimary} ${styles.composerSendBtn}`}
+                disabled={
+                  sendingMsg ||
+                  isWorking ||
+                  (!composerText.trim() && !pendingAttach)
+                }
+                onClick={() => onSendMessage()}
+              >
+                <Send size={13} />
+                <span>
+                  {sendingMsg
+                    ? "发送中…"
+                    : stage === "need_info"
+                    ? "发送并继续"
+                    : "发送"}
+                </span>
+              </button>
+            </div>
           </div>
         </div>
       )}

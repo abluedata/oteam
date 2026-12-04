@@ -52,6 +52,7 @@ import {
   isSharedExpertViewer,
 } from "../../../utils/sharedExpert";
 import { useCurrentUser } from "../../../hooks/useCurrentUser";
+import { userCan } from "../../../utils/permissions";
 import type { PublishedExpert } from "../../../api/modules/publishedExperts";
 import PublishTemplateButton from "./PublishTemplateButton";
 import AgentMoreActions from "./AgentMoreActions";
@@ -103,6 +104,7 @@ export const AgentCard = memo(function AgentCard({
   const { t } = useTranslation();
   const navigate = useNavigate();
   const user = useCurrentUser();
+  const canChat = userCan(user, "chat");
   const { setActiveAgent, refresh: refreshAgents } = useAgent();
   const statusReadable = canReadAgentRuntimeStatus(agent, user);
 
@@ -270,9 +272,10 @@ export const AgentCard = memo(function AgentCard({
   }, [agent.agent_id, agent.name, t]);
 
   const handleOpenChat = useCallback(() => {
+    if (!canChat) return;
     setActiveAgent(agent.agent_id);
     navigate(`/chat/${agent.agent_id}`);
-  }, [agent.agent_id, setActiveAgent, navigate]);
+  }, [agent.agent_id, canChat, setActiveAgent, navigate]);
 
   const copyAgentId = useCallback(async () => {
     const ok = await copyText(agent.agent_id);
@@ -532,7 +535,7 @@ export const AgentCard = memo(function AgentCard({
             </>
           )}
 
-          {chatReady ? (
+          {chatReady && canChat ? (
             <button
               className={styles.agentCard2ChatBtn}
               style={{ color: accent, borderColor: `${accent}55` }}

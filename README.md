@@ -39,17 +39,6 @@
 
 ---
 
-## 界面预览
-
-| 核心工作区 · 待人工验收 | 公开对话引用与原文溯源抽屉 | 验收通过闭环与团队经验发布 |
-| :---: | :---: | :---: |
-| ![核心工作区-待人工验收](design/screens/01-核心工作区-待人工验收.png) | ![动态交互态-公开对话引用溯源](design/screens/02-动态交互态-公开对话引用溯源.png) | ![动态闭环态-验收通过与经验发布](design/screens/03-动态闭环态-验收通过与经验发布.png) |
-
-- 离线可交互原型：[design/preview.html](design/preview.html)（浏览器直接打开）
-- 设计规范与组件库：[design/screens/04-设计规范与组件库.png](design/screens/04-设计规范与组件库.png)｜设计资产说明：[design/README.md](design/README.md)
-
----
-
 ## 技术架构与仓库结构
 
 ```mermaid
@@ -68,20 +57,14 @@ flowchart LR
 oteam/
 ├── README.md                                 # 本项目说明文档
 ├── LICENSE                                   # 根仓库 Apache-2.0 开源协议
-├── design/                                   # Figma 导出的高保真设计资产
-│   ├── preview.html                          # 离线可交互三栏原型
-│   ├── screens/                              # 4 张核心状态与组件规范导出图
-│   ├── tokens/                               # theme-tokens.css / theme-tokens.json
+├── design/                                   # 设计资产
+│   ├── mvp-ai-team.html                      # 多人多 AI 组织可交互原型
 │   └── assets/svg/                           # AI 角色向量头像资源
-├── docs/                                     # 平台规划、架构与融合规范文档
-│   ├── project-architecture.html             # 系统架构交互全景图
-│   ├── octop-bot-integration-spec.md         # Octop-Bot × 智能组织融合规范 (v1.1)
-│   └── 基于octop-bot的智能组织协作平台MVP方案.md
+├── docs/                                     # 方案文档
+│   └── 组织看板改造方案-让用户跑通AI组织.md
 └── octop-bot/                                # 全栈应用主体（FastAPI + React + Electron）
     ├── Makefile                              # 构建、开发、质量检查与发布脚本
     ├── pyproject.toml                        # Python 3.12+ 依赖与构建配置
-    ├── run_ai_team_demo.py                   # 轻量本地演示服务（单文件直启）
-    ├── ai_team_app.html                      # 演示/原型单页前端
     ├── src/octop/
     │   ├── api/routers/bot_ai_team.py        # /api/octop-bot/ai-team/* 25 端点路由
     │   ├── infra/bot_groups/ai_team.py       # 智能组织状态机、隔离、熔断与经验服务
@@ -156,17 +139,7 @@ make build-frontend   # 仅构建前端静态资源
 make build            # 构建前端 + Python wheel
 ```
 
-### 方式二：轻量本地演示模式（零配置体验智能组织闭环）
-
-无需配置外部数据库或 LLM Key，单条命令即可启动独立演示服务（基于本地 SQLite `.ai_team_demo.db` 持久化，支持多角色切换与无 Key 确定性降级）：
-
-```bash
-cd octop-bot
-uv run python run_ai_team_demo.py
-# 启动后访问：http://127.0.0.1:8765/octop-bot
-```
-
-### 方式三：Docker / Kubernetes / Electron 桌面端
+### 方式二：Docker / Kubernetes / Electron 桌面端
 
 - **容器与集群部署**（Docker Compose / Helm Chart）：参见 [octop-bot/deploy/README_CN.md](octop-bot/deploy/README_CN.md)
 - **Electron 独立桌面客户端与便携版**：参见 [octop-bot/desktop/README.md](octop-bot/desktop/README.md)
@@ -212,10 +185,7 @@ npm run lint && npm run test
 
 ## 相关文档
 
-- [系统架构交互全景图](docs/project-architecture.html)
-- [Octop-Bot 与智能组织工作台融合规范文档（v1.1）](docs/octop-bot-integration-spec.md)
-- [基于 octop-bot 的智能组织协作平台 MVP 落地方案](docs/基于octop-bot的智能组织协作平台MVP方案.md)
-- [智能组织核心工作区设计资产包说明](design/README.md)
+- [组织看板改造方案](docs/组织看板改造方案-让用户跑通AI组织.md)
 - [Octop Bot 原生说明文档](octop-bot/README.md)
 - [部署指南（Docker / Helm）](octop-bot/deploy/README_CN.md)｜[桌面客户端说明](octop-bot/desktop/README.md)
 

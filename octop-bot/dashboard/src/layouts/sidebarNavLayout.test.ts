@@ -22,7 +22,7 @@ const limitedUser = {
   id: 2,
   username: "ada",
   role: "user",
-  permissions: [],
+  permissions: ["octop_bot"],
 } as OctopUser;
 
 function catalog() {
@@ -153,7 +153,8 @@ describe("sidebarNavLayout", () => {
     ];
     expect(shown).not.toContain("admin-users");
     expect(shown).not.toContain("channels");
-    expect(shown).toContain("chat");
+    expect(shown).not.toContain("chat");
+    expect(shown).toContain("octop-bot");
     expect(shown).not.toContain("personalization");
     expect(
       visibleEditorGroups(editor, sections).map((group) => group.id),

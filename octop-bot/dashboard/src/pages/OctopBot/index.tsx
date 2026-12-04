@@ -44,8 +44,9 @@ import {
 import { ProfileAvatar } from "../Admin/Users/ProfileAvatar";
 import { useIsMobile } from "../../hooks/useIsMobile";
 import { useListPanelCollapsed } from "../../hooks/useListPanelCollapsed";
+import ForbiddenPage from "../../components/ForbiddenPage";
 import { apiErrorMessage } from "../../utils/apiError";
-import { navAllowed } from "../../utils/permissions";
+import { navAllowed, normalizeRoutePath } from "../../utils/permissions";
 import { isBotOnlyDesktop } from "../../utils/desktopBridge";
 import { BOT_SETTINGS } from "../../utils/botClientRoute";
 import { BotCharacter, octopCharacter, GroupCharacter } from "./BotCharacter";
@@ -83,8 +84,9 @@ const urlFor = (item: Item) =>
     : BASE + "/groups/" + encodeURIComponent(item.group!.group_id);
 
 function navForPath(pathname: string, agentId?: string): WorkspaceNavView {
-  if (agentId || pathname === "/octop-bot/my-ai") return "myai";
-  if (pathname === "/octop-bot/experiences") return "exp";
+  const norm = normalizeRoutePath(pathname);
+  if (agentId || norm === "/octop-bot/my-ai") return "myai";
+  if (norm === "/octop-bot/experiences") return "exp";
   return "tasks";
 }
 
@@ -362,17 +364,18 @@ export default function OctopBotPage() {
   }, [shortcut, workspace, agentId, groupId, navigate, location.pathname]);
   // Sync URL params / route path -> active workspace view (no mode toggle, direct fusion)
   useEffect(() => {
-    if (agentId || location.pathname === "/octop-bot/my-ai") {
+    const norm = normalizeRoutePath(location.pathname);
+    if (agentId || norm === "/octop-bot/my-ai") {
       setNavTab("myai");
     } else if (
-      location.pathname === "/octop-bot/experiences" ||
-      location.pathname === "/octop-bot/team-dialogue"
+      norm === "/octop-bot/experiences" ||
+      norm === "/octop-bot/team-dialogue"
     ) {
       setNavTab("exp");
     } else if (groupId && workspace) {
       const isFreeChat = workspace.groups.some((g) => g.group_id === groupId);
       setNavTab(isFreeChat ? "chatRoom" : "tasks");
-    } else if (location.pathname === "/octop-bot") {
+    } else if (norm === "/octop-bot") {
       setNavTab("tasks");
     }
   }, [agentId, groupId, location.pathname, workspace]);
@@ -428,6 +431,14 @@ export default function OctopBotPage() {
   const { bots, groups, sections, pinned } = workspace;
   const selectedBot = bots.find((bot) => bot.agent_id === agentId);
   const selectedGroup = groups.find((group) => group.group_id === groupId);
+  if (groupId && user) {
+    const allowedForGroup = selectedGroup
+      ? navAllowed(user, "octop-bot-myai")
+      : navAllowed(user, "octop-bot");
+    if (!allowedForGroup) {
+      return <ForbiddenPage />;
+    }
+  }
   const all: Item[] = [
     ...bots.map((bot) => ({ key: "bot:" + bot.agent_id, name: bot.name, bot })),
     ...groups.map((group) => ({
@@ -1193,8 +1204,11 @@ export default function OctopBotPage() {
                   )}
                   onChanged={() => void refresh()}
                   extraHeaderControls={slots.extraHeaderControls}
+                  subHeaderBanner={slots.subHeaderBanner}
                   renderMessageBadge={slots.renderMessageBadge}
+                  renderMessageActions={slots.renderMessageActions}
                   renderMessageFooter={slots.renderMessageFooter}
+                  onOpenNewTask={slots.onOpenNewTask}
                 />
               )
             : undefined
@@ -1266,111 +1280,123 @@ export default function OctopBotPage() {
       {directoryMenu.popup}
       {searchOpen && (
         <DirectorySearch
+          allowHistory={!user || navAllowed(user, "octop-bot-myai")}
           items={[
-            ...aiTeamSearchData.tasks.map((tk) => ({
-              key: "task:" + tk.group_id,
-              name: tk.name,
-              preview: `团队任务 · ${tk.owner_name} · 第 ${
-                tk.current_version || 1
-              } 版`,
-              keywords: [
-                tk.project_id,
-                tk.pipeline_stage,
-                tk.owner_name,
-                tk.creator_name || "",
-              ].join(" "),
-              portrait: (
-                <span
-                  style={{
-                    width: 30,
-                    height: 30,
-                    borderRadius: 8,
-                    display: "inline-flex",
-                    alignItems: "center",
-                    justifyContent: "center",
-                    background: "var(--fn-color-brand-light, #fde8ec)",
-                    color: "var(--fn-color-brand, #e85d75)",
-                    fontWeight: 700,
-                    fontSize: 12,
-                  }}
-                >
-                  任
-                </span>
-              ),
-            })),
-            ...(aiTeamSearchData.requirements ?? []).map((req) => ({
-              key: "req:" + req.req_id,
-              name: req.title,
-              preview: `团队要求 · ${req.confirmed_by_name} · ${req.statement}`,
-              keywords: [
-                req.project_id,
-                req.confirmed_by_name,
-                req.statement,
-              ].join(" "),
-              portrait: (
-                <span
-                  style={{
-                    width: 30,
-                    height: 30,
-                    borderRadius: 8,
-                    display: "inline-flex",
-                    alignItems: "center",
-                    justifyContent: "center",
-                    background: "var(--fn-bg-success-light, #ecfdf5)",
-                    color: "var(--fn-color-success, #10b981)",
-                    fontWeight: 700,
-                    fontSize: 12,
-                  }}
-                >
-                  规
-                </span>
-              ),
-            })),
-            ...aiTeamSearchData.experiences.map((exp) => ({
-              key: "exp:" + exp.exp_id,
-              name: exp.title,
-              preview: `总结的经验 · ${
-                exp.action_steps || exp.applicable_when
-              }`,
-              keywords: [exp.project_id, exp.status, exp.action_steps].join(
-                " ",
-              ),
-              portrait: (
-                <span
-                  style={{
-                    width: 30,
-                    height: 30,
-                    borderRadius: 8,
-                    display: "inline-flex",
-                    alignItems: "center",
-                    justifyContent: "center",
-                    background: "var(--fn-bg-warning-light, #fffbeb)",
-                    color: "var(--fn-color-warning-text, #d97706)",
-                    fontWeight: 700,
-                    fontSize: 12,
-                  }}
-                >
-                  经
-                </span>
-              ),
-            })),
-            ...all.map((it) => ({
-              key: it.key,
-              name: it.name,
-              preview: previewFor(it),
-              keywords: [
-                assigned.get(it.key),
-                it.bot
-                  ? [it.bot.agent_id, it.bot.description].join(" ")
-                  : it.group?.member_ids
-                      .map((id) => activity.get(id)?.name ?? id)
-                      .join(" "),
-              ].join(" "),
-              portrait: portrait(it, 30),
-            })),
+            ...(!user || navAllowed(user, "octop-bot")
+              ? aiTeamSearchData.tasks.map((tk) => ({
+                  key: "task:" + tk.group_id,
+                  name: tk.name,
+                  preview: `团队任务 · ${tk.owner_name} · 第 ${
+                    tk.current_version || 1
+                  } 版`,
+                  keywords: [
+                    tk.project_id,
+                    tk.pipeline_stage,
+                    tk.owner_name,
+                    tk.creator_name || "",
+                  ].join(" "),
+                  portrait: (
+                    <span
+                      style={{
+                        width: 30,
+                        height: 30,
+                        borderRadius: 8,
+                        display: "inline-flex",
+                        alignItems: "center",
+                        justifyContent: "center",
+                        background: "var(--fn-color-brand-light, #eef2ff)",
+                        color: "var(--fn-color-brand, #4f46e5)",
+                        fontWeight: 700,
+                        fontSize: 12,
+                      }}
+                    >
+                      任
+                    </span>
+                  ),
+                }))
+              : []),
+            ...(!user || navAllowed(user, "octop-bot-exp")
+              ? [
+                  ...(aiTeamSearchData.requirements ?? []).map((req) => ({
+                    key: "req:" + req.req_id,
+                    name: req.title,
+                    preview: `团队要求 · ${req.confirmed_by_name} · ${req.statement}`,
+                    keywords: [
+                      req.project_id,
+                      req.confirmed_by_name,
+                      req.statement,
+                    ].join(" "),
+                    portrait: (
+                      <span
+                        style={{
+                          width: 30,
+                          height: 30,
+                          borderRadius: 8,
+                          display: "inline-flex",
+                          alignItems: "center",
+                          justifyContent: "center",
+                          background: "var(--fn-bg-success-light, #ecfdf5)",
+                          color: "var(--fn-color-success, #10b981)",
+                          fontWeight: 700,
+                          fontSize: 12,
+                        }}
+                      >
+                        规
+                      </span>
+                    ),
+                  })),
+                  ...aiTeamSearchData.experiences.map((exp) => ({
+                    key: "exp:" + exp.exp_id,
+                    name: exp.title,
+                    preview: `总结的经验 · ${
+                      exp.action_steps || exp.applicable_when
+                    }`,
+                    keywords: [
+                      exp.project_id,
+                      exp.status,
+                      exp.action_steps,
+                    ].join(" "),
+                    portrait: (
+                      <span
+                        style={{
+                          width: 30,
+                          height: 30,
+                          borderRadius: 8,
+                          display: "inline-flex",
+                          alignItems: "center",
+                          justifyContent: "center",
+                          background: "var(--fn-bg-warning-light, #fffbeb)",
+                          color: "var(--fn-color-warning-text, #d97706)",
+                          fontWeight: 700,
+                          fontSize: 12,
+                        }}
+                      >
+                        经
+                      </span>
+                    ),
+                  })),
+                ]
+              : []),
+            ...(!user || navAllowed(user, "octop-bot-myai")
+              ? all.map((it) => ({
+                  key: it.key,
+                  name: it.name,
+                  preview: previewFor(it),
+                  keywords: [
+                    assigned.get(it.key),
+                    it.bot
+                      ? [it.bot.agent_id, it.bot.description].join(" ")
+                      : it.group?.member_ids
+                          .map((id) => activity.get(id)?.name ?? id)
+                          .join(" "),
+                  ].join(" "),
+                  portrait: portrait(it, 30),
+                }))
+              : []),
           ]}
           onClose={() => setSearchOpen(false)}
           onThread={(hit) => {
+            if (user && !navAllowed(user, "octop-bot-myai")) return;
             setSearchOpen(false);
             jump(
               BASE +
@@ -1382,6 +1408,7 @@ export default function OctopBotPage() {
           }}
           onPick={(key) => {
             if (key.startsWith("task:")) {
+              if (user && !navAllowed(user, "octop-bot")) return;
               const gid = key.slice(5);
               setSearchOpen(false);
               setNavTab("tasks");
@@ -1391,11 +1418,13 @@ export default function OctopBotPage() {
               return;
             }
             if (key.startsWith("exp:") || key.startsWith("req:")) {
+              if (user && !navAllowed(user, "octop-bot-exp")) return;
               setSearchOpen(false);
               setNavTab("exp");
               navigate(BASE + "/experiences", { replace: true });
               return;
             }
+            if (user && !navAllowed(user, "octop-bot-myai")) return;
             const item = all.find((it) => it.key === key);
             if (item) pickContact(item);
           }}

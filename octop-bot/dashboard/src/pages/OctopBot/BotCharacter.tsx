@@ -19,7 +19,7 @@ type Geometry = {
 };
 const shapes: Record<string, Geometry> = data.shapes;
 const inks: Record<string, string[]> = data.inks;
-export const octopCharacter = { shape: "octop", color: "rose" } as const;
+export const octopCharacter = { shape: "octop", color: "blue" } as const;
 export const shapeIds = [octopCharacter.shape, ...Object.keys(shapes)];
 export const inkIds = Object.keys(inks);
 export function appearanceOf(bot?: WorkspaceBot): BotAppearance {

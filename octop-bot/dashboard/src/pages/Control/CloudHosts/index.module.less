@@ -1,7 +1,7 @@
 .page {
   /* 与 Octop 云服务器原型对齐的语义色板 */
-  --sc-accent: #e85d75;
-  --sc-accent-soft: rgba(232, 93, 117, 0.08);
+  --sc-accent: var(--fn-color-brand, #4f46e5);
+  --sc-accent-soft: rgba(79, 70, 229, 0.08);
   --sc-green: #10b981;
   --sc-cpu: #ea580c;
   --sc-mem: #5b8def;
@@ -28,8 +28,8 @@
 }
 
 :global(html[data-theme="dark"]) .page {
-  --sc-accent: #f0708a;
-  --sc-accent-soft: rgba(240, 112, 138, 0.12);
+  --sc-accent: var(--fn-text-brand, #818cf8);
+  --sc-accent-soft: rgba(129, 140, 248, 0.14);
   --sc-green: #34d399;
   --sc-cpu: #fb923c;
   --sc-mem: #7aa2f7;

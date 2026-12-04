@@ -10,6 +10,8 @@ vi.hoisted(() => {
   }
 });
 import { LayoutModeProvider } from "../context/LayoutModeContext";
+import { CurrentUserProvider } from "../hooks/useCurrentUser";
+import type { OctopUser } from "../api/modules/auth";
 import { LAYOUT_MODE_KEY } from "./layoutModeStorage";
 import Sidebar from "./Sidebar";
 import styles from "./Sidebar.module.less";
@@ -30,22 +32,35 @@ vi.mock("../hooks/useServerCapabilities", () => ({
   useServerCapabilities: () => ({ mobileEnabled: false, loading: false }),
 }));
 
+const defaultUser = {
+  id: 1,
+  username: "xiaoli",
+  role: "user",
+  permissions: ["chat", "octop_bot", "octop_bot_myai", "octop_bot_exp"],
+} as OctopUser;
+
 function renderSidebar(opts: {
   collapsed: boolean;
   onToggle?: () => void;
   isMobile?: boolean;
+  user?: OctopUser;
 }) {
   return render(
-    <LayoutModeProvider>
-      <MemoryRouter initialEntries={["/chat"]}>
-        <Sidebar
-          selectedKey="chat"
-          collapsed={opts.collapsed}
-          onToggle={opts.onToggle ?? (() => undefined)}
-          isMobile={opts.isMobile ?? false}
-        />
-      </MemoryRouter>
-    </LayoutModeProvider>,
+    <CurrentUserProvider
+      user={opts.user ?? defaultUser}
+      setUser={() => undefined}
+    >
+      <LayoutModeProvider>
+        <MemoryRouter initialEntries={["/chat"]}>
+          <Sidebar
+            selectedKey="chat"
+            collapsed={opts.collapsed}
+            onToggle={opts.onToggle ?? (() => undefined)}
+            isMobile={opts.isMobile ?? false}
+          />
+        </MemoryRouter>
+      </LayoutModeProvider>
+    </CurrentUserProvider>,
   );
 }
 
@@ -153,11 +168,81 @@ describe("对话行上的会话开关", () => {
     });
     const wasOpen = toggle.getAttribute("aria-expanded") === "true";
     await userEvent.setup().click(toggle);
+    const updatedToggle = screen.getByRole("button", {
+      name: wasOpen ? "展开对话历史" : "收起对话历史",
+    });
+    expect(updatedToggle).toHaveAttribute(
+      "aria-expanded",
+      wasOpen ? "false" : "true",
+    );
     expect(
-      screen.getByRole("button", {
-        name: wasOpen ? "展开对话历史" : "收起对话历史",
-      }),
-    ).toHaveAttribute("aria-expanded", wasOpen ? "false" : "true");
+      Boolean(updatedToggle.querySelector(`.${styles.chatRailArrowSvgFolded}`)),
+    ).toBe(wasOpen);
+  });
+});
+
+describe("选中态微渐变胶囊与流光动效", () => {
+  beforeEach(() => {
+    localStorage.removeItem(LAYOUT_MODE_KEY);
+  });
+
+  it("展开态在当前选中项渲染微渐变胶囊、品牌指示条与流光层，切换路由后跟随迁移", () => {
+    const { container, rerender } = render(
+      <CurrentUserProvider user={defaultUser} setUser={() => undefined}>
+        <LayoutModeProvider>
+          <MemoryRouter initialEntries={["/chat"]}>
+            <Sidebar
+              selectedKey="chat"
+              collapsed={false}
+              onToggle={() => undefined}
+              isMobile={false}
+            />
+          </MemoryRouter>
+        </LayoutModeProvider>
+      </CurrentUserProvider>,
+    );
+
+    const chatRow = container.querySelector('[data-nav-key="chat"]')!;
+    expect(chatRow.querySelector(`.${styles.navActivePill}`)).toBeTruthy();
+    expect(chatRow.querySelector(`.${styles.navActiveBar}`)).toBeTruthy();
+    expect(chatRow.querySelector(`.${styles.navActiveSheen}`)).toBeTruthy();
+    expect(chatRow.querySelector(`.${styles.navItemMain}`)).toHaveAttribute(
+      "aria-current",
+      "page",
+    );
+
+    rerender(
+      <CurrentUserProvider user={defaultUser} setUser={() => undefined}>
+        <LayoutModeProvider>
+          <MemoryRouter initialEntries={["/octop-bot/my-ai"]}>
+            <Sidebar
+              selectedKey="octop-bot-myai"
+              collapsed={false}
+              onToggle={() => undefined}
+              isMobile={false}
+            />
+          </MemoryRouter>
+        </LayoutModeProvider>
+      </CurrentUserProvider>,
+    );
+
+    expect(
+      container
+        .querySelector('[data-nav-key="chat"]')
+        ?.querySelector(`.${styles.navActivePill}`),
+    ).toBeFalsy();
+    const myAiRow = container.querySelector('[data-nav-key="octop-bot-myai"]')!;
+    expect(myAiRow.querySelector(`.${styles.navActivePill}`)).toBeTruthy();
+    expect(myAiRow.querySelector(`.${styles.navIconPopSparkle}`)).toBeTruthy();
+  });
+
+  it("收起态在当前选中图标按钮渲染微渐变胶囊与流光层", () => {
+    const { container } = renderSidebar({ collapsed: true });
+    const chatBtn = container.querySelector('[data-nav-key="chat"]')!;
+    expect(
+      chatBtn.querySelector(`.${styles.collapsedNavActivePill}`),
+    ).toBeTruthy();
+    expect(chatBtn.querySelector(`.${styles.navActiveSheen}`)).toBeTruthy();
   });
 });
 
@@ -168,16 +253,18 @@ describe("组织协作导航平铺项", () => {
 
   it("直接平铺团队任务/我的 AI/团队要求且不再显示 Octop Bot 父级或旧团队对话入口", () => {
     render(
-      <LayoutModeProvider>
-        <MemoryRouter initialEntries={["/octop-bot/my-ai"]}>
-          <Sidebar
-            selectedKey="octop-bot-myai"
-            collapsed={false}
-            onToggle={() => undefined}
-            isMobile={false}
-          />
-        </MemoryRouter>
-      </LayoutModeProvider>,
+      <CurrentUserProvider user={defaultUser} setUser={() => undefined}>
+        <LayoutModeProvider>
+          <MemoryRouter initialEntries={["/octop-bot/my-ai"]}>
+            <Sidebar
+              selectedKey="octop-bot-myai"
+              collapsed={false}
+              onToggle={() => undefined}
+              isMobile={false}
+            />
+          </MemoryRouter>
+        </LayoutModeProvider>
+      </CurrentUserProvider>,
     );
 
     expect(
@@ -196,5 +283,27 @@ describe("组织协作导航平铺项", () => {
     expect(
       screen.getByRole("button", { name: "nav.octopBotExp" }),
     ).toBeInTheDocument();
+  });
+
+  it("按用户权限隐藏对话与未授权的团队目录树项", () => {
+    const teamTasksOnly = {
+      id: 2,
+      username: "member",
+      role: "user",
+      permissions: ["octop_bot"],
+    } as OctopUser;
+    renderSidebar({ collapsed: false, user: teamTasksOnly });
+    expect(
+      screen.queryByRole("button", { name: "nav.chat" }),
+    ).not.toBeInTheDocument();
+    expect(
+      screen.getByRole("button", { name: "nav.octopBotBoard" }),
+    ).toBeInTheDocument();
+    expect(
+      screen.queryByRole("button", { name: "nav.octopBotMyAi" }),
+    ).not.toBeInTheDocument();
+    expect(
+      screen.queryByRole("button", { name: "nav.octopBotExp" }),
+    ).not.toBeInTheDocument();
   });
 });

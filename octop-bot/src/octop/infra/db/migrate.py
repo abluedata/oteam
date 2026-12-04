@@ -2720,6 +2720,8 @@ def _ensure_ai_team_collab_org_schema(db: DatabasePool) -> None:
 
 _NAV_PAGE_PERMISSIONS = ("experts", "tasks", "token_usage")
 _NAV_PAGE_PERMISSIONS_FLAG = "granted_nav_page_permissions"
+_AI_TEAM_NAV_PERMISSIONS = ("chat", "octop_bot", "octop_bot_myai", "octop_bot_exp")
+_AI_TEAM_NAV_PERMISSIONS_FLAG = "granted_ai_team_nav_permissions"
 _PERSONALIZATION_TAB_PERMISSIONS = (
     "skills",
     "subagents",
@@ -2818,6 +2820,15 @@ def _grant_permission_keys_once(
 def _grant_default_nav_permissions(db: DatabasePool) -> None:
     """Grant experts/tasks/token usage once to accounts that already had them open."""
     _grant_permission_keys_once(db, _NAV_PAGE_PERMISSIONS, _NAV_PAGE_PERMISSIONS_FLAG)
+
+
+def _grant_ai_team_nav_permissions(db: DatabasePool) -> None:
+    """Grant chat / team-tasks / my-ai / team-rules once to existing accounts."""
+    _grant_permission_keys_once(
+        db,
+        _AI_TEAM_NAV_PERMISSIONS,
+        _AI_TEAM_NAV_PERMISSIONS_FLAG,
+    )
 
 
 def _grant_personalization_tab_permissions(db: DatabasePool) -> None:
@@ -2999,6 +3010,7 @@ def run_migrations(db: DatabasePool) -> None:
     _ensure_ai_team_isolation_schema(db)
     _ensure_ai_team_collab_org_schema(db)
     _grant_default_nav_permissions(db)
+    _grant_ai_team_nav_permissions(db)
     _grant_personalization_tab_permissions(db)
     _grant_bridge_permission(db)
     _expand_page_tab_permissions(db)

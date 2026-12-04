@@ -27,6 +27,7 @@ export interface WelcomeQuickCard {
   icon_name?: string | null;
   icon_url?: string | null;
   expertName?: string;
+  onAction?: () => void;
 }
 
 interface WelcomeScreenProps {

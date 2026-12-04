@@ -30,7 +30,8 @@ import {
 } from "../../utils/railShortcuts";
 import { readNavCollapsed, writeNavCollapsed } from "../navCollapsed";
 import RequirePermission from "../../components/RequirePermission";
-import { routeNeedsPermission } from "../../utils/permissions";
+import { useCurrentUser } from "../../hooks/useCurrentUser";
+import { navAllowed, routeNeedsPermission } from "../../utils/permissions";
 import { useLayoutMode } from "../../context/LayoutModeContext";
 import { useDashboardPushToast } from "../../hooks/useDashboardPushToast";
 import { useRailShortcuts } from "../../hooks/useRailShortcuts";
@@ -58,11 +59,17 @@ export default function MainLayout() {
   const location = useLocation();
   const navigate = useNavigate();
   const { t } = useTranslation();
+  const user = useCurrentUser();
   const currentPath = location.pathname;
   const selectedKey = resolveSelectedKey(currentPath);
   const isMobile = useIsMobile();
   const { layoutMode } = useLayoutMode();
-  useDashboardPushToast();
+  const canChatNav = Boolean(user && navAllowed(user, "chat"));
+  const canBotMyAiNav = Boolean(user && navAllowed(user, "octop-bot-myai"));
+  useDashboardPushToast({
+    enabled: canChatNav || canBotMyAiNav,
+    preferBotPath: !canChatNav && canBotMyAiNav,
+  });
   useKeyboardOffset();
   const isMinimalLayout = layoutMode === "minimal";
   const isFullscreen =
@@ -126,6 +133,7 @@ export default function MainLayout() {
    */
   const handleHistoryRailToggle = useCallback(() => {
     if (isMinimalLayout) return; // Minimal has one rail; history lives inside it.
+    if (user && !navAllowed(user, "chat")) return;
     if (isChatPath(currentPath)) {
       if (chatSidebarOpen) {
         setChatSidebarOpen(false);
@@ -143,6 +151,7 @@ export default function MainLayout() {
     isMinimalLayout,
     navigate,
     setChatSidebarOpen,
+    user,
   ]);
 
   useRailShortcuts({
@@ -213,7 +222,7 @@ export default function MainLayout() {
       <Routes>
         {routeConfigs.map((rc) => {
           let el = rc.useWrapper ? <ChatWithKey /> : rc.element;
-          if (!rc.useWrapper && routeNeedsPermission(rc.path)) {
+          if (routeNeedsPermission(rc.path)) {
             el = <RequirePermission>{el}</RequirePermission>;
           }
           return <Route key={rc.path} path={rc.path} element={el} />;

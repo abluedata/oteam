@@ -53,19 +53,26 @@ function notificationIcon(): string {
   return new URL(publicUrl("pwa-192.png"), window.location.href).href;
 }
 
-function pushChatPath(parsed: DashboardPushEvent): string {
+function pushChatPath(
+  parsed: DashboardPushEvent,
+  preferBotPath = false,
+): string {
+  if (preferBotPath) {
+    return `/octop-bot/bots/${parsed.agent_id}/${parsed.thread_id}`;
+  }
   return `/chat/${parsed.agent_id}/${parsed.thread_id}`;
 }
 
 function systemNotifyOptions(
   parsed: DashboardPushEvent,
+  preferBotPath = false,
 ): NotificationOptions & { renotify?: boolean } {
   return {
     body: truncatePushText(parsed.text),
     tag: systemNotificationTag(parsed.thread_id),
     icon: notificationIcon(),
     renotify: true,
-    data: { path: pushChatPath(parsed) },
+    data: { path: pushChatPath(parsed, preferBotPath) },
   };
 }
 
@@ -91,8 +98,17 @@ function PushToastIcon({ agent }: { agent?: OctopAgent }) {
   );
 }
 
+export interface UseDashboardPushToastOptions {
+  enabled?: boolean;
+  preferBotPath?: boolean;
+}
+
 /** Listen for dashboard text pushes and show a bottom-right toast. */
-export function useDashboardPushToast(): void {
+export function useDashboardPushToast(
+  opts?: UseDashboardPushToastOptions,
+): void {
+  const enabled = opts?.enabled ?? true;
+  const preferBotPath = Boolean(opts?.preferBotPath);
   const { notification } = App.useApp();
   const navigate = useNavigate();
   const { t } = useTranslation();
@@ -107,8 +123,11 @@ export function useDashboardPushToast(): void {
   tRef.current = t;
   const refreshRef = useRef(refresh);
   refreshRef.current = refresh;
+  const preferBotPathRef = useRef(preferBotPath);
+  preferBotPathRef.current = preferBotPath;
 
   useEffect(() => {
+    if (!enabled) return;
     const tabId = Math.random().toString(36).slice(2);
     let ws: WebSocket | null = null;
 
@@ -116,7 +135,11 @@ export function useDashboardPushToast(): void {
       const data = event.data as { type?: string; path?: string } | null;
       if (!data || data.type !== "octop-notify-open" || !data.path) return;
       window.focus();
-      navigateRef.current(data.path);
+      const targetPath =
+        preferBotPathRef.current && data.path.startsWith("/chat/")
+          ? `/octop-bot/bots/${data.path.slice("/chat/".length)}`
+          : data.path;
+      navigateRef.current(targetPath);
     };
     navigator.serviceWorker?.addEventListener("message", onNotifyOpen);
     let closed = false;
@@ -210,7 +233,7 @@ export function useDashboardPushToast(): void {
         closable: true,
         onClick: () => {
           notificationRef.current.destroy(noticeKey);
-          navigateRef.current(`/chat/${parsed.agent_id}/${parsed.thread_id}`);
+          navigateRef.current(pushChatPath(parsed, preferBotPathRef.current));
         },
       });
     };
@@ -220,12 +243,12 @@ export function useDashboardPushToast(): void {
       try {
         const notice = new Notification(
           pushTitle(parsed),
-          systemNotifyOptions(parsed),
+          systemNotifyOptions(parsed, preferBotPathRef.current),
         );
         notice.onclick = () => {
           window.focus();
           notice.close();
-          navigateRef.current(pushChatPath(parsed));
+          navigateRef.current(pushChatPath(parsed, preferBotPathRef.current));
         };
       } catch {
         // The in-page toast is already on screen.
@@ -234,7 +257,7 @@ export function useDashboardPushToast(): void {
 
     const openSystem = (parsed: DashboardPushEvent) => {
       const title = pushTitle(parsed);
-      const options = systemNotifyOptions(parsed);
+      const options = systemNotifyOptions(parsed, preferBotPathRef.current);
       // Chrome drops `new Notification()` while this tab is in the background.
       // showNotification() on the worker registration is the one it still displays.
       const ready = peekSystemNotifyRegistration();
@@ -366,5 +389,5 @@ export function useDashboardPushToast(): void {
         }
       }
     };
-  }, []);
+  }, [enabled]);
 }

@@ -12,6 +12,23 @@
   overflow-x: hidden;
   position: relative;
   z-index: 2;
+
+  &::before {
+    content: "";
+    pointer-events: none;
+    position: absolute;
+    inset: 0;
+    background: var(
+      --fn-gradient-ambient,
+      radial-gradient(
+        640px 300px at 50% 6%,
+        rgba(79, 70, 229, 0.07),
+        rgba(14, 165, 233, 0.04) 45%,
+        transparent 72%
+      )
+    );
+    z-index: 0;
+  }
 }
 
 @keyframes promptCardIn {
@@ -26,6 +43,8 @@
 }
 
 .welcomeInner {
+  position: relative;
+  z-index: 1;
   display: flex;
   flex-direction: column;
   align-items: center;
@@ -81,10 +100,14 @@
   margin-bottom: -12px;
   cursor: pointer;
   background: transparent;
-  transition: transform 0.18s ease;
+  filter: drop-shadow(0 8px 18px rgba(37, 99, 235, 0.14));
+  transition:
+    transform 0.18s ease,
+    filter 0.18s ease;
 
   &:hover {
     transform: scale(1.04) translateY(-2px);
+    filter: drop-shadow(0 12px 24px rgba(79, 70, 229, 0.2));
   }
 
   &:active {
@@ -168,12 +191,16 @@
 .welcomeAgentMention {
   display: inline-block;
   margin-right: 0;
+  padding: 1px 9px;
+  border-radius: 999px;
   font-family: "Songti SC", "Noto Serif SC", "Source Han Serif SC", ui-serif,
     Georgia, serif;
-  font-size: 1.02em;
+  font-size: 1em;
   font-weight: 800;
   font-style: normal;
-  color: var(--fn-color-brand);
+  background: var(--fn-gradient-brand-soft, rgba(79, 70, 229, 0.08));
+  border: 1px solid color-mix(in srgb, var(--fn-color-brand) 20%, transparent);
+  color: var(--fn-text-brand, var(--fn-color-brand));
   letter-spacing: 0.01em;
 }
 
@@ -238,8 +265,13 @@
   animation: promptCardIn 0.35s ease both;
 
   &:hover {
-    border-color: var(--fn-color-brand);
-    box-shadow: 0 3px 12px rgba(0, 0, 0, 0.07);
+    border-color: color-mix(
+      in srgb,
+      var(--fn-color-brand) 48%,
+      var(--fn-border-primary)
+    );
+    box-shadow: 0 4px 16px -2px
+      var(--fn-color-brand-glow, rgba(79, 70, 229, 0.1));
     transform: translateY(-1px);
   }
 

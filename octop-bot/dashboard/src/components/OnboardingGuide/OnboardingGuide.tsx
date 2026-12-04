@@ -27,7 +27,7 @@ import cx from "classnames";
 import { preferencesApi } from "../../api/modules/preferences";
 import { useCurrentUser } from "../../hooks/useCurrentUser";
 import { useIsMobile } from "../../hooks/useIsMobile";
-import { navAllowed } from "../../utils/permissions";
+import { navAllowed, resolveLandingPath } from "../../utils/permissions";
 import { publicUrl } from "../../utils/publicUrl";
 import {
   buildOnboardingSteps,
@@ -126,7 +126,7 @@ export default function OnboardingGuide({
 
   // Open the step's page, then pulse its sidebar entry under the spotlight.
   useEffect(() => {
-    if (!touring) return;
+    if (!touring || !step) return;
     navigate(step.path);
     const el = isMobile ? null : navTarget(step);
     el?.setAttribute(ACTIVE_ATTR, "");
@@ -183,6 +183,8 @@ export default function OnboardingGuide({
     current: current + 1,
     total: steps.length,
   });
+
+  if (steps.length === 0) return null;
 
   return (
     <>
@@ -324,8 +326,14 @@ export default function OnboardingGuide({
           <h3 className={styles.heroTitle}>{t("onboarding.done.title")}</h3>
           <p className={styles.heroText}>{t("onboarding.done.body")}</p>
           <div className={cx(styles.introActions, styles.doneActions)}>
-            <Button type="primary" size="large" onClick={() => finish("/chat")}>
-              {t("onboarding.done.chat")}
+            <Button
+              type="primary"
+              size="large"
+              onClick={() => finish(resolveLandingPath(user, "/chat"))}
+            >
+              {navAllowed(user, "chat")
+                ? t("onboarding.done.chat")
+                : t("common.gotIt")}
             </Button>
             {navAllowed(user, "experts") && (
               <Button size="large" onClick={() => finish("/experts")}>

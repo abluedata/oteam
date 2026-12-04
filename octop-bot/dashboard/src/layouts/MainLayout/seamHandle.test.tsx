@@ -43,6 +43,7 @@ vi.mock("../../components/RequirePermission", () => ({
   default: ({ children }: { children: ReactNode }) => children,
 }));
 vi.mock("../../utils/permissions", () => ({
+  navAllowed: () => true,
   routeNeedsPermission: () => false,
 }));
 

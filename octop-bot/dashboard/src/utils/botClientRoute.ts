@@ -11,12 +11,12 @@ export function botGuideSeenKey(userId: number) {
 
 export function botClientDestination(path: string): string {
   if (
-    /^\/octop-bot(?:\/settings|\/cloud|\/guide|\/bots\/[^/?#\\]+(?:\/[^/?#\\]+)?|\/groups\/[^/?#\\]+)?\/?$/.test(
+    /^\/octop-bot(?:\/my-ai|\/experiences|\/settings|\/cloud|\/guide|\/bots\/[^/?#\\]+(?:\/[^/?#\\]+)?|\/groups\/[^/?#\\]+)?\/?$/i.test(
       path,
     )
   )
-    return path;
-  const chat = /^\/chat\/([^/?#\\]+)(?:\/([^/?#\\]+))?\/?$/.exec(path);
+    return path.replace(/\/+$/, "") || BOT_HOME;
+  const chat = /^\/chat\/([^/?#\\]+)(?:\/([^/?#\\]+))?\/?$/i.exec(path);
   if (chat)
     return BOT_HOME + "/bots/" + chat[1] + (chat[2] ? "/" + chat[2] : "");
   return BOT_HOME;

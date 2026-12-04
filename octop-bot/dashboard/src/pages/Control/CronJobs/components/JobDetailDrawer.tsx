@@ -12,6 +12,8 @@ import { useTranslation } from "react-i18next";
 import { useNavigate } from "react-router-dom";
 import { MessageSquare } from "lucide-react";
 import type { CronJobSpecOutput } from "../../../../api/types";
+import { useCurrentUser } from "../../../../hooks/useCurrentUser";
+import { userCan } from "../../../../utils/permissions";
 import { setPendingPrefillText } from "../../../Chat/hooks/chatStore";
 import {
   channelFromSessionKey,
@@ -45,6 +47,8 @@ export function JobDetailDrawer({
 }: JobDetailDrawerProps) {
   const { t } = useTranslation();
   const navigate = useNavigate();
+  const user = useCurrentUser();
+  const canChat = userCan(user, "chat");
 
   if (!job) return null;
 
@@ -76,6 +80,7 @@ export function JobDetailDrawer({
       : null;
 
   const handleGoToChat = () => {
+    if (!canChat) return;
     onClose();
     setPendingPrefillText(agentPrompt ?? "");
     navigate("/chat", { state: { prefillInput: agentPrompt ?? "" } });
@@ -100,7 +105,7 @@ export function JobDetailDrawer({
       width={520}
       destroyOnHidden
       footer={
-        agentPrompt ? (
+        agentPrompt && canChat ? (
           <div style={{ display: "flex", justifyContent: "flex-end" }}>
             <Button
               type="primary"

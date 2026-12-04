@@ -22,10 +22,13 @@ export const VALID_PALETTES: ThemePalette[] = [
   "slate",
 ];
 
-/** Curated palettes only — "custom" is handled separately via a hex value. */
-export const CURATED_PALETTES: ThemePalette[] = [...VALID_PALETTES];
+/** Curated palettes in picker order (Orbit Indigo default first) — "custom" is handled separately via a hex value. */
+export const CURATED_PALETTES: ThemePalette[] = [
+  "indigo",
+  ...VALID_PALETTES.filter((palette) => palette !== "indigo"),
+];
 
-export const DEFAULT_PALETTE: ThemePalette = "rose";
+export const DEFAULT_PALETTE: ThemePalette = "indigo";
 export const DEFAULT_CUSTOM_COLOR = "#4B74FA";
 
 /** True when the value is one of the curated palette keys (not "custom"/hex). */
@@ -415,6 +418,9 @@ export function customPaletteCssVars(hex: string, isDark: boolean): string {
 --fn-color-brand-light: rgba(${rgb}, 0.18);
 --fn-color-brand-shadow: rgba(${rgb}, 0.28);
 --fn-color-brand-glow: rgba(${rgb}, 0.1);
+--fn-gradient-brand: linear-gradient(135deg, ${onDark} 0%, ${solid} 65%, ${mixHex(solid, "#000000", 0.18)} 100%);
+--fn-gradient-brand-soft: linear-gradient(135deg, rgba(${rgbOnDark}, 0.12) 0%, rgba(${rgb}, 0.14) 55%, rgba(${rgbOnDark}, 0.1) 100%);
+--fn-gradient-ambient: radial-gradient(680px 340px at 50% 0%, rgba(${rgb}, 0.14), rgba(${rgbOnDark}, 0.06) 45%, transparent 72%);
 --fn-assistant-bubble-bg-gradient: linear-gradient(135deg, rgba(${rgbOnDark}, 0.12) 0%, rgba(255, 255, 255, 0.04) 50%, rgba(${rgbOnDark}, 0.08) 100%);
 --fn-assistant-bubble-border: rgba(${rgbOnDark}, 0.16);
 --fn-assistant-glow-color: ${rgbOnDark};
@@ -445,6 +451,9 @@ export function customPaletteCssVars(hex: string, isDark: boolean): string {
 --fn-color-brand-light: ${mixHex(solid, "#FFFFFF", 0.88)};
 --fn-color-brand-shadow: rgba(${rgb}, 0.15);
 --fn-color-brand-glow: rgba(${rgb}, 0.08);
+--fn-gradient-brand: linear-gradient(135deg, ${mixHex(solid, "#FFFFFF", 0.16)} 0%, ${solid} 60%, ${mixHex(solid, "#000000", 0.16)} 100%);
+--fn-gradient-brand-soft: linear-gradient(135deg, rgba(${rgb}, 0.07) 0%, rgba(${rgb}, 0.09) 55%, rgba(${rgb}, 0.06) 100%);
+--fn-gradient-ambient: radial-gradient(680px 340px at 50% 0%, rgba(${rgb}, 0.08), rgba(${rgb}, 0.04) 45%, transparent 72%);
 --fn-assistant-bubble-bg-gradient: linear-gradient(135deg, ${mixHex(
     solid,
     "#FFFFFF",

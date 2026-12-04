@@ -4,7 +4,8 @@ import { builtinNavGroupLabelKey } from "../../../layouts/sidebarNav";
 /**
  * Sidebar item → permission chips, in tab order.
  * One chip stays flat; several sit under that nav item.
- * Chat stays visible and is not a permission. Experts, tasks, and token usage are.
+ * Ungrouped directory-tree items (chat, team workspace spaces, experts, tasks,
+ * and token usage) are all individually configurable permissions.
  * `knowledge_settings` belongs with Knowledge, matching the page gate.
  */
 const NAV_PERMISSION_CHIPS: readonly {
@@ -14,7 +15,22 @@ const NAV_PERMISSION_CHIPS: readonly {
   /** Stay in the parent nav group as chips, beside siblings such as Channels. */
   inline?: boolean;
 }[] = [
-  { key: "chat", labelKey: "nav.chat", permissions: [] },
+  { key: "chat", labelKey: "nav.chat", permissions: ["chat"] },
+  {
+    key: "octop-bot",
+    labelKey: "nav.octopBotBoard",
+    permissions: ["octop_bot"],
+  },
+  {
+    key: "octop-bot-myai",
+    labelKey: "nav.octopBotMyAi",
+    permissions: ["octop_bot_myai"],
+  },
+  {
+    key: "octop-bot-exp",
+    labelKey: "nav.octopBotExp",
+    permissions: ["octop_bot_exp"],
+  },
   { key: "experts", labelKey: "nav.experts", permissions: ["experts"] },
   { key: "tasks", labelKey: "nav.tasks", permissions: ["tasks"] },
   {
@@ -132,7 +148,15 @@ const NAV_PERMISSION_CHIPS: readonly {
   },
 ];
 
-const DEFAULT_UNGROUPED = ["chat", "experts", "tasks", "token-usage"] as const;
+const DEFAULT_UNGROUPED = [
+  "chat",
+  "octop-bot",
+  "octop-bot-myai",
+  "octop-bot-exp",
+  "experts",
+  "tasks",
+  "token-usage",
+] as const;
 
 const DEFAULT_GROUPS: readonly { id: string; items: readonly string[] }[] = [
   {

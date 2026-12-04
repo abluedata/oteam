@@ -6,6 +6,8 @@ export interface EmbeddedMessageSlotMeta {
   role: string;
   content: string;
   msgPk?: number;
+  isError?: boolean;
+  isLatestAssistant?: boolean;
 }
 
 export const ChatRouteContext = createContext<{
@@ -20,7 +22,9 @@ export const ChatRouteContext = createContext<{
     working: boolean,
   ) => React.ReactNode;
   renderMessageBadge?: (msg: EmbeddedMessageSlotMeta) => React.ReactNode;
+  renderMessageActions?: (msg: EmbeddedMessageSlotMeta) => React.ReactNode;
   renderMessageFooter?: (msg: EmbeddedMessageSlotMeta) => React.ReactNode;
+  onOpenNewTask?: () => void;
 } | null>(null);
 
 export const useEmbeddedChat = () => useContext(ChatRouteContext);

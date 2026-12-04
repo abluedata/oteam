@@ -43,14 +43,18 @@ export default function WelcomeQuickCards({
               type="button"
               className={styles.quickCard}
               style={{ animationDelay: `${i * 40}ms` }}
-              onClick={() =>
+              onClick={() => {
+                if (card.onAction) {
+                  card.onAction();
+                  return;
+                }
                 onPromptClick(
                   card.expertName
                     ? withExpertMention(card.prompt, card.expertName)
                     : card.prompt,
                   { prefill: Boolean(card.expertName) },
-                )
-              }
+                );
+              }}
             >
               <div
                 className={styles.quickCardIcon}

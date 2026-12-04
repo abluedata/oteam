@@ -2,6 +2,10 @@ import { describe, expect, it } from "vitest";
 import { buildPermissionPickerGroups } from "./permissionPickerLayout";
 
 const CATALOG = [
+  "chat",
+  "octop_bot",
+  "octop_bot_myai",
+  "octop_bot_exp",
   "experts",
   "tasks",
   "token_usage",
@@ -99,8 +103,15 @@ describe("buildPermissionPickerGroups", () => {
         blocks: [
           {
             kind: "chips",
-            keys: ["chat", "experts", "tasks", "token_usage"],
-            fixed: ["chat"],
+            keys: [
+              "chat",
+              "octop_bot",
+              "octop_bot_myai",
+              "octop_bot_exp",
+              "experts",
+              "tasks",
+              "token_usage",
+            ],
           },
         ],
       },
@@ -264,8 +275,15 @@ describe("buildPermissionPickerGroups", () => {
     expect(groups[0]?.blocks).toEqual([
       {
         kind: "chips",
-        keys: ["chat", "experts", "tasks", "token_usage"],
-        fixed: ["chat"],
+        keys: [
+          "chat",
+          "octop_bot",
+          "octop_bot_myai",
+          "octop_bot_exp",
+          "experts",
+          "tasks",
+          "token_usage",
+        ],
       },
     ]);
     expect(groups[1]?.blocks).toEqual([{ kind: "chips", keys: ["channels"] }]);

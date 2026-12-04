@@ -115,7 +115,7 @@ export function ExperienceLibraryView({
 
   return (
     <section className={`${styles.widePane} ${styles.viewEnter}`}>
-      <div className={styles.colHeader}>
+      <div className={`${styles.colHeader} ${styles.detailHeader}`}>
         <div className={styles.colTitleGroup}>
           <div className={styles.colTitle}>
             团队要求 · 大家定下的要求和总结的经验
@@ -129,11 +129,11 @@ export function ExperienceLibraryView({
           style={{
             display: "flex",
             alignItems: "center",
-            gap: 8,
+            gap: 10,
             flexWrap: "wrap",
           }}
         >
-          <div className={styles.boardFilterPills}>
+          <div className={styles.boardSegmentedTrack}>
             {(
               [
                 ["all", `全部 (${totalCount})`],
@@ -144,15 +144,15 @@ export function ExperienceLibraryView({
               <button
                 key={key}
                 type="button"
-                className={`${styles.boardFilterPill} ${
-                  statusFilter === key ? styles.boardFilterPillActive : ""
+                className={`${styles.boardSegBtn} ${
+                  statusFilter === key ? styles.boardSegBtnActive : ""
                 }`}
                 onClick={() => onChangeFilter(key)}
               >
                 {statusFilter === key && (
                   <motion.span
                     layoutId="exp-filter-pill"
-                    className={styles.filterActiveBg}
+                    className={styles.boardSegActiveBg}
                     transition={{ type: "spring", stiffness: 520, damping: 38 }}
                   />
                 )}
@@ -249,23 +249,8 @@ export function ExperienceLibraryView({
                     {req.statement}
                   </div>
 
-                  <div
-                    style={{
-                      display: "flex",
-                      alignItems: "center",
-                      justifyContent: "space-between",
-                      paddingTop: 8,
-                      borderTop: "1px solid var(--border-subtle)",
-                      gap: 8,
-                    }}
-                  >
-                    <span
-                      style={{
-                        fontSize: 12,
-                        color: "var(--accent-purple)",
-                        fontWeight: 600,
-                      }}
-                    >
+                  <div className={styles.expCardFoot}>
+                    <span>
                       已有 {req.used_task_count ?? 0} 个任务自动按此执行
                     </span>
                     <div
@@ -381,23 +366,8 @@ export function ExperienceLibraryView({
                     {statement}
                   </div>
 
-                  <div
-                    style={{
-                      display: "flex",
-                      alignItems: "center",
-                      justifyContent: "space-between",
-                      paddingTop: 8,
-                      borderTop: "1px solid var(--border-subtle)",
-                      gap: 8,
-                    }}
-                  >
-                    <span
-                      style={{
-                        fontSize: 12,
-                        color: "var(--accent-purple)",
-                        fontWeight: 600,
-                      }}
-                    >
+                  <div className={styles.expCardFoot}>
+                    <span>
                       已有 {exp.used_task_count ?? 0} 个任务自动按此执行
                     </span>
                     <div

@@ -28,6 +28,7 @@ import {
 } from "../../utils/passwordPolicy";
 import { ensureLocaleBundle, refreshServerLabels } from "../../i18n";
 import { useTheme } from "../../context/ThemeContext";
+import { resolveLandingPath } from "../../utils/permissions";
 import styles from "./invite.module.less";
 
 const { Text, Title } = Typography;
@@ -123,8 +124,9 @@ export default function InvitePage() {
       await applyUserLocale(res.user.locale);
       void refreshServerLabels(res.user.locale);
       setStep(2);
+      const dest = resolveLandingPath(res.user, "/chat");
       window.setTimeout(() => {
-        navigate("/chat", { replace: true });
+        navigate(dest, { replace: true });
       }, 800);
     } catch (err) {
       message.error(apiErrorMessage(err, t("invite.createFailed"), t));

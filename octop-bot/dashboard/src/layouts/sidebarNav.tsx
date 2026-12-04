@@ -153,32 +153,39 @@ export function buildNavSections(
   user: OctopUser | null,
   opts?: { mobileEnabled?: boolean },
 ): NavSection[] {
-  const topItems: NavItem[] = [
-    {
+  const topItems: NavItem[] = [];
+  if (navAllowed(user, "chat")) {
+    topItems.push({
       key: "chat",
       path: "/chat",
       icon: <MessageSquareText size={iconSize} strokeWidth={iconStroke} />,
       labelKey: "nav.chat",
-    },
-    {
+    });
+  }
+  if (navAllowed(user, "octop-bot")) {
+    topItems.push({
       key: "octop-bot",
       path: "/octop-bot",
       icon: <LayoutGrid size={iconSize} strokeWidth={iconStroke} />,
       labelKey: "nav.octopBotBoard",
-    },
-    {
+    });
+  }
+  if (navAllowed(user, "octop-bot-myai")) {
+    topItems.push({
       key: "octop-bot-myai",
       path: "/octop-bot/my-ai",
       icon: <Sparkles size={iconSize} strokeWidth={iconStroke} />,
       labelKey: "nav.octopBotMyAi",
-    },
-    {
+    });
+  }
+  if (navAllowed(user, "octop-bot-exp")) {
+    topItems.push({
       key: "octop-bot-exp",
       path: "/octop-bot/experiences",
       icon: <Award size={iconSize} strokeWidth={iconStroke} />,
       labelKey: "nav.octopBotExp",
-    },
-  ];
+    });
+  }
   if (navAllowed(user, "experts")) {
     topItems.push({
       key: "experts",
@@ -203,7 +210,8 @@ export function buildNavSections(
       labelKey: "nav.tokenUsage",
     });
   }
-  const sections: NavSection[] = [{ items: topItems }];
+  const sections: NavSection[] =
+    topItems.length > 0 ? [{ items: topItems }] : [];
 
   const settingsItems: NavItem[] = [];
   if (navAllowed(user, "personalization")) {

@@ -4,29 +4,31 @@
   --font-num: "Inter", "Noto Sans SC", sans-serif;
 
   /* Background surfaces */
-  --bg-canvas: #fafbfd;
+  --bg-canvas: #f6f8fc;
   --bg-window: #ffffff;
-  --bg-sidebar: #f6f7f9;
+  --bg-sidebar: #f8fafd;
   --bg-subtle: #f3f4f6;
   --bg-bubble-ai: #f3f5f8;
   --bg-bubble-human: #ebf7ee;
-  --bg-accent-soft: #ebf4ff;
-  --bg-purple-soft: #efeaff;
+  --bg-accent-soft: #eef2ff;
+  --bg-purple-soft: #f5f3ff;
   --bg-amber-soft: #fff6e5;
   --bg-red-soft: #fef2f2;
 
   /* Typography */
-  --text-primary: #181a1f;
-  --text-secondary: #5f6672;
-  --text-tertiary: #8e95a2;
+  --text-primary: #0f172a;
+  --text-secondary: #475569;
+  --text-tertiary: #5b6678;
   --text-inverse: #ffffff;
 
   /* Semantic accents */
-  --accent-blue: #2563eb;
-  --accent-purple: #6349eb;
-  --accent-green: #15803d;
+  --accent-blue: #4f46e5;
+  --accent-purple: #7c3aed;
+  --accent-sky: #0284c7;
+  --accent-green: #059669;
   --accent-amber: #d97706;
   --accent-red: #e11d48;
+  --gradient-orbit: linear-gradient(135deg, #0ea5e9 0%, #2563eb 38%, #4f46e5 72%, #7c3aed 100%);
 
   /* Borders */
   --border-default: #e6e9ef;

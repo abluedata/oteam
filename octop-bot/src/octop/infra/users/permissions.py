@@ -5,7 +5,7 @@ key grants access to that module's management page and write/configure actions.
 Read access and agent use in chat are never gated. ``admin`` bypasses all.
 
 Categories mirror dashboard nav groups: ``settings`` / ``control`` / ``admin``.
-``nav`` is the ungrouped pages that can be granted (chat stays ungated).
+``nav`` is the ungrouped directory-tree pages that can be granted.
 Admin keys may also carry a ``page`` so the picker can group by page / tab.
 """
 
@@ -54,7 +54,11 @@ def _p(
 
 
 PERMISSIONS: dict[str, PermissionDef] = {
-    # Ungrouped pages. Default-on for new users. Chat is not a permission.
+    # Ungrouped directory-tree pages. Default-on for new users; each can be unchecked.
+    "chat": _p("chat", "nav", "对话", "Conversation"),
+    "octop_bot": _p("octop_bot", "nav", "团队任务", "Team Tasks"),
+    "octop_bot_myai": _p("octop_bot_myai", "nav", "我的 AI", "My AI"),
+    "octop_bot_exp": _p("octop_bot_exp", "nav", "团队要求", "Team Rules"),
     "experts": _p("experts", "nav", "专家", "Experts"),
     "tasks": _p("tasks", "nav", "自动化", "Automation"),
     "token_usage": _p("token_usage", "nav", "Token 统计", "Token usage"),

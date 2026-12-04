@@ -4,11 +4,44 @@
   display: flex;
   align-items: center;
   justify-content: center;
-  background: var(--fn-bg-layout);
+  background-color: var(--fn-bg-layout);
+  background-image: radial-gradient(
+      720px 400px at 16% 10%,
+      rgba(14, 165, 233, 0.08),
+      transparent 68%
+    ),
+    radial-gradient(
+      680px 440px at 50% 0%,
+      rgba(79, 70, 229, 0.1),
+      transparent 70%
+    ),
+    radial-gradient(
+      640px 400px at 85% 16%,
+      rgba(124, 58, 237, 0.07),
+      transparent 68%
+    );
   padding: max(24px, env(safe-area-inset-top, 0px))
     max(16px, env(safe-area-inset-right, 0px))
     max(24px, env(safe-area-inset-bottom, 0px))
     max(16px, env(safe-area-inset-left, 0px));
+}
+
+:global(html[data-theme="dark"]) .wizardShell {
+  background-image: radial-gradient(
+      720px 400px at 16% 10%,
+      rgba(14, 165, 233, 0.11),
+      transparent 68%
+    ),
+    radial-gradient(
+      680px 440px at 50% 0%,
+      rgba(79, 70, 229, 0.12),
+      transparent 70%
+    ),
+    radial-gradient(
+      640px 400px at 85% 16%,
+      rgba(124, 58, 237, 0.1),
+      transparent 68%
+    );
 }
 
 .wizardCard {
@@ -20,9 +53,22 @@
   display: flex;
   flex-direction: column;
   background: var(--fn-bg-elevated);
-  border-radius: 16px;
-  box-shadow: 0 8px 32px rgba(0, 0, 0, 0.1);
-  border: 1px solid var(--fn-border-primary);
+  border-radius: 18px;
+  box-shadow:
+    0 16px 40px -10px rgba(37, 99, 235, 0.1),
+    0 4px 16px rgba(15, 23, 42, 0.05);
+  border: 1px solid
+    color-mix(
+      in srgb,
+      var(--fn-color-brand, #4f46e5) 16%,
+      var(--fn-border-primary)
+    );
+}
+
+:global(html[data-theme="dark"]) .wizardCard {
+  box-shadow:
+    0 20px 48px -12px rgba(2, 6, 23, 0.55),
+    0 0 0 1px rgba(99, 102, 241, 0.14);
 }
 
 .wizardCardNarrow {
@@ -275,21 +321,21 @@
     box-shadow 0.15s ease;
 
   &:hover {
-    border-color: var(--fn-color-brand, #635bff);
+    border-color: var(--fn-color-brand, #4f46e5);
     background: var(--fn-bg-hover);
     box-shadow: 0 2px 8px rgba(0, 0, 0, 0.04);
   }
 }
 
 .wizardPresetCardActive {
-  border-color: var(--fn-color-brand, #635bff);
+  border-color: var(--fn-color-brand, #4f46e5);
   background: color-mix(
     in srgb,
-    var(--fn-color-brand, #635bff) 8%,
+    var(--fn-color-brand, #4f46e5) 8%,
     transparent
   );
   box-shadow: 0 0 0 1px
-    color-mix(in srgb, var(--fn-color-brand, #635bff) 25%, transparent);
+    color-mix(in srgb, var(--fn-color-brand, #4f46e5) 25%, transparent);
 }
 
 .wizardPresetLogo {
@@ -360,20 +406,20 @@
       box-shadow 0.15s ease;
 
     &:hover {
-      border-color: var(--fn-color-brand, #635bff);
+      border-color: var(--fn-color-brand, #4f46e5);
       background: var(--fn-bg-hover);
     }
   }
 
   &:global(.ant-checkbox-wrapper-checked) {
-    border-color: var(--fn-color-brand, #635bff);
+    border-color: var(--fn-color-brand, #4f46e5);
     background: color-mix(
       in srgb,
-      var(--fn-color-brand, #635bff) 8%,
+      var(--fn-color-brand, #4f46e5) 8%,
       transparent
     );
     box-shadow: 0 0 0 1px
-      color-mix(in srgb, var(--fn-color-brand, #635bff) 20%, transparent);
+      color-mix(in srgb, var(--fn-color-brand, #4f46e5) 20%, transparent);
   }
 
   :global(.ant-checkbox) {

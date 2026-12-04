@@ -6,7 +6,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 const { patchMock, userRef } = vi.hoisted(() => ({
   patchMock: vi.fn(),
   userRef: {
-    current: { role: "user", permissions: ["knowledge_bases"] } as {
+    current: { role: "user", permissions: ["chat", "knowledge_bases"] } as {
       role: string;
       permissions: string[];
     },
@@ -49,7 +49,7 @@ describe("OnboardingGuide", () => {
   beforeEach(() => {
     patchMock.mockReset();
     patchMock.mockResolvedValue({});
-    userRef.current = { role: "user", permissions: ["knowledge_bases"] };
+    userRef.current = { role: "user", permissions: ["chat", "knowledge_bases"] };
   });
 
   it("introduces only the pages the user can open", () => {

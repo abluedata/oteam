@@ -2,6 +2,7 @@ import {
   loginDestination,
   sanitizeInternalRedirect,
 } from "../../utils/botClientRoute";
+import { resolveLandingPath } from "../../utils/permissions";
 import { useEffect, useRef, useState } from "react";
 import { Button, Result, Spin } from "antd";
 import { message } from "@/utils/antdMessage";
@@ -74,7 +75,10 @@ export default function OidcComplete() {
     void authApi
       .exchangeOidcCode(code)
       .then(async (res) => {
-        const dest = loginDestination(safeRedirect(redirect));
+        const dest = resolveLandingPath(
+          res.user,
+          loginDestination(safeRedirect(redirect)),
+        );
         if (bind) {
           // Account-link popups: opener already holds the session — do not
           // overwrite its storage from the popup's empty sessionStorage.

@@ -65,6 +65,7 @@ from octop.infra.db.repos.secrets import SecretRepo  # noqa: E402
 from octop.infra.db.services import RepoBundle  # noqa: E402
 from octop.infra.server import OctopServer  # noqa: E402
 from octop.infra.users.identity import User  # noqa: E402
+from octop.infra.users.permissions import BASELINE_PERMISSIONS  # noqa: E402
 
 FORBIDDEN_UI_TERMS = [
     "已熔断",
@@ -93,7 +94,7 @@ def _make_user(uid: int, username: str, display_name: str, role: str = "user") -
         username=username,
         role=role,
         display_name=display_name,
-        permissions=frozenset(),
+        permissions=frozenset(BASELINE_PERMISSIONS),
         locale="zh-CN",
     )
 

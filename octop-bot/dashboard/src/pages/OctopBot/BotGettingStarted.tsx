@@ -17,6 +17,10 @@ import {
   botGuideSeenKey,
 } from "../../utils/botClientRoute";
 import { useCurrentUser } from "../../hooks/useCurrentUser";
+import {
+  canAccessPath,
+  firstAccessibleBotSpacePath,
+} from "../../utils/permissions";
 import { BotCharacter, octopCharacter } from "./BotCharacter";
 import LynxceRegistration from "./LynxceRegistration";
 import styles from "./BotGettingStarted.module.less";
@@ -34,7 +38,14 @@ export default function BotGettingStarted() {
   );
   const [prompt, setPrompt] = useState<(typeof prompts)[number]>("team");
   const title = useRef<HTMLHeadingElement>(null);
-  const returnTo = botClientDestination(location.state?.returnTo ?? BOT_HOME);
+  const rawReturnTo = botClientDestination(location.state?.returnTo ?? BOT_HOME);
+  const hasPermissionShape = Boolean(
+    user && (user.role || Array.isArray(user.permissions)),
+  );
+  const returnTo =
+    !hasPermissionShape || canAccessPath(user, rawReturnTo)
+      ? rawReturnTo
+      : firstAccessibleBotSpacePath(user) ?? BOT_HOME;
   const draft = t(`botClient.${prompt}Prompt`);
   useEffect(() => title.current?.focus(), [step]);
   const configure = () =>
@@ -43,7 +54,11 @@ export default function BotGettingStarted() {
     });
   const finish = (withDraft: boolean) => {
     if (user) localStorage.setItem(botGuideSeenKey(user.id), "1");
-    navigate(withDraft ? BOT_HOME : returnTo, {
+    const draftTarget =
+      !hasPermissionShape || canAccessPath(user, BOT_HOME)
+        ? BOT_HOME
+        : firstAccessibleBotSpacePath(user) ?? returnTo;
+    navigate(withDraft ? draftTarget : returnTo, {
       replace: true,
       state: withDraft ? { prefillInput: draft } : null,
     });

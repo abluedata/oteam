@@ -2,9 +2,13 @@ import { describe, expect, it } from "vitest";
 import {
   ADVANCED_TAB_PERMISSIONS,
   canAccessPath,
+  firstAccessibleBotSpacePath,
+  firstAccessibleNavPath,
   NAV_PERMISSIONS,
   pathPermissionKeys,
   PERM,
+  resolveLandingPath,
+  routeNeedsPermission,
 } from "../utils/permissions";
 import { isWorkbenchPath, resolveSelectedKey, routeConfigs } from "./index";
 
@@ -61,9 +65,9 @@ describe("pathPermissionKeys", () => {
     expect(NAV_PERMISSIONS.models).toEqual(PERM.modelsPage);
   });
 
-  it("does not gate common pages", () => {
-    expect(pathPermissionKeys("/chat")).toBeNull();
+  it("keeps redirect-only aliases open so target routes enforce permissions", () => {
     expect(pathPermissionKeys("/personalization/acp")).toBeNull();
+    expect(pathPermissionKeys("/octop-bot/settings")).toBeNull();
   });
 
   it("gates cloud collab behind the bridge permission", () => {
@@ -71,14 +75,70 @@ describe("pathPermissionKeys", () => {
     expect(pathPermissionKeys("/bridge/settings")).toEqual(["bridge"]);
   });
 
-  it("gates ungrouped pages except chat", () => {
+  it("gates chat and team workspace directory-tree pages individually", () => {
+    expect(pathPermissionKeys("/chat")).toEqual([...PERM.chat]);
+    expect(pathPermissionKeys("/chat/agent-1/thread-2")).toEqual([
+      ...PERM.chat,
+    ]);
+    expect(pathPermissionKeys("/sessions")).toEqual([...PERM.chat]);
+    expect(pathPermissionKeys("/octop-bot")).toEqual([...PERM.octopBot]);
+    expect(pathPermissionKeys("/octop-bot/groups/g1")).toEqual([
+      ...PERM.octopBotGroups,
+    ]);
+    expect(pathPermissionKeys("/OCTOP-BOT/MY-AI/")).toEqual([
+      ...PERM.octopBotMyAi,
+    ]);
+    expect(pathPermissionKeys("/CHAT/")).toEqual([...PERM.chat]);
+    expect(pathPermissionKeys("/octop-bot/my-ai")).toEqual([
+      ...PERM.octopBotMyAi,
+    ]);
+    expect(pathPermissionKeys("/octop-bot/bots/agent-1")).toEqual([
+      ...PERM.octopBotMyAi,
+    ]);
+    expect(pathPermissionKeys("/octop-bot/experiences")).toEqual([
+      ...PERM.octopBotExp,
+    ]);
     expect(pathPermissionKeys("/experts")).toEqual([...PERM.experts]);
     expect(pathPermissionKeys("/tasks")).toEqual([...PERM.tasks]);
     expect(pathPermissionKeys("/token-usage")).toEqual([...PERM.tokenUsage]);
-    const user = { role: "user", permissions: ["experts"] };
-    expect(canAccessPath(user, "/experts")).toBe(true);
-    expect(canAccessPath(user, "/tasks")).toBe(false);
-    expect(canAccessPath(user, "/chat")).toBe(true);
+    expect(routeNeedsPermission("/chat")).toBe(true);
+    expect(routeNeedsPermission("/chat/:agentId/:threadId")).toBe(true);
+    expect(routeNeedsPermission("/octop-bot")).toBe(true);
+    expect(routeNeedsPermission("/octop-bot/my-ai")).toBe(true);
+    expect(routeNeedsPermission("/octop-bot/experiences")).toBe(true);
+    expect(routeNeedsPermission("/octop-bot/bots/:agentId/:threadId?")).toBe(
+      true,
+    );
+
+    const teamOnlyUser = { role: "user", permissions: ["octop_bot"] };
+    expect(canAccessPath(teamOnlyUser, "/octop-bot")).toBe(true);
+    expect(canAccessPath(teamOnlyUser, "/chat")).toBe(false);
+    expect(canAccessPath(teamOnlyUser, "/octop-bot/my-ai")).toBe(false);
+    expect(canAccessPath(teamOnlyUser, "/octop-bot/experiences")).toBe(false);
+    expect(firstAccessibleNavPath(teamOnlyUser)).toBe("/octop-bot");
+    expect(resolveLandingPath(teamOnlyUser, "/chat")).toBe("/octop-bot");
+
+    const mobileAndUsersHolder = {
+      role: "user",
+      permissions: ["mobile", "users"],
+    };
+    expect(firstAccessibleNavPath(mobileAndUsersHolder)).toBe("/admin/users");
+    expect(
+      firstAccessibleNavPath(mobileAndUsersHolder, { mobileEnabled: true }),
+    ).toBe("/remote-desktop/phone");
+    expect(firstAccessibleBotSpacePath(mobileAndUsersHolder)).toBeNull();
+    expect(
+      firstAccessibleBotSpacePath({
+        role: "user",
+        permissions: ["octop_bot_exp"],
+      }),
+    ).toBe("/octop-bot/experiences");
+    expect(
+      firstAccessibleBotSpacePath({
+        role: "user",
+        permissions: ["octop_bot_myai", "octop_bot_exp"],
+      }),
+    ).toBe("/octop-bot/my-ai");
   });
 
   it("gates settings modules", () => {

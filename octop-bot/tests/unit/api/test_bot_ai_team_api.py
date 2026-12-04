@@ -6,7 +6,7 @@ import io
 import json
 import pathlib
 import tempfile
-from collections.abc import Iterator
+from collections.abc import Iterable, Iterator
 from types import SimpleNamespace
 
 import pytest
@@ -20,15 +20,23 @@ from octop.infra.bot_groups import ai_team
 from octop.infra.db.migrate import run_migrations
 from octop.infra.db.pool import SqlitePool
 from octop.infra.users.identity import User
+from octop.infra.users.permissions import BASELINE_PERMISSIONS
 
 
-def _make_user(uid: int, username: str, role: str = "user") -> User:
+def _make_user(
+    uid: int,
+    username: str,
+    role: str = "user",
+    permissions: Iterable[str] | None = None,
+) -> User:
     return User(
         id=uid,
         username=username,
         role=role,
         display_name=username,
-        permissions=frozenset(),
+        permissions=frozenset(
+            BASELINE_PERMISSIONS if permissions is None else permissions
+        ),
         locale="zh-CN",
     )
 
@@ -522,3 +530,68 @@ def test_sse_stream_stops_after_team_membership_revoked(
 
     events = asyncio.run(_run_sse_revocation())
     assert [e["type"] for e in events] == ["snapshot"]
+
+
+def test_ai_team_write_routes_enforce_space_permissions(
+    ai_team_api_env: tuple[TestClient, dict, SqlitePool],
+) -> None:
+    client, ctx, _ = ai_team_api_env
+    member: User = ctx["member"]
+    myai_only = _make_user(
+        member.id,
+        member.username,
+        "user",
+        permissions=("octop_bot_myai",),
+    )
+    ctx["state"]["current"] = myai_only
+
+    ov_resp = client.get("/api/octop-bot/ai-team/overview")
+    assert ov_resp.status_code == 200
+    ov_data = ov_resp.json()
+    assert ov_data["tasks"] == []
+    assert ov_data["group"] is None
+    assert ov_data["team_experiences"] == []
+    assert client.get("/api/octop-bot/ai-team/tasks").status_code == 403
+    assert client.get("/api/octop-bot/ai-team/experiences").status_code == 403
+    assert client.get("/api/octop-bot/ai-team/requirements").status_code == 403
+    assert (
+        client.post(
+            "/api/octop-bot/ai-team/my-ai/promote-rule",
+            json={"title": "越权要求", "statement": "无团队要求权限不应沉淀"},
+        ).status_code
+        == 403
+    )
+
+    no_ai_team = _make_user(
+        member.id,
+        member.username,
+        "user",
+        permissions=("chat", "experts"),
+    )
+    ctx["state"]["current"] = no_ai_team
+    assert client.get("/api/octop-bot/ai-team/overview").status_code == 403
+    assert client.get("/api/octop-bot/ai-team/my-ai/threads").status_code == 403
+
+    ctx["state"]["current"] = myai_only
+    assert (
+        client.post(
+            "/api/octop-bot/ai-team/my-ai/threads",
+            json={"title": "个人草稿", "project_id": "default", "visibility": "private"},
+        ).status_code
+        == 200
+    )
+    assert (
+        client.post(
+            "/api/octop-bot/ai-team/tasks",
+            json={"name": "越权任务", "goal": "无团队任务权限不应创建成功"},
+        ).status_code
+        == 403
+    )
+    assert (
+        client.post(
+            "/api/octop-bot/ai-team/experiences",
+            json={"title": "越权经验", "statement": "无团队要求权限不应写入"},
+        ).status_code
+        == 403
+    )
+

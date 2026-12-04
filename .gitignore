@@ -1,5 +1,6 @@
 # Local backups & runtime data
 _backup/
+wait-remove/
 .octop_runtime/
 .octop-data/
 

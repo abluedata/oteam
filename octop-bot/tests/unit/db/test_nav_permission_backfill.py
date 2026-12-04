@@ -6,9 +6,12 @@ import json
 from pathlib import Path
 
 from octop.infra.db.migrate import (
+    _AI_TEAM_NAV_PERMISSIONS,
+    _AI_TEAM_NAV_PERMISSIONS_FLAG,
     _NAV_PAGE_PERMISSIONS_FLAG,
     _PERSONALIZATION_TAB_PERMISSIONS,
     _PERSONALIZATION_TAB_PERMISSIONS_FLAG,
+    _grant_ai_team_nav_permissions,
     _grant_default_nav_permissions,
     _grant_personalization_tab_permissions,
     run_migrations,
@@ -136,3 +139,64 @@ def test_personalization_tab_permissions_are_granted_once(tmp_path: Path) -> Non
         ("ada",),
     )
     assert ada_again == ["channels"]
+
+
+def test_ai_team_and_chat_nav_permissions_are_granted_once(tmp_path: Path) -> None:
+    pool = SqlitePool(tmp_path / "octop.db")
+    run_migrations(pool)
+    with pool.transaction() as conn:
+        conn.execute(
+            "DELETE FROM settings WHERE key = ?",
+            (_AI_TEAM_NAV_PERMISSIONS_FLAG,),
+        )
+        conn.execute(
+            "INSERT INTO users(username, password_hash, role, created_at, permissions) "
+            "VALUES (?, ?, 'user', 0, ?)",
+            ("ada", "x", json.dumps(["experts"])),
+        )
+        conn.execute(
+            "INSERT INTO users(username, password_hash, role, created_at, permissions) "
+            "VALUES (?, ?, 'admin', 0, ?)",
+            ("root", "x", "[]"),
+        )
+        conn.execute(
+            "INSERT INTO user_role("
+            "user_role_id, user_role_name, permissions, policies, created_at, updated_at"
+            ") VALUES ('c_team', 'TeamOnly', ?, '[]', 0, 0)",
+            (json.dumps(["experts"]),),
+        )
+
+    _grant_ai_team_nav_permissions(pool)
+
+    ada = _perms(
+        pool,
+        "SELECT permissions FROM users WHERE username = ?",
+        ("ada",),
+    )
+    assert ada == ["experts", *_AI_TEAM_NAV_PERMISSIONS]
+    root = _perms(
+        pool,
+        "SELECT permissions FROM users WHERE username = ?",
+        ("root",),
+    )
+    assert root == []
+    role_perms = _perms(
+        pool,
+        "SELECT permissions FROM user_role WHERE user_role_id = ?",
+        ("c_team",),
+    )
+    for key in _AI_TEAM_NAV_PERMISSIONS:
+        assert key in role_perms
+
+    with pool.transaction() as conn:
+        conn.execute(
+            "UPDATE users SET permissions = ? WHERE username = ?",
+            (json.dumps(["octop_bot"]), "ada"),
+        )
+    _grant_ai_team_nav_permissions(pool)
+    ada_after = _perms(
+        pool,
+        "SELECT permissions FROM users WHERE username = ?",
+        ("ada",),
+    )
+    assert ada_after == ["octop_bot"]

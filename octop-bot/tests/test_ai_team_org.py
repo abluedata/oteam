@@ -888,3 +888,44 @@ def test_http_sse_and_json_with_sse_header(workspace, monkeypatch):
     monkeypatch.setattr("urllib.request.urlopen", lambda *a, **kw: response)
     result = ai_team.call_llm_chat_detailed(pool, [], on_delta=seen.append)
     assert result.text == "C" and seen == ["A", "B", "C"]
+
+
+def test_extract_task_attachment_text_supports_docx_xlsx_gbk_and_rejects_empty():
+    from docx import Document
+    from openpyxl import Workbook
+
+    from octop.infra.bot_groups.ai_team_domain import extract_task_attachment_text
+
+    doc = Document()
+    doc.add_paragraph("采购招标技术要求：支持私有化部署")
+    docx_buf = io.BytesIO()
+    doc.save(docx_buf)
+    parsed_docx = extract_task_attachment_text("技术要求.docx", docx_buf.getvalue())
+    assert parsed_docx["name"] == "技术要求.docx"
+    assert "支持私有化部署" in parsed_docx["content"]
+    assert parsed_docx["truncated"] is False
+
+    wb = Workbook()
+    ws = wb.active
+    ws.append(["模块", "预算(万)"])
+    for idx in range(25):
+        ws.append([f"智能审核模块-{idx}", 120 + idx])
+    xlsx_buf = io.BytesIO()
+    wb.save(xlsx_buf)
+    parsed_xlsx = extract_task_attachment_text(
+        "预算明细.xlsx", xlsx_buf.getvalue(), max_chars=80
+    )
+    assert "智能审核模块-0" in parsed_xlsx["content"]
+    assert parsed_xlsx["truncated"] is True
+    assert parsed_xlsx["char_count"] <= 80
+
+    gbk_bytes = "客户访谈纪要：需要保留审计日志".encode("gb18030")
+    parsed_gbk = extract_task_attachment_text("访谈纪要.txt", gbk_bytes)
+    assert "需要保留审计日志" in parsed_gbk["content"]
+
+    with pytest.raises(ValueError, match="内容为空"):
+        extract_task_attachment_text("empty.md", b"")
+
+    with pytest.raises(ValueError, match="is empty"):
+        extract_task_attachment_text("empty.md", b"", locale="en")
+

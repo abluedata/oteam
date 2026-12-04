@@ -239,11 +239,11 @@ export default function SlideCaptcha({
             verified
               ? "var(--fn-success-border, #86d3a9)"
               : focused
-              ? "var(--fn-primary, #e85d75)"
+              ? "var(--fn-color-brand, #4f46e5)"
               : "var(--fn-border-primary)"
           }`,
           boxShadow: focused
-            ? "0 0 0 3px var(--fn-primary-bg, rgba(232, 93, 117, 0.24))"
+            ? "0 0 0 3px var(--fn-color-brand-glow, rgba(79, 70, 229, 0.2))"
             : undefined,
           outline: "none",
           overflow: "hidden",
@@ -291,7 +291,7 @@ export default function SlideCaptcha({
               top: 0,
               bottom: 0,
               width: fillWidth,
-              background: "var(--fn-primary-bg, rgba(22, 119, 255, 0.12))",
+              background: "var(--fn-color-brand-bg, rgba(79, 70, 229, 0.12))",
               pointerEvents: "none",
             }}
           />
@@ -326,17 +326,17 @@ export default function SlideCaptcha({
               verified
                 ? "transparent"
                 : focused
-                ? "var(--fn-primary, #e85d75)"
+                ? "var(--fn-color-brand, #4f46e5)"
                 : "var(--fn-border-primary)"
             }`,
             boxShadow: focused
-              ? "0 0 0 2px var(--fn-primary-bg, rgba(232, 93, 117, 0.22))"
+              ? "0 0 0 2px var(--fn-color-brand-glow, rgba(79, 70, 229, 0.2))"
               : "0 1px 4px rgba(0,0,0,0.12)",
             cursor: verified ? "default" : dragging ? "grabbing" : "grab",
             color: verified
               ? "#fff"
               : focused
-              ? "var(--fn-primary, #e85d75)"
+              ? "var(--fn-color-brand, #4f46e5)"
               : "var(--fn-text-secondary)",
           }}
         >

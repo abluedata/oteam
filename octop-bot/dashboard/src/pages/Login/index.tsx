@@ -1,4 +1,11 @@
-import { loginDestination } from "../../utils/botClientRoute";
+import {
+  loginDestination,
+  sanitizeInternalRedirect,
+} from "../../utils/botClientRoute";
+import {
+  resolveLandingPath,
+  type PermissionHolder,
+} from "../../utils/permissions";
 import {
   useState,
   useEffect,
@@ -284,12 +291,23 @@ export default function LoginPage() {
         }
         return;
       }
+      const popupDest = sanitizeInternalRedirect(event.data.redirect, "/chat");
+      const rawDest = loginDestination(popupDest);
       if (event.data.access_token) {
         setAuthToken(event.data.access_token, event.data.remember ?? true);
+        if (rawDest !== popupDest) {
+          void authApi
+            .me()
+            .then((me) => {
+              navigate(resolveLandingPath(me, rawDest), { replace: true });
+            })
+            .catch(() => {
+              navigate(popupDest, { replace: true });
+            });
+          return;
+        }
       }
-      navigate(loginDestination(event.data.redirect || "/chat"), {
-        replace: true,
-      });
+      navigate(popupDest, { replace: true });
     };
     window.addEventListener("message", onMessage);
     return () => window.removeEventListener("message", onMessage);
@@ -301,14 +319,19 @@ export default function LoginPage() {
   };
 
   const finishLogin = useCallback(
-    async (accessToken: string, locale: string | null | undefined) => {
+    async (
+      accessToken: string,
+      locale: string | null | undefined,
+      user?: PermissionHolder | null,
+    ) => {
       conditionalAbortRef.current?.abort();
       setAuthToken(accessToken, remember);
       setMfaChallenge(null);
       setMfaCode("");
       const applied = await applyUserLocale(locale);
       void refreshServerLabels(applied);
-      navigate(loginDestination(), { replace: true });
+      const dest = loginDestination();
+      navigate(user ? resolveLandingPath(user, dest) : dest, { replace: true });
     },
     [navigate, remember],
   );
@@ -335,7 +358,7 @@ export default function LoginPage() {
         if (cancelled || ac.signal.aborted) return;
         setLoading(true);
         const res = await authApi.passkeyLoginVerify(credential);
-        await finishLogin(res.access_token, res.user.locale);
+        await finishLogin(res.access_token, res.user.locale, res.user);
       } catch (err) {
         if (cancelled || ac.signal.aborted || isWebAuthnAbortError(err)) {
           return;
@@ -447,7 +470,7 @@ export default function LoginPage() {
         setPassword("");
         return;
       }
-      await finishLogin(res.access_token, res.user.locale);
+      await finishLogin(res.access_token, res.user.locale, res.user);
     } catch (err) {
       message.error(apiErrorMessage(err, t("login.failed"), t));
       resetCaptcha();
@@ -466,7 +489,7 @@ export default function LoginPage() {
         method,
         code: mfaCode.trim(),
       });
-      await finishLogin(res.access_token, res.user.locale);
+      await finishLogin(res.access_token, res.user.locale, res.user);
     } catch (err) {
       message.error(apiErrorMessage(err, t("login.mfaFailed"), t));
     } finally {
@@ -493,7 +516,7 @@ export default function LoginPage() {
         method: "webauthn",
         credential,
       });
-      await finishLogin(res.access_token, res.user.locale);
+      await finishLogin(res.access_token, res.user.locale, res.user);
     } catch (err) {
       message.error(
         webauthnErrorMessage(err, t) ??
@@ -520,7 +543,7 @@ export default function LoginPage() {
       const options = await authApi.passkeyLoginOptions();
       const credential = await webauthnGet(options);
       const res = await authApi.passkeyLoginVerify(credential);
-      await finishLogin(res.access_token, res.user.locale);
+      await finishLogin(res.access_token, res.user.locale, res.user);
     } catch (err) {
       if (isWebAuthnAbortError(err)) return;
       message.error(
@@ -536,14 +559,32 @@ export default function LoginPage() {
     return null;
   }
 
+  const pageShellStyle = {
+    minHeight: "100dvh",
+    boxSizing: "border-box" as const,
+    display: "flex",
+    alignItems: "center",
+    justifyContent: "center",
+    padding:
+      "max(24px, env(safe-area-inset-top, 0px)) max(16px, env(safe-area-inset-right, 0px)) max(24px, env(safe-area-inset-bottom, 0px)) max(16px, env(safe-area-inset-left, 0px))",
+    backgroundColor: "var(--fn-bg-layout)",
+    backgroundImage: isDark
+      ? "radial-gradient(680px 380px at 18% 12%, rgba(14, 165, 233, 0.11), transparent 68%), radial-gradient(640px 420px at 50% 0%, rgba(79, 70, 229, 0.12), transparent 70%), radial-gradient(620px 380px at 84% 18%, rgba(124, 58, 237, 0.10), transparent 68%)"
+      : "radial-gradient(680px 380px at 18% 12%, rgba(14, 165, 233, 0.08), transparent 68%), radial-gradient(640px 420px at 50% 0%, rgba(79, 70, 229, 0.10), transparent 70%), radial-gradient(620px 380px at 84% 18%, rgba(124, 58, 237, 0.07), transparent 68%)",
+    transition: "background-color var(--fn-transition)",
+  };
+
   const cardStyle = {
     width: "100%",
     maxWidth: 360,
     padding: "48px 32px 40px",
     background: "var(--fn-bg-elevated)",
-    borderRadius: 16,
-    boxShadow: "0 8px 32px rgba(0,0,0,0.08)",
-    border: "1px solid var(--fn-border-primary)",
+    borderRadius: 18,
+    boxShadow: isDark
+      ? "0 20px 48px -12px rgba(2, 6, 23, 0.55), 0 0 0 1px rgba(99, 102, 241, 0.14)"
+      : "0 16px 40px -10px rgba(37, 99, 235, 0.10), 0 4px 16px rgba(15, 23, 42, 0.05)",
+    border:
+      "1px solid color-mix(in srgb, var(--fn-color-brand, #4f46e5) 16%, var(--fn-border-primary))",
     display: "flex",
     flexDirection: "column" as const,
     alignItems: "center",
@@ -585,19 +626,7 @@ export default function LoginPage() {
         : t("login.mfaTotpPlaceholder");
 
     return (
-      <div
-        style={{
-          minHeight: "100dvh",
-          boxSizing: "border-box",
-          display: "flex",
-          alignItems: "center",
-          justifyContent: "center",
-          padding:
-            "max(24px, env(safe-area-inset-top, 0px)) max(16px, env(safe-area-inset-right, 0px)) max(24px, env(safe-area-inset-bottom, 0px)) max(16px, env(safe-area-inset-left, 0px))",
-          background: "var(--fn-bg-layout)",
-          transition: "background var(--fn-transition)",
-        }}
-      >
+      <div style={pageShellStyle}>
         <div style={cardStyle}>
           {logo}
           <h2
@@ -732,19 +761,7 @@ export default function LoginPage() {
   }
 
   return (
-    <div
-      style={{
-        minHeight: "100dvh",
-        boxSizing: "border-box",
-        display: "flex",
-        alignItems: "center",
-        justifyContent: "center",
-        padding:
-          "max(24px, env(safe-area-inset-top, 0px)) max(16px, env(safe-area-inset-right, 0px)) max(24px, env(safe-area-inset-bottom, 0px)) max(16px, env(safe-area-inset-left, 0px))",
-        background: "var(--fn-bg-layout)",
-        transition: "background var(--fn-transition)",
-      }}
-    >
+    <div style={pageShellStyle}>
       <div style={cardStyle}>
         {logo}
 

@@ -280,6 +280,82 @@
   white-space: normal;
   text-align: start;
 }
+.historyCard {
+  width: 100%;
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  padding: 10px 12px;
+  border-radius: 10px;
+  border: 1px solid var(--fn-border-secondary);
+  background: var(--fn-bg-primary);
+  color: var(--fn-text-primary);
+  text-align: left;
+  cursor: pointer;
+  transition:
+    background 0.15s ease,
+    border-color 0.15s ease,
+    box-shadow 0.15s ease;
+}
+.historyCard:hover {
+  background: var(--fn-bg-hover);
+  border-color: var(--fn-color-brand-border);
+}
+.historyCardActive {
+  background: var(--fn-color-brand-bg);
+  border-color: var(--fn-color-brand);
+  box-shadow: inset 3px 0 0 var(--fn-color-brand);
+}
+.historyCardTop {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+.historyCardTitle {
+  flex: 1;
+  min-width: 0;
+  font-size: 13.5px;
+  font-weight: 600;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.historyBadgeCurrent,
+.historyBadgeSource,
+.historyBadgeFork {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  height: 19px;
+  padding: 0 6px;
+  border-radius: 999px;
+  font-size: 11px;
+  font-weight: 600;
+  flex-shrink: 0;
+}
+.historyBadgeCurrent {
+  background: var(--fn-color-brand);
+  color: #ffffff;
+}
+.historyBadgeSource {
+  background: var(--fn-bg-success-light);
+  color: var(--fn-color-success);
+  border: 1px solid var(--fn-color-success-border);
+}
+.historyBadgeFork {
+  background: var(--fn-color-brand-light);
+  color: var(--fn-color-brand);
+}
+.historyCardSub {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 11.5px;
+  color: var(--fn-text-tertiary);
+  font-variant-numeric: tabular-nums;
+}
 .referenceRow {
   display: grid;
   justify-items: start;

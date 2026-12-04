@@ -1,5 +1,8 @@
 import { lazy } from "react";
 import { Navigate, useLocation } from "react-router-dom";
+import { useCurrentUser } from "../hooks/useCurrentUser";
+import { useServerCapabilities } from "../hooks/useServerCapabilities";
+import { resolveLandingPath } from "../utils/permissions";
 
 // Lazy-loaded pages — Common
 const OctopBotPage = lazy(() => import("../pages/OctopBot"));
@@ -44,6 +47,19 @@ const NotFoundPage = lazy(() => import("../components/NotFoundPage"));
 function RedirectPreserveSearch({ to }: { to: string }) {
   const location = useLocation();
   return <Navigate to={`${to}${location.search}${location.hash}`} replace />;
+}
+
+function DefaultHomeRedirect() {
+  const user = useCurrentUser();
+  const caps = useServerCapabilities();
+  return (
+    <Navigate
+      to={resolveLandingPath(user, "/chat", {
+        mobileEnabled: caps.mobileEnabled,
+      })}
+      replace
+    />
+  );
 }
 
 export interface RouteConfig {
@@ -135,30 +151,32 @@ export const SELF_HEADER_PATHS = new Set<string>([]);
 /** Mobile-only fullscreen pages (custom header + no content padding). */
 export const MOBILE_FULLSCREEN_PATHS = new Set<string>([]);
 
+import { normalizeRoutePath } from "../utils/permissions";
+
 export function isWorkbenchPath(pathname: string): boolean {
-  return pathname === "/workbench" || pathname.startsWith("/workbench/");
+  const norm = normalizeRoutePath(pathname);
+  return norm === "/workbench" || norm.startsWith("/workbench/");
 }
 
 export function isRemoteDesktopPath(pathname: string): boolean {
-  return (
-    pathname === "/remote-desktop" || pathname.startsWith("/remote-desktop/")
-  );
+  const norm = normalizeRoutePath(pathname);
+  return norm === "/remote-desktop" || norm.startsWith("/remote-desktop/");
 }
 
 export function isPersonalizationPath(pathname: string): boolean {
-  return (
-    pathname === "/personalization" || pathname.startsWith("/personalization/")
-  );
+  const norm = normalizeRoutePath(pathname);
+  return norm === "/personalization" || norm.startsWith("/personalization/");
 }
 
 export function resolveSelectedKey(pathname: string): string {
-  if (pathToKey[pathname]) return pathToKey[pathname];
-  if (pathname.startsWith("/octop-bot/bots")) return "octop-bot-myai";
-  if (pathname.startsWith("/octop-bot/")) return "octop-bot";
-  if (pathname.startsWith("/chat/")) return "chat";
-  if (pathname.startsWith("/workbench/")) return "workbench";
-  if (pathname.startsWith("/remote-desktop/")) return "remote-desktop";
-  if (pathname.startsWith("/personalization/")) return "personalization";
+  const norm = normalizeRoutePath(pathname);
+  if (pathToKey[norm]) return pathToKey[norm];
+  if (norm.startsWith("/octop-bot/bots")) return "octop-bot-myai";
+  if (norm.startsWith("/octop-bot/")) return "octop-bot";
+  if (norm.startsWith("/chat/")) return "chat";
+  if (norm.startsWith("/workbench/")) return "workbench";
+  if (norm.startsWith("/remote-desktop/")) return "remote-desktop";
+  if (norm.startsWith("/personalization/")) return "personalization";
   return "";
 }
 
@@ -321,6 +339,6 @@ export const routeConfigs: RouteConfig[] = [
 
   // Misc
   { path: "/pwa-debug", element: <PwaDebugPage /> },
-  { path: "/", element: <Navigate to="/chat" replace /> },
+  { path: "/", element: <DefaultHomeRedirect /> },
   { path: "*", element: <NotFoundPage /> },
 ];

@@ -61,6 +61,7 @@ import {
   isSharedExpertViewer,
 } from "../../../utils/sharedExpert";
 import { useCurrentUser } from "../../../hooks/useCurrentUser";
+import { userCan } from "../../../utils/permissions";
 import type { PublishedExpert } from "../../../api/modules/publishedExperts";
 import PublishTemplateButton from "./PublishTemplateButton";
 import AgentMoreActions from "./AgentMoreActions";
@@ -97,6 +98,7 @@ export default function AgentExpertsTable({
   const navigate = useNavigate();
   const isMobile = useIsMobile();
   const user = useCurrentUser();
+  const canChat = userCan(user, "chat");
   const { setActiveAgent, refresh: refreshAgents } = useAgent();
   const [localStates, setLocalStates] = useState<Record<string, string>>({});
   const [actionLoadingId, setActionLoadingId] = useState<string | null>(null);
@@ -279,10 +281,11 @@ export default function AgentExpertsTable({
 
   const handleOpenChat = useCallback(
     (agentId: string) => {
+      if (!canChat) return;
       setActiveAgent(agentId);
       navigate(`/chat/${agentId}`);
     },
-    [setActiveAgent, navigate],
+    [canChat, setActiveAgent, navigate],
   );
 
   const copyAgentId = useCallback(
@@ -556,7 +559,7 @@ export default function AgentExpertsTable({
                 />
               </>
             )}
-            {chatReady ? (
+            {chatReady && canChat ? (
               <button
                 type="button"
                 className={styles.tableChatBtn}

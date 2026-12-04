@@ -9,7 +9,7 @@ import {
 } from "react";
 import { Image, Tooltip } from "antd";
 import { CopyButton, QuoteButton } from "./MessageTextActions";
-import { QuoteMessageContext } from "../ChatRouteContext";
+import { QuoteMessageContext, useEmbeddedChat } from "../ChatRouteContext";
 
 import Markdown from "../../../components/Markdown/LazyMarkdown";
 import botStyles from "../../OctopBot/botConversation.module.less";
@@ -124,6 +124,8 @@ interface MessageBubbleProps {
   shellCommandDisabledTitle?: string;
   /** Public transcripts hide this. It calls the signed-in voice API. */
   readAloud?: boolean;
+  /** Marks the latest settled assistant answer for contextual inline actions. */
+  isLatestAssistant?: boolean;
 }
 
 function formatElapsedSeconds(durationMs: number | undefined): string | null {
@@ -576,12 +578,14 @@ function MessageBubble({
   shellCommandDisabled,
   shellCommandDisabledTitle,
   readAloud = true,
+  isLatestAssistant = false,
 }: MessageBubbleProps) {
   const { t } = useTranslation();
   const navigate = useNavigate();
   const serverTimezone = useServerTimezone();
   const botOnly = isBotOnlyDesktop();
   const quoteMessage = useContext(QuoteMessageContext);
+  const embeddedChat = useEmbeddedChat();
   const user = useCurrentUser();
   const isOwnMessage =
     message.author == null ||
@@ -1100,16 +1104,41 @@ function MessageBubble({
           </>
         )}
         {/* Meta row: last-in-group only. User copy/edit sit left of the timestamp. */}
-        {isLastInGroup &&
-          !hasToolData &&
-          (message.timestamp > 0 ||
-            (quoteMessage && textContent && !isStreaming) ||
-            usageLine.length > 0 ||
-            (isUser &&
-              !isEditing &&
-              Boolean(
-                message.content || onEditUserMessage || message.steerPending,
-              ))) && (
+        {(() => {
+          const inlineTeamActions =
+            isLastInGroup &&
+            !hasToolData &&
+            !isError &&
+            !isStreaming &&
+            !isEditing &&
+            embeddedChat?.renderMessageActions
+              ? embeddedChat.renderMessageActions({
+                  id: message.id,
+                  role: message.role,
+                  content: textContent || message.content,
+                  msgPk: message.msgPk,
+                  isError,
+                  isLatestAssistant,
+                })
+              : null;
+          if (
+            !isLastInGroup ||
+            hasToolData ||
+            !(
+              message.timestamp > 0 ||
+              Boolean(inlineTeamActions) ||
+              (quoteMessage && textContent && !isStreaming) ||
+              usageLine.length > 0 ||
+              (isUser &&
+                !isEditing &&
+                Boolean(
+                  message.content || onEditUserMessage || message.steerPending,
+                ))
+            )
+          ) {
+            return null;
+          }
+          return (
             <div
               className={cx(
                 styles.msgMetaRow,
@@ -1117,6 +1146,7 @@ function MessageBubble({
                 isUser && styles.msgMetaRowRight,
               )}
             >
+              {isUser && inlineTeamActions}
               {isUser &&
                 !isEditing &&
                 (message.content ||
@@ -1193,24 +1223,35 @@ function MessageBubble({
                       <RotateCcw size={13} />
                     </button>
                   )}
-                  {!isUser && !isStreaming && onForkAssistantMessage && (
-                    <button
-                      className={styles.msgActionBtn}
-                      onClick={() => onForkAssistantMessage(message.id)}
-                      disabled={forkDisabled}
-                      title={
-                        forkDisabled && forkDisabledHint
-                          ? forkDisabledHint
-                          : t("chat.forkFromHere")
-                      }
-                      type="button"
-                      aria-label={t("chat.forkFromHere")}
-                    >
-                      <GitFork size={13} />
-                    </button>
-                  )}
+                  {!isUser &&
+                    !isStreaming &&
+                    !isError &&
+                    Boolean(
+                      textContent.trim() ||
+                        imageAttachments.length > 0 ||
+                        videoAttachments.length > 0 ||
+                        audioAttachments.length > 0 ||
+                        fileAttachments.length > 0,
+                    ) &&
+                    onForkAssistantMessage && (
+                      <button
+                        className={styles.msgActionBtn}
+                        onClick={() => onForkAssistantMessage(message.id)}
+                        disabled={forkDisabled}
+                        title={
+                          forkDisabled && forkDisabledHint
+                            ? forkDisabledHint
+                            : `${t("chat.forkFromHere")}（原对话保留在历史记录中）`
+                        }
+                        type="button"
+                        aria-label={t("chat.forkFromHere")}
+                      >
+                        <GitFork size={13} />
+                      </button>
+                    )}
                 </div>
               )}
+              {!isUser && inlineTeamActions}
               {usageLine.length > 0 && (
                 <div
                   className={cx(styles.msgUsage, botOnly && botStyles.usage)}
@@ -1219,7 +1260,8 @@ function MessageBubble({
                 </div>
               )}
             </div>
-          )}
+          );
+        })()}
       </div>
       {isUser && !botOnly && senderAvatar ? (
         <div className={styles.avatarCol}>{senderAvatar}</div>

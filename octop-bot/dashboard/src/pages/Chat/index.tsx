@@ -24,7 +24,15 @@ import {
   FolderOpen,
   Activity,
   Link2,
+  GitFork,
+  ArrowLeft,
+  X,
 } from "lucide-react";
+import {
+  dismissForkLineage,
+  getForkLineage,
+  saveForkLineage,
+} from "../../utils/forkLineage";
 import { Alert, Button, Tooltip } from "antd";
 import cx from "classnames";
 import { message as antMessage } from "@/utils/antdMessage";
@@ -316,8 +324,28 @@ function ChatPageInner() {
     void refreshAgents({ silent: true });
   }, [refreshAgents]);
 
-  const { quickCards: expertQuickCards, welcomeSuffix } =
+  const { quickCards: rawExpertQuickCards, welcomeSuffix } =
     useExpertChatWelcome(activeAgent);
+  const expertQuickCards = useMemo(() => {
+    if (!embedded?.onOpenNewTask) return rawExpertQuickCards;
+    const createTaskCard = {
+      title: t("chatWelcome.createTaskTitle", "新建任务"),
+      description: t(
+        "chatWelcome.createTaskDesc",
+        "上传文件或描述目标，交给 AI 团队协作完成",
+      ),
+      prompt: "",
+      color: "#fff1f0",
+      icon_name: "list-todo",
+      onAction: embedded.onOpenNewTask,
+    };
+    const insertIdx = Math.min(2, rawExpertQuickCards.length);
+    return [
+      ...rawExpertQuickCards.slice(0, insertIdx),
+      createTaskCard,
+      ...rawExpertQuickCards.slice(insertIdx),
+    ];
+  }, [embedded?.onOpenNewTask, rawExpertQuickCards, t]);
   const { skills: chatSkills } = useSkills(
     chatSkillCatalogAgentId(resolvedAgentId, agentChatReady, agentsLoading),
   );
@@ -1327,11 +1355,25 @@ function ChatPageInner() {
     ? t("chat.forkNoAssistant")
     : forkDisabledHint;
 
+  const [forkBannerTick, setForkBannerTick] = useState(0);
+
   const navigateToForkedThread = useCallback(
     async (
       agent: string,
       created: { thread_id: string; copied_messages: number },
+      sourceThreadId?: string | null,
+      sourceTitle?: string | null,
     ) => {
+      if (sourceThreadId) {
+        saveForkLineage({
+          forkedThreadId: created.thread_id,
+          sourceThreadId,
+          sourceTitle: (sourceTitle || "").trim() || t("chatWelcome.newChat"),
+          agentId: agent,
+          copiedMessages: created.copied_messages,
+          createdAt: Date.now(),
+        });
+      }
       await ensureThreadInList(created.thread_id);
       navigate(`/chat/${agent}/${created.thread_id}`);
       antMessage.success(
@@ -1353,6 +1395,11 @@ function ChatPageInner() {
       if (assistantMsg.role !== "assistant" || assistantMsg.toolData) return;
       const turnsFromEnd = assistantTurnsFromEnd(messages, messageId);
       if (turnsFromEnd < 1) return;
+      const matchedName = sessions
+        .find((s) => s.id === activeThreadId || s.threadId === activeThreadId)
+        ?.name?.trim();
+      const sourceTitle =
+        matchedName && matchedName !== "New Chat" ? matchedName : null;
       setForking(true);
       try {
         const created = await octopThreadsApi.fork(agent, activeThreadId, {
@@ -1360,7 +1407,12 @@ function ChatPageInner() {
           content: assistantMsg.content,
           assistant_turns_from_end: turnsFromEnd,
         });
-        await navigateToForkedThread(agent, created);
+        await navigateToForkedThread(
+          agent,
+          created,
+          activeThreadId,
+          sourceTitle,
+        );
       } catch (error) {
         antMessage.error(apiErrorMessage(error, t("chat.forkFailed"), t));
       } finally {
@@ -1373,6 +1425,7 @@ function ChatPageInner() {
       messages,
       navigateToForkedThread,
       resolvedAgentId,
+      sessions,
       t,
     ],
   );
@@ -1389,12 +1442,22 @@ function ChatPageInner() {
         antMessage.warning(t("chat.forkNoAssistant"));
         return;
       }
+      const matchedName = sessions
+        .find((s) => s.threadId === threadId || s.id === threadId)
+        ?.name?.trim();
+      const sourceTitle =
+        matchedName && matchedName !== "New Chat" ? matchedName : null;
       setForking(true);
       try {
         const created = await octopThreadsApi.fork(agent, threadId, {
           assistant_turns_from_end: 1,
         });
-        await navigateToForkedThread(agent, created);
+        await navigateToForkedThread(
+          agent,
+          created,
+          threadId,
+          sourceTitle,
+        );
       } catch (error) {
         antMessage.error(apiErrorMessage(error, t("chat.forkFailed"), t));
       } finally {
@@ -1409,6 +1472,7 @@ function ChatPageInner() {
       isStreaming,
       navigateToForkedThread,
       resolvedAgentId,
+      sessions,
       t,
     ],
   );
@@ -1689,6 +1753,57 @@ function ChatPageInner() {
                 </div>
               ))}
 
+            {(() => {
+              void forkBannerTick;
+              const lineage = activeThreadId
+                ? getForkLineage(activeThreadId)
+                : null;
+              if (!lineage || lineage.dismissed) return null;
+              return (
+                <div
+                  role="status"
+                  className={styles.forkLineageBanner}
+                  data-testid="fork-lineage-banner"
+                >
+                  <div className={styles.forkLineageInfo}>
+                    <span className={styles.forkLineageIcon} aria-hidden="true">
+                      <GitFork size={13} />
+                    </span>
+                    <span>
+                      当前为分叉新对话（源自「{lineage.sourceTitle}」
+                      {lineage.copiedMessages === 0 ? " · 空白起点" : ""}
+                      ，原对话记录已完整保留）
+                    </span>
+                  </div>
+                  <div className={styles.forkLineageActions}>
+                    <button
+                      type="button"
+                      className={styles.forkReturnBtn}
+                      onClick={() =>
+                        navigate(
+                          `/chat/${lineage.agentId}/${lineage.sourceThreadId}`,
+                        )
+                      }
+                    >
+                      <ArrowLeft size={13} />
+                      <span>返回原对话</span>
+                    </button>
+                    <button
+                      type="button"
+                      aria-label="关闭分叉提示"
+                      className={styles.forkDismissBtn}
+                      onClick={() => {
+                        dismissForkLineage(lineage.forkedThreadId);
+                        setForkBannerTick((n) => n + 1);
+                      }}
+                    >
+                      <X size={13} />
+                    </button>
+                  </div>
+                </div>
+              );
+            })()}
+
             {memoryMaintVisible && memoryMaint && (
               <MemoryMaintenanceBanner
                 status={memoryMaint}
@@ -1743,6 +1858,7 @@ function ChatPageInner() {
                   canConfigure={canConfigureModels}
                   onRefresh={() => refreshAgents({ silent: true, force: true })}
                   onPick={(text) => handlePromptClick(text, { prefill: true })}
+                  onOpenNewTask={embedded?.onOpenNewTask}
                 />
               ) : (!agentChatReady || noAgents) &&
                 !(embedded && activeThreadId && hasMessages) ? (

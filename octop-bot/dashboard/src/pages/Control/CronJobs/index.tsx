@@ -30,6 +30,8 @@ import { OctopEmptyMascot } from "../../../components/EmptyState";
 import { ResizableTable } from "../../../components/ResizableTable";
 import PageShell from "../../../layouts/PageShell";
 import { useAgent } from "../../../context/AgentContext";
+import { useCurrentUser } from "../../../hooks/useCurrentUser";
+import { userCan } from "../../../utils/permissions";
 import { taskExampleColumns } from "./taskExamples";
 import { useTaskExamples } from "./useTaskExamples";
 import styles from "./index.module.less";
@@ -94,6 +96,8 @@ function CronJobsPage() {
   const { isMobile, viewMode, setViewMode, showCardView } =
     useCardTableView("table");
   const navigate = useNavigate();
+  const user = useCurrentUser();
+  const canChat = userCan(user, "chat");
   const { activeAgentId, activeAgent } = useAgent();
   const canManageJobs = activeAgent?.is_owner === true;
   const taskExamples = useTaskExamples(activeAgentId);
@@ -158,6 +162,7 @@ function CronJobsPage() {
   };
 
   const handleSuggestionClick = (text: string) => {
+    if (!canChat) return;
     setPendingPrefillText(text);
     navigate("/chat", { state: { prefillInput: text } });
   };
@@ -343,7 +348,7 @@ function CronJobsPage() {
         <CronJobsEmptyState
           onCreate={handleCreate}
           onSuggestionClick={handleSuggestionClick}
-          suggestions={taskExamples}
+          suggestions={canChat ? taskExamples : []}
         />
       ) : (
         <div

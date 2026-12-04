@@ -68,6 +68,7 @@ export default function BotClientWelcome({
   canConfigure,
   onRefresh,
   onPick,
+  onOpenNewTask,
 }: {
   avatar: ReactNode;
   agent: OctopAgent | null;
@@ -80,6 +81,7 @@ export default function BotClientWelcome({
   canConfigure: boolean;
   onRefresh: () => Promise<unknown>;
   onPick: (text: string) => void;
+  onOpenNewTask?: () => void;
 }) {
   const { t } = useTranslation();
   const navigate = useNavigate();
@@ -104,7 +106,11 @@ export default function BotClientWelcome({
       state: { from: location.pathname, prefillInput },
     });
   };
-  const choices = isChief
+  const baseChoices: {
+    title: string;
+    prompt: string;
+    onAction?: () => void;
+  }[] = isChief
     ? [
         { title: t("botClient.teamLabel"), prompt: t("botClient.teamPrompt") },
         {
@@ -114,6 +120,16 @@ export default function BotClientWelcome({
         { title: t("botClient.planLabel"), prompt: t("botClient.planPrompt") },
       ]
     : prompts.slice(0, 3);
+  const choices = onOpenNewTask
+    ? [
+        ...baseChoices.filter((c) => !c.onAction).slice(0, 2),
+        {
+          title: t("chatWelcome.createTaskTitle", "新建任务"),
+          prompt: "__open_new_task__",
+          onAction: onOpenNewTask,
+        },
+      ]
+    : baseChoices;
   return (
     <div className={styles.firstConversation}>
       <BotConversationIntro
@@ -167,12 +183,16 @@ export default function BotClientWelcome({
             )}
             {(ready || (needsModel && canConfigure)) && choices.length > 0 && (
               <div className={styles.suggestions}>
-                {choices.map(({ title, prompt }) => (
+                {choices.map(({ title, prompt, onAction }) => (
                   <button
-                    key={prompt}
+                    key={prompt || title}
                     type="button"
                     onClick={() =>
-                      needsModel ? configure(prompt) : onPick(prompt)
+                      onAction
+                        ? onAction()
+                        : needsModel
+                        ? configure(prompt)
+                        : onPick(prompt)
                     }
                   >
                     {title}

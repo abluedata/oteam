@@ -14,7 +14,7 @@
   inset: 0;
   box-sizing: border-box;
   border: var(--octop-spinner-ring-width, 2.5px) solid
-    color-mix(in srgb, var(--fn-color-brand) 14%, transparent);
+    color-mix(in srgb, var(--fn-color-brand, #4f46e5) 14%, transparent);
   border-radius: 50%;
 }
 
@@ -25,9 +25,11 @@
   background: conic-gradient(
     from 0deg,
     transparent 0%,
-    transparent 55%,
-    color-mix(in srgb, var(--fn-color-brand) 40%, transparent) 80%,
-    var(--fn-color-brand) 100%
+    transparent 48%,
+    color-mix(in srgb, #38bdf8 34%, transparent) 68%,
+    color-mix(in srgb, var(--fn-color-brand, #4f46e5) 62%, #38bdf8) 80%,
+    var(--fn-color-brand, #4f46e5) 92%,
+    color-mix(in srgb, var(--fn-color-brand, #4f46e5) 72%, #7c3aed) 100%
   );
   -webkit-mask: radial-gradient(
     farthest-side,
@@ -38,6 +40,9 @@
     farthest-side,
     transparent calc(100% - var(--octop-spinner-ring-width, 2.5px)),
     #000 calc(100% - var(--octop-spinner-ring-width, 2.5px) + 0.5px)
+  );
+  filter: drop-shadow(
+    0 0 6px color-mix(in srgb, var(--fn-color-brand, #4f46e5) 20%, transparent)
   );
   animation: octopSpinnerSpin 0.9s linear infinite;
 }

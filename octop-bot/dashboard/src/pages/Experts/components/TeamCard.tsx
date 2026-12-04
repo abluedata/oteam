@@ -29,6 +29,7 @@ import { request } from "../../../api/request";
 import type { OctopAgent } from "../../../context/AgentContext";
 import { useAgent } from "../../../context/AgentContext";
 import { useCurrentUser } from "../../../hooks/useCurrentUser";
+import { userCan } from "../../../utils/permissions";
 import {
   canManageExpert,
   canReadAgentRuntimeStatus,
@@ -148,6 +149,7 @@ export const TeamCard = memo(function TeamCard({
   const { t } = useTranslation();
   const navigate = useNavigate();
   const user = useCurrentUser();
+  const canChat = userCan(user, "chat");
   const { setActiveAgent, refresh: refreshAgents } = useAgent();
   const statusReadable = canReadAgentRuntimeStatus(agent, user);
 
@@ -277,9 +279,10 @@ export const TeamCard = memo(function TeamCard({
   }, [agent.agent_id, agent.name, t]);
 
   const handleOpenChat = useCallback(() => {
+    if (!canChat) return;
     setActiveAgent(agent.agent_id);
     navigate(`/chat/${agent.agent_id}`);
-  }, [agent.agent_id, setActiveAgent, navigate]);
+  }, [agent.agent_id, canChat, setActiveAgent, navigate]);
 
   const copyTeamId = useCallback(async () => {
     const ok = await copyText(agent.agent_id);
@@ -529,7 +532,7 @@ export const TeamCard = memo(function TeamCard({
             </Dropdown>
           ) : null}
 
-          {chatReady ? (
+          {chatReady && canChat ? (
             <button
               type="button"
               className={cx(styles.agentCard2ChatBtn, styles.teamCardChatBtn)}

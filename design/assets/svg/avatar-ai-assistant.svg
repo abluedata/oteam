@@ -1,10 +1,25 @@
 <svg width="32" height="32" viewBox="0 0 32 32" fill="none" xmlns="http://www.w3.org/2000/svg">
-  <circle cx="16" cy="16" r="16" fill="#F3E8FF"/>
-  <g transform="translate(5 5) scale(0.9167)">
-    <rect x="5" y="6" width="14" height="13" rx="6.5" fill="#7C3AED"/>
-    <circle cx="9.5" cy="12" r="1.6" fill="#FFFFFF"/>
-    <circle cx="14.5" cy="12" r="1.6" fill="#FFFFFF"/>
-    <circle cx="9.8" cy="12" r="0.7" fill="#181A1F"/>
-    <circle cx="14.8" cy="12" r="0.7" fill="#181A1F"/>
-  </g>
+  <defs>
+    <linearGradient id="as_head" x1="7.8" y1="10.2" x2="24.2" y2="24.6" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#6366F1"/>
+      <stop offset="100%" stop-color="#8B5CF6"/>
+    </linearGradient>
+    <linearGradient id="as_halo" x1="10.8" y1="6.7" x2="21.2" y2="6.7" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#38BDF8"/>
+      <stop offset="50%" stop-color="#6366F1"/>
+      <stop offset="100%" stop-color="#8B5CF6"/>
+    </linearGradient>
+  </defs>
+  <circle cx="16" cy="16" r="16" fill="#F5F3FF"/>
+  <ellipse cx="16" cy="6.8" rx="5.0" ry="1.75" stroke="url(#as_halo)" stroke-width="1.8"/>
+  <circle cx="7.6" cy="17.4" r="2.1" fill="#6366F1"/>
+  <circle cx="24.4" cy="17.4" r="2.1" fill="#8B5CF6"/>
+  <rect x="7.8" y="10.2" width="16.4" height="14.4" rx="7.0" fill="url(#as_head)"/>
+  <path d="M12.2 12.0H19.8" stroke="#DDD6FE" stroke-width="1" stroke-linecap="round" opacity="0.6"/>
+  <rect x="9.8" y="13.4" width="12.4" height="8.4" rx="4.2" fill="#1B133A"/>
+  <circle cx="13.2" cy="16.9" r="1.65" fill="#FFFFFF"/>
+  <circle cx="18.8" cy="16.9" r="1.65" fill="#FFFFFF"/>
+  <circle cx="13.7" cy="16.4" r="0.55" fill="#A5B4FC"/>
+  <circle cx="19.3" cy="16.4" r="0.55" fill="#A5B4FC"/>
+  <path d="M14.5 19.5C15.0 20.1 17.0 20.1 17.5 19.5" stroke="#C4B5FD" stroke-width="1.1" stroke-linecap="round"/>
 </svg>

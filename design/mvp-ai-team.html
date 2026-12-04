@@ -17,8 +17,8 @@
       --fn-bg-modal: #ffffff;
       --fn-bg-layout: #f5f6f8;
       --fn-bg-container: #ffffff;
-      --fn-bg-hover: rgba(232, 93, 117, 0.04);
-      --fn-bg-active: rgba(232, 93, 117, 0.08);
+      --fn-bg-hover: rgba(79, 70, 229, 0.04);
+      --fn-bg-active: rgba(79, 70, 229, 0.08);
       --fn-bg-code: #f5f6f8;
       --fn-bg-success-light: #ecfdf5;
       --fn-bg-danger-light: #fef2f2;
@@ -30,7 +30,7 @@
       --fn-text-secondary: #4b5563;
       --fn-text-tertiary: #9ca3af;
       --fn-text-inverse: #ffffff;
-      --fn-text-brand: #e85d75;
+      --fn-text-brand: #4f46e5;
       --fn-text-danger: #ef4444;
 
       --fn-border-primary: #e5e7eb;
@@ -38,11 +38,11 @@
       --fn-border-input: #d1d5db;
       --fn-border-strong: #d1d5db;
 
-      --fn-color-brand: #e85d75;
-      --fn-color-brand-hover: #d14a62;
-      --fn-color-brand-border: rgba(232, 93, 117, 0.28);
-      --fn-color-brand-bg: rgba(232, 93, 117, 0.07);
-      --fn-color-brand-light: #fde8ec;
+      --fn-color-brand: #4f46e5;
+      --fn-color-brand-hover: #4338ca;
+      --fn-color-brand-border: rgba(79, 70, 229, 0.28);
+      --fn-color-brand-bg: rgba(79, 70, 229, 0.07);
+      --fn-color-brand-light: #eef2ff;
 
       --fn-color-success: #10b981;
       --fn-color-danger: #ef4444;
@@ -54,8 +54,8 @@
       --fn-sidebar-bg: #ffffff;
       --fn-sidebar-border: #ebebeb;
       --fn-sidebar-item-hover: #f5f5f5;
-      --fn-sidebar-item-active-bg: #fde8ec;
-      --fn-sidebar-item-active-text: #e85d75;
+      --fn-sidebar-item-active-bg: #eef2ff;
+      --fn-sidebar-item-active-text: #4f46e5;
       --fn-sidebar-group-text: #b0b5be;
 
       --fn-chat-chrome-height: 58px;
@@ -109,8 +109,8 @@
       --fn-bg-modal: #1a1c28;
       --fn-bg-layout: #0e0e0e;
       --fn-bg-container: #141414;
-      --fn-bg-hover: rgba(232, 93, 117, 0.08);
-      --fn-bg-active: rgba(232, 93, 117, 0.14);
+      --fn-bg-hover: rgba(129, 140, 248, 0.08);
+      --fn-bg-active: rgba(129, 140, 248, 0.14);
       --fn-bg-code: #1e1e1e;
       --fn-bg-success-light: rgba(16, 185, 129, 0.1);
       --fn-bg-danger-light: rgba(239, 68, 68, 0.1);
@@ -122,7 +122,7 @@
       --fn-text-secondary: rgba(255, 255, 255, 0.62);
       --fn-text-tertiary: rgba(255, 255, 255, 0.38);
       --fn-text-inverse: #0e0e0e;
-      --fn-text-brand: #f08b9a;
+      --fn-text-brand: #818cf8;
       --fn-text-danger: #f87171;
 
       --fn-border-primary: rgba(255, 255, 255, 0.09);
@@ -130,11 +130,11 @@
       --fn-border-input: rgba(255, 255, 255, 0.14);
       --fn-border-strong: rgba(255, 255, 255, 0.18);
 
-      --fn-color-brand: #f08b9a;
-      --fn-color-brand-hover: #e85d75;
-      --fn-color-brand-border: rgba(240, 139, 154, 0.35);
-      --fn-color-brand-bg: rgba(232, 93, 117, 0.12);
-      --fn-color-brand-light: rgba(232, 93, 117, 0.16);
+      --fn-color-brand: #818cf8;
+      --fn-color-brand-hover: #6366f1;
+      --fn-color-brand-border: rgba(129, 140, 248, 0.35);
+      --fn-color-brand-bg: rgba(79, 70, 229, 0.14);
+      --fn-color-brand-light: rgba(79, 70, 229, 0.18);
 
       --fn-color-success: #34d399;
       --fn-color-danger: #f87171;
@@ -144,8 +144,8 @@
       --fn-sidebar-bg: #141414;
       --fn-sidebar-border: rgba(255, 255, 255, 0.08);
       --fn-sidebar-item-hover: rgba(255, 255, 255, 0.06);
-      --fn-sidebar-item-active-bg: rgba(232, 93, 117, 0.16);
-      --fn-sidebar-item-active-text: #f08b9a;
+      --fn-sidebar-item-active-bg: rgba(79, 70, 229, 0.18);
+      --fn-sidebar-item-active-text: #818cf8;
       --fn-sidebar-group-text: rgba(255, 255, 255, 0.36);
 
       --fn-card-shadow-normal: 0 1px 3px rgba(0, 0, 0, 0.25);
@@ -508,7 +508,7 @@
       display: inline-flex;
       align-items: center;
       gap: 5px;
-      box-shadow: 0 1px 2px rgba(232, 93, 117, 0.26);
+      box-shadow: 0 1px 2px rgba(79, 70, 229, 0.26);
       white-space: nowrap;
       transition: background var(--fn-transition-fast), transform var(--fn-transition-fast);
     }
@@ -899,7 +899,7 @@
     }
     .exec-guard-banner.is-running {
       background: var(--accent-brand-bg);
-      border-bottom-color: rgba(232, 93, 117, 0.32);
+      border-bottom-color: rgba(79, 70, 229, 0.32);
       border-left-color: var(--accent-brand);
     }
     .exec-guard-banner.is-stopped {
@@ -971,7 +971,7 @@
       font-size: 12px;
     }
     .collab-chip.is-confirmed { border-color: rgba(16, 185, 129, 0.35); background: var(--accent-green-bg); color: var(--accent-green); }
-    .collab-chip.is-revised { border-color: rgba(232, 93, 117, 0.35); background: var(--accent-brand-bg); color: var(--accent-brand); }
+    .collab-chip.is-revised { border-color: rgba(79, 70, 229, 0.35); background: var(--accent-brand-bg); color: var(--accent-brand); }
     .collab-chip.is-pending { border-color: rgba(217, 119, 6, 0.35); background: var(--accent-amber-bg); color: var(--accent-amber); }
     .collab-switch-btn {
       padding: 1px 6px;
@@ -1359,13 +1359,36 @@
   <script>
     "use strict";
 
-    /* ── Inlined Oteam Red SVG Mark (from octop-bot/dashboard/public/logo_mark.svg) ── */
-    const OTEAM_LOGO_SVG = `<svg width="24" height="18" viewBox="117 34 352 255" fill="none" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
-      <rect x="368.3" y="153" width="21" height="16.2" rx="8.1" fill="#FF6466"/>
-      <rect x="396" y="153" width="53.5" height="16.2" rx="8.1" fill="#FF6466"/>
-      <rect x="387.4" y="183.6" width="31.5" height="16.2" rx="8.1" fill="#FF6466"/>
-      <rect x="383.6" y="123.4" width="34.4" height="16.2" rx="8.1" fill="#FF6466"/>
-      <path d="M244.672 53.7031C278.512 53.7032 308.698 69.351 328.388 93.8057H362.599C367.345 93.8057 371.193 97.6544 371.193 102.4C371.193 107.146 367.345 110.994 362.599 110.994H294.353C287.406 110.994 280.784 108.438 274.664 105.152C265.732 100.356 255.519 97.6357 244.671 97.6357C209.602 97.6359 181.173 126.065 181.173 161.134C181.173 196.203 209.602 224.632 244.671 224.632C253.793 224.632 262.467 222.708 270.307 219.244C275.643 216.886 281.284 215.073 287.118 215.073H337.582C337.581 215.075 337.58 215.077 337.579 215.078H346.367C351.113 215.078 354.961 218.925 354.961 223.671C354.961 228.417 351.113 232.265 346.367 232.265H325.161C305.48 254.516 276.714 268.546 244.672 268.546C185.345 268.546 137.25 220.452 137.25 161.125C137.25 101.798 185.345 53.7031 244.672 53.7031ZM345.285 123.413H373.103C377.848 123.413 381.696 127.261 381.696 132.007C381.696 136.753 377.849 140.601 373.103 140.601H337.773C334.082 140.601 331.089 143.594 331.089 147.285C331.089 150.977 334.082 153.969 337.773 153.969H352.437C357.021 154.151 360.682 157.925 360.683 162.555C360.683 167.301 356.835 171.148 352.089 171.148H325.83C321.875 171.149 318.669 174.355 318.669 178.31C318.669 182.265 321.875 185.471 325.83 185.472H370.282C375.008 185.496 378.832 189.333 378.832 194.064C378.832 198.81 374.984 202.658 370.238 202.658H343.768L343.767 202.66H292.71C302.342 191.527 308.17 177.011 308.17 161.134C308.17 147.005 303.554 133.955 295.75 123.407H345.282C345.283 123.409 345.284 123.411 345.285 123.413Z" fill="#FF0004"/>
+    /* ── Inlined Oteam Orbit Synergy SVG Mark (from octop-bot/dashboard/public/logo_mark.svg) ── */
+    const OTEAM_LOGO_SVG = `<svg width="22" height="22" viewBox="0 0 256 256" fill="none" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
+      <defs>
+        <linearGradient id="otm_g0" x1="56" y1="30" x2="216" y2="148" gradientUnits="userSpaceOnUse">
+          <stop offset="0%" stop-color="#38BDF8"/>
+          <stop offset="52%" stop-color="#2563EB"/>
+          <stop offset="100%" stop-color="#4F46E5"/>
+        </linearGradient>
+        <linearGradient id="otm_g1" x1="214" y1="118" x2="96" y2="230" gradientUnits="userSpaceOnUse">
+          <stop offset="0%" stop-color="#4F46E5"/>
+          <stop offset="55%" stop-color="#6366F1"/>
+          <stop offset="100%" stop-color="#8B5CF6"/>
+        </linearGradient>
+        <linearGradient id="otm_g2" x1="68" y1="210" x2="108" y2="42" gradientUnits="userSpaceOnUse">
+          <stop offset="0%" stop-color="#7C3AED"/>
+          <stop offset="50%" stop-color="#3B82F6"/>
+          <stop offset="100%" stop-color="#0EA5E9"/>
+        </linearGradient>
+        <linearGradient id="otm_spark" x1="104" y1="104" x2="152" y2="152" gradientUnits="userSpaceOnUse">
+          <stop offset="0%" stop-color="#38BDF8"/>
+          <stop offset="100%" stop-color="#818CF8"/>
+        </linearGradient>
+      </defs>
+      <path d="M 79.17 36.17 A 104.00 104.00 0 0 1 176.83 36.17 A 18.00 18.00 0 0 1 159.92 67.96 A 68.00 68.00 0 0 0 96.08 67.96 A 18.00 18.00 0 0 1 79.17 36.17 Z" fill="url(#otm_g0)"/>
+      <path d="M 231.94 131.63 A 104.00 104.00 0 0 1 183.11 216.20 A 18.00 18.00 0 0 1 164.03 185.67 A 68.00 68.00 0 0 0 195.96 130.37 A 18.00 18.00 0 0 1 231.94 131.63 Z" fill="url(#otm_g1)"/>
+      <path d="M 72.89 216.20 A 104.00 104.00 0 0 1 24.06 131.63 A 18.00 18.00 0 0 1 60.04 130.37 A 68.00 68.00 0 0 0 91.97 185.67 A 18.00 18.00 0 0 1 72.89 216.20 Z" fill="url(#otm_g2)"/>
+      <circle cx="202.48" cy="85.00" r="15" fill="url(#otm_g0)"/>
+      <circle cx="128.00" cy="214.00" r="15" fill="url(#otm_g1)"/>
+      <circle cx="53.52" cy="85.00" r="15" fill="url(#otm_g2)"/>
+      <path d="M 128.00 101.00 Q 132.68 123.33 155.00 128.00 Q 132.68 132.68 128.00 155.00 Q 123.33 132.68 101.00 128.00 Q 123.33 123.33 128.00 101.00 Z" fill="url(#otm_spark)"/>
     </svg>`;
 
     const ICONS = {
@@ -4655,7 +4678,7 @@
                     <div style="font-size:12px;color:var(--text-muted);">默认仅自己可见 · 聊出结论后可一键记为团队要求或发起任务</div>
                   </div>
                 </div>
-                <span class="status-pill pill-brand">私密思考区</span>
+                <span class="status-pill pill-brand">个人工作区</span>
               </div>
 
               <div class="feed" id="myai-feed">

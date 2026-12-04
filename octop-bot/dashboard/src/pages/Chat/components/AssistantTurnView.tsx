@@ -61,6 +61,8 @@ interface AssistantTurnViewProps {
   shellCommandDisabled?: boolean;
   shellCommandDisabledTitle?: string;
   compactProcess?: boolean;
+  /** True when this turn is the latest assistant turn in the transcript. */
+  isLatestAssistantTurn?: boolean;
   /** Public transcripts hide read-aloud. It calls the signed-in voice API. */
   readAloud?: boolean;
 }
@@ -161,6 +163,7 @@ export default function AssistantTurnView({
   shellCommandDisabled,
   shellCommandDisabledTitle,
   compactProcess = false,
+  isLatestAssistantTurn = false,
   readAloud = true,
 }: AssistantTurnViewProps) {
   const { t } = useTranslation();
@@ -352,6 +355,7 @@ export default function AssistantTurnView({
             forkDisabled={forkDisabled}
             forkDisabledHint={forkDisabledHint}
             groupPosition="only"
+            isLatestAssistant={isLatestAssistantTurn && !turnStreaming}
             onRunShellCommand={onRunShellCommand}
             shellCommandDisabled={shellCommandDisabled}
             shellCommandDisabledTitle={shellCommandDisabledTitle}

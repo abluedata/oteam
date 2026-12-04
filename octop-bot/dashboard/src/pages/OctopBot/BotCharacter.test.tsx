@@ -29,7 +29,7 @@ describe("Octop Bot character identity", () => {
       </>,
     );
     expect(
-      container.querySelectorAll('[data-shape="octop"][data-ink="rose"] img'),
+      container.querySelectorAll('[data-shape="octop"][data-ink="blue"] img'),
     ).toHaveLength(2);
     expect(container.querySelector("img")).toHaveAttribute("src", octopMascot);
     rerender(<BotCharacter bot={{ ...bot, icon_url: "/portrait.png" }} />);
@@ -65,7 +65,7 @@ describe("Octop Bot character identity", () => {
     expect(choose).toHaveBeenLastCalledWith({
       kind: "character",
       shape: "octop",
-      color: "rose",
+      color: "blue",
     });
     expect(container.querySelector('input[type="color"]')).toBeNull();
     fireEvent.click(

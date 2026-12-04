@@ -191,7 +191,7 @@ export function DeliverableRightPanel({
       />
 
       {/* Right Panel Header */}
-      <div className={styles.rightHeader}>
+      <div className={`${styles.rightHeader} ${styles.detailHeader}`}>
         <div
           style={{
             display: "flex",
@@ -276,7 +276,7 @@ export function DeliverableRightPanel({
           <Tooltip title="收起成果栏（Alt+]）">
             <button
               type="button"
-              className={styles.iconChipBtn}
+              className={`${styles.iconChipBtn} ${styles.iconSqBtn}`}
               aria-label="收起右栏"
               onClick={() => onToggleRightCollapsed(true)}
             >

@@ -1,6 +1,15 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Button, Drawer, Popconfirm } from "antd";
-import { Compass, Menu, Plus, Search, Sparkles, Users, X } from "lucide-react";
+import {
+  ChevronDown,
+  Compass,
+  Menu,
+  Plus,
+  Search,
+  Sparkles,
+  Users,
+  X,
+} from "lucide-react";
 import { AnimatePresence, motion, MotionConfig } from "motion/react";
 import {
   aiTeamApi,
@@ -18,7 +27,7 @@ import {
 import { useCurrentUser } from "../../hooks/useCurrentUser";
 import { useIsMobile } from "../../hooks/useIsMobile";
 import { isBotOnlyDesktop } from "../../utils/desktopBridge";
-import { canAccessKeys, userCan } from "../../utils/permissions";
+import { canAccessKeys, navAllowed, userCan } from "../../utils/permissions";
 import type { EmbeddedMessageSlotMeta } from "../Chat/ChatRouteContext";
 import {
   DEFAULT_ROLES,
@@ -80,8 +89,11 @@ export interface AiTeamWorkspaceProps {
   nativeBotDirectory?: React.ReactNode;
   renderNativeBotChat?: (slots: {
     extraHeaderControls: React.ReactNode;
+    subHeaderBanner?: React.ReactNode;
     renderMessageBadge: (msg: EmbeddedMessageSlotMeta) => React.ReactNode;
+    renderMessageActions?: (msg: EmbeddedMessageSlotMeta) => React.ReactNode;
     renderMessageFooter: (msg: EmbeddedMessageSlotMeta) => React.ReactNode;
+    onOpenNewTask?: () => void;
   }) => React.ReactNode;
   nativeGroupRoom?: React.ReactNode;
   onOpenSearch: () => void;
@@ -607,6 +619,9 @@ export default function AiTeamWorkspace({
 
   const canManageAdmin = canAccessKeys(authUser, "admin");
   const canManageLlm = canAccessKeys(authUser, ["providers", "ollama_models"]);
+  const canTeamTasks = !authUser || navAllowed(authUser, "octop-bot");
+  const canMyAi = !authUser || navAllowed(authUser, "octop-bot-myai");
+  const canTeamExp = !authUser || navAllowed(authUser, "octop-bot-exp");
 
   const selectedVersionRef = useRef<number | null>(selectedVersion);
   selectedVersionRef.current = selectedVersion;
@@ -664,7 +679,7 @@ export default function AiTeamWorkspace({
         const approverId =
           activeGroup?.approver_user_id ?? activeGroup?.owner_user_id;
         const myId = bundle?.current_user?.id ?? authUser?.id ?? 0;
-        if (revComments.length > 0 && approverId === myId) {
+        if (revComments.length > 0 && approverId === myId && canTeamExp) {
           setRememberModalState({
             groupId: gid,
             sentence: distillExperienceSentence(
@@ -1428,114 +1443,126 @@ export default function AiTeamWorkspace({
             {bundle?.current_user?.team_name || "协作团队"}
           </div>
         </div>
-        <button
-          type="button"
-          className={styles.newTaskIconBtn}
-          aria-label="新建任务"
-          onClick={() => {
-            setNewTaskPrefill(null);
-            setNewTaskOpen(true);
-            setMobileSidebarOpen(false);
-          }}
-        >
-          <Plus size={16} />
-        </button>
+        {canTeamTasks && (
+          <button
+            type="button"
+            className={styles.newTaskIconBtn}
+            aria-label="新建任务"
+            onClick={() => {
+              setNewTaskPrefill(null);
+              setNewTaskOpen(true);
+              setMobileSidebarOpen(false);
+            }}
+          >
+            <Plus size={16} />
+          </button>
+        )}
       </div>
 
       <nav className={styles.navStack} aria-label="核心空间">
-        <button
-          type="button"
-          className={`${styles.navTile} ${
-            activeNav === "tasks" ? styles.navTileActive : ""
-          }`}
-          onClick={() => {
-            onChangeNav("tasks");
-            setTaskSubView("board");
-            setMobileSidebarOpen(false);
-          }}
-        >
-          <span className={styles.navTileLabel}>
-            <span className={`${styles.navDot} ${styles.dotBlue}`} />
-            团队任务
-          </span>
-          {myPendingCount > 0 && (
-            <span className={`${styles.cntPill} ${styles.cntPillAmber}`}>
-              {myPendingCount}
+        {canTeamTasks && (
+          <button
+            type="button"
+            className={`${styles.navTile} ${
+              activeNav === "tasks" ? styles.navTileActive : ""
+            }`}
+            onClick={() => {
+              onChangeNav("tasks");
+              setTaskSubView("board");
+              setMobileSidebarOpen(false);
+            }}
+          >
+            <span className={styles.navTileLabel}>
+              <span className={`${styles.navDot} ${styles.dotBlue}`} />
+              团队任务
             </span>
-          )}
-        </button>
+            {myPendingCount > 0 && (
+              <span className={`${styles.cntPill} ${styles.cntPillAmber}`}>
+                {myPendingCount}
+              </span>
+            )}
+          </button>
+        )}
 
-        <button
-          type="button"
-          className={`${styles.navTile} ${
-            activeNav === "myai" ? styles.navTileActive : ""
-          }`}
-          onClick={() => {
-            onChangeNav("myai");
-            setMobileSidebarOpen(false);
-          }}
-        >
-          <span className={styles.navTileLabel}>
-            <span className={`${styles.navDot} ${styles.dotPurple}`} />
-            我的 AI
-          </span>
-        </button>
+        {canMyAi && (
+          <button
+            type="button"
+            className={`${styles.navTile} ${
+              activeNav === "myai" ? styles.navTileActive : ""
+            }`}
+            onClick={() => {
+              onChangeNav("myai");
+              setMobileSidebarOpen(false);
+            }}
+          >
+            <span className={styles.navTileLabel}>
+              <span className={`${styles.navDot} ${styles.dotPurple}`} />
+              我的 AI
+            </span>
+          </button>
+        )}
 
-        <button
-          type="button"
-          className={`${styles.navTile} ${
-            activeNav === "exp" ? styles.navTileActive : ""
-          }`}
-          onClick={() => {
-            onChangeNav("exp");
-            setMobileSidebarOpen(false);
-          }}
-        >
-          <span className={styles.navTileLabel}>
-            <span className={`${styles.navDot} ${styles.dotGreen}`} />
-            团队要求
-          </span>
-          <span className={styles.cntPill}>{activeRuleCount}</span>
-        </button>
+        {canTeamExp && (
+          <button
+            type="button"
+            className={`${styles.navTile} ${
+              activeNav === "exp" ? styles.navTileActive : ""
+            }`}
+            onClick={() => {
+              onChangeNav("exp");
+              setMobileSidebarOpen(false);
+            }}
+          >
+            <span className={styles.navTileLabel}>
+              <span className={`${styles.navDot} ${styles.dotGreen}`} />
+              团队要求
+            </span>
+            <span className={styles.cntPill}>{activeRuleCount}</span>
+          </button>
+        )}
       </nav>
 
-      <div className={styles.secHead}>
-        <span>最近任务</span>
-        <span>{tasks.length}</span>
-      </div>
-      <div className={styles.taskList}>
-        {tasks.map((task) => {
-          const active =
-            activeNav === "tasks" &&
-            taskSubView === "detail" &&
-            activeGroup?.group_id === task.group_id;
-          const st = taskStatusMeta(task.pipeline_stage, task);
-          const toneCls =
-            st.tone === "amber"
-              ? styles.toneAmber
-              : st.tone === "green"
-              ? styles.toneGreen
-              : st.tone === "red"
-              ? styles.toneRed
-              : styles.toneBlue;
-          return (
-            <button
-              key={task.group_id}
-              type="button"
-              className={`${styles.taskRow} ${
-                active ? styles.taskRowActive : ""
-              }`}
-              onClick={() => selectTask(task.group_id)}
-            >
-              {active && <span className={styles.activeBar} />}
-              <span className={styles.taskName}>{task.name}</span>
-              <span className={`${styles.statusText} ${toneCls}`}>
-                {st.label}
-              </span>
-            </button>
-          );
-        })}
-      </div>
+      {canTeamTasks && (
+        <>
+          <div className={styles.secHead}>
+            <span>最近任务</span>
+            <span>{tasks.length}</span>
+          </div>
+          <div className={styles.taskList}>
+            {tasks.map((task) => {
+              const active =
+                activeNav === "tasks" &&
+                taskSubView === "detail" &&
+                activeGroup?.group_id === task.group_id;
+              const st = taskStatusMeta(task.pipeline_stage, task);
+              const toneCls =
+                st.tone === "amber"
+                  ? styles.toneAmber
+                  : st.tone === "green"
+                  ? styles.toneGreen
+                  : st.tone === "red"
+                  ? styles.toneRed
+                  : styles.toneBlue;
+              return (
+                <button
+                  key={task.group_id}
+                  type="button"
+                  className={`${styles.taskRow} ${
+                    active ? styles.taskRowActive : ""
+                  }`}
+                  onClick={() => selectTask(task.group_id)}
+                >
+                  {active && <span className={styles.activeBar} />}
+                  <span className={styles.taskName}>{task.name}</span>
+                  <span className={`${styles.statusText} ${toneCls}`}>
+                    {st.label}
+                  </span>
+                </button>
+              );
+            })}
+          </div>
+        </>
+      )}
     </aside>
   );
 
@@ -1636,11 +1663,28 @@ export default function AiTeamWorkspace({
       ),
     [activeGroup, tasks],
   );
-  const currentTourStep = TOUR_STEPS[tourStepIdx];
+  const availableTourSteps = useMemo(
+    () =>
+      TOUR_STEPS.filter((st) =>
+        st.targetNav === "myai"
+          ? canMyAi
+          : st.targetNav === "exp"
+          ? canTeamExp
+          : canTeamTasks,
+      ),
+    [canMyAi, canTeamExp, canTeamTasks],
+  );
+  const safeTourIdx =
+    availableTourSteps.length > 0
+      ? Math.min(tourStepIdx, availableTourSteps.length - 1)
+      : 0;
+  const currentTourStep = availableTourSteps[safeTourIdx];
   const tourNeedsTaskFirst = Boolean(
     currentTourStep?.requiresDetail && !hasDraftTask,
   );
-  const tourHasSavedProgress = tourStepIdx > 0 || tourCompletedIds.length > 0;
+  const tourHasSavedProgress =
+    safeTourIdx > 0 ||
+    availableTourSteps.some((st) => tourCompletedIds.includes(st.id));
 
   const spotlightTimerRef = useRef<number | null>(null);
   const clearTourSpotlight = useCallback(() => {
@@ -1656,7 +1700,7 @@ export default function AiTeamWorkspace({
 
   const highlightTourStepTarget = useCallback(
     (idx: number, focusTarget = false) => {
-      const step = TOUR_STEPS[idx];
+      const step = availableTourSteps[idx];
       if (!step || typeof document === "undefined") return;
       clearTourSpotlight();
       const selectors = [step.targetAttr, ...(step.fallbackTargets ?? [])].map(
@@ -1698,12 +1742,12 @@ export default function AiTeamWorkspace({
       };
       spotlightTimerRef.current = window.setTimeout(tryLocate, 80);
     },
-    [clearTourSpotlight],
+    [availableTourSteps, clearTourSpotlight],
   );
 
   const syncTourStepView = useCallback(
     (idx: number, userTriggeredFocus = false) => {
-      const step = TOUR_STEPS[idx];
+      const step = availableTourSteps[idx];
       if (!step) return;
       if (step.targetNav === "myai") {
         if (activeNav !== "myai") onChangeNav("myai");
@@ -1749,6 +1793,7 @@ export default function AiTeamWorkspace({
     [
       activeGroup,
       activeNav,
+      availableTourSteps,
       highlightTourStepTarget,
       mobile,
       narrowViewport,
@@ -1775,17 +1820,19 @@ export default function AiTeamWorkspace({
     setTourFinishOpen(false);
     setTourActive(true);
     setTourMinimized(false);
-    syncTourStepView(tourStepIdx, false);
-  }, [syncTourStepView, tourStepIdx]);
+    setTourStepIdx(safeTourIdx);
+    syncTourStepView(safeTourIdx, false);
+  }, [safeTourIdx, syncTourStepView]);
 
   const handleGoToTourStep = useCallback(
     (idx: number) => {
-      const safeIdx = Math.max(0, Math.min(TOUR_STEPS.length - 1, idx));
+      if (availableTourSteps.length === 0) return;
+      const safeIdx = Math.max(0, Math.min(availableTourSteps.length - 1, idx));
       setTourStepIdx(safeIdx);
       setTourMinimized(false);
       syncTourStepView(safeIdx, false);
     },
-    [syncTourStepView],
+    [availableTourSteps.length, syncTourStepView],
   );
 
   useEffect(() => {
@@ -1876,7 +1923,7 @@ export default function AiTeamWorkspace({
 
             <span className={styles.stageBrand}>
               {activeNav === "myai"
-                ? "我的 AI"
+                ? "我的 AI · 个人工作区"
                 : activeNav === "exp"
                 ? "团队要求"
                 : activeNav === "chatRoom"
@@ -1886,21 +1933,33 @@ export default function AiTeamWorkspace({
                 : "团队任务"}
             </span>
 
+            {activeNav === "myai" && (
+              <span className={`${styles.statusPill} ${styles.pillBlue}`}>
+                个人工作区
+              </span>
+            )}
+
             <button
               type="button"
               className={styles.stageBtn}
+              aria-label={`${bundle?.current_user?.team_name || "产品研发团队"} ▾`}
               onClick={() => setTeamsModalOpen(true)}
             >
               <Users size={14} />
               <span className={styles.teamBtnLabel}>
-                {bundle?.current_user?.team_name || "产品研发团队"} ▾
+                {bundle?.current_user?.team_name || "产品研发团队"}
               </span>
+              <ChevronDown
+                size={13}
+                aria-hidden="true"
+                className={styles.stageChevron}
+              />
             </button>
 
             {users.length > 0 && (
               <button
                 type="button"
-                className={`${styles.stageBtn} ${styles.hideOnNarrow}`}
+                className={`${styles.stageBtn} ${styles.stageAvatarBtn} ${styles.hideOnNarrow}`}
                 title="查看团队成员职责分工"
                 onClick={() => setTeamsModalOpen(true)}
               >
@@ -1914,7 +1973,7 @@ export default function AiTeamWorkspace({
                     />
                   ))}
                 </span>
-                <span style={{ fontSize: 12, color: "var(--text-secondary)" }}>
+                <span className={styles.stageMemberMeta}>
                   {users.length} 人 ·{" "}
                   {bundle?.available_roles?.length || DEFAULT_ROLES.length} AI
                 </span>
@@ -1963,41 +2022,47 @@ export default function AiTeamWorkspace({
               <span className={styles.hideOnNarrow}>AI 分工</span>
             </button>
 
-            <button
-              type="button"
-              data-tour-entry="top-bar"
-              className={styles.stageBtn}
-              aria-label="全程引导"
-              onClick={() => {
-                if (tourActive) {
-                  setTourMinimized(false);
-                } else {
-                  setTourWelcomeOpen(true);
-                }
-              }}
-            >
-              <Compass size={14} />
-              <span className={styles.hideOnNarrow}>
-                {tourActive
-                  ? `全程引导 ${tourStepIdx + 1}/${TOUR_STEPS.length}`
-                  : "全程引导"}
-              </span>
-            </button>
+            {availableTourSteps.length > 0 && (
+              <button
+                type="button"
+                data-tour-entry="top-bar"
+                className={styles.stageBtn}
+                aria-label="全程引导"
+                onClick={() => {
+                  if (tourActive) {
+                    setTourMinimized(false);
+                  } else {
+                    setTourWelcomeOpen(true);
+                  }
+                }}
+              >
+                <Compass size={14} />
+                <span className={styles.hideOnNarrow}>
+                  {tourActive
+                    ? `全程引导 ${safeTourIdx + 1}/${availableTourSteps.length}`
+                    : "全程引导"}
+                </span>
+              </button>
+            )}
 
-            <span className={styles.stageDivider} aria-hidden="true" />
+            {canTeamTasks && (
+              <>
+                <span className={styles.stageDivider} aria-hidden="true" />
 
-            <Button
-              type="primary"
-              data-tour-target="new-task-btn"
-              className={styles.stagePrimaryCta}
-              icon={<Plus size={14} />}
-              onClick={() => {
-                setNewTaskPrefill(null);
-                setNewTaskOpen(true);
-              }}
-            >
-              新建任务
-            </Button>
+                <Button
+                  type="primary"
+                  data-tour-target="new-task-btn"
+                  className={styles.stagePrimaryCta}
+                  icon={<Plus size={14} />}
+                  onClick={() => {
+                    setNewTaskPrefill(null);
+                    setNewTaskOpen(true);
+                  }}
+                >
+                  新建任务
+                </Button>
+              </>
+            )}
 
             {bundle?.demo_mode && canManageAdmin && (
               <Popconfirm
@@ -2075,7 +2140,10 @@ export default function AiTeamWorkspace({
               onSelectTask={selectTask}
               onQuickConfirmCollaborator={handleQuickConfirmCollaborator}
               onReplyHumanRequest={handleReplyHumanRequest}
-              onJumpToRules={() => onChangeNav("exp")}
+              canSaveAsRule={canTeamExp}
+              onJumpToRules={
+                canTeamExp ? () => onChangeNav("exp") : undefined
+              }
               onOpenNewTask={(prefillPrompt) => {
                 setNewTaskPrefill(
                   prefillPrompt ? { goal: prefillPrompt } : null,
@@ -2186,6 +2254,7 @@ export default function AiTeamWorkspace({
                   onSyncStaleRequirement={handleSyncStaleRequirement}
                   onResolveConflict={handleResolveConflict}
                   onReplyHumanRequest={handleReplyHumanRequest}
+                  canSaveAsRule={canTeamExp}
                   onCreateHumanRequest={handleCreateHumanRequest}
                   onRetryTask={handleRetryTask}
                   onOpenLlmConfig={onOpenBotSettings}
@@ -2317,11 +2386,23 @@ export default function AiTeamWorkspace({
               requirements={bundle?.project_requirements ?? []}
               onSelectThreadId={setSelectedMyAiThreadId}
               onOpenCreateFreeGroup={onOpenCreateFreeGroup}
-              onPromoteRule={handlePromoteMyAiRule}
-              onTurnIntoTask={(promptText) => {
-                setNewTaskPrefill({ goal: promptText });
-                setNewTaskOpen(true);
-              }}
+              onPromoteRule={canTeamExp ? handlePromoteMyAiRule : undefined}
+              onOpenNewTask={
+                canTeamTasks
+                  ? () => {
+                      setNewTaskPrefill(null);
+                      setNewTaskOpen(true);
+                    }
+                  : undefined
+              }
+              onTurnIntoTask={
+                canTeamTasks
+                  ? (promptText) => {
+                      setNewTaskPrefill(promptText ? { goal: promptText } : null);
+                      setNewTaskOpen(true);
+                    }
+                  : undefined
+              }
               onReloadBundle={() => loadBundle()}
               toast={toast}
             />
@@ -2482,21 +2563,25 @@ export default function AiTeamWorkspace({
         <CitationProvenanceDrawer
           msgPk={citeDrawerMsgPk}
           onClose={() => setCiteDrawerMsgPk(null)}
-          onEditRequirement={(ctx: AiTeamCitationContext) => {
-            setCiteDrawerMsgPk(null);
-            setReqModalTarget({
-              mode: ctx.requirement ? "edit" : "confirm",
-              thread_id: ctx.thread_id,
-              msg_pk: ctx.msg_pk,
-              project_id: ctx.project_id,
-              req_id: ctx.requirement?.req_id,
-              title: ctx.requirement?.title || ctx.thread_title,
-              statement:
-                ctx.requirement?.statement ||
-                ctx.context_messages.find((m) => m.is_target)?.text ||
-                "",
-            });
-          }}
+          onEditRequirement={
+            canTeamExp
+              ? (ctx: AiTeamCitationContext) => {
+                  setCiteDrawerMsgPk(null);
+                  setReqModalTarget({
+                    mode: ctx.requirement ? "edit" : "confirm",
+                    thread_id: ctx.thread_id,
+                    msg_pk: ctx.msg_pk,
+                    project_id: ctx.project_id,
+                    req_id: ctx.requirement?.req_id,
+                    title: ctx.requirement?.title || ctx.thread_title,
+                    statement:
+                      ctx.requirement?.statement ||
+                      ctx.context_messages.find((m) => m.is_target)?.text ||
+                      "",
+                  });
+                }
+              : undefined
+          }
         />
 
         <RequirementModal
@@ -2528,43 +2613,50 @@ export default function AiTeamWorkspace({
           onAttachReq={(reqId) => handleManageReqRef("attach", reqId)}
         />
 
-        <GuidedTourDock
-          tourActive={tourActive}
-          tourMinimized={tourMinimized}
-          tourStepIdx={tourStepIdx}
-          tourCompletedIds={tourCompletedIds}
-          tourWelcomeOpen={tourWelcomeOpen}
-          tourFinishOpen={tourFinishOpen}
-          occluded={tourAnyModalOpen}
-          needsTaskFirst={tourNeedsTaskFirst}
-          hasSavedProgress={tourHasSavedProgress}
-          onSetMinimized={setTourMinimized}
-          onSetActive={(next) => {
-            setTourActive(next);
-            if (!next) clearTourSpotlight();
-          }}
-          onSetWelcomeOpen={setTourWelcomeOpen}
-          onSetFinishOpen={setTourFinishOpen}
-          onStartTour={handleStartTour}
-          onResumeTour={handleResumeTour}
-          onGoToStep={handleGoToTourStep}
-          onFocusStepTarget={(idx) => syncTourStepView(idx, true)}
-          onOpenNewTask={() => {
-            setNewTaskPrefill(null);
-            setNewTaskOpen(true);
-          }}
-          onJumpToRules={() => {
-            setTourFinishOpen(false);
-            onChangeNav("exp");
-          }}
-          onJumpToBoard={() => {
-            setTourFinishOpen(false);
-            setUrlTaskError(null);
-            setSelectedGroupId(null);
-            setTaskSubView("board");
-            onChangeNav("tasks");
-          }}
-        />
+        {availableTourSteps.length > 0 && (
+          <GuidedTourDock
+            steps={availableTourSteps}
+            canTeamTasks={canTeamTasks}
+            canTeamExp={canTeamExp}
+            tourActive={tourActive}
+            tourMinimized={tourMinimized}
+            tourStepIdx={safeTourIdx}
+            tourCompletedIds={tourCompletedIds}
+            tourWelcomeOpen={tourWelcomeOpen}
+            tourFinishOpen={tourFinishOpen}
+            occluded={tourAnyModalOpen}
+            needsTaskFirst={tourNeedsTaskFirst}
+            hasSavedProgress={tourHasSavedProgress}
+            onSetMinimized={setTourMinimized}
+            onSetActive={(next) => {
+              setTourActive(next);
+              if (!next) clearTourSpotlight();
+            }}
+            onSetWelcomeOpen={setTourWelcomeOpen}
+            onSetFinishOpen={setTourFinishOpen}
+            onStartTour={handleStartTour}
+            onResumeTour={handleResumeTour}
+            onGoToStep={handleGoToTourStep}
+            onFocusStepTarget={(idx) => syncTourStepView(idx, true)}
+            onOpenNewTask={() => {
+              if (!canTeamTasks) return;
+              setNewTaskPrefill(null);
+              setNewTaskOpen(true);
+            }}
+            onJumpToRules={() => {
+              setTourFinishOpen(false);
+              if (canTeamExp) onChangeNav("exp");
+            }}
+            onJumpToBoard={() => {
+              setTourFinishOpen(false);
+              if (!canTeamTasks) return;
+              setUrlTaskError(null);
+              setSelectedGroupId(null);
+              setTaskSubView("board");
+              onChangeNav("tasks");
+            }}
+          />
+        )}
 
         <ManualDeliverableModal
           open={manualEditOpen}

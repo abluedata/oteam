@@ -58,4 +58,27 @@ describe("sidebarNav", () => {
       "admin",
     ]);
   });
+
+  it("filters chat and team workspace items by user permissions", () => {
+    const emptyUser = {
+      id: 2,
+      username: "empty",
+      role: "user",
+      permissions: [],
+    } as OctopUser;
+    expect(buildNavSections(emptyUser)).toEqual([]);
+
+    const teamMember = {
+      id: 3,
+      username: "member",
+      role: "user",
+      permissions: ["octop_bot", "octop_bot_myai"],
+    } as OctopUser;
+    const keys = buildNavSections(teamMember).flatMap((section) =>
+      section.items.map((item) => item.key),
+    );
+    expect(keys).toEqual(["octop-bot", "octop-bot-myai"]);
+    expect(keys).not.toContain("chat");
+    expect(keys).not.toContain("octop-bot-exp");
+  });
 });

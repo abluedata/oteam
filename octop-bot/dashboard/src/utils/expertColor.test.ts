@@ -14,9 +14,9 @@ describe("resolveExpertPalette", () => {
     expect(resolveExpertPalette("#6366F1")).toBe("indigo");
   });
 
-  it("falls back to rose when color is missing", () => {
-    expect(resolveExpertPalette(null)).toBe("rose");
-    expect(resolveExpertPalette(undefined)).toBe("rose");
+  it("falls back to default palette when color is missing", () => {
+    expect(resolveExpertPalette(null)).toBe("indigo");
+    expect(resolveExpertPalette(undefined)).toBe("indigo");
   });
 
   it("snaps nearby template pastels onto the nearest swatch", () => {

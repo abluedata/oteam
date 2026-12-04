@@ -446,7 +446,13 @@
 }
 
 .userText {
-  background: var(--fn-bg-secondary-active, #e8eaed);
+  background: color-mix(
+    in srgb,
+    var(--fn-color-brand, #4f46e5) 9%,
+    var(--fn-bg-secondary, #f1f5f9)
+  );
+  border: 1px solid
+    color-mix(in srgb, var(--fn-color-brand, #4f46e5) 16%, transparent);
   color: var(--fn-text-primary);
   padding: 10px 14px;
   border-radius: 16px 16px 6px 16px;
@@ -550,7 +556,13 @@
 }
 
 .thinkingContent {
-  background: var(--fn-bg-secondary);
+  background: color-mix(
+    in srgb,
+    var(--fn-color-brand, #4f46e5) 5%,
+    var(--fn-bg-secondary)
+  );
+  border: 1px solid
+    color-mix(in srgb, var(--fn-color-brand, #4f46e5) 14%, transparent);
   padding: 10px 16px;
   border-radius: 4px 18px 18px 18px;
   display: flex;
@@ -1190,16 +1202,34 @@
   gap: 6px;
   max-width: 100%;
   padding: 4px 10px;
-  border: 1px solid var(--fn-border-secondary);
+  border: 1px solid
+    color-mix(
+      in srgb,
+      var(--fn-color-brand, #4f46e5) 16%,
+      var(--fn-border-secondary)
+    );
   border-radius: 999px;
-  background: var(--fn-bg-primary);
+  background: color-mix(
+    in srgb,
+    var(--fn-color-brand, #4f46e5) 4%,
+    var(--fn-bg-primary)
+  );
   color: var(--fn-text-secondary);
   font-size: 12px;
   line-height: 1.4;
   cursor: pointer;
+  transition:
+    color 0.15s ease,
+    border-color 0.15s ease,
+    background 0.15s ease;
 
   &:hover {
-    color: var(--fn-color-brand);
+    color: var(--fn-text-brand, var(--fn-color-brand));
+    background: color-mix(
+      in srgb,
+      var(--fn-color-brand, #4f46e5) 9%,
+      var(--fn-bg-primary)
+    );
     border-color: color-mix(in srgb, var(--fn-color-brand) 38%, transparent);
   }
 
@@ -1664,8 +1694,13 @@
   max-width: 100%;
   padding: 8px 10px;
   border-radius: 8px;
-  border-left: 2px solid var(--fn-border-secondary);
-  background: var(--fn-bg-subtle, rgba(0, 0, 0, 0.02));
+  border-left: 2px solid
+    color-mix(
+      in srgb,
+      var(--fn-color-brand, #4f46e5) 35%,
+      var(--fn-border-secondary)
+    );
+  background: var(--fn-bg-subtle, rgba(79, 70, 229, 0.025));
   color: var(--fn-text-secondary);
   font-size: 13px;
   line-height: 1.55;
@@ -1765,14 +1800,16 @@
 
 /* ---------- Message timestamp & usage ---------- */
 .msgTime {
-  font-size: 10px;
-  color: var(--fn-text-quaternary);
+  font-size: 11.5px;
+  font-weight: 500;
+  color: var(--fn-text-tertiary);
+  font-variant-numeric: tabular-nums;
   margin-top: 0;
   padding: 0;
   user-select: none;
   display: flex;
   align-items: center;
-  gap: 6px;
+  gap: 5px;
 }
 
 .msgTimeRight {
@@ -1786,24 +1823,26 @@
   gap: 8px;
   flex-wrap: wrap;
   margin-top: 6px;
-  padding: 0 4px;
-  opacity: 0.5;
-  font-size: 10px;
-  transition: opacity 0.2s;
+  padding: 0 2px;
+  opacity: 1;
+  font-size: 11.5px;
+  color: var(--fn-text-tertiary);
+  transition: color 0.18s ease;
 
   .messageBubble:hover & {
-    opacity: 0.9;
+    color: var(--fn-text-secondary);
   }
 }
 
 .msgMetaRowRight {
   justify-content: flex-end;
-  flex-wrap: nowrap;
+  flex-wrap: wrap;
 }
 
 .msgUsage {
-  font-size: 10px;
-  color: var(--fn-text-quaternary);
+  font-size: 11.5px;
+  color: var(--fn-text-tertiary);
+  font-variant-numeric: tabular-nums;
   user-select: none;
 }
 
@@ -1851,28 +1890,29 @@
   display: flex;
   align-items: center;
   justify-content: flex-end;
-  gap: 2px;
+  gap: 4px;
   margin: 0;
   padding: 0;
 
   .msgCopyBtn,
   .msgActionBtn {
-    width: 22px;
-    height: 22px;
+    width: 24px;
+    height: 24px;
     margin-left: 0;
     opacity: 1;
   }
 
   .msgCopyBtn:hover,
   .msgActionBtn:hover {
-    color: var(--fn-text-primary);
-    background: var(--fn-bg-hover);
+    color: var(--fn-color-brand);
+    border-color: var(--fn-color-brand-border);
+    background: var(--fn-color-brand-bg);
   }
 
   .msgActionBtn:disabled,
   .msgActionBtn:disabled:hover {
     cursor: not-allowed;
-    opacity: 0.35;
+    opacity: 0.38;
   }
 }
 
@@ -1880,24 +1920,26 @@
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  width: 22px;
-  height: 22px;
-  border: 1px solid var(--fn-border-secondary);
-  border-radius: var(--fn-radius-sm);
+  width: 24px;
+  height: 24px;
+  border: 1px solid var(--fn-border-primary);
+  border-radius: 6px;
   background: var(--fn-bg-primary);
-  color: var(--fn-text-tertiary);
+  color: var(--fn-text-secondary);
   cursor: pointer;
   opacity: 1;
   transition:
     opacity var(--fn-transition-fast),
     color var(--fn-transition-fast),
+    border-color var(--fn-transition-fast),
     background var(--fn-transition-fast);
   padding: 0;
   flex-shrink: 0;
 
   &:hover {
-    color: var(--fn-text-primary);
-    background: var(--fn-bg-hover);
+    color: var(--fn-color-brand);
+    border-color: var(--fn-color-brand-border);
+    background: var(--fn-color-brand-bg);
   }
 
   &:focus-visible {
@@ -1911,6 +1953,88 @@
   padding: 8px 10px;
   color: var(--fn-text-tertiary);
   font-size: 12px;
+}
+
+.forkLineageBanner {
+  flex-shrink: 0;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 7px 16px;
+  background: color-mix(in srgb, var(--fn-color-brand) 6%, var(--fn-bg-primary));
+  border-bottom: 1px solid var(--fn-color-brand-border);
+  font-size: 12.5px;
+  color: var(--fn-text-secondary);
+  flex-wrap: wrap;
+}
+
+.forkLineageInfo {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  min-width: 0;
+}
+
+.forkLineageIcon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 22px;
+  height: 22px;
+  border-radius: 6px;
+  background: var(--fn-color-brand-light);
+  color: var(--fn-color-brand);
+  flex-shrink: 0;
+}
+
+.forkLineageActions {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  margin-left: auto;
+}
+
+.forkReturnBtn {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  height: 26px;
+  padding: 0 10px;
+  border-radius: 7px;
+  border: 1px solid var(--fn-color-brand-border);
+  background: var(--fn-bg-primary);
+  color: var(--fn-color-brand);
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+  transition:
+    background 0.15s ease,
+    border-color 0.15s ease;
+
+  &:hover {
+    background: var(--fn-color-brand-light);
+    border-color: var(--fn-color-brand);
+  }
+}
+
+.forkDismissBtn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 24px;
+  height: 24px;
+  padding: 0;
+  border: none;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--fn-text-tertiary);
+  cursor: pointer;
+
+  &:hover {
+    background: var(--fn-bg-hover);
+    color: var(--fn-text-primary);
+  }
 }
 
 // The turn diff fills the modal body; align its surface with the modal's

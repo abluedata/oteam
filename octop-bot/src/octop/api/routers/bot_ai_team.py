@@ -5,13 +5,20 @@ from __future__ import annotations
 import asyncio
 import json
 from collections.abc import AsyncIterator
-from typing import Any, Literal
+from typing import Annotated, Any, Literal
 
-from fastapi import APIRouter, Depends, Query, Request
+from fastapi import APIRouter, Depends, File, Query, Request, UploadFile
 from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, Field
 
-from octop.api.deps import current_user, get_server, require_admin
+from octop.api.common.upload_limit import read_upload_capped
+from octop.api.deps import (
+    current_user,
+    get_server,
+    require_admin,
+    require_any_permission,
+    require_permission,
+)
 from octop.infra.bot_groups.ai_team_domain import (
     approve_deliverable_version_async,
     archive_task,
@@ -25,6 +32,7 @@ from octop.infra.bot_groups.ai_team_domain import (
     create_team_experience,
     delete_task,
     disable_experience,
+    extract_task_attachment_text,
     get_citation_provenance,
     get_llm_config,
     get_task_detail,
@@ -61,7 +69,8 @@ from octop.infra.bot_groups.ai_team_domain import (
 )
 from octop.infra.errors import ErrorCode, OctopError
 from octop.infra.users.identity import User
-from octop.infra.utils.locale import Locale
+from octop.infra.users.permissions import user_has_permission
+from octop.infra.utils.locale import Locale, normalize_locale, resolve_request_locale
 
 router = APIRouter(prefix="/ai-team", tags=["octop-bot-ai-team"])
 
@@ -88,7 +97,7 @@ class CreateTaskInput(BaseModel):
     project_id: str = Field(default="default", min_length=1, max_length=120)
     goal: str = Field(default="", max_length=4000)
     input_doc_name: str = Field(default="任务输入资料.md", max_length=200)
-    input_content: str = Field(default="", max_length=20000)
+    input_content: str = Field(default="", max_length=60000)
     acceptance_criteria: str = Field(default="", max_length=4000)
     approver_user_id: int | None = Field(default=None, ge=1)
     team_id: str | None = Field(default=None, max_length=120)
@@ -228,30 +237,68 @@ def _bad_request(exc: ValueError) -> OctopError:
     return _AiTeamBadRequest(ErrorCode.SLASH_BAD_ARGS, str(exc), status=400)
 
 
+_ANY_AI_TEAM_PERM = require_any_permission(
+    "octop_bot", "octop_bot_myai", "octop_bot_exp"
+)
+
+
+def _require_perm_key(user: User, key: str) -> None:
+    if not user_has_permission(user, key):
+        raise OctopError(
+            ErrorCode.FORBIDDEN,
+            f"missing permission: {key}",
+            details={"permission": key},
+        )
+
+
+def _crop_overview_for_user(bundle: dict[str, Any], user: User) -> dict[str, Any]:
+    can_tasks = user_has_permission(user, "octop_bot")
+    can_myai = user_has_permission(user, "octop_bot_myai")
+    can_exp = user_has_permission(user, "octop_bot_exp")
+    if not can_tasks:
+        bundle["tasks"] = []
+        bundle["group"] = None
+        bundle["group_messages"] = []
+        bundle["deliverable_versions"] = []
+        bundle["group_citations"] = []
+        bundle["task_collaborators"] = []
+        bundle["task_conflicts"] = []
+        bundle["human_requests"] = []
+        bundle["available_roles"] = []
+    if not can_myai:
+        bundle["my_ai_threads"] = []
+    if not can_exp and not can_tasks:
+        bundle["team_experiences"] = []
+    return bundle
+
+
 @router.get("/overview", summary="Load the Intelligent Organization workspace state")
 def overview(
     group_id: str | None = Query(default=None),
     team_id: str | None = Query(default=None),
     include_threads: bool = Query(default=True),
     include_archived: bool = Query(default=False),
-    user: User = Depends(current_user),
+    user: User = Depends(_ANY_AI_TEAM_PERM),
     server: Any = Depends(get_server),
 ) -> dict[str, Any]:
-    return get_workspace_bundle(
+    if group_id:
+        _require_perm_key(user, "octop_bot")
+    bundle = get_workspace_bundle(
         server.services.db,
         user.id,
-        group_id=group_id,
+        group_id=group_id if user_has_permission(user, "octop_bot") else None,
         team_id=team_id,
-        include_threads=include_threads,
+        include_threads=include_threads and user_has_permission(user, "octop_bot_myai"),
         include_archived=include_archived,
     )
+    return _crop_overview_for_user(bundle, user)
 
 
 @router.get("/tasks", summary="List team deliverable tasks without heavy thread/markdown payloads")
 def list_tasks(
     team_id: str | None = Query(default=None),
     include_archived: bool = Query(default=False),
-    user: User = Depends(current_user),
+    user: User = Depends(require_permission("octop_bot")),
     server: Any = Depends(get_server),
 ) -> dict[str, Any]:
     return list_team_tasks(
@@ -266,7 +313,7 @@ def list_tasks(
 def task_detail(
     group_id: str,
     team_id: str | None = Query(default=None),
-    user: User = Depends(current_user),
+    user: User = Depends(require_permission("octop_bot")),
     server: Any = Depends(get_server),
 ) -> dict[str, Any]:
     return get_task_detail(server.services.db, user.id, group_id, team_id=team_id)
@@ -278,9 +325,10 @@ async def task_events(
     request: Request,
     team_id: str | None = Query(default=None),
     once: bool = Query(default=False),
-    user: User = Depends(current_user),
+    user: User = Depends(require_permission("octop_bot")),
     server: Any = Depends(get_server),
 ) -> StreamingResponse:
+    _require_perm_key(user, "octop_bot")
     initial = await asyncio.to_thread(
         get_task_detail, server.services.db, user.id, group_id, team_id=team_id
     )
@@ -349,7 +397,7 @@ def experiences(
     project_id: str | None = Query(default=None),
     limit: int = Query(default=100, ge=1, le=500),
     offset: int = Query(default=0, ge=0),
-    user: User = Depends(current_user),
+    user: User = Depends(require_permission("octop_bot_exp")),
     server: Any = Depends(get_server),
 ) -> list[dict[str, Any]]:
     return list_team_experiences(
@@ -369,7 +417,7 @@ def experiences(
 def requirements(
     team_id: str | None = Query(default=None),
     project_id: str | None = Query(default=None),
-    user: User = Depends(current_user),
+    user: User = Depends(require_permission("octop_bot_exp")),
     server: Any = Depends(get_server),
 ) -> list[dict[str, Any]]:
     return list_team_requirements(
@@ -391,7 +439,7 @@ def my_teams(
 @router.get("/roles", summary="List custom AI roles eligible for task orchestration")
 def available_roles(
     team_id: str | None = Query(default=None),
-    user: User = Depends(current_user),
+    user: User = Depends(require_permission("octop_bot")),
     server: Any = Depends(get_server),
 ) -> list[dict[str, Any]]:
     return list_available_roles(server.services.db, user.id, team_id=team_id)
@@ -400,7 +448,7 @@ def available_roles(
 @router.get("/users", summary="List same-team workspace members")
 def users(
     team_id: str | None = Query(default=None),
-    user: User = Depends(current_user),
+    user: User = Depends(_ANY_AI_TEAM_PERM),
     server: Any = Depends(get_server),
 ) -> list[dict[str, Any]]:
     return list_demo_users(server.services.db, caller_user_id=user.id, team_id=team_id)
@@ -416,7 +464,7 @@ def seed_demo(
 
 @router.get("/llm-config", summary="Get OpenAI-compatible LLM configuration (masked)")
 def get_llm(
-    _: User = Depends(current_user),
+    _: User = Depends(_ANY_AI_TEAM_PERM),
     server: Any = Depends(get_server),
 ) -> dict[str, Any]:
     return get_llm_config(server.services.db, mask_key=True)
@@ -455,10 +503,39 @@ async def test_llm(
     )
 
 
+@router.post(
+    "/parse-file",
+    summary="Extract text content from an uploaded document for task creation",
+)
+async def parse_task_file(
+    request: Request,
+    file: Annotated[UploadFile, File()],
+    user: User = Depends(require_permission("octop_bot")),
+    server: Any = Depends(get_server),
+) -> dict[str, Any]:
+    user_loc = getattr(user, "locale", None)
+    locale = normalize_locale(str(user_loc)) if user_loc else resolve_request_locale(request)
+    max_bytes = getattr(
+        getattr(getattr(server, "services", None), "config", None),
+        "max_upload_bytes",
+        20 * 1024 * 1024,
+    )
+    data = await read_upload_capped(file, max_bytes=max_bytes or 20 * 1024 * 1024)
+    try:
+        return await asyncio.to_thread(
+            extract_task_attachment_text,
+            file.filename or "",
+            data,
+            locale=locale,
+        )
+    except ValueError as exc:
+        raise _bad_request(exc) from exc
+
+
 @router.post("/tasks", summary="Create a new task and run its 1~N custom role pipeline")
 async def create_task(
     body: CreateTaskInput,
-    user: User = Depends(current_user),
+    user: User = Depends(require_permission("octop_bot")),
     server: Any = Depends(get_server),
 ) -> dict[str, Any]:
     try:
@@ -483,7 +560,7 @@ async def create_task(
 
 @router.get("/my-ai/threads", summary="List current member's personal assistant work threads")
 def get_my_ai_threads(
-    user: User = Depends(current_user),
+    user: User = Depends(require_permission("octop_bot_myai")),
     server: Any = Depends(get_server),
 ) -> list[dict[str, Any]]:
     return list_my_ai_threads(server.services.db, caller_user_id=user.id)
@@ -492,7 +569,7 @@ def get_my_ai_threads(
 @router.post("/my-ai/threads", summary="Create a personal assistant work thread")
 def post_my_ai_thread(
     body: CreateMyAiThreadInput,
-    user: User = Depends(current_user),
+    user: User = Depends(require_permission("octop_bot_myai")),
     server: Any = Depends(get_server),
 ) -> dict[str, Any]:
     return create_my_ai_thread(
@@ -509,7 +586,7 @@ def post_my_ai_thread(
 async def send_my_ai_message(
     thread_id: str,
     body: MyAiMessageInput,
-    user: User = Depends(current_user),
+    user: User = Depends(require_permission("octop_bot_myai")),
     server: Any = Depends(get_server),
 ) -> dict[str, Any]:
     try:
@@ -528,7 +605,7 @@ async def send_my_ai_message(
 def patch_thread_visibility(
     thread_id: str,
     body: ThreadVisibilityPatch,
-    user: User = Depends(current_user),
+    user: User = Depends(require_permission("octop_bot_myai")),
     server: Any = Depends(get_server),
 ) -> dict[str, Any]:
     try:
@@ -551,7 +628,7 @@ def get_public_threads(
     team_id: str | None = Query(default=None),
     limit: int = Query(default=100, ge=1, le=500),
     offset: int = Query(default=0, ge=0),
-    user: User = Depends(current_user),
+    user: User = Depends(require_any_permission("octop_bot", "octop_bot_exp")),
     server: Any = Depends(get_server),
 ) -> list[dict[str, Any]]:
     return list_team_public_threads(
@@ -570,7 +647,7 @@ def get_public_threads(
 )
 def citation_context(
     msg_pk: int,
-    user: User = Depends(current_user),
+    user: User = Depends(require_any_permission("octop_bot", "octop_bot_exp")),
     server: Any = Depends(get_server),
 ) -> dict[str, Any]:
     return get_citation_provenance(
@@ -585,7 +662,7 @@ def citation_context(
 )
 def create_requirement(
     body: ConfirmRequirementInput,
-    user: User = Depends(current_user),
+    user: User = Depends(require_permission("octop_bot_exp")),
     server: Any = Depends(get_server),
 ) -> dict[str, Any]:
     name = getattr(user, "display_name", None) or user.username or "成员"
@@ -610,7 +687,7 @@ def create_requirement(
 def patch_requirement(
     req_id: str,
     body: RequirementUpdateInput,
-    user: User = Depends(current_user),
+    user: User = Depends(require_permission("octop_bot_exp")),
     server: Any = Depends(get_server),
 ) -> dict[str, Any]:
     try:
@@ -631,7 +708,7 @@ def patch_requirement(
 def patch_task_settings(
     group_id: str,
     body: TaskSettingsPatchInput,
-    user: User = Depends(current_user),
+    user: User = Depends(require_permission("octop_bot")),
     server: Any = Depends(get_server),
 ) -> dict[str, Any]:
     return update_task_settings(
@@ -650,7 +727,7 @@ def patch_task_settings(
 async def send_task_message(
     group_id: str,
     body: TaskMessageInput,
-    user: User = Depends(current_user),
+    user: User = Depends(require_permission("octop_bot")),
     server: Any = Depends(get_server),
 ) -> dict[str, Any]:
     try:
@@ -674,7 +751,7 @@ async def send_task_message(
 def attach_citation(
     group_id: str,
     body: AttachCitationInput,
-    user: User = Depends(current_user),
+    user: User = Depends(require_permission("octop_bot")),
     server: Any = Depends(get_server),
 ) -> dict[str, Any]:
     return attach_citation_to_group(
@@ -692,7 +769,7 @@ def attach_citation(
 def create_deliverable(
     group_id: str,
     body: DeliverableCreateInput,
-    user: User = Depends(current_user),
+    user: User = Depends(require_permission("octop_bot")),
     server: Any = Depends(get_server),
 ) -> dict[str, Any]:
     return create_deliverable_version(
@@ -714,7 +791,7 @@ async def approve_deliverable(
     group_id: str,
     version: int,
     body: DeliverableApproveInput | None = None,
-    user: User = Depends(current_user),
+    user: User = Depends(require_permission("octop_bot")),
     server: Any = Depends(get_server),
 ) -> dict[str, Any]:
     try:
@@ -737,7 +814,7 @@ async def reject_deliverable(
     group_id: str,
     version: int,
     body: DeliverableRejectInput,
-    user: User = Depends(current_user),
+    user: User = Depends(require_permission("octop_bot")),
     server: Any = Depends(get_server),
 ) -> dict[str, Any]:
     try:
@@ -760,7 +837,7 @@ async def reject_deliverable(
 def publish_team_experience(
     exp_id: str,
     body: ExperiencePublishInput,
-    user: User = Depends(current_user),
+    user: User = Depends(require_permission("octop_bot_exp")),
     server: Any = Depends(get_server),
 ) -> dict[str, Any]:
     name = getattr(user, "display_name", None) or user.username or "成员"
@@ -780,7 +857,7 @@ def publish_team_experience(
 def archive_team_task(
     group_id: str,
     body: TaskArchiveInput,
-    user: User = Depends(current_user),
+    user: User = Depends(require_permission("octop_bot")),
     server: Any = Depends(get_server),
 ) -> dict[str, Any]:
     return archive_task(
@@ -794,7 +871,7 @@ def archive_team_task(
 @router.post("/tasks/{group_id}/retry", summary="Retry a failed task pipeline")
 async def retry_team_task(
     group_id: str,
-    user: User = Depends(current_user),
+    user: User = Depends(require_permission("octop_bot")),
     server: Any = Depends(get_server),
 ) -> dict[str, Any]:
     try:
@@ -814,7 +891,7 @@ async def retry_team_task(
 )
 def disable_team_experience(
     exp_id: str,
-    user: User = Depends(current_user),
+    user: User = Depends(require_permission("octop_bot_exp")),
     server: Any = Depends(get_server),
 ) -> dict[str, Any]:
     return disable_experience(
@@ -828,7 +905,7 @@ def disable_team_experience(
 def task_collaborator(
     group_id: str,
     body: CollaboratorInput,
-    user: User = Depends(current_user),
+    user: User = Depends(require_permission("octop_bot")),
     server: Any = Depends(get_server),
 ) -> dict[str, Any]:
     try:
@@ -848,7 +925,7 @@ def task_collaborator(
 def task_approver(
     group_id: str,
     body: ApproverInput,
-    user: User = Depends(current_user),
+    user: User = Depends(require_permission("octop_bot")),
     server: Any = Depends(get_server),
 ) -> dict[str, Any]:
     try:
@@ -866,7 +943,7 @@ def task_approver(
 async def task_conflict_decision(
     group_id: str,
     body: ConflictDecisionInput,
-    user: User = Depends(current_user),
+    user: User = Depends(require_permission("octop_bot")),
     server: Any = Depends(get_server),
 ) -> dict[str, Any]:
     try:
@@ -886,7 +963,7 @@ async def task_conflict_decision(
 async def task_requirement_sync(
     group_id: str,
     body: RequirementReferenceInput,
-    user: User = Depends(current_user),
+    user: User = Depends(require_permission("octop_bot")),
     server: Any = Depends(get_server),
 ) -> dict[str, Any]:
     try:
@@ -906,7 +983,7 @@ async def task_requirement_sync(
 def task_requirement_ref(
     group_id: str,
     body: RequirementActionInput,
-    user: User = Depends(current_user),
+    user: User = Depends(require_permission("octop_bot")),
     server: Any = Depends(get_server),
 ) -> dict[str, Any]:
     try:
@@ -924,7 +1001,7 @@ def task_requirement_ref(
 @router.post("/human-requests")
 def post_human_request(
     body: HumanRequestInput,
-    user: User = Depends(current_user),
+    user: User = Depends(require_permission("octop_bot")),
     server: Any = Depends(get_server),
 ) -> dict[str, Any]:
     try:
@@ -945,9 +1022,11 @@ def post_human_request(
 async def reply_human_request(
     request_id: str,
     body: HumanReplyInput,
-    user: User = Depends(current_user),
+    user: User = Depends(require_permission("octop_bot")),
     server: Any = Depends(get_server),
 ) -> dict[str, Any]:
+    if body.save_as_rule:
+        _require_perm_key(user, "octop_bot_exp")
     try:
         return await reply_human_request_async(
             server.services.db,
@@ -965,9 +1044,10 @@ async def reply_human_request(
 @router.post("/my-ai/promote-rule")
 def promote_rule(
     body: PromoteRuleInput,
-    user: User = Depends(current_user),
+    user: User = Depends(require_permission("octop_bot_myai")),
     server: Any = Depends(get_server),
 ) -> dict[str, Any]:
+    _require_perm_key(user, "octop_bot_exp")
     try:
         return promote_my_ai_rule(
             server.services.db,
@@ -986,7 +1066,7 @@ def promote_rule(
 @router.post("/experiences")
 def post_team_experience(
     body: DirectExperienceInput,
-    user: User = Depends(current_user),
+    user: User = Depends(require_permission("octop_bot_exp")),
     server: Any = Depends(get_server),
 ) -> dict[str, Any]:
     try:
@@ -1008,7 +1088,7 @@ def patch_team_member_duties(
     team_id: str,
     member_user_id: int,
     body: TeamMemberDutiesInput,
-    user: User = Depends(current_user),
+    user: User = Depends(_ANY_AI_TEAM_PERM),
     server: Any = Depends(get_server),
 ) -> dict[str, Any]:
     try:
@@ -1027,7 +1107,7 @@ def patch_team_member_duties(
 @router.delete("/tasks/{group_id}")
 def remove_task(
     group_id: str,
-    user: User = Depends(current_user),
+    user: User = Depends(require_permission("octop_bot")),
     server: Any = Depends(get_server),
 ) -> dict[str, Any]:
     try:
@@ -1060,7 +1140,7 @@ async def _task_execution(
 @router.post("/tasks/{group_id}/execution/start-now")
 async def start_task_execution(
     group_id: str,
-    user: User = Depends(current_user),
+    user: User = Depends(require_permission("octop_bot")),
     server: Any = Depends(get_server),
 ) -> dict[str, Any]:
     return await _task_execution(group_id, "start-now", user, server)
@@ -1069,7 +1149,7 @@ async def start_task_execution(
 @router.post("/tasks/{group_id}/execution/cancel")
 async def cancel_task_execution(
     group_id: str,
-    user: User = Depends(current_user),
+    user: User = Depends(require_permission("octop_bot")),
     server: Any = Depends(get_server),
 ) -> dict[str, Any]:
     return await _task_execution(group_id, "cancel", user, server)
@@ -1078,7 +1158,7 @@ async def cancel_task_execution(
 @router.post("/tasks/{group_id}/execution/stop")
 async def stop_task_execution(
     group_id: str,
-    user: User = Depends(current_user),
+    user: User = Depends(require_permission("octop_bot")),
     server: Any = Depends(get_server),
 ) -> dict[str, Any]:
     return await _task_execution(group_id, "stop", user, server)
@@ -1087,7 +1167,7 @@ async def stop_task_execution(
 @router.post("/tasks/{group_id}/execution/rollback")
 async def rollback_task_execution(
     group_id: str,
-    user: User = Depends(current_user),
+    user: User = Depends(require_permission("octop_bot")),
     server: Any = Depends(get_server),
 ) -> dict[str, Any]:
     return await _task_execution(group_id, "rollback", user, server)
