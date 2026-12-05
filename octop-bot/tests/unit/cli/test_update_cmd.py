@@ -11,20 +11,28 @@ from octop.cli.main import cli
 from octop.infra.setup import self_update
 
 
+def _release(version: str, *, prerelease: bool = False) -> self_update.ProjectRelease:
+    return self_update.ProjectRelease(
+        version,
+        f"{self_update.PROJECT_RELEASES_URL}/download/v{version}/octop-{version}-py3-none-any.whl",
+        prerelease=prerelease,
+    )
+
+
 def test_update_check_only_no_install(monkeypatch: pytest.MonkeyPatch) -> None:
     import octop.cli.commands.update as update_cmd
 
     monkeypatch.setattr(
         update_cmd,
-        "fetch_pypi_info",
-        lambda: self_update.PyPIInfo(version="9.9.9", latest_stable="9.9.9"),
+        "fetch_project_releases",
+        lambda: [_release("9.9.9")],
     )
     monkeypatch.setattr(update_cmd, "get_local_version", lambda: "0.1.0")
     monkeypatch.setattr(update_cmd, "get_editable_path", lambda: None)
 
-    called: dict[str, bool] = {}
+    called: dict = {}
 
-    def _fake_upgrade(**kw):
+    def _fake_upgrade(release: self_update.ProjectRelease, **kw):
         called["ran"] = True
         return self_update.UpgradeResult(success=True)
 
@@ -42,8 +50,8 @@ def test_update_yes_runs_upgrade(monkeypatch: pytest.MonkeyPatch) -> None:
 
     monkeypatch.setattr(
         update_cmd,
-        "fetch_pypi_info",
-        lambda: self_update.PyPIInfo(version="9.9.9", latest_stable="9.9.9"),
+        "fetch_project_releases",
+        lambda: [_release("9.9.9")],
     )
     monkeypatch.setattr(update_cmd, "get_local_version", lambda: "0.1.0")
     monkeypatch.setattr(update_cmd, "get_editable_path", lambda: None)
@@ -51,11 +59,11 @@ def test_update_yes_runs_upgrade(monkeypatch: pytest.MonkeyPatch) -> None:
         update_cmd, "resolve_venv_python", lambda: "/home/user/.octop/venv/bin/python"
     )
 
-    called: dict[str, bool] = {}
+    called: dict = {}
 
-    def _fake_upgrade(**kw):
+    def _fake_upgrade(release: self_update.ProjectRelease, **kw):
         called["ran"] = True
-        called["kwargs"] = kw
+        called["release"] = release
         return self_update.UpgradeResult(success=True, installed_version="9.9.9")
 
     monkeypatch.setattr(update_cmd, "run_upgrade", _fake_upgrade)
@@ -64,8 +72,7 @@ def test_update_yes_runs_upgrade(monkeypatch: pytest.MonkeyPatch) -> None:
     result = runner.invoke(cli, ["update", "--yes"])
     assert result.exit_code == 0
     assert called.get("ran") is True
-    assert called["kwargs"]["version"] == "9.9.9"
-    assert called["kwargs"]["allow_prerelease"] is False
+    assert called["release"] == _release("9.9.9")
     assert "/home/user/.octop/venv/bin/python" in result.output
 
 
@@ -74,8 +81,8 @@ def test_update_already_latest(monkeypatch: pytest.MonkeyPatch) -> None:
 
     monkeypatch.setattr(
         update_cmd,
-        "fetch_pypi_info",
-        lambda: self_update.PyPIInfo(version="0.1.0", latest_stable="0.1.0"),
+        "fetch_project_releases",
+        lambda: [_release("0.1.0")],
     )
     monkeypatch.setattr(update_cmd, "get_local_version", lambda: "0.1.0")
     monkeypatch.setattr(update_cmd, "get_editable_path", lambda: None)
@@ -88,21 +95,21 @@ def test_update_already_latest(monkeypatch: pytest.MonkeyPatch) -> None:
 
 def test_build_upgrade_command_uses_managed_venv_python() -> None:
     python = "/home/user/.octop/venv/bin/python"
-    cmd = self_update.build_upgrade_command("uv", python, index_url="https://mirror.example/simple")
+    cmd = self_update.build_upgrade_command("uv", python, _release("0.9.33"))
     assert cmd is not None
     assert "--python" in cmd
     assert python in cmd
     assert "--upgrade-package" in cmd
     assert "octop" in cmd
-    assert "https://mirror.example/simple" in cmd
+    assert cmd[-1] == _release("0.9.33").wheel_url
     assert "--target" not in cmd
 
 
 def test_build_upgrade_command_pins_version() -> None:
     python = "/home/user/.octop/venv/bin/python"
-    cmd = self_update.build_upgrade_command("uv", python, version="0.9.33")
+    cmd = self_update.build_upgrade_command("uv", python, _release("0.9.33"))
     assert cmd is not None
-    assert "octop==0.9.33" in cmd
+    assert cmd[-1] == _release("0.9.33").wheel_url
     assert "--prerelease" not in cmd
 
 
@@ -113,7 +120,7 @@ def test_build_upgrade_command_green_packages_target(
     packages.mkdir()
     monkeypatch.setenv("OCTOP_GREEN_PACKAGES", str(packages))
     python = "/opt/octop/runtime/bin/python3"
-    cmd = self_update.build_upgrade_command("uv", python)
+    cmd = self_update.build_upgrade_command("uv", python, _release("0.9.33"), target=packages)
     assert cmd is not None
     assert "--target" in cmd
     assert str(packages) in cmd
@@ -155,8 +162,8 @@ def test_update_check_skips_prerelease_by_default(monkeypatch: pytest.MonkeyPatc
 
     monkeypatch.setattr(
         update_cmd,
-        "fetch_pypi_info",
-        lambda: self_update.PyPIInfo(version="0.9.34b1", latest_stable="0.1.0"),
+        "fetch_project_releases",
+        lambda: [_release("0.9.34b1", prerelease=True), _release("0.1.0")],
     )
     monkeypatch.setattr(update_cmd, "get_local_version", lambda: "0.1.0")
     monkeypatch.setattr(update_cmd, "get_editable_path", lambda: None)
@@ -176,8 +183,8 @@ def test_update_allow_prerelease_check_shows_prerelease(
 
     monkeypatch.setattr(
         update_cmd,
-        "fetch_pypi_info",
-        lambda: self_update.PyPIInfo(version="0.9.34b1", latest_stable="0.1.0"),
+        "fetch_project_releases",
+        lambda: [_release("0.9.34b1", prerelease=True), _release("0.1.0")],
     )
     monkeypatch.setattr(update_cmd, "get_local_version", lambda: "0.1.0")
     monkeypatch.setattr(update_cmd, "get_editable_path", lambda: None)
@@ -195,8 +202,8 @@ def test_update_allow_prerelease_installs_prerelease(
 
     monkeypatch.setattr(
         update_cmd,
-        "fetch_pypi_info",
-        lambda: self_update.PyPIInfo(version="0.9.34b1", latest_stable="0.1.0"),
+        "fetch_project_releases",
+        lambda: [_release("0.9.34b1", prerelease=True), _release("0.1.0")],
     )
     monkeypatch.setattr(update_cmd, "get_local_version", lambda: "0.1.0")
     monkeypatch.setattr(update_cmd, "get_editable_path", lambda: None)
@@ -206,9 +213,9 @@ def test_update_allow_prerelease_installs_prerelease(
 
     called: dict[str, object] = {}
 
-    def _fake_upgrade(**kw):
+    def _fake_upgrade(release: self_update.ProjectRelease, **kw):
         called["ran"] = True
-        called["kwargs"] = kw
+        called["release"] = release
         return self_update.UpgradeResult(success=True, installed_version="0.9.34b1")
 
     monkeypatch.setattr(update_cmd, "run_upgrade", _fake_upgrade)
@@ -217,8 +224,7 @@ def test_update_allow_prerelease_installs_prerelease(
     result = runner.invoke(cli, ["update", "--allow-prerelease", "--yes"])
     assert result.exit_code == 0
     assert called.get("ran") is True
-    assert called["kwargs"]["version"] == "0.9.34b1"
-    assert called["kwargs"]["allow_prerelease"] is True
+    assert called["release"] == _release("0.9.34b1", prerelease=True)
 
 
 def test_update_editable_install_exits_nonzero(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -226,8 +232,8 @@ def test_update_editable_install_exits_nonzero(monkeypatch: pytest.MonkeyPatch) 
 
     monkeypatch.setattr(
         update_cmd,
-        "fetch_pypi_info",
-        lambda: self_update.PyPIInfo(version="9.9.9", latest_stable="9.9.9"),
+        "fetch_project_releases",
+        lambda: [_release("9.9.9")],
     )
     monkeypatch.setattr(update_cmd, "get_local_version", lambda: "0.1.0")
     monkeypatch.setattr(update_cmd, "get_editable_path", lambda: "/src/orca")

@@ -1,4 +1,10 @@
-import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import {
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+  within,
+} from "@testing-library/react";
 import { ConfigProvider } from "antd";
 import { MemoryRouter } from "react-router-dom";
 import { beforeEach, describe, expect, it, vi } from "vitest";
@@ -19,23 +25,23 @@ import {
   taskStatusMeta,
 } from "./aiTeamUtils";
 
-  let mockAuthUser = {
-    id: 1,
-    role: "admin",
-    username: "xiaoli",
-    display_name: "小李",
-    permissions: [
-      "chat",
-      "octop_bot",
-      "octop_bot_exp",
-      "experts",
-      "tasks",
-      "token_usage",
-      "channels",
-      "user_groups",
-      "users",
-    ],
-  };
+let mockAuthUser = {
+  id: 1,
+  role: "admin",
+  username: "xiaoli",
+  display_name: "小李",
+  permissions: [
+    "chat",
+    "octop_bot",
+    "octop_bot_exp",
+    "experts",
+    "tasks",
+    "token_usage",
+    "channels",
+    "user_groups",
+    "users",
+  ],
+};
 
 vi.mock("../../hooks/useCurrentUser", () => ({
   useCurrentUser: () => mockAuthUser,
@@ -51,6 +57,8 @@ vi.mock("../../hooks/useIsMobile", () => ({
 
 vi.mock("../../utils/desktopBridge", () => ({
   isBotOnlyDesktop: () => false,
+  isDesktopShell: () => false,
+  getDesktopBridge: () => null,
 }));
 
 function buildTaskSummary(
@@ -496,15 +504,30 @@ describe("AiTeamWorkspace intelligent organization flows & execution guardrails"
   });
 
   it("maps all pipeline stages to 3 converged labels and builds structured Markdown diff blocks", () => {
-    expect(taskStatusMeta("planning")).toEqual({ label: "进行中", tone: "brand" });
-    expect(taskStatusMeta("executing")).toEqual({ label: "进行中", tone: "brand" });
-    expect(taskStatusMeta("checking")).toEqual({ label: "进行中", tone: "brand" });
+    expect(taskStatusMeta("planning")).toEqual({
+      label: "进行中",
+      tone: "brand",
+    });
+    expect(taskStatusMeta("executing")).toEqual({
+      label: "进行中",
+      tone: "brand",
+    });
+    expect(taskStatusMeta("checking")).toEqual({
+      label: "进行中",
+      tone: "brand",
+    });
     expect(taskStatusMeta("executing_actions")).toEqual({
       label: "进行中",
       tone: "brand",
     });
-    expect(taskStatusMeta("need_info")).toEqual({ label: "待处理", tone: "amber" });
-    expect(taskStatusMeta("paused")).toEqual({ label: "待处理", tone: "amber" });
+    expect(taskStatusMeta("need_info")).toEqual({
+      label: "待处理",
+      tone: "amber",
+    });
+    expect(taskStatusMeta("paused")).toEqual({
+      label: "待处理",
+      tone: "amber",
+    });
     expect(taskStatusMeta("awaiting_human", buildTaskSummary())).toEqual({
       label: "待处理",
       tone: "amber",
@@ -520,7 +543,10 @@ describe("AiTeamWorkspace intelligent organization flows & execution guardrails"
       label: "待处理",
       tone: "red",
     });
-    expect(taskStatusMeta("approved")).toEqual({ label: "已完成", tone: "green" });
+    expect(taskStatusMeta("approved")).toEqual({
+      label: "已完成",
+      tone: "green",
+    });
     expect(taskStatusMeta("error")).toEqual({ label: "待处理", tone: "red" });
     expect(
       taskStatusMeta(
@@ -1194,7 +1220,9 @@ describe("AiTeamWorkspace intelligent organization flows & execution guardrails"
 
     // 1. New Task modal has zero budget/circuit-breaker fields and collapsed advanced settings
     const boardView = renderWorkspace({ activeNav: "tasks" });
-    fireEvent.click((await screen.findAllByRole("button", { name: /新建任务/ }))[0]);
+    fireEvent.click(
+      (await screen.findAllByRole("button", { name: /新建任务/ }))[0],
+    );
     expect(await screen.findByText("把一件事交给 AI 团队")).toBeInTheDocument();
     expect(screen.queryByText(/预算/)).not.toBeInTheDocument();
     expect(screen.queryByText(/熔断/)).not.toBeInTheDocument();
@@ -1664,7 +1692,9 @@ describe("AiTeamWorkspace intelligent organization flows & execution guardrails"
       urlGroupId: "g_err_jump",
       onOpenBotSettings: onOpenBotSettingsSpy,
     });
-    expect(await screen.findByText(/AI 没能完成：模型执行失败/)).toBeInTheDocument();
+    expect(
+      await screen.findByText(/AI 没能完成：模型执行失败/),
+    ).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: /连接模型/ })).toBeNull();
     const checkBtns = screen.getAllByRole("button", { name: "检查模型配置" });
     expect(checkBtns.length).toBe(2); // 1 inline in assistant error bubble + 1 in error card
@@ -1740,7 +1770,9 @@ describe("AiTeamWorkspace intelligent organization flows & execution guardrails"
     expect(await screen.findByText("5 步上手团队任务")).toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: "开始引导" }));
 
-    const dock = await screen.findByRole("region", { name: "团队任务全程引导" });
+    const dock = await screen.findByRole("region", {
+      name: "团队任务全程引导",
+    });
     expect(within(dock).getByText("1. 定下团队要求")).toBeInTheDocument();
     fireEvent.click(within(dock).getByRole("button", { name: "去对话" }));
     expect(onOpenChatSpy).toHaveBeenCalledTimes(1);
@@ -1749,7 +1781,9 @@ describe("AiTeamWorkspace intelligent organization flows & execution guardrails"
     fireEvent.click(within(dock).getByRole("button", { name: "下一步" }));
     expect(within(dock).getByText("2. 把任务交给 AI 团队")).toBeInTheDocument();
     fireEvent.click(within(dock).getByRole("button", { name: "下一步" }));
-    expect(within(dock).getByText("3. 提意见，看看改了什么")).toBeInTheDocument();
+    expect(
+      within(dock).getByText("3. 提意见，看看改了什么"),
+    ).toBeInTheDocument();
     expect(
       within(dock).getByText(/当前还没有带初稿的任务，先新建任务/),
     ).toBeInTheDocument();
@@ -1768,8 +1802,12 @@ describe("AiTeamWorkspace intelligent organization flows & execution guardrails"
     ).toBeInTheDocument();
 
     // Step 4 -> Step 5 -> Finish
-    fireEvent.click(within(dockRestored).getByRole("button", { name: "下一步" }));
-    fireEvent.click(within(dockRestored).getByRole("button", { name: "下一步" }));
+    fireEvent.click(
+      within(dockRestored).getByRole("button", { name: "下一步" }),
+    );
+    fireEvent.click(
+      within(dockRestored).getByRole("button", { name: "下一步" }),
+    );
     expect(
       within(dockRestored).getByText("5. 把好做法留给团队"),
     ).toBeInTheDocument();
@@ -1808,29 +1846,37 @@ describe("AiTeamWorkspace intelligent organization flows & execution guardrails"
         icon_name: "sparkles",
       },
     ]);
-    const parseSpy = vi
-      .spyOn(aiTeamApi, "parseTaskFile")
-      .mockResolvedValue({
-        name: "采购规范.docx",
-        content: "供应商资质须满足三级等保要求",
-        truncated: false,
-        char_count: 14,
-      });
+    const parseSpy = vi.spyOn(aiTeamApi, "parseTaskFile").mockResolvedValue({
+      name: "采购规范.docx",
+      content: "供应商资质须满足三级等保要求",
+      truncated: false,
+      char_count: 14,
+    });
     const createTaskSpy = vi
       .spyOn(aiTeamApi, "createTask")
       .mockResolvedValue(overviewData);
 
     const view1 = renderWorkspace({ activeNav: "tasks" });
-    fireEvent.click((await screen.findAllByRole("button", { name: /新建任务/ }))[0]);
+    fireEvent.click(
+      (await screen.findAllByRole("button", { name: /新建任务/ }))[0],
+    );
     expect(await screen.findByText("把一件事交给 AI 团队")).toBeInTheDocument();
 
     const composerBox = screen.getByTestId("new-task-composer-box");
-    const mdFile = new File(["# 背景说明\n需要在下周三前输出初稿"], "背景说明.md", {
-      type: "text/markdown",
-    });
-    const docxFile = new File([new Uint8Array([0x50, 0x4b, 0x03, 0x04])], "采购规范.docx", {
-      type: "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
-    });
+    const mdFile = new File(
+      ["# 背景说明\n需要在下周三前输出初稿"],
+      "背景说明.md",
+      {
+        type: "text/markdown",
+      },
+    );
+    const docxFile = new File(
+      [new Uint8Array([0x50, 0x4b, 0x03, 0x04])],
+      "采购规范.docx",
+      {
+        type: "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+      },
+    );
 
     fireEvent.drop(composerBox, {
       dataTransfer: {
@@ -1849,7 +1895,8 @@ describe("AiTeamWorkspace intelligent organization flows & execution guardrails"
       expect(createTaskSpy).toHaveBeenCalledWith(
         expect.objectContaining({
           input_doc_name: "背景说明.md 等 2 份文件",
-          input_content: expect.stringContaining("供应商资质须满足三级等保要求"),
+          input_content:
+            expect.stringContaining("供应商资质须满足三级等保要求"),
         }),
       ),
     );
@@ -1858,12 +1905,18 @@ describe("AiTeamWorkspace intelligent organization flows & execution guardrails"
     // Combined attachment length > 50,000 chars blocks submission instead of silently dropping files
     createTaskSpy.mockClear();
     renderWorkspace({ activeNav: "tasks" });
-    fireEvent.click((await screen.findAllByRole("button", { name: /新建任务/ }))[0]);
+    fireEvent.click(
+      (await screen.findAllByRole("button", { name: /新建任务/ }))[0],
+    );
     expect(await screen.findByText("把一件事交给 AI 团队")).toBeInTheDocument();
 
     const composerBox2 = screen.getByTestId("new-task-composer-box");
-    const bigA = new File(["A".repeat(30000)], "part1.txt", { type: "text/plain" });
-    const bigB = new File(["B".repeat(25000)], "part2.txt", { type: "text/plain" });
+    const bigA = new File(["A".repeat(30000)], "part1.txt", {
+      type: "text/plain",
+    });
+    const bigB = new File(["B".repeat(25000)], "part2.txt", {
+      type: "text/plain",
+    });
     fireEvent.drop(composerBox2, {
       dataTransfer: { types: ["Files"], files: [bigA, bigB] },
     });
@@ -1975,22 +2028,22 @@ describe("AiTeamWorkspace intelligent organization flows & execution guardrails"
         };
       });
     let resolvePost!: () => void;
-    const postSpy = vi
-      .spyOn(aiTeamApi, "postTaskMessage")
-      .mockImplementation(
-        () =>
-          new Promise((resolve) => {
-            resolvePost = () =>
-              resolve({
-                async_running: true,
-              });
-          }),
-      );
+    const postSpy = vi.spyOn(aiTeamApi, "postTaskMessage").mockImplementation(
+      () =>
+        new Promise((resolve) => {
+          resolvePost = () =>
+            resolve({
+              async_running: true,
+            });
+        }),
+    );
 
     // 1. Desktop expanded right panel: single "暂停任务" button, toolbar disabled while generating
     const view = renderWorkspace({ urlGroupId: "g_pause" });
     expect(await screen.findByText(/AI 团队正在协同起草/)).toBeInTheDocument();
-    const expandedPauseBtns = screen.getAllByRole("button", { name: /^暂停任务$/ });
+    const expandedPauseBtns = screen.getAllByRole("button", {
+      name: /^暂停任务$/,
+    });
     expect(expandedPauseBtns).toHaveLength(1);
     expect(screen.getByRole("button", { name: /引用团队要求/ })).toBeDisabled();
 
@@ -2001,7 +2054,9 @@ describe("AiTeamWorkspace intelligent organization flows & execution guardrails"
     expect(await screen.findByText("AI 起草已暂停")).toBeInTheDocument();
     expect(screen.getAllByText("任务已暂停").length).toBeGreaterThanOrEqual(1);
     expect(screen.getByText("待小李确认")).toBeInTheDocument();
-    expect(screen.getAllByRole("button", { name: /^继续任务$/ })).toHaveLength(1);
+    expect(screen.getAllByRole("button", { name: /^继续任务$/ })).toHaveLength(
+      1,
+    );
     const sendGenBtn = screen.getByRole("button", { name: /发送并生成/ });
     expect(sendGenBtn).toBeDisabled();
 
@@ -2066,7 +2121,82 @@ describe("AiTeamWorkspace intelligent organization flows & execution guardrails"
     expect(
       screen.queryByRole("button", { name: /确认并交给 AI 执行/ }),
     ).not.toBeInTheDocument();
-    expect(screen.getAllByRole("button", { name: /^继续任务$/ })).toHaveLength(1);
+    expect(screen.getAllByRole("button", { name: /^继续任务$/ })).toHaveLength(
+      1,
+    );
     revView.unmount();
+  });
+
+  it("restores active tour across routes, surfaces in-progress task CTA before first draft, and supports direct step jump & restart", async () => {
+    const userId = mockAuthUser.id;
+    localStorage.setItem(
+      `ai_team_guided_tour_v2_${userId}`,
+      JSON.stringify({
+        active: true,
+        minimized: false,
+        stepIdx: 1,
+        completed: ["define_rule"],
+      }),
+    );
+
+    const draftingTask = buildTaskSummary({
+      group_id: "g_drafting",
+      name: "待生成初稿任务",
+      pipeline_stage: "planning",
+      current_version: 0,
+      revision_count: 0,
+      collaborators: [],
+    });
+
+    vi.spyOn(aiTeamApi, "overview").mockResolvedValue(
+      buildOverview({
+        tasks: [draftingTask],
+        group: draftingTask,
+        deliverable_versions: [],
+      }),
+    );
+
+    const view = renderWorkspace();
+    const dock = await screen.findByRole("region", {
+      name: "团队任务全程引导",
+    });
+    expect(within(dock).getByText("2. 把任务交给 AI 团队")).toBeInTheDocument();
+
+    // Moving to Step 3 when only an un-drafted task exists offers "查看当前任务"
+    fireEvent.click(within(dock).getByRole("button", { name: "下一步" }));
+    expect(
+      within(dock).getByText("3. 提意见，看看改了什么"),
+    ).toBeInTheDocument();
+    expect(within(dock).getByText(/正在准备初稿/)).toBeInTheDocument();
+    expect(
+      within(dock).getByRole("button", { name: "查看当前任务" }),
+    ).toBeInTheDocument();
+
+    // Exit tour and re-open welcome modal: shows saved progress, direct step jump, and clean restart
+    fireEvent.click(within(dock).getByRole("button", { name: "退出引导" }));
+    await waitFor(() =>
+      expect(
+        screen.queryByRole("region", { name: "团队任务全程引导" }),
+      ).not.toBeInTheDocument(),
+    );
+
+    fireEvent.click(screen.getByRole("button", { name: "全程引导" }));
+    expect(await screen.findByText("5 步上手团队任务")).toBeInTheDocument();
+    expect(
+      screen.getByRole("button", { name: /继续引导（第 3 步）/ }),
+    ).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "重新开始" }));
+    const restartedDock = await screen.findByRole("region", {
+      name: "团队任务全程引导",
+    });
+    expect(
+      within(restartedDock).getByText("1. 定下团队要求"),
+    ).toBeInTheDocument();
+    const saved = JSON.parse(
+      localStorage.getItem(`ai_team_guided_tour_v2_${userId}`) || "{}",
+    );
+    expect(saved.completed).toEqual([]);
+    expect(saved.stepIdx).toBe(0);
+    view.unmount();
   });
 });

@@ -114,9 +114,7 @@ def _check_databases(full: bool, target_path: Path | None) -> None:
         raise click.exceptions.Exit(1)
 
 
-def _fix_databases(
-    target_path: Path | None, reset: bool, yes: bool, *, full: bool = False
-) -> None:
+def _fix_databases(target_path: Path | None, reset: bool, yes: bool, *, full: bool = False) -> None:
     """Back up and repair corrupted SQLite files under OCTOP_HOME."""
     if target_path is None:
         reports = [

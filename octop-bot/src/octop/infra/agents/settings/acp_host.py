@@ -119,7 +119,7 @@ _CATALOG: dict[str, _RunnerSpec] = {
     ),
     "codex": _RunnerSpec(
         command="npx",
-        args=("-y", "@zed-industries/codex-acp"),
+        args=("-y", "@agentclientprotocol/codex-acp"),
         requires=("codex",),
         docs_url="https://developers.openai.com/codex/cli",
         label_zh="Codex",
@@ -127,19 +127,35 @@ _CATALOG: dict[str, _RunnerSpec] = {
         scripts={
             "linux": _posix(
                 "curl -fsSL https://chatgpt.com/codex/install.sh | sh\n"
-                "# ACP starts with: npx -y @zed-industries/codex-acp\n"
+                "# ACP starts with: npx -y @agentclientprotocol/codex-acp\n"
+                "# Or pre-install: npm install -g @agentclientprotocol/codex-acp\n"
                 "# Install Node.js if npx is not on PATH."
             ),
             "darwin": _posix(
                 "curl -fsSL https://chatgpt.com/codex/install.sh | sh\n"
-                "# ACP starts with: npx -y @zed-industries/codex-acp\n"
+                "# ACP starts with: npx -y @agentclientprotocol/codex-acp\n"
+                "# Or pre-install: npm install -g @agentclientprotocol/codex-acp\n"
                 "# Install Node.js if npx is not on PATH."
             ),
             "win32": _win(
                 "irm https://chatgpt.com/codex/install.ps1 | iex\n"
-                "# ACP starts with: npx -y @zed-industries/codex-acp\n"
+                "# ACP starts with: npx -y @agentclientprotocol/codex-acp\n"
+                "# Or pre-install: npm install -g @agentclientprotocol/codex-acp\n"
                 "# Install Node.js if npx is not on PATH."
             ),
+        },
+    ),
+    "antigravity": _RunnerSpec(
+        command="agy",
+        args=("acp",),
+        requires=(),
+        docs_url="https://antigravity.google/docs/cli/acp",
+        label_zh="Antigravity",
+        label_en="Antigravity",
+        scripts={
+            "linux": _posix("curl -fsSL https://antigravity.google/cli/install.sh | bash"),
+            "darwin": _posix("curl -fsSL https://antigravity.google/cli/install.sh | bash"),
+            "win32": _win("irm https://antigravity.google/cli/install.ps1 | iex"),
         },
     ),
     "kimi_code": _RunnerSpec(
@@ -244,6 +260,8 @@ def _host_env(extra: dict[str, str] | None) -> dict[str, str]:
         home / ".cursor" / "bin",
         home / "AppData" / "Local" / "codebuddy" / "bin",
         home / "AppData" / "Local" / "cursor-agent",
+        home / "AppData" / "Local" / "agy" / "bin",
+        home / "AppData" / "Roaming" / "npm",
     )
     existing = [str(path) for path in candidates if path.is_dir()]
     if existing:
@@ -347,14 +365,18 @@ def _kill_process(pid: int) -> None:
         parent = psutil.Process(pid)
     except psutil.NoSuchProcess:
         return
-    for child in parent.children(recursive=True):
+    try:
+        children = parent.children(recursive=True)
+    except psutil.NoSuchProcess:
+        return
+    for child in children:
         try:
             child.kill()
-        except psutil.NoSuchProcess:
+        except (psutil.NoSuchProcess, psutil.AccessDenied):
             continue
     try:
         parent.kill()
-    except psutil.NoSuchProcess:
+    except (psutil.NoSuchProcess, psutil.AccessDenied):
         return
 
 

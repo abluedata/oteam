@@ -1,5 +1,7 @@
 import { request } from "../request";
 
+export const OTEAM_RELEASES_URL = "https://github.com/abluedata/oteam/releases";
+
 export interface UpdateStatus {
   current_version: string;
   latest_version: string | null;
@@ -12,16 +14,16 @@ export interface UpdateStatus {
   /** True only when the Electron shell owns this process and pins loopback. */
   updates_managed_by_shell?: boolean;
   error: string | null;
-  /** Stable error code (e.g. "pypi_unreachable") for localized UI messages; null on success. */
+  /** Stable error code for localized UI messages; null on success. */
   error_code: string | null;
-  /** Mirror that served the version info (null/`pypi.org` = official source). */
+  /** Release page that supplied the version info. */
   source: string | null;
   last_check_time: string | null;
   /** Markdown changelog for latest_version, null if not available. */
   release_notes: string | null;
   /** When true (default), automatic checks ignore pre-releases. */
   stable_only?: boolean;
-  /** True when latest_version is a PEP 440 pre-release. */
+  /** True when latest_version is from the pre-release channel. */
   latest_is_prerelease?: boolean;
 }
 
@@ -38,7 +40,6 @@ export interface UpgradeProgress {
   new_version: string | null;
   success: boolean | null;
   error: string | null;
-  mirror_errors: string[] | null;
 }
 
 export interface RestartResponse {

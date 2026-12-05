@@ -144,6 +144,8 @@ make build            # 构建前端 + Python wheel
 - **容器与集群部署**（Docker Compose / Helm Chart）：参见 [octop-bot/deploy/README_CN.md](octop-bot/deploy/README_CN.md)
 - **Electron 独立桌面客户端与便携版**：参见 [octop-bot/desktop/README.md](octop-bot/desktop/README.md)
 
+应用更新统一读取 [Oteam Releases](https://github.com/abluedata/oteam/releases)。软件包安装可在「应用更新」里升级，或运行 `octop update`。桌面客户端使用对应版本的安装包。
+
 ---
 
 ## 常用环境变量

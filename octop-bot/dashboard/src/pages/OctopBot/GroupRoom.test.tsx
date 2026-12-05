@@ -6,7 +6,7 @@ import {
   waitFor,
 } from "@testing-library/react";
 import { MemoryRouter } from "react-router-dom";
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { octopBotApi, type GroupMessage } from "../../api/modules/octopBot";
 import GroupRoom from "./GroupRoom";
 
@@ -36,13 +36,18 @@ vi.mock("../../api/modules/octopBot", () => ({
     drafts: vi.fn(),
     send: vi.fn(),
     upload: vi.fn(),
+    continueRoom: vi.fn(),
+    stopRoom: vi.fn(),
+    decideRevision: vi.fn(),
+    saveGoal: vi.fn(),
   },
 }));
 
-function group(id = "room") {
+function group(id = "room", title?: string) {
   return (
     <MemoryRouter>
       <GroupRoom
+        title={title}
         group={{
           group_id: id,
           name: "Editorial",
@@ -87,6 +92,66 @@ describe("Octop Bot group timeline", () => {
     vi.mocked(octopBotApi.goal).mockResolvedValue(null);
     vi.mocked(octopBotApi.drafts).mockResolvedValue([]);
   });
+  it("shows live text while the Goal and timeline requests are still pending", async () => {
+    const pending = deferred<never>();
+    vi.mocked(octopBotApi.messages).mockReturnValue(pending.promise);
+    vi.mocked(octopBotApi.goal).mockReturnValue(pending.promise);
+    vi.mocked(octopBotApi.drafts).mockResolvedValue([
+      { agent_id: "writer", request_id: "r1", text: "First streamed sentence" },
+    ]);
+    room("live-before-history");
+    expect(await screen.findByText("First streamed sentence")).toBeVisible();
+  });
+  it.each([
+    ["draft", "activateGoal", "activateCommand"],
+    ["active", "resumeGoal", "resumeCommand"],
+  ] as const)(
+    "dispatches a %s plan without consuming the next chat draft",
+    async (status, action, command) => {
+      vi.mocked(octopBotApi.goal).mockResolvedValue({
+        title: "Website",
+        criteria: "A working home page",
+        status,
+        stages: [
+          {
+            id: "s1",
+            title: "Build the home page",
+            status: "pending",
+            evidence: "",
+            tasks: [
+              {
+                id: "t1",
+                assignee_id: "writer",
+                task: "Build the home page",
+                deliverables: [],
+                checks: [{ id: "c1", kind: "manual", text: "Looks right" }],
+                max_fix_rounds: 2,
+              },
+            ],
+          },
+        ],
+      });
+      vi.mocked(octopBotApi.send).mockResolvedValue([]);
+      render(group("website", "Website team"));
+      const start = await screen.findByRole("button", {
+        name: "botGroupChat." + action,
+      });
+      fireEvent.change(screen.getByRole("textbox"), {
+        target: { value: "A later message" },
+      });
+      fireEvent.click(start);
+      await waitFor(() =>
+        expect(octopBotApi.send).toHaveBeenCalledWith(
+          "website",
+          "botGroupChat." + command,
+          [],
+          expect.any(String),
+          [],
+        ),
+      );
+      expect(screen.getByRole("textbox")).toHaveValue("A later message");
+    },
+  );
   it("sends a group upload without a text caption", async () => {
     const path = "inbound/upload1/report.txt";
     vi.mocked(octopBotApi.upload).mockResolvedValue({
@@ -136,6 +201,53 @@ describe("Octop Bot group timeline", () => {
     await waitFor(() => expect(screen.getByRole("textbox")).toHaveValue(""));
     expect(screen.getAllByText("Working draft")).toHaveLength(1);
   });
+  it.each(["", "My next draft"])(
+    "reconciles a lost send response with group history and preserves draft %j",
+    async (nextDraft) => {
+      const history = deferred<GroupMessage[]>();
+      let requestId = "";
+      vi.mocked(octopBotApi.send).mockImplementation(
+        async (_id, _text, _to, id) => {
+          requestId = id;
+          throw new TypeError("Failed to fetch");
+        },
+      );
+      vi.mocked(octopBotApi.messages).mockImplementation(async () =>
+        requestId ? history.promise : [sample],
+      );
+      room("lost-response-" + nextDraft);
+      await screen.findByText("Working draft");
+      const input = screen.getByRole("textbox");
+      fireEvent.change(input, { target: { value: "@Writer hello" } });
+      fireEvent.click(screen.getByRole("button", { name: "octopBot.send" }));
+      await screen.findByRole("button", { name: "botGroupChat.retrySend" });
+      expect(input).toHaveValue("@Writer hello");
+      if (nextDraft) fireEvent.change(input, { target: { value: nextDraft } });
+      await act(async () =>
+        history.resolve([
+          {
+            ...sample,
+            message_id: "u",
+            role: "user",
+            text: "@Writer hello",
+            request_id: requestId,
+          },
+          {
+            ...sample,
+            message_id: "a",
+            text: "Already received",
+            request_id: requestId,
+          },
+        ]),
+      );
+      await screen.findByText("Already received");
+      expect(
+        screen.queryByRole("button", { name: "botGroupChat.retrySend" }),
+      ).toBeNull();
+      expect(input).toHaveValue(nextDraft);
+      expect(octopBotApi.send).toHaveBeenCalledOnce();
+    },
+  );
   it("keeps text and an in-flight attachment with their group while switching", async () => {
     const pending = deferred<{ name: string; path: string; is_dir: boolean }>();
     vi.mocked(octopBotApi.upload).mockReturnValue(pending.promise);
@@ -180,18 +292,49 @@ describe("Octop Bot group timeline", () => {
         path: "inbound/three.txt",
         is_dir: false,
       });
-    const view = room("partial");
-    fireEvent.change(view.container.querySelector("input[type=file]")!, {
-      target: {
+    room("partial");
+    const input = screen.getByRole("textbox");
+    const transfer = {
+      dataTransfer: {
+        types: ["Files"],
         files: ["one.txt", "two.txt", "three.txt"].map(
           (name) => new File(["text"], name),
         ),
       },
-    });
+    };
+    expect(fireEvent.dragOver(input, transfer)).toBe(false);
+    expect(screen.getByText("botGroupChat.dropFiles")).toBeVisible();
+    expect(fireEvent.drop(input, transfer)).toBe(false);
+    expect(screen.queryByText("botGroupChat.dropFiles")).toBeNull();
     await screen.findByText("three.txt");
     expect(screen.getByText("one.txt")).toBeVisible();
     expect(screen.getByText("botGroupChat.uploadFailed")).toBeVisible();
     expect(screen.getByRole("button", { name: "octopBot.send" })).toBeEnabled();
+  });
+  it("reports folder and over-limit drops without intercepting text drags", async () => {
+    room("drop-limits");
+    await screen.findByText("Working draft");
+    const input = screen.getByRole("textbox");
+    const file = new File(["text"], "note.txt");
+    expect(
+      fireEvent.dragOver(input, {
+        dataTransfer: { types: ["text/plain"], files: [] },
+      }),
+    ).toBe(true);
+    expect(screen.queryByText("botGroupChat.dropFiles")).toBeNull();
+    fireEvent.drop(input, {
+      dataTransfer: {
+        types: ["Files"],
+        files: [],
+        items: [{ webkitGetAsEntry: () => ({ isDirectory: true }) }],
+      },
+    });
+    expect(screen.getByText("botGroupChat.folderDrop")).toBeVisible();
+    fireEvent.drop(input, {
+      dataTransfer: { types: ["Files"], files: Array(17).fill(file) },
+    });
+    expect(screen.getByText("octopBot.attachmentLimit")).toBeVisible();
+    expect(octopBotApi.upload).not.toHaveBeenCalled();
   });
   it("retries the original payload after switching, while preserving the next draft", async () => {
     const first = deferred<GroupMessage[]>();
@@ -264,6 +407,93 @@ describe("Octop Bot group timeline", () => {
     );
     expect(screen.getByRole("textbox")).toHaveValue("Separate draft");
   });
+  it("asks the owner to accept the administrator's proposed Goal change", async () => {
+    const stage = {
+      id: "s1",
+      title: "Write",
+      status: "active" as const,
+      evidence: "",
+      tasks: [
+        {
+          id: "t1",
+          assignee_id: "writer",
+          task: "Write",
+          deliverables: [],
+          checks: [{ id: "c", kind: "manual" as const, text: "ok" }],
+          max_fix_rounds: 2,
+        },
+      ],
+    };
+    const paused = {
+      title: "Site",
+      criteria: "Live",
+      status: "paused" as const,
+      stages: [stage],
+      revision: { reason: "Split the copy", stages: [stage] },
+    };
+    vi.mocked(octopBotApi.goal).mockResolvedValue(paused);
+    vi.mocked(octopBotApi.decideRevision).mockResolvedValue({
+      ...paused,
+      status: "active",
+      revision: null,
+    });
+    render(group("revise", "Site team"));
+    fireEvent.click(
+      await screen.findByRole("button", { name: "botGoal.acceptRevision" }),
+    );
+    await waitFor(() =>
+      expect(octopBotApi.decideRevision).toHaveBeenCalledWith("revise", true),
+    );
+    // While a change waits for the owner, the plain Continue is not offered.
+    expect(
+      screen.queryByRole("button", { name: "botGoal.resume" }),
+    ).not.toBeInTheDocument();
+  });
+  it("labels delegated replies and continues a paused hand-off chain", async () => {
+    const reply: GroupMessage = {
+      ...sample,
+      message_id: "delegated",
+      text: "Draft ready",
+      reply_to: { from_agent: "chief", task: "Write the intro" },
+    };
+    const pause: GroupMessage = {
+      ...sample,
+      message_id: "pause",
+      role: "event",
+      agent_id: null,
+      event: "limit",
+      text: "Paused at the limit",
+    };
+    const summary: GroupMessage = {
+      ...sample,
+      message_id: "summary",
+      agent_id: "chief",
+      text: "Team summary",
+      is_wrap_up: true,
+    };
+    vi.mocked(octopBotApi.messages).mockResolvedValue([reply, pause]);
+    vi.mocked(octopBotApi.continueRoom).mockResolvedValue([
+      reply,
+      pause,
+      summary,
+    ]);
+    room("paused");
+    expect(await screen.findByText("Paused at the limit")).toBeInTheDocument();
+    expect(screen.getByText("botGroupChat.replyTo")).toHaveAttribute(
+      "title",
+      "Write the intro",
+    );
+    fireEvent.click(
+      screen.getByRole("button", { name: "botGroupChat.continue" }),
+    );
+    await waitFor(() =>
+      expect(octopBotApi.continueRoom).toHaveBeenCalledWith("paused"),
+    );
+    expect(await screen.findByText("Team summary")).toBeInTheDocument();
+    expect(
+      screen.queryByRole("button", { name: "botGroupChat.continue" }),
+    ).not.toBeInTheDocument();
+  });
   it("preserves the reader's position and counts newly polled messages", async () => {
     vi.useFakeTimers();
     try {
@@ -274,7 +504,7 @@ describe("Octop Bot group timeline", () => {
         ]);
       const view = room("scroll");
       await act(async () => {});
-      const timeline = view.container.querySelector("article")!.parentElement!;
+      const timeline = view.getByRole("region", { name: "Editorial" });
       Object.defineProperties(timeline, {
         scrollHeight: { value: 900, configurable: true },
         clientHeight: { value: 300, configurable: true },
@@ -298,5 +528,180 @@ describe("Octop Bot group timeline", () => {
     } finally {
       vi.useRealTimers();
     }
+  });
+  it("shows a retry instead of the empty-room welcome when history fails to load", async () => {
+    vi.mocked(octopBotApi.messages)
+      .mockRejectedValueOnce(new Error("offline"))
+      .mockResolvedValue([sample]);
+    room("broken");
+    await screen.findByText("offline");
+    expect(screen.queryByText("octopBot.groupWelcome")).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "octopBot.retry" }));
+    await screen.findByText("Working draft");
+    expect(screen.queryByText("offline")).toBeNull();
+  });
+  it("returns focus to the composer after sending with the button", async () => {
+    vi.mocked(octopBotApi.send).mockResolvedValue([]);
+    room("focus");
+    await screen.findByText("Working draft");
+    const box = screen.getByRole("textbox");
+    fireEvent.change(box, { target: { value: "hello" } });
+    fireEvent.click(screen.getByRole("button", { name: "octopBot.send" }));
+    expect(box).toHaveFocus();
+    await waitFor(() => expect(octopBotApi.send).toHaveBeenCalled());
+  });
+  it("addresses members whose names contain spaces", async () => {
+    vi.mocked(octopBotApi.send).mockResolvedValue([]);
+    render(
+      <MemoryRouter>
+        <GroupRoom
+          group={{
+            group_id: "spaces",
+            name: "Editorial",
+            admin_id: "chief",
+            member_ids: ["chief", "writer"],
+            reply_mode: "admin_first",
+          }}
+          bots={[
+            {
+              agent_id: "chief",
+              name: "Editor",
+              is_main: true,
+              is_private: false,
+            },
+            {
+              agent_id: "writer",
+              name: "Content Writer",
+              is_main: false,
+              is_private: false,
+            },
+          ]}
+        />
+      </MemoryRouter>,
+    );
+    await screen.findByText("Working draft");
+    fireEvent.change(screen.getByRole("textbox"), {
+      target: { value: "@Editor @Content Writer draft it" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "octopBot.send" }));
+    await waitFor(() =>
+      expect(vi.mocked(octopBotApi.send).mock.calls[0][2]).toEqual([
+        "chief",
+        "writer",
+      ]),
+    );
+  });
+  describe("polling", () => {
+    let visibility: DocumentVisibilityState;
+    beforeEach(() => {
+      visibility = "visible";
+      Object.defineProperty(document, "visibilityState", {
+        configurable: true,
+        get: () => visibility,
+      });
+      vi.useFakeTimers();
+    });
+    afterEach(() => {
+      vi.useRealTimers();
+      // Fall back to jsdom's own getter on the prototype.
+      delete (document as { visibilityState?: unknown }).visibilityState;
+    });
+    const advance = (ms: number) =>
+      act(async () => {
+        await vi.advanceTimersByTimeAsync(ms);
+      });
+    const setVisibility = async (next: DocumentVisibilityState) => {
+      visibility = next;
+      await act(async () => {
+        document.dispatchEvent(new Event("visibilitychange"));
+      });
+    };
+
+    it("pauses while the tab is hidden and refreshes as soon as it is visible", async () => {
+      room("hidden");
+      await act(async () => {});
+      expect(octopBotApi.messages).toHaveBeenCalledTimes(1);
+      await setVisibility("hidden");
+      await advance(60_000);
+      expect(octopBotApi.messages).toHaveBeenCalledTimes(1);
+      await setVisibility("visible");
+      expect(octopBotApi.messages).toHaveBeenCalledTimes(2);
+      await advance(2500);
+      expect(octopBotApi.messages).toHaveBeenCalledTimes(3);
+    });
+
+    it("does not start a timer when mounted in a hidden tab", async () => {
+      visibility = "hidden";
+      room("background");
+      await act(async () => {});
+      await advance(60_000);
+      expect(octopBotApi.messages).toHaveBeenCalledTimes(1);
+      await setVisibility("visible");
+      expect(octopBotApi.messages).toHaveBeenCalledTimes(2);
+    });
+
+    it("backs off once the room is quiet and speeds up while a member is replying", async () => {
+      vi.mocked(octopBotApi.messages)
+        .mockResolvedValueOnce([sample])
+        .mockResolvedValue([]);
+      room("quiet");
+      await act(async () => {});
+      // Four quiet polls keep the fast cadence, then the idle interval applies.
+      await advance(4 * 2500);
+      expect(octopBotApi.messages).toHaveBeenCalledTimes(5);
+      await advance(2500);
+      expect(octopBotApi.messages).toHaveBeenCalledTimes(5);
+      vi.mocked(octopBotApi.drafts).mockResolvedValue([
+        { agent_id: "writer", request_id: "r1", text: "Typing" },
+      ]);
+      await advance(7500);
+      expect(octopBotApi.messages).toHaveBeenCalledTimes(6);
+      await advance(2500);
+      expect(octopBotApi.messages).toHaveBeenCalledTimes(7);
+      await advance(2500);
+      expect(octopBotApi.messages).toHaveBeenCalledTimes(8);
+    });
+
+    it("polls immediately when a send starts in an idle room", async () => {
+      vi.mocked(octopBotApi.messages)
+        .mockResolvedValueOnce([sample])
+        .mockResolvedValue([]);
+      const pending = deferred<never[]>();
+      vi.mocked(octopBotApi.send).mockReturnValue(pending.promise);
+      room("idle-send");
+      await act(async () => {});
+      await advance(5 * 2500);
+      const before = vi.mocked(octopBotApi.messages).mock.calls.length;
+      fireEvent.change(screen.getByRole("textbox"), {
+        target: { value: "hello" },
+      });
+      await act(async () => {
+        fireEvent.click(screen.getByRole("button", { name: "octopBot.send" }));
+      });
+      expect(octopBotApi.messages).toHaveBeenCalledTimes(before + 1);
+      await advance(2500);
+      expect(octopBotApi.messages).toHaveBeenCalledTimes(before + 2);
+      await act(async () => pending.resolve([]));
+    });
+  });
+
+  it("uploads pasted files into the group composer and inserts @mentions from empty-state chips", async () => {
+    vi.mocked(octopBotApi.messages).mockResolvedValue([]);
+    vi.mocked(octopBotApi.upload).mockResolvedValue({
+      name: "shot.png",
+      path: "shared/shot.png",
+    });
+    room("paste-and-chips");
+    const chip = await screen.findByRole("button", { name: "@Writer" });
+    fireEvent.click(chip);
+    const box = screen.getByRole("textbox");
+    expect(box).toHaveValue("@Writer ");
+
+    const file = new File(["img"], "shot.png", { type: "image/png" });
+    fireEvent.paste(box, {
+      clipboardData: { files: [file], items: [] },
+    });
+    await screen.findByText("shot.png");
+    expect(octopBotApi.upload).toHaveBeenCalledWith("paste-and-chips", file);
   });
 });

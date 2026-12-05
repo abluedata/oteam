@@ -6,6 +6,7 @@ from pathlib import Path
 
 import pytest
 
+from octop.infra.db.migrate import _discover as _discover_migrations
 from octop.infra.db.migrate import run_migrations
 from octop.infra.db.pool import SqlitePool
 from octop.infra.db.services import RepoBundle
@@ -36,7 +37,7 @@ def test_schema_version_includes_user_groups(repos: RepoBundle) -> None:
             row["name"]
             for row in conn.execute("SELECT name FROM sqlite_master WHERE type='table'").fetchall()
         }
-    assert version == 31
+    assert version == max(v for v, _ in _discover_migrations())
     assert {"user_group", "user_group_member", "resource_group_grant"}.issubset(names)
 
 

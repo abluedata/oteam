@@ -2,6 +2,10 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { connectorsApi } from "../../../api/modules/connectors";
 import { providerApi } from "../../../api/modules/provider";
 import { preferencesApi } from "../../../api/modules/preferences";
+import {
+  executionEngineApi,
+  type ExecutionEnginePayload,
+} from "../../../api/modules/executionEngine";
 import { octopThreadsApi } from "../../../api/modules/octopThreads";
 import {
   knowledgeBasesApi,
@@ -85,22 +89,30 @@ export function useChatComposerResources(
   const expertYolo =
     expert?.kind === "managed" &&
     expert.config?.managed_permission_mode === "yolo";
+  const bridgeConnectionId =
+    expert?.bridge && expert.bridge_connection_id
+      ? expert.bridge_connection_id
+      : null;
+  const remoteBridge = Boolean(bridgeConnectionId);
+  const [executionEngine, setExecutionEngine] =
+    useState<ExecutionEnginePayload | null>(null);
+  const activeExternalEngine =
+    !remoteBridge &&
+    executionEngine?.engine.kind === "external_agent" &&
+    executionEngine.ready
+      ? executionEngine
+      : null;
   const managedRunner =
     expert?.kind === "managed" &&
     typeof expert.config?.managed_runner === "string"
       ? expert.config.managed_runner
-      : "";
+      : activeExternalEngine?.engine.runner ?? "";
   const sessionModes = useAcpSessionModes(managedRunner);
   const pinnedSessionMode =
     typeof expert?.config?.managed_session_mode === "string"
       ? expert.config.managed_session_mode.trim()
       : "";
   const teamHost = isTeamAgent(expert);
-  const bridgeConnectionId =
-    expert?.bridge && expert.bridge_connection_id
-      ? expert.bridge_connection_id
-      : null;
-  const remoteBridge = Boolean(bridgeConnectionId);
   // Peer experts carry the same composer defaults as local ones (mapped onto
   // the shadow row). Team hosts still have no connectors.
   const expertMcpServers = teamHost ? [] : expert?.mcp_servers;
@@ -532,6 +544,12 @@ export function useChatComposerResources(
         .catch(() => {
           if (!cancelled) setActiveModelRef(null);
         });
+      void executionEngineApi
+        .get()
+        .then((engine) => {
+          if (!cancelled) setExecutionEngine(engine);
+        })
+        .catch(() => undefined);
     };
     loadActiveModel();
     const onFocus = () => loadActiveModel();
@@ -758,6 +776,7 @@ export function useChatComposerResources(
     availableModels,
     modelsReady,
     activeModelRef,
+    activeExternalEngine,
     preferredModel,
     handleConnectorsChange,
     handleKnowledgeBaseIdsChange,

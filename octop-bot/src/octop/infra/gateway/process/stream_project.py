@@ -272,9 +272,9 @@ async def _persist_turn_file_changes(
         if not message_id:
             return
         from octop.infra.agents.file_checkpoints import save_checkpoints
-        from octop.infra.utils.paths import PathLayout
 
-        save_checkpoints(PathLayout.from_env().root, agent_id, thread_id, message_id, changes)
+        workspace = agent_manager.resolve_workspace_dir(agent_id)
+        save_checkpoints(workspace, thread_id, message_id, changes)
     except Exception:
         logger.warning(
             "failed to persist turn file checkpoints agent=%s thread=%s",

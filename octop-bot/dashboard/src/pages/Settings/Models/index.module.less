@@ -1467,3 +1467,363 @@
   border: 1px dashed var(--fn-border-input);
   border-radius: var(--fn-radius-md);
 }
+
+/* ---- Global active external agent banner ---- */
+
+.activeExternalBanner {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 16px;
+  padding: 16px 18px;
+  margin-bottom: 14px;
+  border-radius: var(--fn-radius-lg);
+  background: var(--fn-color-brand-bg);
+  border: 1px solid var(--fn-color-brand-border, rgba(99, 91, 255, 0.28));
+
+  @media (max-width: 767px) {
+    flex-direction: column;
+    padding: 14px;
+    gap: 12px;
+  }
+}
+
+.activeExternalLeft {
+  display: flex;
+  align-items: flex-start;
+  gap: 12px;
+  min-width: 0;
+  flex: 1;
+}
+
+.activeExternalIcon {
+  width: 34px;
+  height: 34px;
+  border-radius: 9px;
+  object-fit: contain;
+  flex-shrink: 0;
+  background: var(--fn-bg-primary);
+  padding: 4px;
+  border: 1px solid var(--fn-card-border-normal);
+}
+
+.activeExternalCopy {
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.activeExternalTitleRow {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.activeExternalTitle {
+  font-size: 15px;
+  font-weight: 600;
+  color: var(--fn-text-primary);
+}
+
+.activeExternalScope {
+  margin: 0;
+  font-size: 13px;
+  color: var(--fn-text-secondary);
+  line-height: 1.5;
+}
+
+.activeExternalAssist {
+  margin: 0;
+  font-size: 12px;
+  color: var(--fn-text-tertiary);
+  line-height: 1.5;
+}
+
+.activeExternalActions {
+  flex-shrink: 0;
+  display: flex;
+  align-items: center;
+}
+
+.poolListStandby {
+  opacity: 0.72;
+}
+
+/* ---- Local tab external agents section ---- */
+
+.localSubSection {
+  margin-bottom: 4px;
+}
+
+.localSubSectionTitle {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--fn-text-secondary);
+  margin: 0 0 12px;
+}
+
+.externalAgentsSection {
+  margin-top: 4px;
+}
+
+.externalAgentsHeader {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+  margin-bottom: 14px;
+
+  @media (max-width: 767px) {
+    flex-direction: column;
+  }
+}
+
+.externalAgentsTitle {
+  margin: 0 0 4px;
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--fn-text-primary);
+}
+
+.externalAgentsDesc {
+  margin: 0;
+  font-size: 13px;
+  color: var(--fn-text-tertiary);
+  line-height: 1.5;
+}
+
+.externalPolicyInline {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 12px;
+  color: var(--fn-text-secondary);
+  flex-shrink: 0;
+}
+
+.externalPolicyAlert {
+  margin-bottom: 14px;
+}
+
+.externalAgentsGridCompact {
+  grid-template-columns: 1fr;
+}
+
+.externalAgentCard {
+  cursor: default;
+}
+
+.externalAgentTop {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 10px;
+  margin-bottom: 10px;
+}
+
+.externalAgentIdentity {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+}
+
+.externalAgentIcon {
+  width: 34px;
+  height: 34px;
+  border-radius: 9px;
+  object-fit: contain;
+  flex-shrink: 0;
+  background: var(--fn-bg-secondary, var(--fn-bg-primary));
+  padding: 5px;
+  border: 1px solid var(--fn-card-border-normal);
+}
+
+.externalAgentMeta {
+  min-width: 0;
+}
+
+.externalAgentNameRow {
+  display: flex;
+  align-items: baseline;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.externalAgentName {
+  font-size: 15px;
+  font-weight: 600;
+  color: var(--fn-text-primary);
+}
+
+.externalAgentVersion {
+  font-size: 11px;
+  color: var(--fn-text-tertiary);
+  font-family: "SF Mono", "Menlo", "Consolas", monospace;
+}
+
+.externalAgentSubtitle {
+  font-size: 12px;
+  color: var(--fn-text-tertiary);
+  line-height: 1.4;
+}
+
+.externalStatusTag {
+  margin-inline-end: 0;
+  flex-shrink: 0;
+}
+
+.externalAgentSummary {
+  margin: 0 0 10px;
+  font-size: 13px;
+  color: var(--fn-text-secondary);
+  line-height: 1.5;
+}
+
+.externalModelsRow {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-bottom: 10px;
+}
+
+.externalModelsLabel {
+  font-size: 12px;
+  color: var(--fn-text-tertiary);
+}
+
+.externalModelsList {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+
+.externalModelChip {
+  margin-inline-end: 0;
+  font-size: 11px;
+  line-height: 1.4;
+}
+
+.externalGuideToggleRow {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 8px;
+}
+
+.externalGuideToggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  border: none;
+  background: transparent;
+  padding: 0;
+  font-size: 12px;
+  color: var(--fn-color-brand);
+  cursor: pointer;
+
+  &:hover {
+    text-decoration: underline;
+  }
+}
+
+.externalDocsLink {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 12px;
+  color: var(--fn-text-tertiary);
+
+  &:hover {
+    color: var(--fn-color-brand);
+  }
+}
+
+.externalGuideBox {
+  margin-bottom: 12px;
+  padding: 10px 12px;
+  border-radius: var(--fn-radius-md);
+  background: var(--fn-bg-secondary, var(--fn-bg-elevated));
+  border: 1px solid var(--fn-card-border-normal);
+}
+
+.externalGuideSteps {
+  margin: 0;
+  padding-left: 18px;
+  font-size: 12px;
+  color: var(--fn-text-secondary);
+  line-height: 1.65;
+
+  li + li {
+    margin-top: 4px;
+  }
+}
+
+.externalCommandRow {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  margin-top: 8px;
+  padding: 6px 8px;
+  border-radius: 6px;
+  background: var(--fn-bg-primary);
+  border: 1px solid var(--fn-border-input);
+}
+
+.externalCommandCode {
+  font-size: 11px;
+  font-family: "SF Mono", "Menlo", "Consolas", monospace;
+  color: var(--fn-text-primary);
+  word-break: break-all;
+}
+
+.externalInlineCodeWrap {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  vertical-align: baseline;
+  margin: 0 2px;
+  padding: 1px 5px;
+  border-radius: 4px;
+  background: var(--fn-bg-primary);
+  border: 1px solid var(--fn-border-input);
+}
+
+.externalInlineCode {
+  font-size: 11px;
+  font-family: "SF Mono", "Menlo", "Consolas", monospace;
+  color: var(--fn-text-primary);
+}
+
+.externalInlineCopyBtn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border: none;
+  background: transparent;
+  padding: 0;
+  color: var(--fn-text-tertiary);
+  cursor: pointer;
+
+  &:hover {
+    color: var(--fn-color-brand);
+  }
+}
+
+.externalNodeHint {
+  margin: 0;
+  font-size: 12px;
+  color: var(--fn-text-secondary);
+  line-height: 1.6;
+}
+
+.externalAgentActions {
+  margin-top: auto;
+  padding-top: 8px;
+  border-top: 1px solid var(--fn-card-border-normal);
+}

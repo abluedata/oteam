@@ -9,6 +9,7 @@ from typing import Any
 from octop.infra.db.pool import DatabasePool
 from octop.infra.errors import ErrorCode, OctopError
 
+from .code_sources import format_task_code_source, list_code_sources
 from .collaboration import (
     _list_human_requests,
     _member_title,
@@ -39,7 +40,32 @@ _TASK_SELECT = """
 """
 
 
-def _format_task_summary(conn: Any, task: Any) -> dict[str, Any]:
+def _is_user_admin(conn: Any, user_id: int) -> bool:
+    row = conn.execute("SELECT role FROM users WHERE id = ?", (user_id,)).fetchone()
+    return bool(row and str(row["role"] or "").lower() == "admin")
+
+
+def _extract_task_workspace(task: Any, *, is_admin: bool = False) -> dict[str, Any] | None:
+    keys = set(task.keys()) if hasattr(task, "keys") else set()
+    if "code_context_json" not in keys:
+        return None
+    ctx = _json_object(task["code_context_json"])
+    raw = ctx.get("task_workspace")
+    if not isinstance(raw, dict) or not raw.get("mode"):
+        return None
+    info = dict(raw)
+    if not is_admin and info.get("mode") == "local_dir":
+        info["work_dir"] = ""
+        info["workspace_root"] = ""
+    return info
+
+
+def _format_task_summary(
+    conn: Any,
+    task: Any,
+    *,
+    is_admin: bool = False,
+) -> dict[str, Any]:
     gid = str(task["group_id"])
     creator = int(task["creator_user_id"] or task["user_id"])
     approver = int(task["approver_user_id"] or task["user_id"])
@@ -118,6 +144,8 @@ def _format_task_summary(conn: Any, task: Any) -> dict[str, Any]:
         "execution_plan": build_execution_plan(task, latest),
         "applied_author_ids": sorted(authors),
         "referenced_rules_count": len(refs),
+        "code_source": format_task_code_source(task, is_admin=is_admin),
+        "task_workspace": _extract_task_workspace(task, is_admin=is_admin),
         "preview": preview,
         "time_label": _hhmm(int(task["last_msg_at"] or task["created_at"])),
     }
@@ -277,8 +305,9 @@ def _list_task_rows(
         sql += " AND g.archived_at IS NULL"
     sql += " ORDER BY g.created_at DESC, g.id DESC"
     with db.connect() as conn:
+        is_admin = _is_user_admin(conn, caller_user_id)
         rows = conn.execute(sql, tuple(params)).fetchall()
-        return [_format_task_summary(conn, row) for row in rows]
+        return [_format_task_summary(conn, row, is_admin=is_admin) for row in rows]
 
 
 def _board(
@@ -373,7 +402,7 @@ def get_task_detail(
         resolved_team = _assert_group_team_access(db, caller_user_id, task)
         if team_id and resolved_team and resolved_team != team_id:
             raise OctopError.localized(ErrorCode.FORBIDDEN)
-        group = _format_task_summary(conn, task)
+        group = _format_task_summary(conn, task, is_admin=_is_user_admin(conn, caller_user_id))
         versions, messages, citations, stale_ids = _load_task_detail_parts(conn, group_id, group)
         requests = list_human_requests(conn, group_id)
     return {
@@ -487,7 +516,9 @@ def get_workspace_bundle(
                             or not explicit_team
                             or explicit_team == resolved_team_id
                         ):
-                            selected = _format_task_summary(conn, explicit_row)
+                            selected = _format_task_summary(
+                                conn, explicit_row, is_admin=_is_user_admin(conn, caller_user_id)
+                            )
     else:
         selected = tasks[0] if tasks else None
     versions: list[dict[str, Any]] = []
@@ -496,6 +527,7 @@ def get_workspace_bundle(
     stale_ids: list[str] = []
     human_requests = list(board["human_requests"])
     with db.connect() as conn:
+        caller_is_admin = _is_user_admin(conn, caller_user_id)
         if selected:
             versions, messages, citations, stale_ids = _load_task_detail_parts(
                 conn, selected["group_id"], selected
@@ -512,6 +544,9 @@ def get_workspace_bundle(
         "group": selected,
         "users": users,
         "available_roles": list_available_roles(db, caller_user_id, team_id=resolved_team_id),
+        "code_sources": list_code_sources(
+            db, caller_user_id, team_id=resolved_team_id, is_admin=caller_is_admin
+        ),
         "group_messages": messages,
         "group_citations": citations,
         "stale_requirement_ids": stale_ids,

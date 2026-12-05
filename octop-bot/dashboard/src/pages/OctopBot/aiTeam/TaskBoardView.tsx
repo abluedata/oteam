@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { Check, Plus, Sparkles } from "lucide-react";
+import { Check, Folder, GitBranch, Plus, Server, Sparkles } from "lucide-react";
 import { motion } from "motion/react";
 import type {
   AiTeamExperience,
@@ -15,8 +15,41 @@ import {
   taskStatusMeta,
 } from "../aiTeamUtils";
 import styles from "../AiTeamWorkspace.module.less";
+import codeStyles from "./CodeSourcePicker.module.less";
 
 export type BoardStatusFilter = "pending" | "in_progress" | "approved";
+
+function BoardCodeBadge({
+  codeSource,
+}: {
+  codeSource?: AiTeamTaskSummary["code_source"];
+}) {
+  if (!codeSource) return null;
+  const titleParts = [`代码项目：${codeSource.name}`];
+  if (codeSource.branch) titleParts.push(`分支：${codeSource.branch}`);
+  if (codeSource.subdirectory) {
+    titleParts.push(`范围：${codeSource.subdirectory}`);
+  }
+  return (
+    <span
+      className={codeStyles.boardCodeChip}
+      data-testid="board-code-badge"
+      title={titleParts.join("；")}
+    >
+      {codeSource.source_type === "local_dir" ? (
+        <Folder size={11} />
+      ) : codeSource.source_type === "server_dir" ? (
+        <Server size={11} />
+      ) : (
+        <GitBranch size={11} />
+      )}
+      <span>
+        {codeSource.name}
+        {codeSource.branch ? ` · ${codeSource.branch}` : ""}
+      </span>
+    </span>
+  );
+}
 
 export interface TaskBoardViewProps {
   currentUser: AiTeamUser | null;
@@ -315,7 +348,9 @@ export function TaskBoardView({
       t.name.toLowerCase().includes(q) ||
       (t.goal || "").toLowerCase().includes(q) ||
       (t.owner_name || "").toLowerCase().includes(q) ||
-      (t.creator_name || "").toLowerCase().includes(q)
+      (t.creator_name || "").toLowerCase().includes(q) ||
+      (t.code_source?.name || "").toLowerCase().includes(q) ||
+      (t.code_source?.branch || "").toLowerCase().includes(q)
     );
   });
   const visibleTaskIds = new Set(visibleTasks.map((t) => t.group_id));
@@ -429,6 +464,7 @@ export function TaskBoardView({
               </p>
               <button
                 type="button"
+                data-tour-target="board-new-task-btn"
                 className={styles.btnPrimary}
                 style={{ marginTop: 12 }}
                 onClick={() => onOpenNewTask()}
@@ -567,7 +603,10 @@ export function TaskBoardView({
           <div className={styles.boardGridSection}>
             {boardStatusFilter === "pending" ? (
               pendingCount === 0 ? (
-                <div className={styles.emptyBox} style={{ gridColumn: "1 / -1" }}>
+                <div
+                  className={styles.emptyBox}
+                  style={{ gridColumn: "1 / -1" }}
+                >
                   当前暂无待处理任务
                 </div>
               ) : (
@@ -610,7 +649,9 @@ export function TaskBoardView({
                                 name={creatorName}
                               />
                               <span>
-                                <strong style={{ color: "var(--text-primary)" }}>
+                                <strong
+                                  style={{ color: "var(--text-primary)" }}
+                                >
                                   {creatorName}
                                 </strong>{" "}
                                 发起 · 请你一起确认（第 {verNum} 版）
@@ -623,6 +664,17 @@ export function TaskBoardView({
                             </span>
                           </div>
                           <div className={styles.decisionQ}>{t.name}</div>
+                          {t.code_source && (
+                            <div
+                              style={{
+                                display: "flex",
+                                flexWrap: "wrap",
+                                gap: 6,
+                              }}
+                            >
+                              <BoardCodeBadge codeSource={t.code_source} />
+                            </div>
+                          )}
                           <div className={styles.decisionCtx}>
                             你需要重点看：
                             {myCol?.focus ||
@@ -738,9 +790,22 @@ export function TaskBoardView({
                             </span>
                           </div>
                           <div className={styles.decisionCtx}>{desc}</div>
+                          {t.code_source && (
+                            <div
+                              style={{
+                                display: "flex",
+                                flexWrap: "wrap",
+                                gap: 6,
+                              }}
+                            >
+                              <BoardCodeBadge codeSource={t.code_source} />
+                            </div>
+                          )}
                         </div>
                         <div className={styles.boardCardFoot}>
-                          <span>最终确认：{t.approver_name || t.owner_name}</span>
+                          <span>
+                            最终确认：{t.approver_name || t.owner_name}
+                          </span>
                           <span className={styles.boardCardEnter}>
                             打开处理 ›
                           </span>
@@ -892,8 +957,11 @@ export function TaskBoardView({
                             display: "flex",
                             alignItems: "center",
                             gap: 6,
+                            flexWrap: "wrap",
+                            minWidth: 0,
                           }}
                         >
+                          <BoardCodeBadge codeSource={task.code_source} />
                           {refCount > 0 ? (
                             <>
                               {authorIds.length > 0 && (

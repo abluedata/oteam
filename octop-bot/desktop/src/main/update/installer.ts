@@ -37,8 +37,7 @@ function nameExt(name: string): string {
 }
 
 /**
- * Resolve the installer type from the manifest asset. ``ext`` wins; the file
- * name is only a fallback for manifests that leave ``ext`` empty.
+ * Resolve the installer type using the asset extension or its file name.
  */
 export function installerKindFor(asset: DownloadAsset): InstallerKind {
   const fromExt = EXTENSION_KINDS[normalizeExt(asset.ext)];
@@ -51,7 +50,7 @@ export function isSupportedKind(kind: InstallerKind): boolean {
 }
 
 /**
- * Local file name for the download. The name arrives from a remote manifest, so
+ * Local file name for the download. The name arrives from the release, so
  * every path separator and shell-significant character is stripped: the file can
  * only ever land directly inside the shell's update directory.
  */
@@ -60,7 +59,7 @@ export function downloadFilename(asset: DownloadAsset, tag: string): string {
   const withoutDir = (asset.name.trim().split(/[\\/]/).pop() ?? "").replace(/\.[A-Za-z0-9]+$/, "");
   const safeStem =
     withoutDir.replace(/[^A-Za-z0-9._-]+/g, "-").replace(/^[-.]+/, "") ||
-    `Octop-${tag.replace(/[^A-Za-z0-9._-]+/g, "-")}`;
+    `Oteam-${tag.replace(/[^A-Za-z0-9._-]+/g, "-")}`;
   return `${safeStem}.${ext}`;
 }
 
@@ -123,9 +122,9 @@ export async function installUpdate(
     };
   }
   // Defence in depth: `selectRelease` already filtered on this, but the check
-  // lives here too so no future caller can download from an arbitrary host.
+  // lives here too so every installer comes from the Oteam repository.
   if (!isValidAssetUrl(plan.url)) {
-    return { ok: false, reason: "untrusted-url", message: "安装包地址不在允许的下载主机范围内。" };
+    return { ok: false, reason: "untrusted-url", message: "安装包地址不属于 Oteam Releases。" };
   }
 
   let path: string;

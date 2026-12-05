@@ -20,6 +20,10 @@ import { useLocation, useNavigate, useParams } from "react-router-dom";
 import type { WorkspaceBot } from "../../api/modules/octopBot";
 import { octopAgentsApi } from "../../api/modules/octopAgents";
 import { providerApi } from "../../api/modules/provider";
+import {
+  executionEngineApi,
+  type ExecutionEnginePayload,
+} from "../../api/modules/executionEngine";
 import type { ResolvedModel } from "../../api/types";
 import { useAgent } from "../../context/AgentContext";
 import { useCurrentUser } from "../../hooks/useCurrentUser";
@@ -72,6 +76,8 @@ export default function BotDetailsPanel({
   const closeButton = useRef<HTMLButtonElement>(null);
   const agent = agents.find((a) => a.agent_id === bot.agent_id);
   const [models, setModels] = useState<ResolvedModel[] | null>(null);
+  const [executionEngine, setExecutionEngine] =
+    useState<ExecutionEnginePayload | null>(null);
   const [error, setError] = useState("");
   const [saving, setSaving] = useState(false);
   const [failedSelection, setFailedSelection] = useState<string | null>(null);
@@ -81,16 +87,26 @@ export default function BotDetailsPanel({
   const { status } = useLynxceStatus(botOnly);
   const personalModel =
     agent?.kind !== "managed" && status?.connected && status.selected_model;
+  const activeExternalEngine =
+    !agent?.bridge &&
+    executionEngine?.engine?.kind === "external_agent" &&
+    executionEngine.ready
+      ? executionEngine
+      : null;
   const canConfigure =
     botOnly || userCan(user, "providers") || userCan(user, "ollama_models");
   useEffect(() => {
     let current = true;
     setModels(null);
     setError("");
-    providerApi
-      .listResolvedModels(bot.agent_id)
-      .then((rows) => {
-        if (current) setModels(rows);
+    Promise.all([
+      providerApi.listResolvedModels(bot.agent_id),
+      Promise.resolve(executionEngineApi.get?.()).catch(() => null),
+    ])
+      .then(([rows, engine]) => {
+        if (!current) return;
+        setModels(rows);
+        setExecutionEngine(engine);
       })
       .catch((e) => {
         if (current) setError(apiErrorMessage(e, t("octopBot.failed"), t));
@@ -263,6 +279,22 @@ export default function BotDetailsPanel({
             <button type="button" className={styles.row} onClick={goToSettings}>
               <span>
                 {t("botClient.lynxce.source")} · {personalModel}
+              </span>
+              <ChevronRight size={14} />
+            </button>
+          ) : activeExternalEngine ? (
+            <button
+              type="button"
+              className={styles.row}
+              onClick={() =>
+                navigate(BOT_SETTINGS, {
+                  state: { from: location.pathname, source: "local" },
+                })
+              }
+            >
+              <span>
+                {t("models.externalAgents.title", "外部智能体")} ·{" "}
+                {activeExternalEngine.label}
               </span>
               <ChevronRight size={14} />
             </button>

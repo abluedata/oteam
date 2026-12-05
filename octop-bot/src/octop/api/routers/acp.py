@@ -29,6 +29,7 @@ _BUILTIN_RUNNERS = frozenset(
         "codebuddy",
         "claude_code",
         "codex",
+        "antigravity",
         "kimi_code",
         "cursor_cli",
         "pi",
@@ -116,6 +117,18 @@ def _combined_acp_view(*, registry: Any, user_id: int, agent_cfg: dict[str, Any]
     }
 
 
+def _user_acp_tool_summary(registry: Any, user_id: int) -> tuple[list[str], list[str]]:
+    eligible_ids: list[str] = []
+    enabled_ids: list[str] = []
+    for row in registry.list_agents(user_id):
+        if getattr(row, "kind", None) in {"team", "managed"}:
+            continue
+        eligible_ids.append(row.agent_id)
+        if _read_agent_tool_enabled(registry.get_config(row.agent_id)):
+            enabled_ids.append(row.agent_id)
+    return eligible_ids, enabled_ids
+
+
 async def _persist_agent_tool_enabled(
     server: Any,
     *,
@@ -170,7 +183,12 @@ async def get_global_acp_runners(
 ) -> dict[str, Any]:
     """Return ACP runner definitions shared by all agents for the current user."""
     registry = _registry(server)
-    return {"runners": registry.acp_settings.load_runners(user.id)}
+    eligible_ids, enabled_ids = _user_acp_tool_summary(registry, user.id)
+    return {
+        "runners": registry.acp_settings.load_runners(user.id),
+        "eligible_agent_ids": eligible_ids,
+        "tool_enabled_agent_ids": enabled_ids,
+    }
 
 
 @router.get("/acp/session-modes", summary="Session modes for one ACP runner")
@@ -200,7 +218,12 @@ async def put_global_acp_runners(
     runners = _runners_payload(body)
     saved = registry.acp_settings.save_runners(user.id, runners)
     _schedule_reload_user_agents(server, user.id)
-    return {"runners": saved}
+    eligible_ids, enabled_ids = _user_acp_tool_summary(registry, user.id)
+    return {
+        "runners": saved,
+        "eligible_agent_ids": eligible_ids,
+        "tool_enabled_agent_ids": enabled_ids,
+    }
 
 
 @router.post("/acp/probe", summary="Probe an ACP runner on this host")
@@ -261,6 +284,37 @@ async def install_acp_runner(
         attempt_install=True,
         locale=resolve_request_locale(request),
     )
+
+
+@router.put("/acp/tool/all", summary="Update acp_runner tool toggle for all owned solo experts")
+async def put_all_acp_tool_toggles(
+    body: ACPAgentToolBody,
+    user: Any = Depends(current_user),
+    server: Any = Depends(get_server),
+) -> dict[str, Any]:
+    """Enable or disable the ``acp_runner`` tool across all solo experts owned by the caller."""
+    registry = _registry(server)
+    eligible_ids: list[str] = []
+    updated_ids: list[str] = []
+    for row in registry.list_agents(user.id):
+        if getattr(row, "kind", None) in {"team", "managed"}:
+            continue
+        eligible_ids.append(row.agent_id)
+        cfg = registry.get_config(row.agent_id)
+        if _read_agent_tool_enabled(cfg) != body.tool_enabled:
+            await _persist_agent_tool_enabled(
+                server,
+                agent_id=row.agent_id,
+                tool_enabled=body.tool_enabled,
+            )
+            updated_ids.append(row.agent_id)
+    return {
+        "tool_enabled": body.tool_enabled,
+        "agent_ids": eligible_ids,
+        "updated_agent_ids": updated_ids,
+        "updated_count": len(updated_ids),
+        "total_count": len(eligible_ids),
+    }
 
 
 @router.get("/acp/{runner_name}", summary="Get global ACP runner")

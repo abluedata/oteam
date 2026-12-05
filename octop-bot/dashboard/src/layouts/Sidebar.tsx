@@ -219,7 +219,15 @@ function NavItemButton({
         active && suppressActivePill && styles.navItemRowStaticActive,
       )}
       data-nav-key={item.key}
-      data-tour-target={item.key === "chat" ? "nav-chat" : undefined}
+      data-tour-target={
+        item.key === "chat"
+          ? "nav-chat"
+          : item.key === "octop-bot"
+          ? "nav-tasks"
+          : item.key === "octop-bot-exp"
+          ? "nav-exp"
+          : undefined
+      }
       onMouseEnter={() => {
         prefetchRoute(item.path);
       }}

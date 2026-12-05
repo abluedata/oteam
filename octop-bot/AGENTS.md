@@ -371,6 +371,15 @@ Boundary rules are in [§5](#5-module-boundaries). Additionally:
 
 ## 9. Where to look
 
+优先从对应功能的入口、直接调用方和测试入手。入口不明、局部证据不足，或改动涉及共享接口或规则时，按报错、符号或路由扩大检索，只阅读相关命中项。改后按原文案或符号检索，核对同类入口是否遗漏。
+
+| 功能 | 页面入口 | 后端入口 | 对应测试 |
+| --- | --- | --- | --- |
+| 团队任务 | `/octop-bot` → [AiTeamWorkspace](dashboard/src/pages/OctopBot/AiTeamWorkspace.tsx)（[任务看板](dashboard/src/pages/OctopBot/aiTeam/TaskBoardView.tsx)、[任务详情](dashboard/src/pages/OctopBot/aiTeam/TaskDetailMiddle.tsx)） | [任务 API](src/octop/api/routers/bot_ai_team.py) → [任务创建与执行](src/octop/infra/bot_groups/ai_team_domain/pipeline.py) | [看板与详情交互](dashboard/src/pages/OctopBot/AiTeamWorkspace.fusion.test.tsx)、[任务 API 全流程](tests/integration/test_ai_team_fusion_api.py) |
+| 群聊 | `/chat/groups/:groupId`、`/octop-bot/groups/:groupId` → [GroupRoom](dashboard/src/pages/OctopBot/GroupRoom.tsx) | [群聊 API](src/octop/api/routers/bot_groups.py) → [发言与成员接力](src/octop/infra/bot_groups/turns.py) | [群聊界面](dashboard/src/pages/OctopBot/GroupRoom.test.tsx)、[群内发言与接力](tests/unit/agents/test_bot_group_rooms.py) |
+| 我的 AI（对话） | 网页 `/chat` → [ChatPage](dashboard/src/pages/Chat/index.tsx)。独立客户端 `/octop-bot/bots` → [BotChat](dashboard/src/pages/OctopBot/BotChat.tsx)，内嵌同一 ChatPage | [对话 WebSocket](src/octop/api/routers/chat/ws.py) | [两端会话导航](dashboard/src/pages/Chat/ChatRouteContext.test.tsx)、[对话与历史记录](tests/integration/test_chat_ws.py) |
+| 团队要求 | `/octop-bot/experiences` → [ExperienceLibraryView](dashboard/src/pages/OctopBot/aiTeam/ExperienceLibraryView.tsx) | [确认、修订与撤回要求](src/octop/infra/bot_groups/ai_team_domain/threads.py)、[发布与停用经验](src/octop/infra/bot_groups/ai_team_domain/experiences.py) | [团队要求界面](dashboard/src/pages/OctopBot/AiTeamWorkspace.fusion.test.tsx)（搜 `manages unified Team Rules`）、[要求与经验 API](tests/integration/test_ai_team_fusion_api.py) |
+
 | Question | Location |
 |----------|----------|
 | How does auth work? | `api/deps.py`, `api/middleware/jwt_auth.py`, `api/routers/auth.py` |

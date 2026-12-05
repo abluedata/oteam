@@ -65,6 +65,17 @@ async def text_assist(
         assert_agent_access(server, agent_id, user)
 
     locale = (body.locale or "").strip() or resolve_request_locale(request)
+    from octop.infra.agents.settings.execution_engine import (
+        active_external_runner,
+        regular_model_available,
+    )
+    from octop.infra.errors import ErrorCode, OctopError
+
+    if active_external_runner(
+        server.services.settings_repo, server.services.user_repo
+    ) and not regular_model_available(server.services.provider_repo):
+        raise OctopError.localized(ErrorCode.TEXT_ASSIST_UNAVAILABLE_EXTERNAL_ONLY, locale=locale)
+
     text = await run_text_assist(
         models=require_host_models(server),
         kind=body.kind,

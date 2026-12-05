@@ -12,7 +12,7 @@ import {
 } from "./installer";
 
 function asset(name: string, ext: string): DownloadAsset {
-  return { name, ext, url: "https://download.octop.cloud/x" };
+  return { name, ext, url: `https://github.com/abluedata/oteam/releases/download/v1.2.3/test.${ext || "dmg"}` };
 }
 
 test("installerKindFor maps manifest extensions", () => {
@@ -43,18 +43,17 @@ test("downloadFilename never escapes the update directory", () => {
   // Shell-significant characters collapse into a single separator.
   assert.equal(downloadFilename(asset("Oct; rm -rf ~ .dmg", "dmg"), "v1.0.3"), "Oct-rm--rf-.dmg");
   // Empty name → version-based fallback that still carries the extension.
-  assert.equal(downloadFilename(asset("", "dmg"), "v1.0.3"), "Octop-v1.0.3.dmg");
+  assert.equal(downloadFilename(asset("", "dmg"), "v1.0.3"), "Oteam-v1.0.3.dmg");
 });
 
 test("planInstall keeps the shell-selected url and kind", () => {
   const plan = planInstall({
     tag: "v1.0.3",
     asset: asset("Octop-1.0.3-arm64.dmg", "dmg"),
-    releasesUrl: "https://github.com/x/releases",
-  });
+    });
   assert.deepEqual(plan, {
     kind: "dmg",
-    url: "https://download.octop.cloud/x",
+    url: "https://github.com/abluedata/oteam/releases/download/v1.2.3/test.dmg",
     filename: "Octop-1.0.3-arm64.dmg",
   });
 });
@@ -62,7 +61,6 @@ test("planInstall keeps the shell-selected url and kind", () => {
 const selected = {
   tag: "v1.0.3",
   asset: asset("Octop-1.0.3-arm64.dmg", "dmg"),
-  releasesUrl: "https://github.com/x/releases",
 };
 
 function hooks(overrides: Partial<InstallHooks> = {}) {

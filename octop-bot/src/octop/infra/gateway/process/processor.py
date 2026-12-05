@@ -841,6 +841,8 @@ class GlobalProcessor:
           falls through to a usable expert default or harness AUTO.
         - When a model is passed and the turn needs vision, upgrade to a vision ref.
         """
+        if self._is_managed_agent(agent_id):
+            return _ResolvedModelRoute(None, automatic=True)
         personal_route = getattr(self._agent_manager, "bot_account_model_ref", None)
         if callable(personal_route):
             personal_ref = personal_route(agent_id, thread_id, user_id)
@@ -1951,9 +1953,28 @@ class GlobalProcessor:
             row = getter(agent_id)
         except Exception:
             return False
+        resolver = getattr(self._agent_manager, "effective_managed_runner", None)
+        if callable(resolver):
+            try:
+                resolved = resolver(row)
+                if isinstance(resolved, str) and resolved.strip():
+                    return True
+            except Exception:
+                pass
         from octop.infra.agents.managed import is_managed_agent
 
         return is_managed_agent(row)
+
+    def _has_regular_chat_model(self) -> bool:
+        checker = getattr(self._agent_manager, "has_regular_chat_model", None)
+        if callable(checker):
+            try:
+                result = checker()
+                if isinstance(result, bool):
+                    return result
+            except Exception:
+                return True
+        return True
 
     def _stamp_managed_session_mode(
         self,
@@ -2189,6 +2210,10 @@ class GlobalProcessor:
         fallback = clip_thread_title(text)
         if fallback:
             self._thread_registry.set_title_if_null(thread_id, fallback)
+        if not self._has_regular_chat_model():
+            # External-agent-only mode: keep the clipped first-sentence title to
+            # avoid burning subscription quota on background title generation.
+            return
         self._title_inflight.add(thread_id)
 
         async def _run() -> None:

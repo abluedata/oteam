@@ -7,6 +7,7 @@ from pathlib import Path
 
 import pytest
 
+from octop.infra.db.migrate import _discover as _discover_migrations
 from octop.infra.db.migrate import run_migrations
 from octop.infra.db.pool import SqlitePool
 from octop.infra.db.repos.published_experts import PublishedExpertRepo
@@ -27,7 +28,7 @@ def test_published_experts_table_exists(db: SqlitePool) -> None:
         v = conn.execute("SELECT version FROM _schema_version").fetchone()[0]
         cols = {r["name"] for r in conn.execute("PRAGMA table_info(published_experts)").fetchall()}
     assert "published_experts" in names
-    assert v == 31
+    assert v == max(v for v, _ in _discover_migrations())
     assert "published_expert_id" in cols
 
 

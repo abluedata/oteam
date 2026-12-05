@@ -136,13 +136,11 @@ function splitTableCells(line: string): string[] {
 
 function isTableSeparatorLine(line: string): boolean {
   const trimmed = line.trim();
-  if (!trimmed || !trimmed.includes("|") || !trimmed.includes("-")) return false;
+  if (!trimmed || !trimmed.includes("|") || !trimmed.includes("-"))
+    return false;
   if (!/^[\s|:-]+$/.test(trimmed)) return false;
   const cells = splitTableCells(trimmed);
-  return (
-    cells.length >= 2 &&
-    cells.every((cell) => /^:?-{1,}:?$/.test(cell))
-  );
+  return cells.length >= 2 && cells.every((cell) => /^:?-{1,}:?$/.test(cell));
 }
 
 function looksLikeTableRow(line: string): boolean {
@@ -471,6 +469,7 @@ export const TOUR_STEPS: readonly TourStepDef[] = [
     expect: "这条要求会出现在「团队要求」里。",
     targetNav: "chat",
     targetAttr: "nav-chat",
+    fallbackTargets: ["chat-promote-btn", "chat-composer"],
     focusBtnLabel: "去对话",
   },
   {
@@ -483,6 +482,7 @@ export const TOUR_STEPS: readonly TourStepDef[] = [
     expect: "进入任务详情。AI 有疑问会先追问，初稿出来后可以请同事核对。",
     targetNav: "tasks",
     targetAttr: "new-task-btn",
+    fallbackTargets: ["board-new-task-btn", "nav-tasks"],
     focusBtnLabel: "找到新建任务",
   },
   {
@@ -510,6 +510,7 @@ export const TOUR_STEPS: readonly TourStepDef[] = [
     targetNav: "tasks",
     requiresDetail: true,
     targetAttr: "approve-or-confirm-btn",
+    fallbackTargets: ["cancel-exec-btn", "resume-task-btn"],
     focusBtnLabel: "找到确认按钮",
   },
   {
@@ -522,10 +523,237 @@ export const TOUR_STEPS: readonly TourStepDef[] = [
     expect: "保存后的要求会出现在列表里。",
     targetNav: "exp",
     targetAttr: "create-rule-btn",
+    fallbackTargets: ["nav-exp"],
     focusBtnLabel: "去团队要求",
   },
 ] as const;
 
 export function tourStorageKey(userId: number | null): string {
   return `ai_team_guided_tour_v2_${userId ?? "anon"}`;
+}
+
+export interface AiTeamTourSnapshot {
+  active: boolean;
+  minimized: boolean;
+  stepIdx: number;
+  completed: string[];
+}
+
+export const AI_TEAM_TOUR_CHANGE_EVENT = "ai-team-tour:change";
+
+export function filterTourSteps({
+  canChat = true,
+  canTeamTasks = true,
+  canTeamExp = true,
+}: {
+  canChat?: boolean;
+  canTeamTasks?: boolean;
+  canTeamExp?: boolean;
+}): TourStepDef[] {
+  return TOUR_STEPS.filter((st) =>
+    st.targetNav === "chat"
+      ? canChat
+      : st.targetNav === "exp"
+      ? canTeamExp
+      : canTeamTasks,
+  );
+}
+
+export function readTourState(userId: number | null): AiTeamTourSnapshot {
+  const fallback: AiTeamTourSnapshot = {
+    active: false,
+    minimized: false,
+    stepIdx: 0,
+    completed: [],
+  };
+  if (typeof window === "undefined") return fallback;
+  try {
+    const raw = window.localStorage.getItem(tourStorageKey(userId));
+    if (!raw) return fallback;
+    const parsed = JSON.parse(raw) as Partial<AiTeamTourSnapshot>;
+    const completed = Array.isArray(parsed.completed)
+      ? parsed.completed.filter((id): id is string => typeof id === "string")
+      : [];
+    const stepIdx =
+      typeof parsed.stepIdx === "number" &&
+      parsed.stepIdx >= 0 &&
+      parsed.stepIdx < TOUR_STEPS.length
+        ? parsed.stepIdx
+        : 0;
+    return {
+      active: Boolean(parsed.active),
+      minimized: Boolean(parsed.minimized),
+      stepIdx,
+      completed,
+    };
+  } catch {
+    return fallback;
+  }
+}
+
+export function writeTourState(
+  userId: number | null,
+  next: AiTeamTourSnapshot,
+): AiTeamTourSnapshot {
+  if (typeof window === "undefined") return next;
+  try {
+    window.localStorage.setItem(tourStorageKey(userId), JSON.stringify(next));
+  } catch {
+    // ignore storage quota failure
+  }
+  try {
+    window.dispatchEvent(
+      new CustomEvent(AI_TEAM_TOUR_CHANGE_EVENT, {
+        detail: { key: tourStorageKey(userId), state: next },
+      }),
+    );
+  } catch {
+    // ignore event dispatch failure
+  }
+  return next;
+}
+
+export function patchTourState(
+  userId: number | null,
+  updater:
+    | Partial<AiTeamTourSnapshot>
+    | ((prev: AiTeamTourSnapshot) => AiTeamTourSnapshot),
+): AiTeamTourSnapshot {
+  const prev = readTourState(userId);
+  const next =
+    typeof updater === "function" ? updater(prev) : { ...prev, ...updater };
+  return writeTourState(userId, next);
+}
+
+export function markTourStepDoneInStore(
+  userId: number | null,
+  stepId: TourStepId,
+  opts?: { advanceToStepId?: TourStepId; steps?: readonly TourStepDef[] },
+): AiTeamTourSnapshot {
+  return patchTourState(userId, (prev) => {
+    const completed = prev.completed.includes(stepId)
+      ? prev.completed
+      : [...prev.completed, stepId];
+    let stepIdx = prev.stepIdx;
+    if (opts?.advanceToStepId && prev.active) {
+      const list = opts.steps ?? TOUR_STEPS;
+      const curStep =
+        list[Math.min(prev.stepIdx, Math.max(0, list.length - 1))];
+      if (curStep?.id === stepId) {
+        const nextIdx = list.findIndex((s) => s.id === opts.advanceToStepId);
+        if (nextIdx >= 0) stepIdx = nextIdx;
+      }
+    }
+    return { ...prev, completed, stepIdx };
+  });
+}
+
+export function subscribeTourState(
+  userId: number | null,
+  onChange: (next: AiTeamTourSnapshot) => void,
+): () => void {
+  if (typeof window === "undefined") return () => undefined;
+  const targetKey = tourStorageKey(userId);
+  const onCustom = (e: Event) => {
+    const detail = (
+      e as CustomEvent<{ key?: string; state?: AiTeamTourSnapshot }>
+    ).detail;
+    if (!detail || detail.key === targetKey) {
+      onChange(detail?.state ?? readTourState(userId));
+    }
+  };
+  const onStorage = (e: StorageEvent) => {
+    if (e.key === targetKey) {
+      onChange(readTourState(userId));
+    }
+  };
+  window.addEventListener(AI_TEAM_TOUR_CHANGE_EVENT, onCustom);
+  window.addEventListener("storage", onStorage);
+  return () => {
+    window.removeEventListener(AI_TEAM_TOUR_CHANGE_EVENT, onCustom);
+    window.removeEventListener("storage", onStorage);
+  };
+}
+
+export function clearTourSpotlights(): void {
+  if (typeof document === "undefined") return;
+  document
+    .querySelectorAll(".ai-team-tour-spotlight")
+    .forEach((el) => el.classList.remove("ai-team-tour-spotlight"));
+}
+
+function isTourElementVisible(el: HTMLElement): boolean {
+  if (el.closest('[aria-hidden="true"]')) return false;
+  if (
+    typeof window !== "undefined" &&
+    typeof window.getComputedStyle === "function"
+  ) {
+    const style = window.getComputedStyle(el);
+    if (style.display === "none" || style.visibility === "hidden") return false;
+  }
+  return true;
+}
+
+export function findTourTargetElement(
+  targetAttrs: string[],
+  preferLastAttrs: readonly string[] = ["chat-promote-btn"],
+): HTMLElement | null {
+  if (typeof document === "undefined") return null;
+  for (const attr of targetAttrs) {
+    const matches = Array.from(
+      document.querySelectorAll<HTMLElement>(`[data-tour-target="${attr}"]`),
+    ).filter(isTourElementVisible);
+    if (matches.length > 0) {
+      return preferLastAttrs.includes(attr)
+        ? matches[matches.length - 1]
+        : matches[0];
+    }
+  }
+  return null;
+}
+
+export function highlightTourTargets(
+  targetAttrs: string[],
+  opts?: {
+    focusTarget?: boolean;
+    timerRef?: { current: number | null };
+    onLocated?: (el: HTMLElement) => void;
+  },
+): void {
+  if (typeof document === "undefined" || typeof window === "undefined") return;
+  if (opts?.timerRef && opts.timerRef.current !== null) {
+    window.clearTimeout(opts.timerRef.current);
+    opts.timerRef.current = null;
+  }
+  clearTourSpotlights();
+  let attempt = 0;
+  const tryLocate = () => {
+    const el = findTourTargetElement(targetAttrs);
+    if (el) {
+      el.classList.add("ai-team-tour-spotlight");
+      if (typeof el.scrollIntoView === "function") {
+        el.scrollIntoView({ behavior: "smooth", block: "center" });
+      }
+      if (opts?.focusTarget) {
+        const focusEl =
+          el.matches("button, textarea, input, a") ||
+          (el.getAttribute("tabindex") !== null &&
+            el.getAttribute("tabindex") !== "-1")
+            ? el
+            : el.querySelector<HTMLElement>("textarea, input, button, a");
+        if (focusEl && typeof focusEl.focus === "function") {
+          focusEl.focus({ preventScroll: true });
+        }
+      }
+      opts?.onLocated?.(el);
+      return;
+    }
+    attempt += 1;
+    if (attempt < 6) {
+      const id = window.setTimeout(tryLocate, 160);
+      if (opts?.timerRef) opts.timerRef.current = id;
+    }
+  };
+  const id = window.setTimeout(tryLocate, 80);
+  if (opts?.timerRef) opts.timerRef.current = id;
 }

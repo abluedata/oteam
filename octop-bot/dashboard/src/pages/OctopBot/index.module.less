@@ -507,3 +507,31 @@
 .catalogBack {
   padding: 5px 16px;
 }
+
+.goalProgress {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  margin-bottom: 14px;
+}
+
+.goalTask {
+  margin: 8px 0 0;
+  padding: 8px 10px;
+  border-radius: 10px;
+  background: var(--bot-card, var(--fn-bg-container));
+
+  ul {
+    margin: 6px 0 0;
+    padding-left: 4px;
+    list-style: none;
+  }
+
+  li[data-passed="false"] {
+    color: var(--fn-error, #d4380d);
+  }
+
+  small {
+    color: var(--bot-muted, var(--fn-text-secondary));
+  }
+}

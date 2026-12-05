@@ -941,8 +941,7 @@ class TeamManager:
                 str(
                     message.get("role", message.get("type", ""))
                     if isinstance(message, dict)
-                    else getattr(message, "role", getattr(message, "type", ""))
-                    or ""
+                    else getattr(message, "role", getattr(message, "type", "")) or ""
                 ).lower()
                 in ("", "user", "human")
             )

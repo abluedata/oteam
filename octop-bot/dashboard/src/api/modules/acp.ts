@@ -46,6 +46,20 @@ export interface AcpHostRequest {
   env: Record<string, string>;
 }
 
+export interface AcpBatchToolResult {
+  tool_enabled: boolean;
+  agent_ids: string[];
+  updated_agent_ids: string[];
+  updated_count: number;
+  total_count: number;
+}
+
+export interface AcpGlobalRunnersResponse {
+  runners: Record<string, ACPRunnerConfig>;
+  eligible_agent_ids?: string[];
+  tool_enabled_agent_ids?: string[];
+}
+
 export interface AcpSessionMode {
   id: string;
   name_zh: string;
@@ -96,7 +110,7 @@ export function permissionForSessionMode(
 export const acpApi = {
   /** Global runner definitions (shared by all agents for the current user). */
   getGlobalRunners: (agentId?: string | null) =>
-    request<{ runners: Record<string, ACPRunnerConfig> }>("/acp", {
+    request<AcpGlobalRunnersResponse>("/acp", {
       headers: optionalAgentHeaders(agentId),
     }),
 
@@ -104,7 +118,7 @@ export const acpApi = {
     runners: Record<string, ACPRunnerConfig>,
     agentId?: string | null,
   ) =>
-    request<{ runners: Record<string, ACPRunnerConfig> }>("/acp", {
+    request<AcpGlobalRunnersResponse>("/acp", {
       method: "PUT",
       body: JSON.stringify({ runners }),
       headers: optionalAgentHeaders(agentId),
@@ -118,10 +132,15 @@ export const acpApi = {
   getRunner: (runnerName: string) =>
     request<ACPRunnerConfig>(`/acp/${encodeURIComponent(runnerName)}`),
 
-  updateRunner: (runnerName: string, body: ACPRunnerConfig) =>
+  updateRunner: (
+    runnerName: string,
+    body: ACPRunnerConfig,
+    agentId?: string | null,
+  ) =>
     request<ACPRunnerConfig>(`/acp/${encodeURIComponent(runnerName)}`, {
       method: "PUT",
       body: JSON.stringify(body),
+      headers: optionalAgentHeaders(agentId),
     }),
 
   deleteRunner: (runnerName: string) =>
@@ -160,6 +179,13 @@ export const acpApi = {
     request<{ tool_enabled: boolean }>(`${agentPath(agentId)}/tool`, {
       method: "PUT",
       body: JSON.stringify({ tool_enabled }),
+    }),
+
+  updateAllToolsEnabled: (tool_enabled: boolean, agentId?: string | null) =>
+    request<AcpBatchToolResult>("/acp/tool/all", {
+      method: "PUT",
+      body: JSON.stringify({ tool_enabled }),
+      headers: optionalAgentHeaders(agentId),
     }),
 
   /** @deprecated Prefer acpApi.updateRunner */

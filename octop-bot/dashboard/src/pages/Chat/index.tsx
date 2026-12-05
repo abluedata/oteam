@@ -163,7 +163,11 @@ function ChatPageInner() {
   const navigate = useChatNavigate();
   const location = useLocation();
   prefetchVoiceConfig();
-  const { agentId: routeAgentId, threadId, groupId } = useParams<{
+  const {
+    agentId: routeAgentId,
+    threadId,
+    groupId,
+  } = useParams<{
     agentId?: string;
     threadId?: string;
     groupId?: string;
@@ -683,6 +687,7 @@ function ChatPageInner() {
     availableModels,
     modelsReady: sharedModelsReady,
     activeModelRef,
+    activeExternalEngine,
     preferredModel,
     reasoningMode,
     reasoningEffort,
@@ -708,17 +713,21 @@ function ChatPageInner() {
     composerSession?.owned !== false,
   );
 
+  const isEffectiveManagedChat = isManagedChat || Boolean(activeExternalEngine);
   const personalModel =
-    focused && !isManagedChat && account.status?.connected
+    focused && !isEffectiveManagedChat && account.status?.connected
       ? account.status.selected_model
       : null;
   const selectedModel = personalModel ? null : sharedSelection;
   const defaultModel = personalModel
     ? null
     : activeAgent?.default_model ?? null;
-  const hasChatModel = Boolean(personalModel || availableModels.length);
+  const hasChatModel = Boolean(
+    personalModel || activeExternalEngine || availableModels.length,
+  );
   const modelsReady = Boolean(
     personalModel ||
+      activeExternalEngine ||
       (sharedModelsReady && (!focused || account.status || account.error)),
   );
   const { contextMaxTokens, contextUsedTokens } = useChatContextWindow(
@@ -795,6 +804,8 @@ function ChatPageInner() {
     activeAgentId: resolvedAgentId,
     activeAgentName: activeAgent?.name,
     activeThreadId,
+    hasMessages: messages.length > 0,
+    onFocusComposer: () => chatInputRef.current?.focusComposer(),
     hostRef: chatContentRef,
   });
 
@@ -1484,12 +1495,7 @@ function ChatPageInner() {
         const created = await octopThreadsApi.fork(agent, threadId, {
           assistant_turns_from_end: 1,
         });
-        await navigateToForkedThread(
-          agent,
-          created,
-          threadId,
-          sourceTitle,
-        );
+        await navigateToForkedThread(agent, created, threadId, sourceTitle);
       } catch (error) {
         antMessage.error(apiErrorMessage(error, t("chat.forkFailed"), t));
       } finally {
@@ -1779,737 +1785,805 @@ function ChatPageInner() {
             ) : (
               <>
                 {/* Mobile toolbar — session list + optional title + agent profile */}
-            {isMobile && !embedded && (
-              <div className={styles.mobileToolbar}>
-                <button
-                  className={styles.menuBtn}
-                  onClick={() => {
-                    if (isMinimalLayout) {
-                      window.dispatchEvent(new Event(OPEN_NAV_RECORDS_EVENT));
-                      return;
-                    }
-                    setSidebarOpen(!sidebarOpen);
-                  }}
-                  title={t("nav.chatHistory") || "会话列表"}
-                >
-                  <PanelLeftOpen size={18} strokeWidth={1.8} />
-                </button>
-                {activeSessionTitle && (
-                  <div
-                    className={styles.mobileTitle}
-                    title={activeSessionTitle}
-                  >
-                    <span className={styles.mobileTitleText}>
-                      {activeSessionTitle}
-                    </span>
-                    <SessionShareMark
-                      contributed={activeSession?.contributed}
-                      owned={activeSession?.owned}
-                    />
-                    <TeamChatBadge show={isTeamChat} />
-                    <RemoteExpertHint agent={activeAgent} />
-                  </div>
-                )}
-                {shareLinks &&
-                activeSession &&
-                activeSession.owned !== false &&
-                resolvedAgentId ? (
-                  <button
-                    type="button"
-                    className={styles.menuBtn}
-                    onClick={() =>
-                      openShare(activeSession.threadId, resolvedAgentId)
-                    }
-                    title={t("chat.publicShare.action", "分享链接")}
-                    aria-label={t("chat.publicShare.action", "分享链接")}
-                  >
-                    <Link2 size={18} strokeWidth={1.8} />
-                  </button>
-                ) : null}
-                {resolvedAgentId && !sharedExpertViewer && (
-                  <div className={styles.mobileToolbarRight}>
+                {isMobile && !embedded && (
+                  <div className={styles.mobileToolbar}>
                     <button
                       className={styles.menuBtn}
-                      onClick={() => setAgentProfileOpen(true)}
-                      title={profileOpenLabel}
-                      aria-label={profileOpenLabel}
+                      onClick={() => {
+                        if (isMinimalLayout) {
+                          window.dispatchEvent(
+                            new Event(OPEN_NAV_RECORDS_EVENT),
+                          );
+                          return;
+                        }
+                        setSidebarOpen(!sidebarOpen);
+                      }}
+                      title={t("nav.chatHistory") || "会话列表"}
                     >
-                      <ProfileIcon size={18} strokeWidth={1.8} />
+                      <PanelLeftOpen size={18} strokeWidth={1.8} />
                     </button>
-                    <button
-                      className={styles.menuBtn}
-                      onClick={toggleWorkspacePanel}
-                      disabled={!agentChatReady}
-                      title={
-                        agentChatReady
-                          ? t("chat.openWorkspace", "工作区")
-                          : t("workspace.requiresRunning")
-                      }
-                      aria-label={t("chat.openWorkspace", "工作区")}
-                    >
-                      <FolderOpen size={18} strokeWidth={1.8} />
-                    </button>
-                    <button
-                      className={styles.menuBtn}
-                      onClick={() => void handleToggleBrowserPanel()}
-                      title={t("chat.openBrowser")}
-                      aria-label={t("chat.openBrowser")}
-                    >
-                      <Globe size={18} strokeWidth={1.8} />
-                    </button>
-                    {!sharedExpertViewer && panelFilePaths.length > 0 && (
-                      <button
-                        className={styles.menuBtn}
-                        onClick={() => openFileList()}
-                        title={t("chat.modifiedFiles", {
-                          count: panelFilePaths.length,
-                          defaultValue: "已修改文件（{{count}}）",
-                        })}
-                        aria-label={t("chat.modifiedFiles", {
-                          count: panelFilePaths.length,
-                          defaultValue: "已修改文件（{{count}}）",
-                        })}
+                    {activeSessionTitle && (
+                      <div
+                        className={styles.mobileTitle}
+                        title={activeSessionTitle}
                       >
-                        <FilePen size={18} strokeWidth={1.8} />
+                        <span className={styles.mobileTitleText}>
+                          {activeSessionTitle}
+                        </span>
+                        <SessionShareMark
+                          contributed={activeSession?.contributed}
+                          owned={activeSession?.owned}
+                        />
+                        <TeamChatBadge show={isTeamChat} />
+                        <RemoteExpertHint agent={activeAgent} />
+                      </div>
+                    )}
+                    {shareLinks &&
+                    activeSession &&
+                    activeSession.owned !== false &&
+                    resolvedAgentId ? (
+                      <button
+                        type="button"
+                        className={styles.menuBtn}
+                        onClick={() =>
+                          openShare(activeSession.threadId, resolvedAgentId)
+                        }
+                        title={t("chat.publicShare.action", "分享链接")}
+                        aria-label={t("chat.publicShare.action", "分享链接")}
+                      >
+                        <Link2 size={18} strokeWidth={1.8} />
                       </button>
+                    ) : null}
+                    {resolvedAgentId && !sharedExpertViewer && (
+                      <div className={styles.mobileToolbarRight}>
+                        <button
+                          className={styles.menuBtn}
+                          onClick={() => setAgentProfileOpen(true)}
+                          title={profileOpenLabel}
+                          aria-label={profileOpenLabel}
+                        >
+                          <ProfileIcon size={18} strokeWidth={1.8} />
+                        </button>
+                        <button
+                          className={styles.menuBtn}
+                          onClick={toggleWorkspacePanel}
+                          disabled={!agentChatReady}
+                          title={
+                            agentChatReady
+                              ? t("chat.openWorkspace", "工作区")
+                              : t("workspace.requiresRunning")
+                          }
+                          aria-label={t("chat.openWorkspace", "工作区")}
+                        >
+                          <FolderOpen size={18} strokeWidth={1.8} />
+                        </button>
+                        <button
+                          className={styles.menuBtn}
+                          onClick={() => void handleToggleBrowserPanel()}
+                          title={t("chat.openBrowser")}
+                          aria-label={t("chat.openBrowser")}
+                        >
+                          <Globe size={18} strokeWidth={1.8} />
+                        </button>
+                        {!sharedExpertViewer && panelFilePaths.length > 0 && (
+                          <button
+                            className={styles.menuBtn}
+                            onClick={() => openFileList()}
+                            title={t("chat.modifiedFiles", {
+                              count: panelFilePaths.length,
+                              defaultValue: "已修改文件（{{count}}）",
+                            })}
+                            aria-label={t("chat.modifiedFiles", {
+                              count: panelFilePaths.length,
+                              defaultValue: "已修改文件（{{count}}）",
+                            })}
+                          >
+                            <FilePen size={18} strokeWidth={1.8} />
+                          </button>
+                        )}
+                      </div>
                     )}
                   </div>
                 )}
-              </div>
-            )}
 
-            {!focused &&
-              !isMobile &&
-              (activeSession && activeSessionTitle ? (
-                <ChatTitleBar
-                  session={activeSession}
-                  title={activeSessionTitle}
-                  onRename={renameSession}
-                  onPin={pinSession}
-                  onFork={handleForkSession}
-                  onDelete={handleDeleteSession}
-                  onShare={
-                    !shareLinks || activeSession.owned === false
-                      ? undefined
-                      : () => openShare(activeSession.threadId, resolvedAgentId)
-                  }
-                  onContribute={
-                    activeAgent?.is_shared && activeSession.owned !== false
-                      ? (contributed) => {
-                          if (!resolvedAgentId) return;
-                          void saveSessionShared(
-                            resolvedAgentId,
-                            activeSession.id,
-                            contributed,
-                            () => undefined,
-                            t("chat.shareFailed"),
-                          );
+                {!focused &&
+                  !isMobile &&
+                  (activeSession && activeSessionTitle ? (
+                    <ChatTitleBar
+                      session={activeSession}
+                      title={activeSessionTitle}
+                      onRename={renameSession}
+                      onPin={pinSession}
+                      onFork={handleForkSession}
+                      onDelete={handleDeleteSession}
+                      onShare={
+                        !shareLinks || activeSession.owned === false
+                          ? undefined
+                          : () =>
+                              openShare(activeSession.threadId, resolvedAgentId)
+                      }
+                      onContribute={
+                        activeAgent?.is_shared && activeSession.owned !== false
+                          ? (contributed) => {
+                              if (!resolvedAgentId) return;
+                              void saveSessionShared(
+                                resolvedAgentId,
+                                activeSession.id,
+                                contributed,
+                                () => undefined,
+                                t("chat.shareFailed"),
+                              );
+                            }
+                          : undefined
+                      }
+                      forkDisabled={sessionForkDisabled}
+                      forkDisabledHint={sessionForkDisabledHint}
+                      isTeam={isTeamChat}
+                      agent={activeAgent}
+                      extraActions={
+                        hasMessages ? teamBridge.titleBarAction : null
+                      }
+                      sideSlot={sidePanelToggle}
+                    />
+                  ) : (
+                    /* Empty chat: same row, same bounds — the composer must not
+                   jump up before the first message exists. */
+                    <div className={styles.chatTitleBarEmpty}>
+                      {sidePanelToggle}
+                    </div>
+                  ))}
+
+                {(() => {
+                  void forkBannerTick;
+                  const lineage = activeThreadId
+                    ? getForkLineage(activeThreadId)
+                    : null;
+                  if (!lineage || lineage.dismissed) return null;
+                  return (
+                    <div
+                      role="status"
+                      className={styles.forkLineageBanner}
+                      data-testid="fork-lineage-banner"
+                    >
+                      <div className={styles.forkLineageInfo}>
+                        <span
+                          className={styles.forkLineageIcon}
+                          aria-hidden="true"
+                        >
+                          <GitFork size={13} />
+                        </span>
+                        <span>
+                          当前为分叉新对话（源自「{lineage.sourceTitle}」
+                          {lineage.copiedMessages === 0 ? " · 空白起点" : ""}
+                          ，原对话记录已完整保留）
+                        </span>
+                      </div>
+                      <div className={styles.forkLineageActions}>
+                        <button
+                          type="button"
+                          className={styles.forkReturnBtn}
+                          onClick={() =>
+                            navigate(
+                              `/chat/${lineage.agentId}/${lineage.sourceThreadId}`,
+                            )
+                          }
+                        >
+                          <ArrowLeft size={13} />
+                          <span>返回原对话</span>
+                        </button>
+                        <button
+                          type="button"
+                          aria-label="关闭分叉提示"
+                          className={styles.forkDismissBtn}
+                          onClick={() => {
+                            dismissForkLineage(lineage.forkedThreadId);
+                            setForkBannerTick((n) => n + 1);
+                          }}
+                        >
+                          <X size={13} />
+                        </button>
+                      </div>
+                    </div>
+                  );
+                })()}
+
+                {memoryMaintVisible && memoryMaint && (
+                  <MemoryMaintenanceBanner
+                    status={memoryMaint}
+                    blocking={memoryMaintBlocking}
+                    connectionLost={memoryMaintConnectionLost}
+                  />
+                )}
+
+                {historyMigration.visible && historyMigration.status && (
+                  <HistoryMigrationBanner
+                    status={historyMigration.status}
+                    starting={historyMigration.starting}
+                    startFailed={historyMigration.startFailed}
+                    onStart={() => void historyMigration.start()}
+                  />
+                )}
+
+                {historyError && (
+                  <Alert
+                    type="error"
+                    showIcon
+                    message={t("chat.historyLoadFailed")}
+                    action={
+                      <Button
+                        size="small"
+                        loading={
+                          historyLoading ||
+                          historyRefreshing ||
+                          historyLoadingMore
                         }
+                        onClick={() => void retryHistory()}
+                      >
+                        {t("chat.historyRetry")}
+                      </Button>
+                    }
+                  />
+                )}
+                {teamBridge.selectionBanner}
+                <div
+                  ref={chatContentRef}
+                  style={
+                    teamBridge.active ? { position: "relative" } : undefined
+                  }
+                  onMouseUp={
+                    teamBridge.active
+                      ? teamBridge.handleTextSelection
                       : undefined
                   }
-                  forkDisabled={sessionForkDisabled}
-                  forkDisabledHint={sessionForkDisabledHint}
-                  isTeam={isTeamChat}
-                  agent={activeAgent}
-                  extraActions={hasMessages ? teamBridge.titleBarAction : null}
-                  sideSlot={sidePanelToggle}
-                />
-              ) : (
-                /* Empty chat: same row, same bounds — the composer must not
-                   jump up before the first message exists. */
-                <div className={styles.chatTitleBarEmpty}>
-                  {sidePanelToggle}
-                </div>
-              ))}
-
-            {(() => {
-              void forkBannerTick;
-              const lineage = activeThreadId
-                ? getForkLineage(activeThreadId)
-                : null;
-              if (!lineage || lineage.dismissed) return null;
-              return (
-                <div
-                  role="status"
-                  className={styles.forkLineageBanner}
-                  data-testid="fork-lineage-banner"
+                  onKeyUp={
+                    teamBridge.active
+                      ? teamBridge.handleTextSelection
+                      : undefined
+                  }
+                  onScrollCapture={
+                    teamBridge.active
+                      ? teamBridge.dismissSelectionPopover
+                      : undefined
+                  }
+                  className={cx(
+                    styles.chatContent,
+                    focused && botStyles.chatContent,
+                  )}
                 >
-                  <div className={styles.forkLineageInfo}>
-                    <span className={styles.forkLineageIcon} aria-hidden="true">
-                      <GitFork size={13} />
-                    </span>
-                    <span>
-                      当前为分叉新对话（源自「{lineage.sourceTitle}」
-                      {lineage.copiedMessages === 0 ? " · 空白起点" : ""}
-                      ，原对话记录已完整保留）
-                    </span>
-                  </div>
-                  <div className={styles.forkLineageActions}>
-                    <button
-                      type="button"
-                      className={styles.forkReturnBtn}
-                      onClick={() =>
-                        navigate(
-                          `/chat/${lineage.agentId}/${lineage.sourceThreadId}`,
-                        )
+                  {focused && showWelcome ? (
+                    <BotClientWelcome
+                      avatar={embedded?.renderAvatar?.(
+                        resolvedAgentId,
+                        28,
+                        false,
+                      )}
+                      isChief={Boolean(embedded?.isChief)}
+                      welcome={activeAgent?.welcome_message || welcomeSuffix}
+                      prompts={expertQuickCards}
+                      agent={activeAgent}
+                      loading={agentsLoading || !modelsReady}
+                      needsModel={
+                        !isEffectiveManagedChat && modelsReady && !hasChatModel
                       }
+                      ready={agentChatReady}
+                      canConfigure={canConfigureModels}
+                      onRefresh={() =>
+                        refreshAgents({ silent: true, force: true })
+                      }
+                      onPick={(text) =>
+                        handlePromptClick(text, { prefill: true })
+                      }
+                      onOpenNewTask={embedded?.onOpenNewTask}
+                    />
+                  ) : (!agentChatReady || noAgents) &&
+                    !(embedded && activeThreadId && hasMessages) ? (
+                    <AgentNotReadyScreen
+                      agent={activeAgent}
+                      noAgents={noAgents}
+                      loading={agentsLoading}
+                      canConfigureModels={canConfigureModels}
+                    />
+                  ) : showWelcome &&
+                    !isEffectiveManagedChat &&
+                    modelsReady &&
+                    !hasChatModel ? (
+                    <ModelConfigEmpty canConfigure={canConfigureModels} />
+                  ) : showWelcome ? (
+                    <WelcomeScreen
+                      agentName={activeAgent?.name ?? null}
+                      welcomeSuffix={welcomeSuffix}
+                      quickCards={expertQuickCards}
+                      onPromptClick={handlePromptClick}
+                      hideMascot={isStreaming || liveSpeakers.length > 0}
+                      isTeam={isTeamChat}
+                    />
+                  ) : (
+                    <QuoteMessageContext.Provider
+                      value={focused ? quoteMessage : null}
                     >
-                      <ArrowLeft size={13} />
-                      <span>返回原对话</span>
-                    </button>
-                    <button
-                      type="button"
-                      aria-label="关闭分叉提示"
-                      className={styles.forkDismissBtn}
-                      onClick={() => {
-                        dismissForkLineage(lineage.forkedThreadId);
-                        setForkBannerTick((n) => n + 1);
-                      }}
-                    >
-                      <X size={13} />
-                    </button>
-                  </div>
-                </div>
-              );
-            })()}
-
-            {memoryMaintVisible && memoryMaint && (
-              <MemoryMaintenanceBanner
-                status={memoryMaint}
-                blocking={memoryMaintBlocking}
-                connectionLost={memoryMaintConnectionLost}
-              />
-            )}
-
-            {historyMigration.visible && historyMigration.status && (
-              <HistoryMigrationBanner
-                status={historyMigration.status}
-                starting={historyMigration.starting}
-                startFailed={historyMigration.startFailed}
-                onStart={() => void historyMigration.start()}
-              />
-            )}
-
-            {historyError && (
-              <Alert
-                type="error"
-                showIcon
-                message={t("chat.historyLoadFailed")}
-                action={
-                  <Button
-                    size="small"
-                    loading={
-                      historyLoading || historyRefreshing || historyLoadingMore
-                    }
-                    onClick={() => void retryHistory()}
-                  >
-                    {t("chat.historyRetry")}
-                  </Button>
-                }
-              />
-            )}
-            {teamBridge.selectionBanner}
-            <div
-              ref={chatContentRef}
-              style={teamBridge.active ? { position: "relative" } : undefined}
-              onMouseUp={
-                teamBridge.active ? teamBridge.handleTextSelection : undefined
-              }
-              onKeyUp={
-                teamBridge.active ? teamBridge.handleTextSelection : undefined
-              }
-              onScrollCapture={
-                teamBridge.active
-                  ? teamBridge.dismissSelectionPopover
-                  : undefined
-              }
-              className={cx(
-                styles.chatContent,
-                focused && botStyles.chatContent,
-              )}
-            >
-              {focused && showWelcome ? (
-                <BotClientWelcome
-                  avatar={embedded?.renderAvatar?.(resolvedAgentId, 28, false)}
-                  isChief={Boolean(embedded?.isChief)}
-                  welcome={activeAgent?.welcome_message || welcomeSuffix}
-                  prompts={expertQuickCards}
-                  agent={activeAgent}
-                  loading={agentsLoading || !modelsReady}
-                  needsModel={!isManagedChat && modelsReady && !hasChatModel}
-                  ready={agentChatReady}
-                  canConfigure={canConfigureModels}
-                  onRefresh={() => refreshAgents({ silent: true, force: true })}
-                  onPick={(text) => handlePromptClick(text, { prefill: true })}
-                  onOpenNewTask={embedded?.onOpenNewTask}
-                />
-              ) : (!agentChatReady || noAgents) &&
-                !(embedded && activeThreadId && hasMessages) ? (
-                <AgentNotReadyScreen
-                  agent={activeAgent}
-                  noAgents={noAgents}
-                  loading={agentsLoading}
-                  canConfigureModels={canConfigureModels}
-                />
-              ) : showWelcome && modelsReady && !hasChatModel ? (
-                <ModelConfigEmpty canConfigure={canConfigureModels} />
-              ) : showWelcome ? (
-                <WelcomeScreen
-                  agentName={activeAgent?.name ?? null}
-                  welcomeSuffix={welcomeSuffix}
-                  quickCards={expertQuickCards}
-                  onPromptClick={handlePromptClick}
-                  hideMascot={isStreaming || liveSpeakers.length > 0}
-                  isTeam={isTeamChat}
-                />
-              ) : (
-                <QuoteMessageContext.Provider
-                  value={focused ? quoteMessage : null}
-                >
-                  <ChatAgentProfileProvider
-                    canOpen={
-                      !focused &&
-                      Boolean(resolvedAgentId) &&
-                      !sharedExpertViewer
-                    }
-                    onOpen={(agentId) => {
-                      setProfileAgentId(
-                        agentId && agentId !== resolvedAgentId ? agentId : null,
-                      );
-                      setAgentProfileOpen(true);
-                    }}
-                    isTeam={isTeamChat}
-                  >
-                    <ChatMessageActionsContext.Provider
-                      value={
-                        teamBridge.active
-                          ? {
-                              renderMessageActions:
-                                teamBridge.renderMessageActions,
+                      <ChatAgentProfileProvider
+                        canOpen={
+                          !focused &&
+                          Boolean(resolvedAgentId) &&
+                          !sharedExpertViewer
+                        }
+                        onOpen={(agentId) => {
+                          setProfileAgentId(
+                            agentId && agentId !== resolvedAgentId
+                              ? agentId
+                              : null,
+                          );
+                          setAgentProfileOpen(true);
+                        }}
+                        isTeam={isTeamChat}
+                      >
+                        <ChatMessageActionsContext.Provider
+                          value={
+                            teamBridge.active
+                              ? {
+                                  renderMessageActions:
+                                    teamBridge.renderMessageActions,
+                                }
+                              : null
+                          }
+                        >
+                          <MessageList
+                            introduction={
+                              focused ? (
+                                <BotConversationIntro
+                                  avatar={embedded?.renderAvatar?.(
+                                    resolvedAgentId,
+                                    28,
+                                    false,
+                                  )}
+                                  name={activeAgent?.name}
+                                  text={
+                                    activeAgent?.welcome_message ||
+                                    welcomeSuffix ||
+                                    activeAgent?.description
+                                  }
+                                  timestamp={messages[0]?.timestamp}
+                                />
+                              ) : undefined
                             }
-                          : null
-                      }
-                    >
-                      <MessageList
-                        introduction={
-                          focused ? (
-                            <BotConversationIntro
-                              avatar={embedded?.renderAvatar?.(
-                                resolvedAgentId,
-                                28,
-                                false,
-                              )}
-                              name={activeAgent?.name}
-                              text={
-                                activeAgent?.welcome_message ||
-                                welcomeSuffix ||
-                                activeAgent?.description
-                              }
-                              timestamp={messages[0]?.timestamp}
-                            />
-                          ) : undefined
-                        }
-                        messages={messages}
-                        agentId={resolvedAgentId}
-                        composerLookups={composerLookups}
-                        loading={awaitingThreadHistory}
-                        historyHasMore={historyHasMore}
-                        historyLoadingMore={historyLoadingMore}
-                        historyRefreshing={historyRefreshing}
-                        onLoadMoreHistory={loadMoreHistory}
-                        onRefreshHistory={refreshHistory}
-                        isStreaming={isStreaming}
-                        liveSpeakers={liveSpeakers}
-                        thinkingStartedAt={thinkingStartedAt}
-                        sessionKey={activeThreadId ?? undefined}
-                        onRegenerate={handleRegenerate}
-                        onDisableStreamUsage={
-                          personalModel ? undefined : handleDisableStreamUsage
-                        }
-                        onEditUserMessage={handleEditUserMessage}
-                        onWithdrawSteer={handleWithdrawSteer}
-                        onForkAssistantMessage={handleForkAssistantMessage}
-                        forkDisabled={forkDisabled}
-                        forkDisabledHint={forkDisabledHint}
-                        onAcpPermissionSelect={handleAcpPermissionSelect}
-                        onHitlDecision={handleHitlDecision}
-                        onTurnRailVisibilityChange={setTurnRailVisible}
-                        onOpenBrowser={
-                          !focused && hasBrowserTool ? openBrowserTab : undefined
-                        }
-                        onEditFile={
-                          focused || sharedExpertViewer
-                            ? undefined
-                            : openFileList
-                        }
-                      />
-                    </ChatMessageActionsContext.Provider>
-                  </ChatAgentProfileProvider>
-                </QuoteMessageContext.Provider>
-              )}
-              {teamBridge.selectionFloatingBar}
-            </div>
+                            messages={messages}
+                            agentId={resolvedAgentId}
+                            composerLookups={composerLookups}
+                            loading={awaitingThreadHistory}
+                            historyHasMore={historyHasMore}
+                            historyLoadingMore={historyLoadingMore}
+                            historyRefreshing={historyRefreshing}
+                            onLoadMoreHistory={loadMoreHistory}
+                            onRefreshHistory={refreshHistory}
+                            isStreaming={isStreaming}
+                            liveSpeakers={liveSpeakers}
+                            thinkingStartedAt={thinkingStartedAt}
+                            sessionKey={activeThreadId ?? undefined}
+                            onRegenerate={handleRegenerate}
+                            onDisableStreamUsage={
+                              personalModel
+                                ? undefined
+                                : handleDisableStreamUsage
+                            }
+                            onEditUserMessage={handleEditUserMessage}
+                            onWithdrawSteer={handleWithdrawSteer}
+                            onForkAssistantMessage={handleForkAssistantMessage}
+                            forkDisabled={forkDisabled}
+                            forkDisabledHint={forkDisabledHint}
+                            onAcpPermissionSelect={handleAcpPermissionSelect}
+                            onHitlDecision={handleHitlDecision}
+                            onTurnRailVisibilityChange={setTurnRailVisible}
+                            onOpenBrowser={
+                              !focused && hasBrowserTool
+                                ? openBrowserTab
+                                : undefined
+                            }
+                            onEditFile={
+                              focused || sharedExpertViewer
+                                ? undefined
+                                : openFileList
+                            }
+                          />
+                        </ChatMessageActionsContext.Provider>
+                      </ChatAgentProfileProvider>
+                    </QuoteMessageContext.Provider>
+                  )}
+                  {teamBridge.selectionFloatingBar}
+                </div>
 
-            {!focused &&
-              !isMobile &&
-              !dockOpen &&
-              !agentProfileOpen &&
-              !trajectoryDrawerOpen && (
-                <div className={styles.chatFloatActions}>
-                  {/* PWA install first when available — same column as browser / experts. */}
-                  <PwaInstallPrompt appearance="chatFloat" />
-                  {resolvedAgentId && !sharedExpertViewer && (
-                    <>
+                {!focused &&
+                  !isMobile &&
+                  !dockOpen &&
+                  !agentProfileOpen &&
+                  !trajectoryDrawerOpen && (
+                    <div className={styles.chatFloatActions}>
+                      {/* PWA install first when available — same column as browser / experts. */}
+                      <PwaInstallPrompt appearance="chatFloat" />
+                      {resolvedAgentId && !sharedExpertViewer && (
+                        <>
+                          <Tooltip
+                            title={profileOpenLabel}
+                            mouseEnterDelay={0.35}
+                            placement="left"
+                          >
+                            <span className={styles.chatFloatBtnWrap}>
+                              <button
+                                type="button"
+                                className={styles.agentProfileBtn}
+                                onClick={() => setAgentProfileOpen(true)}
+                                aria-label={profileOpenLabel}
+                              >
+                                <ProfileIcon size={20} strokeWidth={2.1} />
+                              </button>
+                            </span>
+                          </Tooltip>
+                          <Tooltip
+                            title={
+                              agentChatReady
+                                ? t("chat.openWorkspace", "工作区")
+                                : t("workspace.requiresRunning")
+                            }
+                            mouseEnterDelay={0.35}
+                            placement="left"
+                          >
+                            <span
+                              className={cx(
+                                styles.chatFloatBtnWrap,
+                                styles.chatFloatHideNarrow,
+                              )}
+                            >
+                              <button
+                                type="button"
+                                className={styles.chatFloatBtn}
+                                disabled={!agentChatReady}
+                                onClick={toggleWorkspacePanel}
+                                aria-label={t("chat.openWorkspace", "工作区")}
+                              >
+                                <FolderOpen size={20} strokeWidth={2.1} />
+                              </button>
+                            </span>
+                          </Tooltip>
+                        </>
+                      )}
+                      {!sharedExpertViewer && panelFilePaths.length > 0 && (
+                        <Tooltip
+                          title={t("chat.modifiedFiles", {
+                            count: panelFilePaths.length,
+                            defaultValue: "已修改文件（{{count}}）",
+                          })}
+                          mouseEnterDelay={0.35}
+                          placement="left"
+                        >
+                          <span
+                            className={cx(
+                              styles.chatFloatBtnWrap,
+                              styles.chatFloatHideNarrow,
+                            )}
+                          >
+                            <button
+                              type="button"
+                              className={styles.chatFloatBtn}
+                              onClick={() => openFileList()}
+                              aria-label={t("chat.modifiedFiles", {
+                                count: panelFilePaths.length,
+                                defaultValue: "已修改文件（{{count}}）",
+                              })}
+                            >
+                              <FilePen size={20} strokeWidth={2.1} />
+                            </button>
+                            {panelFilePaths.length > 1 && (
+                              <span className={styles.chatFloatBadge}>
+                                {panelFilePaths.length > 99
+                                  ? "99+"
+                                  : panelFilePaths.length}
+                              </span>
+                            )}
+                          </span>
+                        </Tooltip>
+                      )}
+                      {canTerminal && (
+                        <Tooltip
+                          title={t("chat.openTerminal", "打开终端")}
+                          mouseEnterDelay={0.35}
+                          placement="left"
+                        >
+                          <span
+                            className={cx(
+                              styles.chatFloatBtnWrap,
+                              styles.chatFloatHideNarrow,
+                            )}
+                          >
+                            <button
+                              type="button"
+                              className={styles.terminalFloatBtn}
+                              onClick={toggleTerminalPanel}
+                              aria-label={t("chat.openTerminal", "打开终端")}
+                            >
+                              <Terminal size={20} strokeWidth={2.1} />
+                            </button>
+                          </span>
+                        </Tooltip>
+                      )}
+                      {trajectoryEnabled && (
+                        <Tooltip
+                          title={
+                            !agentChatReady
+                              ? t("workspace.requiresRunning")
+                              : !activeThreadId
+                              ? t(
+                                  "chat.trajectorySelectSession",
+                                  "Select a session to view trajectory",
+                                )
+                              : t("chat.openTrajectory", "运行轨迹")
+                          }
+                          mouseEnterDelay={0.35}
+                          placement="left"
+                        >
+                          <span className={styles.chatFloatBtnWrap}>
+                            <button
+                              type="button"
+                              className={styles.chatFloatBtn}
+                              disabled={!activeThreadId || !agentChatReady}
+                              onClick={() => setTrajectoryDrawerOpen(true)}
+                              aria-label={t("chat.openTrajectory", "运行轨迹")}
+                            >
+                              <Activity size={20} strokeWidth={2.1} />
+                            </button>
+                          </span>
+                        </Tooltip>
+                      )}
                       <Tooltip
-                        title={profileOpenLabel}
+                        title={
+                          browserSessionId
+                            ? t("browserWorkspace.browserStatusActive", {
+                                owner:
+                                  browserControlOwner === "agent"
+                                    ? t("browserWorkspace.agentControl")
+                                    : t("browserWorkspace.userTakeover"),
+                              })
+                            : t("browserWorkspace.browserStatusIdle")
+                        }
                         mouseEnterDelay={0.35}
                         placement="left"
                       >
                         <span className={styles.chatFloatBtnWrap}>
                           <button
                             type="button"
-                            className={styles.agentProfileBtn}
-                            onClick={() => setAgentProfileOpen(true)}
-                            aria-label={profileOpenLabel}
-                          >
-                            <ProfileIcon size={20} strokeWidth={2.1} />
-                          </button>
-                        </span>
-                      </Tooltip>
-                      <Tooltip
-                        title={
-                          agentChatReady
-                            ? t("chat.openWorkspace", "工作区")
-                            : t("workspace.requiresRunning")
-                        }
-                        mouseEnterDelay={0.35}
-                        placement="left"
-                      >
-                        <span
-                          className={cx(
-                            styles.chatFloatBtnWrap,
-                            styles.chatFloatHideNarrow,
-                          )}
-                        >
-                          <button
-                            type="button"
-                            className={styles.chatFloatBtn}
-                            disabled={!agentChatReady}
-                            onClick={toggleWorkspacePanel}
-                            aria-label={t("chat.openWorkspace", "工作区")}
-                          >
-                            <FolderOpen size={20} strokeWidth={2.1} />
-                          </button>
-                        </span>
-                      </Tooltip>
-                    </>
-                  )}
-                  {!sharedExpertViewer && panelFilePaths.length > 0 && (
-                    <Tooltip
-                      title={t("chat.modifiedFiles", {
-                        count: panelFilePaths.length,
-                        defaultValue: "已修改文件（{{count}}）",
-                      })}
-                      mouseEnterDelay={0.35}
-                      placement="left"
-                    >
-                      <span
-                        className={cx(
-                          styles.chatFloatBtnWrap,
-                          styles.chatFloatHideNarrow,
-                        )}
-                      >
-                        <button
-                          type="button"
-                          className={styles.chatFloatBtn}
-                          onClick={() => openFileList()}
-                          aria-label={t("chat.modifiedFiles", {
-                            count: panelFilePaths.length,
-                            defaultValue: "已修改文件（{{count}}）",
-                          })}
-                        >
-                          <FilePen size={20} strokeWidth={2.1} />
-                        </button>
-                        {panelFilePaths.length > 1 && (
-                          <span className={styles.chatFloatBadge}>
-                            {panelFilePaths.length > 99
-                              ? "99+"
-                              : panelFilePaths.length}
-                          </span>
-                        )}
-                      </span>
-                    </Tooltip>
-                  )}
-                  {canTerminal && (
-                    <Tooltip
-                      title={t("chat.openTerminal", "打开终端")}
-                      mouseEnterDelay={0.35}
-                      placement="left"
-                    >
-                      <span
-                        className={cx(
-                          styles.chatFloatBtnWrap,
-                          styles.chatFloatHideNarrow,
-                        )}
-                      >
-                        <button
-                          type="button"
-                          className={styles.terminalFloatBtn}
-                          onClick={toggleTerminalPanel}
-                          aria-label={t("chat.openTerminal", "打开终端")}
-                        >
-                          <Terminal size={20} strokeWidth={2.1} />
-                        </button>
-                      </span>
-                    </Tooltip>
-                  )}
-                  {trajectoryEnabled && (
-                    <Tooltip
-                      title={
-                        !agentChatReady
-                          ? t("workspace.requiresRunning")
-                          : !activeThreadId
-                          ? t(
-                              "chat.trajectorySelectSession",
-                              "Select a session to view trajectory",
-                            )
-                          : t("chat.openTrajectory", "运行轨迹")
-                      }
-                      mouseEnterDelay={0.35}
-                      placement="left"
-                    >
-                      <span className={styles.chatFloatBtnWrap}>
-                        <button
-                          type="button"
-                          className={styles.chatFloatBtn}
-                          disabled={!activeThreadId || !agentChatReady}
-                          onClick={() => setTrajectoryDrawerOpen(true)}
-                          aria-label={t("chat.openTrajectory", "运行轨迹")}
-                        >
-                          <Activity size={20} strokeWidth={2.1} />
-                        </button>
-                      </span>
-                    </Tooltip>
-                  )}
-                  <Tooltip
-                    title={
-                      browserSessionId
-                        ? t("browserWorkspace.browserStatusActive", {
-                            owner:
-                              browserControlOwner === "agent"
-                                ? t("browserWorkspace.agentControl")
-                                : t("browserWorkspace.userTakeover"),
-                          })
-                        : t("browserWorkspace.browserStatusIdle")
-                    }
-                    mouseEnterDelay={0.35}
-                    placement="left"
-                  >
-                    <span className={styles.chatFloatBtnWrap}>
-                      <button
-                        type="button"
-                        className={cx(
-                          styles.browserStatusBtn,
-                          browserSessionId && styles.browserStatusActive,
-                          browserSessionId &&
-                            (browserSessionState === "awaiting_user_auth" ||
-                              browserSessionState === "authenticating") &&
-                            styles.browserStatusAuth,
-                          browserSessionId &&
-                            browserControlOwner === "user" &&
-                            styles.browserStatusTakeover,
-                        )}
-                        onClick={() => void handleToggleBrowserPanel()}
-                        aria-label={t("chat.openBrowser")}
-                      >
-                        <Globe size={20} strokeWidth={2.1} />
-                        {browserSessionId && (
-                          <span
                             className={cx(
-                              styles.browserStatusDot,
-                              styles[`browserStatus_${browserControlOwner}`],
+                              styles.browserStatusBtn,
+                              browserSessionId && styles.browserStatusActive,
+                              browserSessionId &&
+                                (browserSessionState === "awaiting_user_auth" ||
+                                  browserSessionState === "authenticating") &&
+                                styles.browserStatusAuth,
+                              browserSessionId &&
+                                browserControlOwner === "user" &&
+                                styles.browserStatusTakeover,
                             )}
-                          />
-                        )}
-                      </button>
-                    </span>
-                  </Tooltip>
-                </div>
-              )}
+                            onClick={() => void handleToggleBrowserPanel()}
+                            aria-label={t("chat.openBrowser")}
+                          >
+                            <Globe size={20} strokeWidth={2.1} />
+                            {browserSessionId && (
+                              <span
+                                className={cx(
+                                  styles.browserStatusDot,
+                                  styles[
+                                    `browserStatus_${browserControlOwner}`
+                                  ],
+                                )}
+                              />
+                            )}
+                          </button>
+                        </span>
+                      </Tooltip>
+                    </div>
+                  )}
 
-            {!focused && (
-              <ChatComposerChrome sessionUsageLabel={sessionUsageLabel} />
-            )}
-            {pendingAsk ? (
-              <div className={styles.askQuestionDock}>
-                <div className={styles.askQuestionDockInner}>
-                  <AskQuestionCard
-                    key={pendingAsk.messageId}
-                    questions={pendingAsk.questions}
-                    status="pending"
-                    docked
-                    onSubmit={(answer) =>
-                      handleHitlDecision(
-                        pendingAsk.actions.map(() => ({
-                          type: "respond",
-                          message: answer,
-                        })),
-                      )
-                    }
-                    onDismiss={() => handleAskDismiss(pendingAsk.actions)}
-                  />
-                </div>
-              </div>
-            ) : null}
-            {conversationMode === "plan" && pendingPlanPath ? (
-              <div className={styles.askQuestionDock}>
-                <div className={styles.askQuestionDockInner}>
-                  <PlanReadyCard
-                    path={pendingPlanPath}
-                    onExecute={() => {
-                      const path = pendingPlanPath;
-                      if (activeThreadId) {
-                        chatStore.setPendingPlanPath(activeThreadId, null);
-                      }
-                      handleConversationModeChange("craft", { persist: false });
-                      wrappedHandleSend(
-                        t("chat.conversationMode.executeUtterance", { path }),
-                        undefined,
-                        { conversationMode: "craft" },
-                      );
-                    }}
-                    onKeepEditing={() => chatInputRef.current?.focusComposer()}
-                  />
-                </div>
-              </div>
-            ) : null}
-            {!showWelcome && !isManagedChat && modelsReady && !hasChatModel ? (
-              <div className={styles.modelConfigDock}>
-                <div className={styles.modelConfigDockInner}>
-                  <Alert
-                    type="info"
-                    showIcon
-                    message={t("modelConfig.promptTitle")}
-                    description={
-                      canConfigureModels
-                        ? t("modelConfig.promptMessage")
-                        : t("modelConfig.promptMessageNoPermission")
-                    }
-                    action={
-                      canConfigureModels ? (
-                        <Button
-                          type="primary"
-                          size="small"
-                          onClick={() =>
+                {!focused && (
+                  <ChatComposerChrome sessionUsageLabel={sessionUsageLabel} />
+                )}
+                {pendingAsk ? (
+                  <div className={styles.askQuestionDock}>
+                    <div className={styles.askQuestionDockInner}>
+                      <AskQuestionCard
+                        key={pendingAsk.messageId}
+                        questions={pendingAsk.questions}
+                        status="pending"
+                        docked
+                        onSubmit={(answer) =>
+                          handleHitlDecision(
+                            pendingAsk.actions.map(() => ({
+                              type: "respond",
+                              message: answer,
+                            })),
+                          )
+                        }
+                        onDismiss={() => handleAskDismiss(pendingAsk.actions)}
+                      />
+                    </div>
+                  </div>
+                ) : null}
+                {conversationMode === "plan" && pendingPlanPath ? (
+                  <div className={styles.askQuestionDock}>
+                    <div className={styles.askQuestionDockInner}>
+                      <PlanReadyCard
+                        path={pendingPlanPath}
+                        onExecute={() => {
+                          const path = pendingPlanPath;
+                          if (activeThreadId) {
+                            chatStore.setPendingPlanPath(activeThreadId, null);
+                          }
+                          handleConversationModeChange("craft", {
+                            persist: false,
+                          });
+                          wrappedHandleSend(
+                            t("chat.conversationMode.executeUtterance", {
+                              path,
+                            }),
+                            undefined,
+                            { conversationMode: "craft" },
+                          );
+                        }}
+                        onKeepEditing={() =>
+                          chatInputRef.current?.focusComposer()
+                        }
+                      />
+                    </div>
+                  </div>
+                ) : null}
+                {!showWelcome &&
+                !isEffectiveManagedChat &&
+                modelsReady &&
+                !hasChatModel ? (
+                  <div className={styles.modelConfigDock}>
+                    <div className={styles.modelConfigDockInner}>
+                      <Alert
+                        type="info"
+                        showIcon
+                        message={t("modelConfig.promptTitle")}
+                        description={
+                          canConfigureModels
+                            ? t("modelConfig.promptMessage")
+                            : t("modelConfig.promptMessageNoPermission")
+                        }
+                        action={
+                          canConfigureModels ? (
+                            <Button
+                              type="primary"
+                              size="small"
+                              onClick={() =>
+                                focused
+                                  ? navigate(BOT_SETTINGS, {
+                                      state: { from: location.pathname },
+                                    })
+                                  : navigate("/admin/models")
+                              }
+                            >
+                              {t("modelConfig.configureButton")}
+                            </Button>
+                          ) : null
+                        }
+                      />
+                    </div>
+                  </div>
+                ) : null}
+                <ChatInput
+                  botName={
+                    focused
+                      ? embedded?.recipient?.name ?? activeAgent?.name
+                      : undefined
+                  }
+                  ref={chatInputRef}
+                  leading={
+                    activeAgent?.bridge && resolvedAgentId ? (
+                      <LocalExecutionBar
+                        agentId={resolvedAgentId}
+                        threadId={activeThreadId}
+                      />
+                    ) : null
+                  }
+                  onSend={wrappedHandleSend}
+                  onSideChat={embedded?.openSide}
+                  onQueue={enqueueUnlessSharedBusy}
+                  queuedItems={displayQueuedItems}
+                  onRemoveQueued={removeQueued}
+                  onReclaimQueued={reclaimQueued}
+                  onSteerQueued={handleSteerQueued}
+                  onCancel={cancelStream}
+                  onNewChat={handleNewChat}
+                  isStreaming={isStreaming}
+                  holdSend={membersStillTalking}
+                  isTeam={isTeamChat}
+                  disabled={
+                    !agentChatReady ||
+                    noAgents ||
+                    memoryMaintBlocking ||
+                    (!isEffectiveManagedChat && (!modelsReady || !hasChatModel))
+                  }
+                  initialText={prefillInputRef.current}
+                  onComposerCleared={() => {
+                    prefillInputRef.current = "";
+                  }}
+                  availableModels={availableModels}
+                  selectedModel={selectedModel}
+                  onModelChange={personalModel ? undefined : setSelectedModel}
+                  workspaceModel={
+                    activeExternalEngine
+                      ? {
+                          name: activeExternalEngine.label,
+                          title: `${t(
+                            "models.externalAgents.title",
+                            "外部智能体",
+                          )} · ${activeExternalEngine.label}`,
+                          onOpen: () =>
                             focused
                               ? navigate(BOT_SETTINGS, {
-                                  state: { from: location.pathname },
+                                  state: {
+                                    source: "local",
+                                    from: location.pathname,
+                                  },
                                 })
-                              : navigate("/admin/models")
-                          }
-                        >
-                          {t("modelConfig.configureButton")}
-                        </Button>
-                      ) : null
-                    }
-                  />
-                </div>
-              </div>
-            ) : null}
-            <ChatInput
-              botName={
-                focused
-                  ? embedded?.recipient?.name ?? activeAgent?.name
-                  : undefined
-              }
-              ref={chatInputRef}
-              leading={
-                activeAgent?.bridge && resolvedAgentId ? (
-                  <LocalExecutionBar
-                    agentId={resolvedAgentId}
-                    threadId={activeThreadId}
-                  />
-                ) : null
-              }
-              onSend={wrappedHandleSend}
-              onSideChat={embedded?.openSide}
-              onQueue={enqueueUnlessSharedBusy}
-              queuedItems={displayQueuedItems}
-              onRemoveQueued={removeQueued}
-              onReclaimQueued={reclaimQueued}
-              onSteerQueued={handleSteerQueued}
-              onCancel={cancelStream}
-              onNewChat={handleNewChat}
-              isStreaming={isStreaming}
-              holdSend={membersStillTalking}
-              isTeam={isTeamChat}
-              disabled={
-                !agentChatReady ||
-                noAgents ||
-                memoryMaintBlocking ||
-                (!isManagedChat && (!modelsReady || !hasChatModel))
-              }
-              initialText={prefillInputRef.current}
-              onComposerCleared={() => {
-                prefillInputRef.current = "";
-              }}
-              availableModels={availableModels}
-              selectedModel={selectedModel}
-              onModelChange={personalModel ? undefined : setSelectedModel}
-              workspaceModel={
-                personalModel
-                  ? {
-                      name: personalModel,
-                      onOpen: () =>
-                        navigate(BOT_SETTINGS, {
-                          state: { source: "lynxce", from: location.pathname },
-                        }),
-                    }
-                  : undefined
-              }
-              reasoningMode={reasoningMode}
-              reasoningEffort={reasoningEffort}
-              onReasoningChange={handleReasoningChange}
-              conversationMode={conversationMode}
-              onConversationModeChange={handleConversationModeChange}
-              sessionModes={sessionModes}
-              sessionMode={sessionMode}
-              onSessionModeChange={handleSessionModeChange}
-              hitlPolicy={hitlPolicy}
-              onHitlPolicyChange={
-                hitlEnabled || isManagedChat
-                  ? handleComposerHitlPolicyChange
-                  : undefined
-              }
-              lockThreadSettings={composerSession?.owned === false}
-              availableConnectors={isTeamChat ? undefined : chatConnectors}
-              selectedConnectors={isTeamChat ? [] : selectedConnectors}
-              onConnectorsChange={
-                isTeamChat ? undefined : handleConnectorsChange
-              }
-              availableKnowledgeBases={
-                isTeamChat ? undefined : chatKnowledgeBases
-              }
-              selectedKnowledgeBaseIds={
-                isTeamChat ? [] : selectedKnowledgeBaseIds
-              }
-              onKnowledgeBaseIdsChange={
-                isTeamChat ? undefined : handleKnowledgeBaseIdsChange
-              }
-              availableSkills={isTeamChat ? undefined : chatSkills}
-              availableAgents={chatAgentOptions}
-              availableExperts={
-                isTeamChat ? teamExpertOptions : chatAgentOptionsPickable
-              }
-              availableSubagents={isTeamChat ? undefined : chatSubagents}
-              agentId={resolvedAgentId}
-              threadId={activeThreadId}
-              managed={isManagedChat}
-              defaultModel={defaultModel}
-              contextUsedTokens={contextUsedTokens}
-              contextMaxTokens={personalModel ? undefined : contextMaxTokens}
-              decisionSaved={decisionSaved}
-            />
+                              : navigate("/admin/models?presetTab=local"),
+                        }
+                      : personalModel
+                      ? {
+                          name: personalModel,
+                          onOpen: () =>
+                            navigate(BOT_SETTINGS, {
+                              state: {
+                                source: "lynxce",
+                                from: location.pathname,
+                              },
+                            }),
+                        }
+                      : undefined
+                  }
+                  reasoningMode={reasoningMode}
+                  reasoningEffort={reasoningEffort}
+                  onReasoningChange={handleReasoningChange}
+                  conversationMode={conversationMode}
+                  onConversationModeChange={handleConversationModeChange}
+                  sessionModes={sessionModes}
+                  sessionMode={sessionMode}
+                  onSessionModeChange={handleSessionModeChange}
+                  hitlPolicy={hitlPolicy}
+                  onHitlPolicyChange={
+                    hitlEnabled || isEffectiveManagedChat
+                      ? handleComposerHitlPolicyChange
+                      : undefined
+                  }
+                  lockThreadSettings={composerSession?.owned === false}
+                  availableConnectors={isTeamChat ? undefined : chatConnectors}
+                  selectedConnectors={isTeamChat ? [] : selectedConnectors}
+                  onConnectorsChange={
+                    isTeamChat ? undefined : handleConnectorsChange
+                  }
+                  availableKnowledgeBases={
+                    isTeamChat ? undefined : chatKnowledgeBases
+                  }
+                  selectedKnowledgeBaseIds={
+                    isTeamChat ? [] : selectedKnowledgeBaseIds
+                  }
+                  onKnowledgeBaseIdsChange={
+                    isTeamChat ? undefined : handleKnowledgeBaseIdsChange
+                  }
+                  availableSkills={isTeamChat ? undefined : chatSkills}
+                  availableAgents={chatAgentOptions}
+                  availableExperts={
+                    isTeamChat ? teamExpertOptions : chatAgentOptionsPickable
+                  }
+                  availableSubagents={isTeamChat ? undefined : chatSubagents}
+                  agentId={resolvedAgentId}
+                  threadId={activeThreadId}
+                  managed={isEffectiveManagedChat}
+                  defaultModel={defaultModel}
+                  contextUsedTokens={contextUsedTokens}
+                  contextMaxTokens={
+                    personalModel ? undefined : contextMaxTokens
+                  }
+                  decisionSaved={decisionSaved}
+                />
               </>
             )}
           </div>
@@ -2571,9 +2645,7 @@ function ChatPageInner() {
           {groupDialog ? (
             <GroupForm
               bots={freeGroups.bots}
-              chiefId={
-                freeGroups.chiefId || freeGroups.bots[0]?.agent_id || ""
-              }
+              chiefId={freeGroups.chiefId || freeGroups.bots[0]?.agent_id || ""}
               group={
                 groupDialog.mode === "edit" ? groupDialog.group : undefined
               }
@@ -2586,6 +2658,7 @@ function ChatPageInner() {
             />
           ) : null}
           {teamBridge.modal}
+          {teamBridge.tourDock}
         </div>
       </ChatToolDockProvider>
     </ChatFilePreviewProvider>

@@ -5,14 +5,29 @@
  * Mirrors finnie's ActiveModelPool component.
  */
 import { useMemo, useState } from "react";
-import { Brain, Check, Info, Star, X, Zap } from "lucide-react";
-import { Button, Empty, Popover, Segmented, Select, Tag, Tooltip } from "antd";
+import { ArrowLeftRight, Brain, Check, Info, Star, X, Zap } from "lucide-react";
+import {
+  Button,
+  Empty,
+  Modal,
+  Popover,
+  Segmented,
+  Select,
+  Tag,
+  Tooltip,
+} from "antd";
 import { message } from "@/utils/antdMessage";
 
 import { useTranslation } from "react-i18next";
 import cx from "classnames";
 import { request } from "../../../../../api/request";
 import { preferencesApi } from "../../../../../api/modules/preferences";
+import {
+  executionEngineApi,
+  type ExecutionEnginePayload,
+} from "../../../../../api/modules/executionEngine";
+import { runnerIcon } from "../../../../Agent/ACP/constants";
+import { apiErrorMessage } from "../../../../../utils/apiError";
 import type { ProviderRow, ResolvedModel } from "../../useProviders";
 import { ModelMetaTags } from "../../modelMeta";
 import { modelOptionLabel } from "../../../../../utils/modelOptions";
@@ -27,6 +42,7 @@ interface ActiveModelPoolProps {
   resolvedModels: ResolvedModel[];
   activeModel: ActiveModel;
   providers: ProviderRow[];
+  executionEngine?: ExecutionEnginePayload | null;
   modelReasoning: Record<
     string,
     { mode: "auto" | "enabled" | "disabled"; effort?: string | null }
@@ -45,15 +61,64 @@ export function ActiveModelPool({
   resolvedModels,
   activeModel,
   providers,
+  executionEngine = null,
   modelReasoning,
   onSaved,
 }: ActiveModelPoolProps) {
   const { t } = useTranslation();
   const [setting, setSetting] = useState<string | null>(null);
+  const [switchingToModel, setSwitchingToModel] = useState(false);
   const [testingKey, setTestingKey] = useState<string | null>(null);
   const [testResults, setTestResults] = useState<
     Map<string, "success" | "failure">
   >(new Map());
+
+  const isExternalActive = executionEngine?.engine.kind === "external_agent";
+  const activeExternalRunner = isExternalActive
+    ? executionEngine.engine.runner
+    : "";
+  const activeExternalLabel = isExternalActive
+    ? executionEngine.label || activeExternalRunner
+    : "";
+
+  const doSwitchBackToModel = async () => {
+    setSwitchingToModel(true);
+    try {
+      await executionEngineApi.set({ kind: "model" });
+      message.success(
+        executionEngine?.regular_model_available
+          ? t("models.externalAgents.switchedToModel", "已改用常规对话模型")
+          : t("models.externalAgents.disabledExternal", "已停用外部智能体"),
+      );
+      await onSaved();
+    } catch (err) {
+      message.error(
+        apiErrorMessage(err, t("common.saveFailed", "保存失败"), t),
+      );
+    } finally {
+      setSwitchingToModel(false);
+    }
+  };
+
+  const handleSwitchBackToModel = () => {
+    if (executionEngine?.regular_model_available) {
+      void doSwitchBackToModel();
+      return;
+    }
+    Modal.confirm({
+      title: t(
+        "models.externalAgents.confirmDisableTitle",
+        "尚未配置常规模型，确认停用吗？",
+      ),
+      content: t(
+        "models.externalAgents.confirmDisableDesc",
+        "停用外部智能体后，需要先配置一个云端或本地常规对话模型，才能继续对话和运行 AI 团队任务。",
+      ),
+      okText: t("models.externalAgents.confirmDisableOk", "确认停用"),
+      cancelText: t("common.cancel", "取消"),
+      onOk: () => doSwitchBackToModel(),
+    });
+  };
 
   const providerHasKey = useMemo(() => {
     const map = new Map<number, boolean>();
@@ -259,6 +324,76 @@ export function ActiveModelPool({
     />
   );
 
+  const renderExternalBanner = () => {
+    if (!isExternalActive || !executionEngine) return null;
+    return (
+      <div
+        className={styles.activeExternalBanner}
+        data-testid="active-external-engine-banner"
+      >
+        <div className={styles.activeExternalLeft}>
+          <img
+            src={runnerIcon(activeExternalRunner)}
+            alt=""
+            className={styles.activeExternalIcon}
+          />
+          <div className={styles.activeExternalCopy}>
+            <div className={styles.activeExternalTitleRow}>
+              <span className={styles.activeExternalTitle}>
+                {t(
+                  "models.externalAgents.activeBannerTitle",
+                  "当前使用：{{name}}",
+                  { name: activeExternalLabel },
+                )}
+              </span>
+              <Tag color={executionEngine.ready ? "success" : "warning"}>
+                {executionEngine.ready
+                  ? t("models.externalAgents.bannerReady", "运行正常")
+                  : t("models.externalAgents.bannerNeedsCheck", "当前不可用")}
+              </Tag>
+            </div>
+            <p className={styles.activeExternalScope}>
+              {t(
+                "models.externalAgents.activeBannerScope",
+                "所有主对话、普通专家和 AI 团队任务均由 {{name}} 处理。",
+                { name: activeExternalLabel },
+              )}
+            </p>
+            <p className={styles.activeExternalAssist}>
+              {executionEngine.background_assist_mode === "regular_model"
+                ? t(
+                    "models.externalAgents.assistRegularModel",
+                    "轻量辅助：由常规模型处理（自动命名、文本润色等）。",
+                  )
+                : t(
+                    "models.externalAgents.assistDegraded",
+                    "轻量辅助：已自动精简以节省 {{name}} 额度，自动命名、文本润色、主动关心和后台整理将减少或暂停。",
+                    { name: activeExternalLabel },
+                  )}
+            </p>
+          </div>
+        </div>
+        {executionEngine.can_manage && (
+          <div className={styles.activeExternalActions}>
+            <Button
+              size="small"
+              icon={<ArrowLeftRight size={13} />}
+              loading={switchingToModel}
+              onClick={handleSwitchBackToModel}
+            >
+              {executionEngine.regular_model_available
+                ? t("models.externalAgents.switchBackToModel", "改用常规模型")
+                : t(
+                    "models.externalAgents.disableExternalButton",
+                    "停用外部智能体",
+                  )}
+            </Button>
+          </div>
+        )}
+      </div>
+    );
+  };
+
   if (resolvedModels.length === 0) {
     return (
       <div className={styles.poolSection}>
@@ -270,10 +405,13 @@ export function ActiveModelPool({
             </Tooltip>
           </div>
         </div>
-        <Empty
-          image={Empty.PRESENTED_IMAGE_SIMPLE}
-          description={t("models.noModelsAvailable")}
-        />
+        {renderExternalBanner()}
+        {!isExternalActive && (
+          <Empty
+            image={Empty.PRESENTED_IMAGE_SIMPLE}
+            description={t("models.noModelsAvailable")}
+          />
+        )}
       </div>
     );
   }
@@ -292,9 +430,23 @@ export function ActiveModelPool({
         </Tag>
       </div>
 
-      <p className={styles.poolDesc}>{t("models.autoRouteDesc")}</p>
+      {renderExternalBanner()}
 
-      <div className={styles.poolList}>
+      <p className={styles.poolDesc}>
+        {isExternalActive
+          ? t(
+              "models.externalAgents.regularModelsStandbyNote",
+              "以下常规模型目前仅用于轻量辅助。",
+            )
+          : t("models.autoRouteDesc")}
+      </p>
+
+      <div
+        className={cx(
+          styles.poolList,
+          isExternalActive && styles.poolListStandby,
+        )}
+      >
         {grouped.map((group) => (
           <div key={group.providerName} className={styles.poolGroup}>
             <div className={styles.poolGroupHeader}>

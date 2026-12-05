@@ -28,7 +28,6 @@ class UpgradeTask(BaseModel):
     new_version: str | None = None
     success: bool | None = None
     error: str | None = None
-    mirror_errors: list[str] | None = None
     created_at: float = Field(default_factory=time.time)
     updated_at: float = Field(default_factory=time.time)
 

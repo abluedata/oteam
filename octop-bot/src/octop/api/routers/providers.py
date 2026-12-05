@@ -389,13 +389,24 @@ async def get_active_model(
 @router.put("/active-model")
 async def set_active_model(
     body: ActiveModelBody,
-    _: Any = Depends(require_permission("providers")),
+    user: Any = Depends(require_permission("providers")),
     server: Any = Depends(get_server),
 ) -> dict[str, str]:
     """Set the globally preferred model used when no agent override applies."""
-    server.services.settings_repo.set_active_model(body.provider_name, body.model)
+    from octop.infra.agents.settings.execution_engine import set_model_execution_engine
+
+    set_model_execution_engine(
+        server.services.settings_repo,
+        provider_name=body.provider_name,
+        model=body.model,
+        activated_by=getattr(user, "id", None),
+    )
     if server.app_runtime is not None:
-        await server.app_runtime.agent_registry.on_provider_changed(active_model_changed=True)
+        handler = getattr(server.app_runtime.agent_registry, "on_execution_engine_changed", None)
+        if callable(handler):
+            await handler()
+        else:
+            await server.app_runtime.agent_registry.on_provider_changed(active_model_changed=True)
     return {"provider_name": body.provider_name, "model": body.model}
 
 

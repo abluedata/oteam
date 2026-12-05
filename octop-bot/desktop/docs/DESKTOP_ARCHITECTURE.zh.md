@@ -361,40 +361,11 @@ Preload 仅暴露最小类型化桥梁 `window.octopDesktop`：
 
 主进程用固定地址检测更新，渲染进程不能改这个地址，也不能提交另一个安装包 URL。
 
-- 请求：`GET https://octop.cloud/api/downloads`
-- 时机：启动后，以及用户在设置里点击「检查更新」时。请求不经过 Python 后端。
-- 成功响应使用 `data.client`。`data.pet` 是另一个产品，桌面壳不读。
-
-`data.client` 有两个通道：
-
-| 通道 | 字段 | 含义 |
-|---|---|---|
-| 稳定版 | `data.client.stable` | 正式发布。`tag` 形如 `v1.0.2` |
-| 测试版 | `data.client.beta` | 预发布。`tag` 形如 `v1.0.3b1` |
-
-每个通道包含 `tag`、`releasesUrl` 和 `assets`。安装包只从 `assets` 里取。`releasesUrl` 只用于打开对应的发布说明。每个 asset 有 `name`、`ext` 和 `url`，当前包放在 `https://download.octop.cloud/`。壳只接受该主机上的 `https` URL。
-
-按当前系统选择 asset 键：
-
-| 系统 | 架构 | `assets` 键 |
-|---|---|---|
-| macOS | arm64 | `mac_arm` |
-| macOS | x64 | `mac_intel` |
-| Windows | x64 | `win_x64` |
-| Windows | arm64 | `win_arm` |
-
-清单里没有对应键时，这次检测不为该平台提供更新。Linux 目前不在上述键里。
-
-**是否只跟随稳定版**是壳保存的客户端设置，默认开启。
-
-1. 开启时，候选只有 `data.client.stable`。
-2. 关闭时，候选是稳定版和测试版。
-3. 去掉不高于当前已安装版本的候选，再去掉没有当前平台安装包的候选。剩下的里面取版本最高的一个。
-4. 比较前去掉 `tag` 开头的 `v`。顺序与版本号一致：`1.0.3` 高于 `1.0.3b1`，`1.0.3b1` 高于 `1.0.2`。
-
-因此，用户开着「只跟随稳定版」时，不会因为存在更高的测试版而提示更新。用户正在使用比当前稳定版更高的测试版时，也不会被提示降回稳定版。「最新版本」显示这次检查所跟随通道上的最高 tag；它不高于已安装版本时仍显示该 tag，不把已安装版本填进这一栏。
-
-请求失败、`success` 不为 `true`，或所选通道缺失时，展示检测失败。不把当前版本显示成已是最新。
+- 请求 [Oteam Releases](https://github.com/abluedata/oteam/releases) 的公开 GitHub API。
+- 时机为启动后及用户在设置里点击「检查更新」时。请求由主进程发起。
+- 跳过草稿，只接受当前仓库的安装包。macOS 选择对应架构的 DMG，Windows 选择对应产品和架构的 NSIS EXE，Linux 请从发布页下载对应的 deb 或 rpm。
+- 「只跟随稳定版」默认开启。关闭后可选择测试版。只安装高于当前版本的适用版本，最新适用的发布标签会在设置里显示。
+- 发布列表为空或没有适用的安装包时，设置页显示「暂无适用版本」。请求出错时显示检查失败。
 
 ### 6.2 客户端设置加在 Web 设置里
 
@@ -546,7 +517,7 @@ query（页面是 `sandbox: true`、无 preload、无 IPC，这是两者唯一�
 > 更新链路现状：[§6.3](#63-安装顺序) 的「页面确认 → 下载 → 校验 → Python 干净退出 →
 > 交给安装器」已实现。确认框在 Web 设置页，安装由不带参数的 `installUpdate()` 开始，
 > 渲染进程无法传入包地址。检查失败和安装失败仍是主进程系统框。清单 asset 不带校验和，
-> 所以当前只校验「下载链路绑定 `download.octop.cloud` 的 https」。
+> 安装包地址必须属于 [Oteam Releases](https://github.com/abluedata/oteam/releases) 的对应版本。
 > 尚未实现：[§3.4](#34-任务感知退出与全进程树清理) 第 1 步的「退出前任务检查确认框」
 > （后端还没有对应的任务查询接口），以及真机安装包端到端验证。
 >
@@ -593,7 +564,7 @@ query（页面是 `sandbox: true`、无 preload、无 IPC，这是两者唯一�
    - 验证安装升级后用户数据库、工作区、密钥和 `config.json` 不被覆盖。
    - 验证换旧安装包时，三个平台的运行时都随安装目录一起换掉。只有安装目录里没有展开树、退回解压到 `OCTOP_HOME` 时，才比较本地 `version` 与随包版本：本地更高则启动失败，错误提示包含检测到的本地版本和当前随包版本，不启动 Python，并保留已解压的 `portable/` 与用户数据。
    - 验证客户端设置作为新增项出现在 Web 设置里，浏览器版不出现这些项；Web 里的应用内升级和 `octop update` 被拒绝，壳、前端和 Python 运行时保持同一发布版本。
-   - 验证更新检测由主进程 `GET https://octop.cloud/api/downloads` 完成。「只跟随稳定版」默认开启，此时忽略更高的 `data.client.beta`；关闭后才在稳定版和测试版中选择更高且带有当前平台安装包的版本。已安装测试版高于当前稳定版时不降级，「最新版本」仍显示稳定通道的 tag。
+   - 验证主进程只查询 Oteam Releases。稳定版设置开启时忽略测试版，关闭后选择带有当前产品和平台安装包的最高版本。对已安装的更高版本保留当前安装。
    - 验证已设置的 `OCTOP_HOME` 被用作数据根目录；未设置时才使用 `~/.octop`。macOS / Linux 上，登录 Shell 中的值在 GUI 进程没有该变量时生效，进程环境里已有的值保持不变。运行时不放在这个目录里。
    - 验证 Windows 安装向导可以把程序装到另一个盘符，升级仍落在该目录，卸载不删除 `OCTOP_HOME`（默认 `%USERPROFILE%\.octop`）。
    - 验证 Windows 和 POSIX 平台均无遗留进程树。
@@ -626,7 +597,7 @@ query（页面是 `sandbox: true`、无 preload、无 IPC，这是两者唯一�
 ### 阶段四：跨平台构建与壳更新
 
 - 完善 Electron 构建配置和 CI 矩阵，使一次发布同时钉住壳、Dashboard 和绿色 Python 包。
-- 更新检测使用 `GET https://octop.cloud/api/downloads`，并提供「只跟随稳定版」。安装包不签名、不公证。
+- 更新检测使用 Oteam Releases，并提供「只跟随稳定版」。
 - 客户端设置加在原有 Web 设置里；桌面进程拒绝应用内升级。更新确认、准入锁和干净退出后再交给安装器。
 - Windows 安装向导提供目录页，用户可选安装位置和盘符；升级沿用该目录。
 - 对每个平台执行干净安装、壳升级、卸载与残留进程检查。Windows 额外覆盖非系统盘安装。
@@ -642,6 +613,6 @@ query（页面是 `sandbox: true`、无 preload、无 IPC，这是两者唯一�
 5. 就绪信号来自 `/api/health`，不解析日志文本。
 6. 渲染进程不知道后台凭据，不获得 Node.js 或原始 IPC 能力。
 7. 正常退出优先，强制进程树回收仅作为超时兜底。
-8. 桌面更新由壳检测：`GET https://octop.cloud/api/downloads`，用 `data.client.stable` 与 `data.client.beta` 区分稳定版和测试版。用户默认只跟随稳定版，可以关闭该选项以接收测试版。壳、Dashboard 和绿色 Python 运行时同一发布版本。客户端设置加在原有 Web 设置里，不另开壳设置页；桌面进程拒绝 Web 应用内更新。
+8. 桌面更新由壳从 Oteam Releases 检测，默认选择稳定版。更新包包含同一版本的壳、Dashboard 和绿色 Python 运行时。
 9. Windows 安装使用带目录页的 NSIS 向导，用户可以选择安装位置和盘符。升级沿用该目录；用户数据仍在 `OCTOP_HOME`（未设置时为 `%USERPROFILE%\.octop`）。
 10. 三个平台的运行时都随安装目录替换。只有退回把 zip 解压到 `OCTOP_HOME` 时，才用随包 `portable-version.json` 与 `<OCTOP_HOME>/portable/version.json` 的 `version` 比较。本地版本更高则停止启动，错误提示写出检测到的本地版本，并保留现有运行时与用户数据。

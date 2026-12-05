@@ -8,6 +8,10 @@ import { useTranslation } from "react-i18next";
 import { request } from "../../../api/request";
 import { providerApi } from "../../../api/modules/provider";
 import { preferencesApi } from "../../../api/modules/preferences";
+import {
+  executionEngineApi,
+  type ExecutionEnginePayload,
+} from "../../../api/modules/executionEngine";
 import type { ResolvedModel } from "../../../api/types";
 
 export type { ResolvedModel };
@@ -134,6 +138,7 @@ export interface UseProvidersResult {
   presets: ProviderPreset[];
   resolvedModels: ResolvedModel[];
   activeModel: { provider_name: string; model: string };
+  executionEngine: ExecutionEnginePayload | null;
   modelReasoning: Record<
     string,
     { mode: "auto" | "enabled" | "disabled"; effort?: string | null }
@@ -152,6 +157,8 @@ export function useProviders(): UseProvidersResult {
     provider_name: "",
     model: "",
   });
+  const [executionEngine, setExecutionEngine] =
+    useState<ExecutionEnginePayload | null>(null);
   const [modelReasoning, setModelReasoning] = useState<
     UseProvidersResult["modelReasoning"]
   >({});
@@ -170,6 +177,7 @@ export function useProviders(): UseProvidersResult {
         request<ProviderPreset[]>("/providers/presets"),
         providerApi.listResolvedModels(),
         preferencesApi.get(),
+        executionEngineApi.get(),
       ]);
       const rows =
         settled[0].status === "fulfilled" && Array.isArray(settled[0].value)
@@ -185,10 +193,13 @@ export function useProviders(): UseProvidersResult {
           : [];
       const preferences =
         settled[3].status === "fulfilled" ? settled[3].value : null;
+      const engineData =
+        settled[4].status === "fulfilled" ? settled[4].value : null;
 
       if (
         settled[0].status === "rejected" &&
-        settled[1].status === "rejected"
+        settled[1].status === "rejected" &&
+        settled[4].status === "rejected"
       ) {
         throw settled[0].reason instanceof Error
           ? settled[0].reason
@@ -202,6 +213,7 @@ export function useProviders(): UseProvidersResult {
       setProviders(normalized);
       setPresets(presetList);
       setResolvedModels(resolved);
+      setExecutionEngine(engineData);
       // Only an explicit per-user preference is starred. The global active
       // model is a separate fallback and must not look selected here.
       const preferredParts = (preferences?.preferred_model || "").split("/");
@@ -234,6 +246,7 @@ export function useProviders(): UseProvidersResult {
     presets,
     resolvedModels,
     activeModel,
+    executionEngine,
     modelReasoning,
     loading,
     error,

@@ -1,3 +1,19 @@
+.dropActive {
+  position: relative;
+}
+.dropHint {
+  position: absolute;
+  inset: 0;
+  z-index: 2;
+  display: grid;
+  place-items: center;
+  pointer-events: none;
+  border: 2px dashed var(--bot-accent, var(--fn-text-brand));
+  border-radius: inherit;
+  color: var(--bot-accent, var(--fn-text-brand));
+  background: var(--bot-card, var(--fn-bg-container));
+  font-weight: 600;
+}
 .timelineArea {
   position: relative;
   display: flex;
@@ -71,4 +87,178 @@
   width: 100%;
   max-height: min(135px, 24vh);
   overflow: auto;
+}
+.goalBar {
+  align-self: center;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  max-width: min(854px, calc(100% - 34px));
+  padding: 6px 12px;
+  margin-bottom: 4px;
+  border: 1px solid var(--bot-line, var(--fn-border-primary));
+  border-radius: 14px;
+  background: var(--bot-card, var(--fn-bg-container));
+  box-shadow: var(--bot-shadow);
+
+  > button:first-child {
+    display: flex;
+    align-items: center;
+    gap: 7px;
+    min-width: 0;
+    padding: 2px 0;
+    cursor: pointer;
+    font: inherit;
+    font-size: 13px;
+    color: inherit;
+    background: transparent;
+    border: 0;
+
+    > span:first-of-type {
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+      font-weight: 500;
+    }
+    small {
+      color: var(--bot-muted, var(--fn-text-secondary));
+      font-variant-numeric: tabular-nums;
+    }
+    small,
+    svg {
+      flex-shrink: 0;
+    }
+  }
+}
+.goalTrack {
+  display: inline-flex;
+  width: 48px;
+  height: 5px;
+  border-radius: 999px;
+  overflow: hidden;
+  background: var(--bot-incoming, var(--fn-bg-secondary));
+  flex-shrink: 0;
+}
+.goalFill {
+  display: block;
+  height: 100%;
+  border-radius: inherit;
+  background: var(--bot-accent, var(--fn-color-brand));
+  transition: width 0.2s ease;
+}
+.quickStart {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 10px;
+  margin-top: 8px;
+  > small {
+    color: var(--bot-muted, var(--fn-text-secondary));
+    font-size: 12px;
+  }
+}
+.quickChips {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 8px;
+  max-width: 540px;
+}
+.quickChip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 32px;
+  padding: 0 12px 0 8px;
+  border: 1px solid var(--bot-line, var(--fn-border-primary));
+  border-radius: 999px;
+  background: var(--bot-card, var(--fn-bg-container));
+  color: var(--bot-ink, var(--fn-text-primary));
+  font: inherit;
+  font-size: 13px;
+  cursor: pointer;
+  transition:
+    background-color 0.14s ease,
+    border-color 0.14s ease,
+    transform 0.12s ease;
+  &:hover,
+  &:focus-visible {
+    background: var(--bot-hover, var(--fn-bg-hover));
+    border-color: var(--bot-muted, var(--fn-border-focus));
+  }
+  &:active {
+    transform: scale(0.97);
+  }
+}
+.mentionOption {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  > small {
+    padding: 0 5px;
+    border-radius: 4px;
+    background: var(--bot-incoming, var(--fn-bg-secondary));
+    color: var(--bot-muted, var(--fn-text-secondary));
+    font-size: 11px;
+  }
+}
+.memberArrow {
+  flex: none;
+  color: var(--bot-muted, var(--fn-text-tertiary));
+  opacity: 0.6;
+  transition:
+    transform 0.14s ease,
+    opacity 0.14s ease;
+  button:hover & {
+    opacity: 1;
+    transform: translateX(2px);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .goalFill,
+  .quickChip,
+  .memberArrow {
+    transition: none;
+  }
+}
+
+.fileLink:global(.octop-btn) {
+  max-width: 100%;
+  color: inherit;
+  > span:last-child {
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+}
+
+.eventLine {
+  align-self: center;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  max-width: min(640px, calc(100% - 34px));
+  margin: 6px auto;
+  padding: 4px 12px;
+  border-radius: 999px;
+  background: var(--bot-card, var(--fn-bg-container));
+  color: var(--bot-muted, var(--fn-text-secondary));
+  font-size: 12px;
+  line-height: 1.5;
+  text-align: center;
+}
+
+.replyTo {
+  max-width: 320px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--bot-muted, var(--fn-text-secondary));
+}
+
+.stopBar {
+  align-self: center;
+  display: flex;
+  justify-content: center;
+  margin-bottom: 4px;
 }

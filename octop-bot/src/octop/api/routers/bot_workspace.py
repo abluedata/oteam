@@ -170,6 +170,10 @@ class GroupCard(BaseModel):
     admin_id: str
     member_ids: list[str]
     reply_mode: Literal["admin_first", "all_members"]
+    max_hops: int = Field(
+        default=8, description="Member turns hand-offs may start per owner message."
+    )
+    group_kind: Literal["chat", "task"] = "chat"
 
 
 class Workspace(Layout):

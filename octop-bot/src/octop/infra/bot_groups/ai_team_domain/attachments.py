@@ -112,7 +112,9 @@ def _collect_chunks_bounded(chunks: Any, limit: int) -> tuple[str, bool]:
 
 
 def _extract_delimited_bounded(data: bytes, delimiter: str, limit: int) -> tuple[str, bool]:
-    text, byte_clipped = _decode_bounded_bytes(data, max_bytes=max(MAX_TEXT_DECODE_BYTES, limit * 4))
+    text, byte_clipped = _decode_bounded_bytes(
+        data, max_bytes=max(MAX_TEXT_DECODE_BYTES, limit * 4)
+    )
     reader = csv.reader(io.StringIO(text), delimiter=delimiter)
 
     def _rows() -> Any:

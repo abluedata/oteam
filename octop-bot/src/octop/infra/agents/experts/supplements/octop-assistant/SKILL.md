@@ -568,6 +568,8 @@ octop backup restore /path/to/archive.tar.gz --yes
 
 ### 版本升级（直接执行）
 
+软件包通过 [Oteam Releases](https://github.com/abluedata/oteam/releases) 升级。源码安装时，在 Oteam 仓库拉取并构建。
+
 ```bash
 octop update --check
 octop update -y

@@ -39,7 +39,7 @@ Commands:
   run        Run octop-server in the foreground.
   service    System service lifecycle (start/stop/restart/status).
   skills     Per-agent skill enable/disable.
-  update     Check for and install a newer Octop release.
+  update     Check for and install a newer Oteam release.
   user       User management commands.
   version    Show the installed octop version.
 ```
@@ -420,18 +420,20 @@ retention only deletes those files and never touches manual
 
 ## `octop update`
 
-Check for and install a newer Octop release from the configured
-channel (PyPI by default).
+Check for and install a wheel from [Oteam Releases](https://github.com/abluedata/oteam/releases).
+The default channel includes stable releases. Pull and rebuild your Oteam checkout for a source installation.
 
 ```
 Usage: octop update [OPTIONS]
 
-  Check for and install a newer Octop release.
+  Check for and install a newer Oteam release.
 
 Options:
-  --check / --no-check     Only check; do not install.
-  --channel TEXT           Release channel (pypi, testpypi, custom index).
-  -h, --help               Show this message and exit.
+  --check                 Only check for updates.
+  -y, --yes               Skip confirmation.
+  -v, --verbose           Show installer output.
+  --allow-prerelease      Include pre-releases.
+  --help                  Show this message and exit.
 ```
 
 ## `octop plugin`

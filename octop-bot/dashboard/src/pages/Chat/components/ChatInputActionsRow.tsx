@@ -135,7 +135,11 @@ function PlusMenuCount({
   );
 }
 
-export type WorkspaceModelAction = { name: string; onOpen: () => void };
+export type WorkspaceModelAction = {
+  name: string;
+  title?: string;
+  onOpen: () => void;
+};
 
 interface ChatInputActionsRowProps {
   workspaceModel?: WorkspaceModelAction;
@@ -1589,13 +1593,16 @@ export default function ChatInputActionsRow({
       <div className={botStyles.composerActions}>
         <div className={botStyles.leading}>{renderSecondaryActions()}</div>
         <div className={botStyles.trailing}>
-          {!managed && workspaceModel && (
+          {workspaceModel && (
             <button
               type="button"
               className={botStyles.model}
               onClick={workspaceModel.onOpen}
-              title={t("botClient.lynxce.source") + " · " + workspaceModel.name}
-              aria-label={t("botClient.lynxce.manage")}
+              title={
+                workspaceModel.title ||
+                t("botClient.lynxce.source") + " · " + workspaceModel.name
+              }
+              aria-label={workspaceModel.title || t("botClient.lynxce.manage")}
             >
               <span>{workspaceModel.name}</span>
               <ChevronDown size={12} />
@@ -1658,6 +1665,31 @@ export default function ChatInputActionsRow({
         </p>
       ) : null}
       <div className={styles.inputActions}>
+        {managed && workspaceModel && (
+          <Tooltip
+            title={
+              workspaceModel.title ||
+              `${t("models.externalAgents.title", "外部智能体")} · ${
+                workspaceModel.name
+              }`
+            }
+          >
+            <button
+              type="button"
+              className={styles.secondaryBtn}
+              style={{
+                width: "auto",
+                padding: "0 10px",
+                gap: 4,
+                fontSize: 12,
+                fontWeight: 500,
+              }}
+              onClick={workspaceModel.onOpen}
+            >
+              <span>{workspaceModel.name}</span>
+            </button>
+          </Tooltip>
+        )}
         {!managed && (
           <ContextWindowRing
             usedTokens={contextUsedTokens}

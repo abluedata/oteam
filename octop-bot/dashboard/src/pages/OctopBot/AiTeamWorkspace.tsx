@@ -14,6 +14,7 @@ import { AnimatePresence, motion, MotionConfig } from "motion/react";
 import {
   aiTeamApi,
   type AiTeamCitationContext,
+  type AiTeamCodeSource,
   type AiTeamDeliverableVersion,
   type AiTeamExecutionPlan,
   type AiTeamExperience,
@@ -27,12 +28,18 @@ import { useCurrentUser } from "../../hooks/useCurrentUser";
 import { useIsMobile } from "../../hooks/useIsMobile";
 import { canAccessKeys, navAllowed, userCan } from "../../utils/permissions";
 import {
+  clearTourSpotlights,
   DEFAULT_ROLES,
   distillExperienceSentence,
+  filterTourSteps,
+  highlightTourTargets,
+  markTourStepDoneInStore,
+  patchTourState,
+  readTourState,
   RIGHT_PANEL_STORAGE_KEYS,
+  subscribeTourState,
   taskStatusMeta,
-  TOUR_STEPS,
-  tourStorageKey,
+  type TourStepDef,
   type TourStepId,
 } from "./aiTeamUtils";
 import { DeliverableRightPanel } from "./aiTeam/DeliverableRightPanel";
@@ -47,6 +54,7 @@ import {
   type BoardStatusFilter,
 } from "./aiTeam/TaskBoardView";
 import { TaskDetailMiddle } from "./aiTeam/TaskDetailMiddle";
+import type { CodeSourceSelection } from "./aiTeam/CodeSourcePicker";
 import { GroupChannels } from "./GroupChannels";
 import GroupFiles from "./GroupFiles";
 import GroupMemory from "./GroupMemory";
@@ -243,17 +251,32 @@ export default function AiTeamWorkspace({
     groupId: string;
     sentence: string;
   } | null>(null);
-  const [tourActive, setTourActive] = useState(false);
-  const [tourMinimized, setTourMinimized] = useState(false);
-  const [tourStepIdx, setTourStepIdx] = useState(0);
-  const [tourCompletedIds, setTourCompletedIds] = useState<string[]>([]);
+  const initialTour = useMemo(
+    () => readTourState(authUser?.id ?? null),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [],
+  );
+  const [tourActive, setTourActive] = useState(initialTour.active);
+  const [tourMinimized, setTourMinimized] = useState(initialTour.minimized);
+  const [tourStepIdx, setTourStepIdx] = useState(initialTour.stepIdx);
+  const [tourCompletedIds, setTourCompletedIds] = useState<string[]>(
+    initialTour.completed,
+  );
   const [tourWelcomeOpen, setTourWelcomeOpen] = useState(false);
   const [tourFinishOpen, setTourFinishOpen] = useState(false);
-  const markTourStepDone = useCallback((stepId: TourStepId) => {
-    setTourCompletedIds((prev) =>
-      prev.includes(stepId) ? prev : [...prev, stepId],
-    );
-  }, []);
+  const tourUserIdRef = useRef<number | null>(authUser?.id ?? null);
+  const tourStepsRef = useRef<readonly TourStepDef[]>([]);
+  const markTourStepDone = useCallback(
+    (stepId: TourStepId, advanceToStepId?: TourStepId) => {
+      const next = markTourStepDoneInStore(tourUserIdRef.current, stepId, {
+        advanceToStepId,
+        steps: tourStepsRef.current,
+      });
+      setTourCompletedIds(next.completed);
+      setTourStepIdx(next.stepIdx);
+    },
+    [],
+  );
 
   const [approvingTask, setApprovingTask] = useState(false);
   const [pausingTask, setPausingTask] = useState(false);
@@ -1187,6 +1210,45 @@ export default function AiTeamWorkspace({
     }
   };
 
+  const handleCodeSourcesChanged = useCallback((items: AiTeamCodeSource[]) => {
+    setBundle((prev) => (prev ? { ...prev, code_sources: items } : prev));
+  }, []);
+
+  const handleBindTaskCodeSource = async (next: CodeSourceSelection | null) => {
+    if (!activeGroup) return;
+    try {
+      const detail = await aiTeamApi.bindTaskCodeSource(activeGroup.group_id, {
+        code_source_id: next ? next.source_id : "",
+        code_branch: next?.branch || "",
+        code_subdirectory: next?.subdirectory || "",
+      });
+      setBundle((prev) => {
+        if (!prev) return prev;
+        const nextTasks = prev.tasks.map((t) =>
+          t.group_id === detail.group.group_id ? detail.group : t,
+        );
+        return {
+          ...prev,
+          group: detail.group,
+          group_messages: detail.group_messages,
+          tasks: nextTasks,
+        };
+      });
+      toast(
+        next
+          ? `已关联代码项目「${detail.group.code_source?.name || ""}」`
+          : "已取消代码项目关联",
+        "success",
+      );
+    } catch (err) {
+      toast(
+        err instanceof Error ? err.message : "更新代码项目关联失败",
+        "error",
+      );
+      throw err;
+    }
+  };
+
   const handleInviteCollaborator = async (targetUserId: number) => {
     if (!activeGroup) return;
     try {
@@ -1251,6 +1313,7 @@ export default function AiTeamWorkspace({
         answer,
         save_as_rule: saveAsRule,
       });
+      if (saveAsRule) markTourStepDone("team_rules");
       await loadBundle(activeGroup?.group_id ?? undefined);
       toast(
         saveAsRule
@@ -1297,7 +1360,9 @@ export default function AiTeamWorkspace({
       if (detail?.group) {
         setBundle((prev) => {
           if (!prev) return prev;
-          const nextTasks = prev.tasks.some((t) => t.group_id === detail.group.group_id)
+          const nextTasks = prev.tasks.some(
+            (t) => t.group_id === detail.group.group_id,
+          )
             ? prev.tasks.map((t) =>
                 t.group_id === detail.group.group_id ? detail.group : t,
               )
@@ -1621,42 +1686,73 @@ export default function AiTeamWorkspace({
       rememberModalState,
   );
 
-  // Restore saved guided-tour progress for this user
+  // Keep tourUserIdRef and shared tour state synced for this user across routes
+  tourUserIdRef.current = draftUserId;
   useEffect(() => {
-    try {
-      const raw = localStorage.getItem(tourStorageKey(draftUserId));
-      if (!raw) return;
-      const parsed = JSON.parse(raw) as {
-        completed?: string[];
-        stepIdx?: number;
-      };
-      if (Array.isArray(parsed.completed)) {
-        setTourCompletedIds(
-          parsed.completed.filter((id): id is string => typeof id === "string"),
+    const snap = readTourState(draftUserId);
+    setTourActive(snap.active);
+    setTourMinimized(snap.minimized);
+    setTourStepIdx(snap.stepIdx);
+    setTourCompletedIds(snap.completed);
+    return subscribeTourState(draftUserId, (next) => {
+      setTourActive(next.active);
+      setTourMinimized(next.minimized);
+      setTourStepIdx(next.stepIdx);
+      setTourCompletedIds(next.completed);
+    });
+  }, [draftUserId]);
+
+  const firstActiveTask = useMemo(
+    () => tasks.find((t) => !t.archived_at) ?? null,
+    [tasks],
+  );
+  const pickTourDetailTask = useCallback(
+    (stepId?: TourStepId) => {
+      const unarchived = tasks.filter(
+        (t) => !t.archived_at && t.current_version > 0,
+      );
+      if (stepId === "confirm_approve") {
+        if (
+          activeGroup &&
+          activeGroup.current_version > 0 &&
+          activeGroup.pipeline_stage === "awaiting_human"
+        ) {
+          return activeGroup;
+        }
+        return (
+          unarchived.find((t) => t.pipeline_stage === "awaiting_human") ??
+          (activeGroup &&
+          activeGroup.current_version > 0 &&
+          activeGroup.pipeline_stage !== "approved"
+            ? activeGroup
+            : null) ??
+          unarchived.find((t) => t.pipeline_stage !== "approved") ??
+          (activeGroup && activeGroup.current_version > 0
+            ? activeGroup
+            : null) ??
+          unarchived[0] ??
+          null
         );
       }
       if (
-        typeof parsed.stepIdx === "number" &&
-        parsed.stepIdx >= 0 &&
-        parsed.stepIdx < TOUR_STEPS.length
+        activeGroup &&
+        activeGroup.current_version > 0 &&
+        activeGroup.pipeline_stage !== "approved"
       ) {
-        setTourStepIdx(parsed.stepIdx);
+        return activeGroup;
       }
-    } catch {
-      // ignore invalid storage
-    }
-  }, [draftUserId]);
-
-  useEffect(() => {
-    try {
-      localStorage.setItem(
-        tourStorageKey(draftUserId),
-        JSON.stringify({ completed: tourCompletedIds, stepIdx: tourStepIdx }),
+      return (
+        unarchived.find(
+          (t) => t.revision_count > 0 && t.pipeline_stage !== "approved",
+        ) ??
+        unarchived.find((t) => t.pipeline_stage !== "approved") ??
+        (activeGroup && activeGroup.current_version > 0 ? activeGroup : null) ??
+        unarchived[0] ??
+        null
       );
-    } catch {
-      // ignore storage quota failure
-    }
-  }, [draftUserId, tourCompletedIds, tourStepIdx]);
+    },
+    [activeGroup, tasks],
+  );
 
   const hasDraftTask = useMemo(
     () =>
@@ -1668,15 +1764,14 @@ export default function AiTeamWorkspace({
   );
   const availableTourSteps = useMemo(
     () =>
-      TOUR_STEPS.filter((st) =>
-        st.targetNav === "chat"
-          ? canChat && Boolean(onOpenChat)
-          : st.targetNav === "exp"
-          ? canTeamExp
-          : canTeamTasks,
-      ),
+      filterTourSteps({
+        canChat: canChat && Boolean(onOpenChat),
+        canTeamTasks,
+        canTeamExp,
+      }),
     [canChat, onOpenChat, canTeamExp, canTeamTasks],
   );
+  tourStepsRef.current = availableTourSteps;
   const safeTourIdx =
     availableTourSteps.length > 0
       ? Math.min(tourStepIdx, availableTourSteps.length - 1)
@@ -1685,6 +1780,7 @@ export default function AiTeamWorkspace({
   const tourNeedsTaskFirst = Boolean(
     currentTourStep?.requiresDetail && !hasDraftTask,
   );
+  const tourHasInProgressTask = Boolean(tourNeedsTaskFirst && firstActiveTask);
   const tourHasSavedProgress =
     safeTourIdx > 0 ||
     availableTourSteps.some((st) => tourCompletedIds.includes(st.id));
@@ -1695,57 +1791,19 @@ export default function AiTeamWorkspace({
       window.clearTimeout(spotlightTimerRef.current);
       spotlightTimerRef.current = null;
     }
-    if (typeof document === "undefined") return;
-    document
-      .querySelectorAll(".ai-team-tour-spotlight")
-      .forEach((el) => el.classList.remove("ai-team-tour-spotlight"));
+    clearTourSpotlights();
   }, []);
 
   const highlightTourStepTarget = useCallback(
     (idx: number, focusTarget = false) => {
       const step = availableTourSteps[idx];
-      if (!step || typeof document === "undefined") return;
-      clearTourSpotlight();
-      const selectors = [step.targetAttr, ...(step.fallbackTargets ?? [])].map(
-        (attr) => `[data-tour-target="${attr}"]`,
-      );
-      let attempt = 0;
-      const tryLocate = () => {
-        let el: HTMLElement | null = null;
-        for (const sel of selectors) {
-          const hit = document.querySelector(sel);
-          if (hit instanceof HTMLElement) {
-            el = hit;
-            break;
-          }
-        }
-        if (el) {
-          el.classList.add("ai-team-tour-spotlight");
-          if (typeof el.scrollIntoView === "function") {
-            el.scrollIntoView({ behavior: "smooth", block: "center" });
-          }
-          if (focusTarget && typeof el.focus === "function") {
-            const tabIdx = el.getAttribute("tabindex");
-            if (
-              el.tagName === "BUTTON" ||
-              el.tagName === "TEXTAREA" ||
-              el.tagName === "INPUT" ||
-              el.tagName === "A" ||
-              (tabIdx !== null && tabIdx !== "-1")
-            ) {
-              el.focus({ preventScroll: true });
-            }
-          }
-          return;
-        }
-        attempt += 1;
-        if (attempt < 5) {
-          spotlightTimerRef.current = window.setTimeout(tryLocate, 160);
-        }
-      };
-      spotlightTimerRef.current = window.setTimeout(tryLocate, 80);
+      if (!step) return;
+      highlightTourTargets([step.targetAttr, ...(step.fallbackTargets ?? [])], {
+        focusTarget,
+        timerRef: spotlightTimerRef,
+      });
     },
-    [availableTourSteps, clearTourSpotlight],
+    [availableTourSteps],
   );
 
   const syncTourStepView = useCallback(
@@ -1754,6 +1812,11 @@ export default function AiTeamWorkspace({
       if (!step) return;
       if (step.targetNav === "chat") {
         if (userTriggeredFocus && onOpenChat) {
+          patchTourState(draftUserId, {
+            active: true,
+            minimized: false,
+            stepIdx: idx,
+          });
           onOpenChat();
           return;
         }
@@ -1762,19 +1825,21 @@ export default function AiTeamWorkspace({
       } else if (step.targetNav === "exp") {
         if (activeNav !== "exp") onChangeNav("exp");
       } else if (step.requiresDetail) {
-        const candidate =
-          (activeGroup && activeGroup.current_version > 0
-            ? activeGroup
-            : null) ??
-          tasks.find((t) => !t.archived_at && t.current_version > 0);
+        const candidate = pickTourDetailTask(step.id);
         if (!candidate) {
           if (userTriggeredFocus) {
-            setNewTaskPrefill(null);
-            setNewTaskOpen(true);
+            if (firstActiveTask) {
+              if (activeNav !== "tasks") onChangeNav("tasks");
+              openTaskDetail(firstActiveTask.group_id);
+            } else {
+              setNewTaskPrefill(null);
+              setNewTaskOpen(true);
+            }
           }
           return;
         }
         if (activeNav !== "tasks") onChangeNav("tasks");
+        setSelectedVersion(null);
         if (
           taskSubView !== "detail" ||
           activeGroup?.group_id !== candidate.group_id
@@ -1785,6 +1850,7 @@ export default function AiTeamWorkspace({
           toggleRightCollapsed(false);
         }
         if (userTriggeredFocus && (mobile || narrowViewport)) {
+          patchTourState(draftUserId, { minimized: true });
           setTourMinimized(true);
         }
       } else {
@@ -1802,46 +1868,100 @@ export default function AiTeamWorkspace({
       activeGroup,
       activeNav,
       availableTourSteps,
+      draftUserId,
+      firstActiveTask,
       highlightTourStepTarget,
       mobile,
       narrowViewport,
       onChangeNav,
       onOpenChat,
       openTaskDetail,
+      pickTourDetailTask,
       rightCollapsed,
       taskSubView,
-      tasks,
       toggleRightCollapsed,
     ],
   );
 
+  // If entering AiTeamWorkspace with an already-active tour (e.g. continuing from Chat),
+  // align the view once data finishes loading.
+  const entryTourSyncedRef = useRef(false);
+  useEffect(() => {
+    if (loading || entryTourSyncedRef.current) return;
+    entryTourSyncedRef.current = true;
+    if (!tourActive || tourMinimized || urlGroupId) return;
+    if (currentTourStep && currentTourStep.targetNav !== "chat") {
+      syncTourStepView(safeTourIdx, false);
+    }
+  }, [
+    loading,
+    tourActive,
+    tourMinimized,
+    urlGroupId,
+    currentTourStep,
+    safeTourIdx,
+    syncTourStepView,
+  ]);
+
   const handleStartTour = useCallback(() => {
     setTourWelcomeOpen(false);
     setTourFinishOpen(false);
-    setTourActive(true);
-    setTourMinimized(false);
-    setTourStepIdx(0);
+    const next = patchTourState(draftUserId, {
+      active: true,
+      minimized: false,
+      stepIdx: 0,
+    });
+    setTourActive(next.active);
+    setTourMinimized(next.minimized);
+    setTourStepIdx(next.stepIdx);
     syncTourStepView(0, false);
-  }, [syncTourStepView]);
+  }, [draftUserId, syncTourStepView]);
+
+  const handleRestartTour = useCallback(() => {
+    setTourWelcomeOpen(false);
+    setTourFinishOpen(false);
+    const next = patchTourState(draftUserId, {
+      active: true,
+      minimized: false,
+      stepIdx: 0,
+      completed: [],
+    });
+    setTourActive(next.active);
+    setTourMinimized(next.minimized);
+    setTourStepIdx(next.stepIdx);
+    setTourCompletedIds(next.completed);
+    syncTourStepView(0, false);
+  }, [draftUserId, syncTourStepView]);
 
   const handleResumeTour = useCallback(() => {
     setTourWelcomeOpen(false);
     setTourFinishOpen(false);
-    setTourActive(true);
-    setTourMinimized(false);
-    setTourStepIdx(safeTourIdx);
+    const next = patchTourState(draftUserId, {
+      active: true,
+      minimized: false,
+      stepIdx: safeTourIdx,
+    });
+    setTourActive(next.active);
+    setTourMinimized(next.minimized);
+    setTourStepIdx(next.stepIdx);
     syncTourStepView(safeTourIdx, false);
-  }, [safeTourIdx, syncTourStepView]);
+  }, [draftUserId, safeTourIdx, syncTourStepView]);
 
   const handleGoToTourStep = useCallback(
     (idx: number) => {
       if (availableTourSteps.length === 0) return;
       const safeIdx = Math.max(0, Math.min(availableTourSteps.length - 1, idx));
-      setTourStepIdx(safeIdx);
-      setTourMinimized(false);
+      const next = patchTourState(draftUserId, {
+        active: true,
+        minimized: false,
+        stepIdx: safeIdx,
+      });
+      setTourActive(next.active);
+      setTourMinimized(next.minimized);
+      setTourStepIdx(next.stepIdx);
       syncTourStepView(safeIdx, false);
     },
-    [availableTourSteps.length, syncTourStepView],
+    [availableTourSteps.length, draftUserId, syncTourStepView],
   );
 
   useEffect(() => {
@@ -1849,13 +1969,13 @@ export default function AiTeamWorkspace({
       clearTourSpotlight();
       return;
     }
-    highlightTourStepTarget(tourStepIdx, false);
+    highlightTourStepTarget(safeTourIdx, false);
     return clearTourSpotlight;
   }, [
     tourActive,
     tourMinimized,
     tourAnyModalOpen,
-    tourStepIdx,
+    safeTourIdx,
     activeNav,
     taskSubView,
     activeGroupId,
@@ -1941,7 +2061,9 @@ export default function AiTeamWorkspace({
             <button
               type="button"
               className={styles.stageBtn}
-              aria-label={`${bundle?.current_user?.team_name || "产品研发团队"} ▾`}
+              aria-label={`${
+                bundle?.current_user?.team_name || "产品研发团队"
+              } ▾`}
               onClick={() => setTeamsModalOpen(true)}
             >
               <Users size={14} />
@@ -2029,6 +2151,7 @@ export default function AiTeamWorkspace({
                 aria-label="全程引导"
                 onClick={() => {
                   if (tourActive) {
+                    patchTourState(draftUserId, { minimized: false });
                     setTourMinimized(false);
                   } else {
                     setTourWelcomeOpen(true);
@@ -2140,9 +2263,7 @@ export default function AiTeamWorkspace({
               onQuickConfirmCollaborator={handleQuickConfirmCollaborator}
               onReplyHumanRequest={handleReplyHumanRequest}
               canSaveAsRule={canTeamExp}
-              onJumpToRules={
-                canTeamExp ? () => onChangeNav("exp") : undefined
-              }
+              onJumpToRules={canTeamExp ? () => onChangeNav("exp") : undefined}
               onOpenNewTask={(prefillPrompt) => {
                 setNewTaskPrefill(
                   prefillPrompt ? { goal: prefillPrompt } : null,
@@ -2274,6 +2395,11 @@ export default function AiTeamWorkspace({
                     setNewTaskPrefill(null);
                     setNewTaskOpen(true);
                   }}
+                  activeTeamId={activeTeamId ?? bundle?.active_team_id ?? null}
+                  codeSources={bundle?.code_sources}
+                  onCodeSourcesChanged={handleCodeSourcesChanged}
+                  onBindCodeSource={handleBindTaskCodeSource}
+                  toast={toast}
                 />
 
                 <AnimatePresence>
@@ -2466,10 +2592,17 @@ export default function AiTeamWorkspace({
           currentUserId={currentUserId}
           users={users}
           availableRoles={bundle?.available_roles ?? []}
+          codeSources={bundle?.code_sources}
+          onCodeSourcesChanged={handleCodeSourcesChanged}
           activeTeamId={activeTeamId ?? bundle?.active_team_id ?? null}
           prefill={newTaskPrefill}
           onCreated={(res) => {
-            markTourStepDone("create_task");
+            markTourStepDone(
+              "create_task",
+              tourActive && currentTourStep?.id === "create_task"
+                ? "revise_diff"
+                : undefined,
+            );
             if (res.group?.group_id) {
               openTaskDetail(res.group.group_id, res);
               toggleRightCollapsed(false);
@@ -2516,6 +2649,7 @@ export default function AiTeamWorkspace({
               team_id: activeTeamId,
             });
             await loadBundle(gid);
+            markTourStepDone("team_rules");
             toast(`已记为 ${currentUserName} 总结的经验！`, "success");
           }}
         />
@@ -2576,6 +2710,12 @@ export default function AiTeamWorkspace({
         {availableTourSteps.length > 0 && (
           <GuidedTourDock
             steps={availableTourSteps}
+            placement={
+              activeNav === "tasks" && taskSubView === "detail"
+                ? "detail"
+                : "workspace"
+            }
+            canChat={canChat && Boolean(onOpenChat)}
             canTeamTasks={canTeamTasks}
             canTeamExp={canTeamExp}
             tourActive={tourActive}
@@ -2586,15 +2726,27 @@ export default function AiTeamWorkspace({
             tourFinishOpen={tourFinishOpen}
             occluded={tourAnyModalOpen}
             needsTaskFirst={tourNeedsTaskFirst}
+            hasInProgressTask={tourHasInProgressTask}
             hasSavedProgress={tourHasSavedProgress}
-            onSetMinimized={setTourMinimized}
+            onSetMinimized={(next) => {
+              patchTourState(draftUserId, { minimized: next });
+              setTourMinimized(next);
+            }}
             onSetActive={(next) => {
+              patchTourState(draftUserId, {
+                active: next,
+                minimized: next ? tourMinimized : false,
+              });
               setTourActive(next);
-              if (!next) clearTourSpotlight();
+              if (!next) {
+                setTourMinimized(false);
+                clearTourSpotlight();
+              }
             }}
             onSetWelcomeOpen={setTourWelcomeOpen}
             onSetFinishOpen={setTourFinishOpen}
             onStartTour={handleStartTour}
+            onRestartTour={handleRestartTour}
             onResumeTour={handleResumeTour}
             onGoToStep={handleGoToTourStep}
             onFocusStepTarget={(idx) => syncTourStepView(idx, true)}
@@ -2603,6 +2755,12 @@ export default function AiTeamWorkspace({
               setNewTaskPrefill(null);
               setNewTaskOpen(true);
             }}
+            onOpenInProgressTask={() => {
+              if (!firstActiveTask) return;
+              if (activeNav !== "tasks") onChangeNav("tasks");
+              openTaskDetail(firstActiveTask.group_id);
+            }}
+            onOpenChat={onOpenChat}
             onJumpToRules={() => {
               setTourFinishOpen(false);
               if (canTeamExp) onChangeNav("exp");

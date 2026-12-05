@@ -5,6 +5,7 @@ import pytest
 from pydantic import ValidationError
 
 from octop.config import OctopConfig
+from octop.infra.bot_groups import tools as room_tools
 from octop.infra.bot_groups.service import (
     Goal,
     create_group,
@@ -12,7 +13,8 @@ from octop.infra.bot_groups.service import (
     list_messages,
     set_goal,
 )
-from octop.infra.bot_groups.turns import _goal_edit, mentions, send_message
+from octop.infra.bot_groups.tools import group_tools
+from octop.infra.bot_groups.turns import mentions, send_message
 from octop.infra.db.migrate import run_migrations
 from octop.infra.db.pool import SqlitePool
 from octop.infra.db.services import build_shared_services
@@ -45,6 +47,64 @@ def gateway(services, processor):
             thread_registry=registry, processor=SimpleNamespace(iter_turn_chunks=processor)
         )
     )
+
+
+@pytest.mark.asyncio
+async def test_room_reasoning_progress_precedes_text_and_is_not_archived(room):
+    services, user, group = room
+    repo = services.repos.bot_group_repo
+    seen = []
+
+    async def run(msg):
+        yield {"type": "reasoning", "content": "internal reasoning"}
+        seen.extend(repo.drafts(group.group_id, user.id))
+        yield {"type": "token", "content": "**"}
+        assert repo.drafts(group.group_id, user.id)[0]["text"] == _text("thinking", user)
+        yield {"type": "token", "content": "Campaign idea**"}
+        seen.extend(repo.drafts(group.group_id, user.id))
+
+    result = await send_message(
+        services,
+        gateway(services, run),
+        user,
+        group.group_id,
+        text="Plan an event",
+        mention_ids=[],
+        request_id="progress",
+    )
+    assert [r["text"] for r in seen] == [_text("thinking", user), "**Campaign idea**"]
+    assert result[-1].text == "**Campaign idea**"
+
+
+@pytest.mark.asyncio
+async def test_fenced_goal_blocks_are_not_applied(room):
+    """Goals are saved with the group_goal tool; a fenced JSON block changes nothing."""
+    services, user, group = room
+    goal = Goal(title="Launch", criteria="Publish the plan", stages=[])
+
+    async def run(msg):
+        assert msg.tenant_id == group.admin_id
+        yield {
+            "type": "token",
+            "content": "Plan below.\n```octop-goal\n" + goal.model_dump_json() + "\n```",
+        }
+
+    rows = await send_message(
+        services,
+        gateway(services, run),
+        user,
+        group.group_id,
+        text="Plan an event",
+        mention_ids=[],
+        request_id="proposal",
+    )
+    assert [(row.role, row.agent_id) for row in rows] == [
+        ("user", None),
+        ("assistant", group.admin_id),
+    ]
+    assert "octop-goal" not in rows[1].text
+    assert rows[1].text.startswith("Plan below.")
+    assert group_row(services, user.id, group.group_id)["goal"] is None
 
 
 @pytest.mark.asyncio
@@ -81,14 +141,17 @@ async def test_mentions_start_in_parallel_and_replay_without_repeat(room):
 
 
 @pytest.mark.asyncio
-async def test_admin_handoff_once_then_wrap_and_member_state_is_scoped(room):
+async def test_admin_handoff_once_then_wrap_and_member_state_is_scoped(room, monkeypatch):
     services, user, group = room
     calls = []
+    delegate = group_tools(services.repos.bot_group_repo)[0]
 
     async def run(msg):
         calls.append((msg.tenant_id, msg.metadata["thread_id"], msg.text))
         if len(calls) == 1:
-            yield {"type": "token", "content": "@Editor please edit"}
+            monkeypatch.setattr(room_tools, "_thread_id", lambda: msg.metadata["thread_id"])
+            assert delegate.func(member="Editor", task="please edit").startswith("Handed to")
+            yield {"type": "token", "content": "Asked @Editor"}
         else:
             yield {"type": "token", "content": "finished"}
 
@@ -139,18 +202,17 @@ def test_member_ownership_and_goal_confirmation(room):
             "stages": [{"title": "draft", "assignee_id": "a", "status": "active"}],
         }
     )
-    block = "\n```octop-goal\n" + goal.model_dump_json() + "\n```"
-    assert _goal_edit(block, group_row(services, user.id, group.group_id), group, [])[1] is None
+    # A v1 Goal (one assignee per stage) reads as one manually reviewed task per stage.
+    stage = goal.stages[0]
+    assert (stage.id, stage.tasks[0].assignee_id, stage.tasks[0].checks[0].kind) == (
+        "s1",
+        "a",
+        "manual",
+    )
     set_goal(services, user.id, group.group_id, goal)
-    goal.stages[0].status = "done"
-    goal.stages[0].evidence = "m42"
-    goal.status = "done"
-    block = "Done\n```octop-goal\n" + goal.model_dump_json() + "\n```"
-    row = group_row(services, user.id, group.group_id)
-    assert _goal_edit(block, row, group, [])[1] is None
-    assert _goal_edit(
-        block, row, group, [{"role": "assistant", "agent_id": "a", "message_id": "m42"}]
-    ) == ("Done", goal)
+    stage.tasks[0].assignee_id = "x"
+    with pytest.raises(OctopError):
+        set_goal(services, user.id, group.group_id, goal)
 
 
 def test_mentions_skip_email_match_long_name_and_skip_ambiguous_display_name():
@@ -310,8 +372,17 @@ def test_room_artifacts_stay_in_authorized_room_and_member_memory_is_off(room):
         list_artifacts(services, user.id + 1, group.group_id, ".")
 
 
+def goal_tool(services, monkeypatch, msg):
+    """The administrator's group_goal tool, bound to the member turn ``msg`` belongs to."""
+    monkeypatch.setattr(room_tools, "_thread_id", lambda: msg.metadata["thread_id"])
+    return next(t for t in group_tools(services.repos.bot_group_repo) if t.name == "group_goal")
+
+
 @pytest.mark.asyncio
-async def test_confirmed_goal_advances_only_after_admin_accepts_member_evidence(room):
+@pytest.mark.parametrize("from_chat", [True, False])
+async def test_confirmed_goal_advances_only_after_admin_accepts_each_stage(
+    room, from_chat, monkeypatch
+):
     from octop.infra.bot_groups.service import get_goal
     from octop.infra.bot_groups.turns import run_confirmed_goal
 
@@ -324,7 +395,7 @@ async def test_confirmed_goal_advances_only_after_admin_accepts_member_evidence(
                 {"title": "First", "assignee_id": "a"},
                 {"title": "Second", "assignee_id": "b"},
             ],
-            "status": "active",
+            "status": "draft" if from_chat else "active",
         }
     )
     set_goal(services, user.id, group.group_id, goal)
@@ -335,36 +406,105 @@ async def test_confirmed_goal_advances_only_after_admin_accepts_member_evidence(
         if msg.tenant_id != "c":
             yield {"type": "token", "content": f"Delivered {msg.tenant_id}"}
             return
+        tool = goal_tool(services, monkeypatch, msg)
         latest = get_goal(services, user.id, group.group_id)
-        stage = next(s for s in latest.stages if s.status != "done")
-        reply = next(
-            m
-            for m in reversed(list_messages(services, user.id, group.group_id))
-            if m.agent_id == stage.assignee_id
-        )
-        stage.status = "done"
-        stage.evidence = f"verified {reply.message_id}"
-        if all(s.status == "done" for s in latest.stages):
-            latest.status = "done"
-        yield {
-            "type": "token",
-            "content": f"Accepted\n```octop-goal\n{latest.model_dump_json()}\n```",
-        }
+        if latest.current() is None:
+            result = tool.func(action="complete", summary="Both results delivered")
+        else:
+            result = tool.func(action="accept_stage", evidence="Read the delivery")
+        assert result.startswith("{"), result
+        yield {"type": "token", "content": "Accepted"}
 
     runtime = gateway(services, processor)
-    await run_confirmed_goal(services, runtime, user, group.group_id, goal)
-    assert calls == ["a", "c", "b", "c"]
+
+    async def activate():
+        if from_chat:
+            return await send_message(
+                services,
+                runtime,
+                user,
+                group.group_id,
+                text="激活",
+                mention_ids=[],
+                request_id="owner-activation",
+                owner_commands=True,
+            )
+        return await run_confirmed_goal(services, runtime, user, group.group_id, goal)
+
+    await activate()
+    assert calls == ["a", "c", "b", "c", "c"]
     history = list_messages(services, user.id, group.group_id)
     assert [(m.stage_number, m.is_wrap_up) for m in history if m.role == "assistant"] == [
         (1, False),
         (1, True),
         (2, False),
         (2, True),
+        (None, True),
     ]
-    assert get_goal(services, user.id, group.group_id).status == "done"
+    saved = get_goal(services, user.id, group.group_id)
+    assert (saved.status, saved.summary) == ("done", "Both results delivered")
+    assert [s.evidence for s in saved.stages] == ["Read the delivery"] * 2
     assert not services.repos.bot_group_repo.drafts(group.group_id, user.id)
-    await run_confirmed_goal(services, runtime, user, group.group_id, goal)
-    assert len(calls) == 4
+    await activate()
+    assert len(calls) == 5
+
+
+@pytest.mark.asyncio
+async def test_continue_partial_goal_runs_only_the_outstanding_stage(room, monkeypatch):
+    from octop.infra.bot_groups.service import get_goal
+
+    services, user, group = room
+    goal = Goal.model_validate(
+        {
+            "title": "Ship",
+            "criteria": "Evidence",
+            "status": "active",
+            "stages": [
+                {"title": "First", "assignee_id": "a", "status": "done", "evidence": "prior"},
+                {"title": "Second", "assignee_id": "b"},
+            ],
+        }
+    )
+    set_goal(services, user.id, group.group_id, goal)
+    calls = []
+
+    async def processor(msg):
+        calls.append(msg.tenant_id)
+        if msg.tenant_id == "c":
+            tool = goal_tool(services, monkeypatch, msg)
+            if get_goal(services, user.id, group.group_id).current() is None:
+                tool.func(action="complete", summary="Shipped")
+            else:
+                tool.func(action="accept_stage", evidence="Verified")
+            text = "Verified."
+        else:
+            with pytest.raises(OctopError):
+                await resume("duplicate")
+            text = "Delivered."
+        yield {"type": "token", "content": text}
+
+    async def resume(request_id):
+        await send_message(
+            services,
+            gateway(services, processor),
+            user,
+            group.group_id,
+            text="继续执行目标",
+            mention_ids=[],
+            request_id=request_id,
+            owner_commands=True,
+        )
+
+    await resume("resume")
+    await resume("resume")
+    saved = get_goal(services, user.id, group.group_id)
+    assert calls == ["b", "c", "c"]
+    assert saved.status == "done"
+    assert [s.evidence for s in saved.stages] == ["prior", "Verified"]
+    delivery = next(
+        m for m in list_messages(services, user.id, group.group_id) if m.agent_id == "b"
+    )
+    assert saved.stages[1].tasks[0].result_message_ids == [delivery.message_id]
 
 
 @pytest.mark.asyncio
@@ -412,3 +552,173 @@ async def test_scoped_hitl_keeps_agent_until_approved_and_routes_cancellation(ro
     assert len(instances) == 1 and instances[0].closed
     with pytest.raises(OctopError):
         _ = [x async for x in manager._run_in_bot_room("a", root, req, [{"type": "approve"}])]
+
+
+@pytest.mark.asyncio
+async def test_member_group_thread_is_named_listed_on_request_and_shows_the_room_request(room):
+    from octop.infra.bot_groups.turns import room_request, show_room_history
+
+    services, user, group = room
+    prompts = []
+
+    async def run(msg):
+        prompts.append(msg.text)
+        yield {"type": "token", "content": "done"}
+
+    runtime = gateway(services, run)
+    replies = await send_message(
+        services,
+        runtime,
+        user,
+        group.group_id,
+        text="@Editor 写提纲",
+        mention_ids=[],
+        request_id="r",
+    )
+    thread_id = replies[1].thread_id
+    row = services.thread_repo.get(thread_id)
+    assert row.title == "群聊 · Room"
+    repo = services.thread_repo
+    assert repo.list_visible(agent_id="a", user_id=user.id) == []
+    listed = repo.list_visible(agent_id="a", user_id=user.id, include_bot_groups=True)
+    assert [r.thread_id for r in listed] == [thread_id]
+    other = services.user_repo.create(username="other", role="user")
+    repo.set_contributed(thread_id, True)
+    assert repo.list_visible(agent_id="a", user_id=other, include_bot_groups=True) == []
+
+    assert room_request(prompts[0]) == "@Editor 写提纲"
+    assert room_request("plain text") is None
+    messages = [
+        {"role": "user", "content": [{"type": "text", "text": prompts[0]}]},
+        {"role": "assistant", "content": [{"type": "text", "text": "done"}]},
+    ]
+    show_room_history(messages, services.repos.bot_group_repo, thread_id)
+    assert messages[0]["content"] == [{"type": "text", "text": "@Editor 写提纲"}]
+    assert messages[1]["content"] == [{"type": "text", "text": "done"}]
+
+    goal_block = '\n```octop-goal\n{"title":"test","criteria":"","stages":[]}\n```'
+    for raw, expected in [
+        ("done" + goal_block, "done"),
+        ("unpublished" + goal_block, "unpublished" + goal_block),
+    ]:
+        messages = [{"role": "assistant", "content": [{"type": "text", "text": raw}]}]
+        show_room_history(messages, services.repos.bot_group_repo, thread_id)
+        assert messages[0]["content"] == [{"type": "text", "text": expected}]
+
+
+def _turns(calls):
+    return [(agent, text) for agent, _, text in calls]
+
+
+def _text(key, user):
+    from octop.i18n import tr
+
+    return tr(f"bot_rooms.{key}", user.locale)
+
+
+@pytest.mark.asyncio
+async def test_admin_that_passes_is_asked_again_and_answers(room):
+    services, user, group = room
+    calls = []
+
+    async def run(msg):
+        calls.append((msg.tenant_id, msg.metadata["thread_id"], msg.text))
+        yield {"type": "token", "content": "[PASS]" if len(calls) == 1 else "I am Chief."}
+
+    await send_message(
+        services,
+        gateway(services, run),
+        user,
+        group.group_id,
+        text="Introduce yourself",
+        mention_ids=[],
+        request_id="r1",
+    )
+    first, retry = _turns(calls)
+    assert first[0] == retry[0] == "c"
+    assert _text("must_answer", user) in first[1]
+    assert _text("may_pass", user) not in first[1]
+    assert retry[1] == _text("pass_retry", user)
+    # Same member thread, so the model sees its own [PASS] before the retry.
+    assert calls[0][1] == calls[1][1]
+    visible = [m for m in list_messages(services, user.id, group.group_id) if m.role != "user"]
+    assert [(m.agent_id, m.role, m.text) for m in visible] == [("c", "assistant", "I am Chief.")]
+
+
+@pytest.mark.asyncio
+async def test_mentioned_member_that_keeps_passing_leaves_a_visible_notice(room):
+    services, user, group = room
+    calls = []
+
+    async def run(msg):
+        calls.append((msg.tenant_id, msg.metadata["thread_id"], msg.text))
+        yield {"type": "token", "content": "[PASS]"}
+
+    await send_message(
+        services,
+        gateway(services, run),
+        user,
+        group.group_id,
+        text="@Editor what do you think?",
+        mention_ids=[],
+        request_id="r2",
+    )
+    assert [agent for agent, _ in _turns(calls)] == ["a", "a"]
+    visible = [m for m in list_messages(services, user.id, group.group_id) if m.role != "user"]
+    assert [(m.agent_id, m.role) for m in visible] == [("a", "error")]
+    assert visible[0].text == _text("pass_fallback", user)
+
+
+@pytest.mark.asyncio
+async def test_single_bot_room_always_answers(room):
+    services, user, _group = room
+    solo = create_group(
+        services, user.id, name="Solo", admin_id="a", member_ids=[], reply_mode="all_members"
+    )
+    calls = []
+
+    async def run(msg):
+        calls.append((msg.tenant_id, msg.metadata["thread_id"], msg.text))
+        yield {"type": "token", "content": "Hello from Editor."}
+
+    await send_message(
+        services,
+        gateway(services, run),
+        user,
+        solo.group_id,
+        text="Hi",
+        mention_ids=[],
+        request_id="r3",
+    )
+    assert len(calls) == 1
+    assert _text("must_answer", user) in calls[0][2]
+    assert _text("may_pass", user) not in calls[0][2]
+
+
+@pytest.mark.asyncio
+async def test_all_members_round_lets_other_members_pass_quietly(room):
+    services, user, _group = room
+    everyone = create_group(
+        services, user.id, name="All", admin_id="c", member_ids=["a", "b"], reply_mode="all_members"
+    )
+    calls = []
+
+    async def run(msg):
+        calls.append((msg.tenant_id, msg.metadata["thread_id"], msg.text))
+        yield {"type": "token", "content": "Chief answer." if msg.tenant_id == "c" else "[PASS]"}
+
+    await send_message(
+        services,
+        gateway(services, run),
+        user,
+        everyone.group_id,
+        text="Status?",
+        mention_ids=[],
+        request_id="r4",
+    )
+    prompts = dict(_turns(calls))
+    assert len(calls) == 3  # no retry for members that may pass
+    assert _text("must_answer", user) in prompts["c"]
+    assert _text("may_pass", user) in prompts["a"]
+    visible = [m for m in list_messages(services, user.id, everyone.group_id) if m.role != "user"]
+    assert [(m.agent_id, m.text) for m in visible] == [("c", "Chief answer.")]

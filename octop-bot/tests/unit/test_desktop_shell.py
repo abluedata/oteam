@@ -164,7 +164,7 @@ async def test_update_api_rejects_when_shell_owned(monkeypatch: pytest.MonkeyPat
     monkeypatch.setattr(update_router, "get_local_version", lambda: "1.0.0")
     monkeypatch.setattr(update_router, "detect_service_mode", lambda: None)
 
-    # /status returns a benign shell-owned payload, never probing PyPI.
+    # /status reports that the shell owns the release check.
     status = await update_router.update_status(_=None, server=None)
     assert status["updates_managed_by_shell"] is True
     assert status["has_update"] is False
@@ -198,7 +198,7 @@ def test_self_update_run_upgrade_refuses_shell_owned(monkeypatch: pytest.MonkeyP
     from octop.infra.setup import self_update
 
     monkeypatch.setenv("OCTOP_DESKTOP_SHELL", "1")
-    result = self_update.run_upgrade(version="9.9.9")
+    result = self_update.run_upgrade(self_update.ProjectRelease("9.9.9", "unused"))
     assert result.success is False
     assert "shell" in (result.error or "")
 

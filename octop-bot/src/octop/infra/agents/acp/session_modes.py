@@ -147,6 +147,30 @@ _CATALOG: dict[str, tuple[AcpSessionMode, ...]] = {
             "Turns the sandbox off. This is the YOLO mode.",
         ),
     ),
+    # Ids advertised by ``agy acp`` session/new.
+    "antigravity": (
+        _mode(
+            "plan",
+            "规划",
+            "Plan",
+            "只读分析，不改文件、不执行命令。",
+            "Read-only analysis. Does not edit files or run commands.",
+        ),
+        _mode(
+            "default",
+            "默认",
+            "Default",
+            "改文件和运行命令前请求确认。",
+            "Asks for confirmation before editing files or running commands.",
+        ),
+        _mode(
+            "auto",
+            "自动",
+            "Auto",
+            "自动放行安全的工作区读写与验证。",
+            "Auto-approves safe workspace reads, edits, and checks.",
+        ),
+    ),
     # Ids advertised by ``qwen --acp`` session/new.
     "qwen_code": (
         _mode(

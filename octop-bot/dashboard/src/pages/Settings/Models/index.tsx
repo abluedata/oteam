@@ -40,6 +40,7 @@ import type { ProviderPreset } from "./useProviders";
 import {
   CustomProviderModal,
   ActiveModelPool,
+  ExternalAgentsSection,
   LoadingState,
   PresetGroupCard,
   PresetProviderCard,
@@ -96,18 +97,20 @@ export default function ModelsPage({
   const user = useCurrentUser();
   const canProviders = userCan(user, "providers");
   const canOllama = userCan(user, "ollama_models");
+  const canExternalAgents = user?.role === "admin" || canProviders || canOllama;
   const canOnnx = userCan(user, "onnx_models");
   const canGeneration = userCan(user, "model_generation");
   const canDecision = userCan(user, "model_decision");
   const canVoice = userCan(user, "voice");
   const canSearch = userCan(user, "search");
-  const canChat = canProviders || canOllama;
+  const canChat = canProviders || canOllama || canExternalAgents;
   const canEmbedding = canProviders || canOnnx;
   const {
     providers,
     presets,
     resolvedModels,
     activeModel,
+    executionEngine,
     modelReasoning,
     loading,
     error,
@@ -177,10 +180,25 @@ export default function ModelsPage({
     [presets, canOllama],
   );
   const showCloudTab = canProviders;
-  const showLocalTab =
+  const hasLocalPresets =
     canOllama &&
     (localPresets.grouped.length > 0 || localPresets.ungrouped.length > 0);
+  const hasExternalAgents =
+    canExternalAgents && Boolean(executionEngine?.external_agents?.length);
+  const showLocalTab = hasLocalPresets || hasExternalAgents;
   const showPresetSection = showCloudTab || showLocalTab;
+  const requestedPresetTab = searchParams.get("presetTab");
+  const [presetTab, setPresetTab] = useState<"cloud" | "local">(() =>
+    requestedPresetTab === "local" || !showCloudTab ? "local" : "cloud",
+  );
+  const activePresetTab: "cloud" | "local" =
+    requestedPresetTab === "local" && showLocalTab
+      ? "local"
+      : presetTab === "local" && showLocalTab
+      ? "local"
+      : showCloudTab
+      ? "cloud"
+      : "local";
 
   const renderPresetCards = (
     grouped: PresetGroup[],
@@ -278,7 +296,30 @@ export default function ModelsPage({
       });
   }, [providers, presets]);
 
-  const hasContent = presets.length > 0 || providers.length > 0;
+  const hasContent =
+    presets.length > 0 || providers.length > 0 || hasExternalAgents;
+
+  const renderLocalTabContent = () => (
+    <>
+      {hasLocalPresets && (
+        <div className={styles.localSubSection}>
+          <div className={styles.localSubSectionTitle}>
+            {t("models.localServicesTitle", "本地模型服务")}
+          </div>
+          {renderPresetGrid(localPresets.grouped, localPresets.ungrouped)}
+        </div>
+      )}
+      {hasLocalPresets && hasExternalAgents && (
+        <Divider style={{ margin: "20px 0" }} />
+      )}
+      {hasExternalAgents && (
+        <ExternalAgentsSection
+          executionEngine={executionEngine}
+          onChanged={afterConnectionSaved}
+        />
+      )}
+    </>
+  );
 
   return (
     <PageShell
@@ -425,6 +466,7 @@ export default function ModelsPage({
           <ActiveModelPool
             resolvedModels={resolvedModels}
             activeModel={activeModel}
+            executionEngine={executionEngine}
             modelReasoning={modelReasoning}
             providers={providers}
             onSaved={afterConnectionSaved}
@@ -438,6 +480,17 @@ export default function ModelsPage({
                 {t("models.presetProviders")}
               </Title>
               <Tabs
+                activeKey={activePresetTab}
+                onChange={(key) => {
+                  const nextKey = key === "local" ? "local" : "cloud";
+                  setPresetTab(nextKey);
+                  if (searchParams.has("presetTab")) {
+                    const updated = new URLSearchParams(searchParams);
+                    if (nextKey === "local") updated.set("presetTab", "local");
+                    else updated.delete("presetTab");
+                    setSearchParams(updated, { replace: true });
+                  }
+                }}
                 items={[
                   showCloudTab
                     ? {
@@ -450,10 +503,7 @@ export default function ModelsPage({
                     ? {
                         key: "local",
                         label: t("models.presetLocal"),
-                        children: renderPresetGrid(
-                          localPresets.grouped,
-                          localPresets.ungrouped,
-                        ),
+                        children: renderLocalTabContent(),
                       }
                     : null,
                 ].filter((item) => item !== null)}

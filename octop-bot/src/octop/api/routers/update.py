@@ -1,4 +1,4 @@
-"""Self-update API — mirrors finnie/octop dashboard update flow."""
+"""Self-update API for Oteam releases."""
 
 from __future__ import annotations
 
@@ -9,7 +9,8 @@ import sys
 import time
 from typing import Any
 
-from fastapi import APIRouter, BackgroundTasks, Body, Depends, Query, Request
+from fastapi import APIRouter, BackgroundTasks, Body, Depends, HTTPException, Query, Request
+from packaging.version import InvalidVersion, Version
 from pydantic import BaseModel, Field
 
 from octop.api.deps import current_user, get_server, require_any_permission, require_permission
@@ -25,14 +26,13 @@ from octop.infra.desktop import desktop_shell_enabled
 from octop.infra.errors import ErrorCode, OctopError
 from octop.infra.server import OctopServer
 from octop.infra.setup.self_update import (
-    UpgradeResult,
-    fetch_pypi_info,
+    PROJECT_RELEASES_URL,
+    ProjectRelease,
+    fetch_project_releases,
     get_editable_path,
     get_local_version,
     green_packages_dir,
     is_newer,
-    is_prerelease,
-    parse_changelog_for_version,
     run_upgrade,
     validate_upgrade_target,
 )
@@ -50,7 +50,7 @@ logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/update", tags=["update"])
 
 _STABLE_ONLY_KEY = "update.stable_only"
-_CACHE_INTERNAL = frozenset({"latest_any", "latest_stable", "description"})
+_CACHE_INTERNAL = frozenset({"latest_any", "latest_stable", "notes"})
 
 _SHELL_UPDATE_FORBIDDEN = "updates are managed by the desktop shell"
 
@@ -77,21 +77,6 @@ def _read_stable_only(server: Any | None) -> bool:
     return str(raw).strip().lower() in {"1", "true", "yes", "on"}
 
 
-def _channel_latest(
-    latest_any: str | None,
-    latest_stable: str | None,
-    *,
-    include_prerelease: bool,
-) -> str | None:
-    if include_prerelease:
-        return latest_any
-    if latest_stable:
-        return latest_stable
-    if latest_any and not is_prerelease(latest_any):
-        return latest_any
-    return None
-
-
 def _public_status(payload: dict[str, Any]) -> dict[str, Any]:
     return {key: value for key, value in payload.items() if key not in _CACHE_INTERNAL}
 
@@ -103,30 +88,29 @@ def _present_status(
     include_prerelease: bool,
 ) -> dict[str, Any]:
     current = str(cached.get("current_version") or get_local_version())
-    latest_any = cached.get("latest_any") or cached.get("latest_version")
+    latest_any = cached.get("latest_any")
     latest_stable = cached.get("latest_stable")
-    latest = _channel_latest(latest_any, latest_stable, include_prerelease=include_prerelease)
+    latest = latest_any if include_prerelease else latest_stable
     has_update = bool(latest and is_newer(latest, current))
-    description = cached.get("description")
-    notes = parse_changelog_for_version(description, latest) if has_update and latest else None
+    notes = cached.get("notes", {})
     return {
         "current_version": current,
         "latest_version": latest,
         "latest_any": latest_any,
         "latest_stable": latest_stable,
-        "description": description,
+        "notes": notes,
         "has_update": has_update,
         "is_editable": get_editable_path() is not None,
         "service_mode": detect_service_mode(),
         "desktop": _is_desktop_process(),
         "error": cached.get("error"),
         "error_code": cached.get("error_code") if cached.get("error") else None,
-        "source": cached.get("source") if latest_any is not None else None,
+        "source": cached.get("source"),
         "last_check_time": cached.get("last_check_time")
         or time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
-        "release_notes": notes,
+        "release_notes": notes.get(latest) if has_update else None,
         "stable_only": stable_only,
-        "latest_is_prerelease": bool(latest and is_prerelease(latest)),
+        "latest_is_prerelease": bool(latest and latest != latest_stable),
     }
 
 
@@ -138,37 +122,23 @@ def _auto_status(cached: dict[str, Any], *, stable_only: bool) -> dict[str, Any]
 
 def _build_status(
     *,
-    latest: str | None = None,
-    latest_any: str | None = None,
-    latest_stable: str | None = None,
-    error: str | None = None,
-    error_code: str | None = None,
-    source: str | None = None,
-    description: str | None = None,
     stable_only: bool = True,
     include_prerelease: bool = False,
 ) -> dict[str, Any]:
-    current = get_local_version()
-    if latest_any is None:
-        latest_any = latest
-    if latest_any is None and error is None:
-        info = fetch_pypi_info()
-        if info is not None:
-            latest_any = info.version
-            latest_stable = info.latest_stable
-            source = info.source
-            description = info.description
-    if latest_stable is None and latest_any and not is_prerelease(latest_any):
-        latest_stable = latest_any
+    releases = fetch_project_releases()
+    candidates = releases or []
+    latest_stable = next(
+        (release.version for release in candidates if not release.prerelease), None
+    )
     payload = _present_status(
         {
-            "current_version": current,
-            "latest_any": latest_any,
+            "current_version": get_local_version(),
+            "latest_any": candidates[0].version if candidates else None,
             "latest_stable": latest_stable,
-            "description": description,
-            "error": error,
-            "error_code": error_code,
-            "source": source,
+            "notes": {release.version: release.notes for release in candidates},
+            "error": "Could not reach Oteam Releases" if releases is None else None,
+            "error_code": "release_source_unreachable" if releases is None else None,
+            "source": PROJECT_RELEASES_URL if releases is not None else None,
         },
         stable_only=stable_only,
         include_prerelease=include_prerelease,
@@ -177,25 +147,12 @@ def _build_status(
     return _public_status(payload)
 
 
-def _resolve_upgrade_target(
-    *,
-    requested: str | None,
-    latest_any: str | None,
-    latest_stable: str | None,
-    stable_only: bool,
-) -> str | None:
-    wanted = (requested or "").strip() or None
-    if wanted:
-        return wanted
-    return _channel_latest(latest_any, latest_stable, include_prerelease=not stable_only)
-
-
 @router.get("/status")
 async def update_status(
     _: Any = Depends(current_user),
     server: Any = Depends(get_server),
 ) -> dict[str, Any]:
-    """Return last check result; re-probe PyPI when the server cache TTL expires."""
+    """Return the last result, checking Oteam Releases when the cache expires."""
     if desktop_shell_enabled():
         return _desktop_shell_status()
     stable_only = _read_stable_only(server)
@@ -215,24 +172,9 @@ async def check_for_updates(
     server: Any = Depends(get_server),
 ) -> dict[str, Any]:
     _reject_shell_updates()
-    stable_only = _read_stable_only(server)
-    pypi_info = await asyncio.to_thread(fetch_pypi_info)
-    if pypi_info is None:
-        return await asyncio.to_thread(
-            _build_status,
-            latest=None,
-            error="could not reach PyPI",
-            error_code="pypi_unreachable",
-            stable_only=stable_only,
-            include_prerelease=True,
-        )
     return await asyncio.to_thread(
         _build_status,
-        latest_any=pypi_info.version,
-        latest_stable=pypi_info.latest_stable,
-        source=pypi_info.source,
-        description=pypi_info.description,
-        stable_only=stable_only,
+        stable_only=_read_stable_only(server),
         include_prerelease=True,
     )
 
@@ -265,18 +207,15 @@ async def update_settings(
 
 async def _upgrade_worker(
     task_id: str,
+    release: ProjectRelease,
     *,
-    allow_prerelease: bool = False,
-    version: str | None = None,
     locale: str = DEFAULT_LOCALE,
 ) -> None:
     await update_task(task_id, stage="downloading", percent=20)
     upgrade_task = asyncio.create_task(
         asyncio.to_thread(
             run_upgrade,
-            verbose=False,
-            allow_prerelease=allow_prerelease,
-            version=version,
+            release,
             locale=locale,
         )
     )
@@ -284,7 +223,7 @@ async def _upgrade_worker(
     try:
         while True:
             try:
-                result: UpgradeResult = await asyncio.wait_for(
+                result = await asyncio.wait_for(
                     asyncio.shield(upgrade_task),
                     timeout=5,
                 )
@@ -303,7 +242,6 @@ async def _upgrade_worker(
             error=str(exc) or type(exc).__name__,
         )
         return
-    mirror_errors = result.mirror_errors or None
     if not result.success:
         await update_task(
             task_id,
@@ -312,23 +250,20 @@ async def _upgrade_worker(
             percent=None,
             success=False,
             error=result.error or "upgrade failed",
-            mirror_errors=mirror_errors,
         )
         return
-    new_version = result.installed_version or version
     await update_task(
         task_id,
         status=UpgradeTaskStatus.COMPLETE,
         stage="complete",
         percent=100,
-        new_version=new_version,
+        new_version=result.installed_version or release.version,
         success=True,
         error=None,
-        mirror_errors=mirror_errors,
     )
 
 
-@router.post("/upgrade", summary="Upgrade Octop")
+@router.post("/upgrade", summary="Upgrade Oteam")
 async def trigger_upgrade(
     request: Request,
     body: UpgradeBody = Body(default_factory=UpgradeBody),
@@ -342,22 +277,31 @@ async def trigger_upgrade(
             "editable installs must be upgraded manually (git pull / uv sync)",
         )
     stable_only = _read_stable_only(server)
-    info = await asyncio.to_thread(fetch_pypi_info)
-    requested = body.version if body is not None else None
-    target = _resolve_upgrade_target(
-        requested=requested,
-        latest_any=info.version if info else None,
-        latest_stable=info.latest_stable if info else None,
-        stable_only=stable_only,
-    )
-    validate_upgrade_target(target, await asyncio.to_thread(get_local_version))
-    allow_prerelease = bool(target and is_prerelease(target))
+    current = await asyncio.to_thread(get_local_version)
+    requested = (body.version or "").strip()
+    if requested:
+        try:
+            requested = str(Version(requested))
+        except InvalidVersion as exc:
+            raise HTTPException(400, "Invalid Oteam release version") from exc
+        validate_upgrade_target(requested, current)
+    releases = await asyncio.to_thread(fetch_project_releases)
+    if releases is None:
+        raise HTTPException(503, "Could not reach Oteam Releases")
+    if requested:
+        target = next((release for release in releases if release.version == requested), None)
+    else:
+        target = next(
+            (release for release in releases if not stable_only or not release.prerelease), None
+        )
+    if target is None:
+        raise HTTPException(404, "No matching Oteam release package")
+    validate_upgrade_target(target.version, current)
     task = await create_task()
     asyncio.create_task(
         _upgrade_worker(
             task.task_id,
-            allow_prerelease=allow_prerelease,
-            version=target,
+            target,
             locale=resolve_locale(
                 user_locale=getattr(_, "locale", None),
                 explicit=resolve_request_locale(request),
@@ -383,7 +327,6 @@ async def upgrade_progress(
         "new_version": task.new_version,
         "success": task.success,
         "error": task.error,
-        "mirror_errors": task.mirror_errors,
     }
 
 
@@ -401,13 +344,12 @@ def _reject_shell_updates() -> None:
 
 
 def _desktop_shell_status() -> dict[str, Any]:
-    """Status payload for the desktop-hosted process: no PyPI probing, ever."""
+    """Status payload for a process whose updates are managed by the desktop shell."""
     return {
         "current_version": get_local_version(),
         "latest_version": None,
         "latest_any": None,
         "latest_stable": None,
-        "description": None,
         "has_update": False,
         "is_editable": get_editable_path() is not None,
         "service_mode": detect_service_mode(),

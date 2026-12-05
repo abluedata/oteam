@@ -6,6 +6,7 @@ import DesktopUpdatePanel from "./DesktopUpdatePanel";
 const installUpdate = vi.fn(() => Promise.resolve());
 
 beforeEach(() => {
+  localStorage.clear();
   installUpdate.mockClear();
   window.octopDesktop = {
     getPlatformInfo: vi.fn(),
@@ -42,6 +43,28 @@ afterEach(() => {
 });
 
 describe("<DesktopUpdatePanel />", () => {
+  it("links to the Oteam release page when no compatible installer is published", async () => {
+    vi.mocked(window.octopDesktop!.checkForUpdates).mockResolvedValue({
+      status: "up-to-date",
+      currentVersion: "1.0.3b1",
+      latestVersion: null,
+      error: null,
+    });
+    render(<DesktopUpdatePanel />);
+
+    expect(
+      await screen.findByText("advancedSettings.update.noRelease"),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByRole("link", { name: "advancedSettings.update.releasePage" }),
+    ).toHaveAttribute("href", "https://github.com/abluedata/oteam/releases");
+    expect(
+      screen.queryByRole("button", {
+        name: "advancedSettings.update.upgradeButton",
+      }),
+    ).not.toBeInTheDocument();
+  });
+
   it("confirms in the page and only then asks the shell to install", async () => {
     const user = userEvent.setup();
     render(<DesktopUpdatePanel />);

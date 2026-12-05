@@ -11,8 +11,8 @@ from langgraph.config import get_config
 
 
 class BotWorkspaceTools(AgentMiddleware[Any, Any]):
-    def __init__(self, tools: Sequence[BaseTool]) -> None:
-        self.tools = tuple(tools)
+    def __init__(self, tools: Sequence[BaseTool], always: Sequence[BaseTool] = ()) -> None:
+        self.tools = (*tools, *always)
         self._names = {tool.name for tool in tools}
 
     def _scope(self, request: ModelRequest[Any]) -> ModelRequest[Any]:

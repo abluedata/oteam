@@ -11,6 +11,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import { lynxceBotApi, type LynxceStatus } from "../../api/modules/lynxceBot";
 import { lynxceWalletApi } from "../../api/modules/lynxceWallet";
 import { providerApi } from "../../api/modules/provider";
+import { executionEngineApi } from "../../api/modules/executionEngine";
 import BotClientSettings from "./BotClientSettings";
 
 const mocks = vi.hoisted(() => ({ role: "admin", config: vi.fn() }));
@@ -43,6 +44,7 @@ vi.mock("../Settings/Models/components", () => ({
       Save connection
     </button>
   ),
+  ExternalAgentsSection: () => <div data-testid="external-agents-section" />,
   LocalServiceCard: () => null,
   PresetProviderModal: () => null,
   ProviderConfigModal: () => null,
@@ -65,6 +67,14 @@ vi.mock("../../api/modules/lynxceBot", () => ({
 }));
 vi.mock("../../api/modules/provider", () => ({
   providerApi: { listResolvedModels: vi.fn() },
+}));
+vi.mock("../../api/modules/executionEngine", () => ({
+  executionEngineApi: {
+    get: vi.fn(),
+    probe: vi.fn(),
+    set: vi.fn(),
+    setPolicy: vi.fn(),
+  },
 }));
 
 const model = {
@@ -119,6 +129,26 @@ beforeEach(() => {
   vi.mocked(lynxceBotApi.clearModel).mockResolvedValue(undefined);
   mocks.role = "admin";
   vi.mocked(providerApi.listResolvedModels).mockResolvedValue([model]);
+  vi.mocked(executionEngineApi.get).mockResolvedValue({
+    engine: {
+      kind: "model",
+      runner: "",
+      provider_name: "",
+      model: "",
+      activated_at: 0,
+      activated_by: null,
+    },
+    label: "",
+    ready: true,
+    regular_model_available: true,
+    background_assist_mode: "regular_model",
+    multi_user_server: false,
+    multi_user_allowed: false,
+    policy_allowed: true,
+    can_manage: true,
+    is_admin: true,
+    external_agents: [],
+  });
   mocks.config.mockReturnValue({
     presets: [],
     providers: [],
@@ -566,5 +596,34 @@ describe("standalone chat model settings", () => {
       expect(lynxceBotApi.clearModel).toHaveBeenCalledTimes(1),
     );
     expect(lynxceBotApi.login).not.toHaveBeenCalled();
+  });
+
+  it("treats an active external agent as ready even with zero regular models", async () => {
+    vi.mocked(providerApi.listResolvedModels).mockResolvedValue([]);
+    vi.mocked(executionEngineApi.get).mockResolvedValue({
+      engine: {
+        kind: "external_agent",
+        runner: "codex",
+        provider_name: "",
+        model: "",
+        activated_at: 100,
+        activated_by: 1,
+      },
+      label: "Codex",
+      ready: true,
+      regular_model_available: false,
+      background_assist_mode: "degraded",
+      multi_user_server: false,
+      multi_user_allowed: false,
+      policy_allowed: true,
+      can_manage: true,
+      is_admin: true,
+      external_agents: [],
+    });
+    openSettings();
+    expect(await screen.findByText("Codex")).toBeInTheDocument();
+    expect(
+      screen.getByRole("button", { name: "botClient.startChat" }),
+    ).toBeInTheDocument();
   });
 });

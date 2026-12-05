@@ -157,9 +157,7 @@ async def latest_turn_message(
     await require_agent_workspace(
         agent_id, user=user, server=server, as_user=as_user, owner_only=True
     )
-    await asyncio.to_thread(
-        _require_checkpoint_thread, server, agent_id, thread_id, user, as_user
-    )
+    await asyncio.to_thread(_require_checkpoint_thread, server, agent_id, thread_id, user, as_user)
     workspace, legacy = _places(server, agent_id)
     message_id = await asyncio.to_thread(
         latest_message_id, workspace, thread_id, legacy_root=legacy
@@ -184,9 +182,7 @@ async def turn_file_summary(
     await require_agent_workspace(
         agent_id, user=user, server=server, as_user=as_user, owner_only=True
     )
-    await asyncio.to_thread(
-        _require_checkpoint_thread, server, agent_id, thread_id, user, as_user
-    )
+    await asyncio.to_thread(_require_checkpoint_thread, server, agent_id, thread_id, user, as_user)
     # JSON deserialization plus the per-file LCS are CPU-bound; keep them off
     # the event loop.
     workspace, legacy = _places(server, agent_id)
@@ -233,9 +229,7 @@ async def turn_file_diff(
     await require_agent_workspace(
         agent_id, user=user, server=server, as_user=as_user, owner_only=True
     )
-    await asyncio.to_thread(
-        _require_checkpoint_thread, server, agent_id, thread_id, user, as_user
-    )
+    await asyncio.to_thread(_require_checkpoint_thread, server, agent_id, thread_id, user, as_user)
     rel = workspace_api_path(path)
     workspace_dir, legacy = _places(server, agent_id)
     state = await asyncio.to_thread(_turn_state, workspace_dir, thread_id, message_id, legacy)
@@ -290,9 +284,7 @@ async def rewind_preview(
     workspace = await require_agent_workspace(
         agent_id, user=user, server=server, as_user=as_user, owner_only=True
     )
-    await asyncio.to_thread(
-        _require_checkpoint_thread, server, agent_id, thread_id, user, as_user
-    )
+    await asyncio.to_thread(_require_checkpoint_thread, server, agent_id, thread_id, user, as_user)
     workspace_dir, legacy = _places(server, agent_id)
     state = await asyncio.to_thread(_turn_state, workspace_dir, thread_id, message_id, legacy)
     return await asyncio.to_thread(_preview_sync, workspace, state["changes"])

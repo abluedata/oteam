@@ -1,0 +1,425 @@
+"""Unit & HTTP tests for global external-agent execution engine, probe classification, and degradation."""
+
+from __future__ import annotations
+
+import pathlib
+import tempfile
+from collections.abc import Iterator
+from types import SimpleNamespace
+from typing import Any
+from unittest.mock import AsyncMock
+
+import pytest
+from fastapi import FastAPI
+from fastapi.testclient import TestClient
+
+from octop.api.app import _install_exception_handlers
+from octop.api.deps import current_user, get_server
+from octop.api.routers import execution_engine as ee_router
+from octop.api.routers import providers as providers_router
+from octop.api.routers import text_assist as text_assist_router
+from octop.infra.agents.acp.turn import _effective_runner_for_row
+from octop.infra.agents.manager import AgentManager
+from octop.infra.agents.settings import acp_host
+from octop.infra.agents.settings import execution_engine as ee
+from octop.infra.db.migrate import run_migrations
+from octop.infra.db.pool import SqlitePool
+from octop.infra.db.repos.agents import AgentRepo
+from octop.infra.db.repos.providers import ProviderRepo
+from octop.infra.db.repos.settings import SettingsRepo
+from octop.infra.db.repos.users import UserRepo
+from octop.infra.proactive.service import ProactiveCareService
+from octop.infra.users.identity import User
+from octop.infra.users.permissions import BASELINE_PERMISSIONS
+
+
+def _make_user(
+    uid: int,
+    username: str,
+    role: str = "admin",
+    permissions: set[str] | None = None,
+) -> User:
+    perms = set(BASELINE_PERMISSIONS)
+    if role == "admin":
+        perms.update({"providers", "ollama_models"})
+    if permissions is not None:
+        perms = set(permissions)
+    return User(
+        id=uid,
+        username=username,
+        role=role,
+        display_name=username,
+        permissions=frozenset(perms),
+        locale="zh-CN",
+    )
+
+
+@pytest.fixture()
+def ee_env() -> Iterator[dict[str, Any]]:
+    ee.clear_probe_cache()
+    with tempfile.TemporaryDirectory() as tmp:
+        pool = SqlitePool(pathlib.Path(tmp) / "ee.db")
+        try:
+            run_migrations(pool)
+            settings_repo = SettingsRepo(pool)
+            provider_repo = ProviderRepo(pool)
+            user_repo = UserRepo(pool)
+            agent_repo = AgentRepo(pool)
+            user_repo.create(
+                username="admin",
+                password_hash="hash",
+                role="admin",
+                display_name="Admin",
+            )
+            state: dict[str, Any] = {
+                "user": _make_user(1, "admin", "admin"),
+                "reconciled": 0,
+            }
+
+            async def _on_changed(*_args: Any, **_kwargs: Any) -> None:
+                state["reconciled"] += 1
+
+            fake_registry = SimpleNamespace(
+                on_execution_engine_changed=_on_changed,
+                on_provider_changed=_on_changed,
+            )
+            server = SimpleNamespace(
+                services=SimpleNamespace(
+                    db=pool,
+                    settings_repo=settings_repo,
+                    provider_repo=provider_repo,
+                    user_repo=user_repo,
+                    agent_repo=agent_repo,
+                ),
+                app_runtime=SimpleNamespace(
+                    agent_registry=fake_registry,
+                    active_agents=lambda: [],
+                ),
+            )
+            app = FastAPI()
+            _install_exception_handlers(app)
+            app.include_router(ee_router.router, prefix="/api")
+            app.include_router(providers_router.router, prefix="/api")
+            app.include_router(text_assist_router.router, prefix="/api")
+            app.dependency_overrides[get_server] = lambda: server
+            app.dependency_overrides[current_user] = lambda: state["user"]
+
+            with TestClient(app) as client:
+                yield {
+                    "client": client,
+                    "pool": pool,
+                    "settings_repo": settings_repo,
+                    "provider_repo": provider_repo,
+                    "user_repo": user_repo,
+                    "agent_repo": agent_repo,
+                    "state": state,
+                }
+        finally:
+            ee.clear_probe_cache()
+            pool.close()
+
+
+def test_execution_engine_defaults_and_preserves_active_model(ee_env: dict[str, Any]) -> None:
+    settings_repo: SettingsRepo = ee_env["settings_repo"]
+    settings_repo.set_active_model("openai", "gpt-5.4")
+
+    engine = ee.get_execution_engine(settings_repo)
+    assert engine.kind == "model"
+    assert engine.provider_name == "openai"
+    assert engine.model == "gpt-5.4"
+
+    ee.set_external_execution_engine(settings_repo, "codex", activated_by=1)
+    engine2 = ee.get_execution_engine(settings_repo)
+    assert engine2.is_external is True
+    assert engine2.runner == "codex"
+    # Standard active_model remains intact so switching back restores it seamlessly.
+    assert settings_repo.get_active_model() == ("openai", "gpt-5.4")
+
+    ee.set_model_execution_engine(settings_repo, activated_by=1)
+    engine3 = ee.get_execution_engine(settings_repo)
+    assert engine3.kind == "model"
+    assert engine3.provider_name == "openai"
+    assert engine3.model == "gpt-5.4"
+
+
+@pytest.mark.asyncio
+async def test_probe_antigravity_and_codex_four_level_classification(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    ee.clear_probe_cache()
+    monkeypatch.setattr(acp_host, "_platform_key", lambda: "linux")
+    monkeypatch.setattr(ee, "_platform_key", lambda: "linux")
+    monkeypatch.setattr(ee, "_read_cli_version", lambda runner, env: "0.42.0")
+
+    # 1) Missing binary -> binary_missing
+    monkeypatch.setattr(ee, "_missing_binary", lambda **kw: "command_missing")
+    missing = await ee.probe_external_agent("antigravity", check_account=True, locale="zh")
+    assert missing.status == "binary_missing"
+    assert missing.is_ready is False
+    assert "Antigravity" in missing.summary
+
+    # 2) Present binary, auth_required (-32000 / login required)
+    monkeypatch.setattr(ee, "_missing_binary", lambda **kw: None)
+
+    async def _auth_fail(
+        command: str, args: list[str], env: dict[str, str]
+    ) -> tuple[bool, list[str], str]:
+        return False, [], "JSON-RPC error -32000: Authentication required"
+
+    monkeypatch.setattr(ee, "_probe_account_session", _auth_fail)
+    auth_res = await ee.probe_external_agent("antigravity", check_account=True, locale="zh")
+    assert auth_res.status == "auth_required"
+    assert auth_res.protocol_ok is True
+    assert auth_res.account_ok is False
+
+    # 3) Quota limited
+    async def _quota_fail(
+        command: str, args: list[str], env: dict[str, str]
+    ) -> tuple[bool, list[str], str]:
+        return False, [], "HTTP 429 quota exceeded"
+
+    monkeypatch.setattr(ee, "_probe_account_session", _quota_fail)
+    quota_res = await ee.probe_external_agent("codex", check_account=True, locale="zh")
+    assert quota_res.status == "quota_limited"
+
+    # 4) Ready with advertised models
+    async def _ready_ok(
+        command: str, args: list[str], env: dict[str, str]
+    ) -> tuple[bool, list[str], str]:
+        return True, ["gpt-5.6-sol", "gpt-5.6-terra"], ""
+
+    monkeypatch.setattr(ee, "_probe_account_session", _ready_ok)
+    ready_res = await ee.probe_external_agent("codex", check_account=True, locale="zh")
+    assert ready_res.status == "ready"
+    assert ready_res.is_ready is True
+    assert ready_res.available_models == ["gpt-5.6-sol", "gpt-5.6-terra"]
+
+
+def test_http_apply_and_multi_user_policy_enforcement(
+    ee_env: dict[str, Any], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    client: TestClient = ee_env["client"]
+    user_repo: UserRepo = ee_env["user_repo"]
+    state = ee_env["state"]
+
+    ready_probe = ee.ExternalAgentProbeResult(
+        runner="codex",
+        label="Codex",
+        status="ready",
+        binary_found=True,
+        protocol_ok=True,
+        account_checked=True,
+        account_ok=True,
+        version="0.99.0",
+        command="npx",
+        available_models=["gpt-5.6-sol"],
+        reason="ok",
+        summary="Codex 已就绪，可直接应用。",
+        login_steps=["step1"],
+        install_script="",
+        docs_url="https://developers.openai.com/codex/cli/",
+        checked_at=1,
+    )
+    monkeypatch.setattr(ee_router, "probe_external_agent", AsyncMock(return_value=ready_probe))
+    monkeypatch.setattr(
+        ee_router,
+        "quick_external_agent_snapshot",
+        lambda runner, locale="zh": (
+            ready_probe.to_dict()
+            if runner == "codex"
+            else {
+                **ready_probe.to_dict(),
+                "runner": runner,
+                "label": "Antigravity",
+                "status": "binary_missing",
+                "ready": False,
+                "binary_found": False,
+            }
+        ),
+    )
+
+    # Single-user host: applying Codex succeeds immediately with zero regular providers
+    r_get = client.get("/api/execution-engine")
+    assert r_get.status_code == 200
+    assert r_get.json()["multi_user_server"] is False
+    assert r_get.json()["policy_allowed"] is True
+    assert r_get.json()["background_assist_mode"] == "degraded"
+
+    r_put = client.put(
+        "/api/execution-engine",
+        json={"kind": "external_agent", "runner": "codex", "verify_account": True},
+    )
+    assert r_put.status_code == 200
+    body = r_put.json()
+    assert body["engine"]["kind"] == "external_agent"
+    assert body["engine"]["runner"] == "codex"
+    assert body["ready"] is True
+    assert state["reconciled"] == 1
+
+    # Text assist is skipped with 409 TEXT_ASSIST_UNAVAILABLE_EXTERNAL_ONLY when no regular model exists
+    r_assist = client.post(
+        "/api/text/assist",
+        json={"kind": "expert.description", "text": "测试", "context": {"name": "助手"}},
+    )
+    assert r_assist.status_code == 409
+    assert r_assist.json()["error"]["code"] == "TEXT_ASSIST_UNAVAILABLE_EXTERNAL_ONLY"
+
+    # Multi-user host: adding a second user blocks activating external agents until admin confirms policy
+    user_repo.create(
+        username="bob",
+        password_hash="hash",
+        role="user",
+        display_name="Bob",
+    )
+    r_blocked = client.put(
+        "/api/execution-engine",
+        json={"kind": "external_agent", "runner": "codex"},
+    )
+    assert r_blocked.status_code == 403
+    assert r_blocked.json()["error"]["code"] == "EXTERNAL_AGENT_POLICY_BLOCKED"
+
+    # Admin explicitly enables multi-user policy -> now allowed again
+    r_pol = client.put("/api/execution-engine/policy", json={"allow_multi_user": True})
+    assert r_pol.status_code == 200
+    assert r_pol.json()["multi_user_allowed"] is True
+    assert r_pol.json()["policy_allowed"] is True
+
+    r_put2 = client.put(
+        "/api/execution-engine",
+        json={"kind": "external_agent", "runner": "codex"},
+    )
+    assert r_put2.status_code == 200
+
+    # Switching back to regular models works cleanly
+    r_back = client.put("/api/execution-engine", json={"kind": "model"})
+    assert r_back.status_code == 200
+    assert r_back.json()["engine"]["kind"] == "model"
+
+
+def test_agent_manager_effective_managed_runner_and_mcp_bridge(ee_env: dict[str, Any]) -> None:
+    settings_repo: SettingsRepo = ee_env["settings_repo"]
+    provider_repo: ProviderRepo = ee_env["provider_repo"]
+    user_repo: UserRepo = ee_env["user_repo"]
+
+    ee.set_external_execution_engine(settings_repo, "antigravity", activated_by=1)
+
+    mgr = object.__new__(AgentManager)
+    mgr._repos = SimpleNamespace(
+        settings_repo=settings_repo,
+        provider_repo=provider_repo,
+        user_repo=user_repo,
+    )
+    row = SimpleNamespace(
+        agent_id="main",
+        name="Main",
+        kind="expert",
+        user_id=1,
+        workspace_dir="",
+        default_model=None,
+        system_prompt=None,
+        config_json="{}",
+    )
+    assert mgr.active_external_runner() == "antigravity"
+    assert mgr.effective_managed_runner(row) == "antigravity"
+    assert mgr.has_regular_chat_model() is False
+    # Row kind stays "expert" in DB; effective runner helper recognizes global takeover for MCP bridge.
+    assert _effective_runner_for_row(mgr, row) == "antigravity"
+
+    # Remote shadow/bridge rows are NOT hijacked by local host external agent.
+    bridge_row = SimpleNamespace(
+        agent_id="bridge:peer-1",
+        name="Remote",
+        kind="expert",
+        user_id=1,
+        workspace_dir="",
+        default_model=None,
+        system_prompt=None,
+        config_json="{}",
+    )
+    assert mgr.effective_managed_runner(bridge_row) is None
+
+
+@pytest.mark.asyncio
+async def test_proactive_service_skips_when_external_only_without_regular_models() -> None:
+    pushed: list[Any] = []
+
+    class _FakeGateway:
+        async def push_text_from_session(self, *args: Any, **kwargs: Any) -> None:
+            pushed.append((args, kwargs))
+
+    class _FakeMemory:
+        def list_episodes(self, **_kw: Any) -> list[Any]:
+            return [SimpleNamespace(id="ep1", summary="recent chat")]
+
+    fake_agent = SimpleNamespace(
+        config=SimpleNamespace(managed_runner="codex", providers=[]),
+        memory=_FakeMemory(),
+        agent_id="main",
+    )
+    fake_mgr = SimpleNamespace(get_agent=lambda _aid: fake_agent)
+    fake_repo = SimpleNamespace(list_pushed_episode_ids=lambda *_a, **_k: set())
+    svc = ProactiveCareService(
+        gateway=_FakeGateway(),  # type: ignore[arg-type]
+        care_push_repo=fake_repo,  # type: ignore[arg-type]
+        agent_manager=fake_mgr,  # type: ignore[arg-type]
+    )
+    await svc.run("main", "sess-1")
+    assert pushed == []
+
+
+@pytest.mark.asyncio
+async def test_reload_agent_recovers_zero_provider_agent_when_external_active(
+    ee_env: dict[str, Any],
+) -> None:
+    """Guard regression: _reload_agent must rebuild agents even when shared_factory is None."""
+    import asyncio
+
+    settings_repo: SettingsRepo = ee_env["settings_repo"]
+    provider_repo: ProviderRepo = ee_env["provider_repo"]
+    user_repo: UserRepo = ee_env["user_repo"]
+    agent_repo: AgentRepo = ee_env["agent_repo"]
+
+    agent_repo.create(agent_id="main", name="Main", user_id=1)
+    agent_repo.set_state("main", "failed", error="octop:agent_errors.no_models_configured")
+
+    rebuilt: list[str] = []
+    removed: list[str] = []
+
+    class _FakeHarness:
+        shared_factory = None
+
+        async def arebuild_agent(self, agent_id: str, cfg: Any, **_kw: Any) -> Any:
+            rebuilt.append(agent_id)
+            return SimpleNamespace(agent=SimpleNamespace(agent_id=agent_id, config=cfg))
+
+        async def aremove_agent(self, agent_id: str) -> None:
+            removed.append(agent_id)
+
+    mgr = object.__new__(AgentManager)
+    mgr._repos = SimpleNamespace(
+        settings_repo=settings_repo,
+        provider_repo=provider_repo,
+        user_repo=user_repo,
+        agent_repo=agent_repo,
+    )
+    mgr._harness_manager = _FakeHarness()
+    mgr._bootstrap_graph_refresh_pending = set()
+    locks: dict[str, asyncio.Lock] = {}
+    mgr._lifecycle_lock_for = lambda aid: locks.setdefault(aid, asyncio.Lock())  # type: ignore[method-assign]
+    mgr._agent_runtime_bundle = lambda row: (SimpleNamespace(managed_runner="codex"), {}, [], None)  # type: ignore[method-assign]
+    mgr._post_start_agent = AsyncMock()  # type: ignore[method-assign]
+    mgr._account_services = lambda: SimpleNamespace(db=ee_env["pool"])  # type: ignore[method-assign]
+
+    # Activate external agent -> _reload_agent rebuilds main into "running" despite shared_factory=None
+    ee.set_external_execution_engine(settings_repo, "codex", activated_by=1)
+    await mgr._reload_agent("main")
+    assert rebuilt == ["main"]
+    row_running = agent_repo.get("main")
+    assert row_running is not None and row_running.last_state == "running"
+
+    # Switch back to model mode with zero regular providers -> removes agent & marks failed
+    ee.set_model_execution_engine(settings_repo, activated_by=1)
+    await mgr._reload_agent("main")
+    assert removed == ["main"]
+    row_failed = agent_repo.get("main")
+    assert row_failed is not None and row_failed.last_state == "failed"

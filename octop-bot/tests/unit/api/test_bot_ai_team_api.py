@@ -34,9 +34,7 @@ def _make_user(
         username=username,
         role=role,
         display_name=username,
-        permissions=frozenset(
-            BASELINE_PERMISSIONS if permissions is None else permissions
-        ),
+        permissions=frozenset(BASELINE_PERMISSIONS if permissions is None else permissions),
         locale="zh-CN",
     )
 
@@ -729,5 +727,3 @@ def test_http_pause_and_resume_task_endpoints_and_isolation(
 
     # Resuming a non-paused task returns 400
     assert client.post(f"/api/octop-bot/ai-team/tasks/{gid}/resume").status_code == 400
-
-

@@ -19,6 +19,8 @@ export interface ParsedVersion {
 }
 
 const VERSION_RE = /^v?(\d+)\.(\d+)\.(\d+)(.*)$/;
+const NUMBERED_PRE_RE = /^(a|alpha|b|beta|rc)\.?(\d+)$/;
+const PRE_RANK = { a: 0, alpha: 0, b: 1, beta: 1, rc: 2 } as const;
 
 export function parseVersion(raw: string): ParsedVersion | null {
   const m = VERSION_RE.exec(raw.trim());
@@ -51,10 +53,16 @@ export function compareVersions(a: string, b: string): number {
   if (pa.pre === null && pb.pre === null) return 0;
   if (pa.pre === null) return 1;
   if (pb.pre === null) return -1;
-  // Two pre-releases of the same triple: fall back to a simple case-insensitive
-  // ordinal compare so ``1.0.3b2 > 1.0.3b1`` and both are "ordered".
+  // Electron uses 1.0.3-beta.2 for the same release as Python's 1.0.3b2.
   const la = pa.pre.toLowerCase();
   const lb = pb.pre.toLowerCase();
+  const aStage = NUMBERED_PRE_RE.exec(la);
+  const bStage = NUMBERED_PRE_RE.exec(lb);
+  if (aStage && bStage) {
+    const aRank = PRE_RANK[aStage[1] as keyof typeof PRE_RANK];
+    const bRank = PRE_RANK[bStage[1] as keyof typeof PRE_RANK];
+    return aRank - bRank || Number(aStage[2]) - Number(bStage[2]);
+  }
   return la < lb ? -1 : la > lb ? 1 : 0;
 }
 

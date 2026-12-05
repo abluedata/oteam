@@ -45,7 +45,7 @@ import {
   type BundledPortable,
   type LocalRuntime,
 } from "./supervisor/runtime-extractor";
-import { compareVersions } from "./supervisor/version";
+import { compareVersions, isNewer } from "./supervisor/version";
 import { sha256File } from "./supervisor/sha256";
 import { buildSidecarEnv } from "./supervisor/process-tree";
 import { SidecarSupervisor } from "./supervisor/sidecar";
@@ -53,11 +53,9 @@ import { contentTypeFor, isExternalLink, resolveDashboardFile, resolveStaticPath
 import { isApiPath, sanitizeForwardHeaders, toBackendUrl } from "./protocol/stream-proxy";
 import { WsRelay } from "./protocol/ws-relay";
 import {
-  channelHeadTag,
-  manifestFromDownloadsResponse,
-  platformAssetKey,
+  platformInstallerNames,
   selectRelease,
-  type DownloadManifest,
+  UPDATE_API_URL,
   type SelectedRelease,
 } from "./update/update-coordinator";
 import { downloadToFile } from "./update/download";
@@ -104,7 +102,6 @@ import {
   windowBackground,
 } from "./windows/chrome";
 
-const UPDATE_ENDPOINT = "https://octop.cloud/api/downloads";
 // Packaged renderer origin. Local dev replaces this with the Vite origin before
 // the relay starts, and the relay accepts upgrades only from that origin (§5.2).
 const WINDOW_ORIGIN = "octop://app";
@@ -310,24 +307,21 @@ function registerProtocol(staticRootDir: string): void {
   });
 }
 
-async function fetchUpdateManifest(): Promise<{ manifest: DownloadManifest; stableOnly: boolean }> {
+async function fetchDesktopRelease(): Promise<SelectedRelease | null> {
+  const names = platformInstallerNames(process.platform, process.arch, botOnly);
+  if (!names) return null;
   const settings = settingsStore.load();
-  const res = await net.fetch(UPDATE_ENDPOINT, { cache: "no-store" });
-  if (!res.ok) throw new Error(`downloads endpoint returned ${res.status}`);
-  return {
-    manifest: manifestFromDownloadsResponse(await res.json()),
-    stableOnly: settings.stableOnly,
-  };
-}
-
-async function resolveSelectedRelease(): Promise<SelectedRelease | null> {
-  const { manifest, stableOnly } = await fetchUpdateManifest();
-  return selectRelease(
-    manifest,
-    appVersion,
-    platformAssetKey(process.platform, process.arch),
-    stableOnly,
-  );
+  let latest: SelectedRelease | null = null;
+  for (let page = 1; ; page += 1) {
+    const res = await net.fetch(`${UPDATE_API_URL}&page=${page}`, {
+      cache: "no-store",
+      headers: { Accept: "application/vnd.github+json" },
+    });
+    if (!res.ok) throw new Error(`Oteam Releases returned HTTP ${res.status}`);
+    const candidate = selectRelease(await res.json(), names, settings.stableOnly);
+    if (candidate && (!latest || isNewer(candidate.tag, latest.tag))) latest = candidate;
+    if (!res.headers.get("link")?.includes('rel="next"')) return latest;
+  }
 }
 
 function errorMessageOf(err: unknown): string {
@@ -367,7 +361,7 @@ async function showShellError(
 
 /** Temp staging area for installers — never inside OCTOP_HOME (user data). */
 function updateDownloadDir(): string {
-  return join(app.getPath("temp"), "octop-update");
+  return join(app.getPath("temp"), botOnly ? "oteam-bot-update" : "oteam-desktop-update");
 }
 
 async function handOffToInstaller(kind: InstallerKind, path: string): Promise<void> {
@@ -410,8 +404,7 @@ async function runShellUpdate(
         });
         return dest;
       },
-      // §6.1 assets carry no digest; the URL is already pinned to https on
-      // download.octop.cloud by isValidAssetUrl() before it reaches this point.
+      // The installer URL has already been matched to the Oteam release asset.
       verify: async () => true,
       stopSidecar: async () => {
         // §6.3 step 1 — refuse new API admissions, then ask Python to exit.
@@ -437,6 +430,30 @@ function registerIpcHandlers(): void {
     arch: process.arch,
     isDesktop: true,
   }));
+
+  ipcMain.handle(IPC_CHANNELS.openDirectoryPicker, async (event): Promise<string | null> => {
+    const win = BrowserWindow.fromWebContents(event.sender);
+    const options: Electron.OpenDialogOptions = {
+      properties: ["openDirectory", "createDirectory"],
+    };
+    const result = win && !win.isDestroyed()
+      ? await dialog.showOpenDialog(win, options)
+      : await dialog.showOpenDialog(options);
+    if (result.canceled || result.filePaths.length === 0) return null;
+    return result.filePaths[0] ?? null;
+  });
+
+  ipcMain.handle(IPC_CHANNELS.openFilePicker, async (event): Promise<string | null> => {
+    const win = BrowserWindow.fromWebContents(event.sender);
+    const options: Electron.OpenDialogOptions = {
+      properties: ["openFile"],
+    };
+    const result = win && !win.isDestroyed()
+      ? await dialog.showOpenDialog(win, options)
+      : await dialog.showOpenDialog(options);
+    if (result.canceled || result.filePaths.length === 0) return null;
+    return result.filePaths[0] ?? null;
+  });
 
   ipcMain.handle(IPC_CHANNELS.windowsMenuModel, () => {
     if (!usesCaptionOverlay()) return null;
@@ -481,30 +498,13 @@ function registerIpcHandlers(): void {
   });
 
   ipcMain.handle(IPC_CHANNELS.checkForUpdates, async (): Promise<UpdateCheckResult> => {
-    if (botOnly) {
-      return {
-        status: "error",
-        currentVersion: appVersion,
-        latestVersion: null,
-        error: app.getLocale().toLowerCase().startsWith("zh")
-          ? "请使用 Octop Bot 独立安装包更新。"
-          : "Use the Octop Bot installer to update this app.",
-      };
-    }
     try {
-      const { manifest, stableOnly } = await fetchUpdateManifest();
-      const platform = platformAssetKey(process.platform, process.arch);
-      // Channel head is what the page shows, even when it is not an upgrade.
-      // The installable selection still has to be newer and carry a local asset.
-      const listed = channelHeadTag(manifest, stableOnly);
-      const selected = selectRelease(manifest, appVersion, platform, stableOnly);
-      if (!selected) {
-        return { status: "up-to-date", currentVersion: appVersion, latestVersion: listed, error: null };
-      }
+      const selected = await fetchDesktopRelease();
+      const latestVersion = selected?.tag ?? null;
       return {
-        status: "update-available",
+        status: latestVersion && isNewer(latestVersion, appVersion) ? "update-available" : "up-to-date",
         currentVersion: appVersion,
-        latestVersion: selected.tag,
+        latestVersion,
         error: null,
       };
     } catch (err) {
@@ -520,21 +520,22 @@ function registerIpcHandlers(): void {
   ipcMain.handle(IPC_CHANNELS.installUpdate, async (event) => {
     // The page already confirmed. Ignore every argument and re-select the
     // release here, so the renderer cannot name a package URL (§6.2).
-    if (botOnly || updateInFlight) return;
+    if (updateInFlight) return;
     const win = BrowserWindow.fromWebContents(event.sender) ?? BrowserWindow.getAllWindows()[0] ?? null;
 
     let selected: SelectedRelease | null;
     try {
-      selected = await resolveSelectedRelease();
+      selected = await fetchDesktopRelease();
     } catch (err) {
       await showShellError(win, "检查更新失败", errorMessageOf(err));
       return;
     }
-    if (!selected) {
+    if (!selected || !isNewer(selected.tag, appVersion)) {
       await showShellMessage(win, "已是最新版本", `当前版本 ${appVersion}。`);
       return;
     }
 
+    if (updateInFlight) return;
     const outcome = await runShellUpdate(win, selected);
     if (!outcome.ok) {
       await showShellError(win, "升级失败", outcome.message);

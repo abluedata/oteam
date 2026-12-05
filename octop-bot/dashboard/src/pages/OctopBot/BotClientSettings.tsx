@@ -18,6 +18,10 @@ import { refreshBotModels, useLynxceStatus } from "../../hooks/useLynxceStatus";
 import LynxceAccount from "./LynxceAccount";
 import { authApi } from "../../api/modules/auth";
 import { providerApi } from "../../api/modules/provider";
+import {
+  executionEngineApi,
+  type ExecutionEnginePayload,
+} from "../../api/modules/executionEngine";
 import type { ResolvedModel } from "../../api/types";
 import { clearAuthToken } from "../../api/request";
 import { holdDesktopLocalAutoLogin } from "../../api/desktopSession";
@@ -40,6 +44,7 @@ import {
 } from "../Settings/Models/useProviders";
 import {
   CustomProviderModal,
+  ExternalAgentsSection,
   LocalServiceCard,
   PresetProviderModal,
   ProviderConfigModal,
@@ -64,7 +69,8 @@ function ConnectionForm({
   onSaved: () => void;
 }) {
   const { t } = useTranslation();
-  const { presets, providers, fetchAll, error, loading } = useProviders();
+  const { presets, providers, executionEngine, fetchAll, error, loading } =
+    useProviders();
   const [choice, setChoice] = useState("");
   const [edit, setEdit] = useState(false);
   const refresh = async () => {
@@ -149,15 +155,28 @@ function ConnectionForm({
               </>
             )}
             {mode === "local" &&
-              (ollama ? (
-                <LocalServiceCard
-                  preset={ollama}
-                  provider={findConfiguredProvider(ollama, providers) ?? null}
-                  onSaved={refresh}
-                  isHover={false}
-                  onMouseEnter={() => {}}
-                  onMouseLeave={() => {}}
-                />
+              (ollama || executionEngine?.external_agents?.length ? (
+                <>
+                  {ollama && (
+                    <LocalServiceCard
+                      preset={ollama}
+                      provider={
+                        findConfiguredProvider(ollama, providers) ?? null
+                      }
+                      onSaved={refresh}
+                      isHover={false}
+                      onMouseEnter={() => {}}
+                      onMouseLeave={() => {}}
+                    />
+                  )}
+                  {executionEngine?.external_agents?.length ? (
+                    <ExternalAgentsSection
+                      executionEngine={executionEngine}
+                      compact
+                      onChanged={refresh}
+                    />
+                  ) : null}
+                </>
               ) : (
                 <p>{t("botClient.localUnavailable")}</p>
               ))}
@@ -204,8 +223,11 @@ export default function BotClientSettings() {
   const back = from.replace(/\/$/, "") === BOT_SETTINGS ? BOT_HOME : from;
   const prefillInput = location.state?.prefillInput;
   const cloud = userCan(user, "providers");
-  const local = userCan(user, "ollama_models");
+  const local =
+    userCan(user, "ollama_models") || user?.role === "admin" || cloud;
   const [models, setModels] = useState<ResolvedModel[] | null>(null);
+  const [executionEngine, setExecutionEngine] =
+    useState<ExecutionEnginePayload | null>(null);
   const [error, setError] = useState("");
   const [revision, setRevision] = useState(0);
   const account = useLynxceStatus(true);
@@ -216,6 +238,8 @@ export default function BotClientSettings() {
         : local
         ? "local"
         : "lynxce"
+      : location.state?.source === "local" && local
+      ? "local"
       : "lynxce",
   );
   const [adding, setAdding] = useState(Boolean(location.state?.source));
@@ -229,8 +253,13 @@ export default function BotClientSettings() {
     if (switching) return;
     setSwitching(true);
     try {
-      if ((await providerApi.listResolvedModels()).length > 0)
-        await lynxceBotApi.clearModel();
+      const [resolved, engine] = await Promise.all([
+        providerApi.listResolvedModels(),
+        executionEngineApi.get().catch(() => null),
+      ]);
+      const hasExternal =
+        engine?.engine.kind === "external_agent" && Boolean(engine.ready);
+      if (resolved.length > 0 || hasExternal) await lynxceBotApi.clearModel();
       setSwitchError("");
       refreshSource();
     } catch (e) {
@@ -244,9 +273,14 @@ export default function BotClientSettings() {
   useEffect(() => {
     let active = true;
     setError("");
-    providerApi.listResolvedModels().then(
-      (items) => {
-        if (active) setModels(items);
+    Promise.all([
+      providerApi.listResolvedModels(),
+      executionEngineApi.get().catch(() => null),
+    ]).then(
+      ([items, engine]) => {
+        if (!active) return;
+        setModels(items);
+        setExecutionEngine(engine);
       },
       (err) => {
         if (active)
@@ -259,7 +293,13 @@ export default function BotClientSettings() {
   }, [revision, t]);
   const personalModel =
     account.status?.connected && account.status.selected_model;
-  const ready = Boolean(personalModel || models?.length);
+  const activeExternalEngine =
+    executionEngine?.engine.kind === "external_agent" && executionEngine.ready
+      ? executionEngine
+      : null;
+  const ready = Boolean(
+    personalModel || activeExternalEngine || models?.length,
+  );
   const showConnections = adding || !ready;
   const sources = [
     ["lynxce", "botClient.lynxce.source", UserRound],
@@ -398,6 +438,13 @@ export default function BotClientSettings() {
                     <li>
                       <span>{personalModel}</span>
                       <small>{t("botClient.lynxce.source")}</small>
+                    </li>
+                  ) : activeExternalEngine ? (
+                    <li>
+                      <span>{activeExternalEngine.label}</span>
+                      <small>
+                        {t("models.externalAgents.title", "外部智能体")}
+                      </small>
                     </li>
                   ) : (
                     models?.map((m) => (

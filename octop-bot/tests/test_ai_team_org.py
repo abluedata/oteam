@@ -881,7 +881,9 @@ def test_v30_sqlite_check_and_data_migrate_to_v31(tmp_path, raw_sql):
         for _ in range(2):
             run_migrations(pool)
         with pool.transaction() as conn:
-            assert conn.execute("SELECT version FROM _schema_version").fetchone()[0] == 31
+            assert conn.execute("SELECT version FROM _schema_version").fetchone()[0] == max(
+                version for version, _ in _discover()
+            )
             task = conn.execute("SELECT * FROM bot_groups WHERE group_id = 'old'").fetchone()
             assert tuple(
                 task[k]
@@ -991,9 +993,7 @@ def test_extract_task_attachment_text_supports_docx_xlsx_gbk_and_rejects_empty()
         ws.append([f"智能审核模块-{idx}", 120 + idx])
     xlsx_buf = io.BytesIO()
     wb.save(xlsx_buf)
-    parsed_xlsx = extract_task_attachment_text(
-        "预算明细.xlsx", xlsx_buf.getvalue(), max_chars=80
-    )
+    parsed_xlsx = extract_task_attachment_text("预算明细.xlsx", xlsx_buf.getvalue(), max_chars=80)
     assert "智能审核模块-0" in parsed_xlsx["content"]
     assert parsed_xlsx["truncated"] is True
     assert parsed_xlsx["char_count"] <= 80
@@ -1088,8 +1088,14 @@ async def test_pause_and_resume_drafting_pipeline_cancels_active_stream_and_allo
     assert _detail(pool, li, gid)["group"]["pipeline_stage"] == "paused"
 
     # Paused task can be archived and unarchived cleanly
-    assert ai_team.archive_task(pool, caller_user_id=li, group_id=gid, archived=True)["archived"] is True
-    assert ai_team.archive_task(pool, caller_user_id=li, group_id=gid, archived=False)["archived"] is False
+    assert (
+        ai_team.archive_task(pool, caller_user_id=li, group_id=gid, archived=True)["archived"]
+        is True
+    )
+    assert (
+        ai_team.archive_task(pool, caller_user_id=li, group_id=gid, archived=False)["archived"]
+        is False
+    )
 
     # Resume with normal HTTP reply finishes cleanly
     monkeypatch.setattr("urllib.request.urlopen", lambda *a, **kw: _reply("# 恢复后的正式交付方案"))
@@ -1107,3 +1113,77 @@ async def test_pause_and_resume_drafting_pipeline_cancels_active_stream_and_allo
     assert "恢复后的正式交付方案" in final["deliverable_versions"][0]["content_md"]
 
 
+def test_inspect_team_deliverable_flags_placeholders_empty_tables_and_unclosed_fences():
+    from octop.infra.bot_groups.ai_team_domain.pipeline import _inspect_team_deliverable
+
+    assert any("为空" in item for item in _inspect_team_deliverable("   "))
+    assert any("占位内容" in item for item in _inspect_team_deliverable("# 方案\n预算：待填写"))
+    assert any(
+        "占位内容" in item for item in _inspect_team_deliverable("# 方案\n客户：{{client_name}}")
+    )
+    assert any(
+        "章节标题" in item
+        for item in _inspect_team_deliverable(
+            "一段没有标题的正文。",
+            plan="# 一、背景\n## 二、实施步骤\n",
+        )
+    )
+    assert any(
+        "空表格" in item
+        for item in _inspect_team_deliverable("# 报价表\n\n| 模块 | 费用 |\n| --- | --- |\n")
+    )
+    assert any(
+        "未闭合的代码块" in item
+        for item in _inspect_team_deliverable("# 配置\n```yaml\nport: 8088\n")
+    )
+    assert (
+        _inspect_team_deliverable(
+            "# 实施计划\n\n| 阶段 | 负责人 |\n| --- | --- |\n| 一期 | 小张 |\n\n```yaml\nok: true\n```\n",
+            plan="# 实施计划\n## 排期",
+        )
+        == []
+    )
+
+
+async def test_team_pipeline_auto_check_forces_fix_even_when_checker_says_passed(
+    workspace, monkeypatch
+):
+    pool, users = workspace
+    li = users["xiaoli"]
+    _configure(pool)
+
+    # 1: planner outline, 2: executor draft with leftover placeholder,
+    # 3: checker mistakenly says passed, 4: executor auto-fix fills the placeholder.
+    replies = iter(
+        [
+            "# 一、目标\n## 二、实施方案\n",
+            "# 一、目标\n\n预算：待填写\n\n| 模块 | 负责人 |\n| --- | --- |\n",
+            '{"verdict":"passed","fixed_gap":"","attention":"请确认排期"}',
+            "# 一、目标\n\n预算：120 万\n\n| 模块 | 负责人 |\n| --- | --- |\n| 后端 | 小张 |\n",
+        ]
+    )
+    prompts_seen: list[str] = []
+
+    def fake_urlopen(req, *args, **kwargs):
+        prompts_seen.append(req.data.decode("utf-8"))
+        return _reply(next(replies))
+
+    monkeypatch.setattr("urllib.request.urlopen", fake_urlopen)
+    created = await ai_team.create_task_and_run_pipeline_async(
+        pool,
+        caller_user_id=li,
+        name="自动体检闭环验证",
+        goal="产出一份可评审的完整方案",
+        acceptance_criteria="不可包含待填写占位符或空表格",
+    )
+    await ai_team.drain_background_tasks()
+    detail = _detail(pool, li, created["group_id"])
+    assert detail["group"]["pipeline_stage"] == "awaiting_human"
+    assert len(prompts_seen) == 4
+    # Checker prompt received the programmatic findings
+    assert "程序自动体检发现以下硬性问题" in prompts_seen[2]
+    v1 = detail["deliverable_versions"][0]
+    assert v1["checker_verdict"] == "self_fixed"
+    assert "占位内容" in v1["check_fixed"]
+    assert "待填写" not in v1["content_md"]
+    assert "120 万" in v1["content_md"]

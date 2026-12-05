@@ -99,3 +99,65 @@ async def test_acp_tool_allowed_for_scoped_root_dir(env) -> None:
     )
     assert r.status_code == 200
     assert r.json()["tool_enabled"] is True
+
+
+async def test_acp_batch_enable_all_owned_solo_experts(env) -> None:
+    """PUT /api/acp/tool/all enables acp_runner across all solo experts owned by caller and skips managed/team."""
+    c, srv, auth, first_agent_id = env
+    from tests.support.auth import create_agent
+
+    second_agent_id = await create_agent(c, auth, name="acp-peer-2")
+    third_agent_id = await create_agent(c, auth, name="acp-peer-3")
+
+    # Also seed managed and team rows directly to ensure non-solo-expert rows are skipped.
+    srv.services.agent_repo.create(
+        agent_id="managed-skip-test",
+        user_id=1,
+        name="Managed Codex",
+        kind="managed",
+        config_json='{"managed_runner": "codex", "workspace_dir": "/tmp"}',
+    )
+    srv.services.agent_repo.create(
+        agent_id="team-skip-test",
+        user_id=1,
+        name="Team Host",
+        kind="team",
+        config_json="{}",
+    )
+
+    pre = await c.get("/api/acp", headers=auth)
+    assert pre.status_code == 200
+    assert set(pre.json()["eligible_agent_ids"]) >= {
+        first_agent_id,
+        second_agent_id,
+        third_agent_id,
+    }
+    assert "managed-skip-test" not in pre.json()["eligible_agent_ids"]
+    assert "team-skip-test" not in pre.json()["eligible_agent_ids"]
+
+    r = await c.put(
+        "/api/acp/tool/all",
+        headers=auth,
+        json={"tool_enabled": True},
+    )
+    assert r.status_code == 200
+    body = r.json()
+    assert body["tool_enabled"] is True
+    assert set(body["agent_ids"]) >= {first_agent_id, second_agent_id, third_agent_id}
+    assert "managed-skip-test" not in body["agent_ids"]
+    assert "team-skip-test" not in body["agent_ids"]
+    assert body["updated_count"] >= 3
+
+    for aid in (first_agent_id, second_agent_id, third_agent_id):
+        check = await c.get(f"/api/agents/{aid}/acp", headers=auth)
+        assert check.status_code == 200
+        assert check.json()["tool_enabled"] is True
+
+    # Calling again is idempotent (0 newly updated).
+    r2 = await c.put(
+        "/api/acp/tool/all",
+        headers=auth,
+        json={"tool_enabled": True},
+    )
+    assert r2.status_code == 200
+    assert r2.json()["updated_count"] == 0

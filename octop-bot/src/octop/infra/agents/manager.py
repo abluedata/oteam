@@ -49,6 +49,7 @@ from octop.infra.agents.settings.compaction import (
     harness_summarization_kwargs,
 )
 from octop.infra.agents.settings.decision import DecisionSettings, DecisionSettingsStore
+from octop.infra.agents.settings.execution_engine import regular_model_available
 from octop.infra.agents.settings.langfuse import LangfuseSettings, LangfuseSettingsStore
 from octop.infra.agents.settings.media_generation import (
     MediaGenerationSettings,
@@ -2491,6 +2492,63 @@ class AgentManager:
         if self._harness_manager is not None:
             self._harness_manager.clear_thread_model(agent_id, thread_id)
 
+    def active_external_runner(self) -> str | None:
+        """Return the globally active external agent id when permitted by host policy."""
+        from octop.infra.agents.settings.execution_engine import (  # noqa: PLC0415
+            active_external_runner,
+        )
+
+        return active_external_runner(self._repos.settings_repo, self._repos.user_repo)
+
+    def effective_managed_runner(
+        self,
+        row: AgentRow | None,
+        cfg: dict[str, Any] | None = None,
+    ) -> str | None:
+        """Effective ACP runner for *row*: explicit managed expert, or global external takeover."""
+        if row is None:
+            return None
+        aid = str(getattr(row, "agent_id", "") or "")
+        if aid.startswith("bridge:") or bool(getattr(row, "bridge_connection_id", None)):
+            return None
+        kind = getattr(row, "kind", None)
+        if kind == "managed":
+            data = cfg if isinstance(cfg, dict) else self._agent_config_dict(row)
+            runner = data.get("managed_runner")
+            return runner.strip() if isinstance(runner, str) and runner.strip() else None
+        if kind == "team":
+            return None
+        return self.active_external_runner()
+
+    def has_regular_chat_model(self) -> bool:
+        """True when at least one standard chat model provider is enabled and usable."""
+        hm = getattr(self, "_harness_manager", None)
+        if hm is not None and getattr(hm, "shared_factory", None) is not None:
+            return True
+        providers = getattr(self, "_providers", None)
+        if providers is not None:
+            return providers.resolve_first_model_ref() is not None
+        return regular_model_available(self._repos.provider_repo)
+
+    async def on_execution_engine_changed(self) -> None:
+        """Reload all non-team agents after switching global execution engine or host policy."""
+        if self._harness_manager is None:
+            return
+        providers = self._providers.build_harness_configs()
+        self._host_models.sync(providers)
+        sync_providers_to_harness(
+            self._harness_manager,
+            providers,
+            shared_factory=self._harness_manager.shared_factory,
+        )
+        rows = self._repos.agent_repo.list_all(include_disabled=False)
+        impacted = sorted(
+            row.agent_id
+            for row in rows
+            if getattr(row, "kind", None) != "team" and row.last_state != "stopped"
+        )
+        await self._reload_agents(impacted)
+
     def _resolve_configured_fallback_model_ref(self) -> str | None:
         """Return the configured fallback without applying runtime health."""
         name, model_id = self._repos.settings_repo.get_active_model()
@@ -2654,7 +2712,7 @@ class AgentManager:
             providers,
             shared_factory=self._harness_manager.shared_factory,
         )
-        if self._harness_manager.shared_factory is None:
+        if self._harness_manager.shared_factory is None and self.active_external_runner() is None:
             return
         await self._reload_agents(
             self._provider_reload_impact_ids(
@@ -4103,7 +4161,12 @@ class AgentManager:
             bootstrap_model = await asyncio.to_thread(
                 account_selection, self._account_services(), row.user_id
             )
-        if self._harness_manager.shared_factory is None and not bootstrap_model:
+        effective_runner = self.effective_managed_runner(row)
+        if (
+            self._harness_manager.shared_factory is None
+            and not bootstrap_model
+            and not effective_runner
+        ):
             self._repos.agent_repo.set_state(row.agent_id, "failed", error=NO_MODELS_CONFIGURED)
             return None
         async with self._lifecycle_lock_for(row.agent_id):
@@ -4463,7 +4526,19 @@ class AgentManager:
                 await self._harness_manager.aremove_agent(agent_id)
                 return
             if self._harness_manager.shared_factory is None:
-                return
+                effective_runner = self.effective_managed_runner(row)
+                if not effective_runner:
+                    bootstrap_model = None
+                    if row.user_id and row.kind == "expert":
+                        bootstrap_model = await asyncio.to_thread(
+                            account_selection, self._account_services(), row.user_id
+                        )
+                    if not bootstrap_model:
+                        await self._harness_manager.aremove_agent(agent_id)
+                        self._repos.agent_repo.set_state(
+                            agent_id, "failed", error=NO_MODELS_CONFIGURED
+                        )
+                        return
             try:
                 cfg, metadata, tags, user_display = self._agent_runtime_bundle(row)
                 entry = await self._harness_manager.arebuild_agent(
@@ -4687,6 +4762,7 @@ class AgentManager:
         cfg: dict[str, Any],
         harness_workspace: Path,
         backend: Any,
+        forced_runner: str | None = None,
     ) -> HarnessAgentConfig:
         """Harness config for an ACP-backed agent.
 
@@ -4700,6 +4776,10 @@ class AgentManager:
             managed_skill_dir,
             managed_subagent_dir,
         )
+        from octop.infra.agents.settings.execution_engine import (  # noqa: PLC0415
+            external_runner_config_for,
+            is_supported_external_agent,
+        )
         from octop.infra.agents.workspace.dir import (  # noqa: PLC0415
             system_files_path_from_config,
         )
@@ -4709,10 +4789,12 @@ class AgentManager:
             acp_user_id = self._connector_user_override.get(row.agent_id)
         runners = self._acp_settings.load_runners(acp_user_id) if acp_user_id is not None else {}
         acp_config = runtime_acp_config(runners)
-        runner = cfg.get("managed_runner")
+        runner = forced_runner if forced_runner is not None else cfg.get("managed_runner")
         runner_id = runner.strip() if isinstance(runner, str) else ""
+        if forced_runner and is_supported_external_agent(runner_id):
+            acp_config.runners[runner_id] = external_runner_config_for(runner_id)
         memory_settings = _memory_extract_settings(cfg)
-        if memory_settings.get("memory_enabled") is not True:
+        if memory_settings.get("memory_enabled") is not True or not self.has_regular_chat_model():
             memory_settings = {
                 key: False
                 for key in (
@@ -4824,15 +4906,18 @@ class AgentManager:
                 cfg = persisted
 
         backend = self._backend_spec_for_row(row, cfg=cfg, workspace_dir=workspace_dir)
-        if getattr(row, "kind", None) == "managed":
-            # The ACP runner is the agent. Reuse the workspace and runner
-            # binding; do not assemble the expert tool or bootstrap stack.
-            # Memory starts only when this expert's config enables it.
+        effective_runner = self.effective_managed_runner(row, cfg)
+        if getattr(row, "kind", None) == "managed" or effective_runner:
+            # The ACP runner is the agent (either an explicit managed expert or
+            # a standard expert running under global external-agent takeover).
             return self._managed_harness_config(
                 row,
                 cfg=cfg,
                 harness_workspace=harness_workspace,
                 backend=backend,
+                forced_runner=(
+                    effective_runner if getattr(row, "kind", None) != "managed" else None
+                ),
             )
         ws = self._backend_workspace_for_row(
             row,
@@ -5023,6 +5108,11 @@ class AgentManager:
 
                 workspace_tools.extend(chief_tools(self, services, row.agent_id, row.user_id))
             agent_middleware.append(BotWorkspaceTools(workspace_tools))
+        elif room_workspace is not None and not team_host:
+            from octop.infra.agents.middleware.bot_workspace import BotWorkspaceTools
+            from octop.infra.bot_groups.tools import group_tools
+
+            agent_middleware.append(BotWorkspaceTools((), group_tools(self._repos.bot_group_repo)))
         if cron_tools:
             merged_tools.extend(cron_tools)
         merged_tools.extend(knowledge_tools)

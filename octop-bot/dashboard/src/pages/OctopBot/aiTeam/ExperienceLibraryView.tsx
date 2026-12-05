@@ -175,8 +175,8 @@ export function ExperienceLibraryView({
       <div className={styles.expGrid}>
         {visibleReqs.length === 0 && visibleExps.length === 0 ? (
           <div className={styles.emptyBox} style={{ gridColumn: "1 / -1" }}>
-            当前筛选下暂无团队要求或经验。你可以在「我的
-            AI」聊出结论后点「记为团队要求」，或点击右上角「新增要求」。
+            当前筛选下暂无团队要求或经验。你可以在「对话」聊出结论后点「流转到团队
+            → 记为团队要求」，或点击右上角「新增要求」。
           </div>
         ) : (
           <>

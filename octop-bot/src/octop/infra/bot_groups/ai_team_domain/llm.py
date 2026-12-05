@@ -81,6 +81,47 @@ def get_llm_config(db: DatabasePool, *, mask_key: bool = False) -> dict[str, Any
     cfg["api_key"] = plain_key
     cfg["has_api_key"] = has_key
     cfg["enabled"] = bool(cfg.get("enabled", False)) and has_key
+    try:
+        from octop.infra.agents.settings.execution_engine import (
+            external_agent_label,
+            external_agent_policy_allowed,
+            get_execution_engine,
+            quick_external_agent_snapshot,
+        )
+        from octop.infra.db.repos.settings import SettingsRepo
+        from octop.infra.db.repos.users import UserRepo
+
+        settings_repo = SettingsRepo(db)
+        user_repo = UserRepo(db)
+        engine = get_execution_engine(settings_repo)
+        if engine.is_external:
+            policy_ok = external_agent_policy_allowed(settings_repo, user_repo)
+            snap = quick_external_agent_snapshot(engine.runner)
+            ext_ready = bool(policy_ok and snap.get("status") in {"ready", "installed"})
+            label = external_agent_label(engine.runner)
+            cfg["execution_engine"] = {
+                "kind": "external_agent",
+                "runner": engine.runner,
+                "label": label,
+                "ready": ext_ready,
+                "policy_allowed": policy_ok,
+                "status": snap.get("status") or "installed",
+            }
+            if ext_ready:
+                cfg["enabled"] = True
+                cfg["provider_name"] = label
+                cfg["model"] = label
+        else:
+            cfg["execution_engine"] = {
+                "kind": "model",
+                "runner": "",
+                "label": "",
+                "ready": bool(cfg["enabled"]),
+                "policy_allowed": True,
+                "status": "ready" if cfg["enabled"] else "unconfigured",
+            }
+    except Exception:
+        pass
     if mask_key and has_key:
         cfg["api_key_masked"] = (
             plain_key[:4] + "****" + plain_key[-4:] if len(plain_key) > 10 else "****"
@@ -429,7 +470,11 @@ def call_llm_chat_detailed(
                     if "text/event-stream" in ctype and hasattr(resp, "readline")
                     else b""
                 )
-                if first and not first.lstrip().startswith(b"{") and "application/json" not in ctype:
+                if (
+                    first
+                    and not first.lstrip().startswith(b"{")
+                    and "application/json" not in ctype
+                ):
                     from itertools import chain
 
                     content, usage = _parse_sse_lines(

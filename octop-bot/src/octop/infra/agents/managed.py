@@ -78,6 +78,7 @@ _RUNNER_PROJECT_ROOTS: dict[str, str] = {
     "claude_code": ".claude",
     "opencode": ".opencode",
     "codex": ".codex",
+    "antigravity": ".agents",
     "cursor_cli": ".cursor",
     "kimi_code": ".kimi",
     "pi": ".pi",

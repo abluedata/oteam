@@ -30,6 +30,7 @@ import {
   aiTeamApi,
   type AiTeamAvailableRole,
   type AiTeamCitationContext,
+  type AiTeamCodeSource,
   type AiTeamDeliverableVersion,
   type AiTeamExecutionPlan,
   type AiTeamExperience,
@@ -47,6 +48,12 @@ import { useCurrentUser } from "../../hooks/useCurrentUser";
 import { isBotOnlyDesktop } from "../../utils/desktopBridge";
 import { navAllowed, userCan } from "../../utils/permissions";
 import { extractTaskTitle, STARTER_EXAMPLES } from "./aiTeamUtils";
+import {
+  CodeSourcePicker,
+  looksLikeCodeTask,
+  type CodeSourceSelection,
+} from "./aiTeam/CodeSourcePicker";
+import codePickerStyles from "./aiTeam/CodeSourcePicker.module.less";
 import { HumanAvatar } from "./aiTeam/TaskBoardView";
 import styles from "./AiTeamWorkspace.module.less";
 
@@ -299,7 +306,9 @@ export function TeamManagementModal({
       setNewPassword("");
       setShowCreateUserForm(false);
       toast(
-        `已创建账号「${created.display_name || created.username}」并加入当前团队`,
+        `已创建账号「${
+          created.display_name || created.username
+        }」并加入当前团队`,
         "success",
       );
       onChanged();
@@ -511,7 +520,9 @@ export function TeamManagementModal({
                     gap: 8,
                   }}
                 >
-                  <div style={{ display: "flex", gap: 8, alignItems: "center" }}>
+                  <div
+                    style={{ display: "flex", gap: 8, alignItems: "center" }}
+                  >
                     <Select
                       size="small"
                       showSearch
@@ -524,8 +535,7 @@ export function TeamManagementModal({
                       options={allUsers
                         .filter(
                           (u) =>
-                            !u.disabled &&
-                            !members.some((m) => m.id === u.id),
+                            !u.disabled && !members.some((m) => m.id === u.id),
                         )
                         .map((u) => ({
                           value: u.id,
@@ -973,7 +983,10 @@ async function parseUploadedTaskFile(
       decodedUtf8 = null;
     }
     if (decodedUtf8 !== null) {
-      const raw = decodedUtf8.replace(/\r\n/g, "\n").replace(/\r/g, "\n").trim();
+      const raw = decodedUtf8
+        .replace(/\r\n/g, "\n")
+        .replace(/\r/g, "\n")
+        .trim();
       if (!raw) {
         throw new Error(emptyMsg);
       }
@@ -1002,6 +1015,8 @@ export function NewTaskModal({
   currentUserId,
   users = [],
   availableRoles,
+  codeSources,
+  onCodeSourcesChanged,
   activeTeamId,
   prefill,
   onCreated,
@@ -1012,6 +1027,8 @@ export function NewTaskModal({
   currentUserId?: number;
   users?: AiTeamUser[];
   availableRoles: AiTeamAvailableRole[];
+  codeSources?: AiTeamCodeSource[];
+  onCodeSourcesChanged?: (items: AiTeamCodeSource[]) => void;
   activeTeamId?: string | null;
   prefill?: {
     name?: string;
@@ -1033,6 +1050,10 @@ export function NewTaskModal({
     "ai-executor",
     "ai-checker",
   ]);
+  const [codeSelection, setCodeSelection] =
+    useState<CodeSourceSelection | null>(null);
+  const [codeHintDismissed, setCodeHintDismissed] = useState(false);
+  const [codePickerOpenSignal, setCodePickerOpenSignal] = useState(0);
   const [advancedOpen, setAdvancedOpen] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const draftEpochRef = useRef(0);
@@ -1051,6 +1072,9 @@ export function NewTaskModal({
     setUploadingCount(0);
     setDragActive(false);
     setApproverId(currentUserId || users[0]?.id || 0);
+    setCodeSelection(null);
+    setCodeHintDismissed(false);
+    setCodePickerOpenSignal(0);
     setAdvancedOpen(false);
     const defaultIds = ["ai-planner", "ai-executor", "ai-checker"].filter(
       (id) => availableRoles.some((r) => r.agent_id === id),
@@ -1202,6 +1226,9 @@ export function NewTaskModal({
         team_id: activeTeamId || undefined,
         member_agent_ids:
           selectedRoleIds.length > 0 ? selectedRoleIds : undefined,
+        code_source_id: codeSelection?.source_id || undefined,
+        code_branch: codeSelection?.branch || undefined,
+        code_subdirectory: codeSelection?.subdirectory || undefined,
       });
       toast(`已交给 AI 团队处理「${title}」`, "success");
       onCreated(res);
@@ -1362,31 +1389,52 @@ export function NewTaskModal({
               borderTop: "1px solid var(--fn-border-secondary, #f3f4f6)",
             }}
           >
-            <label
-              className={styles.iconChipBtn}
+            <div
               style={{
-                cursor: uploadingFiles ? "not-allowed" : "pointer",
-                opacity: uploadingFiles ? 0.65 : 1,
+                display: "flex",
+                alignItems: "center",
+                flexWrap: "wrap",
+                gap: 6,
               }}
             >
-              <Paperclip size={13} />
-              <span>
-                {uploadingFiles
-                  ? t("aiTeamModal.parsingFiles", "正在解析文件…")
-                  : t(
-                      "aiTeamModal.uploadFilesBtn",
-                      "上传文件（支持 PDF / Word / Excel / PPTX / MD / TXT / CSV）",
-                    )}
-              </span>
-              <input
-                type="file"
-                multiple
-                disabled={uploadingFiles || submitting}
-                accept={TASK_FILE_ACCEPT}
-                style={{ display: "none" }}
-                onChange={handleFile}
+              <label
+                className={styles.iconChipBtn}
+                style={{
+                  cursor: uploadingFiles ? "not-allowed" : "pointer",
+                  opacity: uploadingFiles ? 0.65 : 1,
+                }}
+              >
+                <Paperclip size={13} />
+                <span>
+                  {uploadingFiles
+                    ? t("aiTeamModal.parsingFiles", "正在解析文件…")
+                    : t(
+                        "aiTeamModal.uploadFilesBtn",
+                        "上传文件（支持 PDF / Word / Excel / PPTX / MD / TXT / CSV）",
+                      )}
+                </span>
+                <input
+                  type="file"
+                  multiple
+                  disabled={uploadingFiles || submitting}
+                  accept={TASK_FILE_ACCEPT}
+                  style={{ display: "none" }}
+                  onChange={handleFile}
+                />
+              </label>
+
+              <CodeSourcePicker
+                activeTeamId={activeTeamId}
+                value={codeSelection}
+                sources={codeSources}
+                onSourcesChanged={onCodeSourcesChanged}
+                onChange={setCodeSelection}
+                allowQuickClear
+                disabled={submitting}
+                openSignal={codePickerOpenSignal}
+                toast={toast}
               />
-            </label>
+            </div>
 
             <span
               style={{
@@ -1402,6 +1450,37 @@ export function NewTaskModal({
             </span>
           </div>
         </div>
+
+        {!codeSelection &&
+          !codeHintDismissed &&
+          looksLikeCodeTask(promptText) && (
+            <div
+              className={codePickerStyles.codeHintBanner}
+              data-testid="new-task-code-intent-hint"
+            >
+              <span>
+                检测到这可能是研发任务。关联代码后，AI
+                才能读取项目结构和所选分支；不关联也可继续。
+              </span>
+              <Space size={6}>
+                <Button
+                  size="small"
+                  type="primary"
+                  ghost
+                  onClick={() => setCodePickerOpenSignal((n) => n + 1)}
+                >
+                  选择代码项目
+                </Button>
+                <Button
+                  size="small"
+                  type="text"
+                  onClick={() => setCodeHintDismissed(true)}
+                >
+                  暂不关联
+                </Button>
+              </Space>
+            </div>
+          )}
 
         {users.length > 0 && (
           <div

@@ -3,7 +3,8 @@
 from __future__ import annotations
 
 import asyncio
-from typing import Annotated
+import mimetypes
+from typing import Annotated, Literal
 
 from fastapi import APIRouter, BackgroundTasks, Depends, File, Query, UploadFile
 from fastapi.responses import Response
@@ -12,6 +13,7 @@ from pydantic import BaseModel, Field, StringConstraints
 from octop.api.common.content_disposition import content_disposition
 from octop.api.common.upload_limit import read_upload_capped
 from octop.api.deps import current_user, get_server, require_permission
+from octop.infra.bot_groups.goal import draft_issues
 from octop.infra.bot_groups.im import ImSession, im_sessions, set_binding
 from octop.infra.bot_groups.service import (
     Goal,
@@ -24,10 +26,17 @@ from octop.infra.bot_groups.service import (
     group_row,
     list_groups,
     list_messages,
+    mark_group_read,
+    resolve_revision,
     set_goal,
     update_group,
 )
-from octop.infra.bot_groups.turns import run_confirmed_goal, send_message
+from octop.infra.bot_groups.turns import (
+    continue_turn,
+    run_confirmed_goal,
+    send_message,
+    stop_group,
+)
 from octop.infra.bot_groups.workspace import (
     download_artifact,
     list_artifacts,
@@ -82,6 +91,27 @@ class GroupPatch(BaseModel):
     admin_id: Name | None = None
     member_ids: list[Name] | None = Field(default=None, max_length=64)
     reply_mode: ReplyMode | None = None
+    max_hops: int | None = Field(
+        default=None,
+        ge=1,
+        le=10,
+        description="Member turns that hand-offs may start per owner message before pausing.",
+    )
+
+
+class GroupCall(BaseModel):
+    call_id: str
+    request_id: str
+    from_agent: str | None = Field(description="Member who handed the work over.")
+    to_agent: str = Field(description="Member doing the work.")
+    task: str
+    expect: str = Field(description="What the delegating member asked to get back.")
+    status: Literal["queued", "running", "waiting", "done", "failed", "stopped"]
+    result_message_id: str | None = Field(description="Room message holding the result.")
+
+
+class StopResult(BaseModel):
+    stopped_turns: int = Field(description="Running turns that were stopped.")
 
 
 class RoomInput(BaseModel):
@@ -131,13 +161,27 @@ def files(group_id: str, services: Services, user: Owner, path: str = ".") -> li
     response_class=Response,
     responses={200: {"content": {"application/octet-stream": {}}}},
 )
-def file(group_id: str, path: str, services: Services, user: Owner) -> Response:
+def file(
+    group_id: str,
+    path: str,
+    services: Services,
+    user: Owner,
+    inline: bool = Query(default=False),
+) -> Response:
     name, data = download_artifact(services, user.id, group_id, path)
-    return Response(
-        content=data,
-        media_type="application/octet-stream",
-        headers={"Content-Disposition": content_disposition(name)},
+    media_type = (
+        (mimetypes.guess_type(name)[0] or "application/octet-stream")
+        if inline
+        else "application/octet-stream"
     )
+    headers = {
+        "Content-Disposition": "inline" if inline else content_disposition(name),
+        "X-Content-Type-Options": "nosniff",
+    }
+    if inline:
+        headers["Content-Security-Policy"] = "sandbox"
+        headers["Cache-Control"] = "private, max-age=3600"
+    return Response(content=data, media_type=media_type, headers=headers)
 
 
 @router.post(
@@ -198,6 +242,16 @@ def messages(
 
 
 @router.post(
+    "/{group_id}/read",
+    summary="Mark a Bot group read",
+    description="Moves my read cursor to the latest room message.",
+    status_code=204,
+)
+def mark_read(group_id: str, services: Services, user: Owner) -> None:
+    mark_group_read(services, user.id, group_id)
+
+
+@router.post(
     "/{group_id}/messages",
     summary="Send a group message and run its recipients",
     description="Mentioned members work in parallel. Reuse request_id to retrieve a turn without dispatching twice.",
@@ -213,7 +267,59 @@ async def post(
     if row.get("group_kind") == "task":
         raise OctopError(ErrorCode.FORBIDDEN, "交付物任务请通过智能组织协同接口发言")
     assert server.app_runtime is not None
-    return await send_message(services, server.app_runtime, user, group_id, **body.model_dump())
+    return await send_message(
+        services, server.app_runtime, user, group_id, owner_commands=True, **body.model_dump()
+    )
+
+
+@router.post(
+    "/{group_id}/continue",
+    summary="Continue a paused hand-off chain",
+    description=(
+        "Resumes the latest owner message whose hop limit or lack of progress paused it, "
+        "with a fresh hop allowance. Returns that turn's messages."
+    ),
+)
+async def continue_room(
+    group_id: str, services: Services, user: Owner, server: OctopServer = Depends(get_server)
+) -> list[Message]:
+    row = group_row(services, user.id, group_id)
+    if row.get("group_kind") == "task":
+        raise OctopError(ErrorCode.FORBIDDEN, "交付物任务请通过智能组织协同接口继续")
+    assert server.app_runtime is not None
+    return await continue_turn(services, server.app_runtime, user, group_id)
+
+
+@router.post(
+    "/{group_id}/stop",
+    summary="Stop all work in a Bot group",
+    description=(
+        "Stops the group's running turns and open hand-offs and cancels members working "
+        "in this group now. Their private chats and other groups are not affected."
+    ),
+)
+async def stop_room(
+    group_id: str, services: Services, user: Owner, server: OctopServer = Depends(get_server)
+) -> StopResult:
+    row = group_row(services, user.id, group_id)
+    if row.get("group_kind") == "task":
+        raise OctopError(ErrorCode.FORBIDDEN, "交付物任务请通过智能组织协同接口暂停")
+    assert server.app_runtime is not None
+    return StopResult(stopped_turns=await stop_group(services, server.app_runtime, user, group_id))
+
+
+@router.get("/{group_id}/calls", summary="List hand-offs between group members")
+def calls(
+    group_id: str,
+    services: Services,
+    user: Owner,
+    request_id: Annotated[str | None, Query(max_length=128)] = None,
+) -> list[GroupCall]:
+    group_row(services, user.id, group_id)
+    return [
+        GroupCall.model_validate(row)
+        for row in services.repos.bot_group_repo.calls(group_id, request_id)
+    ]
 
 
 @router.get("/{group_id}/goal", summary="Read the group Goal and evidence")
@@ -221,7 +327,15 @@ def goal(group_id: str, services: Services, user: Owner) -> Goal | None:
     return get_goal(services, user.id, group_id)
 
 
-@router.put("/{group_id}/goal", summary="Set or confirm the group Goal")
+@router.put(
+    "/{group_id}/goal",
+    summary="Set or confirm the group Goal",
+    description=(
+        "Saving a draft or an active Goal validates its plan (each delivered file needs a "
+        "program check). Moving to active starts or resumes it; moving to stopped also "
+        "stops the work running in the group."
+    ),
+)
 def save_goal(
     group_id: str,
     body: Goal,
@@ -234,8 +348,47 @@ def save_goal(
     if row.get("group_kind") == "task" and int(row["user_id"]) != int(user.id):
         raise OctopError(ErrorCode.FORBIDDEN, "仅任务负责人可修改交付任务的共享目标")
     prior = get_goal(services, user.id, group_id)
+    if body.status == "active" and prior is not None and prior.revision is not None:
+        # The administrator's proposed change is decided with /goal/revision first.
+        raise OctopError.localized(ErrorCode.THREAD_TURN_ACTIVE)
+    if body.status in {"draft", "active"} and (
+        issues := draft_issues(body, Group.from_record(row).member_ids)
+    ):
+        raise OctopError.localized(ErrorCode.SLASH_BAD_ARGS, details={"reason": "\n".join(issues)})
     saved = set_goal(services, user.id, group_id, body)
+    assert server.app_runtime is not None
     if saved.status == "active" and (prior is None or prior.status != "active"):
+        background_tasks.add_task(
+            run_confirmed_goal, services, server.app_runtime, user, group_id, saved
+        )
+    if saved.status == "stopped" and prior is not None and prior.status != "stopped":
+        background_tasks.add_task(stop_group, services, server.app_runtime, user, group_id)
+    return saved
+
+
+class RevisionDecision(BaseModel):
+    accept: bool = Field(description="True applies the proposed stages and resumes the Goal.")
+
+
+@router.post(
+    "/{group_id}/goal/revision",
+    summary="Accept or reject the administrator's proposed Goal change",
+    description=(
+        "While a Goal runs, the administrator may propose replacing the stages that have not "
+        "passed; the Goal pauses until the owner decides. Accepting applies the change and "
+        "resumes; rejecting keeps the plan and leaves the Goal paused."
+    ),
+)
+def decide_revision(
+    group_id: str,
+    body: RevisionDecision,
+    services: Services,
+    user: Owner,
+    background_tasks: BackgroundTasks,
+    server: OctopServer = Depends(get_server),
+) -> Goal:
+    saved = resolve_revision(services, user.id, group_id, accept=body.accept)
+    if saved.status == "active":
         assert server.app_runtime is not None
         background_tasks.add_task(
             run_confirmed_goal, services, server.app_runtime, user, group_id, saved

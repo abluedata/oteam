@@ -1,11 +1,12 @@
 /**
- * Shell update coordinator (§6.1). This module only *selects* a release from the
- * manifest; the download lives in `download.ts` and the install hand-off in
- * `installer.ts`. Neither is reachable from the renderer — the preload bridge
- * exposes exactly one install call, `installUpdate()`, which takes no arguments.
+ * Select the Oteam release for this shell's product, platform, and channel.
+ * Only the main process reads the feed and chooses the installer URL.
  */
 
-import { compareVersions, isNewer, parseVersion } from "../supervisor/version";
+import { isNewer, parseVersion } from "../supervisor/version";
+
+export const UPDATE_API_URL = "https://api.github.com/repos/abluedata/oteam/releases?per_page=100";
+const DOWNLOAD_BASE = "https://github.com/abluedata/oteam/releases/download/";
 
 export interface DownloadAsset {
   name: string;
@@ -13,128 +14,87 @@ export interface DownloadAsset {
   url: string;
 }
 
-export interface ChannelRelease {
+export interface SelectedRelease {
   tag: string;
-  releasesUrl: string;
-  assets: Partial<Record<"mac_arm" | "mac_intel" | "win_x64" | "win_arm", DownloadAsset>>;
+  asset: DownloadAsset;
 }
 
-export interface DownloadManifest {
-  client: { stable?: ChannelRelease; beta?: ChannelRelease };
+type NameForRelease = (pythonVersion: string, electronVersion: string) => string[];
+
+export function platformInstallerNames(
+  platform: NodeJS.Platform,
+  arch: string,
+  botOnly: boolean,
+): NameForRelease | null {
+  if (botOnly) {
+    return platform === "win32" && arch === "x64"
+      ? (_python, electron) => [`Octop-Bot-Setup-${electron}-x64.exe`]
+      : null;
+  }
+  if (arch !== "arm64" && arch !== "x64") return null;
+  const ciArch = arch === "x64" ? "amd64" : arch;
+  if (platform === "darwin") {
+    return (python, electron) => [
+      `Octop-desktop-darwin-${ciArch}-${python}.dmg`,
+      `Octop-desktop-mac-${arch}-${electron}.dmg`,
+    ];
+  }
+  if (platform === "win32") {
+    return (python, electron) => [
+      `Octop-desktop-windows-${ciArch}-${python}.exe`,
+      `Octop-desktop-win-${arch}-${electron}.exe`,
+    ];
+  }
+  return null;
+}
+
+export function isValidAssetUrl(url: string): boolean {
+  if (!url.startsWith(DOWNLOAD_BASE)) return false;
+  const [tag, file, ...extra] = url.slice(DOWNLOAD_BASE.length).split("/");
+  return RELEASE_TAG.test(tag ?? "") && /^[\w.-]+\.\w+$/.test(file ?? "") && extra.length === 0;
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null;
 }
 
-/**
- * Unwrap ``GET /api/downloads``.
- * The catalog the shell reads is ``data.client``; ``data.pet`` is another product.
- * ``success !== true`` or a missing ``client`` is a check failure, so the page
- * does not treat the installed version as already current.
- */
-export function manifestFromDownloadsResponse(body: unknown): DownloadManifest {
-  if (!isRecord(body) || body.success !== true) {
-    throw new Error("downloads endpoint reported failure");
-  }
-  const data = body.data;
-  if (!isRecord(data) || !isRecord(data.client)) {
-    throw new Error("downloads response is missing data.client");
-  }
-  return { client: data.client as DownloadManifest["client"] };
-}
+const RELEASE_TAG = /^v?(\d+\.\d+\.\d+)(?:(a|b|rc)(\d+)|-(alpha|beta|rc)\.(\d+))?$/;
+const LONG_STAGE = { a: "alpha", b: "beta", rc: "rc" } as const;
+const SHORT_STAGE = { alpha: "a", beta: "b", rc: "rc" } as const;
 
-export type PlatformKey = "mac_arm" | "mac_intel" | "win_x64" | "win_arm";
-
-export function platformAssetKey(platform: NodeJS.Platform, arch: string): PlatformKey | null {
-  if (platform === "darwin") return arch === "arm64" ? "mac_arm" : "mac_intel";
-  if (platform === "win32") return arch === "arm64" ? "win_arm" : "win_x64";
-  return null; // Linux is not in the current manifest keys (§6.1).
-}
-
-export interface SelectedRelease {
-  tag: string;
-  asset: DownloadAsset;
-  releasesUrl: string;
-}
-
-const ALLOWED_DOWNLOAD_HOST = "download.octop.cloud";
-
-/** Only ``https`` assets from the fixed download host are accepted. */
-export function isValidAssetUrl(url: string): boolean {
-  try {
-    const parsed = new URL(url);
-    return parsed.protocol === "https:" && parsed.hostname === ALLOWED_DOWNLOAD_HOST;
-  } catch {
-    return false;
-  }
-}
-
-/**
- * Highest tag on the channels this check follows.
- * This is the version the page labels "latest", including when it is not an
- * upgrade. ``stableOnly`` uses only ``stable``; otherwise the higher of
- * ``stable`` and ``beta``. A missing channel is a failed check.
- */
-export function channelHeadTag(manifest: DownloadManifest, stableOnly: boolean): string | null {
-  const client = manifest.client;
-  if (!client) throw new Error("downloads response is missing data.client");
-  const channelMissing = stableOnly ? !client.stable : !client.stable && !client.beta;
-  if (channelMissing) {
-    throw new Error("downloads response is missing the selected channel");
-  }
-  const tags: string[] = [];
-  if (client.stable?.tag) tags.push(client.stable.tag);
-  if (!stableOnly && client.beta?.tag) tags.push(client.beta.tag);
-  const ranked = tags.filter((tag) => parseVersion(tag) !== null);
-  ranked.sort((a, b) => compareVersions(b, a));
-  return ranked[0] ?? null;
-}
-
-/**
- * Pick the highest eligible release from the manifest (§6.1).
- * - stableOnly: only ``stable`` is a candidate.
- * - Drop candidates not newer than ``currentVersion`` and without a local asset.
- * - Never offer a downgrade when the installed version is already a higher beta.
- */
+/** Select the latest release carrying the exact installer for this product. */
 export function selectRelease(
-  manifest: DownloadManifest,
-  currentVersion: string,
-  platform: PlatformKey | null,
+  body: unknown,
+  names: NameForRelease,
   stableOnly: boolean,
 ): SelectedRelease | null {
-  if (platform === null) return null;
-  const client = manifest.client;
-  if (!client) throw new Error("downloads response is missing data.client");
-  // The chosen channel being absent is a failed check, not "already current".
-  const channelMissing = stableOnly
-    ? !client.stable
-    : !client.stable && !client.beta;
-  if (channelMissing) {
-    throw new Error("downloads response is missing the selected channel");
+  if (!Array.isArray(body)) throw new Error("Invalid Oteam Releases response");
+  let latest: SelectedRelease | null = null;
+  for (const entry of body) {
+    if (!isRecord(entry) || entry.draft !== false || typeof entry.tag_name !== "string") continue;
+    const tag = entry.tag_name;
+    const match = RELEASE_TAG.exec(tag);
+    if (!match || !parseVersion(tag) || !Array.isArray(entry.assets)) continue;
+    const [, base, shortStage, pythonNumber, longStage, electronNumber] = match;
+    if (!base) continue;
+    const prerelease = Boolean(shortStage || longStage || entry.prerelease === true);
+    if ((stableOnly && prerelease) || (latest && !isNewer(tag, latest.tag))) continue;
+
+    const short = shortStage || SHORT_STAGE[longStage as keyof typeof SHORT_STAGE];
+    const long = longStage || LONG_STAGE[shortStage as keyof typeof LONG_STAGE];
+    const number = pythonNumber ?? electronNumber;
+    const pythonVersion = short ? `${base}${short}${number}` : base;
+    const electronVersion = long ? `${base}-${long}.${number}` : base;
+    for (const name of names(pythonVersion, electronVersion)) {
+      const url = `${DOWNLOAD_BASE}${tag}/${name}`;
+      if (entry.assets.some((asset: unknown) =>
+        isRecord(asset) && asset.state === "uploaded" &&
+        asset.name === name && asset.browser_download_url === url
+      )) {
+        latest = { tag, asset: { name, ext: name.endsWith(".exe") ? "exe" : "dmg", url } };
+        break;
+      }
+    }
   }
-  const candidates: ChannelRelease[] = [];
-  if (client.stable) candidates.push(client.stable);
-  if (!stableOnly && client.beta) candidates.push(client.beta);
-
-  const eligible = candidates.filter((release) => {
-    const asset = release.assets[platform];
-    if (!asset || !isValidAssetUrl(asset.url)) return false;
-    let tag = release.tag;
-    if (!parseVersion(tag)) return false;
-    if (!isNewer(tag, currentVersion)) return false;
-    return true;
-  });
-
-  eligible.sort((a, b) => {
-    // Both parse (filtered above); higher version first.
-    const aTag = a.tag.startsWith("v") ? a.tag.slice(1) : a.tag;
-    const bTag = b.tag.startsWith("v") ? b.tag.slice(1) : b.tag;
-    return parseVersion(bTag)! > parseVersion(aTag)! ? 1 : -1;
-  });
-
-  const best = eligible[0];
-  if (!best) return null;
-  const asset = best.assets[platform]!;
-  return { tag: best.tag, asset, releasesUrl: best.releasesUrl };
+  return latest;
 }

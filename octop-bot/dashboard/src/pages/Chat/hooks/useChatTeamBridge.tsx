@@ -2,6 +2,7 @@ import {
   useCallback,
   useEffect,
   useMemo,
+  useRef,
   useState,
   type RefObject,
   type SyntheticEvent,
@@ -30,7 +31,17 @@ import {
 import { useCurrentUser } from "../../../hooks/useCurrentUser";
 import { isChatStreamError } from "../../../utils/chatStreamError";
 import { navAllowed } from "../../../utils/permissions";
-import { tourStorageKey } from "../../OctopBot/aiTeamUtils";
+import {
+  clearTourSpotlights,
+  filterTourSteps,
+  highlightTourTargets,
+  markTourStepDoneInStore,
+  patchTourState,
+  readTourState,
+  subscribeTourState,
+  type AiTeamTourSnapshot,
+} from "../../OctopBot/aiTeamUtils";
+import { GuidedTourDock } from "../../OctopBot/aiTeam/GuidedTourDock";
 import { NewTaskModal, type ToastFn } from "../../OctopBot/TeamAndRoleModals";
 import type { EmbeddedMessageSlotMeta } from "../ChatRouteContext";
 import { accountDisplayName } from "../utils/accountDisplayName";
@@ -52,45 +63,28 @@ interface FloatingSelectionState {
   placeBelow: boolean;
 }
 
-function markDefineRuleTourDone(userId?: number) {
-  try {
-    const key = tourStorageKey(userId ?? null);
-    const raw = localStorage.getItem(key);
-    const parsed = raw
-      ? (JSON.parse(raw) as { completed?: string[]; stepIdx?: number })
-      : {};
-    const completed = Array.isArray(parsed.completed) ? parsed.completed : [];
-    if (!completed.includes("define_rule")) {
-      localStorage.setItem(
-        key,
-        JSON.stringify({
-          ...parsed,
-          completed: [...completed, "define_rule"],
-        }),
-      );
-    }
-  } catch {
-    // ignore storage errors
-  }
-}
-
 export function useChatTeamBridge({
   enabled,
   activeAgentId,
   activeAgentName,
   activeThreadId,
+  hasMessages = true,
+  onFocusComposer,
   hostRef,
 }: {
   enabled: boolean;
   activeAgentId?: string | null;
   activeAgentName?: string | null;
   activeThreadId?: string | null;
+  hasMessages?: boolean;
+  onFocusComposer?: () => void;
   hostRef: RefObject<HTMLDivElement>;
 }) {
   const user = useCurrentUser();
   const navigate = useNavigate();
 
-  const canTeamTasks = enabled && Boolean(user && navAllowed(user, "octop-bot"));
+  const canTeamTasks =
+    enabled && Boolean(user && navAllowed(user, "octop-bot"));
   const canTeamRules =
     enabled && Boolean(user && navAllowed(user, "octop-bot-exp"));
   const active = canTeamTasks || canTeamRules;
@@ -311,7 +305,7 @@ export function useChatTeamBridge({
           ...prev.filter((r) => r.req_id !== created.req_id),
         ]);
         setLocalSavedKeys((prev) => new Set(prev).add(key));
-        markDefineRuleTourDone(user?.id);
+        markTourStepDoneInStore(user?.id ?? null, "define_rule");
         antMessage.success("已记为团队要求，新任务会自动按此执行");
       } catch (err) {
         antMessage.error(
@@ -396,10 +390,7 @@ export function useChatTeamBridge({
 
       if (isSelecting) {
         return (
-          <div
-            data-smart-capture-ui="true"
-            className={styles.msgTeamActionBar}
-          >
+          <div data-smart-capture-ui="true" className={styles.msgTeamActionBar}>
             <button
               type="button"
               aria-pressed={isPicked}
@@ -469,10 +460,7 @@ export function useChatTeamBridge({
       });
 
       return (
-        <div
-          data-smart-capture-ui="true"
-          className={styles.msgTeamActionBar}
-        >
+        <div data-smart-capture-ui="true" className={styles.msgTeamActionBar}>
           {isSaved && (
             <span className={styles.msgSavedMicroBadge}>
               <Check size={11} />
@@ -670,6 +658,124 @@ export function useChatTeamBridge({
       </button>
     ) : null;
 
+  const tourUserId = user?.id ?? null;
+  const availableTourSteps = useMemo(
+    () =>
+      filterTourSteps({
+        canChat: true,
+        canTeamTasks,
+        canTeamExp: canTeamRules,
+      }),
+    [canTeamTasks, canTeamRules],
+  );
+  const [tourState, setTourState] = useState<AiTeamTourSnapshot>(() =>
+    active
+      ? readTourState(tourUserId)
+      : { active: false, minimized: false, stepIdx: 0, completed: [] },
+  );
+  const [tourFinishOpen, setTourFinishOpen] = useState(false);
+  const tourTimerRef = useRef<number | null>(null);
+
+  useEffect(() => {
+    if (!active) return;
+    setTourState(readTourState(tourUserId));
+    return subscribeTourState(tourUserId, setTourState);
+  }, [active, tourUserId]);
+
+  const safeTourIdx =
+    availableTourSteps.length > 0
+      ? Math.min(tourState.stepIdx, availableTourSteps.length - 1)
+      : 0;
+  const currentTourStep = availableTourSteps[safeTourIdx];
+
+  useEffect(() => {
+    const timerRef = tourTimerRef;
+    if (
+      !active ||
+      !tourState.active ||
+      tourState.minimized ||
+      newTaskOpen ||
+      currentTourStep?.targetNav !== "chat"
+    ) {
+      if (timerRef.current !== null) {
+        window.clearTimeout(timerRef.current);
+        timerRef.current = null;
+      }
+      clearTourSpotlights();
+      return;
+    }
+    const targets = hasMessages
+      ? ["chat-promote-btn", "chat-composer"]
+      : ["chat-composer"];
+    highlightTourTargets(targets, { timerRef });
+    return () => {
+      if (timerRef.current !== null) {
+        window.clearTimeout(timerRef.current);
+        timerRef.current = null;
+      }
+      clearTourSpotlights();
+    };
+  }, [
+    active,
+    tourState.active,
+    tourState.minimized,
+    newTaskOpen,
+    currentTourStep?.targetNav,
+    hasMessages,
+    activeAgentId,
+    activeThreadId,
+  ]);
+
+  const handleTourFocusTarget = useCallback(
+    (idx: number) => {
+      const step = availableTourSteps[idx];
+      if (!step) return;
+      if (step.targetNav === "chat") {
+        if (!hasMessages) {
+          onFocusComposer?.();
+          highlightTourTargets(["chat-composer"], {
+            focusTarget: true,
+            timerRef: tourTimerRef,
+          });
+        } else {
+          highlightTourTargets(["chat-promote-btn", "chat-composer"], {
+            focusTarget: true,
+            timerRef: tourTimerRef,
+          });
+        }
+        return;
+      }
+      patchTourState(tourUserId, {
+        active: true,
+        minimized: false,
+        stepIdx: idx,
+      });
+      navigate(
+        step.targetNav === "exp" ? "/octop-bot/experiences" : "/octop-bot",
+      );
+    },
+    [availableTourSteps, hasMessages, navigate, onFocusComposer, tourUserId],
+  );
+
+  const handleTourGoToStep = useCallback(
+    (idx: number) => {
+      if (availableTourSteps.length === 0) return;
+      const safeIdx = Math.max(0, Math.min(availableTourSteps.length - 1, idx));
+      const step = availableTourSteps[safeIdx];
+      patchTourState(tourUserId, {
+        active: true,
+        minimized: false,
+        stepIdx: safeIdx,
+      });
+      if (step && step.targetNav !== "chat") {
+        navigate(
+          step.targetNav === "exp" ? "/octop-bot/experiences" : "/octop-bot",
+        );
+      }
+    },
+    [availableTourSteps, navigate, tourUserId],
+  );
+
   const modal = canTeamTasks ? (
     <NewTaskModal
       open={newTaskOpen}
@@ -680,6 +786,10 @@ export function useChatTeamBridge({
       activeTeamId={activeTeamId}
       prefill={newTaskPrefill}
       onCreated={(res) => {
+        markTourStepDoneInStore(tourUserId, "create_task", {
+          advanceToStepId: "revise_diff",
+          steps: availableTourSteps,
+        });
         if (res.group?.group_id) {
           navigate(
             "/octop-bot/groups/" + encodeURIComponent(res.group.group_id),
@@ -692,6 +802,73 @@ export function useChatTeamBridge({
     />
   ) : null;
 
+  const tourDock =
+    active &&
+    availableTourSteps.length > 0 &&
+    (tourState.active || tourFinishOpen) ? (
+      <GuidedTourDock
+        steps={availableTourSteps}
+        placement="chat"
+        canChat
+        canTeamTasks={canTeamTasks}
+        canTeamExp={canTeamRules}
+        tourActive={tourState.active}
+        tourMinimized={tourState.minimized}
+        tourStepIdx={safeTourIdx}
+        tourCompletedIds={tourState.completed}
+        tourWelcomeOpen={false}
+        tourFinishOpen={tourFinishOpen}
+        occluded={newTaskOpen}
+        needsChatFirst={currentTourStep?.id === "define_rule" && !hasMessages}
+        onSetMinimized={(next) => {
+          patchTourState(tourUserId, { minimized: next });
+        }}
+        onSetActive={(next) => {
+          patchTourState(tourUserId, {
+            active: next,
+            minimized: next ? tourState.minimized : false,
+          });
+          if (!next) clearTourSpotlights();
+        }}
+        onSetWelcomeOpen={() => undefined}
+        onSetFinishOpen={setTourFinishOpen}
+        onStartTour={() => {
+          patchTourState(tourUserId, {
+            active: true,
+            minimized: false,
+            stepIdx: 0,
+          });
+        }}
+        onResumeTour={() => {
+          patchTourState(tourUserId, {
+            active: true,
+            minimized: false,
+            stepIdx: safeTourIdx,
+          });
+        }}
+        onGoToStep={handleTourGoToStep}
+        onFocusStepTarget={handleTourFocusTarget}
+        onOpenNewTask={() => {
+          patchTourState(tourUserId, {
+            active: true,
+            minimized: false,
+            stepIdx: 1,
+          });
+          navigate("/octop-bot");
+        }}
+        onJumpToRules={() => {
+          setTourFinishOpen(false);
+          patchTourState(tourUserId, { active: false, minimized: false });
+          if (canTeamRules) navigate("/octop-bot/experiences");
+        }}
+        onJumpToBoard={() => {
+          setTourFinishOpen(false);
+          patchTourState(tourUserId, { active: false, minimized: false });
+          if (canTeamTasks) navigate("/octop-bot");
+        }}
+      />
+    ) : null;
+
   return {
     active,
     isSelecting,
@@ -702,5 +879,6 @@ export function useChatTeamBridge({
     selectionFloatingBar,
     titleBarAction,
     modal,
+    tourDock,
   };
 }

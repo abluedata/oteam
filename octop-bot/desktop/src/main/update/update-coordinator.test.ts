@@ -1,121 +1,81 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
-import {
-  channelHeadTag,
-  manifestFromDownloadsResponse,
-  selectRelease,
-  platformAssetKey,
-  isValidAssetUrl,
-} from "./update-coordinator";
+import { isNewer } from "../supervisor/version";
+import { isValidAssetUrl, platformInstallerNames, selectRelease } from "./update-coordinator";
 
-const stable = {
-  tag: "v1.0.2",
-  releasesUrl: "https://github.com/x/releases",
-  assets: {
-    mac_arm: { name: "Octop.dmg", ext: "dmg", url: "https://download.octop.cloud/Octop-1.0.2-arm64.dmg" },
-  },
-};
-const beta = {
-  tag: "v1.0.3b1",
-  releasesUrl: "https://github.com/x/releases",
-  assets: {
-    mac_arm: { name: "Octop.dmg", ext: "dmg", url: "https://download.octop.cloud/Octop-1.0.3b1-arm64.dmg" },
-  },
-};
+const releasesUrl = "https://github.com/abluedata/oteam/releases/download";
+const mac = platformInstallerNames("darwin", "arm64", false)!;
+const win = platformInstallerNames("win32", "x64", false)!;
+const bot = platformInstallerNames("win32", "x64", true)!;
 
-test("platformAssetKey maps platform+arch", () => {
-  assert.equal(platformAssetKey("darwin", "arm64"), "mac_arm");
-  assert.equal(platformAssetKey("darwin", "x64"), "mac_intel");
-  assert.equal(platformAssetKey("win32", "arm64"), "win_arm");
-  assert.equal(platformAssetKey("win32", "x64"), "win_x64");
-  assert.equal(platformAssetKey("linux", "x64"), null);
-});
-
-test("channel head stays on stable when stableOnly and beta is higher", () => {
-  assert.equal(channelHeadTag({ client: { stable, beta } }, true), "v1.0.2");
-});
-
-test("channel head is the higher tag when stableOnly is off", () => {
-  assert.equal(channelHeadTag({ client: { stable, beta } }, false), "v1.0.3b1");
-  const release = {
-    ...stable,
-    tag: "v1.0.3",
+function release(tag_name: string, names: string[], prerelease = false) {
+  return {
+    tag_name,
+    draft: false,
+    prerelease,
+    assets: names.map((name) => ({
+      name,
+      state: "uploaded",
+      browser_download_url: `${releasesUrl}/${tag_name}/${name}`,
+    })),
   };
-  assert.equal(channelHeadTag({ client: { stable: release, beta } }, false), "v1.0.3");
+}
+
+test("current desktop selects the highest supported release on the requested channel", () => {
+  const stable = release("v1.0.2", ["Octop-desktop-darwin-arm64-1.0.2.dmg"]);
+  const beta = release("v1.0.3b9", ["Octop-desktop-darwin-arm64-1.0.3b9.dmg"]);
+  const nextBeta = release("v1.0.3b10", ["Octop-desktop-darwin-arm64-1.0.3b10.dmg"]);
+  const gitHubBeta = release("v1.0.4", ["Octop-desktop-darwin-arm64-1.0.4.dmg"], true);
+  const intelOnly = release("v1.0.5", ["Octop-desktop-darwin-amd64-1.0.5.dmg"]);
+  assert.equal(selectRelease([beta, stable, nextBeta, gitHubBeta, intelOnly], mac, true)?.tag, "v1.0.2");
+  assert.equal(selectRelease([beta, stable, nextBeta], mac, false)?.tag, "v1.0.3b10");
+  assert.equal(selectRelease([beta, stable, gitHubBeta], mac, false)?.tag, "v1.0.4");
 });
 
-test("missing channel is a failed check for the head", () => {
-  assert.throws(() => channelHeadTag({ client: {} }, true), /selected channel/);
-  assert.throws(() => channelHeadTag({ client: {} }, false), /selected channel/);
+test("the standalone bot installer and full Windows installer are selected independently", () => {
+  const tag = "v1.0.3b7";
+  const botName = "Octop-Bot-Setup-1.0.3-beta.7-x64.exe";
+  const fullName = "Octop-desktop-windows-amd64-1.0.3b7.exe";
+  const entry = release(tag, [fullName, botName, "Octop-Bot-1.0.3-beta.7-x64.zip"]);
+  const selectedBot = selectRelease([entry], bot, false);
+  assert.equal(selectedBot?.asset.name, botName);
+  assert.equal(selectRelease([entry], win, false)?.asset.name, fullName);
+  assert.equal(isNewer(selectedBot!.tag, "1.0.3-beta.7"), false);
+  assert.equal(isNewer(selectedBot!.tag, "1.0.3-beta.8"), false);
+  assert.equal(selectRelease([release(tag, [fullName])], bot, false), null);
+  assert.equal(selectRelease([release(tag, [botName])], win, false), null);
+  assert.equal(platformInstallerNames("win32", "arm64", true), null);
 });
 
-test("stableOnly ignores higher beta", () => {
-  const sel = selectRelease(
-    { client: { stable, beta } },
-    "1.0.1",
-    "mac_arm",
-    true,
-  );
-  assert.equal(sel?.tag, "v1.0.2");
+test("full desktop matches native CI and local builder architecture names", () => {
+  const armWin = platformInstallerNames("win32", "arm64", false)!;
+  const intelMac = platformInstallerNames("darwin", "x64", false)!;
+  const assets = release("v1.2.3", [
+    "Octop-desktop-win-arm64-1.2.3.exe",
+    "Octop-desktop-mac-x64-1.2.3.dmg",
+  ]);
+  assert.equal(selectRelease([assets], armWin, true)?.asset.ext, "exe");
+  assert.equal(selectRelease([assets], intelMac, true)?.asset.ext, "dmg");
+  assert.equal(platformInstallerNames("linux", "x64", false), null);
 });
 
-test("beta channel selected when stableOnly off and beta is newer", () => {
-  const sel = selectRelease(
-    { client: { stable, beta } },
-    "1.0.2",
-    "mac_arm",
-    false,
-  );
-  assert.equal(sel?.tag, "v1.0.3b1");
+test("only published Oteam installer assets are accepted", () => {
+  const name = "Octop-desktop-darwin-arm64-1.2.3.dmg";
+  const entry = release("v1.2.3", [name]);
+  const draft = { ...entry, draft: true };
+  const foreign = release("v1.2.3", [name]);
+  foreign.assets[0]!.browser_download_url = `https://github.com/other/oteam/releases/download/v1.2.3/${name}`;
+  const pending = release("v1.2.3", [name]);
+  pending.assets[0]!.state = "new";
+  assert.equal(selectRelease([draft, foreign, pending], mac, true), null);
+  assert.equal(selectRelease([], mac, true), null);
+  assert.throws(() => selectRelease({}, mac, true), /invalid Oteam Releases/i);
 });
 
-test("installed beta higher than stable never downgrades", () => {
-  const sel = selectRelease(
-    { client: { stable, beta } },
-    "1.0.3b1",
-    "mac_arm",
-    false,
-  );
-  assert.equal(sel, null);
-});
-
-test("missing platform asset yields no update", () => {
-  const sel = selectRelease({ client: { stable } }, "1.0.1", "win_x64", true);
-  assert.equal(sel, null);
-});
-
-test("downloads envelope unwraps data.client and ignores pet", () => {
-  const manifest = manifestFromDownloadsResponse({
-    success: true,
-    code: 0,
-    msg: "ok",
-    data: {
-      client: { stable, beta },
-      pet: { tag: "v0.2.0" },
-    },
-  });
-  const sel = selectRelease(manifest, "1.0.1", "mac_arm", true);
-  assert.equal(sel?.tag, "v1.0.2");
-});
-
-test("failed or incomplete downloads envelope is a check failure", () => {
-  assert.throws(
-    () => manifestFromDownloadsResponse({ success: false, data: { client: { stable } } }),
-    /failure/,
-  );
-  assert.throws(
-    () => manifestFromDownloadsResponse({ success: true, data: { pet: {} } }),
-    /data\.client/,
-  );
-  assert.throws(
-    () => selectRelease({ client: {} }, "1.0.1", "mac_arm", true),
-    /selected channel/,
-  );
-});
-
-test("non-download-host urls are rejected", () => {
-  assert.equal(isValidAssetUrl("https://download.octop.cloud/a.dmg"), true);
-  assert.equal(isValidAssetUrl("http://download.octop.cloud/a.dmg"), false);
-  assert.equal(isValidAssetUrl("https://evil.example/a.dmg"), false);
+test("installer URL validation is scoped to the Oteam release", () => {
+  assert.equal(isValidAssetUrl(`${releasesUrl}/v1.2.3/a.dmg`), true);
+  assert.equal(isValidAssetUrl(`${releasesUrl}/v1.2.3/a.dmg?url=x`), false);
+  assert.equal(isValidAssetUrl("https://github.com/other/oteam/releases/download/v1.2.3/a.dmg"), false);
+  assert.equal(isValidAssetUrl("http://github.com/abluedata/oteam/releases/download/v1.2.3/a.dmg"), false);
 });

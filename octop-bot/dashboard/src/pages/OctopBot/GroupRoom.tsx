@@ -13,6 +13,7 @@ import {
   Dropdown,
   Empty,
   Mentions,
+  Popconfirm,
   Spin,
   Tag,
 } from "antd";
@@ -20,6 +21,7 @@ import {
   ArrowUp,
   ArrowDown,
   BookOpen,
+  ChevronRight,
   Flag,
   Folder,
   Link2,
@@ -31,6 +33,7 @@ import {
 import { Link } from "react-router-dom";
 import type { MentionsRef } from "antd/es/mentions";
 import { CopyButton, QuoteButton } from "../Chat/components/MessageTextActions";
+import { dragHasFiles } from "../Chat/utils/droppedFiles";
 import { useTranslation } from "react-i18next";
 import {
   octopBotApi,
@@ -49,8 +52,12 @@ import {
   formatServerYmd,
 } from "../../utils/formatMessageTime";
 import { saveBlobAsFile } from "../../utils/saveBlobAsFile";
+import { BOT_HOME } from "../../utils/botClientRoute";
 import { useCurrentUser } from "../../hooks/useCurrentUser";
 import { roomDraft, type RoomRequest } from "./GroupRoomDraft";
+import { resolveMentions } from "./groupMentions";
+import { groupPollDelay } from "./groupRoomPolling";
+import { goalCallEstimate } from "./goalEstimate";
 import groupStyles from "./GroupRoom.module.less";
 import RoomIdentity from "./RoomIdentity";
 import directory from "./directory.module.less";
@@ -77,22 +84,38 @@ export function mergeMessages(
   return added.length ? [...previous, ...added] : previous;
 }
 
+function newRoomRequestId() {
+  return Array.from(crypto.getRandomValues(new Uint32Array(4)), (word) =>
+    word.toString(16).padStart(8, "0"),
+  ).join("");
+}
+
 function GroupRoomView({
   group,
   bots,
   title,
   onOpenList,
   onOpenSettings,
+  onNewGroup,
   onMember,
+  onTimeline,
   onPreview,
+  guide,
+  onSent,
 }: {
   group: BotGroup;
   bots: WorkspaceBot[];
   title?: React.ReactNode;
   onOpenList?: () => void;
   onOpenSettings?: () => void;
+  onNewGroup?: () => void;
   onMember?: (id: string) => void;
+  onTimeline?: (id: string, rows: GroupMessage[]) => void;
   onPreview?: (key: string, text: string) => void;
+  /** Onboarding guide shown above the composer. */
+  guide?: React.ReactNode;
+  /** A message from the composer reached the group. */
+  onSent?: () => void;
 }) {
   const { t } = useTranslation();
   const standalone = Boolean(title);
@@ -106,6 +129,7 @@ function GroupRoomView({
   const [memoryOpen, setMemoryOpen] = useState(false);
   const [filesOpen, setFilesOpen] = useState(false);
   const [referenceOpen, setReferenceOpen] = useState(false);
+  const [dragOver, setDragOver] = useState(false);
   const [error, setError] = useState("");
   const [ready, setReady] = useState(false);
   const user = useCurrentUser();
@@ -141,43 +165,147 @@ function GroupRoomView({
   useEffect(() => {
     let disposed = false;
     active.current = true;
-    let timer: ReturnType<typeof setTimeout>;
-    const load = async () => {
-      try {
-        const [newRows, newGoal, newDrafts] = await Promise.all([
-          octopBotApi.messages(group.group_id, cursor.current),
-          octopBotApi.goal(group.group_id),
-          octopBotApi.drafts(group.group_id),
-        ]);
-        if (disposed) return;
-        if (newRows.length)
-          cursor.current = newRows[newRows.length - 1].message_id;
-        setHistoryError("");
-        setRows((prev) => mergeMessages(prev, newRows));
-        setGoal(newGoal);
-        setDrafts(newDrafts);
-        setReady(true);
-      } catch (e) {
-        if (!disposed) {
-          setHistoryError(describeError(e));
-          setReady(true);
+    let quietPolls = 0;
+    let busy = false;
+    const live = () => busy || Boolean(composer.read().sending);
+    const normalDelay = () => groupPollDelay(live(), quietPolls);
+    const errors = new Map<string, string>();
+    const poll = (
+      name: string,
+      read: () => Promise<void>,
+      delay = normalDelay,
+    ) => {
+      let timer: ReturnType<typeof setTimeout>;
+      let loading = false;
+      const schedule = () => {
+        clearTimeout(timer);
+        if (!loading && !disposed && document.visibilityState !== "hidden")
+          timer = setTimeout(load, delay());
+      };
+      const load = async () => {
+        if (loading || disposed) return;
+        clearTimeout(timer);
+        loading = true;
+        try {
+          await read();
+          errors.delete(name);
+        } catch (e) {
+          errors.set(name, describeError(e));
+        } finally {
+          loading = false;
+          if (!disposed) {
+            setHistoryError(Array.from(errors.values())[0] ?? "");
+            if (name === "messages") setReady(true);
+            schedule();
+          }
         }
-      }
-      if (!disposed) timer = setTimeout(load, 2500);
+      };
+      void load();
+      return { load, schedule, stop: () => clearTimeout(timer) };
     };
-    void load();
+    const timeline = poll("messages", async () => {
+      const newRows = await octopBotApi.messages(
+        group.group_id,
+        cursor.current,
+      );
+      if (disposed) return;
+      if (newRows.length)
+        cursor.current = newRows[newRows.length - 1].message_id;
+      quietPolls = live() || newRows.length ? 0 : quietPolls + 1;
+      setRows((prev) => mergeMessages(prev, newRows));
+    });
+    const goalPoll = poll("goal", async () => {
+      const value = await octopBotApi.goal(group.group_id);
+      if (!disposed) setGoal(value);
+    });
+    const draftPoll = poll(
+      "drafts",
+      async () => {
+        const value = await octopBotApi.drafts(group.group_id);
+        if (disposed) return;
+        const wasBusy = busy;
+        busy = value.length > 0;
+        if (busy && !wasBusy) timeline.schedule();
+        if (wasBusy && !busy) void timeline.load();
+        setDrafts(value);
+      },
+      () => (live() ? 500 : normalDelay()),
+    );
+    const polls = [timeline, goalPoll, draftPoll];
+    const onVisibility = () => {
+      for (const p of polls) {
+        if (document.visibilityState === "visible") void p.load();
+        else p.stop();
+      }
+    };
+    let sending = composer.read().sending;
+    const unsubscribe = composer.subscribe(() => {
+      const next = composer.read().sending;
+      if (next && next !== sending) {
+        quietPolls = 0;
+        void timeline.load();
+        void draftPoll.load();
+      }
+      sending = next;
+    });
+    document.addEventListener("visibilitychange", onVisibility);
     return () => {
       disposed = true;
       active.current = false;
-      clearTimeout(timer);
+      polls.forEach((p) => p.stop());
+      document.removeEventListener("visibilitychange", onVisibility);
+      unsubscribe();
     };
-  }, [group.group_id, describeError, reload]);
+  }, [group.group_id, describeError, reload, composer]);
+  // The POST waits for the members to finish. Its connection can disappear
+  // after the server has already committed the user's message.
+  useEffect(() => {
+    const state = composer.read();
+    if (!state.outbox.length) return;
+    const received = new Set(
+      rows.filter((row) => row.role === "user").map((row) => row.request_id),
+    );
+    const confirmed = state.outbox.filter(
+      (item) => item.id !== state.sending && received.has(item.id),
+    );
+    if (!confirmed.length) return;
+    const restored = confirmed.some(
+      (item) =>
+        item.fromComposer &&
+        !!item.error &&
+        item.text === state.text &&
+        JSON.stringify(item.paths) === JSON.stringify(state.attachments),
+    );
+    composer.patch({
+      outbox: state.outbox.filter((item) => !confirmed.includes(item)),
+      ...(restored ? { text: "", attachments: [] } : {}),
+    });
+    if (confirmed.some((item) => item.fromComposer)) onSent?.();
+  }, [composer, rows, outbox, onSent]);
+  useEffect(() => {
+    if (ready && (rows.length || !historyError))
+      onTimeline?.(group.group_id, rows);
+  }, [group.group_id, ready, rows, historyError, onTimeline]);
   useEffect(() => {
     const added = rows.length - previousCount.current;
     previousCount.current = rows.length;
     if (follow.current && list.current)
       list.current.scrollTop = list.current.scrollHeight;
     else if (added > 0) setNewMessages((n) => n + added);
+  }, [rows, drafts]);
+  useEffect(() => {
+    const timeline = list.current;
+    if (!timeline || typeof ResizeObserver === "undefined") return;
+    const observer = new ResizeObserver(() => {
+      if (follow.current && list.current)
+        list.current.scrollTop = list.current.scrollHeight;
+    });
+    for (const item of timeline.querySelectorAll(
+      "article[data-streaming], article:last-child",
+    )) {
+      observer.observe(item);
+    }
+    return () => observer.disconnect();
   }, [rows, drafts]);
   const jumpToLatest = () => {
     follow.current = true;
@@ -215,7 +343,7 @@ function GroupRoomView({
     });
     jumpToLatest();
     try {
-      await octopBotApi.send(
+      const completed = await octopBotApi.send(
         group.group_id,
         request.text,
         request.mentions,
@@ -226,17 +354,30 @@ function GroupRoomView({
         sending: null,
         outbox: composer.read().outbox.filter((it) => it.id !== request.id),
       });
-      if (active.current) setReload((value) => value + 1);
+      if (request.fromComposer) onSent?.();
+      if (active.current) {
+        setRows((prev) => mergeMessages(prev, completed));
+        setReload((value) => value + 1);
+      }
     } catch (e) {
       const current = composer.read();
       const restore = sameDraft && !current.text && !current.attachments.length;
       composer.patch({
         sending: null,
         outbox: current.outbox.map((it) =>
-          it.id === request.id ? { ...it, error: describeError(e) } : it,
+          it.id === request.id
+            ? {
+                ...it,
+                error:
+                  e instanceof TypeError
+                    ? t("botGroupChat.unconfirmed")
+                    : describeError(e),
+              }
+            : it,
         ),
         ...(restore ? { text: request.text, attachments: request.paths } : {}),
       });
+      if (active.current) setReload((value) => value + 1);
     }
   };
   const send = () => {
@@ -259,16 +400,11 @@ function GroupRoomView({
       .split("\n")
       .filter((line) => !line.trimStart().startsWith(">"))
       .join("\n");
-    const names = Mentions.getMentions(addressedText).map((m) => m.value);
     return deliver({
-      id: Array.from(crypto.getRandomValues(new Uint32Array(4)), (word) =>
-        word.toString(16).padStart(8, "0"),
-      ).join(""),
+      id: newRoomRequestId(),
       text: message,
       paths: state.attachments,
-      mentions: members
-        .filter((b) => names.includes(b.agent_id) || names.includes(b.name))
-        .map((b) => b.agent_id),
+      mentions: resolveMentions(addressedText, members),
       fromComposer: true,
     });
   };
@@ -303,6 +439,69 @@ function GroupRoomView({
     }
     composer.patch({ uploading: null, uploadError: failures.join("\n") });
   };
+  const handleFileDrag = (event: React.DragEvent) => {
+    if (!dragHasFiles(event.dataTransfer)) return;
+    event.preventDefault();
+    event.stopPropagation();
+    const available = !sending && !uploading;
+    event.dataTransfer.dropEffect = available ? "copy" : "none";
+    setDragOver(available);
+  };
+  const handleFileDrop = (event: React.DragEvent) => {
+    const transfer = event.dataTransfer;
+    if (!dragHasFiles(transfer) && !transfer.files.length) return;
+    event.preventDefault();
+    event.stopPropagation();
+    setDragOver(false);
+    if (sending || uploading) return;
+    if (
+      Array.from(transfer.items ?? []).some(
+        (item) => item.webkitGetAsEntry?.()?.isDirectory,
+      )
+    ) {
+      composer.patch({ uploadError: t("botGroupChat.folderDrop") });
+      return;
+    }
+    if (!transfer.files.length) {
+      composer.patch({ uploadError: t("upload.emptyDrop") });
+      return;
+    }
+    void upload(Array.from(transfer.files));
+  };
+  const handlePaste = (event: React.ClipboardEvent) => {
+    if (sending || uploading) return;
+    const clipboard = event.clipboardData;
+    if (!clipboard) return;
+    const files: File[] = [];
+    if (clipboard.files && clipboard.files.length > 0) {
+      files.push(...Array.from(clipboard.files));
+    } else if (clipboard.items) {
+      for (const item of Array.from(clipboard.items)) {
+        if (item.kind === "file") {
+          const file = item.getAsFile();
+          if (file) files.push(file);
+        }
+      }
+    }
+    if (!files.length) return;
+    event.preventDefault();
+    void upload(files);
+  };
+  const mentionTokenFor = (bot: WorkspaceBot) =>
+    members.some(
+      (other) => other.agent_id !== bot.agent_id && other.name === bot.name,
+    )
+      ? bot.agent_id
+      : bot.name;
+  const insertMemberMention = (bot: WorkspaceBot) => {
+    const token = "@" + mentionTokenFor(bot) + " ";
+    const current = composer.read().text;
+    const next = current
+      ? current + (/\s$/.test(current) ? "" : " ") + token
+      : token;
+    setText(next);
+    input.current?.focus();
+  };
   const inputs = new Map(
     rows
       .filter((row) => row.role === "user")
@@ -317,6 +516,57 @@ function GroupRoomView({
       mentions: [errorRow.agent_id],
       fromComposer: false,
     });
+  };
+  const [continuing, setContinuing] = useState(false);
+  const [goalBusy, setGoalBusy] = useState(false);
+  const decideRevision = async (accept: boolean) => {
+    setGoalBusy(true);
+    try {
+      const saved = await octopBotApi.decideRevision(group.group_id, accept);
+      if (active.current) setGoal(saved);
+    } catch (e) {
+      if (active.current) setError(describeError(e));
+    } finally {
+      if (active.current) setGoalBusy(false);
+    }
+  };
+  const setGoalStatus = async (status: GroupGoal["status"]) => {
+    if (!goal) return;
+    setGoalBusy(true);
+    try {
+      const saved = await octopBotApi.saveGoal(group.group_id, {
+        ...goal,
+        status,
+      });
+      if (active.current) setGoal(saved);
+    } catch (e) {
+      if (active.current) setError(describeError(e));
+    } finally {
+      if (active.current) setGoalBusy(false);
+    }
+  };
+  const [stopping, setStopping] = useState(false);
+  const resume = async () => {
+    setContinuing(true);
+    try {
+      const done = await octopBotApi.continueRoom(group.group_id);
+      if (active.current) setRows((prev) => mergeMessages(prev, done));
+    } catch (e) {
+      if (active.current) setError(describeError(e));
+    } finally {
+      if (active.current) setContinuing(false);
+    }
+  };
+  const stopAll = async () => {
+    setStopping(true);
+    try {
+      await octopBotApi.stopRoom(group.group_id);
+      setReload((n) => n + 1);
+    } catch (e) {
+      if (active.current) setError(describeError(e));
+    } finally {
+      if (active.current) setStopping(false);
+    }
   };
   const fileName = (path: string) => path.split("/").pop() || path;
   const download = async (path: string) => {
@@ -352,6 +602,12 @@ function GroupRoomView({
       <GroupCharacter members={members} size={62} />
       <h2>{group.name}</h2>
       <small>{t("octopBot.memberCount", { count: members.length })}</small>
+      <p>{t("botDirectory.groupHistoryHelp")}</p>
+      {onNewGroup && (
+        <Button icon={<Plus size={15} />} onClick={onNewGroup}>
+          {t("botDirectory.newGroupWithMembers")}
+        </Button>
+      )}
       <div className={directory.infoSection}>
         <h3>{t("octopBot.members")}</h3>
         {members.map((bot) => (
@@ -365,6 +621,7 @@ function GroupRoomView({
             {bot.agent_id === group.admin_id && (
               <small>{t("octopBot.admin")}</small>
             )}
+            <ChevronRight size={14} className={groupStyles.memberArrow} />
           </button>
         ))}
       </div>
@@ -411,7 +668,7 @@ function GroupRoomView({
                 <Tag>{t("octopBot." + goal.status)}</Tag>
                 <span className={styles.muted}>
                   {
-                    goal.stages.filter((stage) => stage.status === "done")
+                    goal.stages.filter((stage) => stage.status === "passed")
                       .length
                   }
                   /{goal.stages.length}
@@ -439,6 +696,8 @@ function GroupRoomView({
         <div className={groupStyles.timelineArea}>
           <div
             className={standalone ? directory.timeline : styles.timeline}
+            role="region"
+            aria-label={group.name}
             ref={list}
             onScroll={(e) => {
               const el = e.currentTarget;
@@ -451,11 +710,43 @@ function GroupRoomView({
             {!ready ? (
               <Spin />
             ) : (
-              !rows.length && (
+              // A failed first load is not an empty room: the retry alert explains it.
+              !rows.length &&
+              !historyError && (
                 <Empty
-                  image={Empty.PRESENTED_IMAGE_SIMPLE}
+                  className={styles.illustratedEmpty}
+                  image={<GroupCharacter members={members} size={56} />}
                   description={t("octopBot.groupWelcome")}
-                />
+                >
+                  {members.length > 0 && (
+                    <div className={groupStyles.quickStart}>
+                      <small>{t("botGroupChat.quickMentionHint")}</small>
+                      <div className={groupStyles.quickChips}>
+                        {members.map((bot) => (
+                          <button
+                            key={bot.agent_id}
+                            type="button"
+                            className={groupStyles.quickChip}
+                            onClick={() => insertMemberMention(bot)}
+                          >
+                            <BotCharacter bot={bot} size={20} badges={false} />
+                            <span>@{bot.name}</span>
+                          </button>
+                        ))}
+                        {!goal && (
+                          <button
+                            type="button"
+                            className={groupStyles.quickChip}
+                            onClick={() => setGoalOpen(true)}
+                          >
+                            <Flag size={14} aria-hidden />
+                            <span>{t("octopBot.setGoal")}</span>
+                          </button>
+                        )}
+                      </div>
+                    </div>
+                  )}
+                </Empty>
               )
             )}
             {rows.map((row, index) => {
@@ -486,6 +777,31 @@ function GroupRoomView({
                       rows[index - 1].created_at * 1000,
                       timezone,
                     ));
+              if (row.role === "event")
+                return (
+                  <div
+                    key={row.message_id}
+                    role="status"
+                    className={groupStyles.eventLine}
+                  >
+                    <span>{row.text}</span>
+                    {(row.event === "limit" || row.event === "no_progress") &&
+                      index === rows.length - 1 && (
+                        <Button
+                          size="small"
+                          type="primary"
+                          loading={continuing}
+                          disabled={Boolean(sending || uploading)}
+                          onClick={() => void resume()}
+                        >
+                          {t("botGroupChat.continue")}
+                        </Button>
+                      )}
+                  </div>
+                );
+              const handedBy = row.reply_to
+                ? bots.find((bot) => bot.agent_id === row.reply_to?.from_agent)
+                : undefined;
               return (
                 <Fragment key={row.message_id}>
                   {date && (
@@ -500,7 +816,9 @@ function GroupRoomView({
                     newMessages > 0 &&
                     index === rows.length - newMessages && (
                       <div className={conversation.date}>
-                        {t("botGroupChat.newMessages", { count: newMessages })}
+                        {t("botGroupChat.newMessages", {
+                          count: newMessages,
+                        })}
                       </div>
                     )}
                   <article
@@ -546,6 +864,18 @@ function GroupRoomView({
                               {t("octopBot.admin")}
                             </small>
                           )
+                        )}
+                        {row.reply_to && (
+                          <small
+                            className={groupStyles.replyTo}
+                            title={row.reply_to.task}
+                          >
+                            {t("botGroupChat.replyTo", {
+                              name:
+                                handedBy?.name ?? row.reply_to.from_agent ?? "",
+                              task: row.reply_to.task,
+                            })}
+                          </small>
                         )}
                         <small>
                           {standalone
@@ -603,7 +933,8 @@ function GroupRoomView({
                         {row.thread_id && row.agent_id && (
                           <Link
                             to={
-                              "/chat/" +
+                              BOT_HOME +
+                              "/bots/" +
                               encodeURIComponent(row.agent_id) +
                               "/" +
                               encodeURIComponent(row.thread_id)
@@ -615,6 +946,8 @@ function GroupRoomView({
                         {row.attachment_paths?.map((path) => (
                           <Button
                             key={path}
+                            className={groupStyles.fileLink}
+                            title={fileName(path)}
                             type="link"
                             icon={<Paperclip size={14} />}
                             onClick={() => void download(path)}
@@ -648,6 +981,7 @@ function GroupRoomView({
                     key={draft.request_id + ":" + draft.agent_id}
                     className={standalone ? directory.message : styles.message}
                     data-role="assistant"
+                    data-streaming=""
                     style={
                       standalone && speaker
                         ? colorStyle(appearanceOf(speaker).color)
@@ -687,7 +1021,11 @@ function GroupRoomView({
                             : directory.transparent
                         }
                       >
-                        <LazyMarkdown content={draft.text} isStreaming />
+                        {draft.text.trim() ? (
+                          <LazyMarkdown content={draft.text} isStreaming />
+                        ) : (
+                          <Spin size="small" />
+                        )}
                       </div>
                     </div>
                   </article>
@@ -707,13 +1045,175 @@ function GroupRoomView({
             </Button>
           )}
         </div>
+        {drafts.length > 0 && (
+          <div className={groupStyles.stopBar}>
+            <Button
+              size="small"
+              danger
+              loading={stopping}
+              title={t("botGroupChat.stopAllHint")}
+              onClick={() => void stopAll()}
+            >
+              {t("botGroupChat.stopAll")}
+            </Button>
+          </div>
+        )}
+        {standalone &&
+          goal &&
+          goal.status !== "done" &&
+          goal.status !== "stopped" && (
+            <div className={groupStyles.goalBar}>
+              <button type="button" onClick={() => setGoalOpen(true)}>
+                <Flag size={15} aria-hidden />
+                <span>{goal.title}</span>
+                <small>
+                  {goal.status === "draft"
+                    ? t("octopBot.draft")
+                    : t("botGroupChat.goalProgress", {
+                        done: goal.stages.filter((s) => s.status === "passed")
+                          .length,
+                        total: goal.stages.length,
+                      })}
+                </small>
+                {goal.status !== "draft" && goal.stages.length > 0 && (
+                  <span className={groupStyles.goalTrack} aria-hidden="true">
+                    <span
+                      className={groupStyles.goalFill}
+                      style={{
+                        width: `${Math.round(
+                          (goal.stages.filter((s) => s.status === "passed")
+                            .length /
+                            goal.stages.length) *
+                            100,
+                        )}%`,
+                      }}
+                    />
+                  </span>
+                )}
+              </button>
+              {goal.revision && (
+                <>
+                  <small title={goal.revision.reason}>
+                    {t("botGoal.revisionPending", {
+                      reason: goal.revision.reason,
+                    })}
+                  </small>
+                  <Button
+                    size="small"
+                    type="primary"
+                    loading={goalBusy}
+                    onClick={() => void decideRevision(true)}
+                  >
+                    {t("botGoal.acceptRevision")}
+                  </Button>
+                  <Button
+                    size="small"
+                    loading={goalBusy}
+                    onClick={() => void decideRevision(false)}
+                  >
+                    {t("botGoal.rejectRevision")}
+                  </Button>
+                </>
+              )}
+              {goal.status === "draft" &&
+                goal.criteria.trim() &&
+                goal.stages.length > 0 && (
+                  <>
+                    <small>
+                      {t("botGoal.estimate", { count: goalCallEstimate(goal) })}
+                    </small>
+                    <Button
+                      size="small"
+                      type="primary"
+                      disabled={Boolean(sending || uploading || drafts.length)}
+                      onClick={() =>
+                        void deliver({
+                          id: newRoomRequestId(),
+                          text: t("botGroupChat.activateCommand"),
+                          mentions: [],
+                          paths: [],
+                          fromComposer: false,
+                        })
+                      }
+                    >
+                      {t("botGroupChat.activateGoal")}
+                    </Button>
+                  </>
+                )}
+              {goal.status === "active" && (
+                <>
+                  <Button
+                    size="small"
+                    disabled={Boolean(sending || uploading || drafts.length)}
+                    onClick={() =>
+                      void deliver({
+                        id: newRoomRequestId(),
+                        text: t("botGroupChat.resumeCommand"),
+                        mentions: [],
+                        paths: [],
+                        fromComposer: false,
+                      })
+                    }
+                  >
+                    {t("botGroupChat.resumeGoal")}
+                  </Button>
+                  <Button
+                    size="small"
+                    loading={goalBusy}
+                    onClick={() => void setGoalStatus("paused")}
+                  >
+                    {t("botGoal.pause")}
+                  </Button>
+                </>
+              )}
+              {(goal.status === "paused" || goal.status === "waiting_user") &&
+                !goal.revision && (
+                  <Button
+                    size="small"
+                    type="primary"
+                    loading={goalBusy}
+                    onClick={() => void setGoalStatus("active")}
+                  >
+                    {t("botGoal.resume")}
+                  </Button>
+                )}
+              {goal.status !== "draft" && (
+                <Popconfirm
+                  title={t("botGoal.stopConfirm")}
+                  okText={t("botGoal.stop")}
+                  cancelText={t("common.cancel")}
+                  onConfirm={() => void setGoalStatus("stopped")}
+                >
+                  <Button size="small" danger loading={goalBusy}>
+                    {t("botGoal.stop")}
+                  </Button>
+                </Popconfirm>
+              )}
+            </div>
+          )}
+        {guide}
         <div
-          className={
+          className={[
             standalone
               ? [directory.compose, conversation.composerShell].join(" ")
-              : styles.compose
-          }
+              : styles.compose,
+            dragOver ? groupStyles.dropActive : "",
+          ].join(" ")}
+          onDragEnter={handleFileDrag}
+          onDragOver={handleFileDrag}
+          onDragLeave={(event) => {
+            const next = event.relatedTarget;
+            if (!(next instanceof Node && event.currentTarget.contains(next)))
+              setDragOver(false);
+          }}
+          onDrop={handleFileDrop}
+          onPaste={handlePaste}
         >
+          {dragOver && (
+            <span className={groupStyles.dropHint} role="status">
+              {t("botGroupChat.dropFiles")}
+            </span>
+          )}
           {standalone && (
             <Dropdown
               trigger={["click"]}
@@ -859,13 +1359,16 @@ function GroupRoomView({
             autoSize={{ minRows: standalone ? 1 : 2, maxRows: 6 }}
             options={members.map((bot) => ({
               key: bot.agent_id,
-              value: members.some(
-                (other) =>
-                  other.agent_id !== bot.agent_id && other.name === bot.name,
-              )
-                ? bot.agent_id
-                : bot.name,
-              label: bot.name,
+              value: mentionTokenFor(bot),
+              label: (
+                <span className={groupStyles.mentionOption}>
+                  <BotCharacter bot={bot} size={20} badges={false} />
+                  <span>{bot.name}</span>
+                  {bot.agent_id === group.admin_id && (
+                    <small>{t("octopBot.admin")}</small>
+                  )}
+                </span>
+              ),
             }))}
             onPressEnter={(event) => {
               if (
@@ -931,7 +1434,11 @@ function GroupRoomView({
               (!text.trim() && !attachments.length)
             }
             icon={<ArrowUp size={16} />}
-            onClick={() => void send()}
+            onClick={() => {
+              // Keep typing flow: the button disables itself once the draft clears.
+              input.current?.focus();
+              void send();
+            }}
           >
             {!standalone && t("octopBot.send")}
           </Button>
@@ -993,7 +1500,17 @@ function GroupRoomView({
             {info}
           </Drawer>
         ) : (
-          <aside className={directory.infoPanel}>{info}</aside>
+          <aside
+            className={directory.infoPanel}
+            onKeyDown={(event) => {
+              if (event.key === "Escape" && !event.defaultPrevented) {
+                event.stopPropagation();
+                setDetails(false);
+              }
+            }}
+          >
+            {info}
+          </aside>
         ))}
     </div>
   );

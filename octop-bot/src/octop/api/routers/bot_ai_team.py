@@ -23,12 +23,15 @@ from octop.infra.bot_groups.ai_team_domain import (
     approve_deliverable_version_async,
     archive_task,
     attach_citation_to_group,
+    bind_task_code_source_async,
     change_task_execution,
     confirm_project_requirement,
+    create_code_source,
     create_deliverable_version,
     create_human_request,
     create_task_and_run_pipeline_async,
     create_team_experience,
+    delete_code_source,
     delete_task,
     disable_experience,
     extract_task_attachment_text,
@@ -38,6 +41,7 @@ from octop.infra.bot_groups.ai_team_domain import (
     get_workspace_bundle,
     has_task_access,
     list_available_roles,
+    list_code_sources,
     list_demo_users,
     list_my_teams,
     list_team_experiences,
@@ -48,6 +52,7 @@ from octop.infra.bot_groups.ai_team_domain import (
     manage_task_collaborator,
     pause_task_pipeline_async,
     post_task_message_async,
+    probe_code_source_async,
     promote_my_ai_rule,
     publish_experience,
     reject_deliverable_version_async,
@@ -62,13 +67,20 @@ from octop.infra.bot_groups.ai_team_domain import (
     sync_task_requirement_async,
     task_event_hub,
     test_llm_connection,
+    update_code_source,
     update_or_revoke_requirement,
     update_task_settings,
     update_team_member_duties,
 )
 from octop.infra.errors import ErrorCode, OctopError
+from octop.infra.git.binary import resolve_git_binary
 from octop.infra.users.identity import User
 from octop.infra.users.permissions import user_has_permission
+from octop.infra.users.resource_policy import (
+    POLICY_WORKSPACE_ROOT_DIR,
+    effective_workspace_root_dir,
+)
+from octop.infra.utils.host_dirs import running_in_container
 from octop.infra.utils.locale import Locale, normalize_locale, resolve_request_locale
 
 router = APIRouter(prefix="/ai-team", tags=["octop-bot-ai-team"])
@@ -90,6 +102,44 @@ class CreateTaskInput(BaseModel):
     approver_user_id: int | None = Field(default=None, ge=1)
     team_id: str | None = Field(default=None, max_length=120)
     member_agent_ids: list[str] | None = Field(default=None, max_length=16)
+    code_source_id: str | None = Field(default=None, max_length=120)
+    code_branch: str = Field(default="", max_length=160)
+    code_subdirectory: str = Field(default="", max_length=240)
+
+
+class CodeSourceCreateInput(BaseModel):
+    name: str = Field(default="", max_length=80)
+    source_type: Literal["git", "local_dir", "server_dir"] = "git"
+    location: str = Field(min_length=1, max_length=500)
+    default_branch: str = Field(default="", max_length=160)
+    subdirectory: str = Field(default="", max_length=240)
+    credential: str = Field(default="", max_length=500)
+    project_id: str = Field(default="default", max_length=120)
+    team_id: str | None = Field(default=None, max_length=120)
+
+
+class CodeSourceUpdateInput(BaseModel):
+    name: str | None = Field(default=None, max_length=80)
+    location: str | None = Field(default=None, max_length=500)
+    default_branch: str | None = Field(default=None, max_length=160)
+    subdirectory: str | None = Field(default=None, max_length=240)
+    credential: str | None = Field(default=None, max_length=500)
+    clear_credential: bool = False
+    project_id: str | None = Field(default=None, max_length=120)
+
+
+class CodeSourceProbeInput(BaseModel):
+    source_id: str | None = Field(default=None, max_length=120)
+    source_type: Literal["git", "local_dir", "server_dir"] = "git"
+    location: str = Field(default="", max_length=500)
+    subdirectory: str = Field(default="", max_length=240)
+    credential: str = Field(default="", max_length=500)
+
+
+class TaskCodeBindingInput(BaseModel):
+    code_source_id: str | None = Field(default=None, max_length=120)
+    code_branch: str = Field(default="", max_length=160)
+    code_subdirectory: str = Field(default="", max_length=240)
 
 
 class TaskSettingsPatchInput(BaseModel):
@@ -250,6 +300,7 @@ def _crop_overview_for_user(bundle: dict[str, Any], user: User) -> dict[str, Any
         bundle["task_conflicts"] = []
         bundle["human_requests"] = []
         bundle["available_roles"] = []
+        bundle["code_sources"] = []
     if not can_exp and not can_tasks:
         bundle["team_experiences"] = []
     return bundle
@@ -534,6 +585,9 @@ async def create_task(
             approver_user_id=body.approver_user_id,
             team_id=body.team_id,
             member_agent_ids=body.member_agent_ids,
+            code_source_id=body.code_source_id,
+            code_branch=body.code_branch,
+            code_subdirectory=body.code_subdirectory,
             runtime=getattr(server, "app_runtime", None),
             caller_user=user,
         )
@@ -1145,3 +1199,155 @@ async def rollback_task_execution(
     server: Any = Depends(get_server),
 ) -> dict[str, Any]:
     return await _task_execution(group_id, "rollback", user, server)
+
+
+def _allowed_workspace_root(server: Any, user: User) -> str | None:
+    policy_repo = getattr(getattr(server, "services", None), "user_policy_repo", None)
+    if policy_repo is None:
+        return None
+    return effective_workspace_root_dir(policy_repo.get(user.id, POLICY_WORKSPACE_ROOT_DIR))
+
+
+def _configured_git_binary(server: Any) -> str | None:
+    cfg = getattr(server, "config", None)
+    val = getattr(cfg, "git_binary", "") if cfg is not None else ""
+    return str(val or "").strip() or None
+
+
+@router.get("/code-sources", summary="List team code projects and runtime capabilities")
+async def get_code_sources(
+    team_id: str | None = Query(default=None),
+    user: User = Depends(require_permission("octop_bot")),
+    server: Any = Depends(get_server),
+) -> dict[str, Any]:
+    is_admin = bool(getattr(user, "is_admin", False) or getattr(user, "role", "") == "admin")
+    items = list_code_sources(
+        server.services.db,
+        user.id,
+        team_id=team_id,
+        is_admin=is_admin,
+    )
+    git_bin = await asyncio.to_thread(resolve_git_binary, _configured_git_binary(server))
+    in_container = running_in_container()
+    return {
+        "items": items,
+        "capabilities": {
+            "is_admin": is_admin,
+            "in_container": in_container,
+            "git_available": git_bin is not None,
+            "can_browse_server_dir": is_admin,
+            "workspace_root_dir": _allowed_workspace_root(server, user),
+        },
+    }
+
+
+@router.post("/code-sources", summary="Register a reusable team code project")
+def post_code_source(
+    body: CodeSourceCreateInput,
+    user: User = Depends(require_permission("octop_bot")),
+    server: Any = Depends(get_server),
+) -> dict[str, Any]:
+    is_admin = bool(getattr(user, "is_admin", False) or getattr(user, "role", "") == "admin")
+    try:
+        return create_code_source(
+            server.services.db,
+            user.id,
+            name=body.name,
+            source_type=body.source_type,
+            location=body.location,
+            default_branch=body.default_branch,
+            subdirectory=body.subdirectory,
+            credential=body.credential,
+            project_id=body.project_id,
+            team_id=body.team_id,
+            is_admin=is_admin,
+            allowed_root=_allowed_workspace_root(server, user),
+        )
+    except ValueError as exc:
+        raise _bad_request(exc) from exc
+
+
+@router.patch("/code-sources/{source_id}", summary="Update a registered team code project")
+def patch_code_source(
+    source_id: str,
+    body: CodeSourceUpdateInput,
+    user: User = Depends(require_permission("octop_bot")),
+    server: Any = Depends(get_server),
+) -> dict[str, Any]:
+    is_admin = bool(getattr(user, "is_admin", False) or getattr(user, "role", "") == "admin")
+    try:
+        return update_code_source(
+            server.services.db,
+            user.id,
+            source_id,
+            name=body.name,
+            location=body.location,
+            default_branch=body.default_branch,
+            subdirectory=body.subdirectory,
+            credential=body.credential,
+            clear_credential=body.clear_credential,
+            project_id=body.project_id,
+            is_admin=is_admin,
+            allowed_root=_allowed_workspace_root(server, user),
+        )
+    except ValueError as exc:
+        raise _bad_request(exc) from exc
+
+
+@router.delete("/code-sources/{source_id}", summary="Delete a registered team code project")
+def remove_code_source(
+    source_id: str,
+    user: User = Depends(require_permission("octop_bot")),
+    server: Any = Depends(get_server),
+) -> dict[str, Any]:
+    is_admin = bool(getattr(user, "is_admin", False) or getattr(user, "role", "") == "admin")
+    return delete_code_source(
+        server.services.db,
+        user.id,
+        source_id,
+        is_admin=is_admin,
+    )
+
+
+@router.post("/code-sources/probe", summary="Test a Git repository or directory and list branches")
+async def probe_code_source(
+    body: CodeSourceProbeInput,
+    user: User = Depends(require_permission("octop_bot")),
+    server: Any = Depends(get_server),
+) -> dict[str, Any]:
+    is_admin = bool(getattr(user, "is_admin", False) or getattr(user, "role", "") == "admin")
+    try:
+        return await probe_code_source_async(
+            server.services.db,
+            user.id,
+            source_id=body.source_id,
+            source_type=body.source_type,
+            location=body.location,
+            subdirectory=body.subdirectory,
+            credential=body.credential,
+            is_admin=is_admin,
+            allowed_root=_allowed_workspace_root(server, user),
+            configured_git=_configured_git_binary(server),
+        )
+    except ValueError as exc:
+        raise _bad_request(exc) from exc
+
+
+@router.put("/tasks/{group_id}/code-source", summary="Bind, switch, or clear a task's code project")
+async def put_task_code_source(
+    group_id: str,
+    body: TaskCodeBindingInput,
+    user: User = Depends(require_permission("octop_bot")),
+    server: Any = Depends(get_server),
+) -> dict[str, Any]:
+    try:
+        return await bind_task_code_source_async(
+            server.services.db,
+            caller_user_id=user.id,
+            group_id=group_id,
+            code_source_id=body.code_source_id,
+            code_branch=body.code_branch,
+            code_subdirectory=body.code_subdirectory,
+        )
+    except ValueError as exc:
+        raise _bad_request(exc) from exc

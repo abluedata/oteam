@@ -15,6 +15,7 @@ except ImportError:  # pragma: no cover
     class ModelPermissionDeniedError(Exception):  # type: ignore[no-redef]
         pass
 
+
 from octop.i18n.loader import lookup, tr
 from octop.infra.utils.locale import Locale
 

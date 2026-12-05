@@ -1,0 +1,409 @@
+.pickerChip {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  max-width: 100%;
+  min-height: 28px;
+  padding: 0 9px;
+  border-radius: 8px;
+  border: 1px solid var(--fn-border-primary, #d9d9d9);
+  background: var(--fn-bg-primary, #ffffff);
+  color: var(--fn-text-secondary, #475569);
+  font-size: 12px;
+  font-weight: 500;
+  cursor: pointer;
+  transition:
+    background-color 140ms ease,
+    border-color 140ms ease,
+    color 140ms ease;
+
+  &:hover:not(:disabled) {
+    background: var(--fn-sidebar-item-hover, #f5f5f5);
+    border-color: var(--fn-color-brand-border, rgba(79, 70, 229, 0.36));
+    color: var(--fn-text-primary, #0f172a);
+  }
+
+  &:disabled {
+    opacity: 0.6;
+    cursor: not-allowed;
+  }
+}
+
+.pickerChipActive {
+  border-color: var(--fn-color-brand-border, rgba(79, 70, 229, 0.34));
+  background: var(--fn-color-brand-bg, rgba(79, 70, 229, 0.08));
+  color: var(--fn-color-brand, #4f46e5);
+  font-weight: 600;
+}
+
+.pickerChipLabel {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  max-width: 170px;
+}
+
+.pickerChipBranch {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  padding: 1px 6px;
+  border-radius: 999px;
+  background: color-mix(
+    in srgb,
+    var(--fn-color-brand, #4f46e5) 14%,
+    transparent
+  );
+  color: var(--fn-color-brand, #4f46e5);
+  font-size: 11px;
+  font-weight: 600;
+  max-width: 110px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.pickerChipClear {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 16px;
+  height: 16px;
+  border-radius: 999px;
+  border: none;
+  background: transparent;
+  color: inherit;
+  opacity: 0.72;
+  padding: 0;
+  cursor: pointer;
+
+  &:hover {
+    opacity: 1;
+    background: color-mix(in srgb, currentColor 14%, transparent);
+  }
+}
+
+.popoverBody {
+  width: 340px;
+  max-width: calc(100vw - 32px);
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.popoverHead {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.popoverTitle {
+  font-size: 13px;
+  font-weight: 700;
+  color: var(--fn-text-primary, #0f172a);
+}
+
+.selectedControls {
+  padding: 9px 10px;
+  border-radius: 10px;
+  border: 1px solid var(--fn-color-brand-border, rgba(79, 70, 229, 0.24));
+  background: var(--fn-color-brand-bg, rgba(79, 70, 229, 0.05));
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+}
+
+.selectedControlsTop {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--fn-text-primary, #0f172a);
+}
+
+.selectedGrid {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 6px;
+}
+
+.fieldMiniLabel {
+  font-size: 11px;
+  color: var(--fn-text-tertiary, #64748b);
+  margin-bottom: 3px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 4px;
+}
+
+.sectionLabel {
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--fn-text-tertiary, #64748b);
+  padding: 0 2px;
+}
+
+.sourceList {
+  max-height: 230px;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.sourceRow {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 9px;
+  border-radius: 9px;
+  border: 1px solid transparent;
+  background: transparent;
+  text-align: left;
+  cursor: pointer;
+  color: var(--fn-text-primary, #0f172a);
+  transition:
+    background-color 120ms ease,
+    border-color 120ms ease;
+
+  &:hover {
+    background: var(--fn-sidebar-item-hover, #f5f5f5);
+  }
+}
+
+.sourceRowActive {
+  background: var(--fn-color-brand-bg, rgba(79, 70, 229, 0.08));
+  border-color: var(--fn-color-brand-border, rgba(79, 70, 229, 0.28));
+}
+
+.sourceIcon {
+  width: 28px;
+  height: 28px;
+  border-radius: 8px;
+  flex-shrink: 0;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  background: var(--fn-bg-secondary, #f1f5f9);
+  color: var(--fn-color-brand, #4f46e5);
+}
+
+.sourceMeta {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.sourceTitleLine {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  min-width: 0;
+}
+
+.sourceName {
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--fn-text-primary, #0f172a);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.sourceKindPill {
+  font-size: 10.5px;
+  padding: 0 5px;
+  line-height: 17px;
+  border-radius: 999px;
+  border: 1px solid var(--fn-border-primary, #e5e7eb);
+  color: var(--fn-text-secondary, #475569);
+  background: var(--fn-bg-primary, #ffffff);
+  flex-shrink: 0;
+}
+
+.sourceSubLine {
+  font-size: 11px;
+  color: var(--fn-text-tertiary, #64748b);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.rowEditBtn {
+  width: 24px;
+  height: 24px;
+  border-radius: 6px;
+  border: none;
+  background: transparent;
+  color: var(--fn-text-tertiary, #64748b);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  flex-shrink: 0;
+
+  &:hover {
+    background: var(--fn-bg-secondary, #e2e8f0);
+    color: var(--fn-text-primary, #0f172a);
+  }
+}
+
+.emptyHint {
+  padding: 12px 10px;
+  border-radius: 9px;
+  border: 1px dashed var(--fn-border-primary, #d9d9d9);
+  font-size: 12px;
+  line-height: 1.5;
+  color: var(--fn-text-secondary, #475569);
+  text-align: center;
+}
+
+.popoverFoot {
+  padding-top: 8px;
+  border-top: 1px solid var(--fn-border-secondary, #f1f5f9);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.codeHintBanner {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 7px 10px;
+  border-radius: 9px;
+  border: 1px solid
+    color-mix(in srgb, var(--fn-color-brand, #4f46e5) 22%, transparent);
+  background: var(--fn-color-brand-bg, rgba(79, 70, 229, 0.05));
+  font-size: 12px;
+  color: var(--fn-text-secondary, #475569);
+  flex-wrap: wrap;
+}
+
+.typeGrid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(112px, 1fr));
+  gap: 8px;
+}
+
+.typeCard {
+  padding: 10px 10px;
+  border-radius: 10px;
+  border: 1px solid var(--fn-border-primary, #d9d9d9);
+  background: var(--fn-bg-primary, #ffffff);
+  color: var(--fn-text-primary, #0f172a);
+  cursor: pointer;
+  text-align: left;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  transition:
+    border-color 140ms ease,
+    background-color 140ms ease;
+
+  &:hover {
+    border-color: var(--fn-color-brand-border, rgba(79, 70, 229, 0.4));
+  }
+}
+
+.typeCardActive {
+  border-color: var(--fn-color-brand, #4f46e5);
+  background: var(--fn-color-brand-bg, rgba(79, 70, 229, 0.08));
+}
+
+.typeCardTitle {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 12.5px;
+  font-weight: 600;
+}
+
+.typeCardDesc {
+  font-size: 11px;
+  line-height: 1.4;
+  color: var(--fn-text-tertiary, #64748b);
+}
+
+.probeBox {
+  padding: 10px 12px;
+  border-radius: 10px;
+  font-size: 12px;
+  line-height: 1.5;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.probeOk {
+  background: var(--fn-bg-success-light, #ecfdf5);
+  border: 1px solid
+    color-mix(in srgb, var(--fn-color-success, #059669) 28%, transparent);
+  color: var(--fn-text-primary, #0f172a);
+}
+
+.probeErr {
+  background: var(--fn-bg-danger-light, #fef2f2);
+  border: 1px solid
+    color-mix(in srgb, var(--fn-color-danger, #ef4444) 28%, transparent);
+  color: var(--fn-text-primary, #0f172a);
+}
+
+.topEntries {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  margin-top: 2px;
+}
+
+.entryPill {
+  font-size: 11px;
+  padding: 1px 6px;
+  border-radius: 6px;
+  background: var(--fn-bg-primary, #ffffff);
+  border: 1px solid var(--fn-border-primary, #e5e7eb);
+  color: var(--fn-text-secondary, #475569);
+}
+
+.drawerFooter {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  width: 100%;
+}
+
+.boardCodeChip {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  max-width: 180px;
+  padding: 1px 7px;
+  border-radius: 999px;
+  font-size: 11px;
+  font-weight: 500;
+  background: var(--fn-color-brand-bg, rgba(79, 70, 229, 0.08));
+  color: var(--fn-color-brand, #4f46e5);
+  border: 1px solid var(--fn-color-brand-border, rgba(79, 70, 229, 0.22));
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+@media (max-width: 640px) {
+  .selectedGrid {
+    grid-template-columns: 1fr;
+  }
+  .pickerChipLabel {
+    max-width: 120px;
+  }
+}

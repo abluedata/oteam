@@ -4,7 +4,6 @@ import { App, Collapse, Switch } from "antd";
 import {
   BookOpen,
   CheckCircle,
-  Info,
   RefreshCw,
   XCircle,
   AlertTriangle,
@@ -13,6 +12,7 @@ import {
 } from "lucide-react";
 import cx from "classnames";
 import {
+  OTEAM_RELEASES_URL,
   updateApi,
   UpdateStatus,
   UpgradeProgress,
@@ -30,33 +30,20 @@ import styles from "./UpdateConfig.module.less";
 
 /** Shell snippets shown in the manual upgrade guide (commands are locale-agnostic). */
 const UPGRADE_GUIDE_CODE = {
-  installerUnix: `curl -fsSL https://download.octop.cloud/octop/scripts/install.sh | bash`,
-  installerWin: `irm https://download.octop.cloud/octop/scripts/install.ps1 | iex`,
   cli: `octop update
 # or non-interactive:
 octop update --yes
 # pre-release (beta) requires --allow-prerelease:
 # octop update --allow-prerelease --yes`,
-  pip: `pip install -U octop
-# optional extras, e.g. browser automation:
-# pip install -U "octop[browser]"`,
-  source: `cd Octop
-git pull
-make build-frontend
-# or: cd dashboard && npm ci && npm run build && cd ..
-pip install -e .
-# with dev deps: make install  /  pip install -e ".[dev]"`,
-  docker: `# Compose (from repo root; rebuild + recreate)
-docker compose -f docker/docker-compose.yml up -d --build
-
-# or rebuild the image then run with a persistent data volume
-bash docker/docker_build.sh
-docker run -d \\
-  --name octop \\
-  -p 8088:8088 \\
-  -v octop-data:/data/.octop \\
-  -e HOME=/data \\
-  octop:latest`,
+  source: `git pull
+cd octop-bot/dashboard
+npm ci
+npm run build
+cd ..
+uv sync`,
+  docker: `git pull
+cd octop-bot
+docker compose -f deploy/docker/docker-compose.yml up -d --build`,
   restart: `# system service (systemd / launchd / Windows service)
 octop service restart
 
@@ -64,49 +51,13 @@ octop service restart
 octop run`,
 } as const;
 
-type GuideMethodKey =
-  | "ui"
-  | "installer"
-  | "cli"
-  | "pip"
-  | "source"
-  | "docker"
-  | "restart";
-
-const GUIDE_METHOD_ORDER: GuideMethodKey[] = [
+const GUIDE_METHOD_ORDER = [
   "ui",
-  "installer",
   "cli",
-  "pip",
   "source",
   "docker",
   "restart",
-];
-
-function codeFor(key: GuideMethodKey): string | null {
-  switch (key) {
-    case "installer":
-      return [
-        `# macOS / Linux`,
-        UPGRADE_GUIDE_CODE.installerUnix,
-        ``,
-        `# Windows (PowerShell)`,
-        UPGRADE_GUIDE_CODE.installerWin,
-      ].join("\n");
-    case "cli":
-      return UPGRADE_GUIDE_CODE.cli;
-    case "pip":
-      return UPGRADE_GUIDE_CODE.pip;
-    case "source":
-      return UPGRADE_GUIDE_CODE.source;
-    case "docker":
-      return UPGRADE_GUIDE_CODE.docker;
-    case "restart":
-      return UPGRADE_GUIDE_CODE.restart;
-    default:
-      return null;
-  }
-}
+] as const;
 
 function UpgradeGuide() {
   const { t } = useTranslation();
@@ -132,7 +83,7 @@ function UpgradeGuide() {
       </p>
       <div className={styles.guideMethods}>
         {GUIDE_METHOD_ORDER.map((key) => {
-          const code = codeFor(key);
+          const code = key === "ui" ? null : UPGRADE_GUIDE_CODE[key];
           return (
             <div key={key} className={styles.guideMethod}>
               <p className={styles.guideMethodTitle}>
@@ -239,7 +190,6 @@ function ServerUpdateConfig() {
         new_version: null,
         success: false,
         error: message,
-        mirror_errors: null,
       });
     }
   }, []);
@@ -272,7 +222,6 @@ function ServerUpdateConfig() {
         new_version: null,
         success: null,
         error: null,
-        mirror_errors: null,
       });
       pollProgress(started.task_id);
     } catch (err: unknown) {
@@ -286,7 +235,6 @@ function ServerUpdateConfig() {
         new_version: null,
         success: false,
         error: msg,
-        mirror_errors: null,
       });
     }
   }, [pollProgress, status?.latest_version]);
@@ -331,6 +279,11 @@ function ServerUpdateConfig() {
         icon={<RefreshCw size={22} />}
         title={t("advancedSettings.update.title")}
         description={t("advancedSettings.update.description")}
+        actions={
+          <a href={OTEAM_RELEASES_URL} target="_blank" rel="noreferrer">
+            {t("advancedSettings.update.releasePage")}
+          </a>
+        }
       />
 
       <div className={styles.layout}>
@@ -383,7 +336,9 @@ function ServerUpdateConfig() {
               <span className={styles.versionValue}>
                 {status?.latest_version ?? (
                   <span className={styles.notChecked}>
-                    {t("advancedSettings.update.notChecked")}
+                    {status && !status.error
+                      ? t("advancedSettings.update.noRelease")
+                      : t("advancedSettings.update.notChecked")}
                   </span>
                 )}
               </span>
@@ -429,17 +384,6 @@ function ServerUpdateConfig() {
                       defaultValue: status.error,
                     })
                   : status.error}
-              </span>
-            </div>
-          )}
-
-          {status?.source && status.source !== "pypi.org" && !status.error && (
-            <div className={cx(styles.alert, styles.alertInfo)}>
-              <Info size={15} />
-              <span>
-                {t("advancedSettings.update.mirrorSource", {
-                  source: status.source,
-                })}
               </span>
             </div>
           )}
@@ -556,21 +500,6 @@ function ServerUpdateConfig() {
                       {t("advancedSettings.update.upgradeFailed")}:{" "}
                       {progress.error}
                     </p>
-                    {progress.mirror_errors &&
-                      progress.mirror_errors.length > 0 && (
-                        <div className={styles.mirrorErrors}>
-                          <p className={styles.mirrorErrorsTitle}>
-                            {t("advancedSettings.update.mirrorErrorsTitle")}
-                          </p>
-                          <ul className={styles.mirrorErrorsList}>
-                            {progress.mirror_errors.map((err) => (
-                              <li key={err}>
-                                <code>{err}</code>
-                              </li>
-                            ))}
-                          </ul>
-                        </div>
-                      )}
                     <p className={styles.manualHint}>
                       {t("advancedSettings.update.manualUpgradeHint")}
                     </p>

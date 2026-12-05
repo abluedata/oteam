@@ -22,6 +22,7 @@ import {
   X,
 } from "lucide-react";
 import type {
+  AiTeamCodeSource,
   AiTeamDeliverableVersion,
   AiTeamGroupCitation,
   AiTeamGroupMessage,
@@ -33,6 +34,8 @@ import type {
 } from "../../../api/modules/octopBot";
 import { publicUrl } from "../../../utils/publicUrl";
 import { taskStatusMeta } from "../aiTeamUtils";
+import type { ToastFn } from "../TeamAndRoleModals";
+import { CodeSourcePicker, type CodeSourceSelection } from "./CodeSourcePicker";
 import { DecisionRequestCard, HumanAvatar } from "./TaskBoardView";
 import styles from "../AiTeamWorkspace.module.less";
 
@@ -94,6 +97,11 @@ export interface TaskDetailMiddleProps {
   onSetPendingAttach: (next: { name: string; content: string } | null) => void;
   onSendMessage: (overrideText?: string) => void;
   onOpenNewTask?: () => void;
+  activeTeamId?: string | null;
+  codeSources?: AiTeamCodeSource[];
+  onCodeSourcesChanged?: (items: AiTeamCodeSource[]) => void;
+  onBindCodeSource?: (next: CodeSourceSelection | null) => Promise<void>;
+  toast?: ToastFn;
 }
 
 const NEED_INFO_QUICK_ANSWERS = [
@@ -201,6 +209,11 @@ export function TaskDetailMiddle({
   onSetPendingAttach,
   onSendMessage,
   onOpenNewTask,
+  activeTeamId,
+  codeSources,
+  onCodeSourcesChanged,
+  onBindCodeSource,
+  toast,
 }: TaskDetailMiddleProps) {
   const [editingTitle, setEditingTitle] = useState(false);
   const [titleDraft, setTitleDraft] = useState("");
@@ -254,8 +267,25 @@ export function TaskDetailMiddle({
   const approverName =
     activeGroup?.approver_name || activeGroup?.owner_name || "负责人";
   const canManage = currentUserId === approverId || currentUserId === creatorId;
-
   const collabs = activeGroup?.collaborators ?? [];
+  const canEditCodeBinding = Boolean(
+    activeGroup &&
+      onBindCodeSource &&
+      !activeGroup.archived_at &&
+      stage !== "approved" &&
+      stage !== "exec_countdown" &&
+      stage !== "executing_actions" &&
+      stage !== "exec_stopped" &&
+      (canManage || collabs.some((c) => c.user_id === currentUserId)),
+  );
+  const boundCodeValue: CodeSourceSelection | null = activeGroup?.code_source
+    ?.source_id
+    ? {
+        source_id: activeGroup.code_source.source_id,
+        branch: activeGroup.code_source.branch || "",
+        subdirectory: activeGroup.code_source.subdirectory || "",
+      }
+    : null;
   const confirmedCnt = collabs.filter((c) => c.status === "confirmed").length;
   const inviteCandidates = users.filter(
     (u) => u.id !== approverId && !collabs.some((c) => c.user_id === u.id),
@@ -829,6 +859,49 @@ export function TaskDetailMiddle({
                     </button>
                   ))}
                 </div>
+              )}
+            </div>
+          )}
+
+          {(boundCodeValue || canEditCodeBinding) && (
+            <div
+              style={{
+                marginLeft: "auto",
+                display: "inline-flex",
+                alignItems: "center",
+                gap: 6,
+                maxWidth: "100%",
+              }}
+            >
+              <CodeSourcePicker
+                compact
+                confirmUnbind
+                allowQuickClear={false}
+                activeTeamId={activeTeamId}
+                value={boundCodeValue}
+                boundSummary={activeGroup.code_source ?? null}
+                sources={codeSources}
+                onSourcesChanged={onCodeSourcesChanged}
+                onChange={(next) => {
+                  if (onBindCodeSource) {
+                    return onBindCodeSource(next);
+                  }
+                  return undefined;
+                }}
+                disabled={!canEditCodeBinding}
+                placeholderLabel="关联代码"
+                toast={toast ?? (() => {})}
+              />
+              {activeGroup.code_source?.subdirectory && (
+                <span
+                  style={{
+                    fontSize: 11.5,
+                    color: "var(--text-muted)",
+                    whiteSpace: "nowrap",
+                  }}
+                >
+                  /{activeGroup.code_source.subdirectory}
+                </span>
               )}
             </div>
           )}
@@ -1424,9 +1497,7 @@ export function TaskDetailMiddle({
                       isWorking ? styles.miniBtnDisabled : ""
                     }`}
                     title={
-                      isWorking
-                        ? "AI 生成中，如需调整请先暂停任务"
-                        : undefined
+                      isWorking ? "AI 生成中，如需调整请先暂停任务" : undefined
                     }
                   >
                     <Paperclip size={13} />
@@ -1454,9 +1525,7 @@ export function TaskDetailMiddle({
                     type="button"
                     disabled={isWorking}
                     title={
-                      isWorking
-                        ? "AI 生成中，如需调整请先暂停任务"
-                        : undefined
+                      isWorking ? "AI 生成中，如需调整请先暂停任务" : undefined
                     }
                     className={styles.miniBtn}
                     onClick={onOpenCitePicker}

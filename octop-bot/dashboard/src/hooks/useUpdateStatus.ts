@@ -13,7 +13,7 @@ import {
   storeUpdateStatus,
 } from "../utils/updateStatusCache";
 
-/** Shared in-flight probe so Header + Sidebar mounts don't stampede PyPI. */
+/** Share the update check across the header and sidebar. */
 let inFlight: Promise<UpdateStatus | null> | null = null;
 
 /**

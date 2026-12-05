@@ -138,6 +138,15 @@ class ProactiveCareService:
         # 1. Get the Memory instance
         try:
             agent = self._agent_manager.get_agent(agent_id)
+            agent_cfg = getattr(agent, "config", None)
+            if getattr(agent_cfg, "managed_runner", None) and not getattr(
+                agent_cfg, "providers", None
+            ):
+                logger.info(
+                    "ProactiveCareService: skipping external-only agent without regular model agent=%s",
+                    agent_id,
+                )
+                return
             memory = agent.memory
             if memory is None:
                 logger.info(
@@ -236,6 +245,14 @@ class ProactiveCareService:
             )
 
         # 6. Call the LLM to generate the care message
+        if getattr(agent.config, "managed_runner", None) and not getattr(
+            agent.config, "providers", None
+        ):
+            logger.info(
+                "ProactiveCareService: skipping external-only agent without regular model agent=%s",
+                agent_id,
+            )
+            return
         episode_context = _format_episodes_for_prompt(pick_result.episodes)
         try:
             llm = agent.model_factory.get(agent.config.pick_default_model_ref())

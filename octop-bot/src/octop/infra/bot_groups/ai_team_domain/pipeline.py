@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import json
 import logging
 import re
@@ -14,6 +15,15 @@ from octop.infra.db.pool import DatabasePool
 from octop.infra.errors import ErrorCode, OctopError
 from octop.infra.utils.ulid import new_ulid
 
+from .code_sources import (
+    build_code_context_prompt_block,
+    build_initial_code_context,
+    get_code_source_row,
+    normalize_and_validate_branch,
+    normalize_and_validate_subdirectory,
+    refresh_task_code_snapshot_async,
+    touch_code_source_used,
+)
 from .common import _append_group_msg, _insert_group_message, _json_object, _now, _task_row
 from .deliverables import create_deliverable_version
 from .events import (
@@ -27,6 +37,7 @@ from .events import (
     task_lease_heartbeat,
 )
 from .experiences import list_team_experiences
+from .external_runner import StageKind, run_external_agent_stage
 from .isolation import (
     _assert_group_team_access,
     _parse_pipeline_roles,
@@ -36,6 +47,13 @@ from .isolation import (
     list_demo_users,
 )
 from .llm import call_llm_chat_async
+from .task_workspace import (
+    TaskWorkspace,
+    collect_workspace_outcome,
+    persist_workspace_outcome,
+    prepare_task_workspace,
+    task_workspace_lock,
+)
 from .threads import (
     build_readonly_context_prompt_block,
     get_citation_provenance,
@@ -172,7 +190,9 @@ def _launch_pipeline(
 
 
 class _ModelError(Exception):
-    pass
+    def __init__(self, message: str, *, error_code: str = "") -> None:
+        super().__init__(message)
+        self.error_code = error_code
 
 
 class _ExpiredPipelineLease(Exception):
@@ -187,6 +207,47 @@ def _check_pipeline_lease(conn: Any, group_id: str, lease: tuple[str, str]) -> N
     ).fetchone()
     if active is None:
         raise _ExpiredPipelineLease
+
+
+_TABLE_SEP_RE = re.compile(r"^\s*\|?\s*:?-{3,}:?\s*(\|\s*:?-{3,}:?\s*)+\|?\s*$")
+_FENCE_RE = re.compile(r"^\s*```")
+
+
+def _has_header_only_md_table(text: str) -> bool:
+    lines = text.splitlines()
+    for index in range(len(lines) - 1):
+        if "|" in lines[index] and _TABLE_SEP_RE.fullmatch(lines[index + 1]):
+            next_line = lines[index + 2].strip() if index + 2 < len(lines) else ""
+            if not next_line or "|" not in next_line:
+                return True
+    return False
+
+
+def _inspect_team_deliverable(draft: str, plan: str = "") -> list[str]:
+    """Programmatic zero-LLM quality check reusing bot_tasks/bot_groups deliverable checks."""
+    from octop.infra.bot_groups.checks import headings
+    from octop.infra.bot_tasks.deliverables import PLACEHOLDERS, inspect_file
+
+    raw = draft.encode("utf-8")
+    inspection = inspect_file("deliverable.md", raw)
+    issues: list[str] = []
+    if not draft.strip():
+        return ["交付物正文为空，请补充完整内容"]
+    placeholder = PLACEHOLDERS.search(draft)
+    if placeholder:
+        issues.append(f"正文仍保留未填写的占位内容（{placeholder.group(0)}）")
+    elif not inspection.ok:
+        issues.append("交付物内容校验未通过，请补充完整正文")
+    plan_headings = headings("md", plan.encode("utf-8")) or [] if plan.strip() else []
+    draft_headings = headings("md", raw) or []
+    if len(plan_headings) >= 2 and not draft_headings:
+        issues.append("缺少与规划大纲对应的章节标题结构")
+    if _has_header_only_md_table(draft):
+        issues.append("包含只有表头、缺少数据行的空表格")
+    fence_count = sum(1 for line in draft.splitlines() if _FENCE_RE.match(line))
+    if fence_count % 2 == 1:
+        issues.append("存在未闭合的代码块，可能导致文档排版错乱")
+    return issues
 
 
 def _check_result(text: str) -> tuple[str, str, str]:
@@ -361,8 +422,35 @@ async def _run_pipeline(
         if _is_paused():
             raise _ExpiredPipelineLease
 
+    external_runner: str | None = None
+    try:
+        from octop.infra.agents.settings.execution_engine import (
+            external_agent_policy_allowed,
+            get_execution_engine,
+        )
+        from octop.infra.db.repos.settings import SettingsRepo
+        from octop.infra.db.repos.users import UserRepo
+
+        _settings_repo = SettingsRepo(db)
+        _user_repo = UserRepo(db)
+        _engine = get_execution_engine(_settings_repo)
+        if _engine.is_external:
+            if not external_agent_policy_allowed(_settings_repo, _user_repo):
+                external_runner = "__policy_blocked__"
+            else:
+                external_runner = _engine.runner
+    except Exception:
+        external_runner = None
+
+    task_ws: TaskWorkspace | None = None
+
     async def ask(
-        role: dict[str, Any], instruction: str, prompt: str, *, stream: bool = False
+        role: dict[str, Any],
+        instruction: str,
+        prompt: str,
+        *,
+        stream: bool = False,
+        stage: StageKind = "executing",
     ) -> str:
         _ensure_not_paused()
 
@@ -375,7 +463,42 @@ async def _run_pipeline(
                 {"agent_id": role["agent_id"], "role_name": role["name"], "delta": piece},
             )
 
+        def on_event(event_type: str, payload: dict[str, Any]) -> None:
+            if _is_paused():
+                return
+            task_event_hub.publish(
+                gid,
+                event_type,
+                {"agent_id": role["agent_id"], "role_name": role["name"], **payload},
+            )
+
         system = "\n\n".join(filter(None, [str(role.get("system_prompt") or ""), instruction]))
+        if external_runner is not None:
+            if external_runner == "__policy_blocked__":
+                raise _ModelError(
+                    "当前多人服务器环境未开放全局外部智能体接管，请联系管理员在模型配置中确认开启。",
+                    error_code="external_policy_blocked",
+                )
+            assert task_ws is not None
+            stage_prompt = f"{system}\n\n{prompt}" if system else prompt
+            ext_result = await run_external_agent_stage(
+                runner=external_runner,
+                stage=stage,
+                cwd=task_ws.work_dir,
+                prompt=stage_prompt,
+                on_delta=on_delta if stream else None,
+                on_event=on_event,
+                cancel_event=cancel_event,
+                register_cancel_hook=register_cancel_hook,
+            )
+            _ensure_not_paused()
+            if not ext_result.ok or not ext_result.text:
+                raise _ModelError(
+                    ext_result.error_message or "外部智能体执行失败，请检查状态后重试",
+                    error_code=ext_result.error_code or "external_execution_failed",
+                )
+            return ext_result.text
+
         result = await call_llm_chat_async(
             db,
             [{"role": "system", "content": system}, {"role": "user", "content": prompt}],
@@ -439,56 +562,164 @@ async def _run_pipeline(
                 or (previous["input_doc_name"] if previous else "任务输入资料.md")
             )
             citations, experiences, members, context = _load_context(db, group)
+            code_block = ""
+            group_keys = set(group.keys()) if hasattr(group, "keys") else set()
+            existing_code_ctx = (
+                _json_object(group["code_context_json"])
+                if "code_context_json" in group_keys and group["code_context_json"]
+                else {}
+            )
+            has_code_binding = (
+                "code_source_id" in group_keys and bool(group["code_source_id"])
+            ) or bool(
+                existing_code_ctx.get("source_type")
+                or existing_code_ctx.get("location")
+                or existing_code_ctx.get("source_id")
+            )
+            if has_code_binding:
+                code_ctx = await refresh_task_code_snapshot_async(db, gid)
+                code_block = build_code_context_prompt_block(
+                    code_ctx, writable=external_runner is not None
+                )
+                task_event_hub.publish(gid, "code_context_updated", {"group_id": gid})
+
+            if external_runner == "__policy_blocked__":
+                raise _ModelError(
+                    "当前多人服务器环境未开放全局外部智能体接管，请联系管理员在模型配置中确认开启。",
+                    error_code="external_policy_blocked",
+                )
+
+            workspace_block = ""
+            if external_runner is not None:
+                task_ws = await prepare_task_workspace(
+                    db,
+                    group,
+                    goal_text=str(goal.get("goal", raw_goal)),
+                    criteria_text=str(goal.get("criteria", "")),
+                    input_doc_name=input_doc,
+                    input_content=str(group["memory"] or ""),
+                    previous_deliverable=str(previous["content_md"] or "") if previous else "",
+                )
+                if task_ws.mode == "documents":
+                    workspace_block = (
+                        "【任务独立工作区（文档协作模式）】\n"
+                        f"- 工作目录：{task_ws.work_dir}\n"
+                        "- 输入资料位于 `inbound/` 目录。\n"
+                        "- 规划与检查阶段保持只读；执行阶段请将完整 Markdown 交付物写入 `deliverables/deliverable.md`（如有附带文件也放在 `deliverables/`），并同步输出清晰的 Markdown 正文。"
+                    )
+                else:
+                    branch_line = f"- 任务分支：{task_ws.branch}\n" if task_ws.branch else ""
+                    warn_line = f"- 注意：{task_ws.warning}\n" if task_ws.warning else ""
+                    workspace_block = (
+                        "【任务独立工作区（代码可执行模式）】\n"
+                        f"- 工作目录：{task_ws.work_dir}\n"
+                        f"{branch_line}{warn_line}"
+                        "- 规划与检查阶段保持只读，只读取并核验实际文件；执行阶段可在当前工作目录内直接修改代码、新增文件并运行验证命令，最后输出包含变更说明与验证结果的完整 Markdown 交付说明。"
+                    )
+
             prompt = (
                 f"任务：{group['name']}\n项目：{group['project_id']}\n目标：{goal.get('goal', raw_goal)}\n"
                 f"验收标准：{goal.get('criteria', '')}\n输入资料（{input_doc}）：\n{group['memory'] or ''}\n\n"
-                f"{context}\n\n本轮修订意见：{note}\n"
+                f"{context}\n\n"
+                + (f"{code_block}\n\n" if code_block else "")
+                + (f"{workspace_block}\n\n" if workspace_block else "")
+                + f"本轮修订意见：{note}\n"
             )
             if previous:
                 prompt += f"\n上一版交付物（保留其中有效内容）：\n{previous['content_md']}"
             roles = _parse_pipeline_roles(group)
             planner, checker = roles[0], roles[-1]
             executors = [role for role in roles if role["role_slot"] == "executor"] or [roles[0]]
-            plan = ""
-            if planner["role_slot"] == "planner":
-                plan = await ask(
-                    planner,
-                    "你是规划 AI。输出交付大纲与验收要点。若必须找同事确认，可附 "
-                    '<human_requests>[{"target_user_id":1,"question":"…","context":"…","options":["…"]}]</human_requests>，'
-                    "成员编号从团队职责中选择，问题不应阻止初稿继续。",
-                    prompt,
-                )
-                plan = _planner_requests(db, gid, group, plan, members, lease)
-                post(planner, "stage-1:planner", plan)
 
-            set_stage("executing")
-            draft = plan
-            for idx, executor in enumerate(executors):
-                draft = await ask(
-                    executor,
-                    "输出完整 Markdown 交付物。遵循项目要求和验收标准，标注引用编号，保留并融合前序有效内容。",
-                    f"{prompt}\n\n前序方案：\n{draft}",
-                    stream=True,
-                )
-                post(executor, f"stage-{idx + 2}:executor", f"{executor['name']}已完成交付物正文。")
+            async with contextlib.AsyncExitStack() as stack:
+                if task_ws is not None:
+                    await stack.enter_async_context(task_workspace_lock(task_ws))
+                plan = ""
+                if planner["role_slot"] == "planner":
+                    plan = await ask(
+                        planner,
+                        "你是规划 AI。输出交付大纲与验收要点。若必须找同事确认，可附 "
+                        '<human_requests>[{"target_user_id":1,"question":"…","context":"…","options":["…"]}]</human_requests>，'
+                        "成员编号从团队职责中选择，问题不应阻止初稿继续。",
+                        prompt,
+                        stage="planning",
+                    )
+                    plan = _planner_requests(db, gid, group, plan, members, lease)
+                    post(planner, "stage-1:planner", plan)
 
-            summary = fixed_gap = attention = ""
-            if checker["role_slot"] == "checker":
-                set_stage("checking")
-                checked = await ask(
-                    checker,
-                    '核对交付物，输出 JSON：{"verdict":"passed 或 needs_fix","fixed_gap":"待补齐项","attention":"请人工重点核对项"}。',
-                    f"{prompt}\n\n交付物：\n{draft}",
-                )
-                summary, fixed_gap, attention = _check_result(checked)
-                if fixed_gap:
+                set_stage("executing")
+                draft = plan
+                for idx, executor in enumerate(executors):
+                    draft = await ask(
+                        executor,
+                        "输出完整 Markdown 交付物。遵循项目要求和验收标准，标注引用编号，保留并融合前序有效内容。",
+                        f"{prompt}\n\n前序方案：\n{draft}",
+                        stream=True,
+                        stage="executing",
+                    )
+                    post(
+                        executor,
+                        f"stage-{idx + 2}:executor",
+                        f"{executor['name']}已完成交付物正文。",
+                    )
+
+                summary = fixed_gap = attention = ""
+                auto_issues = _inspect_team_deliverable(draft, plan)
+                if checker["role_slot"] == "checker":
+                    set_stage("checking")
+                    auto_note = (
+                        "\n\n程序自动体检发现以下硬性问题（必须要求补齐）：\n"
+                        + "\n".join(f"- {item}" for item in auto_issues)
+                        if auto_issues
+                        else ""
+                    )
+                    checked = await ask(
+                        checker,
+                        '核对交付物，输出 JSON：{"verdict":"passed 或 needs_fix","fixed_gap":"待补齐项","attention":"请人工重点核对项"}。',
+                        f"{prompt}{auto_note}\n\n交付物：\n{draft}",
+                        stage="checking",
+                    )
+                    summary, fixed_gap, attention = _check_result(checked)
+                    if auto_issues:
+                        auto_gap = "；".join(auto_issues)
+                        if not fixed_gap:
+                            fixed_gap = auto_gap
+                            summary = f"自动体检发现问题：{auto_gap}"[:200]
+                        elif not any(item in fixed_gap for item in auto_issues):
+                            fixed_gap = f"{fixed_gap}；{auto_gap}"
+                    if fixed_gap:
+                        draft = await ask(
+                            executors[-1],
+                            "按检查意见补齐遗漏，保留已有有效内容，输出完整 Markdown。",
+                            f"{prompt}\n检查指出的遗漏：{fixed_gap}\n\n当前交付物：\n{draft}",
+                            stream=True,
+                            stage="executing",
+                        )
+                        remaining = _inspect_team_deliverable(draft, plan)
+                        if remaining:
+                            rem_text = f"自动体检仍有待人工核对项：{'；'.join(remaining)}"
+                            attention = f"{attention}；{rem_text}" if attention else rem_text
+                    post(checker, "stage-3:checker", summary)
+                elif auto_issues:
+                    fixed_gap = "；".join(auto_issues)
+                    summary = f"自动体检发现问题并已触发补齐：{fixed_gap}"[:200]
                     draft = await ask(
                         executors[-1],
-                        "按检查意见补齐遗漏，保留已有有效内容，输出完整 Markdown。",
-                        f"{prompt}\n检查指出的遗漏：{fixed_gap}\n\n当前交付物：\n{draft}",
+                        "按自动体检意见补齐遗漏，保留已有有效内容，输出完整 Markdown。",
+                        f"{prompt}\n自动体检指出的问题：{fixed_gap}\n\n当前交付物：\n{draft}",
                         stream=True,
+                        stage="executing",
                     )
-                post(checker, "stage-3:checker", summary)
+                    remaining = _inspect_team_deliverable(draft, plan)
+                    if remaining:
+                        attention = f"自动体检仍有待人工核对项：{'；'.join(remaining)}"
+
+                if task_ws is not None:
+                    outcome = await collect_workspace_outcome(task_ws, fallback_text=draft)
+                    persist_workspace_outcome(db, gid, outcome)
+                    task_event_hub.publish(gid, "artifact_ready", outcome.to_metadata())
+                    draft = outcome.deliverable_markdown or draft
+
             create_deliverable_version(
                 db,
                 group_id=gid,
@@ -526,6 +757,7 @@ async def _run_pipeline(
         if _is_paused():
             return
         error = str(exc) if isinstance(exc, _ModelError) else "任务生成失败，请稍后重试"
+        error_code = exc.error_code if isinstance(exc, _ModelError) else ""
         if not isinstance(exc, _ModelError):
             logger.exception("AI team pipeline failed for %s", gid)
         with db.transaction() as conn:
@@ -547,7 +779,13 @@ async def _run_pipeline(
                 )
         if changed:
             task_event_hub.publish(
-                gid, "error", {"pipeline_stage": "error", "error_message": error}
+                gid,
+                "error",
+                {
+                    "pipeline_stage": "error",
+                    "error_message": error,
+                    "error_code": error_code,
+                },
             )
     finally:
         if not cancelled and not _is_paused():
@@ -567,6 +805,9 @@ async def create_task_and_run_pipeline_async(
     approver_user_id: int | None = None,
     team_id: str | None = None,
     member_agent_ids: list[str] | None = None,
+    code_source_id: str | None = None,
+    code_branch: str = "",
+    code_subdirectory: str = "",
     runtime: Any | None = None,
     caller_user: Any | None = None,
 ) -> dict[str, Any]:
@@ -625,6 +866,23 @@ async def create_task_and_run_pipeline_async(
         if user["id"] in authors or _matches(words, user["role_title"], user["responsibility"])
     ] or candidates
     need_info = len((goal + input_content).strip()) < 10 and len(requested_name) < 10
+    bound_source_id = (code_source_id or "").strip() or None
+    bound_branch = normalize_and_validate_branch(code_branch) if bound_source_id else ""
+    bound_subdir = normalize_and_validate_subdirectory(code_subdirectory) if bound_source_id else ""
+    bound_code_ctx: dict[str, Any] | None = None
+    if bound_source_id:
+        source_row = get_code_source_row(db, caller_user_id, bound_source_id, team_id=team)
+        bound_code_ctx = build_initial_code_context(
+            source_row,
+            branch=bound_branch,
+            subdirectory=bound_subdir,
+            group_id=gid,
+        )
+        bound_branch = str(bound_code_ctx.get("branch") or "")
+        bound_subdir = str(bound_code_ctx.get("subdirectory") or "")
+        if project_id == "default" and str(source_row["project_id"] or "").strip():
+            project_id = str(source_row["project_id"]).strip()
+
     lease = None
     with db.transaction() as conn:
         conn.execute(
@@ -632,8 +890,9 @@ async def create_task_and_run_pipeline_async(
             INSERT INTO bot_groups(
                 group_id, user_id, creator_user_id, approver_user_id, name, admin_id, member_ids,
                 reply_mode, goal, memory, created_at, project_id, planner_agent_id, executor_agent_id,
-                checker_agent_id, pipeline_stage, group_kind, user_group_id, pipeline_roles_json
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, 'admin_first', ?, ?, ?, ?, ?, ?, ?, ?, 'task', ?, ?)
+                checker_agent_id, pipeline_stage, group_kind, user_group_id, pipeline_roles_json,
+                code_source_id, code_branch, code_subdirectory, code_context_json
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, 'admin_first', ?, ?, ?, ?, ?, ?, ?, ?, 'task', ?, ?, ?, ?, ?, ?)
             """,
             (
                 gid,
@@ -660,8 +919,14 @@ async def create_task_and_run_pipeline_async(
                 "need_info" if need_info else "planning",
                 team,
                 json.dumps(roles, ensure_ascii=False),
+                bound_source_id,
+                bound_branch,
+                bound_subdir,
+                json.dumps(bound_code_ctx, ensure_ascii=False) if bound_code_ctx else None,
             ),
         )
+        if bound_source_id:
+            touch_code_source_used(conn, bound_source_id)
         for user in collaborators:
             _put_collaborator(
                 conn, gid, int(user["id"]), status="pending", focus=str(user["responsibility"])
@@ -1070,6 +1335,116 @@ def update_task_settings(
             ),
         )
     return get_workspace_bundle(db, caller_user_id, group_id=group_id, team_id=task_team_id)
+
+
+async def bind_task_code_source_async(
+    db: DatabasePool,
+    *,
+    caller_user_id: int,
+    group_id: str,
+    code_source_id: str | None = None,
+    code_branch: str = "",
+    code_subdirectory: str = "",
+) -> dict[str, Any]:
+    """Bind, adjust, or clear a task's linked code project (creator, approver, or collaborator)."""
+    from .workspace import get_task_detail
+
+    with db.connect() as conn:
+        task = _task_row(conn, db, group_id)
+        team_id = _assert_group_team_access(db, caller_user_id, task)
+        stage = str(task["pipeline_stage"] or "")
+        if task["archived_at"] is not None or stage in _EXEC_STAGES:
+            raise ValueError("请先恢复归档或结束当前执行流程后再调整代码项目")
+        if stage == "approved":
+            raise ValueError("已完成任务不可再修改关联代码项目")
+        allowed_users = {
+            int(task["user_id"]),
+            int(task["creator_user_id"] or task["user_id"]),
+            int(task["approver_user_id"] or task["user_id"]),
+        }
+        collab_rows = conn.execute(
+            "SELECT user_id FROM task_collaborators WHERE group_id = ?", (group_id,)
+        ).fetchall()
+        allowed_users.update(int(r["user_id"]) for r in collab_rows)
+        if caller_user_id not in allowed_users:
+            raise OctopError(ErrorCode.FORBIDDEN, "仅任务发起人、验收人或参与同事可关联代码项目")
+
+    cleaned_sid = (code_source_id or "").strip()
+    caller_name = _user_display_name(db, caller_user_id)
+    ts = _now()
+    if not cleaned_sid:
+        with db.transaction() as conn:
+            conn.execute(
+                """
+                UPDATE bot_groups
+                SET code_source_id = NULL,
+                    code_branch = '',
+                    code_subdirectory = '',
+                    code_context_json = NULL
+                WHERE group_id = ?
+                """,
+                (group_id,),
+            )
+            _insert_group_message(
+                conn,
+                group_id,
+                role="system",
+                agent_id="ai-planner",
+                slot=f"code:unbind:{ts}",
+                text=f"{caller_name} 已解除本任务的代码项目关联。",
+                created_at=ts,
+            )
+        task_event_hub.publish(group_id, "code_context_updated", {"group_id": group_id})
+        return get_task_detail(db, caller_user_id, group_id, team_id=team_id)
+
+    source_row = get_code_source_row(db, caller_user_id, cleaned_sid, team_id=team_id)
+    norm_branch = normalize_and_validate_branch(code_branch)
+    norm_sub = normalize_and_validate_subdirectory(code_subdirectory)
+    ctx = build_initial_code_context(
+        source_row,
+        branch=norm_branch,
+        subdirectory=norm_sub,
+        group_id=group_id,
+    )
+    final_branch = str(ctx.get("branch") or "")
+    final_sub = str(ctx.get("subdirectory") or "")
+    with db.transaction() as conn:
+        conn.execute(
+            """
+            UPDATE bot_groups
+            SET code_source_id = ?,
+                code_branch = ?,
+                code_subdirectory = ?,
+                code_context_json = ?
+            WHERE group_id = ?
+            """,
+            (
+                cleaned_sid,
+                final_branch,
+                final_sub,
+                json.dumps(ctx, ensure_ascii=False),
+                group_id,
+            ),
+        )
+        touch_code_source_used(conn, cleaned_sid)
+        summary_parts = [f"「{ctx['name']}」"]
+        if final_branch:
+            summary_parts.append(f"分支 {final_branch}")
+        if final_sub:
+            summary_parts.append(f"子目录 {final_sub}")
+        _insert_group_message(
+            conn,
+            group_id,
+            role="system",
+            agent_id="ai-planner",
+            slot=f"code:bind:{ts}",
+            text=f"{caller_name} 已关联代码项目：{' · '.join(summary_parts)}，后续起草与修订会自动参考该仓库上下文。",
+            created_at=ts,
+        )
+    if str(ctx.get("source_type") or "") in {"local_dir", "server_dir"}:
+        await refresh_task_code_snapshot_async(db, group_id)
+    task_event_hub.publish(group_id, "code_context_updated", {"group_id": group_id})
+    return get_task_detail(db, caller_user_id, group_id, team_id=team_id)
 
 
 def attach_citation_to_group(

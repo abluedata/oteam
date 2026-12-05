@@ -2,6 +2,7 @@ import { useCallback, useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Switch } from "antd";
 import { RefreshCw, Sparkles } from "lucide-react";
+import { OTEAM_RELEASES_URL } from "../../../api/modules/update";
 import { modal } from "../../../utils/antdModal";
 import {
   getDesktopBridge,
@@ -95,6 +96,11 @@ export default function DesktopUpdatePanel() {
         icon={<RefreshCw size={22} />}
         title={t("advancedSettings.update.title")}
         description={t("advancedSettings.update.shellManaged")}
+        actions={
+          <a href={OTEAM_RELEASES_URL} target="_blank" rel="noreferrer">
+            {t("advancedSettings.update.releasePage")}
+          </a>
+        }
       />
 
       <section
@@ -121,7 +127,7 @@ export default function DesktopUpdatePanel() {
               {t("advancedSettings.update.stableOnlyLabel")}
             </p>
             <p className={styles.stableOnlyHint}>
-              {t("advancedSettings.update.stableOnlyHint")}
+              {t("advancedSettings.update.shellStableOnlyHint")}
             </p>
           </div>
         </div>
@@ -142,7 +148,9 @@ export default function DesktopUpdatePanel() {
             <span className={styles.versionValue}>
               {result?.latestVersion ?? (
                 <span className={styles.notChecked}>
-                  {t("advancedSettings.update.notChecked")}
+                  {result?.status === "up-to-date"
+                    ? t("advancedSettings.update.noRelease")
+                    : t("advancedSettings.update.notChecked")}
                 </span>
               )}
             </span>

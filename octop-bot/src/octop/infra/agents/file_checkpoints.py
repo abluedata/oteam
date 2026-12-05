@@ -371,9 +371,7 @@ def _read_prior_content(workspace: Any, path: str) -> str:
     return coerce_read_content(workspace.read_text(path))
 
 
-def _compensate(
-    workspace: Any, journal: list[tuple[str, str | None, str | None]]
-) -> str | None:
+def _compensate(workspace: Any, journal: list[tuple[str, str | None, str | None]]) -> str | None:
     """Roll back already-restored files in reverse; return a failure summary."""
     failures: list[str] = []
     for path, prior, written in reversed(journal):

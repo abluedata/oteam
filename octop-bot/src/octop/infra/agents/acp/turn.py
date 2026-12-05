@@ -386,6 +386,23 @@ def acp_permission_mode(manager: Any, request: dict[str, Any], agent_id: str = "
     return _expert_permission_mode(manager, agent_id)
 
 
+def _effective_runner_for_row(manager: Any, row: Any) -> str | None:
+    if row is None:
+        return None
+    resolver = getattr(manager, "effective_managed_runner", None)
+    if callable(resolver):
+        resolved = resolver(row)
+        if isinstance(resolved, str) and resolved.strip():
+            return resolved.strip()
+    from octop.infra.agents.managed import is_managed_agent
+
+    if not is_managed_agent(row):
+        return None
+    stored = _stored_config(manager, getattr(row, "agent_id", ""))
+    runner = stored.get("managed_runner") if isinstance(stored, dict) else ""
+    return runner.strip() if isinstance(runner, str) and runner.strip() else "managed"
+
+
 async def managed_mcp_specs(
     manager: Any, agent_id: str, request: dict[str, Any]
 ) -> tuple[dict[str, Any], str | None] | None:
@@ -395,7 +412,6 @@ async def managed_mcp_specs(
     from octop.infra.agents.acp.files_mcp import retain_file_scope
     from octop.infra.agents.acp.memory_mcp import memory_enabled, retain_memory_scope
     from octop.infra.agents.acp.plugins_mcp import plugin_tools, retain_plugin_scope
-    from octop.infra.agents.managed import is_managed_agent
     from octop.infra.agents.settings.tool_catalog import (
         MANAGED_AGENT_TOOLS,
         MANAGED_CRON_TOOLS,
@@ -413,7 +429,7 @@ async def managed_mcp_specs(
     )
 
     row = manager.get_row(agent_id)
-    if not is_managed_agent(row):
+    if _effective_runner_for_row(manager, row) is None:
         return None
     # The agent-scoped loopback file/memory tools point at the personal workspace.
     # Group turns already delegate through room mentions and share files via their cwd.
@@ -556,8 +572,12 @@ async def attach_managed_turn(manager: Any, agent_id: str, request: dict[str, An
         configurable["acp_session_mode"] = session_mode
     from octop.infra.agents.acp.session_modes import approval_for_session
 
-    stored = _stored_config(manager, agent_id)
-    runner = stored.get("managed_runner") if isinstance(stored, dict) else ""
+    row = manager.get_row(agent_id)
+    runner = _effective_runner_for_row(manager, row) or ""
+    if runner == "managed":
+        stored = _stored_config(manager, agent_id)
+        raw_runner = stored.get("managed_runner") if isinstance(stored, dict) else ""
+        runner = raw_runner if isinstance(raw_runner, str) else ""
     configurable["acp_permission_mode"] = approval_for_session(
         session_mode,
         acp_permission_mode(manager, request, agent_id),

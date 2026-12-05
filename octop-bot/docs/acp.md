@@ -31,7 +31,7 @@ Legacy per-agent `config_json.acp.runners` is migrated to the user-global store 
 | `opencode` | `opencode` | `acp` |
 | `codebuddy` | `codebuddy` | `--acp` |
 | `claude_code` | `npx` | `-y`, `@zed-industries/claude-agent-acp` |
-| `codex` | `npx` | `-y`, `@zed-industries/codex-acp` |
+| `codex` | `npx` | `-y`, `@agentclientprotocol/codex-acp` |
 | `kimi_code` | `kimi` | `acp` |
 | `cursor_cli` | `agent` | `acp` |
 | `pi` | `npx` | `-y`, `pi-acp` |
@@ -57,7 +57,7 @@ Built-in runners cannot be deleted; turning one off keeps the ID. Custom runners
 ### Enable delegation in chat
 
 1. Configure and enable at least one runner on `/acp`.
-2. Switch agent in the top bar and turn on **Enable acp_runner tool** for that agent.
+2. Accept the prompt to apply external agent collaboration across all your experts, or switch agent in the top bar and turn on **Enable acp_runner tool** for individual agents.
 3. In chat, ask the agent to use `acp_runner`, or let it delegate when appropriate.
 
 ### `acp_runner` tool workflow
@@ -161,6 +161,7 @@ Interactive docs: `/api/docs` (tag **agents**).
 | `GET` | `/api/agents/{agent_id}/acp` | returns global `runners` + agent `tool_enabled` |
 | `PUT` | `/api/agents/{agent_id}/acp` | `{ "tool_enabled": bool, "runners": …? }` — `runners` optional, updates global |
 | `PUT` | `/api/agents/{agent_id}/acp/tool` | `{ "tool_enabled": bool }` only |
+| `PUT` | `/api/acp/tool/all` | `{ "tool_enabled": bool }` — batch-updates all solo experts owned by the caller |
 
 Runner shape:
 

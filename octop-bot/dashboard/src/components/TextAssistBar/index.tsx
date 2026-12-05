@@ -8,7 +8,7 @@ import {
   textAssistApi,
   type TextAssistKind,
 } from "../../api/modules/textAssist";
-import { apiErrorMessage } from "../../utils/apiError";
+import { apiErrorMessage, parseApiError } from "../../utils/apiError";
 import { message } from "@/utils/antdMessage";
 import styles from "./TextAssistBar.module.less";
 
@@ -57,7 +57,13 @@ export function TextAssistBar({
       }
       onApply(next);
     } catch (err: unknown) {
-      message.error(apiErrorMessage(err, t("textAssist.failed"), t));
+      const parsed = parseApiError(err);
+      const textMsg = apiErrorMessage(err, t("textAssist.failed"), t);
+      if (parsed?.code === "TEXT_ASSIST_UNAVAILABLE_EXTERNAL_ONLY") {
+        message.info(textMsg);
+      } else {
+        message.error(textMsg);
+      }
     } finally {
       setLoading(false);
     }

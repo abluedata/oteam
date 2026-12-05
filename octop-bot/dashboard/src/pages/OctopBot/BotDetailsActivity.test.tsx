@@ -55,6 +55,9 @@ vi.mock("../../hooks/useLynxceStatus", () => ({
 vi.mock("../../api/modules/provider", () => ({
   providerApi: { listResolvedModels: async () => [] },
 }));
+vi.mock("../../api/modules/executionEngine", () => ({
+  executionEngineApi: { get: async () => null },
+}));
 vi.mock("../../api/modules/cronjob", () => ({
   octopCronApi: {
     list: vi.fn(),

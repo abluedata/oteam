@@ -924,6 +924,7 @@ const ChatInput = forwardRef<ChatInputHandle, ChatInputProps>(
           <div className={styles.composerLeading}>{leading}</div>
         ) : null}
         <div
+          data-tour-target="chat-composer"
           className={cx(
             styles.inputWrapper,
             botOnly && botStyles.composerShell,

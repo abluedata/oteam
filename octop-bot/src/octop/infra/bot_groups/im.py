@@ -13,8 +13,8 @@ from octop_gateway.models import InboundMessage, MessageEvent
 from pydantic import BaseModel
 
 from octop.i18n import tr
-from octop.infra.bot_groups.service import group_row
-from octop.infra.bot_groups.turns import send_message
+from octop.infra.bot_groups.service import Message, group_row
+from octop.infra.bot_groups.turns import continue_turn, send_message
 from octop.infra.db.repos.channels import ChannelRow
 from octop.infra.db.services import SharedServices
 from octop.infra.errors import ErrorCode, OctopError
@@ -34,6 +34,17 @@ class ImSession(BaseModel):
     chat_type: str
     linked: bool
     linked_elsewhere: bool
+
+
+CONTINUE_WORDS = frozenset({"继续", "continue"})
+
+
+async def _speaker_text(services: SharedServices, reply: Message) -> str:
+    agent = (
+        await asyncio.to_thread(services.agent_repo.get, reply.agent_id) if reply.agent_id else None
+    )
+    speaker = agent.name if agent is not None else reply.agent_id
+    return f"{speaker}\n{reply.text}" if speaker else reply.text
 
 
 def binding_key(owner: int, channel_id: str, session_key: str) -> str:
@@ -151,15 +162,35 @@ class GroupImRouter:
             request_id = (
                 "im-" + hashlib.sha256(json.dumps(event_identity, default=str).encode()).hexdigest()
             )
-            replies = await send_message(
-                services,
-                runtime,
-                owner,
-                group_id,
-                text=msg.text,
-                mention_ids=[],
-                request_id=request_id,
+            paused = (
+                await asyncio.to_thread(
+                    services.repos.bot_group_repo.paused_turn, group_id, owner.id
+                )
+                if msg.text.strip().casefold().rstrip("。.!！") in CONTINUE_WORDS
+                else None
             )
+            if paused is not None:
+                # The owner answers the pause line from IM: same as the Continue button.
+                # Relay only what this continuation produced.
+                resumed = await continue_turn(services, runtime, owner, group_id)
+                start = max(
+                    (i for i, m in enumerate(resumed) if m.event == "continued"), default=-1
+                )
+                for reply in resumed[start + 1 :]:
+                    if reply.text:
+                        yield MessageEvent.text(await _speaker_text(services, reply))
+                yield MessageEvent.completed()
+                return
+            else:
+                replies = await send_message(
+                    services,
+                    runtime,
+                    owner,
+                    group_id,
+                    text=msg.text,
+                    mention_ids=[],
+                    request_id=request_id,
+                )
             if not await asyncio.to_thread(
                 services.repos.bot_group_repo.claim_im_reply,
                 channel.user_id,
@@ -172,13 +203,7 @@ class GroupImRouter:
             for reply in replies:
                 if reply.role == "user" or not reply.text:
                     continue
-                agent = (
-                    await asyncio.to_thread(services.agent_repo.get, reply.agent_id)
-                    if reply.agent_id
-                    else None
-                )
-                speaker = agent.name if agent is not None else reply.agent_id
-                yield MessageEvent.text(f"{speaker}\n{reply.text}" if speaker else reply.text)
+                yield MessageEvent.text(await _speaker_text(services, reply))
             yield MessageEvent.completed()
 
         return process

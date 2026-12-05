@@ -72,6 +72,8 @@ export interface BotGroup {
   admin_id: string;
   member_ids: string[];
   reply_mode: "admin_first" | "all_members";
+  /** Member turns hand-offs may start per owner message before pausing (1–10). */
+  max_hops?: number;
   group_kind?: "chat" | "task";
 }
 
@@ -98,8 +100,12 @@ export interface GroupMessage {
   is_wrap_up?: boolean;
   stage_number?: number | null;
   attachment_paths?: string[];
+  /** For role "event": limit, no_progress, stopped or continued. */
+  event?: string | null;
+  /** The hand-off this reply answers. */
+  reply_to?: { from_agent: string | null; task: string } | null;
   message_id: string;
-  role: "user" | "assistant" | "error";
+  role: "user" | "assistant" | "error" | "event";
   agent_id: string | null;
   text: string;
   created_at: number;
@@ -136,16 +142,70 @@ export interface GroupDraft {
   text: string;
 }
 
+export type GoalFileKind = "md" | "docx" | "xlsx" | "pptx" | "csv" | "any";
+export type GoalCheckKind =
+  | "exists"
+  | "opens"
+  | "sections"
+  | "table_columns"
+  | "manual"
+  | "review";
+export interface GoalDeliverable {
+  id: string;
+  path: string;
+  kind: GoalFileKind;
+  sections?: string[] | null;
+}
+export interface GoalCheck {
+  id: string;
+  kind: GoalCheckKind;
+  deliverable?: string | null;
+  columns?: string[] | null;
+  text?: string | null;
+  reviewer_id?: string | null;
+}
+export interface GoalCheckResult {
+  check_id: string;
+  passed: boolean | null;
+  detail: string;
+}
+export interface GoalTask {
+  id: string;
+  assignee_id: string | null;
+  task: string;
+  deliverables: GoalDeliverable[];
+  checks: GoalCheck[];
+  max_fix_rounds: number;
+  status?:
+    | "pending"
+    | "working"
+    | "fixing"
+    | "blocked"
+    | "reviewing"
+    | "passed";
+  fix_rounds?: number;
+  failures?: string[];
+  results?: GoalCheckResult[];
+  result_message_ids?: string[];
+  verdict?: "pass" | "fail" | null;
+}
+export interface GoalStage {
+  id: string;
+  title: string;
+  status: "pending" | "active" | "review" | "passed";
+  evidence: string;
+  tasks: GoalTask[];
+}
 export interface GroupGoal {
+  version?: 2;
+  goal_id?: string;
   title: string;
   criteria: string;
-  status: "draft" | "active" | "done";
-  stages: {
-    title: string;
-    assignee_id: string | null;
-    status: "pending" | "active" | "done";
-    evidence: string;
-  }[];
+  constraints?: string[];
+  status: "draft" | "active" | "paused" | "waiting_user" | "done" | "stopped";
+  stages: GoalStage[];
+  summary?: string;
+  revision?: { reason: string; stages: GoalStage[] } | null;
 }
 
 const root = "/octop-bot";
@@ -181,8 +241,19 @@ export const octopBotApi = {
       groupPath(id) + "/messages",
       body("POST", { text, mention_ids, request_id, attachment_paths }),
     ),
+  continueRoom: (id: string) =>
+    request<GroupMessage[]>(groupPath(id) + "/continue", { method: "POST" }),
+  stopRoom: (id: string) =>
+    request<{ stopped_turns: number }>(groupPath(id) + "/stop", {
+      method: "POST",
+    }),
   goal: (id: string) => request<GroupGoal | null>(groupPath(id) + "/goal"),
   drafts: (id: string) => request<GroupDraft[]>(groupPath(id) + "/drafts"),
+  decideRevision: (id: string, accept: boolean) =>
+    request<GroupGoal>(
+      groupPath(id) + "/goal/revision",
+      body("POST", { accept }),
+    ),
   saveGoal: (id: string, goal: GroupGoal) =>
     request<GroupGoal>(groupPath(id) + "/goal", body("PUT", goal)),
   side: (
@@ -307,6 +378,15 @@ export interface AiTeamUser {
   pending_count?: number;
 }
 
+export interface AiTeamExecutionEngineInfo {
+  kind: "model" | "external_agent";
+  runner: string;
+  label: string;
+  ready: boolean;
+  policy_allowed: boolean;
+  status: string;
+}
+
 export interface AiTeamLlmConfig {
   provider_name: string;
   base_url: string;
@@ -315,6 +395,7 @@ export interface AiTeamLlmConfig {
   model: string;
   enabled: boolean;
   has_api_key: boolean;
+  execution_engine?: AiTeamExecutionEngineInfo;
 }
 
 export interface AiTeamCollaborator {
@@ -464,6 +545,66 @@ export type AiTeamPipelineStage =
   | "approved"
   | "error";
 
+export type AiTeamCodeSourceType = "git" | "local_dir" | "server_dir";
+
+export interface AiTeamCodeSource {
+  source_id: string;
+  team_id: string;
+  project_id: string;
+  name: string;
+  source_type: AiTeamCodeSourceType;
+  location: string;
+  location_display: string;
+  default_branch: string;
+  subdirectory: string;
+  auth_kind: "none" | "token";
+  has_credential: boolean;
+  created_by: number;
+  can_manage: boolean;
+  created_at: number;
+  updated_at: number;
+  last_used_at: number;
+}
+
+export interface AiTeamCodeSourceCapabilities {
+  is_admin: boolean;
+  in_container: boolean;
+  git_available: boolean;
+  can_browse_server_dir: boolean;
+  workspace_root_dir?: string | null;
+}
+
+export interface AiTeamCodeSourceProbeResult {
+  ok: boolean;
+  source_type: AiTeamCodeSourceType;
+  location?: string;
+  location_display?: string;
+  is_git_repo: boolean;
+  suggested_name: string;
+  default_branch: string;
+  branches: string[];
+  head_commit: string;
+  dirty_files: number;
+  top_entries: string[];
+  message: string;
+}
+
+export interface AiTeamTaskCodeBinding {
+  source_id: string;
+  name: string;
+  source_type: AiTeamCodeSourceType;
+  location: string;
+  location_display: string;
+  branch: string;
+  subdirectory: string;
+  task_branch: string;
+  access_mode: string;
+  sync_status: string;
+  sync_message: string;
+  head_commit: string;
+  file_count_preview: number;
+}
+
 export interface AiTeamTaskSummary {
   group_id: string;
   group_kind?: "task" | "chat";
@@ -489,6 +630,20 @@ export interface AiTeamTaskSummary {
   execution_plan?: AiTeamExecutionPlan;
   applied_author_ids?: number[];
   referenced_rules_count?: number;
+  code_source?: AiTeamTaskCodeBinding | null;
+  task_workspace?: {
+    mode: string;
+    work_dir?: string;
+    branch?: string;
+    last_outcome?: {
+      mode: string;
+      work_dir?: string;
+      changed_files?: string[];
+      diff_stat?: string;
+      head_commit?: string;
+      artifacts?: { path: string; size: number }[];
+    };
+  } | null;
   preview?: string;
   time_label?: string;
 }
@@ -562,6 +717,7 @@ export interface AiTeamOverview {
   active_team_id?: string | null;
   teams: AiTeamTeam[];
   available_roles: AiTeamAvailableRole[];
+  code_sources?: AiTeamCodeSource[];
   demo_mode?: boolean;
   users: AiTeamUser[];
   llm_config: AiTeamLlmConfig;
@@ -824,6 +980,9 @@ export const aiTeamApi = {
     approver_user_id?: number | null;
     team_id?: string | null;
     member_agent_ids?: string[] | null;
+    code_source_id?: string | null;
+    code_branch?: string;
+    code_subdirectory?: string;
   }) =>
     request<
       AiTeamOverview & {
@@ -1224,4 +1383,71 @@ export const aiTeamApi = {
     >(root + "/ai-team/tasks/" + encodeURIComponent(groupId) + "/retry", {
       method: "POST",
     }),
+  codeSources: (teamId?: string | null) =>
+    request<{
+      items: AiTeamCodeSource[];
+      capabilities: AiTeamCodeSourceCapabilities;
+    }>(
+      root +
+        "/ai-team/code-sources" +
+        (teamId ? "?team_id=" + encodeURIComponent(teamId) : ""),
+    ),
+  createCodeSource: (payload: {
+    name?: string;
+    source_type: AiTeamCodeSourceType;
+    location: string;
+    default_branch?: string;
+    subdirectory?: string;
+    credential?: string;
+    project_id?: string;
+    team_id?: string | null;
+  }) =>
+    request<AiTeamCodeSource>(
+      root + "/ai-team/code-sources",
+      body("POST", payload),
+    ),
+  updateCodeSource: (
+    sourceId: string,
+    payload: {
+      name?: string;
+      location?: string;
+      default_branch?: string;
+      subdirectory?: string;
+      credential?: string;
+      clear_credential?: boolean;
+      project_id?: string;
+    },
+  ) =>
+    request<AiTeamCodeSource>(
+      root + "/ai-team/code-sources/" + encodeURIComponent(sourceId),
+      body("PATCH", payload),
+    ),
+  deleteCodeSource: (sourceId: string) =>
+    request<{ deleted: boolean; source_id: string }>(
+      root + "/ai-team/code-sources/" + encodeURIComponent(sourceId),
+      { method: "DELETE" },
+    ),
+  probeCodeSource: (payload: {
+    source_id?: string | null;
+    source_type?: AiTeamCodeSourceType;
+    location?: string;
+    subdirectory?: string;
+    credential?: string;
+  }) =>
+    request<AiTeamCodeSourceProbeResult>(
+      root + "/ai-team/code-sources/probe",
+      body("POST", payload),
+    ),
+  bindTaskCodeSource: (
+    groupId: string,
+    payload: {
+      code_source_id?: string | null;
+      code_branch?: string;
+      code_subdirectory?: string;
+    },
+  ) =>
+    request<AiTeamTaskDetail>(
+      root + "/ai-team/tasks/" + encodeURIComponent(groupId) + "/code-source",
+      body("PUT", payload),
+    ),
 };

@@ -7,14 +7,25 @@ import time
 from typing import Any
 
 import pytest
-from fastapi import Request
+from fastapi import HTTPException, Request
 
 from octop.api.routers import update as update_router
 from octop.api.routers import update_store
 from octop.api.routers.update_store import UpgradeTaskStatus, create_task, get_task
 from octop.infra.errors import ErrorCode, OctopError
-from octop.infra.setup import self_update
-from octop.infra.setup.self_update import UpgradeResult
+from octop.infra.setup.self_update import PROJECT_RELEASES_URL, ProjectRelease, UpgradeResult
+
+STABLE = ProjectRelease(
+    "0.9.33",
+    f"{PROJECT_RELEASES_URL}/download/v0.9.33/octop-0.9.33-py3-none-any.whl",
+    notes="stable notes",
+)
+BETA = ProjectRelease(
+    "0.9.34b1",
+    f"{PROJECT_RELEASES_URL}/download/v0.9.34b1/octop-0.9.34b1-py3-none-any.whl",
+    notes="beta notes",
+    prerelease=True,
+)
 
 
 @pytest.fixture(autouse=True)
@@ -30,23 +41,13 @@ async def test_update_status_reprobes_after_cache_ttl(
 ) -> None:
     builds = 0
 
-    def fake_build(**_: object) -> dict[str, object]:
+    def fetch() -> list[ProjectRelease]:
         nonlocal builds
         builds += 1
-        payload = {
-            "current_version": "1.0.0",
-            "latest_version": "1.0.1",
-            "has_update": True,
-            "is_editable": False,
-            "service_mode": None,
-            "error": None,
-            "last_check_time": "2026-01-01T00:00:00Z",
-            "release_notes": None,
-        }
-        update_store.cache_status(payload)
-        return payload
+        return [STABLE]
 
-    monkeypatch.setattr(update_router, "_build_status", fake_build)
+    monkeypatch.setattr(update_router, "fetch_project_releases", fetch)
+    monkeypatch.setattr(update_router, "get_local_version", lambda: "0.9.32")
 
     server = _settings_server()
     first = await update_router.update_status(_=None, server=server)
@@ -262,48 +263,45 @@ async def test_restart_desktop_process_swallows_checkpoint_errors(
 
 
 @pytest.mark.asyncio
-async def test_upgrade_worker_records_mirror_errors(monkeypatch: pytest.MonkeyPatch) -> None:
+async def test_upgrade_worker_records_installer_error(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(
         update_router,
         "run_upgrade",
-        lambda verbose=False, allow_prerelease=False, version=None, locale="zh": UpgradeResult(
+        lambda release, **kwargs: UpgradeResult(
             success=False,
-            error="upgrade failed on all mirrors",
-            mirror_errors=["mirror-a: timeout", "pypi.org: denied"],
+            error="installer failed",
         ),
     )
 
     task = await create_task()
-    await update_router._upgrade_worker(task.task_id)
+    await update_router._upgrade_worker(task.task_id, STABLE)
 
     stored = await get_task(task.task_id)
     assert stored is not None
     assert stored.status == UpgradeTaskStatus.ERROR
-    assert stored.mirror_errors == ["mirror-a: timeout", "pypi.org: denied"]
+    assert stored.error == "installer failed"
 
 
 @pytest.mark.asyncio
-async def test_upgrade_worker_success_includes_mirror_errors(
+async def test_upgrade_worker_records_installed_version(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     monkeypatch.setattr(
         update_router,
         "run_upgrade",
-        lambda verbose=False, allow_prerelease=False, version=None, locale="zh": UpgradeResult(
+        lambda release, **kwargs: UpgradeResult(
             success=True,
             installed_version="1.2.3",
-            mirror_errors=["mirror-a: skipped"],
         ),
     )
 
     task = await create_task()
-    await update_router._upgrade_worker(task.task_id)
+    await update_router._upgrade_worker(task.task_id, STABLE)
 
     stored = await get_task(task.task_id)
     assert stored is not None
     assert stored.status == UpgradeTaskStatus.COMPLETE
     assert stored.new_version == "1.2.3"
-    assert stored.mirror_errors == ["mirror-a: skipped"]
 
 
 @pytest.mark.asyncio
@@ -311,19 +309,16 @@ async def test_upgrade_worker_records_unexpected_error(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     def fail_upgrade(
-        *,
-        verbose: bool = False,
-        allow_prerelease: bool = False,
-        version: str | None = None,
-        locale: str = "zh",
+        release: ProjectRelease,
+        **kwargs: object,
     ) -> UpgradeResult:
-        del verbose, allow_prerelease, version, locale
+        del release, kwargs
         raise RuntimeError("installer crashed")
 
     monkeypatch.setattr(update_router, "run_upgrade", fail_upgrade)
 
     task = await create_task()
-    await update_router._upgrade_worker(task.task_id)
+    await update_router._upgrade_worker(task.task_id, STABLE)
 
     stored = await get_task(task.task_id)
     assert stored is not None
@@ -357,13 +352,13 @@ async def test_upgrade_worker_advances_percent_while_installing(
     monkeypatch.setattr(
         update_router,
         "run_upgrade",
-        lambda verbose=False, allow_prerelease=False, version=None, locale="zh": (
+        lambda release, **kwargs: (
             time.sleep(0.05) or UpgradeResult(success=True, installed_version="1.2.3")
         ),
     )
 
     task = await create_task()
-    await update_router._upgrade_worker(task.task_id)
+    await update_router._upgrade_worker(task.task_id, STABLE)
 
     stored = await get_task(task.task_id)
     assert stored is not None
@@ -386,55 +381,20 @@ def _settings_server(stable_only: bool | None = None) -> Any:
     return type("Server", (), {"services": type("Svc", (), {"settings_repo": Repo()})()})()
 
 
-def test_build_status_success_reports_source(monkeypatch: pytest.MonkeyPatch) -> None:
-    info = self_update.PyPIInfo(version="1.2.3", description="desc", source="mirrors.aliyun.com")
-    monkeypatch.setattr(update_router, "fetch_pypi_info", lambda: info)
-
-    payload = update_router._build_status()
-
-    assert payload["latest_version"] == "1.2.3"
-    assert payload["error"] is None
-    assert payload["error_code"] is None
-    assert payload["source"] == "mirrors.aliyun.com"
-
-
-def test_build_status_failure_via_check_keeps_error_code(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    payload = update_router._build_status(
-        latest=None, error="could not reach PyPI", error_code="pypi_unreachable"
-    )
-
-    assert payload["latest_version"] is None
-    assert payload["error"] == "could not reach PyPI"
-    assert payload["error_code"] == "pypi_unreachable"
-
-
+@pytest.mark.parametrize("releases", [[STABLE], [], None])
 @pytest.mark.asyncio
-async def test_check_endpoint_reports_error_code_when_pypi_unreachable(
-    monkeypatch: pytest.MonkeyPatch,
+async def test_check_endpoint_distinguishes_release_empty_feed_and_failure(
+    monkeypatch: pytest.MonkeyPatch, releases: list[ProjectRelease] | None
 ) -> None:
-    monkeypatch.setattr(update_router, "fetch_pypi_info", lambda: None)
-
+    monkeypatch.setattr(update_router, "fetch_project_releases", lambda: releases)
+    monkeypatch.setattr(update_router, "get_local_version", lambda: "0.9.32")
     result = await update_router.check_for_updates(_=None, server=_settings_server())
-
-    assert result["latest_version"] is None
-    assert result["error"] == "could not reach PyPI"
-    assert result["error_code"] == "pypi_unreachable"
-
-
-@pytest.mark.asyncio
-async def test_check_endpoint_success_passes_source(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    info = self_update.PyPIInfo(version="1.2.3", source="pypi.org")
-    monkeypatch.setattr(update_router, "fetch_pypi_info", lambda: info)
-
-    result = await update_router.check_for_updates(_=None, server=_settings_server())
-
-    assert result["latest_version"] == "1.2.3"
-    assert result["source"] == "pypi.org"
-    assert result["error"] is None
+    assert result["latest_version"] == (STABLE.version if releases else None)
+    assert result["release_notes"] == (STABLE.notes if releases else None)
+    assert result["source"] == (PROJECT_RELEASES_URL if releases is not None else None)
+    assert result["error_code"] == ("release_source_unreachable" if releases is None else None)
+    assert bool(result["error"]) is (releases is None)
+    assert result["has_update"] is bool(releases)
     assert result["stable_only"] is True
     assert result["latest_is_prerelease"] is False
 
@@ -443,8 +403,7 @@ async def test_check_endpoint_success_passes_source(
 async def test_status_stable_only_ignores_prerelease(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    info = self_update.PyPIInfo(version="0.9.34b1", latest_stable="0.9.33", source="pypi.org")
-    monkeypatch.setattr(update_router, "fetch_pypi_info", lambda: info)
+    monkeypatch.setattr(update_router, "fetch_project_releases", lambda: [BETA, STABLE])
     monkeypatch.setattr(update_router, "get_local_version", lambda: "0.9.32")
 
     auto = await update_router.update_status(_=None, server=_settings_server(True))
@@ -463,13 +422,7 @@ async def test_status_stable_only_ignores_prerelease(
 async def test_status_includes_prerelease_when_stable_only_off(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    info = self_update.PyPIInfo(
-        version="0.9.34b1",
-        latest_stable="0.9.33",
-        source="pypi.org",
-        description="## [0.9.34b1] - 2026-09-01\n\n- beta notes\n\n## [0.9.33]\n- old\n",
-    )
-    monkeypatch.setattr(update_router, "fetch_pypi_info", lambda: info)
+    monkeypatch.setattr(update_router, "fetch_project_releases", lambda: [BETA, STABLE])
     monkeypatch.setattr(update_router, "get_local_version", lambda: "0.9.33")
 
     auto = await update_router.update_status(_=None, server=_settings_server(False))
@@ -484,8 +437,7 @@ async def test_status_includes_prerelease_when_stable_only_off(
 async def test_patch_settings_remaps_cached_status(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    info = self_update.PyPIInfo(version="0.9.34b1", latest_stable="0.9.33", source="pypi.org")
-    monkeypatch.setattr(update_router, "fetch_pypi_info", lambda: info)
+    monkeypatch.setattr(update_router, "fetch_project_releases", lambda: [BETA, STABLE])
     monkeypatch.setattr(update_router, "get_local_version", lambda: "0.9.33")
     server = _settings_server(True)
 
@@ -505,8 +457,7 @@ async def test_patch_settings_remaps_cached_status(
 async def test_trigger_upgrade_pins_stable_when_prerelease_exists(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    info = self_update.PyPIInfo(version="0.9.34b1", latest_stable="0.9.33", source="pypi.org")
-    monkeypatch.setattr(update_router, "fetch_pypi_info", lambda: info)
+    monkeypatch.setattr(update_router, "fetch_project_releases", lambda: [BETA, STABLE])
     monkeypatch.setattr(update_router, "get_editable_path", lambda: None)
     monkeypatch.setattr(update_router, "get_local_version", lambda: "0.9.32")
 
@@ -514,19 +465,17 @@ async def test_trigger_upgrade_pins_stable_when_prerelease_exists(
 
     async def fake_worker(
         task_id: str,
+        release: ProjectRelease,
         *,
-        allow_prerelease: bool = False,
-        version: str | None = None,
         locale: str = "zh",
     ) -> None:
         captured["task_id"] = task_id
-        captured["allow_prerelease"] = allow_prerelease
-        captured["version"] = version
+        captured["release"] = release
         captured["locale"] = locale
 
     monkeypatch.setattr(update_router, "_upgrade_worker", fake_worker)
 
-    body = update_router.UpgradeBody(version="0.9.33")
+    body = update_router.UpgradeBody(version="v0.9.33")
     result = await update_router.trigger_upgrade(
         request=Request({"type": "http", "headers": [(b"accept-language", b"en")]}),
         body=body,
@@ -535,8 +484,7 @@ async def test_trigger_upgrade_pins_stable_when_prerelease_exists(
     )
     await asyncio.sleep(0)
     assert result["status"] == "started"
-    assert captured["version"] == "0.9.33"
-    assert captured["allow_prerelease"] is False
+    assert captured["release"] == STABLE
     assert captured["locale"] == "zh"
 
 
@@ -544,8 +492,7 @@ async def test_trigger_upgrade_pins_stable_when_prerelease_exists(
 async def test_trigger_upgrade_defaults_to_channel_latest(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    info = self_update.PyPIInfo(version="0.9.34b1", latest_stable="0.9.33", source="pypi.org")
-    monkeypatch.setattr(update_router, "fetch_pypi_info", lambda: info)
+    monkeypatch.setattr(update_router, "fetch_project_releases", lambda: [BETA, STABLE])
     monkeypatch.setattr(update_router, "get_editable_path", lambda: None)
     monkeypatch.setattr(update_router, "get_local_version", lambda: "0.9.32")
 
@@ -553,13 +500,11 @@ async def test_trigger_upgrade_defaults_to_channel_latest(
 
     async def fake_worker(
         task_id: str,
+        release: ProjectRelease,
         *,
-        allow_prerelease: bool = False,
-        version: str | None = None,
         locale: str = "zh",
     ) -> None:
-        captured["allow_prerelease"] = allow_prerelease
-        captured["version"] = version
+        captured["release"] = release
         captured["locale"] = locale
 
     monkeypatch.setattr(update_router, "_upgrade_worker", fake_worker)
@@ -572,8 +517,7 @@ async def test_trigger_upgrade_defaults_to_channel_latest(
     )
     await asyncio.sleep(0)
     assert result["status"] == "started"
-    assert captured["version"] == "0.9.33"
-    assert captured["allow_prerelease"] is False
+    assert captured["release"] == STABLE
     assert captured["locale"] == "en"
 
 
@@ -583,7 +527,7 @@ async def test_trigger_upgrade_rejects_non_newer_target_without_starting_task(
     monkeypatch: pytest.MonkeyPatch, requested: str
 ) -> None:
     monkeypatch.setattr(update_router, "get_editable_path", lambda: None)
-    monkeypatch.setattr(update_router, "fetch_pypi_info", lambda: None)
+    monkeypatch.setattr(update_router, "fetch_project_releases", lambda: None)
     monkeypatch.setattr(update_router, "get_local_version", lambda: "1.0.2b4")
 
     async def unexpected_task() -> None:
@@ -600,7 +544,30 @@ async def test_trigger_upgrade_rejects_non_newer_target_without_starting_task(
     error = exc_info.value
     assert error.code == ErrorCode.UPDATE_TARGET_NOT_NEWER
     assert error.status == 400
-    assert error.details == {"target": requested, "current": "1.0.2b4"}
+    assert error.details == {"target": requested.replace("-beta.", "b"), "current": "1.0.2b4"}
+
+
+@pytest.mark.parametrize(("releases", "expected"), [([STABLE], 404), ([], 404), (None, 503)])
+@pytest.mark.asyncio
+async def test_trigger_upgrade_rejects_versions_without_a_project_wheel(
+    monkeypatch: pytest.MonkeyPatch, releases: list[ProjectRelease] | None, expected: int
+) -> None:
+    monkeypatch.setattr(update_router, "get_editable_path", lambda: None)
+    monkeypatch.setattr(update_router, "get_local_version", lambda: "0.9.32")
+    monkeypatch.setattr(update_router, "fetch_project_releases", lambda: releases)
+
+    async def unexpected_task() -> None:
+        pytest.fail("a project wheel must be selected before creating a task")
+
+    monkeypatch.setattr(update_router, "create_task", unexpected_task)
+    with pytest.raises(HTTPException) as exc_info:
+        await update_router.trigger_upgrade(
+            request=Request({"type": "http", "headers": []}),
+            body=update_router.UpgradeBody(version="9.9.9"),
+            server=_settings_server(True),
+            _=None,
+        )
+    assert exc_info.value.status_code == expected
 
 
 @pytest.mark.asyncio
@@ -610,14 +577,14 @@ async def test_upgrade_worker_falls_back_to_pinned_version(
     monkeypatch.setattr(
         update_router,
         "run_upgrade",
-        lambda verbose=False, allow_prerelease=False, version=None, locale="zh": UpgradeResult(
+        lambda release, **kwargs: UpgradeResult(
             success=True,
             installed_version=None,
         ),
     )
 
     task = await create_task()
-    await update_router._upgrade_worker(task.task_id, version="0.9.33")
+    await update_router._upgrade_worker(task.task_id, STABLE)
 
     stored = await get_task(task.task_id)
     assert stored is not None

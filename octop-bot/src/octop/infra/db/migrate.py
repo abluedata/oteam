@@ -117,6 +117,35 @@ def _ensure_column(db: DatabasePool, table: str, column: str, definition: str) -
         conn.execute(f"ALTER TABLE {table} ADD COLUMN {column} {definition}")
 
 
+def _ensure_bot_group_calls_schema(db: DatabasePool) -> None:
+    """v32: group delegation records and hop limits. Idempotent, also after a v26 repair."""
+    if not _table_exists(db, "bot_groups"):
+        return
+    path = next(p for version, p in _discover(db.dialect) if version == 32)
+    ddl = path.read_text(encoding="utf-8").split("ALTER TABLE", 1)[0]
+    with db.transaction() as conn:
+        for statement in _split_pg_sql(ddl):
+            conn.execute(statement)
+    _ensure_column(db, "bot_groups", "max_hops", "INTEGER NOT NULL DEFAULT 8")
+    _ensure_column(db, "bot_group_turns", "hops", "INTEGER NOT NULL DEFAULT 0")
+    _ensure_column(db, "bot_group_turns", "paused", "TEXT")
+
+
+def _ensure_ai_team_code_sources_schema(db: DatabasePool) -> None:
+    """v33: team code sources registry and per-task code binding columns."""
+    if not _table_exists(db, "bot_groups"):
+        return
+    path = next(p for version, p in _discover(db.dialect) if version == 33)
+    ddl = path.read_text(encoding="utf-8").split("ALTER TABLE", 1)[0]
+    with db.transaction() as conn:
+        for statement in _split_pg_sql(ddl):
+            conn.execute(statement)
+    _ensure_column(db, "bot_groups", "code_source_id", "TEXT")
+    _ensure_column(db, "bot_groups", "code_branch", "TEXT NOT NULL DEFAULT ''")
+    _ensure_column(db, "bot_groups", "code_subdirectory", "TEXT NOT NULL DEFAULT ''")
+    _ensure_column(db, "bot_groups", "code_context_json", "TEXT")
+
+
 _AGENT_PROFILE_COLUMNS = (
     "color",
     "icon_name",
@@ -2473,6 +2502,16 @@ def _apply_sqlite_migration(db: DatabasePool, version: int, path: Path) -> None:
         with db.connect() as conn:
             conn.execute("UPDATE _schema_version SET version = ?", (version,))
         return
+    if version == 32:
+        _ensure_bot_group_calls_schema(db)
+        with db.connect() as conn:
+            conn.execute("UPDATE _schema_version SET version = ?", (version,))
+        return
+    if version == 33:
+        _ensure_ai_team_code_sources_schema(db)
+        with db.connect() as conn:
+            conn.execute("UPDATE _schema_version SET version = ?", (version,))
+        return
     if version == 30:
         _ensure_ai_team_lifecycle_schema(db, historical=True)
         with db.connect() as conn:
@@ -2650,7 +2689,10 @@ def _ensure_ai_team_lifecycle_schema(db: DatabasePool, *, historical: bool = Fal
 
 
 def _ensure_ai_team_isolation_schema(db: DatabasePool) -> None:
-    for table in ("bot_groups", "threads", "project_requirements", "team_experiences"):
+    tables = ("bot_groups", "threads", "project_requirements", "team_experiences")
+    if not all(_table_exists(db, table) for table in tables):
+        return
+    for table in tables:
         _ensure_column(db, table, "user_group_id", "TEXT")
     _ensure_column(db, "threads", "visibility", "TEXT NOT NULL DEFAULT 'private'")
     sql = (_MIGRATIONS_DIR / "029_ai_team_isolation.sql").read_text(encoding="utf-8")
@@ -2661,6 +2703,8 @@ def _ensure_ai_team_isolation_schema(db: DatabasePool) -> None:
 
 
 def _ensure_ai_team_collab_org_schema(db: DatabasePool) -> None:
+    if not _table_exists(db, "bot_groups") or not _table_exists(db, "team_experiences"):
+        return
     postgres = db.dialect in ("postgres", "postgresql")
     suffix = ".pg.sql" if postgres else ".sql"
     sql = (_MIGRATIONS_DIR / f"031_ai_team_collab_org{suffix}").read_text(encoding="utf-8")
@@ -3027,6 +3071,8 @@ def run_migrations(db: DatabasePool) -> None:
     _ensure_ai_team_lifecycle_schema(db)
     _ensure_ai_team_isolation_schema(db)
     _ensure_ai_team_collab_org_schema(db)
+    _ensure_bot_group_calls_schema(db)
+    _ensure_ai_team_code_sources_schema(db)
     _grant_default_nav_permissions(db)
     _grant_ai_team_nav_permissions(db)
     _grant_personalization_tab_permissions(db)

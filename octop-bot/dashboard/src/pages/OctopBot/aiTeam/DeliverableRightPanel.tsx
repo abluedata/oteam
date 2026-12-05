@@ -716,6 +716,7 @@ export function DeliverableRightPanel({
                   </button>
                   <button
                     type="button"
+                    data-tour-target="cancel-exec-btn"
                     disabled={countdownLeft <= 0}
                     className={`${styles.btnDanger} ${styles.btnSm}`}
                     onClick={() => void onCancelExecCountdown()}
@@ -804,6 +805,7 @@ export function DeliverableRightPanel({
                   )}
                   <button
                     type="button"
+                    data-tour-target="revise-btn"
                     className={`${styles.btnSecondary} ${styles.btnSm}`}
                     onClick={() => setDrawerOpen((v) => !v)}
                   >
@@ -838,6 +840,7 @@ export function DeliverableRightPanel({
                   )}
                   <button
                     type="button"
+                    data-tour-target="revise-btn"
                     className={`${styles.btnSecondary} ${styles.btnSm}`}
                     onClick={() => setDrawerOpen((v) => !v)}
                   >
@@ -846,6 +849,7 @@ export function DeliverableRightPanel({
                   {onResumeTask && (
                     <button
                       type="button"
+                      data-tour-target="resume-task-btn"
                       disabled={resumingTask}
                       className={`${styles.btnPrimary} ${styles.btnSm}`}
                       onClick={() => void onResumeTask()}
