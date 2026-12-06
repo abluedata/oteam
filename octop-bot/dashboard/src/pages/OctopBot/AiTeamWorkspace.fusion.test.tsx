@@ -417,7 +417,6 @@ function buildOverview(overrides?: Partial<AiTeamOverview>): AiTeamOverview {
         used_task_count: 1,
       },
     ],
-    public_threads: [],
     ...overrides,
   };
 }

@@ -46,19 +46,6 @@ export function taskStatusMeta(
   }
 }
 
-export function humanVersionStatusLabel(status?: string): string {
-  switch (status) {
-    case "approved":
-      return "已完成";
-    case "rejected":
-      return "已按意见修改";
-    case "superseded":
-      return "历史版本";
-    default:
-      return "最新草稿";
-  }
-}
-
 export interface DiffLine {
   kind: "same" | "add" | "del";
   text: string;

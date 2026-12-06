@@ -144,6 +144,7 @@ describe("projectChatAgentOption", () => {
       bridge_connection_icon: null,
       bridge_disconnected: false,
       bridge_inbound: false,
+      managed_runner: null,
     });
   });
 
@@ -158,6 +159,7 @@ describe("projectChatAgentOption", () => {
     expect(projected.bridge_connection_icon).toBeNull();
     expect(projected.bridge_disconnected).toBe(false);
     expect(projected.bridge_inbound).toBe(false);
+    expect(projected.managed_runner).toBeNull();
   });
 
   it("keeps a disconnected remote expert in the enabled list", () => {

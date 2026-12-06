@@ -26,21 +26,23 @@ function walkSourceFiles(dir: string, exts: Set<string>): string[] {
 }
 
 describe("Frontend Architecture & Governance Boundaries", () => {
-  it("forbids raw fetch(getApiUrl(...)) outside src/api/", () => {
+  it("forbids raw or indirect getApiUrl + fetch() calls outside src/api/", () => {
     const files = walkSourceFiles(SRC_ROOT, new Set([".ts", ".tsx"]));
     const violations: string[] = [];
     for (const file of files) {
       const rel = path.relative(SRC_ROOT, file).replace(/\\/g, "/");
       if (rel.startsWith("api/")) continue;
       const content = fs.readFileSync(file, "utf8");
-      if (/fetch\s*\(\s*getApiUrl\s*\(/.test(content)) {
+      const usesGetApiUrl = /\bgetApiUrl\s*\(/.test(content);
+      const callsFetch = /\bfetch\s*\(/.test(content);
+      if (usesGetApiUrl && callsFetch) {
         violations.push(rel);
       }
     }
     expect(violations).toEqual([]);
   });
 
-  it("keeps src/utils/ free of api/request imports except shareDownloadLink UI helper", () => {
+  it("keeps src/utils/ free of runtime API transport/module imports except shareDownloadLink UI helper", () => {
     const utilsDir = path.join(SRC_ROOT, "utils");
     const files = walkSourceFiles(utilsDir, new Set([".ts", ".tsx"]));
     const allowed = new Set(["utils/downloadLink.tsx"]);
@@ -49,8 +51,18 @@ describe("Frontend Architecture & Governance Boundaries", () => {
       const rel = path.relative(SRC_ROOT, file).replace(/\\/g, "/");
       if (allowed.has(rel)) continue;
       const content = fs.readFileSync(file, "utf8");
-      if (/from\s+["']\.\.\/api\/request["']/.test(content)) {
-        violations.push(rel);
+      const lines = content.split(/\r?\n/);
+      for (const line of lines) {
+        if (/^\s*import\s+type\b/.test(line)) continue;
+        if (
+          /from\s+["'](?:\.\.\/)+api\/(?:request|setupProbe|modules\/)/.test(
+            line,
+          ) ||
+          /from\s+["']@\/api\/(?:request|setupProbe|modules\/)/.test(line)
+        ) {
+          violations.push(rel);
+          break;
+        }
       }
     }
     expect(violations).toEqual([]);

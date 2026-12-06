@@ -1,24 +1,10 @@
-import { getApiUrl } from "../../api/config";
-import { getAuthToken } from "../../api/request";
-import type { InstalledPlugin } from "../../api/modules/plugins";
+import { pluginsApi, type InstalledPlugin } from "../../api/modules/plugins";
 import { createPluginUiHost } from "./host";
 import { unregisterPluginRenderers } from "./registry";
 import type { PluginUiModule } from "./types";
 
 const loadedPlugins = new Set<string>();
 const blobUrls: string[] = [];
-
-async function fetchAuthedText(path: string): Promise<string> {
-  const url = getApiUrl(path);
-  const token = getAuthToken();
-  const headers: Record<string, string> = {};
-  if (token) headers.Authorization = `Bearer ${token}`;
-  const res = await fetch(url, { headers });
-  if (!res.ok) {
-    throw new Error(`plugin UI fetch failed: ${res.status} ${path}`);
-  }
-  return res.text();
-}
 
 /**
  * Dynamically import a plugin ESM via authenticated fetch + blob URL.
@@ -28,13 +14,7 @@ async function importPluginEsm(
   pluginId: string,
   entryRel: string,
 ): Promise<PluginUiModule> {
-  // plugin.yaml entry is usually ``ui/dist/index.js``; API paths are under ``…/ui/``.
-  const normalized = entryRel.replace(/^\/+/, "");
-  const underUi = normalized.startsWith("ui/")
-    ? normalized.slice(3)
-    : normalized;
-  const apiPath = `/plugins/${encodeURIComponent(pluginId)}/ui/${underUi}`;
-  const source = await fetchAuthedText(apiPath);
+  const source = await pluginsApi.fetchUiEntrySource(pluginId, entryRel);
   const blob = new Blob([source], { type: "text/javascript" });
   const blobUrl = URL.createObjectURL(blob);
   blobUrls.push(blobUrl);

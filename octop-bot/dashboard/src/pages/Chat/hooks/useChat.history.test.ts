@@ -174,7 +174,14 @@ describe("history failures", () => {
     });
     resolveHistory({
       thread_id: thread,
-      messages: [{ id: "old", role: "assistant", content: "之前的回复" }],
+      messages: [
+        {
+          id: "old",
+          role: "assistant",
+          content: "之前的回复",
+          timestamp: 1_000,
+        },
+      ],
       has_more: false,
     });
     await act(async () => {

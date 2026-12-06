@@ -674,48 +674,6 @@ export interface AiTeamGroupCitation {
   requirement_version: number;
 }
 
-export interface AiTeamMyAiMessage {
-  msg_pk: number;
-  citation_code: string;
-  seq: number;
-  role: "user" | "assistant";
-  text: string;
-  is_ai_suggestion: boolean;
-  time_label: string;
-  requirement_id?: string;
-  requirement_status?: string;
-  requirement_version?: number;
-}
-
-export interface AiTeamMyAiThread {
-  thread_id: string;
-  agent_id: string;
-  title: string;
-  project_id: string;
-  visibility: "public" | "private";
-  last_active: number;
-  messages: AiTeamMyAiMessage[];
-}
-
-export interface AiTeamPublicMessage {
-  thread_id: string;
-  thread_title: string;
-  project_id: string;
-  owner_user_id: number;
-  owner_name: string;
-  observer_readonly: boolean;
-  msg_pk: number;
-  citation_code: string;
-  msg_role: "user" | "assistant";
-  is_ai_suggestion: boolean;
-  authority_tag: string;
-  requirement_id: string;
-  requirement_status: string;
-  requirement_version: number;
-  text: string;
-  time_label: string;
-}
-
 export interface AiTeamOverview {
   current_user: AiTeamUser;
   active_team_id?: string | null;
@@ -724,7 +682,7 @@ export interface AiTeamOverview {
   code_sources?: AiTeamCodeSource[];
   demo_mode?: boolean;
   users: AiTeamUser[];
-  llm_config: AiTeamLlmConfig;
+  llm_config?: AiTeamLlmConfig;
   tasks: AiTeamTaskSummary[];
   human_requests?: AiTeamHumanRequest[];
   pending_collaborations?: AiTeamTaskSummary[];
@@ -735,7 +693,6 @@ export interface AiTeamOverview {
   deliverable_versions: AiTeamDeliverableVersion[];
   project_requirements: AiTeamRequirement[];
   team_experiences: AiTeamExperience[];
-  public_threads?: AiTeamPublicMessage[];
 }
 
 export interface AiTeamTasksListResponse {
@@ -743,7 +700,7 @@ export interface AiTeamTasksListResponse {
   active_team_id?: string | null;
   teams: AiTeamTeam[];
   demo_mode?: boolean;
-  llm_config: AiTeamLlmConfig;
+  llm_config?: AiTeamLlmConfig;
   tasks: AiTeamTaskSummary[];
   human_requests?: AiTeamHumanRequest[];
   pending_collaborations?: AiTeamTaskSummary[];
@@ -893,22 +850,6 @@ export const aiTeamApi = {
     })();
     return () => controller.abort();
   },
-  experiences: (params?: {
-    team_id?: string | null;
-    status?: string;
-    project_id?: string;
-    limit?: number;
-    offset?: number;
-  }) => {
-    const qs = new URLSearchParams();
-    if (params?.team_id) qs.set("team_id", params.team_id);
-    if (params?.status) qs.set("status", params.status);
-    if (params?.project_id) qs.set("project_id", params.project_id);
-    if (params?.limit !== undefined) qs.set("limit", String(params.limit));
-    if (params?.offset !== undefined) qs.set("offset", String(params.offset));
-    const suffix = qs.toString() ? "?" + qs.toString() : "";
-    return request<AiTeamExperience[]>(root + "/ai-team/experiences" + suffix);
-  },
   requirements: (params?: { team_id?: string | null; project_id?: string }) => {
     const qs = new URLSearchParams();
     if (params?.team_id) qs.set("team_id", params.team_id);
@@ -933,29 +874,6 @@ export const aiTeamApi = {
     ),
   seedDemo: () =>
     request<AiTeamOverview>(root + "/ai-team/seed-demo", { method: "POST" }),
-  getLlmConfig: () => request<AiTeamLlmConfig>(root + "/ai-team/llm-config"),
-  saveLlmConfig: (payload: {
-    provider_name?: string;
-    base_url: string;
-    model: string;
-    api_key?: string | null;
-    enabled: boolean;
-  }) =>
-    request<AiTeamLlmConfig>(
-      root + "/ai-team/llm-config",
-      body("PUT", payload),
-    ),
-  testLlmConfig: (payload?: {
-    provider_name?: string;
-    base_url?: string;
-    model?: string;
-    api_key?: string | null;
-    enabled?: boolean;
-  }) =>
-    request<{ ok: boolean; message: string }>(
-      root + "/ai-team/llm-config/test",
-      payload ? body("POST", payload) : { method: "POST" },
-    ),
   parseTaskFile: (file: File) => {
     const form = new FormData();
     form.append("file", file);
@@ -1018,52 +936,9 @@ export const aiTeamApi = {
         memberUserId,
       body("PATCH", payload),
     ),
-  patchThreadVisibility: (
-    threadId: string,
-    payload: {
-      visibility: "private" | "public";
-      project_id: string;
-      team_id?: string | null;
-    },
-  ) =>
-    request<{ thread_id: string; visibility: string; project_id: string }>(
-      root + "/ai-team/threads/" + encodeURIComponent(threadId) + "/visibility",
-      body("PATCH", payload),
-    ),
-  publicThreads: (params?: {
-    project_id?: string | null;
-    q?: string;
-    team_id?: string | null;
-    limit?: number;
-    offset?: number;
-  }) => {
-    const qs = new URLSearchParams();
-    if (params?.project_id) qs.set("project_id", params.project_id);
-    if (params?.q) qs.set("q", params.q);
-    if (params?.team_id) qs.set("team_id", params.team_id);
-    if (params?.limit !== undefined) qs.set("limit", String(params.limit));
-    if (params?.offset !== undefined) qs.set("offset", String(params.offset));
-    const suffix = qs.toString() ? "?" + qs.toString() : "";
-    return request<AiTeamPublicMessage[]>(
-      root + "/ai-team/public-threads" + suffix,
-    );
-  },
   citationContext: (msgPk: number) =>
     request<AiTeamCitationContext>(
       root + "/ai-team/citations/" + msgPk + "/context",
-    ),
-  confirmRequirement: (payload: {
-    thread_id: string;
-    msg_pk: number;
-    title: string;
-    statement: string;
-    project_id?: string;
-    req_id?: string | null;
-    team_id?: string | null;
-  }) =>
-    request<AiTeamRequirement>(
-      root + "/ai-team/requirements",
-      body("POST", payload),
     ),
   promoteMyAiRule: (payload: {
     title?: string;
@@ -1115,11 +990,6 @@ export const aiTeamApi = {
     }>(
       root + "/ai-team/groups/" + encodeURIComponent(groupId) + "/messages",
       body("POST", payload),
-    ),
-  attachCitation: (groupId: string, msgPk: number) =>
-    request<{ group_id: string; msg_pk: number; citation_code: string }>(
-      root + "/ai-team/groups/" + encodeURIComponent(groupId) + "/citations",
-      body("POST", { msg_pk: msgPk }),
     ),
   manageCollaborator: (
     groupId: string,

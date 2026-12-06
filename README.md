@@ -13,24 +13,23 @@
 
 ## 核心能力与设计亮点
 
-### 1. 零模式切换融合工作台（4 大主视图）
+### 1. 零模式切换三空间融合工作台
 
-工作台与原生 `/octop-bot` 路由深度融合，支持 `/octop-bot/bots/:agentId/:threadId?` 与 `/octop-bot/groups/:groupId` 深链直达，不设割裂的模式开关：
+工作台与原生 `/chat` 及 `/octop-bot` 路由深度融合，支持 `/octop-bot/groups/:groupId` 与 `/octop-bot/bots/:agentId/:threadId?`（独立桌面端）深链直达，不设割裂的模式开关：
 
-- **任务工作台**：三栏式常驻协作空间
-  - **左栏（组织导航与任务流）**：用户与团队身份切换、2×2 核心视图入口、仅聚焦交付物任务（`group_kind = 'task'`）的单行 5 态任务流（**进行中 / 待补充 / 待测试 / 已完成 / 已熔断**）、单任务 AI 预算进度条、关联可溯源依据快捷跳转，以及底部收纳原生附加能力的 **`Bot 工具箱`** 抽屉。
-  - **中栏（AI 分工协同流）**：支持 `1~N` 自定义角色动态编排（内置「规划 AI → 执行 AI → 检查 AI」默认预设模板），展示单行阶段步进条与实时执行阶段进度板、附件与 `@角色` 路由、公开对话 `#M-xxx` 引用卡、要求变更告警（`system:req_alert`）与熔断接管提示；同时兼容自由多 Bot 群聊（`group_kind = 'chat'`，由原生 `GroupRoom` 承载）。
-  - **右栏（交付物审阅与强制验收）**：可折叠（`Alt+]` / `Ctrl+\`）及拖拽调宽的 3 页签面板——**交付物正文**（Markdown 渲染、行级 Diff + SHA256、溯源行 `.prov-line`、导出 `.md`）、**经验与审计**（版本历史与 8 字段经验治理）、**关联依据**（关联公开对话与已应用经验快照），底部锁定 `human_only` 人工验收栏。
-- **我的 AI**：直接挂载原生 `BotChat`，完整保留斜杠命令、HITL、执行轨迹、语音、侧边快照 `/side`、隐私设置、单 Bot 定时任务与用量、本机应用授权等能力；叠加 `project_id` 与 `public/private` 可见性控制，并支持将真人消息升格为「已确认项目要求」。
-- **团队对话**：同团队公开工作对话目录，支持按项目筛选与关键词检索；旁观者只读并可唤起 `520px/540px` 原文溯源抽屉，明确区分**真人确认要求**与 **`AI 建议 · 非约束`**；原确认人修订或撤回要求时，自动向同团队未完结在途任务推送 `system:req_alert` 告警。
-- **团队经验**：8 字段团队经验库（`全部 / 待审核 / 已发布生效 / 已停用` 4 态治理）。交付物退回修改时自动对比版本与退回意见提炼候选经验；经人工审核发布后跨成员自动复用，并将复用版本快照写入 `deliverable_versions.experiences_json`。
+- **个人对话与团队桥接（`/chat`）**：原生全功能 AI 对话（斜杠命令、HITL 审批、执行轨迹、文件工作区、语音与多 Bot 群聊），内嵌无感流转桥接——支持单条消息、多选组合或正文划词一键「记为团队要求」或「交给团队做成任务」，并与工作台实时共享当前团队上下文与 5 步全程引导进度。
+- **团队任务工作台（`/octop-bot`）**：三栏式常驻协作空间
+  - **组织全景看板**：围绕**待处理 / 进行中 / 已完成**三态收敛展示任务流，支持向同事发起快捷决策卡片一键回复、协作者一键签字确认、归档筛选与多格式附件解析（PDF / Word / Excel / PPTX / Markdown / CSV）。
+  - **AI 分工协同流（中栏）**：支持 `1~N` 自定义角色动态编排（内置「规划 AI → 执行 AI → 检查 AI」默认模板、原生专家与外部 CLI 执行引擎），支持绑定 Git 仓库 / 本地目录 / 服务端目录作为任务级隔离代码工作区，实时推送阶段进度与 `draft_delta` 流式草稿，并对要求变更推送告警与一键同步重跑。
+  - **交付物审阅与三道执行拦截（右栏）**：支持可折叠（`Alt+]` / `Ctrl+\`）及拖拽调宽的 Markdown 正文与结构化表格/段落视觉 Diff（「只看改动」）、引用原文溯源抽屉、协作者会签锁、高风险动作勾选确认、批准后 **8 秒可撤回倒计时**与执行中紧急停止/回滚。
+- **团队要求与经验库（`/octop-bot/experiences`）**：统一管理项目硬性要求与团队可复用经验（支持新建、修订、停用与变更影响任务自动告警），在后续同类任务中自动注入并记录版本溯源快照。
 
-### 2. 安全治理与防污染机制
+### 2. 安全治理与工程防回归机制
 
-- **全量真实鉴权**：`/api/octop-bot/ai-team/*` 全部 **25 个端点**均接入 FastAPI `Depends(current_user)`（配置管理与演示重置额外校验 `require_admin()`）；`/seed-demo` 仅在管理员且服务端显式设置 `OCTOP_DEMO_MODE=1` 时开放，防止生产误清数据。
-- **四域跨团队物理隔离**：通过 `user_group_id` 与团队成员校验，在服务与 SQL 查询层对**交付任务、公开对话、引用溯源、团队经验**执行跨团队隔离。
-- **强制人工验收锁（`human_only`）**：仅任务负责人可执行批准/退回（越权返回 `403`）；产生新版交付物时旧 `approved` 版本自动变为 `superseded`；已批准态支持负责人发起「退回重修」。
-- **双重硬熔断与确定性降级**：修订次数上限（默认 `max_revisions = 2`）与单任务预算上限（默认 `budget_limit_cents = 2500`，即 ¥25）任一触发即进入 `halted` 保护状态并转人工接管；模型执行支持 4 级解析链，无外部 LLM Key 时自动降级为本地确定性协作逻辑。
+- **全量真实鉴权与统一异常契约**：`/api/octop-bot/ai-team/*` 全部 **53 个端点**均接入真实用户鉴权与细粒度权限守卫；领域输入校验统一映射为结构化 `400 SLASH_BAD_ARGS`（`AiTeamInputError`），`/seed-demo` 仅在管理员且显式开启 `OCTOP_DEMO_MODE=1` 时开放。
+- **跨团队物理隔离**：通过 `user_group_id` 与团队成员校验，在领域层与 SQL 查询层对**交付任务、代码源绑定、引用溯源、团队要求与经验**执行严格隔离。
+- **强制人工把关与执行保护**：仅指定最终确认人可执行最终批准（越权返回 `403`）；所有协作者确认及待答问题清零前自动锁定通过按钮；内置模型故障角色分级引导与一键重试。
+- **机器可执行架构门禁**：后端 `tests/unit/test_architecture_boundaries.py`（强制模块单向分层 DAG、零运行时循环依赖、`src/octop` 100% Mypy 严格函数签名、OpenAPI 模型名唯一性、内部 MCP JSON-RPC 统一封包）与前端 `dashboard/src/architectureBoundaries.test.ts`（禁止组件裸调后端 `fetch`、强制服务端时区格式化、保障弹窗全局主题令牌作用域）均纳入自动化测试与 CI。
 
 ### 3. 原生 `octop-bot` 生态完整保留
 
@@ -44,9 +43,9 @@
 ```mermaid
 flowchart LR
     FE["前端 Dashboard<br/>React 18 · TypeScript · Vite 6<br/>Ant Design 5 · Less Modules"]
-    API["FastAPI 路由层<br/>bot_ai_team.py (25 端点)<br/>+ 原生 octop-bot 路由"]
-    DOMAIN["领域与智能体引擎<br/>ai_team.py · bot_groups<br/>octop-harness / LangGraph · octop-memory"]
-    DB["双引擎持久层<br/>SQLite (WAL) / PostgreSQL<br/>Migrations 001 → 028"]
+    API["FastAPI 路由层<br/>bot_ai_team.py (53 端点)<br/>+ 原生 octop-bot 路由"]
+    DOMAIN["领域与智能体引擎<br/>ai_team_domain/ (11 子模块) · bot_groups<br/>octop-harness / LangGraph · ACP 外部引擎"]
+    DB["双引擎持久层<br/>SQLite (WAL) / PostgreSQL<br/>Migrations 001 → 033"]
 
     FE <-->|"REST + WebSocket / SSE<br/>JWT 鉴权"| API
     API --> DOMAIN
@@ -57,53 +56,47 @@ flowchart LR
 oteam/
 ├── README.md                                 # 本项目说明文档
 ├── LICENSE                                   # 根仓库 Apache-2.0 开源协议
-├── design/                                   # 设计资产
-│   ├── mvp-ai-team.html                      # 多人多 AI 组织可交互原型
-│   └── assets/svg/                           # AI 角色向量头像资源
-├── docs/                                     # 方案文档
+├── design/                                   # 设计资产与向量角色头像资源
+├── docs/                                     # 架构治理记录与设计方案文档
+│   ├── architecture-governance.md            # 系统架构地图、依赖规范、状态所有权与 ADR 记录
 │   └── 组织看板改造方案-让用户跑通AI组织.md
 └── octop-bot/                                # 全栈应用主体（FastAPI + React + Electron）
     ├── Makefile                              # 构建、开发、质量检查与发布脚本
-    ├── pyproject.toml                        # Python 3.12+ 依赖与构建配置
+    ├── pyproject.toml                        # Python 3.12+ 依赖与严格 Mypy/Ruff 配置
     ├── src/octop/
-    │   ├── api/routers/bot_ai_team.py        # /api/octop-bot/ai-team/* 25 端点路由
-    │   ├── infra/bot_groups/ai_team.py       # 智能组织状态机、隔离、熔断与经验服务
-    │   └── infra/db/migrations/              # 001..028 SQLite & PostgreSQL 双引擎迁移
-    │       ├── 027_ai_team_org(.pg).sql      # 公开会话可见性、引用、要求、交付版本、经验表
-    │       └── 028_ai_team_fusion(.pg).sql   # group_kind、user_group_id、pipeline_roles_json
+    │   ├── api/routers/bot_ai_team.py        # /api/octop-bot/ai-team/* 53 端点路由
+    │   ├── infra/bot_groups/ai_team_domain/  # 智能组织高内聚领域包（任务/流水线/交付物/协作者/代码源/经验等）
+    │   └── infra/db/migrations/              # 001..033 SQLite & PostgreSQL 双引擎迁移
     ├── dashboard/                            # Vite + React 18 前端工程
-    │   └── src/pages/OctopBot/               # AiTeamWorkspace、BotChat、GroupRoom 等核心组件
+    │   └── src/pages/OctopBot/               # AiTeamWorkspace、aiTeam/ 子视图、GroupRoom 等核心组件
     ├── desktop/                              # Electron 桌面壳与便携版打包
     ├── deploy/                               # Docker Compose 与 Helm / K8s 部署配置
     ├── plugins/                              # 内置插件示例
     └── tests/
-        └── test_ai_team_org.py              # 智能组织后端全闭环验证测试
+        ├── test_ai_team_org.py               # 智能组织后端全闭环验证测试
+        └── unit/test_architecture_boundaries.py # 架构分层、循环依赖与契约自动化门禁
 ```
 
 ---
 
 ## 数据模型与核心 API 概览
 
-### 数据库增量迁移（`027` & `028`，支持 SQLite WAL 与 PostgreSQL）
+### 数据库增量迁移（`027` → `033`，支持 SQLite WAL 与 PostgreSQL）
 
-- **`027_ai_team_org(.pg).sql`**：
-  - 扩展 `threads`（`project_id`、`visibility`）与 `bot_groups`（`project_id`、预设三角色 ID、`pipeline_stage`、`revision_count`、`max_revisions`、`budget_limit_cents`、`budget_used_cents`、`current_version`）。
-  - 新增 `bot_group_citations`、`project_requirements`、`group_requirement_bindings`、`deliverable_versions`、`team_experiences`。
-- **`028_ai_team_fusion(.pg).sql`**：
-  - 为 `bot_groups` 增加 `group_kind`（`'chat'` / `'task'`）、`user_group_id`（团队隔离作用域）与 `pipeline_roles_json`（`1~N` 自定义角色编排元数据）。
-  - 为 `user_invites` 增加 `user_group_id`，支持邀请码绑定目标团队。
+- **`027_ai_team_org` & `028_ai_team_fusion`**：建立公开会话可见性、`bot_group_citations`、`project_requirements`、`group_requirement_bindings`、`deliverable_versions`、`team_experiences` 表，以及 `group_kind`、`user_group_id`、`pipeline_roles_json` 团队任务隔离结构。
+- **`030_ai_team_lifecycle` & `031_ai_team_collab_org`**：补齐任务归档生命周期、多成员职责分工、协作者会签、同事提问请求（`human_requests`）、意见冲突裁决与审批后执行倒计时/回滚状态。
+- **`032_bot_group_calls` & `033_ai_team_code_sources`**：支持群组内多智能体委托调用审计，以及团队级代码仓库/目录源（`ai_team_code_sources`）与任务级隔离 Git 工作树绑定。
 
-### 智能组织核心 API（`/api/octop-bot/ai-team/*`，共 25 端点）
+### 智能组织核心 API（`/api/octop-bot/ai-team/*`，共 53 端点）
 
-| 分组 | 端点与说明 |
+| 分组 | 核心端点概览 |
 |---|---|
-| **工作区与团队角色** | `GET /overview` · `GET /my-teams` · `GET /roles` · `GET /users` |
-| **任务与协作消息** | `POST /tasks` · `PATCH /groups/{group_id}` · `POST /groups/{group_id}/messages` · `POST /groups/{group_id}/citations` |
-| **我的 AI 与公开溯源** | `GET /my-ai/threads` · `POST /my-ai/threads` · `POST /my-ai/threads/{thread_id}/messages` · `PATCH /threads/{thread_id}/visibility` · `GET /public-threads` · `GET /citations/{msg_pk}/context` |
-| **已确认项目要求** | `POST /requirements` · `PATCH /requirements/{req_id}` |
-| **交付物与验收锁** | `POST /groups/{group_id}/deliverables` · `POST /groups/{group_id}/deliverables/{version}/approve` · `POST /groups/{group_id}/deliverables/{version}/reject` |
-| **团队经验治理** | `POST /experiences/{exp_id}/publish` · `POST /experiences/{exp_id}/disable` |
-| **模型与演示沙箱** | `GET /llm-config` · `PUT /llm-config`（管理员） · `POST /llm-config/test`（管理员） · `POST /seed-demo`（管理员 + `OCTOP_DEMO_MODE=1`） |
+| **全景与列表流** | `GET /overview` · `GET /tasks` · `GET /tasks/{group_id}` · `GET /tasks/{group_id}/events`（SSE） · `POST /parse-file` |
+| **团队、成员与角色** | `GET /my-teams` · `GET /users` · `PATCH /teams/{team_id}/members/{user_id}` · `GET /roles` · `PATCH /roles/{agent_id}` |
+| **代码源与仓库探测** | `GET /code-sources/capabilities` · `GET /code-sources/fs-tree` · `POST /code-sources/probe` · `GET/POST/PATCH/DELETE /code-sources` · `POST /tasks/{group_id}/code-source` |
+| **任务生命周期与协同** | `POST /tasks` · `PATCH/DELETE /groups/{group_id}` · `POST /tasks/{group_id}/{archive,pause,resume,retry,set-approver,collaborators,resolve-conflict}` · `POST /human-requests` · `POST /human-requests/{request_id}/reply` |
+| **交付物与执行拦截** | `POST /groups/{group_id}/deliverables` · `POST /groups/{group_id}/deliverables/{version}/{approve,reject}` · `POST /tasks/{group_id}/execution/{start-now,cancel-countdown,stop,rollback}` |
+| **团队要求与经验库** | `GET/POST /requirements` · `POST /promote-rule` · `PATCH /requirements/{req_id}` · `POST /tasks/{group_id}/requirements` · `POST /tasks/{group_id}/sync-requirement` · `GET/POST /experiences` · `PATCH /experiences/{exp_id}` · `POST /experiences/{exp_id}/{publish,disable}` |
 
 ---
 
@@ -166,27 +159,28 @@ make build            # 构建前端 + Python wheel
 ## 测试与质量门禁
 
 ```bash
-# 智能组织后端专项闭环测试（迁移、隔离、溯源、熔断、经验版本）
+# 后端架构边界门禁 + 智能组织专项闭环测试
 cd octop-bot
-uv run pytest tests/test_ai_team_org.py
+uv run pytest tests/unit/test_architecture_boundaries.py tests/test_ai_team_org.py
 
-# 智能组织前端融合单元测试
+# 前端架构边界门禁 + 智能组织与对话桥接融合单测
 cd octop-bot/dashboard
-npx vitest run src/pages/OctopBot/AiTeamWorkspace.fusion.test.tsx
+npx vitest run src/architectureBoundaries.test.ts src/pages/OctopBot/AiTeamWorkspace.fusion.test.tsx src/pages/Chat/hooks/useChatTeamBridge.test.tsx
 
 # 后端全量质量门禁（格式化 + Ruff + Mypy + 非 live 单测）
 cd octop-bot
 make all
 
-# 前端代码检查与全量测试
+# 前端类型检查、代码规范检查与全量测试
 cd octop-bot/dashboard
-npm run lint && npm run test
+npx tsc -b && npm run lint && npm run test
 ```
 
 ---
 
 ## 相关文档
 
+- [架构降熵与复杂度治理档案](docs/architecture-governance.md)
 - [组织看板改造方案](docs/组织看板改造方案-让用户跑通AI组织.md)
 - [Octop Bot 原生说明文档](octop-bot/README.md)
 - [部署指南（Docker / Helm）](octop-bot/deploy/README_CN.md)｜[桌面客户端说明](octop-bot/desktop/README.md)

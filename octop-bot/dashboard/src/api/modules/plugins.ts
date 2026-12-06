@@ -1,4 +1,4 @@
-import { request, requestUpload } from "../request";
+import { request, requestRawResponse, requestUpload } from "../request";
 
 export interface PluginConfigField {
   name: string;
@@ -191,5 +191,21 @@ export const pluginsApi = {
       method: "PATCH",
       body: JSON.stringify({ plugins }),
     });
+  },
+
+  async fetchUiEntrySource(
+    pluginId: string,
+    entryRel: string,
+  ): Promise<string> {
+    const normalized = entryRel.replace(/^\/+/, "");
+    const underUi = normalized.startsWith("ui/")
+      ? normalized.slice(3)
+      : normalized;
+    const apiPath = `/plugins/${encodeURIComponent(pluginId)}/ui/${underUi}`;
+    const res = await requestRawResponse(apiPath);
+    if (!res.ok) {
+      throw new Error(`plugin UI fetch failed: ${res.status} ${apiPath}`);
+    }
+    return res.text();
   },
 };

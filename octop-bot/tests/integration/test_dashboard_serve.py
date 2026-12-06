@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from pathlib import Path
 
+import pytest
 from fastapi.testclient import TestClient
 
 from octop.api.app import build_app
@@ -72,6 +73,8 @@ async def test_path_traversal_is_blocked(tmp_octop_home: Path) -> None:
 
 
 async def test_precompressed_asset_content_negotiation(tmp_octop_home: Path) -> None:
+    if not (_DASHBOARD / "index.html").exists():
+        pytest.skip("dashboard static bundle not built")
     asset_dir = _DASHBOARD / "assets"
     sample = next(
         (p for p in asset_dir.glob("*.js") if p.with_name(f"{p.name}.br").is_file()), None

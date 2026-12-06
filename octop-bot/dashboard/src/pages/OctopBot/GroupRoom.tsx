@@ -714,7 +714,6 @@ function GroupRoomView({
               !rows.length &&
               !historyError && (
                 <Empty
-                  className={styles.illustratedEmpty}
                   image={<GroupCharacter members={members} size={56} />}
                   description={t("octopBot.groupWelcome")}
                 >

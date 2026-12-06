@@ -58,7 +58,6 @@ import { TaskDetailMiddle } from "./aiTeam/TaskDetailMiddle";
 import type { CodeSourceSelection } from "./aiTeam/CodeSourcePicker";
 import { GroupChannels } from "./GroupChannels";
 import GroupFiles from "./GroupFiles";
-import GroupMemory from "./GroupMemory";
 import { roomDraft } from "./GroupRoomDraft";
 import {
   ApproveExecutionModal,
@@ -145,6 +144,8 @@ const FALLBACK_EXECUTION_PLAN: AiTeamExecutionPlan = {
   ],
 };
 
+const EMPTY_LIST: never[] = [];
+
 export default function AiTeamWorkspace({
   activeNav,
   onChangeNav,
@@ -229,9 +230,9 @@ export default function AiTeamWorkspace({
   } | null>(null);
   const [sendingMsg, setSendingMsg] = useState(false);
 
-  const [taskDrawer, setTaskDrawer] = useState<
-    null | "files" | "memory" | "channels"
-  >(null);
+  const [taskDrawer, setTaskDrawer] = useState<null | "files" | "channels">(
+    null,
+  );
   const [teamsModalOpen, setTeamsModalOpen] = useState(false);
   const [rolesDrawerOpen, setRolesDrawerOpen] = useState(false);
   const [newTaskOpen, setNewTaskOpen] = useState(false);
@@ -326,7 +327,10 @@ export default function AiTeamWorkspace({
                 setBundle({ ...fallbackOv, group: null });
               }
             } catch {
-              // ignore secondary overview load failure
+              if (tid === undefined && activeTeamId) {
+                writeStoredActiveTeamId(authUser?.id ?? null, null);
+                setActiveTeamId(null);
+              }
             }
             return null;
           }
@@ -375,12 +379,29 @@ export default function AiTeamWorkspace({
         }
 
         const requestedGid = gid ?? selectedGroupId ?? undefined;
-        const res = await aiTeamApi.overview(
-          requestedGid,
-          tid !== undefined ? tid : activeTeamId,
-          false,
-          incArch || undefined,
-        );
+        const effectiveTid = tid !== undefined ? tid : activeTeamId;
+        let res: AiTeamOverview;
+        try {
+          res = await aiTeamApi.overview(
+            requestedGid,
+            effectiveTid,
+            false,
+            incArch || undefined,
+          );
+        } catch (overviewErr) {
+          if (tid === undefined && activeTeamId) {
+            writeStoredActiveTeamId(authUser?.id ?? null, null);
+            setActiveTeamId(null);
+            res = await aiTeamApi.overview(
+              requestedGid,
+              undefined,
+              false,
+              incArch || undefined,
+            );
+          } else {
+            throw overviewErr;
+          }
+        }
         if (seq !== loadSeqRef.current) return null;
         if (requestedGid && res.group?.group_id !== requestedGid) {
           setUrlTaskError("任务不存在或你没有权限查看该任务");
@@ -722,6 +743,7 @@ export default function AiTeamWorkspace({
     bundle?.current_user?.id,
     bundle?.deliverable_versions,
     canManageLlm,
+    canTeamExp,
     toast,
   ]);
 
@@ -797,7 +819,6 @@ export default function AiTeamWorkspace({
                 active_team_id: res.active_team_id ?? prev.active_team_id,
                 teams: res.teams ?? prev.teams,
                 demo_mode: res.demo_mode ?? prev.demo_mode,
-                llm_config: res.llm_config ?? prev.llm_config,
                 tasks: res.tasks,
                 human_requests: res.human_requests ?? prev.human_requests,
                 pending_collaborations:
@@ -1020,11 +1041,11 @@ export default function AiTeamWorkspace({
     activeGroup?.approver_user_id ?? activeGroup?.owner_user_id ?? 0;
   const isTaskApprover = Boolean(activeGroup && approverId === currentUserId);
 
-  const groupCitations = bundle?.group_citations ?? [];
-  const staleReqIds = bundle?.stale_requirement_ids ?? [];
+  const groupCitations = bundle?.group_citations ?? EMPTY_LIST;
+  const staleReqIds = bundle?.stale_requirement_ids ?? EMPTY_LIST;
   const staleReqSet = useMemo(() => new Set(staleReqIds), [staleReqIds]);
-  const humanRequests = bundle?.human_requests ?? [];
-  const pendingCollaborations = bundle?.pending_collaborations ?? [];
+  const humanRequests = bundle?.human_requests ?? EMPTY_LIST;
+  const pendingCollaborations = bundle?.pending_collaborations ?? EMPTY_LIST;
   const users = bundle?.users ?? [];
 
   const activeDocMode: "doc" | "diff" = useMemo(() => {
@@ -2492,12 +2513,6 @@ export default function AiTeamWorkspace({
         {/* Drawers & Modals */}
         {taskDrawer === "files" && activeGroup && (
           <GroupFiles
-            id={activeGroup.group_id}
-            onClose={() => setTaskDrawer(null)}
-          />
-        )}
-        {taskDrawer === "memory" && activeGroup && (
-          <GroupMemory
             id={activeGroup.group_id}
             onClose={() => setTaskDrawer(null)}
           />

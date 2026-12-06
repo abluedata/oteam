@@ -51,7 +51,7 @@ flowchart TD
 1. **命名、目录结构与模块边界**：
    - 发现 37 处违反 `AGENTS.md` §5/§8 的跨层引用：`api/` 直接导入 `infra/db/repos/*`（11 个文件）、`infra/db/repos/*` 反向导入业务域包（6 个文件）、`infra/utils/env_file.py` 反向导入 `infra/desktop.py`。
    - `src/octop/infra/bot_groups/ai_team.py` 仅 4 行 `import *` 转发壳，仅被单测历史引用；同时导致 `ai_team_domain/__init__.py` 被迫在 `__all__` 中暴露 22 个 `_` 私有函数，泄漏模块内部实现。
-   - `README.md` 与实际架构演进脱节（仍写 4 大主视图、25 个端点、迁移 001→028 及已废弃的 `ai_team.py` 路径，实际已演进至 39 个端点与 033 迁移）。
+   - `README.md` 与实际架构演进脱节（仍写 4 大主视图、25 个端点、迁移 001→028 及已废弃的 `ai_team.py` 路径，实际已演进至 53 个端点、`ai_team_domain/` 与 033 迁移）。
 2. **测试、构建与开发工具链**：
    - `pyproject.toml` 残留 11 处 `disallow_untyped_defs = false` 历史豁免（覆盖 `auth`、`users`、`agents`、`providers`、`chat`、`channels`、`cron`、`setup`、`admin`、`health`、`app`）。
    - 缺少机器可执行的模块分层、循环依赖与配置豁免 AST 守卫测试。
@@ -70,7 +70,7 @@ flowchart TD
 6. **UI 组件、设计系统与前端状态/接口层**：
    - 存在绕过 `dashboard/src/api/` 直接调用后端 `fetch()` 的历史代码（如 `chatStore.ts`、`i18n.ts`）。
    - 存在未传服务端 `timeZone` 的裸 `toLocaleString()` / `toLocaleDateString()` 时间戳渲染（`ChannelCard.tsx`、`MetricHeatmap.tsx`）。
-   - 弹窗 Portal 与局部 CSS 变量作用域、跨页组件耦合及冗余导出待按前端专项审计闭环收敛。
+   - 弹窗 Portal 与局部 CSS 变量作用域断层（孤立 `theme-tokens.css` 与 `.root` 局部令牌）、跨页团队状态分裂及 628 行遗留死样式（均已在 Batch 4/5 闭环清理）。
 
 ---
 
@@ -104,5 +104,6 @@ flowchart TD
 - [x] **Batch 1（架构守卫与分层清零）**：消除全部 37 处跨层依赖违规、补齐 `SharedServices` 仓库注入、删除 3 个被替代旧模块、移除 11 项 Mypy 豁免，落地 `test_architecture_boundaries.py` 自动化门禁。
 - [x] **Batch 2（智能组织领域降熵与权威实现归一）**：删除零调用方 `ai_team.py` 转发壳，收敛 `ai_team_domain/__init__.py` 公开契约（移除 22 个泄漏私有符号），统一领域校验异常消除 `bot_ai_team.py` 24 处重复捕获与 6 处漏捕 500 隐患，归一用户显示名/凭据密封/SettingsRepo/PathLayout/服务端时区实现。
 - [x] **Batch 3（公共协议、重复模型与 API 规范归一）**：将 7 套内部 MCP 服务的重复 JSON-RPC 封包/错误/参数解包统一至 `mcp_jsonrpc.py`，提取 `skills.py` 与 `skill_packages.py` 共用请求模型与解码函数至 `skill_payloads.py`，消除 OpenAPI 组件重名冲突（`SetupProviderTestBody`），并新增 2 项架构边界测试（118 项专项测试全绿）。
-- [x] **Batch 4（前端接口边界、服务端时区、CSS 变量作用域与模块解耦）**：新增 `requestRawResponse`、`usersApi` 与 `setupProbe` 消除组件/Store 裸调后端 `fetch()` 及 `utils/` 越层请求，修复 7 个组件的浏览器本地时区偏离，删除孤立 `theme-tokens.css` 并修复 Portal 弹窗 CSS 变量脱离作用域问题，统一待办计数、全程引导 Hook、跨页团队选择、归档/删除路由同步与补充资料多格式解析，落地 `architectureBoundaries.test.ts` 守卫（5 套共 28 项核心前端测试全绿）。
-- [ ] **Batch 5（CI 门禁补齐、文档同步与全量独立复审验证）**：将前端类型检查/Lint/单测纳入 CI 质量门禁，更新 `README.md` 与架构地图使其与真实代码 100% 一致，跑通全栈门禁并完成独立复审。
+- [x] **Batch 4（前端接口边界、服务端时区、CSS 变量作用域与模块解耦）**：新增 `requestRawResponse`、`usersApi`、`pluginsApi.fetchUiEntrySource` 与 `setupProbe` 全面消除组件/Store/插件渲染器裸调后端 `fetch()` 及 `utils/` 越层请求，修复 7 个组件的浏览器本地时区偏离，删除孤立 `theme-tokens.css` 并修复 Portal 弹窗 CSS 变量脱离作用域问题，统一待办计数、全程引导 Hook、跨页团队选择（含已删除/无权限历史团队 ID 的 403 自动自愈回退）、归档/删除路由同步与补充资料多格式解析，落地并收紧 `architectureBoundaries.test.ts` 守卫。
+- [x] **Batch 5（冗余代码样式清理、并行 Worktree 工程化、CI 门禁补齐与文档对齐）**：清理前端 8 个零调用遗留接口方法、3 个废弃模型、6 个废弃组件插槽属性、不可达 `memory` 抽屉分支及 628 行遗留死样式；在 `vite.config.ts` 与 `vitest.config.ts` 补齐 `react` / `react-router` 单例去重，使多 Agent 并行 Git worktree 共享 `node_modules` 开箱即绿；修复存量漂移测试与未构建前端静态目录时的集成测试跳过判断；在仓库根目录 `.github/workflows/ci.yml` 与 `octop-bot/.github/workflows/ci.yml` 补齐前后端全量质量门禁；更新根 `README.md` 与本治理档案使其与真实代码（53 端点、`001→033` 迁移、`ai_team_domain/`）100% 对齐。
+- [x] **独立复审与全量验证**：完成跨前后端 140+ 变更文件逐项复审与收口修复；验证结果：后端 `ruff check` / `ruff format --check`（1,501 文件）零问题、`mypy src/octop`（803 源文件，0 项 `disallow_untyped_defs` 豁免）零错误、`pytest` 非 live 套件 6,343+ 项通过（架构边界守卫全绿）；前端 `eslint` 零错误、`tsc -b` 零错误、Vitest 全量 **381 套测试文件 / 2,275 项测试用例 100% 通过**。

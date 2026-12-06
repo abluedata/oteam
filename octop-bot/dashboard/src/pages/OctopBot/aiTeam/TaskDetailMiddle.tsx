@@ -72,7 +72,7 @@ export interface TaskDetailMiddleProps {
   onOpenTransferApprover: () => void;
   onArchiveToggle: (archived: boolean) => Promise<void>;
   onDeleteTask: () => Promise<void>;
-  onOpenTaskDrawer: (drawer: "files" | "memory" | "channels") => void;
+  onOpenTaskDrawer: (drawer: "files" | "channels") => void;
   onInviteCollaborator: (userId: number) => Promise<void>;
   onRemoveCollaborator: (userId: number) => Promise<void>;
   onDetachRequirement: (reqId: string) => Promise<void>;

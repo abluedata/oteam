@@ -40,10 +40,7 @@ import LazyMarkdown from "../../components/Markdown/LazyMarkdown";
 import { apiErrorMessage } from "../../utils/apiError";
 import EditAgentDrawer from "../Experts/components/EditAgentDrawer";
 import ChatPage from "../Chat";
-import {
-  ChatRouteContext,
-  type EmbeddedMessageSlotMeta,
-} from "../Chat/ChatRouteContext";
+import { ChatRouteContext } from "../Chat/ChatRouteContext";
 import styles from "./index.module.less";
 import ReferenceDialog from "./ReferenceDialog";
 import GroupMemory from "./GroupMemory";
@@ -193,12 +190,6 @@ export default function BotChat({
   onOpenList,
   inGroup,
   onChanged,
-  extraHeaderControls,
-  subHeaderBanner,
-  renderMessageBadge,
-  renderMessageActions,
-  renderMessageFooter,
-  onOpenNewTask,
 }: {
   bot: WorkspaceBot;
   roster: WorkspaceBot[];
@@ -208,12 +199,6 @@ export default function BotChat({
   onOpenList?: () => void;
   inGroup: boolean;
   onChanged: () => void;
-  extraHeaderControls?: React.ReactNode;
-  subHeaderBanner?: React.ReactNode;
-  renderMessageBadge?: (msg: EmbeddedMessageSlotMeta) => React.ReactNode;
-  renderMessageActions?: (msg: EmbeddedMessageSlotMeta) => React.ReactNode;
-  renderMessageFooter?: (msg: EmbeddedMessageSlotMeta) => React.ReactNode;
-  onOpenNewTask?: () => void;
 }) {
   const { t } = useTranslation();
   const { agents, refresh } = useAgent();
@@ -312,10 +297,6 @@ export default function BotChat({
       isChief: bot.is_main,
       openSide,
       openReference,
-      renderMessageBadge,
-      renderMessageActions,
-      renderMessageFooter,
-      onOpenNewTask,
       renderAvatar: (
         id: string | null | undefined,
         size: number,
@@ -339,17 +320,7 @@ export default function BotChat({
         ) : null;
       },
     }),
-    [
-      openSide,
-      openReference,
-      renderMessageBadge,
-      renderMessageActions,
-      renderMessageFooter,
-      onOpenNewTask,
-      bot,
-      roster,
-      motion,
-    ],
+    [openSide, openReference, bot, roster, motion],
   );
   const standalone = isBotOnlyDesktop();
   const agent = agents.find((a) => a.agent_id === bot.agent_id);
@@ -382,7 +353,6 @@ export default function BotChat({
             <header className={styles.header}>
               {title}
               <Space size={2}>
-                {extraHeaderControls}
                 {!standalone &&
                   agent?.kind === "expert" &&
                   !agent.is_shared &&
@@ -461,7 +431,6 @@ export default function BotChat({
               </Space>
             </header>
           )}
-          {subHeaderBanner}
           <div className={styles.chat}>
             <ChatRouteContext.Provider value={host}>
               <ChatPage />

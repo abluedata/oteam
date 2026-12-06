@@ -23,6 +23,7 @@ describe("publishedExpertsApi", () => {
       description: "New description",
       welcome_message: { zh: "欢迎", en: "Welcome" },
     });
+    publishedExpertsApi.refresh("expert/2");
     publishedExpertsApi.unpublish("expert/1");
 
     expect(request).toHaveBeenNthCalledWith(1, "/experts/published");
@@ -43,10 +44,23 @@ describe("publishedExpertsApi", () => {
       "/experts/published/expert%2F1/refresh",
       {
         method: "POST",
+        body: JSON.stringify({
+          name: "Updated",
+          description: "New description",
+          welcome_message: { zh: "欢迎", en: "Welcome" },
+        }),
       },
     );
     expect(request).toHaveBeenNthCalledWith(
       4,
+      "/experts/published/expert%2F2/refresh",
+      {
+        method: "POST",
+        body: undefined,
+      },
+    );
+    expect(request).toHaveBeenNthCalledWith(
+      5,
       "/experts/published/expert%2F1",
       {
         method: "DELETE",

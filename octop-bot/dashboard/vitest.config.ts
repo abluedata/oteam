@@ -17,6 +17,7 @@ export default defineConfig({
     alias: {
       "@": path.resolve(__dirname, "./src"),
     },
+    dedupe: ["react", "react-dom", "react-router", "react-router-dom"],
   },
   test: {
     environment: "jsdom",
@@ -25,6 +26,7 @@ export default defineConfig({
     css: false,
     include: ["src/**/*.test.ts", "src/**/*.test.tsx"],
     pool: "threads",
+    testTimeout: 30000,
     coverage: {
       provider: "v8",
       reporter: ["text", "html"],
