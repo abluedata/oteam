@@ -7,6 +7,7 @@ from dataclasses import dataclass
 from typing import Any
 
 from octop.infra.agents.acp.mcp_tools import dispatch
+from octop.infra.utils.mcp_jsonrpc import mcp_text_result
 
 _SCOPES: dict[str, CronScope] = {}
 _TOKENS: dict[tuple[int, str, str, str, tuple[str, ...]], str] = {}
@@ -49,9 +50,7 @@ async def handle_cron_mcp(
         allowed = set(scope.tools)
         tools = [tool for tool in tools if str(getattr(tool, "name", "")) in allowed]
     if cron_manager is None and str(body.get("method") or "") == "tools/call":
-        from octop.infra.agents.acp.mcp_tools import text_result
-
-        return text_result(body.get("id"), "cron jobs are not available", failed=True)
+        return mcp_text_result(body.get("id"), "cron jobs are not available", failed=True)
     return await dispatch(
         body,
         server_name="octop-cron",

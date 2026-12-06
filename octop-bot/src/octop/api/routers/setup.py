@@ -76,7 +76,7 @@ class FinishBody(BaseModel):
     provider_draft: ProviderDraftBody | None = None
 
 
-class ProviderTestBody(BaseModel):
+class SetupProviderTestBody(BaseModel):
     name: str
     type: str
     api_key: str = ""
@@ -512,7 +512,7 @@ async def initial_admin(
 
 @router.post("/setup/test-provider", summary="Test provider draft connectivity")
 async def test_provider_draft(
-    body: ProviderTestBody,
+    body: SetupProviderTestBody,
     request: Request,
     server: Any = Depends(get_server),
     authorization: str | None = Header(default=None),

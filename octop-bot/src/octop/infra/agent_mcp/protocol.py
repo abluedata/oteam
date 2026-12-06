@@ -10,6 +10,13 @@ from typing import TYPE_CHECKING, Any
 from mcp.shared.version import SUPPORTED_PROTOCOL_VERSIONS
 
 from octop.infra.errors import OctopError
+from octop.infra.utils.mcp_jsonrpc import (
+    JSONRPC_INVALID_PARAMS,
+    JSONRPC_METHOD_NOT_FOUND,
+    mcp_err,
+    mcp_ok,
+    unwrap_mcp_kwargs,
+)
 
 if TYPE_CHECKING:
     from octop.infra.agent_mcp.service import AgentMcpGatewayService
@@ -99,7 +106,7 @@ async def handle_agent_mcp_request(
             if requested in SUPPORTED_PROTOCOL_VERSIONS
             else SUPPORTED_PROTOCOL_VERSIONS[-1]
         )
-        return _ok(
+        return mcp_ok(
             request_id,
             {
                 "protocolVersion": protocol,
@@ -114,21 +121,19 @@ async def handle_agent_mcp_request(
     if method == "notifications/initialized":
         return {}
     if method == "ping":
-        return _ok(request_id, {})
+        return mcp_ok(request_id, {})
     if method == "tools/list":
-        return _ok(request_id, {"tools": TOOLS})
+        return mcp_ok(request_id, {"tools": TOOLS})
     if method != "tools/call":
-        return _error(request_id, -32601, f"Method not found: {method}")
+        return mcp_err(request_id, JSONRPC_METHOD_NOT_FOUND, f"Method not found: {method}")
 
     if not isinstance(params, dict):
-        return _error(request_id, -32602, "tools/call params must be an object")
+        return mcp_err(request_id, JSONRPC_INVALID_PARAMS, "tools/call params must be an object")
     name = str(params.get("name") or "")
     arguments = params.get("arguments") or {}
     if not isinstance(arguments, dict):
         return _tool_result(request_id, {"error": "arguments must be an object"}, is_error=True)
-    nested = arguments.get("kwargs")
-    if set(arguments) == {"kwargs"} and isinstance(nested, dict):
-        arguments = nested
+    arguments = unwrap_mcp_kwargs(arguments)
 
     try:
         if name == "list_octop_experts":
@@ -165,22 +170,8 @@ async def handle_agent_mcp_request(
     return _tool_result(request_id, result, is_error=result.get("status") == "failed")
 
 
-def _ok(request_id: Any, result: dict[str, Any]) -> dict[str, Any]:
-    if request_id is None:
-        return {}
-    return {"jsonrpc": "2.0", "id": request_id, "result": result}
-
-
-def _error(request_id: Any, code: int, message: str) -> dict[str, Any]:
-    return {
-        "jsonrpc": "2.0",
-        "id": request_id,
-        "error": {"code": code, "message": message},
-    }
-
-
 def _tool_result(request_id: Any, result: dict[str, Any], *, is_error: bool) -> dict[str, Any]:
-    return _ok(
+    return mcp_ok(
         request_id,
         {
             "content": [

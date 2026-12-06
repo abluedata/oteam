@@ -16,8 +16,18 @@ from dataclasses import dataclass
 from typing import Any
 
 from octop.infra.agents.teams.file_target import SERVER_NAME, acall_backend
+from octop.infra.utils.mcp_jsonrpc import (
+    JSONRPC_METHOD_NOT_FOUND,
+    mcp_arguments,
+    mcp_err,
+    mcp_initialize_result,
+    mcp_ok,
+    mcp_text_result,
+)
+from octop.infra.utils.mcp_jsonrpc import (
+    MCP_PROTOCOL_VERSION as _PROTOCOL,
+)
 
-_PROTOCOL = "2024-11-05"
 _SCOPES: dict[str, TeamWorkspaceScope] = {}
 _TOKENS: dict[tuple[str, str, str, bool, bool], str] = {}
 _READ_LINES = 2000
@@ -54,32 +64,6 @@ def retain_team_workspace_scope(scope: TeamWorkspaceScope) -> str:
         _TOKENS[key] = token
     _SCOPES[token] = scope
     return token
-
-
-def _ok(req_id: Any, result: dict[str, Any]) -> dict[str, Any]:
-    if req_id is None:
-        return {}
-    return {"jsonrpc": "2.0", "id": req_id, "result": result}
-
-
-def _err(req_id: Any, code: int, message: str) -> dict[str, Any]:
-    return {"jsonrpc": "2.0", "id": req_id, "error": {"code": code, "message": message}}
-
-
-def _arguments(params: Any) -> dict[str, Any]:
-    if not isinstance(params, dict):
-        return {}
-    raw = params.get("arguments") or {}
-    if not isinstance(raw, dict):
-        return {}
-    nested = raw.get("kwargs")
-    if nested is not None and set(raw.keys()) == {"kwargs"} and isinstance(nested, dict):
-        return nested
-    return raw
-
-
-def _text(req_id: Any, text: str, *, failed: bool = False) -> dict[str, Any]:
-    return _ok(req_id, {"content": [{"type": "text", "text": text}], "isError": failed})
 
 
 def _schema(properties: dict[str, Any], required: list[str]) -> dict[str, Any]:
@@ -225,24 +209,17 @@ async def handle_team_workspace_mcp(
     req_id = body.get("id")
     params = body.get("params") or {}
     if method == "initialize":
-        return _ok(
-            req_id,
-            {
-                "protocolVersion": _PROTOCOL,
-                "capabilities": {"tools": {}},
-                "serverInfo": {"name": SERVER_NAME, "version": "0.1.0"},
-            },
-        )
+        return mcp_initialize_result(req_id, SERVER_NAME, protocol_version=_PROTOCOL)
     if method == "notifications/initialized":
         return {}
     if method == "tools/list":
-        return _ok(req_id, {"tools": _tools(scope)})
+        return mcp_ok(req_id, {"tools": _tools(scope)})
     if method == "ping":
-        return _ok(req_id, {})
+        return mcp_ok(req_id, {})
     if method != "tools/call":
-        return _err(req_id, -32601, f"Method not found: {method}")
+        return mcp_err(req_id, JSONRPC_METHOD_NOT_FOUND, f"Method not found: {method}")
     name = str(params.get("name") or "") if isinstance(params, dict) else ""
-    args = _arguments(params)
+    args = mcp_arguments(params)
     try:
         text = await run_workspace_tool(
             name,
@@ -254,9 +231,9 @@ async def handle_team_workspace_mcp(
             member_backend=member_backend,
         )
     except Exception as exc:
-        return _text(req_id, str(exc), failed=True)
+        return mcp_text_result(req_id, str(exc), failed=True)
     failed = text.startswith("Error:")
-    return _text(req_id, text, failed=failed)
+    return mcp_text_result(req_id, text, failed=failed)
 
 
 async def run_workspace_tool(

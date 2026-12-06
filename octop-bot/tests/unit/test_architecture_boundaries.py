@@ -281,3 +281,53 @@ def test_bot_ai_team_routes_all_declare_openapi_summary() -> None:
         if not str(getattr(route, "summary", "") or "").strip()
     ]
     assert not missing, f"bot_ai_team routes missing OpenAPI summary: {missing}"
+
+
+def test_unique_pydantic_model_names_across_api_layer() -> None:
+    """Prevent OpenAPI component schema name collisions across all api/ modules."""
+    api_root = SRC_OCTOP / "api"
+    by_name: dict[str, list[str]] = defaultdict(list)
+    for py_path in sorted(api_root.rglob("*.py")):
+        tree = ast.parse(py_path.read_text(encoding="utf-8"), filename=str(py_path))
+        rel_str = py_path.relative_to(REPO_ROOT).as_posix()
+        for node in tree.body:
+            if isinstance(node, ast.ClassDef) and any(
+                "BaseModel" in ast.unparse(base) for base in node.bases
+            ):
+                by_name[node.name].append(f"{rel_str}:{node.lineno}")
+
+    collisions = {name: locs for name, locs in sorted(by_name.items()) if len(locs) > 1}
+    assert not collisions, (
+        "Duplicate Pydantic BaseModel names in src/octop/api/ cause OpenAPI schema collisions; "
+        f"share via octop.api.common or give distinct names: {collisions}"
+    )
+
+
+def test_internal_mcp_servers_use_canonical_jsonrpc_framing() -> None:
+    """Ensure all 7 internal MCP servers use octop.infra.utils.mcp_jsonrpc instead of ad-hoc framing."""
+    mcp_server_files = [
+        SRC_OCTOP / "infra" / "agent_mcp" / "protocol.py",
+        SRC_OCTOP / "infra" / "agents" / "acp" / "mcp_tools.py",
+        SRC_OCTOP / "infra" / "agents" / "acp" / "agents_mcp.py",
+        SRC_OCTOP / "infra" / "agents" / "acp" / "files_mcp.py",
+        SRC_OCTOP / "infra" / "agents" / "acp" / "team_workspace_mcp.py",
+        SRC_OCTOP / "infra" / "connectors" / "gateway" / "protocol.py",
+        SRC_OCTOP / "infra" / "knowledge" / "mcp_gateway.py",
+    ]
+    forbidden_local_helpers = {"_ok", "_err", "_error", "_arguments"}
+    violations: list[str] = []
+    for py_path in mcp_server_files:
+        rel_str = py_path.relative_to(REPO_ROOT).as_posix()
+        tree = ast.parse(py_path.read_text(encoding="utf-8"), filename=str(py_path))
+        imports_canonical = any(
+            isinstance(node, ast.ImportFrom) and node.module == "octop.infra.utils.mcp_jsonrpc"
+            for node in ast.walk(tree)
+        )
+        if not imports_canonical:
+            violations.append(f"{rel_str}: must import from octop.infra.utils.mcp_jsonrpc")
+        for node in tree.body:
+            if isinstance(node, ast.FunctionDef) and node.name in forbidden_local_helpers:
+                violations.append(
+                    f"{rel_str}:{node.lineno}: defines local {node.name}(); use mcp_jsonrpc instead"
+                )
+    assert not violations, "MCP JSON-RPC framing violations:\n" + "\n".join(violations)

@@ -6,10 +6,17 @@ import logging
 from typing import Any
 
 from octop.infra.connectors.gateway.registry import call_gateway_tool, mcp_tools_for_kind
+from octop.infra.utils.mcp_jsonrpc import (
+    JSONRPC_METHOD_NOT_FOUND,
+    MCP_PROTOCOL_VERSION,
+    mcp_arguments,
+    mcp_err,
+    mcp_initialize_result,
+    mcp_ok,
+    mcp_text_result,
+)
 
 logger = logging.getLogger(__name__)
-
-MCP_PROTOCOL_VERSION = "2024-11-05"
 
 
 def handle_mcp_request(
@@ -23,56 +30,25 @@ def handle_mcp_request(
     params = body.get("params") or {}
 
     if method == "initialize":
-        return _ok(
-            req_id,
-            {
-                "protocolVersion": MCP_PROTOCOL_VERSION,
-                "capabilities": {"tools": {}},
-                "serverInfo": {"name": f"octop-{kind}", "version": "0.1.0"},
-            },
-        )
+        return mcp_initialize_result(req_id, f"octop-{kind}", protocol_version=MCP_PROTOCOL_VERSION)
 
     if method == "notifications/initialized":
         return {}
 
     if method == "tools/list":
-        return _ok(req_id, {"tools": mcp_tools_for_kind(kind)})
+        return mcp_ok(req_id, {"tools": mcp_tools_for_kind(kind)})
 
     if method == "tools/call":
         name = (params.get("name") or "") if isinstance(params, dict) else ""
-        arguments = (params.get("arguments") or {}) if isinstance(params, dict) else {}
-        if isinstance(arguments, dict):
-            nested = arguments.get("kwargs")
-            if (
-                nested is not None
-                and set(arguments.keys()) == {"kwargs"}
-                and isinstance(nested, dict)
-            ):
-                arguments = nested
+        arguments = mcp_arguments(params)
         try:
             text = call_gateway_tool(kind, creds, str(name), arguments)
-            return _ok(
-                req_id,
-                {"content": [{"type": "text", "text": text}], "isError": False},
-            )
+            return mcp_text_result(req_id, text, failed=False)
         except Exception as exc:
             logger.exception("internal mcp tool %s failed", name)
-            return _ok(
-                req_id,
-                {"content": [{"type": "text", "text": str(exc)}], "isError": True},
-            )
+            return mcp_text_result(req_id, str(exc), failed=True)
 
     if method == "ping":
-        return _ok(req_id, {})
+        return mcp_ok(req_id, {})
 
-    return _err(req_id, -32601, f"Method not found: {method}")
-
-
-def _ok(req_id: Any, result: dict[str, Any]) -> dict[str, Any]:
-    if req_id is None:
-        return {}
-    return {"jsonrpc": "2.0", "id": req_id, "result": result}
-
-
-def _err(req_id: Any, code: int, message: str) -> dict[str, Any]:
-    return {"jsonrpc": "2.0", "id": req_id, "error": {"code": code, "message": message}}
+    return mcp_err(req_id, JSONRPC_METHOD_NOT_FOUND, f"Method not found: {method}")

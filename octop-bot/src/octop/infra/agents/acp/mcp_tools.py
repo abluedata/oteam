@@ -6,33 +6,14 @@ import asyncio
 import json
 from typing import Any
 
-_PROTOCOL = "2024-11-05"
-
-
-def ok(req_id: Any, result: dict[str, Any]) -> dict[str, Any]:
-    if req_id is None:
-        return {}
-    return {"jsonrpc": "2.0", "id": req_id, "result": result}
-
-
-def err(req_id: Any, code: int, message: str) -> dict[str, Any]:
-    return {"jsonrpc": "2.0", "id": req_id, "error": {"code": code, "message": message}}
-
-
-def arguments(params: Any) -> dict[str, Any]:
-    if not isinstance(params, dict):
-        return {}
-    raw = params.get("arguments") or {}
-    if not isinstance(raw, dict):
-        return {}
-    nested = raw.get("kwargs")
-    if nested is not None and set(raw.keys()) == {"kwargs"} and isinstance(nested, dict):
-        return nested
-    return raw
-
-
-def text_result(req_id: Any, text: str, *, failed: bool = False) -> dict[str, Any]:
-    return ok(req_id, {"content": [{"type": "text", "text": text}], "isError": failed})
+from octop.infra.utils.mcp_jsonrpc import (
+    JSONRPC_METHOD_NOT_FOUND,
+    mcp_arguments,
+    mcp_err,
+    mcp_initialize_result,
+    mcp_ok,
+    mcp_text_result,
+)
 
 
 def tool_card(tool: Any) -> dict[str, Any]:
@@ -93,27 +74,20 @@ async def dispatch(
     req_id = body.get("id")
     params = body.get("params") or {}
     if method == "initialize":
-        return ok(
-            req_id,
-            {
-                "protocolVersion": _PROTOCOL,
-                "capabilities": {"tools": {}},
-                "serverInfo": {"name": server_name, "version": "0.1.0"},
-            },
-        )
+        return mcp_initialize_result(req_id, server_name)
     if method == "notifications/initialized":
         return {}
     if method == "tools/list":
-        return ok(req_id, {"tools": [tool_card(tool) for tool in tools]})
+        return mcp_ok(req_id, {"tools": [tool_card(tool) for tool in tools]})
     if method == "ping":
-        return ok(req_id, {})
+        return mcp_ok(req_id, {})
     if method != "tools/call":
-        return err(req_id, -32601, f"Method not found: {method}")
+        return mcp_err(req_id, JSONRPC_METHOD_NOT_FOUND, f"Method not found: {method}")
 
     name = str(params.get("name") or "") if isinstance(params, dict) else ""
     tool = next((item for item in tools if getattr(item, "name", None) == name), None)
     if tool is None:
-        return text_result(req_id, f"Unknown tool: {name}", failed=True)
-    text = await invoke_tool(tool, arguments(params), config or {})
+        return mcp_text_result(req_id, f"Unknown tool: {name}", failed=True)
+    text = await invoke_tool(tool, mcp_arguments(params), config or {})
     failed = text.startswith(f"{name} failed:")
-    return text_result(req_id, text, failed=failed)
+    return mcp_text_result(req_id, text, failed=failed)

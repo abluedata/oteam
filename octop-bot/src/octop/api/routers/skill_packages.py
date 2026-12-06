@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import asyncio
-import base64
 from dataclasses import asdict
 from typing import Any, Literal
 
@@ -12,6 +11,11 @@ from fastapi.responses import Response
 from pydantic import BaseModel, Field
 
 from octop.api.common.content_disposition import content_disposition
+from octop.api.common.skill_payloads import (
+    LocalizedSkillCopy,
+    SkillFilePart,
+    decode_skill_body_files,
+)
 from octop.api.common.workspace import coerce_read_content
 from octop.api.deps import get_server, require_permission
 from octop.infra.agents.experts.skillhub_market import (
@@ -95,11 +99,6 @@ class FromSkillHubBody(BaseModel):
     shared: bool = False
 
 
-class SkillFilePart(BaseModel):
-    path: str
-    content_base64: str
-
-
 class CreatePackageSkillBody(BaseModel):
     name: str
     content: str = ""
@@ -118,34 +117,8 @@ class ImportPackageSkillBody(BaseModel):
     overwrite: bool = False
 
 
-def _files_from_package_skill_body(
-    *,
-    content: str,
-    files: list[SkillFilePart] | None,
-) -> list[tuple[str, bytes]]:
-    if files:
-        decoded: list[tuple[str, bytes]] = []
-        for part in files:
-            try:
-                decoded.append((part.path, base64.b64decode(part.content_base64, validate=True)))
-            except Exception as exc:
-                raise OctopError(
-                    ErrorCode.SLASH_BAD_ARGS,
-                    f"invalid base64 content for {part.path!r}",
-                ) from exc
-        return decoded
-    if not content:
-        raise OctopError(ErrorCode.SLASH_BAD_ARGS, "content or files is required")
-    return [("SKILL.md", content.encode("utf-8"))]
-
-
 def _package_skill_exists(store: SkillPackageStore, package_id: str, slug: str) -> bool:
     return store.has_skill(package_id, slug)
-
-
-class LocalizedSkillCopy(BaseModel):
-    zh: str | None = None
-    en: str | None = None
 
 
 class HubInstallPackageSkillBody(BaseModel):
@@ -864,7 +837,7 @@ async def create_package_skill(
     store.write_skill(
         package_id,
         slug,
-        _files_from_package_skill_body(content=body.content, files=body.files),
+        decode_skill_body_files(content=body.content, files=body.files),
     )
     if server.app_runtime is not None:
         await server.app_runtime.agent_registry.refresh_agents_for_package(package_id)
@@ -890,12 +863,12 @@ async def update_package_skill(
     row = _package_or_404(store, package_id, locale=resolve_request_locale(request))
     store.assert_can_mutate(row, user)
     _package_skill_or_404(store, package_id, slug)
-    # Truthiness mirrors ``_files_from_package_skill_body`` / workspace skills.
+    # Truthiness mirrors ``decode_skill_body_files`` / workspace skills.
     if body.files:
         store.write_skill(
             package_id,
             slug,
-            _files_from_package_skill_body(content=body.content, files=body.files),
+            decode_skill_body_files(content=body.content, files=body.files),
         )
     else:
         if not body.content:

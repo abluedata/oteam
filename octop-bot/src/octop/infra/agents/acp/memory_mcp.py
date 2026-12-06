@@ -7,6 +7,7 @@ from dataclasses import dataclass
 from typing import Any
 
 from octop.infra.agents.acp.mcp_tools import dispatch
+from octop.infra.utils.mcp_jsonrpc import mcp_text_result
 
 _SCOPES: dict[str, MemoryScope] = {}
 _TOKENS: dict[tuple[str, tuple[str, ...]], str] = {}
@@ -49,10 +50,8 @@ async def handle_memory_mcp(
 ) -> dict[str, Any]:
     from octop_harness.builtin.tools.memory_tools import build_memory_tools
 
-    from octop.infra.agents.acp.mcp_tools import text_result
-
     if service is None and str(body.get("method") or "") == "tools/call":
-        return text_result(
+        return mcp_text_result(
             body.get("id"),
             "memory is enabled but this expert has not reloaded yet",
             failed=True,

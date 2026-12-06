@@ -31,7 +31,6 @@ delete is the right long-term answer.
 from __future__ import annotations
 
 import asyncio
-import base64
 import contextlib
 from collections.abc import Sequence
 from dataclasses import dataclass
@@ -43,6 +42,11 @@ from pydantic import BaseModel, Field
 
 from octop.api.common.agent import require_agent_owner_row, require_agent_row
 from octop.api.common.content_disposition import content_disposition
+from octop.api.common.skill_payloads import (
+    LocalizedSkillCopy,
+    SkillFilePart,
+    decode_skill_body_files,
+)
 from octop.api.deps import current_user, get_server, require_permission
 from octop.infra.agents.manager import (
     skill_package_ids_list,
@@ -608,11 +612,6 @@ async def export_skills_zip(
 # --- write endpoints --------------------------------------------------------
 
 
-class SkillFilePart(BaseModel):
-    path: str
-    content_base64: str
-
-
 class CreateSkillBody(BaseModel):
     name: str
     content: str = ""
@@ -648,27 +647,6 @@ async def _write_skill_files(
         )
 
 
-def _files_from_skill_body(
-    *,
-    content: str,
-    files: list[SkillFilePart] | None,
-) -> list[tuple[str, bytes]]:
-    if files:
-        decoded: list[tuple[str, bytes]] = []
-        for part in files:
-            try:
-                decoded.append((part.path, base64.b64decode(part.content_base64, validate=True)))
-            except Exception as exc:
-                raise OctopError(
-                    ErrorCode.SLASH_BAD_ARGS,
-                    f"invalid base64 content for {part.path!r}",
-                ) from exc
-        return decoded
-    if not content:
-        raise OctopError(ErrorCode.SLASH_BAD_ARGS, "content or files is required")
-    return [("SKILL.md", content.encode("utf-8"))]
-
-
 @router.post("/agents/{agent_id}/skills", status_code=201)
 async def create_skill(
     agent_id: str,
@@ -682,7 +660,7 @@ async def create_skill(
         name = validate_skill_slug(body.name)
         package = resolve_skill_package(
             slug=name,
-            files=_files_from_skill_body(content=body.content, files=body.files),
+            files=decode_skill_body_files(content=body.content, files=body.files),
             source="manual",
         )
     except SkillPackageTooLarge as exc:
@@ -735,7 +713,7 @@ async def update_skill(
         slug = validate_skill_slug(name)
         package = resolve_skill_package(
             slug=slug,
-            files=_files_from_skill_body(content=body.content, files=body.files),
+            files=decode_skill_body_files(content=body.content, files=body.files),
             source="manual",
         )
     except SkillPackageTooLarge as exc:
@@ -756,7 +734,7 @@ async def update_skill(
     # intact - deleting the whole directory here wiped imported ZIP skills down
     # to a lone SKILL.md. A full ``files`` payload still replaces the directory
     # wholesale, matching create-with-overwrite / re-import semantics. The
-    # truthiness check mirrors ``_files_from_skill_body`` so an empty ``files``
+    # truthiness check mirrors ``decode_skill_body_files`` so an empty ``files``
     # list falls back to the content path on both sides.
     if body.files:
         with contextlib.suppress(Exception):
@@ -1031,11 +1009,6 @@ async def disable_skill(
     disabled = _disabled_set(ctx.config)
     disabled |= await _skill_disable_keys(ctx, name)
     await _persist_disabled(server, agent_id, disabled)
-
-
-class LocalizedSkillCopy(BaseModel):
-    zh: str | None = None
-    en: str | None = None
 
 
 class HubInstallBody(BaseModel):
