@@ -21,9 +21,11 @@ from octop.infra.agents.settings.execution_engine import (
     is_multi_user_external_agents_allowed,
     is_multi_user_server,
     is_supported_external_agent,
+    load_external_agent_catalog,
     probe_external_agent,
     quick_external_agent_snapshot,
     regular_model_available,
+    save_external_agent_catalog,
     set_external_execution_engine,
     set_model_execution_engine,
     set_multi_user_external_agents_allowed,
@@ -39,7 +41,14 @@ class SetExecutionEngineBody(BaseModel):
     kind: Literal["model", "external_agent"]
     runner: str = Field(default="", description="External agent id: codex or antigravity.")
     provider_name: str = Field(default="", description="Optional standard model provider.")
-    model: str = Field(default="", description="Optional standard model id.")
+    model: str | None = Field(
+        default=None,
+        description="Optional standard or external model id. Empty string resets to tool default.",
+    )
+    thought_level: str | None = Field(
+        default=None,
+        description="Optional external agent thought level (e.g. low, medium, high, xhigh).",
+    )
     verify_account: bool = Field(
         default=True,
         description="When true, run live account probe before activating an external agent.",
@@ -65,9 +74,26 @@ def _engine_payload(server: Any, *, user: Any, locale: str) -> dict[str, Any]:
     multi_user_allowed = is_multi_user_external_agents_allowed(services.settings_repo)
     policy_allowed = external_agent_policy_allowed(services.settings_repo, services.user_repo)
     has_regular = regular_model_available(services.provider_repo)
-    agents = [
-        quick_external_agent_snapshot(runner, locale=locale) for runner in SUPPORTED_EXTERNAL_AGENTS
-    ]
+    agents: list[dict[str, Any]] = []
+    for runner in SUPPORTED_EXTERNAL_AGENTS:
+        snap = dict(quick_external_agent_snapshot(runner, locale=locale))
+        persisted = load_external_agent_catalog(services.settings_repo, runner)
+        if not snap.get("available_models") and persisted["available_models"]:
+            snap["available_models"] = persisted["available_models"]
+        if not snap.get("model_options"):
+            if persisted["model_options"]:
+                snap["model_options"] = persisted["model_options"]
+            elif snap.get("available_models"):
+                snap["model_options"] = [
+                    {"id": str(m), "name": str(m)} for m in snap["available_models"]
+                ]
+        if not snap.get("thought_level_options") and persisted["thought_level_options"]:
+            snap["thought_level_options"] = persisted["thought_level_options"]
+        if not snap.get("default_model") and persisted["default_model"]:
+            snap["default_model"] = persisted["default_model"]
+        if not snap.get("default_thought_level") and persisted["default_thought_level"]:
+            snap["default_thought_level"] = persisted["default_thought_level"]
+        agents.append(snap)
     active_agent = (
         next((item for item in agents if item["runner"] == engine.runner), None)
         if engine.is_external
@@ -124,12 +150,15 @@ async def probe_global_external_agent(
     runner: str,
     request: Request,
     _: Any = Depends(require_any_permission("providers", "ollama_models")),
+    server: Any = Depends(get_server),
 ) -> dict[str, Any]:
     """Run 4-level readiness check for Codex or Antigravity without changing the active engine."""
     if not is_supported_external_agent(runner):
         raise OctopError(ErrorCode.SLASH_BAD_ARGS, f"unsupported external agent: {runner!r}")
     locale = resolve_request_locale(request)
+    settings_repo = getattr(getattr(server, "services", None), "settings_repo", None)
     result = await probe_external_agent(runner, check_account=True, locale=locale)
+    save_external_agent_catalog(settings_repo, runner, result.to_dict())
     return result.to_dict()
 
 
@@ -143,6 +172,8 @@ async def put_global_execution_engine(
     """Atomically apply an external agent or switch back to standard chat models."""
     locale = resolve_request_locale(request)
     services = server.services
+    previous_engine = get_execution_engine(services.settings_repo)
+    needs_agent_reload = True
     if body.kind == "external_agent":
         runner = body.runner.strip()
         if not is_supported_external_agent(runner):
@@ -158,37 +189,50 @@ async def put_global_execution_engine(
                     ErrorCode.EXTERNAL_AGENT_POLICY_BLOCKED,
                     "Multi-user server external agent takeover is disabled until explicitly allowed.",
                 )
-        probe = await probe_external_agent(
-            runner,
-            check_account=body.verify_account,
-            locale=locale,
+        same_runner_tune = (
+            previous_engine.is_external
+            and previous_engine.runner == runner
+            and not body.verify_account
         )
-        if probe.status == "auth_required":
-            raise OctopError(
-                ErrorCode.EXTERNAL_AGENT_AUTH_REQUIRED,
-                probe.summary,
-                details={"probe": probe.to_dict()},
+        if not same_runner_tune:
+            probe = await probe_external_agent(
+                runner,
+                check_account=body.verify_account,
+                locale=locale,
             )
-        if not probe.is_ready:
-            raise OctopError(
-                ErrorCode.EXTERNAL_AGENT_UNAVAILABLE,
-                probe.summary,
-                details={"probe": probe.to_dict()},
-            )
+            save_external_agent_catalog(services.settings_repo, runner, probe.to_dict())
+            if probe.status == "auth_required":
+                raise OctopError(
+                    ErrorCode.EXTERNAL_AGENT_AUTH_REQUIRED,
+                    probe.summary,
+                    details={"probe": probe.to_dict()},
+                )
+            if not probe.is_ready:
+                raise OctopError(
+                    ErrorCode.EXTERNAL_AGENT_UNAVAILABLE,
+                    probe.summary,
+                    details={"probe": probe.to_dict()},
+                )
+        else:
+            # Updating model/thought_level on the already active external runner applies
+            # dynamically on the next turn without tearing down active ACP sessions.
+            needs_agent_reload = False
         set_external_execution_engine(
             services.settings_repo,
             runner,
+            model=body.model,
+            thought_level=body.thought_level,
             activated_by=getattr(user, "id", None),
         )
     else:
         set_model_execution_engine(
             services.settings_repo,
             provider_name=body.provider_name,
-            model=body.model,
+            model=body.model or "",
             activated_by=getattr(user, "id", None),
         )
 
-    if server.app_runtime is not None:
+    if needs_agent_reload and server.app_runtime is not None:
         handler = getattr(server.app_runtime.agent_registry, "on_execution_engine_changed", None)
         if callable(handler):
             await handler()

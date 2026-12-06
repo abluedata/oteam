@@ -425,6 +425,8 @@ async def _run_pipeline(
             raise _ExpiredPipelineLease
 
     external_runner: str | None = None
+    external_model = ""
+    external_thought_level = ""
     try:
         from octop.infra.agents.settings.execution_engine import (
             external_agent_policy_allowed,
@@ -441,6 +443,8 @@ async def _run_pipeline(
                 external_runner = "__policy_blocked__"
             else:
                 external_runner = _engine.runner
+                external_model = _engine.model
+                external_thought_level = _engine.thought_level
     except Exception:
         external_runner = None
 
@@ -488,6 +492,8 @@ async def _run_pipeline(
                 stage=stage,
                 cwd=task_ws.work_dir,
                 prompt=stage_prompt,
+                model=external_model,
+                thought_level=external_thought_level,
                 on_delta=on_delta if stream else None,
                 on_event=on_event,
                 cancel_event=cancel_event,

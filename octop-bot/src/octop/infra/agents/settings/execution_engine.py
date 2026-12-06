@@ -37,12 +37,18 @@ from octop.infra.agents.settings.acp_host import (
     _resolve_launch,
     _which,
 )
+from octop.infra.agents.settings.antigravity_launch import (
+    apply_antigravity_launch_args,
+    apply_antigravity_launch_env,
+    is_antigravity_command,
+)
 from octop.infra.errors import ErrorCode, OctopError
 
 logger = logging.getLogger(__name__)
 
 ACTIVE_EXECUTION_ENGINE_KEY = "active_execution_engine"
 MULTI_USER_EXTERNAL_AGENTS_KEY = "external_agents_multi_user_allowed"
+EXTERNAL_AGENT_CATALOG_KEY_PREFIX = "external_agent_catalog:"
 
 ExecutionEngineKind = Literal["model", "external_agent"]
 ExternalAgentId = Literal["codex", "antigravity"]
@@ -65,6 +71,7 @@ class ActiveExecutionEngine:
     runner: str = ""
     provider_name: str = ""
     model: str = ""
+    thought_level: str = ""
     activated_by: int | None = None
     activated_at: int | None = None
     revision: int = 1
@@ -79,7 +86,8 @@ class ActiveExecutionEngine:
             "kind": self.kind,
             "runner": self.runner if self.is_external else "",
             "provider_name": self.provider_name if self.kind == "model" else "",
-            "model": self.model if self.kind == "model" else "",
+            "model": self.model,
+            "thought_level": self.thought_level if self.is_external else "",
             "activated_by": self.activated_by,
             "activated_at": self.activated_at,
             "revision": self.revision,
@@ -107,6 +115,10 @@ class ExternalAgentProbeResult:
     version: str = ""
     command: str = ""
     available_models: list[str] = field(default_factory=list)
+    model_options: list[dict[str, str]] = field(default_factory=list)
+    thought_level_options: list[dict[str, str]] = field(default_factory=list)
+    default_model: str = ""
+    default_thought_level: str = ""
     reason: str = ""
     summary: str = ""
     login_steps: list[str] = field(default_factory=list)
@@ -133,6 +145,10 @@ class ExternalAgentProbeResult:
             "version": self.version,
             "command": self.command,
             "available_models": list(self.available_models),
+            "model_options": [dict(item) for item in self.model_options],
+            "thought_level_options": [dict(item) for item in self.thought_level_options],
+            "default_model": self.default_model,
+            "default_thought_level": self.default_thought_level,
             "reason": self.reason,
             "summary": self.summary,
             "login_steps": list(self.login_steps),
@@ -196,6 +212,8 @@ def get_execution_engine(settings_repo: Any) -> ActiveExecutionEngine:
                         version=int(data.get("version") or 1),
                         kind="external_agent",
                         runner=runner,
+                        model=str(data.get("model") or "").strip(),
+                        thought_level=str(data.get("thought_level") or "").strip(),
                         activated_by=int(activated_by) if isinstance(activated_by, int) else None,
                         activated_at=int(activated_at) if isinstance(activated_at, int) else None,
                         revision=max(1, revision),
@@ -229,6 +247,8 @@ def set_external_execution_engine(
     settings_repo: Any,
     runner: str,
     *,
+    model: str | None = None,
+    thought_level: str | None = None,
     activated_by: int | None = None,
 ) -> ActiveExecutionEngine:
     """Persist an external agent as the global execution engine without erasing ``active_model``."""
@@ -239,10 +259,19 @@ def set_external_execution_engine(
             f"unsupported external agent: {runner!r}",
         )
     current = get_execution_engine(settings_repo)
+    same_runner = current.is_external and current.runner == clean
+    resolved_model = model.strip() if model is not None else (current.model if same_runner else "")
+    resolved_thought = (
+        thought_level.strip()
+        if thought_level is not None
+        else (current.thought_level if same_runner else "")
+    )
     updated = ActiveExecutionEngine(
         version=1,
         kind="external_agent",
         runner=clean,
+        model=resolved_model,
+        thought_level=resolved_thought,
         activated_by=activated_by,
         activated_at=int(time.time()),
         revision=current.revision + 1,
@@ -372,6 +401,9 @@ def external_runner_config_for(runner: str) -> ACPRunnerConfig:
     safe_env: dict[str, str] = {}
     if host_env.get("PATH"):
         safe_env["PATH"] = host_env["PATH"]
+    if clean == "antigravity" or is_antigravity_command(cmd, args):
+        args = apply_antigravity_launch_args(args)
+        safe_env = apply_antigravity_launch_env(safe_env)
     tool_parse_mode = "call_detail" if clean == "codex" else "update_detail"
     return ACPRunnerConfig(
         enabled=True,
@@ -443,56 +475,209 @@ def _classify_account_error(
     return "protocol_error", "protocol_error"
 
 
-def _extract_session_models(session: Any) -> list[str]:
-    models: list[str] = []
+def _extract_option_items(raw_options: Any) -> list[dict[str, str]]:
+    out: list[dict[str, str]] = []
+    seen: set[str] = set()
+    if not isinstance(raw_options, list):
+        return out
+    for entry in raw_options:
+        nested = (
+            entry.get("options") if isinstance(entry, dict) else getattr(entry, "options", None)
+        )
+        if isinstance(nested, list):
+            for sub in _extract_option_items(nested):
+                if sub["id"] not in seen:
+                    seen.add(sub["id"])
+                    out.append(sub)
+            continue
+        val = entry.get("value") if isinstance(entry, dict) else getattr(entry, "value", None)
+        name = entry.get("name") if isinstance(entry, dict) else getattr(entry, "name", None)
+        if isinstance(val, str) and val.strip() and val.strip() not in seen:
+            clean_val = val.strip()
+            clean_name = name.strip() if isinstance(name, str) and name.strip() else clean_val
+            seen.add(clean_val)
+            out.append({"id": clean_val, "name": clean_name})
+    return out
+
+
+def _extract_session_catalog(session: Any) -> dict[str, Any]:
+    model_options: list[dict[str, str]] = []
+    thought_level_options: list[dict[str, str]] = []
+    default_model = ""
+    default_thought_level = ""
+    seen_models: set[str] = set()
+
     raw_models = getattr(session, "models", None)
+    cur_model = getattr(raw_models, "current_model_id", None) or getattr(
+        raw_models, "currentModelId", None
+    )
+    if isinstance(cur_model, str) and cur_model.strip():
+        default_model = cur_model.strip()
     available = getattr(raw_models, "available_models", None) or getattr(
         raw_models, "availableModels", None
     )
     if isinstance(available, list):
         for item in available:
-            mid = getattr(item, "model_id", None) or getattr(item, "modelId", None)
             if isinstance(item, dict):
                 mid = item.get("modelId") or item.get("model_id") or item.get("id")
-            if isinstance(mid, str) and mid.strip() and mid.strip() not in models:
-                models.append(mid.strip())
-    if not models:
-        options = getattr(session, "config_options", None) or getattr(
-            session, "configOptions", None
+                mname = item.get("name")
+            else:
+                mid = getattr(item, "model_id", None) or getattr(item, "modelId", None)
+                mname = getattr(item, "name", None)
+            if isinstance(mid, str) and mid.strip() and mid.strip() not in seen_models:
+                clean_id = mid.strip()
+                clean_name = mname.strip() if isinstance(mname, str) and mname.strip() else clean_id
+                seen_models.add(clean_id)
+                model_options.append({"id": clean_id, "name": clean_name})
+
+    options = getattr(session, "config_options", None) or getattr(session, "configOptions", None)
+    if isinstance(options, list):
+        for opt in options:
+            opt_id = opt.get("id") if isinstance(opt, dict) else getattr(opt, "id", None)
+            category = (
+                opt.get("category") if isinstance(opt, dict) else getattr(opt, "category", None)
+            )
+            cur_val = (
+                opt.get("current_value")
+                if isinstance(opt, dict)
+                else getattr(opt, "current_value", None)
+            ) or (
+                opt.get("currentValue")
+                if isinstance(opt, dict)
+                else getattr(opt, "currentValue", None)
+            )
+            raw_entries = (
+                opt.get("options") if isinstance(opt, dict) else getattr(opt, "options", None)
+            )
+            items = _extract_option_items(raw_entries)
+            if category == "model" or opt_id == "model":
+                if isinstance(cur_val, str) and cur_val.strip() and not default_model:
+                    default_model = cur_val.strip()
+                if not model_options and items:
+                    model_options = items[:20]
+            elif category == "thought_level" or opt_id == "thought_level":
+                if isinstance(cur_val, str) and cur_val.strip() and not default_thought_level:
+                    default_thought_level = cur_val.strip()
+                if not thought_level_options and items:
+                    thought_level_options = items[:10]
+
+    model_options = model_options[:20]
+    return {
+        "available_models": [item["id"] for item in model_options],
+        "model_options": model_options,
+        "thought_level_options": thought_level_options,
+        "default_model": default_model,
+        "default_thought_level": default_thought_level,
+    }
+
+
+def _extract_session_models(session: Any) -> list[str]:
+    return list(_extract_session_catalog(session)["available_models"])
+
+
+def save_external_agent_catalog(
+    settings_repo: Any,
+    runner: str,
+    catalog: dict[str, Any],
+) -> None:
+    """Persist advertised models & thought levels so dropdowns stay populated across restarts."""
+    if settings_repo is None:
+        return
+    clean = runner.strip()
+    if clean not in _SUPPORTED_SET:
+        return
+    payload = {
+        "available_models": list(catalog.get("available_models") or [])[:20],
+        "model_options": [
+            {"id": str(item["id"]), "name": str(item.get("name") or item["id"])}
+            for item in (catalog.get("model_options") or [])
+            if isinstance(item, dict) and item.get("id")
+        ][:20],
+        "thought_level_options": [
+            {"id": str(item["id"]), "name": str(item.get("name") or item["id"])}
+            for item in (catalog.get("thought_level_options") or [])
+            if isinstance(item, dict) and item.get("id")
+        ][:10],
+        "default_model": str(catalog.get("default_model") or "").strip(),
+        "default_thought_level": str(catalog.get("default_thought_level") or "").strip(),
+    }
+    if not payload["available_models"] and not payload["thought_level_options"]:
+        return
+    with contextlib.suppress(Exception):
+        settings_repo.set(
+            f"{EXTERNAL_AGENT_CATALOG_KEY_PREFIX}{clean}",
+            json.dumps(payload, ensure_ascii=False),
         )
-        if isinstance(options, list):
-            for opt in options:
-                category = (
-                    opt.get("category") if isinstance(opt, dict) else getattr(opt, "category", None)
-                )
-                if category != "model":
-                    continue
-                entries = (
-                    opt.get("options") if isinstance(opt, dict) else getattr(opt, "options", None)
-                )
-                if isinstance(entries, list):
-                    for entry in entries:
-                        val = (
-                            entry.get("value")
-                            if isinstance(entry, dict)
-                            else getattr(entry, "value", None)
-                        )
-                        if isinstance(val, str) and val.strip() and val.strip() not in models:
-                            models.append(val.strip())
-    return models[:20]
+
+
+def load_external_agent_catalog(settings_repo: Any, runner: str) -> dict[str, Any]:
+    """Load persisted model & thought-level catalog for *runner*, or empty defaults."""
+    empty: dict[str, Any] = {
+        "available_models": [],
+        "model_options": [],
+        "thought_level_options": [],
+        "default_model": "",
+        "default_thought_level": "",
+    }
+    if settings_repo is None:
+        return empty
+    clean = runner.strip()
+    raw = settings_repo.get(f"{EXTERNAL_AGENT_CATALOG_KEY_PREFIX}{clean}")
+    if not isinstance(raw, str) or not raw.strip():
+        return empty
+    try:
+        parsed = json.loads(raw)
+    except json.JSONDecodeError:
+        return empty
+    if not isinstance(parsed, dict):
+        return empty
+    model_options = [
+        {"id": str(item["id"]), "name": str(item.get("name") or item["id"])}
+        for item in (parsed.get("model_options") or [])
+        if isinstance(item, dict) and item.get("id")
+    ][:20]
+    available = [str(m) for m in (parsed.get("available_models") or []) if isinstance(m, str)][:20]
+    if not available and model_options:
+        available = [item["id"] for item in model_options]
+    if not model_options and available:
+        model_options = [{"id": m, "name": m} for m in available]
+    thought_options = [
+        {"id": str(item["id"]), "name": str(item.get("name") or item["id"])}
+        for item in (parsed.get("thought_level_options") or [])
+        if isinstance(item, dict) and item.get("id")
+    ][:10]
+    return {
+        "available_models": available,
+        "model_options": model_options,
+        "thought_level_options": thought_options,
+        "default_model": str(parsed.get("default_model") or "").strip(),
+        "default_thought_level": str(parsed.get("default_thought_level") or "").strip(),
+    }
 
 
 async def _probe_account_session(
     command: str,
     args: list[str],
     env: dict[str, str],
-) -> tuple[bool, list[str], str]:
+) -> tuple[bool, list[str], str, dict[str, Any]]:
     """Run a clean read-only ACP session + minimal prompt inside an empty temp directory."""
     from acp import PROTOCOL_VERSION, spawn_agent_process
     from acp.schema import ClientCapabilities, Implementation, TextContentBlock
 
     client = _ProbeClient()
     launch, launch_args = host_runner_argv(command, args, env)
+    launch_env = env
+    is_agy = is_antigravity_command(launch, launch_args)
+    if is_agy:
+        launch_args = apply_antigravity_launch_args(launch_args, process_per_session=False)
+        launch_env = apply_antigravity_launch_env(env)
+    catalog: dict[str, Any] = {
+        "available_models": [],
+        "model_options": [],
+        "thought_level_options": [],
+        "default_model": "",
+        "default_thought_level": "",
+    }
     with tempfile.TemporaryDirectory(prefix="octop-ext-probe-") as probe_dir:
         try:
             async with asyncio.timeout(_ACCOUNT_PROBE_TIMEOUT_S):
@@ -501,7 +686,7 @@ async def _probe_account_session(
                     launch,
                     *launch_args,
                     cwd=probe_dir,
-                    env=env,
+                    env=launch_env,
                 ) as (conn, process):
                     try:
                         initialized = await conn.initialize(
@@ -511,9 +696,22 @@ async def _probe_account_session(
                         )
                         version = getattr(initialized, "protocol_version", None)
                         if version != PROTOCOL_VERSION:
-                            return False, [], f"protocol {version}"
+                            return False, [], f"protocol {version}", catalog
                         session = await conn.new_session(cwd=probe_dir)
-                        advertised = _extract_session_models(session)
+                        catalog = _extract_session_catalog(session)
+                        advertised = list(catalog["available_models"])
+                        # Use the lowest thought level for faster probe replies when available.
+                        if is_agy and any(
+                            opt.get("id") == "low" for opt in catalog["thought_level_options"]
+                        ):
+                            setter = getattr(conn, "set_config_option", None)
+                            if callable(setter):
+                                with contextlib.suppress(Exception):
+                                    await setter(
+                                        config_id="thought_level",
+                                        session_id=session.session_id,
+                                        value="low",
+                                    )
                         await conn.prompt(
                             session_id=session.session_id,
                             prompt=[TextContentBlock(type="text", text=_ACCOUNT_PROBE_PROMPT)],
@@ -524,16 +722,21 @@ async def _probe_account_session(
                             with contextlib.suppress(Exception):
                                 _kill_process(pid)
             if client.text.strip():
-                return True, advertised, ""
-            return False, advertised, "empty reply"
+                return True, advertised, "", catalog
+            return False, advertised, "empty reply", catalog
         except TimeoutError:
             if client.text.strip():
-                return True, [], ""
-            return False, [], "timed out waiting for reply"
+                return True, list(catalog["available_models"]), "", catalog
+            return False, list(catalog["available_models"]), "timed out waiting for reply", catalog
         except Exception as exc:
             code = getattr(exc, "code", None)
             prefix = f"[code {code}] " if code is not None else ""
-            return False, [], f"{prefix}{type(exc).__name__}: {exc}"[:300]
+            return (
+                False,
+                list(catalog["available_models"]),
+                f"{prefix}{type(exc).__name__}: {exc}"[:300],
+                catalog,
+            )
 
 
 def _summary_for(
@@ -583,6 +786,7 @@ async def probe_external_agent(
     *,
     check_account: bool = False,
     locale: str = "zh",
+    settings_repo: Any = None,
 ) -> ExternalAgentProbeResult:
     """Probe a fixed built-in external agent (binary -> protocol -> optional account check)."""
     clean = runner.strip()
@@ -597,6 +801,7 @@ async def probe_external_agent(
     docs_url = "" if spec is None else spec.docs_url
     login_steps = external_agent_login_steps(clean, locale=locale)
     now_ts = int(time.time())
+    persisted_catalog = load_external_agent_catalog(settings_repo, clean)
 
     missing = _missing_binary(command=launch, spec=spec, env=host_env)
     if missing is not None or not launch:
@@ -650,6 +855,21 @@ async def probe_external_agent(
         prev = _PROBE_CACHE.get(clean)
         prev_ready = bool(prev and prev.get("account_ok") and prev.get("status") == "ready")
         final_status: Literal["ready", "installed"] = "ready" if prev_ready else "installed"
+        cached_models = (
+            list(prev.get("available_models") or [])
+            if prev and prev.get("available_models")
+            else list(persisted_catalog["available_models"])
+        )
+        cached_model_opts = (
+            list(prev.get("model_options") or [])
+            if prev and prev.get("model_options")
+            else list(persisted_catalog["model_options"])
+        )
+        cached_thought_opts = (
+            list(prev.get("thought_level_options") or [])
+            if prev and prev.get("thought_level_options")
+            else list(persisted_catalog["thought_level_options"])
+        )
         res = ExternalAgentProbeResult(
             runner=clean,
             label=label,
@@ -660,7 +880,17 @@ async def probe_external_agent(
             account_ok=prev_ready,
             version=version,
             command=launch,
-            available_models=list(prev.get("available_models") or []) if prev else [],
+            available_models=cached_models,
+            model_options=cached_model_opts,
+            thought_level_options=cached_thought_opts,
+            default_model=str(
+                (prev or {}).get("default_model") or persisted_catalog["default_model"] or ""
+            ),
+            default_thought_level=str(
+                (prev or {}).get("default_thought_level")
+                or persisted_catalog["default_thought_level"]
+                or ""
+            ),
             reason="ok" if prev_ready else "protocol_ok",
             summary=_summary_for(final_status, label=label, locale=locale),
             login_steps=login_steps,
@@ -672,7 +902,25 @@ async def probe_external_agent(
         return res
 
     # Full 4-level probe: verifies binary + ACP initialize + live account/login readiness.
-    ok, advertised_models, err_text = await _probe_account_session(launch, launch_args, host_env)
+    probe_raw: Any = await _probe_account_session(launch, launch_args, host_env)
+    if len(probe_raw) == 4:
+        ok, advertised_models, err_text, probed_catalog = probe_raw
+    else:
+        ok, advertised_models, err_text = probe_raw
+        probed_catalog = {
+            "available_models": list(advertised_models or []),
+            "model_options": [{"id": m, "name": m} for m in (advertised_models or [])],
+            "thought_level_options": [],
+            "default_model": "",
+            "default_thought_level": "",
+        }
+    if probed_catalog.get("available_models") or probed_catalog.get("thought_level_options"):
+        save_external_agent_catalog(settings_repo, clean, probed_catalog)
+    model_options = list(probed_catalog.get("model_options") or persisted_catalog["model_options"])
+    thought_options = list(
+        probed_catalog.get("thought_level_options") or persisted_catalog["thought_level_options"]
+    )
+    final_models = list(advertised_models or persisted_catalog["available_models"])
     if ok:
         res = ExternalAgentProbeResult(
             runner=clean,
@@ -684,7 +932,17 @@ async def probe_external_agent(
             account_ok=True,
             version=version,
             command=launch,
-            available_models=advertised_models,
+            available_models=final_models,
+            model_options=model_options,
+            thought_level_options=thought_options,
+            default_model=str(
+                probed_catalog.get("default_model") or persisted_catalog["default_model"] or ""
+            ),
+            default_thought_level=str(
+                probed_catalog.get("default_thought_level")
+                or persisted_catalog["default_thought_level"]
+                or ""
+            ),
             reason="ok",
             summary=_summary_for("ready", label=label, locale=locale),
             login_steps=login_steps,
@@ -707,7 +965,17 @@ async def probe_external_agent(
         account_ok=False,
         version=version,
         command=launch,
-        available_models=advertised_models,
+        available_models=final_models,
+        model_options=model_options,
+        thought_level_options=thought_options,
+        default_model=str(
+            probed_catalog.get("default_model") or persisted_catalog["default_model"] or ""
+        ),
+        default_thought_level=str(
+            probed_catalog.get("default_thought_level")
+            or persisted_catalog["default_thought_level"]
+            or ""
+        ),
         reason=reason,
         summary=_summary_for(err_status, label=label, locale=locale),
         login_steps=login_steps,
@@ -719,10 +987,16 @@ async def probe_external_agent(
     return res
 
 
-def quick_external_agent_snapshot(runner: str, *, locale: str = "zh") -> dict[str, Any]:
+def quick_external_agent_snapshot(
+    runner: str,
+    *,
+    locale: str = "zh",
+    settings_repo: Any = None,
+) -> dict[str, Any]:
     """Non-blocking status snapshot for GET /api/execution-engine (no subprocess spawned)."""
     clean = runner.strip()
     cached = get_cached_probe(clean)
+    persisted_catalog = load_external_agent_catalog(settings_repo, clean)
     spec = _CATALOG.get(clean)
     plat = _platform_key()
     label = external_agent_label(clean)
@@ -736,6 +1010,16 @@ def quick_external_agent_snapshot(runner: str, *, locale: str = "zh") -> dict[st
             str(cached.get("status") or "installed"), label=label, locale=locale
         )
         cached["login_steps"] = external_agent_login_steps(clean, locale=locale)
+        if not cached.get("model_options") and persisted_catalog["model_options"]:
+            cached["model_options"] = persisted_catalog["model_options"]
+        if not cached.get("available_models") and persisted_catalog["available_models"]:
+            cached["available_models"] = persisted_catalog["available_models"]
+        if not cached.get("thought_level_options") and persisted_catalog["thought_level_options"]:
+            cached["thought_level_options"] = persisted_catalog["thought_level_options"]
+        if not cached.get("default_model") and persisted_catalog["default_model"]:
+            cached["default_model"] = persisted_catalog["default_model"]
+        if not cached.get("default_thought_level") and persisted_catalog["default_thought_level"]:
+            cached["default_thought_level"] = persisted_catalog["default_thought_level"]
         return cached
     status = (
         "installed"
@@ -751,6 +1035,11 @@ def quick_external_agent_snapshot(runner: str, *, locale: str = "zh") -> dict[st
         account_checked=False,
         account_ok=False,
         command=launch,
+        available_models=list(persisted_catalog["available_models"]),
+        model_options=list(persisted_catalog["model_options"]),
+        thought_level_options=list(persisted_catalog["thought_level_options"]),
+        default_model=str(persisted_catalog["default_model"]),
+        default_thought_level=str(persisted_catalog["default_thought_level"]),
         reason="binary_detected" if binary_found else (missing or "command_missing"),
         summary=_summary_for(status, label=label, locale=locale),
         login_steps=external_agent_login_steps(clean, locale=locale),
@@ -762,6 +1051,7 @@ def quick_external_agent_snapshot(runner: str, *, locale: str = "zh") -> dict[st
 
 __all__ = [
     "ACTIVE_EXECUTION_ENGINE_KEY",
+    "EXTERNAL_AGENT_CATALOG_KEY_PREFIX",
     "MULTI_USER_EXTERNAL_AGENTS_KEY",
     "SUPPORTED_EXTERNAL_AGENTS",
     "ActiveExecutionEngine",
@@ -778,9 +1068,11 @@ __all__ = [
     "is_multi_user_external_agents_allowed",
     "is_multi_user_server",
     "is_supported_external_agent",
+    "load_external_agent_catalog",
     "probe_external_agent",
     "quick_external_agent_snapshot",
     "regular_model_available",
+    "save_external_agent_catalog",
     "set_external_execution_engine",
     "set_model_execution_engine",
     "set_multi_user_external_agents_allowed",

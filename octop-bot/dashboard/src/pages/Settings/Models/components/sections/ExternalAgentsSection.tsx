@@ -483,7 +483,8 @@ export function ExternalAgentsSection({
                   <p className={styles.externalAgentSummary}>{agent.summary}</p>
                 )}
 
-                {agent.available_models.length > 0 && (
+                {(agent.model_options?.length || agent.available_models.length) >
+                  0 && (
                   <div className={styles.externalModelsRow}>
                     <span className={styles.externalModelsLabel}>
                       {t(
@@ -492,11 +493,16 @@ export function ExternalAgentsSection({
                       )}
                     </span>
                     <div className={styles.externalModelsList}>
-                      {agent.available_models.slice(0, 4).map((m) => (
-                        <Tag key={m} className={styles.externalModelChip}>
-                          {m}
-                        </Tag>
-                      ))}
+                      {(agent.model_options?.length
+                        ? agent.model_options
+                        : agent.available_models.map((id) => ({ id, name: id }))
+                      )
+                        .slice(0, 4)
+                        .map((m) => (
+                          <Tag key={m.id} className={styles.externalModelChip}>
+                            {m.name}
+                          </Tag>
+                        ))}
                     </div>
                   </div>
                 )}

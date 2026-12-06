@@ -13,11 +13,17 @@ export type ExternalAgentProbeStatus =
   | "network_error"
   | "protocol_error";
 
+export interface ExternalAgentOption {
+  id: string;
+  name: string;
+}
+
 export interface ActiveExecutionEngineState {
   kind: ExecutionEngineKind;
   runner: string;
   provider_name: string;
   model: string;
+  thought_level?: string;
   activated_at: number;
   activated_by: number | null;
 }
@@ -34,6 +40,10 @@ export interface ExternalAgentStatus {
   version: string;
   command: string;
   available_models: string[];
+  model_options?: ExternalAgentOption[];
+  thought_level_options?: ExternalAgentOption[];
+  default_model?: string;
+  default_thought_level?: string;
   reason: string;
   summary: string;
   login_steps: string[];
@@ -61,6 +71,7 @@ export interface SetExecutionEnginePayload {
   runner?: string;
   provider_name?: string;
   model?: string;
+  thought_level?: string;
   verify_account?: boolean;
 }
 

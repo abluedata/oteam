@@ -4399,7 +4399,17 @@
       "confirmPolicyDisableDesc": "当前正在全局使用外部智能体。关闭多人服务器许可后，主对话与 AI 团队任务将无法继续使用它。确认关闭吗？",
       "confirmPolicyDisableOk": "确认关闭",
       "policyEnabled": "已允许团队使用外部智能体",
-      "policyDisabled": "已关闭多人服务器的外部智能体许可"
+      "policyDisabled": "已关闭多人服务器的外部智能体许可",
+      "modelLabel": "模型",
+      "thoughtLevelLabel": "思考强度",
+      "defaultOption": "跟随工具默认",
+      "loadModelList": "加载可用模型",
+      "catalogRefreshed": "已同步可用模型列表",
+      "tuningSaved": "已更新设置，下一轮对话立即生效",
+      "thoughtLevelLow": "低（更快）",
+      "thoughtLevelMedium": "中（均衡）",
+      "thoughtLevelHigh": "高（深度思考）",
+      "thoughtLevelXHigh": "极高"
     },
     "showMoreProviders": "更多模型提供商（{{count}}）",
     "hideMoreProviders": "收起",

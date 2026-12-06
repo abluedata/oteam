@@ -5,7 +5,16 @@
  * Mirrors finnie's ActiveModelPool component.
  */
 import { useMemo, useState } from "react";
-import { ArrowLeftRight, Brain, Check, Info, Star, X, Zap } from "lucide-react";
+import {
+  ArrowLeftRight,
+  Brain,
+  Check,
+  Info,
+  RefreshCw,
+  Star,
+  X,
+  Zap,
+} from "lucide-react";
 import {
   Button,
   Empty,
@@ -68,6 +77,8 @@ export function ActiveModelPool({
   const { t } = useTranslation();
   const [setting, setSetting] = useState<string | null>(null);
   const [switchingToModel, setSwitchingToModel] = useState(false);
+  const [savingExternalTuning, setSavingExternalTuning] = useState(false);
+  const [probingExternalCatalog, setProbingExternalCatalog] = useState(false);
   const [testingKey, setTestingKey] = useState<string | null>(null);
   const [testResults, setTestResults] = useState<
     Map<string, "success" | "failure">
@@ -80,6 +91,110 @@ export function ActiveModelPool({
   const activeExternalLabel = isExternalActive
     ? executionEngine.label || activeExternalRunner
     : "";
+  const activeExternalAgent = useMemo(
+    () =>
+      isExternalActive
+        ? executionEngine?.external_agents?.find(
+            (item) => item.runner === activeExternalRunner,
+          ) ?? null
+        : null,
+    [activeExternalRunner, executionEngine, isExternalActive],
+  );
+  const externalModelOptions = useMemo(() => {
+    if (!activeExternalAgent) return [];
+    if (activeExternalAgent.model_options?.length) {
+      return activeExternalAgent.model_options;
+    }
+    return (activeExternalAgent.available_models ?? []).map((id) => ({
+      id,
+      name: id,
+    }));
+  }, [activeExternalAgent]);
+  const externalThoughtOptions = useMemo(() => {
+    if (!activeExternalAgent) return [];
+    if (activeExternalAgent.thought_level_options?.length) {
+      return activeExternalAgent.thought_level_options;
+    }
+    if (activeExternalRunner === "antigravity") {
+      return [
+        { id: "low", name: "Low" },
+        { id: "medium", name: "Medium" },
+        { id: "high", name: "High" },
+        { id: "xhigh", name: "Extra" },
+      ];
+    }
+    return [];
+  }, [activeExternalAgent, activeExternalRunner]);
+
+  const thoughtLevelDisplayName = (id: string, fallback: string) => {
+    switch (id) {
+      case "low":
+        return t("models.externalAgents.thoughtLevelLow", "低（更快）");
+      case "medium":
+        return t("models.externalAgents.thoughtLevelMedium", "中（均衡）");
+      case "high":
+        return t("models.externalAgents.thoughtLevelHigh", "高（深度思考）");
+      case "xhigh":
+        return t("models.externalAgents.thoughtLevelXHigh", "极高");
+      default:
+        return fallback;
+    }
+  };
+
+  const handleExternalTuningChange = async (patch: {
+    model?: string;
+    thought_level?: string;
+  }) => {
+    if (!activeExternalRunner) return;
+    setSavingExternalTuning(true);
+    try {
+      await executionEngineApi.set({
+        kind: "external_agent",
+        runner: activeExternalRunner,
+        verify_account: false,
+        ...patch,
+      });
+      message.success(
+        t(
+          "models.externalAgents.tuningSaved",
+          "已更新设置，下一轮对话立即生效",
+        ),
+      );
+      await onSaved();
+    } catch (err) {
+      message.error(
+        apiErrorMessage(err, t("common.saveFailed", "保存失败"), t),
+      );
+    } finally {
+      setSavingExternalTuning(false);
+    }
+  };
+
+  const handleRefreshExternalCatalog = async () => {
+    if (!activeExternalRunner) return;
+    setProbingExternalCatalog(true);
+    try {
+      const result = await executionEngineApi.probe(activeExternalRunner);
+      if (result.ready) {
+        message.success(
+          t("models.externalAgents.catalogRefreshed", "已同步可用模型列表"),
+        );
+      } else {
+        message.warning(result.summary);
+      }
+      await onSaved();
+    } catch (err) {
+      message.error(
+        apiErrorMessage(
+          err,
+          t("models.externalAgents.probeFailed", "检测失败，请稍后重试"),
+          t,
+        ),
+      );
+    } finally {
+      setProbingExternalCatalog(false);
+    }
+  };
 
   const doSwitchBackToModel = async () => {
     setSwitchingToModel(true);
@@ -371,6 +486,102 @@ export function ActiveModelPool({
                     { name: activeExternalLabel },
                   )}
             </p>
+            {executionEngine.can_manage &&
+              (externalModelOptions.length > 0 ||
+                externalThoughtOptions.length > 0 ||
+                activeExternalRunner === "antigravity") && (
+                <div
+                  className={styles.activeExternalControls}
+                  data-testid="active-external-engine-controls"
+                >
+                  {externalModelOptions.length > 0 ? (
+                    <div className={styles.activeExternalControlItem}>
+                      <span className={styles.activeExternalControlLabel}>
+                        {t("models.externalAgents.modelLabel", "模型")}
+                      </span>
+                      <Select
+                        size="small"
+                        className={styles.activeExternalModelSelect}
+                        value={executionEngine.engine.model || ""}
+                        disabled={savingExternalTuning}
+                        aria-label={t(
+                          "models.externalAgents.modelLabel",
+                          "模型",
+                        )}
+                        options={[
+                          {
+                            value: "",
+                            label: t(
+                              "models.externalAgents.defaultOption",
+                              "跟随工具默认",
+                            ),
+                          },
+                          ...externalModelOptions.map((item) => ({
+                            value: item.id,
+                            label: item.name,
+                          })),
+                        ]}
+                        onChange={(value) =>
+                          void handleExternalTuningChange({
+                            model: value || "",
+                          })
+                        }
+                      />
+                    </div>
+                  ) : (
+                    <Button
+                      size="small"
+                      type="default"
+                      icon={<RefreshCw size={12} />}
+                      loading={probingExternalCatalog}
+                      onClick={() => void handleRefreshExternalCatalog()}
+                    >
+                      {t(
+                        "models.externalAgents.loadModelList",
+                        "加载可用模型",
+                      )}
+                    </Button>
+                  )}
+                  {externalThoughtOptions.length > 0 && (
+                    <div className={styles.activeExternalControlItem}>
+                      <span className={styles.activeExternalControlLabel}>
+                        {t(
+                          "models.externalAgents.thoughtLevelLabel",
+                          "思考强度",
+                        )}
+                      </span>
+                      <Select
+                        size="small"
+                        className={styles.activeExternalThoughtSelect}
+                        value={executionEngine.engine.thought_level || ""}
+                        disabled={savingExternalTuning}
+                        aria-label={t(
+                          "models.externalAgents.thoughtLevelLabel",
+                          "思考强度",
+                        )}
+                        options={[
+                          {
+                            value: "",
+                            label: t(
+                              "models.externalAgents.defaultOption",
+                              "跟随工具默认",
+                            ),
+                          },
+                          ...externalThoughtOptions.map((item) => ({
+                            value: item.id,
+                            label: thoughtLevelDisplayName(item.id, item.name),
+                          })),
+                        ]}
+                        onChange={(value) =>
+                          void handleExternalTuningChange({
+                            thought_level: value || "",
+                          })
+                        }
+                      />
+                    </div>
+                  )}
+                </div>
+              )}
           </div>
         </div>
         {executionEngine.can_manage && (

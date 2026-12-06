@@ -25,10 +25,12 @@ from octop.i18n.domains.agents import (
     format_agent_start_error,
 )
 from octop.infra.agents.acp import (
+    acp_turn_options_scope,
     attach_managed_turn,
     cancel_acp_thread,
     install_acp_file_edits,
     install_acp_permission_queue,
+    install_acp_runtime_options,
     install_acp_tool_titles,
 )
 from octop.infra.agents.memory.backend import memory_backend_from_agent_config
@@ -118,6 +120,7 @@ if TYPE_CHECKING:
 logger = logging.getLogger(__name__)
 
 install_acp_permission_queue()
+install_acp_runtime_options()
 install_acp_tool_titles()
 install_acp_file_edits()
 
@@ -2178,6 +2181,7 @@ class AgentManager:
                 hitl_thread_scope(thread_id_from_request(req)),
                 turn_model_scope(self._stream_model_label(agent_id, req, thread_id)),
                 self._turn_model_access_from_request(req),
+                self._turn_acp_options_scope(),
                 bind_turn_file_target(req),
             ):
                 chunk_stream = (
@@ -2201,6 +2205,21 @@ class AgentManager:
         except ValueError:
             return nullcontext()
         return self._turn_model_access_for_user(user_id)
+
+    def _turn_acp_options_scope(self) -> Any:
+        from octop.infra.agents.settings.execution_engine import (  # noqa: PLC0415
+            get_execution_engine,
+        )
+
+        engine = get_execution_engine(self._repos.settings_repo)
+        if not engine.is_external:
+            return nullcontext()
+        if not engine.model and not engine.thought_level:
+            return nullcontext()
+        return acp_turn_options_scope(
+            model=engine.model,
+            thought_level=engine.thought_level,
+        )
 
     def _bot_room_for_thread(
         self, agent_id: str, thread_id: str, request: dict[str, Any] | None = None
@@ -2417,6 +2436,7 @@ class AgentManager:
                 hitl_thread_scope(thread_id_from_request(req)),
                 turn_model_scope(self._stream_model_label(agent_id, req, thread_id)),
                 self._turn_model_access_from_request(req),
+                self._turn_acp_options_scope(),
                 bind_turn_file_target(req),
             ):
                 if room is None and account is None:

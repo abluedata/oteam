@@ -300,6 +300,8 @@ async def run_external_agent_stage(
     stage: StageKind,
     cwd: Path,
     prompt: str,
+    model: str = "",
+    thought_level: str = "",
     on_delta: Callable[[str], None] | None = None,
     on_event: Callable[[str, dict[str, Any]], None] | None = None,
     cancel_event: threading.Event | None = None,
@@ -327,6 +329,13 @@ async def run_external_agent_stage(
     from acp import PROTOCOL_VERSION, spawn_agent_process
     from acp.schema import ClientCapabilities, Implementation, TextContentBlock
 
+    from octop.infra.agents.acp.runtime_options import apply_acp_session_options
+    from octop.infra.agents.settings.antigravity_launch import (
+        antigravity_isolated_dirs,
+        apply_antigravity_launch_env,
+        is_antigravity_command,
+    )
+
     client = _TeamStageAcpClient(
         stage=stage,
         workspace=cwd,
@@ -336,6 +345,11 @@ async def run_external_agent_stage(
     proc_env = dict(os.environ)
     proc_env.update(cfg.env)
     proc_env.setdefault("PYTHONUTF8", "1")
+    process_cwd = str(cwd)
+    if runner == "antigravity" or is_antigravity_command(cfg.command, cfg.args):
+        _, empty_cwd = antigravity_isolated_dirs()
+        process_cwd = str(empty_cwd)
+        proc_env = apply_antigravity_launch_env(proc_env)
 
     pid_box: list[int] = []
     remove_hook: Callable[[], None] | None = None
@@ -357,7 +371,7 @@ async def run_external_agent_stage(
                 cast(Any, client),
                 cfg.command,
                 *cfg.args,
-                cwd=str(cwd),
+                cwd=process_cwd,
                 env=proc_env,
             ) as (conn, process):
                 pid = getattr(process, "pid", None)
@@ -380,6 +394,13 @@ async def run_external_agent_stage(
                         )
                     session = await conn.new_session(cwd=str(cwd))
                     session_id = str(getattr(session, "session_id", "") or "")
+                    if model or thought_level:
+                        await apply_acp_session_options(
+                            conn,
+                            session_id,
+                            model=model,
+                            thought_level=thought_level,
+                        )
                     readonly = stage in {"planning", "checking"}
                     mode_id = (
                         _READONLY_SESSION_MODE.get(runner)

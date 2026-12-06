@@ -281,4 +281,66 @@ describe("ExternalAgentsSection & ActiveModelPool", () => {
     );
     expect(onSaved).toHaveBeenCalledTimes(1);
   });
+
+  it("renders model and thought-level controls for active Antigravity engine", async () => {
+    const onSaved = vi.fn();
+    vi.mocked(executionEngineApi.probe).mockResolvedValue(
+      makeAgent({
+        runner: "antigravity",
+        label: "Antigravity",
+        status: "ready",
+        ready: true,
+        model_options: [
+          { id: "gemini-4-neon", name: "Gemini 4 Neon" },
+          { id: "gemini-4-hydrogen", name: "Gemini 4 Hydrogen" },
+        ],
+        thought_level_options: [
+          { id: "low", name: "Low" },
+          { id: "high", name: "High" },
+        ],
+      }),
+    );
+
+    render(
+      <ActiveModelPool
+        resolvedModels={[]}
+        activeModel={{ provider_name: "", model: "" }}
+        providers={[]}
+        modelReasoning={{}}
+        executionEngine={makePayload({
+          engine: {
+            kind: "external_agent",
+            runner: "antigravity",
+            provider_name: "",
+            model: "",
+            thought_level: "low",
+            activated_at: 200,
+            activated_by: 1,
+          },
+          label: "Antigravity",
+          ready: true,
+          external_agents: [
+            makeAgent({
+              runner: "antigravity",
+              label: "Antigravity",
+              status: "installed",
+              ready: false,
+              available_models: [],
+            }),
+          ],
+        })}
+        onSaved={onSaved}
+      />,
+    );
+
+    expect(
+      screen.getByTestId("active-external-engine-controls"),
+    ).toBeInTheDocument();
+    expect(screen.getByText("思考强度")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "加载可用模型" }));
+    await waitFor(() =>
+      expect(executionEngineApi.probe).toHaveBeenCalledWith("antigravity"),
+    );
+    expect(onSaved).toHaveBeenCalledTimes(1);
+  });
 });

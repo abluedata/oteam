@@ -4399,7 +4399,17 @@
       "confirmPolicyDisableDesc": "An external agent is currently active globally. Turning off multi-user access will stop main chat and AI Team tasks from using it. Continue?",
       "confirmPolicyDisableOk": "Confirm disable",
       "policyEnabled": "External agents are now allowed for this team",
-      "policyDisabled": "Multi-user external agent access disabled"
+      "policyDisabled": "Multi-user external agent access disabled",
+      "modelLabel": "Model",
+      "thoughtLevelLabel": "Thought level",
+      "defaultOption": "Tool default",
+      "loadModelList": "Load models",
+      "catalogRefreshed": "Available models updated",
+      "tuningSaved": "Settings saved; takes effect on the next turn",
+      "thoughtLevelLow": "Low (faster)",
+      "thoughtLevelMedium": "Medium (balanced)",
+      "thoughtLevelHigh": "High (deep)",
+      "thoughtLevelXHigh": "Extra"
     },
     "showMoreProviders": "More model providers ({{count}})",
     "hideMoreProviders": "Show less",

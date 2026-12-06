@@ -423,3 +423,159 @@ async def test_reload_agent_recovers_zero_provider_agent_when_external_active(
     assert removed == ["main"]
     row_failed = agent_repo.get("main")
     assert row_failed is not None and row_failed.last_state == "failed"
+
+
+def test_antigravity_launch_isolation_and_auto_update_disabled(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: pathlib.Path,
+) -> None:
+    from octop.infra.agents.settings.acp import runtime_acp_config
+    from octop.infra.agents.settings.antigravity_launch import (
+        antigravity_isolated_dirs,
+        apply_antigravity_launch_env,
+    )
+
+    monkeypatch.setenv("OCTOP_HOME", str(tmp_path / "oteam_home"))
+    gemini_dir, empty_cwd = antigravity_isolated_dirs()
+    assert gemini_dir == (tmp_path / "oteam_home" / "acp" / "antigravity").resolve()
+    assert empty_cwd == (tmp_path / "oteam_home" / "acp" / "antigravity-cwd").resolve()
+    assert gemini_dir.is_dir() and empty_cwd.is_dir()
+
+    cfg = ee.external_runner_config_for("antigravity")
+    assert "--gemini-dir" in cfg.args
+    assert str(gemini_dir) in cfg.args
+    assert "--include-default-customizations=false" in cfg.args
+    assert "--process-per-session" in cfg.args
+    assert cfg.env.get("AGY_CLI_DISABLE_AUTO_UPDATE") == "1"
+
+    acp_cfg = runtime_acp_config(
+        {
+            "antigravity": {
+                "enabled": True,
+                "command": "agy",
+                "args": ["acp"],
+                "env": {},
+            }
+        }
+    )
+    ag = acp_cfg.runners["antigravity"]
+    assert "--include-default-customizations=false" in ag.args
+    assert "--process-per-session" in ag.args
+    assert ag.env.get("AGY_CLI_DISABLE_AUTO_UPDATE") == "1"
+
+    cleaned = apply_antigravity_launch_env({"AGY_CLI_DISABLE_AUTO_UPDATE": "0"})
+    assert cleaned["AGY_CLI_DISABLE_AUTO_UPDATE"] == "1"
+
+
+def test_external_engine_model_and_thought_level_tuning_without_reload(
+    ee_env: dict[str, Any],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    client: TestClient = ee_env["client"]
+    settings_repo: SettingsRepo = ee_env["settings_repo"]
+    state = ee_env["state"]
+
+    ready_probe = ee.ExternalAgentProbeResult(
+        runner="antigravity",
+        label="Antigravity",
+        status="ready",
+        binary_found=True,
+        protocol_ok=True,
+        account_checked=True,
+        account_ok=True,
+        version="1.5.25",
+        command="agy",
+        available_models=["gemini-4-neon", "gemini-4-hydrogen"],
+        model_options=[
+            {"id": "gemini-4-neon", "name": "Gemini 4 Neon"},
+            {"id": "gemini-4-hydrogen", "name": "Gemini 4 Hydrogen"},
+        ],
+        thought_level_options=[
+            {"id": "low", "name": "Low"},
+            {"id": "high", "name": "High"},
+        ],
+        default_model="gemini-4-neon",
+        default_thought_level="high",
+        reason="ok",
+        summary="Antigravity 已可用。",
+        login_steps=[],
+        install_script="",
+        docs_url="https://antigravity.google/docs/cli/acp",
+        checked_at=1,
+    )
+    monkeypatch.setattr(ee_router, "probe_external_agent", AsyncMock(return_value=ready_probe))
+    monkeypatch.setattr(
+        ee_router,
+        "quick_external_agent_snapshot",
+        lambda runner, locale="zh": {
+            **ready_probe.to_dict(),
+            "runner": runner,
+            "model_options": [],
+            "available_models": [],
+            "thought_level_options": [],
+        },
+    )
+
+    # Initial activation persists catalog and triggers one reload
+    r_init = client.put(
+        "/api/execution-engine",
+        json={"kind": "external_agent", "runner": "antigravity", "verify_account": True},
+    )
+    assert r_init.status_code == 200
+    assert state["reconciled"] == 1
+
+    # Subsequent GET restores persisted model_options & thought_level_options even if memory cache empty
+    r_get = client.get("/api/execution-engine")
+    assert r_get.status_code == 200
+    ag_snap = next(a for a in r_get.json()["external_agents"] if a["runner"] == "antigravity")
+    assert [m["id"] for m in ag_snap["model_options"]] == ["gemini-4-neon", "gemini-4-hydrogen"]
+    assert [t["id"] for t in ag_snap["thought_level_options"]] == ["low", "high"]
+
+    # Tuning model & thought_level on active runner applies immediately with zero reload
+    r_tune = client.put(
+        "/api/execution-engine",
+        json={
+            "kind": "external_agent",
+            "runner": "antigravity",
+            "model": "gemini-4-hydrogen",
+            "thought_level": "low",
+            "verify_account": False,
+        },
+    )
+    assert r_tune.status_code == 200
+    assert state["reconciled"] == 1
+    assert r_tune.json()["engine"]["model"] == "gemini-4-hydrogen"
+    assert r_tune.json()["engine"]["thought_level"] == "low"
+    persisted = ee.get_execution_engine(settings_repo)
+    assert persisted.model == "gemini-4-hydrogen"
+    assert persisted.thought_level == "low"
+
+
+@pytest.mark.asyncio
+async def test_acp_runtime_options_apply_and_deduplicate() -> None:
+    from octop.infra.agents.acp.runtime_options import apply_acp_session_options
+
+    calls: list[tuple[str, str, str]] = []
+
+    class _FakeConn:
+        async def set_config_option(self, *, config_id: str, session_id: str, value: str) -> None:
+            calls.append((session_id, config_id, value))
+
+    conv = SimpleNamespace()
+    conn = _FakeConn()
+    await apply_acp_session_options(
+        conn, "sess-1", model="gemini-4-hydrogen", thought_level="low", conversation=conv
+    )
+    assert calls == [("sess-1", "model", "gemini-4-hydrogen"), ("sess-1", "thought_level", "low")]
+
+    # Repeating the same options does not re-send redundant RPCs
+    await apply_acp_session_options(
+        conn, "sess-1", model="gemini-4-hydrogen", thought_level="low", conversation=conv
+    )
+    assert len(calls) == 2
+
+    # Changing thought_level sends only the updated option
+    await apply_acp_session_options(
+        conn, "sess-1", model="gemini-4-hydrogen", thought_level="medium", conversation=conv
+    )
+    assert calls[-1] == ("sess-1", "thought_level", "medium")

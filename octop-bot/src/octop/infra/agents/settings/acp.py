@@ -37,10 +37,19 @@ def host_runner_argv(command: str, args: list[str], env: dict[str, str]) -> tupl
 
 
 def runtime_acp_config(runners: dict[str, Any]) -> ACPConfig:
+    from octop.infra.agents.settings.antigravity_launch import (  # noqa: PLC0415
+        apply_antigravity_launch_args,
+        apply_antigravity_launch_env,
+        is_antigravity_command,
+    )
+
     config = ACPConfig.from_dict({"runners": runners})
-    for runner in config.runners.values():
+    for runner_id, runner in config.runners.items():
         if runner.enabled:
             runner.command, runner.args = host_runner_argv(runner.command, runner.args, runner.env)
+            if runner_id == "antigravity" or is_antigravity_command(runner.command, runner.args):
+                runner.args = apply_antigravity_launch_args(runner.args)
+                runner.env = apply_antigravity_launch_env(runner.env)
     return config
 
 

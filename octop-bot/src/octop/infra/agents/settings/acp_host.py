@@ -455,20 +455,34 @@ async def _handshake(command: str, args: list[str], env: dict[str, str]) -> tupl
     from acp import PROTOCOL_VERSION, spawn_agent_process
     from acp.schema import ClientCapabilities, Implementation
 
+    from octop.infra.agents.settings.antigravity_launch import (  # noqa: PLC0415
+        antigravity_isolated_dirs,
+        apply_antigravity_launch_args,
+        apply_antigravity_launch_env,
+        is_antigravity_command,
+    )
+
     timeout = (
         _NPX_PROBE_TIMEOUT_SEC
         if Path(command).name.lower().startswith("npx")
         else _PROBE_TIMEOUT_SEC
     )
     command, args = host_runner_argv(command, args, env)
+    launch_cwd = str(Path.home())
+    launch_env = env
+    if is_antigravity_command(command, args):
+        _, empty_cwd = antigravity_isolated_dirs()
+        launch_cwd = str(empty_cwd)
+        args = apply_antigravity_launch_args(args, process_per_session=False)
+        launch_env = apply_antigravity_launch_env(env)
     try:
         async with asyncio.timeout(timeout):
             async with spawn_agent_process(
                 cast(Any, _ProbeClient()),
                 command,
                 *args,
-                cwd=str(Path.home()),
-                env=env,
+                cwd=launch_cwd,
+                env=launch_env,
             ) as (conn, process):
                 try:
                     initialized = await conn.initialize(
