@@ -6,6 +6,7 @@ import {
   useCallback,
   useRef,
   useEffect,
+  type ReactNode,
 } from "react";
 import { Image, Tooltip } from "antd";
 import { CopyButton, QuoteButton } from "./MessageTextActions";
@@ -55,6 +56,8 @@ import {
   isChatStreamError,
 } from "../../../utils/chatStreamError";
 import { MessageFileCard } from "./MessageFileCard";
+import { useChatFilePreview } from "../ChatFilePreviewContext";
+import { decodeFileUriHref } from "../../../utils/workspaceIoPath";
 import AskQuestionCard from "./AskQuestionCard";
 import {
   ConnectorAuthAction,
@@ -654,6 +657,27 @@ function MessageBubble({
   const editTextareaRef = useRef<HTMLTextAreaElement>(null);
 
   const { speakingId, speak } = useVoiceOutputContext();
+  const filePreview = useChatFilePreview();
+
+  const renderWorkspaceLink = useCallback(
+    (href: string, children: ReactNode) => {
+      const filePath = decodeFileUriHref(href);
+      if (!filePath || !filePreview) return null;
+      return (
+        <a
+          href={href}
+          onClick={(e) => {
+            e.preventDefault();
+            filePreview.openFilePreview(filePath, agentId);
+          }}
+          title={filePath}
+        >
+          {children}
+        </a>
+      );
+    },
+    [filePreview, agentId],
+  );
 
   const handleEditSubmit = useCallback(() => {
     const trimmed = editText.trim();
@@ -985,7 +1009,10 @@ function MessageBubble({
                   {message.content &&
                     (botOnly && message.content.startsWith("> ") ? (
                       <div className={botStyles.quotedReply}>
-                        <Markdown content={message.content} />
+                        <Markdown
+                          content={message.content}
+                          renderCustomLink={renderWorkspaceLink}
+                        />
                       </div>
                     ) : (
                       <div>{message.content}</div>
@@ -1120,6 +1147,7 @@ function MessageBubble({
                     onRunShellCommand={onRunShellCommand}
                     shellCommandDisabled={shellCommandDisabled}
                     shellCommandDisabledTitle={shellCommandDisabledTitle}
+                    renderCustomLink={renderWorkspaceLink}
                   />
                 )}
               </div>

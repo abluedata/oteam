@@ -11,7 +11,7 @@ import {
   type TableHTMLAttributes,
   type ImgHTMLAttributes,
 } from "react";
-import ReactMarkdown from "react-markdown";
+import ReactMarkdown, { defaultUrlTransform } from "react-markdown";
 import remarkGfm from "remark-gfm";
 import type { PluggableList } from "unified";
 import { useTranslation } from "react-i18next";
@@ -155,6 +155,14 @@ function resolveImageSrc(src: string): string {
   }
 
   return src;
+}
+
+function markdownUrlTransform(url: string): string {
+  const trimmed = url.trim();
+  if (/^file:\/\//i.test(trimmed)) {
+    return trimmed;
+  }
+  return defaultUrlTransform(url);
 }
 
 /** Markdown image with automatic file:// → /api/workspace/media conversion and error fallback. */
@@ -313,6 +321,7 @@ const Markdown = memo(function Markdown({
       <ReactMarkdown
         remarkPlugins={remarkPlugins}
         rehypePlugins={rehypePlugins}
+        urlTransform={markdownUrlTransform}
         components={{
           code(
             codeProps: React.ComponentPropsWithoutRef<"code"> & {

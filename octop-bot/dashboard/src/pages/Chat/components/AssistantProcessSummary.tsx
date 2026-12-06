@@ -1,4 +1,12 @@
-import { memo, useEffect, useMemo, useRef, useState } from "react";
+import {
+  memo,
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type ReactNode,
+} from "react";
 import { ChevronRight, Scale } from "lucide-react";
 import type { TFunction } from "i18next";
 import { useTranslation } from "react-i18next";
@@ -9,6 +17,8 @@ import type { AssistantTurnSplit } from "../utils/messageContent";
 import { countProcessStats } from "../utils/messageContent";
 import { ToolDetailsInline } from "./MessageBubble";
 import { useCollapseThinking } from "../hooks/useCollapseThinking";
+import { useChatFilePreview } from "../ChatFilePreviewContext";
+import { decodeFileUriHref } from "../../../utils/workspaceIoPath";
 import styles from "../index.module.less";
 
 function decisionTitle(notice: DecisionNotice, t: TFunction): string {
@@ -223,6 +233,26 @@ function AssistantProcessSummary({
   agentId = null,
 }: AssistantProcessSummaryProps) {
   const { t } = useTranslation();
+  const filePreview = useChatFilePreview();
+  const renderWorkspaceLink = useCallback(
+    (href: string, children: ReactNode) => {
+      const filePath = decodeFileUriHref(href);
+      if (!filePath || !filePreview) return null;
+      return (
+        <a
+          href={href}
+          onClick={(e) => {
+            e.preventDefault();
+            filePreview.openFilePreview(filePath, agentId);
+          }}
+          title={filePath}
+        >
+          {children}
+        </a>
+      );
+    },
+    [filePreview, agentId],
+  );
   const [collapseThinking] = useCollapseThinking(isTeam);
   const [expanded, setExpanded] = useState(isStreaming && !collapseThinking);
   const prevStreaming = useRef(isStreaming);
@@ -336,6 +366,7 @@ function AssistantProcessSummary({
                 <Markdown
                   content={step.item.content}
                   isStreaming={!!step.item.isStreaming && isStreaming}
+                  renderCustomLink={renderWorkspaceLink}
                 />
               </div>
             ) : (

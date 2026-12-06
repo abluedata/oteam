@@ -98,3 +98,26 @@ export function agentIdFromWorkspacePath(path: string): string | null {
   const match = raw.replace(/\\/g, "/").match(/\/agents\/([A-Za-z0-9]+)\//i);
   return match?.[1] ?? null;
 }
+
+/**
+ * Decode a Markdown ``file://`` link href into a host path for workspace preview.
+ * Strips optional ``#L…`` line anchors / query strings and decodes percent-encoding
+ * (e.g. ``file:///D:/a/ChatGPT%20Image.png#L1`` → ``D:/a/ChatGPT Image.png``).
+ */
+export function decodeFileUriHref(href: string): string | null {
+  const trimmed = href.trim();
+  if (!/^file:\/\//i.test(trimmed)) return null;
+  const withoutFragment = trimmed.split("#", 1)[0].split("?", 1)[0];
+  let body = withoutFragment.slice("file://".length);
+  try {
+    body = decodeURIComponent(body);
+  } catch {
+    // Keep raw path when percent-encoding is malformed.
+  }
+  body = body.replace(/\\/g, "/");
+  if (body.startsWith("//")) body = body.slice(1);
+  if (/^\/[A-Za-z]:\//.test(body)) {
+    body = body.slice(1);
+  }
+  return body || null;
+}
