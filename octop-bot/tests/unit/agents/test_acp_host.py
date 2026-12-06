@@ -25,6 +25,23 @@ def test_windows_npx_runner_keeps_arguments_out_of_the_shell(tmp_path, monkeypat
     )
 
 
+def test_windows_non_npx_runner_resolves_from_env_path(tmp_path, monkeypatch):
+    from octop.infra.agents.settings import acp
+
+    agy = tmp_path / "agy.EXE"
+    agy.touch()
+    monkeypatch.setattr(acp.sys, "platform", "win32")
+    monkeypatch.setattr(
+        acp.shutil,
+        "which",
+        lambda name, path=None: str(agy) if name == "agy" and path == str(tmp_path) else None,
+    )
+    assert acp.host_runner_argv("agy", ["acp"], {"PATH": str(tmp_path)}) == (
+        str(agy),
+        ["acp"],
+    )
+
+
 @pytest.mark.asyncio
 async def test_ready_when_handshake_succeeds(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(acp_host, "_platform_key", lambda: "linux")

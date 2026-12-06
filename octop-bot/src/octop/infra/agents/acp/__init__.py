@@ -6,12 +6,13 @@ with native file edits.
 """
 
 from octop.infra.agents.acp.file_edits import install_acp_file_edits
-from octop.infra.agents.acp.permissions import install_acp_permission_queue
+from octop.infra.agents.acp.permissions import cancel_acp_thread, install_acp_permission_queue
 from octop.infra.agents.acp.tool_names import install_acp_tool_titles
 from octop.infra.agents.acp.turn import attach_managed_turn
 
 __all__ = [
     "attach_managed_turn",
+    "cancel_acp_thread",
     "install_acp_file_edits",
     "install_acp_permission_queue",
     "install_acp_tool_titles",

@@ -26,6 +26,7 @@ from octop.i18n.domains.agents import (
 )
 from octop.infra.agents.acp import (
     attach_managed_turn,
+    cancel_acp_thread,
     install_acp_file_edits,
     install_acp_permission_queue,
     install_acp_tool_titles,
@@ -2478,6 +2479,7 @@ class AgentManager:
             room_agent.cancel(thread_id)
         elif self._harness_manager is not None:
             self._harness_manager.cancel(agent_id, thread_id)
+        cancel_acp_thread(thread_id)
 
     def get_thread_model(self, agent_id: str, thread_id: str) -> str | None:
         if self._harness_manager is None:

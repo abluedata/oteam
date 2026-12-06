@@ -76,26 +76,52 @@ def _extract_text(content: Any) -> str:
     return ""
 
 
-def _pick_allow_option(options: Any) -> str | None:
+_READONLY_STAGE_NOTE = (
+    "【当前阶段权限】当前为只读规划/检查阶段，禁止调用命令行、终端或写入/修改文件工具；"
+    "请直接基于已有信息或工作区内只读文件，按要求格式输出结果。"
+)
+_DENIED_FALLBACK_PROMPT = (
+    "上述受限工具已被当前阶段权限策略拦截。请勿再调用命令行、写入或越界工具，"
+    "直接按要求格式输出本阶段结果。"
+)
+
+
+def _opt_field(opt: Any, *keys: str) -> str:
+    for key in keys:
+        val = opt.get(key) if isinstance(opt, dict) else getattr(opt, key, None)
+        if val:
+            return str(val)
+    return ""
+
+
+def _pick_permission_option(options: Any, *, allow: bool) -> str | None:
     if not isinstance(options, list):
         return None
-    for preferred in ("allow_always", "allow_once", "allow"):
-        for opt in options:
-            kind = getattr(opt, "kind", None) or (opt.get("kind") if isinstance(opt, dict) else "")
-            oid = getattr(opt, "option_id", None) or getattr(opt, "optionId", None)
-            if isinstance(opt, dict):
-                oid = opt.get("optionId") or opt.get("option_id")
-            if str(kind or "").lower() == preferred and oid:
-                return str(oid)
-    for opt in options:
-        name = str(
-            getattr(opt, "name", None) or (opt.get("name") if isinstance(opt, dict) else "") or ""
-        ).lower()
-        oid = getattr(opt, "option_id", None) or getattr(opt, "optionId", None)
-        if isinstance(opt, dict):
-            oid = opt.get("optionId") or opt.get("option_id")
-        if oid and any(tok in name for tok in ("allow", "approve", "yes", "允许", "同意")):
-            return str(oid)
+    preferred_kinds = (
+        ("allow_always", "allow_once", "allow")
+        if allow
+        else ("reject_once", "reject_always", "reject", "deny")
+    )
+    name_tokens = (
+        ("allow", "approve", "yes", "允许", "同意")
+        if allow
+        else ("reject", "deny", "decline", "refuse", "拒绝", "不允许")
+    )
+    parsed = [
+        (
+            _opt_field(opt, "optionId", "option_id"),
+            _opt_field(opt, "kind").lower(),
+            _opt_field(opt, "name").lower(),
+        )
+        for opt in options
+    ]
+    for preferred in preferred_kinds:
+        for oid, kind, _ in parsed:
+            if oid and kind == preferred:
+                return oid
+    for oid, _, name in parsed:
+        if oid and any(tok in name for tok in name_tokens):
+            return oid
     return None
 
 
@@ -157,6 +183,7 @@ class _TeamStageAcpClient:
         self._on_event = on_event
         self.text = ""
         self.tool_events = 0
+        self.denied_reasons: list[str] = []
 
     def on_connect(self, conn: Any) -> None:
         _ = conn
@@ -174,14 +201,14 @@ class _TeamStageAcpClient:
             self._stage, title, kind, raw_input, self._workspace
         )
         if not allowed:
+            self.denied_reasons.append(reason)
             if reason == "outside_workspace" and self._on_event is not None:
                 self._on_event(
                     "permission_blocked",
                     {"stage": self._stage, "title": title[:160]},
                 )
-            return RequestPermissionResponse(outcome=DeniedOutcome(outcome="cancelled"))
 
-        option_id = _pick_allow_option(options)
+        option_id = _pick_permission_option(options, allow=allowed)
         if option_id:
             return RequestPermissionResponse(
                 outcome=AllowedOutcome(outcome="selected", option_id=option_id)
@@ -280,7 +307,10 @@ async def run_external_agent_stage(
     timeout_s: float = _STAGE_TIMEOUT_S,
 ) -> ExternalStageResult:
     """Execute one AI Team pipeline stage in *cwd* via the configured external ACP runner."""
-    if cancel_event is not None and cancel_event.is_set():
+    def _is_cancelled() -> bool:
+        return cancel_event is not None and cancel_event.is_set()
+
+    if _is_cancelled():
         raise asyncio.CancelledError
 
     try:
@@ -349,28 +379,44 @@ async def run_external_agent_stage(
                         )
                     session = await conn.new_session(cwd=str(cwd))
                     session_id = str(getattr(session, "session_id", "") or "")
+                    readonly = stage in {"planning", "checking"}
                     mode_id = (
                         _READONLY_SESSION_MODE.get(runner)
-                        if stage in {"planning", "checking"}
+                        if readonly
                         else _EXECUTE_SESSION_MODE.get(runner)
                     )
                     if mode_id and hasattr(conn, "set_session_mode"):
                         with contextlib.suppress(Exception):
                             await conn.set_session_mode(session_id=session_id, mode_id=mode_id)
+                    effective_prompt = (
+                        f"{_READONLY_STAGE_NOTE}\n\n{prompt}" if readonly else prompt
+                    )
                     await conn.prompt(
                         session_id=session_id,
-                        prompt=[TextContentBlock(type="text", text=prompt)],
+                        prompt=[TextContentBlock(type="text", text=effective_prompt)],
                     )
+                    if not client.text.strip() and client.denied_reasons and not _is_cancelled():
+                        await conn.prompt(
+                            session_id=session_id,
+                            prompt=[TextContentBlock(type="text", text=_DENIED_FALLBACK_PROMPT)],
+                        )
                 finally:
                     if pid_box and getattr(process, "returncode", None) is None:
                         with contextlib.suppress(Exception):
                             _kill_process(pid_box[0])
 
-        if cancel_event is not None and cancel_event.is_set():
+        if _is_cancelled():
             raise asyncio.CancelledError
 
         final_text = client.text.strip()
         if not final_text and stage != "executing":
+            logger.warning(
+                "AI Team external stage returned empty output runner=%s stage=%s tools=%d denied=%s",
+                runner,
+                stage,
+                client.tool_events,
+                client.denied_reasons,
+            )
             return ExternalStageResult(
                 text=None,
                 ok=False,
@@ -397,7 +443,7 @@ async def run_external_agent_stage(
         )
     except TimeoutError:
         _cancel_proc()
-        if cancel_event is not None and cancel_event.is_set():
+        if _is_cancelled():
             raise asyncio.CancelledError from None
         return ExternalStageResult(
             text=None,
@@ -407,7 +453,7 @@ async def run_external_agent_stage(
         )
     except Exception as exc:
         _cancel_proc()
-        if cancel_event is not None and cancel_event.is_set():
+        if _is_cancelled():
             raise asyncio.CancelledError from None
         code = getattr(exc, "code", None)
         raw = f"[code {code}] {exc}" if code is not None else str(exc)

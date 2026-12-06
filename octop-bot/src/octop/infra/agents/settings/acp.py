@@ -18,17 +18,22 @@ logger = logging.getLogger(__name__)
 
 
 def host_runner_argv(command: str, args: list[str], env: dict[str, str]) -> tuple[str, list[str]]:
-    """Launch Windows npm's npx entry point directly with Node and no command shell."""
-    if sys.platform != "win32" or Path(command).name.lower() not in {"npx", "npx.cmd"}:
+    """Resolve Windows ACP commands from ``env['PATH']`` and bypass npm's ``npx.cmd`` shim."""
+    if sys.platform != "win32" or not command:
         return command, args
-    shim = shutil.which(command, path=env.get("PATH"))
-    if shim and Path(shim).suffix.lower() == ".cmd":
-        root = Path(shim).parent
+    search_path = env.get("PATH")
+    resolved = shutil.which(command, path=search_path)
+    if (
+        Path(command).name.lower() in {"npx", "npx.cmd"}
+        and resolved
+        and Path(resolved).suffix.lower() == ".cmd"
+    ):
+        root = Path(resolved).parent
         script = root / "node_modules" / "npm" / "bin" / "npx-cli.js"
-        node = shutil.which("node", path=env.get("PATH"))
+        node = shutil.which("node", path=search_path)
         if node and script.is_file():
             return node, [str(script), *args]
-    return command, args
+    return resolved or command, args
 
 
 def runtime_acp_config(runners: dict[str, Any]) -> ACPConfig:

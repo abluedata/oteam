@@ -275,3 +275,93 @@ async def test_pipeline_runs_with_zero_api_key_using_external_engine(
         ).fetchone()
     assert row["pipeline_stage"] == "awaiting_human"
     assert "# 项目方案" in ver["content_md"]
+
+
+@pytest.mark.asyncio
+async def test_readonly_stage_selects_reject_option_and_recovers_empty_turn(
+    tmp_path: pathlib.Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from contextlib import asynccontextmanager
+    from types import SimpleNamespace
+
+    import acp
+    from acp.schema import AgentMessageChunk, TextContentBlock
+    from octop_harness.acp.models import ACPRunnerConfig
+
+    from octop.infra.bot_groups.ai_team_domain import external_runner as er
+
+    client = er._TeamStageAcpClient(
+        stage="planning",
+        workspace=tmp_path,
+        on_delta=None,
+        on_event=None,
+    )
+    resp = await client.request_permission(
+        "sess-1",
+        SimpleNamespace(title="powershell", kind="execute", raw_input={"command": "dir"}),
+        [
+            {"optionId": "allow", "kind": "allow_once", "name": "Allow"},
+            {"optionId": "deny", "kind": "reject_once", "name": "Deny"},
+        ],
+    )
+    assert getattr(resp.outcome, "outcome", None) == "selected"
+    assert getattr(resp.outcome, "option_id", None) == "deny"
+    assert client.denied_reasons == ["readonly_stage"]
+
+    prompts_seen: list[str] = []
+
+    class _FakeConn:
+        async def initialize(self, **_kwargs: Any) -> Any:
+            return SimpleNamespace(protocol_version=acp.PROTOCOL_VERSION)
+
+        async def new_session(self, **_kwargs: Any) -> Any:
+            return SimpleNamespace(session_id="sess-rec")
+
+        async def set_session_mode(self, **_kwargs: Any) -> None:
+            return None
+
+        async def prompt(self, *, session_id: str, prompt: list[Any]) -> None:
+            _ = session_id
+            text = str(getattr(prompt[0], "text", ""))
+            prompts_seen.append(text)
+            if len(prompts_seen) == 1:
+                await current_client.request_permission(
+                    "sess-rec",
+                    SimpleNamespace(title="run_shell", kind="execute", raw_input={"command": "ls"}),
+                    [{"optionId": "deny", "kind": "reject_once", "name": "Deny"}],
+                )
+                return
+            await current_client.session_update(
+                "sess-rec",
+                AgentMessageChunk(
+                    session_update="agent_message_chunk",
+                    content=TextContentBlock(type="text", text="## 规划大纲\n直接输出方案。"),
+                ),
+            )
+
+    current_client: Any = None
+
+    @asynccontextmanager
+    async def _fake_spawn(spawn_client: Any, *_args: Any, **_kwargs: Any):
+        nonlocal current_client
+        current_client = spawn_client
+        yield _FakeConn(), SimpleNamespace(pid=1, returncode=0)
+
+    monkeypatch.setattr(acp, "spawn_agent_process", _fake_spawn)
+    monkeypatch.setattr(
+        er,
+        "external_runner_config_for",
+        lambda _runner: ACPRunnerConfig(enabled=True, command="agy", args=["acp"], env={}),
+    )
+
+    res = await er.run_external_agent_stage(
+        runner="antigravity",
+        stage="planning",
+        cwd=tmp_path,
+        prompt="请制定审查规划",
+    )
+    assert res.ok is True
+    assert "规划大纲" in (res.text or "")
+    assert len(prompts_seen) == 2
+    assert "只读规划/检查阶段" in prompts_seen[0]
