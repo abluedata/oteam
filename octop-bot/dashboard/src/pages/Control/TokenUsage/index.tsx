@@ -42,6 +42,7 @@ import { useIsMobile } from "../../../hooks/useIsMobile";
 import { UsageStats, type UsageStatItem } from "./UsageStats";
 import { useUserRole } from "../../../hooks/useUserRole";
 import { request, requestBlob } from "../../../api/request";
+import { usersApi } from "../../../api/modules/users";
 import { useAgent } from "../../../context/AgentContext";
 import { useTheme } from "../../../context/ThemeContext";
 import { brandPrimary } from "../../../styles/themePalettes";
@@ -974,7 +975,8 @@ export default function TokenUsagePage() {
       return;
     }
     let cancelled = false;
-    void request<UsageUserOption[]>("/users")
+    void usersApi
+      .list<UsageUserOption>()
       .then((rows) => {
         if (!cancelled) setUsers(rows);
       })

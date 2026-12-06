@@ -11,6 +11,7 @@ import type {
 import {
   avatarColorForUser,
   initialForName,
+  partitionUserPendingItems,
   STARTER_EXAMPLES,
   taskStatusMeta,
 } from "../aiTeamUtils";
@@ -286,61 +287,13 @@ export function TaskBoardView({
   const myId = currentUser?.id ?? 0;
   const q = searchQuery.trim().toLowerCase();
 
-  const archivedTaskIds = new Set(
-    tasks.filter((t) => Boolean(t.archived_at)).map((t) => t.group_id),
-  );
-  const myPendingReqs = humanRequests.filter(
-    (r) =>
-      r.status === "pending" &&
-      r.target_user_id === myId &&
-      !archivedTaskIds.has(r.group_id),
-  );
-  const reqGroupIds = new Set(myPendingReqs.map((r) => r.group_id));
-
-  const derivedCollabs =
-    pendingCollaborations.length > 0
-      ? pendingCollaborations
-      : tasks.filter(
-          (t) =>
-            !t.archived_at &&
-            t.pipeline_stage === "awaiting_human" &&
-            (t.collaborators ?? []).some(
-              (c) => c.user_id === myId && c.status !== "confirmed",
-            ),
-        );
-  const myCollabTasks = derivedCollabs.filter(
-    (t) => !reqGroupIds.has(t.group_id),
-  );
-  myCollabTasks.forEach((t) => reqGroupIds.add(t.group_id));
-
-  const myOwnerWaitingTasks = tasks.filter((t) => {
-    if (t.archived_at || reqGroupIds.has(t.group_id)) return false;
-    const approverId = t.approver_user_id ?? t.owner_user_id;
-    const creatorId = t.creator_user_id ?? t.owner_user_id;
-    if (t.pipeline_stage === "paused") {
-      return approverId === myId || creatorId === myId;
-    }
-    if (approverId !== myId) return false;
-    if (
-      t.pipeline_stage === "need_info" ||
-      t.pipeline_stage === "error" ||
-      t.pipeline_stage === "exec_stopped" ||
-      t.pipeline_stage === "exec_countdown" ||
-      Boolean(t.conflict)
-    ) {
-      return true;
-    }
-    if (t.pipeline_stage === "awaiting_human") {
-      const hasUnconfirmed = (t.collaborators ?? []).some(
-        (c) => c.status !== "confirmed",
-      );
-      const hasPendingReqs = humanRequests.some(
-        (r) => r.group_id === t.group_id && r.status === "pending",
-      );
-      return !hasUnconfirmed && !hasPendingReqs;
-    }
-    return false;
-  });
+  const { myPendingReqs, myCollabTasks, myOwnerWaitingTasks } =
+    partitionUserPendingItems({
+      tasks,
+      humanRequests,
+      pendingCollaborations,
+      userId: myId,
+    });
 
   const visibleTasks = tasks.filter((t) => {
     if (!q) return true;

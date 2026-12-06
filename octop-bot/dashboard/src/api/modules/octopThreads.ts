@@ -1,5 +1,5 @@
 import type { HitlPendingPayload, HitlSessionPolicy } from "../types/hitl";
-import { request } from "../request";
+import { request, requestRawResponse } from "../request";
 
 /** Workspace file produced in a thread; ``agent_id`` is the producer. */
 export type ThreadArtifact = {
@@ -361,5 +361,34 @@ export const octopThreadsApi = {
     request<{ session_key: string; thread_id: string }>(
       `/agents/${encodeURIComponent(agentId)}/session`,
       { method: "PATCH", body: JSON.stringify({ thread_id: threadId }) },
+    ),
+
+  cancel: (agentId: string, threadId: string) =>
+    request<void>(
+      `/agents/${encodeURIComponent(agentId)}/threads/${encodeURIComponent(
+        threadId,
+      )}/cancel`,
+      { method: "POST", keepalive: true },
+    ),
+
+  resumeHitlStream: (
+    agentId: string,
+    payload: {
+      thread_id: string;
+      decisions: unknown[];
+      pending_id?: string;
+      hitl_policy?: unknown;
+    },
+    signal?: AbortSignal,
+  ) =>
+    requestRawResponse(
+      `/agents/${encodeURIComponent(agentId)}/chat/hitl/resume`,
+      {
+        method: "POST",
+        headers: { Accept: "text/event-stream" },
+        body: JSON.stringify(payload),
+        signal,
+      },
+      { json: true },
     ),
 };

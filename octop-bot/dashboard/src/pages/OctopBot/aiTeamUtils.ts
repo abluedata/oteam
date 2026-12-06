@@ -6,7 +6,11 @@
  * - Starter examples & human avatar styling helpers
  */
 
-import type { AiTeamTaskSummary } from "../../api/modules/octopBot";
+import type {
+  AiTeamHumanRequest,
+  AiTeamTaskSummary,
+} from "../../api/modules/octopBot";
+import { saveBlobAsFile } from "../../utils/saveBlobAsFile";
 
 export type ConvergedStatusTone = "brand" | "amber" | "green" | "red";
 
@@ -328,14 +332,178 @@ export function exportDeliverableMd(
   const blob = new Blob([contentMd || ""], {
     type: "text/markdown;charset=utf-8",
   });
-  const url = URL.createObjectURL(blob);
-  const a = document.createElement("a");
-  a.href = url;
-  a.download = safeName;
-  document.body.appendChild(a);
-  a.click();
-  document.body.removeChild(a);
-  URL.revokeObjectURL(url);
+  void saveBlobAsFile(blob, safeName);
+}
+
+export interface PendingTaskPartition {
+  myPendingReqs: AiTeamHumanRequest[];
+  myCollabTasks: AiTeamTaskSummary[];
+  myOwnerWaitingTasks: AiTeamTaskSummary[];
+  totalPendingCount: number;
+}
+
+/**
+ * Single source of truth for partitioning items awaiting the current user's
+ * action (shared by sidebar badge ``myPendingCount`` and ``TaskBoardView``).
+ */
+export function partitionUserPendingItems({
+  tasks,
+  humanRequests,
+  pendingCollaborations = [],
+  userId,
+}: {
+  tasks: AiTeamTaskSummary[];
+  humanRequests: AiTeamHumanRequest[];
+  pendingCollaborations?: AiTeamTaskSummary[];
+  userId: number;
+}): PendingTaskPartition {
+  const archivedTaskIds = new Set(
+    tasks.filter((t) => Boolean(t.archived_at)).map((t) => t.group_id),
+  );
+  const myPendingReqs = humanRequests.filter(
+    (r) =>
+      r.status === "pending" &&
+      r.target_user_id === userId &&
+      !archivedTaskIds.has(r.group_id),
+  );
+  const seenGroupIds = new Set(myPendingReqs.map((r) => r.group_id));
+
+  const derivedCollabs =
+    pendingCollaborations.length > 0
+      ? pendingCollaborations.filter((t) => !t.archived_at)
+      : tasks.filter(
+          (t) =>
+            !t.archived_at &&
+            t.pipeline_stage === "awaiting_human" &&
+            (t.collaborators ?? []).some(
+              (c) => c.user_id === userId && c.status !== "confirmed",
+            ),
+        );
+  const myCollabTasks = derivedCollabs.filter(
+    (t) => !seenGroupIds.has(t.group_id),
+  );
+  myCollabTasks.forEach((t) => seenGroupIds.add(t.group_id));
+
+  const myOwnerWaitingTasks = tasks.filter((t) => {
+    if (t.archived_at || seenGroupIds.has(t.group_id)) return false;
+    const approverId = t.approver_user_id ?? t.owner_user_id;
+    const creatorId = t.creator_user_id ?? t.owner_user_id;
+    if (t.pipeline_stage === "paused") {
+      return approverId === userId || creatorId === userId;
+    }
+    if (approverId !== userId) return false;
+    if (
+      t.pipeline_stage === "need_info" ||
+      t.pipeline_stage === "error" ||
+      t.pipeline_stage === "exec_stopped" ||
+      t.pipeline_stage === "exec_countdown" ||
+      Boolean(t.conflict)
+    ) {
+      return true;
+    }
+    if (t.pipeline_stage === "awaiting_human") {
+      const hasUnconfirmed = (t.collaborators ?? []).some(
+        (c) => c.status !== "confirmed",
+      );
+      const hasPendingReqs = humanRequests.some(
+        (r) => r.group_id === t.group_id && r.status === "pending",
+      );
+      return !hasUnconfirmed && !hasPendingReqs;
+    }
+    return false;
+  });
+
+  return {
+    myPendingReqs,
+    myCollabTasks,
+    myOwnerWaitingTasks,
+    totalPendingCount:
+      myPendingReqs.length + myCollabTasks.length + myOwnerWaitingTasks.length,
+  };
+}
+
+export const AI_TEAM_ACTIVE_TEAM_EVENT = "ai-team:active-team-change";
+
+export function activeTeamStorageKey(userId: number | null): string {
+  return `ai_team_active_team_${userId ?? "anon"}`;
+}
+
+export function readStoredActiveTeamId(userId: number | null): string | null {
+  if (typeof window === "undefined") return null;
+  try {
+    const raw = window.localStorage.getItem(activeTeamStorageKey(userId));
+    return raw && raw.trim() ? raw.trim() : null;
+  } catch {
+    return null;
+  }
+}
+
+export function writeStoredActiveTeamId(
+  userId: number | null,
+  teamId: string | null,
+): void {
+  if (typeof window === "undefined") return;
+  const key = activeTeamStorageKey(userId);
+  try {
+    if (teamId) {
+      window.localStorage.setItem(key, teamId);
+    } else {
+      window.localStorage.removeItem(key);
+    }
+  } catch {
+    // ignore storage quota failure
+  }
+  try {
+    window.dispatchEvent(
+      new CustomEvent(AI_TEAM_ACTIVE_TEAM_EVENT, { detail: { key, teamId } }),
+    );
+  } catch {
+    // ignore event dispatch failure
+  }
+}
+
+export function resolvePreferredTeamId(
+  userId: number | null,
+  teams: ReadonlyArray<{ team_id: string }>,
+  serverActiveTeamId?: string | null,
+): string | null {
+  const stored = readStoredActiveTeamId(userId);
+  if (stored && teams.some((t) => t.team_id === stored)) {
+    return stored;
+  }
+  if (
+    serverActiveTeamId &&
+    (teams.length === 0 || teams.some((t) => t.team_id === serverActiveTeamId))
+  ) {
+    return serverActiveTeamId;
+  }
+  return teams[0]?.team_id ?? null;
+}
+
+export function subscribeActiveTeamId(
+  userId: number | null,
+  onChange: (teamId: string | null) => void,
+): () => void {
+  if (typeof window === "undefined") return () => undefined;
+  const targetKey = activeTeamStorageKey(userId);
+  const onCustom = (e: Event) => {
+    const detail = (e as CustomEvent<{ key?: string; teamId?: string | null }>)
+      .detail;
+    if (!detail || detail.key === targetKey) {
+      onChange(detail?.teamId ?? readStoredActiveTeamId(userId));
+    }
+  };
+  const onStorage = (e: StorageEvent) => {
+    if (e.key === targetKey) {
+      onChange(readStoredActiveTeamId(userId));
+    }
+  };
+  window.addEventListener(AI_TEAM_ACTIVE_TEAM_EVENT, onCustom);
+  window.addEventListener("storage", onStorage);
+  return () => {
+    window.removeEventListener(AI_TEAM_ACTIVE_TEAM_EVENT, onCustom);
+    window.removeEventListener("storage", onStorage);
+  };
 }
 
 export function extractTaskTitle(

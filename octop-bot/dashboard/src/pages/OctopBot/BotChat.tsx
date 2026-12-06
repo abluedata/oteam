@@ -32,6 +32,8 @@ import {
 } from "../../api/modules/octopThreads";
 import { useAgent } from "../../context/AgentContext";
 import { useCurrentUser } from "../../hooks/useCurrentUser";
+import { useServerTimezone } from "../../hooks/useServerTimezone";
+import { formatServerMonthDayClock } from "../../utils/formatMessageTime";
 import { isBotOnlyDesktop } from "../../utils/desktopBridge";
 import { canAccessPath } from "../../utils/permissions";
 import LazyMarkdown from "../../components/Markdown/LazyMarkdown";
@@ -52,15 +54,9 @@ import RoomIdentity from "./RoomIdentity";
 import BotDetailsPanel from "./BotDetailsPanel";
 import directory from "./directory.module.less";
 
-function formatHistoryTime(ts?: number): string {
+function formatHistoryTime(ts?: number, timeZone?: string): string {
   if (!ts || !Number.isFinite(ts)) return "";
-  const ms = ts > 1e12 ? ts : ts * 1000;
-  const d = new Date(ms);
-  if (Number.isNaN(d.getTime())) return "";
-  const pad = (n: number) => String(n).padStart(2, "0");
-  return `${pad(d.getMonth() + 1)}/${pad(d.getDate())} ${pad(
-    d.getHours(),
-  )}:${pad(d.getMinutes())}`;
+  return formatServerMonthDayClock(ts, timeZone, { padded: true });
 }
 
 function ThreadHistory({
@@ -74,6 +70,7 @@ function ThreadHistory({
 }) {
   const { t } = useTranslation();
   const navigate = useNavigate();
+  const timeZone = useServerTimezone();
   const [rows, setRows] = useState<OctopThread[]>([]);
   const [limit, setLimit] = useState(30);
   const [loading, setLoading] = useState(true);
@@ -115,7 +112,10 @@ function ThreadHistory({
             Boolean(activeForkRecord) &&
             activeForkRecord?.sourceThreadId === row.thread_id;
           const forkMeta = forkMap[row.thread_id];
-          const timeStr = formatHistoryTime(row.last_active || row.created_at);
+          const timeStr = formatHistoryTime(
+            row.last_active || row.created_at,
+            timeZone,
+          );
 
           return (
             <List.Item style={{ padding: "4px 0" }}>
@@ -156,7 +156,9 @@ function ThreadHistory({
                   {forkMeta ? (
                     <span>源自「{forkMeta.sourceTitle}」</span>
                   ) : (
-                    <span>{row.has_messages === false ? "空白会话" : "历史对话"}</span>
+                    <span>
+                      {row.has_messages === false ? "空白会话" : "历史对话"}
+                    </span>
                   )}
                   {timeStr && <span>{timeStr}</span>}
                 </div>

@@ -2,6 +2,11 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Tooltip } from "antd";
 
+import { useServerTimezone } from "../../../../hooks/useServerTimezone";
+import {
+  formatServerHourMinute,
+  formatServerYmd,
+} from "../../../../utils/formatMessageTime";
 import styles from "./MetricHeatmap.module.less";
 
 export type MetricPoint = { t: number; v: number };
@@ -46,6 +51,7 @@ export default function MetricHeatmap({
   onSelect?: (t: number) => void;
 }) {
   const { t } = useTranslation();
+  const timeZone = useServerTimezone();
   const stripRef = useRef<HTMLDivElement>(null);
   const [cellWidth, setCellWidth] = useState(12);
 
@@ -55,18 +61,15 @@ export default function MetricHeatmap({
         .filter((point) => Number.isFinite(point.v))
         .map((point) => {
           const date = new Date(point.t * 1000);
-          const time = date.toLocaleTimeString([], {
-            hour: "2-digit",
-            minute: "2-digit",
-          });
+          const time = formatServerHourMinute(date, timeZone);
           return {
             ...point,
             level: levelOf(point.v),
             time,
-            label: `${date.toLocaleDateString()} ${time}`,
+            label: `${formatServerYmd(date, timeZone)} ${time}`,
           };
         }),
-    [points],
+    [points, timeZone],
   );
 
   useEffect(() => {

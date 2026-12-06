@@ -36,11 +36,11 @@ import {
   filterTourSteps,
   highlightTourTargets,
   markTourStepDoneInStore,
-  patchTourState,
-  readTourState,
-  subscribeTourState,
-  type AiTeamTourSnapshot,
+  readStoredActiveTeamId,
+  resolvePreferredTeamId,
+  subscribeActiveTeamId,
 } from "../../OctopBot/aiTeamUtils";
+import { useAiTeamTourState } from "../../OctopBot/useAiTeamTourState";
 import { GuidedTourDock } from "../../OctopBot/aiTeam/GuidedTourDock";
 import { NewTaskModal, type ToastFn } from "../../OctopBot/TeamAndRoleModals";
 import type { EmbeddedMessageSlotMeta } from "../ChatRouteContext";
@@ -89,7 +89,12 @@ export function useChatTeamBridge({
     enabled && Boolean(user && navAllowed(user, "octop-bot-exp"));
   const active = canTeamTasks || canTeamRules;
 
-  const [activeTeamId, setActiveTeamId] = useState<string | null>(null);
+  const [activeTeamId, setActiveTeamId] = useState<string | null>(() =>
+    readStoredActiveTeamId(user?.id ?? null),
+  );
+  const [teamsCatalog, setTeamsCatalog] = useState<Array<{ team_id: string }>>(
+    [],
+  );
   const [requirements, setRequirements] = useState<AiTeamRequirement[]>([]);
   const [taskMeta, setTaskMeta] = useState<{
     users: AiTeamUser[];
@@ -128,7 +133,8 @@ export function useChatTeamBridge({
       .myTeams()
       .then((teams) => {
         if (cancelled) return;
-        const tid = teams[0]?.team_id ?? null;
+        setTeamsCatalog(teams);
+        const tid = resolvePreferredTeamId(user?.id ?? null, teams);
         setActiveTeamId(tid);
         if (canTeamRules) {
           return aiTeamApi.requirements({ team_id: tid }).then((reqs) => {
@@ -143,7 +149,31 @@ export function useChatTeamBridge({
     return () => {
       cancelled = true;
     };
-  }, [active, canTeamRules]);
+  }, [active, canTeamRules, user?.id]);
+
+  // Stay synced when the user switches teams in /octop-bot
+  useEffect(() => {
+    if (!active) return undefined;
+    return subscribeActiveTeamId(user?.id ?? null, (storedTid) => {
+      const nextTid = resolvePreferredTeamId(user?.id ?? null, teamsCatalog);
+      const resolved =
+        storedTid &&
+        (teamsCatalog.length === 0 ||
+          teamsCatalog.some((t) => t.team_id === storedTid))
+          ? storedTid
+          : nextTid;
+      setActiveTeamId((prev) => {
+        if (prev === resolved) return prev;
+        if (canTeamRules) {
+          void aiTeamApi
+            .requirements({ team_id: resolved })
+            .then(setRequirements)
+            .catch(() => undefined);
+        }
+        return resolved;
+      });
+    });
+  }, [active, canTeamRules, teamsCatalog, user?.id]);
 
   // Lazily load users & roles when opening the NewTaskModal
   useEffect(() => {
@@ -668,19 +698,14 @@ export function useChatTeamBridge({
       }),
     [canTeamTasks, canTeamRules],
   );
-  const [tourState, setTourState] = useState<AiTeamTourSnapshot>(() =>
-    active
-      ? readTourState(tourUserId)
-      : { active: false, minimized: false, stepIdx: 0, completed: [] },
-  );
+  const {
+    tourState,
+    setMinimized: setTourMinimized,
+    setActive: setTourActive,
+    updateTour,
+  } = useAiTeamTourState(tourUserId, active);
   const [tourFinishOpen, setTourFinishOpen] = useState(false);
   const tourTimerRef = useRef<number | null>(null);
-
-  useEffect(() => {
-    if (!active) return;
-    setTourState(readTourState(tourUserId));
-    return subscribeTourState(tourUserId, setTourState);
-  }, [active, tourUserId]);
 
   const safeTourIdx =
     availableTourSteps.length > 0
@@ -745,7 +770,7 @@ export function useChatTeamBridge({
         }
         return;
       }
-      patchTourState(tourUserId, {
+      updateTour({
         active: true,
         minimized: false,
         stepIdx: idx,
@@ -754,7 +779,7 @@ export function useChatTeamBridge({
         step.targetNav === "exp" ? "/octop-bot/experiences" : "/octop-bot",
       );
     },
-    [availableTourSteps, hasMessages, navigate, onFocusComposer, tourUserId],
+    [availableTourSteps, hasMessages, navigate, onFocusComposer, updateTour],
   );
 
   const handleTourGoToStep = useCallback(
@@ -762,7 +787,7 @@ export function useChatTeamBridge({
       if (availableTourSteps.length === 0) return;
       const safeIdx = Math.max(0, Math.min(availableTourSteps.length - 1, idx));
       const step = availableTourSteps[safeIdx];
-      patchTourState(tourUserId, {
+      updateTour({
         active: true,
         minimized: false,
         stepIdx: safeIdx,
@@ -773,7 +798,7 @@ export function useChatTeamBridge({
         );
       }
     },
-    [availableTourSteps, navigate, tourUserId],
+    [availableTourSteps, navigate, updateTour],
   );
 
   const modal = canTeamTasks ? (
@@ -820,27 +845,19 @@ export function useChatTeamBridge({
         tourFinishOpen={tourFinishOpen}
         occluded={newTaskOpen}
         needsChatFirst={currentTourStep?.id === "define_rule" && !hasMessages}
-        onSetMinimized={(next) => {
-          patchTourState(tourUserId, { minimized: next });
-        }}
-        onSetActive={(next) => {
-          patchTourState(tourUserId, {
-            active: next,
-            minimized: next ? tourState.minimized : false,
-          });
-          if (!next) clearTourSpotlights();
-        }}
+        onSetMinimized={setTourMinimized}
+        onSetActive={setTourActive}
         onSetWelcomeOpen={() => undefined}
         onSetFinishOpen={setTourFinishOpen}
         onStartTour={() => {
-          patchTourState(tourUserId, {
+          updateTour({
             active: true,
             minimized: false,
             stepIdx: 0,
           });
         }}
         onResumeTour={() => {
-          patchTourState(tourUserId, {
+          updateTour({
             active: true,
             minimized: false,
             stepIdx: safeTourIdx,
@@ -849,7 +866,7 @@ export function useChatTeamBridge({
         onGoToStep={handleTourGoToStep}
         onFocusStepTarget={handleTourFocusTarget}
         onOpenNewTask={() => {
-          patchTourState(tourUserId, {
+          updateTour({
             active: true,
             minimized: false,
             stepIdx: 1,
@@ -858,12 +875,12 @@ export function useChatTeamBridge({
         }}
         onJumpToRules={() => {
           setTourFinishOpen(false);
-          patchTourState(tourUserId, { active: false, minimized: false });
+          updateTour({ active: false, minimized: false });
           if (canTeamRules) navigate("/octop-bot/experiences");
         }}
         onJumpToBoard={() => {
           setTourFinishOpen(false);
-          patchTourState(tourUserId, { active: false, minimized: false });
+          updateTour({ active: false, minimized: false });
           if (canTeamTasks) navigate("/octop-bot");
         }}
       />

@@ -116,6 +116,12 @@ export const providerApi = {
       body: JSON.stringify(params),
     }),
 
+  disableStreamUsage: (providerId: number) =>
+    request<void>(`/admin/providers/${providerId}`, {
+      method: "PATCH",
+      body: JSON.stringify({ stream_usage: false }),
+    }),
+
   /* ---- Test search connectivity ---- */
 
   testSearch: (providerId: string, envVars: Record<string, string>) =>

@@ -57,6 +57,62 @@ export function formatServerHourMinute(
   return `${hour}:${minute}`;
 }
 
+/** HH:mm or HH:mm:ss (24h) in the server timezone; accepts epoch seconds or Date. */
+export function formatServerClock(
+  input: Date | number,
+  timeZone?: string,
+  withSeconds = false,
+): string {
+  const d =
+    input instanceof Date
+      ? input
+      : new Date(input > 1e12 ? input : input * 1000);
+  if (Number.isNaN(d.getTime())) return "";
+  const parts = new Intl.DateTimeFormat("en-GB", {
+    timeZone,
+    hour: "2-digit",
+    minute: "2-digit",
+    ...(withSeconds ? { second: "2-digit" } : {}),
+    hour12: false,
+  }).formatToParts(d);
+  const hour = parts.find((p) => p.type === "hour")?.value ?? "00";
+  const minute = parts.find((p) => p.type === "minute")?.value ?? "00";
+  if (!withSeconds) return `${hour}:${minute}`;
+  const second = parts.find((p) => p.type === "second")?.value ?? "00";
+  return `${hour}:${minute}:${second}`;
+}
+
+/** M/D or MM/DD + HH:mm in the server timezone; accepts epoch seconds or ms. */
+export function formatServerMonthDay(
+  input: Date | number,
+  timeZone?: string,
+  padded = false,
+): string {
+  const d =
+    input instanceof Date
+      ? input
+      : new Date(input > 1e12 ? input : input * 1000);
+  if (Number.isNaN(d.getTime())) return "";
+  const parts = new Intl.DateTimeFormat("en-US", {
+    timeZone,
+    month: padded ? "2-digit" : "numeric",
+    day: padded ? "2-digit" : "numeric",
+  }).formatToParts(d);
+  const month = parts.find((p) => p.type === "month")?.value ?? "01";
+  const day = parts.find((p) => p.type === "day")?.value ?? "01";
+  return `${month}/${day}`;
+}
+
+export function formatServerMonthDayClock(
+  input: Date | number,
+  timeZone?: string,
+  opts?: { padded?: boolean; withSeconds?: boolean },
+): string {
+  const md = formatServerMonthDay(input, timeZone, Boolean(opts?.padded));
+  const hm = formatServerClock(input, timeZone, Boolean(opts?.withSeconds));
+  return md && hm ? `${md} ${hm}` : "";
+}
+
 /**
  * Calendar days between *then* and *now* in the given timezone
  * (today − then), floored. Positive when *then* is in the past.

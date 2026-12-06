@@ -67,10 +67,8 @@ import {
   parseHitlSessionPolicy,
 } from "./utils/hitlSessionPolicy";
 import { useChatContextWindow } from "./hooks/useChatContextWindow";
-import {
-  disableProviderStreamUsage,
-  providerIdForTurn,
-} from "../../utils/disableProviderStreamUsage";
+import { providerIdForTurn } from "../../utils/disableProviderStreamUsage";
+import { providerApi } from "../../api/modules/provider";
 import { useBrowserToolDetection } from "./hooks/useBrowserToolDetection";
 import { useSkillRecordingWorkflow } from "./hooks/useSkillRecordingWorkflow";
 import { listDockFilePathsForTree } from "./utils/dockFilePath";
@@ -1343,7 +1341,7 @@ function ChatPageInner() {
       return false;
     }
     try {
-      await disableProviderStreamUsage(providerId);
+      await providerApi.disableStreamUsage(providerId);
       antMessage.success(t("chat.disableStreamUsageSuccess"));
       return true;
     } catch {

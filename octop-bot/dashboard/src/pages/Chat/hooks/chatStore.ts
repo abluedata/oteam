@@ -8,8 +8,6 @@ import { currentBrowserBotId } from "../../../utils/browserProfile";
  * any in-flight streaming content) are still available.
  */
 
-import { getApiUrl } from "../../../api/config";
-import { getAuthToken } from "../../../api/request";
 import type { TokenUsage } from "../../../api/types";
 import { octopThreadsApi } from "../../../api/modules/octopThreads";
 import { buildDashboardChatWsUrl } from "../../../api/modules/wsChat";
@@ -1077,19 +1075,7 @@ function sendCancelFrame(ws: WebSocket, threadId: string): void {
  */
 function postCancelTurn(agentId: string, threadId: string): void {
   if (!agentId || !threadId || threadId === "__empty__") return;
-  const headers: Record<string, string> = {
-    "Content-Type": "application/json",
-  };
-  const token = getAuthToken();
-  if (token) headers.Authorization = `Bearer ${token}`;
-  void fetch(
-    getApiUrl(
-      `/agents/${encodeURIComponent(agentId)}/threads/${encodeURIComponent(
-        threadId,
-      )}/cancel`,
-    ),
-    { method: "POST", headers, keepalive: true },
-  ).catch(() => {
+  void octopThreadsApi.cancel(agentId, threadId).catch(() => {
     // Stop is best-effort: the local turn is already sealed.
   });
 }
@@ -3751,15 +3737,6 @@ export async function resumeHitl(
   const controller = new AbortController();
   state.abortController = controller;
 
-  const headers: HeadersInit = {
-    "Content-Type": "application/json",
-    Accept: "text/event-stream",
-  };
-  const token = getAuthToken();
-  if (token) {
-    (headers as Record<string, string>).Authorization = `Bearer ${token}`;
-  }
-
   let finished = false;
   const finish = (skipRefresh = false, keepPaused = false) => {
     if (finished) return;
@@ -3797,17 +3774,16 @@ export async function resumeHitl(
   };
 
   try {
-    const res = await fetch(getApiUrl(`/agents/${agentId}/chat/hitl/resume`), {
-      method: "POST",
-      headers,
-      body: JSON.stringify({
+    const res = await octopThreadsApi.resumeHitlStream(
+      agentId,
+      {
         thread_id: threadId,
         decisions,
         ...(pendingId ? { pending_id: pendingId } : {}),
         ...(hitlPolicy ? { hitl_policy: hitlPolicy } : {}),
-      }),
-      signal: controller.signal,
-    });
+      },
+      controller.signal,
+    );
     if (!res.ok) {
       appendErrorBubble(state, `HITL resume failed (${res.status})`);
       finish();

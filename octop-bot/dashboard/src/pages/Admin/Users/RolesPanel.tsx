@@ -40,7 +40,7 @@ import {
   userRoleLabel,
   type UserRole,
 } from "../../../api/modules/userRoles";
-import { request } from "../../../api/request";
+import { usersApi } from "../../../api/modules/users";
 import { apiErrorMessage } from "../../../utils/apiError";
 import { useCardTableView } from "../../../hooks/useCardTableView";
 import { fetchFilesystemDefaults } from "../../Experts/components/agentBackendForm";
@@ -166,7 +166,7 @@ export default function RolesPanel() {
     try {
       const [roles, accounts] = await Promise.all([
         userRolesApi.list(),
-        request<RoleAccount[]>("/users"),
+        usersApi.list<RoleAccount>(),
       ]);
       setRows(roles);
       setUsers(accounts);
@@ -179,7 +179,8 @@ export default function RolesPanel() {
 
   useEffect(() => {
     void refresh();
-    request<PermissionCatalogItem[]>("/users/permissions")
+    usersApi
+      .permissionsCatalog<PermissionCatalogItem>()
       .then(setPermCatalog)
       .catch(() => setPermCatalog([]));
     fetchFilesystemDefaults()

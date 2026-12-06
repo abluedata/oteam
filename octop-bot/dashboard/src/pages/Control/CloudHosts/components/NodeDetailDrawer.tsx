@@ -2,6 +2,8 @@ import { useEffect } from "react";
 import { X } from "lucide-react";
 
 import { ALERT_MIN, WARN_MIN, levelTone } from "../theme";
+import { useServerTimezone } from "../../../../hooks/useServerTimezone";
+import { formatServerClock } from "../../../../utils/formatMessageTime";
 import styles from "./NodeDetailDrawer.module.less";
 
 export type DrawerNode = {
@@ -64,6 +66,7 @@ export default function NodeDetailDrawer({
   onClose: () => void;
   onOpenFull?: () => void;
 }) {
+  const timeZone = useServerTimezone();
   useEffect(() => {
     if (!node) return undefined;
     const onKey = (event: KeyboardEvent) => {
@@ -192,9 +195,7 @@ export default function NodeDetailDrawer({
               查看完整监控
             </button>
           ) : (
-            <span>
-              {new Date().toLocaleTimeString("zh-CN", { hour12: false })}
-            </span>
+            <span>{formatServerClock(new Date(), timeZone, true)}</span>
           )}
         </div>
       </section>

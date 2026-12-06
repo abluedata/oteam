@@ -27,7 +27,7 @@ import cx from "classnames";
 import { ResizableTable } from "@/components/ResizableTable";
 import { TextAssistBar } from "@/components/TextAssistBar";
 import { message } from "@/utils/antdMessage";
-import { request } from "../../../api/request";
+import { usersApi } from "../../../api/modules/users";
 import {
   userGroupsApi,
   type GroupAccessItem,
@@ -319,7 +319,7 @@ export default function GroupsPanel() {
     try {
       const [groups, accounts] = await Promise.all([
         userGroupsApi.list(),
-        request<Account[]>("/users"),
+        usersApi.list<Account>(),
       ]);
       setRows(groups);
       setUsers(accounts);

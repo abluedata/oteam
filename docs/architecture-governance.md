@@ -85,6 +85,8 @@ flowchart TD
   - `octop-harness`、`octop-gateway`、`octop-memory`、`octop-browser` 归属独立上游仓库，本轮治理严格聚焦本仓控制面、智能组织域与前端工作台，不跨仓复制运行时逻辑。
 - **ADR-004：统一内部 7 套 MCP 服务 JSON-RPC 封包并锁死 OpenAPI 模型名唯一性**
   - 将分散在 7 个内部 MCP 协议模块中的重复响应/错误/参数解包实现归一到 `octop.infra.utils.mcp_jsonrpc`，提取技能文件解码契约至 `octop.api.common.skill_payloads`，消除 `api/` 层全部重名 Pydantic 模型并用 AST 守卫防止回归。
+- **ADR-005：前端全局化智能组织主题令牌以消除 Portal 弹窗样式断层，并统一流式请求、时区与跨页团队状态**
+  - AntD `<Modal>` / `<Drawer>` 挂载于 `document.body` 下的 `#octop-stage`，脱离 `.root` 局部作用域导致局部 CSS 变量失效。删除零引用的孤立文件 `theme-tokens.css`，将智能组织语义令牌对齐至全局 `:root` / `html[data-theme="dark"]` 与 `--fn-*` 八套主题色板；在 `api/request.ts` 新增 `requestRawResponse` 统一承载 SSE / 流式请求的桌面端 401 自动续期与滑动令牌刷新；提取 `usersApi`、`partitionUserPendingItems`、`useAiTeamTourState` 与跨路由当前团队持久化，并以 `architectureBoundaries.test.ts` 自动化守卫锁死。
 
 ---
 
@@ -102,5 +104,5 @@ flowchart TD
 - [x] **Batch 1（架构守卫与分层清零）**：消除全部 37 处跨层依赖违规、补齐 `SharedServices` 仓库注入、删除 3 个被替代旧模块、移除 11 项 Mypy 豁免，落地 `test_architecture_boundaries.py` 自动化门禁。
 - [x] **Batch 2（智能组织领域降熵与权威实现归一）**：删除零调用方 `ai_team.py` 转发壳，收敛 `ai_team_domain/__init__.py` 公开契约（移除 22 个泄漏私有符号），统一领域校验异常消除 `bot_ai_team.py` 24 处重复捕获与 6 处漏捕 500 隐患，归一用户显示名/凭据密封/SettingsRepo/PathLayout/服务端时区实现。
 - [x] **Batch 3（公共协议、重复模型与 API 规范归一）**：将 7 套内部 MCP 服务的重复 JSON-RPC 封包/错误/参数解包统一至 `mcp_jsonrpc.py`，提取 `skills.py` 与 `skill_packages.py` 共用请求模型与解码函数至 `skill_payloads.py`，消除 OpenAPI 组件重名冲突（`SetupProviderTestBody`），并新增 2 项架构边界测试（118 项专项测试全绿）。
-- [ ] **Batch 4（前端接口边界、服务端时区、CSS 变量作用域与模块解耦）**：消除组件/Store 裸调后端 `fetch()`、修复裸 `toLocaleString()` 时区偏离、修复弹窗 Portal CSS 变量脱离作用域问题、解耦跨页引用并清理死代码，建立前端架构守卫测试。
+- [x] **Batch 4（前端接口边界、服务端时区、CSS 变量作用域与模块解耦）**：新增 `requestRawResponse`、`usersApi` 与 `setupProbe` 消除组件/Store 裸调后端 `fetch()` 及 `utils/` 越层请求，修复 7 个组件的浏览器本地时区偏离，删除孤立 `theme-tokens.css` 并修复 Portal 弹窗 CSS 变量脱离作用域问题，统一待办计数、全程引导 Hook、跨页团队选择、归档/删除路由同步与补充资料多格式解析，落地 `architectureBoundaries.test.ts` 守卫（5 套共 28 项核心前端测试全绿）。
 - [ ] **Batch 5（CI 门禁补齐、文档同步与全量独立复审验证）**：将前端类型检查/Lint/单测纳入 CI 质量门禁，更新 `README.md` 与架构地图使其与真实代码 100% 一致，跑通全栈门禁并完成独立复审。

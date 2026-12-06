@@ -14,6 +14,11 @@ import {
   YAxis,
 } from "recharts";
 
+import { useServerTimezone } from "../../../../hooks/useServerTimezone";
+import {
+  formatServerClock,
+  formatServerMonthDayClock,
+} from "../../../../utils/formatMessageTime";
 import styles from "./MetricTrendChart.module.less";
 
 export type TrendRow = Record<string, number>;
@@ -108,14 +113,13 @@ function compactTick(value: number, kind: MetricKind): string {
   return `${Math.round(value * 10) / 10}`;
 }
 
-function formatTick(timestamp: number, range: string): string {
-  const date = new Date(timestamp * 1000);
-  const clock = date.toLocaleTimeString([], {
-    hour: "2-digit",
-    minute: "2-digit",
-  });
-  if (range === "1h") return clock;
-  return `${date.getMonth() + 1}/${date.getDate()} ${clock}`;
+function formatTick(
+  timestamp: number,
+  range: string,
+  timeZone?: string,
+): string {
+  if (range === "1h") return formatServerClock(timestamp, timeZone);
+  return formatServerMonthDayClock(timestamp, timeZone);
 }
 
 function TrendTooltip({
@@ -124,6 +128,7 @@ function TrendTooltip({
   label,
   range,
   kind,
+  timeZone,
 }: {
   active?: boolean;
   payload?: Array<{
@@ -135,12 +140,13 @@ function TrendTooltip({
   label?: number;
   range: string;
   kind: MetricKind;
+  timeZone?: string;
 }) {
   if (!active || !payload?.length) return null;
   return (
     <div className={styles.tooltip}>
       <div className={styles.tooltipTime}>
-        {formatTick(Number(label), range)}
+        {formatTick(Number(label), range, timeZone)}
       </div>
       {payload.map((item) => (
         <div key={String(item.dataKey)} className={styles.tooltipRow}>
@@ -172,6 +178,7 @@ export default function MetricTrendChart({
   height?: number;
 }) {
   const { t } = useTranslation();
+  const timeZone = useServerTimezone();
   const [groupKey, setGroupKey] = useState<string>(GROUPS[0].key);
   const [zoom, setZoom] = useState<{ start: number; end: number } | null>(null);
   const [hidden, setHidden] = useState<MetricKey[]>([]);
@@ -226,8 +233,12 @@ export default function MetricTrendChart({
     const from = data[startIndex]?.t;
     const to = data[endIndex]?.t;
     if (from == null || to == null) return "";
-    return `${formatTick(from, range)} – ${formatTick(to, range)}`;
-  }, [data, startIndex, endIndex, isZoomed, range]);
+    return `${formatTick(from, range, timeZone)} – ${formatTick(
+      to,
+      range,
+      timeZone,
+    )}`;
+  }, [data, startIndex, endIndex, isZoomed, range, timeZone]);
 
   const toggle = (key: MetricKey) => {
     setHidden((prev) =>
@@ -332,7 +343,9 @@ export default function MetricTrendChart({
             />
             <XAxis
               dataKey="t"
-              tickFormatter={(value: number) => formatTick(value, range)}
+              tickFormatter={(value: number) =>
+                formatTick(value, range, timeZone)
+              }
               tickLine={false}
               axisLine={false}
               fontSize={11}
@@ -357,6 +370,7 @@ export default function MetricTrendChart({
                   label={props.label as number}
                   range={range}
                   kind={group.kind}
+                  timeZone={timeZone}
                 />
               )}
               cursor={{ stroke: "currentColor", strokeOpacity: 0.15 }}

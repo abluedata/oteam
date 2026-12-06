@@ -1,7 +1,7 @@
 import i18n from "i18next";
 import { initReactI18next } from "react-i18next";
-import { getApiUrl } from "./api/config";
 import { i18nApi } from "./api/modules/i18n";
+import { probeSetupRequired } from "./api/setupProbe";
 import {
   resolveInitialLocale,
   syncDocumentLang,
@@ -24,17 +24,7 @@ export async function ensureLocaleBundle(locale: UiLocale): Promise<void> {
   }
 }
 
-/** Raw fetch — avoids importing ``request.ts`` (circular via this module). */
-async function isSetupRequired(): Promise<boolean> {
-  try {
-    const res = await fetch(getApiUrl("/setup/status"));
-    if (!res.ok) return true;
-    const body = (await res.json()) as { setup_required?: boolean };
-    return body.setup_required === true;
-  } catch {
-    return true;
-  }
-}
+const isSetupRequired = probeSetupRequired;
 
 async function hydrateToolLabels(lng: string) {
   const locale = lng.startsWith("zh") ? "zh" : "en";

@@ -1,4 +1,3 @@
-import { request } from "../api/request";
 import type { ResolvedModel } from "../api/types";
 import { modelOptionValue } from "./modelOptions";
 
@@ -35,14 +34,4 @@ export function providerIdForTurn(
     if (id != null) return id;
   }
   return null;
-}
-
-/** Turn off streamed token usage on an existing OpenAI-compatible provider. */
-export async function disableProviderStreamUsage(
-  providerId: number,
-): Promise<void> {
-  await request(`/admin/providers/${providerId}`, {
-    method: "PATCH",
-    body: JSON.stringify({ stream_usage: false }),
-  });
 }

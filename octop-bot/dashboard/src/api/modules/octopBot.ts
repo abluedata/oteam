@@ -1,5 +1,9 @@
-import { getApiUrl } from "../config";
-import { getAuthToken, request, requestBlob, requestUpload } from "../request";
+import {
+  request,
+  requestBlob,
+  requestRawResponse,
+  requestUpload,
+} from "../request";
 
 export interface WorkspaceBot {
   avatar?: BotAppearance;
@@ -838,17 +842,9 @@ export const aiTeamApi = {
       root + "/ai-team/tasks/" + encodeURIComponent(groupId) + "/events" + qs;
     void (async () => {
       try {
-        const url = getApiUrl(apiPath);
-        const headers: Record<string, string> = {
-          Accept: "text/event-stream",
-        };
-        const token = getAuthToken();
-        if (token) {
-          headers.Authorization = `Bearer ${token}`;
-        }
-        const res = await fetch(url, {
+        const res = await requestRawResponse(apiPath, {
           method: "GET",
-          headers,
+          headers: { Accept: "text/event-stream" },
           signal: controller.signal,
         });
         if (!res.ok || !res.body) {

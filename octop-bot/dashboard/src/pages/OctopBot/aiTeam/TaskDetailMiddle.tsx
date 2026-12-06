@@ -1,4 +1,5 @@
 import { Fragment, useEffect, useState } from "react";
+import { useTranslation } from "react-i18next";
 import { Tooltip } from "antd";
 import {
   AlertCircle,
@@ -34,7 +35,11 @@ import type {
 } from "../../../api/modules/octopBot";
 import { publicUrl } from "../../../utils/publicUrl";
 import { taskStatusMeta } from "../aiTeamUtils";
-import type { ToastFn } from "../TeamAndRoleModals";
+import {
+  parseUploadedTaskFile,
+  TASK_FILE_ACCEPT,
+  type ToastFn,
+} from "../TeamAndRoleModals";
 import { CodeSourcePicker, type CodeSourceSelection } from "./CodeSourcePicker";
 import { DecisionRequestCard, HumanAvatar } from "./TaskBoardView";
 import styles from "../AiTeamWorkspace.module.less";
@@ -215,7 +220,9 @@ export function TaskDetailMiddle({
   onBindCodeSource,
   toast,
 }: TaskDetailMiddleProps) {
+  const { t } = useTranslation();
   const [editingTitle, setEditingTitle] = useState(false);
+  const [parsingAttach, setParsingAttach] = useState(false);
   const [titleDraft, setTitleDraft] = useState("");
   const [openMenu, setOpenMenu] = useState<
     null | "overflow" | "invite" | "ask"
@@ -1494,29 +1501,40 @@ export function TaskDetailMiddle({
                 <div className={styles.composerLeftBtns}>
                   <label
                     className={`${styles.miniBtn} ${
-                      isWorking ? styles.miniBtnDisabled : ""
+                      isWorking || parsingAttach ? styles.miniBtnDisabled : ""
                     }`}
                     title={
                       isWorking ? "AI 生成中，如需调整请先暂停任务" : undefined
                     }
                   >
                     <Paperclip size={13} />
-                    <span>补充资料</span>
+                    <span>{parsingAttach ? "正在解析…" : "补充资料"}</span>
                     <input
                       type="file"
-                      accept=".txt,.md,.csv,.json"
-                      disabled={isWorking}
+                      accept={TASK_FILE_ACCEPT}
+                      disabled={isWorking || parsingAttach}
                       style={{ display: "none" }}
                       onChange={(e) => {
                         const f = e.target.files?.[0];
+                        e.target.value = "";
                         if (!f) return;
-                        const reader = new FileReader();
-                        reader.onload = () =>
-                          onSetPendingAttach({
-                            name: f.name,
-                            content: String(reader.result || ""),
-                          });
-                        reader.readAsText(f);
+                        setParsingAttach(true);
+                        void parseUploadedTaskFile(f, t)
+                          .then((doc) => {
+                            onSetPendingAttach({
+                              name: doc.name,
+                              content: doc.content,
+                            });
+                          })
+                          .catch((err) => {
+                            toast?.(
+                              err instanceof Error
+                                ? err.message
+                                : `解析「${f.name}」失败`,
+                              "error",
+                            );
+                          })
+                          .finally(() => setParsingAttach(false));
                       }}
                     />
                   </label>

@@ -71,6 +71,7 @@ import { useTranslation } from "react-i18next";
 import cx from "classnames";
 import { request } from "../../../api/request";
 import { authApi } from "../../../api/modules/auth";
+import { usersApi } from "../../../api/modules/users";
 import {
   userRolesApi,
   snapshotRoleLabel,
@@ -1845,7 +1846,7 @@ export default function UsersListPanel() {
   const refreshUsers = useCallback(async () => {
     setLoading(true);
     try {
-      const data = await request<UserRow[]>("/users");
+      const data = await usersApi.list<UserRow>();
       setRows(data);
     } catch (err) {
       message.error(apiErrorMessage(err, t("adminUsers.loadFailed"), t));

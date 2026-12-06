@@ -2,6 +2,8 @@ import { Switch, Tooltip } from "antd";
 import { CheckCircle, Loader2, Plug } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import cx from "classnames";
+import { useServerTimezone } from "../../../../hooks/useServerTimezone";
+import { formatServerDateTime } from "../../../../utils/formatMessageTime";
 import {
   CHANNEL_LABEL_KEYS,
   CHANNEL_LABELS,
@@ -43,6 +45,7 @@ export function ChannelCard({
   onToggleEnabled,
 }: ChannelCardProps) {
   const { t } = useTranslation();
+  const timeZone = useServerTimezone();
   const icon = CHANNEL_ICONS[channelKey];
   const labelKey = CHANNEL_LABEL_KEYS[channelKey];
   const label = labelKey
@@ -153,7 +156,7 @@ export function ChannelCard({
       {runtime?.last_inbound_at ? (
         <p className={styles.cardDescription}>
           {t("channels.lastInbound", {
-            time: new Date(runtime.last_inbound_at * 1000).toLocaleString(),
+            time: formatServerDateTime(runtime.last_inbound_at, timeZone),
           })}
           {" · "}
           {t("channels.channelHealth", {

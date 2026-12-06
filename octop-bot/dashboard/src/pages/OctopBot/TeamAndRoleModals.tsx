@@ -42,7 +42,7 @@ import {
 import { invitesApi, localInviteUrl } from "../../api/modules/invites";
 import { octopAgentsApi } from "../../api/modules/octopAgents";
 import { userGroupsApi } from "../../api/modules/userGroups";
-import { request } from "../../api/request";
+import { usersApi } from "../../api/modules/users";
 import { useAgent } from "../../context/AgentContext";
 import { useCurrentUser } from "../../hooks/useCurrentUser";
 import { isBotOnlyDesktop } from "../../utils/desktopBridge";
@@ -129,14 +129,13 @@ export function TeamManagementModal({
   useEffect(() => {
     if (!open || !canInvite || !canManageGroups) return;
     let cancelled = false;
-    request<
-      Array<{
+    usersApi
+      .list<{
         id: number;
         username: string;
         display_name?: string | null;
         disabled?: boolean;
-      }>
-    >("/users")
+      }>()
       .then((rows) => {
         if (!cancelled) setAllUsers(Array.isArray(rows) ? rows : []);
       })
@@ -275,18 +274,15 @@ export function TeamManagementModal({
     }
     setCreatingUser(true);
     try {
-      const created = await request<{
+      const created = await usersApi.create<{
         id: number;
         username: string;
         display_name?: string | null;
-      }>("/users", {
-        method: "POST",
-        body: JSON.stringify({
-          username: uname,
-          display_name: newDisplayName.trim() || null,
-          password: newPassword,
-          role: "user",
-        }),
+      }>({
+        username: uname,
+        display_name: newDisplayName.trim() || null,
+        password: newPassword,
+        role: "user",
       });
       const existing = await userGroupsApi.members(currentTeamId);
       const nextIds = Array.from(
@@ -884,7 +880,7 @@ export function RoleLibraryDrawer({
 
 /* ── 3. New Task Modal ("把一件事交给 AI 团队" — zero budget knobs) ─────── */
 
-const TASK_FILE_ACCEPT =
+export const TASK_FILE_ACCEPT =
   ".pdf,.doc,.docx,.wps,.xls,.xlsx,.xlsm,.pptx,.txt,.md,.markdown,.csv,.tsv,.json,.jsonl,.yaml,.yml,.html,.htm,.xml,.rst,.log";
 
 const DIRECT_UTF8_TEXT_EXTS = new Set([
@@ -947,7 +943,7 @@ function decodeBoundedUtf8(buf: ArrayBuffer, clipped: boolean): string {
   throw new TypeError("Invalid UTF-8 byte sequence");
 }
 
-async function parseUploadedTaskFile(
+export async function parseUploadedTaskFile(
   file: File,
   t: TFunction,
 ): Promise<{

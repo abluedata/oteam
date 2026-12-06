@@ -567,21 +567,32 @@ export async function probeAuthResource(
 }
 
 /**
- * POST JSON and hand back the response body as a byte stream (chunked TTS).
- * Mirrors requestBlob()'s auth/setup/401 handling but never buffers.
+ * Execute an authenticated fetch returning the raw unbuffered ``Response``
+ * (for SSE and chunked streams), preserving setup lockdown, desktop 401
+ * renewal, sliding JWT renewal, and session-unauthorized handling.
  */
-export async function requestStream(
+export async function requestRawResponse(
   path: string,
   options: RequestInit = {},
-): Promise<{ contentType: string; body: ReadableStream<Uint8Array> }> {
+  opts?: { json?: boolean },
+): Promise<Response> {
   assertNotSetupLocked(path);
 
   const url = getApiUrl(path);
-  const headers = buildAuthHeaders(path);
-  const response = await fetch(url, {
+  const headers = opts?.json
+    ? buildHeaders(path, options.headers)
+    : {
+        ...buildAuthHeaders(path),
+        ...(options.headers as Record<string, string>),
+      };
+
+  let response = await fetch(url, {
     ...options,
-    headers: { ...headers, ...(options.headers as Record<string, string>) },
+    headers,
   });
+
+  const retried = await retryWithDesktopSession(path, url, options, response);
+  if (retried) response = retried;
 
   if (await check503ForSetupRequired(path, response)) {
     throw new SetupRequiredError();
@@ -589,6 +600,20 @@ export async function requestStream(
 
   await throwIfUnauthorized(path, response);
   applyRenewedAccessToken(response);
+  if (response.ok) void registerDeviceSession(getAuthToken());
+
+  return response;
+}
+
+/**
+ * POST JSON and hand back the response body as a byte stream (chunked TTS).
+ * Mirrors requestBlob()'s auth/setup/401 handling but never buffers.
+ */
+export async function requestStream(
+  path: string,
+  options: RequestInit = {},
+): Promise<{ contentType: string; body: ReadableStream<Uint8Array> }> {
+  const response = await requestRawResponse(path, options);
 
   if (!response.ok) {
     throw await responseError(response);
