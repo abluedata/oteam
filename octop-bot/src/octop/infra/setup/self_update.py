@@ -22,8 +22,8 @@ from pathlib import Path
 from packaging.version import InvalidVersion, Version
 
 from octop.i18n import lookup, tr
-from octop.infra.desktop import desktop_shell_enabled
 from octop.infra.errors import ErrorCode, OctopError
+from octop.infra.utils.desktop_shell import desktop_shell_enabled
 from octop.infra.utils.locale import DEFAULT_LOCALE
 from octop.infra.utils.paths import PathLayout
 

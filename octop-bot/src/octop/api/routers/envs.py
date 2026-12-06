@@ -10,8 +10,8 @@ from typing import Any
 from fastapi import APIRouter, Body, Depends
 
 from octop.api.deps import get_server, require_permission
-from octop.infra.desktop import shell_owned_env_key
 from octop.infra.errors import ErrorCode, OctopError
+from octop.infra.utils.desktop_shell import shell_owned_env_key
 from octop.infra.utils.env_file import (
     apply_env_file_replace,
     env_file_path,

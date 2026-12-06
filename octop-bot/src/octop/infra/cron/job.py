@@ -7,9 +7,9 @@ import time
 from typing import TYPE_CHECKING
 
 from octop.infra.cron.delivery import CronDeliveryCommand
-from octop.infra.cron.task_type import normalize_cron_task_type
 from octop.infra.db.repos.audit import ACTOR_SYSTEM
 from octop.infra.errors import ErrorCode, OctopError
+from octop.infra.utils.cron_task_type import normalize_cron_task_type
 
 if TYPE_CHECKING:
     from octop.infra.cron.delivery import CronDeliveryService

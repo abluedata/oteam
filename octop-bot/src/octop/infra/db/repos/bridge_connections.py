@@ -6,7 +6,7 @@ from dataclasses import dataclass
 
 from octop.infra.db.pool import DatabasePool
 from octop.infra.db.repos._base import DbRow, bool_int, map_rows, now_ts
-from octop.infra.users.groups import RESOURCE_BRIDGE, group_visibility_sql
+from octop.infra.db.visibility import RESOURCE_BRIDGE, group_visibility_sql
 
 
 @dataclass(frozen=True)

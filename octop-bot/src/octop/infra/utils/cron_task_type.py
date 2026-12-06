@@ -1,4 +1,4 @@
-"""Cron job delivery mode — shared domain type (no DB / gateway imports)."""
+"""Cron job delivery mode — pure value specification and input normalization."""
 
 from __future__ import annotations
 
@@ -35,11 +35,7 @@ def require_cron_task_type(value: str) -> CronTaskType:
 
 
 def infer_script_lang(body: str) -> CronScriptLang:
-    """Pick a language when the caller left ``script_lang`` empty.
-
-    A shebang wins. PowerShell-looking text is recognized next. Everything
-    else, including a bare ``print``, is Python.
-    """
+    """Pick a language when the caller left ``script_lang`` empty."""
     text = body.lstrip()
     first = text.splitlines()[0].strip().lower() if text else ""
     if first.startswith("#!"):

@@ -5,7 +5,6 @@ from __future__ import annotations
 import click
 
 from octop.cli.support.db import resolve_cli_locale
-from octop.infra.desktop import desktop_shell_enabled
 from octop.infra.setup.self_update import (
     fetch_project_releases,
     get_editable_path,
@@ -14,6 +13,7 @@ from octop.infra.setup.self_update import (
     resolve_venv_python,
     run_upgrade,
 )
+from octop.infra.utils.desktop_shell import desktop_shell_enabled
 
 
 @click.command("update")

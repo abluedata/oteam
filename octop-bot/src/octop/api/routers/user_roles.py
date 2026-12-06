@@ -14,12 +14,6 @@ from fastapi import APIRouter, Depends, File, UploadFile
 from pydantic import BaseModel, Field
 
 from octop.api.deps import get_server, require_any_permission, require_permission
-from octop.api.routers.users import _assert_can_assign
-from octop.infra.db.repos.user_roles import (
-    BUILTIN_USER_ROLE_IDS,
-    UserRoleRepo,
-    UserRoleRow,
-)
 from octop.infra.errors import ErrorCode, OctopError
 from octop.infra.users.identity import User
 from octop.infra.users.permissions import (
@@ -40,6 +34,11 @@ from octop.infra.users.resource_policy import (
     normalize_workspace_root_dir,
     token_quota_of,
     workspace_root_dir_of,
+)
+from octop.infra.users.roles import (
+    BUILTIN_USER_ROLE_IDS,
+    UserRoleRow,
+    assert_can_assign_permissions,
 )
 
 router = APIRouter()
@@ -80,8 +79,8 @@ class UserRolePatchBody(BaseModel):
     avatar_icon: str | None = Field(default=None, max_length=32)
 
 
-def _repo(server: Any) -> UserRoleRepo:
-    return UserRoleRepo(server.services.db)
+def _repo(server: Any) -> Any:
+    return server.services.user_role_repo
 
 
 def _public(server: Any, row: UserRoleRow) -> dict[str, Any]:
@@ -253,7 +252,7 @@ async def create_user_role(
         permissions = validate_permission_keys(body.permissions)
     except ValueError as exc:
         raise OctopError(ErrorCode.FORBIDDEN, str(exc), status=400) from exc
-    _assert_can_assign(actor, permissions)
+    assert_can_assign_permissions(actor, permissions)
     policies = _policies_for_write(body) or []
     try:
         row = _repo(server).create(
@@ -321,7 +320,7 @@ async def patch_user_role(
             permissions = validate_permission_keys(body.permissions)
         except ValueError as exc:
             raise OctopError(ErrorCode.FORBIDDEN, str(exc), status=400) from exc
-        _assert_can_assign(actor, permissions)
+        assert_can_assign_permissions(actor, permissions)
     try:
         updated = _repo(server).update(
             user_role_id,

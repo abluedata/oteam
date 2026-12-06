@@ -23,12 +23,12 @@ from octop.infra.auth.ldap.config import (
 )
 from octop.infra.auth.sso.crypto import decrypt_secret, encrypt_secret
 from octop.infra.db.repos.sso import SsoProviderRow
-from octop.infra.db.repos.user_roles import ADMIN_USER_ROLE_ID, role_assignment_for
 from octop.infra.db.services import SharedServices
 from octop.infra.errors import ErrorCode, OctopError
 from octop.infra.users.email import normalize_email
 from octop.infra.users.identity import Role, User
 from octop.infra.users.manager import UserManager, allocate_username
+from octop.infra.users.roles import ADMIN_USER_ROLE_ID, role_assignment_for
 from octop.infra.utils.locale import normalize_locale
 
 logger = logging.getLogger(__name__)

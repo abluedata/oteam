@@ -16,8 +16,8 @@ from pydantic import BaseModel
 
 from octop.infra.crypto.fernet import decrypt_json, encrypt_json
 from octop.infra.db.services import SharedServices
-from octop.infra.desktop import bot_desktop_enabled
 from octop.infra.errors import ErrorCode, OctopError
+from octop.infra.utils.desktop_shell import bot_desktop_enabled
 
 _ORIGIN = "https://api.lynxce.cn"
 _ID = r"(?!\.{1,2}(?:/|$))[A-Za-z0-9_.-]{1,256}"

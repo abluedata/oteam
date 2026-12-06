@@ -14,10 +14,10 @@ from octop.config import (
     _parse_tls_section,
     validate_persisted_config,
 )
-from octop.infra.desktop import desktop_shell_enabled
 from octop.infra.errors import ErrorCode, OctopError, corrupt_config_error
 from octop.infra.setup.self_update import green_packages_dir
 from octop.infra.setup.service import detect_service_mode
+from octop.infra.utils.desktop_shell import desktop_shell_enabled
 from octop.infra.utils.json_file import JsonFileCorruptError, read_json_object, write_json_atomic
 
 _MAX_BYTES = 1_048_576

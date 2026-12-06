@@ -1,14 +1,14 @@
 """Desktop shell ownership for the Octop Python sidecar.
 
 The Electron shell marks the Python process it owns with
-``OCTOP_DESKTOP_SHELL=1``.  This flag is authoritative for "this process is the
+``OCTOP_DESKTOP_SHELL=1``. This flag is authoritative for "this process is the
 desktop-hosted sidecar" and is intentionally distinct from ``OCTOP_DESKTOP`` /
 ``OCTOP_GREEN_PACKAGES``: a standalone green portable install may set those
 without being shell-owned, and it must keep its self-upgrade ability.
 
-``octop.config`` must stay free of ``infra`` imports (AGENTS.md §5), so this
-module lives in ``octop.infra`` and is only imported by ``infra`` / ``cli`` /
-``api`` code paths that are allowed to depend on it.
+Lives under ``octop.infra.utils`` (stdlib-only leaf) so ``env_file`` and higher
+``infra`` / ``cli`` / ``api`` / ``launch`` layers can all import it without
+inverting module boundaries.
 """
 
 from __future__ import annotations
@@ -32,11 +32,7 @@ SHELL_OWNED_ENV_KEYS = frozenset(
     }
 )
 
-# Product decisions the desktop shell makes on the user's behalf.  They stay
-# ordinary user-settable variables everywhere else (``docs/configuration.md``),
-# but a persisted env file must not flip them back while the shell runs: a
-# settings-page write would otherwise resurrect the sign-in wall the desktop
-# build deliberately removed.
+# Product decisions the desktop shell makes on the user's behalf.
 SHELL_POLICY_ENV_KEYS = frozenset(
     {
         "OCTOP_REQUIRE_SETUP_PASSWORD",

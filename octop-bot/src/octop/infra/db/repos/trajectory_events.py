@@ -4,11 +4,37 @@ from __future__ import annotations
 
 import json
 from collections.abc import Iterator
-from typing import Any, cast
+from dataclasses import dataclass
+from typing import Any, Literal, cast
 
 from octop.infra.db.pool import DatabasePool
 from octop.infra.db.repos._base import DbRow, bool_int, sql_in_placeholders
-from octop.infra.history.trajectory.types import TrajectoryEvent, TrajectoryKind
+
+TrajectoryKind = Literal[
+    "user",
+    "assistant",
+    "tool",
+    "context",
+    "compacted",
+    "system",
+    "unknown",
+]
+
+
+@dataclass(frozen=True)
+class TrajectoryEvent:
+    event_id: str
+    thread_id: str
+    agent_id: str
+    seq: int
+    ts: float
+    kind: TrajectoryKind
+    turn_id: str | None
+    request_seq: int | None
+    is_error: bool
+    summary: str
+    payload: dict[str, Any]
+
 
 _SELECT_COLS = (
     "event_id, agent_id, thread_id, seq, ts, kind, turn_id, "

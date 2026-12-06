@@ -13,7 +13,7 @@ from pydantic import BaseModel, field_validator, model_validator
 
 from octop.api.common.agent import require_agent_owner_row
 from octop.api.deps import current_user, get_server
-from octop.infra.db.repos.proactive_care_config import ProactiveCareConfig
+from octop.infra.proactive import ProactiveCareConfig
 
 router = APIRouter()
 

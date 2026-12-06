@@ -6,10 +6,10 @@ from fastapi import Depends, Request
 
 from octop.api.deps import current_user, get_server
 from octop.infra.db.services import SharedServices
-from octop.infra.desktop import bot_desktop_enabled
 from octop.infra.errors import ErrorCode, OctopError
 from octop.infra.server import OctopServer
 from octop.infra.users.identity import User
+from octop.infra.utils.desktop_shell import bot_desktop_enabled
 
 
 def _desktop_services(

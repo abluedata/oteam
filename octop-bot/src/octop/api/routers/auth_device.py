@@ -32,8 +32,8 @@ from pydantic import BaseModel, Field
 
 from octop.api.deps import current_user, get_server, sign_token
 from octop.infra.auth.tokens import PURPOSE_ACCESS
-from octop.infra.desktop import desktop_shell_enabled
 from octop.infra.errors import ErrorCode, OctopError
+from octop.infra.utils.desktop_shell import desktop_shell_enabled
 
 logger = logging.getLogger(__name__)
 

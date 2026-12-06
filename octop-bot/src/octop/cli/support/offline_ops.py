@@ -15,11 +15,11 @@ from octop.cli.support.db import (
 from octop.infra.agents.experts.catalog import ExpertCatalog, default_library_root
 from octop.infra.agents.providers.model_flags import is_local_runtime_provider
 from octop.infra.cron.session_target import thread_target_key
-from octop.infra.cron.task_type import normalize_cron_task
 from octop.infra.cron.trigger import build_trigger
 from octop.infra.errors import ErrorCode, OctopError
 from octop.infra.gateway.threads import ThreadRegistry
 from octop.infra.users.password import hash_password
+from octop.infra.utils.cron_task_type import normalize_cron_task
 from octop.infra.utils.ulid import new_cron_id, new_ulid
 
 logger = logging.getLogger(__name__)
@@ -103,7 +103,7 @@ def create_user_offline(
         role_name = None
         policies: list[tuple[str, str]] = []
         if role == "user":
-            from octop.infra.db.repos.user_roles import seeded_user_role_assignment
+            from octop.infra.users.roles import seeded_user_role_assignment
 
             assignment = seeded_user_role_assignment(svc.db)
             if assignment is not None:

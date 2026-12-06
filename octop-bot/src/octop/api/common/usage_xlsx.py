@@ -10,12 +10,14 @@ from __future__ import annotations
 
 from datetime import datetime
 from io import BytesIO
-from typing import Any
+from typing import TYPE_CHECKING, Any
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from octop.i18n import tr
-from octop.infra.db.repos.usage import UsageRow
 from octop.infra.utils.locale import Locale, normalize_locale
+
+if TYPE_CHECKING:
+    from octop.infra.db.repos.usage import UsageRow
 
 # Match Token Usage dashboard IO colors.
 _COLOR_INPUT = "4F6EF7"

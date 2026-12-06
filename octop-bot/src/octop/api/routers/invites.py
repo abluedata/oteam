@@ -99,10 +99,9 @@ async def create_invite(
     role_name: str | None = None
     role_id: str | None = None
     if body.role is not None:
-        from octop.api.routers.users import _assert_can_assign
-        from octop.infra.db.repos.user_roles import UserRoleRepo
+        from octop.infra.users.roles import assert_can_assign_permissions
 
-        role = UserRoleRepo(server.services.db).get(body.role)
+        role = server.services.user_role_repo.get(body.role)
         if role is None:
             raise OctopError(ErrorCode.NOT_FOUND, "role not found")
         if role.is_admin and not actor.is_admin:
@@ -111,7 +110,7 @@ async def create_invite(
                 "only an administrator can invite the administrator role",
             )
         if not role.is_admin:
-            _assert_can_assign(actor, list(role.permissions))
+            assert_can_assign_permissions(actor, list(role.permissions))
         role_name = role.user_role_name
         role_id = role.user_role_id
     row = _service(server).create(
@@ -123,7 +122,7 @@ async def create_invite(
         role=role_id,
         user_group_id=body.user_group_id,
     )
-    from octop.infra.db.repos.invites import invite_status_payload
+    from octop.infra.users.invites import invite_status_payload
 
     return _with_url(invite_status_payload(row), base_url=_public_base(request))
 

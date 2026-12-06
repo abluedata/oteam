@@ -7,7 +7,7 @@ from datetime import datetime
 
 from octop.infra.db.pool import DatabasePool
 from octop.infra.db.repos._base import UNSET, DbRow, bool_int, map_rows, now_ts, optional_updates
-from octop.infra.users.groups import RESOURCE_EXPERT, group_visibility_sql
+from octop.infra.db.visibility import RESOURCE_EXPERT, group_visibility_sql
 
 
 def _unix_ts(value: object) -> int:

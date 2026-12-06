@@ -167,50 +167,6 @@ module = "tests.*"
 disallow_untyped_defs = false
 
 [[tool.mypy.overrides]]
-module = "octop.api.routers.auth"
-disallow_untyped_defs = false
-
-[[tool.mypy.overrides]]
-module = "octop.api.routers.health"
-disallow_untyped_defs = false
-
-[[tool.mypy.overrides]]
-module = "octop.api.routers.setup"
-disallow_untyped_defs = false
-
-[[tool.mypy.overrides]]
-module = "octop.api.routers.users"
-disallow_untyped_defs = false
-
-[[tool.mypy.overrides]]
-module = "octop.api.routers.agents"
-disallow_untyped_defs = false
-
-[[tool.mypy.overrides]]
-module = "octop.api.routers.providers"
-disallow_untyped_defs = false
-
-[[tool.mypy.overrides]]
-module = "octop.api.routers.chat"
-disallow_untyped_defs = false
-
-[[tool.mypy.overrides]]
-module = "octop.api.routers.channels"
-disallow_untyped_defs = false
-
-[[tool.mypy.overrides]]
-module = "octop.api.routers.cron"
-disallow_untyped_defs = false
-
-[[tool.mypy.overrides]]
-module = "octop.api.routers.admin"
-disallow_untyped_defs = false
-
-[[tool.mypy.overrides]]
-module = "octop.api.app"
-disallow_untyped_defs = false
-
-[[tool.mypy.overrides]]
 module = "octop.infra.utils.posix_compat"
 disable_error_code = ["attr-defined"]
 

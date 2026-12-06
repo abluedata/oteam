@@ -98,11 +98,7 @@ def cancel_acp_thread(thread_id: str) -> None:
                 _abort_pending_permission(client)
             key = _cleanup_key(svc, tid, runner)
             existing = _CLEANUP_TASKS.get(key)
-            if (
-                loop is not None
-                and not loop.is_closed()
-                and (existing is None or existing.done())
-            ):
+            if loop is not None and not loop.is_closed() and (existing is None or existing.done()):
                 task = loop.create_task(_reset_busy_session(svc, tid, runner))
                 _CLEANUP_TASKS[key] = task
 

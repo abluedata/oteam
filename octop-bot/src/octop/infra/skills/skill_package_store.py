@@ -14,7 +14,12 @@ except ImportError:  # pragma: no cover - optional PostgreSQL driver
     pg_errors = None  # type: ignore[assignment]
 
 from octop.infra.db.file_store import SKILL_PACKAGE_FILES, open_postgres_files
-from octop.infra.db.repos.skill_packages import SkillPackageRepo, SkillPackageRow
+from octop.infra.db.repos.skill_packages import (
+    SkillPackageRepo,
+)
+from octop.infra.db.repos.skill_packages import (
+    SkillPackageRow as SkillPackageRow,
+)
 from octop.infra.errors import ErrorCode, OctopError
 from octop.infra.skills.blob_mirror import SkillPackageBlobMirror
 from octop.infra.skills.presentation import apply_skill_presentation

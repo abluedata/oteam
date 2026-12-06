@@ -1,0 +1,246 @@
+"""Enforceable architecture boundary and dependency hygiene tests (AGENTS.md §5 & §8)."""
+
+from __future__ import annotations
+
+import ast
+import tomllib
+from collections import defaultdict
+from pathlib import Path
+
+REPO_ROOT = Path(__file__).resolve().parents[2]
+SRC_OCTOP = REPO_ROOT / "src" / "octop"
+PYPROJECT = REPO_ROOT / "pyproject.toml"
+
+_LEGACY_TOP_LEVEL_PREFIXES = (
+    "octop.agents",
+    "octop.channels",
+    "octop.db",
+    "octop.users",
+    "octop.utils",
+    "octop.errors",
+    "octop.server",
+    "octop.shared",
+)
+
+_SKIP_TREE_PARTS = frozenset({"dashboard", "library", "bundled"})
+
+
+def _iter_python_modules() -> list[tuple[str, Path]]:
+    out: list[tuple[str, Path]] = []
+    for p in sorted(SRC_OCTOP.rglob("*.py")):
+        if any(part in _SKIP_TREE_PARTS for part in p.parts):
+            continue
+        rel = p.relative_to(REPO_ROOT / "src").with_suffix("")
+        parts = list(rel.parts)
+        if parts[-1] == "__init__":
+            parts = parts[:-1]
+        out.append((".".join(parts), p))
+    return out
+
+
+def _collect_imports(
+    modules: list[tuple[str, Path]],
+) -> tuple[dict[str, set[str]], list[tuple[str, str, int, str, bool, bool]]]:
+    """Return ``(top_level_graph, detailed_edges)`` across ``src/octop``."""
+    known = {mod for mod, _ in modules}
+
+    def resolve_target(raw: str) -> str | None:
+        if not raw or not raw.startswith("octop"):
+            return None
+        parts = raw.split(".")
+        for idx in range(len(parts), 0, -1):
+            cand = ".".join(parts[:idx])
+            if cand in known:
+                return cand
+        return None
+
+    top_graph: dict[str, set[str]] = defaultdict(set)
+    edges: list[tuple[str, str, int, str, bool, bool]] = []
+
+    def walk(
+        node: ast.AST,
+        cur_mod: str,
+        cur_rel: str,
+        cur_path: Path,
+        *,
+        in_tc: bool = False,
+        in_fn: bool = False,
+    ) -> None:
+        for child in ast.iter_child_nodes(node):
+            if isinstance(child, ast.If):
+                is_tc = "TYPE_CHECKING" in ast.unparse(child.test)
+                walk(child, cur_mod, cur_rel, cur_path, in_tc=in_tc or is_tc, in_fn=in_fn)
+            elif isinstance(child, (ast.FunctionDef, ast.AsyncFunctionDef)):
+                walk(child, cur_mod, cur_rel, cur_path, in_tc=in_tc, in_fn=True)
+            elif isinstance(child, ast.Import):
+                for alias in child.names:
+                    tgt = resolve_target(alias.name)
+                    edges.append((cur_mod, cur_rel, child.lineno, tgt or alias.name, in_tc, in_fn))
+                    if tgt and tgt != cur_mod and not in_tc and not in_fn:
+                        top_graph[cur_mod].add(tgt)
+            elif isinstance(child, ast.ImportFrom):
+                base = child.module or ""
+                if child.level > 0:
+                    cur = cur_mod.split(".")
+                    if cur_path.name != "__init__.py":
+                        cur = cur[:-1]
+                    up = child.level - 1
+                    if up > 0:
+                        cur = cur[:-up]
+                    base = ".".join(cur + ([base] if base else []))
+                for alias in child.names:
+                    raw = f"{base}.{alias.name}" if base else alias.name
+                    tgt = resolve_target(raw) or resolve_target(base)
+                    edges.append((cur_mod, cur_rel, child.lineno, tgt or raw, in_tc, in_fn))
+                    if tgt and tgt != cur_mod and not in_tc and not in_fn:
+                        top_graph[cur_mod].add(tgt)
+            else:
+                walk(child, cur_mod, cur_rel, cur_path, in_tc=in_tc, in_fn=in_fn)
+
+    for mod, py_path in modules:
+        rel_str = py_path.relative_to(REPO_ROOT).as_posix()
+        tree = ast.parse(py_path.read_text(encoding="utf-8"), filename=str(py_path))
+        walk(tree, mod, rel_str, py_path)
+
+    return top_graph, edges
+
+
+def test_module_layer_boundaries_and_hard_bans() -> None:
+    """Enforce AGENTS.md §5 & §8 module dependency directions across all runtime imports."""
+    modules = _iter_python_modules()
+    _, edges = _collect_imports(modules)
+    violations: list[str] = []
+
+    for mod, rel_str, lineno, target, in_tc, _in_fn in edges:
+        if any(target == p or target.startswith(p + ".") for p in _LEGACY_TOP_LEVEL_PREFIXES):
+            violations.append(
+                f"{rel_str}:{lineno} imports removed legacy namespace {target!r}; "
+                "use octop.infra.* instead (AGENTS.md §8)."
+            )
+        if in_tc or not (target == "octop" or target.startswith("octop.")):
+            continue
+        if target == mod:
+            continue
+
+        if mod == "octop.config" and target.startswith(
+            ("octop.infra", "octop.api", "octop.cli", "octop.launch")
+        ):
+            violations.append(
+                f"{rel_str}:{lineno}: octop.config must stay free of upper-layer imports ({target})."
+            )
+        elif mod.startswith("octop.infra"):
+            if target.startswith(("octop.api", "octop.cli")) or target == "octop.launch":
+                violations.append(
+                    f"{rel_str}:{lineno}: infra/ must never import transport layer {target} (AGENTS.md §5)."
+                )
+            if mod.startswith("octop.infra.utils") and not target.startswith(
+                ("octop.infra.utils", "octop.config")
+            ):
+                violations.append(
+                    f"{rel_str}:{lineno}: infra/utils/ leaf module must not import domain module {target}."
+                )
+            if mod.startswith("octop.infra.db.repos") and not target.startswith(
+                ("octop.infra.db", "octop.infra.utils", "octop.infra.errors", "octop.config")
+            ):
+                violations.append(
+                    f"{rel_str}:{lineno}: infra/db/repos/ must contain SQL/repo code only and "
+                    f"must not import domain package {target}; move shared specs/SQL helpers to "
+                    "octop.infra.db or octop.infra.utils."
+                )
+        elif mod.startswith("octop.api"):
+            if target.startswith("octop.cli") or target == "octop.launch":
+                violations.append(
+                    f"{rel_str}:{lineno}: api/ must not import cli/ or launch.py ({target})."
+                )
+            if target.startswith("octop.infra.db.repos"):
+                violations.append(
+                    f"{rel_str}:{lineno}: api/ must not import infra/db/repos/* at runtime ({target}); "
+                    "access repositories via server.services.*_repo or infra domain services."
+                )
+        elif mod.startswith("octop.cli") and target.startswith("octop.api"):
+            violations.append(
+                f"{rel_str}:{lineno}: cli/ must not import api/ ({target}); wire via launch.py or infra/."
+            )
+
+    assert not violations, "Architecture layer violations detected:\n" + "\n".join(violations)
+
+
+def test_no_runtime_circular_dependencies() -> None:
+    """Ensure top-level module imports across src/octop form a strict DAG (zero SCC cycles)."""
+    modules = _iter_python_modules()
+    top_graph, _ = _collect_imports(modules)
+    known = sorted(mod for mod, _ in modules)
+
+    idx_counter = 0
+    stack: list[str] = []
+    on_stack: set[str] = set()
+    index: dict[str, int] = {}
+    lowlink: dict[str, int] = {}
+    cycles: list[list[str]] = []
+
+    def strongconnect(v: str) -> None:
+        nonlocal idx_counter
+        index[v] = idx_counter
+        lowlink[v] = idx_counter
+        idx_counter += 1
+        stack.append(v)
+        on_stack.add(v)
+        for w in sorted(top_graph.get(v, ())):
+            if w not in index:
+                strongconnect(w)
+                lowlink[v] = min(lowlink[v], lowlink[w])
+            elif w in on_stack:
+                lowlink[v] = min(lowlink[v], index[w])
+        if lowlink[v] == index[v]:
+            scc: list[str] = []
+            while True:
+                w = stack.pop()
+                on_stack.remove(w)
+                scc.append(w)
+                if w == v:
+                    break
+            if len(scc) > 1:
+                cycles.append(sorted(scc))
+
+    for mod in known:
+        if mod not in index:
+            strongconnect(mod)
+
+    assert not cycles, f"Top-level circular dependencies detected in src/octop: {cycles}"
+
+
+def test_launch_is_sole_infra_server_and_api_app_composer() -> None:
+    """AGENTS.md §5: Only launch.py may import both infra.server and api.app in the same module."""
+    modules = _iter_python_modules()
+    _, edges = _collect_imports(modules)
+    by_mod: dict[str, set[str]] = defaultdict(set)
+    for mod, _rel, _line, target, in_tc, _in_fn in edges:
+        if not in_tc:
+            by_mod[mod].add(target)
+
+    offenders = [
+        mod
+        for mod, targets in sorted(by_mod.items())
+        if mod != "octop.launch" and "octop.infra.server" in targets and "octop.api.app" in targets
+    ]
+    assert not offenders, (
+        f"Only octop.launch may compose octop.infra.server and octop.api.app; found: {offenders}"
+    )
+
+
+def test_mypy_strict_has_no_untyped_defs_exemptions_for_octop() -> None:
+    """Ensure pyproject.toml never re-introduces disallow_untyped_defs=false on src/octop."""
+    data = tomllib.loads(PYPROJECT.read_text(encoding="utf-8"))
+    overrides = data.get("tool", {}).get("mypy", {}).get("overrides", [])
+    exemptions: list[str] = []
+    for entry in overrides:
+        if entry.get("disallow_untyped_defs") is False:
+            mods = entry.get("module", [])
+            if isinstance(mods, str):
+                mods = [mods]
+            for m in mods:
+                if m == "octop" or m.startswith("octop."):
+                    exemptions.append(m)
+    assert not exemptions, (
+        f"disallow_untyped_defs = false is forbidden for octop modules in pyproject.toml: {exemptions}"
+    )

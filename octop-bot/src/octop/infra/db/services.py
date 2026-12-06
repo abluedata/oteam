@@ -45,6 +45,7 @@ from octop.infra.db.repos.user_group_members import UserGroupMemberRepo
 from octop.infra.db.repos.user_groups import UserGroupRepo
 from octop.infra.db.repos.user_policies import UserPolicyRepo
 from octop.infra.db.repos.user_recovery_codes import UserRecoveryCodeRepo
+from octop.infra.db.repos.user_roles import UserRoleRepo
 from octop.infra.db.repos.user_totp import UserTotpRepo
 from octop.infra.db.repos.user_webauthn import UserWebauthnRepo
 from octop.infra.db.repos.users import UserRepo
@@ -86,6 +87,7 @@ class RepoBundle:
     sso_repo: SsoRepo
     user_group_repo: UserGroupRepo
     user_group_member_repo: UserGroupMemberRepo
+    user_role_repo: UserRoleRepo
     resource_group_grant_repo: ResourceGroupGrantRepo
     user_totp_repo: UserTotpRepo
     user_webauthn_repo: UserWebauthnRepo
@@ -129,6 +131,7 @@ class RepoBundle:
             sso_repo=SsoRepo(db),
             user_group_repo=UserGroupRepo(db),
             user_group_member_repo=UserGroupMemberRepo(db),
+            user_role_repo=UserRoleRepo(db),
             resource_group_grant_repo=ResourceGroupGrantRepo(db),
             user_totp_repo=UserTotpRepo(db),
             user_webauthn_repo=UserWebauthnRepo(db),
@@ -222,6 +225,14 @@ class SharedServices:
         return self.repos.bridge_connection_repo
 
     @property
+    def bot_avatar_photo_repo(self) -> BotAvatarPhotoRepo:
+        return self.repos.bot_avatar_photo_repo
+
+    @property
+    def bot_group_repo(self) -> BotGroupRepo:
+        return self.repos.bot_group_repo
+
+    @property
     def connector_repo(self) -> ConnectorRepo:
         return self.repos.connector_repo
 
@@ -252,6 +263,22 @@ class SharedServices:
     @property
     def sso_repo(self) -> SsoRepo:
         return self.repos.sso_repo
+
+    @property
+    def user_group_repo(self) -> UserGroupRepo:
+        return self.repos.user_group_repo
+
+    @property
+    def user_group_member_repo(self) -> UserGroupMemberRepo:
+        return self.repos.user_group_member_repo
+
+    @property
+    def user_role_repo(self) -> UserRoleRepo:
+        return self.repos.user_role_repo
+
+    @property
+    def resource_group_grant_repo(self) -> ResourceGroupGrantRepo:
+        return self.repos.resource_group_grant_repo
 
     @property
     def user_totp_repo(self) -> UserTotpRepo:

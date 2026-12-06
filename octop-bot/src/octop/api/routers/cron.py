@@ -10,9 +10,9 @@ from pydantic import BaseModel, Field
 from octop.api.common.agent import assert_agent_access, require_agent_row, user_owns_agent
 from octop.api.deps import current_user, get_server
 from octop.infra.agents.experts.catalog import resolve_agent_display_task_examples
-from octop.infra.cron.task_type import normalize_cron_task, require_cron_name
 from octop.infra.cron.trigger import build_trigger
 from octop.infra.errors import ErrorCode, OctopError
+from octop.infra.utils.cron_task_type import normalize_cron_task, require_cron_name
 from octop.infra.utils.ulid import new_cron_id
 
 router = APIRouter()
@@ -200,7 +200,7 @@ async def patch_cron(
 ) -> dict[str, Any]:
     """Update trigger, prompt, session binding, or enabled flag."""
     from octop.api.common.validators import validate_chat_mcp_servers  # noqa: PLC0415
-    from octop.infra.db.repos._base import UNSET  # noqa: PLC0415
+    from octop.infra.cron.manager import UNSET  # noqa: PLC0415
 
     agent_row = require_agent_row(agent_id, user=user, as_user=None, server=server)
     mgr = _get_cron_manager(server)

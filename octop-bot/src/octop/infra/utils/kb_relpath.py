@@ -1,4 +1,4 @@
-"""Relative paths for knowledge-base folders and documents."""
+"""Relative paths for knowledge-base folders and documents (pure string helper)."""
 
 from __future__ import annotations
 

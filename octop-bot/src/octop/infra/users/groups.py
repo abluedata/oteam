@@ -9,31 +9,43 @@ from __future__ import annotations
 from collections.abc import Callable, Sequence
 from typing import Any, TypeVar
 
-from octop.infra.errors import ErrorCode, OctopError
-
-RESOURCE_SKILL_PACKAGE = "skill_package"
-RESOURCE_KNOWLEDGE_BASE = "knowledge_base"
-RESOURCE_CONNECTOR = "connector"
-CONNECTOR_FEATURE_KEY = "feature"
-RESOURCE_MODEL = "model"
-RESOURCE_STORAGE_BACKEND = "storage_backend"
-STORAGE_FEATURE_KEY = "feature"  # legacy feature-wide key; prefer backend name
-RESOURCE_PLUGIN = "plugin"
-RESOURCE_BRIDGE = "bridge"
-RESOURCE_EXPERT = "expert"
-
-RESOURCE_TYPES = frozenset(
-    {
-        RESOURCE_SKILL_PACKAGE,
-        RESOURCE_KNOWLEDGE_BASE,
-        RESOURCE_CONNECTOR,
-        RESOURCE_MODEL,
-        RESOURCE_STORAGE_BACKEND,
-        RESOURCE_PLUGIN,
-        RESOURCE_BRIDGE,
-        RESOURCE_EXPERT,
-    }
+from octop.infra.db.visibility import (
+    CONNECTOR_FEATURE_KEY as CONNECTOR_FEATURE_KEY,
 )
+from octop.infra.db.visibility import (
+    RESOURCE_BRIDGE as RESOURCE_BRIDGE,
+)
+from octop.infra.db.visibility import (
+    RESOURCE_CONNECTOR as RESOURCE_CONNECTOR,
+)
+from octop.infra.db.visibility import (
+    RESOURCE_EXPERT as RESOURCE_EXPERT,
+)
+from octop.infra.db.visibility import (
+    RESOURCE_KNOWLEDGE_BASE as RESOURCE_KNOWLEDGE_BASE,
+)
+from octop.infra.db.visibility import (
+    RESOURCE_MODEL as RESOURCE_MODEL,
+)
+from octop.infra.db.visibility import (
+    RESOURCE_PLUGIN as RESOURCE_PLUGIN,
+)
+from octop.infra.db.visibility import (
+    RESOURCE_SKILL_PACKAGE as RESOURCE_SKILL_PACKAGE,
+)
+from octop.infra.db.visibility import (
+    RESOURCE_STORAGE_BACKEND as RESOURCE_STORAGE_BACKEND,
+)
+from octop.infra.db.visibility import (
+    RESOURCE_TYPES as RESOURCE_TYPES,
+)
+from octop.infra.db.visibility import (
+    STORAGE_FEATURE_KEY as STORAGE_FEATURE_KEY,
+)
+from octop.infra.db.visibility import (
+    group_visibility_sql as group_visibility_sql,
+)
+from octop.infra.errors import ErrorCode, OctopError
 
 VISIBILITY_ALL = "all"
 VISIBILITY_GROUPS = "groups"
@@ -66,28 +78,6 @@ def model_ref_allowed(
         resource_type=RESOURCE_MODEL,
         resource_key=ref,
         is_owner=False,
-    )
-
-
-def group_visibility_sql(resource_type: str, key_expr: str) -> str:
-    """SQL fragment: no grants, or the bound user belongs to a granted group.
-
-    ``resource_type`` and ``key_expr`` are fixed by the caller, not request data.
-    The user id placeholder is ``?``.
-    """
-    if resource_type not in RESOURCE_TYPES:
-        raise ValueError(f"unknown resource type {resource_type!r}")
-    return (
-        "NOT EXISTS ("
-        " SELECT 1 FROM resource_group_grant g"
-        f" WHERE g.resource_type = '{resource_type}' AND g.resource_key = {key_expr}"
-        ") OR EXISTS ("
-        " SELECT 1 FROM resource_group_grant g"
-        " JOIN user_group_member m ON m.user_group_id = g.user_group_id"
-        " JOIN user_group ug ON ug.user_group_id = g.user_group_id AND ug.enabled = 1"
-        f" WHERE g.resource_type = '{resource_type}' AND g.resource_key = {key_expr}"
-        " AND m.user_id = ?"
-        ")"
     )
 
 

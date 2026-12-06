@@ -54,7 +54,6 @@ from octop.infra.backup.system_archive import (
     restore_system_backup,
 )
 from octop.infra.db.pool import DatabasePool
-from octop.infra.db.repos.audit import ACTOR_ADMIN
 from octop.infra.errors import ErrorCode, OctopError
 from octop.infra.utils.paths import PathLayout
 
@@ -519,12 +518,20 @@ async def restore_backup_file(
             owner_user_id=int(user.id),
         )
         await _rehydrate_runtime_after_restore(server)
-    server.services.audit_repo.write(
-        actor=getattr(user, "username", None) or ACTOR_ADMIN,
-        action="backup.restore",
-        target=safe,
-        payload=str(result),
-    )
+    actor_username = getattr(user, "username", None)
+    if actor_username:
+        server.services.audit_repo.user_event(
+            actor_username,
+            action="backup.restore",
+            target=safe,
+            payload=str(result),
+        )
+    else:
+        server.services.audit_repo.admin_event(
+            action="backup.restore",
+            target=safe,
+            payload=str(result),
+        )
     return {"ok": True, "name": safe, **result}
 
 

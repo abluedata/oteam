@@ -7,14 +7,14 @@ from dataclasses import dataclass
 
 from octop.infra.db.pool import DatabasePool
 from octop.infra.db.repos._base import DbRow, bool_int, map_rows, now_ts, partial_updates
-from octop.infra.knowledge.relpath import (
+from octop.infra.db.visibility import RESOURCE_KNOWLEDGE_BASE, group_visibility_sql
+from octop.infra.utils.kb_relpath import (
     ancestor_dirs,
     normalize_kb_path,
     path_basename,
     path_is_direct_child,
     path_parent,
 )
-from octop.infra.users.groups import RESOURCE_KNOWLEDGE_BASE, group_visibility_sql
 from octop.infra.utils.ulid import new_short_id, new_ulid
 
 _DIR_CONTENT_TYPE = "application/x-directory"

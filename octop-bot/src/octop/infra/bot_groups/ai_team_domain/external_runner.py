@@ -307,6 +307,7 @@ async def run_external_agent_stage(
     timeout_s: float = _STAGE_TIMEOUT_S,
 ) -> ExternalStageResult:
     """Execute one AI Team pipeline stage in *cwd* via the configured external ACP runner."""
+
     def _is_cancelled() -> bool:
         return cancel_event is not None and cancel_event.is_set()
 
@@ -388,9 +389,7 @@ async def run_external_agent_stage(
                     if mode_id and hasattr(conn, "set_session_mode"):
                         with contextlib.suppress(Exception):
                             await conn.set_session_mode(session_id=session_id, mode_id=mode_id)
-                    effective_prompt = (
-                        f"{_READONLY_STAGE_NOTE}\n\n{prompt}" if readonly else prompt
-                    )
+                    effective_prompt = f"{_READONLY_STAGE_NOTE}\n\n{prompt}" if readonly else prompt
                     await conn.prompt(
                         session_id=session_id,
                         prompt=[TextContentBlock(type="text", text=effective_prompt)],

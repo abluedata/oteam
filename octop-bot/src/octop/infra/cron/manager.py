@@ -31,6 +31,7 @@ from octop.infra.cron.trigger import (
     one_shot_disposition,
 )
 from octop.infra.db.lease import LEASE_SECONDS, RECONCILE_SECONDS, RENEW_SECONDS
+from octop.infra.db.repos._base import UNSET as UNSET
 from octop.infra.db.repos.audit import ACTOR_SYSTEM
 from octop.infra.errors import ErrorCode, OctopError
 from octop.infra.gateway.threads import ThreadRegistry
@@ -42,8 +43,7 @@ if TYPE_CHECKING:
     from octop.infra.db.services import RepoBundle
     from octop.infra.gateway.gateway import Gateway
 
-from octop.infra.cron.task_type import normalize_cron_task, require_cron_name
-from octop.infra.db.repos._base import UNSET
+from octop.infra.utils.cron_task_type import normalize_cron_task, require_cron_name
 
 logger = logging.getLogger(__name__)
 

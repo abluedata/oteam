@@ -8,7 +8,7 @@ from collections.abc import Mapping
 from pathlib import Path
 from typing import Any
 
-from octop.infra.desktop import shell_owned_env_key
+from octop.infra.utils.desktop_shell import shell_owned_env_key
 
 _KEY_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
 _PROTECTED_EXACT = frozenset(

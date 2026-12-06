@@ -272,7 +272,7 @@ class UserManager:
             display_name = _claim_display_name(claims)
 
             if row is None:
-                from octop.infra.db.repos.user_roles import seeded_user_role_assignment
+                from octop.infra.users.roles import seeded_user_role_assignment
 
                 assignment = seeded_user_role_assignment(self._services.db)
                 sso_role_id = assignment[0] if assignment else Role.USER

@@ -12,7 +12,13 @@ from dataclasses import dataclass, field
 from typing import Any
 
 from octop.infra.db.repos._base import now_ts
-from octop.infra.db.repos.invites import InviteRepo, InviteRow, invite_status_payload
+from octop.infra.db.repos.invites import (
+    InviteRepo,
+    InviteRow,
+)
+from octop.infra.db.repos.invites import (
+    invite_status_payload as invite_status_payload,
+)
 from octop.infra.db.services import SharedServices
 from octop.infra.errors import ErrorCode, OctopError
 from octop.infra.users.identity import Role, User

@@ -11,8 +11,8 @@ from uuid import uuid4
 import httpx
 from octop_harness.config import HarnessAgentConfig, ModelConfig, ProviderConfig
 
-from octop.infra.desktop import bot_desktop_enabled
 from octop.infra.errors import ErrorCode, OctopError
+from octop.infra.utils.desktop_shell import bot_desktop_enabled
 
 if TYPE_CHECKING:
     from octop.infra.db.services import SharedServices

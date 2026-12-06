@@ -22,7 +22,6 @@ from octop.api.routers.update_store import (
     get_task,
     update_task,
 )
-from octop.infra.desktop import desktop_shell_enabled
 from octop.infra.errors import ErrorCode, OctopError
 from octop.infra.server import OctopServer
 from octop.infra.setup.self_update import (
@@ -43,6 +42,7 @@ from octop.infra.setup.service import (
     is_service_installed,
     restart_service,
 )
+from octop.infra.utils.desktop_shell import desktop_shell_enabled
 from octop.infra.utils.locale import DEFAULT_LOCALE, resolve_locale, resolve_request_locale
 
 logger = logging.getLogger(__name__)

@@ -196,19 +196,9 @@ def _resolve_role_template(
     server: Any, role_id: str
 ) -> tuple[str, str, list[str], list[tuple[str, str]]]:
     """Return ``(role_id, role_name, permissions, policies)`` for a template id."""
-    from octop.infra.db.repos.user_roles import UserRoleRepo
-    from octop.infra.users.permissions import PERMISSIONS
+    from octop.infra.users.roles import resolve_role_template
 
-    cleaned = (role_id or "").strip()
-    if not cleaned:
-        raise OctopError(ErrorCode.FORBIDDEN, "role is required", status=400)
-    role = UserRoleRepo(server.services.db).get(cleaned)
-    if role is None:
-        raise OctopError(ErrorCode.NOT_FOUND, "role not found")
-    if role.is_admin:
-        return role.user_role_id, role.user_role_name, [], []
-    permissions = [key for key in role.permissions if key in PERMISSIONS]
-    return role.user_role_id, role.user_role_name, permissions, list(role.policies)
+    return resolve_role_template(server.services.user_role_repo, role_id)
 
 
 def _policy_kwargs_replace_from_pairs(pairs: list[tuple[str, str]]) -> dict[str, Any]:
@@ -264,16 +254,9 @@ def _policy_kwargs_from_body(body: UserCreateBody | UserPatchBody) -> dict[str, 
 
 def _assert_can_assign(actor: User, permissions: list[str]) -> None:
     """Non-admin actors may only grant permissions they themselves hold."""
-    if actor.is_admin:
-        return
-    held = set(expand_permission_grants(list(actor.permissions or [])))
-    missing = sorted(set(expand_permission_grants(permissions)) - held)
-    if missing:
-        raise OctopError(
-            ErrorCode.FORBIDDEN,
-            "cannot grant permissions you do not hold",
-            details={"missing": missing},
-        )
+    from octop.infra.users.roles import assert_can_assign_permissions
+
+    assert_can_assign_permissions(actor, permissions)
 
 
 def _can_manage_users(row: Any) -> bool:

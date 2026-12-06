@@ -11,13 +11,13 @@ from pydantic import BeforeValidator, Field
 
 from octop.infra.cron.manager import CronCreateSpec
 from octop.infra.cron.session_target import thread_target_key
-from octop.infra.cron.task_type import (
+from octop.infra.gateway.threads import ThreadRegistry
+from octop.infra.utils.cron_task_type import (
     CRON_NAME_MAX_LEN,
     CRON_SCRIPT_MAX_LEN,
     normalize_cron_task,
     require_cron_name,
 )
-from octop.infra.gateway.threads import ThreadRegistry
 from octop.infra.utils.ulid import new_cron_id
 
 if TYPE_CHECKING:

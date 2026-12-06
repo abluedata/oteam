@@ -14,11 +14,11 @@ from pydantic import BaseModel, Field
 from octop.api.deps import get_server, require_database, resolve_user_from_token, sign_token
 from octop.infra.agents.providers.presets import load_provider_presets
 from octop.infra.agents.providers.probe import make_probe_provider_row, probe_provider_row
-from octop.infra.desktop import desktop_shell_enabled
 from octop.infra.errors import ErrorCode, OctopError
 from octop.infra.setup import password_file as _wizard
 from octop.infra.setup.wizard_tokens import RateLimited
 from octop.infra.users.identity import Role
+from octop.infra.utils.desktop_shell import desktop_shell_enabled
 from octop.infra.utils.locale import normalize_locale, resolve_request_locale
 
 logger = logging.getLogger(__name__)
@@ -235,7 +235,7 @@ async def _bootstrap_default_agent(
         SETUP_DEFAULT_AGENT_ID,
         bootstrap_first_expert,
     )
-    from octop.infra.desktop import bot_desktop_enabled  # noqa: PLC0415
+    from octop.infra.utils.desktop_shell import bot_desktop_enabled  # noqa: PLC0415
 
     if server.app_runtime is None:
         raise OctopError(ErrorCode.INTERNAL_ERROR, "app_runtime not ready")
@@ -470,9 +470,9 @@ async def initial_admin(
     locale = normalize_locale(body.locale or resolve_request_locale(request))
     assert server.user_manager is not None
     assert server.services is not None
-    from octop.infra.db.repos.user_roles import ADMIN_USER_ROLE_ID, UserRoleRepo
+    from octop.infra.users.roles import ADMIN_USER_ROLE_ID
 
-    admin_role = UserRoleRepo(server.services.db).get(ADMIN_USER_ROLE_ID)
+    admin_role = server.services.user_role_repo.get(ADMIN_USER_ROLE_ID)
     user = await server.user_manager.create(
         username=body.username,
         password=_resolve_admin_password(server, body.password),

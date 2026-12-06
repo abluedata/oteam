@@ -10,7 +10,6 @@ from pydantic import BaseModel, Field
 
 from octop.api.deps import current_user, get_server, require_any_permission, require_permission
 from octop.i18n.domains.tools import hitl_tool_catalog
-from octop.infra.db.repos.audit import ACTOR_ADMIN
 from octop.infra.errors import ErrorCode, OctopError
 from octop.infra.users.identity import User
 from octop.infra.users.permissions import user_has_permission
@@ -100,8 +99,7 @@ async def put_security_policy(
     if body.tool_guard is not None:
         payload["tool_guard"] = {**current.get("tool_guard", {}), **body.tool_guard}
     policy = server.app_runtime.agent_registry.save_security(payload)
-    server.services.audit_repo.write(
-        actor=ACTOR_ADMIN,
+    server.services.audit_repo.admin_event(
         action="security.policy.update",
         target="global",
     )
@@ -192,8 +190,7 @@ async def put_tool_guard_rules_raw(
     if errors:
         raise HTTPException(status_code=400, detail={"errors": errors})
     registry.reload_octop_harnesss()
-    server.services.audit_repo.write(
-        actor=ACTOR_ADMIN,
+    server.services.audit_repo.admin_event(
         action="security.tool_guard_rules.update",
         target=store.display_path(),
         payload=f"rules={count}",
@@ -210,8 +207,7 @@ async def post_tool_guard_rules_reset(
     registry = server.app_runtime.agent_registry
     content = store.reset_to_bundled()
     registry.reload_octop_harnesss()
-    server.services.audit_repo.write(
-        actor=ACTOR_ADMIN,
+    server.services.audit_repo.admin_event(
         action="security.tool_guard_rules.reset",
         target=store.display_path(),
     )

@@ -7,13 +7,6 @@ import uuid
 from dataclasses import dataclass
 from typing import Any
 
-from octop.infra.cron.task_type import (
-    DEFAULT_CRON_TASK_TYPE,
-    CronTaskType,
-    default_cron_name,
-    normalize_cron_task_type,
-    require_cron_task_type,
-)
 from octop.infra.db.lease import cell, opt_int, unix_now_sql
 from octop.infra.db.pool import DatabasePool
 from octop.infra.db.repos._base import (
@@ -23,6 +16,13 @@ from octop.infra.db.repos._base import (
     map_rows,
     now_ts,
     partial_updates,
+)
+from octop.infra.utils.cron_task_type import (
+    DEFAULT_CRON_TASK_TYPE,
+    CronTaskType,
+    default_cron_name,
+    normalize_cron_task_type,
+    require_cron_task_type,
 )
 
 __all__ = [

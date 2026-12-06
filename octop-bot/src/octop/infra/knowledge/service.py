@@ -28,7 +28,7 @@ from octop.infra.knowledge.ocr import (
 )
 from octop.infra.knowledge.parse import parse_document
 from octop.infra.knowledge.plane import open_knowledge_index, postgres_database
-from octop.infra.knowledge.relpath import normalize_kb_path, path_basename, path_parent
+from octop.infra.utils.kb_relpath import normalize_kb_path, path_basename, path_parent
 
 logger = logging.getLogger(__name__)
 

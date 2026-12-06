@@ -8,7 +8,7 @@ from typing import Any
 
 from octop.infra.db.pool import DatabasePool
 from octop.infra.db.repos._base import DbRow, bool_int, map_rows, now_ts
-from octop.infra.users.groups import RESOURCE_CONNECTOR, group_visibility_sql
+from octop.infra.db.visibility import RESOURCE_CONNECTOR, group_visibility_sql
 
 
 @dataclass(frozen=True)
@@ -50,6 +50,15 @@ class ConnectorRow:
     @property
     def has_credentials(self) -> bool:
         return bool(self.credential_blob)
+
+    def parse_config(self) -> dict[str, object]:
+        if not self.config_json:
+            return {}
+        try:
+            data = json.loads(self.config_json)
+            return data if isinstance(data, dict) else {}
+        except Exception:
+            return {}
 
 
 def _coerce_credential_blob(blob: Any) -> bytes | None:
@@ -312,10 +321,4 @@ class ConnectorRepo:
 
     @staticmethod
     def parse_config_json(row: ConnectorRow) -> dict[str, object]:
-        if not row.config_json:
-            return {}
-        try:
-            data = json.loads(row.config_json)
-            return data if isinstance(data, dict) else {}
-        except Exception:
-            return {}
+        return row.parse_config()

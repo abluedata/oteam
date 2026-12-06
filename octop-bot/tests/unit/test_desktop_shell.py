@@ -10,7 +10,7 @@ from typing import Any
 import pytest
 from fastapi import BackgroundTasks, Request
 
-from octop.infra.desktop import (
+from octop.infra.utils.desktop_shell import (
     SHELL_OWNED_ENV_KEYS,
     desktop_shell_enabled,
     shell_owned_env_key,

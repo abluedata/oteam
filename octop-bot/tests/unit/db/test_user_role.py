@@ -77,8 +77,8 @@ def test_role_repo_roundtrip(tmp_path: Path) -> None:
 
 def test_cli_and_seed_follow_preset_user_role(tmp_path: Path) -> None:
     from octop.cli.support.offline_ops import create_user_offline
-    from octop.infra.db.repos.user_roles import seeded_user_role_assignment
     from octop.infra.users.permissions import BASELINE_PERMISSIONS
+    from octop.infra.users.roles import seeded_user_role_assignment
 
     home = tmp_path / "home"
     created = create_user_offline(
