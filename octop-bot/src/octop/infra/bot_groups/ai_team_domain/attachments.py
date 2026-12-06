@@ -13,6 +13,8 @@ from typing import Any
 from octop.infra.knowledge.parse import _docx_body_text, _html_text
 from octop.infra.utils.locale import Locale, normalize_locale
 
+from .common import AiTeamInputError
+
 MAX_TASK_ATTACHMENT_CHARS = 50_000
 MAX_OOXML_UNCOMPRESSED_BYTES = 40 * 1024 * 1024
 MAX_OOXML_ENTRIES = 2_000
@@ -42,7 +44,7 @@ def _check_ooxml_bounds(data: bytes, safe_name: str, locale: Locale) -> None:
         with zipfile.ZipFile(io.BytesIO(data)) as archive:
             infos = archive.infolist()
             if len(infos) > MAX_OOXML_ENTRIES:
-                raise ValueError(
+                raise AiTeamInputError(
                     _msg(
                         locale,
                         f"文件「{safe_name}」内部结构条目过多，请拆分后再上传",
@@ -51,7 +53,7 @@ def _check_ooxml_bounds(data: bytes, safe_name: str, locale: Locale) -> None:
                 )
             total_uncompressed = sum(max(0, info.file_size) for info in infos)
             if total_uncompressed > MAX_OOXML_UNCOMPRESSED_BYTES:
-                raise ValueError(
+                raise AiTeamInputError(
                     _msg(
                         locale,
                         f"文件「{safe_name}」展开体积过大，请精简后再上传",
@@ -59,7 +61,7 @@ def _check_ooxml_bounds(data: bytes, safe_name: str, locale: Locale) -> None:
                     )
                 )
     except zipfile.BadZipFile as exc:
-        raise ValueError(
+        raise AiTeamInputError(
             _msg(
                 locale,
                 f"解析文件「{safe_name}」失败：文档文件已损坏或格式不匹配",
@@ -236,7 +238,7 @@ def extract_task_attachment_text(
     default_name = "task-input.txt" if loc == "en" else "任务输入资料.txt"
     safe_name = Path(filename or default_name).name.strip() or default_name
     if not data:
-        raise ValueError(
+        raise AiTeamInputError(
             _msg(
                 loc,
                 f"文件「{safe_name}」内容为空",
@@ -297,7 +299,7 @@ def extract_task_attachment_text(
                 data, max_bytes=max(MAX_TEXT_DECODE_BYTES, max_chars * 4)
             )
         else:
-            raise ValueError(
+            raise AiTeamInputError(
                 _msg(
                     loc,
                     f"暂不支持解析「{safe_name}」，请上传 PDF、Word、Excel、PPTX、Markdown、TXT、CSV 或 JSON 等文档",
@@ -307,7 +309,7 @@ def extract_task_attachment_text(
     except ValueError:
         raise
     except Exception as exc:
-        raise ValueError(
+        raise AiTeamInputError(
             _msg(
                 loc,
                 f"解析文件「{safe_name}」失败：{exc}",
@@ -317,7 +319,7 @@ def extract_task_attachment_text(
 
     cleaned = text.replace("\r\n", "\n").replace("\r", "\n").strip()
     if not cleaned:
-        raise ValueError(
+        raise AiTeamInputError(
             _msg(
                 loc,
                 f"未能从「{safe_name}」提取到文本内容（若是纯图片扫描件，请补充文字说明）",

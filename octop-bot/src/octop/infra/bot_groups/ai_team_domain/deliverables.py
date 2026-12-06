@@ -12,7 +12,15 @@ from typing import Any
 from octop.infra.db.pool import DatabasePool
 from octop.infra.errors import ErrorCode, OctopError
 
-from .common import _insert_group_message, _json_object, _now, _sha256, _task_row
+from .common import (
+    AiTeamInputError,
+    _insert_group_message,
+    _json_object,
+    _now,
+    _person_name,
+    _sha256,
+    _task_row,
+)
 from .events import spawn_execution_timer, task_event_hub
 from .isolation import _assert_group_team_access
 
@@ -98,9 +106,9 @@ def create_deliverable_version(
         if caller_user_id is not None:
             _assert_group_team_access(db, caller_user_id, group)
             if group["conflict_json"]:
-                raise ValueError("请先解决任务中的意见冲突")
+                raise AiTeamInputError("请先解决任务中的意见冲突")
         if group["pipeline_stage"] in ("exec_countdown", "executing_actions", "exec_stopped"):
-            raise ValueError("请先结束当前执行流程")
+            raise AiTeamInputError("请先结束当前执行流程")
         active = conn.execute(
             "SELECT request_id, lease_token FROM bot_group_turns "
             "WHERE group_id = ? AND finished = 0 AND lease_until > ?",
@@ -108,7 +116,7 @@ def create_deliverable_version(
         ).fetchone()
         if lease is not None:
             if active is None or (active["request_id"], active["lease_token"]) != lease:
-                raise ValueError("当前流水线已失去执行权限")
+                raise AiTeamInputError("当前流水线已失去执行权限")
         elif active is not None:
             raise OctopError(ErrorCode.THREAD_TURN_ACTIVE, "请等待任务流水线执行结束")
         previous = int(group["current_version"])
@@ -173,39 +181,9 @@ def create_deliverable_version(
     }
 
 
-async def reject_deliverable_version_async(
-    db: DatabasePool,
-    *,
-    caller_user_id: int,
-    group_id: str,
-    version: int,
-    comment: str,
-    runtime: Any | None = None,
-    caller_user: Any | None = None,
-) -> dict[str, Any]:
-    from .pipeline import _submit_task_feedback
-
-    return await _submit_task_feedback(
-        db,
-        caller_user_id=caller_user_id,
-        group_id=group_id,
-        comment=comment,
-        version=version,
-        runtime=runtime,
-        caller_user=caller_user,
-    )
-
-
 def _assert_approver(group: Any, user_id: int) -> None:
     if int(group["approver_user_id"] or group["user_id"]) != user_id:
         raise OctopError(ErrorCode.FORBIDDEN, "仅任务验收人可以执行此操作")
-
-
-def _person_name(conn: Any, user_id: int) -> str:
-    user = conn.execute(
-        "SELECT display_name, username FROM users WHERE id = ?", (user_id,)
-    ).fetchone()
-    return str(user["display_name"] or user["username"]) if user else f"成员-{user_id}"
 
 
 def _store_execution(
@@ -246,11 +224,11 @@ async def approve_deliverable_version_async(
         _assert_approver(group, caller_user_id)
         _assert_group_team_access(db, caller_user_id, group)
         if int(group["current_version"]) != version or version < 1:
-            raise ValueError(f"必须验收最新交付物版本 v{group['current_version']}")
+            raise AiTeamInputError(f"必须验收最新交付物版本 v{group['current_version']}")
         if group["pipeline_stage"] != "awaiting_human" or group["archived_at"] is not None:
-            raise ValueError("当前任务未处于待验收状态")
+            raise AiTeamInputError("当前任务未处于待验收状态")
         if group["conflict_json"]:
-            raise ValueError("请先解决任务中的意见冲突")
+            raise AiTeamInputError("请先解决任务中的意见冲突")
         blocked = conn.execute(
             """
             SELECT user_id FROM task_collaborators WHERE group_id = ? AND status <> 'confirmed'
@@ -261,7 +239,7 @@ async def approve_deliverable_version_async(
         ).fetchall()
         if blocked:
             names = "、".join(_person_name(conn, int(row["user_id"])) for row in blocked)
-            raise ValueError(f"请等待以下成员确认或回复：{names}")
+            raise AiTeamInputError(f"请等待以下成员确认或回复：{names}")
         latest = conn.execute(
             "SELECT * FROM deliverable_versions WHERE group_id = ? AND version = ?",
             (group_id, version),
@@ -270,7 +248,7 @@ async def approve_deliverable_version_async(
             raise OctopError.localized(ErrorCode.NOT_FOUND)
         plan = build_execution_plan(group, latest)
         if plan["has_high_risk"] and not confirmed_high_risk:
-            raise ValueError("包含高风险不可撤回动作，请先勾选确认影响范围")
+            raise AiTeamInputError("包含高风险不可撤回动作，请先勾选确认影响范围")
         seconds = math.ceil(_EXEC_COUNTDOWN_SECONDS)
         execution = {
             **plan,
@@ -385,7 +363,7 @@ async def change_task_execution(
             _assert_approver(group, caller_user_id)
         execution = _json_object(group["execution_json"])
         if group["pipeline_stage"] != expected or not execution:
-            raise ValueError("当前执行状态不支持此操作")
+            raise AiTeamInputError("当前执行状态不支持此操作")
         execution["run_token"] += 1
         execution["countdown_left"] = 0
         updated: dict[str, Any] | None = execution

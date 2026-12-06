@@ -15,14 +15,20 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from typing import Any, Literal
 
-from octop.infra.crypto.fernet import PURPOSE_SETTINGS, open_text, seal_text
 from octop.infra.crypto.sealed_repos import SealedProviderRepo
 from octop.infra.db.pool import DatabasePool
 from octop.infra.db.repos.providers import ProviderRepo
 from octop.infra.db.repos.secrets import SecretRepo
+from octop.infra.db.repos.settings import SettingsRepo
 from octop.infra.db.repos.usage import UsageRepo
 
-from .common import DEFAULT_PIPELINE_ROLES, LLM_CONFIG_KEY, _now
+from .common import (
+    DEFAULT_PIPELINE_ROLES,
+    LLM_CONFIG_KEY,
+    _now,
+    open_setting_secret,
+    seal_setting_secret,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -38,29 +44,9 @@ class LLMCallResult:
     error: str | None = None
 
 
-def _seal_api_key(db: DatabasePool, plain_key: str) -> str:
-    if not plain_key:
-        return ""
-    try:
-        sealed = seal_text(SecretRepo(db), PURPOSE_SETTINGS, plain_key)
-        return sealed or ""
-    except Exception:
-        return plain_key
-
-
-def _open_api_key(db: DatabasePool, stored_key: str) -> str:
-    if not stored_key:
-        return ""
-    try:
-        opened = open_text(SecretRepo(db), PURPOSE_SETTINGS, stored_key)
-        return str(opened or "")
-    except Exception:
-        return stored_key
-
-
 def get_llm_config(db: DatabasePool, *, mask_key: bool = False) -> dict[str, Any]:
-    with db.connect() as conn:
-        row = conn.execute("SELECT value FROM settings WHERE key = ?", (LLM_CONFIG_KEY,)).fetchone()
+    settings_repo = SettingsRepo(db)
+    raw_value = settings_repo.get(LLM_CONFIG_KEY)
     cfg: dict[str, Any] = {
         "provider_name": "DeepSeek / OpenAI 兼容",
         "base_url": "https://api.deepseek.com/v1",
@@ -68,15 +54,15 @@ def get_llm_config(db: DatabasePool, *, mask_key: bool = False) -> dict[str, Any
         "model": "deepseek-chat",
         "enabled": False,
     }
-    if row and row["value"]:
+    if raw_value:
         try:
-            loaded = json.loads(str(row["value"]))
+            loaded = json.loads(str(raw_value))
             if isinstance(loaded, dict):
                 cfg.update(loaded)
         except Exception:
             pass
     raw_stored = str(cfg.get("api_key") or "").strip()
-    plain_key = _open_api_key(db, raw_stored) if raw_stored else ""
+    plain_key = open_setting_secret(db, raw_stored) if raw_stored else ""
     has_key = bool(plain_key.strip())
     cfg["api_key"] = plain_key
     cfg["has_api_key"] = has_key
@@ -88,10 +74,8 @@ def get_llm_config(db: DatabasePool, *, mask_key: bool = False) -> dict[str, Any
             get_execution_engine,
             quick_external_agent_snapshot,
         )
-        from octop.infra.db.repos.settings import SettingsRepo
         from octop.infra.db.repos.users import UserRepo
 
-        settings_repo = SettingsRepo(db)
         user_repo = UserRepo(db)
         engine = get_execution_engine(settings_repo)
         if engine.is_external:
@@ -145,7 +129,7 @@ def save_llm_config(
         if api_key is not None and api_key.strip()
         else str(existing.get("api_key") or "")
     )
-    sealed_key = _seal_api_key(db, final_key) if final_key else ""
+    sealed_key = seal_setting_secret(db, final_key) if final_key else ""
     payload = {
         "provider_name": provider_name.strip() or "OpenAI 兼容模型",
         "base_url": base_url.strip().rstrip("/") or "https://api.deepseek.com/v1",
@@ -153,14 +137,7 @@ def save_llm_config(
         "model": model.strip() or "deepseek-chat",
         "enabled": bool(enabled) and bool(final_key),
     }
-    with db.transaction() as conn:
-        conn.execute(
-            """
-            INSERT INTO settings(key, value) VALUES (?, ?)
-            ON CONFLICT(key) DO UPDATE SET value = excluded.value
-            """,
-            (LLM_CONFIG_KEY, json.dumps(payload, ensure_ascii=False)),
-        )
+    SettingsRepo(db).set(LLM_CONFIG_KEY, json.dumps(payload, ensure_ascii=False))
     return get_llm_config(db, mask_key=True)
 
 

@@ -12,9 +12,7 @@ from pathlib import Path
 from typing import Any, Literal
 from urllib.parse import urlsplit
 
-from octop.infra.crypto.fernet import PURPOSE_SETTINGS, open_text, seal_text
 from octop.infra.db.pool import DatabasePool
-from octop.infra.db.repos.secrets import SecretRepo
 from octop.infra.errors import ErrorCode, OctopError
 from octop.infra.git.binary import GitBinary, resolve_git_binary
 from octop.infra.utils.host_dirs import (
@@ -23,9 +21,16 @@ from octop.infra.utils.host_dirs import (
     probe_host_root_dir,
     running_in_container,
 )
+from octop.infra.utils.paths import PathLayout
 from octop.infra.utils.ulid import new_ulid
 
-from .common import _json_object, _now
+from .common import (
+    AiTeamInputError,
+    _json_object,
+    _now,
+    open_setting_secret,
+    seal_setting_secret,
+)
 from .isolation import _resolve_active_team_id, _team_scope
 
 CodeSourceType = Literal["git", "local_dir", "server_dir"]
@@ -66,40 +71,17 @@ _INVALID_BRANCH_RE = re.compile(r"[\s~^:?*\[\]\\]|\.\.|@\{|//")
 _FORBIDDEN_GIT_PREFIXES = ("-", "file:", "ext::", "fd::", "javascript:", "ftp:", "gopher:")
 
 
-def _seal_credential(db: DatabasePool, plain: str) -> str:
-    cleaned = plain.strip()
-    if not cleaned:
-        return ""
-    try:
-        sealed = seal_text(SecretRepo(db), PURPOSE_SETTINGS, cleaned)
-    except Exception as exc:
-        raise ValueError("凭据加密存储失败，请检查服务端密钥配置") from exc
-    if not sealed or sealed == cleaned:
-        raise ValueError("凭据加密存储失败，请检查服务端密钥配置")
-    return sealed
-
-
-def _open_credential(db: DatabasePool, stored: str) -> str:
-    cleaned = (stored or "").strip()
-    if not cleaned:
-        return ""
-    try:
-        return str(open_text(SecretRepo(db), PURPOSE_SETTINGS, cleaned) or "")
-    except Exception:
-        return cleaned
-
-
 def normalize_and_validate_subdirectory(raw: str | None) -> str:
     text = (raw or "").strip().replace("\\", "/").strip("/")
     if not text or text == ".":
         return ""
     if len(text) > 240:
-        raise ValueError("子目录路径不能超过 240 个字符")
+        raise AiTeamInputError("子目录路径不能超过 240 个字符")
     if text.startswith("-") or ":" in text or any(ord(ch) < 32 or ord(ch) == 127 for ch in text):
-        raise ValueError("子目录路径包含非法字符")
+        raise AiTeamInputError("子目录路径包含非法字符")
     parts = [part for part in text.split("/") if part not in ("", ".")]
     if any(part == ".." for part in parts):
-        raise ValueError("子目录路径不能包含上级目录跳转（..）")
+        raise AiTeamInputError("子目录路径不能包含上级目录跳转（..）")
     return "/".join(parts)
 
 
@@ -108,7 +90,7 @@ def normalize_and_validate_branch(raw: str | None) -> str:
     if not text:
         return ""
     if len(text) > 160:
-        raise ValueError("分支名不能超过 160 个字符")
+        raise AiTeamInputError("分支名不能超过 160 个字符")
     if (
         text.startswith("-")
         or text.startswith("/")
@@ -118,28 +100,30 @@ def normalize_and_validate_branch(raw: str | None) -> str:
         or _INVALID_BRANCH_RE.search(text)
         or any(ord(ch) < 32 or ord(ch) == 127 for ch in text)
     ):
-        raise ValueError("分支名称格式不合法")
+        raise AiTeamInputError("分支名称格式不合法")
     return text
 
 
 def normalize_and_validate_git_url(raw: str) -> str:
     text = (raw or "").strip()
     if not text:
-        raise ValueError("请填写 Git 仓库地址")
+        raise AiTeamInputError("请填写 Git 仓库地址")
     if len(text) > 500:
-        raise ValueError("Git 仓库地址不能超过 500 个字符")
+        raise AiTeamInputError("Git 仓库地址不能超过 500 个字符")
     if any(ch.isspace() or ord(ch) < 32 or ord(ch) == 127 for ch in text):
-        raise ValueError("Git 仓库地址不能包含空格或控制字符")
+        raise AiTeamInputError("Git 仓库地址不能包含空格或控制字符")
     lower = text.lower()
     if any(lower.startswith(prefix) for prefix in _FORBIDDEN_GIT_PREFIXES):
-        raise ValueError("不支持该仓库地址协议，请使用 HTTPS 或 SSH Git 地址")
+        raise AiTeamInputError("不支持该仓库地址协议，请使用 HTTPS 或 SSH Git 地址")
 
     if lower.startswith(("https://", "http://")):
         parsed = urlsplit(text)
         if not parsed.hostname or not parsed.path.strip("/"):
-            raise ValueError("请输入完整的 Git 仓库地址，例如 https://github.com/org/repo.git")
+            raise AiTeamInputError(
+                "请输入完整的 Git 仓库地址，例如 https://github.com/org/repo.git"
+            )
         if parsed.username is not None or parsed.password is not None:
-            raise ValueError(
+            raise AiTeamInputError(
                 "仓库地址中不要直接写入账号、密码或访问令牌，请在下方「访问凭据」中单独填写"
             )
         return text
@@ -147,18 +131,18 @@ def normalize_and_validate_git_url(raw: str) -> str:
     if lower.startswith("ssh://"):
         parsed = urlsplit(text)
         if not parsed.hostname or not parsed.path.strip("/"):
-            raise ValueError("请输入完整的 SSH 仓库地址")
+            raise AiTeamInputError("请输入完整的 SSH 仓库地址")
         if parsed.password is not None:
-            raise ValueError("SSH 地址中不要直接写入密码")
+            raise AiTeamInputError("SSH 地址中不要直接写入密码")
         return text
 
     scp = _SCP_SSH_RE.match(text)
     if scp is not None:
         if ".." in scp.group("path"):
-            raise ValueError("SSH 仓库路径不合法")
+            raise AiTeamInputError("SSH 仓库路径不合法")
         return text
 
-    raise ValueError(
+    raise AiTeamInputError(
         "请输入有效的 Git 仓库地址（支持 https://、http://、ssh:// 或 git@host:org/repo.git）"
     )
 
@@ -263,7 +247,7 @@ def _validate_directory_access(
         )
     cleaned = (raw_path or "").strip()
     if not cleaned:
-        raise ValueError("请选择项目代码目录")
+        raise AiTeamInputError("请选择项目代码目录")
     try:
         resolved = assert_safe_host_path(
             cleaned,
@@ -271,7 +255,7 @@ def _validate_directory_access(
             restrict_to_root=allowed_root,
         )
     except ValueError as exc:
-        raise ValueError(f"目录路径不可用：{exc}") from exc
+        raise AiTeamInputError(f"目录路径不可用：{exc}") from exc
     probe = probe_host_root_dir(
         str(resolved),
         restrict_to_home=False,
@@ -286,15 +270,15 @@ def _validate_directory_access(
             "not_allowed": "该系统目录受安全保护，不能作为项目代码目录",
             "outside_root": "所选目录超出了管理员允许的工作目录范围",
         }
-        raise ValueError(msg_map.get(code, str(probe.get("detail") or "目录不可用")))
+        raise AiTeamInputError(msg_map.get(code, str(probe.get("detail") or "目录不可用")))
 
     normalized = host_path_text(resolved)
     if subdirectory:
         sub_target = (resolved / subdirectory).resolve()
         if not sub_target.is_relative_to(resolved):
-            raise ValueError("子目录路径超出项目根目录范围")
+            raise AiTeamInputError("子目录路径超出项目根目录范围")
         if not sub_target.is_dir():
-            raise ValueError(f"子目录「{subdirectory}」不存在")
+            raise AiTeamInputError(f"子目录「{subdirectory}」不存在")
     return resolved, normalized
 
 
@@ -385,7 +369,7 @@ def create_code_source(
     allowed_root: str | None = None,
 ) -> dict[str, Any]:
     if source_type not in _VALID_SOURCE_TYPES:
-        raise ValueError("不支持的代码来源类型")
+        raise AiTeamInputError("不支持的代码来源类型")
     sub = normalize_and_validate_subdirectory(subdirectory)
     branch = normalize_and_validate_branch(default_branch)
     if source_type == "git":
@@ -403,7 +387,7 @@ def create_code_source(
     resolved_team = _resolve_active_team_id(db, caller_user_id, team_id=team_id)
     cleaned_cred = (credential or "").strip() if source_type == "git" else ""
     auth_kind = "token" if cleaned_cred else "none"
-    cred_enc = _seal_credential(db, cleaned_cred) if cleaned_cred else ""
+    cred_enc = seal_setting_secret(db, cleaned_cred, strict=True) if cleaned_cred else ""
     now = _now()
     sid = f"code_{new_ulid().lower()}"
 
@@ -511,7 +495,7 @@ def update_code_source(
             cred_enc = ""
             auth_kind = "none"
         elif credential is not None and credential.strip():
-            cred_enc = _seal_credential(db, credential.strip())
+            cred_enc = seal_setting_secret(db, credential.strip(), strict=True)
             auth_kind = "token"
 
     with db.transaction() as conn:
@@ -634,10 +618,10 @@ async def probe_code_source_async(
         if not subdirectory:
             subdirectory = str(row["subdirectory"] or "")
         if not token and source_type == "git":
-            token = _open_credential(db, str(row["credential_enc"] or ""))
+            token = open_setting_secret(db, str(row["credential_enc"] or ""))
 
     if source_type not in _VALID_SOURCE_TYPES:
-        raise ValueError("不支持的代码来源类型")
+        raise AiTeamInputError("不支持的代码来源类型")
     sub = normalize_and_validate_subdirectory(subdirectory)
 
     if source_type == "git":
@@ -991,13 +975,12 @@ async def refresh_task_code_snapshot_async(
             updated["sync_message"] = "当前环境未安装 Git，未能拉取仓库快照"
         else:
             token = (
-                _open_credential(db, str(source_row["credential_enc"] or ""))
+                open_setting_secret(db, str(source_row["credential_enc"] or ""))
                 if source_row is not None
                 else ""
             )
-            base_home = octop_home or Path(os.environ.get("OCTOP_HOME") or (Path.home() / ".octop"))
             safe_gid = re.sub(r"[^A-Za-z0-9._-]", "_", group_id)
-            cache_dir = base_home / "ai-team-repos" / safe_gid
+            cache_dir = PathLayout.resolve(octop_home).ai_team_repos_dir / safe_gid
             env = _git_env_for_remote(location, token)
             try:
                 cache_dir.parent.mkdir(parents=True, exist_ok=True)

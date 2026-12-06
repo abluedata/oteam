@@ -710,18 +710,6 @@ def load_config(path: Path) -> OctopConfig:
             )
         )
 
-    capabilities = _parse_capabilities_section(raw.get("capabilities"))
-    if v := os.environ.get("OCTOP_ENABLE_MOBILE"):
-        forced = _coerce_bool("OCTOP_ENABLE_MOBILE", v, capabilities.mobile.enabled)
-        capabilities = CapabilitiesConfig(
-            mobile=MobileCapabilities(
-                enabled=forced,
-                backend=capabilities.mobile.backend,
-                probed_at=capabilities.mobile.probed_at,
-                reason=capabilities.mobile.reason,
-            )
-        )
-
     backup = _parse_backup_section(raw.get("backup"))
     if v := os.environ.get("OCTOP_BACKUP_AUTO_ENABLED"):
         backup = replace(
@@ -830,3 +818,23 @@ def load_config(path: Path) -> OctopConfig:
         ),
         public_base_url=public_base_url,
     )
+
+
+def resolve_server_zoneinfo(config_path: Path | None = None) -> ZoneInfo:
+    """Resolve configured server timezone without mutating or creating config.json."""
+    tz_name = (
+        os.environ.get("OCTOP_DEFAULT_TIMEZONE", "").strip()
+        or os.environ.get("OCTOP_CRON_TIMEZONE", "").strip()
+    )
+    if not tz_name and config_path is not None and config_path.is_file():
+        try:
+            raw = json.loads(config_path.read_text(encoding="utf-8"))
+            if isinstance(raw, dict):
+                tz_name = str(raw.get("default_timezone") or raw.get("cron_timezone") or "").strip()
+        except Exception:
+            tz_name = ""
+    tz_name = tz_name or "Asia/Shanghai"
+    try:
+        return ZoneInfo(tz_name)
+    except ZoneInfoNotFoundError:
+        return ZoneInfo("UTC")

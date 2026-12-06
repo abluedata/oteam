@@ -4,8 +4,9 @@ from __future__ import annotations
 
 import io
 import json
+import time
 
-from octop.infra.bot_groups import ai_team
+from octop.infra.bot_groups import ai_team_domain as ai_team
 from octop.infra.bot_groups.ai_team_domain import deliverables
 from tests.support.auth import auth_header, create_agent, create_user, resolve_user_id
 
@@ -130,7 +131,7 @@ async def test_ai_team_fusion_full_http_lifecycle(env_with_provider, monkeypatch
     assert priv_id not in role_map
 
     # 5. Native BotChat LangChain wire message (role='human', msg_pk projected) -> Tier-2 requirement
-    ts = ai_team._now()
+    ts = int(time.time())
     with db.transaction() as conn:
         conn.execute(
             """

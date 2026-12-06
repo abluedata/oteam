@@ -24,10 +24,19 @@ from .code_sources import (
     refresh_task_code_snapshot_async,
     touch_code_source_used,
 )
-from .common import _append_group_msg, _insert_group_message, _json_object, _now, _task_row
+from .common import (
+    AiTeamInputError,
+    _clean_title,
+    _insert_group_message,
+    _json_object,
+    _now,
+    _task_row,
+    _user_display_name,
+)
 from .deliverables import create_deliverable_version
 from .events import (
     PipelineRunHandle,
+    _append_group_msg,
     acquire_task_lease_in_conn,
     cancel_running_pipeline,
     register_pipeline_run,
@@ -43,7 +52,6 @@ from .isolation import (
     _parse_pipeline_roles,
     _resolve_active_team_id,
     _resolve_pipeline_roles,
-    _user_display_name,
     list_demo_users,
 )
 from .llm import call_llm_chat_async
@@ -64,12 +72,6 @@ logger = logging.getLogger(__name__)
 _DRAFT_STAGES = {"planning", "executing", "checking"}
 _EXEC_STAGES = {"exec_countdown", "executing_actions", "exec_stopped"}
 _HUMAN_REQUEST_BLOCK = re.compile(r"<human_requests>(.*?)</human_requests>", re.S)
-
-
-def _clean_title(text: str, fallback: str = "新任务") -> str:
-    cleaned = re.sub(r"^[\s#>*\-\d.、]+", "", text.strip())
-    cleaned = re.sub(r"^(?:请帮我|请|帮我)(?:撰写|编写|生成|整理)?\s*", "", cleaned)
-    return (re.split(r"[\n。！？；]", cleaned, maxsplit=1)[0].strip() or fallback)[:22]
 
 
 def _topic_keywords(text: str) -> set[str]:
@@ -111,9 +113,9 @@ def _prepare_pipeline(
 ) -> tuple[str, str]:
     group_id = str(group["group_id"])
     if group["archived_at"] is not None:
-        raise ValueError("已归档任务请先恢复归档")
+        raise AiTeamInputError("已归档任务请先恢复归档")
     if group["pipeline_stage"] in _EXEC_STAGES:
-        raise ValueError("请先结束当前执行流程")
+        raise AiTeamInputError("请先结束当前执行流程")
     lease = acquire_task_lease_in_conn(
         conn,
         db.dialect,
@@ -978,6 +980,27 @@ async def create_task_and_run_pipeline_async(
     return bundle
 
 
+async def reject_deliverable_version_async(
+    db: DatabasePool,
+    *,
+    caller_user_id: int,
+    group_id: str,
+    version: int,
+    comment: str,
+    runtime: Any | None = None,
+    caller_user: Any | None = None,
+) -> dict[str, Any]:
+    return await _submit_task_feedback(
+        db,
+        caller_user_id=caller_user_id,
+        group_id=group_id,
+        comment=comment,
+        version=version,
+        runtime=runtime,
+        caller_user=caller_user,
+    )
+
+
 async def _submit_task_feedback(
     db: DatabasePool,
     *,
@@ -996,7 +1019,7 @@ async def _submit_task_feedback(
     if attachment_content:
         text = f"{text}\n\n附件《{attachment_name or '补充资料'}》\n{attachment_content}".strip()
     if not text:
-        raise ValueError("请填写任务意见或补充资料")
+        raise AiTeamInputError("请填写任务意见或补充资料")
     name = _user_display_name(db, caller_user_id)
     conflict = None
     lease = None
@@ -1006,11 +1029,11 @@ async def _submit_task_feedback(
         stage = str(group["pipeline_stage"])
         current = int(group["current_version"])
         if group["archived_at"] is not None or stage in _EXEC_STAGES:
-            raise ValueError("请恢复归档或结束当前执行流程后再提交意见")
+            raise AiTeamInputError("请恢复归档或结束当前执行流程后再提交意见")
         if version is not None and (version != current or current < 1):
-            raise ValueError(f"请对最新交付物版本 v{current} 提交意见")
+            raise AiTeamInputError(f"请对最新交付物版本 v{current} 提交意见")
         if group["conflict_json"]:
-            raise ValueError("请先解决任务中的意见冲突")
+            raise AiTeamInputError("请先解决任务中的意见冲突")
         latest = conn.execute(
             "SELECT content_md FROM deliverable_versions WHERE group_id = ? AND version = ?",
             (group_id, current),
@@ -1122,9 +1145,9 @@ async def pause_task_pipeline_async(
         group = _task_row(conn, db, group_id, lock=True)
         _assert_group_team_access(db, caller_user_id, group)
         if group["archived_at"] is not None:
-            raise ValueError("已归档任务无法暂停")
+            raise AiTeamInputError("已归档任务无法暂停")
         if str(group["pipeline_stage"]) not in _DRAFT_STAGES:
-            raise ValueError("当前任务未在运行中，无需暂停")
+            raise AiTeamInputError("当前任务未在运行中，无需暂停")
         conn.execute(
             "UPDATE bot_group_turns SET finished = 1, lease_until = 0 "
             "WHERE group_id = ? AND finished = 0 AND request_id LIKE 'ai-team:%'",
@@ -1163,11 +1186,11 @@ async def resume_paused_task_async(
         group = _task_row(conn, db, group_id, lock=True)
         _assert_group_team_access(db, caller_user_id, group)
         if group["archived_at"] is not None:
-            raise ValueError("已归档任务请先恢复归档")
+            raise AiTeamInputError("已归档任务请先恢复归档")
         if str(group["pipeline_stage"]) != "paused":
-            raise ValueError("仅已暂停的任务可以继续")
+            raise AiTeamInputError("仅已暂停的任务可以继续")
         if group["conflict_json"]:
-            raise ValueError("请先解决任务中的意见冲突")
+            raise AiTeamInputError("请先解决任务中的意见冲突")
         note, reviewer = _latest_pipeline_input(conn, group_id)
         lease = _prepare_pipeline(conn, db, group, note=note, reviewer_id=reviewer)
         _insert_group_message(
@@ -1208,9 +1231,9 @@ async def retry_failed_task_async(
         if caller_user_id not in (group["creator_user_id"], group["approver_user_id"]):
             raise OctopError(ErrorCode.FORBIDDEN, "仅创建人或验收人可以重试任务")
         if group["pipeline_stage"] != "error":
-            raise ValueError("仅失败任务可以重试")
+            raise AiTeamInputError("仅失败任务可以重试")
         if group["conflict_json"]:
-            raise ValueError("请先解决任务中的意见冲突")
+            raise AiTeamInputError("请先解决任务中的意见冲突")
         note, reviewer = _latest_pipeline_input(conn, group_id)
         lease = _prepare_pipeline(conn, db, group, note=note, reviewer_id=reviewer)
     _launch_pipeline(
@@ -1354,9 +1377,9 @@ async def bind_task_code_source_async(
         team_id = _assert_group_team_access(db, caller_user_id, task)
         stage = str(task["pipeline_stage"] or "")
         if task["archived_at"] is not None or stage in _EXEC_STAGES:
-            raise ValueError("请先恢复归档或结束当前执行流程后再调整代码项目")
+            raise AiTeamInputError("请先恢复归档或结束当前执行流程后再调整代码项目")
         if stage == "approved":
-            raise ValueError("已完成任务不可再修改关联代码项目")
+            raise AiTeamInputError("已完成任务不可再修改关联代码项目")
         allowed_users = {
             int(task["user_id"]),
             int(task["creator_user_id"] or task["user_id"]),

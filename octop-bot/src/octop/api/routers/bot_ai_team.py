@@ -81,7 +81,7 @@ from octop.infra.users.resource_policy import (
     effective_workspace_root_dir,
 )
 from octop.infra.utils.host_dirs import running_in_container
-from octop.infra.utils.locale import Locale, normalize_locale, resolve_request_locale
+from octop.infra.utils.locale import normalize_locale, resolve_request_locale
 
 router = APIRouter(prefix="/ai-team", tags=["octop-bot-ai-team"])
 
@@ -264,15 +264,6 @@ class DirectExperienceInput(BaseModel):
 class TeamMemberDutiesInput(BaseModel):
     role_title: str = Field(max_length=120)
     responsibility: str = Field(max_length=4000)
-
-
-class _AiTeamBadRequest(OctopError):
-    def localized_message(self, locale: str | Locale, **kwargs: object) -> str:
-        return self.message
-
-
-def _bad_request(exc: ValueError) -> OctopError:
-    return _AiTeamBadRequest(ErrorCode.SLASH_BAD_ARGS, str(exc), status=400)
 
 
 _ANY_AI_TEAM_PERM = require_any_permission("octop_bot", "octop_bot_exp")
@@ -555,15 +546,12 @@ async def parse_task_file(
         20 * 1024 * 1024,
     )
     data = await read_upload_capped(file, max_bytes=max_bytes or 20 * 1024 * 1024)
-    try:
-        return await asyncio.to_thread(
-            extract_task_attachment_text,
-            file.filename or "",
-            data,
-            locale=locale,
-        )
-    except ValueError as exc:
-        raise _bad_request(exc) from exc
+    return await asyncio.to_thread(
+        extract_task_attachment_text,
+        file.filename or "",
+        data,
+        locale=locale,
+    )
 
 
 @router.post("/tasks", summary="Create a new task and run its 1~N custom role pipeline")
@@ -572,27 +560,24 @@ async def create_task(
     user: User = Depends(require_permission("octop_bot")),
     server: Any = Depends(get_server),
 ) -> dict[str, Any]:
-    try:
-        return await create_task_and_run_pipeline_async(
-            server.services.db,
-            caller_user_id=user.id,
-            name=body.name,
-            project_id=body.project_id,
-            goal=body.goal,
-            input_doc_name=body.input_doc_name,
-            input_content=body.input_content,
-            acceptance_criteria=body.acceptance_criteria,
-            approver_user_id=body.approver_user_id,
-            team_id=body.team_id,
-            member_agent_ids=body.member_agent_ids,
-            code_source_id=body.code_source_id,
-            code_branch=body.code_branch,
-            code_subdirectory=body.code_subdirectory,
-            runtime=getattr(server, "app_runtime", None),
-            caller_user=user,
-        )
-    except ValueError as exc:
-        raise _bad_request(exc) from exc
+    return await create_task_and_run_pipeline_async(
+        server.services.db,
+        caller_user_id=user.id,
+        name=body.name,
+        project_id=body.project_id,
+        goal=body.goal,
+        input_doc_name=body.input_doc_name,
+        input_content=body.input_content,
+        acceptance_criteria=body.acceptance_criteria,
+        approver_user_id=body.approver_user_id,
+        team_id=body.team_id,
+        member_agent_ids=body.member_agent_ids,
+        code_source_id=body.code_source_id,
+        code_branch=body.code_branch,
+        code_subdirectory=body.code_subdirectory,
+        runtime=getattr(server, "app_runtime", None),
+        caller_user=user,
+    )
 
 
 @router.patch("/threads/{thread_id}/visibility", summary="Set a thread's public/private visibility")
@@ -602,17 +587,14 @@ def patch_thread_visibility(
     user: User = Depends(require_permission("chat")),
     server: Any = Depends(get_server),
 ) -> dict[str, Any]:
-    try:
-        return set_thread_visibility(
-            server.services.db,
-            caller_user_id=user.id,
-            thread_id=thread_id,
-            visibility=body.visibility,
-            project_id=body.project_id,
-            team_id=body.team_id,
-        )
-    except ValueError as exc:
-        raise _bad_request(exc) from exc
+    return set_thread_visibility(
+        server.services.db,
+        caller_user_id=user.id,
+        thread_id=thread_id,
+        visibility=body.visibility,
+        project_id=body.project_id,
+        team_id=body.team_id,
+    )
 
 
 @router.get("/public-threads", summary="List or search team-public work conversations (read-only)")
@@ -659,22 +641,18 @@ def create_requirement(
     user: User = Depends(require_permission("octop_bot_exp")),
     server: Any = Depends(get_server),
 ) -> dict[str, Any]:
-    name = getattr(user, "display_name", None) or user.username or "成员"
-    try:
-        return confirm_project_requirement(
-            server.services.db,
-            caller_user_id=user.id,
-            caller_name=name,
-            thread_id=body.thread_id,
-            msg_pk=body.msg_pk,
-            title=body.title,
-            statement=body.statement,
-            project_id=body.project_id,
-            req_id=body.req_id,
-            team_id=body.team_id,
-        )
-    except ValueError as exc:
-        raise _bad_request(exc) from exc
+    return confirm_project_requirement(
+        server.services.db,
+        caller_user_id=user.id,
+        caller_name=user.label or "成员",
+        thread_id=body.thread_id,
+        msg_pk=body.msg_pk,
+        title=body.title,
+        statement=body.statement,
+        project_id=body.project_id,
+        req_id=body.req_id,
+        team_id=body.team_id,
+    )
 
 
 @router.patch("/requirements/{req_id}", summary="Revise or revoke a confirmed project requirement")
@@ -684,18 +662,15 @@ def patch_requirement(
     user: User = Depends(require_permission("octop_bot_exp")),
     server: Any = Depends(get_server),
 ) -> dict[str, Any]:
-    try:
-        return update_or_revoke_requirement(
-            server.services.db,
-            caller_user_id=user.id,
-            req_id=req_id,
-            new_statement=body.statement,
-            title=body.title,
-            revoke=body.revoke,
-            enable=body.enable,
-        )
-    except ValueError as exc:
-        raise _bad_request(exc) from exc
+    return update_or_revoke_requirement(
+        server.services.db,
+        caller_user_id=user.id,
+        req_id=req_id,
+        new_statement=body.statement,
+        title=body.title,
+        revoke=body.revoke,
+        enable=body.enable,
+    )
 
 
 @router.patch("/groups/{group_id}", summary="Update a deliverable task's settings and custom roles")
@@ -724,19 +699,16 @@ async def send_task_message(
     user: User = Depends(require_permission("octop_bot")),
     server: Any = Depends(get_server),
 ) -> dict[str, Any]:
-    try:
-        return await post_task_message_async(
-            server.services.db,
-            caller_user_id=user.id,
-            group_id=group_id,
-            text=body.text,
-            attachment_name=body.attachment_name,
-            attachment_content=body.attachment_content,
-            runtime=getattr(server, "app_runtime", None),
-            caller_user=user,
-        )
-    except ValueError as exc:
-        raise _bad_request(exc) from exc
+    return await post_task_message_async(
+        server.services.db,
+        caller_user_id=user.id,
+        group_id=group_id,
+        text=body.text,
+        attachment_name=body.attachment_name,
+        attachment_content=body.attachment_content,
+        runtime=getattr(server, "app_runtime", None),
+        caller_user=user,
+    )
 
 
 @router.post(
@@ -788,16 +760,13 @@ async def approve_deliverable(
     user: User = Depends(require_permission("octop_bot")),
     server: Any = Depends(get_server),
 ) -> dict[str, Any]:
-    try:
-        return await approve_deliverable_version_async(
-            server.services.db,
-            caller_user_id=user.id,
-            group_id=group_id,
-            version=version,
-            confirmed_high_risk=bool(body and body.confirmed_high_risk),
-        )
-    except ValueError as exc:
-        raise _bad_request(exc) from exc
+    return await approve_deliverable_version_async(
+        server.services.db,
+        caller_user_id=user.id,
+        group_id=group_id,
+        version=version,
+        confirmed_high_risk=bool(body and body.confirmed_high_risk),
+    )
 
 
 @router.post(
@@ -811,18 +780,15 @@ async def reject_deliverable(
     user: User = Depends(require_permission("octop_bot")),
     server: Any = Depends(get_server),
 ) -> dict[str, Any]:
-    try:
-        return await reject_deliverable_version_async(
-            server.services.db,
-            caller_user_id=user.id,
-            group_id=group_id,
-            version=version,
-            comment=body.comment,
-            runtime=getattr(server, "app_runtime", None),
-            caller_user=user,
-        )
-    except ValueError as exc:
-        raise _bad_request(exc) from exc
+    return await reject_deliverable_version_async(
+        server.services.db,
+        caller_user_id=user.id,
+        group_id=group_id,
+        version=version,
+        comment=body.comment,
+        runtime=getattr(server, "app_runtime", None),
+        caller_user=user,
+    )
 
 
 @router.post(
@@ -834,11 +800,10 @@ def publish_team_experience(
     user: User = Depends(require_permission("octop_bot_exp")),
     server: Any = Depends(get_server),
 ) -> dict[str, Any]:
-    name = getattr(user, "display_name", None) or user.username or "成员"
     return publish_experience(
         server.services.db,
         caller_user_id=user.id,
-        caller_name=name,
+        caller_name=user.label or "成员",
         exp_id=exp_id,
         title=body.title,
         applicable_when=body.applicable_when,
@@ -868,14 +833,11 @@ async def pause_team_task(
     user: User = Depends(require_permission("octop_bot")),
     server: Any = Depends(get_server),
 ) -> dict[str, Any]:
-    try:
-        return await pause_task_pipeline_async(
-            server.services.db,
-            caller_user_id=user.id,
-            group_id=group_id,
-        )
-    except ValueError as exc:
-        raise _bad_request(exc) from exc
+    return await pause_task_pipeline_async(
+        server.services.db,
+        caller_user_id=user.id,
+        group_id=group_id,
+    )
 
 
 @router.post("/tasks/{group_id}/resume", summary="Resume a paused task pipeline")
@@ -884,16 +846,13 @@ async def resume_team_task(
     user: User = Depends(require_permission("octop_bot")),
     server: Any = Depends(get_server),
 ) -> dict[str, Any]:
-    try:
-        return await resume_paused_task_async(
-            server.services.db,
-            caller_user_id=user.id,
-            group_id=group_id,
-            runtime=getattr(server, "app_runtime", None),
-            caller_user=user,
-        )
-    except ValueError as exc:
-        raise _bad_request(exc) from exc
+    return await resume_paused_task_async(
+        server.services.db,
+        caller_user_id=user.id,
+        group_id=group_id,
+        runtime=getattr(server, "app_runtime", None),
+        caller_user=user,
+    )
 
 
 @router.post("/tasks/{group_id}/retry", summary="Retry a failed task pipeline")
@@ -902,16 +861,13 @@ async def retry_team_task(
     user: User = Depends(require_permission("octop_bot")),
     server: Any = Depends(get_server),
 ) -> dict[str, Any]:
-    try:
-        return await retry_failed_task_async(
-            server.services.db,
-            caller_user_id=user.id,
-            group_id=group_id,
-            runtime=getattr(server, "app_runtime", None),
-            caller_user=user,
-        )
-    except ValueError as exc:
-        raise _bad_request(exc) from exc
+    return await retry_failed_task_async(
+        server.services.db,
+        caller_user_id=user.id,
+        group_id=group_id,
+        runtime=getattr(server, "app_runtime", None),
+        caller_user=user,
+    )
 
 
 @router.post(
@@ -929,124 +885,127 @@ def disable_team_experience(
     )
 
 
-@router.post("/tasks/{group_id}/collaborators")
+@router.post(
+    "/tasks/{group_id}/collaborators",
+    summary="Add, remove, or confirm a task collaborator",
+)
 def task_collaborator(
     group_id: str,
     body: CollaboratorInput,
     user: User = Depends(require_permission("octop_bot")),
     server: Any = Depends(get_server),
 ) -> dict[str, Any]:
-    try:
-        return manage_task_collaborator(
-            server.services.db,
-            caller_user_id=user.id,
-            group_id=group_id,
-            action=body.action,
-            user_id=body.user_id,
-            focus=body.focus,
-        )
-    except ValueError as exc:
-        raise _bad_request(exc) from exc
+    return manage_task_collaborator(
+        server.services.db,
+        caller_user_id=user.id,
+        group_id=group_id,
+        action=body.action,
+        user_id=body.user_id,
+        focus=body.focus,
+    )
 
 
-@router.post("/tasks/{group_id}/set-approver")
+@router.post(
+    "/tasks/{group_id}/set-approver",
+    summary="Transfer final human approval responsibility for a task",
+)
 def task_approver(
     group_id: str,
     body: ApproverInput,
     user: User = Depends(require_permission("octop_bot")),
     server: Any = Depends(get_server),
 ) -> dict[str, Any]:
-    try:
-        return set_task_approver(
-            server.services.db,
-            caller_user_id=user.id,
-            group_id=group_id,
-            approver_user_id=body.approver_user_id,
-        )
-    except ValueError as exc:
-        raise _bad_request(exc) from exc
+    return set_task_approver(
+        server.services.db,
+        caller_user_id=user.id,
+        group_id=group_id,
+        approver_user_id=body.approver_user_id,
+    )
 
 
-@router.post("/tasks/{group_id}/conflict/resolve")
+@router.post(
+    "/tasks/{group_id}/conflict/resolve",
+    summary="Resolve a multi-member opinion conflict and schedule revision",
+)
 async def task_conflict_decision(
     group_id: str,
     body: ConflictDecisionInput,
     user: User = Depends(require_permission("octop_bot")),
     server: Any = Depends(get_server),
 ) -> dict[str, Any]:
-    try:
-        return await resolve_task_conflict_async(
-            server.services.db,
-            caller_user_id=user.id,
-            group_id=group_id,
-            chosen_option=body.chosen_option,
-            runtime=getattr(server, "app_runtime", None),
-            caller_user=user,
-        )
-    except ValueError as exc:
-        raise _bad_request(exc) from exc
+    return await resolve_task_conflict_async(
+        server.services.db,
+        caller_user_id=user.id,
+        group_id=group_id,
+        chosen_option=body.chosen_option,
+        runtime=getattr(server, "app_runtime", None),
+        caller_user=user,
+    )
 
 
-@router.post("/tasks/{group_id}/sync-requirement")
+@router.post(
+    "/tasks/{group_id}/sync-requirement",
+    summary="Re-sync a task with a revised project requirement",
+)
 async def task_requirement_sync(
     group_id: str,
     body: RequirementReferenceInput,
     user: User = Depends(require_permission("octop_bot")),
     server: Any = Depends(get_server),
 ) -> dict[str, Any]:
-    try:
-        return await sync_task_requirement_async(
-            server.services.db,
-            caller_user_id=user.id,
-            group_id=group_id,
-            req_id=body.req_id,
-            runtime=getattr(server, "app_runtime", None),
-            caller_user=user,
-        )
-    except ValueError as exc:
-        raise _bad_request(exc) from exc
+    return await sync_task_requirement_async(
+        server.services.db,
+        caller_user_id=user.id,
+        group_id=group_id,
+        req_id=body.req_id,
+        runtime=getattr(server, "app_runtime", None),
+        caller_user=user,
+    )
 
 
-@router.post("/tasks/{group_id}/requirement-refs")
+@router.post(
+    "/tasks/{group_id}/requirement-refs",
+    summary="Attach or detach a confirmed project requirement on a task",
+)
 def task_requirement_ref(
     group_id: str,
     body: RequirementActionInput,
     user: User = Depends(require_permission("octop_bot")),
     server: Any = Depends(get_server),
 ) -> dict[str, Any]:
-    try:
-        return manage_requirement_ref(
-            server.services.db,
-            caller_user_id=user.id,
-            group_id=group_id,
-            req_id=body.req_id,
-            action=body.action,
-        )
-    except ValueError as exc:
-        raise _bad_request(exc) from exc
+    return manage_requirement_ref(
+        server.services.db,
+        caller_user_id=user.id,
+        group_id=group_id,
+        req_id=body.req_id,
+        action=body.action,
+    )
 
 
-@router.post("/human-requests")
+@router.post(
+    "/human-requests",
+    summary="Create a targeted human decision request for a team colleague",
+)
 def post_human_request(
     body: HumanRequestInput,
     user: User = Depends(require_permission("octop_bot")),
     server: Any = Depends(get_server),
 ) -> dict[str, Any]:
-    try:
-        return create_human_request(
-            server.services.db,
-            caller_user_id=user.id,
-            group_id=body.group_id,
-            target_user_id=body.target_user_id,
-            question=body.question,
-            context=body.context,
-            options=body.options,
-        )
-    except ValueError as exc:
-        raise _bad_request(exc) from exc
+    return create_human_request(
+        server.services.db,
+        caller_user_id=user.id,
+        group_id=body.group_id,
+        target_user_id=body.target_user_id,
+        question=body.question,
+        context=body.context,
+        options=body.options,
+    )
 
 
-@router.post("/human-requests/{request_id}/reply")
+@router.post(
+    "/human-requests/{request_id}/reply",
+    summary="Reply to a pending colleague decision request",
+)
 async def reply_human_request(
     request_id: str,
     body: HumanReplyInput,
@@ -1055,18 +1014,15 @@ async def reply_human_request(
 ) -> dict[str, Any]:
     if body.save_as_rule:
         _require_perm_key(user, "octop_bot_exp")
-    try:
-        return await reply_human_request_async(
-            server.services.db,
-            caller_user_id=user.id,
-            request_id=request_id,
-            answer=body.answer,
-            save_as_rule=body.save_as_rule,
-            runtime=getattr(server, "app_runtime", None),
-            caller_user=user,
-        )
-    except ValueError as exc:
-        raise _bad_request(exc) from exc
+    return await reply_human_request_async(
+        server.services.db,
+        caller_user_id=user.id,
+        request_id=request_id,
+        answer=body.answer,
+        save_as_rule=body.save_as_rule,
+        runtime=getattr(server, "app_runtime", None),
+        caller_user=user,
+    )
 
 
 @router.post("/promote-rule", summary="Promote a chat conclusion into a confirmed team requirement")
@@ -1076,42 +1032,39 @@ def promote_rule(
     server: Any = Depends(get_server),
 ) -> dict[str, Any]:
     _require_perm_key(user, "octop_bot_exp")
-    try:
-        return promote_my_ai_rule(
-            server.services.db,
-            caller_user_id=user.id,
-            title=body.title,
-            statement=body.statement,
-            thread_id=body.thread_id,
-            msg_pk=body.msg_pk,
-            project_id=body.project_id,
-            team_id=body.team_id,
-        )
-    except ValueError as exc:
-        raise _bad_request(exc) from exc
+    return promote_my_ai_rule(
+        server.services.db,
+        caller_user_id=user.id,
+        title=body.title,
+        statement=body.statement,
+        thread_id=body.thread_id,
+        msg_pk=body.msg_pk,
+        project_id=body.project_id,
+        team_id=body.team_id,
+    )
 
 
-@router.post("/experiences")
+@router.post("/experiences", summary="Create and publish a direct team experience entry")
 def post_team_experience(
     body: DirectExperienceInput,
     user: User = Depends(require_permission("octop_bot_exp")),
     server: Any = Depends(get_server),
 ) -> dict[str, Any]:
-    try:
-        return create_team_experience(
-            server.services.db,
-            caller_user_id=user.id,
-            title=body.title,
-            statement=body.statement,
-            project_id=body.project_id,
-            source_group_id=body.source_group_id,
-            team_id=body.team_id,
-        )
-    except ValueError as exc:
-        raise _bad_request(exc) from exc
+    return create_team_experience(
+        server.services.db,
+        caller_user_id=user.id,
+        title=body.title,
+        statement=body.statement,
+        project_id=body.project_id,
+        source_group_id=body.source_group_id,
+        team_id=body.team_id,
+    )
 
 
-@router.patch("/teams/{team_id}/members/{member_user_id}")
+@router.patch(
+    "/teams/{team_id}/members/{member_user_id}",
+    summary="Update a team member's role title and responsibility",
+)
 def patch_team_member_duties(
     team_id: str,
     member_user_id: int,
@@ -1119,33 +1072,27 @@ def patch_team_member_duties(
     user: User = Depends(_ANY_AI_TEAM_PERM),
     server: Any = Depends(get_server),
 ) -> dict[str, Any]:
-    try:
-        return update_team_member_duties(
-            server.services.db,
-            caller_user_id=user.id,
-            team_id=team_id,
-            member_user_id=member_user_id,
-            role_title=body.role_title,
-            responsibility=body.responsibility,
-        )
-    except ValueError as exc:
-        raise _bad_request(exc) from exc
+    return update_team_member_duties(
+        server.services.db,
+        caller_user_id=user.id,
+        team_id=team_id,
+        member_user_id=member_user_id,
+        role_title=body.role_title,
+        responsibility=body.responsibility,
+    )
 
 
-@router.delete("/tasks/{group_id}")
+@router.delete("/tasks/{group_id}", summary="Permanently delete a deliverable task")
 def remove_task(
     group_id: str,
     user: User = Depends(require_permission("octop_bot")),
     server: Any = Depends(get_server),
 ) -> dict[str, Any]:
-    try:
-        return delete_task(
-            server.services.db,
-            caller_user_id=user.id,
-            group_id=group_id,
-        )
-    except ValueError as exc:
-        raise _bad_request(exc) from exc
+    return delete_task(
+        server.services.db,
+        caller_user_id=user.id,
+        group_id=group_id,
+    )
 
 
 async def _task_execution(
@@ -1154,18 +1101,18 @@ async def _task_execution(
     user: User,
     server: Any,
 ) -> dict[str, Any]:
-    try:
-        return await change_task_execution(
-            server.services.db,
-            caller_user_id=user.id,
-            group_id=group_id,
-            action=action,
-        )
-    except ValueError as exc:
-        raise _bad_request(exc) from exc
+    return await change_task_execution(
+        server.services.db,
+        caller_user_id=user.id,
+        group_id=group_id,
+        action=action,
+    )
 
 
-@router.post("/tasks/{group_id}/execution/start-now")
+@router.post(
+    "/tasks/{group_id}/execution/start-now",
+    summary="Skip post-approval countdown and start execution immediately",
+)
 async def start_task_execution(
     group_id: str,
     user: User = Depends(require_permission("octop_bot")),
@@ -1174,7 +1121,10 @@ async def start_task_execution(
     return await _task_execution(group_id, "start-now", user, server)
 
 
-@router.post("/tasks/{group_id}/execution/cancel")
+@router.post(
+    "/tasks/{group_id}/execution/cancel",
+    summary="Cancel a post-approval execution countdown",
+)
 async def cancel_task_execution(
     group_id: str,
     user: User = Depends(require_permission("octop_bot")),
@@ -1183,7 +1133,10 @@ async def cancel_task_execution(
     return await _task_execution(group_id, "cancel", user, server)
 
 
-@router.post("/tasks/{group_id}/execution/stop")
+@router.post(
+    "/tasks/{group_id}/execution/stop",
+    summary="Stop an in-flight post-approval execution sequence",
+)
 async def stop_task_execution(
     group_id: str,
     user: User = Depends(require_permission("octop_bot")),
@@ -1192,7 +1145,10 @@ async def stop_task_execution(
     return await _task_execution(group_id, "stop", user, server)
 
 
-@router.post("/tasks/{group_id}/execution/rollback")
+@router.post(
+    "/tasks/{group_id}/execution/rollback",
+    summary="Roll back reversible steps of a stopped post-approval execution",
+)
 async def rollback_task_execution(
     group_id: str,
     user: User = Depends(require_permission("octop_bot")),
@@ -1220,7 +1176,7 @@ async def get_code_sources(
     user: User = Depends(require_permission("octop_bot")),
     server: Any = Depends(get_server),
 ) -> dict[str, Any]:
-    is_admin = bool(getattr(user, "is_admin", False) or getattr(user, "role", "") == "admin")
+    is_admin = user.is_admin
     items = list_code_sources(
         server.services.db,
         user.id,
@@ -1247,24 +1203,20 @@ def post_code_source(
     user: User = Depends(require_permission("octop_bot")),
     server: Any = Depends(get_server),
 ) -> dict[str, Any]:
-    is_admin = bool(getattr(user, "is_admin", False) or getattr(user, "role", "") == "admin")
-    try:
-        return create_code_source(
-            server.services.db,
-            user.id,
-            name=body.name,
-            source_type=body.source_type,
-            location=body.location,
-            default_branch=body.default_branch,
-            subdirectory=body.subdirectory,
-            credential=body.credential,
-            project_id=body.project_id,
-            team_id=body.team_id,
-            is_admin=is_admin,
-            allowed_root=_allowed_workspace_root(server, user),
-        )
-    except ValueError as exc:
-        raise _bad_request(exc) from exc
+    return create_code_source(
+        server.services.db,
+        user.id,
+        name=body.name,
+        source_type=body.source_type,
+        location=body.location,
+        default_branch=body.default_branch,
+        subdirectory=body.subdirectory,
+        credential=body.credential,
+        project_id=body.project_id,
+        team_id=body.team_id,
+        is_admin=user.is_admin,
+        allowed_root=_allowed_workspace_root(server, user),
+    )
 
 
 @router.patch("/code-sources/{source_id}", summary="Update a registered team code project")
@@ -1274,24 +1226,20 @@ def patch_code_source(
     user: User = Depends(require_permission("octop_bot")),
     server: Any = Depends(get_server),
 ) -> dict[str, Any]:
-    is_admin = bool(getattr(user, "is_admin", False) or getattr(user, "role", "") == "admin")
-    try:
-        return update_code_source(
-            server.services.db,
-            user.id,
-            source_id,
-            name=body.name,
-            location=body.location,
-            default_branch=body.default_branch,
-            subdirectory=body.subdirectory,
-            credential=body.credential,
-            clear_credential=body.clear_credential,
-            project_id=body.project_id,
-            is_admin=is_admin,
-            allowed_root=_allowed_workspace_root(server, user),
-        )
-    except ValueError as exc:
-        raise _bad_request(exc) from exc
+    return update_code_source(
+        server.services.db,
+        user.id,
+        source_id,
+        name=body.name,
+        location=body.location,
+        default_branch=body.default_branch,
+        subdirectory=body.subdirectory,
+        credential=body.credential,
+        clear_credential=body.clear_credential,
+        project_id=body.project_id,
+        is_admin=user.is_admin,
+        allowed_root=_allowed_workspace_root(server, user),
+    )
 
 
 @router.delete("/code-sources/{source_id}", summary="Delete a registered team code project")
@@ -1300,12 +1248,11 @@ def remove_code_source(
     user: User = Depends(require_permission("octop_bot")),
     server: Any = Depends(get_server),
 ) -> dict[str, Any]:
-    is_admin = bool(getattr(user, "is_admin", False) or getattr(user, "role", "") == "admin")
     return delete_code_source(
         server.services.db,
         user.id,
         source_id,
-        is_admin=is_admin,
+        is_admin=user.is_admin,
     )
 
 
@@ -1315,22 +1262,18 @@ async def probe_code_source(
     user: User = Depends(require_permission("octop_bot")),
     server: Any = Depends(get_server),
 ) -> dict[str, Any]:
-    is_admin = bool(getattr(user, "is_admin", False) or getattr(user, "role", "") == "admin")
-    try:
-        return await probe_code_source_async(
-            server.services.db,
-            user.id,
-            source_id=body.source_id,
-            source_type=body.source_type,
-            location=body.location,
-            subdirectory=body.subdirectory,
-            credential=body.credential,
-            is_admin=is_admin,
-            allowed_root=_allowed_workspace_root(server, user),
-            configured_git=_configured_git_binary(server),
-        )
-    except ValueError as exc:
-        raise _bad_request(exc) from exc
+    return await probe_code_source_async(
+        server.services.db,
+        user.id,
+        source_id=body.source_id,
+        source_type=body.source_type,
+        location=body.location,
+        subdirectory=body.subdirectory,
+        credential=body.credential,
+        is_admin=user.is_admin,
+        allowed_root=_allowed_workspace_root(server, user),
+        configured_git=_configured_git_binary(server),
+    )
 
 
 @router.put("/tasks/{group_id}/code-source", summary="Bind, switch, or clear a task's code project")
@@ -1340,14 +1283,11 @@ async def put_task_code_source(
     user: User = Depends(require_permission("octop_bot")),
     server: Any = Depends(get_server),
 ) -> dict[str, Any]:
-    try:
-        return await bind_task_code_source_async(
-            server.services.db,
-            caller_user_id=user.id,
-            group_id=group_id,
-            code_source_id=body.code_source_id,
-            code_branch=body.code_branch,
-            code_subdirectory=body.code_subdirectory,
-        )
-    except ValueError as exc:
-        raise _bad_request(exc) from exc
+    return await bind_task_code_source_async(
+        server.services.db,
+        caller_user_id=user.id,
+        group_id=group_id,
+        code_source_id=body.code_source_id,
+        code_branch=body.code_branch,
+        code_subdirectory=body.code_subdirectory,
+    )

@@ -10,8 +10,16 @@ from octop.infra.db.pool import DatabasePool
 from octop.infra.errors import ErrorCode, OctopError
 from octop.infra.utils.ulid import new_ulid
 
-from .common import _hhmm, _insert_group_message, _json_object, _now, _task_row
-from .deliverables import _person_name
+from .common import (
+    AiTeamInputError,
+    _clean_title,
+    _hhmm,
+    _insert_group_message,
+    _json_object,
+    _now,
+    _person_name,
+    _task_row,
+)
 from .events import task_event_hub
 from .isolation import (
     _assert_group_team_access,
@@ -22,7 +30,6 @@ from .isolation import (
 )
 from .pipeline import (
     _EXEC_STAGES,
-    _clean_title,
     _launch_pipeline,
     _prepare_pipeline,
     _updated_task_detail,
@@ -113,7 +120,7 @@ def _assert_task_manager(group: Any, caller_user_id: int) -> None:
 
 def _assert_collaboration_open(group: Any) -> None:
     if group["archived_at"] is not None or group["pipeline_stage"] in _EXEC_STAGES:
-        raise ValueError("请恢复归档或结束当前执行流程后再修改协作事项")
+        raise AiTeamInputError("请恢复归档或结束当前执行流程后再修改协作事项")
 
 
 def manage_task_collaborator(
@@ -141,9 +148,9 @@ def manage_task_collaborator(
             if user_id is None or user_id not in same_team_user_ids(
                 db, caller_user_id, team_id=team
             ):
-                raise ValueError("请选择同团队成员")
+                raise AiTeamInputError("请选择同团队成员")
             if user_id == group["approver_user_id"]:
-                raise ValueError("验收人已参与任务，无需设为协作者")
+                raise AiTeamInputError("验收人已参与任务，无需设为协作者")
             if action == "add":
                 _put_collaborator(conn, group_id, user_id, status="pending", focus=focus)
             else:
@@ -277,7 +284,7 @@ async def resolve_task_conflict_async(
         _assert_group_team_access(db, caller_user_id, group)
         conflict = _json_object(group["conflict_json"])
         if not conflict or chosen_option not in conflict["options"]:
-            raise ValueError("请选择当前意见冲突中的有效选项")
+            raise AiTeamInputError("请选择当前意见冲突中的有效选项")
         note = f"团队已统一「{conflict['topic']}」的口径：{chosen_option}"
         lease = _prepare_pipeline(conn, db, group, note=note)
         conn.execute("UPDATE bot_groups SET conflict_json = NULL WHERE group_id = ?", (group_id,))
@@ -388,7 +395,7 @@ def create_human_request(
 ) -> dict[str, Any]:
     question = question.strip()
     if not question:
-        raise ValueError("请填写需同事确认的问题")
+        raise AiTeamInputError("请填写需同事确认的问题")
     with db.transaction() as conn:
         group = _task_row(conn, db, group_id, lock=True)
         team = _assert_group_team_access(db, caller_user_id, group)
@@ -425,7 +432,7 @@ async def reply_human_request_async(
 ) -> dict[str, Any]:
     answer = answer.strip()
     if not answer:
-        raise ValueError("请填写确认回复")
+        raise AiTeamInputError("请填写确认回复")
     lease = None
     saved_req_id = None
     with db.transaction() as conn:
@@ -446,7 +453,7 @@ async def reply_human_request_async(
             (answer, _now(), request_id),
         )
         if not updated.rowcount:
-            raise ValueError("该问题已回复")
+            raise AiTeamInputError("该问题已回复")
         note = f"同事确认：{request['question']}\n答复：{answer}"
         if group["current_version"] and not group["conflict_json"]:
             lease = _prepare_pipeline(conn, db, group, note=note)
@@ -526,7 +533,7 @@ def manage_requirement_ref(
         req = _task_requirement(db, conn, group, caller_user_id, req_id)
         if action == "attach":
             if req["status"] != "active":
-                raise ValueError("只能关联已生效的项目要求")
+                raise AiTeamInputError("只能关联已生效的项目要求")
             _bind_requirement(conn, group_id, req)
         else:
             conn.execute(
@@ -554,13 +561,13 @@ async def sync_task_requirement_async(
         group = _task_row(conn, db, group_id, lock=True)
         req = _task_requirement(db, conn, group, caller_user_id, req_id)
         if group["conflict_json"]:
-            raise ValueError("请先解决任务中的意见冲突")
+            raise AiTeamInputError("请先解决任务中的意见冲突")
         changed = conn.execute(
             "UPDATE group_requirement_bindings SET stale_alerted = 0, bound_version = ? WHERE group_id = ? AND req_id = ?",
             (req["version"], group_id, req_id),
         )
         if not changed.rowcount:
-            raise ValueError("任务尚未关联该项目要求")
+            raise AiTeamInputError("任务尚未关联该项目要求")
         note = f"按新要求自动改一版：{req['title']}（状态：{req['status']}）"
         lease = _prepare_pipeline(conn, db, group, note=note)
         _insert_group_message(
@@ -616,7 +623,7 @@ def delete_task(db: DatabasePool, *, caller_user_id: int, group_id: str) -> dict
                 (group_id, _now()),
             ).fetchone()
         ):
-            raise ValueError("请等待任务执行结束后再删除")
+            raise AiTeamInputError("请等待任务执行结束后再删除")
         conn.execute("DELETE FROM bot_groups WHERE group_id = ?", (group_id,))
     task_event_hub.publish(group_id, "deleted")
     return {"group_id": group_id, "deleted": True}

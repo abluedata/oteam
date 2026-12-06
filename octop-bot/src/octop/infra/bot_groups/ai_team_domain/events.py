@@ -16,7 +16,7 @@ from octop.infra.db.pool import DatabasePool
 from octop.infra.errors import ErrorCode, OctopError
 from octop.infra.utils.ulid import new_ulid
 
-from .common import _now
+from .common import _insert_group_message, _now
 
 LEASE_SECONDS = 120
 
@@ -74,6 +74,31 @@ class TaskEventHub:
 
 
 task_event_hub = TaskEventHub()
+
+
+def _append_group_msg(
+    db: DatabasePool,
+    *,
+    group_id: str,
+    role: str,
+    agent_id: str | None,
+    slot: str,
+    text: str,
+    request_id: str | None = None,
+    created_at: int | None = None,
+) -> None:
+    with db.transaction() as conn:
+        _insert_group_message(
+            conn,
+            group_id,
+            role=role,
+            agent_id=agent_id,
+            slot=slot,
+            text=text,
+            request_id=request_id,
+            created_at=created_at,
+        )
+    task_event_hub.publish(group_id, "message_appended", {"slot": slot, "agent_id": agent_id})
 
 
 def has_active_task_lease(db: DatabasePool, group_id: str) -> bool:

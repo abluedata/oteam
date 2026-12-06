@@ -1,4 +1,4 @@
-"""Intelligent Organization domain API."""
+"""Intelligent Organization domain public API (strictly no leaked private helpers)."""
 
 from .attachments import (
     MAX_TASK_ATTACHMENT_CHARS,
@@ -30,20 +30,16 @@ from .collaboration import (
 from .common import (
     DEFAULT_PIPELINE_ROLES,
     LLM_CONFIG_KEY,
-    _append_group_msg,
-    _hhmm,
-    _now,
-    _sha256,
+    AiTeamInputError,
+    demo_mode_enabled,
 )
 from .deliverables import (
     approve_deliverable_version_async,
     build_execution_plan,
     change_task_execution,
     create_deliverable_version,
-    reject_deliverable_version_async,
 )
 from .demo_seed import (
-    demo_mode_enabled,
     ensure_demo_seeded,
     reset_demo_data,
 )
@@ -63,7 +59,6 @@ from .events import (
     task_lease_heartbeat,
 )
 from .experiences import (
-    _check_experience_team_access,
     create_team_experience,
     disable_experience,
     extract_experience_candidate,
@@ -71,15 +66,6 @@ from .experiences import (
     publish_experience,
 )
 from .isolation import (
-    _assert_group_team_access,
-    _assert_team_member,
-    _initial,
-    _is_private_agent_config,
-    _job_title,
-    _parse_pipeline_roles,
-    _resolve_active_team_id,
-    _resolve_pipeline_roles,
-    _user_display_name,
     list_available_roles,
     list_demo_users,
     list_my_teams,
@@ -87,12 +73,6 @@ from .isolation import (
 )
 from .llm import (
     LLMCallResult,
-    _build_ssl_context,
-    _is_chat_provider,
-    _llm_timeout_seconds,
-    _load_decrypted_providers,
-    _parse_sse_lines,
-    _resolve_provider_endpoint,
     call_llm_chat_async,
     call_llm_chat_detailed,
     get_llm_config,
@@ -106,13 +86,12 @@ from .pipeline import (
     create_task_and_run_pipeline_async,
     pause_task_pipeline_async,
     post_task_message_async,
+    reject_deliverable_version_async,
     resume_paused_task_async,
     retry_failed_task_async,
     update_task_settings,
 )
 from .threads import (
-    _extract_thread_message_text_and_time,
-    _is_human_thread_role,
     build_readonly_context_prompt_block,
     confirm_project_requirement,
     get_citation_provenance,
@@ -135,29 +114,8 @@ __all__ = [
     "LLMCallResult",
     "LLM_CONFIG_KEY",
     "MAX_TASK_ATTACHMENT_CHARS",
+    "AiTeamInputError",
     "TaskEventHub",
-    "_append_group_msg",
-    "_assert_group_team_access",
-    "_assert_team_member",
-    "_build_ssl_context",
-    "_check_experience_team_access",
-    "_extract_thread_message_text_and_time",
-    "_hhmm",
-    "_initial",
-    "_is_chat_provider",
-    "_is_human_thread_role",
-    "_is_private_agent_config",
-    "_job_title",
-    "_llm_timeout_seconds",
-    "_load_decrypted_providers",
-    "_now",
-    "_parse_pipeline_roles",
-    "_parse_sse_lines",
-    "_resolve_active_team_id",
-    "_resolve_pipeline_roles",
-    "_resolve_provider_endpoint",
-    "_sha256",
-    "_user_display_name",
     "acquire_task_lease",
     "acquire_task_lease_in_conn",
     "approve_deliverable_version_async",

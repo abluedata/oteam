@@ -244,3 +244,40 @@ def test_mypy_strict_has_no_untyped_defs_exemptions_for_octop() -> None:
     assert not exemptions, (
         f"disallow_untyped_defs = false is forbidden for octop modules in pyproject.toml: {exemptions}"
     )
+
+
+def test_ai_team_domain_public_surface_and_leaf_isolation() -> None:
+    """Enforce Deep Modules & Acyclic Common Leaf on octop.infra.bot_groups.ai_team_domain."""
+    legacy_shim = SRC_OCTOP / "infra" / "bot_groups" / "ai_team.py"
+    assert not legacy_shim.exists(), "Legacy wildcard shim ai_team.py must stay deleted."
+
+    from octop.infra.bot_groups import ai_team_domain
+
+    private_exports = [name for name in ai_team_domain.__all__ if name.startswith("_")]
+    assert not private_exports, (
+        f"ai_team_domain.__all__ must not leak private underscore helpers: {private_exports}"
+    )
+
+    common_path = SRC_OCTOP / "infra" / "bot_groups" / "ai_team_domain" / "common.py"
+    tree = ast.parse(common_path.read_text(encoding="utf-8"))
+    sibling_imports: list[str] = []
+    for node in ast.walk(tree):
+        if isinstance(node, ast.ImportFrom) and (
+            node.level > 0 or (node.module and "ai_team_domain" in node.module)
+        ):
+            sibling_imports.append(f"L{node.lineno}: {node.module}")
+    assert not sibling_imports, (
+        f"ai_team_domain/common.py must stay a pure leaf without sibling imports: {sibling_imports}"
+    )
+
+
+def test_bot_ai_team_routes_all_declare_openapi_summary() -> None:
+    """AGENTS.md §7: Every route in bot_ai_team.py must have a readable non-empty summary."""
+    from octop.api.routers.bot_ai_team import router
+
+    missing = [
+        getattr(route, "path", repr(route))
+        for route in router.routes
+        if not str(getattr(route, "summary", "") or "").strip()
+    ]
+    assert not missing, f"bot_ai_team routes missing OpenAPI summary: {missing}"

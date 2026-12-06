@@ -6,6 +6,7 @@ import io
 import json
 import pathlib
 import tempfile
+import time
 from collections.abc import Iterable, Iterator
 from types import SimpleNamespace
 
@@ -16,7 +17,7 @@ from fastapi.testclient import TestClient
 from octop.api.app import _install_exception_handlers
 from octop.api.deps import current_user, get_server
 from octop.api.routers import bot_ai_team
-from octop.infra.bot_groups import ai_team
+from octop.infra.bot_groups import ai_team_domain as ai_team
 from octop.infra.db.migrate import run_migrations
 from octop.infra.db.pool import SqlitePool
 from octop.infra.users.identity import User
@@ -177,7 +178,7 @@ def _insert_chat_message(
     title: str = "自测会话",
     visibility: str = "private",
 ) -> int:
-    ts = ai_team._now()
+    ts = int(time.time())
     with pool.transaction() as conn:
         conn.execute(
             """
@@ -727,3 +728,23 @@ def test_http_pause_and_resume_task_endpoints_and_isolation(
 
     # Resuming a non-paused task returns 400
     assert client.post(f"/api/octop-bot/ai-team/tasks/{gid}/resume").status_code == 400
+
+
+def test_create_deliverable_maps_domain_validation_to_400(
+    ai_team_api_env: tuple[TestClient, dict, SqlitePool],
+) -> None:
+    """Ensure routes without ad-hoc try/except still map AiTeamInputError to HTTP 400."""
+    client, _ctx, pool = ai_team_api_env
+    overview = client.get("/api/octop-bot/ai-team/overview").json()
+    gid = overview["tasks"][0]["group_id"]
+    with pool.transaction() as conn:
+        conn.execute(
+            "UPDATE bot_groups SET conflict_json = ? WHERE group_id = ?",
+            ('{"topic": "积分冲突"}', gid),
+        )
+    resp = client.post(
+        f"/api/octop-bot/ai-team/groups/{gid}/deliverables",
+        json={"title": "新版方案", "content_md": "# 正文"},
+    )
+    assert resp.status_code == 400
+    assert "冲突" in resp.json()["error"]["message"]

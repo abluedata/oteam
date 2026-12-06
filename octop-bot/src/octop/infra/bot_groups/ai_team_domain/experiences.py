@@ -10,13 +10,12 @@ from octop.infra.db.pool import DatabasePool
 from octop.infra.errors import ErrorCode, OctopError
 from octop.infra.utils.ulid import new_ulid
 
-from .common import _now, _task_row
+from .common import AiTeamInputError, _now, _task_row, _user_display_name
 from .isolation import (
     _assert_group_team_access,
     _assert_team_member,
     _resolve_active_team_id,
     _team_scope,
-    _user_display_name,
     same_team_user_ids,
 )
 
@@ -330,7 +329,7 @@ def create_team_experience(
 ) -> dict[str, Any]:
     title, statement = title.strip(), statement.strip()
     if not title or not statement:
-        raise ValueError("请填写经验标题与内容")
+        raise AiTeamInputError("请填写经验标题与内容")
     exp_id = f"E-{new_ulid().lower()}"
     name = _user_display_name(db, caller_user_id)
     now = _now()

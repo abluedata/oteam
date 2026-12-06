@@ -3,21 +3,21 @@
 from __future__ import annotations
 
 import json
-import os
 from typing import Any
 
 from octop.infra.db.pool import DatabasePool
 from octop.infra.errors import ErrorCode, OctopError
 
 from .collaboration import _bind_requirement, _insert_human_request, _put_collaborator
-from .common import DEFAULT_PIPELINE_ROLES, _insert_group_message, _now, _sha256
+from .common import (
+    DEFAULT_PIPELINE_ROLES,
+    _insert_group_message,
+    _now,
+    _sha256,
+    demo_mode_enabled,
+)
 from .deliverables import build_execution_plan
 from .workspace import get_workspace_bundle
-
-
-def demo_mode_enabled() -> bool:
-    """Destructive demo reset is only allowed when ``OCTOP_DEMO_MODE=1``."""
-    return os.environ.get("OCTOP_DEMO_MODE", "").strip().lower() in {"1", "true", "yes", "on"}
 
 
 def reset_demo_data(db: DatabasePool, *, force: bool = False) -> dict[str, Any]:

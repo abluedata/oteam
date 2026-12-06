@@ -228,16 +228,6 @@ def list_demo_users(
     return out
 
 
-def _user_display_name(db: DatabasePool, user_id: int) -> str:
-    with db.connect() as conn:
-        row = conn.execute(
-            "SELECT display_name, username FROM users WHERE id = ?", (user_id,)
-        ).fetchone()
-    if row is None:
-        return f"成员-{user_id}"
-    return str(row["display_name"] or row["username"])
-
-
 def _is_private_agent_config(config_json: Any) -> bool:
     if not config_json:
         return False

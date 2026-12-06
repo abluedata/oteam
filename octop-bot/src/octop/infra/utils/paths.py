@@ -26,6 +26,11 @@ class PathLayout:
             return cls(Path(raw).expanduser())
         return cls(Path.home() / ".octop")
 
+    @classmethod
+    def resolve(cls, octop_home: Path | None = None) -> PathLayout:
+        """Use explicit *octop_home* when provided, else :meth:`from_env`."""
+        return cls(octop_home.expanduser()) if octop_home is not None else cls.from_env()
+
     @property
     def wizard_password_file(self) -> Path:
         """Initial wizard password file: ``~/.octop/octop-login.txt`` (or ``$OCTOP_HOME/octop-login.txt``)."""
@@ -193,3 +198,18 @@ class PathLayout:
         out = self.connector_cli_instance_dir(kind, instance_key)
         out.mkdir(parents=True, exist_ok=True)
         return out
+
+    @property
+    def desktop_dir(self) -> Path:
+        """Host desktop control state: ``~/.octop/desktop/``."""
+        return self.root / "desktop"
+
+    @property
+    def ai_team_workspaces_dir(self) -> Path:
+        """Isolated AI Team task workspaces: ``~/.octop/ai-team-workspaces/``."""
+        return self.root / "ai-team-workspaces"
+
+    @property
+    def ai_team_repos_dir(self) -> Path:
+        """Read-only Git snapshot caches for AI Team tasks: ``~/.octop/ai-team-repos/``."""
+        return self.root / "ai-team-repos"

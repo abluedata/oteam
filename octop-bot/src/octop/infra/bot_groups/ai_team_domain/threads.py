@@ -9,13 +9,12 @@ from octop.infra.db.pool import DatabasePool
 from octop.infra.errors import ErrorCode, OctopError
 from octop.infra.utils.ulid import new_ulid
 
-from .common import _hhmm, _now
+from .common import AiTeamInputError, _clean_title, _hhmm, _now, _user_display_name
 from .events import task_event_hub
 from .isolation import (
     _assert_team_member,
     _resolve_active_team_id,
     _team_scope,
-    _user_display_name,
     same_team_user_ids,
 )
 
@@ -62,7 +61,7 @@ def set_thread_visibility(
 ) -> dict[str, Any]:
     """Only the thread owner may change visibility, project, or team scope."""
     if visibility not in ("private", "public"):
-        raise ValueError("visibility must be 'private' or 'public'")
+        raise AiTeamInputError("visibility must be 'private' or 'public'")
     with db.connect() as conn:
         row = conn.execute(
             "SELECT thread_id, user_id, agent_id, title, user_group_id FROM threads WHERE thread_id = ?",
@@ -261,11 +260,9 @@ def promote_my_ai_rule(
     project_id: str | None = None,
     team_id: str | None = None,
 ) -> dict[str, Any]:
-    from .pipeline import _clean_title
-
     statement = statement.strip()
     if not statement:
-        raise ValueError("请填写项目要求")
+        raise AiTeamInputError("请填写项目要求")
     with db.transaction() as conn:
         if msg_pk is not None:
             message = conn.execute(
@@ -274,7 +271,7 @@ def promote_my_ai_rule(
             if message is None or (thread_id and thread_id != message["thread_id"]):
                 raise OctopError.localized(ErrorCode.NOT_FOUND)
             if not _is_human_thread_role(str(message["role"])):
-                raise ValueError("请选择本人确认过的消息作为规则来源")
+                raise AiTeamInputError("请选择本人确认过的消息作为规则来源")
             thread_id = str(message["thread_id"])
         if thread_id:
             thread = conn.execute(
@@ -328,7 +325,9 @@ def confirm_project_requirement(
         if m_row is None:
             raise OctopError.localized(ErrorCode.NOT_FOUND)
         if not _is_human_thread_role(str(m_row["role"])):
-            raise ValueError("AI 助手建议属于非约束参考，不能直接替代真人确认为正式项目要求。")
+            raise AiTeamInputError(
+                "AI 助手建议属于非约束参考，不能直接替代真人确认为正式项目要求。"
+            )
 
     ts = _now()
     final_req_id = req_id or f"M-{msg_pk}"
@@ -417,11 +416,11 @@ def update_or_revoke_requirement(
 
     ts = _now()
     if revoke and enable:
-        raise ValueError("请选择撤回或启用要求")
+        raise AiTeamInputError("请选择撤回或启用要求")
     statement = new_statement.strip() if new_statement is not None else str(req["statement"])
     new_title = title.strip() if title is not None else str(req["title"])
     if not new_title or not statement:
-        raise ValueError("要求标题与内容不能为空")
+        raise AiTeamInputError("要求标题与内容不能为空")
     new_status = "revoked" if revoke else ("active" if enable else str(req["status"]))
     edited = new_title != req["title"] or statement != req["statement"]
     new_version = int(req["version"]) + int(edited)

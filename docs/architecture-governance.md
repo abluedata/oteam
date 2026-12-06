@@ -98,7 +98,7 @@ flowchart TD
 
 - [x] **基线准备**：建立隔离 Git worktree（`refactor/arch-governance`），固化当前工作区改动基线并通过 Ruff / Mypy / 核心前后端测试验证。
 - [x] **Batch 1（架构守卫与分层清零）**：消除全部 37 处跨层依赖违规、补齐 `SharedServices` 仓库注入、删除 3 个被替代旧模块、移除 11 项 Mypy 豁免，落地 `test_architecture_boundaries.py` 自动化门禁。
-- [ ] **Batch 2（智能组织领域降熵与权威实现归一）**：删除零调用方 `ai_team.py` 转发壳，收敛 `ai_team_domain/__init__.py` 公开契约（移除 22 个泄漏私有符号），统一领域校验异常消除 `bot_ai_team.py` 24 处重复捕获与 6 处漏捕 500 隐患，归一用户显示名/凭据密封/SettingsRepo/PathLayout/服务端时区实现。
+- [x] **Batch 2（智能组织领域降熵与权威实现归一）**：删除零调用方 `ai_team.py` 转发壳，收敛 `ai_team_domain/__init__.py` 公开契约（移除 22 个泄漏私有符号），统一领域校验异常消除 `bot_ai_team.py` 24 处重复捕获与 6 处漏捕 500 隐患，归一用户显示名/凭据密封/SettingsRepo/PathLayout/服务端时区实现。
 - [ ] **Batch 3（公共协议、重复模型与 API 规范归一）**：收敛 7 处重复 JSON-RPC MCP 响应构造器、合并 `skills.py` 与 `skill_packages.py` 重复模型与解码函数、补齐 `bot_ai_team.py` 全部缺失路由 `summary` 与 `user.is_admin` 权威判断，并加契约测试守卫。
 - [ ] **Batch 4（前端接口边界、服务端时区、CSS 变量作用域与模块解耦）**：消除组件/Store 裸调后端 `fetch()`、修复裸 `toLocaleString()` 时区偏离、修复弹窗 Portal CSS 变量脱离作用域问题、解耦跨页引用并清理死代码，建立前端架构守卫测试。
 - [ ] **Batch 5（CI 门禁补齐、文档同步与全量独立复审验证）**：将前端类型检查/Lint/单测纳入 CI 质量门禁，更新 `README.md` 与架构地图使其与真实代码 100% 一致，跑通全栈门禁并完成独立复审。

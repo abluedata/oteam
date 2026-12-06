@@ -1,14 +1,26 @@
-"""Shared constants and pure helper utilities for the Intelligent Organization domain."""
+"""Shared constants, domain error type, and pure leaf helpers for the AI Team domain.
+
+Must NOT import any sibling ``ai_team_domain.*`` submodule so the internal
+domain graph stays strictly acyclic.
+"""
 
 from __future__ import annotations
 
 import hashlib
 import json
+import os
+import re
 import time
+from datetime import datetime
 from typing import Any
 
+from octop.config import resolve_server_zoneinfo
+from octop.infra.crypto.fernet import PURPOSE_SETTINGS, open_text, seal_text
 from octop.infra.db.pool import DatabasePool
+from octop.infra.db.repos.secrets import SecretRepo
 from octop.infra.errors import ErrorCode, OctopError
+from octop.infra.utils.locale import Locale
+from octop.infra.utils.paths import PathLayout
 from octop.infra.utils.ulid import new_ulid
 
 LLM_CONFIG_KEY = "ai_team:llm_config"
@@ -22,6 +34,26 @@ DEFAULT_PIPELINE_ROLES: list[dict[str, Any]] = [
 ]
 
 
+class AiTeamInputError(OctopError, ValueError):
+    """Canonical HTTP 400 validation error for Intelligent Organization operations.
+
+    Subclasses both :class:`OctopError` (so FastAPI's global error handler maps it
+    directly to a 400 JSON envelope without per-route boilerplate) and
+    :class:`ValueError` (preserving Python-caller compatibility).
+    """
+
+    def __init__(self, message: str) -> None:
+        super().__init__(ErrorCode.SLASH_BAD_ARGS, message, status=400)
+
+    def localized_message(self, locale: str | Locale, **kwargs: object) -> str:
+        return self.message
+
+
+def demo_mode_enabled() -> bool:
+    """True only when ``OCTOP_DEMO_MODE`` is explicitly enabled."""
+    return os.environ.get("OCTOP_DEMO_MODE", "").strip().lower() in {"1", "true", "yes", "on"}
+
+
 def _now() -> int:
     return int(time.time())
 
@@ -31,7 +63,14 @@ def _sha256(text: str) -> str:
 
 
 def _hhmm(ts: int | None = None) -> str:
-    return time.strftime("%H:%M", time.localtime(ts or _now()))
+    tz = resolve_server_zoneinfo(PathLayout.from_env().config)
+    return datetime.fromtimestamp(ts if ts is not None else _now(), tz=tz).strftime("%H:%M")
+
+
+def _clean_title(text: str, fallback: str = "新任务") -> str:
+    cleaned = re.sub(r"^[\s#>*\-\d.、]+", "", text.strip())
+    cleaned = re.sub(r"^(?:请帮我|请|帮我)(?:撰写|编写|生成|整理)?\s*", "", cleaned)
+    return (re.split(r"[\n。！？；]", cleaned, maxsplit=1)[0].strip() or fallback)[:22]
 
 
 def _json_object(value: str | None) -> dict[str, Any]:
@@ -40,6 +79,44 @@ def _json_object(value: str | None) -> dict[str, Any]:
     except ValueError:
         return {}
     return parsed if isinstance(parsed, dict) else {}
+
+
+def _person_name(conn: Any, user_id: int) -> str:
+    row = conn.execute(
+        "SELECT display_name, username FROM users WHERE id = ?",
+        (user_id,),
+    ).fetchone()
+    return str(row["display_name"] or row["username"]) if row else f"成员-{user_id}"
+
+
+def _user_display_name(db: DatabasePool, user_id: int) -> str:
+    with db.connect() as conn:
+        return _person_name(conn, user_id)
+
+
+def seal_setting_secret(db: DatabasePool, plain: str, *, strict: bool = False) -> str:
+    cleaned = plain.strip()
+    if not cleaned:
+        return ""
+    try:
+        sealed = seal_text(SecretRepo(db), PURPOSE_SETTINGS, cleaned)
+    except Exception as exc:
+        if strict:
+            raise AiTeamInputError("凭据加密存储失败，请检查服务端密钥配置") from exc
+        return cleaned
+    if strict and (not sealed or sealed == cleaned):
+        raise AiTeamInputError("凭据加密存储失败，请检查服务端密钥配置")
+    return sealed or ""
+
+
+def open_setting_secret(db: DatabasePool, stored: str) -> str:
+    cleaned = (stored or "").strip()
+    if not cleaned:
+        return ""
+    try:
+        return str(open_text(SecretRepo(db), PURPOSE_SETTINGS, cleaned) or "")
+    except Exception:
+        return cleaned
 
 
 def _task_row(conn: Any, db: DatabasePool, group_id: str, *, lock: bool = False) -> Any:
@@ -75,30 +152,3 @@ def _insert_group_message(
         "VALUES (?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT(group_id, request_id, slot) DO NOTHING",
         (new_ulid(), group_id, request_id, slot, role, agent_id, text, created_at or _now()),
     )
-
-
-def _append_group_msg(
-    db: DatabasePool,
-    *,
-    group_id: str,
-    role: str,
-    agent_id: str | None,
-    slot: str,
-    text: str,
-    request_id: str | None = None,
-    created_at: int | None = None,
-) -> None:
-    from .events import task_event_hub
-
-    with db.transaction() as conn:
-        _insert_group_message(
-            conn,
-            group_id,
-            role=role,
-            agent_id=agent_id,
-            slot=slot,
-            text=text,
-            request_id=request_id,
-            created_at=created_at,
-        )
-    task_event_hub.publish(group_id, "message_appended", {"slot": slot, "agent_id": agent_id})

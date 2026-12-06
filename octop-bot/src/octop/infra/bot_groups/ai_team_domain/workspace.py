@@ -16,8 +16,8 @@ from .collaboration import (
     list_human_requests,
     list_task_collaborators,
 )
-from .common import _hhmm, _json_object
-from .deliverables import _person_name, build_execution_plan
+from .common import _hhmm, _json_object, _person_name, demo_mode_enabled
+from .deliverables import build_execution_plan
 from .experiences import list_team_experiences
 from .isolation import (
     _assert_group_team_access,
@@ -317,8 +317,6 @@ def _board(
     *,
     include_archived: bool,
 ) -> tuple[dict[str, Any], list[dict[str, Any]]]:
-    from .demo_seed import demo_mode_enabled
-
     teams = list_my_teams(db, caller_user_id)
     active_team = team_id or (str(teams[0]["team_id"]) if teams else None)
     users = list_demo_users(db, caller_user_id=caller_user_id, team_id=team_id)

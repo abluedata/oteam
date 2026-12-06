@@ -7,14 +7,16 @@ import io
 import json
 import pathlib
 import tempfile
+import time
 import urllib.error
 from types import SimpleNamespace
 from unittest.mock import patch
 
 import pytest
 
-from octop.infra.bot_groups import ai_team
+from octop.infra.bot_groups import ai_team_domain as ai_team
 from octop.infra.bot_groups.ai_team_domain import deliverables
+from octop.infra.bot_groups.ai_team_domain.llm import _resolve_provider_endpoint
 from octop.infra.db.migrate import _apply_sqlite_migration, _discover, run_migrations
 from octop.infra.db.pool import SqlitePool
 from octop.infra.errors import ErrorCode, OctopError
@@ -48,7 +50,7 @@ def _seed_chat_thread(
     agent_id: str = "test-chat-agent",
     team_id: str | None = None,
 ) -> tuple[str, int | None]:
-    ts = ai_team._now()
+    ts = int(time.time())
     msg_pk: int | None = None
     with pool.transaction() as conn:
         conn.execute(
@@ -163,7 +165,7 @@ def test_sealed_provider_decryption_and_auto_fallback_resolution() -> None:
                 extra_json=json.dumps({"purpose": "chat"}),
             )
             # Even without active_model or ai_team:llm_config, Level 3.5 resolves decrypted key + enabled model
-            resolved = ai_team._resolve_provider_endpoint(pool)
+            resolved = _resolve_provider_endpoint(pool)
             assert resolved is not None
             base_url, api_key, model_name = resolved
             assert base_url == "https://api.example.com"
@@ -179,7 +181,7 @@ async def test_multi_team_bridge_isolation() -> None:
         try:
             run_migrations(pool)
             ai_team.ensure_demo_seeded(pool, 1, "小李")
-            ts = ai_team._now()
+            ts = int(time.time())
             with pool.transaction() as conn:
                 conn.execute(
                     """
@@ -311,7 +313,7 @@ def test_orphan_experience_fails_closed_and_concurrent_ids_unique() -> None:
         try:
             run_migrations(pool)
             ai_team.ensure_demo_seeded(pool, 1, "小李")
-            ts = ai_team._now()
+            ts = int(time.time())
             with pool.transaction() as conn:
                 conn.execute(
                     """
@@ -406,7 +408,7 @@ def test_reset_demo_data_preserves_real_web_threads(monkeypatch: pytest.MonkeyPa
         try:
             run_migrations(pool)
             ai_team.ensure_demo_seeded(pool, 1, "小李")
-            ts = ai_team._now()
+            ts = int(time.time())
             with pool.transaction() as conn:
                 conn.execute(
                     """

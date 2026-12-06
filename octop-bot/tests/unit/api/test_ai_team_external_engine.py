@@ -11,7 +11,7 @@ from typing import Any
 import pytest
 
 from octop.infra.agents.settings import execution_engine as ee
-from octop.infra.bot_groups import ai_team
+from octop.infra.bot_groups import ai_team_domain as ai_team
 from octop.infra.bot_groups.ai_team_domain import llm, pipeline, task_workspace
 from octop.infra.bot_groups.ai_team_domain.code_sources import (
     create_code_source,

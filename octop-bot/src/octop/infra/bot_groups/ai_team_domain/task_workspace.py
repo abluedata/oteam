@@ -26,15 +26,15 @@ from typing import Any, Literal
 from octop.infra.db.pool import DatabasePool
 from octop.infra.git.binary import GitBinary, resolve_git_binary
 from octop.infra.utils.host_dirs import assert_safe_host_path
+from octop.infra.utils.paths import PathLayout
 
 from .code_sources import (
     _git_env_for_remote,
-    _open_credential,
     _run_git_cmd,
     _sanitize_git_error,
     get_code_source_row,
 )
-from .common import _json_object
+from .common import _json_object, open_setting_secret
 
 WorkspaceMode = Literal["git_checkout", "git_worktree", "local_dir", "documents"]
 
@@ -105,8 +105,7 @@ def _safe_segment(raw: str, fallback: str = "default") -> str:
 
 
 def _workspaces_base(octop_home: Path | None = None) -> Path:
-    base = octop_home or Path(os.environ.get("OCTOP_HOME") or (Path.home() / ".octop"))
-    return base / "ai-team-workspaces"
+    return PathLayout.resolve(octop_home).ai_team_workspaces_dir
 
 
 def _snapshot_files(root: Path) -> dict[str, tuple[int, int]]:
@@ -218,7 +217,7 @@ async def prepare_task_workspace(
     if code_source_id and source_type == "git" and location and binary is not None:
         repo_dir = ws_root / "repo"
         token = (
-            _open_credential(db, str(source_row["credential_enc"] or ""))
+            open_setting_secret(db, str(source_row["credential_enc"] or ""))
             if source_row is not None
             else ""
         )

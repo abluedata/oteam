@@ -15,7 +15,7 @@ from fastapi.testclient import TestClient
 from octop.api.app import _install_exception_handlers
 from octop.api.deps import current_user, get_server
 from octop.api.routers import bot_ai_team
-from octop.infra.bot_groups import ai_team
+from octop.infra.bot_groups import ai_team_domain as ai_team
 from octop.infra.bot_groups.ai_team_domain.code_sources import (
     build_code_context_prompt_block,
     normalize_and_validate_branch,
@@ -296,10 +296,12 @@ async def test_local_git_probe_task_binding_redaction_and_snapshot(
 
 
 def test_seal_credential_refuses_plaintext_fallback(monkeypatch: pytest.MonkeyPatch) -> None:
-    from octop.infra.bot_groups.ai_team_domain import code_sources as cs_mod
+    from octop.infra.bot_groups.ai_team_domain import common as common_mod
 
     monkeypatch.setattr(
-        cs_mod, "seal_text", lambda *_args, **_kwargs: (_ for _ in ()).throw(RuntimeError("boom"))
+        common_mod,
+        "seal_text",
+        lambda *_args, **_kwargs: (_ for _ in ()).throw(RuntimeError("boom")),
     )
     with pytest.raises(ValueError, match="加密"):
-        cs_mod._seal_credential(SimpleNamespace(), "secret-token")  # type: ignore[arg-type]
+        common_mod.seal_setting_secret(SimpleNamespace(), "secret-token", strict=True)  # type: ignore[arg-type]
