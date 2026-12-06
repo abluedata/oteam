@@ -1075,24 +1075,6 @@ export default function ChatInputActionsRow({
           </span>
         </button>
       )}
-      {useCompactControls && !managed && (
-        <button
-          type="button"
-          className={cx(
-            styles.mobileOverflowItem,
-            compactPicker === "shortcut" && styles.mobileOverflowItemActive,
-          )}
-          onClick={() => openCompactPicker("shortcut")}
-        >
-          <span className={styles.mobileOverflowItemMain}>
-            <Zap size={16} />
-            <span>{t("shortcut.title", "快捷指令")}</span>
-          </span>
-          <span className={styles.mobileOverflowItemMeta}>
-            <ChevronRight size={16} />
-          </span>
-        </button>
-      )}
       {useCompactControls && (
         <button
           type="button"
@@ -1105,6 +1087,24 @@ export default function ChatInputActionsRow({
           <span className={styles.mobileOverflowItemMain}>
             <Paperclip size={16} />
             <span>{t("upload.action", "Upload")}</span>
+          </span>
+          <span className={styles.mobileOverflowItemMeta}>
+            <ChevronRight size={16} />
+          </span>
+        </button>
+      )}
+      {useCompactControls && !managed && (
+        <button
+          type="button"
+          className={cx(
+            styles.mobileOverflowItem,
+            compactPicker === "shortcut" && styles.mobileOverflowItemActive,
+          )}
+          onClick={() => openCompactPicker("shortcut")}
+        >
+          <span className={styles.mobileOverflowItemMain}>
+            <Zap size={16} />
+            <span>{t("shortcut.title", "快捷指令")}</span>
           </span>
           <span className={styles.mobileOverflowItemMeta}>
             <ChevronRight size={16} />
@@ -1394,6 +1394,66 @@ export default function ChatInputActionsRow({
 
     return (
       <>
+        {!botOnly && (
+          <Tooltip title={t("chatWelcome.newChat")} mouseEnterDelay={0.4}>
+            <button
+              className={styles.newChatBtn}
+              onClick={onNewChat}
+              type="button"
+              aria-label={t("chatWelcome.newChat")}
+            >
+              <MessageSquarePlus size={16} strokeWidth={1.75} />
+            </button>
+          </Tooltip>
+        )}
+        {!useCompactControls && (
+          <Popover
+            trigger="click"
+            placement="topLeft"
+            open={uploadOpen}
+            onOpenChange={setUploadOpen}
+            overlayClassName={styles.skillPickerPopover}
+            content={renderUploadMenu(() => setUploadOpen(false))}
+          >
+            <Tooltip
+              title={t("upload.tooltip", "Upload")}
+              mouseEnterDelay={0.4}
+            >
+              <button
+                className={styles.secondaryBtn}
+                type="button"
+                disabled={uploading}
+                aria-label={t("upload.tooltip", "Upload")}
+                aria-haspopup="menu"
+              >
+                <Paperclip size={16} />
+              </button>
+            </Tooltip>
+          </Popover>
+        )}
+        {!useCompactControls && !managed && (
+          <Popover
+            trigger="click"
+            placement="topLeft"
+            open={shortcutOpen}
+            onOpenChange={setShortcutOpen}
+            overlayClassName={styles.skillPickerPopover}
+            content={shortcutMenu}
+          >
+            <Tooltip
+              title={t("shortcut.title", "快捷指令")}
+              mouseEnterDelay={0.4}
+            >
+              <button
+                className={styles.secondaryBtn}
+                type="button"
+                aria-label={t("shortcut.title", "快捷指令")}
+              >
+                <Zap size={16} />
+              </button>
+            </Tooltip>
+          </Popover>
+        )}
         {flattenOverflow &&
           overflowKeys.map((key) => (
             <Popover
@@ -1480,54 +1540,6 @@ export default function ChatInputActionsRow({
           </Popover>
         )}
         {!botOnly && approvalPicker}
-        {!useCompactControls && !managed && (
-          <Popover
-            trigger="click"
-            placement="topLeft"
-            open={shortcutOpen}
-            onOpenChange={setShortcutOpen}
-            overlayClassName={styles.skillPickerPopover}
-            content={shortcutMenu}
-          >
-            <Tooltip
-              title={t("shortcut.title", "快捷指令")}
-              mouseEnterDelay={0.4}
-            >
-              <button
-                className={styles.secondaryBtn}
-                type="button"
-                aria-label={t("shortcut.title", "快捷指令")}
-              >
-                <Zap size={16} />
-              </button>
-            </Tooltip>
-          </Popover>
-        )}
-        {!useCompactControls && (
-          <Popover
-            trigger="click"
-            placement="topLeft"
-            open={uploadOpen}
-            onOpenChange={setUploadOpen}
-            overlayClassName={styles.skillPickerPopover}
-            content={renderUploadMenu(() => setUploadOpen(false))}
-          >
-            <Tooltip
-              title={t("upload.tooltip", "Upload")}
-              mouseEnterDelay={0.4}
-            >
-              <button
-                className={styles.secondaryBtn}
-                type="button"
-                disabled={uploading}
-                aria-label={t("upload.tooltip", "Upload")}
-                aria-haspopup="menu"
-              >
-                <Paperclip size={16} />
-              </button>
-            </Tooltip>
-          </Popover>
-        )}
       </>
     );
   };
@@ -1702,42 +1714,20 @@ export default function ChatInputActionsRow({
             decisionSaved={decisionSaved}
           />
         )}
-        {/* Desktop: dedicated newChatBtn; mobile: replace polish with new-chat */}
-        {useCompactControls ? (
-          <Tooltip title={t("chatWelcome.newChat")} mouseEnterDelay={0.4}>
+        {!useCompactControls && (
+          <Tooltip title={t("chat.polish.tooltip")} mouseEnterDelay={0.4}>
             <button
-              className={styles.newChatBtn}
-              onClick={onNewChat}
+              className={styles.secondaryBtn}
+              onClick={onPolish}
               type="button"
+              disabled={polishDisabled}
             >
-              <MessageSquarePlus size={16} strokeWidth={1.75} />
+              <Wand2
+                size={16}
+                className={polishing ? styles.spinIcon : undefined}
+              />
             </button>
           </Tooltip>
-        ) : (
-          <>
-            <Tooltip title={t("chatWelcome.newChat")} mouseEnterDelay={0.4}>
-              <button
-                className={styles.newChatBtn}
-                onClick={onNewChat}
-                type="button"
-              >
-                <MessageSquarePlus size={16} strokeWidth={1.75} />
-              </button>
-            </Tooltip>
-            <Tooltip title={t("chat.polish.tooltip")} mouseEnterDelay={0.4}>
-              <button
-                className={styles.secondaryBtn}
-                onClick={onPolish}
-                type="button"
-                disabled={polishDisabled}
-              >
-                <Wand2
-                  size={16}
-                  className={polishing ? styles.spinIcon : undefined}
-                />
-              </button>
-            </Tooltip>
-          </>
         )}
         {voiceButton}
         {(onStartBrowserRecording || onStopBrowserRecording) &&
