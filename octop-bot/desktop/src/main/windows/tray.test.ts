@@ -40,7 +40,7 @@ test("Linux tray uses the png, in dev and in the package", () => {
 
 test("packaged Windows falls back to the icon embedded in the executable", () => {
   const resourcesDir = join("install", "resources");
-  const execPath = join("install", "Octop.exe");
+  const execPath = join("install", "Oteam.exe");
   assert.deepEqual(
     trayIconCandidates({ platform: "win32", isPackaged: true, resourcesDir, execPath }),
     [join(resourcesDir, "icon.ico"), execPath],
@@ -49,7 +49,7 @@ test("packaged Windows falls back to the icon embedded in the executable", () =>
 
 test("the tray image is the ico, never the executable", () => {
   const resourcesDir = join("install", "resources");
-  const execPath = join("install", "Octop.exe");
+  const execPath = join("install", "Oteam.exe");
   const candidates = trayIconCandidates({
     platform: "win32",
     isPackaged: true,
@@ -72,13 +72,4 @@ test("the tray image is the ico, never the executable", () => {
 test("tray menu follows the OS locale", () => {
   assert.deepEqual(trayMenuLabels("zh-CN"), { show: "显示窗口", quit: "退出" });
   assert.deepEqual(trayMenuLabels("en-US"), { show: "Show window", quit: "Quit" });
-});
-
-test("Bot prefers its own tray asset and names its window in the menu", () => {
-  const dir = join("desktop", "resources");
-  for (const [platform, extension] of [["win32", "ico"], ["linux", "png"]] as const) {
-    const icons = trayIconCandidates({ botOnly: true, platform, resourcesDir: dir, execPath: "client", isPackaged: false });
-    assert.deepEqual(icons, [join(dir, `bot-icon.${extension}`), join(dir, `icon.${extension}`)]);
-  }
-  assert.deepEqual(trayMenuLabels("zh-CN", true), { show: "打开 Octop Bot", quit: "退出 Octop Bot" });
 });

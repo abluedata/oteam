@@ -67,7 +67,7 @@ uv run octop run --host 127.0.0.1 --port 8088
 Windows 桌面开发版可用以下脚本启动。
 
 ```powershell
-.\desktop\src\scripts\run-dev.ps1 -Bot
+.\desktop\src\scripts\run-dev.ps1
 ```
 
 首次安装桌面开发依赖见 [desktop/README.md](../desktop/README.md)。

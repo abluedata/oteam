@@ -34,7 +34,6 @@ import { useAgent } from "../../context/AgentContext";
 import { useCurrentUser } from "../../hooks/useCurrentUser";
 import { useServerTimezone } from "../../hooks/useServerTimezone";
 import { formatServerMonthDayClock } from "../../utils/formatMessageTime";
-import { isBotOnlyDesktop } from "../../utils/desktopBridge";
 import { canAccessPath } from "../../utils/permissions";
 import LazyMarkdown from "../../components/Markdown/LazyMarkdown";
 import { apiErrorMessage } from "../../utils/apiError";
@@ -47,8 +46,6 @@ import GroupMemory from "./GroupMemory";
 import BotComputerSettings from "./BotComputerSettings";
 import AppearanceModal from "./AppearancePicker";
 import { BotCharacter, type BotMotion } from "./BotCharacter";
-import RoomIdentity from "./RoomIdentity";
-import BotDetailsPanel from "./BotDetailsPanel";
 import directory from "./directory.module.less";
 
 function formatHistoryTime(ts?: number, timeZone?: string): string {
@@ -187,7 +184,6 @@ export default function BotChat({
   threadId,
   title,
   motion,
-  onOpenList,
   inGroup,
   onChanged,
 }: {
@@ -204,8 +200,6 @@ export default function BotChat({
   const { agents, refresh } = useAgent();
   const user = useCurrentUser();
   const navigate = useNavigate();
-  const [details, setDetails] = useState(false);
-  useEffect(() => setDetails(false), [bot.agent_id]);
   const [panel, setPanel] = useState<
     | "side"
     | "appearance"
@@ -322,7 +316,6 @@ export default function BotChat({
     }),
     [openSide, openReference, bot, roster, motion],
   );
-  const standalone = isBotOnlyDesktop();
   const agent = agents.find((a) => a.agent_id === bot.agent_id);
   const capabilityLinks = [
     ["/personalization/memory", "nav.memory"],
@@ -337,123 +330,87 @@ export default function BotChat({
   ].filter(([path]) => canAccessPath(user, path));
   return (
     <>
-      <div
-        className={standalone ? directory.chatLayout : directory.transparent}
-      >
-        <div className={standalone ? directory.column : directory.transparent}>
-          {standalone ? (
-            <RoomIdentity
-              expanded={details}
-              onToggle={() => setDetails((v) => !v)}
-              onList={onOpenList}
-            >
-              {title}
-            </RoomIdentity>
-          ) : (
-            <header className={styles.header}>
-              {title}
-              <Space size={2}>
-                {!standalone &&
-                  agent?.kind === "expert" &&
-                  !agent.is_shared &&
-                  canAccessPath(user, "/remote-desktop/desktop") && (
-                    <BotComputerSettings
-                      key={bot.agent_id}
-                      botId={bot.agent_id}
-                    />
-                  )}
-                <Button
-                  type="text"
-                  title={t("octopBot.history")}
-                  aria-label={t("octopBot.history")}
-                  icon={<History size={17} />}
-                  onClick={() => setPanel("history")}
-                />
-                <Button
-                  type="text"
-                  title={t("octopBot.side")}
-                  aria-label={t("octopBot.side")}
-                  icon={<MessagesSquare size={17} />}
-                  onClick={() => openSide("")}
-                />
-                <Dropdown
-                  trigger={["click"]}
-                  menu={{
-                    items: [
-                      { key: "appearance", label: t("octopBot.avatar.title") },
-                      ...(!standalone
-                        ? [
-                            {
-                              key: "edit",
-                              label: t("octopBot.botSettings"),
-                              disabled: !agent,
-                            },
-                            { key: "privacy", label: t("octopBot.privacy") },
-                            { key: "team", label: t("octopBot.teamMemory") },
-                            {
-                              key: "capabilities",
-                              label: t("octopBot.capabilities"),
-                              children: capabilityLinks.map(
-                                ([path, label]) => ({
-                                  key: path,
-                                  label: t(label),
-                                }),
-                              ),
-                            },
-                          ]
-                        : []),
-                    ],
-                    onClick: ({ key }) => {
-                      if (key === "edit") setPanel("settings");
-                      else if (key === "appearance") setPanel("appearance");
-                      else if (key === "privacy") {
-                        setPrivacyError("");
-                        setPanel("privacy");
-                      } else if (key === "team") setPanel("teamMemory");
-                      else
-                        navigate(
-                          key === "/workbench/browser"
-                            ? key +
-                                "?bot_id=" +
-                                encodeURIComponent(bot.agent_id)
-                            : key,
-                        );
-                    },
-                  }}
-                >
-                  <Button
-                    type="text"
-                    title={t("octopBot.botSettings")}
-                    aria-label={t("octopBot.botSettings")}
-                    icon={<Settings2 size={17} />}
+      <div className={directory.transparent}>
+        <div className={directory.transparent}>
+          <header className={styles.header}>
+            {title}
+            <Space size={2}>
+              {agent?.kind === "expert" &&
+                !agent.is_shared &&
+                canAccessPath(user, "/remote-desktop/desktop") && (
+                  <BotComputerSettings
+                    key={bot.agent_id}
+                    botId={bot.agent_id}
                   />
-                </Dropdown>
-              </Space>
-            </header>
-          )}
+                )}
+              <Button
+                type="text"
+                title={t("octopBot.history")}
+                aria-label={t("octopBot.history")}
+                icon={<History size={17} />}
+                onClick={() => setPanel("history")}
+              />
+              <Button
+                type="text"
+                title={t("octopBot.side")}
+                aria-label={t("octopBot.side")}
+                icon={<MessagesSquare size={17} />}
+                onClick={() => openSide("")}
+              />
+              <Dropdown
+                trigger={["click"]}
+                menu={{
+                  items: [
+                    { key: "appearance", label: t("octopBot.avatar.title") },
+                    {
+                      key: "edit",
+                      label: t("octopBot.botSettings"),
+                      disabled: !agent,
+                    },
+                    { key: "privacy", label: t("octopBot.privacy") },
+                    { key: "team", label: t("octopBot.teamMemory") },
+                    {
+                      key: "capabilities",
+                      label: t("octopBot.capabilities"),
+                      children: capabilityLinks.map(([path, label]) => ({
+                        key: path,
+                        label: t(label),
+                      })),
+                    },
+                  ],
+                  onClick: ({ key }) => {
+                    if (key === "edit") setPanel("settings");
+                    else if (key === "appearance") setPanel("appearance");
+                    else if (key === "privacy") {
+                      setPrivacyError("");
+                      setPanel("privacy");
+                    } else if (key === "team") setPanel("teamMemory");
+                    else
+                      navigate(
+                        key === "/workbench/browser"
+                          ? key +
+                              "?bot_id=" +
+                              encodeURIComponent(bot.agent_id)
+                          : key,
+                      );
+                  },
+                }}
+              >
+                <Button
+                  type="text"
+                  title={t("octopBot.botSettings")}
+                  aria-label={t("octopBot.botSettings")}
+                  icon={<Settings2 size={17} />}
+                />
+              </Dropdown>
+            </Space>
+          </header>
           <div className={styles.chat}>
             <ChatRouteContext.Provider value={host}>
               <ChatPage />
             </ChatRouteContext.Provider>
           </div>
         </div>
-        {standalone && details && (
-          <BotDetailsPanel
-            key={bot.agent_id}
-            bot={bot}
-            motion={motion}
-            onClose={() => setDetails(false)}
-            onHistory={() => setPanel("history")}
-            onSide={() => openSide("")}
-            onAppearance={() => setPanel("appearance")}
-            onEdit={() => setPanel("settings")}
-            onMemory={() => setPanel("teamMemory")}
-            onPrivacy={() => {
-              setPrivacyError("");
-              setPanel("privacy");
-            }}
-          />
-        )}
       </div>
       {panel === "history" && (
         <ThreadHistory

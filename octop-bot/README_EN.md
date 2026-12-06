@@ -95,7 +95,7 @@ The script builds Electron and starts the local Octop service and frontend devel
 On a Windows x64 machine with the dependencies above, run the following from the repository root.
 
 ```powershell
-uv run --frozen python desktop/src/scripts/package-bot-windows.py
+uv run --frozen python desktop/src/scripts/package-windows.py
 ```
 
 The script builds the frontend and the Octop wheel, then bundles the Python runtime. The installer, portable ZIP, and unpacked app appear in `desktop/src/release/octop-bot/`. To create an Authenticode-signed release, set `OCTOP_BOT_SIGN_CERT_SHA1` to the publisher’s certificate thumbprint in the Windows certificate store before building. The packager signs the app, uninstaller, and installer with SHA-256 and an RFC 3161 timestamp.

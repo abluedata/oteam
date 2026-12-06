@@ -35,11 +35,10 @@ export default function WindowsAppMenu() {
     left: number;
   } | null>(null);
   const showRow = desktopChrome === "windows";
-  const standalone = getDesktopBridge()?.botOnly === true;
 
   useEffect(() => {
     const root = document.documentElement;
-    if (!showRow || standalone) {
+    if (!showRow) {
       delete root.dataset.octopCaptionRow;
       root.style.removeProperty("--octop-caption-row");
       return;
@@ -53,10 +52,10 @@ export default function WindowsAppMenu() {
       delete root.dataset.octopCaptionRow;
       root.style.removeProperty("--octop-caption-row");
     };
-  }, [showRow, standalone]);
+  }, [showRow]);
 
   useEffect(() => {
-    if (!showRow || standalone) return;
+    if (!showRow) return;
     const menu = getDesktopBridge()?.windowsMenu;
     if (!menu) return;
     let cancelled = false;
@@ -66,7 +65,7 @@ export default function WindowsAppMenu() {
     return () => {
       cancelled = true;
     };
-  }, [showRow, standalone]);
+  }, [showRow]);
 
   useLayoutEffect(() => {
     if (open === null) {
@@ -107,21 +106,6 @@ export default function WindowsAppMenu() {
   }, [open]);
 
   if (!showRow) return null;
-  if (standalone)
-    return createPortal(
-      <div
-        style={{
-          position: "fixed",
-          top: 0,
-          right: 0,
-          height: WINDOWS_CAPTION_HEIGHT,
-          zIndex: 1001,
-        }}
-      >
-        <LinuxWindowControls />
-      </div>,
-      chromeSlot(),
-    );
 
   const titles = model?.titles ?? [];
   const entries = open === null ? [] : model?.menus[open] ?? [];

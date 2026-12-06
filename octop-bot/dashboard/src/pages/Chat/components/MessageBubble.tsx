@@ -17,7 +17,6 @@ import {
 } from "../ChatRouteContext";
 
 import Markdown from "../../../components/Markdown/LazyMarkdown";
-import botStyles from "../../OctopBot/botConversation.module.less";
 import {
   RotateCcw,
   Pencil,
@@ -47,7 +46,6 @@ import {
 import { isImeComposing } from "../../../utils/ime";
 import { formatMessageTime } from "../../../utils/formatMessageTime";
 import { useServerTimezone } from "../../../hooks/useServerTimezone";
-import { isBotOnlyDesktop } from "../../../utils/desktopBridge";
 import { useVoiceOutputContext } from "../../../context/VoiceOutputContext";
 import { prepareSpeechText } from "../../../utils/plainTextForSpeech";
 import {
@@ -592,7 +590,6 @@ function MessageBubble({
   const { t } = useTranslation();
   const navigate = useNavigate();
   const serverTimezone = useServerTimezone();
-  const botOnly = isBotOnlyDesktop();
   const quoteMessage = useContext(QuoteMessageContext);
   const embeddedChat = useEmbeddedChat();
   const chatMessageActions = useChatMessageActions();
@@ -898,7 +895,6 @@ function MessageBubble({
       data-quotable-message=""
       className={cx(
         styles.messageBubble,
-        botOnly && (isUser ? botStyles.userMessage : botStyles.botMessage),
         isUser ? styles.userBubble : styles.assistantBubble,
         showUserComposerTags && styles.userBubbleWithTags,
         isError && styles.errorBubble,
@@ -914,7 +910,7 @@ function MessageBubble({
           lookups={composerLookups}
         />
       ) : null}
-      <div className={cx(styles.bubbleContent, botOnly && botStyles.body)}>
+      <div className={styles.bubbleContent}>
         {isUser ? (
           <div className={styles.userMsgRow}>
             <div className={styles.userMsgColumn}>
@@ -964,7 +960,7 @@ function MessageBubble({
                 </div>
               ) : (
                 <div
-                  className={cx(styles.userText, botOnly && botStyles.outgoing)}
+                  className={styles.userText}
                   data-quote-body=""
                 >
                   {imageAttachments.length > 0 && (
@@ -1006,17 +1002,7 @@ function MessageBubble({
                       agentId={agentId}
                     />
                   )}
-                  {message.content &&
-                    (botOnly && message.content.startsWith("> ") ? (
-                      <div className={botStyles.quotedReply}>
-                        <Markdown
-                          content={message.content}
-                          renderCustomLink={renderWorkspaceLink}
-                        />
-                      </div>
-                    ) : (
-                      <div>{message.content}</div>
-                    ))}
+                  {message.content && <div>{message.content}</div>}
                 </div>
               )}
             </div>
@@ -1097,7 +1083,6 @@ function MessageBubble({
                 className={cx(
                   styles.assistantText,
                   groupCls,
-                  botOnly && botStyles.incoming,
                 )}
                 data-quote-body=""
               >
@@ -1193,7 +1178,6 @@ function MessageBubble({
             <div
               className={cx(
                 styles.msgMetaRow,
-                botOnly && botStyles.meta,
                 isUser && styles.msgMetaRowRight,
               )}
             >
@@ -1304,9 +1288,7 @@ function MessageBubble({
               )}
               {!isUser && inlineTeamActions}
               {usageLine.length > 0 && (
-                <div
-                  className={cx(styles.msgUsage, botOnly && botStyles.usage)}
-                >
+                <div className={styles.msgUsage}>
                   {usageLine.join(" / ")}
                 </div>
               )}
@@ -1314,7 +1296,7 @@ function MessageBubble({
           );
         })()}
       </div>
-      {isUser && !botOnly && senderAvatar ? (
+      {isUser && senderAvatar ? (
         <div className={styles.avatarCol}>{senderAvatar}</div>
       ) : null}
     </div>

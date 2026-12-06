@@ -15,7 +15,7 @@
 
 ### 1. 零模式切换三空间融合工作台
 
-工作台与原生 `/chat` 及 `/octop-bot` 路由深度融合，支持 `/octop-bot/groups/:groupId` 与 `/octop-bot/bots/:agentId/:threadId?`（独立桌面端）深链直达，不设割裂的模式开关：
+工作台与原生 `/chat` 及 `/octop-bot` 路由深度融合，支持 `/octop-bot/groups/:groupId` 与 `/chat/:agentId/:threadId?` 深链直达，不设割裂的模式开关：
 
 - **个人对话与团队桥接（`/chat`）**：原生全功能 AI 对话（斜杠命令、HITL 审批、执行轨迹、文件工作区、语音与多 Bot 群聊），内嵌无感流转桥接——支持单条消息、多选组合或正文划词一键「记为团队要求」或「交给团队做成任务」，并与工作台实时共享当前团队上下文与 5 步全程引导进度。
 - **团队任务工作台（`/octop-bot`）**：三栏式常驻协作空间
@@ -34,7 +34,7 @@
 ### 3. 原生 `octop-bot` 生态完整保留
 
 - 通过 `bot_groups.group_kind`（`'task'` 与 `'chat'`）区分智能组织交付任务与原生自由多 Bot 群聊。
-- 完整保留原生知识库、技能包市场、专家市场、连接器与 MCP、全局/云端定时任务、灵策云端工作区、远程桌面/终端/浏览器控制面、Electron 独立桌面端及 Docker / Helm 部署方案。
+- 完整保留原生知识库、技能包市场、专家市场、连接器与 MCP、全局/云端定时任务、灵策云端工作区、远程桌面/终端/浏览器控制面、统一的 Oteam Electron 桌面客户端及 Docker / Helm 部署方案。
 
 ---
 
@@ -135,7 +135,7 @@ make build            # 构建前端 + Python wheel
 ### 方式二：Docker / Kubernetes / Electron 桌面端
 
 - **容器与集群部署**（Docker Compose / Helm Chart）：参见 [octop-bot/deploy/README_CN.md](octop-bot/deploy/README_CN.md)
-- **Electron 独立桌面客户端与便携版**：参见 [octop-bot/desktop/README.md](octop-bot/desktop/README.md)
+- **Oteam Electron 桌面客户端与便携版**：参见 [octop-bot/desktop/README.md](octop-bot/desktop/README.md)
 
 应用更新统一读取 [Oteam Releases](https://github.com/abluedata/oteam/releases)。软件包安装可在「应用更新」里升级，或运行 `octop update`。桌面客户端使用对应版本的安装包。
 

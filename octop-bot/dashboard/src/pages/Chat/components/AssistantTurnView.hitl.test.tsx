@@ -65,49 +65,6 @@ function message(
 }
 
 describe("AssistantTurnView approval", () => {
-  it("links successful Chief creation results before the answer in the dedicated client", () => {
-    vi.stubGlobal("octopDesktop", { botOnly: true });
-    try {
-      render(
-        <MemoryRouter>
-          <AssistantTurnView
-            messages={[
-              message({
-                id: "made-bot",
-                toolData: {
-                  name: "octop_bot_create",
-                  arguments: '{"name":"Writer"}',
-                  output: "A1B2C3",
-                },
-              }),
-              message({
-                id: "made-group",
-                toolData: {
-                  name: "octop_bot_create_group",
-                  output:
-                    '{"name":"Newsroom","group_id":"01THEGROUP","member_ids":["A1B2C3"]}',
-                },
-              }),
-              message({ id: "answer", content: "Your team is ready." }),
-            ]}
-          />
-        </MemoryRouter>,
-      );
-      const created = screen.getByRole("link", { name: "Newsroom" });
-      expect(created).toHaveAttribute("href", "/octop-bot/groups/01THEGROUP");
-      expect(screen.getByRole("link", { name: "Writer" })).toHaveAttribute(
-        "href",
-        "/octop-bot/bots/A1B2C3",
-      );
-      expect(
-        created.compareDocumentPosition(
-          screen.getByText("Your team is ready."),
-        ) & Node.DOCUMENT_POSITION_FOLLOWING,
-      ).toBeTruthy();
-    } finally {
-      vi.unstubAllGlobals();
-    }
-  });
   it("keeps the answer that arrived before the approval card", () => {
     render(
       <AssistantTurnView

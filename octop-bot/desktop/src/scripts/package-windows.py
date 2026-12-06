@@ -1,8 +1,8 @@
-"""Build the standalone x64 Octop Bot client from the checkout and locked dependencies.
+"""Build the Windows x64 Oteam desktop client from the checkout and locked dependencies.
 
 On Windows, install the dashboard's npm lock and desktop/src's pnpm lock, then run
-`pnpm run package:bot:win` in desktop/src. Use --prepare to cache only CPython and
-dependencies, or --dir for the unpacked app without generating the installer and ZIP.
+`pnpm run package:win` in desktop/src. Use --prepare to cache only CPython and
+dependencies, or --dir for the unpacked app without generating the NSIS installer.
 """
 
 from __future__ import annotations
@@ -12,7 +12,6 @@ import hashlib
 import importlib.metadata
 import json
 import os
-import re
 import shutil
 import subprocess
 import sys
@@ -26,6 +25,7 @@ REPO = SHELL.parent.parent
 PORTABLE = REPO / "desktop" / "portable"
 PYTHON_VERSION = "3.12.13"
 EXTRAS = ("browser", "computer-use", "desktop")
+PLATFORM_TAG = "windows-amd64"
 
 
 def binary(name: str, fallback: Path | None = None) -> str:
@@ -183,55 +183,48 @@ def relocate_entrypoints(portable: Path) -> None:
         script.write_bytes(b"#!/usr/bin/env python\n" + body)
 
 
-def build_icons(stage: Path) -> None:
-    python = stage / "portable" / "runtime" / "python.exe"
-    script = """
-import site, sys
-from pathlib import Path
-site.addsitedir(sys.argv[1])
-from PIL import Image, ImageOps
-source = Image.open(sys.argv[2]).convert("RGBA")
-icon = ImageOps.pad(source, (512,512), method=Image.Resampling.LANCZOS, color=(0,0,0,0))
-icon.save(Path(sys.argv[3]) / "bot-icon.png")
-icon.save(Path(sys.argv[3]) / "bot-icon.ico", sizes=[(n,n) for n in (16,24,32,48,64,128,256)])
-"""
-    run(
-        [
-            python,
-            "-I",
-            "-B",
-            "-c",
-            script,
-            stage / "portable" / "packages",
-            REPO / "dashboard/src/assets/avatars/octop-mascot.webp",
-            stage,
-        ]
+def stage_portable_zip(stage: Path, version: str) -> Path:
+    portable_tree = stage / "portable"
+    resources_portable = SHELL / "resources" / "portable"
+    if resources_portable.exists():
+        shutil.rmtree(resources_portable)
+    resources_portable.mkdir(parents=True, exist_ok=True)
+    zip_name = f"Oteam-portable-{PLATFORM_TAG}-{version}.zip"
+    zip_path = resources_portable / zip_name
+    root_folder = Path(f"Oteam-{PLATFORM_TAG}")
+    with zipfile.ZipFile(zip_path, "w", zipfile.ZIP_DEFLATED, compresslevel=1) as zf:
+        for file in sorted(portable_tree.rglob("*")):
+            if not file.is_file():
+                continue
+            if "__pycache__" in file.parts or file.suffix == ".pyc":
+                continue
+            zf.write(file, root_folder / file.relative_to(portable_tree))
+    digest = hashlib.sha256(zip_path.read_bytes()).hexdigest()
+    manifest = {"version": version, "sha256": digest}
+    (resources_portable / "portable-version.json").write_text(
+        json.dumps(manifest) + "\n", encoding="utf-8"
     )
+    return zip_path
 
 
-def verify_package(unpacked: Path, node: str) -> None:
+def verify_package(unpacked: Path, stage: Path, version: str, node: str) -> None:
     resources = unpacked / "resources"
-    sidecar = resources / "sidecar"
-    if not (unpacked / "Octop Bot.exe").is_file():
-        raise SystemExit("The packaged Windows executable is missing.")
-    for filename in ("bot-icon.ico", "bot-icon.png", "app.asar"):
+    if not (unpacked / "Oteam.exe").is_file():
+        raise SystemExit("The packaged Windows executable (Oteam.exe) is missing.")
+    for filename in ("icon.ico", "icon.png", "app.asar"):
         if not (resources / filename).is_file():
             raise SystemExit(f"Missing packaged resource: {filename}")
-    if {p.name for p in sidecar.iterdir()} != {
-        "packages",
-        "runtime",
-        "launch.py",
-        "console-entry.py",
-        "version.json",
-    }:
-        raise SystemExit("Unexpected files at the packaged sidecar root.")
+    portable_dir = resources / "portable"
+    zip_name = f"Oteam-portable-{PLATFORM_TAG}-{version}.zip"
+    if not (portable_dir / zip_name).is_file() or not (portable_dir / "portable-version.json").is_file():
+        raise SystemExit("Packaged portable runtime archive or manifest is missing.")
     check_metadata = """
 import {extractFile} from '@electron/asar';
 const metadata = JSON.parse(extractFile(process.argv[1], 'package.json'));
-if (metadata.octopBotClient !== true || metadata.productName !== 'Octop Bot' ||
-    metadata.name !== 'octop-bot') throw new Error('Incorrect standalone client metadata');
+if (metadata.name !== 'oteam-desktop') throw new Error('Incorrect Oteam desktop metadata');
 """
     run([node, "--input-type=module", "-e", check_metadata, resources / "app.asar"], cwd=SHELL)
+    sidecar = stage / "portable"
     check_runtime = """
 import importlib, pathlib, runpy, sys
 root = pathlib.Path(sys.argv[1]).resolve()
@@ -259,7 +252,7 @@ def main() -> None:
     parser.add_argument(
         "--output",
         type=Path,
-        default=SHELL / "release" / "octop-bot",
+        default=SHELL / "release",
         help="Build into a separate release directory, e.g. while the previous client is running.",
     )
     args = parser.parse_args()
@@ -269,19 +262,13 @@ def main() -> None:
     version = tomllib.loads((REPO / "pyproject.toml").read_text(encoding="utf-8"))["project"][
         "version"
     ]
-    semver = re.sub(
-        r"(a|b|rc)(\d+)$",
-        lambda m: "-" + {"a": "alpha", "b": "beta", "rc": "rc"}[m[1]] + "." + m[2],
-        version,
-    )
     cache_key = hashlib.sha256(
         (REPO / "uv.lock").read_bytes() + (PYTHON_VERSION + str(EXTRAS)).encode()
     ).hexdigest()[:12]
-    stage = SHELL / ".dev-runtime" / "bot-windows" / cache_key
+    stage = SHELL / ".dev-runtime" / "windows-package" / cache_key
     prepare_dependencies(stage, uv)
-    build_icons(stage)
     if args.prepare:
-        print(f"Runtime and icons ready at {stage}")
+        print(f"Runtime ready at {stage}")
         return
     node = binary("node")
     dashboard = REPO / "dashboard"
@@ -289,34 +276,32 @@ def main() -> None:
     run([node, dashboard / "node_modules/typescript/bin/tsc", "-b"], cwd=dashboard, env=env)
     run([node, dashboard / "node_modules/vite/bin/vite.js", "build"], cwd=dashboard, env=env)
     install_wheel(stage, uv, version)
+    staged_zip = stage_portable_zip(stage, version)
     run([node, SHELL / "node_modules/electron-vite/bin/electron-vite.js", "build"], cwd=SHELL)
-    env.update(OCTOP_BOT_STAGING=str(stage), OCTOP_BOT_PACKAGE_VERSION=semver)
-    # The sidecar contains tens of thousands of small Python and data files.
-    # A moderate NSIS compression level keeps local release builds practical.
+    env.update(OCTOP_VERSION=version, OCTOP_PLATFORM=PLATFORM_TAG)
     env.setdefault("ELECTRON_BUILDER_COMPRESSION_LEVEL", "3")
+    output = args.output.resolve()
     command = [
         node,
         SHELL / "node_modules/electron-builder/cli.js",
         "--config",
-        "electron-builder.bot.cjs",
+        "electron-builder.config.ts",
         "--win",
         "--x64",
+        "--publish",
+        "never",
+        f"--config.directories.output={output}",
     ]
-    output = args.output.resolve()
-    command.append(f"--config.directories.output={output}")
     if args.dir:
         command.append("--dir")
     run(command, cwd=SHELL, env=env)
     unpacked = output / "win-unpacked"
-    verify_package(unpacked, node)
-    if not args.dir:
-        archive = output / f"Octop-Bot-{semver}-x64.zip"
-        with zipfile.ZipFile(archive, "w", zipfile.ZIP_DEFLATED, compresslevel=1) as zf:
-            for file in sorted(unpacked.rglob("*")):
-                if file.is_file():
-                    zf.write(file, Path("Octop Bot") / file.relative_to(unpacked))
-        print(archive)
-    print(unpacked / "Octop Bot.exe")
+    verify_package(unpacked, stage, version, node)
+    installer = output / f"Oteam-desktop-{PLATFORM_TAG}-{version}.exe"
+    if not args.dir and installer.is_file():
+        print(installer)
+    print(staged_zip)
+    print(unpacked / "Oteam.exe")
 
 
 if __name__ == "__main__":

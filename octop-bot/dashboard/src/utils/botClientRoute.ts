@@ -1,5 +1,3 @@
-import { isBotOnlyDesktop } from "./desktopBridge";
-
 export const BOT_HOME = "/octop-bot";
 export const BOT_SETTINGS = BOT_HOME + "/settings";
 export const BOT_CLOUD = BOT_HOME + "/cloud";
@@ -72,10 +70,6 @@ export function sanitizeInternalRedirect(
 const RETURN_KEY = "octop.bot.login-return";
 export function rememberBotLoginPath(path: string) {
   if (hasControlChars(path)) return;
-  if (isBotOnlyDesktop()) {
-    sessionStorage.setItem(RETURN_KEY, botClientDestination(path));
-    return;
-  }
   if (isWebTeamReturnPath(path)) {
     sessionStorage.setItem(RETURN_KEY, path);
   }
@@ -85,9 +79,6 @@ export function loginDestination(fallback = "/chat", consume = true): string {
   const saved = sessionStorage.getItem(RETURN_KEY);
   if (consume) sessionStorage.removeItem(RETURN_KEY);
   const safeFallback = sanitizeInternalRedirect(fallback, "/chat");
-  if (isBotOnlyDesktop()) {
-    return botClientDestination(saved ?? safeFallback);
-  }
   if (saved && isWebTeamReturnPath(saved)) {
     return saved;
   }

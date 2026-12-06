@@ -13,10 +13,6 @@ import { useNativeWindowChrome } from "./hooks/useNativeWindowChrome";
 import { BrowserRouter, Routes, Route } from "react-router-dom";
 import { routerBasename } from "./utils/publicUrl";
 import { useTranslation } from "react-i18next";
-import { isBotOnlyDesktop } from "./utils/desktopBridge";
-import BotClientRoutes, {
-  BotClientSetupRoute,
-} from "./pages/OctopBot/BotClientRoutes";
 import AuthGuard from "./components/AuthGuard";
 import BrandLoading from "./components/BrandLoading";
 import PwaUpdatePrompt from "./components/PwaUpdatePrompt";
@@ -55,7 +51,6 @@ const GlobalStyle = createGlobalStyle`
 function ThemedApp() {
   const { isDark, palette, customColor } = useTheme();
   const { t, i18n } = useTranslation();
-  const botOnly = isBotOnlyDesktop();
   const isMobile = useIsMobile();
   const desktopChrome = useDesktopChrome();
   // Native window buttons follow the app theme. Linux draws square ones.
@@ -72,8 +67,8 @@ function ThemedApp() {
 
   // Set document title based on current language
   useEffect(() => {
-    document.title = t(botOnly ? "nav.octopBot" : "app.pageTitle");
-  }, [t, botOnly]);
+    document.title = t("app.pageTitle");
+  }, [t]);
 
   const themeConfig = {
     algorithm: isDark ? antdTheme.darkAlgorithm : antdTheme.defaultAlgorithm,
@@ -144,7 +139,7 @@ function ThemedApp() {
     >
       <AntdAppProvider>
         <DesktopChromeProvider value={desktopChrome}>
-          {!botOnly && <PwaUpdatePrompt />}
+          <PwaUpdatePrompt />
           {/* Login, setup and invite sit outside MainLayout, so the drag
               strip has to live above the router, not only inside the shell. */}
           <DesktopWindowDragBand />
@@ -153,14 +148,9 @@ function ThemedApp() {
             <Routes>
               <Route path="/login" element={<LoginPage />} />
               <Route path="/login/oidc/complete" element={<OidcComplete />} />
-              <Route
-                path="/setup"
-                element={botOnly ? <BotClientSetupRoute /> : <SetupPage />}
-              />
-              {!botOnly && <Route path="/invite" element={<InvitePage />} />}
-              {!botOnly && (
-                <Route path="/share/:shareId" element={<SharePage />} />
-              )}
+              <Route path="/setup" element={<SetupPage />} />
+              <Route path="/invite" element={<InvitePage />} />
+              <Route path="/share/:shareId" element={<SharePage />} />
               <Route
                 path="/*"
                 element={
@@ -168,7 +158,7 @@ function ThemedApp() {
                     <AgentProvider>
                       <LayoutModeProvider>
                         <VoiceOutputProvider>
-                          {botOnly ? <BotClientRoutes /> : <MainLayout />}
+                          <MainLayout />
                         </VoiceOutputProvider>
                       </LayoutModeProvider>
                     </AgentProvider>

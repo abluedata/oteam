@@ -47,8 +47,6 @@ import { useListPanelCollapsed } from "../../hooks/useListPanelCollapsed";
 import ForbiddenPage from "../../components/ForbiddenPage";
 import { apiErrorMessage } from "../../utils/apiError";
 import { navAllowed, normalizeRoutePath } from "../../utils/permissions";
-import { isBotOnlyDesktop } from "../../utils/desktopBridge";
-import { BOT_SETTINGS } from "../../utils/botClientRoute";
 import { BotCharacter, octopCharacter, GroupCharacter } from "./BotCharacter";
 import { useBotMotion } from "./useBotMotion";
 import AppearanceModal, {
@@ -99,7 +97,7 @@ export default function OctopBotPage() {
   const [navTab, setNavTab] = useState<WorkspaceNavView>(() =>
     navForPath(location.pathname),
   );
-  const standalone = isBotOnlyDesktop();
+  const standalone = false;
   const motion = useBotMotion(threadId);
   const [newLook, setNewLook] = useState<AppearanceChoice | null>(null);
   const [retryLook, setRetryLook] = useState<{
@@ -1080,7 +1078,7 @@ export default function OctopBotPage() {
               )
             }
             onClick={() =>
-              navigate(BOT_SETTINGS, { state: { from: location.pathname } })
+              navigate("/admin/models", { state: { from: location.pathname } })
             }
           >
             {!compactDirectory && t("botClient.settings")}
@@ -1256,7 +1254,7 @@ export default function OctopBotPage() {
           onOpenCreateBot={() => setDialog("bot")}
           onOpenCreateManaged={() => setDialog("managed")}
           onOpenBotSettings={() =>
-            navigate(standalone ? BOT_SETTINGS : "/admin/models", {
+            navigate("/admin/models", {
               state: { from: location.pathname },
             })
           }

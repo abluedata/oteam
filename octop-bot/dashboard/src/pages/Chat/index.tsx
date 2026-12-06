@@ -2,13 +2,6 @@ import { useState, useCallback, useEffect, useRef, useMemo } from "react";
 import { createPortal } from "react-dom";
 import { useTranslation } from "react-i18next";
 import { useParams, useLocation } from "react-router-dom";
-import { useLynxceStatus } from "../../hooks/useLynxceStatus";
-import { isBotOnlyDesktop } from "../../utils/desktopBridge";
-import { BOT_SETTINGS } from "../../utils/botClientRoute";
-import BotClientWelcome, {
-  BotConversationIntro,
-} from "../OctopBot/BotClientWelcome";
-import botStyles from "../OctopBot/botConversation.module.less";
 import {
   ChatMessageActionsContext,
   QuoteMessageContext,
@@ -182,7 +175,6 @@ function ChatPageInner() {
   const chatHistoryRail = useChatHistoryRail();
   const embedded = useEmbeddedChat();
   const inFreeGroup = !embedded && Boolean(groupId);
-  const focused = Boolean(embedded) && isBotOnlyDesktop();
   const freeGroups = useChatFreeGroups(!embedded);
   const activeGroup = useMemo(
     () =>
@@ -195,8 +187,7 @@ function ChatPageInner() {
     { mode: "create" } | { mode: "edit"; group: BotGroup } | null
   >(null);
   const chatContentRef = useRef<HTMLDivElement>(null);
-  const account = useLynxceStatus(focused);
-  const canConfigureModels = focused || navAllowed(user, "models");
+  const canConfigureModels = navAllowed(user, "models");
   const [shareTarget, setShareTarget] = useState<{
     agentId: string;
     threadId: string;
@@ -232,10 +223,6 @@ function ChatPageInner() {
   );
   // Imperative handle to push a new prefill into the already-mounted ChatInput.
   const chatInputRef = useRef<ChatInputHandle | null>(null);
-  const quoteMessage = useCallback(
-    (quote: string) => chatInputRef.current?.insertQuote(quote),
-    [],
-  );
 
   // Clear the router state after consuming prefillInput so it doesn't persist
   // on subsequent visits or page refreshes.
@@ -272,8 +259,7 @@ function ChatPageInner() {
     refresh: refreshAgents,
     loading: agentsLoading,
   } = useAgent();
-  const resolvedAgentId =
-    (focused && embedded?.recipient?.id) || routeAgentId || activeAgentId;
+  const resolvedAgentId = routeAgentId || activeAgentId;
   const hitlEnabled = useHitlEnabled(resolvedAgentId);
   const activeAgent = useMemo(
     () => agents.find((a) => a.agent_id === resolvedAgentId) ?? null,
@@ -712,29 +698,17 @@ function ChatPageInner() {
   );
 
   const isEffectiveManagedChat = isManagedChat || Boolean(activeExternalEngine);
-  const personalModel =
-    focused && !isEffectiveManagedChat && account.status?.connected
-      ? account.status.selected_model
-      : null;
-  const selectedModel = personalModel ? null : sharedSelection;
-  const defaultModel = personalModel
-    ? null
-    : activeAgent?.default_model ?? null;
-  const hasChatModel = Boolean(
-    personalModel || activeExternalEngine || availableModels.length,
-  );
-  const modelsReady = Boolean(
-    personalModel ||
-      activeExternalEngine ||
-      (sharedModelsReady && (!focused || account.status || account.error)),
-  );
+  const selectedModel = sharedSelection;
+  const defaultModel = activeAgent?.default_model ?? null;
+  const hasChatModel = Boolean(activeExternalEngine || availableModels.length);
+  const modelsReady = Boolean(activeExternalEngine || sharedModelsReady);
   const { contextMaxTokens, contextUsedTokens } = useChatContextWindow(
     messages,
     contextUsage,
     selectedModel,
     availableModels,
     defaultModel,
-    personalModel ? null : preferredModel || activeModelRef,
+    preferredModel || activeModelRef,
     activeAgent,
   );
 
@@ -882,7 +856,7 @@ function ChatPageInner() {
     sessionMode,
     hitlPolicy,
     defaultModel,
-    useWorkspaceModel: !!personalModel,
+    useWorkspaceModel: false,
     sendMessage,
     createSession,
     onAutoRecordingStarted: useCallback((recordingId: string) => {
@@ -1668,7 +1642,6 @@ function ChatPageInner() {
           <div
             className={cx(
               styles.chatMain,
-              focused && botStyles.conversation,
               !inFreeGroup && turnRailVisible && styles.chatMainWithTurnRail,
             )}
           >
@@ -1884,8 +1857,7 @@ function ChatPageInner() {
                   </div>
                 )}
 
-                {!focused &&
-                  !isMobile &&
+                {!isMobile &&
                   (activeSession && activeSessionTitle ? (
                     <ChatTitleBar
                       session={activeSession}
@@ -2043,37 +2015,9 @@ function ChatPageInner() {
                       ? teamBridge.dismissSelectionPopover
                       : undefined
                   }
-                  className={cx(
-                    styles.chatContent,
-                    focused && botStyles.chatContent,
-                  )}
+                  className={styles.chatContent}
                 >
-                  {focused && showWelcome ? (
-                    <BotClientWelcome
-                      avatar={embedded?.renderAvatar?.(
-                        resolvedAgentId,
-                        28,
-                        false,
-                      )}
-                      isChief={Boolean(embedded?.isChief)}
-                      welcome={activeAgent?.welcome_message || welcomeSuffix}
-                      prompts={expertQuickCards}
-                      agent={activeAgent}
-                      loading={agentsLoading || !modelsReady}
-                      needsModel={
-                        !isEffectiveManagedChat && modelsReady && !hasChatModel
-                      }
-                      ready={agentChatReady}
-                      canConfigure={canConfigureModels}
-                      onRefresh={() =>
-                        refreshAgents({ silent: true, force: true })
-                      }
-                      onPick={(text) =>
-                        handlePromptClick(text, { prefill: true })
-                      }
-                      onOpenNewTask={embedded?.onOpenNewTask}
-                    />
-                  ) : (!agentChatReady || noAgents) &&
+                  {(!agentChatReady || noAgents) &&
                     !(embedded && activeThreadId && hasMessages) ? (
                     <AgentNotReadyScreen
                       agent={activeAgent}
@@ -2096,14 +2040,10 @@ function ChatPageInner() {
                       isTeam={isTeamChat}
                     />
                   ) : (
-                    <QuoteMessageContext.Provider
-                      value={focused ? quoteMessage : null}
-                    >
+                    <QuoteMessageContext.Provider value={null}>
                       <ChatAgentProfileProvider
                         canOpen={
-                          !focused &&
-                          Boolean(resolvedAgentId) &&
-                          !sharedExpertViewer
+                          Boolean(resolvedAgentId) && !sharedExpertViewer
                         }
                         onOpen={(agentId) => {
                           setProfileAgentId(
@@ -2126,24 +2066,6 @@ function ChatPageInner() {
                           }
                         >
                           <MessageList
-                            introduction={
-                              focused ? (
-                                <BotConversationIntro
-                                  avatar={embedded?.renderAvatar?.(
-                                    resolvedAgentId,
-                                    28,
-                                    false,
-                                  )}
-                                  name={activeAgent?.name}
-                                  text={
-                                    activeAgent?.welcome_message ||
-                                    welcomeSuffix ||
-                                    activeAgent?.description
-                                  }
-                                  timestamp={messages[0]?.timestamp}
-                                />
-                              ) : undefined
-                            }
                             messages={messages}
                             agentId={resolvedAgentId}
                             composerLookups={composerLookups}
@@ -2158,11 +2080,7 @@ function ChatPageInner() {
                             thinkingStartedAt={thinkingStartedAt}
                             sessionKey={activeThreadId ?? undefined}
                             onRegenerate={handleRegenerate}
-                            onDisableStreamUsage={
-                              personalModel
-                                ? undefined
-                                : handleDisableStreamUsage
-                            }
+                            onDisableStreamUsage={handleDisableStreamUsage}
                             onEditUserMessage={handleEditUserMessage}
                             onWithdrawSteer={handleWithdrawSteer}
                             onForkAssistantMessage={handleForkAssistantMessage}
@@ -2172,14 +2090,10 @@ function ChatPageInner() {
                             onHitlDecision={handleHitlDecision}
                             onTurnRailVisibilityChange={setTurnRailVisible}
                             onOpenBrowser={
-                              !focused && hasBrowserTool
-                                ? openBrowserTab
-                                : undefined
+                              hasBrowserTool ? openBrowserTab : undefined
                             }
                             onEditFile={
-                              focused || sharedExpertViewer
-                                ? undefined
-                                : openFileList
+                              sharedExpertViewer ? undefined : openFileList
                             }
                           />
                         </ChatMessageActionsContext.Provider>
@@ -2189,8 +2103,7 @@ function ChatPageInner() {
                   {teamBridge.selectionFloatingBar}
                 </div>
 
-                {!focused &&
-                  !isMobile &&
+                {!isMobile &&
                   !dockOpen &&
                   !agentProfileOpen &&
                   !trajectoryDrawerOpen && (
@@ -2378,9 +2291,7 @@ function ChatPageInner() {
                     </div>
                   )}
 
-                {!focused && (
-                  <ChatComposerChrome sessionUsageLabel={sessionUsageLabel} />
-                )}
+                <ChatComposerChrome sessionUsageLabel={sessionUsageLabel} />
                 {pendingAsk ? (
                   <div className={styles.askQuestionDock}>
                     <div className={styles.askQuestionDockInner}>
@@ -2450,13 +2361,7 @@ function ChatPageInner() {
                             <Button
                               type="primary"
                               size="small"
-                              onClick={() =>
-                                focused
-                                  ? navigate(BOT_SETTINGS, {
-                                      state: { from: location.pathname },
-                                    })
-                                  : navigate("/admin/models")
-                              }
+                              onClick={() => navigate("/admin/models")}
                             >
                               {t("modelConfig.configureButton")}
                             </Button>
@@ -2467,11 +2372,6 @@ function ChatPageInner() {
                   </div>
                 ) : null}
                 <ChatInput
-                  botName={
-                    focused
-                      ? embedded?.recipient?.name ?? activeAgent?.name
-                      : undefined
-                  }
                   ref={chatInputRef}
                   leading={
                     activeAgent?.bridge && resolvedAgentId ? (
@@ -2505,7 +2405,7 @@ function ChatPageInner() {
                   }}
                   availableModels={availableModels}
                   selectedModel={selectedModel}
-                  onModelChange={personalModel ? undefined : setSelectedModel}
+                  onModelChange={setSelectedModel}
                   workspaceModel={
                     activeExternalEngine
                       ? {
@@ -2515,25 +2415,7 @@ function ChatPageInner() {
                             "外部智能体",
                           )} · ${activeExternalEngine.label}`,
                           onOpen: () =>
-                            focused
-                              ? navigate(BOT_SETTINGS, {
-                                  state: {
-                                    source: "local",
-                                    from: location.pathname,
-                                  },
-                                })
-                              : navigate("/admin/models?presetTab=local"),
-                        }
-                      : personalModel
-                      ? {
-                          name: personalModel,
-                          onOpen: () =>
-                            navigate(BOT_SETTINGS, {
-                              state: {
-                                source: "lynxce",
-                                from: location.pathname,
-                              },
-                            }),
+                            navigate("/admin/models?presetTab=local"),
                         }
                       : undefined
                   }
@@ -2577,9 +2459,7 @@ function ChatPageInner() {
                   managed={isEffectiveManagedChat}
                   defaultModel={defaultModel}
                   contextUsedTokens={contextUsedTokens}
-                  contextMaxTokens={
-                    personalModel ? undefined : contextMaxTokens
-                  }
+                  contextMaxTokens={contextMaxTokens}
                   decisionSaved={decisionSaved}
                 />
               </>
@@ -2613,7 +2493,7 @@ function ChatPageInner() {
             />
           ) : null}
 
-          {!inFreeGroup && !focused && !sharedExpertViewer && (
+          {!inFreeGroup && !sharedExpertViewer && (
             <AgentProfileDrawer
               open={agentProfileOpen}
               agent={profileAgent}
@@ -2624,7 +2504,7 @@ function ChatPageInner() {
               }}
             />
           )}
-          {!inFreeGroup && !focused && trajectoryEnabled && (
+          {!inFreeGroup && trajectoryEnabled && (
             <TrajectoryDrawer
               agentId={resolvedAgentId ?? ""}
               threadId={activeThreadId}

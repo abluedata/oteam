@@ -9,8 +9,6 @@ import {
   type ReactNode,
 } from "react";
 import { useTranslation } from "react-i18next";
-import { isBotOnlyDesktop } from "../../../utils/desktopBridge";
-import botStyles from "../../OctopBot/botConversation.module.less";
 import { useEmbeddedChat } from "../ChatRouteContext";
 import { App } from "antd";
 import cx from "classnames";
@@ -230,7 +228,6 @@ const ChatInput = forwardRef<ChatInputHandle, ChatInputProps>(
   ) {
     const { t, i18n } = useTranslation();
     const chatHost = useEmbeddedChat();
-    const botOnly = isBotOnlyDesktop();
     const { modal, message: antMessage } = App.useApp();
     const { commands: slashCommands, labelFor } = useSlashCommands("ui");
     const skillDisplayName = useSkillDisplayName();
@@ -504,7 +501,7 @@ const ChatInput = forwardRef<ChatInputHandle, ChatInputProps>(
     }, [text, agentId, threadId]);
     const submitRef = useRef<() => void>(() => {});
 
-    const MIN_TEXTAREA_HEIGHT = botOnly ? 32 : isMobile ? 42 : 78;
+    const MIN_TEXTAREA_HEIGHT = isMobile ? 42 : 78;
 
     const {
       slashMenuOpen,
@@ -548,7 +545,7 @@ const ChatInput = forwardRef<ChatInputHandle, ChatInputProps>(
       onCancel,
       isStreaming,
       onSubmitRef: submitRef,
-      enterToSend: botOnly || !isMobile,
+      enterToSend: !isMobile,
       slashMenuEnabled: !managed,
     });
 
@@ -912,7 +909,6 @@ const ChatInput = forwardRef<ChatInputHandle, ChatInputProps>(
         data-octop-chat-drop="1"
         className={cx(
           styles.chatInput,
-          botOnly && botStyles.composer,
           showDrop && styles.dropActive,
         )}
         onDragEnter={handleDragEnter}
@@ -925,10 +921,7 @@ const ChatInput = forwardRef<ChatInputHandle, ChatInputProps>(
         ) : null}
         <div
           data-tour-target="chat-composer"
-          className={cx(
-            styles.inputWrapper,
-            botOnly && botStyles.composerShell,
-          )}
+          className={styles.inputWrapper}
         >
           {showDrop && (
             <div className={styles.dropOverlay} data-testid="chat-drop-overlay">
@@ -947,7 +940,7 @@ const ChatInput = forwardRef<ChatInputHandle, ChatInputProps>(
             attachments={attachments}
             uploading={uploading}
             selectedConnectors={selectedConnectors}
-            selectedModel={botOnly ? null : selectedModel}
+            selectedModel={selectedModel}
             availableModels={availableModels}
             availableConnectors={availableConnectors}
             availableKnowledgeBases={availableKnowledgeBases}
@@ -959,12 +952,12 @@ const ChatInput = forwardRef<ChatInputHandle, ChatInputProps>(
           />
 
           <div
-            className={cx(styles.inputRow, botOnly && botStyles.inputRow)}
+            className={styles.inputRow}
             style={{ position: "relative" }}
           >
             <textarea
               ref={textareaRef}
-              className={cx(styles.textarea, botOnly && botStyles.inputText)}
+              className={styles.textarea}
               value={text}
               onChange={(e) => {
                 userHasEditedRef.current = true;
@@ -1163,7 +1156,7 @@ const ChatInput = forwardRef<ChatInputHandle, ChatInputProps>(
             onChange={handleFileChange}
           />
         </div>
-        {!isMobile && !isBotOnlyDesktop() && (
+        {!isMobile && (
           <p className={styles.aiDisclaimer}>{t("chatWelcome.aiDisclaimer")}</p>
         )}
       </div>

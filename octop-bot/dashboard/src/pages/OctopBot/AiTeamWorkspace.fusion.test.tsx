@@ -56,7 +56,6 @@ vi.mock("../../hooks/useIsMobile", () => ({
 }));
 
 vi.mock("../../utils/desktopBridge", () => ({
-  isBotOnlyDesktop: () => false,
   isDesktopShell: () => false,
   getDesktopBridge: () => null,
 }));

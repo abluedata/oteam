@@ -1,12 +1,8 @@
-import { isBotOnlyDesktop } from "../../../utils/desktopBridge";
-import { BOT_SETTINGS } from "../../../utils/botClientRoute";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { useLocation, useNavigate } from "react-router-dom";
+import { useNavigate } from "react-router-dom";
 import {
   Send,
-  ArrowUp,
-  ChevronDown,
   Square,
   MessageSquarePlus,
   Paperclip,
@@ -36,7 +32,6 @@ import {
 } from "lucide-react";
 import { Tooltip, Popover } from "antd";
 import cx from "classnames";
-import botStyles from "../../OctopBot/botConversation.module.less";
 import { message } from "@/utils/antdMessage";
 import {
   catalogOffersUnattendedMode,
@@ -292,7 +287,6 @@ export default function ChatInputActionsRow({
   const modeChange = lockThreadSettings ? undefined : onConversationModeChange;
   const hitlChange = lockThreadSettings ? undefined : onHitlPolicyChange;
   const navigate = useNavigate();
-  const location = useLocation();
   const remoteManaged = Boolean(agentId?.startsWith("bridge:"));
   const skillDisplayName = useSkillDisplayName();
   const actionsRowRef = useRef<HTMLDivElement | null>(null);
@@ -339,8 +333,7 @@ export default function ChatInputActionsRow({
     null,
   );
 
-  const botOnly = isBotOnlyDesktop();
-  const useCompactControls = botOnly || isMobile || isCompact;
+  const useCompactControls = isMobile || isCompact;
 
   useLayoutEffect(() => {
     if (!plusMenuEl || isMobile) {
@@ -820,9 +813,7 @@ export default function ChatInputActionsRow({
                 return;
               }
               closePlusMenu();
-              if (isBotOnlyDesktop())
-                navigate(BOT_SETTINGS, { state: { from: location.pathname } });
-              else navigate("/admin/models");
+              navigate("/admin/models");
             }}
           >
             {remoteManaged ? (
@@ -947,7 +938,7 @@ export default function ChatInputActionsRow({
           </span>
         </button>
       )}
-      {showModelPicker && !botOnly && (
+      {showModelPicker && (
         <button
           type="button"
           className={cx(
@@ -1129,45 +1120,6 @@ export default function ChatInputActionsRow({
             <span>{t("chat.polish.tooltip")}</span>
           </span>
         </button>
-      )}
-      {botOnly && (
-        <>
-          <button
-            type="button"
-            className={styles.mobileOverflowItem}
-            onClick={() => {
-              closePlusMenu();
-              onNewChat();
-            }}
-          >
-            <span className={styles.mobileOverflowItemMain}>
-              <MessageSquarePlus size={16} />
-              {t("chatWelcome.newChat")}
-            </span>
-          </button>
-          {onHitlPolicyChange &&
-            (!managed || !catalogOffersUnattendedMode(sessionModes ?? [])) && (
-              <div className={botStyles.menuSetting}>
-                {t("chat.hitl.policy.picker")}
-                {approvalPicker}
-              </div>
-            )}
-          {!managed && (
-            <div className={botStyles.menuSetting}>
-              {t("chat.contextWindow.breakdownTitle")}
-              <ContextWindowRing
-                usedTokens={contextUsedTokens}
-                usageEstimated={contextUsedTokens == null}
-                maxTokens={contextMaxTokens}
-                agentId={agentId}
-                threadId={threadId}
-                selectedConnectors={selectedConnectors}
-                isMobile={isMobile}
-                decisionSaved={decisionSaved}
-              />
-            </div>
-          )}
-        </>
       )}
       {useCompactControls &&
         (onStartBrowserRecording || onStopBrowserRecording) && (
@@ -1394,18 +1346,16 @@ export default function ChatInputActionsRow({
 
     return (
       <>
-        {!botOnly && (
-          <Tooltip title={t("chatWelcome.newChat")} mouseEnterDelay={0.4}>
-            <button
-              className={styles.newChatBtn}
-              onClick={onNewChat}
-              type="button"
-              aria-label={t("chatWelcome.newChat")}
-            >
-              <MessageSquarePlus size={16} strokeWidth={1.75} />
-            </button>
-          </Tooltip>
-        )}
+        <Tooltip title={t("chatWelcome.newChat")} mouseEnterDelay={0.4}>
+          <button
+            className={styles.newChatBtn}
+            onClick={onNewChat}
+            type="button"
+            aria-label={t("chatWelcome.newChat")}
+          >
+            <MessageSquarePlus size={16} strokeWidth={1.75} />
+          </button>
+        </Tooltip>
         {!useCompactControls && (
           <Popover
             trigger="click"
@@ -1539,7 +1489,7 @@ export default function ChatInputActionsRow({
             </Tooltip>
           </Popover>
         )}
-        {!botOnly && approvalPicker}
+        {approvalPicker}
       </>
     );
   };
@@ -1595,71 +1545,6 @@ export default function ChatInputActionsRow({
       </button>
     </Tooltip>
   );
-
-  if (botOnly) {
-    const stop = isStreaming && !canSend;
-    const sendLabel = t(
-      stop ? "chat.stop" : isStreaming ? "chat.queue.action" : "chat.send",
-    );
-    return (
-      <div className={botStyles.composerActions}>
-        <div className={botStyles.leading}>{renderSecondaryActions()}</div>
-        <div className={botStyles.trailing}>
-          {workspaceModel && (
-            <button
-              type="button"
-              className={botStyles.model}
-              onClick={workspaceModel.onOpen}
-              title={
-                workspaceModel.title ||
-                t("botClient.lynxce.source") + " · " + workspaceModel.name
-              }
-              aria-label={workspaceModel.title || t("botClient.lynxce.manage")}
-            >
-              <span>{workspaceModel.name}</span>
-              <ChevronDown size={12} />
-            </button>
-          )}
-          {!managed && !workspaceModel && (
-            <Popover
-              trigger="click"
-              placement="topRight"
-              open={compactPicker === "model" && !overflowPopoverOpen}
-              onOpenChange={(open) => {
-                if (open) {
-                  setOverflowPopoverOpen(false);
-                  openCompactPicker("model");
-                } else closeCompactPicker();
-              }}
-              content={modelMenu}
-            >
-              <button
-                type="button"
-                className={botStyles.model}
-                disabled={lockThreadSettings}
-                title={selectedModelTriggerLabel}
-                aria-label={t("models.chatModelsTab")}
-              >
-                <span>{selectedModelTriggerLabel}</span>
-                <ChevronDown size={12} />
-              </button>
-            </Popover>
-          )}
-          {voiceButton}
-          <button
-            type="button"
-            className={cx(styles.sendBtn, botStyles.send)}
-            title={sendLabel}
-            aria-label={sendLabel}
-            disabled={!stop && !canSend}
-            onClick={stop ? onCancel : onSubmit}
-          >
-            {stop ? <Square size={16} /> : <ArrowUp size={18} />}
-          </button>
-        </div>
-      </div>
-    );
-  }
 
   return (
     <div

@@ -27,15 +27,6 @@ describe("standalone Bot navigation", () => {
   ])("maps %s into the chat client", (url, expected) => {
     expect(botClientDestination(url)).toBe(expected);
   });
-  it("returns to the designated thread once after authentication", () => {
-    vi.stubGlobal("octopDesktop", { botOnly: true });
-    rememberBotLoginPath("/chat/chief/previous");
-    expect(loginDestination("/chat", false)).toBe(
-      "/octop-bot/bots/chief/previous",
-    );
-    expect(loginDestination()).toBe("/octop-bot/bots/chief/previous");
-    expect(loginDestination()).toBe("/octop-bot");
-  });
   it("preserves normal dashboard login destinations", () => {
     rememberBotLoginPath("/octop-bot/settings");
     expect(loginDestination("/tasks")).toBe("/tasks");

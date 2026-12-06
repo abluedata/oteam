@@ -40,11 +40,11 @@ def md_link(label: str, tag: str, filename: str) -> str:
 
 
 def desktop_name(os_name: str, arch: str, version: str, ext: str) -> str:
-    return f"Octop-desktop-{os_name}-{arch}-{version}.{ext}"
+    return f"Oteam-desktop-{os_name}-{arch}-{version}.{ext}"
 
 
 def portable_name(os_name: str, arch: str, version: str) -> str:
-    return f"Octop-portable-{os_name}-{arch}-{version}.zip"
+    return f"Oteam-portable-{os_name}-{arch}-{version}.zip"
 
 
 def fnos_assets(version: str) -> tuple[tuple[str, str], ...]:

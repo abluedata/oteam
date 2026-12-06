@@ -1,21 +1,23 @@
 import assert from "node:assert/strict";
+import { existsSync } from "node:fs";
+import { resolve } from "node:path";
 import { test } from "node:test";
-import { botDocumentPath, isBotProduct } from "./product";
+import {
+  APP_ID,
+  DESKTOP_ARTIFACT_PREFIX,
+  PORTABLE_ARTIFACT_PREFIX,
+  PRODUCT_NAME,
+} from "./product";
 
-test("select Bot from its development flag or native package identity", () => {
-  assert.equal(isBotProduct(["electron", ".", "--octop-bot"], "Electron", undefined), true);
-  assert.equal(isBotProduct([], "Octop Bot", {}), true);
-  assert.equal(isBotProduct([], "octop-bot", undefined), true);
-  assert.equal(isBotProduct([], "Octop Desktop", { octopBotClient: true }), true);
-  assert.equal(isBotProduct(["--octop-bot-test"], "Octop", { octopBotClient: "true" }), false);
+test("single desktop client identity stays aligned to Oteam", () => {
+  assert.equal(PRODUCT_NAME, "Oteam");
+  assert.equal(APP_ID, "com.abluedata.oteam");
+  assert.equal(DESKTOP_ARTIFACT_PREFIX, "Oteam-desktop");
+  assert.equal(PORTABLE_ARTIFACT_PREFIX, "Oteam-portable");
 });
 
-test("Bot document navigation admits its workspace, login, setup and legacy thread links", () => {
-  for (const path of ["/octop-bot", "/octop-bot/groups/group", "/octop-bot/settings", "/chat",
-    "/chat/bot/thread", "/login", "/login/oidc/complete", "/setup"]) {
-    assert.equal(botDocumentPath(path), true, path);
-  }
-  for (const path of ["/", "/admin", "/octop-bot-fake", "/chat-admin", "/login/profile"]) {
-    assert.equal(botDocumentPath(path), false, path);
-  }
+test("legacy standalone Octop Bot builder config is removed", () => {
+  const desktopSrc = resolve(import.meta.dirname, "..");
+  assert.equal(existsSync(resolve(desktopSrc, "electron-builder.bot.cjs")), false);
+  assert.equal(existsSync(resolve(desktopSrc, "electron-builder.config.ts")), true);
 });

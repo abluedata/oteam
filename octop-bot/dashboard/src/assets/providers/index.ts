@@ -26,7 +26,6 @@ import googleLogo from "./google.svg";
 import yuanbaoLogo from "../channels/yuanbao.svg";
 import iflytekLogo from "./iflytek.svg";
 import magpieLogo from "./magpie.svg";
-import { isBotOnlyDesktop } from "../../utils/desktopBridge";
 
 export const PROVIDER_LOGOS: Record<string, string> = {
   openai: openaiLogo,
@@ -68,9 +67,8 @@ export function getProviderLogo(providerId: string): string | undefined {
   const logo = PROVIDER_LOGOS[providerId] ?? PROVIDER_LOGOS[base];
   if (
     logo === deepseekLogo &&
-    (isBotOnlyDesktop() ||
-      (typeof window !== "undefined" &&
-        /(?:^|\/)octop-bot(?:\/|$)/.test(window.location.pathname)))
+    typeof window !== "undefined" &&
+    /(?:^|\/)octop-bot(?:\/|$)/.test(window.location.pathname)
   )
     return customProviderLogo;
   if (logo) return logo;

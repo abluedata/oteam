@@ -14,21 +14,20 @@ import {
   type WebContents,
 } from "electron";
 import { execFileSync, spawn } from "node:child_process";
-import { constants as fsConstants, existsSync, mkdirSync, promises as fs, readFileSync } from "node:fs";
+import { constants as fsConstants, existsSync, promises as fs } from "node:fs";
 import { type as osType, release as osRelease } from "node:os";
 import { dirname, join } from "node:path";
 import { pathToFileURL } from "node:url";
 
 import {
   IPC_CHANNELS,
-  type BotShortcut,
   type ClientSettings,
   type IssuedSession,
   type PlatformInfo,
   type UpdateCheckResult,
 } from "../shared/ipc-contract";
 import { resolveAppVersion } from "./app-version";
-import { BOT_HOME_PATH, BOT_PRODUCT_NAME, isBotProduct } from "../shared/product";
+import { PRODUCT_NAME } from "../shared/product";
 import { desktopLog, installDesktopLog } from "./log/desktop-log";
 import { DeviceCredentialStore } from "./session/device-credential";
 import { DeviceSessionClient } from "./session/device-session";
@@ -82,7 +81,6 @@ import { createEarlyWindow } from "./windows/early-window";
 import { createMainWindow, installDashboardGuards } from "./windows/main-window";
 import type { EarlyWindow } from "./windows/early-window";
 import { isWindowOnScreen, presentWindows, shouldKeepWindowOnClose } from "./windows/present";
-import { BotOrb } from "./windows/bot-orb";
 import {
   shouldInstallSystemTray,
   trayExecutableFallback,
@@ -108,23 +106,6 @@ const WINDOW_ORIGIN = "octop://app";
 const PRELOAD_PATH = join(__dirname, "../preload/index.js");
 const SPLASH_PATH = join(__dirname, "../renderer/splash.html");
 const ERROR_PATH = join(__dirname, "../renderer/error.html");
-
-// Resolve the product before Chromium opens storage or acquires its single-instance lock.
-const packageInfo: unknown = app.isPackaged
-  ? JSON.parse(readFileSync(join(app.getAppPath(), "package.json"), "utf8"))
-  : undefined;
-const botOnly = isBotProduct(app.isPackaged ? [] : process.argv, app.getName(), packageInfo);
-const productName = botOnly ? BOT_PRODUCT_NAME : "Octop";
-const entryPath = botOnly ? BOT_HOME_PATH : "/";
-if (botOnly) {
-  app.setName(productName);
-  if (!app.commandLine.hasSwitch("user-data-dir")) {
-    const profile = join(app.getPath("appData"), BOT_PRODUCT_NAME);
-    mkdirSync(profile, { recursive: true });
-    app.setPath("userData", profile);
-    app.setPath("sessionData", profile);
-  }
-}
 
 interface PortableManifestFile {
   version: string;
@@ -152,7 +133,6 @@ let tray: Tray | null = null;
 let trayIcon: NativeImage | null = null;
 // Set once the Dashboard has opened, so a later Dock click can open it again.
 let dashboardOrigin: string | null = null;
-let botOrb: BotOrb | null = null;
 // Current loopback port of the sidecar. Read per request (not captured), so a
 // restart after a failed install can hand the proxy a new port.
 let backendPort = 0;
@@ -185,14 +165,6 @@ protocol.registerSchemesAsPrivileged([
 
 function resourcesRoot(): string {
   return app.isPackaged ? process.resourcesPath : join(__dirname, "../../resources");
-}
-
-function botWindowIcon(): string | undefined {
-  if (!botOnly) return undefined;
-  const ext = process.platform === "win32" ? "ico" : "png";
-  return [`bot-icon.${ext}`, `icon.${ext}`]
-    .map((name) => join(resourcesRoot(), name))
-    .find((path) => existsSync(path));
 }
 
 function dashboardRoot(portableDir: string): string {
@@ -308,7 +280,7 @@ function registerProtocol(staticRootDir: string): void {
 }
 
 async function fetchDesktopRelease(): Promise<SelectedRelease | null> {
-  const names = platformInstallerNames(process.platform, process.arch, botOnly);
+  const names = platformInstallerNames(process.platform, process.arch);
   if (!names) return null;
   const settings = settingsStore.load();
   let latest: SelectedRelease | null = null;
@@ -361,7 +333,7 @@ async function showShellError(
 
 /** Temp staging area for installers — never inside OCTOP_HOME (user data). */
 function updateDownloadDir(): string {
-  return join(app.getPath("temp"), botOnly ? "oteam-bot-update" : "oteam-desktop-update");
+  return join(app.getPath("temp"), "oteam-desktop-update");
 }
 
 async function handOffToInstaller(kind: InstallerKind, path: string): Promise<void> {
@@ -424,7 +396,6 @@ async function runShellUpdate(
 }
 
 function registerIpcHandlers(): void {
-  ipcMain.on(IPC_CHANNELS.showBotOrb, () => botOrb?.show(true));
   ipcMain.handle(IPC_CHANNELS.getPlatformInfo, (): PlatformInfo => ({
     platform: process.platform as PlatformInfo["platform"],
     arch: process.arch,
@@ -457,7 +428,7 @@ function registerIpcHandlers(): void {
 
   ipcMain.handle(IPC_CHANNELS.windowsMenuModel, () => {
     if (!usesCaptionOverlay()) return null;
-    return windowsMenuModel(app.getLocale(), botOnly);
+    return windowsMenuModel(app.getLocale());
   });
   ipcMain.handle(IPC_CHANNELS.windowsMenuInvoke, (event, id: unknown) => {
     const command = windowsMenuCommandId(id);
@@ -586,7 +557,6 @@ async function startBackend(): Promise<boolean> {
   if (!backend) return false;
   const port = await reserveRandomPort();
   const env = buildSidecarEnv(process.env, {
-    botOnly,
     octopHome: backend.octopHome,
     portableDir: backend.portableDir,
     port,
@@ -633,7 +603,6 @@ function openExternal(url: string): void {
 
 /** Close-to-tray and the "backend ready" signal. Shared by the first window and a later one. */
 function watchDashboardLifetime(win: BrowserWindow): void {
-  win.once("closed", () => botOrb?.window?.destroy());
   win.on("close", (event) => {
     if (
       !shouldKeepWindowOnClose({
@@ -657,7 +626,6 @@ function watchDashboardLifetime(win: BrowserWindow): void {
   win.webContents.on("did-finish-load", () => {
     if (win.isDestroyed()) return;
     win.webContents.send(IPC_CHANNELS.onBackendReady, { ok: true });
-    botOrb?.show();
   });
 }
 
@@ -687,10 +655,8 @@ function openDashboardWindow(appOrigin: string): BrowserWindow {
     preload: PRELOAD_PATH,
     theme: chromeTheme,
     backgroundColor: windowBackground(chromeTheme.mode),
-    entryUrl: dashboardEntryUrl(chromeTheme.scheme ?? chromeTheme.mode, appOrigin, entryPath),
+    entryUrl: dashboardEntryUrl(chromeTheme.scheme ?? chromeTheme.mode, appOrigin),
     appOrigin,
-    botOnly,
-    icon: botWindowIcon(),
     onNavigate: openExternal,
   });
   watchDashboardLifetime(win);
@@ -706,10 +672,10 @@ function continueInEarlyWindow(early: EarlyWindow, appOrigin: string): void {
     openDashboardWindow(appOrigin);
     return;
   }
-  installDashboardGuards(win, { appOrigin, onNavigate: openExternal, botOnly });
+  installDashboardGuards(win, { appOrigin, onNavigate: openExternal });
   watchDashboardLifetime(win);
   const chromeTheme = resolveWindowChromeTheme(settingsStore.load().themeBackground);
-  void win.loadURL(dashboardEntryUrl(chromeTheme.scheme ?? chromeTheme.mode, appOrigin, entryPath));
+  void win.loadURL(dashboardEntryUrl(chromeTheme.scheme ?? chromeTheme.mode, appOrigin));
 }
 
 /**
@@ -730,7 +696,7 @@ function raiseHiddenWindows(windows: readonly BrowserWindow[]): void {
 /** Dock click, tray click, and a second launch. Show what is already open, or open it. */
 function revealAppWindow(): void {
   if (quitting) return;
-  const windows = BrowserWindow.getAllWindows().filter(win => win !== botOrb?.window);
+  const windows = BrowserWindow.getAllWindows();
   if (presentWindows(windows) > 0) {
     // The click is the user asking for this app. Steal so a hidden window
     // comes forward even when another app was active.
@@ -755,9 +721,8 @@ function showAboutDialog(version: string): void {
   });
   void dialog.showMessageBox({
     type: "info",
-    title: locale.toLowerCase().startsWith("zh") ? `关于 ${productName}` : `About ${productName}`,
-    message: productName,
-    icon: botWindowIcon(),
+    title: locale.toLowerCase().startsWith("zh") ? `关于 ${PRODUCT_NAME}` : `About ${PRODUCT_NAME}`,
+    message: PRODUCT_NAME,
     detail: formatAboutDetail({
       version,
       setup: windowsInstallScope(process.execPath),
@@ -827,67 +792,13 @@ function runWindowsMenuCommand(win: BrowserWindow, command: WindowsMenuCommandId
     case "about":
       showAboutDialog(appVersion);
       return;
-    case "settings":
-      openBotSettings();
-      return;
   }
 }
 
 function installAppMenu(version: string): void {
-  if (!usesCaptionOverlay()) {
-    if (botOnly && process.platform === "darwin") {
-      Menu.setApplicationMenu(Menu.buildFromTemplate([
-        {
-          label: BOT_PRODUCT_NAME,
-          submenu: [
-            { role: "about" },
-            {
-              label: app.getLocale().startsWith("zh") ? "设置…" : "Settings…",
-              accelerator: "Cmd+,",
-              click: openBotSettings,
-            },
-            { type: "separator" },
-            { role: "services" },
-            { type: "separator" },
-            { role: "hide" },
-            { role: "hideOthers" },
-            { role: "unhide" },
-            { type: "separator" },
-            { role: "quit" },
-          ],
-        },
-        { role: "editMenu" },
-        { role: "viewMenu" },
-        { role: "windowMenu" },
-      ]));
-    }
-    return;
-  }
-  const menu = windowsApplicationMenu(
-    app.getLocale(),
-    () => showAboutDialog(version),
-    botOnly ? openBotSettings : undefined,
-  );
+  if (!usesCaptionOverlay()) return;
+  const menu = windowsApplicationMenu(app.getLocale(), () => showAboutDialog(version));
   Menu.setApplicationMenu(Menu.buildFromTemplate(menu));
-}
-
-function openBotSettings(): void {
-  runBotShortcut("settings");
-}
-
-function runBotShortcut(action: BotShortcut | "settings" | "resume"): void {
-  if (!botOnly || !dashboardOrigin) return;
-  revealAppWindow();
-  if (action === "resume") return;
-  const win = BrowserWindow.getAllWindows().find(candidate => candidate !== botOrb?.window);
-  if (!win) return;
-  const contents = win.webContents;
-  const dispatch = () => {
-    if (action === "settings") contents.send(IPC_CHANNELS.openBotSettings);
-    else contents.send(IPC_CHANNELS.botShortcut, action);
-  };
-  if (contents.isLoadingMainFrame()) contents.once("did-finish-load", dispatch);
-  else dispatch();
 }
 
 function readGitStamp(args: readonly string[]): string | null {
@@ -921,7 +832,6 @@ function repoRootWithGit(start: string): string | null {
 async function installSystemTray(): Promise<void> {
   if (tray || !shouldInstallSystemTray(process.platform)) return;
   const candidates = trayIconCandidates({
-    botOnly,
     platform: process.platform,
     isPackaged: app.isPackaged,
     resourcesDir: resourcesRoot(),
@@ -937,11 +847,10 @@ async function installSystemTray(): Promise<void> {
   // The Linux panel wants a small PNG; a full app icon is dropped or drawn huge.
   trayIcon = process.platform === "linux" ? icon.resize({ width: 24, height: 24 }) : icon;
   const created = new Tray(trayIcon);
-  created.setToolTip(productName);
-  const labels = trayMenuLabels(app.getLocale(), botOnly);
+  created.setToolTip(PRODUCT_NAME);
+  const labels = trayMenuLabels(app.getLocale());
   const menu = Menu.buildFromTemplate([
     { label: labels.show, click: () => revealAppWindow() },
-    ...(botOnly ? [{ label: app.getLocale().startsWith("zh") ? "显示桌面悬浮球" : "Show floating button", click: () => botOrb?.show(true) }] : []),
     { type: "separator" },
     { label: labels.quit, click: () => app.quit() },
   ]);
@@ -994,15 +903,10 @@ async function boot(): Promise<void> {
   }
 
   if (process.platform === "win32") {
-    app.setAppUserModelId(botOnly ? "com.tencent.octop.bot" : WINDOWS_APP_USER_MODEL_ID);
+    app.setAppUserModelId(WINDOWS_APP_USER_MODEL_ID);
   }
 
   appVersion = await resolveProductVersion();
-  if (botOnly && process.platform === "darwin") {
-    const iconPath = botWindowIcon();
-    app.setAboutPanelOptions({ applicationName: productName, applicationVersion: appVersion, iconPath });
-    if (iconPath && !app.isPackaged) app.dock?.setIcon(iconPath);
-  }
   installAppMenu(appVersion);
 
   settingsStore = new ClientSettingsStore(defaultClientSettingsPath(app.getPath("userData")));
@@ -1024,8 +928,6 @@ async function boot(): Promise<void> {
     // BrowserWindow cannot swap its preload.
     preload: PRELOAD_PATH,
     theme: chromeTheme,
-    botOnly,
-    icon: botWindowIcon(),
   });
   watchLinuxCaptionState(early.browserWindow);
 
@@ -1033,7 +935,7 @@ async function boot(): Promise<void> {
   // inherit it). The extraction dir and the child env must agree on one root.
   const loginShellEnv =
     process.platform === "win32" ? {} : await readLoginShellEnv(process.env.SHELL);
-  const octopHome = resolveOctopHome(process.env, loginShellEnv, undefined, botOnly);
+  const octopHome = resolveOctopHome(process.env, loginShellEnv);
   installDesktopLog(octopHome);
   desktopLog().info(`desktop ${appVersion} home=${octopHome}`);
   await installSystemTray();
@@ -1176,7 +1078,6 @@ async function boot(): Promise<void> {
   // Stay in the splash window. Closing it and opening another one is the
   // flash the user sees when "正在准备本地服务" finishes.
   const appOrigin = dashboardDev ? windowOrigin : PACKAGED_APP_ORIGIN;
-  if (botOnly) botOrb = new BotOrb(runBotShortcut);
   continueInEarlyWindow(early, appOrigin);
 }
 

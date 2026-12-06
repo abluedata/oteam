@@ -37,7 +37,6 @@ import {
 } from "../../utils/modelOptions";
 import { BotCharacter, type BotMotion } from "./BotCharacter";
 import { useLynxceStatus } from "../../hooks/useLynxceStatus";
-import { isBotOnlyDesktop } from "../../utils/desktopBridge";
 import styles from "./BotDetailsPanel.module.less";
 import BotSchedulesDialog from "./BotSchedulesDialog";
 import BotUsageDialog from "./BotUsageDialog";
@@ -83,8 +82,7 @@ export default function BotDetailsPanel({
   const [failedSelection, setFailedSelection] = useState<string | null>(null);
   const [saved, setSaved] = useState(false);
   const [retry, setRetry] = useState(0);
-  const botOnly = isBotOnlyDesktop();
-  const { status } = useLynxceStatus(botOnly);
+  const { status } = useLynxceStatus(false);
   const personalModel =
     agent?.kind !== "managed" && status?.connected && status.selected_model;
   const activeExternalEngine =
@@ -94,7 +92,7 @@ export default function BotDetailsPanel({
       ? executionEngine
       : null;
   const canConfigure =
-    botOnly || userCan(user, "providers") || userCan(user, "ollama_models");
+    userCan(user, "providers") || userCan(user, "ollama_models");
   useEffect(() => {
     let current = true;
     setModels(null);
@@ -154,12 +152,7 @@ export default function BotDetailsPanel({
   const canManageSchedules =
     userCan(user, "tasks") && agent?.is_owner === true && !agent.bridge;
   const canViewUsage = userCan(user, "token_usage") && !!agent && !agent.bridge;
-  const canUseBotInCloud =
-    botOnly &&
-    !bot.is_private &&
-    agent?.is_owner &&
-    !agent.bridge &&
-    agent.kind !== "managed";
+  const canUseBotInCloud = false;
   const actions = [
     ...(canUseBotInCloud
       ? [

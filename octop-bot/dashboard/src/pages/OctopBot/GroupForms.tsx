@@ -24,7 +24,6 @@ import {
   type WorkspaceBot,
 } from "../../api/modules/octopBot";
 import { apiErrorMessage } from "../../utils/apiError";
-import { isBotOnlyDesktop } from "../../utils/desktopBridge";
 import { GroupChannels } from "./GroupChannels";
 import { BotCharacter } from "./BotCharacter";
 import createStyles from "./createForms.module.less";
@@ -311,7 +310,7 @@ export function GroupForm({
         )}
         {error && <Alert type="error" showIcon message={error} />}
       </Form>
-      {group && !isBotOnlyDesktop() && (
+      {group && (
         <GroupChannels key={group.group_id} groupId={group.group_id} />
       )}
     </Modal>

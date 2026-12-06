@@ -1,7 +1,6 @@
 # Run the Windows Electron shell against this checkout's Python and Dashboard.
 [CmdletBinding()]
 param(
-    [switch]$Bot,
     [switch]$NoBuild,
     [Parameter(ValueFromRemainingArguments = $true)]
     [string[]]$ElectronArgs
@@ -41,21 +40,15 @@ try {
     if (!(Test-Path -LiteralPath 'out\main\index.js')) { throw 'Build the Electron shell first.' }
     $electron = & node -p "require('electron')"
     if ($LASTEXITCODE -or !(Test-Path -LiteralPath $electron)) { throw 'Electron is unavailable. Run pnpm install in desktop/src.' }
-    $botClient = $Bot -or ($ElectronArgs -contains '--octop-bot')
     if (!$env:OCTOP_HOME) {
-        $profile = if ($botClient) { 'bot-home' } else { 'home' }
-        $env:OCTOP_HOME = Join-Path $runtimeDir $profile
+        $env:OCTOP_HOME = Join-Path $runtimeDir 'home'
     }
-    if ($botClient -and !$env:OCTOP_DASHBOARD_DEV_PORT) { $env:OCTOP_DASHBOARD_DEV_PORT = '5174' }
-    $browserProfile = if ($botClient) { 'electron-bot' } else { 'electron' }
-    $productArgs = @()
-    if ($Bot -and $ElectronArgs -notcontains '--octop-bot') { $productArgs += '--octop-bot' }
     $env:OCTOP_PORTABLE_DIR = $runtimeDir
     $env:OCTOP_DASHBOARD_DEV = '1'
     $env:OCTOP_DASHBOARD_SOURCE = Join-Path $repoRoot 'dashboard'
     $env:OCTOP_DASHBOARD_DIR = Join-Path $repoRoot 'src\octop\dashboard'
     Remove-Item Env:ELECTRON_RUN_AS_NODE -ErrorAction SilentlyContinue
-    & $electron $shellDir "--user-data-dir=$(Join-Path $env:OCTOP_HOME $browserProfile)" @productArgs @ElectronArgs | Out-Host
+    & $electron $shellDir "--user-data-dir=$(Join-Path $env:OCTOP_HOME 'electron')" @ElectronArgs | Out-Host
     if ($LASTEXITCODE) { exit $LASTEXITCODE }
 } finally {
     Pop-Location

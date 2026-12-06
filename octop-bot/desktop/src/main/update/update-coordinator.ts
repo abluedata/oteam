@@ -3,6 +3,7 @@
  * Only the main process reads the feed and chooses the installer URL.
  */
 
+import { DESKTOP_ARTIFACT_PREFIX } from "../../shared/product";
 import { isNewer, parseVersion } from "../supervisor/version";
 
 export const UPDATE_API_URL = "https://api.github.com/repos/abluedata/oteam/releases?per_page=100";
@@ -24,25 +25,19 @@ type NameForRelease = (pythonVersion: string, electronVersion: string) => string
 export function platformInstallerNames(
   platform: NodeJS.Platform,
   arch: string,
-  botOnly: boolean,
 ): NameForRelease | null {
-  if (botOnly) {
-    return platform === "win32" && arch === "x64"
-      ? (_python, electron) => [`Octop-Bot-Setup-${electron}-x64.exe`]
-      : null;
-  }
   if (arch !== "arm64" && arch !== "x64") return null;
   const ciArch = arch === "x64" ? "amd64" : arch;
   if (platform === "darwin") {
     return (python, electron) => [
-      `Octop-desktop-darwin-${ciArch}-${python}.dmg`,
-      `Octop-desktop-mac-${arch}-${electron}.dmg`,
+      `${DESKTOP_ARTIFACT_PREFIX}-darwin-${ciArch}-${python}.dmg`,
+      `${DESKTOP_ARTIFACT_PREFIX}-mac-${arch}-${electron}.dmg`,
     ];
   }
   if (platform === "win32") {
     return (python, electron) => [
-      `Octop-desktop-windows-${ciArch}-${python}.exe`,
-      `Octop-desktop-win-${arch}-${electron}.exe`,
+      `${DESKTOP_ARTIFACT_PREFIX}-windows-${ciArch}-${python}.exe`,
+      `${DESKTOP_ARTIFACT_PREFIX}-win-${arch}-${electron}.exe`,
     ];
   }
   return null;

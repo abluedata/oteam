@@ -2,6 +2,7 @@ import { readFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 
 import { macPrivacyExtendInfo, writeMacPrivacyLocalizations } from "./mac-privacy-plist";
+import { APP_ID, DESKTOP_ARTIFACT_PREFIX, PRODUCT_NAME } from "./shared/product";
 
 // The Python release version is authoritative. electron-builder needs SemVer in
 // package metadata, while bundled runtime names keep the original PEP 440 value
@@ -16,17 +17,17 @@ const electronVersion = productVersion.replace(
     `${base}-${{ a: "alpha", b: "beta", rc: "rc" }[stage as "a" | "b" | "rc"]}.${number}`,
 );
 if (!/^\d+\.\d+\.\d+(?:-(?:alpha|beta|rc)\.\d+)?$/.test(electronVersion)) {
-  throw new Error(`Unsupported Octop release version: ${productVersion}`);
+  throw new Error(`Unsupported Oteam release version: ${productVersion}`);
 }
 const artifactName = process.env.OCTOP_PLATFORM
-  ? `Octop-desktop-${process.env.OCTOP_PLATFORM}-${productVersion}.\${ext}`
-  : `Octop-desktop-\${os}-\${arch}-\${version}.\${ext}`;
-const productName = "Octop";
+  ? `${DESKTOP_ARTIFACT_PREFIX}-${process.env.OCTOP_PLATFORM}-${productVersion}.\${ext}`
+  : `${DESKTOP_ARTIFACT_PREFIX}-\${os}-\${arch}-\${version}.\${ext}`;
+const productName = PRODUCT_NAME;
 
 export default {
   extraMetadata: { version: electronVersion },
   artifactName,
-  appId: "com.tencent.octop",
+  appId: APP_ID,
   productName,
   // extraResources places the portable tree outside asar. The shell reads
   // Dashboard from portable/packages/octop/dashboard, so it is not copied again.
@@ -78,6 +79,7 @@ export default {
   },
   win: {
     icon: "resources/icon.ico",
+    executableName: productName,
     // CI passes the native runner architecture, never cross-package both here.
     target: ["nsis"],
   },
@@ -86,24 +88,25 @@ export default {
     allowToChangeInstallationDirectory: true,
     perMachine: false,
     deleteAppDataOnUninstall: false,
+    shortcutName: productName,
     // The finish page creates the desktop shortcut after the user confirms.
     // Silent installs still create it unless --no-desktop-shortcut is passed.
     createDesktopShortcut: false,
-    // Expands resources/portable/Octop-portable-*.zip into resources/sidecar
+    // Expands resources/portable/Oteam-portable-*.zip into resources/sidecar
     // with tar.exe. The 40k-file tree is not packed as individual NSIS files.
     include: "build/installer.nsh",
   },
   linux: {
     target: ["deb", "rpm"],
-    executableName: "octop",
+    executableName: "oteam",
     icon: "resources/icon.png",
     category: "Utility",
-    maintainer: "Octop",
+    maintainer: productName,
   },
   deb: {
-    // package.json name is octop-desktop. fpm package names live on the target,
+    // package.json name is oteam-desktop. fpm package names live on the target,
     // not on linux (LinuxConfiguration rejects packageName).
-    packageName: "octop",
+    packageName: "oteam",
     // Neither apt nor rpm has a finish page. The install script places a
     // desktop icon for the account that ran the install (or each normal
     // account when the installer is only root). A later upgrade refreshes an
@@ -112,7 +115,7 @@ export default {
     afterRemove: "build/linux-after-remove.sh",
   },
   rpm: {
-    packageName: "octop",
+    packageName: "oteam",
     afterInstall: "build/linux-after-install.sh",
     afterRemove: "build/linux-after-remove.sh",
   },

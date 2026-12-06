@@ -30,7 +30,6 @@ import { messageSpeakerId } from "../utils/messageGrouping";
 import { isAssistantProcessLive } from "./liveAssistantTurn";
 import TurnFileChangeCard from "./TurnFileChangeCard";
 import styles from "../index.module.less";
-import { isBotOnlyDesktop } from "../../../utils/desktopBridge";
 import BotCreationEvents from "../../OctopBot/BotCreationEvents";
 import { separateCreations } from "../../OctopBot/creationEvents";
 
@@ -192,13 +191,12 @@ export default function AssistantTurnView({
     [turnStreaming],
   );
 
-  const botOnly = isBotOnlyDesktop();
   const segmentProcess = useMemo(
     () =>
       hitlLayout.segments.map((seg) => {
         const { remaining, created } = separateCreations(
           seg.processMessages,
-          botOnly,
+          false,
         );
         return {
           split: splitAssistantTurn(remaining, splitOpts),
@@ -206,18 +204,18 @@ export default function AssistantTurnView({
           created,
         };
       }),
-    [hitlLayout, splitOpts, botOnly],
+    [hitlLayout, splitOpts],
   );
   const { trailingSplit, trailingCreations } = useMemo(() => {
     const { remaining, created } = separateCreations(
       hitlLayout.trailingMessages,
-      botOnly,
+      false,
     );
     return {
       trailingSplit: splitAssistantTurn(remaining, splitOpts),
       trailingCreations: created,
     };
-  }, [hitlLayout, splitOpts, botOnly]);
+  }, [hitlLayout, splitOpts]);
 
   const fullSplit = useMemo(
     () => splitAssistantTurn(messages, splitOpts),

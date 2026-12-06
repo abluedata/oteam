@@ -7,7 +7,7 @@
  */
 
 export interface ShellErrorPayload {
-  /** Headline of the page. Defaults to "Octop 无法启动". */
+  /** Headline of the page. Defaults to "Oteam 无法启动". */
   title?: string;
   /** What happened, phrased for the user — never a bare errno or stack trace. */
   message: string;

@@ -45,7 +45,6 @@ import { userGroupsApi } from "../../api/modules/userGroups";
 import { usersApi } from "../../api/modules/users";
 import { useAgent } from "../../context/AgentContext";
 import { useCurrentUser } from "../../hooks/useCurrentUser";
-import { isBotOnlyDesktop } from "../../utils/desktopBridge";
 import { navAllowed, userCan } from "../../utils/permissions";
 import { extractTaskTitle, STARTER_EXAMPLES } from "./aiTeamUtils";
 import {
@@ -723,8 +722,7 @@ export function RoleLibraryDrawer({
 }) {
   const user = useCurrentUser();
   const { refresh: refreshAgents } = useAgent();
-  const standalone = isBotOnlyDesktop();
-  const canCreate = standalone || navAllowed(user, "experts");
+  const canCreate = navAllowed(user, "experts");
   const [editing, setEditing] = useState<AiTeamAvailableRole | null>(null);
   const [name, setName] = useState("");
   const [desc, setDesc] = useState("");
@@ -781,17 +779,15 @@ export function RoleLibraryDrawer({
             >
               新增 AI 成员
             </Button>
-            {!standalone && (
-              <Button
-                size="small"
-                onClick={() => {
-                  onClose();
-                  onCreateManagedBot();
-                }}
-              >
-                + 外部助手
-              </Button>
-            )}
+            <Button
+              size="small"
+              onClick={() => {
+                onClose();
+                onCreateManagedBot();
+              }}
+            >
+              + 外部助手
+            </Button>
           </Space>
         ) : null
       }

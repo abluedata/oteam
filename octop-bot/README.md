@@ -95,7 +95,7 @@ pnpm --dir desktop/src install --frozen-lockfile
 在已装好上述依赖的 Windows x64 环境中，从仓库根目录运行以下命令。
 
 ```powershell
-uv run --frozen python desktop/src/scripts/package-bot-windows.py
+uv run --frozen python desktop/src/scripts/package-windows.py
 ```
 
 脚本编译前端、构建 Octop wheel，并随包附上 Python 运行时。安装程序、免安装 ZIP 和解包后的客户端位于 `desktop/src/release/octop-bot/`。发布带 Authenticode 签名的版本时，先把环境变量 `OCTOP_BOT_SIGN_CERT_SHA1` 设置为发布者在 Windows 证书存储中的证书指纹。打包程序使用 SHA-256 和 RFC 3161 时间戳签署客户端、卸载程序和安装程序。

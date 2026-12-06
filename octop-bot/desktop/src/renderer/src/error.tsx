@@ -1,7 +1,6 @@
 import { useEffect, useMemo, useState } from "react";
 import markUrl from "./assets/octop-mark.svg";
-import mascotUrl from "../../../../dashboard/src/assets/avatars/octop-mascot.webp";
-import { BOT_PRODUCT_NAME } from "../../shared/product";
+import { PRODUCT_NAME } from "../../shared/product";
 import { decodeShellError } from "../../shared/shell-error";
 import { LinuxWindowControls } from "./linux-window-controls";
 import { mount } from "./mount";
@@ -23,10 +22,10 @@ type CopyState = "idle" | "copied" | "failed";
  * hit a website error, the app they just launched could not come up, and the
  * first thing worth offering is another attempt.
  */
-function FailureMark({ botOnly }: { botOnly: boolean }) {
+function FailureMark() {
   return (
     <div className={styles.mark} aria-hidden="true">
-      <img className={styles.markImg} src={botOnly ? mascotUrl : markUrl} alt="" width={352} height={255} />
+      <img className={styles.markImg} src={markUrl} alt="" width={352} height={255} />
       <span className={styles.badge}>
         <svg viewBox="0 0 12 12" width="11" height="11" aria-hidden="true">
           <rect x="5.15" y="1" width="1.7" height="6.2" rx="0.85" fill="currentColor" />
@@ -86,16 +85,14 @@ function ErrorPage() {
     return () => window.removeEventListener("keydown", onKeyDown);
   }, []);
 
-  const botOnly = window.octopDesktop?.botOnly === true;
-  const product = botOnly ? BOT_PRODUCT_NAME : "Octop";
-  const title = payload.title ?? `${product} 无法启动`;
+  const title = payload.title ?? `${PRODUCT_NAME} 无法启动`;
   const { message, detail, version } = payload;
 
   const copyLabel =
     copyState === "copied" ? "已复制" : copyState === "failed" ? "复制失败" : "复制错误信息";
 
   const handleCopy = () => {
-    const text = [title, message, detail, version ? `${product} Desktop v${version}` : ""]
+    const text = [title, message, detail, version ? `${PRODUCT_NAME} Desktop v${version}` : ""]
       .filter(Boolean)
       .join("\n\n");
     void writeClipboard(text).then((ok) => setCopyState(ok ? "copied" : "failed"));
@@ -107,7 +104,7 @@ function ErrorPage() {
     <main className={styles.result}>
       <LinuxWindowControls />
       <div className={styles.body} role="alert">
-        <FailureMark botOnly={botOnly} />
+        <FailureMark />
         <h1 className={styles.title}>{title}</h1>
         <p className={styles.message}>{message}</p>
 
@@ -168,7 +165,7 @@ function ErrorPage() {
         </div>
       </div>
 
-      {version ? <p className={styles.meta}>{product} 桌面端 v{version}</p> : null}
+      {version ? <p className={styles.meta}>{PRODUCT_NAME} 桌面端 v{version}</p> : null}
     </main>
   );
 }

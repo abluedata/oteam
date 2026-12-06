@@ -71,12 +71,6 @@ export interface DesktopSessionBridge {
 }
 
 export interface OctopDesktopBridge {
-  showBotOrb?: () => void;
-  onBotShortcut?: (
-    callback: (action: "search" | "newChat" | "cloud") => void,
-  ) => () => void;
-  botOnly?: boolean;
-  onOpenBotSettings?: (callback: () => void) => () => void;
   session?: DesktopSessionBridge;
   /**
    * Where to dial WebSockets (§5.2). Absent on an older shell, and null when the
@@ -132,10 +126,6 @@ declare global {
   interface Window {
     octopDesktop?: OctopDesktopBridge;
   }
-}
-
-export function isBotOnlyDesktop(): boolean {
-  return getDesktopBridge()?.botOnly === true;
 }
 
 export function isDesktopShell(): boolean {

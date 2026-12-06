@@ -27,21 +27,21 @@ def test_render_download_section_matches_github_asset_names(monkeypatch) -> None
     mod = _load()
     body = mod.render_download_section("0.9.31")
     base = "https://github.com/abluedata/oteam/releases/download/v0.9.31"
-    assert f"{base}/Octop-desktop-windows-amd64-0.9.31.exe" in body
-    assert f"{base}/Octop-desktop-windows-arm64-0.9.31.exe" in body
-    assert f"{base}/Octop-portable-windows-amd64-0.9.31.zip" in body
-    assert f"{base}/Octop-portable-windows-arm64-0.9.31.zip" in body
-    assert f"{base}/Octop-desktop-darwin-arm64-0.9.31.dmg" in body
-    assert f"{base}/Octop-desktop-darwin-amd64-0.9.31.dmg" in body
-    assert f"{base}/Octop-portable-darwin-arm64-0.9.31.zip" in body
-    assert f"{base}/Octop-portable-darwin-amd64-0.9.31.zip" in body
+    assert f"{base}/Oteam-desktop-windows-amd64-0.9.31.exe" in body
+    assert f"{base}/Oteam-desktop-windows-arm64-0.9.31.exe" in body
+    assert f"{base}/Oteam-portable-windows-amd64-0.9.31.zip" in body
+    assert f"{base}/Oteam-portable-windows-arm64-0.9.31.zip" in body
+    assert f"{base}/Oteam-desktop-darwin-arm64-0.9.31.dmg" in body
+    assert f"{base}/Oteam-desktop-darwin-amd64-0.9.31.dmg" in body
+    assert f"{base}/Oteam-portable-darwin-arm64-0.9.31.zip" in body
+    assert f"{base}/Oteam-portable-darwin-amd64-0.9.31.zip" in body
     # Linux ships deb (default) and rpm.
     for arch in ("amd64", "arm64"):
         for ext in ("deb", "rpm"):
-            assert f"{base}/Octop-desktop-linux-{arch}-0.9.31.{ext}" in body
+            assert f"{base}/Oteam-desktop-linux-{arch}-0.9.31.{ext}" in body
     assert "AppImage" not in body
-    assert f"{base}/Octop-portable-linux-amd64-0.9.31.zip" in body
-    assert f"{base}/Octop-portable-linux-arm64-0.9.31.zip" in body
+    assert f"{base}/Oteam-portable-linux-amd64-0.9.31.zip" in body
+    assert f"{base}/Oteam-portable-linux-arm64-0.9.31.zip" in body
     assert f"{base}/Octop-fnos-docker-0.9.31.fpk" in body
     assert f"{base}/Octop-fnos-docker-lite-0.9.31.fpk" in body
     assert f"{base}/Octop-fnos-native-amd64-0.9.31.fpk" in body
@@ -65,7 +65,7 @@ def test_patch_release_body_drops_unpublished_fnos_packages(monkeypatch) -> None
     present = [
         "Octop-fnos-docker-0.9.31.fpk",
         "Octop-fnos-native-amd64-0.9.31.fpk",
-        "Octop-desktop-windows-amd64-0.9.31.exe",
+        "Oteam-desktop-windows-amd64-0.9.31.exe",
     ]
     patched = mod.patch_release_body(body, "0.9.31", present)
     assert "Octop-fnos-docker-lite-0.9.31.fpk" not in patched
@@ -74,7 +74,7 @@ def test_patch_release_body_drops_unpublished_fnos_packages(monkeypatch) -> None
     assert "Octop-fnos-docker-0.9.31.fpk" in patched
     assert "Octop-fnos-native-amd64-0.9.31.fpk" in patched
     assert "Native ARM64" not in patched
-    assert "Octop-desktop-windows-amd64-0.9.31.exe" in patched
+    assert "Oteam-desktop-windows-amd64-0.9.31.exe" in patched
     assert "## What's Changed" in patched
     assert "- kept" in patched
 
