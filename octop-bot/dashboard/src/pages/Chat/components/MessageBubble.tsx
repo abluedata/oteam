@@ -656,11 +656,15 @@ function MessageBubble({
   const { speakingId, speak } = useVoiceOutputContext();
 
   const handleEditSubmit = useCallback(() => {
-    if (onEditUserMessage && editText.trim()) {
-      onEditUserMessage(message.id, editText.trim());
+    const trimmed = editText.trim();
+    const hasAttachments = Boolean(
+      message.attachments && message.attachments.length > 0,
+    );
+    if (onEditUserMessage && (trimmed || hasAttachments)) {
+      onEditUserMessage(message.id, trimmed);
     }
     setIsEditing(false);
-  }, [onEditUserMessage, message.id, editText]);
+  }, [onEditUserMessage, message.id, message.attachments, editText]);
 
   const handleEditCancel = useCallback(() => {
     setEditText(message.content);
@@ -892,6 +896,15 @@ function MessageBubble({
             <div className={styles.userMsgColumn}>
               {isEditing ? (
                 <div className={styles.editArea}>
+                  {imageAttachments.length > 0 && (
+                    <ImageGallery images={imageAttachments} agentId={agentId} />
+                  )}
+                  {fileAttachments.length > 0 && (
+                    <FileAttachmentList
+                      files={fileAttachments}
+                      agentId={agentId}
+                    />
+                  )}
                   <textarea
                     ref={editTextareaRef}
                     className={styles.editTextarea}

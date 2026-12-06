@@ -548,6 +548,50 @@ describe("cache ordering and stale history responses", () => {
     ]);
   });
 
+  it("preserves existing image and file attachments when editing and resending a message", () => {
+    const attachments = [
+      {
+        url: "/api/agents/agent/workspace/raw?path=inbound%2Fspeaker.png",
+        filename: "speaker.png",
+        mediaType: "image/png",
+        workspacePath: "inbound/speaker.png",
+        kind: "image" as const,
+      },
+      {
+        url: "/api/agents/agent/workspace/raw?path=inbound%2Fbrief.pdf",
+        filename: "brief.pdf",
+        mediaType: "application/pdf",
+        workspacePath: "inbound/brief.pdf",
+        kind: "file" as const,
+      },
+    ];
+    chatStore.setHistoryPage(
+      thread,
+      [
+        {
+          id: "with-images",
+          role: "user",
+          content: "before",
+          attachments,
+          timestamp: 1,
+        },
+      ],
+      { hasMore: false, nextOffset: 0 },
+    );
+    const send = vi.spyOn(chatStore, "sendTurn").mockResolvedValue();
+    const { result } = renderHook(() => useChat(thread, "agent"));
+    act(() => {
+      result.current.editAndResend("with-images", "after edit", "", "agent");
+    });
+    const edited = chatStore.getSnapshot(thread).messages[0];
+    expect(edited.content).toBe("after edit");
+    expect(edited.attachments).toEqual(attachments);
+    expect(send).toHaveBeenCalledTimes(1);
+    expect(send.mock.calls[0][1]).toBe("after edit");
+    expect(send.mock.calls[0][4]).toEqual(attachments);
+    expect(send.mock.calls[0][15]).toBe(edited.id);
+  });
+
   it("rejects a history response belonging to a different thread", async () => {
     vi.spyOn(octopThreadsApi, "history").mockResolvedValue({
       ...latest,

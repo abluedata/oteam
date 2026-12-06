@@ -1415,6 +1415,13 @@ export function useChat(
       _sessionKey: string,
       agentId: string,
     ) => {
+      const original = chatStore
+        .getSnapshot(stableSessionId)
+        .messages.find((m) => m.id === messageId);
+      const preservedAttachments =
+        original?.attachments && original.attachments.length > 0
+          ? original.attachments
+          : undefined;
       const clientId = chatStore.truncateAndReplaceUserMessage(
         stableSessionId,
         messageId,
@@ -1428,7 +1435,7 @@ export function useChat(
         newText,
         agentId,
         "",
-        undefined,
+        preservedAttachments,
         undefined,
         undefined,
         stableSessionId !== "__empty__" ? stableSessionId : undefined,

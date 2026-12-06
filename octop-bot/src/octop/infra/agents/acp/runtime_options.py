@@ -12,11 +12,15 @@ remains untouched while gaining:
 
 from __future__ import annotations
 
+import base64
 import contextlib
 import contextvars
+import io
 import logging
+import mimetypes
 from collections.abc import Iterator, Sequence
 from dataclasses import dataclass
+from pathlib import Path
 from typing import Any
 
 from octop.infra.agents.settings.antigravity_launch import (
@@ -24,10 +28,19 @@ from octop.infra.agents.settings.antigravity_launch import (
     apply_antigravity_launch_env,
     is_antigravity_command,
 )
+from octop.infra.gateway.media.attachment_hints import (
+    is_workspace_image_ref,
+    workspace_path_from_image_ref,
+)
+from octop.infra.gateway.media.inbound_store import inbound_rel_path
+from octop.infra.gateway.process.message_keys import INBOUND_ATTACHMENTS_KEY
 
 logger = logging.getLogger(__name__)
 
 _INSTALLED = False
+_ACP_INLINE_IMAGE_MAX_BYTES = 1_000_000
+_ACP_INLINE_IMAGE_MAX_SIDE = 1600
+_ACP_MAX_IMAGES_PER_TURN = 8
 
 
 @dataclass(frozen=True)
@@ -38,6 +51,10 @@ class AcpTurnOptions:
 
 _CURRENT_OPTIONS: contextvars.ContextVar[AcpTurnOptions | None] = contextvars.ContextVar(
     "octop_acp_turn_options",
+    default=None,
+)
+_CURRENT_MESSAGES: contextvars.ContextVar[list[Any] | None] = contextvars.ContextVar(
+    "octop_acp_turn_messages",
     default=None,
 )
 
@@ -135,14 +152,230 @@ def _has_process_per_session(args: Sequence[str]) -> bool:
     )
 
 
+def _decode_data_url_image(url: str) -> tuple[bytes, str] | None:
+    if not url.startswith("data:") or "," not in url:
+        return None
+    header, b64_part = url.split(",", 1)
+    if ";base64" not in header.lower():
+        return None
+    mime = header[5:].split(";", 1)[0].strip().lower()
+    if not mime.startswith("image/"):
+        return None
+    try:
+        return base64.b64decode(b64_part, validate=False), mime
+    except Exception:
+        return None
+
+
+def _fit_bytes_for_acp_image(data: bytes, mime_type: str) -> tuple[bytes, str]:
+    """Keep ACP inline images crisp while capping stdio JSON-RPC payload size."""
+    clean_mime = (mime_type or "image/png").split(";", 1)[0].strip().lower()
+    if not clean_mime.startswith("image/"):
+        clean_mime = "image/png"
+    if len(data) <= _ACP_INLINE_IMAGE_MAX_BYTES:
+        return data, clean_mime
+    try:
+        from PIL import Image, ImageOps  # noqa: PLC0415
+
+        with Image.open(io.BytesIO(data)) as src:
+            img = ImageOps.exif_transpose(src)
+            if max(img.size) > _ACP_INLINE_IMAGE_MAX_SIDE:
+                img.thumbnail(
+                    (_ACP_INLINE_IMAGE_MAX_SIDE, _ACP_INLINE_IMAGE_MAX_SIDE),
+                    Image.Resampling.LANCZOS,
+                )
+            if img.mode in {"RGBA", "LA", "P"}:
+                rgba = img.convert("RGBA")
+                bg = Image.new("RGB", rgba.size, (255, 255, 255))
+                bg.paste(rgba, mask=rgba.split()[-1])
+                rgb = bg
+            else:
+                rgb = img.convert("RGB")
+            buf = io.BytesIO()
+            rgb.save(buf, format="JPEG", quality=85, optimize=True)
+            fitted = buf.getvalue()
+            if fitted and len(fitted) < len(data):
+                return fitted, "image/jpeg"
+    except Exception:
+        logger.debug("ACP image downscale skipped for %d bytes", len(data), exc_info=True)
+    return data, clean_mime
+
+
+def _read_workspace_image(cwd: str, rel_path: str, mime_hint: str = "") -> tuple[bytes, str] | None:
+    if not cwd or not rel_path:
+        return None
+    clean_rel = inbound_rel_path(rel_path)
+    if not clean_rel:
+        return None
+    try:
+        root = Path(cwd).resolve()
+        candidate = (root / clean_rel).resolve()
+        candidate.relative_to(root)
+    except Exception:
+        return None
+    if not candidate.is_file():
+        return None
+    try:
+        raw = candidate.read_bytes()
+    except OSError:
+        return None
+    if not raw:
+        return None
+    mime = (mime_hint or "").strip().lower()
+    if not mime.startswith("image/"):
+        guessed, _ = mimetypes.guess_type(candidate.name)
+        mime = guessed if guessed and guessed.startswith("image/") else "image/png"
+    return _fit_bytes_for_acp_image(raw, mime)
+
+
+def _latest_human_message(messages: Sequence[Any] | None) -> Any | None:
+    if not messages:
+        return None
+    for message in reversed(messages):
+        role = getattr(message, "type", None)
+        if role in {"human", "user"}:
+            return message
+        if isinstance(message, dict) and str(message.get("role") or "").lower() in {"human", "user"}:
+            return message
+    return None
+
+
+def build_acp_multimodal_prompt_blocks(
+    base_prompt_blocks: Sequence[dict[str, Any]],
+    messages: Sequence[Any] | None,
+    cwd: str,
+) -> list[dict[str, Any]]:
+    """Enrich ACP prompt blocks with inline image blocks and workspace path hints."""
+    blocks = [dict(b) for b in base_prompt_blocks]
+    if any(str(b.get("type") or "") == "image" for b in blocks):
+        return blocks
+
+    human = _latest_human_message(messages)
+    if human is None:
+        return blocks
+
+    content = (
+        human.get("content") if isinstance(human, dict) else getattr(human, "content", None)
+    )
+    extra = (
+        human.get("additional_kwargs")
+        if isinstance(human, dict)
+        else getattr(human, "additional_kwargs", None)
+    )
+    if not isinstance(extra, dict):
+        extra = {}
+
+    image_blocks: list[dict[str, Any]] = []
+    seen_paths: set[str] = set()
+    path_hints: list[str] = []
+
+    def _add_workspace_image(rel: str, mime_hint: str = "") -> None:
+        clean_rel = inbound_rel_path(rel)
+        if not clean_rel or clean_rel in seen_paths:
+            return
+        seen_paths.add(clean_rel)
+        path_hints.append(clean_rel)
+        if len(image_blocks) >= _ACP_MAX_IMAGES_PER_TURN:
+            return
+        loaded = _read_workspace_image(cwd, clean_rel, mime_hint)
+        if loaded is None:
+            return
+        raw, mime = loaded
+        image_blocks.append(
+            {
+                "type": "image",
+                "data": base64.b64encode(raw).decode("ascii"),
+                "mime_type": mime,
+            }
+        )
+
+    if isinstance(content, list):
+        for item in content:
+            if not isinstance(item, dict):
+                continue
+            btype = str(item.get("type") or "")
+            if btype == "image_url":
+                if is_workspace_image_ref(item):
+                    rel = workspace_path_from_image_ref(item)
+                    _add_workspace_image(rel, str(item.get("mime_type") or ""))
+                    continue
+                url_field = item.get("image_url")
+                url = (
+                    str(url_field.get("url") or "")
+                    if isinstance(url_field, dict)
+                    else str(url_field or "")
+                )
+                decoded = _decode_data_url_image(url)
+                if decoded is not None and len(image_blocks) < _ACP_MAX_IMAGES_PER_TURN:
+                    fitted, mime = _fit_bytes_for_acp_image(decoded[0], decoded[1])
+                    image_blocks.append(
+                        {
+                            "type": "image",
+                            "data": base64.b64encode(fitted).decode("ascii"),
+                            "mime_type": mime,
+                        }
+                    )
+            elif btype == "image":
+                rel = str(item.get("workspace_path") or item.get("workspacePath") or "").strip()
+                if rel:
+                    _add_workspace_image(rel, str(item.get("mime_type") or item.get("media_type") or ""))
+                    continue
+                raw_data = str(item.get("data") or "").strip()
+                if raw_data and len(image_blocks) < _ACP_MAX_IMAGES_PER_TURN:
+                    try:
+                        decoded_bytes = base64.b64decode(raw_data, validate=False)
+                        fitted, mime = _fit_bytes_for_acp_image(
+                            decoded_bytes,
+                            str(item.get("mime_type") or item.get("media_type") or "image/png"),
+                        )
+                        image_blocks.append(
+                            {
+                                "type": "image",
+                                "data": base64.b64encode(fitted).decode("ascii"),
+                                "mime_type": mime,
+                            }
+                        )
+                    except Exception:
+                        pass
+
+    raw_attachments = extra.get(INBOUND_ATTACHMENTS_KEY)
+    if isinstance(raw_attachments, list):
+        for att in raw_attachments:
+            if not isinstance(att, dict):
+                continue
+            rel = str(att.get("workspace_path") or att.get("workspacePath") or "").strip()
+            kind = str(att.get("kind") or "").lower()
+            media_type = str(att.get("media_type") or att.get("mediaType") or "").lower()
+            if rel and (kind == "image" or media_type.startswith("image/")):
+                _add_workspace_image(rel, media_type)
+
+    if not image_blocks and not path_hints:
+        return blocks
+
+    if path_hints:
+        hint_line = "已附图片工作区路径：" + ", ".join(path_hints)
+        text_target = next((b for b in blocks if str(b.get("type") or "") == "text"), None)
+        if text_target is not None:
+            existing_text = str(text_target.get("text") or "")
+            if all(p not in existing_text for p in path_hints):
+                text_target["text"] = f"{existing_text}\n\n{hint_line}" if existing_text.strip() else hint_line
+        else:
+            blocks.insert(0, {"type": "text", "text": hint_line})
+
+    blocks.extend(image_blocks)
+    return blocks
+
+
 def install_acp_runtime_options() -> None:
-    """Install isolated Antigravity process cwd, resume-first, and config option hooks."""
+    """Install isolated Antigravity process cwd, resume-first, config options, and image blocks."""
     global _INSTALLED
     if _INSTALLED:
         return
 
+    from octop_harness.acp import managed as acp_managed
     from octop_harness.acp import service as acp_service
     from octop_harness.acp import session_index as acp_session_index
+    from octop_harness.acp.models import ACPConfigurationError
     from octop_harness.acp.permission_mode import mode_state
     from octop_harness.acp.service import ACPService
 
@@ -151,6 +384,8 @@ def install_acp_runtime_options() -> None:
     original_spawn = acp_sdk.spawn_agent_process
     original_resume_or_create = acp_session_index.resume_or_create_session
     original_apply_mode = ACPService._apply_permission_mode
+    original_run_turn = ACPService.run_turn
+    original_astream = acp_managed.AcpRunnerChatModel._astream
 
     def wrapped_spawn_agent_process(
         client: Any,
@@ -237,10 +472,59 @@ def install_acp_runtime_options() -> None:
                 conversation=conversation,
             )
 
+    def wrapped_prompt_blocks_to_models(blocks: list[dict[str, Any]]) -> list[Any]:
+        out: list[Any] = []
+        for block in blocks:
+            btype = str(block.get("type") or "")
+            if btype == "text":
+                out.append(acp_sdk.text_block(str(block.get("text", ""))))
+            elif btype == "image":
+                data = str(block.get("data") or "")
+                mime = str(block.get("mime_type") or block.get("media_type") or "image/png")
+                if data:
+                    out.append(acp_sdk.image_block(data, mime))
+            else:
+                raise ACPConfigurationError(f"Unsupported prompt block type: {btype!r}")
+        return out
+
+    async def wrapped_astream(self: Any, messages: Any, *args: Any, **kwargs: Any) -> Any:
+        token = _CURRENT_MESSAGES.set(list(messages) if messages else [])
+        try:
+            async for chunk in original_astream(self, messages, *args, **kwargs):
+                yield chunk
+        finally:
+            _CURRENT_MESSAGES.reset(token)
+
+    async def wrapped_run_turn(
+        self: Any,
+        *,
+        thread_id: str,
+        runner: str,
+        prompt_blocks: list[dict[str, Any]],
+        cwd: str,
+        **kwargs: Any,
+    ) -> Any:
+        enriched = build_acp_multimodal_prompt_blocks(
+            prompt_blocks,
+            _CURRENT_MESSAGES.get(),
+            cwd,
+        )
+        return await original_run_turn(
+            self,
+            thread_id=thread_id,
+            runner=runner,
+            prompt_blocks=enriched,
+            cwd=cwd,
+            **kwargs,
+        )
+
     acp_sdk.spawn_agent_process = wrapped_spawn_agent_process  # type: ignore[assignment]
     acp_session_index.resume_or_create_session = wrapped_resume_or_create_session
     acp_service.resume_or_create_session = wrapped_resume_or_create_session  # type: ignore[attr-defined]
     ACPService._apply_permission_mode = wrapped_apply_permission_mode  # type: ignore[method-assign]
+    ACPService._prompt_blocks_to_models = staticmethod(wrapped_prompt_blocks_to_models)  # type: ignore[method-assign]
+    ACPService.run_turn = wrapped_run_turn  # type: ignore[method-assign]
+    acp_managed.AcpRunnerChatModel._astream = wrapped_astream  # type: ignore[method-assign]
     _INSTALLED = True
 
 
@@ -248,5 +532,6 @@ __all__ = [
     "AcpTurnOptions",
     "acp_turn_options_scope",
     "apply_acp_session_options",
+    "build_acp_multimodal_prompt_blocks",
     "install_acp_runtime_options",
 ]
