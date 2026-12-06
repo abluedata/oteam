@@ -365,3 +365,67 @@ async def test_readonly_stage_selects_reject_option_and_recovers_empty_turn(
     assert "规划大纲" in (res.text or "")
     assert len(prompts_seen) == 2
     assert "只读规划/检查阶段" in prompts_seen[0]
+
+
+@pytest.mark.asyncio
+async def test_external_engine_managed_expert_builds_runtime_ctx_without_api_providers(
+    tmp_path: pathlib.Path,
+) -> None:
+    """Regression: external-agent chat must not fail pick_default_model_ref when 0 API providers are enabled."""
+    from dataclasses import replace
+
+    from octop_harness import ChatRequest, HarnessAgent
+    from octop_harness.llm.factory import ChatModelFactory
+    from octop_harness.slash.runtime import build_runtime_ctx
+
+    from octop.config import OctopConfig
+    from octop.infra.agents.manager import AgentManager
+    from octop.infra.db.services import RepoBundle
+    from octop.infra.utils.paths import PathLayout
+
+    home = tmp_path / "octop_home"
+    home.mkdir(parents=True, exist_ok=True)
+    paths = PathLayout(home)
+    pool = SqlitePool(paths.db)
+    try:
+        run_migrations(pool)
+        repos = RepoBundle.from_pool(pool)
+        uid = repos.user_repo.create(username="xiaoli", password_hash="x", role="admin")
+        ee.set_external_execution_engine(
+            repos.settings_repo,
+            "antigravity",
+            activated_by=uid,
+        )
+        repos.agent_repo.create(
+            agent_id="chief_test",
+            user_id=uid,
+            name="Chief",
+            description="Coordinator",
+            persona_mbti="INTJ",
+            default_model=None,
+            system_prompt="You are Chief.",
+            config_json=None,
+            icon=None,
+            template_name=None,
+        )
+        mgr = AgentManager(paths=paths, config=OctopConfig(), repos=repos)
+        row = repos.agent_repo.get("chief_test")
+        assert row is not None
+        hcfg = mgr._build_harness_config(row)
+        assert hcfg.managed_runner == "antigravity"
+        assert hcfg.pick_default_model_ref() == "acp/antigravity"
+        # dataclasses.replace is called by HarnessAgentManager._register_agent / _rebuild_agent
+        rebuilt_cfg = replace(hcfg)
+        assert rebuilt_cfg.pick_default_model_ref() == "acp/antigravity"
+
+        empty_shared_factory = ChatModelFactory([])
+        agent = HarnessAgent(rebuilt_cfg, model_factory=empty_shared_factory, agent_id="chief_test")
+        try:
+            ctx = build_runtime_ctx(
+                agent, ChatRequest.coerce({"messages": "你好", "thread_id": "t1"})
+            )
+            assert ctx.default_model == "acp/antigravity"
+        finally:
+            await agent.aclose()
+    finally:
+        pool.close()

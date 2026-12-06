@@ -2525,8 +2525,9 @@ class AgentManager:
     def has_regular_chat_model(self) -> bool:
         """True when at least one standard chat model provider is enabled and usable."""
         hm = getattr(self, "_harness_manager", None)
-        if hm is not None and getattr(hm, "shared_factory", None) is not None:
-            return True
+        shared = getattr(hm, "shared_factory", None) if hm is not None else None
+        if shared is not None and hasattr(shared, "provider_configs"):
+            return bool(shared.provider_configs())
         providers = getattr(self, "_providers", None)
         if providers is not None:
             return providers.resolve_first_model_ref() is not None
@@ -2669,7 +2670,10 @@ class AgentManager:
             aid = getattr(entry, "agent_id", None)
             if not isinstance(aid, str) or aid not in auto_ids:
                 continue
-            built = getattr(getattr(entry, "config", None), "default_model", None)
+            entry_cfg = getattr(entry, "config", None)
+            if getattr(entry_cfg, "managed_runner", None):
+                continue
+            built = getattr(entry_cfg, "default_model", None)
             if not isinstance(built, str) or not built:
                 if new_fallback is not None:
                     stale.add(aid)
@@ -4793,8 +4797,25 @@ class AgentManager:
         acp_config = runtime_acp_config(runners)
         runner = forced_runner if forced_runner is not None else cfg.get("managed_runner")
         runner_id = runner.strip() if isinstance(runner, str) else ""
-        if forced_runner and is_supported_external_agent(runner_id):
+        if is_supported_external_agent(runner_id) and (
+            forced_runner or runner_id not in acp_config.runners
+        ):
             acp_config.runners[runner_id] = external_runner_config_for(runner_id)
+        managed_providers: list[Any] = []
+        managed_default_model: str | None = None
+        if runner_id:
+            from octop_harness.config import ModelConfig, ProviderConfig  # noqa: PLC0415
+
+            managed_providers = [
+                ProviderConfig(
+                    id="acp",
+                    base_url="http://127.0.0.1",
+                    api_key="acp-managed",
+                    name="ACP",
+                    models=[ModelConfig(id=runner_id, name=runner_id, enabled=True)],
+                )
+            ]
+            managed_default_model = f"acp/{runner_id}"
         memory_settings = _memory_extract_settings(cfg)
         if memory_settings.get("memory_enabled") is not True or not self.has_regular_chat_model():
             memory_settings = {
@@ -4815,6 +4836,8 @@ class AgentManager:
                 user_repo=self._repos.user_repo,
                 user_id=row.user_id or 0,
             ),
+            providers=managed_providers,
+            default_model=managed_default_model,
             backend=backend,
             bootstrap_enabled=False,
             acp_runners=acp_config.runners,
