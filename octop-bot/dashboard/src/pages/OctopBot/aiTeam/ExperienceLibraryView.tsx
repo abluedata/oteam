@@ -1,5 +1,4 @@
 import { useState } from "react";
-import { Plus } from "lucide-react";
 import { motion } from "motion/react";
 import {
   aiTeamApi,
@@ -19,7 +18,6 @@ export interface ExperienceLibraryViewProps {
   statusFilter: ExpStatusFilter;
   searchQuery?: string;
   onChangeFilter: (next: ExpStatusFilter) => void;
-  onCreateRule: () => void;
   onEditRequirement: (req: AiTeamRequirement) => void;
   onEditExperience: (exp: AiTeamExperience) => void;
   onDisableExperience?: (exp: AiTeamExperience) => Promise<void>;
@@ -34,7 +32,6 @@ export function ExperienceLibraryView({
   statusFilter,
   searchQuery = "",
   onChangeFilter,
-  onCreateRule,
   onEditRequirement,
   onEditExperience,
   onDisableExperience,
@@ -66,6 +63,9 @@ export function ExperienceLibraryView({
   });
 
   const totalCount = requirements.length + experiences.length;
+  const activeCount =
+    requirements.filter((r) => r.status === "active").length +
+    experiences.filter((e) => e.status === "published").length;
 
   const toggleReqEnabled = async (req: AiTeamRequirement) => {
     const isActive = req.status === "active";
@@ -114,291 +114,297 @@ export function ExperienceLibraryView({
   };
 
   return (
-    <section className={`${styles.widePane} ${styles.viewEnter}`}>
-      <div className={`${styles.colHeader} ${styles.detailHeader}`}>
-        <div className={styles.colTitleGroup}>
-          <div className={styles.colTitle}>
-            团队要求 · 大家定下的要求和总结的经验
-          </div>
-          <div className={styles.colSub}>
-            成员定下的要求和总结的经验统一放在这里，发起新任务时 AI
-            会自动按此执行
-          </div>
-        </div>
-        <div
-          style={{
-            display: "flex",
-            alignItems: "center",
-            gap: 10,
-            flexWrap: "wrap",
-          }}
-        >
-          <div className={styles.boardSegmentedTrack}>
-            {(
-              [
-                ["all", `全部 (${totalCount})`],
-                ["rule", "团队要求"],
-                ["experience", "总结的经验"],
-              ] as const
-            ).map(([key, label]) => (
-              <button
-                key={key}
-                type="button"
-                className={`${styles.boardSegBtn} ${
-                  statusFilter === key ? styles.boardSegBtnActive : ""
-                }`}
-                onClick={() => onChangeFilter(key)}
-              >
-                {statusFilter === key && (
-                  <motion.span
-                    layoutId="exp-filter-pill"
-                    className={styles.boardSegActiveBg}
-                    transition={{ type: "spring", stiffness: 520, damping: 38 }}
-                  />
-                )}
-                <span className={styles.filterLabelText}>{label}</span>
-              </button>
-            ))}
-          </div>
-          <button
-            type="button"
-            data-tour-target="create-rule-btn"
-            className={`${styles.btnPrimary} ${styles.btnSm}`}
-            onClick={onCreateRule}
-          >
-            <Plus size={13} />
-            <span>新增要求</span>
-          </button>
-        </div>
-      </div>
-
-      <div className={styles.expGrid}>
-        {visibleReqs.length === 0 && visibleExps.length === 0 ? (
-          <div className={styles.emptyBox} style={{ gridColumn: "1 / -1" }}>
-            当前筛选下暂无团队要求或经验。你可以在「对话」聊出结论后点「流转到团队
-            → 记为团队要求」，或点击右上角「新增要求」。
-          </div>
-        ) : (
-          <>
-            {visibleReqs.map((req) => {
-              const enabled = req.status === "active";
-              const authorName = req.confirmed_by_name || "团队成员";
-              const canEdit =
-                !currentUserId ||
-                !req.confirmed_by ||
-                req.confirmed_by === currentUserId;
-              return (
-                <div
-                  key={`req:${req.req_id}`}
-                  className={styles.expCard}
-                  style={enabled ? undefined : { opacity: 0.62 }}
-                >
-                  <div
-                    style={{
-                      display: "flex",
-                      justifyContent: "space-between",
-                      alignItems: "center",
-                      gap: 8,
-                    }}
-                  >
-                    <div
-                      style={{
-                        display: "flex",
-                        alignItems: "center",
-                        gap: 7,
-                      }}
-                    >
-                      <HumanAvatar
-                        userId={req.confirmed_by}
-                        name={authorName}
-                      />
-                      <strong style={{ fontSize: 12.5 }}>
-                        {authorName} · 团队要求
-                      </strong>
-                    </div>
-                    <span
-                      className={`${styles.statusPill} ${
-                        enabled ? styles.pillGreen : ""
+    <section className={`${styles.boardWrap} ${styles.viewEnter}`}>
+      <div className={styles.boardScroll}>
+        <section>
+          <div className={styles.boardFilterRowInline}>
+            <div className={styles.boardFilterLeft}>
+              <div className={styles.boardSegmentedTrack}>
+                {(
+                  [
+                    ["all", "全部", totalCount],
+                    ["rule", "团队要求", requirements.length],
+                    ["experience", "总结的经验", experiences.length],
+                  ] as const
+                ).map(([key, label, count]) => {
+                  const active = statusFilter === key;
+                  return (
+                    <button
+                      key={key}
+                      type="button"
+                      aria-label={label}
+                      className={`${styles.boardSegBtn} ${
+                        active ? styles.boardSegBtnActive : ""
                       }`}
-                      style={
-                        enabled
-                          ? undefined
-                          : {
-                              background: "var(--bg-surface-2)",
-                              color: "var(--text-muted)",
-                            }
-                      }
+                      onClick={() => onChangeFilter(key)}
                     >
-                      {enabled
-                        ? `生效中 · 第 ${req.version || 1} 版`
-                        : "已停用"}
-                    </span>
-                  </div>
-
-                  <div style={{ fontSize: 14, fontWeight: 700 }}>
-                    {req.title}
-                  </div>
-                  <div
-                    style={{
-                      fontSize: 13,
-                      color: "var(--text-secondary)",
-                      lineHeight: 1.55,
-                      flex: 1,
-                    }}
-                  >
-                    {req.statement}
-                  </div>
-
-                  <div className={styles.expCardFoot}>
-                    <span>
-                      已有 {req.used_task_count ?? 0} 个任务自动按此执行
-                    </span>
-                    <div
-                      style={{
-                        display: "flex",
-                        alignItems: "center",
-                        gap: 6,
-                      }}
-                    >
-                      {canEdit ? (
-                        <button
-                          type="button"
-                          className={styles.iconChipBtn}
-                          onClick={() => onEditRequirement(req)}
-                        >
-                          修改要求
-                        </button>
-                      ) : (
-                        <span
-                          style={{
-                            fontSize: 11.5,
-                            color: "var(--text-muted)",
+                      {active && (
+                        <motion.span
+                          layoutId="exp-filter-pill"
+                          className={styles.boardSegActiveBg}
+                          transition={{
+                            type: "spring",
+                            stiffness: 520,
+                            damping: 38,
                           }}
+                        />
+                      )}
+                      <span className={styles.filterLabelText}>{label}</span>
+                      {count > 0 && (
+                        <span
+                          aria-hidden="true"
+                          className={`${styles.filterCountBadge} ${
+                            active ? styles.filterCountBadgeActive : ""
+                          }`}
                         >
-                          由 {authorName} 维护
+                          {count}
                         </span>
                       )}
-                      <button
-                        type="button"
-                        disabled={busyKey === `req:${req.req_id}`}
-                        className={styles.iconChipBtn}
-                        onClick={() => void toggleReqEnabled(req)}
-                      >
-                        {enabled ? "停用" : "启用"}
-                      </button>
-                    </div>
-                  </div>
-                </div>
-              );
-            })}
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+            <div className={styles.boardFilterRight}>
+              <span className={styles.boardSectionSub}>
+                {activeCount > 0
+                  ? `生效中 ${activeCount} 条 · 发起新任务时 AI 自动按此执行`
+                  : "发起新任务时 AI 会自动按生效中的要求与经验执行"}
+              </span>
+            </div>
+          </div>
 
-            {visibleExps.map((exp) => {
-              const enabled = exp.status === "published";
-              const isCandidate = exp.status === "candidate";
-              const authorName =
-                exp.author_name || exp.reviewed_by_name || "团队成员";
-              const statement = exp.action_steps || exp.applicable_when;
-              return (
-                <div
-                  key={`exp:${exp.exp_id}`}
-                  className={styles.expCard}
-                  style={enabled || isCandidate ? undefined : { opacity: 0.62 }}
-                >
-                  <div
-                    style={{
-                      display: "flex",
-                      justifyContent: "space-between",
-                      alignItems: "center",
-                      gap: 8,
-                    }}
-                  >
+          <div className={styles.boardGridSection}>
+            {visibleReqs.length === 0 && visibleExps.length === 0 ? (
+              <div className={styles.emptyBox} style={{ gridColumn: "1 / -1" }}>
+                当前筛选下暂无团队要求或经验。你可以在「对话」聊出结论后点「流转到团队
+                → 记为团队要求」，或点击右上角「新增要求」。
+              </div>
+            ) : (
+              <>
+                {visibleReqs.map((req) => {
+                  const enabled = req.status === "active";
+                  const authorName = req.confirmed_by_name || "团队成员";
+                  const canEdit =
+                    !currentUserId ||
+                    !req.confirmed_by ||
+                    req.confirmed_by === currentUserId;
+                  return (
                     <div
-                      style={{
-                        display: "flex",
-                        alignItems: "center",
-                        gap: 7,
-                      }}
+                      key={`req:${req.req_id}`}
+                      className={styles.expCard}
+                      style={enabled ? undefined : { opacity: 0.62 }}
                     >
-                      <HumanAvatar
-                        userId={exp.author_user_id}
-                        name={authorName}
-                      />
-                      <strong style={{ fontSize: 12.5 }}>
-                        {authorName} · 总结的经验
-                      </strong>
+                      <div
+                        style={{
+                          display: "flex",
+                          justifyContent: "space-between",
+                          alignItems: "center",
+                          gap: 8,
+                        }}
+                      >
+                        <div
+                          style={{
+                            display: "flex",
+                            alignItems: "center",
+                            gap: 7,
+                          }}
+                        >
+                          <HumanAvatar
+                            userId={req.confirmed_by}
+                            name={authorName}
+                          />
+                          <strong style={{ fontSize: 12.5 }}>
+                            {authorName} · 团队要求
+                          </strong>
+                        </div>
+                        <span
+                          className={`${styles.statusPill} ${
+                            enabled ? styles.pillGreen : ""
+                          }`}
+                          style={
+                            enabled
+                              ? undefined
+                              : {
+                                  background: "var(--bg-surface-2)",
+                                  color: "var(--text-muted)",
+                                }
+                          }
+                        >
+                          {enabled
+                            ? `生效中 · 第 ${req.version || 1} 版`
+                            : "已停用"}
+                        </span>
+                      </div>
+
+                      <div style={{ fontSize: 14, fontWeight: 700 }}>
+                        {req.title}
+                      </div>
+                      <div
+                        style={{
+                          fontSize: 13,
+                          color: "var(--text-secondary)",
+                          lineHeight: 1.55,
+                          flex: 1,
+                        }}
+                      >
+                        {req.statement}
+                      </div>
+
+                      <div className={styles.expCardFoot}>
+                        <span>
+                          已有 {req.used_task_count ?? 0} 个任务自动按此执行
+                        </span>
+                        <div
+                          style={{
+                            display: "flex",
+                            alignItems: "center",
+                            gap: 6,
+                          }}
+                        >
+                          {canEdit ? (
+                            <button
+                              type="button"
+                              className={styles.iconChipBtn}
+                              onClick={() => onEditRequirement(req)}
+                            >
+                              修改要求
+                            </button>
+                          ) : (
+                            <span
+                              style={{
+                                fontSize: 11.5,
+                                color: "var(--text-muted)",
+                              }}
+                            >
+                              由 {authorName} 维护
+                            </span>
+                          )}
+                          <button
+                            type="button"
+                            disabled={busyKey === `req:${req.req_id}`}
+                            className={styles.iconChipBtn}
+                            onClick={() => void toggleReqEnabled(req)}
+                          >
+                            {enabled ? "停用" : "启用"}
+                          </button>
+                        </div>
+                      </div>
                     </div>
-                    <span
-                      className={`${styles.statusPill} ${
-                        enabled
-                          ? styles.pillGreen
-                          : isCandidate
-                          ? styles.pillAmber
-                          : ""
-                      }`}
+                  );
+                })}
+
+                {visibleExps.map((exp) => {
+                  const enabled = exp.status === "published";
+                  const isCandidate = exp.status === "candidate";
+                  const authorName =
+                    exp.author_name || exp.reviewed_by_name || "团队成员";
+                  const statement = exp.action_steps || exp.applicable_when;
+                  return (
+                    <div
+                      key={`exp:${exp.exp_id}`}
+                      className={styles.expCard}
                       style={
-                        enabled || isCandidate
-                          ? undefined
-                          : {
-                              background: "var(--bg-surface-2)",
-                              color: "var(--text-muted)",
-                            }
+                        enabled || isCandidate ? undefined : { opacity: 0.62 }
                       }
                     >
-                      {enabled
-                        ? `生效中 · 第 ${exp.version || 1} 版`
-                        : isCandidate
-                        ? "待确认生效"
-                        : "已停用"}
-                    </span>
-                  </div>
-
-                  <div style={{ fontSize: 14, fontWeight: 700 }}>
-                    {exp.title}
-                  </div>
-                  <div
-                    style={{
-                      fontSize: 13,
-                      color: "var(--text-secondary)",
-                      lineHeight: 1.55,
-                      flex: 1,
-                    }}
-                  >
-                    {statement}
-                  </div>
-
-                  <div className={styles.expCardFoot}>
-                    <span>
-                      已有 {exp.used_task_count ?? 0} 个任务自动按此执行
-                    </span>
-                    <div
-                      style={{
-                        display: "flex",
-                        alignItems: "center",
-                        gap: 6,
-                      }}
-                    >
-                      <button
-                        type="button"
-                        className={styles.iconChipBtn}
-                        onClick={() => onEditExperience(exp)}
+                      <div
+                        style={{
+                          display: "flex",
+                          justifyContent: "space-between",
+                          alignItems: "center",
+                          gap: 8,
+                        }}
                       >
-                        {isCandidate ? "确认启用" : "修改经验"}
-                      </button>
-                      <button
-                        type="button"
-                        disabled={busyKey === `exp:${exp.exp_id}`}
-                        className={styles.iconChipBtn}
-                        onClick={() => void toggleExpEnabled(exp)}
+                        <div
+                          style={{
+                            display: "flex",
+                            alignItems: "center",
+                            gap: 7,
+                          }}
+                        >
+                          <HumanAvatar
+                            userId={exp.author_user_id}
+                            name={authorName}
+                          />
+                          <strong style={{ fontSize: 12.5 }}>
+                            {authorName} · 总结的经验
+                          </strong>
+                        </div>
+                        <span
+                          className={`${styles.statusPill} ${
+                            enabled
+                              ? styles.pillGreen
+                              : isCandidate
+                              ? styles.pillAmber
+                              : ""
+                          }`}
+                          style={
+                            enabled || isCandidate
+                              ? undefined
+                              : {
+                                  background: "var(--bg-surface-2)",
+                                  color: "var(--text-muted)",
+                                }
+                          }
+                        >
+                          {enabled
+                            ? `生效中 · 第 ${exp.version || 1} 版`
+                            : isCandidate
+                            ? "待确认生效"
+                            : "已停用"}
+                        </span>
+                      </div>
+
+                      <div style={{ fontSize: 14, fontWeight: 700 }}>
+                        {exp.title}
+                      </div>
+                      <div
+                        style={{
+                          fontSize: 13,
+                          color: "var(--text-secondary)",
+                          lineHeight: 1.55,
+                          flex: 1,
+                        }}
                       >
-                        {enabled ? "停用" : "启用"}
-                      </button>
+                        {statement}
+                      </div>
+
+                      <div className={styles.expCardFoot}>
+                        <span>
+                          已有 {exp.used_task_count ?? 0} 个任务自动按此执行
+                        </span>
+                        <div
+                          style={{
+                            display: "flex",
+                            alignItems: "center",
+                            gap: 6,
+                          }}
+                        >
+                          <button
+                            type="button"
+                            className={styles.iconChipBtn}
+                            onClick={() => onEditExperience(exp)}
+                          >
+                            {isCandidate ? "确认启用" : "修改经验"}
+                          </button>
+                          <button
+                            type="button"
+                            disabled={busyKey === `exp:${exp.exp_id}`}
+                            className={styles.iconChipBtn}
+                            onClick={() => void toggleExpEnabled(exp)}
+                          >
+                            {enabled ? "停用" : "启用"}
+                          </button>
+                        </div>
+                      </div>
                     </div>
-                  </div>
-                </div>
-              );
-            })}
-          </>
-        )}
+                  );
+                })}
+              </>
+            )}
+          </div>
+        </section>
       </div>
     </section>
   );

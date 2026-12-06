@@ -2092,7 +2092,9 @@ export default function AiTeamWorkspace({
               <input
                 type="text"
                 className={styles.searchInput}
-                placeholder="搜索任务或要求…"
+                placeholder={
+                  activeNav === "exp" ? "搜索要求或经验…" : "搜索任务或要求…"
+                }
                 value={searchQuery}
                 onChange={(e) => setSearchQuery(e.target.value)}
               />
@@ -2150,24 +2152,47 @@ export default function AiTeamWorkspace({
               </button>
             )}
 
-            {canTeamTasks && (
-              <>
-                <span className={styles.stageDivider} aria-hidden="true" />
+            {activeNav === "exp"
+              ? canTeamExp && (
+                  <>
+                    <span className={styles.stageDivider} aria-hidden="true" />
 
-                <Button
-                  type="primary"
-                  data-tour-target="new-task-btn"
-                  className={styles.stagePrimaryCta}
-                  icon={<Plus size={14} />}
-                  onClick={() => {
-                    setNewTaskPrefill(null);
-                    setNewTaskOpen(true);
-                  }}
-                >
-                  新建任务
-                </Button>
-              </>
-            )}
+                    <Button
+                      type="primary"
+                      data-tour-target="create-rule-btn"
+                      className={styles.stagePrimaryCta}
+                      icon={<Plus size={14} />}
+                      onClick={() =>
+                        setReqModalTarget({
+                          mode: "confirm",
+                          project_id: "default",
+                          title: "",
+                          statement: "",
+                        })
+                      }
+                    >
+                      新增要求
+                    </Button>
+                  </>
+                )
+              : canTeamTasks && (
+                  <>
+                    <span className={styles.stageDivider} aria-hidden="true" />
+
+                    <Button
+                      type="primary"
+                      data-tour-target="new-task-btn"
+                      className={styles.stagePrimaryCta}
+                      icon={<Plus size={14} />}
+                      onClick={() => {
+                        setNewTaskPrefill(null);
+                        setNewTaskOpen(true);
+                      }}
+                    >
+                      新建任务
+                    </Button>
+                  </>
+                )}
 
             {bundle?.demo_mode && canManageAdmin && (
               <Popconfirm
@@ -2485,14 +2510,6 @@ export default function AiTeamWorkspace({
               statusFilter={expStatusFilter}
               searchQuery={searchQuery}
               onChangeFilter={setExpStatusFilter}
-              onCreateRule={() =>
-                setReqModalTarget({
-                  mode: "confirm",
-                  project_id: "default",
-                  title: "",
-                  statement: "",
-                })
-              }
               onEditRequirement={(req) =>
                 setReqModalTarget({
                   mode: "edit",

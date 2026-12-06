@@ -1232,11 +1232,14 @@ describe("AiTeamWorkspace intelligent organization flows & execution guardrails"
     expect(advToggle).toHaveAttribute("aria-expanded", "true");
     boardView.unmount();
 
-    // 2. Unified Team Rules ("团队要求"): filter + 1-click disable + Undo toast
+    // 2. Unified Team Rules ("团队要求"): top-bar CTA + filter + 1-click disable + Undo toast
     const expView = renderWorkspace({ activeNav: "exp" });
     expect(
-      await screen.findByText("团队要求 · 大家定下的要求和总结的经验"),
+      await screen.findByRole("button", { name: /新增要求/ }),
     ).toBeInTheDocument();
+    expect(
+      screen.queryByRole("button", { name: /新建任务/ }),
+    ).not.toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: "总结的经验" }));
     expect(screen.getByText("对账与退回验证")).toBeInTheDocument();
 
