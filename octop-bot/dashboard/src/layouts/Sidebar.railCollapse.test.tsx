@@ -19,12 +19,6 @@ import styles from "./Sidebar.module.less";
 vi.mock("../components/AvatarDropdown", () => ({
   default: () => null,
 }));
-vi.mock("../components/AppVersionBadge", () => ({
-  default: () => null,
-}));
-vi.mock("../components/CurrentVersionBadge", () => ({
-  default: () => null,
-}));
 vi.mock("../hooks/useUpdateStatus", () => ({
   useUpdateStatus: () => ({ hasUpdate: false }),
 }));
@@ -65,8 +59,7 @@ function renderSidebar(opts: {
 }
 
 /**
- * Desktop fold control sits in the brand row, to the right of the version
- * and against the rail's right edge.
+ * Desktop fold control sits in the brand row, against the rail's right edge.
  */
 describe("nav rail fold control", () => {
   beforeEach(() => {

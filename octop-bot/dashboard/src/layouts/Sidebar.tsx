@@ -11,7 +11,6 @@ import { useLocation, useNavigate } from "react-router-dom";
 import { useTranslation } from "react-i18next";
 import type { TFunction } from "i18next";
 import AvatarDropdown from "../components/AvatarDropdown";
-import CurrentVersionBadge from "../components/CurrentVersionBadge";
 import {
   ArrowLeftRight,
   ChevronDown,
@@ -639,27 +638,19 @@ export default function Sidebar({
   };
 
   const brandInner = (
-    <>
-      <img
-        src={isRailCollapsed ? publicUrl("logo_mark.svg") : wordmarkSrc}
-        alt="Oteam"
-        className={isRailCollapsed ? styles.brandMarkCollapsed : undefined}
-        style={{
-          height: isRailCollapsed ? 26 : isMobile ? 38 : 36,
-          width: "auto",
-          maxWidth: isRailCollapsed ? 36 : isMobile ? 190 : 160,
-          objectFit: "contain",
-          display: "block",
-          flexShrink: 0,
-        }}
-      />
-      {!isRailCollapsed && !isMobile && (
-        /* Let the version badges shrink without squeezing the wordmark. */
-        <div className={styles.brandMeta}>
-          <CurrentVersionBadge isMobile={isMobile} />
-        </div>
-      )}
-    </>
+    <img
+      src={isRailCollapsed ? publicUrl("logo_mark.svg") : wordmarkSrc}
+      alt="Oteam"
+      className={isRailCollapsed ? styles.brandMarkCollapsed : undefined}
+      style={{
+        height: isRailCollapsed ? 26 : isMobile ? 38 : 36,
+        width: "auto",
+        maxWidth: isRailCollapsed ? 36 : isMobile ? 190 : 160,
+        objectFit: "contain",
+        display: "block",
+        flexShrink: 0,
+      }}
+    />
   );
 
   const userFooter = (
@@ -999,7 +990,7 @@ export default function Sidebar({
   ) : null;
 
   // Desktop: custom sidebar with icon-only collapsed mode.
-  // Expanded: fold control sits in the brand row, right of the version.
+  // Expanded: fold control sits in the brand row against the rail's right edge.
   // Collapsed: clicking the top brand mark expands the rail (hover swaps mark
   // to PanelLeftOpen), while the seam's chevron and Ctrl/Cmd+B also expand it.
   const collapsedBrandExpandButton = (
