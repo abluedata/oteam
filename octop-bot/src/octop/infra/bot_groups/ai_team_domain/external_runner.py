@@ -26,6 +26,7 @@ from typing import Any, Literal, cast
 from octop.infra.agents.settings.acp_host import _kill_process
 from octop.infra.agents.settings.execution_engine import (
     _classify_account_error,
+    detect_external_error_reply,
     external_agent_label,
     external_runner_config_for,
 )
@@ -512,7 +513,7 @@ class _TeamStageAcpClient:
                 else:
                     delta = piece[len(self.text) :]
                     self.text = piece
-                if delta:
+                if delta and not detect_external_error_reply(self.text):
                     if self._on_delta is not None:
                         self._on_delta(delta)
                     elif self._stage == "planning" and self._on_event is not None:
@@ -591,19 +592,47 @@ class _TeamStageAcpClient:
         _ = method, params
 
 
-def _friendly_external_error(runner: str, code: str) -> str:
+_MODEL_UNAVAILABLE_SIGNALS = (
+    "plan model not specified",
+    "must specify a valid model",
+    "model not specified",
+    "failed to get model config",
+    "model not found",
+    "invalid model",
+)
+
+
+def _classify_external_error_code(raw: str) -> str:
+    lower = (raw or "").lower()
+    if any(sig in lower for sig in _MODEL_UNAVAILABLE_SIGNALS):
+        return "external_model_unavailable"
+    status, _ = _classify_account_error(raw)
+    return {
+        "auth_required": "external_auth_required",
+        "quota_limited": "external_quota_limited",
+        "network_error": "external_network_error",
+        "protocol_error": "external_execution_failed",
+    }.get(status, "external_execution_failed")
+
+
+def _friendly_external_error(runner: str, code: str, *, detail: str = "") -> str:
     label = external_agent_label(runner)
     mapping = {
         "external_binary_missing": f"本机未检测到 {label} 命令行，请先在「模型配置 → 本地 → 外部智能体」检查安装状态。",
         "external_auth_required": f"{label} 尚未在本机完成登录，请先在「模型配置 → 本地 → 外部智能体」查看登录指引并完成登录。",
         "external_quota_limited": f"{label} 当前账号额度受限或触发限流，请稍后重试或切换常规模型。",
         "external_network_error": f"{label} 网络连接异常或响应超时，请稍后重试。",
+        "external_model_unavailable": f"{label} 未获取到可用模型，请检查网络或代理连接，或在「模型配置 → 本地 → 外部智能体」指定模型后重试。",
         "external_policy_blocked": "当前多人服务器环境未开放全局外部智能体接管，请联系管理员确认后开启。",
     }
-    return mapping.get(
+    base = mapping.get(
         code,
         f"{label} 执行失败，请在「模型配置 → 本地 → 外部智能体」检测状态后重试。",
     )
+    clean_detail = " ".join((detail or "").split())[:160]
+    if clean_detail:
+        return f"{base.rstrip('。')}（原因：{clean_detail}）。"
+    return base
 
 
 async def run_external_agent_stage(
@@ -742,6 +771,24 @@ async def run_external_agent_stage(
             raise asyncio.CancelledError
 
         final_text = client.text.strip()
+        detected_error = detect_external_error_reply(final_text)
+        if detected_error is not None:
+            err_code = _classify_external_error_code(detected_error)
+            logger.warning(
+                "AI Team external stage returned error text runner=%s stage=%s code=%s err=%s",
+                runner,
+                stage,
+                err_code,
+                detected_error[:240],
+            )
+            return ExternalStageResult(
+                text=None,
+                ok=False,
+                error_code=err_code,
+                error_message=_friendly_external_error(runner, err_code, detail=detected_error),
+                session_id=session_id,
+                tool_events=client.tool_events,
+            )
         if not final_text and stage != "executing":
             logger.warning(
                 "AI Team external stage returned empty output runner=%s stage=%s tools=%d denied=%s",
@@ -790,13 +837,7 @@ async def run_external_agent_stage(
             raise asyncio.CancelledError from None
         code = getattr(exc, "code", None)
         raw = f"[code {code}] {exc}" if code is not None else str(exc)
-        status, _ = _classify_account_error(raw)
-        err_code = {
-            "auth_required": "external_auth_required",
-            "quota_limited": "external_quota_limited",
-            "network_error": "external_network_error",
-            "protocol_error": "external_execution_failed",
-        }.get(status, "external_execution_failed")
+        err_code = _classify_external_error_code(raw)
         logger.warning(
             "AI Team external stage failed runner=%s stage=%s err=%s", runner, stage, raw[:240]
         )
@@ -804,7 +845,7 @@ async def run_external_agent_stage(
             text=None,
             ok=False,
             error_code=err_code,
-            error_message=_friendly_external_error(runner, err_code),
+            error_message=_friendly_external_error(runner, err_code, detail=raw),
             session_id=session_id,
             tool_events=client.tool_events,
         )

@@ -552,13 +552,27 @@ async def _ask(command: str, args: list[str], env: dict[str, str]) -> tuple[bool
                     pid = getattr(process, "pid", None)
                     if isinstance(pid, int) and getattr(process, "returncode", None) is None:
                         _kill_process(pid)
+        from octop.infra.agents.settings.execution_engine import (  # noqa: PLC0415
+            detect_external_error_reply,
+        )
+
         text = client.text.strip()
         if not text:
             return False, "empty reply"
+        err_reply = detect_external_error_reply(text)
+        if err_reply:
+            return False, err_reply
         return True, text[:4000]
     except TimeoutError:
+        from octop.infra.agents.settings.execution_engine import (  # noqa: PLC0415
+            detect_external_error_reply,
+        )
+
         partial = client.text.strip()
         if partial:
+            err_reply = detect_external_error_reply(partial)
+            if err_reply:
+                return False, err_reply
             return True, partial[:4000]
         return False, "timed out waiting for ACP reply"
     except Exception as exc:

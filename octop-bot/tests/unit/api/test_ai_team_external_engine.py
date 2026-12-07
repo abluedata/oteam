@@ -534,3 +534,136 @@ async def test_external_engine_managed_expert_builds_runtime_ctx_without_api_pro
             await agent.aclose()
     finally:
         pool.close()
+
+
+@pytest.mark.asyncio
+async def test_external_runner_rejects_error_text_reply_and_marks_task_error(
+    tmp_path: pathlib.Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Regression: external CLI error text like '⚠ failed to construct executor...' must fail the task, not become a deliverable."""
+    from contextlib import asynccontextmanager
+    from types import SimpleNamespace
+
+    import acp
+    from acp.schema import AgentMessageChunk, TextContentBlock
+    from octop_harness.acp.models import ACPRunnerConfig
+
+    from octop.infra.bot_groups.ai_team_domain import external_runner as er
+    from octop.infra.bot_groups.ai_team_domain import pipeline
+    from octop.infra.bot_groups.ai_team_domain.events import acquire_task_lease_in_conn
+    from octop.infra.db.repos.users import UserRepo
+
+    raw_err = "⚠ failed to construct executor: plan model not specified; you must specify a valid model"
+    deltas_seen: list[str] = []
+    current_client: Any = None
+
+    class _FakeErrConn:
+        async def initialize(self, **_kwargs: Any) -> Any:
+            return SimpleNamespace(protocol_version=acp.PROTOCOL_VERSION)
+
+        async def new_session(self, **_kwargs: Any) -> Any:
+            return SimpleNamespace(session_id="sess-err")
+
+        async def set_session_mode(self, **_kwargs: Any) -> None:
+            return None
+
+        async def prompt(self, **_kwargs: Any) -> None:
+            await current_client.session_update(
+                "sess-err",
+                AgentMessageChunk(
+                    session_update="agent_message_chunk",
+                    content=TextContentBlock(type="text", text=raw_err),
+                ),
+            )
+
+    @asynccontextmanager
+    async def _fake_spawn(spawn_client: Any, *_args: Any, **_kwargs: Any):
+        nonlocal current_client
+        current_client = spawn_client
+        yield _FakeErrConn(), SimpleNamespace(pid=1, returncode=0)
+
+    monkeypatch.setattr(acp, "spawn_agent_process", _fake_spawn)
+    monkeypatch.setattr(
+        er,
+        "external_runner_config_for",
+        lambda _runner: ACPRunnerConfig(enabled=True, command="agy", args=["acp"], env={}),
+    )
+
+    stage_res = await er.run_external_agent_stage(
+        runner="antigravity",
+        stage="executing",
+        cwd=tmp_path,
+        prompt="检查项目是否有 computer use 能力",
+        on_delta=deltas_seen.append,
+    )
+    assert stage_res.ok is False
+    assert stage_res.text is None
+    assert stage_res.error_code == "external_model_unavailable"
+    assert "未获取到可用模型" in stage_res.error_message
+    assert "plan model not specified" in stage_res.error_message
+    assert deltas_seen == []
+
+    # End-to-end through pipeline._run_pipeline with a single executor role (mirrors the real failure).
+    pool = SqlitePool(tmp_path / "err_pipeline.db")
+    try:
+        run_migrations(pool)
+        uid = UserRepo(pool).create(username="ablue", password_hash="x", role="admin")
+        settings_repo = SettingsRepo(pool)
+        ee.set_external_execution_engine(settings_repo, "antigravity", activated_by=uid)
+        monkeypatch.setattr(
+            pipeline,
+            "run_external_agent_stage",
+            er.run_external_agent_stage,
+        )
+        with pool.transaction() as conn:
+            conn.execute(
+                "INSERT INTO bot_groups ("
+                "group_id, user_id, admin_id, member_ids, reply_mode, name, group_kind, project_id, "
+                "goal, memory, pipeline_stage, pipeline_roles_json, created_at"
+                ") VALUES (?, ?, 'ai-checker', '[\"ai-checker\"]', 'admin_first', ?, 'task', 'default', ?, '', 'executing', ?, 100)",
+                (
+                    "group_ext_err",
+                    uid,
+                    "当前项目是否有compute use类似的功能",
+                    '{"goal":"当前项目是否有compute use类似的功能？"}',
+                    '[{"agent_id":"ai-checker","name":"检查 AI","role_slot":"executor","order":1,"system_prompt":"","default_model":""}]',
+                ),
+            )
+            lease = acquire_task_lease_in_conn(conn, pool.dialect, "group_ext_err", "draft")
+
+        await pipeline._run_pipeline(
+            pool,
+            "group_ext_err",
+            lease=lease,
+            note="",
+            caller_user_id=uid,
+            runtime=None,
+            caller_user=None,
+            reviewer_id=None,
+        )
+
+        with pool.connect() as conn:
+            row = conn.execute(
+                "SELECT pipeline_stage, error_message, current_version FROM bot_groups WHERE group_id = ?",
+                ("group_ext_err",),
+            ).fetchone()
+            deliverable_count = conn.execute(
+                "SELECT COUNT(*) FROM deliverable_versions WHERE group_id = ?",
+                ("group_ext_err",),
+            ).fetchone()[0]
+            msgs = conn.execute(
+                "SELECT slot, text FROM bot_group_messages WHERE group_id = ?",
+                ("group_ext_err",),
+            ).fetchall()
+
+        assert row["pipeline_stage"] == "error"
+        assert row["current_version"] == 0
+        assert "未获取到可用模型" in row["error_message"]
+        assert "plan model not specified" in row["error_message"]
+        assert deliverable_count == 0
+        assert any(m["slot"] == "system:llm_error" for m in msgs)
+        assert not any("已完成交付物正文" in m["text"] for m in msgs)
+    finally:
+        pool.close()
+

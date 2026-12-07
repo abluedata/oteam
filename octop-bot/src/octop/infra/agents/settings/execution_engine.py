@@ -15,6 +15,7 @@ import contextlib
 import json
 import logging
 import os
+import re
 import subprocess
 import tempfile
 import time
@@ -441,6 +442,114 @@ def _read_cli_version(runner: str, env: dict[str, str]) -> str:
     return raw[0].strip()[:80] if raw else ""
 
 
+_EXTERNAL_ERROR_PREFIXES = ("⚠", "⚠️", "❌")
+_EXTERNAL_ERROR_MARKDOWN_HEADING_RE = re.compile(r"(?m)^#{1,6}\s")
+_EXTERNAL_ERROR_ICON_SIGNALS = (
+    "failed to ",
+    "error",
+    "exception",
+    "timeout",
+    "timed out",
+    "deadline exceeded",
+    "dial tcp",
+    "not logged in",
+    "login required",
+    "authentication",
+    "unauthenticated",
+    "unauthorized",
+    "quota",
+    "rate limit",
+    "rate_limit",
+    "too many requests",
+    "resource exhausted",
+    "model not specified",
+    "valid model",
+    "model not found",
+    "invalid model",
+    "model config",
+    "construct executor",
+    "load code assist",
+    "token source",
+    "connection refused",
+    "connection reset",
+    "connection closed",
+    "broken pipe",
+    "service unavailable",
+    "status code 4",
+    "status code 5",
+    "http 4",
+    "http 5",
+    "401",
+    "403",
+    "429",
+    "500",
+    "502",
+    "503",
+    "504",
+    "rpc ",
+    "acp ",
+    "api key",
+    "permission denied",
+    "access denied",
+    "eof",
+)
+_BARE_EXTERNAL_ERROR_PREFIXES = (
+    "failed to construct executor",
+    "plan model not specified",
+    "you must specify a valid model",
+    "error:",
+    "api error:",
+    "rpc error:",
+    "acp error:",
+    "fatal error:",
+    "you are not logged into ",
+    "authentication required",
+    "rate limit exceeded",
+    "quota exceeded",
+    "insufficient quota",
+)
+
+
+def detect_external_error_reply(text: str | None) -> str | None:
+    """Return the cleaned error reason if *text* is a raw error message from an external agent.
+
+    Some ACP CLIs (e.g. Antigravity) surface runtime/executor/network failures as plain
+    assistant text chunks such as ``⚠ failed to construct executor: ...`` instead of raising
+    an ACP JSON-RPC error. Narrow heuristics avoid false positives on normal deliverables.
+    """
+    cleaned = (text or "").strip()
+    if not cleaned or len(cleaned) > 600:
+        return None
+    if _EXTERNAL_ERROR_MARKDOWN_HEADING_RE.search(cleaned):
+        return None
+    lines = [ln.strip() for ln in cleaned.splitlines() if ln.strip()]
+    if not lines or len(lines) > 6:
+        return None
+
+    for prefix in _EXTERNAL_ERROR_PREFIXES:
+        if cleaned.startswith(prefix):
+            body = cleaned[len(prefix) :].lstrip("\ufe0f \t:-：")
+            if not body:
+                return None
+            lower = body.lower()
+            if any(sig in lower for sig in _EXTERNAL_ERROR_ICON_SIGNALS):
+                compact = " ".join(body.split())
+                return compact[:240]
+            return None
+
+    if len(lines) <= 3 and len(cleaned) <= 400:
+        compact = " ".join(cleaned.split())
+        lower = compact.lower()
+        if any(lower.startswith(pref) for pref in _BARE_EXTERNAL_ERROR_PREFIXES):
+            return compact[:240]
+        if (lower.startswith('post "http') or lower.startswith('get "http')) and any(
+            sig in lower
+            for sig in ("i/o timeout", "timed out", "deadline exceeded", "connection refused", "eof")
+        ):
+            return compact[:240]
+    return None
+
+
 def _classify_account_error(
     raw_error: str,
 ) -> tuple[
@@ -464,6 +573,7 @@ def _classify_account_error(
         or "rate_limit" in lower
         or "quota" in lower
         or "too many requests" in lower
+        or "resource exhausted" in lower
     ):
         return "quota_limited", "quota_limited"
     if "connection closed" in lower or "broken pipe" in lower or "eof" in lower:
@@ -471,6 +581,9 @@ def _classify_account_error(
     if (
         "timed out" in lower
         or "timeout" in lower
+        or "deadline exceeded" in lower
+        or "dial tcp" in lower
+        or "tls handshake" in lower
         or "connection refused" in lower
         or "connection reset" in lower
         or "network" in lower
@@ -743,11 +856,19 @@ async def _probe_account_session(
                         if isinstance(pid, int) and getattr(process, "returncode", None) is None:
                             with contextlib.suppress(Exception):
                                 _kill_process(pid)
-            if client.text.strip():
+            reply_text = client.text.strip()
+            if reply_text:
+                err_reply = detect_external_error_reply(reply_text)
+                if err_reply:
+                    return False, advertised, err_reply, catalog
                 return True, advertised, "", catalog
             return False, advertised, "empty reply", catalog
         except TimeoutError:
-            if client.text.strip():
+            reply_text = client.text.strip()
+            if reply_text:
+                err_reply = detect_external_error_reply(reply_text)
+                if err_reply:
+                    return False, list(catalog["available_models"]), err_reply, catalog
                 return True, list(catalog["available_models"]), "", catalog
             return False, list(catalog["available_models"]), "timed out waiting for reply", catalog
         except Exception as exc:
@@ -1081,6 +1202,7 @@ __all__ = [
     "ExternalAgentProbeResult",
     "active_external_runner",
     "clear_probe_cache",
+    "detect_external_error_reply",
     "external_agent_label",
     "external_agent_login_steps",
     "external_agent_policy_allowed",

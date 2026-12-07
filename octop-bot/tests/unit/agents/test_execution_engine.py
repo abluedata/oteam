@@ -661,3 +661,75 @@ async def test_acp_runtime_options_supports_codex_reasoning_effort_config_id() -
     assert catalog["thought_level_config_id"] == "reasoning_effort"
     assert catalog["default_thought_level"] == "xhigh"
 
+
+@pytest.mark.asyncio
+async def test_detect_external_error_reply_and_probe_rejection(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from contextlib import asynccontextmanager
+
+    import acp
+    from acp.schema import AgentMessageChunk, TextContentBlock
+
+    # Real runtime errors returned as plain assistant chunks must be detected.
+    assert ee.detect_external_error_reply(
+        "⚠ failed to construct executor: plan model not specified; you must specify a valid model"
+    ) == "failed to construct executor: plan model not specified; you must specify a valid model"
+    assert (
+        ee.detect_external_error_reply(
+            '⚠️ Post "https://daily-cloudcode-pa.googleapis.com/v1internal:loadCodeAssist": dial tcp 172.217.113.4:443: i/o timeout'
+        )
+        is not None
+    )
+    assert ee.detect_external_error_reply("Error: Authentication required (-32000)") is not None
+
+    # Normal deliverables, Chinese warnings, JSON check output, and short OK replies must pass.
+    assert ee.detect_external_error_reply("OK") is None
+    assert ee.detect_external_error_reply("⚠ 注意：当前方案尚未覆盖移动端离线场景。") is None
+    assert (
+        ee.detect_external_error_reply(
+            "# 调研结论\n\n⚠ 注意：当前接口没有配置 timeout 重试策略。\n"
+        )
+        is None
+    )
+    assert (
+        ee.detect_external_error_reply(
+            '{"verdict":"passed","fixed_gap":"","attention":"请核对 timeout 配置"}'
+        )
+        is None
+    )
+
+    # _probe_account_session must not report ok=True when the CLI streams an error chunk.
+    current_client: Any = None
+
+    class _FakeProbeConn:
+        async def initialize(self, **_kwargs: Any) -> Any:
+            return SimpleNamespace(protocol_version=acp.PROTOCOL_VERSION)
+
+        async def new_session(self, **_kwargs: Any) -> Any:
+            return SimpleNamespace(session_id="probe-err")
+
+        async def prompt(self, **_kwargs: Any) -> None:
+            await current_client.session_update(
+                "probe-err",
+                AgentMessageChunk(
+                    session_update="agent_message_chunk",
+                    content=TextContentBlock(
+                        type="text",
+                        text="⚠ failed to construct executor: plan model not specified; you must specify a valid model",
+                    ),
+                ),
+            )
+
+    @asynccontextmanager
+    async def _fake_spawn(spawn_client: Any, *_args: Any, **_kwargs: Any):
+        nonlocal current_client
+        current_client = spawn_client
+        yield _FakeProbeConn(), SimpleNamespace(pid=1, returncode=0)
+
+    monkeypatch.setattr(acp, "spawn_agent_process", _fake_spawn)
+    ok, _models, err_text, _catalog = await ee._probe_account_session("agy", ["acp"], {})
+    assert ok is False
+    assert "plan model not specified" in err_text
+
+
