@@ -41,6 +41,7 @@ import {
   type ToastFn,
 } from "../TeamAndRoleModals";
 import { CodeSourcePicker, type CodeSourceSelection } from "./CodeSourcePicker";
+import { DeliverableMarkdown } from "./DeliverableMarkdown";
 import { DecisionRequestCard, HumanAvatar } from "./TaskBoardView";
 import styles from "../AiTeamWorkspace.module.less";
 
@@ -569,9 +570,10 @@ export function TaskDetailMiddle({
         <div className={styles.pipelineBar}>
           <span className={styles.stripLabel}>协同进度：</span>
           <span className={`${styles.pipeStep} ${styles.pipeDone}`}>
-            ✓ {creatorName}提出
+            <span className={styles.pipeCheck}>✓</span>
+            <span>{creatorName}提出</span>
           </span>
-          <span className={styles.pipeArrow}>→</span>
+          <span className={styles.pipeArrow}>›</span>
           {activeRoles.map((role, idx) => {
             const hasDraft = (activeGroup.current_version || 0) > 0;
             const isActive =
@@ -598,9 +600,12 @@ export function TaskDetailMiddle({
                     isActive ? styles.pipeActive : isDone ? styles.pipeDone : ""
                   }`}
                 >
-                  {role.name}
+                  {isDone && !isActive && (
+                    <span className={styles.pipeCheck}>✓</span>
+                  )}
+                  <span>{role.name}</span>
                 </span>
-                <span className={styles.pipeArrow}>→</span>
+                <span className={styles.pipeArrow}>›</span>
               </span>
             );
           })}
@@ -610,7 +615,7 @@ export function TaskDetailMiddle({
               <span className={`${styles.pipeStep} ${styles.pipeWarn}`}>
                 {curVer ? "本轮改稿已暂停" : "AI 起草已暂停"}
               </span>
-              <span className={styles.pipeArrow}>→</span>
+              <span className={styles.pipeArrow}>›</span>
             </>
           )}
 
@@ -620,12 +625,19 @@ export function TaskDetailMiddle({
                 className={`${styles.pipeStep} ${
                   confirmedCnt === collabs.length
                     ? styles.pipeDone
-                    : styles.pipeWarn
+                    : !isWorking && stage !== "paused"
+                    ? styles.pipeWarn
+                    : ""
                 }`}
               >
-                团队确认 ({confirmedCnt}/{collabs.length})
+                {confirmedCnt === collabs.length && (
+                  <span className={styles.pipeCheck}>✓</span>
+                )}
+                <span>
+                  团队确认 ({confirmedCnt}/{collabs.length})
+                </span>
               </span>
-              <span className={styles.pipeArrow}>→</span>
+              <span className={styles.pipeArrow}>›</span>
             </>
           )}
 
@@ -639,20 +651,28 @@ export function TaskDetailMiddle({
                 ? styles.pipeRed
                 : stage === "executing_actions"
                 ? styles.pipeActive
-                : styles.pipeWarn
+                : (!isWorking && stage !== "paused") ||
+                  taskPendingReqs.length > 0
+                ? styles.pipeWarn
+                : ""
             }`}
           >
-            {stage === "approved"
-              ? `✓ ${approverName}已完成`
-              : stage === "exec_countdown"
-              ? "8 秒内可撤回"
-              : stage === "executing_actions"
-              ? "AI 执行中"
-              : stage === "exec_stopped"
-              ? "已紧急停止"
-              : taskPendingReqs.length > 0
-              ? `⏳ 等${taskPendingReqs[0].target_user_name}确认`
-              : `待${approverName}确认`}
+            {stage === "approved" ? (
+              <>
+                <span className={styles.pipeCheck}>✓</span>
+                <span>{approverName}已完成</span>
+              </>
+            ) : stage === "exec_countdown" ? (
+              "8 秒内可撤回"
+            ) : stage === "executing_actions" ? (
+              "AI 执行中"
+            ) : stage === "exec_stopped" ? (
+              "已紧急停止"
+            ) : taskPendingReqs.length > 0 ? (
+              `⏳ 等${taskPendingReqs[0].target_user_name}确认`
+            ) : (
+              `待${approverName}确认`
+            )}
           </span>
         </div>
       )}
@@ -1064,10 +1084,20 @@ export function TaskDetailMiddle({
                           ? isMe
                             ? styles.bubbleHuman
                             : styles.bubbleColleague
-                          : ""
+                          : styles.bubbleMarkdown
                       }`}
                     >
-                      {isErrorMsg ? renderModelConfigText(msg.text) : msg.text}
+                      {isErrorMsg ? (
+                        renderModelConfigText(msg.text)
+                      ) : isHuman ? (
+                        msg.text
+                      ) : (
+                        <DeliverableMarkdown
+                          contentMd={msg.text}
+                          groupCitations={groupCitations}
+                          onOpenCiteDrawer={onOpenCiteDrawer}
+                        />
+                      )}
                     </div>
 
                     {isNeedInfoPrompt && (

@@ -2870,17 +2870,17 @@ def test_build_mcp_configs_registers_gateway_without_transport(manager: AgentMan
         uid = conn.execute("SELECT id FROM users WHERE username = 'gw'").fetchone()["id"]
     agent_id = manager._repos.agent_repo.create(agent_id="GWAGENT", user_id=uid, name="gw-agent")
     iid = new_ulid()
-    mcp_name = mcp_server_name("tencent-ima", iid)
+    mcp_name = mcp_server_name("weknora", iid)
     manager._repos.connector_repo.create(
         instance_id=iid,
         user_id=uid,
-        kind="tencent-ima",
-        display_name="IMA",
+        kind="weknora",
+        display_name="WeKnora",
         mcp_server_name=mcp_name,
     )
     creds = encrypt_credentials(
         manager._repos.secret_repo,
-        {"api_key": "k", "client_id": "c", "internal_token": "tok"},
+        {"base_url": "http://127.0.0.1:8080/api/v1", "internal_token": "tok"},
     )
     manager._repos.connector_repo.upsert_credentials(instance_id=iid, blob=creds, expires_at=None)
 
@@ -2907,17 +2907,17 @@ def test_build_mcp_configs_shared_agent_uses_connector_user_override(manager: Ag
     )
 
     iid = new_ulid()
-    mcp_name = mcp_server_name("tencent-ima", iid)
+    mcp_name = mcp_server_name("weknora", iid)
     manager._repos.connector_repo.create(
         instance_id=iid,
         user_id=uid,
-        kind="tencent-ima",
-        display_name="IMA",
+        kind="weknora",
+        display_name="WeKnora",
         mcp_server_name=mcp_name,
     )
     creds = encrypt_credentials(
         manager._repos.secret_repo,
-        {"api_key": "k", "client_id": "c", "internal_token": "tok"},
+        {"base_url": "http://127.0.0.1:8080/api/v1", "internal_token": "tok"},
     )
     manager._repos.connector_repo.upsert_credentials(instance_id=iid, blob=creds, expires_at=None)
 

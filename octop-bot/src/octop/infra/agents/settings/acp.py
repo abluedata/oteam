@@ -42,6 +42,10 @@ def runtime_acp_config(runners: dict[str, Any]) -> ACPConfig:
         apply_antigravity_launch_env,
         is_antigravity_command,
     )
+    from octop.infra.agents.settings.codex_launch import (  # noqa: PLC0415
+        apply_codex_launch_env,
+        is_codex_acp_command,
+    )
 
     config = ACPConfig.from_dict({"runners": runners})
     for runner_id, runner in config.runners.items():
@@ -50,6 +54,8 @@ def runtime_acp_config(runners: dict[str, Any]) -> ACPConfig:
             if runner_id == "antigravity" or is_antigravity_command(runner.command, runner.args):
                 runner.args = apply_antigravity_launch_args(runner.args)
                 runner.env = apply_antigravity_launch_env(runner.env)
+            elif runner_id == "codex" or is_codex_acp_command(runner.command, runner.args):
+                runner.env = apply_codex_launch_env(runner.env)
     return config
 
 

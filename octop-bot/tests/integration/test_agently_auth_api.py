@@ -66,7 +66,7 @@ async def test_agently_auth_rejects_missing_and_other_connector_kinds(env_with_a
     created = await client.post(
         "/api/connector-instances",
         headers=auth,
-        json={"kind": "tencent-docs", "display_name": "Docs", "credentials": {"token": "test"}},
+        json={"kind": "github", "display_name": "GitHub", "credentials": {"token": "test"}},
     )
     instance_id = created.json()["instance_id"]
     authorize = AsyncMock()

@@ -14,7 +14,10 @@ import asyncio
 import contextlib
 import logging
 import os
+import re
+import shlex
 import threading
+import time
 from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
@@ -40,20 +43,113 @@ _EXECUTE_SESSION_MODE: dict[str, str] = {
     "codex": "auto",
     "antigravity": "auto",
 }
-_WRITE_KEYWORDS = (
+_HARD_WRITE_KEYWORDS = (
     "write",
     "edit",
     "delete",
     "remove",
+    "apply_patch",
+    "create",
+    "replace",
+    "mkdir",
+    "move",
+    "rename",
+)
+_SHELL_KEYWORDS = (
     "shell",
     "terminal",
     "exec",
     "command",
     "bash",
     "powershell",
-    "apply_patch",
-    "create",
 )
+_READONLY_SHELL_CMDS = frozenset(
+    {
+        "ls",
+        "ll",
+        "dir",
+        "tree",
+        "pwd",
+        "find",
+        "fd",
+        "rg",
+        "grep",
+        "egrep",
+        "fgrep",
+        "ag",
+        "cat",
+        "head",
+        "tail",
+        "wc",
+        "stat",
+        "file",
+        "nl",
+        "cut",
+        "sort",
+        "uniq",
+        "tr",
+        "basename",
+        "dirname",
+        "realpath",
+        "which",
+        "echo",
+    }
+)
+_READONLY_GIT_SUBCMDS = frozenset(
+    {
+        "status",
+        "log",
+        "diff",
+        "show",
+        "branch",
+        "tag",
+        "rev-parse",
+        "ls-files",
+        "ls-tree",
+        "grep",
+        "blame",
+        "shortlog",
+        "describe",
+    }
+)
+_GIT_BRANCH_TAG_MUTATING_FLAGS = frozenset(
+    {
+        "-d",
+        "-D",
+        "-m",
+        "-M",
+        "-c",
+        "-C",
+        "-f",
+        "-u",
+        "--delete",
+        "--move",
+        "--copy",
+        "--force",
+        "--set-upstream-to",
+        "--unset-upstream",
+        "--edit-description",
+        "--annotate",
+        "-a",
+        "-s",
+        "--sign",
+    }
+)
+_FIND_MUTATING_FLAGS = frozenset(
+    {
+        "-delete",
+        "-exec",
+        "-execdir",
+        "-ok",
+        "-okdir",
+        "-fprint",
+        "-fprint0",
+        "-fprintf",
+        "-fls",
+    }
+)
+_FD_MUTATING_FLAGS = frozenset({"-x", "--exec", "-X", "--exec-batch"})
+_STDERR_DEVNULL_RE = re.compile(r"(?:^|\s)2>\s*(?:/dev/null|&1)(?=\s|$)")
 
 
 @dataclass(frozen=True)
@@ -77,11 +173,12 @@ def _extract_text(content: Any) -> str:
 
 
 _READONLY_STAGE_NOTE = (
-    "【当前阶段权限】当前为只读规划/检查阶段，禁止调用命令行、终端或写入/修改文件工具；"
-    "请直接基于已有信息或工作区内只读文件，按要求格式输出结果。"
+    "【当前阶段权限】当前为只读规划/检查阶段，严禁写入/修改/删除文件或执行构建、安装、测试等变更命令；"
+    "允许在当前工作目录内使用只读文件读取和只读目录/搜索命令（如 ls、find、rg、grep、git status/log）快速定位关键代码。"
+    "请先高效查看目录结构再按需读取关键文件，避免盲目猜测不存在的文件路径，直接按要求格式输出结果。"
 )
 _DENIED_FALLBACK_PROMPT = (
-    "上述受限工具已被当前阶段权限策略拦截。请勿再调用命令行、写入或越界工具，"
+    "上述受限工具已被当前阶段权限策略拦截。请勿再调用写入、变更命令或越界工具，"
     "直接按要求格式输出本阶段结果。"
 )
 
@@ -148,6 +245,148 @@ def _is_outside_workspace(title: str, raw_input: Any, workspace: Path) -> bool:
     return False
 
 
+def _extract_shell_command(raw_input: Any) -> str:
+    if isinstance(raw_input, str):
+        return raw_input.strip()
+    if isinstance(raw_input, dict):
+        for key in ("command", "CommandLine", "cmd", "script", "input"):
+            val = raw_input.get(key)
+            if isinstance(val, str) and val.strip():
+                return val.strip()
+        args = raw_input.get("args")
+        if isinstance(args, list) and args and all(isinstance(a, str) for a in args):
+            return shlex.join(args)
+    return ""
+
+
+def _path_token_escapes_workspace(token: str, ws_root: Path) -> bool:
+    cleaned = token.strip()
+    if not cleaned or cleaned == "/dev/null":
+        return False
+    if cleaned.startswith("~"):
+        return True
+    if cleaned.startswith("-"):
+        if "=" in cleaned:
+            _, rhs = cleaned.split("=", 1)
+            return _path_token_escapes_workspace(rhs, ws_root)
+        return False
+    # Reject explicit parent directory traversal components
+    normalized = cleaned.replace("\\", "/")
+    if ".." in normalized.split("/"):
+        return True
+    if normalized.startswith("/") or (len(normalized) >= 2 and normalized[1] == ":"):
+        try:
+            resolved = Path(cleaned).resolve()
+            resolved.relative_to(ws_root)
+        except (OSError, ValueError):
+            return True
+    return False
+
+
+def _is_readonly_git_segment(tokens: list[str], ws_root: Path) -> bool:
+    idx = 1
+    while idx < len(tokens):
+        tok = tokens[idx]
+        if tok in {"--no-pager", "-P", "--literal-pathspecs"}:
+            idx += 1
+            continue
+        if tok == "-C":
+            if idx + 1 >= len(tokens) or _path_token_escapes_workspace(tokens[idx + 1], ws_root):
+                return False
+            idx += 2
+            continue
+        if tok.startswith("-"):
+            # Reject config/worktree/git-dir overrides or unknown global flags
+            return False
+        break
+    if idx >= len(tokens):
+        return False
+    subcmd = tokens[idx].lower()
+    if subcmd not in _READONLY_GIT_SUBCMDS:
+        return False
+    rest = tokens[idx + 1 :]
+    if any(arg == "--output" or arg.startswith("--output=") for arg in rest):
+        return False
+    if subcmd in {"branch", "tag"}:
+        # Allow listing flags only; reject create/delete/rename operations
+        for arg in rest:
+            if subcmd == "branch" and arg in {"-a", "--all", "-r", "--remotes", "-v", "-vv", "--list", "--show-current", "--merged", "--no-merged"}:
+                continue
+            if subcmd == "tag" and arg in {"-l", "--list", "-n", "--contains", "--points-at"}:
+                continue
+            if arg in _GIT_BRANCH_TAG_MUTATING_FLAGS or not arg.startswith("-"):
+                return False
+    return True
+
+
+def _is_readonly_shell_command(raw_input: Any, workspace: Path) -> bool:
+    """Allow strictly read-only inspection commands scoped inside *workspace*."""
+    cmd = _extract_shell_command(raw_input)
+    if not cmd or len(cmd) > 2000:
+        return False
+    if "\n" in cmd or "\r" in cmd or "`" in cmd or "$(" in cmd or "<(" in cmd or ">(" in cmd:
+        return False
+    cleaned = _STDERR_DEVNULL_RE.sub(" ", cmd).strip()
+    if not cleaned:
+        return False
+
+    try:
+        lexer = shlex.shlex(cleaned, posix=True, punctuation_chars=";&|<>")
+        lexer.whitespace_split = True
+        tokens = list(lexer)
+    except ValueError:
+        return False
+    if not tokens:
+        return False
+
+    ws_root = workspace.resolve()
+    segments: list[list[str]] = []
+    curr: list[str] = []
+    for tok in tokens:
+        if tok in {"|", "&&", "||", ";"}:
+            if not curr:
+                return False
+            segments.append(curr)
+            curr = []
+            continue
+        if tok in {">", ">>", "<", "<<", "<>", ">|", "&", "&>", "&>>"} or tok.startswith((">", "<")):
+            # Any unquoted redirection or backgrounding is forbidden
+            return False
+        curr.append(tok)
+    if not curr:
+        return False
+    segments.append(curr)
+
+    for seg in segments:
+        exe = Path(seg[0]).name.lower()
+        args = seg[1:]
+        if any(_path_token_escapes_workspace(arg, ws_root) for arg in args):
+            return False
+        if exe == "git":
+            if not _is_readonly_git_segment(seg, ws_root):
+                return False
+            continue
+        if exe == "sed":
+            if any(
+                arg == "-i" or arg.startswith(("-i", "--in-place", "-f", "--file"))
+                for arg in args
+            ):
+                return False
+            if "-n" not in args:
+                return False
+            continue
+        if exe not in _READONLY_SHELL_CMDS:
+            return False
+        if exe == "find" and any(
+            arg in _FIND_MUTATING_FLAGS or arg.startswith(("-exec", "-ok", "-fprint"))
+            for arg in args
+        ):
+            return False
+        if exe == "fd" and any(arg in _FD_MUTATING_FLAGS for arg in args):
+            return False
+    return True
+
+
 def is_stage_tool_allowed(
     stage: StageKind,
     title: str,
@@ -156,14 +395,53 @@ def is_stage_tool_allowed(
     workspace: Path,
 ) -> tuple[bool, str]:
     """Enforce read-only plan/check vs workspace-scoped execute permission policy."""
-    if stage in {"planning", "checking"}:
-        combined = f"{kind} {title}".lower()
-        if any(kw in combined for kw in _WRITE_KEYWORDS):
-            return False, "readonly_stage"
-        return True, "ok"
     if _is_outside_workspace(title, raw_input, workspace):
         return False, "outside_workspace"
+    if stage in {"planning", "checking"}:
+        combined = f"{kind} {title}".lower()
+        if any(kw in combined for kw in _HARD_WRITE_KEYWORDS):
+            return False, "readonly_stage"
+        if any(kw in combined for kw in _SHELL_KEYWORDS):
+            if _is_readonly_shell_command(raw_input, workspace):
+                return True, "ok"
+            return False, "readonly_stage"
+        return True, "ok"
     return True, "ok"
+
+
+def _describe_tool_call(update: Any) -> str:
+    """Build a concise human-readable label for a tool call progress event."""
+    title = str(getattr(update, "title", None) or getattr(update, "kind", None) or "tool").strip()
+    raw_input = getattr(update, "raw_input", None) or getattr(update, "rawInput", None)
+    detail = ""
+    if isinstance(raw_input, dict):
+        for key in ("Path", "path", "file_path", "target"):
+            val = raw_input.get(key)
+            if isinstance(val, str) and val.strip():
+                p = val.strip().strip('"').replace("\\", "/")
+                parts = [seg for seg in p.split("/") if seg]
+                detail = "/".join(parts[-2:]) if len(parts) >= 2 else (parts[0] if parts else p)
+                break
+        if not detail:
+            cmd = _extract_shell_command(raw_input)
+            if cmd:
+                detail = cmd.replace("\n", " ").strip()[:80]
+        if not detail:
+            for key in ("pattern", "query", "Role", "TypeName"):
+                val = raw_input.get(key)
+                if isinstance(val, str) and val.strip():
+                    detail = val.strip().strip('"')[:60]
+                    break
+    if not detail:
+        locs = getattr(update, "locations", None)
+        if isinstance(locs, list) and locs:
+            loc_path = str(getattr(locs[0], "path", None) or "").strip().replace("\\", "/")
+            if loc_path:
+                parts = [seg for seg in loc_path.split("/") if seg]
+                detail = "/".join(parts[-2:]) if len(parts) >= 2 else loc_path
+    if detail and detail.lower() not in title.lower():
+        return f"{title}: {detail}"[:160]
+    return title[:160]
 
 
 class _TeamStageAcpClient:
@@ -184,6 +462,9 @@ class _TeamStageAcpClient:
         self.text = ""
         self.tool_events = 0
         self.denied_reasons: list[str] = []
+        self._thought_buf = ""
+        self._last_thought_emit = 0.0
+        self._last_thought_len = 0
 
     def on_connect(self, conn: Any) -> None:
         _ = conn
@@ -231,13 +512,43 @@ class _TeamStageAcpClient:
                 else:
                     delta = piece[len(self.text) :]
                     self.text = piece
-                if delta and self._on_delta is not None:
-                    self._on_delta(delta)
+                if delta:
+                    if self._on_delta is not None:
+                        self._on_delta(delta)
+                    elif self._stage == "planning" and self._on_event is not None:
+                        self._on_event(
+                            "stage_delta",
+                            {"stage": self._stage, "delta": delta},
+                        )
+            return
+        if type_name == "AgentThoughtChunk":
+            piece = _extract_text(getattr(update, "content", None))
+            if piece:
+                if not self._thought_buf or not piece.startswith(self._thought_buf):
+                    self._thought_buf += piece
+                else:
+                    self._thought_buf = piece
+                if len(self._thought_buf) > 1200:
+                    self._thought_buf = self._thought_buf[-1200:]
+                now = time.monotonic()
+                if self._on_event is not None and (
+                    self._last_thought_emit == 0.0
+                    or now - self._last_thought_emit >= 0.35
+                    or len(self._thought_buf) - self._last_thought_len >= 80
+                ):
+                    self._last_thought_emit = now
+                    self._last_thought_len = len(self._thought_buf)
+                    snippet = " ".join(self._thought_buf[-260:].split())
+                    if snippet:
+                        self._on_event(
+                            "thinking_progress",
+                            {"stage": self._stage, "text": snippet},
+                        )
             return
         if type_name in {"ToolCallStart", "ToolCallProgress"} or hasattr(update, "tool_call_id"):
             self.tool_events += 1
             status = str(getattr(update, "status", None) or "running")
-            title = str(getattr(update, "title", None) or getattr(update, "kind", None) or "tool")
+            title = _describe_tool_call(update)
             event_name = "tool_finished" if status in {"completed", "failed"} else "tool_progress"
             if self._on_event is not None:
                 self._on_event(
@@ -245,7 +556,8 @@ class _TeamStageAcpClient:
                     {
                         "stage": self._stage,
                         "call_id": str(getattr(update, "tool_call_id", "") or ""),
-                        "title": title[:160],
+                        "title": title,
+                        "kind": str(getattr(update, "kind", None) or ""),
                         "status": status,
                     },
                 )
@@ -400,6 +712,7 @@ async def run_external_agent_stage(
                             session_id,
                             model=model,
                             thought_level=thought_level,
+                            session=session,
                         )
                     readonly = stage in {"planning", "checking"}
                     mode_id = (

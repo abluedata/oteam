@@ -13,7 +13,6 @@ from mcp.shared.exceptions import McpError
 from octop.config import OctopConfig
 from octop.infra.connectors.builder import (
     build_http_mcp_spec,
-    normalize_weiyun_mcp_token,
     validate_create_credentials,
 )
 from octop.infra.connectors.catalog import (
@@ -93,10 +92,7 @@ def http_error_message(response: httpx.Response) -> str | None:
 
 
 def static_probe_tools(kind: str) -> list[dict[str, str]]:
-    if kind == "tencent-weiyun":
-        entry = get_catalog_entry(kind)
-        if entry and entry.allowed_tools:
-            return [{"name": name, "description": ""} for name in entry.allowed_tools]
+    del kind
     return []
 
 
@@ -110,18 +106,6 @@ async def prepare_probe_credentials(
     entry = get_catalog_entry(kind)
     if entry is None:
         raise ValueError(f"unknown connector kind: {kind}")
-    if entry.kind == "tencent-weiyun" and entry.auth_kind == "personal_token":
-        raw = str(credentials.get("token") or credentials.get("access_token") or "").strip()
-        token = normalize_weiyun_mcp_token(raw)
-        return {"token": token} if token else {}
-    if entry.kind == "youdao-note" and entry.auth_kind == "personal_token":
-        api_key = str(
-            credentials.get("token")
-            or credentials.get("api_key")
-            or credentials.get("access_token")
-            or ""
-        ).strip()
-        return {"token": api_key} if api_key else {}
     if full_prepare is not None:
         return await full_prepare(kind, credentials)
     return validate_create_credentials(kind, credentials)
@@ -134,10 +118,9 @@ def _probe_mcp_http_error(exc: httpx.HTTPStatusError, *, kind: str) -> dict[str,
     (5xx, 429, network proxy errors) is treated as a connection/upstream
     problem so callers can distinguish "key is wrong" from "can't reach host".
     """
+    del kind
     status = exc.response.status_code
     if status in (401, 403):
-        if kind == "youdao-note":
-            return _probe_youdao_note_http_error(exc)
         err = http_error_message(exc.response)
         return {
             "ok": False,
@@ -204,18 +187,13 @@ def _probe_mcp_mcp_error(exc: McpError, *, kind: str) -> dict[str, Any]:
     auth rejection. The credential may still be perfectly valid; report it as
     a connection problem so it is not mistaken for a bad key.
     """
+    del kind
     msg = str(exc).lower()
     if "connection closed" in msg or "connection" in msg:
         return {
             "ok": False,
             "error_type": "connection",
             "error": "与上游 MCP 服务的连接被中断（可能是网络/代理/地域限制），并非密钥无效",
-        }
-    if kind == "youdao-note":
-        return {
-            "ok": False,
-            "error_type": "auth",
-            "error": "API Key 无效或服务暂时不可用，请检查 Key 或在 MCP 平台重新创建",
         }
     return {"ok": False, "error_type": "connection", "error": str(exc)}
 
@@ -302,47 +280,10 @@ async def _probe_mcp_sse(
     return {"ok": False, "error": "SSE probe failed after retry"}
 
 
-async def probe_youdao_note(api_key: str) -> dict[str, Any]:
-    """Probe Youdao Note via MCP SSE (streamable HTTP POST is not supported)."""
-    return await _probe_mcp_sse(
-        "https://open.mail.163.com/api/ynote/mcp/sse",
-        {"x-api-key": api_key},
-        kind="youdao-note",
-    )
-
-
-def _probe_youdao_note_http_error(exc: httpx.HTTPStatusError) -> dict[str, Any]:
-    if exc.response.status_code == 401:
-        try:
-            body = exc.response.json()
-            if isinstance(body, dict) and body.get("desc"):
-                return {
-                    "ok": False,
-                    "error_type": "auth",
-                    "error": str(body["desc"]),
-                    "status_code": 401,
-                }
-        except Exception:
-            pass
-        return {
-            "ok": False,
-            "error_type": "auth",
-            "error": "API Key 无效，请检查或在 MCP 平台重新创建",
-            "status_code": 401,
-        }
-    err = http_error_message(exc.response)
-    return {
-        "ok": False,
-        "error_type": "connection",
-        "error": err or str(exc),
-        "status_code": exc.response.status_code,
-    }
-
-
 # Connectors whose tool list is known statically (from the catalog
 # ``allowed_tools``); a failing ``tools/list`` during probe is tolerated for
 # these because :func:`static_probe_tools` supplies the fallback list.
-_REMOTE_STATIC_TOOL_KINDS = frozenset({"tencent-weiyun"})
+_REMOTE_STATIC_TOOL_KINDS: frozenset[str] = frozenset()
 
 
 async def probe_streamable_http_mcp(
@@ -423,11 +364,6 @@ async def probe_connector(
     instance_id: str,
     config: OctopConfig,
 ) -> dict[str, Any]:
-    if entry.kind == "qcc":
-        from octop.infra.connectors.qcc import bearer_token, probe
-
-        return await probe(bearer_token(cred_payload))
-
     if entry.mcp_mode == "gateway":
         try:
             await asyncio.to_thread(probe_gateway_credentials, entry.kind, cred_payload)
@@ -452,17 +388,6 @@ async def probe_connector(
             entry=entry, instance_id=instance_id, creds=cred_payload, config=config
         )
         return await _probe_stdio_mcp(spec)
-
-    if entry.kind == "youdao-note":
-        api_key = str(
-            cred_payload.get("token")
-            or cred_payload.get("api_key")
-            or cred_payload.get("access_token")
-            or ""
-        ).strip()
-        if not api_key:
-            return {"ok": False, "error": "请填写 API Key"}
-        return await probe_youdao_note(api_key)
 
     spec = build_http_mcp_spec(
         entry=entry,

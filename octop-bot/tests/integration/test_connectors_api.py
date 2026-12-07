@@ -31,104 +31,66 @@ async def test_catalog(env):
     r = await c.get("/api/connectors/catalog", headers=auth)
     assert r.status_code == 200
     kinds = {e["kind"] for e in r.json()}
-    assert "tencent-docs" in kinds
-    assert "notion" in kinds
-    assert "figma" not in kinds
-    assert "baidu-netdisk" not in kinds
-    for kind in (
-        "openalex",
-        "tencent-meeting",
-        "tencent-lexiang",
+    expected_kinds = {
         "notion",
-        "tencent-news",
-        "wechat-reading",
-        "tencent-ardot",
-        "dida365",
-        "youdao-note",
-        "tencent-weiyun",
-        "qq-music",
-        "fliggy",
-        "baidu-map",
-        "ctrip-wendao",
-        "meituan-travel",
-        "didi",
-        "yuandian",
-        "qcc",
-    ):
+        "feishu-cli",
+        "wecom-cli",
+        "dingtalk-cli",
+        "agently-cli",
+        "obsidian-cli",
+        "weknora",
+        "github",
+    }
+    assert kinds == expected_kinds
+    for kind in expected_kinds:
         entry = next(e for e in r.json() if e["kind"] == kind)
         assert entry["phase"] == "available", kind
-    docs = next(e for e in r.json() if e["kind"] == "tencent-docs")
-    assert docs.get("color")
-    assert docs.get("quick_auth_url")
-    assert docs["category"] == "office"
-    assert "tools" not in docs
-    weiyun = next(e for e in r.json() if e["kind"] == "tencent-weiyun")
-    assert weiyun["auth_kind"] == "personal_token"
-    assert weiyun["mcp_mode"] == "remote"
-    assert weiyun["category"] == "office"
-    assert weiyun.get("quick_auth_url") == "https://www.weiyun.com/act/openclaw"
-    qcc = next(e for e in r.json() if e["kind"] == "qcc")
-    assert qcc["auth_kind"] == "oauth2"
-    assert qcc["mcp_mode"] == "internal"
-    assert qcc["oauth_mode"] == "dynamic"
-    assert qcc["oauth_ready"] is True
-    assert qcc["category"] == "professional"
-    openalex = next(e for e in r.json() if e["kind"] == "openalex")
-    assert openalex == {
-        "kind": "openalex",
-        "name": "OpenAlex",
-        "description": "官方 MCP：检索学术文献、引文、研究实体与统计分析",
-        "auth_kind": "oauth2",
-        "doc_url": "https://help.openalex.org/access/connector/",
-        "icon": "openalex",
-        "color": "#1f6feb",
-        "phase": "available",
-        "mcp_mode": "remote",
-        "category": "knowledge",
-        "quick_auth_url": None,
-        "login_url": None,
-        "guide_url": "https://help.openalex.org/access/connector/",
-        "manual_url": "https://help.openalex.org/access/connector/",
-        "auth_hint": "点击「一键授权」登录 OpenAlex（桌面端请用系统浏览器）；查询将使用你自己的 API Key 与每日预算。",
-        "oauth_mode": "dynamic",
-        "oauth_ready": True,
-        "credential_fields": [],
-        "supports_quick_auth": True,
-    }
+    github = next(e for e in r.json() if e["kind"] == "github")
+    assert github.get("color")
+    assert github.get("quick_auth_url")
+    assert github["category"] == "professional"
+    assert github["auth_kind"] == "personal_token"
+    assert github["mcp_mode"] == "remote"
+    assert "tools" not in github
+    notion = next(e for e in r.json() if e["kind"] == "notion")
+    assert notion["auth_kind"] == "oauth2"
+    assert notion["mcp_mode"] == "remote"
+    assert notion["oauth_mode"] == "dynamic"
+    assert notion["oauth_ready"] is True
+    assert notion["category"] == "knowledge"
 
 
 async def test_catalog_localizes_with_accept_language(env):
     c, _, auth, _ = env
     r = await c.get("/api/connectors/catalog", headers={**auth, "Accept-Language": "en"})
     assert r.status_code == 200
-    openalex = next(e for e in r.json() if e["kind"] == "openalex")
-    assert openalex["name"] == "OpenAlex"
-    assert openalex["description"].startswith("Official MCP")
-    assert "system browser" in (openalex["auth_hint"] or "")
+    weknora = next(e for e in r.json() if e["kind"] == "weknora")
+    assert weknora["name"] == "WeKnora"
+    assert "WeKnora" in weknora["description"]
+    assert "Connect" in weknora["description"]
 
     r = await c.get("/api/connectors/catalog", headers={**auth, "Accept-Language": "zh"})
     assert r.status_code == 200
-    openalex = next(e for e in r.json() if e["kind"] == "openalex")
-    assert openalex["description"].startswith("官方 MCP")
-    assert "系统浏览器" in (openalex["auth_hint"] or "")
+    weknora = next(e for e in r.json() if e["kind"] == "weknora")
+    assert "连接 WeKnora" in weknora["description"]
 
 
-async def test_create_tencent_instance(env):
+async def test_create_github_instance(env):
     c, _, auth, _ = env
     r = await c.post(
         "/api/connector-instances",
         headers=auth,
         json={
-            "kind": "tencent-docs",
-            "display_name": "我的文档",
+            "kind": "github",
+            "display_name": "我的仓库",
             "credentials": {"token": "test-token"},
         },
     )
     assert r.status_code == 201
     inst = r.json()
-    assert inst["kind"] == "tencent-docs"
+    assert inst["kind"] == "github"
     assert inst["description"]
-    assert inst["mcp_server_name"].startswith("tencent-docs__")
+    assert inst["mcp_server_name"].startswith("github__")
     assert inst.get("default_open") is False
 
 
@@ -138,8 +100,8 @@ async def test_create_instance_default_open(env):
         "/api/connector-instances",
         headers=auth,
         json={
-            "kind": "tencent-docs",
-            "display_name": "我的文档",
+            "kind": "github",
+            "display_name": "我的仓库",
             "credentials": {"token": "test-token"},
             "default_open": True,
         },
@@ -165,7 +127,7 @@ async def test_same_connector_kind_supports_multiple_named_instances(env):
         "/api/connector-instances",
         headers=auth,
         json={
-            "kind": "tencent-docs",
+            "kind": "github",
             "display_name": "文档一",
             "credentials": {"token": "token-1"},
         },
@@ -174,7 +136,7 @@ async def test_same_connector_kind_supports_multiple_named_instances(env):
         "/api/connector-instances",
         headers=auth,
         json={
-            "kind": "tencent-docs",
+            "kind": "github",
             "display_name": "文档二",
             "credentials": {"token": "token-2"},
         },
@@ -187,9 +149,9 @@ async def test_same_connector_kind_supports_multiple_named_instances(env):
         "/api/connector-instances",
         headers=auth,
         json={
-            "kind": "qq-mail",
+            "kind": "weknora",
             "display_name": "文档一",
-            "credentials": {"email": "a@qq.com", "password": "code"},
+            "credentials": {"base_url": "http://127.0.0.1:8080/api/v1", "api_key": "sk-test"},
         },
     )
     assert duplicate.status_code == 409
@@ -217,7 +179,7 @@ async def test_connector_names_are_unique_across_builtin_and_custom(env):
         "/api/connector-instances",
         headers=auth,
         json={
-            "kind": "tencent-docs",
+            "kind": "github",
             "display_name": "重复名称",
             "credentials": {"token": "test-token"},
         },
@@ -232,7 +194,7 @@ async def test_custom_name_cannot_duplicate_builtin_connector(env):
         "/api/connector-instances",
         headers=auth,
         json={
-            "kind": "tencent-docs",
+            "kind": "github",
             "display_name": "内置名称",
             "credentials": {"token": "test-token"},
         },
@@ -262,7 +224,7 @@ async def test_shared_connector_is_visible_but_not_manageable_by_other_user(env)
         "/api/connector-instances",
         headers=admin_auth,
         json={
-            "kind": "tencent-docs",
+            "kind": "github",
             "display_name": "共享文档",
             "credentials": {"token": "shared-token"},
             "shared": True,
@@ -295,7 +257,7 @@ async def test_admin_cannot_edit_another_users_shared_connector(env):
         "/api/connector-instances",
         headers=owner_auth,
         json={
-            "kind": "tencent-docs",
+            "kind": "github",
             "display_name": "所有者的文档",
             "credentials": {"token": "owner-token"},
             "shared": True,
@@ -333,9 +295,9 @@ async def test_chat_accepts_user_instance_mcp(env):
         "/api/connector-instances",
         headers=auth,
         json={
-            "kind": "qq-mail",
-            "display_name": "邮箱",
-            "credentials": {"email": "a@qq.com", "password": "code"},
+            "kind": "weknora",
+            "display_name": "知识库",
+            "credentials": {"base_url": "http://127.0.0.1:8080/api/v1", "api_key": "sk-test"},
         },
     )
     assert r.status_code == 201
@@ -357,18 +319,18 @@ async def test_get_instance_detail(env):
         "/api/connector-instances",
         headers=auth,
         json={
-            "kind": "qq-mail",
-            "display_name": "邮箱",
-            "credentials": {"email": "a@qq.com", "password": "code"},
+            "kind": "weknora",
+            "display_name": "知识库",
+            "credentials": {"base_url": "http://127.0.0.1:8080/api/v1", "api_key": "sk-test"},
         },
     )
     inst = r.json()
     r2 = await c.get(f"/api/connector-instances/{inst['instance_id']}", headers=auth)
     assert r2.status_code == 200
     detail = r2.json()
-    assert detail["display_name"] == "邮箱"
-    assert detail["credentials_preview"]["email"] == "a@qq.com"
-    assert detail["credentials_preview"]["password_configured"] is True
+    assert detail["display_name"] == "知识库"
+    assert detail["credentials_preview"]["base_url"] == "http://127.0.0.1:8080/api/v1"
+    assert detail["credentials_preview"]["api_key_configured"] is True
 
 
 async def test_create_and_edit_instance_description(env):
@@ -377,7 +339,7 @@ async def test_create_and_edit_instance_description(env):
         "/api/connector-instances",
         headers=auth,
         json={
-            "kind": "tencent-docs",
+            "kind": "github",
             "display_name": "文档",
             "description": "团队文档连接",
             "credentials": {"token": "test-token"},
@@ -407,7 +369,7 @@ async def test_create_and_edit_instance_description(env):
 
 async def test_probe_returns_tools(env, monkeypatch: pytest.MonkeyPatch):
     monkeypatch.setattr(
-        "octop.infra.connectors.gateway.adapters.qq_mail.probe_credentials",
+        "octop.infra.connectors.gateway.adapters.weknora.probe_credentials",
         lambda _creds: None,
     )
     c, _, auth, _ = env
@@ -415,8 +377,8 @@ async def test_probe_returns_tools(env, monkeypatch: pytest.MonkeyPatch):
         "/api/connectors/test-credentials",
         headers=auth,
         json={
-            "kind": "qq-mail",
-            "credentials": {"email": "a@qq.com", "password": "code"},
+            "kind": "weknora",
+            "credentials": {"base_url": "http://127.0.0.1:8080/api/v1", "api_key": "sk-test"},
         },
     )
     assert r.status_code == 200
@@ -429,7 +391,7 @@ async def test_probe_returns_tools(env, monkeypatch: pytest.MonkeyPatch):
 
 async def test_internal_mcp_tools_list(env, monkeypatch: pytest.MonkeyPatch):
     monkeypatch.setattr(
-        "octop.infra.connectors.gateway.adapters.qq_mail.probe_credentials",
+        "octop.infra.connectors.gateway.adapters.weknora.probe_credentials",
         lambda _creds: None,
     )
     c, _, auth, _ = env
@@ -437,9 +399,9 @@ async def test_internal_mcp_tools_list(env, monkeypatch: pytest.MonkeyPatch):
         "/api/connector-instances",
         headers=auth,
         json={
-            "kind": "qq-mail",
-            "display_name": "邮箱",
-            "credentials": {"email": "a@qq.com", "password": "code"},
+            "kind": "weknora",
+            "display_name": "知识库",
+            "credentials": {"base_url": "http://127.0.0.1:8080/api/v1", "api_key": "sk-test"},
         },
     )
     inst = r.json()
@@ -453,15 +415,15 @@ async def test_internal_mcp_tools_list(env, monkeypatch: pytest.MonkeyPatch):
 
 async def test_auth_info(env):
     c, _, auth, _ = env
-    r = await c.get("/api/connectors/auth/wechat-reading/info", headers=auth)
+    r = await c.get("/api/connectors/auth/github/info", headers=auth)
     assert r.status_code == 200
     data = r.json()
     assert data["login_url"] is None
-    assert data["authorize_url"] == "https://weread.qq.com/r/weread-skills"
+    assert data["authorize_url"]
     assert data["auth_hint"]
 
 
-@pytest.mark.parametrize("kind", ["notion", "qcc"])
+@pytest.mark.parametrize("kind", ["notion"])
 async def test_oauth_start_public_http_notion_error_is_actionable(tmp_octop_home: Path, kind: str):
     write_octop_config(tmp_octop_home)
     async with octop_client(tmp_octop_home) as (c, _srv):
@@ -488,7 +450,7 @@ async def test_patch_instance_status(env):
         "/api/connector-instances",
         headers=auth,
         json={
-            "kind": "tencent-docs",
+            "kind": "github",
             "display_name": "doc",
             "credentials": {"token": "tok"},
         },
@@ -503,19 +465,21 @@ async def test_patch_instance_status(env):
     assert r2.json()["status"] == "disabled"
 
 
-async def test_catalog_weknora_dify_last(env):
+async def test_catalog_order(env):
     c, _, auth, _ = env
     r = await c.get("/api/connectors/catalog", headers=auth)
     assert r.status_code == 200
     kinds = [e["kind"] for e in r.json()]
-    assert "feishu-cli" in kinds
-    assert "wecom-cli" in kinds
-    assert kinds.index("dingtalk-cli") < kinds.index("weknora")
-    assert kinds.index("feishu-cli") < kinds.index("weknora")
-    assert kinds.index("obsidian-cli") < kinds.index("weknora")
-    assert kinds.index("wecom-cli") < kinds.index("dify")
-    assert kinds.index("didi") < kinds.index("weknora")
-    assert kinds[-4:] == ["weknora", "dify", "github", "gitea"]
+    assert kinds == [
+        "notion",
+        "feishu-cli",
+        "wecom-cli",
+        "dingtalk-cli",
+        "agently-cli",
+        "obsidian-cli",
+        "weknora",
+        "github",
+    ]
 
 
 async def test_obsidian_cli_install_registers_binary(
@@ -969,60 +933,6 @@ async def test_custom_mcp_oauth_client_is_saved_redacted_and_used(env):
     listed = await c.get("/api/connectors/custom-mcp", headers=auth)
     assert listed.json()["servers"]["manual"]["oauth"]["configured"] is True
     assert "shh" not in listed.text
-
-
-@pytest.mark.parametrize("oauth", [False, True])
-async def test_qcc_gateway_auth_five_resources_and_disconnect(env, monkeypatch, oauth):
-    from octop.api.routers.internal_mcp import _service
-    from octop.infra.connectors import qcc
-
-    c, srv, auth, _ = env
-    revoke = AsyncMock()
-    monkeypatch.setattr(qcc, "revoke", revoke)
-    credentials = (
-        {
-            "access_token": "synthetic",
-            "refresh_token": "refresh",
-            "oauth_client_id": "client",
-            "expires_at": 9999999999,
-        }
-        if oauth
-        else {"api_key": "synthetic"}
-    )
-    created = await c.post(
-        "/api/connector-instances",
-        headers=auth,
-        json={
-            "kind": "qcc",
-            "display_name": "QCC",
-            "credentials": credentials,
-        },
-    )
-    assert created.status_code == 201
-    instance_id = created.json()["instance_id"]
-    svc = _service(srv)
-    token = svc.decrypt(instance_id)["internal_token"]
-    path = f"/api/internal/mcp/qcc/{instance_id}"
-    request = AsyncMock(
-        return_value={"tools": [{"name": "lookup", "inputSchema": {"type": "object"}}]}
-    )
-    monkeypatch.setattr(qcc, "request_resource", request)
-    bad = await c.post(path, params={"token": "wrong"}, json={"id": 1, "method": "tools/list"})
-    assert bad.status_code == 401
-    request.assert_not_awaited()
-    listed = await c.post(path, params={"token": token}, json={"id": 1, "method": "tools/list"})
-    assert listed.status_code == 200
-    assert {t["name"] for t in listed.json()["result"]["tools"]} == {
-        f"{r}__lookup" for r in qcc.RESOURCES
-    }
-    other = await create_user(c, auth, username="qcc_reader")
-    denied = await c.delete(f"/api/connector-instances/{instance_id}", headers=other)
-    assert denied.status_code == 403
-    deleted = await c.delete(f"/api/connector-instances/{instance_id}", headers=auth)
-    assert deleted.status_code == 204
-    assert revoke.await_count == int(oauth)
-    gone = await c.post(path, params={"token": token}, json={"id": 2, "method": "tools/list"})
-    assert gone.status_code == 404
 
 
 @pytest.mark.parametrize(

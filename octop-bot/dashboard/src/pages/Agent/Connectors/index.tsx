@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { Button, Drawer, Form, Input, Select, Spin, Switch, Alert } from "antd";
+import { Button, Drawer, Form, Input, Spin, Switch, Alert } from "antd";
 import { message } from "@/utils/antdMessage";
 
 import {
@@ -59,23 +59,14 @@ import { ConnectorCard } from "./ConnectorCard";
 import { AgentlyAuth } from "./AgentlyAuth";
 import { ConnectorInstanceCard } from "./ConnectorInstanceCard";
 import { CustomMcpDrawer } from "./CustomMcpDrawer";
-import {
-  INLINE_CREDENTIAL_GUIDE_KINDS,
-  HIDE_INLINE_FIELD_GUIDE_KINDS,
-  MAIL_PROVIDERS,
-  mailProviderById,
-} from "./connectorDefs";
+import { HIDE_INLINE_FIELD_GUIDE_KINDS } from "./connectorDefs";
 import {
   CONNECTOR_CATEGORY_ALL,
   connectorCategoryOptions,
   matchesConnectorCategory,
 } from "./connectorCategories";
 import { notifyConnectorsChanged } from "./customMcpUtils";
-import {
-  extractHttpUrl,
-  isDifyMcpServerUrl,
-  isGuidedConnector,
-} from "./guidedConnectorUtils";
+import { extractHttpUrl, isGuidedConnector } from "./guidedConnectorUtils";
 import { oauthCallbackSupported } from "./oauthCallback";
 import {
   isAuthPopupBlocked,
@@ -100,13 +91,6 @@ function buildCredentials(
     const token = String(values.token ?? "").trim();
     if (token) credentials.token = token;
   } else if (entry.auth_kind === "oauth2") {
-    if (entry.kind === "qcc") {
-      const api_key = String(values.api_key ?? "").trim();
-      if (api_key) {
-        credentials.api_key = api_key;
-        return credentials;
-      }
-    }
     const access_token = String(values.access_token ?? "").trim();
     if (access_token && access_token !== "__configured__") {
       credentials.access_token = access_token;
@@ -137,23 +121,6 @@ function buildCredentials(
     } else {
       const api_key = String(values.api_key ?? "").trim();
       if (api_key) credentials.api_key = api_key;
-      if (entry.kind === "tencent-ima" && values.client_id) {
-        credentials.client_id = values.client_id;
-      }
-      if (entry.kind === "tencent-lexiang" && values.client_id) {
-        credentials.client_id = values.client_id;
-      }
-    }
-  } else if (entry.auth_kind === "imap_app_password") {
-    credentials.email = values.email;
-    const password = String(values.password ?? "").trim();
-    if (password) credentials.password = password;
-    if (values.mail_provider) {
-      credentials.mail_provider = values.mail_provider;
-    }
-    if (values.mail_provider === "custom") {
-      if (values.imap_host) credentials.imap_host = values.imap_host;
-      if (values.smtp_host) credentials.smtp_host = values.smtp_host;
     }
   } else if (entry.auth_kind === "api_credentials") {
     credentials.app_id = values.app_id;
@@ -215,7 +182,6 @@ function previewToFormValues(
     return {
       display_name: entry.name,
       description: entry.description,
-      mail_provider: "qq",
       default_open: false,
     };
   }
@@ -227,12 +193,6 @@ function previewToFormValues(
       detail.default_open === true || detail.config?.default_open === true,
   };
   if (preview.email) values.email = preview.email;
-  if (preview.mail_provider) values.mail_provider = preview.mail_provider;
-  if (preview.imap_host) values.imap_host = preview.imap_host;
-  if (preview.smtp_host) values.smtp_host = preview.smtp_host;
-  if (preview.bkn) values.bkn = preview.bkn;
-  if (preview.knowledge_base_id)
-    values.knowledge_base_id = preview.knowledge_base_id;
   if (preview.app_id) values.app_id = preview.app_id;
   if (preview.bot_id) values.bot_id = preview.bot_id;
   if (preview.cli_config_key) values.cli_config_key = preview.cli_config_key;
@@ -264,10 +224,6 @@ function hasFreshCredentialInput(
     return Boolean(String(values.token ?? "").trim());
   }
   if (entry.auth_kind === "oauth2") {
-    if (entry.kind === "qcc") {
-      const apiKey = String(values.api_key ?? "").trim();
-      if (apiKey) return true;
-    }
     const token = String(values.access_token ?? "").trim();
     return Boolean(token && token !== "__configured__");
   }
@@ -282,9 +238,6 @@ function hasFreshCredentialInput(
       return Boolean(String(values.bot_secret ?? "").trim());
     }
     return Boolean(String(values.api_key ?? "").trim());
-  }
-  if (entry.auth_kind === "imap_app_password") {
-    return Boolean(String(values.password ?? "").trim());
   }
   if (entry.auth_kind === "api_credentials") {
     return Boolean(String(values.secret_key ?? "").trim());
@@ -316,22 +269,14 @@ function customCredentialConfigChanged(
 }
 
 function openAuthorizeLabel(
-  kind: string,
   t: (key: string, fallback: string) => string,
 ): string {
-  if (kind === "tencent-ima") {
-    return t("connectors.openAuthorizePage", "打开授权页");
-  }
   return t("connectors.openTokenPage", "打开授权页");
 }
 
 function authCodeGuideLabel(
-  kind: string,
   t: (key: string, fallback: string) => string,
 ): string {
-  if (kind === "tencent-news") {
-    return t("connectors.newsAuthGuide", "如何获取腾讯新闻 API Key");
-  }
   return t("connectors.authCodeDoc", "查看如何获取授权码");
 }
 
@@ -417,9 +362,7 @@ function ConnectorConfigDrawer({
   const hasStoredCredentials = Boolean(
     instanceDetail?.has_credentials ?? instance?.has_credentials,
   );
-  const mailProvider = Form.useWatch("mail_provider", form) ?? "qq";
   const defaultOpen = Form.useWatch("default_open", form) === true;
-  const selectedMailProvider = mailProviderById(String(mailProvider));
   const draftScope = entry
     ? instance
       ? `connector:${instance.instance_id}`
@@ -837,16 +780,7 @@ function ConnectorConfigDrawer({
         return;
       }
       const pastedUrl = extractHttpUrl(text);
-      if (entry.kind === "dify") {
-        if (!pastedUrl) {
-          message.warning(
-            t("connectors.difyPasteUrlRequired", "剪贴板中没有 MCP URL"),
-          );
-          return;
-        }
-        form.setFieldValue("mcp_url", pastedUrl);
-        await form.validateFields(["mcp_url"]);
-      } else if (pastedUrl) {
+      if (pastedUrl) {
         form.setFieldValue("base_url", pastedUrl);
       } else {
         form.setFieldValue("api_key", text);
@@ -856,16 +790,7 @@ function ConnectorConfigDrawer({
         form.getFieldsValue() as Record<string, unknown>,
       );
       message.success(t("connectors.pasteSuccess", "已粘贴"));
-    } catch (error) {
-      if (error && typeof error === "object" && "errorFields" in error) {
-        message.warning(
-          t(
-            "connectors.difyMcpUrlInvalid",
-            "请粘贴 Dify 访问点提供的完整 MCP Server URL",
-          ),
-        );
-        return;
-      }
+    } catch {
       message.error(
         t("connectors.clipboardDenied", "无法读取剪贴板，请手动粘贴"),
       );
@@ -1181,16 +1106,9 @@ function ConnectorConfigDrawer({
     const values = form.getFieldsValue();
     if (entry.auth_kind === "oauth2") {
       const token = String(values.access_token ?? "").trim();
-      const apiKey =
-        entry.kind === "qcc" ? String(values.api_key ?? "").trim() : "";
-      if (!hasStoredCredentials && !token && !apiKey) {
+      if (!hasStoredCredentials && !token) {
         message.warning(
-          entry.kind === "qcc"
-            ? t(
-                "connectors.qccNeedAuthOrKey",
-                "请先完成一键授权，或填写 API Key",
-              )
-            : t("connectors.oauthNeedToken", "请先完成授权或手动填写 Token"),
+          t("connectors.oauthNeedToken", "请先完成授权或手动填写 Token"),
         );
         return;
       }
@@ -1255,27 +1173,17 @@ function ConnectorConfigDrawer({
   const hasLoginUrl = Boolean(authInfo?.login_url);
   const guideUrl = authInfo?.guide_url ?? entry.guide_url ?? entry.doc_url;
   const manualUrl = authInfo?.manual_url ?? entry.manual_url ?? guideUrl;
-  const catalogAuthHint = authInfo?.auth_hint ?? entry.auth_hint;
-  const authHint =
-    entry.kind === "qcc" && !hasOAuthPopup
-      ? t(
-          "connectors.qccApiKeyOnlyHint",
-          "当前环境无法完成 OAuth 回调。请打开授权页获取 API Key，粘贴后探测并保存。",
-        )
-      : catalogAuthHint;
+  const authHint = authInfo?.auth_hint ?? entry.auth_hint;
   const guidedKind = isGuidedConnector(entry.kind) ? entry.kind : null;
 
   const preview = instanceDetail?.credentials_preview;
   const secretRequired = !hasStoredCredentials;
-  const hideTopAuth = entry
-    ? INLINE_CREDENTIAL_GUIDE_KINDS.has(entry.kind)
-    : false;
   const hideFieldGuide = entry
     ? HIDE_INLINE_FIELD_GUIDE_KINDS.has(entry.kind)
     : false;
-  const hideGuideLink =
-    hideTopAuth ||
-    Boolean(entry?.quick_auth_url && guideUrl === entry.quick_auth_url);
+  const hideGuideLink = Boolean(
+    entry?.quick_auth_url && guideUrl === entry.quick_auth_url,
+  );
 
   return (
     <Drawer
@@ -1354,37 +1262,18 @@ function ConnectorConfigDrawer({
             <div className={styles.guidedSetupTitle}>
               {t("connectors.guidedSetup", "快速接入")}
             </div>
-            {guidedKind === "weknora" ? (
-              <ol>
-                <li>
-                  {t("connectors.weknoraStep1", "打开 WeKnora 并创建 API Key")}
-                </li>
-                <li>
-                  {t(
-                    "connectors.weknoraStep2",
-                    "检测本机服务，或手动填写部署地址",
-                  )}
-                </li>
-                <li>
-                  {t("connectors.guidedStepProbe", "粘贴凭证后探测并保存")}
-                </li>
-              </ol>
-            ) : (
-              <ol>
-                <li>
-                  {t("connectors.difyStep1", "在 Dify 中发布应用或工作流")}
-                </li>
-                <li>
-                  {t(
-                    "connectors.difyStep2",
-                    "在访问点启用 MCP 并复制完整 Server URL",
-                  )}
-                </li>
-                <li>
-                  {t("connectors.guidedStepProbe", "粘贴凭证后探测并保存")}
-                </li>
-              </ol>
-            )}
+            <ol>
+              <li>
+                {t("connectors.weknoraStep1", "打开 WeKnora 并创建 API Key")}
+              </li>
+              <li>
+                {t(
+                  "connectors.weknoraStep2",
+                  "检测本机服务，或手动填写部署地址",
+                )}
+              </li>
+              <li>{t("connectors.guidedStepProbe", "粘贴凭证后探测并保存")}</li>
+            </ol>
           </div>
         )}
 
@@ -1399,22 +1288,18 @@ function ConnectorConfigDrawer({
         <div className={styles.quickAuthBar}>
           {guidedKind && (
             <>
-              {guidedKind === "weknora" && (
-                <Button
-                  icon={<RefreshCw size={14} />}
-                  loading={detectingLocalWeKnora}
-                  onClick={() => void handleDetectLocalWeKnora()}
-                >
-                  {t("connectors.detectLocal", "检测本机服务")}
-                </Button>
-              )}
+              <Button
+                icon={<RefreshCw size={14} />}
+                loading={detectingLocalWeKnora}
+                onClick={() => void handleDetectLocalWeKnora()}
+              >
+                {t("connectors.detectLocal", "检测本机服务")}
+              </Button>
               <Button
                 icon={<ClipboardPaste size={14} />}
                 onClick={() => void handleGuidedPaste()}
               >
-                {guidedKind === "dify"
-                  ? t("connectors.pasteMcpUrl", "粘贴 MCP 地址")
-                  : t("connectors.smartPaste", "智能粘贴")}
+                {t("connectors.smartPaste", "智能粘贴")}
               </Button>
             </>
           )}
@@ -1502,34 +1387,22 @@ function ConnectorConfigDrawer({
               {t("connectors.oneClickOAuth", "一键授权")}
             </Button>
           )}
-          {hasAuthorizeUrl && !hideTopAuth && !hasOAuthPopup && (
+          {hasAuthorizeUrl && !hasOAuthPopup && (
             <Button
               type="primary"
               icon={<ExternalLink size={14} />}
               loading={openingAuthorize}
               onClick={() => void handleOpenAuthorize()}
             >
-              {entry.kind === "qcc"
-                ? t("connectors.qccOpenKeyPage", "打开授权页")
-                : t("connectors.openAuthorizePage", "打开授权页")}
+              {t("connectors.openAuthorizePage", "打开授权页")}
             </Button>
           )}
-          {hasOAuthPopup && entry.kind === "qcc" && hasAuthorizeUrl && (
-            <Button
-              icon={<ExternalLink size={14} />}
-              loading={openingAuthorize}
-              onClick={() => void handleOpenAuthorize()}
-            >
-              {t("connectors.qccOpenKeyPage", "打开授权页")}
-            </Button>
-          )}
-          {hasLoginUrl && !hideTopAuth && (
+          {hasLoginUrl && (
             <Button icon={<ExternalLink size={14} />} onClick={handleOpenLogin}>
               {t("connectors.openLoginPage", "打开登录页")}
             </Button>
           )}
-          {!hideTopAuth &&
-            !hasAuthorizeUrl &&
+          {!hasAuthorizeUrl &&
             !hasLoginUrl &&
             entry.quick_auth_url &&
             entry.auth_kind !== "oauth2" && (
@@ -1539,7 +1412,7 @@ function ConnectorConfigDrawer({
                 loading={openingAuthorize}
                 onClick={() => void handleOpenAuthorize()}
               >
-                {openAuthorizeLabel(entry.kind, t)}
+                {openAuthorizeLabel(t)}
               </Button>
             )}
           {(entry.auth_kind === "personal_token" ||
@@ -1716,28 +1589,11 @@ function ConnectorConfigDrawer({
                   key={field.key}
                   name={field.key}
                   label={field.label}
-                  rules={[
-                    ...(isSecret
+                  rules={
+                    isSecret
                       ? secretFieldRules(field.required && secretRequired)
-                      : [{ required: field.required }]),
-                    ...(entry.kind === "dify" && field.key === "mcp_url"
-                      ? [
-                          {
-                            validator: (_: unknown, value: unknown) =>
-                              !value || isDifyMcpServerUrl(String(value))
-                                ? Promise.resolve()
-                                : Promise.reject(
-                                    new Error(
-                                      t(
-                                        "connectors.difyMcpUrlInvalid",
-                                        "请粘贴 Dify 访问点提供的完整 MCP Server URL",
-                                      ),
-                                    ),
-                                  ),
-                          },
-                        ]
-                      : []),
-                  ]}
+                      : [{ required: field.required }]
+                  }
                   extra={
                     configuredExtra(preview, `${field.key}_configured`, t) ??
                     field.help
@@ -1782,11 +1638,11 @@ function ConnectorConfigDrawer({
                   configuredExtra(preview, "auth_configured", t) ??
                   (!hideFieldGuide && entry.manual_url ? (
                     <a href={entry.manual_url} target="_blank" rel="noreferrer">
-                      {authCodeGuideLabel(entry.kind, t)}
+                      {authCodeGuideLabel(t)}
                     </a>
                   ) : !hideFieldGuide && manualUrl ? (
                     <a href={manualUrl} target="_blank" rel="noreferrer">
-                      {authCodeGuideLabel(entry.kind, t)}
+                      {authCodeGuideLabel(t)}
                     </a>
                   ) : undefined)
                 }
@@ -1991,46 +1847,10 @@ function ConnectorConfigDrawer({
                     placeholder={
                       hasStoredCredentials
                         ? t("connectors.secretPlaceholder", "留空表示不修改")
-                        : entry.kind === "tencent-ima"
-                        ? t(
-                            "connectors.imaApiKeyPlaceholder",
-                            "从 IMA 配置页复制（仅展示一次）",
-                          )
                         : t("connectors.apiKeyPlaceholder", "粘贴 API Key")
                     }
                   />
                 </Form.Item>
-                {entry.kind === "tencent-ima" && (
-                  <Form.Item
-                    name="client_id"
-                    label="Client ID"
-                    rules={[{ required: true }]}
-                  >
-                    <Input
-                      placeholder={t(
-                        "connectors.imaClientIdPlaceholder",
-                        "从 IMA 配置页复制",
-                      )}
-                    />
-                  </Form.Item>
-                )}
-                {entry.kind === "tencent-lexiang" && (
-                  <Form.Item
-                    name="client_id"
-                    label={t(
-                      "connectors.lexiangCompanyFrom",
-                      "企业标识 (company_from)",
-                    )}
-                    rules={[{ required: true }]}
-                  >
-                    <Input
-                      placeholder={t(
-                        "connectors.lexiangCompanyFromPlaceholder",
-                        "从乐享凭证页复制",
-                      )}
-                    />
-                  </Form.Item>
-                )}
               </>
             )}
 
@@ -2059,20 +1879,9 @@ function ConnectorConfigDrawer({
                   {t("connectors.oauthConfigured", "已授权，可直接探测或保存")}
                 </div>
               )}
-              {entry.kind === "qcc" &&
-                preview?.api_key_configured &&
-                !showManual && (
-                  <div className={styles.configuredBadge}>
-                    {t(
-                      "connectors.qccApiKeyConfigured",
-                      "已配置 API Key，可直接探测或保存",
-                    )}
-                  </div>
-                )}
               {entry.oauth_ready &&
                 hasOAuthPopup &&
-                !preview?.oauth_configured &&
-                !(entry.kind === "qcc" && preview?.api_key_configured) && (
+                !preview?.oauth_configured && (
                   <div
                     style={{
                       fontSize: 13,
@@ -2080,139 +1889,40 @@ function ConnectorConfigDrawer({
                       marginBottom: 8,
                     }}
                   >
-                    {entry.kind === "qcc"
-                      ? t(
-                          "connectors.qccOauthHint",
-                          "点击「一键授权」完成登录后将自动保存；也可打开授权页获取 API Key 后粘贴",
-                        )
-                      : t(
-                          "connectors.oauthHint",
-                          "点击「一键授权」完成登录后将自动保存；也可手动粘贴 Token",
-                        )}
+                    {t(
+                      "connectors.oauthHint",
+                      "点击「一键授权」完成登录后将自动保存；也可手动粘贴 Token",
+                    )}
                   </div>
                 )}
-              {entry.kind === "qcc" ? (
+              <div
+                className={styles.manualToggle}
+                onClick={() => setShowManual((v) => !v)}
+                role="button"
+                tabIndex={0}
+              >
+                {showManual
+                  ? t("connectors.hideManual", "收起手动输入")
+                  : t("connectors.showManual", "手动粘贴 Token")}
+              </div>
+              {showManual && (
                 <Form.Item
-                  name="api_key"
-                  label={t("connectors.qccApiKey", "API Key")}
-                  extra={configuredExtra(preview, "api_key_configured", t)}
+                  name="access_token_manual"
+                  label={t("connectors.accessTokenManual", "Access Token")}
+                  extra={
+                    manualUrl ? (
+                      <a href={manualUrl} target="_blank" rel="noreferrer">
+                        {t("connectors.manualTokenDoc", "手动获取 Token 文档")}
+                      </a>
+                    ) : undefined
+                  }
                 >
                   <Input.Password
-                    placeholder={
-                      preview?.api_key_configured
-                        ? t("connectors.secretPlaceholder", "留空表示不修改")
-                        : t(
-                            "connectors.qccApiKeyPlaceholder",
-                            "粘贴企查查 API Key",
-                          )
+                    onChange={(e) =>
+                      form.setFieldValue("access_token", e.target.value)
                     }
                   />
                 </Form.Item>
-              ) : (
-                <>
-                  <div
-                    className={styles.manualToggle}
-                    onClick={() => setShowManual((v) => !v)}
-                    role="button"
-                    tabIndex={0}
-                  >
-                    {showManual
-                      ? t("connectors.hideManual", "收起手动输入")
-                      : t("connectors.showManual", "手动粘贴 Token")}
-                  </div>
-                  {showManual && (
-                    <Form.Item
-                      name="access_token_manual"
-                      label={t("connectors.accessTokenManual", "Access Token")}
-                      extra={
-                        manualUrl ? (
-                          <a href={manualUrl} target="_blank" rel="noreferrer">
-                            {t(
-                              "connectors.manualTokenDoc",
-                              "手动获取 Token 文档",
-                            )}
-                          </a>
-                        ) : undefined
-                      }
-                    >
-                      <Input.Password
-                        onChange={(e) =>
-                          form.setFieldValue("access_token", e.target.value)
-                        }
-                      />
-                    </Form.Item>
-                  )}
-                </>
-              )}
-            </>
-          )}
-
-          {entry.auth_kind === "imap_app_password" && (
-            <>
-              <Form.Item
-                name="mail_provider"
-                label={t("connectors.mailProvider", "邮箱服务商")}
-                initialValue="qq"
-              >
-                <Select
-                  options={MAIL_PROVIDERS.map((item) => ({
-                    value: item.id,
-                    label: t(`connectors.mailProviders.${item.id}`),
-                  }))}
-                />
-              </Form.Item>
-              <Form.Item
-                name="email"
-                label={t("connectors.email", "邮箱地址")}
-                rules={[{ required: true }]}
-              >
-                <Input placeholder={selectedMailProvider.emailPlaceholder} />
-              </Form.Item>
-              <Form.Item
-                name="password"
-                label={t("connectors.authCode", "授权码")}
-                rules={secretFieldRules(secretRequired)}
-                extra={
-                  configuredExtra(preview, "password_configured", t) ??
-                  (selectedMailProvider.guideUrl ? (
-                    <a
-                      href={selectedMailProvider.guideUrl}
-                      target="_blank"
-                      rel="noreferrer"
-                    >
-                      {t(
-                        "connectors.personalMailAuthGuide",
-                        "如何获取邮箱授权码",
-                      )}
-                    </a>
-                  ) : undefined)
-                }
-              >
-                <Input.Password
-                  placeholder={
-                    hasStoredCredentials
-                      ? t("connectors.secretPlaceholder", "留空表示不修改")
-                      : undefined
-                  }
-                />
-              </Form.Item>
-              {mailProvider === "custom" && (
-                <>
-                  <Form.Item
-                    name="imap_host"
-                    label={t("connectors.imapHost", "IMAP 服务器")}
-                    rules={[{ required: true }]}
-                  >
-                    <Input placeholder="imap.example.com" />
-                  </Form.Item>
-                  <Form.Item
-                    name="smtp_host"
-                    label={t("connectors.smtpHost", "SMTP 服务器")}
-                    rules={[{ required: true }]}
-                  >
-                    <Input placeholder="smtp.example.com" />
-                  </Form.Item>
-                </>
               )}
             </>
           )}

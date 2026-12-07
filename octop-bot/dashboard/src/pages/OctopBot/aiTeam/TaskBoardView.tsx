@@ -801,6 +801,10 @@ export function TaskBoardView({
                   (c) => c.status === "confirmed",
                 ).length;
                 const hasDraft = (task.current_version || 0) > 0;
+                const isTaskWorking =
+                  task.pipeline_stage === "planning" ||
+                  task.pipeline_stage === "executing" ||
+                  task.pipeline_stage === "checking";
                 const refCount = task.referenced_rules_count ?? 0;
                 const authorIds = task.applied_author_ids ?? [];
                 const selected = activeGroup?.group_id === task.group_id;
@@ -853,9 +857,10 @@ export function TaskBoardView({
                         <span
                           className={`${styles.pipeStep} ${styles.pipeDone}`}
                         >
-                          ✓ {creatorName}提出
+                          <span className={styles.pipeCheck}>✓</span>
+                          <span>{creatorName}提出</span>
                         </span>
-                        <span className={styles.pipeArrow}>→</span>
+                        <span className={styles.pipeArrow}>›</span>
                         <span
                           className={`${styles.pipeStep} ${
                             task.pipeline_stage === "paused"
@@ -865,42 +870,64 @@ export function TaskBoardView({
                               : styles.pipeActive
                           }`}
                         >
-                          {task.pipeline_stage === "paused"
-                            ? hasDraft
+                          {task.pipeline_stage === "paused" ? (
+                            hasDraft
                               ? `本轮改稿已暂停 · 当前第 ${task.current_version} 版`
                               : "AI 起草已暂停"
-                            : hasDraft
-                            ? "✓ AI 初稿"
-                            : "AI 起草中"}
+                          ) : hasDraft ? (
+                            <>
+                              <span className={styles.pipeCheck}>✓</span>
+                              <span>AI 初稿</span>
+                            </>
+                          ) : (
+                            "AI 起草中"
+                          )}
                         </span>
-                        <span className={styles.pipeArrow}>→</span>
+                        <span className={styles.pipeArrow}>›</span>
                         {collabs.length > 0 && (
                           <>
                             <span
                               className={`${styles.pipeStep} ${
                                 confirmedCnt === collabs.length
                                   ? styles.pipeDone
-                                  : styles.pipeWarn
+                                  : hasDraft &&
+                                    !isTaskWorking &&
+                                    task.pipeline_stage !== "paused"
+                                  ? styles.pipeWarn
+                                  : ""
                               }`}
                             >
-                              确认 {confirmedCnt}/{collabs.length}
+                              {confirmedCnt === collabs.length && (
+                                <span className={styles.pipeCheck}>✓</span>
+                              )}
+                              <span>
+                                确认 {confirmedCnt}/{collabs.length}
+                              </span>
                             </span>
-                            <span className={styles.pipeArrow}>→</span>
+                            <span className={styles.pipeArrow}>›</span>
                           </>
                         )}
                         <span
                           className={`${styles.pipeStep} ${
                             task.pipeline_stage === "approved"
                               ? styles.pipeDone
-                              : confirmedCnt === collabs.length &&
+                              : hasDraft &&
+                                !isTaskWorking &&
+                                task.pipeline_stage !== "paused" &&
+                                confirmedCnt === collabs.length &&
                                 !task.conflict
                               ? styles.pipeWarn
                               : ""
                           }`}
                         >
-                          {task.pipeline_stage === "approved"
-                            ? `✓ ${approverName}已完成`
-                            : `待${approverName}确认`}
+                          {task.pipeline_stage === "approved" ? (
+                            <>
+                              <span className={styles.pipeCheck}>✓</span>
+                              <span>{approverName}已完成</span>
+                            </>
+                          ) : (
+                            `待${approverName}确认`
+                          )}
                         </span>
                       </div>
 

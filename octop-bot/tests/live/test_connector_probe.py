@@ -11,8 +11,7 @@ connector is probed only when ALL of its env vars are present; otherwise that
 single case auto-skips, so CI stays green for connectors you hold no key for.
 
 Excluded by design (need interactive / real-account auth):
-  * notion / tencent-ardot / dida365 — oauth2, requires browser authorization
-  * qq-mail      — imap_app_password, requires a real mailbox + auth code
+  * notion — oauth2, requires browser authorization
 
 Run locally::
 
@@ -35,29 +34,8 @@ pytestmark = pytest.mark.live
 
 
 # kind -> mapping of MCP credential payload key -> env var name.
-# `personal_token` connectors map their value to ``token``; `api_key`
-# connectors map to ``api_key``. Extra fields (IMA, Lexiang) are added too.
 _CONNECTOR_CASES: dict[str, dict[str, str]] = {
-    "tencent-docs": {"token": "CONNECTOR_TENCENT_DOCS_TOKEN"},
-    "tencent-meeting": {"token": "CONNECTOR_TENCENT_MEETING_TOKEN"},
-    "tencent-weiyun": {"token": "CONNECTOR_TENCENT_WEIYUN_TOKEN"},
-    "youdao-note": {"token": "CONNECTOR_YOUDAO_NOTE_TOKEN"},
-    "tencent-news": {"api_key": "CONNECTOR_TENCENT_NEWS_TOKEN"},
-    "wechat-reading": {"api_key": "CONNECTOR_WECHAT_READING_TOKEN"},
-    "qq-music": {"api_key": "CONNECTOR_QQ_MUSIC_TOKEN"},
-    "fliggy": {"api_key": "CONNECTOR_FLIGGY_TOKEN"},
-    "baidu-map": {"api_key": "CONNECTOR_BAIDU_MAP_TOKEN"},
-    "ctrip-wendao": {"api_key": "CONNECTOR_CTRIP_WENDAO_TOKEN"},
-    "meituan-travel": {"api_key": "CONNECTOR_MEITUAN_TRAVEL_TOKEN"},
-    "yuandian": {"api_key": "CONNECTOR_YUANDIAN_TOKEN"},
-    "tencent-ima": {
-        "api_key": "CONNECTOR_TENCENT_IMA_TOKEN",
-        "client_id": "CONNECTOR_TENCENT_IMA_CLIENT_ID",
-    },
-    "tencent-lexiang": {
-        "api_key": "CONNECTOR_TENCENT_LEXIANG_TOKEN",
-        "company_from": "CONNECTOR_TENCENT_LEXIANG_COMPANY_FROM",
-    },
+    "github": {"token": "CONNECTOR_GITHUB_TOKEN"},
 }
 
 

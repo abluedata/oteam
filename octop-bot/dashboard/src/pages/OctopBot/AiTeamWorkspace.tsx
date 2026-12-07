@@ -43,7 +43,10 @@ import {
   type TourStepId,
 } from "./aiTeamUtils";
 import { useAiTeamTourState } from "./useAiTeamTourState";
-import { DeliverableRightPanel } from "./aiTeam/DeliverableRightPanel";
+import {
+  DeliverableRightPanel,
+  type LiveExecutionActivity,
+} from "./aiTeam/DeliverableRightPanel";
 import {
   ExperienceLibraryView,
   type ExpStatusFilter,
@@ -286,6 +289,8 @@ export default function AiTeamWorkspace({
   const [pausingTask, setPausingTask] = useState(false);
   const [resumingTask, setResumingTask] = useState(false);
   const [streamingDraft, setStreamingDraft] = useState("");
+  const [liveActivity, setLiveActivity] =
+    useState<LiveExecutionActivity | null>(null);
   const [countdownLeft, setCountdownLeft] = useState(8);
   const [showArchived, setShowArchived] = useState(false);
   const [narrowViewport, setNarrowViewport] = useState(
@@ -867,6 +872,7 @@ export default function AiTeamWorkspace({
   // Persistent detail SSE stream across ALL stages (including awaiting_human collaborator sign-off & revisions)
   useEffect(() => {
     setStreamingDraft("");
+    setLiveActivity(null);
     const gid = activeGroupId;
     if (activeNav !== "tasks" || taskSubView !== "detail" || !gid) {
       return;
@@ -937,19 +943,121 @@ export default function AiTeamWorkspace({
         {
           onEvent: (evt) => {
             if (evt.group_id && evt.group_id !== gid) return;
-            if (evt.type === "draft_delta") {
+            if (evt.type === "draft_delta" || evt.type === "stage_delta") {
               if (typeof evt.delta === "string" && evt.delta) {
                 setStreamingDraft((prev) => prev + evt.delta);
               }
-            } else {
-              if (
-                evt.type === "stage_changed" &&
-                evt.pipeline_stage === "paused"
-              ) {
-                setStreamingDraft("");
-              }
-              void refreshTask();
+              return;
             }
+            if (evt.type === "engine_started") {
+              setLiveActivity({
+                runner: evt.runner || undefined,
+                stage: evt.stage || undefined,
+                roleName: evt.role_name || undefined,
+                thinking: "",
+                tools: [],
+                totalToolEvents: 0,
+              });
+              return;
+            }
+            if (evt.type === "thinking_progress") {
+              const snippet =
+                typeof evt.text === "string" ? evt.text.trim() : "";
+              if (!snippet) return;
+              setLiveActivity((prev) => ({
+                runner: prev?.runner,
+                stage: evt.stage || prev?.stage,
+                roleName: evt.role_name || prev?.roleName,
+                thinking: snippet,
+                tools: prev?.tools ?? [],
+                totalToolEvents: prev?.totalToolEvents ?? 0,
+              }));
+              return;
+            }
+            if (
+              evt.type === "tool_progress" ||
+              evt.type === "tool_finished" ||
+              evt.type === "permission_blocked"
+            ) {
+              const rawStatus = String(evt.status || "").toLowerCase();
+              const status: "running" | "completed" | "failed" =
+                evt.type === "permission_blocked" || rawStatus === "failed"
+                  ? "failed"
+                  : evt.type === "tool_finished" || rawStatus === "completed"
+                  ? "completed"
+                  : "running";
+              const title =
+                evt.type === "permission_blocked"
+                  ? `已拦截受限操作: ${evt.title || "tool"}`
+                  : String(evt.title || evt.kind || "tool");
+              const callId =
+                String(evt.call_id || "").trim() ||
+                `${evt.stage || "stage"}-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
+              setLiveActivity((prev) => {
+                const prevTools = prev?.tools ?? [];
+                const idx = prevTools.findIndex((t) => t.id === callId);
+                let nextTools: typeof prevTools;
+                let nextCount = prev?.totalToolEvents ?? 0;
+                if (idx >= 0) {
+                  nextTools = prevTools.map((t, i) =>
+                    i === idx
+                      ? {
+                          ...t,
+                          title: title || t.title,
+                          status,
+                          ts: evt.ts ?? Date.now(),
+                        }
+                      : t,
+                  );
+                } else {
+                  nextCount += 1;
+                  nextTools = [
+                    ...prevTools.slice(-11),
+                    {
+                      id: callId,
+                      stage: String(evt.stage || prev?.stage || ""),
+                      roleName: evt.role_name || prev?.roleName,
+                      title,
+                      status,
+                      ts: evt.ts ?? Date.now(),
+                    },
+                  ];
+                }
+                return {
+                  runner: prev?.runner,
+                  stage: evt.stage || prev?.stage,
+                  roleName: evt.role_name || prev?.roleName,
+                  thinking: prev?.thinking,
+                  tools: nextTools,
+                  totalToolEvents: nextCount,
+                };
+              });
+              return;
+            }
+            if (evt.type === "stage_changed") {
+              setStreamingDraft("");
+              const nextStage = String(evt.pipeline_stage || "");
+              if (
+                nextStage === "planning" ||
+                nextStage === "executing" ||
+                nextStage === "checking"
+              ) {
+                setLiveActivity((prev) =>
+                  prev
+                    ? {
+                        ...prev,
+                        stage: nextStage,
+                        thinking: "",
+                        tools: [],
+                        totalToolEvents: 0,
+                      }
+                    : null,
+                );
+              } else {
+                setLiveActivity(null);
+              }
+            }
+            void refreshTask();
           },
           onError: () => {
             if (disposed) return;
@@ -2443,6 +2551,7 @@ export default function AiTeamWorkspace({
                   pausingTask={pausingTask}
                   resumingTask={resumingTask}
                   streamingDraft={streamingDraft}
+                  liveActivity={liveActivity}
                   countdownLeft={countdownLeft}
                   groupCitations={groupCitations}
                   staleReqSet={staleReqSet}

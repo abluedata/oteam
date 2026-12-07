@@ -21,9 +21,8 @@ def build_instance_config_json(
     description: str | None = None,
 ) -> str | None:
     """Build ``connectors.config_json`` payload; None when empty."""
+    del kind, email
     config: dict[str, Any] = {}
-    if kind == "qq-mail" and email:
-        config["email"] = email
     if description:
         config["description"] = description
     if default_open:

@@ -156,9 +156,31 @@ async def test_prepare_local_git_worktree_isolates_user_working_tree(
 def test_permission_guard_stage_policy(tmp_path: pathlib.Path) -> None:
     cwd = tmp_path / "task_ws"
     cwd.mkdir()
-    # Planning & checking are strictly read-only
+    # Planning & checking allow read-only file reads and strictly read-only workspace inspection commands
     assert (
         is_stage_tool_allowed("planning", "read_file", "read", {"path": "app.py"}, cwd)[0] is True
+    )
+    assert (
+        is_stage_tool_allowed("planning", "read_file", "read", {"path": "../../etc/passwd"}, cwd)[0]
+        is False
+    )
+    assert (
+        is_stage_tool_allowed(
+            "planning", "run_command", "execute", {"CommandLine": "ls -la && find . -maxdepth 3"}, cwd
+        )[0]
+        is True
+    )
+    assert (
+        is_stage_tool_allowed(
+            "planning", "run_shell", "bash", {"command": "rg Controller src 2>/dev/null | head -n 30"}, cwd
+        )[0]
+        is True
+    )
+    assert (
+        is_stage_tool_allowed(
+            "checking", "run_shell", "bash", {"command": "git status --short && git log -n 5 --oneline"}, cwd
+        )[0]
+        is True
     )
     assert (
         is_stage_tool_allowed("planning", "write_file", "edit", {"path": "app.py"}, cwd)[0] is False
@@ -167,6 +189,23 @@ def test_permission_guard_stage_policy(tmp_path: pathlib.Path) -> None:
         is_stage_tool_allowed("checking", "run_shell", "bash", {"command": "pytest"}, cwd)[0]
         is False
     )
+    # Reject mutating flags, redirections, command substitution, and workspace escape in read-only shell
+    for blocked_cmd in (
+        "echo hi > leak.txt",
+        "find . -delete",
+        "find . -exec rm {} +",
+        "sed -i 's/a/b/' app.py",
+        "ls /etc",
+        "cat ../../etc/passwd",
+        "echo $(whoami)",
+        "git commit -m nope",
+        "git branch hack",
+        "git diff --output=out.patch",
+    ):
+        assert (
+            is_stage_tool_allowed("planning", "run_shell", "bash", {"command": blocked_cmd}, cwd)[0]
+            is False
+        ), f"Expected readonly stage to block: {blocked_cmd}"
 
     # Executing allows workspace-scoped edits and safe commands, blocks escape & destructive commands
     assert (
@@ -299,7 +338,7 @@ async def test_readonly_stage_selects_reject_option_and_recovers_empty_turn(
     )
     resp = await client.request_permission(
         "sess-1",
-        SimpleNamespace(title="powershell", kind="execute", raw_input={"command": "dir"}),
+        SimpleNamespace(title="powershell", kind="execute", raw_input={"command": "rm -rf build"}),
         [
             {"optionId": "allow", "kind": "allow_once", "name": "Allow"},
             {"optionId": "deny", "kind": "reject_once", "name": "Deny"},
@@ -328,7 +367,7 @@ async def test_readonly_stage_selects_reject_option_and_recovers_empty_turn(
             if len(prompts_seen) == 1:
                 await current_client.request_permission(
                     "sess-rec",
-                    SimpleNamespace(title="run_shell", kind="execute", raw_input={"command": "ls"}),
+                    SimpleNamespace(title="run_shell", kind="execute", raw_input={"command": "pytest -q"}),
                     [{"optionId": "deny", "kind": "reject_once", "name": "Deny"}],
                 )
                 return
@@ -365,6 +404,72 @@ async def test_readonly_stage_selects_reject_option_and_recovers_empty_turn(
     assert "规划大纲" in (res.text or "")
     assert len(prompts_seen) == 2
     assert "只读规划/检查阶段" in prompts_seen[0]
+
+
+@pytest.mark.asyncio
+async def test_acp_client_emits_thinking_tool_detail_and_planning_stage_delta(
+    tmp_path: pathlib.Path,
+) -> None:
+    from acp.schema import (
+        AgentMessageChunk,
+        AgentThoughtChunk,
+        TextContentBlock,
+        ToolCallProgress,
+        ToolCallStart,
+    )
+
+    from octop.infra.bot_groups.ai_team_domain import external_runner as er
+
+    events: list[tuple[str, dict[str, Any]]] = []
+    client = er._TeamStageAcpClient(
+        stage="planning",
+        workspace=tmp_path,
+        on_delta=None,
+        on_event=lambda name, payload: events.append((name, payload)),
+    )
+
+    await client.session_update(
+        "s1",
+        AgentThoughtChunk(
+            session_update="agent_thought_chunk",
+            content=TextContentBlock(type="text", text="正在检查后端 pom.xml 与控制器目录"),
+        ),
+    )
+    await client.session_update(
+        "s1",
+        ToolCallStart(
+            session_update="tool_call",
+            tool_call_id="call-1",
+            title="read_file",
+            kind="read",
+            status="in_progress",
+            raw_input={"Path": "/repo/service/pom.xml"},
+        ),
+    )
+    await client.session_update(
+        "s1",
+        ToolCallProgress(
+            session_update="tool_call_update",
+            tool_call_id="call-1",
+            title="read_file",
+            status="completed",
+            raw_input={"Path": "/repo/service/pom.xml"},
+        ),
+    )
+    await client.session_update(
+        "s1",
+        AgentMessageChunk(
+            session_update="agent_message_chunk",
+            content=TextContentBlock(type="text", text="## 规划大纲\n1. 后端模块"),
+        ),
+    )
+
+    names = [n for n, _ in events]
+    assert names == ["thinking_progress", "tool_progress", "tool_finished", "stage_delta"]
+    assert "pom.xml" in events[0][1]["text"]
+    assert "service/pom.xml" in events[1][1]["title"]
+    assert events[2][1]["status"] == "completed"
+    assert "规划大纲" in events[3][1]["delta"]
 
 
 @pytest.mark.asyncio

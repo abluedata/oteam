@@ -9,7 +9,6 @@ from typing import Any
 from urllib.parse import quote, urlsplit, urlunsplit
 
 from octop.config import OctopConfig
-from octop.i18n import tr
 from octop.infra.connectors.catalog import (
     ConnectorCatalogEntry,
     get_catalog_entry,
@@ -18,31 +17,14 @@ from octop.infra.connectors.catalog import (
     uses_internal_http_mcp,
 )
 from octop.infra.connectors.custom_mcp import validate_mcp_http_url
-from octop.infra.connectors.mail_servers import resolve_mail_servers
 from octop.infra.utils.ulid import new_ulid
 
 # MCP Streamable HTTP transport (Notion, etc.) requires both content types.
 _MCP_STREAMABLE_HTTP_ACCEPT = "application/json, text/event-stream"
 
-DIDI_MCP_BASE_URL = "https://mcp.didichuxing.com/mcp-servers"
-
 
 def _mcp_http_headers() -> dict[str, str]:
     return {"Accept": _MCP_STREAMABLE_HTTP_ACCEPT}
-
-
-def normalize_weiyun_mcp_token(raw: str) -> str:
-    """Extract MCP token from pasted env vars or WyHeader snippets."""
-    text = raw.strip().strip('"').strip("'")
-    if not text:
-        return ""
-    match = re.search(r"mcp_token=([^\s;,&\"']+)", text, re.IGNORECASE)
-    if match:
-        return match.group(1).strip()
-    match = re.search(r"WEIYUN_MCP_TOKEN\s*=\s*['\"]?([^'\"\s]+)", text, re.IGNORECASE)
-    if match:
-        return match.group(1).strip()
-    return text
 
 
 def normalize_weknora_base_url(raw: str) -> str:
@@ -55,57 +37,6 @@ def normalize_weknora_base_url(raw: str) -> str:
     if not path.endswith("/api/v1"):
         path = f"{path}/api/v1"
     return urlunsplit((parsed.scheme, parsed.netloc, path, "", ""))
-
-
-def normalize_ragflow_base_url(raw: str) -> str:
-    """Accept a RAGFlow service URL or its public `/api/v1` root."""
-    url = validate_mcp_http_url(raw)
-    parsed = urlsplit(url)
-    if (
-        parsed.username is not None
-        or parsed.password is not None
-        or parsed.query
-        or parsed.fragment
-    ):
-        raise ValueError(tr("ragflow.invalid_base_url"))
-    path = parsed.path.rstrip("/")
-    if not path.endswith("/api/v1"):
-        path = f"{path}/api/v1"
-    return urlunsplit((parsed.scheme, parsed.netloc, path, "", ""))
-
-
-def normalize_gitea_base_url(raw: str) -> str:
-    """Accept a Gitea origin or its `/api/v1` root; store the origin."""
-    url = validate_mcp_http_url(raw)
-    parsed = urlsplit(url)
-    if (
-        parsed.username is not None
-        or parsed.password is not None
-        or parsed.query
-        or parsed.fragment
-    ):
-        raise ValueError(tr("gitea.invalid_base_url"))
-    path = parsed.path.rstrip("/")
-    suffix = "/api/v1"
-    if path.endswith(suffix):
-        path = path[: -len(suffix)]
-    return urlunsplit((parsed.scheme, parsed.netloc, path, "", ""))
-
-
-def normalize_ragflow_dataset_ids(raw: Any) -> list[str]:
-    """Normalize the dashboard's comma-separated IDs or an API string list."""
-    if raw is None:
-        return []
-    if isinstance(raw, str):
-        values = raw.split(",")
-    elif isinstance(raw, list) and all(isinstance(item, str) for item in raw):
-        values = raw
-    else:
-        raise ValueError(tr("ragflow.invalid_dataset_ids"))
-    ids = [item.strip() for item in values if item.strip()]
-    if any(not re.fullmatch(r"[A-Za-z0-9_-]+", item) for item in ids):
-        raise ValueError(tr("ragflow.invalid_dataset_ids"))
-    return list(dict.fromkeys(ids))
 
 
 def mcp_server_name(kind: str, instance_id: str) -> str:
@@ -202,112 +133,12 @@ def build_http_mcp_spec(
 
 
 def _build_stdio_spec(entry: ConnectorCatalogEntry, creds: dict[str, Any]) -> dict[str, Any]:
-    """Built-in stdio MCP spec: spawn a local child process (e.g. ``npx yuque-mcp``).
-
-    Built-in stdio connectors are bundled like remote/gateway ones, but instead of
-    an HTTP URL the harness spawns a subprocess and speaks MCP over stdio.
-    """
-    if entry.kind == "yuque-mcp":
-        token = str(
-            creds.get("token") or creds.get("api_key") or creds.get("personal_token") or ""
-        ).strip()
-        base_url = str(creds.get("base_url") or "https://www.yuque.com/api/v2").strip()
-        return {
-            "transport": "stdio",
-            "command": "npx",
-            "args": ["-y", "yuque-mcp"],
-            "env": {
-                "YUQUE_PERSONAL_TOKEN": token,
-                "YUQUE_BASE_URL": base_url,
-            },
-        }
+    """Built-in stdio MCP spec: spawn a local child process."""
+    del creds
     raise ValueError(f"unsupported stdio connector kind: {entry.kind}")
 
 
 def _build_remote_spec(entry: ConnectorCatalogEntry, creds: dict[str, Any]) -> dict[str, Any]:
-    if entry.kind == "didi":
-        api_key = str(creds.get("api_key") or "").strip()
-        return {
-            "transport": "http",
-            "url": f"{DIDI_MCP_BASE_URL}?key={quote(api_key, safe='')}",
-            "headers": _mcp_http_headers(),
-        }
-    if entry.kind == "dify":
-        url = validate_mcp_http_url(str(creds.get("mcp_url") or ""))
-        return {
-            "transport": "http",
-            "url": url,
-            "headers": _mcp_http_headers(),
-        }
-    if entry.kind == "tencent-docs":
-        token = str(creds.get("token") or "")
-        spec: dict[str, Any] = {
-            "transport": "http",
-            "url": "https://docs.qq.com/openapi/mcp",
-            "headers": {"Authorization": token},
-        }
-        if entry.allowed_tools is not None:
-            spec["allowed_tools"] = list(entry.allowed_tools)
-        spec["tool_arg_aliases"] = {
-            "manage.search_file": {
-                "query": "search_key",
-                "keyword": "search_key",
-                "keywords": "search_key",
-            },
-        }
-        return spec
-    if entry.kind == "tencent-weiyun":
-        raw = str(creds.get("token") or creds.get("access_token") or "").strip()
-        token = normalize_weiyun_mcp_token(raw)
-        spec = {
-            "transport": "http",
-            "url": "https://www.weiyun.com/api/v3/mcpserver",
-            "headers": {
-                **_mcp_http_headers(),
-                "WyHeader": f"mcp_token={token}",
-            },
-        }
-        if entry.allowed_tools is not None:
-            spec["allowed_tools"] = list(entry.allowed_tools)
-        return spec
-    if entry.kind == "tencent-meeting":
-        token = str(creds.get("token") or "")
-        return {
-            "transport": "http",
-            "url": "https://mcp.meeting.tencent.com/mcp/wemeet-open/v1",
-            "headers": {
-                "X-Tencent-Meeting-Token": token,
-                "X-Skill-Version": "v1.0.1",
-            },
-        }
-    if entry.kind == "tencent-lexiang":
-        token = str(creds.get("api_key") or creds.get("token") or "").strip()
-        company_from = str(creds.get("company_from") or creds.get("client_id") or "").strip()
-        url = "https://mcp.lexiang-app.com/mcp?preset=meta"
-        if company_from:
-            url = (
-                "https://mcp.lexiang-app.com/mcp"
-                f"?company_from={quote(company_from, safe='')}&preset=meta"
-            )
-        return {
-            "transport": "http",
-            "url": url,
-            "headers": {
-                **_mcp_http_headers(),
-                "Authorization": f"Bearer {token}",
-            },
-        }
-    if entry.kind == "youdao-note":
-        api_key = str(
-            creds.get("token") or creds.get("api_key") or creds.get("access_token") or ""
-        ).strip()
-        return {
-            "transport": "sse",
-            "url": "https://open.mail.163.com/api/ynote/mcp/sse",
-            "headers": {
-                "x-api-key": api_key,
-            },
-        }
     if entry.kind == "github":
         token = str(creds.get("token") or creds.get("access_token") or "").strip()
         return {
@@ -395,21 +226,10 @@ def validate_create_credentials(
     out: dict[str, Any] = {}  # pre-declare to avoid mypy no-redef errors
 
     if entry.auth_kind == "personal_token":
-        raw = str(credentials.get("token") or credentials.get("access_token") or "").strip()
-        token = normalize_weiyun_mcp_token(raw) if entry.kind == "tencent-weiyun" else raw
+        token = str(credentials.get("token") or credentials.get("access_token") or "").strip()
         if not token:
             raise ValueError("token is required")
         return {"token": token}
-
-    # QCC supports OAuth and API Key. Prefer an explicit api_key when no
-    # access_token is present (callers drop OAuth fields when switching modes).
-    if kind == "qcc":
-        api_key = str(credentials.get("api_key") or "").strip()
-        if api_key and not str(credentials.get("access_token") or "").strip():
-            return {
-                "api_key": api_key,
-                "internal_token": new_internal_token(),
-            }
 
     if entry.auth_kind == "oauth2":
         access_token = str(
@@ -492,75 +312,15 @@ def validate_create_credentials(
         api_key = str(credentials.get("api_key") or "").strip()
         if not api_key:
             raise ValueError("api_key is required")
-        if entry.kind == "wechat-reading" and not api_key.startswith("wrk-"):
-            raise ValueError(
-                "微信读书需使用 wrk- 开头的 API Key，请登录 "
-                "https://weread.qq.com/r/weread-skills 获取"
-            )
-        if entry.kind == "qq-music" and not api_key.startswith("qmk-"):
-            raise ValueError(
-                "QQ 音乐需使用 qmk- 开头的 API Key，请登录 "
-                "https://y.qq.com/n/ryqq_v2/qqmusic_skills 获取"
-            )
-        if entry.kind == "yuandian" and not api_key.startswith("sk_"):
-            raise ValueError(
-                "元典需使用 sk_ 开头的 API Key，请登录 https://open.chineselaw.com/profile 获取"
-            )
-        if entry.kind == "didi":
-            return {"api_key": api_key}
         internal_token = new_internal_token()
-        out = {"api_key": api_key, "internal_token": internal_token}
-        if entry.kind == "tencent-ima":
-            client_id = str(credentials.get("client_id") or "").strip()
-            if not client_id:
-                raise ValueError("client_id is required for IMA")
-            out["client_id"] = client_id
-            return out
-        if entry.kind == "tencent-lexiang":
-            company_from = str(
-                credentials.get("company_from") or credentials.get("client_id") or ""
-            ).strip()
-            if not company_from:
-                raise ValueError("company_from is required for Lexiang")
-            return {"api_key": api_key, "company_from": company_from}
-        return out
-
-    if entry.auth_kind == "imap_app_password":
-        email = str(credentials.get("email") or "").strip()
-        password = str(credentials.get("password") or "").strip()
-        if not email or not password:
-            raise ValueError("email and password (authorization code) are required")
-        imap_host, imap_port, smtp_host, smtp_port = resolve_mail_servers(credentials)
-        internal_token = new_internal_token()
-        out = {
-            "email": email,
-            "password": password,
-            "imap_host": imap_host,
-            "imap_port": imap_port,
-            "smtp_host": smtp_host,
-            "smtp_port": smtp_port,
-            "internal_token": internal_token,
-        }
-        provider = str(credentials.get("mail_provider") or "").strip().lower()
-        if provider:
-            out["mail_provider"] = provider
-        return out
+        return {"api_key": api_key, "internal_token": internal_token}
 
     if entry.auth_kind == "session_cookie":
-        cookie = str(credentials.get("cookie") or credentials.get("ima_cookie") or "").strip()
+        cookie = str(credentials.get("cookie") or "").strip()
         if not cookie:
             raise ValueError("cookie is required")
         internal_token = new_internal_token()
-        out = {"cookie": cookie, "internal_token": internal_token}
-        if entry.kind == "tencent-ima":
-            bkn = str(credentials.get("bkn") or credentials.get("ima_bkn") or "").strip()
-            if not bkn:
-                raise ValueError("bkn is required for IMA")
-            out["bkn"] = bkn
-            kbase = str(credentials.get("knowledge_base_id") or "").strip()
-            if kbase:
-                out["knowledge_base_id"] = kbase
-        return out
+        return {"cookie": cookie, "internal_token": internal_token}
 
     if entry.auth_kind == "api_credentials":
         app_id = str(credentials.get("app_id") or "").strip()
@@ -582,16 +342,6 @@ def validate_create_credentials(
             return {"internal_token": new_internal_token(), "cli_config_key": new_ulid()}
         if entry.kind == "obsidian-cli":
             return _obsidian_cli_credentials(credentials)
-        if entry.kind == "ragflow":
-            api_key = str(credentials.get("api_key") or "").strip()
-            if not api_key or any(char in api_key for char in "\r\n\x00"):
-                raise ValueError(tr("ragflow.api_key_required"))
-            return {
-                "base_url": normalize_ragflow_base_url(str(credentials.get("base_url") or "")),
-                "api_key": api_key,
-                "dataset_ids": normalize_ragflow_dataset_ids(credentials.get("dataset_ids")),
-                "internal_token": new_internal_token(),
-            }
         if entry.kind == "dingtalk-cli":
             client_id = str(credentials.get("client_id") or "").strip()
             client_secret = str(credentials.get("client_secret") or "").strip()
@@ -628,21 +378,6 @@ def validate_create_credentials(
             if ids:
                 out["knowledge_base_ids"] = list(dict.fromkeys(ids))
             return out
-        if entry.kind == "dify":
-            mcp_url = validate_mcp_http_url(str(credentials.get("mcp_url") or ""))
-            if "/mcp/server/" not in mcp_url or not mcp_url.rstrip("/").endswith("/mcp"):
-                raise ValueError("mcp_url must be a Dify MCP Server URL ending in /mcp")
-            return {"mcp_url": mcp_url}
-        if entry.kind == "gitea":
-            base_url = normalize_gitea_base_url(str(credentials.get("base_url") or ""))
-            token = str(credentials.get("token") or credentials.get("api_key") or "").strip()
-            if not token or any(char in token for char in "\r\n\x00"):
-                raise ValueError(tr("gitea.token_required"))
-            return {
-                "base_url": base_url,
-                "token": token,
-                "internal_token": new_internal_token(),
-            }
         raise ValueError(f"unsupported custom_fields connector kind: {kind}")
 
     raise ValueError(f"unsupported auth_kind: {entry.auth_kind}")
@@ -850,11 +585,8 @@ def inject_missing_gateway_tools(
         )
         return
     agent.inject_mcp_tools(extra)
-    tool_set = mcp_tool_names(getattr(agent, "_mcp_tools", []))
-    ima_names = sorted(n for n in tool_set if n.startswith("tencent-ima__") or "_ima__" in n)
     logger.info(
-        "Injecting %d in-process gateway MCP tools for agent %s (HTTP load missed); ima_tools=%s",
+        "Injecting %d in-process gateway MCP tools for agent %s (HTTP load missed)",
         len(extra),
         agent_id,
-        ima_names,
     )

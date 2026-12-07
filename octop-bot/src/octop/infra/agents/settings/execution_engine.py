@@ -42,6 +42,10 @@ from octop.infra.agents.settings.antigravity_launch import (
     apply_antigravity_launch_env,
     is_antigravity_command,
 )
+from octop.infra.agents.settings.codex_launch import (
+    apply_codex_launch_env,
+    is_codex_acp_command,
+)
 from octop.infra.errors import ErrorCode, OctopError
 
 logger = logging.getLogger(__name__)
@@ -404,6 +408,8 @@ def external_runner_config_for(runner: str) -> ACPRunnerConfig:
     if clean == "antigravity" or is_antigravity_command(cmd, args):
         args = apply_antigravity_launch_args(args)
         safe_env = apply_antigravity_launch_env(safe_env)
+    elif clean == "codex" or is_codex_acp_command(cmd, args):
+        safe_env = apply_codex_launch_env(safe_env, search_env=host_env)
     tool_parse_mode = "call_detail" if clean == "codex" else "update_detail"
     return ACPRunnerConfig(
         enabled=True,
@@ -505,6 +511,7 @@ def _extract_session_catalog(session: Any) -> dict[str, Any]:
     thought_level_options: list[dict[str, str]] = []
     default_model = ""
     default_thought_level = ""
+    thought_level_config_id = ""
     seen_models: set[str] = set()
 
     raw_models = getattr(session, "models", None)
@@ -556,6 +563,8 @@ def _extract_session_catalog(session: Any) -> dict[str, Any]:
                 if not model_options and items:
                     model_options = items[:20]
             elif category == "thought_level" or opt_id == "thought_level":
+                if isinstance(opt_id, str) and opt_id.strip() and not thought_level_config_id:
+                    thought_level_config_id = opt_id.strip()
                 if isinstance(cur_val, str) and cur_val.strip() and not default_thought_level:
                     default_thought_level = cur_val.strip()
                 if not thought_level_options and items:
@@ -568,6 +577,7 @@ def _extract_session_catalog(session: Any) -> dict[str, Any]:
         "thought_level_options": thought_level_options,
         "default_model": default_model,
         "default_thought_level": default_thought_level,
+        "thought_level_config_id": thought_level_config_id,
     }
 
 
@@ -671,6 +681,8 @@ async def _probe_account_session(
     if is_agy:
         launch_args = apply_antigravity_launch_args(launch_args, process_per_session=False)
         launch_env = apply_antigravity_launch_env(env)
+    elif is_codex_acp_command(launch, launch_args):
+        launch_env = apply_codex_launch_env(env)
     catalog: dict[str, Any] = {
         "available_models": [],
         "model_options": [],
@@ -700,17 +712,27 @@ async def _probe_account_session(
                         session = await conn.new_session(cwd=probe_dir)
                         catalog = _extract_session_catalog(session)
                         advertised = list(catalog["available_models"])
-                        # Use the lowest thought level for faster probe replies when available.
-                        if is_agy and any(
-                            opt.get("id") == "low" for opt in catalog["thought_level_options"]
-                        ):
+                        # Use the lowest thought level for faster probe replies when available
+                        # (e.g. Codex defaults to xhigh reasoning_effort, which can exceed timeout).
+                        thought_ids = {
+                            str(opt.get("id") or "") for opt in catalog["thought_level_options"]
+                        }
+                        fast_thought = next(
+                            (level for level in ("low", "minimal") if level in thought_ids),
+                            "",
+                        )
+                        if fast_thought:
                             setter = getattr(conn, "set_config_option", None)
                             if callable(setter):
+                                thought_cfg_id = (
+                                    str(catalog.get("thought_level_config_id") or "").strip()
+                                    or "thought_level"
+                                )
                                 with contextlib.suppress(Exception):
                                     await setter(
-                                        config_id="thought_level",
+                                        config_id=thought_cfg_id,
                                         session_id=session.session_id,
-                                        value="low",
+                                        value=fast_thought,
                                     )
                         await conn.prompt(
                             session_id=session.session_id,

@@ -6,23 +6,11 @@ from typing import Any, Protocol
 
 from octop.infra.connectors.gateway.adapters import (
     agently_cli,
-    baidu_map,
-    ctrip_wendao,
     dingtalk_cli,
     feishu_cli,
-    fliggy,
-    gitea,
-    meituan_travel,
     obsidian_cli,
-    qq_mail,
-    qq_music,
-    ragflow,
-    tencent_ima,
-    tencent_news,
-    wechat_reading,
     wecom_cli,
     weknora,
-    yuandian,
 )
 
 
@@ -36,23 +24,11 @@ class GatewayAdapter(Protocol):
 
 _ADAPTERS: dict[str, GatewayAdapter] = {
     "agently-cli": agently_cli,
-    "qq-mail": qq_mail,
-    "qq-music": qq_music,
-    "fliggy": fliggy,
-    "baidu-map": baidu_map,
-    "ctrip-wendao": ctrip_wendao,
-    "meituan-travel": meituan_travel,
-    "yuandian": yuandian,
-    "tencent-ima": tencent_ima,
-    "tencent-news": tencent_news,
-    "wechat-reading": wechat_reading,
     "feishu-cli": feishu_cli,
     "wecom-cli": wecom_cli,
     "dingtalk-cli": dingtalk_cli,
     "obsidian-cli": obsidian_cli,
     "weknora": weknora,
-    "ragflow": ragflow,
-    "gitea": gitea,
 }
 
 

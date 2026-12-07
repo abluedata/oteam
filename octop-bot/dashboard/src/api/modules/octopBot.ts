@@ -728,6 +728,14 @@ export interface AiTeamTaskEvent {
   reason?: string;
   error?: string;
   delta?: string;
+  stage?: string;
+  runner?: string;
+  cwd?: string;
+  call_id?: string;
+  title?: string;
+  kind?: string;
+  status?: string;
+  text?: string;
 }
 
 export interface AiTeamCitationContext {

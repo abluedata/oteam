@@ -457,7 +457,7 @@ async def test_create_agent_from_expert_stores_composer_defaults(env: Any) -> No
         "/api/connector-instances",
         headers=auth,
         json={
-            "kind": "tencent-docs",
+            "kind": "github",
             "display_name": "Docs",
             "credentials": {"token": "test-token"},
         },
@@ -526,7 +526,7 @@ async def test_patch_agent_composer_defaults(env: Any) -> None:
         "/api/connector-instances",
         headers=auth,
         json={
-            "kind": "tencent-docs",
+            "kind": "github",
             "display_name": "Wiki",
             "credentials": {"token": "test-token"},
         },

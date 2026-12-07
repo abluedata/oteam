@@ -8,6 +8,7 @@ import contextlib
 import json
 import os
 import re
+from collections import deque
 from pathlib import Path
 from typing import Any, Literal
 from urllib.parse import urlsplit
@@ -38,8 +39,20 @@ _VALID_SOURCE_TYPES = {"git", "local_dir", "server_dir"}
 _GIT_PROBE_TIMEOUT_S = 15.0
 _GIT_SYNC_TIMEOUT_S = 25.0
 _MAX_BRANCHES = 100
-_MAX_TREE_ENTRIES = 60
+_MAX_TREE_ENTRIES = 100
+_MAX_SCAN_DEPTH = 4
+_MAX_CHILDREN_DEEP = 16
 _MAX_MANIFEST_CHARS = 3600
+_MANIFEST_NAMES = (
+    "README.md",
+    "pom.xml",
+    "build.gradle",
+    "build.gradle.kts",
+    "package.json",
+    "pyproject.toml",
+    "Cargo.toml",
+    "go.mod",
+)
 
 _SKIP_SCAN_DIRS = frozenset(
     {
@@ -766,48 +779,61 @@ def _scan_directory_snapshot(root: Path, subdirectory: str = "") -> dict[str, An
         return {"entries": [], "manifests": []}
 
     entries: list[str] = []
+    manifest_dirs: list[Path] = [target]
+    queue: deque[tuple[Path, int]] = deque([(target, 0)])
 
-    def _walk(curr: Path, depth: int) -> None:
-        if len(entries) >= _MAX_TREE_ENTRIES or depth > 2:
-            return
+    while queue and len(entries) < _MAX_TREE_ENTRIES:
+        curr, depth = queue.popleft()
         try:
             children = sorted(curr.iterdir(), key=lambda p: (not p.is_dir(), p.name.lower()))
         except OSError:
-            return
+            continue
+        shown_in_dir = 0
         for child in children:
             if len(entries) >= _MAX_TREE_ENTRIES:
-                return
+                break
             if child.name in _SKIP_SCAN_DIRS or (
                 child.name.startswith(".") and child.name not in {".env.example"}
             ):
                 continue
+            if depth >= 2 and shown_in_dir >= _MAX_CHILDREN_DEEP:
+                break
+            shown_in_dir += 1
             rel = child.relative_to(target).as_posix()
             if child.is_dir():
                 entries.append(f"{rel}/")
-                if depth < 2:
-                    _walk(child, depth + 1)
+                if depth < _MAX_SCAN_DEPTH:
+                    queue.append((child, depth + 1))
+                if depth < 2 and len(manifest_dirs) < 20:
+                    manifest_dirs.append(child)
             else:
                 entries.append(rel)
 
-    _walk(target, 0)
-
     manifests: list[dict[str, str]] = []
+    seen_manifests: set[str] = set()
     remaining = _MAX_MANIFEST_CHARS
-    for fname in ("README.md", "package.json", "pyproject.toml", "Cargo.toml", "go.mod"):
+    for base_dir in manifest_dirs:
         if remaining <= 200:
             break
-        fp = target / fname
-        if not fp.is_file():
-            continue
-        try:
-            raw = fp.read_text(encoding="utf-8", errors="replace").strip()
-        except OSError:
-            continue
-        if not raw:
-            continue
-        snippet = raw[: min(remaining, 1400)]
-        manifests.append({"file": fname, "excerpt": snippet})
-        remaining -= len(snippet)
+        for fname in _MANIFEST_NAMES:
+            if remaining <= 200:
+                break
+            fp = base_dir / fname
+            if not fp.is_file():
+                continue
+            rel_name = fp.relative_to(target).as_posix()
+            if rel_name in seen_manifests:
+                continue
+            try:
+                raw = fp.read_text(encoding="utf-8", errors="replace").strip()
+            except OSError:
+                continue
+            if not raw:
+                continue
+            seen_manifests.add(rel_name)
+            snippet = raw[: min(remaining, 1200)]
+            manifests.append({"file": rel_name, "excerpt": snippet})
+            remaining -= len(snippet)
 
     return {"entries": entries, "manifests": manifests}
 
@@ -1097,8 +1123,9 @@ def build_code_context_prompt_block(ctx: dict[str, Any] | None, *, writable: boo
         lines.extend(f"  - {item}" for item in recent[:5])
     entries = ctx.get("entries") or []
     if entries:
-        lines.append("- 目录结构摘要（前 60 项）：")
-        lines.append("  " + ", ".join(entries[:60]))
+        shown = entries[:_MAX_TREE_ENTRIES]
+        lines.append(f"- 目录结构摘要（前 {len(shown)} 项）：")
+        lines.append("  " + ", ".join(shown))
     manifests = ctx.get("manifests") or []
     for m in manifests:
         fname = m.get("file")

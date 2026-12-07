@@ -1,27 +1,15 @@
-export type GuidedConnectorKind = "weknora" | "dify";
+export type GuidedConnectorKind = "weknora";
 
 export function isGuidedConnector(
   kind: string | undefined,
 ): kind is GuidedConnectorKind {
-  return kind === "weknora" || kind === "dify";
+  return kind === "weknora";
 }
 
 export function extractHttpUrl(text: string): string | null {
   const match = text.trim().match(/https?:\/\/[^\s<>"']+/i);
   if (!match) return null;
   return match[0].replace(/[),.;，。；）]+$/u, "");
-}
-
-export function isDifyMcpServerUrl(value: string): boolean {
-  try {
-    const url = new URL(value.trim());
-    return (
-      ["http:", "https:"].includes(url.protocol) &&
-      /^\/mcp\/server\/[^/]+\/mcp\/?$/.test(url.pathname)
-    );
-  } catch {
-    return false;
-  }
 }
 
 export function consoleUrlFromServiceUrl(

@@ -524,12 +524,12 @@ export function distillExperienceSentence(comment: string): string {
 }
 
 const AVATAR_PALETTE = [
-  "#2c5282",
-  "#9c4221",
-  "#276749",
-  "#6b46c1",
-  "#b83280",
-  "#0f766e",
+  "#334155",
+  "#475569",
+  "#3b5b8a",
+  "#4b5563",
+  "#3f6270",
+  "#52527a",
 ];
 
 export function avatarColorForUser(
@@ -537,9 +537,9 @@ export function avatarColorForUser(
   name?: string,
 ): string {
   const str = String(name || "");
-  if (str.includes("小李")) return "#2c5282";
-  if (str.includes("小张")) return "#9c4221";
-  if (str.includes("陈敏")) return "#276749";
+  if (str.includes("小李")) return "#3b5b8a";
+  if (str.includes("小张")) return "#475569";
+  if (str.includes("陈敏")) return "#3f6270";
   const idx = Math.abs(Number(userId || 0)) % AVATAR_PALETTE.length;
   return AVATAR_PALETTE[idx];
 }

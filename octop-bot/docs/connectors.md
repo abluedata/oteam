@@ -34,38 +34,14 @@ are updating `catalog.json` in the same change.
 
 | Kind | Name | 名称 | Category | Auth | MCP mode |
 |------|------|------|----------|------|----------|
-| `tencent-docs` | Tencent Docs | 腾讯文档 | office | personal_token | remote |
-| `tencent-ima` | Tencent IMA | 腾讯 IMA | knowledge | api_key | gateway |
-| `tencent-meeting` | Tencent Meeting | 腾讯会议 | office | personal_token | remote |
-| `tencent-news` | Tencent News | 腾讯新闻 | media | api_key | gateway |
-| `wechat-reading` | Weixin Reading | 微信读书 | media | api_key | gateway |
-| `tencent-lexiang` | Tencent Lexiang | 腾讯乐享 | office | api_key | remote |
-| `tencent-weiyun` | Tencent Weiyun | 腾讯微云 | office | personal_token | remote |
-| `qq-mail` | Personal Mail | 个人邮箱 | productivity | imap_app_password | gateway |
-| `qq-music` | QQ Music | QQ 音乐 | media | api_key | gateway |
-| `fliggy` | Fliggy | 飞猪 | travel | api_key | gateway |
-| `baidu-map` | Baidu Maps | 百度地图 | travel | api_key | gateway |
-| `ctrip-wendao` | Trip.com Wendao | 携程问道 | travel | api_key | gateway |
-| `meituan-travel` | Meituan Travel | 美团旅游助手 | travel | api_key | gateway |
-| `didi` | DiDi | 滴滴 | travel | api_key | remote |
-| `yuandian` | Yuandian | 元典 | professional | api_key | gateway |
-| `qcc` | Qichacha | 企查查 | professional | oauth2 | internal |
-| `tencent-ardot` | Tencent Ardot | 腾讯设计 Ardot | office | oauth2 | remote |
-| `youdao-note` | Youdao Note | 有道云笔记 | knowledge | personal_token | remote |
 | `notion` | Notion | Notion | knowledge | oauth2 | remote |
-| `openalex` | OpenAlex | OpenAlex | knowledge | oauth2 | remote |
-| `dida365` | TickTick | 滴答清单 | productivity | oauth2 | remote |
 | `feishu-cli` | Feishu CLI | 飞书 CLI | office | api_key | gateway |
 | `wecom-cli` | WeCom CLI | 企业微信 CLI | office | api_key | gateway |
 | `dingtalk-cli` | DingTalk CLI | 钉钉 CLI | office | custom_fields | gateway |
 | `agently-cli` | Agent Mail | Agent Mail | office | custom_fields | gateway |
 | `obsidian-cli` | Obsidian | Obsidian | knowledge | custom_fields | gateway |
-| `yuque-mcp` | Yuque (official MCP) | 语雀（官方 MCP） | knowledge | personal_token | stdio |
-| `ragflow` | ragflow | ragflow | knowledge | custom_fields | gateway |
 | `weknora` | WeKnora | WeKnora | knowledge | custom_fields | gateway |
-| `dify` | Dify | Dify | self_hosted | custom_fields | remote |
 | `github` | GitHub | GitHub | professional | personal_token | remote |
-| `gitea` | Gitea | Gitea | professional | custom_fields | gateway |
 
 ## MCP modes / MCP 模式
 
@@ -95,5 +71,3 @@ Optional: `quick_auth_url`, `login_url`, `guide_url`, `manual_url`, `auth_hint`,
 ## Deep dives / 深入说明
 
 - [Agent Mail CLI](connectors-agently-mail.md)
-- [Qichacha / 企查查](connectors-qcc.md)
-- [RAGFlow](connectors-ragflow.md)

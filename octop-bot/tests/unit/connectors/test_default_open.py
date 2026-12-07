@@ -21,32 +21,17 @@ def test_read_default_open_true():
 
 
 def test_build_instance_config_json_omits_when_false():
-    assert build_instance_config_json(kind="tencent-docs", default_open=False) is None
-    assert (
-        build_instance_config_json(
-            kind="qq-mail",
-            default_open=False,
-            email="a@qq.com",
-        )
-        == '{"email": "a@qq.com"}'
-    )
+    assert build_instance_config_json(kind="github", default_open=False) is None
 
 
 def test_build_instance_config_json_includes_when_true():
-    raw = build_instance_config_json(kind="tencent-docs", default_open=True)
+    raw = build_instance_config_json(kind="github", default_open=True)
     assert raw == '{"default_open": true}'
-    raw_mail = build_instance_config_json(
-        kind="qq-mail",
-        default_open=True,
-        email="a@qq.com",
-    )
-    assert '"default_open": true' in raw_mail
-    assert '"email": "a@qq.com"' in raw_mail
 
 
 def test_build_instance_config_json_includes_description():
     raw = build_instance_config_json(
-        kind="tencent-docs",
+        kind="github",
         description="团队文档连接",
     )
     assert raw == '{"description": "团队文档连接"}'

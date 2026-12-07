@@ -207,11 +207,11 @@ async def test_prepare_chat_mcp_attaches_gateway_tools_without_reload() -> None:
     from octop.infra.connectors.builder import mcp_server_name
 
     instance_id = "01TESTGATEWAYINSTANCE0001"
-    server = mcp_server_name("qq-mail", instance_id)
+    server = mcp_server_name("weknora", instance_id)
 
     inst = MagicMock()
     inst.instance_id = instance_id
-    inst.kind = "qq-mail"
+    inst.kind = "weknora"
     inst.status = "active"
     inst.mcp_server_name = server
 
@@ -231,7 +231,7 @@ async def test_prepare_chat_mcp_attaches_gateway_tools_without_reload() -> None:
     mgr._repos.connector_repo.list_visible.return_value = [inst]
     mgr._connector_svc = MagicMock()
     mgr._connector_svc.custom_harness_configs.return_value = {}
-    mgr._connector_svc.decrypt.return_value = {"email": "a@qq.com", "password": "code"}
+    mgr._connector_svc.decrypt.return_value = {"base_url": "http://127.0.0.1:8080/api/v1"}
     mgr._connector_svc.ensure_fresh_credentials = AsyncMock(return_value={})
     mgr.get_agent = MagicMock(return_value=agent)
     mgr.get_row = MagicMock(return_value=MagicMock())
@@ -247,7 +247,7 @@ async def test_prepare_chat_mcp_attaches_gateway_tools_without_reload() -> None:
     assert agent.inject_mcp_tools.call_count == 1
     assert all(name.startswith(f"{server}_") for name in agent._mcp_tool_name_set)
     assert server in agent.config.mcp_server_configs
-    mgr._connector_svc.ensure_fresh_credentials.assert_awaited_once_with(instance_id, "qq-mail")
+    mgr._connector_svc.ensure_fresh_credentials.assert_awaited_once_with(instance_id, "weknora")
 
 
 def test_wrap_tools_for_shared_use() -> None:

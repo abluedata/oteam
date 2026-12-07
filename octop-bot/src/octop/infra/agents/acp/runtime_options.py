@@ -28,6 +28,10 @@ from octop.infra.agents.settings.antigravity_launch import (
     apply_antigravity_launch_env,
     is_antigravity_command,
 )
+from octop.infra.agents.settings.codex_launch import (
+    apply_codex_launch_env,
+    is_codex_acp_command,
+)
 from octop.infra.gateway.media.attachment_hints import (
     is_workspace_image_ref,
     workspace_path_from_image_ref,
@@ -74,6 +78,24 @@ def acp_turn_options_scope(*, model: str = "", thought_level: str = "") -> Itera
         _CURRENT_OPTIONS.reset(token)
 
 
+def _resolve_thought_level_config_id(session: Any | None) -> str:
+    if session is None:
+        return ""
+    options = getattr(session, "config_options", None) or getattr(session, "configOptions", None)
+    if not isinstance(options, list):
+        return ""
+    for opt in options:
+        opt_id = opt.get("id") if isinstance(opt, dict) else getattr(opt, "id", None)
+        category = opt.get("category") if isinstance(opt, dict) else getattr(opt, "category", None)
+        if (
+            (category == "thought_level" or opt_id == "thought_level")
+            and isinstance(opt_id, str)
+            and opt_id.strip()
+        ):
+            return opt_id.strip()
+    return ""
+
+
 async def apply_acp_session_options(
     conn: Any,
     session_id: str,
@@ -81,6 +103,7 @@ async def apply_acp_session_options(
     model: str = "",
     thought_level: str = "",
     conversation: Any | None = None,
+    session: Any | None = None,
 ) -> None:
     """Apply requested ``model`` and ``thought_level`` config options to an ACP session."""
     setter = getattr(conn, "set_config_option", None)
@@ -115,22 +138,58 @@ async def apply_acp_session_options(
             getattr(conversation, "_octop_applied_thought_level", None) if conversation else None
         )
         if applied_thought != clean_thought:
-            try:
-                await setter(
-                    config_id="thought_level",
-                    session_id=session_id,
-                    value=clean_thought,
+            discovered_id = _resolve_thought_level_config_id(session)
+            cached_id = (
+                str(getattr(conversation, "_octop_thought_level_config_id", "") or "").strip()
+                if conversation is not None
+                else ""
+            )
+            runner_hint = (
+                str(
+                    getattr(conversation, "runner", "")
+                    or getattr(conversation, "runner_name", "")
+                    or ""
                 )
-            except Exception:
-                logger.warning(
-                    "ACP set_config_option(thought_level=%s) failed for session %s",
-                    clean_thought,
-                    session_id,
-                    exc_info=True,
-                )
+                .strip()
+                .lower()
+                if conversation is not None
+                else ""
+            )
+            if discovered_id:
+                candidates: tuple[str, ...] = (discovered_id,)
+            elif cached_id:
+                candidates = (cached_id,)
+            elif runner_hint == "codex":
+                candidates = ("reasoning_effort", "thought_level")
             else:
+                candidates = ("thought_level", "reasoning_effort")
+
+            last_exc: Exception | None = None
+            applied_cfg_id = ""
+            for cfg_id in candidates:
+                try:
+                    await setter(
+                        config_id=cfg_id,
+                        session_id=session_id,
+                        value=clean_thought,
+                    )
+                except Exception as exc:
+                    last_exc = exc
+                    continue
+                else:
+                    applied_cfg_id = cfg_id
+                    break
+            if applied_cfg_id:
                 if conversation is not None:
                     conversation._octop_applied_thought_level = clean_thought
+                    conversation._octop_thought_level_config_id = applied_cfg_id
+            else:
+                logger.warning(
+                    "ACP set_config_option(thought_level=%s) failed for session %s: %s",
+                    clean_thought,
+                    session_id,
+                    last_exc,
+                )
 
 
 def _supports_resume_session(capabilities: Any) -> bool:
@@ -403,6 +462,8 @@ def install_acp_runtime_options() -> None:
                 effective_cwd = str(empty_cwd)
             if isinstance(effective_env, dict):
                 effective_env = apply_antigravity_launch_env(effective_env)
+        elif is_codex_acp_command(command, args) and isinstance(effective_env, dict):
+            effective_env = apply_codex_launch_env(effective_env)
         return original_spawn(
             client,
             command,

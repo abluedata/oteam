@@ -27,6 +27,24 @@ import {
 import { HumanAvatar } from "./TaskBoardView";
 import styles from "../AiTeamWorkspace.module.less";
 
+export interface LiveToolActivityItem {
+  id: string;
+  stage: string;
+  roleName?: string;
+  title: string;
+  status: "running" | "completed" | "failed";
+  ts: number;
+}
+
+export interface LiveExecutionActivity {
+  runner?: string;
+  stage?: string;
+  roleName?: string;
+  thinking?: string;
+  tools: LiveToolActivityItem[];
+  totalToolEvents: number;
+}
+
 export interface DeliverableRightPanelProps {
   currentUserId: number;
   currentUserDisplayName: string;
@@ -46,6 +64,7 @@ export interface DeliverableRightPanelProps {
   pausingTask?: boolean;
   resumingTask?: boolean;
   streamingDraft?: string;
+  liveActivity?: LiveExecutionActivity | null;
   countdownLeft: number;
   groupCitations: AiTeamGroupCitation[];
   staleReqSet: Set<string>;
@@ -95,6 +114,7 @@ export function DeliverableRightPanel({
   pausingTask = false,
   resumingTask = false,
   streamingDraft = "",
+  liveActivity = null,
   countdownLeft,
   groupCitations,
   staleReqSet,
@@ -342,7 +362,12 @@ export function DeliverableRightPanel({
                     ? "active"
                     : "pending";
                 return (
-                  <div key={r.agent_id} className={styles.execStageRow}>
+                  <div
+                    key={r.agent_id}
+                    className={`${styles.execStageRow} ${
+                      st === "active" ? styles.execStageRowActive : ""
+                    }`}
+                  >
                     <span>
                       {idx + 1}. <strong>{r.name}</strong>
                     </span>
@@ -355,18 +380,88 @@ export function DeliverableRightPanel({
                           : ""
                       }`}
                     >
-                      {st === "done"
-                        ? "已完成 ✓"
-                        : st === "active"
-                        ? stage === "checking"
-                          ? "核对中…"
-                          : "写作中…"
-                        : "等待中"}
+                      {st === "done" ? (
+                        <>
+                          <span className={styles.pipeCheck}>✓</span>
+                          <span>已完成</span>
+                        </>
+                      ) : st === "active" ? (
+                        stage === "checking" ? (
+                          "核对中…"
+                        ) : (
+                          "写作中…"
+                        )
+                      ) : (
+                        "等待中"
+                      )}
                     </span>
                   </div>
                 );
               })}
             </div>
+
+            {liveActivity &&
+              (liveActivity.runner ||
+                liveActivity.thinking ||
+                liveActivity.tools.length > 0) && (
+                <div
+                  className={styles.liveActivityCard}
+                  role="status"
+                  aria-label="实时执行动态"
+                >
+                  <div className={styles.liveActivityHeader}>
+                    <span>
+                      {liveActivity.roleName || "AI 引擎"}
+                      {liveActivity.runner
+                        ? ` · ${liveActivity.runner}`
+                        : ""}
+                    </span>
+                    <span className={styles.liveActivityCount}>
+                      {liveActivity.totalToolEvents > 0
+                        ? `已调用 ${liveActivity.totalToolEvents} 步工具`
+                        : "正在分析任务…"}
+                    </span>
+                  </div>
+                  {liveActivity.thinking && (
+                    <div className={styles.liveThinkingLine}>
+                      {liveActivity.thinking}
+                    </div>
+                  )}
+                  {liveActivity.tools.length > 0 && (
+                    <div className={styles.liveToolList}>
+                      {liveActivity.tools.slice(-6).map((item) => (
+                        <div key={item.id} className={styles.liveToolRow}>
+                          <span
+                            className={
+                              item.status === "completed"
+                                ? styles.liveToolDotDone
+                                : item.status === "failed"
+                                ? styles.liveToolDotFailed
+                                : styles.liveToolDotRunning
+                            }
+                          />
+                          <span className={styles.liveToolTitle}>
+                            {item.title}
+                          </span>
+                          <span
+                            className={`${styles.liveToolStatus} ${
+                              item.status === "failed"
+                                ? styles.liveToolStatusFailed
+                                : ""
+                            }`}
+                          >
+                            {item.status === "completed"
+                              ? "完成"
+                              : item.status === "failed"
+                              ? "失败"
+                              : "进行中"}
+                          </span>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                </div>
+              )}
 
             <div className={styles.streamingDraftCard}>
               {streamingDraft ? (
@@ -378,7 +473,14 @@ export function DeliverableRightPanel({
                 />
               ) : (
                 <span style={{ color: "var(--text-muted)" }}>
-                  正在整理要求并生成内容…
+                  {liveActivity &&
+                  (liveActivity.tools.length > 0 || liveActivity.thinking)
+                    ? stage === "planning"
+                      ? "正在结合目录代码生成规划大纲…"
+                      : stage === "checking"
+                      ? "正在核对交付内容与代码细节…"
+                      : "正在结合项目代码起草交付正文…"
+                    : "正在整理要求并生成内容…"}
                 </span>
               )}
               <span className={styles.caret} />
@@ -477,9 +579,12 @@ export function DeliverableRightPanel({
                             <span
                               className={`${styles.pipeStep} ${styles.pipeDone}`}
                             >
-                              {stage === "exec_stopped"
-                                ? "已完成 · 可撤回"
-                                : "已完成 ✓"}
+                              <span className={styles.pipeCheck}>✓</span>
+                              <span>
+                                {stage === "exec_stopped"
+                                  ? "已完成 · 可撤回"
+                                  : "已完成"}
+                              </span>
                             </span>
                           ) : (
                             <span

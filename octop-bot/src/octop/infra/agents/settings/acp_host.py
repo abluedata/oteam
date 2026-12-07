@@ -251,6 +251,7 @@ def _host_env(extra: dict[str, str] | None) -> dict[str, str]:
     home = Path.home()
     candidates = (
         home / ".local" / "bin",
+        home / ".npm-global" / "bin",
         home / ".opencode" / "bin",
         home / ".claude" / "bin",
         home / ".codebuddy" / "bin",
@@ -461,6 +462,10 @@ async def _handshake(command: str, args: list[str], env: dict[str, str]) -> tupl
         apply_antigravity_launch_env,
         is_antigravity_command,
     )
+    from octop.infra.agents.settings.codex_launch import (  # noqa: PLC0415
+        apply_codex_launch_env,
+        is_codex_acp_command,
+    )
 
     timeout = (
         _NPX_PROBE_TIMEOUT_SEC
@@ -475,6 +480,8 @@ async def _handshake(command: str, args: list[str], env: dict[str, str]) -> tupl
         launch_cwd = str(empty_cwd)
         args = apply_antigravity_launch_args(args, process_per_session=False)
         launch_env = apply_antigravity_launch_env(env)
+    elif is_codex_acp_command(command, args):
+        launch_env = apply_codex_launch_env(env)
     try:
         async with asyncio.timeout(timeout):
             async with spawn_agent_process(
@@ -510,8 +517,14 @@ async def _ask(command: str, args: list[str], env: dict[str, str]) -> tuple[bool
     from acp import PROTOCOL_VERSION, spawn_agent_process
     from acp.schema import ClientCapabilities, Implementation, TextContentBlock
 
+    from octop.infra.agents.settings.codex_launch import (  # noqa: PLC0415
+        apply_codex_launch_env,
+        is_codex_acp_command,
+    )
+
     client = _ProbeClient()
     command, args = host_runner_argv(command, args, env)
+    launch_env = apply_codex_launch_env(env) if is_codex_acp_command(command, args) else env
     try:
         async with asyncio.timeout(_ASK_TIMEOUT_SEC):
             async with spawn_agent_process(
@@ -519,7 +532,7 @@ async def _ask(command: str, args: list[str], env: dict[str, str]) -> tuple[bool
                 command,
                 *args,
                 cwd=str(Path.home()),
-                env=env,
+                env=launch_env,
             ) as (conn, process):
                 try:
                     initialized = await conn.initialize(

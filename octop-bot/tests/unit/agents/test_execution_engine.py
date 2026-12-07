@@ -579,3 +579,85 @@ async def test_acp_runtime_options_apply_and_deduplicate() -> None:
         conn, "sess-1", model="gemini-4-hydrogen", thought_level="medium", conversation=conv
     )
     assert calls[-1] == ("sess-1", "thought_level", "medium")
+
+
+def test_codex_launch_binds_host_codex_path(monkeypatch: pytest.MonkeyPatch) -> None:
+    from octop.infra.agents.settings import codex_launch
+    from octop.infra.agents.settings.acp import runtime_acp_config
+
+    assert codex_launch.is_codex_acp_command("npx", ["-y", "@agentclientprotocol/codex-acp"])
+    assert codex_launch.is_codex_acp_command("codex-acp", [])
+    assert not codex_launch.is_codex_acp_command("agy", ["acp"])
+
+    monkeypatch.setattr(
+        codex_launch.shutil,
+        "which",
+        lambda name, path=None: "/opt/bin/codex" if name == "codex" else None,
+    )
+    cfg = ee.external_runner_config_for("codex")
+    assert cfg.env.get("CODEX_PATH") == "/opt/bin/codex"
+
+    acp_cfg = runtime_acp_config(
+        {
+            "codex": {
+                "enabled": True,
+                "command": "npx",
+                "args": ["-y", "@agentclientprotocol/codex-acp"],
+                "env": {},
+            }
+        }
+    )
+    assert acp_cfg.runners["codex"].env.get("CODEX_PATH") == "/opt/bin/codex"
+
+    # Explicit CODEX_PATH override is preserved.
+    preserved = codex_launch.apply_codex_launch_env({"CODEX_PATH": "/custom/codex"})
+    assert preserved["CODEX_PATH"] == "/custom/codex"
+
+
+@pytest.mark.asyncio
+async def test_acp_runtime_options_supports_codex_reasoning_effort_config_id() -> None:
+    from octop.infra.agents.acp.runtime_options import apply_acp_session_options
+
+    calls: list[tuple[str, str, str]] = []
+
+    class _CodexFakeConn:
+        async def set_config_option(self, *, config_id: str, session_id: str, value: str) -> None:
+            calls.append((session_id, config_id, value))
+            if config_id != "reasoning_effort":
+                raise RuntimeError("Invalid params")
+
+    conv = SimpleNamespace()
+    conn = _CodexFakeConn()
+    await apply_acp_session_options(conn, "sess-c", thought_level="low", conversation=conv)
+    assert calls == [("sess-c", "thought_level", "low"), ("sess-c", "reasoning_effort", "low")]
+    assert conv._octop_thought_level_config_id == "reasoning_effort"
+
+    # Subsequent changes reuse the cached reasoning_effort id directly.
+    await apply_acp_session_options(conn, "sess-c", thought_level="high", conversation=conv)
+    assert calls[-1] == ("sess-c", "reasoning_effort", "high")
+
+    # Passing a session with config_options selects reasoning_effort immediately without fallback.
+    calls.clear()
+    session = SimpleNamespace(
+        config_options=[
+            {"id": "reasoning_effort", "category": "thought_level", "current_value": "xhigh"}
+        ]
+    )
+    await apply_acp_session_options(conn, "sess-c2", thought_level="medium", session=session)
+    assert calls == [("sess-c2", "reasoning_effort", "medium")]
+
+    catalog = ee._extract_session_catalog(
+        SimpleNamespace(
+            config_options=[
+                {
+                    "id": "reasoning_effort",
+                    "category": "thought_level",
+                    "current_value": "xhigh",
+                    "options": [{"value": "low", "name": "Low"}, {"value": "xhigh", "name": "Xhigh"}],
+                }
+            ]
+        )
+    )
+    assert catalog["thought_level_config_id"] == "reasoning_effort"
+    assert catalog["default_thought_level"] == "xhigh"
+

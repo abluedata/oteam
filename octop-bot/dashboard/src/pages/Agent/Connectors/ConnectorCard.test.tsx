@@ -42,20 +42,20 @@ describe("<ConnectorCard />", () => {
     expect(title.className).toContain("typography-ellipsis");
   });
 
-  it("renders the OpenAlex catalog logo instead of the generic MCP fallback", () => {
+  it("renders the Notion catalog logo instead of the generic MCP fallback", () => {
     const { container } = render(
       <ConnectorCard
         entry={makeEntry({
-          kind: "openalex",
-          name: "OpenAlex",
-          icon: "openalex",
+          kind: "notion",
+          name: "Notion",
+          icon: "notion",
         })}
         onConfigure={() => undefined}
       />,
     );
 
     expect(container.querySelector("img")?.getAttribute("src")).toContain(
-      "openalex.svg",
+      "notion.png",
     );
   });
 });

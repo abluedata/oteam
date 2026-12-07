@@ -305,3 +305,30 @@ def test_seal_credential_refuses_plaintext_fallback(monkeypatch: pytest.MonkeyPa
     )
     with pytest.raises(ValueError, match="加密"):
         common_mod.seal_setting_secret(SimpleNamespace(), "secret-token", strict=True)  # type: ignore[arg-type]
+
+
+def test_scan_directory_snapshot_bfs_covers_nested_java_and_subproject_manifests(
+    tmp_path: pathlib.Path,
+) -> None:
+    from octop.infra.bot_groups.ai_team_domain.code_sources import _scan_directory_snapshot
+
+    # Create a large sibling frontend folder plus a nested Java subproject
+    web_src = tmp_path / "app-web" / "src"
+    web_src.mkdir(parents=True)
+    (tmp_path / "app-web" / "package.json").write_text('{"name":"app-web"}', encoding="utf-8")
+    for idx in range(30):
+        (web_src / f"view_{idx:02d}.vue").write_text("<template/>", encoding="utf-8")
+
+    java_pkg = tmp_path / "app-service" / "boot-plus" / "src" / "main"
+    java_pkg.mkdir(parents=True)
+    (tmp_path / "app-service" / "boot-plus" / "pom.xml").write_text(
+        "<project><artifactId>boot-plus</artifactId></project>", encoding="utf-8"
+    )
+    (java_pkg / "App.java").write_text("class App {}", encoding="utf-8")
+
+    snap = _scan_directory_snapshot(tmp_path)
+    entries = snap["entries"]
+    manifest_files = [m["file"] for m in snap["manifests"]]
+    assert "app-service/boot-plus/src/main/" in entries
+    assert "app-service/boot-plus/pom.xml" in manifest_files
+    assert "app-web/package.json" in manifest_files

@@ -107,6 +107,18 @@ describe("AvatarDropdown personal settings", () => {
     expect(screen.getByTestId("avatar-picker")).toBeInTheDocument();
   });
 
+  it("does not render the projectUrl link in the dropdown menu", async () => {
+    const view = userEvent.setup();
+    render(<AvatarDropdown user={user} placement="sidebar" />);
+
+    await view.click(screen.getByRole("button", { name: /Ada/ }));
+
+    expect(screen.queryByText("account.projectUrl")).not.toBeInTheDocument();
+    expect(
+      screen.getByRole("button", { name: "account.settings" }),
+    ).toBeInTheDocument();
+  });
+
   it("opens account security with the password form in one drawer", async () => {
     const view = userEvent.setup();
     render(<AvatarDropdown user={user} placement="sidebar" />);

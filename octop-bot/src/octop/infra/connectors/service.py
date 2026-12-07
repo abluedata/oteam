@@ -10,7 +10,6 @@ from typing import Any
 from weakref import WeakKeyDictionary
 
 from octop.config import OctopConfig
-from octop.infra.connectors import qcc
 from octop.infra.connectors.auth_status import (
     AUTH_EXPIRED,
     AUTH_OK,
@@ -62,7 +61,6 @@ logger = logging.getLogger(__name__)
 _OAUTH_REFRESH_SKEW_SEC = 120
 
 # Shared only within one process and application repository.
-_QCC_LOCKS: WeakKeyDictionary[ConnectorRepo, dict[str, asyncio.Lock]] = WeakKeyDictionary()
 _AGENTLY_LOCKS: WeakKeyDictionary[ConnectorRepo, dict[str, asyncio.Lock]] = WeakKeyDictionary()
 
 
@@ -156,8 +154,6 @@ class ConnectorService:
         instance_id: str,
         kind: str,
     ) -> dict[str, Any]:
-        if kind == "qcc":
-            return await self._fresh_qcc(instance_id)
         creds = self.decrypt(instance_id)
         entry = get_catalog_entry(kind)
         if entry is None or entry.auth_kind != "oauth2":
@@ -179,116 +175,6 @@ class ConnectorService:
         creds.update(refreshed)
         self.encrypt_and_store(instance_id=instance_id, payload=creds)
         return creds
-
-    def _qcc_lock(self, instance_id: str) -> asyncio.Lock:
-        locks = _QCC_LOCKS.setdefault(self._repo, {})
-        return locks.setdefault(instance_id, asyncio.Lock())
-
-    async def _fresh_qcc(
-        self, instance_id: str, *, rejected_token: str | None = None
-    ) -> dict[str, Any]:
-        async with self._qcc_lock(instance_id):
-            row = self._repo.get(instance_id)
-            if row is None or row.kind != "qcc" or row.status != "active":
-                return {}
-            creds = self.decrypt(instance_id)
-            if not qcc.is_oauth_grant(creds):
-                return creds
-            token = qcc.bearer_token(creds)
-            # Another request may already have rotated the token rejected by a 401.
-            force = rejected_token is not None and rejected_token == token
-            expires = int(creds.get("expires_at") or 0)
-            if not force and expires > int(time.time()) + _OAUTH_REFRESH_SKEW_SEC:
-                return creds
-            if not creds.get("refresh_token"):
-                if force or (expires and expires <= int(time.time())):
-                    raise ValueError("QCC authorization expired; please authorize again")
-                return creds
-            if not creds.get("oauth_client_id"):
-                raise ValueError("QCC client registration missing; please authorize again")
-            refreshed = await refresh_oauth_credentials(
-                kind="qcc", creds=creds, settings_repo=self._settings_repo
-            )
-            creds.update(refreshed)
-            self.encrypt_and_store(instance_id=instance_id, payload=creds)
-            return creds
-
-    async def _qcc_request(
-        self, instance_id: str, resource: str, method: str, params: dict[str, Any]
-    ) -> dict[str, Any]:
-        creds = await self._fresh_qcc(instance_id)
-        token = qcc.bearer_token(creds)
-        if not token:
-            raise ValueError("QCC connector is disconnected")
-        try:
-            return await qcc.request_resource(resource, token, method, params)
-        except Exception as exc:
-            if not qcc.is_oauth_grant(creds) or not qcc.unauthorized(exc):
-                raise
-        creds = await self._fresh_qcc(instance_id, rejected_token=token)
-        token = qcc.bearer_token(creds)
-        if not token:
-            raise ValueError("QCC connector is disconnected")
-        return await qcc.request_resource(resource, token, method, params)
-
-    async def handle_qcc_request(self, instance_id: str, body: dict[str, Any]) -> dict[str, Any]:
-        from octop.infra.connectors.gateway.protocol import handle_mcp_request
-
-        method = body.get("method")
-        if method not in ("tools/list", "tools/call"):
-            return handle_mcp_request(kind="qcc", creds={}, body=body)
-        try:
-            if method == "tools/list":
-                listed = await asyncio.gather(
-                    *[
-                        self._qcc_request(instance_id, resource, "tools/list", {})
-                        for resource in qcc.RESOURCES
-                    ],
-                    return_exceptions=True,
-                )
-                tools: list[dict[str, Any]] = []
-                for resource, item in zip(qcc.RESOURCES, listed, strict=True):
-                    if isinstance(item, BaseException):
-                        continue
-                    tools.extend(qcc.namespace_tools(resource, item))
-                if not tools:
-                    raise ValueError("QCC MCP request failed; check connection or authorize again")
-                result: dict[str, Any] = {"tools": tools}
-            else:
-                params = dict(body.get("params") or {})
-                resource, sep, name = str(params.get("name") or "").partition("__")
-                if not sep or resource not in qcc.RESOURCES or not name:
-                    raise ValueError("Unknown QCC tool")
-                result = await self._qcc_request(
-                    instance_id, resource, "tools/call", {**params, "name": name}
-                )
-            return {"jsonrpc": "2.0", "id": body.get("id"), "result": result}
-        except Exception:
-            # Upstream exceptions may include credential-bearing request details.
-            return {
-                "jsonrpc": "2.0",
-                "id": body.get("id"),
-                "error": {
-                    "code": -32603,
-                    "message": "QCC MCP request failed; check connection or authorize again",
-                },
-            }
-
-    async def disconnect_qcc(self, instance_id: str) -> None:
-        async with self._qcc_lock(instance_id):
-            row = self._repo.get(instance_id)
-            if row is None:
-                return
-            if row.kind != "qcc":
-                raise ValueError("Not a QCC connector")
-            try:
-                creds = self.decrypt(instance_id)
-                if qcc.is_oauth_grant(creds):
-                    await qcc.revoke(creds)
-            except Exception as exc:
-                # Keep the encrypted grant so the user can retry remote revocation.
-                raise ValueError("QCC revocation failed; retry disconnect") from exc
-            self._repo.delete(instance_id)
 
     def reserved_builtin_mcp_names(self, user_id: int) -> set[str]:
         names: set[str] = set()

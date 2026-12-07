@@ -126,7 +126,7 @@ async def test_install_published_expert_does_not_copy_source_composer_defaults(
         "/api/connector-instances",
         headers=owner_auth,
         json={
-            "kind": "tencent-docs",
+            "kind": "github",
             "display_name": "Publisher docs",
             "credentials": {"token": "owner-token"},
         },
@@ -179,7 +179,7 @@ async def test_install_published_expert_does_not_copy_source_composer_defaults(
         "/api/connector-instances",
         headers=peer_auth,
         json={
-            "kind": "tencent-docs",
+            "kind": "github",
             "display_name": "Installer docs",
             "credentials": {"token": "peer-token"},
         },

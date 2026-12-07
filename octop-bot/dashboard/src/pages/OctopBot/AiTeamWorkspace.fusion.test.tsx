@@ -2200,4 +2200,102 @@ describe("AiTeamWorkspace intelligent organization flows & execution guardrails"
     expect(saved.stepIdx).toBe(0);
     view.unmount();
   });
+
+  it("renders live external engine tool progress, thinking snippet, and planning stage_delta without redundant refreshes", async () => {
+    const planningTask = buildTaskSummary({
+      group_id: "g_live",
+      name: "Java 接口排查",
+      pipeline_stage: "planning",
+      current_version: 0,
+    });
+    vi.spyOn(aiTeamApi, "overview").mockResolvedValue(
+      buildOverview({
+        tasks: [planningTask],
+        group: planningTask,
+        deliverable_versions: [],
+      }),
+    );
+    const detailSpy = vi.spyOn(aiTeamApi, "taskDetail").mockResolvedValue({
+      group: planningTask,
+      group_messages: [],
+      group_citations: [],
+      stale_requirement_ids: [],
+      deliverable_versions: [],
+      team_experiences: [],
+    });
+    let capturedOnEvent:
+      | ((evt: Record<string, unknown>) => void)
+      | undefined;
+    vi.spyOn(aiTeamApi, "subscribeTaskEvents").mockImplementation(
+      (_gid, cbs) => {
+        capturedOnEvent = cbs.onEvent as (evt: Record<string, unknown>) => void;
+        return () => undefined;
+      },
+    );
+
+    const view = renderWorkspace({ activeNav: "tasks", urlGroupId: "g_live" });
+    await waitFor(() =>
+      expect(screen.getByText(/AI 团队正在协同起草/)).toBeInTheDocument(),
+    );
+    detailSpy.mockClear();
+
+    capturedOnEvent?.({
+      type: "engine_started",
+      group_id: "g_live",
+      runner: "antigravity",
+      stage: "planning",
+      role_name: "Chief",
+    });
+    capturedOnEvent?.({
+      type: "thinking_progress",
+      group_id: "g_live",
+      stage: "planning",
+      role_name: "Chief",
+      text: "正在定位 yuncheng-boot-plus 后端 Controller 入口",
+    });
+    capturedOnEvent?.({
+      type: "tool_progress",
+      group_id: "g_live",
+      stage: "planning",
+      role_name: "Chief",
+      call_id: "c1",
+      title: "read_file: yuncheng-boot-plus/pom.xml",
+      status: "running",
+    });
+
+    const liveBox = await screen.findByRole("status", {
+      name: "实时执行动态",
+    });
+    expect(within(liveBox).getByText(/Chief · antigravity/)).toBeInTheDocument();
+    expect(
+      within(liveBox).getByText(/正在定位 yuncheng-boot-plus 后端 Controller 入口/),
+    ).toBeInTheDocument();
+    expect(
+      within(liveBox).getByText("read_file: yuncheng-boot-plus/pom.xml"),
+    ).toBeInTheDocument();
+    expect(within(liveBox).getByText("进行中")).toBeInTheDocument();
+
+    capturedOnEvent?.({
+      type: "tool_finished",
+      group_id: "g_live",
+      stage: "planning",
+      role_name: "Chief",
+      call_id: "c1",
+      title: "read_file: yuncheng-boot-plus/pom.xml",
+      status: "completed",
+    });
+    expect(await within(liveBox).findByText("完成")).toBeInTheDocument();
+
+    capturedOnEvent?.({
+      type: "stage_delta",
+      group_id: "g_live",
+      stage: "planning",
+      delta: "## 规划大纲\n1. 后端模块入口",
+    });
+    expect(await screen.findByText("规划大纲")).toBeInTheDocument();
+    // High-frequency live activity events must NOT trigger redundant taskDetail fetches
+    expect(detailSpy).not.toHaveBeenCalled();
+
+    view.unmount();
+  });
 });

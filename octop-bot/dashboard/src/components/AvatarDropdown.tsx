@@ -27,7 +27,6 @@ import {
   Settings,
   Palette,
   CircleHelp,
-  Github,
   RefreshCw,
   KeyRound,
   ShieldCheck,
@@ -65,7 +64,6 @@ import styles from "./AvatarDropdown.module.less";
 
 const AccountSecurityDrawer = lazy(() => import("./AccountSecurityDrawer"));
 
-const GITHUB_URL = "https://github.com/TencentCloud/Octop";
 const HELP_FEEDBACK_URL = "https://octop.cloud";
 const APP_OAUTH_KINDS = new Set(["feishu", "dingtalk", "wecom"]);
 
@@ -368,17 +366,6 @@ export default function AvatarDropdown({
           <span>{t("account.onboarding")}</span>
         </button>
       ) : null}
-
-      <a
-        className={styles.menuItem}
-        href={GITHUB_URL}
-        target="_blank"
-        rel="noopener noreferrer"
-        onClick={() => setMenuOpen(false)}
-      >
-        <Github size={16} strokeWidth={1.8} />
-        <span>{t("account.projectUrl")}</span>
-      </a>
 
       {onCustomizeNav ? (
         <button

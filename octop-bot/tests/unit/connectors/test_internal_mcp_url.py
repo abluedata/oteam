@@ -16,13 +16,13 @@ from octop.infra.connectors.builder import (
 from octop.infra.connectors.catalog import get_catalog_entry
 
 
-def _qcc_spec(config: OctopConfig) -> dict[str, object]:
-    entry = get_catalog_entry("qcc")
+def _gateway_spec(config: OctopConfig) -> dict[str, object]:
+    entry = get_catalog_entry("weknora")
     assert entry is not None
     return build_http_mcp_spec(
         entry=entry,
-        instance_id="qcc-test",
-        creds={"access_token": "tok", "internal_token": "local-gateway-token"},
+        instance_id="weknora-test",
+        creds={"base_url": "http://127.0.0.1:8080/api/v1", "internal_token": "local-gateway-token"},
         config=config,
     )
 
@@ -30,12 +30,12 @@ def _qcc_spec(config: OctopConfig) -> dict[str, object]:
 def test_internal_mcp_url_uses_http_when_tls_is_off() -> None:
     url = internal_mcp_url(
         config=OctopConfig(),
-        gateway_kind="qcc",
-        instance_id="qcc-test",
+        gateway_kind="weknora",
+        instance_id="weknora-test",
         internal_token="tok",
     )
-    assert url.startswith("http://127.0.0.1:8088/api/internal/mcp/qcc/qcc-test?")
-    spec = _qcc_spec(OctopConfig())
+    assert url.startswith("http://127.0.0.1:8088/api/internal/mcp/weknora/weknora-test?")
+    spec = _gateway_spec(OctopConfig())
     assert str(spec["url"]).startswith("http://")
     assert "httpx_client_factory" not in spec
 
@@ -48,12 +48,12 @@ def test_internal_mcp_url_uses_https_when_tls_is_enabled() -> None:
     )
     url = internal_mcp_url(
         config=config,
-        gateway_kind="qcc",
-        instance_id="qcc-test",
+        gateway_kind="weknora",
+        instance_id="weknora-test",
         internal_token="tok",
     )
-    assert url.startswith("https://127.0.0.1:443/api/internal/mcp/qcc/qcc-test?")
-    spec = _qcc_spec(config)
+    assert url.startswith("https://127.0.0.1:443/api/internal/mcp/weknora/weknora-test?")
+    spec = _gateway_spec(config)
     assert str(spec["url"]).startswith("https://127.0.0.1:443/")
     factory = spec["httpx_client_factory"]
     assert callable(factory)
@@ -66,8 +66,8 @@ def test_internal_mcp_url_stays_http_when_tls_enabled_without_certs() -> None:
     config = OctopConfig(tls=TlsConfig(enabled=True))
     url = internal_mcp_url(
         config=config,
-        gateway_kind="qcc",
-        instance_id="qcc-test",
+        gateway_kind="weknora",
+        instance_id="weknora-test",
         internal_token="tok",
     )
     assert url.startswith("http://")
@@ -77,9 +77,9 @@ def test_tls_internal_mcp_spec_is_json_loggable() -> None:
     config = OctopConfig(
         tls=TlsConfig(enabled=True, cert_file="ssl/fullchain.pem", key_file="ssl/privkey.pem"),
     )
-    spec = _qcc_spec(config)
+    spec = _gateway_spec(config)
     assert callable(spec["httpx_client_factory"])
-    payload = json.dumps(_redact_mcp_configs_for_log({"qcc__x": spec}), ensure_ascii=False)
+    payload = json.dumps(_redact_mcp_configs_for_log({"weknora__x": spec}), ensure_ascii=False)
     assert "https://" in payload
     assert "httpx_client_factory" in payload
     assert "<callable" in payload

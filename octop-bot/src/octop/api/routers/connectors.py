@@ -20,7 +20,6 @@ from octop.i18n import tr
 from octop.infra.auth.sso.redirect_after import sanitize_redirect_after
 from octop.infra.connectors.builder import (
     mcp_server_name,
-    normalize_weiyun_mcp_token,
     validate_create_credentials,
 )
 from octop.infra.connectors.catalog import (
@@ -492,12 +491,6 @@ async def _prepare_credentials(
             extra=extra or None,
         )
         cred_payload.update(exchanged)
-    elif entry.kind == "tencent-weiyun" and entry.auth_kind == "personal_token":
-        raw = str(cred_payload.get("token") or cred_payload.get("access_token") or "").strip()
-        token = normalize_weiyun_mcp_token(raw)
-        if not token:
-            raise ValueError("token is required")
-        cred_payload = {"token": token}
     return validate_create_credentials(kind, cred_payload)
 
 
@@ -507,26 +500,7 @@ def _merge_credentials(
     *,
     kind: str | None = None,
 ) -> dict[str, Any]:
-    # QCC: switching auth mode must replace the other mode's secrets, not layer them.
-    if kind == "qcc":
-        new_api_key = str(new.get("api_key") or "").strip()
-        new_access = str(new.get("access_token") or new.get("token") or "").strip()
-        oauth_in_new = bool(new.get("oauth_client_id") or new.get("refresh_token") or new_access)
-        if new_api_key and not oauth_in_new:
-            out: dict[str, Any] = {"api_key": new_api_key}
-            if old.get("internal_token"):
-                out["internal_token"] = old["internal_token"]
-            return out
-        if oauth_in_new:
-            merged_oauth = dict(old)
-            for key, value in new.items():
-                if value is None:
-                    continue
-                if isinstance(value, str) and not value.strip():
-                    continue
-                merged_oauth[key] = value
-            merged_oauth.pop("api_key", None)
-            return merged_oauth
+    del kind
     merged = dict(old)
     for key, value in new.items():
         if value is None:
@@ -543,37 +517,19 @@ def _credentials_preview(kind: str, creds: dict[str, Any]) -> dict[str, Any]:
         return {}
     preview: dict[str, Any] = {}
     if entry.auth_kind == "personal_token":
-        if entry.kind == "tencent-weiyun":
-            if str(creds.get("token") or "").strip():
-                preview["token_configured"] = True
-        elif str(creds.get("token") or creds.get("access_token") or "").strip():
+        if str(creds.get("token") or creds.get("access_token") or "").strip():
             preview["token_configured"] = True
     elif entry.auth_kind == "oauth2":
-        if (
-            kind == "qcc"
-            and str(creds.get("api_key") or "").strip()
-            and not (creds.get("oauth_client_id") or creds.get("refresh_token"))
-        ):
-            preview["api_key_configured"] = True
-        elif str(creds.get("access_token") or "").strip():
+        if str(creds.get("access_token") or "").strip():
             preview["oauth_configured"] = True
         if creds.get("expires_at") is not None:
             preview["expires_at"] = creds.get("expires_at")
     elif entry.auth_kind == "auth_code":
         if str(creds.get("access_token") or creds.get("cookie") or "").strip():
             preview["auth_configured"] = True
-        if creds.get("bkn"):
-            preview["bkn"] = str(creds["bkn"])
-        if creds.get("knowledge_base_id"):
-            preview["knowledge_base_id"] = str(creds["knowledge_base_id"])
     elif entry.auth_kind == "api_key":
         if str(creds.get("api_key") or "").strip():
             preview["api_key_configured"] = True
-        # Legacy tencent-news instances stored the key as ``cookie``.
-        if kind == "tencent-news" and str(creds.get("cookie") or "").strip():
-            preview["api_key_configured"] = True
-        if kind == "tencent-ima" and creds.get("client_id"):
-            preview["client_id"] = str(creds["client_id"])
         if kind == "feishu-cli" and creds.get("app_id"):
             preview["app_id"] = str(creds["app_id"])
             if str(creds.get("app_secret") or "").strip():
@@ -588,21 +544,6 @@ def _credentials_preview(kind: str, creds: dict[str, Any]) -> dict[str, Any]:
             preview["bot_id"] = str(creds["bot_id"])
             if str(creds.get("bot_secret") or "").strip():
                 preview["bot_secret_configured"] = True
-        if kind == "tencent-lexiang":
-            company_from = creds.get("company_from") or creds.get("client_id")
-            if company_from:
-                preview["client_id"] = str(company_from)
-    elif entry.auth_kind == "imap_app_password":
-        if creds.get("email"):
-            preview["email"] = str(creds["email"])
-        if creds.get("mail_provider"):
-            preview["mail_provider"] = str(creds["mail_provider"])
-        if creds.get("imap_host"):
-            preview["imap_host"] = str(creds["imap_host"])
-        if creds.get("smtp_host"):
-            preview["smtp_host"] = str(creds["smtp_host"])
-        if str(creds.get("password") or "").strip():
-            preview["password_configured"] = True
     elif entry.auth_kind == "api_credentials":
         if creds.get("app_id"):
             preview["app_id"] = str(creds["app_id"])
@@ -1273,12 +1214,7 @@ async def delete_instance(
                 locale=resolve_request_locale(request),
                 details={"reason": result["error"]},
             )
-    if inst.kind == "qcc":
-        try:
-            await _connector_service(server).disconnect_qcc(instance_id)
-        except ValueError as exc:
-            raise OctopError(ErrorCode.CONNECTOR_INVALID_CREDENTIALS, str(exc)) from exc
-    elif inst.kind not in ("agently-cli", "dingtalk-cli"):
+    if inst.kind not in ("agently-cli", "dingtalk-cli"):
         repo.delete(instance_id)
         GroupAccess(server.services.repos).clear(RESOURCE_CONNECTOR, instance_id)
     if cli_creds is not None:
@@ -1328,7 +1264,7 @@ async def test_instance(
     creds = await svc.ensure_fresh_credentials(instance_id, inst.kind)
     if not creds:
         raise OctopError(ErrorCode.CONNECTOR_INVALID_CREDENTIALS, "missing credentials")
-    if inst.kind in {"agently-cli", "gitea", "ragflow"}:
+    if inst.kind == "agently-cli":
         creds["_locale"] = resolve_request_locale(request)
 
     try:
@@ -1369,7 +1305,7 @@ async def test_credentials(
             str(exc),
             details={"reason": str(exc)},
         ) from exc
-    if body.kind in {"agently-cli", "gitea", "ragflow"}:
+    if body.kind == "agently-cli":
         cred_payload["_locale"] = resolve_request_locale(request)
     try:
         return await probe_connector(
