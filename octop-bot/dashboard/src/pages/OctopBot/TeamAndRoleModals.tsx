@@ -20,6 +20,8 @@ import {
   ChevronRight,
   Copy,
   Paperclip,
+  Pause,
+  Play,
   Plus,
   Sparkles,
   Trash2,
@@ -34,6 +36,8 @@ import {
   type AiTeamDeliverableVersion,
   type AiTeamExecutionPlan,
   type AiTeamExperience,
+  type AiTeamPipelineRole,
+  type AiTeamPipelineStage,
   type AiTeamRequirement,
   type AiTeamTaskSummary,
   type AiTeamTeam,
@@ -707,6 +711,8 @@ export function RoleLibraryDrawer({
   open,
   onClose,
   roles,
+  activeTeamId,
+  hasRunningTask = false,
   onCreateNativeBot,
   onCreateManagedBot,
   onChanged,
@@ -715,6 +721,8 @@ export function RoleLibraryDrawer({
   open: boolean;
   onClose: () => void;
   roles: AiTeamAvailableRole[];
+  activeTeamId?: string | null;
+  hasRunningTask?: boolean;
   onCreateNativeBot: () => void;
   onCreateManagedBot: () => void;
   onChanged: () => void;
@@ -742,14 +750,30 @@ export function RoleLibraryDrawer({
     if (!editing) return;
     setSaving(true);
     try {
-      await octopAgentsApi.updateRole(editing.agent_id, {
-        name: name.trim() || editing.name,
-        description: desc.trim() || null,
-        system_prompt: prompt,
-        default_model: model.trim() || null,
-      });
-      await refreshAgents({ silent: true, force: true });
-      toast(`已更新 AI 成员「${name.trim() || editing.name}」`, "success");
+      const nextName = name.trim() || editing.name;
+      if (editing.is_preset) {
+        await aiTeamApi.updatePresetRole(editing.agent_id, {
+          name: nextName,
+          description: desc.trim(),
+          system_prompt: prompt,
+          default_model: model.trim(),
+          team_id: activeTeamId ?? null,
+        });
+      } else {
+        await octopAgentsApi.updateRole(editing.agent_id, {
+          name: nextName,
+          description: desc.trim() || null,
+          system_prompt: prompt,
+          default_model: model.trim() || null,
+        });
+        await refreshAgents({ silent: true, force: true });
+      }
+      toast(
+        hasRunningTask
+          ? `已更新 AI 成员「${nextName}」，暂停并继续当前任务或下次改稿时生效`
+          : `已更新 AI 成员「${nextName}」`,
+        "success",
+      );
       setEditing(null);
       onChanged();
     } catch (err) {
@@ -871,6 +895,306 @@ export function RoleLibraryDrawer({
         </Space>
       </Modal>
     </Drawer>
+  );
+}
+
+/* ── 2b. Per-Task AI Role Pipeline Modal ────────────────────────────────── */
+
+function roleSlotLabel(idx: number, total: number): string {
+  if (total <= 1) return "执行起草";
+  if (idx === 0) return "规划拆解";
+  if (total >= 3 && idx === total - 1) return "核对把关";
+  return "执行起草";
+}
+
+export function TaskRolesModal({
+  open,
+  taskName,
+  stage,
+  currentRoles,
+  availableRoles,
+  pausingTask = false,
+  resumingTask = false,
+  onPauseTask,
+  onSaveRoles,
+  onOpenRoleLibrary,
+  onClose,
+}: {
+  open: boolean;
+  taskName: string;
+  stage?: AiTeamPipelineStage;
+  currentRoles: AiTeamPipelineRole[];
+  availableRoles: AiTeamAvailableRole[];
+  pausingTask?: boolean;
+  resumingTask?: boolean;
+  onPauseTask?: () => Promise<void>;
+  onSaveRoles: (
+    memberAgentIds: string[],
+    options?: { resumeAfterSave?: boolean },
+  ) => Promise<void>;
+  onOpenRoleLibrary: () => void;
+  onClose: () => void;
+}) {
+  const isWorking =
+    stage === "planning" || stage === "executing" || stage === "checking";
+  const isPaused = stage === "paused";
+  const [selectedRoleIds, setSelectedRoleIds] = useState<string[]>([]);
+  const [savingMode, setSavingMode] = useState<null | "save" | "resume">(null);
+
+  useEffect(() => {
+    if (!open) return;
+    const initialIds = currentRoles.map((r) => r.agent_id).filter(Boolean);
+    setSelectedRoleIds(
+      initialIds.length > 0
+        ? initialIds
+        : availableRoles.slice(0, 3).map((r) => r.agent_id),
+    );
+    setSavingMode(null);
+  }, [open, currentRoles, availableRoles]);
+
+  const roleMap = useMemo(() => {
+    const map = new Map<string, { name: string; description?: string }>();
+    for (const r of currentRoles) {
+      map.set(r.agent_id, { name: r.name });
+    }
+    for (const r of availableRoles) {
+      map.set(r.agent_id, { name: r.name, description: r.description });
+    }
+    return map;
+  }, [availableRoles, currentRoles]);
+
+  const selectableRoles = useMemo(() => {
+    const seen = new Set<string>();
+    const list: { agent_id: string; name: string; description?: string }[] = [];
+    for (const r of availableRoles) {
+      if (seen.has(r.agent_id)) continue;
+      seen.add(r.agent_id);
+      list.push({
+        agent_id: r.agent_id,
+        name: r.name,
+        description: r.description,
+      });
+    }
+    for (const r of currentRoles) {
+      if (seen.has(r.agent_id)) continue;
+      seen.add(r.agent_id);
+      list.push({ agent_id: r.agent_id, name: r.name });
+    }
+    return list;
+  }, [availableRoles, currentRoles]);
+
+  const toggleRole = (agentId: string) => {
+    if (isWorking) return;
+    setSelectedRoleIds((prev) => {
+      if (prev.includes(agentId)) {
+        if (prev.length <= 1) return prev;
+        return prev.filter((id) => id !== agentId);
+      }
+      return [...prev, agentId];
+    });
+  };
+
+  const moveRole = (idx: number, delta: -1 | 1) => {
+    if (isWorking) return;
+    setSelectedRoleIds((prev) => {
+      const target = idx + delta;
+      if (target < 0 || target >= prev.length) return prev;
+      const next = [...prev];
+      [next[idx], next[target]] = [next[target], next[idx]];
+      return next;
+    });
+  };
+
+  const handleSubmit = async (resumeAfterSave: boolean) => {
+    if (isWorking || selectedRoleIds.length === 0 || savingMode) return;
+    setSavingMode(resumeAfterSave ? "resume" : "save");
+    try {
+      await onSaveRoles(selectedRoleIds, { resumeAfterSave });
+      onClose();
+    } finally {
+      setSavingMode(null);
+    }
+  };
+
+  return (
+    <Modal
+      open={open}
+      onCancel={onClose}
+      title={`调整 AI 分工 · ${taskName}`}
+      width={560}
+      footer={
+        isWorking ? (
+          <div className={styles.taskRolesFooter}>
+            <button
+              type="button"
+              className={styles.btnSecondary}
+              style={{ marginLeft: "auto" }}
+              onClick={onClose}
+            >
+              关闭
+            </button>
+          </div>
+        ) : (
+          <div className={styles.taskRolesFooter}>
+            <button
+              type="button"
+              className={styles.linkInlineBtn}
+              onClick={() => {
+                onClose();
+                onOpenRoleLibrary();
+              }}
+            >
+              修改 AI 分工说明 →
+            </button>
+            <div className={styles.taskRolesFooterActions}>
+              <button
+                type="button"
+                className={styles.btnSecondary}
+                disabled={savingMode !== null}
+                onClick={onClose}
+              >
+                取消
+              </button>
+              {isPaused ? (
+                <>
+                  <button
+                    type="button"
+                    className={styles.btnSecondary}
+                    disabled={
+                      selectedRoleIds.length === 0 ||
+                      savingMode !== null ||
+                      resumingTask
+                    }
+                    onClick={() => void handleSubmit(false)}
+                  >
+                    {savingMode === "save" ? "保存中…" : "仅保存"}
+                  </button>
+                  <button
+                    type="button"
+                    className={styles.btnPrimary}
+                    disabled={
+                      selectedRoleIds.length === 0 ||
+                      savingMode !== null ||
+                      resumingTask
+                    }
+                    onClick={() => void handleSubmit(true)}
+                  >
+                    <Play size={13} />
+                    <span>
+                      {savingMode === "resume" || resumingTask
+                        ? "正在继续…"
+                        : "保存并继续"}
+                    </span>
+                  </button>
+                </>
+              ) : (
+                <button
+                  type="button"
+                  className={styles.btnPrimary}
+                  disabled={selectedRoleIds.length === 0 || savingMode !== null}
+                  onClick={() => void handleSubmit(false)}
+                >
+                  {savingMode === "save" ? "保存中…" : "保存分工"}
+                </button>
+              )}
+            </div>
+          </div>
+        )
+      }
+    >
+      <div className={styles.taskRolesBody}>
+        {isWorking && (
+          <div className={styles.taskRolesWorkingBanner}>
+            <div className={styles.taskRolesWorkingText}>
+              <Pause size={14} style={{ flexShrink: 0 }} />
+              <span>
+                AI 正在执行中，请先暂停再调整分工（已有版本不丢失）
+              </span>
+            </div>
+            {onPauseTask && (
+              <button
+                type="button"
+                className={`${styles.btnAmber} ${styles.btnSm}`}
+                disabled={pausingTask}
+                onClick={() => void onPauseTask()}
+              >
+                <Pause size={12} />
+                <span>{pausingTask ? "正在暂停…" : "暂停并调整"}</span>
+              </button>
+            )}
+          </div>
+        )}
+
+        <div>
+          <div className={styles.taskRolesSectionTitle}>
+            选择参与的 AI 成员（至少保留 1 位）
+          </div>
+          <div className={styles.taskRolesChecklist}>
+            {selectableRoles.map((r) => {
+              const checked = selectedRoleIds.includes(r.agent_id);
+              const lockLast = checked && selectedRoleIds.length <= 1;
+              return (
+                <Checkbox
+                  key={r.agent_id}
+                  checked={checked}
+                  disabled={isWorking || lockLast}
+                  onChange={() => toggleRole(r.agent_id)}
+                >
+                  {r.name}
+                </Checkbox>
+              );
+            })}
+          </div>
+        </div>
+
+        <div>
+          <div className={styles.taskRolesSectionTitle}>
+            执行顺序（已选 {selectedRoleIds.length} 位）
+          </div>
+          <div className={styles.taskRolesOrderList}>
+            {selectedRoleIds.map((aid, idx) => {
+              const meta = roleMap.get(aid);
+              const slotText = roleSlotLabel(idx, selectedRoleIds.length);
+              return (
+                <div key={aid} className={styles.taskRolesOrderRow}>
+                  <div className={styles.taskRolesOrderMain}>
+                    <span className={styles.taskRolesOrderIndex}>
+                      {idx + 1}
+                    </span>
+                    <span className={styles.taskRolesOrderName}>
+                      {meta?.name || aid}
+                    </span>
+                    <span className={styles.taskRolesSlotBadge}>
+                      {slotText}
+                    </span>
+                  </div>
+                  <div className={styles.taskRolesOrderBtns}>
+                    <button
+                      type="button"
+                      className={`${styles.iconChipBtn} ${styles.iconSqBtn}`}
+                      aria-label={`上移 ${meta?.name || aid}`}
+                      disabled={isWorking || idx === 0}
+                      onClick={() => moveRole(idx, -1)}
+                    >
+                      <ArrowUp size={12} />
+                    </button>
+                    <button
+                      type="button"
+                      className={`${styles.iconChipBtn} ${styles.iconSqBtn}`}
+                      aria-label={`下移 ${meta?.name || aid}`}
+                      disabled={isWorking || idx === selectedRoleIds.length - 1}
+                      onClick={() => moveRole(idx, 1)}
+                    >
+                      <ArrowDown size={12} />
+                    </button>
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        </div>
+      </div>
+    </Modal>
   );
 }
 

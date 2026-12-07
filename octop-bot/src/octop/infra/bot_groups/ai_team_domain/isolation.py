@@ -6,9 +6,19 @@ import json
 from typing import Any
 
 from octop.infra.db.pool import DatabasePool
+from octop.infra.db.repos.settings import SettingsRepo
 from octop.infra.errors import ErrorCode, OctopError
 
-from .common import DEFAULT_PIPELINE_ROLES
+from .common import DEFAULT_PIPELINE_ROLES, AiTeamInputError
+
+_PRESET_ROLE_MAP: dict[str, dict[str, Any]] = {
+    str(r["agent_id"]): r for r in DEFAULT_PIPELINE_ROLES
+}
+_PRESET_ROLE_DEFAULT_DESCS: dict[str, str] = {
+    "ai-planner": "梳理任务目标、拆解交付大纲并识别需同事确认的问题",
+    "ai-executor": "按规划与团队要求起草完整交付物正文",
+    "ai-checker": "对照团队要求与验收标准核对遗漏和风险",
+}
 
 _DEMO_JOB_TITLES = {
     "xiaoli": "产品负责人",
@@ -239,6 +249,102 @@ def _is_private_agent_config(config_json: Any) -> bool:
         return False
 
 
+def _preset_roles_setting_key(
+    db: DatabasePool,
+    caller_user_id: int,
+    *,
+    team_id: str | None = None,
+) -> str:
+    resolved_team = _resolve_active_team_id(db, caller_user_id, team_id=team_id)
+    if resolved_team:
+        return f"ai_team:preset_roles:{resolved_team}"
+    return f"ai_team:preset_roles:user:{caller_user_id}"
+
+
+def _load_preset_role_overrides(
+    db: DatabasePool,
+    caller_user_id: int,
+    *,
+    team_id: str | None = None,
+) -> dict[str, dict[str, str]]:
+    key = _preset_roles_setting_key(db, caller_user_id, team_id=team_id)
+    raw = SettingsRepo(db).get(key)
+    if not raw:
+        return {}
+    try:
+        parsed = json.loads(str(raw))
+    except Exception:
+        return {}
+    if not isinstance(parsed, dict):
+        return {}
+    out: dict[str, dict[str, str]] = {}
+    for aid, item in parsed.items():
+        if aid not in _PRESET_ROLE_MAP or not isinstance(item, dict):
+            continue
+        out[str(aid)] = {
+            "name": str(item.get("name") or "").strip(),
+            "description": str(item.get("description") or "").strip(),
+            "system_prompt": str(item.get("system_prompt") or ""),
+            "default_model": str(item.get("default_model") or "").strip(),
+        }
+    return out
+
+
+def update_preset_role(
+    db: DatabasePool,
+    *,
+    caller_user_id: int,
+    agent_id: str,
+    name: str | None = None,
+    description: str | None = None,
+    system_prompt: str | None = None,
+    default_model: str | None = None,
+    team_id: str | None = None,
+) -> dict[str, Any]:
+    """Persist team-scoped instructions/metadata overrides for a built-in preset AI role."""
+    cleaned_id = agent_id.strip()
+    preset = _PRESET_ROLE_MAP.get(cleaned_id)
+    if preset is None:
+        raise AiTeamInputError("仅内置默认 AI 成员支持在此更新团队分工说明")
+    key = _preset_roles_setting_key(db, caller_user_id, team_id=team_id)
+    overrides = _load_preset_role_overrides(db, caller_user_id, team_id=team_id)
+    current = dict(overrides.get(cleaned_id) or {})
+    if name is not None:
+        current["name"] = name.strip() or str(preset["name"])
+    elif not current.get("name"):
+        current["name"] = str(preset["name"])
+    if description is not None:
+        current["description"] = description.strip()
+    if system_prompt is not None:
+        current["system_prompt"] = system_prompt
+    if default_model is not None:
+        current["default_model"] = default_model.strip()
+    overrides[cleaned_id] = {
+        "name": str(current.get("name") or preset["name"]),
+        "description": str(
+            current.get("description")
+            if "description" in current
+            else _PRESET_ROLE_DEFAULT_DESCS.get(cleaned_id, "智能组织内置预设角色")
+        ),
+        "system_prompt": str(current.get("system_prompt") or ""),
+        "default_model": str(current.get("default_model") or ""),
+    }
+    SettingsRepo(db).set(key, json.dumps(overrides, ensure_ascii=False))
+    entry = overrides[cleaned_id]
+    return {
+        "agent_id": cleaned_id,
+        "name": entry["name"],
+        "description": entry["description"],
+        "system_prompt": entry["system_prompt"],
+        "default_model": entry["default_model"],
+        "owner_user_id": caller_user_id,
+        "is_shared": True,
+        "is_preset": True,
+        "color": "",
+        "icon_name": "",
+    }
+
+
 def list_available_roles(
     db: DatabasePool,
     caller_user_id: int,
@@ -247,6 +353,7 @@ def list_available_roles(
 ) -> list[dict[str, Any]]:
     """Return all enabled custom AI roles eligible for task orchestration."""
     team_users = sorted(same_team_user_ids(db, caller_user_id, team_id=team_id))
+    preset_overrides = _load_preset_role_overrides(db, caller_user_id, team_id=team_id)
     with db.connect() as conn:
         if team_id:
             group_ids = [team_id]
@@ -306,13 +413,26 @@ def list_available_roles(
         if not eligible:
             continue
         seen.add(aid)
+        override = preset_overrides.get(aid) if aid in preset_ids else None
         out.append(
             {
                 "agent_id": aid,
-                "name": str(r["name"] or aid),
-                "description": str(r["description"] or ""),
-                "system_prompt": str(r["system_prompt"] or ""),
-                "default_model": str(r["default_model"] or ""),
+                "name": (override.get("name") if override else "") or str(r["name"] or aid),
+                "description": (
+                    override["description"]
+                    if override and "description" in override
+                    else str(r["description"] or "")
+                ),
+                "system_prompt": (
+                    override["system_prompt"]
+                    if override and "system_prompt" in override
+                    else str(r["system_prompt"] or "")
+                ),
+                "default_model": (
+                    override["default_model"]
+                    if override and "default_model" in override
+                    else str(r["default_model"] or "")
+                ),
                 "owner_user_id": owner_uid,
                 "is_shared": is_shared,
                 "is_preset": aid in preset_ids,
@@ -321,14 +441,20 @@ def list_available_roles(
             }
         )
     for preset in DEFAULT_PIPELINE_ROLES:
-        if preset["agent_id"] not in seen:
+        aid = str(preset["agent_id"])
+        if aid not in seen:
+            override = preset_overrides.get(aid) or {}
             out.append(
                 {
-                    "agent_id": preset["agent_id"],
-                    "name": preset["name"],
-                    "description": "智能组织内置预设角色",
-                    "system_prompt": "",
-                    "default_model": "",
+                    "agent_id": aid,
+                    "name": override.get("name") or preset["name"],
+                    "description": (
+                        override["description"]
+                        if "description" in override
+                        else _PRESET_ROLE_DEFAULT_DESCS.get(aid, "智能组织内置预设角色")
+                    ),
+                    "system_prompt": override.get("system_prompt", ""),
+                    "default_model": override.get("default_model", ""),
                     "owner_user_id": caller_user_id,
                     "is_shared": True,
                     "is_preset": True,
@@ -337,6 +463,37 @@ def list_available_roles(
                 }
             )
     return out
+
+
+def _refresh_pipeline_roles(
+    db: DatabasePool,
+    caller_user_id: int,
+    stored_roles: list[dict[str, Any]],
+    *,
+    team_id: str | None = None,
+) -> list[dict[str, Any]]:
+    """Refresh stored task role snapshots with latest team role instructions and models."""
+    try:
+        available = {
+            r["agent_id"]: r for r in list_available_roles(db, caller_user_id, team_id=team_id)
+        }
+    except OctopError:
+        return stored_roles
+    refreshed: list[dict[str, Any]] = []
+    for role in stored_roles:
+        live = available.get(str(role.get("agent_id") or ""))
+        if live is None:
+            refreshed.append(dict(role))
+            continue
+        refreshed.append(
+            {
+                **role,
+                "name": str(live.get("name") or role.get("name") or role.get("agent_id")),
+                "system_prompt": str(live.get("system_prompt") or ""),
+                "default_model": str(live.get("default_model") or ""),
+            }
+        )
+    return refreshed
 
 
 def _parse_pipeline_roles(group_row: Any) -> list[dict[str, Any]]:

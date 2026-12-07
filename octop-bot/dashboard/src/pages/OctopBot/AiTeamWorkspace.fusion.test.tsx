@@ -2298,4 +2298,178 @@ describe("AiTeamWorkspace intelligent organization flows & execution guardrails"
 
     view.unmount();
   });
+
+  it("guides pause before editing task AI roles while running, saves & resumes, and updates preset roles via team API", async () => {
+    const runningGroup = buildTaskSummary({
+      group_id: "g_roles_live",
+      name: "运行中分工调整验证",
+      pipeline_stage: "executing",
+      current_version: 0,
+      pipeline_roles: [
+        { agent_id: "ai-planner", name: "规划 AI", role_slot: "planner", order: 1 },
+        { agent_id: "ai-executor", name: "执行 AI", role_slot: "executor", order: 2 },
+        { agent_id: "ai-checker", name: "检查 AI", role_slot: "checker", order: 3 },
+      ],
+    });
+    const pausedGroup = {
+      ...runningGroup,
+      pipeline_stage: "paused" as const,
+    };
+    const updatedRolesGroup = {
+      ...pausedGroup,
+      pipeline_roles: [
+        { agent_id: "ai-planner", name: "规划 AI", role_slot: "planner", order: 1 },
+        { agent_id: "ai-executor", name: "执行 AI", role_slot: "executor", order: 2 },
+      ],
+    };
+    const resumedGroup = {
+      ...updatedRolesGroup,
+      pipeline_stage: "planning" as const,
+    };
+
+    const availableRoles = [
+      {
+        agent_id: "ai-planner",
+        name: "规划 AI",
+        description: "梳理目标",
+        system_prompt: "",
+        default_model: "",
+        owner_user_id: 1,
+        is_shared: true,
+        is_preset: true,
+      },
+      {
+        agent_id: "ai-executor",
+        name: "执行 AI",
+        description: "起草正文",
+        system_prompt: "",
+        default_model: "",
+        owner_user_id: 1,
+        is_shared: true,
+        is_preset: true,
+      },
+      {
+        agent_id: "ai-checker",
+        name: "检查 AI",
+        description: "核对遗漏",
+        system_prompt: "",
+        default_model: "",
+        owner_user_id: 1,
+        is_shared: true,
+        is_preset: true,
+      },
+    ];
+
+    let currentGroup: ReturnType<typeof buildTaskSummary> = runningGroup;
+    const buildState = () =>
+      buildOverview({
+        tasks: [currentGroup],
+        group: currentGroup,
+        available_roles: availableRoles,
+        group_messages: [],
+        group_citations: [],
+        stale_requirement_ids: [],
+        deliverable_versions: [],
+        team_experiences: [],
+      });
+
+    vi.spyOn(aiTeamApi, "overview").mockImplementation(async () => buildState());
+    vi.spyOn(aiTeamApi, "roles").mockResolvedValue(availableRoles);
+    const pauseSpy = vi
+      .spyOn(aiTeamApi, "pauseTask")
+      .mockImplementation(async () => {
+        currentGroup = pausedGroup;
+        return {
+          group: pausedGroup,
+          group_messages: [],
+          deliverable_versions: [],
+          group_citations: [],
+          stale_requirement_ids: [],
+          pipeline_stage: "paused",
+        };
+      });
+    const updateSettingsSpy = vi
+      .spyOn(aiTeamApi, "updateTaskSettings")
+      .mockImplementation(async () => {
+        currentGroup = updatedRolesGroup;
+        return buildState();
+      });
+    const resumeSpy = vi
+      .spyOn(aiTeamApi, "resumeTask")
+      .mockImplementation(async () => {
+        currentGroup = resumedGroup;
+        return {
+          group: resumedGroup,
+          group_messages: [],
+          deliverable_versions: [],
+          group_citations: [],
+          stale_requirement_ids: [],
+          pipeline_stage: "planning",
+        };
+      });
+    const updatePresetRoleSpy = vi
+      .spyOn(aiTeamApi, "updatePresetRole")
+      .mockResolvedValue({
+        ...availableRoles[0],
+        system_prompt: "先输出核心风险再列方案",
+      });
+    const updateAgentSpy = vi
+      .spyOn(octopAgentsApi, "updateRole")
+      .mockResolvedValue({});
+
+    const view = renderWorkspace({
+      activeNav: "tasks",
+      urlGroupId: "g_roles_live",
+    });
+
+    // Click "调整分工" while task is executing
+    const editBtns = await screen.findAllByRole("button", { name: /调整分工/ });
+    fireEvent.click(editBtns[0]);
+
+    // Running banner & "暂停并调整" button appear; checkboxes are locked
+    const dialog = await screen.findByRole("dialog");
+    expect(
+      within(dialog).getByText(/请先暂停再调整分工/),
+    ).toBeInTheDocument();
+    const checkerCheckbox = within(dialog).getByLabelText("检查 AI");
+    expect(checkerCheckbox).toBeDisabled();
+
+    // Pause directly from the modal -> controls unlock
+    fireEvent.click(within(dialog).getByRole("button", { name: /暂停并调整/ }));
+    await waitFor(() => expect(pauseSpy).toHaveBeenCalledWith("g_roles_live"));
+    await waitFor(() => expect(checkerCheckbox).not.toBeDisabled());
+
+    // Uncheck "检查 AI", then click "保存并继续"
+    fireEvent.click(checkerCheckbox);
+    fireEvent.click(within(dialog).getByRole("button", { name: /保存并继续/ }));
+    await waitFor(() =>
+      expect(updateSettingsSpy).toHaveBeenCalledWith("g_roles_live", {
+        member_agent_ids: ["ai-planner", "ai-executor"],
+      }),
+    );
+    await waitFor(() => expect(resumeSpy).toHaveBeenCalledWith("g_roles_live"));
+
+    // Verify editing a built-in preset role uses updatePresetRole instead of PATCH /agents/{id}
+    fireEvent.click(screen.getByRole("button", { name: /AI 分工/ }));
+    const editDescBtns = await screen.findAllByRole("button", {
+      name: "修改分工说明",
+    });
+    fireEvent.click(editDescBtns[0]);
+    fireEvent.change(
+      await screen.findByPlaceholderText(/说明这位 AI 成员重点关注什么/),
+      { target: { value: "先输出核心风险再列方案" } },
+    );
+    fireEvent.click(screen.getByRole("button", { name: /^保\s*存$/ }));
+    await waitFor(() =>
+      expect(updatePresetRoleSpy).toHaveBeenCalledWith(
+        "ai-planner",
+        expect.objectContaining({
+          system_prompt: "先输出核心风险再列方案",
+        }),
+      ),
+    );
+    expect(updateAgentSpy).not.toHaveBeenCalled();
+
+    view.unmount();
+  });
 });

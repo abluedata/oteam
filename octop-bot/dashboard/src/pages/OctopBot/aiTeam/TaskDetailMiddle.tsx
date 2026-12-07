@@ -18,6 +18,7 @@ import {
   Repeat,
   Send,
   Shield,
+  SlidersHorizontal,
   Trash2,
   Users,
   X,
@@ -103,6 +104,7 @@ export interface TaskDetailMiddleProps {
   onSetPendingAttach: (next: { name: string; content: string } | null) => void;
   onSendMessage: (overrideText?: string) => void;
   onOpenNewTask?: () => void;
+  onOpenEditTaskRoles?: () => void;
   activeTeamId?: string | null;
   codeSources?: AiTeamCodeSource[];
   onCodeSourcesChanged?: (items: AiTeamCodeSource[]) => void;
@@ -215,6 +217,7 @@ export function TaskDetailMiddle({
   onSetPendingAttach,
   onSendMessage,
   onOpenNewTask,
+  onOpenEditTaskRoles,
   activeTeamId,
   codeSources,
   onCodeSourcesChanged,
@@ -276,6 +279,16 @@ export function TaskDetailMiddle({
     activeGroup?.approver_name || activeGroup?.owner_name || "负责人";
   const canManage = currentUserId === approverId || currentUserId === creatorId;
   const collabs = activeGroup?.collaborators ?? [];
+  const canEditRoles = Boolean(
+    activeGroup &&
+      onOpenEditTaskRoles &&
+      canManage &&
+      !activeGroup.archived_at &&
+      stage !== "approved" &&
+      stage !== "exec_countdown" &&
+      stage !== "executing_actions" &&
+      stage !== "exec_stopped",
+  );
   const canEditCodeBinding = Boolean(
     activeGroup &&
       onBindCodeSource &&
@@ -674,6 +687,17 @@ export function TaskDetailMiddle({
               `待${approverName}确认`
             )}
           </span>
+
+          {canEditRoles && (
+            <button
+              type="button"
+              className={styles.pipeEditBtn}
+              onClick={onOpenEditTaskRoles}
+            >
+              <SlidersHorizontal size={12} />
+              <span>调整分工</span>
+            </button>
+          )}
         </div>
       )}
 

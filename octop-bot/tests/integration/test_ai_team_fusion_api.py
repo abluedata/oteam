@@ -358,9 +358,41 @@ async def test_ai_team_fusion_full_http_lifecycle(env_with_provider, monkeypatch
     assert (await c.get(f"/api/octop-bot/groups/{free_gid}", headers=b_auth)).status_code == 404
 
     # P0 guards: team-B outsider must not see team-A custom role via /roles, nor bridge task/group writes
+    preset_a = await c.patch(
+        "/api/octop-bot/ai-team/roles/ai-planner",
+        headers=admin_auth,
+        json={
+            "name": "团队A规划专家",
+            "description": "团队A专属拆解规则",
+            "system_prompt": "只输出团队A架构清单",
+            "team_id": team_a_id,
+        },
+    )
+    assert preset_a.status_code == 200, preset_a.text
+    assert preset_a.json()["name"] == "团队A规划专家"
+    roles_a_after = await c.get(f"/api/octop-bot/ai-team/roles?team_id={team_a_id}", headers=b_auth)
+    assert roles_a_after.status_code == 200
+    assert any(
+        r["agent_id"] == "ai-planner" and r["name"] == "团队A规划专家"
+        for r in roles_a_after.json()
+    )
+
     roles_b = await c.get(f"/api/octop-bot/ai-team/roles?team_id={team_b_id}", headers=c_auth)
     assert roles_b.status_code == 200
     assert arch_id not in {r["agent_id"] for r in roles_b.json()}
+    # Team B preset role must stay isolated from Team A customization
+    assert any(
+        r["agent_id"] == "ai-planner" and r["name"] == "规划 AI" for r in roles_b.json()
+    )
+
+    # Approved task must reject modifying member_agent_ids
+    approved_role_edit = await c.patch(
+        f"/api/octop-bot/ai-team/groups/{task_gid}",
+        headers=admin_auth,
+        json={"member_agent_ids": ["ai-planner", "ai-executor"]},
+    )
+    assert approved_role_edit.status_code == 400
+    assert "已完成" in approved_role_edit.text
 
     assert (
         await c.get(f"/api/octop-bot/ai-team/tasks/{task_gid}", headers=b_auth)

@@ -50,6 +50,7 @@ from .external_runner import StageKind, run_external_agent_stage
 from .isolation import (
     _assert_group_team_access,
     _parse_pipeline_roles,
+    _refresh_pipeline_roles,
     _resolve_active_team_id,
     _resolve_pipeline_roles,
     list_demo_users,
@@ -635,7 +636,12 @@ async def _run_pipeline(
             )
             if previous:
                 prompt += f"\n上一版交付物（保留其中有效内容）：\n{previous['content_md']}"
-            roles = _parse_pipeline_roles(group)
+            roles = _refresh_pipeline_roles(
+                db,
+                caller_user_id,
+                _parse_pipeline_roles(group),
+                team_id=group["user_group_id"],
+            )
             planner, checker = roles[0], roles[-1]
             executors = [role for role in roles if role["role_slot"] == "executor"] or [roles[0]]
 
@@ -1303,41 +1309,67 @@ def update_task_settings(
     """Update a deliverable task's metadata and custom role pipeline."""
     from .workspace import get_workspace_bundle
 
+    caller_name = _user_display_name(db, caller_user_id)
+    roles_changed = False
+    pipeline_roles: list[dict[str, Any]] = []
+
     with db.connect() as conn:
-        g_row = conn.execute("SELECT * FROM bot_groups WHERE group_id = ?", (group_id,)).fetchone()
-    if g_row is None:
-        raise OctopError.localized(ErrorCode.TEAM_NOT_FOUND)
+        preview_row = _task_row(conn, db, group_id)
+    task_team_id = _assert_group_team_access(db, caller_user_id, preview_row)
     allowed_owners = {
-        int(g_row["user_id"]),
-        int(g_row["creator_user_id"] or g_row["user_id"]),
-        int(g_row["approver_user_id"] or g_row["user_id"]),
+        int(preview_row["user_id"]),
+        int(preview_row["creator_user_id"] or preview_row["user_id"]),
+        int(preview_row["approver_user_id"] or preview_row["user_id"]),
     }
     if int(caller_user_id) not in allowed_owners:
         raise OctopError(ErrorCode.FORBIDDEN, "仅任务发起人或最终确认人可修改任务设置与参与角色")
 
-    new_name = (name or "").strip() or str(g_row["name"])
-    new_project = (project_id or "").strip() or str(g_row["project_id"] or "default")
-    row_keys = set(g_row.keys()) if hasattr(g_row, "keys") else set()
-    task_team_id = (
-        str(g_row["user_group_id"])
-        if "user_group_id" in row_keys and g_row["user_group_id"]
-        else None
-    )
+    resolved_roles: list[dict[str, Any]] | None = None
     if member_agent_ids is not None:
-        pipeline_roles = _resolve_pipeline_roles(
-            db, caller_user_id, member_agent_ids, team_id=task_team_id
+        cleaned_ids = [aid.strip() for aid in member_agent_ids if aid and aid.strip()]
+        if not cleaned_ids:
+            raise AiTeamInputError("至少需要保留 1 位 AI 成员参与任务")
+        resolved_roles = _resolve_pipeline_roles(
+            db, caller_user_id, cleaned_ids, team_id=task_team_id
         )
-    else:
-        pipeline_roles = _parse_pipeline_roles(g_row)
-
-    member_ids = [r["agent_id"] for r in pipeline_roles]
-    first_role = pipeline_roles[0]
-    exec_role = next((r for r in pipeline_roles if r.get("role_slot") == "executor"), None) or (
-        pipeline_roles[1] if len(pipeline_roles) >= 2 else first_role
-    )
-    last_role = pipeline_roles[-1]
 
     with db.transaction() as conn:
+        g_row = _task_row(conn, db, group_id, lock=True)
+        new_name = (name or "").strip() or str(g_row["name"])
+        new_project = (project_id or "").strip() or str(g_row["project_id"] or "default")
+        previous_roles = _parse_pipeline_roles(g_row)
+
+        if resolved_roles is not None:
+            stage = str(g_row["pipeline_stage"] or "")
+            if g_row["archived_at"] is not None:
+                raise AiTeamInputError("已归档任务请先恢复归档后再调整 AI 分工")
+            if stage == "approved":
+                raise AiTeamInputError("已完成任务不可再修改 AI 分工")
+            if stage in _EXEC_STAGES:
+                raise AiTeamInputError("请先结束当前执行流程后再调整 AI 分工")
+            has_active_lease = (
+                conn.execute(
+                    "SELECT 1 FROM bot_group_turns WHERE group_id = ? AND finished = 0 AND lease_until > ?",
+                    (group_id, _now()),
+                ).fetchone()
+                is not None
+            )
+            if stage in _DRAFT_STAGES or has_active_lease:
+                raise AiTeamInputError("AI 正在执行中，请先暂停任务后再调整 AI 分工")
+            pipeline_roles = resolved_roles
+            roles_changed = [r["agent_id"] for r in pipeline_roles] != [
+                r["agent_id"] for r in previous_roles
+            ]
+        else:
+            pipeline_roles = previous_roles
+
+        member_ids = [r["agent_id"] for r in pipeline_roles]
+        first_role = pipeline_roles[0]
+        exec_role = next((r for r in pipeline_roles if r.get("role_slot") == "executor"), None) or (
+            pipeline_roles[1] if len(pipeline_roles) >= 2 else first_role
+        )
+        last_role = pipeline_roles[-1]
+
         conn.execute(
             """
             UPDATE bot_groups
@@ -1363,6 +1395,19 @@ def update_task_settings(
                 group_id,
             ),
         )
+        if roles_changed:
+            role_chain = " → ".join(str(r["name"]) for r in pipeline_roles)
+            _insert_group_message(
+                conn,
+                group_id,
+                role="system",
+                agent_id="ai-planner",
+                slot=f"system:roles:{_now()}",
+                text=f"{caller_name} 调整了本任务的 AI 分工：{role_chain}",
+            )
+
+    if member_agent_ids is not None:
+        task_event_hub.publish(group_id, "roles_updated", {"pipeline_roles": pipeline_roles})
     return get_workspace_bundle(db, caller_user_id, group_id=group_id, team_id=task_team_id)
 
 

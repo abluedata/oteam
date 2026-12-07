@@ -874,6 +874,20 @@ export const aiTeamApi = {
         "/ai-team/roles" +
         (teamId ? "?team_id=" + encodeURIComponent(teamId) : ""),
     ),
+  updatePresetRole: (
+    agentId: string,
+    payload: {
+      name?: string;
+      description?: string | null;
+      system_prompt?: string | null;
+      default_model?: string | null;
+      team_id?: string | null;
+    },
+  ) =>
+    request<AiTeamAvailableRole>(
+      root + "/ai-team/roles/" + encodeURIComponent(agentId),
+      body("PATCH", payload),
+    ),
   users: (teamId?: string | null) =>
     request<AiTeamUser[]>(
       root +

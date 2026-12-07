@@ -69,6 +69,7 @@ from octop.infra.bot_groups.ai_team_domain import (
     test_llm_connection,
     update_code_source,
     update_or_revoke_requirement,
+    update_preset_role,
     update_task_settings,
     update_team_member_duties,
 )
@@ -264,6 +265,14 @@ class DirectExperienceInput(BaseModel):
 class TeamMemberDutiesInput(BaseModel):
     role_title: str = Field(max_length=120)
     responsibility: str = Field(max_length=4000)
+
+
+class PresetRoleUpdateInput(BaseModel):
+    name: str | None = Field(default=None, max_length=120)
+    description: str | None = Field(default=None, max_length=500)
+    system_prompt: str | None = Field(default=None, max_length=8000)
+    default_model: str | None = Field(default=None, max_length=200)
+    team_id: str | None = Field(default=None, max_length=120)
 
 
 _ANY_AI_TEAM_PERM = require_any_permission("octop_bot", "octop_bot_exp")
@@ -468,6 +477,28 @@ def available_roles(
     server: Any = Depends(get_server),
 ) -> list[dict[str, Any]]:
     return list_available_roles(server.services.db, user.id, team_id=team_id)
+
+
+@router.patch(
+    "/roles/{agent_id}",
+    summary="Update a built-in preset AI role's team instructions",
+)
+def patch_preset_role(
+    agent_id: str,
+    body: PresetRoleUpdateInput,
+    user: User = Depends(require_permission("octop_bot")),
+    server: Any = Depends(get_server),
+) -> dict[str, Any]:
+    return update_preset_role(
+        server.services.db,
+        caller_user_id=user.id,
+        agent_id=agent_id,
+        name=body.name,
+        description=body.description,
+        system_prompt=body.system_prompt,
+        default_model=body.default_model,
+        team_id=body.team_id,
+    )
 
 
 @router.get("/users", summary="List same-team workspace members")

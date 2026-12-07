@@ -9,6 +9,7 @@ import {
   Pause,
   Pencil,
   Play,
+  SlidersHorizontal,
   Sparkles,
 } from "lucide-react";
 import type {
@@ -82,6 +83,8 @@ export interface DeliverableRightPanelProps {
   onRequestApprove: () => void;
   onPauseTask?: () => Promise<void>;
   onResumeTask?: () => Promise<void>;
+  canEditRoles?: boolean;
+  onOpenEditTaskRoles?: () => void;
   onStartExecNow: () => Promise<void>;
   onCancelExecCountdown: () => Promise<void>;
   onEmergencyStopExec: () => Promise<void>;
@@ -132,6 +135,8 @@ export function DeliverableRightPanel({
   onRequestApprove,
   onPauseTask,
   onResumeTask,
+  canEditRoles = false,
+  onOpenEditTaskRoles,
   onStartExecNow,
   onCancelExecCountdown,
   onEmergencyStopExec,
@@ -336,17 +341,29 @@ export function DeliverableRightPanel({
                 <div style={{ fontSize: 13, fontWeight: 700 }}>
                   ⚡ AI 团队正在协同起草
                 </div>
-                {onPauseTask && (
-                  <button
-                    type="button"
-                    disabled={pausingTask}
-                    className={`${styles.btnAmber} ${styles.btnSm}`}
-                    onClick={() => void onPauseTask()}
-                  >
-                    <Pause size={12} />
-                    <span>{pausingTask ? "正在暂停…" : "暂停任务"}</span>
-                  </button>
-                )}
+                <div style={{ display: "flex", alignItems: "center", gap: 6 }}>
+                  {canEditRoles && onOpenEditTaskRoles && (
+                    <button
+                      type="button"
+                      className={`${styles.btnSecondary} ${styles.btnSm}`}
+                      onClick={onOpenEditTaskRoles}
+                    >
+                      <SlidersHorizontal size={12} />
+                      <span>调整分工</span>
+                    </button>
+                  )}
+                  {onPauseTask && (
+                    <button
+                      type="button"
+                      disabled={pausingTask}
+                      className={`${styles.btnAmber} ${styles.btnSm}`}
+                      onClick={() => void onPauseTask()}
+                    >
+                      <Pause size={12} />
+                      <span>{pausingTask ? "正在暂停…" : "暂停任务"}</span>
+                    </button>
+                  )}
+                </div>
               </div>
               {activeRoles.map((r, idx) => {
                 const activeIdx =
@@ -504,16 +521,30 @@ export function DeliverableRightPanel({
                 ? "任务已暂停。继续任务将按原要求重新生成；也可以在左侧补充说明后再生成。"
                 : "本次生成尚未完成，可在左侧点击「重试」或补充说明。"}
             </div>
-            {stage === "paused" && onResumeTask && (
-              <button
-                type="button"
-                disabled={resumingTask}
-                className={`${styles.btnPrimary} ${styles.btnSm}`}
-                onClick={() => void onResumeTask()}
-              >
-                <Play size={13} />
-                <span>{resumingTask ? "正在继续…" : "继续任务"}</span>
-              </button>
+            {stage === "paused" && (
+              <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
+                {canEditRoles && onOpenEditTaskRoles && (
+                  <button
+                    type="button"
+                    className={`${styles.btnSecondary} ${styles.btnSm}`}
+                    onClick={onOpenEditTaskRoles}
+                  >
+                    <SlidersHorizontal size={12} />
+                    <span>调整分工</span>
+                  </button>
+                )}
+                {onResumeTask && (
+                  <button
+                    type="button"
+                    disabled={resumingTask}
+                    className={`${styles.btnPrimary} ${styles.btnSm}`}
+                    onClick={() => void onResumeTask()}
+                  >
+                    <Play size={13} />
+                    <span>{resumingTask ? "正在继续…" : "继续任务"}</span>
+                  </button>
+                )}
+              </div>
             )}
           </div>
         ) : (

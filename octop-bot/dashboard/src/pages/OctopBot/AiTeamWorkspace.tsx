@@ -72,6 +72,7 @@ import {
   RememberExperienceModal,
   RequirementModal,
   RoleLibraryDrawer,
+  TaskRolesModal,
   TeamManagementModal,
   TransferApproverModal,
   type ToastAction,
@@ -238,6 +239,7 @@ export default function AiTeamWorkspace({
   );
   const [teamsModalOpen, setTeamsModalOpen] = useState(false);
   const [rolesDrawerOpen, setRolesDrawerOpen] = useState(false);
+  const [taskRolesModalOpen, setTaskRolesModalOpen] = useState(false);
   const [newTaskOpen, setNewTaskOpen] = useState(false);
   const [newTaskPrefill, setNewTaskPrefill] = useState<{
     name?: string;
@@ -464,7 +466,7 @@ export default function AiTeamWorkspace({
   }, [urlGroupId, activeTeamId]);
 
   useEffect(() => {
-    if (!rolesDrawerOpen && !newTaskOpen) return;
+    if (!rolesDrawerOpen && !newTaskOpen && !taskRolesModalOpen) return;
     void aiTeamApi
       .roles(activeTeamId)
       .then((roles) =>
@@ -475,7 +477,7 @@ export default function AiTeamWorkspace({
       .catch(() => {
         // ignore
       });
-  }, [rolesDrawerOpen, newTaskOpen, bots.length, activeTeamId]);
+  }, [rolesDrawerOpen, newTaskOpen, taskRolesModalOpen, bots.length, activeTeamId]);
 
   const openTaskDetail = useCallback(
     (gid: string, preloaded?: AiTeamOverview) => {
@@ -1572,6 +1574,40 @@ export default function AiTeamWorkspace({
     }
   };
 
+  const handleUpdateTaskRoles = async (
+    memberAgentIds: string[],
+    options?: { resumeAfterSave?: boolean },
+  ) => {
+    if (!activeGroup) return;
+    const gid = activeGroup.group_id;
+    try {
+      const res = await aiTeamApi.updateTaskSettings(gid, {
+        member_agent_ids: memberAgentIds,
+      });
+      setBundle(res);
+      if (options?.resumeAfterSave) {
+        setResumingTask(true);
+        try {
+          await aiTeamApi.resumeTask(gid);
+          await loadBundle(gid);
+          toast("已更新 AI 分工并继续执行", "success");
+        } finally {
+          setResumingTask(false);
+        }
+      } else {
+        toast(
+          activeGroup.pipeline_stage === "paused"
+            ? "已更新本任务 AI 分工，点「继续任务」即可按新分工执行"
+            : "已更新本任务 AI 分工，下次修订或重试时生效",
+          "success",
+        );
+      }
+    } catch (err) {
+      toast(err instanceof Error ? err.message : "调整 AI 分工失败", "error");
+      throw err;
+    }
+  };
+
   const handleArchiveToggle = async (archived: boolean) => {
     if (!activeGroup) return;
     const gid = activeGroup.group_id;
@@ -1796,6 +1832,7 @@ export default function AiTeamWorkspace({
       taskDrawer ||
       teamsModalOpen ||
       rolesDrawerOpen ||
+      taskRolesModalOpen ||
       newTaskOpen ||
       citeDrawerMsgPk !== null ||
       citePickerOpen ||
@@ -2511,6 +2548,7 @@ export default function AiTeamWorkspace({
                     setNewTaskPrefill(null);
                     setNewTaskOpen(true);
                   }}
+                  onOpenEditTaskRoles={() => setTaskRolesModalOpen(true)}
                   activeTeamId={activeTeamId ?? bundle?.active_team_id ?? null}
                   codeSources={bundle?.code_sources}
                   onCodeSourcesChanged={handleCodeSourcesChanged}
@@ -2602,6 +2640,21 @@ export default function AiTeamWorkspace({
                   onRequestApprove={() => setApproveModalOpen(true)}
                   onPauseTask={handlePauseTask}
                   onResumeTask={handleResumeTask}
+                  canEditRoles={Boolean(
+                    activeGroup &&
+                      !activeGroup.archived_at &&
+                      activeGroup.pipeline_stage !== "approved" &&
+                      activeGroup.pipeline_stage !== "exec_countdown" &&
+                      activeGroup.pipeline_stage !== "executing_actions" &&
+                      activeGroup.pipeline_stage !== "exec_stopped" &&
+                      (currentUserId ===
+                        (activeGroup.approver_user_id ??
+                          activeGroup.owner_user_id) ||
+                        currentUserId ===
+                          (activeGroup.creator_user_id ??
+                            activeGroup.owner_user_id)),
+                  )}
+                  onOpenEditTaskRoles={() => setTaskRolesModalOpen(true)}
                   onStartExecNow={handleStartExecNow}
                   onCancelExecCountdown={() => handleCancelExecCountdown()}
                   onEmergencyStopExec={handleEmergencyStopExec}
@@ -2681,6 +2734,13 @@ export default function AiTeamWorkspace({
           open={rolesDrawerOpen}
           onClose={() => setRolesDrawerOpen(false)}
           roles={bundle?.available_roles ?? []}
+          activeTeamId={activeTeamId ?? bundle?.active_team_id ?? null}
+          hasRunningTask={Boolean(
+            activeGroup &&
+              (activeGroup.pipeline_stage === "planning" ||
+                activeGroup.pipeline_stage === "executing" ||
+                activeGroup.pipeline_stage === "checking"),
+          )}
           onCreateNativeBot={onOpenCreateBot}
           onCreateManagedBot={onOpenCreateManaged}
           onChanged={() => {
@@ -2688,6 +2748,20 @@ export default function AiTeamWorkspace({
             onRefreshNativeWorkspace();
           }}
           toast={toast}
+        />
+
+        <TaskRolesModal
+          open={taskRolesModalOpen && Boolean(activeGroup)}
+          taskName={activeGroup?.name ?? ""}
+          stage={activeGroup?.pipeline_stage}
+          currentRoles={activeRoles}
+          availableRoles={bundle?.available_roles ?? []}
+          pausingTask={pausingTask}
+          resumingTask={resumingTask}
+          onPauseTask={handlePauseTask}
+          onSaveRoles={handleUpdateTaskRoles}
+          onOpenRoleLibrary={() => setRolesDrawerOpen(true)}
+          onClose={() => setTaskRolesModalOpen(false)}
         />
 
         <NewTaskModal

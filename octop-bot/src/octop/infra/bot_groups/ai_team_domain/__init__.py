@@ -70,6 +70,7 @@ from .isolation import (
     list_demo_users,
     list_my_teams,
     same_team_user_ids,
+    update_preset_role,
 )
 from .llm import (
     LLMCallResult,
@@ -190,6 +191,7 @@ __all__ = [
     "test_llm_connection",
     "update_code_source",
     "update_or_revoke_requirement",
+    "update_preset_role",
     "update_task_settings",
     "update_team_member_duties",
 ]

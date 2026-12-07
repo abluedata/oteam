@@ -1189,3 +1189,127 @@ async def test_team_pipeline_auto_check_forces_fix_even_when_checker_says_passed
     assert "占位内容" in v1["check_fixed"]
     assert "待填写" not in v1["content_md"]
     assert "120 万" in v1["content_md"]
+
+
+async def test_pause_update_task_roles_and_preset_role_instructions_apply_on_resume(
+    workspace, monkeypatch
+):
+    pool, users = workspace
+    li = users["xiaoli"]
+    _configure(pool)
+
+    # 1. Update built-in preset role instructions & name (scoped to current team)
+    updated_preset = ai_team.update_preset_role(
+        pool,
+        caller_user_id=li,
+        agent_id="ai-planner",
+        name="方案总控 AI",
+        description="专注拆解风险与验收清单",
+        system_prompt="必须以【总控清单】开头并标注高风险边界。",
+    )
+    assert updated_preset["agent_id"] == "ai-planner"
+    assert updated_preset["name"] == "方案总控 AI"
+    assert "总控清单" in updated_preset["system_prompt"]
+
+    # Preset update persists in list_available_roles
+    avail = {r["agent_id"]: r for r in ai_team.list_available_roles(pool, li)}
+    assert avail["ai-planner"]["name"] == "方案总控 AI"
+    assert "总控清单" in avail["ai-planner"]["system_prompt"]
+
+    # Non-preset agent_id is rejected by update_preset_role
+    with pytest.raises(ai_team.AiTeamInputError, match="内置默认"):
+        ai_team.update_preset_role(
+            pool,
+            caller_user_id=li,
+            agent_id="custom-nonexistent",
+            name="非法",
+        )
+
+    # 2. Start a task whose LLM blocks until paused
+    import threading
+
+    started = threading.Event()
+    unblock = threading.Event()
+
+    def blocking_urlopen(req, *args, **kwargs):
+        started.set()
+        unblock.wait(timeout=5)
+        return _reply("# 迟到的响应")
+
+    monkeypatch.setattr("urllib.request.urlopen", blocking_urlopen)
+    created = await ai_team.create_task_and_run_pipeline_async(
+        pool,
+        caller_user_id=li,
+        name="运行中调整 AI 分工测试",
+        goal="验证运行中拦截、暂停后改分工并继续生效",
+    )
+    gid = created["group_id"]
+    assert await asyncio.to_thread(started.wait, 2.0)
+
+    # While running, changing member_agent_ids must be rejected with clear pause guidance
+    with pytest.raises(ai_team.AiTeamInputError, match="先暂停任务"):
+        ai_team.update_task_settings(
+            pool,
+            caller_user_id=li,
+            group_id=gid,
+            member_agent_ids=["ai-executor", "ai-checker"],
+        )
+
+    # Pause task
+    paused = await ai_team.pause_task_pipeline_async(pool, gid, caller_user_id=li)
+    unblock.set()
+    await ai_team.drain_background_tasks()
+    assert paused["pipeline_stage"] == "paused"
+
+    # Empty role list must be rejected
+    with pytest.raises(ai_team.AiTeamInputError, match="至少需要保留 1 位"):
+        ai_team.update_task_settings(
+            pool,
+            caller_user_id=li,
+            group_id=gid,
+            member_agent_ids=[],
+        )
+
+    # Update task roles while paused: swap to [ai-planner, ai-executor] (2-role pipeline)
+    updated_bundle = ai_team.update_task_settings(
+        pool,
+        caller_user_id=li,
+        group_id=gid,
+        member_agent_ids=["ai-planner", "ai-executor"],
+    )
+    assert [r["agent_id"] for r in updated_bundle["group"]["pipeline_roles"]] == [
+        "ai-planner",
+        "ai-executor",
+    ]
+    assert updated_bundle["group"]["pipeline_roles"][0]["name"] == "方案总控 AI"
+    assert any(
+        m["slot"].startswith("system:roles:") and "方案总控 AI → 执行 AI" in m["text"]
+        for m in updated_bundle["group_messages"]
+    )
+
+    # Update preset prompt again AFTER update_task_settings to verify _run_pipeline refreshes latest instructions
+    ai_team.update_preset_role(
+        pool,
+        caller_user_id=li,
+        agent_id="ai-executor",
+        system_prompt="正文必须包含【最新执行约束-v2】。",
+    )
+
+    captured_payloads: list[str] = []
+
+    def capture_urlopen(req, *args, **kwargs):
+        captured_payloads.append(req.data.decode("utf-8"))
+        return _reply("# 调整分工后的交付物\n\n## 要点\n已完成全部要求。")
+
+    monkeypatch.setattr("urllib.request.urlopen", capture_urlopen)
+    resumed = await ai_team.resume_paused_task_async(pool, gid, caller_user_id=li)
+    assert resumed["async_running"] is True
+    await ai_team.drain_background_tasks()
+
+    # 2-role pipeline: planner + executor (no checker call)
+    assert len(captured_payloads) == 2
+    assert "总控清单" in captured_payloads[0]
+    assert "最新执行约束-v2" in captured_payloads[1]
+    final = _detail(pool, li, gid)
+    assert final["group"]["pipeline_stage"] == "awaiting_human"
+    assert final["deliverable_versions"][0]["version"] == 1
