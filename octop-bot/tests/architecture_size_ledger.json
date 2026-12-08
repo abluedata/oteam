@@ -103,7 +103,6 @@
     "dashboard/src/pages/KnowledgeBases/index.module.less": 1903,
     "dashboard/src/pages/KnowledgeBases/index.tsx": 4536,
     "dashboard/src/pages/Login/index.tsx": 1002,
-    "dashboard/src/pages/OctopBot/AiTeamWorkspace.fusion.test.tsx": 2639,
     "dashboard/src/pages/OctopBot/GroupForms.tsx": 796,
     "dashboard/src/pages/OctopBot/GroupRoom.tsx": 1527,
     "dashboard/src/pages/OctopBot/aiTeam/DeliverableRightPanel.tsx": 996,
