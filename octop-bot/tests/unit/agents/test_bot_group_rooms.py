@@ -216,8 +216,9 @@ def test_member_ownership_and_goal_confirmation(room):
 
 
 def test_mentions_skip_email_match_long_name_and_skip_ambiguous_display_name():
-    names = {"a": "A", "ab": "A B", "a2": "A", "cn": "编辑"}
+    names = {"a": "A", "ab": "A B", "a2": "A", "cn": "编辑", "git": "Git 管理专家"}
     assert mentions("mail@a.com @A B @A @a2 @编辑。", names) == ["ab", "a2", "cn"]
+    assert mentions("@Git-管理专家 @A-B 你们怎么看？", names) == ["git", "ab"]
 
 
 @pytest.mark.asyncio

@@ -932,8 +932,7 @@ function GroupRoomView({
                         {row.thread_id && row.agent_id && (
                           <Link
                             to={
-                              BOT_HOME +
-                              "/bots/" +
+                              (standalone ? BOT_HOME + "/bots/" : "/chat/") +
                               encodeURIComponent(row.agent_id) +
                               "/" +
                               encodeURIComponent(row.thread_id)

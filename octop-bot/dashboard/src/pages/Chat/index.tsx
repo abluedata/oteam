@@ -1528,6 +1528,35 @@ function ChatPageInner() {
     return name;
   }, [activeSession, t]);
 
+  const freeGroupAgentKey = useMemo(
+    () =>
+      agents
+        .map((a) => `${a.agent_id}:${a.state ?? ""}`)
+        .sort()
+        .join(","),
+    [agents],
+  );
+  const prevFreeGroupAgentKeyRef = useRef<string | null>(null);
+  useEffect(() => {
+    if (embedded) return;
+    if (prevFreeGroupAgentKeyRef.current === null) {
+      prevFreeGroupAgentKeyRef.current = freeGroupAgentKey;
+      return;
+    }
+    if (prevFreeGroupAgentKeyRef.current !== freeGroupAgentKey) {
+      prevFreeGroupAgentKeyRef.current = freeGroupAgentKey;
+      void freeGroups.refresh();
+    }
+  }, [embedded, freeGroupAgentKey, freeGroups.refresh]);
+
+  const openGroupDialog = useCallback(
+    (dialog: { mode: "create" } | { mode: "edit"; group: BotGroup }) => {
+      void freeGroups.refresh();
+      setGroupDialog(dialog);
+    },
+    [freeGroups.refresh],
+  );
+
   const chatSidebarPanel = (
     <ChatSidebarPanel
       isMobile={isMobile}
@@ -1579,15 +1608,25 @@ function ChatPageInner() {
         if (isMobile) setSidebarOpen(false);
       }}
       onCreateGroup={() => {
-        if (!freeGroups.loaded) void freeGroups.refresh();
-        setGroupDialog({ mode: "create" });
+        openGroupDialog({ mode: "create" });
         if (isMobile) setSidebarOpen(false);
       }}
       onEditGroup={(group) => {
-        setGroupDialog({ mode: "edit", group });
+        openGroupDialog({ mode: "edit", group });
       }}
       onDeleteGroup={async (group) => {
         await freeGroups.removeGroup(group.group_id);
+        try {
+          const groupPath =
+            "/chat/groups/" + encodeURIComponent(group.group_id);
+          if (
+            window.sessionStorage.getItem("octop.lastChatPath") === groupPath
+          ) {
+            window.sessionStorage.removeItem("octop.lastChatPath");
+          }
+        } catch {
+          // Ignore storage access errors.
+        }
         if (groupId === group.group_id) {
           navigate("/chat", { replace: true });
         }
@@ -1701,7 +1740,7 @@ function ChatPageInner() {
                         icon={<Settings2 size={17} />}
                         aria-label={t("octopBot.groupSettings", "群聊设置")}
                         onClick={() =>
-                          setGroupDialog({ mode: "edit", group: activeGroup })
+                          openGroupDialog({ mode: "edit", group: activeGroup })
                         }
                       />
                     </div>
@@ -1714,7 +1753,7 @@ function ChatPageInner() {
                       group={activeGroup}
                       bots={freeGroups.bots}
                       onOpenSettings={() =>
-                        setGroupDialog({ mode: "edit", group: activeGroup })
+                        openGroupDialog({ mode: "edit", group: activeGroup })
                       }
                       onMember={(id) =>
                         navigate("/chat/" + encodeURIComponent(id))
@@ -2018,7 +2057,7 @@ function ChatPageInner() {
                   className={styles.chatContent}
                 >
                   {(!agentChatReady || noAgents) &&
-                    !(embedded && activeThreadId && hasMessages) ? (
+                  !(embedded && activeThreadId && hasMessages) ? (
                     <AgentNotReadyScreen
                       agent={activeAgent}
                       noAgents={noAgents}

@@ -55,7 +55,10 @@ def mentions(text: str, names: dict[str, str]) -> list[str]:
     """Use @id for ambiguous names. Longest names win, including names with spaces."""
     handles: dict[str, list[str]] = {}
     for key, name in names.items():
-        for label in {key, name}:
+        hyphenated = re.sub(r"\s+", "-", name.strip())
+        for label in {key, name, hyphenated}:
+            if not label:
+                continue
             handles.setdefault(label, []).append(key)
     if not handles:
         return []

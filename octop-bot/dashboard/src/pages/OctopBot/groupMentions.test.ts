@@ -57,6 +57,12 @@ describe("resolveMentions", () => {
     expect(resolveMentions("@a2 go", twins)).toEqual(["a2"]);
   });
 
+  it("matches hyphenated forms of names containing spaces", () => {
+    expect(
+      resolveMentions("@Content-Writer @设计师-主管 你们怎么看？", members),
+    ).toEqual(["writer", "designer-lead"]);
+  });
+
   it("escapes regular-expression characters in names", () => {
     expect(
       resolveMentions("@C++ (beta) ship it", [

@@ -434,7 +434,14 @@ async def managed_mcp_specs(
     # The agent-scoped loopback file/memory tools point at the personal workspace.
     # Group turns already delegate through room mentions and share files via their cwd.
     if request.get("source") == "octop_bot_group/octop-bot":
-        return {}, None
+        cfg_raw = request.get("configurable")
+        locale = str((cfg_raw if isinstance(cfg_raw, dict) else {}).get("locale") or "zh")
+        group_note = (
+            "当前外部智能体群聊轮次未挂载 group_delegate / group_goal 工具，请勿在磁盘中搜索这些工具，直接结合你的专业视角用中文给出完整回复。"
+            if locale.lower().startswith("zh")
+            else "No group_delegate or group_goal tool is attached in this external-agent group turn; do not search the filesystem for them—answer directly from your expertise."
+        )
+        return {}, group_note
 
     configurable = request.get("configurable")
     cfg = configurable if isinstance(configurable, dict) else {}

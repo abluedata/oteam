@@ -518,7 +518,25 @@ export function useSessions(agentId: string | null) {
         // Agent switched while the probe was in flight — do not rewrite URL.
         if (_storeAgentId !== agentId) return "unknown";
         const found = valid.some((s) => s.id === threadId);
-        if (!found) return "missing";
+        if (!found) {
+          // Non-DM threads (e.g. AI group member threads opened via "打开成员会话")
+          // are excluded from the 1:1 sidebar list; verify existence directly before
+          // treating the URL as missing and bouncing the user into an old DM.
+          if (typeof octopThreadsApi.history === "function") {
+            try {
+              await octopThreadsApi.history(agentId, threadId, { limit: 1 });
+              return _storeAgentId === agentId ? "found" : "unknown";
+            } catch (err) {
+              const status =
+                typeof err === "object" && err !== null && "status" in err
+                  ? Number((err as { status?: unknown }).status)
+                  : NaN;
+              if (status === 404 || status === 403) return "missing";
+              return "unknown";
+            }
+          }
+          return "missing";
+        }
         applySessionPage(
           valid,
           more || valid.length > limit,

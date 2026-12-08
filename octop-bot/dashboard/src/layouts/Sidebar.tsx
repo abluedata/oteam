@@ -625,13 +625,42 @@ export default function Sidebar({
     };
   }, [isMinimal, selectMinimalPane]);
 
+  useEffect(() => {
+    if (
+      location.pathname.startsWith("/chat/") &&
+      !location.pathname.endsWith("/__pending__")
+    ) {
+      try {
+        window.sessionStorage.setItem("octop.lastChatPath", location.pathname);
+      } catch {
+        // Ignore storage quota / privacy-mode errors.
+      }
+    }
+  }, [location.pathname]);
+
   const handleNavigate = (path: string) => {
-    // When navigating to /chat, preserve the current chatId in the URL so the
-    // Chat component is not remounted (key stays the same) and the user stays
-    // on their most recent conversation instead of seeing a blank welcome screen.
-    if (path === "/chat" && window.location.pathname.startsWith("/chat/")) {
+    // When navigating to /chat, preserve the current chatId or groupId in the URL
+    // so the user stays on their active conversation / AI group instead of
+    // dropping back into the default 1:1 DM.
+    if (
+      path === "/chat" &&
+      (location.pathname.startsWith("/chat/") ||
+        window.location.pathname.startsWith("/chat/"))
+    ) {
       if (isMobile) onToggle();
       return;
+    }
+    if (path === "/chat") {
+      try {
+        const lastChat = window.sessionStorage.getItem("octop.lastChatPath");
+        if (lastChat && lastChat.startsWith("/chat/")) {
+          navigate(lastChat);
+          if (isMobile) onToggle();
+          return;
+        }
+      } catch {
+        // Ignore storage access errors.
+      }
     }
     navigate(path);
     if (isMobile) onToggle();

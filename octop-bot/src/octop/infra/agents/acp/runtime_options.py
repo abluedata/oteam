@@ -12,6 +12,7 @@ remains untouched while gaining:
 
 from __future__ import annotations
 
+import asyncio
 import base64
 import contextlib
 import contextvars
@@ -294,7 +295,10 @@ def _latest_human_message(messages: Sequence[Any] | None) -> Any | None:
         role = getattr(message, "type", None)
         if role in {"human", "user"}:
             return message
-        if isinstance(message, dict) and str(message.get("role") or "").lower() in {"human", "user"}:
+        if isinstance(message, dict) and str(message.get("role") or "").lower() in {
+            "human",
+            "user",
+        }:
             return message
     return None
 
@@ -313,9 +317,7 @@ def build_acp_multimodal_prompt_blocks(
     if human is None:
         return blocks
 
-    content = (
-        human.get("content") if isinstance(human, dict) else getattr(human, "content", None)
-    )
+    content = human.get("content") if isinstance(human, dict) else getattr(human, "content", None)
     extra = (
         human.get("additional_kwargs")
         if isinstance(human, dict)
@@ -377,7 +379,9 @@ def build_acp_multimodal_prompt_blocks(
             elif btype == "image":
                 rel = str(item.get("workspace_path") or item.get("workspacePath") or "").strip()
                 if rel:
-                    _add_workspace_image(rel, str(item.get("mime_type") or item.get("media_type") or ""))
+                    _add_workspace_image(
+                        rel, str(item.get("mime_type") or item.get("media_type") or "")
+                    )
                     continue
                 raw_data = str(item.get("data") or "").strip()
                 if raw_data and len(image_blocks) < _ACP_MAX_IMAGES_PER_TURN:
@@ -417,7 +421,9 @@ def build_acp_multimodal_prompt_blocks(
         if text_target is not None:
             existing_text = str(text_target.get("text") or "")
             if all(p not in existing_text for p in path_hints):
-                text_target["text"] = f"{existing_text}\n\n{hint_line}" if existing_text.strip() else hint_line
+                text_target["text"] = (
+                    f"{existing_text}\n\n{hint_line}" if existing_text.strip() else hint_line
+                )
         else:
             blocks.insert(0, {"type": "text", "text": hint_line})
 
@@ -434,17 +440,22 @@ def install_acp_runtime_options() -> None:
     from octop_harness.acp import managed as acp_managed
     from octop_harness.acp import service as acp_service
     from octop_harness.acp import session_index as acp_session_index
-    from octop_harness.acp.models import ACPConfigurationError
+    from octop_harness.acp.models import ACPConfig, ACPConfigurationError
     from octop_harness.acp.permission_mode import mode_state
     from octop_harness.acp.service import ACPService
+    from octop_harness.agent import HarnessAgent
 
     import acp as acp_sdk
 
     original_spawn = acp_sdk.spawn_agent_process
     original_resume_or_create = acp_session_index.resume_or_create_session
     original_apply_mode = ACPService._apply_permission_mode
+    original_close_conversation = ACPService._close_conversation
     original_run_turn = ACPService.run_turn
     original_astream = acp_managed.AcpRunnerChatModel._astream
+    original_init_graph = HarnessAgent._init_graph
+    original_close_acp_sessions = HarnessAgent._close_acp_sessions
+    original_aclose_acp_sessions = HarnessAgent._aclose_acp_sessions
 
     def wrapped_spawn_agent_process(
         client: Any,
@@ -579,13 +590,73 @@ def install_acp_runtime_options() -> None:
             **kwargs,
         )
 
+    async def wrapped_close_conversation(self: Any, conversation: Any) -> None:
+        # octop_harness suppresses only ``Exception`` when awaiting a cancelled
+        # ``prompt_task``, which lets ``asyncio.CancelledError`` (a BaseException)
+        # escape and abort the caller's HTTP request. Cancel and suppress cleanly
+        # before delegating the rest of teardown.
+        prompt_task = getattr(conversation, "prompt_task", None)
+        if prompt_task is not None and not prompt_task.done():
+            prompt_task.cancel()
+            with contextlib.suppress(asyncio.CancelledError, Exception):
+                await prompt_task
+            conversation.prompt_task = None
+        await original_close_conversation(self, conversation)
+
+    def wrapped_init_graph(self: Any) -> None:
+        managed_runner = (getattr(self._config, "managed_runner", None) or "").strip()
+        if not managed_runner:
+            original_init_graph(self)
+            return
+        # Isolate ACPService per HarnessAgent instance instead of keying solely
+        # by ``str(workspace)``: in a Bot group chat, multiple members run in
+        # parallel inside the same room workspace. Sharing one ACPService meant
+        # the first member to finish called ``pop_acp_service(room)`` +
+        # ``close_all_sessions()`` and killed the sibling member's live subprocess.
+        service_key = f"{self._workspace_path}::agent:{id(self)}"
+        self._octop_acp_service_key = service_key
+        acp_cfg = ACPConfig(runners=dict(self._config.acp_runners))
+        bound = acp_service.init_acp_service(service_key, acp_cfg)
+        self._seed_model_ref = None
+        checkpointer = self._resolve_checkpointer()
+        self._checkpointer_instance = checkpointer
+        self._base_graph = acp_managed.build_managed_graph(
+            runner=managed_runner,
+            acp_config=acp_cfg,
+            cwd=str(self._workspace_path),
+            checkpointer=checkpointer,
+            service=bound,
+        )
+        self._graph = self._wrap_graph(self._base_graph)
+        self._sync_protocol_graph()
+
+    def wrapped_close_acp_sessions(self: Any) -> None:
+        key = getattr(self, "_octop_acp_service_key", None)
+        if isinstance(key, str) and key:
+            acp_service.close_acp_service(key)
+            return
+        original_close_acp_sessions(self)
+
+    async def wrapped_aclose_acp_sessions(self: Any) -> None:
+        key = getattr(self, "_octop_acp_service_key", None)
+        if isinstance(key, str) and key:
+            svc = acp_service.pop_acp_service(key)
+            if svc is not None:
+                await svc.close_all_sessions()
+            return
+        await original_aclose_acp_sessions(self)
+
     acp_sdk.spawn_agent_process = wrapped_spawn_agent_process  # type: ignore[assignment]
     acp_session_index.resume_or_create_session = wrapped_resume_or_create_session
     acp_service.resume_or_create_session = wrapped_resume_or_create_session  # type: ignore[attr-defined]
     ACPService._apply_permission_mode = wrapped_apply_permission_mode  # type: ignore[method-assign]
+    ACPService._close_conversation = wrapped_close_conversation  # type: ignore[method-assign]
     ACPService._prompt_blocks_to_models = staticmethod(wrapped_prompt_blocks_to_models)  # type: ignore[method-assign]
     ACPService.run_turn = wrapped_run_turn  # type: ignore[method-assign]
     acp_managed.AcpRunnerChatModel._astream = wrapped_astream  # type: ignore[method-assign]
+    HarnessAgent._init_graph = wrapped_init_graph  # type: ignore[method-assign]
+    HarnessAgent._close_acp_sessions = wrapped_close_acp_sessions  # type: ignore[method-assign]
+    HarnessAgent._aclose_acp_sessions = wrapped_aclose_acp_sessions  # type: ignore[method-assign]
     _INSTALLED = True
 
 

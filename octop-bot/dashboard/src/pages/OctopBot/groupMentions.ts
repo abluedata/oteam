@@ -17,13 +17,15 @@ export function resolveMentions(
   members: MentionMember[],
 ): string[] {
   const handles = new Map<string, string[]>();
-  for (const { agent_id, name } of members)
-    for (const label of new Set([agent_id, name])) {
+  for (const { agent_id, name } of members) {
+    const hyphenated = name.trim().replace(/\s+/g, "-");
+    for (const label of new Set([agent_id, name, hyphenated])) {
       if (!label) continue;
       const owners = handles.get(label) ?? [];
       owners.push(agent_id);
       handles.set(label, owners);
     }
+  }
   if (!handles.size) return [];
   const pattern = new RegExp(
     "(?<![a-zA-Z0-9_@])@(" +

@@ -11,11 +11,13 @@ import {
 
 const listMock = vi.fn();
 const createMock = vi.fn();
+const historyMock = vi.fn();
 
 vi.mock("../../../api/modules/octopThreads", () => ({
   octopThreadsApi: {
     list: (...args: unknown[]) => listMock(...args),
     create: (...args: unknown[]) => createMock(...args),
+    history: (...args: unknown[]) => historyMock(...args),
     delete: vi.fn(),
     patch: vi.fn(),
     rename: vi.fn(),
@@ -171,6 +173,9 @@ describe("useSessions agent switch", () => {
 
   it("ensureThreadInList returns missing when probe confirms absence", async () => {
     listMock.mockResolvedValue([]);
+    historyMock.mockRejectedValueOnce(
+      Object.assign(new Error("not found"), { status: 404 }),
+    );
 
     const { result } = renderHook(() => useSessions("agent-new"));
 
@@ -183,6 +188,26 @@ describe("useSessions agent switch", () => {
       probe = await result.current.ensureThreadInList("thr_foreign");
     });
     expect(probe).toBe("missing");
+  });
+
+  it("ensureThreadInList returns found for non-sidebar group member threads present in history", async () => {
+    listMock.mockResolvedValue([]);
+    historyMock.mockResolvedValueOnce({
+      thread_id: "thr_group_member",
+      messages: [],
+    });
+
+    const { result } = renderHook(() => useSessions("agent-new"));
+
+    await waitFor(() => {
+      expect(result.current.loading).toBe(false);
+    });
+
+    let probe: string | undefined;
+    await act(async () => {
+      probe = await result.current.ensureThreadInList("thr_group_member");
+    });
+    expect(probe).toBe("found");
   });
 
   it("ensureThreadInList returns found when the thread is already listed", async () => {

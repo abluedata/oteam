@@ -653,13 +653,78 @@ async def test_acp_runtime_options_supports_codex_reasoning_effort_config_id() -
                     "id": "reasoning_effort",
                     "category": "thought_level",
                     "current_value": "xhigh",
-                    "options": [{"value": "low", "name": "Low"}, {"value": "xhigh", "name": "Xhigh"}],
+                    "options": [
+                        {"value": "low", "name": "Low"},
+                        {"value": "xhigh", "name": "Xhigh"},
+                    ],
                 }
             ]
         )
     )
     assert catalog["thought_level_config_id"] == "reasoning_effort"
     assert catalog["default_thought_level"] == "xhigh"
+
+
+@pytest.mark.asyncio
+async def test_parallel_room_managed_agents_isolate_acp_services(tmp_path: pathlib.Path) -> None:
+    import asyncio
+    from contextlib import AsyncExitStack
+
+    from octop_harness.acp import service as acp_service
+    from octop_harness.agent import HarnessAgent
+
+    from octop.infra.agents.acp.runtime_options import install_acp_runtime_options
+
+    install_acp_runtime_options()
+
+    def _make_stub(workspace: pathlib.Path) -> Any:
+        stub = object.__new__(HarnessAgent)
+        stub._workspace_path = workspace
+        stub._config = SimpleNamespace(managed_runner="codex", acp_runners={})
+        stub._resolve_checkpointer = lambda: None
+        stub._wrap_graph = lambda g: g
+        stub._sync_protocol_graph = lambda: None
+        HarnessAgent._init_graph(stub)
+        return stub
+
+    room = tmp_path / "shared-group-room"
+    room.mkdir()
+    agent_a = _make_stub(room)
+    agent_b = _make_stub(room)
+
+    key_a = agent_a._octop_acp_service_key
+    key_b = agent_b._octop_acp_service_key
+    assert key_a != key_b
+    svc_a = acp_service.get_acp_service(key_a)
+    svc_b = acp_service.get_acp_service(key_b)
+    assert svc_a is not None and svc_b is not None and svc_a is not svc_b
+
+    # Closing agent_a must NOT pop or close agent_b's ACPService in the same room.
+    await HarnessAgent._aclose_acp_sessions(agent_a)
+    assert acp_service.get_acp_service(key_a) is None
+    assert acp_service.get_acp_service(key_b) is svc_b
+
+    # Verify _close_conversation suppresses CancelledError from an in-flight prompt_task.
+    never = asyncio.create_task(asyncio.sleep(60))
+    closed_session = []
+
+    class _FakeConn:
+        async def close_session(self, *, session_id: str) -> None:
+            closed_session.append(session_id)
+
+    fake_conv = SimpleNamespace(
+        acp_session_id="sess-1",
+        prompt_task=never,
+        conn=_FakeConn(),
+        process=SimpleNamespace(pid=999999),
+        exit_stack=AsyncExitStack(),
+    )
+    await svc_b._close_conversation(fake_conv)
+    assert never.cancelled()
+    assert closed_session == ["sess-1"]
+
+    await HarnessAgent._aclose_acp_sessions(agent_b)
+    assert acp_service.get_acp_service(key_b) is None
 
 
 @pytest.mark.asyncio
@@ -672,9 +737,12 @@ async def test_detect_external_error_reply_and_probe_rejection(
     from acp.schema import AgentMessageChunk, TextContentBlock
 
     # Real runtime errors returned as plain assistant chunks must be detected.
-    assert ee.detect_external_error_reply(
-        "⚠ failed to construct executor: plan model not specified; you must specify a valid model"
-    ) == "failed to construct executor: plan model not specified; you must specify a valid model"
+    assert (
+        ee.detect_external_error_reply(
+            "⚠ failed to construct executor: plan model not specified; you must specify a valid model"
+        )
+        == "failed to construct executor: plan model not specified; you must specify a valid model"
+    )
     assert (
         ee.detect_external_error_reply(
             '⚠️ Post "https://daily-cloudcode-pa.googleapis.com/v1internal:loadCodeAssist": dial tcp 172.217.113.4:443: i/o timeout'
@@ -731,5 +799,3 @@ async def test_detect_external_error_reply_and_probe_rejection(
     ok, _models, err_text, _catalog = await ee._probe_account_session("agy", ["acp"], {})
     assert ok is False
     assert "plan model not specified" in err_text
-
-
