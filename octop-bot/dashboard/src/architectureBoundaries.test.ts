@@ -9,20 +9,31 @@ import {
 
 const SRC_ROOT = path.resolve(__dirname);
 
-function walkSourceFiles(dir: string, exts: Set<string>): string[] {
+function walkSourceFiles(
+  dir: string,
+  exts: Set<string>,
+  includeTests = false,
+): string[] {
   const out: string[] = [];
   for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
     const full = path.join(dir, entry.name);
     if (entry.isDirectory()) {
-      out.push(...walkSourceFiles(full, exts));
+      out.push(...walkSourceFiles(full, exts, includeTests));
     } else if (
       exts.has(path.extname(entry.name)) &&
-      !/\.test\.[tj]sx?$/.test(entry.name)
+      !entry.name.endsWith(".d.ts") &&
+      (includeTests || !/\.(?:test|spec)\.[tj]sx?$/.test(entry.name))
     ) {
       out.push(full);
     }
   }
   return out;
+}
+
+function countLines(content: string): number {
+  if (content.length === 0) return 0;
+  const parts = content.split(/\r?\n/);
+  return /\r?\n$/.test(content) ? parts.length - 1 : parts.length;
 }
 
 describe("Frontend Architecture & Governance Boundaries", () => {
@@ -179,5 +190,85 @@ describe("Frontend Architecture & Governance Boundaries", () => {
     expect(resolvePreferredTeamId(1, [{ team_id: "team_a" }], "team_a")).toBe(
       "team_a",
     );
+  });
+
+  it("enforces module complexity line guardrails and watermark ledger across dashboard/src", () => {
+    const ledgerPath = path.resolve(
+      SRC_ROOT,
+      "../../tests/architecture_size_ledger.json",
+    );
+    const ledger = JSON.parse(fs.readFileSync(ledgerPath, "utf8")) as {
+      guardrails: { code: number; style: number; test: number };
+      adr_exemptions: Record<
+        string,
+        { adr: string; reason: string; max_lines: number }
+      >;
+      watermarks: Record<string, number>;
+    };
+
+    const allFiles = walkSourceFiles(
+      SRC_ROOT,
+      new Set([".ts", ".tsx", ".less"]),
+      true,
+    );
+    const byRel = new Map<
+      string,
+      { cat: "code" | "style" | "test"; lines: number }
+    >();
+    const violations: string[] = [];
+
+    for (const file of allFiles) {
+      const subRel = path.relative(SRC_ROOT, file).replace(/\\/g, "/");
+      const repoRel = `dashboard/src/${subRel}`;
+      const baseName = path.basename(file);
+      const cat: "code" | "style" | "test" = file.endsWith(".less")
+        ? "style"
+        : subRel.includes("/__tests__/") ||
+          subRel.includes("/tests/") ||
+          /\.(?:test|spec)\.[tj]sx?$/.test(baseName)
+        ? "test"
+        : "code";
+      const lines = countLines(fs.readFileSync(file, "utf8"));
+      byRel.set(repoRel, { cat, lines });
+
+      const defaultLimit = ledger.guardrails[cat];
+      const exemption = ledger.adr_exemptions[repoRel];
+      const watermark = ledger.watermarks[repoRel];
+      if (exemption) {
+        if (lines > exemption.max_lines) {
+          violations.push(
+            `${repoRel}: ${lines} lines exceeds ADR exemption cap ${exemption.max_lines} (${exemption.adr})`,
+          );
+        }
+      } else if (watermark !== undefined) {
+        if (lines > watermark) {
+          violations.push(
+            `${repoRel}: grew from watermark ${watermark} to ${lines} lines`,
+          );
+        }
+      } else if (lines > defaultLimit) {
+        violations.push(
+          `${repoRel}: ${lines} lines exceeds ${cat} guardrail (${defaultLimit})`,
+        );
+      }
+    }
+
+    for (const [repoRel, watermark] of Object.entries(ledger.watermarks)) {
+      if (!repoRel.startsWith("dashboard/src/")) continue;
+      const entry = byRel.get(repoRel);
+      if (!entry) {
+        violations.push(
+          `${repoRel}: listed in watermarks (${watermark}) but file no longer exists; run scripts/update_size_ledger.py --ratchet`,
+        );
+      } else if (entry.lines <= ledger.guardrails[entry.cat]) {
+        violations.push(
+          `${repoRel}: shrank to ${entry.lines} lines (<= ${
+            ledger.guardrails[entry.cat]
+          }); run scripts/update_size_ledger.py --ratchet`,
+        );
+      }
+    }
+
+    expect(violations).toEqual([]);
   });
 });

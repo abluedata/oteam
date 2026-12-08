@@ -3,9 +3,11 @@
 from __future__ import annotations
 
 import ast
+import importlib.util
 import tomllib
 from collections import defaultdict
 from pathlib import Path
+from types import ModuleType
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 SRC_OCTOP = REPO_ROOT / "src" / "octop"
@@ -331,3 +333,67 @@ def test_internal_mcp_servers_use_canonical_jsonrpc_framing() -> None:
                     f"{rel_str}:{node.lineno}: defines local {node.name}(); use mcp_jsonrpc instead"
                 )
     assert not violations, "MCP JSON-RPC framing violations:\n" + "\n".join(violations)
+
+
+def _load_script_module(module_name: str, script_rel: str) -> ModuleType:
+    script_path = REPO_ROOT / script_rel
+    spec = importlib.util.spec_from_file_location(module_name, script_path)
+    assert spec is not None and spec.loader is not None
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return mod
+
+
+def test_module_complexity_size_guardrails_and_ratchet_ledger() -> None:
+    """P0: Enforce 600/500/1000 complexity guardrails, ADR exemptions, and monotonic legacy watermarks."""
+    size_mod = _load_script_module("update_size_ledger", "scripts/update_size_ledger.py")
+    files = size_mod.iter_scoped_files(REPO_ROOT)
+    ledger = size_mod.load_ledger()
+    errors = size_mod.verify_against_ledger(files, ledger)
+    assert not errors, "Module complexity guardrail / watermark violations:\n" + "\n".join(errors)
+
+    # Self-verify monotonic ratchet invariants (reject growth & unexempted big files; graduate shrunk files).
+    sample_ledger = {
+        "guardrails": {"code": 600, "style": 500, "test": 1000},
+        "adr_exemptions": {
+            "src/octop/declarative_table.py": {
+                "adr": "ADR-006",
+                "reason": "Cohesive declarative state-machine table",
+                "max_lines": 750,
+            }
+        },
+        "watermarks": {
+            "src/octop/legacy_big.py": 1200,
+            "src/octop/graduated.py": 800,
+        },
+    }
+    ratcheted, changes, violations = size_mod.ratchet_ledger(
+        [
+            ("src/octop/declarative_table.py", "code", 700),
+            ("src/octop/legacy_big.py", "code", 950),
+            ("src/octop/graduated.py", "code", 520),
+        ],
+        sample_ledger,
+    )
+    assert not violations
+    assert ratcheted["watermarks"] == {"src/octop/legacy_big.py": 950}
+    assert len(changes) == 2
+
+    _, _, growth_violations = size_mod.ratchet_ledger(
+        [
+            ("src/octop/declarative_table.py", "code", 700),
+            ("src/octop/legacy_big.py", "code", 1201),
+            ("src/octop/brand_new_giant.py", "code", 601),
+        ],
+        sample_ledger,
+    )
+    assert len(growth_violations) == 2
+
+
+def test_all_api_router_modules_are_mounted() -> None:
+    """P0: Ensure no FastAPI APIRouter module under src/octop/api/routers/ is left unmounted."""
+    audit_mod = _load_script_module("audit_dead_code", "scripts/audit_dead_code.py")
+    report = audit_mod.run_audit()
+    assert report["unmounted_routers"] == [], (
+        f"Unmounted FastAPI router modules detected: {report['unmounted_routers']}"
+    )
