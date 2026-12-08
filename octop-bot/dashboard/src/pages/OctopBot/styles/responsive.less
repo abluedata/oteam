@@ -1,0 +1,214 @@
+/* Responsive Breakpoints, Motion Helpers, Dark Component Adjustments & Reduced Motion */
+
+@media (max-width: 1380px) {
+  .root {
+    --right-w: clamp(410px, 42vw, 540px);
+  }
+}
+@media (max-width: 1140px) {
+  .root {
+    --right-w: clamp(360px, 43vw, 460px);
+  }
+  .hideOnNarrow.hideOnNarrow {
+    display: none;
+    position: absolute;
+    width: 0;
+    height: 0;
+    margin: 0;
+    padding: 0;
+    border: 0;
+    overflow: hidden;
+    visibility: hidden;
+    clip-path: inset(50%);
+    pointer-events: none;
+  }
+}
+@media (max-width: 920px) {
+  .appWindow {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .rightCol {
+    position: absolute;
+    top: 0;
+    right: 0;
+    bottom: 0;
+    width: min(500px, calc(100% - 24px));
+    z-index: 15;
+    box-shadow: var(--shadow-drawer);
+  }
+  .rightCollapsedRail {
+    position: absolute;
+    top: 0;
+    right: 0;
+    bottom: 0;
+    width: 38px;
+    z-index: 10;
+  }
+  .colResizer {
+    display: none;
+  }
+  .examplesGrid {
+    grid-template-columns: 1fr;
+  }
+}
+
+@media (max-width: 640px) {
+  .stageBar {
+    padding: 0 10px;
+    gap: 6px;
+  }
+  .stageLeft {
+    flex: 1;
+    min-width: 0;
+    gap: 5px;
+    overflow: hidden;
+  }
+  .stageRight {
+    flex-shrink: 0;
+    gap: 5px;
+  }
+  .stageBrand {
+    font-size: 13px;
+  }
+  .stageBtn {
+    height: 30px;
+    padding: 0 8px;
+    font-size: 12px;
+    min-width: 0;
+  }
+  .teamBtnLabel {
+    max-width: 88px;
+  }
+  .stageDivider {
+    display: none;
+  }
+  .stagePrimaryCta.stagePrimaryCta.stagePrimaryCta {
+    height: 30px;
+    padding: 0 10px;
+    font-size: 12px;
+  }
+  .tourDock {
+    right: 12px;
+    left: 12px;
+    bottom: 72px;
+    width: auto;
+  }
+  .tourDockPlacementDetail {
+    bottom: 84px;
+  }
+  .tourDockPlacementChat {
+    bottom: 124px;
+    top: auto;
+  }
+  .tourMiniPill {
+    right: 12px;
+    bottom: 72px;
+    padding: 7px 13px;
+    font-size: 12px;
+  }
+  .tourMiniPillDetail {
+    bottom: 84px;
+  }
+  .tourMiniPillChat {
+    bottom: 124px;
+    top: auto;
+  }
+}
+
+/* Motion & Helpers */
+@keyframes aiTeamViewIn {
+  from {
+    opacity: 0;
+    transform: translateY(6px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+@keyframes aiTeamMsgIn {
+  from {
+    opacity: 0;
+    transform: translateY(8px) scale(0.985);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+.viewEnter {
+  animation: aiTeamViewIn 200ms
+    var(--fn-ease-out, cubic-bezier(0.22, 1, 0.36, 1)) both;
+}
+.msgEnter {
+  animation: aiTeamMsgIn 220ms
+    var(--fn-ease-out, cubic-bezier(0.22, 1, 0.36, 1)) both;
+}
+.root.resizing,
+.root.resizing *,
+:global(html) .root.resizing *,
+.resizing.resizing,
+.resizing.resizing * {
+  user-select: none;
+  cursor: col-resize;
+}
+.rightPanelSmooth {
+  transition: grid-template-columns
+    var(--fn-transition-slow, 280ms cubic-bezier(0.22, 1, 0.36, 1));
+}
+.mobileRightBackdrop {
+  position: absolute;
+  inset: 0;
+  z-index: 14;
+  background: var(--bg-backdrop);
+  backdrop-filter: blur(2px);
+  -webkit-backdrop-filter: blur(2px);
+}
+
+/* Dark Mode Component Adjustments */
+:global(html[data-theme="dark"]) .aiRoleTagPlan,
+:global(html[data-theme="dark"]) .aiRoleTagExec,
+:global(html[data-theme="dark"]) .aiRoleTagCheck {
+  background: var(--bg-surface-2);
+  color: var(--text-muted);
+}
+:global(html[data-theme="dark"]) .boardSegActiveBg {
+  background: color-mix(in srgb, var(--accent-blue) 16%, var(--bg-surface));
+  box-shadow: var(--shadow-board-seg);
+}
+:global(html[data-theme="dark"]) .composerPod:focus-within {
+  box-shadow: var(--shadow-composer-focus);
+}
+:global(html[data-theme="dark"]) .segmentedBtnActive,
+:global(html[data-theme="dark"]) .segmentedBtnActive:hover {
+  background: color-mix(in srgb, var(--accent-blue) 14%, var(--bg-surface));
+  border-color: color-mix(in srgb, var(--accent-blue) 32%, transparent);
+  box-shadow: var(--shadow-segmented-active);
+}
+:global(html[data-theme="dark"]) .boardCard:hover,
+:global(html[data-theme="dark"]) .boardCardStatic:hover,
+:global(html[data-theme="dark"]) .boardCardStatic:focus-within {
+  box-shadow: var(--shadow-card-hover);
+}
+:global(html[data-theme="dark"]) .tourDock {
+  box-shadow: var(--shadow-tour-dock);
+}
+:global(html[data-theme="dark"] .ai-team-tour-spotlight)::after {
+  border-color: var(--accent-blue);
+  box-shadow: var(--shadow-tour-spotlight);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .root.root,
+  .root.root *,
+  :global(html) .root.root,
+  :global(html) .root.root * {
+    animation-duration: 0.01ms;
+    animation-iteration-count: 1;
+    transition-duration: 0.01ms;
+  }
+  :global(html body .ai-team-tour-spotlight.ai-team-tour-spotlight)::after {
+    animation: none;
+    opacity: 1;
+  }
+}

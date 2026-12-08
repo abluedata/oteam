@@ -1,0 +1,206 @@
+/* Experience Library Cards, Decision Cards, Starter Examples & Frosted Pill Toasts */
+
+.emptyBox {
+  border: 1.5px dashed var(--border-default);
+  border-radius: 14px;
+  padding: 28px 20px;
+  text-align: center;
+  color: var(--text-muted);
+  font-size: 13.5px;
+  line-height: 1.65;
+}
+
+.expCard {
+  height: 100%;
+  border: 1px solid var(--border-default);
+  border-radius: 14px;
+  padding: 14px 16px;
+  background: var(--bg-surface);
+  box-shadow: var(--shadow-card);
+  display: flex;
+  flex-direction: column;
+  gap: 9px;
+  transition:
+    border-color var(--fn-transition-fast),
+    box-shadow var(--fn-transition-fast);
+}
+.expCard:hover {
+  border-color: color-mix(
+    in srgb,
+    var(--accent-blue) 28%,
+    var(--border-default)
+  );
+}
+.expCardFoot {
+  margin-top: auto;
+  padding-top: 9px;
+  border-top: 1px solid var(--border-subtle);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 12px;
+  color: var(--accent-blue);
+  font-weight: 600;
+}
+
+.decisionQ {
+  font-size: 14px;
+  font-weight: 700;
+  color: var(--text-primary);
+  line-height: 1.5;
+}
+.decisionCtx {
+  font-size: 12.5px;
+  color: var(--text-secondary);
+  background: var(--bg-surface-2);
+  border: 1px solid var(--border-subtle);
+  border-radius: 8px;
+  padding: 8px 10px;
+  line-height: 1.55;
+}
+.decisionOpts {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.decisionOptBtn {
+  text-align: left;
+  padding: 8px 11px;
+  border-radius: 8px;
+  border: 1px solid var(--border-default);
+  background: var(--bg-surface);
+  color: var(--text-primary);
+  font-size: 13px;
+  font-weight: 500;
+  cursor: pointer;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  transition: all var(--fn-transition-fast);
+}
+.decisionOptBtn:hover:not(:disabled) {
+  border-color: var(--accent-brand-border);
+  background: var(--accent-blue-bg);
+  color: var(--accent-blue);
+}
+.decisionCustomRow {
+  display: flex;
+  gap: 7px;
+}
+.textInputInline {
+  flex: 1;
+  height: 31px;
+  padding: 0 10px;
+  border-radius: 8px;
+  border: 1px solid var(--border-default);
+  background: var(--bg-surface-2);
+  color: var(--text-primary);
+  font-size: 12.5px;
+  outline: none;
+}
+.textInputInline:focus {
+  border-color: var(--accent-blue);
+  background: var(--bg-surface);
+}
+.checkLabel {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12px;
+  color: var(--text-secondary);
+  cursor: pointer;
+}
+
+.centerStage {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 32px 24px;
+}
+.examplesGrid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 10px;
+}
+.exampleCard {
+  text-align: left;
+  background: var(--bg-surface);
+  border: 1px solid var(--border-default);
+  border-radius: 12px;
+  padding: 12px 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  cursor: pointer;
+  color: var(--text-primary);
+  transition: all var(--fn-transition-fast);
+}
+.exampleCard:hover {
+  border-color: var(--accent-brand-border);
+  box-shadow: var(--shadow-example-hover);
+  transform: translateY(-1px);
+}
+
+/* Top-Center Frosted Pill Toasts */
+.toastStack {
+  position: fixed;
+  top: 14px;
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 1120;
+  pointer-events: none;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 6px;
+}
+.toastItem {
+  pointer-events: none;
+  border-radius: 999px;
+  padding: 8px 16px;
+  font-size: 13px;
+  font-weight: 500;
+  color: var(--toast-text);
+  max-width: min(560px, 90vw);
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  backdrop-filter: blur(14px);
+  -webkit-backdrop-filter: blur(14px);
+  border: 1px solid var(--toast-border);
+  box-shadow: var(--toast-shadow);
+}
+.toastItemInteractive {
+  pointer-events: auto;
+}
+.toastUndoBtn {
+  border: none;
+  border-radius: 999px;
+  padding: 3px 10px;
+  font-size: 12px;
+  font-weight: 600;
+  background: var(--toast-undo-bg);
+  color: var(--toast-text);
+  cursor: pointer;
+  flex-shrink: 0;
+}
+.toastUndoBtn:hover {
+  background: var(--toast-undo-hover-bg);
+}
+.toastInfo {
+  background: var(--toast-info-bg);
+}
+.toastSuccess {
+  background: var(--toast-success-bg);
+}
+.toastWarn {
+  background: var(--toast-warn-bg);
+}
+.toastError {
+  background: var(--toast-error-bg);
+}

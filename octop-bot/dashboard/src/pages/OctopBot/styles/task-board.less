@@ -1,0 +1,329 @@
+/* Organization Panorama Task Board */
+
+.boardWrap {
+  grid-column: 1 / -1;
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+  overflow: hidden;
+  background: var(--bg-canvas);
+}
+.boardScroll {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  padding: 18px 22px 32px;
+  display: flex;
+  flex-direction: column;
+  gap: 22px;
+}
+.boardSectionHead {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+  margin-bottom: 10px;
+}
+.boardSectionTitle {
+  font-size: 14.5px;
+  font-weight: 700;
+  color: var(--text-primary);
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+.boardSectionSub {
+  font-size: 12px;
+  color: var(--text-muted);
+}
+.boardFilterRowInline {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+  margin-bottom: 14px;
+}
+.boardFilterLeft {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+.boardFilterRight {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+.boardSegmentedTrack {
+  display: inline-flex;
+  align-items: center;
+  padding: 3px;
+  border-radius: 10px;
+  background: color-mix(in srgb, var(--text-primary) 5%, var(--bg-surface));
+  border: 1px solid var(--border-default);
+  gap: 2px;
+}
+.boardSegBtn {
+  position: relative;
+  height: 26px;
+  padding: 0 11px;
+  border-radius: 7px;
+  border: none;
+  background: transparent;
+  color: var(--text-secondary);
+  font-size: 12px;
+  font-weight: 500;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  white-space: nowrap;
+  transition: color var(--fn-transition-fast);
+}
+.boardSegBtn:hover {
+  color: var(--text-primary);
+}
+.boardSegBtnActive {
+  color: var(--accent-blue);
+  font-weight: 600;
+}
+.boardSegActiveBg {
+  position: absolute;
+  inset: 0;
+  border-radius: 7px;
+  background: var(--bg-surface);
+  box-shadow: var(--shadow-board-seg);
+  z-index: 0;
+}
+.filterCountBadge {
+  position: relative;
+  z-index: 1;
+  font-size: 10.5px;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  padding: 0 5px;
+  min-width: 17px;
+  height: 16px;
+  border-radius: 999px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  background: color-mix(in srgb, var(--text-primary) 7%, transparent);
+  color: var(--text-secondary);
+}
+.filterCountBadgeActive {
+  background: color-mix(in srgb, var(--accent-blue) 14%, transparent);
+  color: var(--accent-blue);
+}
+.boardFilterPill {
+  position: relative;
+  height: 28px;
+  padding: 0 11px;
+  border-radius: 999px;
+  border: 1px solid var(--border-default);
+  background: var(--bg-surface);
+  color: var(--text-secondary);
+  font-size: 12px;
+  font-weight: 500;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  overflow: hidden;
+}
+.boardFilterPill:hover {
+  border-color: color-mix(
+    in srgb,
+    var(--accent-blue) 30%,
+    var(--border-default)
+  );
+  color: var(--text-primary);
+}
+.boardFilterPillActive {
+  border-color: color-mix(
+    in srgb,
+    var(--accent-blue) 32%,
+    var(--border-default)
+  );
+  color: var(--accent-blue);
+  font-weight: 600;
+}
+.filterLabelText {
+  position: relative;
+  z-index: 1;
+}
+
+.boardGridSection {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 340px), 1fr));
+  gap: 14px;
+  align-content: start;
+  align-items: stretch;
+}
+.boardCard,
+.boardCardStatic {
+  width: 100%;
+  height: 100%;
+  box-sizing: border-box;
+  background: var(--bg-surface);
+  border: 1px solid var(--border-default);
+  border-radius: var(--fn-card-radius, 12px);
+  overflow: hidden;
+  box-shadow: var(--shadow-card);
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  text-align: left;
+  padding: 0;
+  color: var(--text-primary);
+  transition:
+    transform var(--fn-transition),
+    box-shadow var(--fn-transition),
+    border-color var(--fn-transition);
+}
+.boardCard {
+  cursor: pointer;
+}
+.boardCard:hover,
+.boardCardStatic:hover {
+  transform: translateY(-2px);
+  border-color: color-mix(
+    in srgb,
+    var(--accent-blue) 32%,
+    var(--border-default)
+  );
+  box-shadow: var(--shadow-card-hover);
+}
+.boardCardStatic:focus-within {
+  border-color: color-mix(
+    in srgb,
+    var(--accent-blue) 36%,
+    var(--border-default)
+  );
+  box-shadow: var(--shadow-card-hover);
+}
+.boardCardSelected {
+  border-color: color-mix(
+    in srgb,
+    var(--accent-blue) 34%,
+    var(--border-default)
+  );
+  box-shadow: var(--shadow-card);
+}
+@keyframes boardCardRimUnfold {
+  from {
+    transform: scaleX(0.28);
+    opacity: 0;
+  }
+  to {
+    transform: scaleX(1);
+  }
+}
+@keyframes boardCardRimShimmer {
+  0% {
+    transform: translateX(-110%);
+  }
+  100% {
+    transform: translateX(110%);
+  }
+}
+.boardCardAccent {
+  display: none;
+}
+.boardCardAccent::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(
+    90deg,
+    transparent 0%,
+    var(--shimmer-highlight) 50%,
+    transparent 100%
+  );
+  transform: translateX(-110%);
+  pointer-events: none;
+}
+.boardCardAccentAmber {
+  --rim-edge-start: color-mix(in srgb, var(--accent-warning) 28%, transparent);
+  --rim-core: var(--accent-warning);
+  --rim-edge-end: color-mix(in srgb, var(--accent-warning) 36%, transparent);
+}
+.boardCardAccentGreen {
+  --rim-edge-start: color-mix(in srgb, var(--accent-green) 28%, transparent);
+  --rim-core: var(--accent-green);
+  --rim-edge-end: color-mix(in srgb, var(--accent-green) 36%, transparent);
+}
+.boardCardAccentRed {
+  --rim-edge-start: color-mix(in srgb, var(--accent-red) 30%, transparent);
+  --rim-core: var(--accent-red);
+  --rim-edge-end: color-mix(in srgb, var(--accent-red) 38%, transparent);
+}
+.boardCard:hover .boardCardAccent,
+.boardCard:focus-visible .boardCardAccent,
+.boardCardStatic:hover .boardCardAccent,
+.boardCardStatic:focus-within .boardCardAccent {
+  opacity: 1;
+}
+.boardCard:hover .boardCardAccent::after,
+.boardCard:focus-visible .boardCardAccent::after,
+.boardCardStatic:hover .boardCardAccent::after,
+.boardCardStatic:focus-within .boardCardAccent::after {
+  animation: boardCardRimShimmer 850ms
+    var(--fn-ease-out, cubic-bezier(0.22, 1, 0.36, 1));
+}
+.boardCardBody {
+  padding: 13px 16px 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  flex: 1;
+}
+.boardCardHead {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+.boardCardTitle {
+  font-size: 14.5px;
+  font-weight: 700;
+  line-height: 1.35;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  min-width: 0;
+}
+.boardMetaChip {
+  font-size: 11.5px;
+  padding: 2px 8px;
+  border-radius: 6px;
+  background: var(--bg-surface-2);
+  border: 1px solid var(--border-default);
+  color: var(--text-secondary);
+}
+.boardCardMetaRow {
+  margin-top: auto;
+  padding-top: 4px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 12px;
+  color: var(--text-secondary);
+}
+.boardCardFoot {
+  padding: 9px 16px;
+  border-top: 1px solid var(--border-subtle);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  font-size: 12px;
+  color: var(--text-muted);
+}
+.boardCardEnter {
+  color: var(--accent-blue);
+  font-weight: 600;
+}

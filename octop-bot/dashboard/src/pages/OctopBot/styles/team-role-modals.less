@@ -1,0 +1,373 @@
+/* Task Roles Modal, Execution Guardrail, Popover Menus & Shared Action Buttons */
+
+.taskRolesBody {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+.taskRolesWorkingBanner {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 10px;
+  padding: 10px 12px;
+  border-radius: 10px;
+  border: 1px solid var(--accent-amber-border);
+  background: var(--accent-amber-bg);
+  color: var(--text-primary);
+  font-size: 12.5px;
+}
+.taskRolesWorkingText {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  flex: 1 1 240px;
+  min-width: 0;
+  color: var(--accent-amber);
+  font-weight: 600;
+}
+.taskRolesSectionTitle {
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--text-secondary);
+  margin-bottom: 8px;
+}
+.taskRolesChecklist {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 14px;
+  padding: 10px 12px;
+  border-radius: 10px;
+  border: 1px solid var(--border-default);
+  background: var(--bg-surface-2);
+}
+.taskRolesOrderList {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.taskRolesOrderRow {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 8px 10px;
+  border-radius: 10px;
+  border: 1px solid var(--border-default);
+  background: var(--bg-surface);
+}
+.taskRolesOrderMain {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  flex: 1;
+}
+.taskRolesOrderIndex {
+  width: 20px;
+  height: 20px;
+  border-radius: 999px;
+  background: var(--accent-blue-bg);
+  color: var(--accent-blue);
+  font-size: 11.5px;
+  font-weight: 700;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+}
+.taskRolesOrderName {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--text-primary);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.taskRolesSlotBadge {
+  font-size: 11px;
+  font-weight: 600;
+  padding: 2px 7px;
+  border-radius: 999px;
+  background: var(--bg-surface-2);
+  color: var(--text-secondary);
+  border: 1px solid var(--border-default);
+  flex-shrink: 0;
+}
+.taskRolesOrderBtns {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  flex-shrink: 0;
+}
+.taskRolesFooter {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.taskRolesFooterActions {
+  display: inline-flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-left: auto;
+}
+
+.execGuardBanner {
+  flex-shrink: 0;
+  padding: 9px 18px;
+  background: var(--accent-amber-bg);
+  border-bottom: 1px solid var(--accent-amber-border);
+  border-left: 4px solid var(--accent-amber);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+  font-size: 13px;
+  color: var(--text-primary);
+}
+.execGuardRunning {
+  background: var(--accent-blue-bg);
+  border-bottom-color: color-mix(in srgb, var(--accent-blue) 32%, transparent);
+  border-left-color: var(--accent-blue);
+}
+.execGuardStopped {
+  background: var(--accent-red-bg);
+  border-bottom-color: var(--accent-red-border);
+  border-left-color: var(--accent-red);
+}
+.countdownPill {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 24px;
+  height: 22px;
+  padding: 0 7px;
+  border-radius: 999px;
+  background: var(--accent-amber);
+  color: var(--text-on-brand);
+  font-size: 12px;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+}
+
+.execActionList {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.execActionRow {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 9px 11px;
+  border-radius: 9px;
+  border: 1px solid var(--border-default);
+  background: var(--bg-surface-2);
+  font-size: 12.5px;
+}
+.riskTag {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 8px;
+  border-radius: 999px;
+  font-size: 11px;
+  font-weight: 700;
+  white-space: nowrap;
+}
+.riskHigh {
+  background: var(--accent-red-bg);
+  color: var(--accent-red);
+}
+.riskMid {
+  background: var(--accent-amber-bg);
+  color: var(--accent-amber);
+}
+.riskLow {
+  background: var(--accent-green-bg);
+  color: var(--accent-green);
+}
+
+.popoverMenu {
+  position: absolute;
+  background: var(--bg-surface);
+  border: 1px solid var(--border-default);
+  border-radius: 12px;
+  box-shadow: var(--shadow-popover);
+  padding: 6px;
+  z-index: 90;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.dropdownItem {
+  width: 100%;
+  border: none;
+  background: transparent;
+  text-align: left;
+  padding: 8px 10px;
+  border-radius: 8px;
+  font-size: 12.5px;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  color: var(--text-primary);
+  cursor: pointer;
+}
+.dropdownItem:hover {
+  background: var(--bg-hover);
+}
+.dropdownDanger {
+  color: var(--accent-red);
+}
+.dropdownDanger:hover {
+  background: var(--accent-red-bg);
+}
+
+.btnPrimary {
+  height: 34px;
+  padding: 0 14px;
+  border-radius: 10px;
+  border: none;
+  background: var(--gradient-orbit);
+  color: var(--text-on-brand);
+  font-size: 13.5px;
+  font-weight: 600;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  white-space: nowrap;
+  box-shadow: var(--shadow-orbit);
+  transition:
+    filter var(--fn-transition-fast, 150ms ease),
+    box-shadow var(--fn-transition-fast, 150ms ease),
+    opacity var(--fn-transition-fast, 150ms ease),
+    transform var(--fn-transition-fast, 150ms ease);
+}
+.btnPrimary:hover:not(:disabled) {
+  filter: brightness(1.06);
+  box-shadow: var(--shadow-orbit-lg);
+}
+.btnPrimary:active:not(:disabled) {
+  transform: scale(0.97);
+}
+.btnPrimary:disabled {
+  opacity: 0.45;
+  box-shadow: none;
+  cursor: not-allowed;
+}
+
+.btnSecondary {
+  height: 34px;
+  padding: 0 13px;
+  border-radius: 10px;
+  border: 1px solid var(--border-default);
+  background: var(--bg-surface);
+  color: var(--text-primary);
+  font-size: 13.5px;
+  font-weight: 600;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  white-space: nowrap;
+  transition:
+    background-color var(--fn-transition-fast),
+    transform var(--fn-transition-fast);
+}
+.btnSecondary:hover:not(:disabled) {
+  background: var(--bg-hover);
+}
+.btnSecondary:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+.btnDanger {
+  height: 32px;
+  padding: 0 12px;
+  border-radius: 8px;
+  border: none;
+  background: var(--accent-red);
+  color: var(--text-on-brand);
+  font-size: 12.5px;
+  font-weight: 700;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  white-space: nowrap;
+  box-shadow: var(--shadow-danger-btn);
+}
+.btnDanger:hover:not(:disabled) {
+  opacity: 0.92;
+}
+.btnDanger:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+.btnAmber {
+  height: 30px;
+  padding: 0 11px;
+  border-radius: 8px;
+  border: 1px solid var(--border-default);
+  background: var(--bg-surface);
+  color: var(--text-secondary);
+  font-size: 12px;
+  font-weight: 500;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  white-space: nowrap;
+  transition:
+    border-color var(--fn-transition-fast),
+    color var(--fn-transition-fast),
+    background-color var(--fn-transition-fast);
+}
+.btnAmber svg {
+  color: var(--accent-amber);
+  flex-shrink: 0;
+}
+.btnAmber:hover:not(:disabled) {
+  border-color: color-mix(
+    in srgb,
+    var(--accent-amber) 45%,
+    var(--border-default)
+  );
+  background: var(--accent-amber-bg);
+  color: var(--accent-amber);
+}
+.btnAmber:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+.btnSm.btnSm {
+  height: 28px;
+  padding: 0 10px;
+  font-size: 12px;
+  border-radius: 8px;
+}
+
+.linkInlineBtn {
+  border: none;
+  background: transparent;
+  padding: 0;
+  color: var(--accent-blue);
+  font-size: 12.5px;
+  font-weight: 600;
+  cursor: pointer;
+}
+.linkInlineBtn:hover {
+  text-decoration: underline;
+}
