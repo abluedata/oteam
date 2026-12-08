@@ -667,3 +667,144 @@ async def test_external_runner_rejects_error_text_reply_and_marks_task_error(
     finally:
         pool.close()
 
+
+@pytest.mark.asyncio
+async def test_ask_task_question_is_readonly_preserves_report_and_supports_followup(
+    tmp_path: pathlib.Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Asking questions after report generation must not rewrite deliverables or change task stage."""
+    from octop.infra.bot_groups.ai_team_domain import (
+        AiTeamInputError,
+        ask_task_question_async,
+        create_deliverable_version,
+        drain_background_tasks,
+        pipeline,
+        post_task_message_async,
+    )
+    from octop.infra.bot_groups.ai_team_domain.llm import LLMCallResult
+    from octop.infra.db.repos.users import UserRepo
+
+    pool = SqlitePool(tmp_path / "qa_flow.db")
+    try:
+        run_migrations(pool)
+        uid = UserRepo(pool).create(username="ablue", password_hash="x", role="admin")
+        with pool.transaction() as conn:
+            conn.execute(
+                "INSERT INTO bot_groups ("
+                "group_id, user_id, creator_user_id, approver_user_id, admin_id, member_ids, "
+                "reply_mode, name, group_kind, project_id, goal, memory, pipeline_stage, created_at"
+                ") VALUES (?, ?, ?, ?, 'ai-planner', '[]', 'admin_first', ?, 'task', 'default', ?, '', 'awaiting_human', 100)",
+                ("group_qa", uid, uid, uid, "技术调研任务", '{"goal":"评估 computer use 能力"}'),
+            )
+
+        # Reject Q&A before any report exists
+        with pytest.raises(AiTeamInputError, match="尚未生成报告"):
+            await ask_task_question_async(
+                pool, caller_user_id=uid, group_id="group_qa", text="为什么还没写？"
+            )
+
+        create_deliverable_version(
+            pool,
+            group_id="group_qa",
+            title="技术调研任务",
+            content_md="# 调研报告\n\n## 结论\n目前已有浏览器与远程桌面基础能力。",
+            author_agent_id="ai-executor",
+            author_label="执行 AI",
+            checker_agent_id="ai-checker",
+            checker_verdict="passed",
+            checker_summary="通过",
+            check_fixed="已核对",
+            check_attention="",
+            citations=[],
+            experiences=[],
+            input_doc_name="任务输入资料.md",
+            caller_user_id=uid,
+        )
+
+        llm_calls: list[list[dict[str, str]]] = []
+
+        async def _fake_llm(_db: Any, messages: list[dict[str, str]], **kwargs: Any) -> LLMCallResult:
+            llm_calls.append(messages)
+            on_delta = kwargs.get("on_delta")
+            if len(llm_calls) == 1:
+                if on_delta:
+                    on_delta("已有浏览器与远程桌面模块。")
+                return LLMCallResult(text="已有浏览器与远程桌面模块。", used_real_llm=True, mode="real")
+            if len(llm_calls) == 2:
+                return LLMCallResult(text="主要还差视觉坐标点击闭环。", used_real_llm=True, mode="real")
+            return LLMCallResult(text=None, used_real_llm=False, mode="error", error="模拟网络抖动")
+
+        monkeypatch.setattr(pipeline, "call_llm_chat_async", _fake_llm)
+
+        # Round 1: ask via dedicated function
+        res1 = await ask_task_question_async(
+            pool, caller_user_id=uid, group_id="group_qa", text="已有能力有哪些？"
+        )
+        assert res1["qa_running"] is True
+        await drain_background_tasks()
+
+        # Round 2: follow-up via post_task_message_async(mode="ask")
+        res2 = await post_task_message_async(
+            pool, caller_user_id=uid, group_id="group_qa", text="那还差什么？", mode="ask"
+        )
+        assert res2["qa_running"] is True
+        await drain_background_tasks()
+
+        # Round 3: Q&A failure must NOT corrupt task pipeline_stage or error_message
+        await ask_task_question_async(
+            pool, caller_user_id=uid, group_id="group_qa", text="再查一次"
+        )
+        await drain_background_tasks()
+
+        # Verify follow-up included Round 1 Q&A history
+        assert len(llm_calls) == 3
+        round2_contents = [m["content"] for m in llm_calls[1]]
+        assert any("已有能力有哪些？" in c for c in round2_contents)
+        assert any("已有浏览器与远程桌面模块。" in c for c in round2_contents)
+
+        with pool.connect() as conn:
+            group_row = conn.execute(
+                "SELECT pipeline_stage, current_version, error_message FROM bot_groups WHERE group_id = ?",
+                ("group_qa",),
+            ).fetchone()
+            ver_count = conn.execute(
+                "SELECT COUNT(*) FROM deliverable_versions WHERE group_id = ?",
+                ("group_qa",),
+            ).fetchone()[0]
+            slots = [
+                (r["slot"], r["text"])
+                for r in conn.execute(
+                    "SELECT slot, text FROM bot_group_messages WHERE group_id = ? ORDER BY id",
+                    ("group_qa",),
+                ).fetchall()
+            ]
+
+        assert group_row["pipeline_stage"] == "awaiting_human"
+        assert group_row["current_version"] == 1
+        assert group_row["error_message"] == ""
+        assert ver_count == 1
+        assert ("human:question", "已有能力有哪些？") in slots
+        assert ("qa:answer", "已有浏览器与远程桌面模块。") in slots
+        assert ("qa:answer", "主要还差视觉坐标点击闭环。") in slots
+        assert ("system:qa_error", "模拟网络抖动") in slots
+
+        # External agent mode must run in strictly read-only stage="checking"
+        settings_repo = SettingsRepo(pool)
+        ee.set_external_execution_engine(settings_repo, "antigravity", activated_by=uid)
+        seen_ext_stages: list[str] = []
+
+        async def _fake_ext(**kwargs: Any) -> ExternalStageResult:
+            seen_ext_stages.append(str(kwargs["stage"]))
+            return ExternalStageResult(ok=True, text="已只读核对仓库：远程桌面在 bridge 模块。")
+
+        monkeypatch.setattr(pipeline, "run_external_agent_stage", _fake_ext)
+        await ask_task_question_async(
+            pool, caller_user_id=uid, group_id="group_qa", text="代码在哪实现的？"
+        )
+        await drain_background_tasks()
+        assert seen_ext_stages == ["checking"]
+    finally:
+        pool.close()
+
+

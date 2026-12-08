@@ -727,6 +727,7 @@ export interface AiTeamTaskEvent {
   role_name?: string;
   reason?: string;
   error?: string;
+  error_message?: string;
   delta?: string;
   stage?: string;
   runner?: string;
@@ -996,6 +997,8 @@ export const aiTeamApi = {
     groupId: string,
     payload: {
       text: string;
+      mode?: "revise" | "ask";
+      version?: number | null;
       attachment_name?: string | null;
       attachment_content?: string | null;
     },
@@ -1006,11 +1009,29 @@ export const aiTeamApi = {
       generated_version?: { version: number; pipeline_stage: string } | null;
       conflict?: AiTeamConflict | null;
       async_running?: boolean;
+      qa_running?: boolean;
       used_real_llm?: boolean;
       llm_mode?: string;
       llm_error?: string | null;
     }>(
       root + "/ai-team/groups/" + encodeURIComponent(groupId) + "/messages",
+      body("POST", payload),
+    ),
+  askTaskQuestion: (
+    groupId: string,
+    payload: {
+      text: string;
+      version?: number | null;
+      attachment_name?: string | null;
+      attachment_content?: string | null;
+    },
+  ) =>
+    request<{
+      group?: AiTeamTaskSummary;
+      group_messages?: AiTeamGroupMessage[];
+      qa_running?: boolean;
+    }>(
+      root + "/ai-team/groups/" + encodeURIComponent(groupId) + "/ask",
       body("POST", payload),
     ),
   manageCollaborator: (

@@ -646,7 +646,7 @@ export const TOUR_STEPS: readonly TourStepDef[] = [
     actLabel: "一起把关",
     title: "提意见，看看改了什么",
     why: "核对新版有没有改到你关心的地方。",
-    todo: "点「提修改意见」，写清要改什么。新版出来后点「对比改动」。",
+    todo: "在左下角切到「提修改意见」写清要改什么（或先提问再一键按回答改稿），新版出来后点「对比改动」。",
     expect: "可以对照新旧两版，查看改了哪里。",
     targetNav: "tasks",
     requiresDetail: true,

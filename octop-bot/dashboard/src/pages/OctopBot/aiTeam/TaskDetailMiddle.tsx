@@ -1,4 +1,4 @@
-import { Fragment, useEffect, useState } from "react";
+import { Fragment, useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Tooltip } from "antd";
 import {
@@ -7,6 +7,7 @@ import {
   ArrowLeft,
   AtSign,
   FolderOpen,
+  MessageCircle,
   MoreHorizontal,
   PanelRightOpen,
   Paperclip,
@@ -19,6 +20,7 @@ import {
   Send,
   Shield,
   SlidersHorizontal,
+  Sparkles,
   Trash2,
   Users,
   X,
@@ -46,6 +48,13 @@ import { DeliverableMarkdown } from "./DeliverableMarkdown";
 import { DecisionRequestCard, HumanAvatar } from "./TaskBoardView";
 import styles from "../AiTeamWorkspace.module.less";
 
+export interface QaStreamingState {
+  agentId: string;
+  roleName: string;
+  text: string;
+  progress?: string;
+}
+
 export interface TaskDetailMiddleProps {
   loading: boolean;
   currentUserId: number;
@@ -63,6 +72,10 @@ export interface TaskDetailMiddleProps {
   staleReqIds: string[];
   humanRequests: AiTeamHumanRequest[];
   composerText: string;
+  composerMode?: "ask" | "revise";
+  onChangeComposerMode?: (mode: "ask" | "revise") => void;
+  qaStreaming?: QaStreamingState | null;
+  onAdoptQaAsRevision?: (answerText: string) => void;
   pendingAttach: { name: string; content: string } | null;
   sendingMsg: boolean;
   pausingTask?: boolean;
@@ -183,6 +196,10 @@ export function TaskDetailMiddle({
   staleReqIds,
   humanRequests,
   composerText,
+  composerMode = "ask",
+  onChangeComposerMode,
+  qaStreaming = null,
+  onAdoptQaAsRevision,
   pendingAttach,
   sendingMsg,
   pausingTask = false,
@@ -225,6 +242,7 @@ export function TaskDetailMiddle({
   toast,
 }: TaskDetailMiddleProps) {
   const { t } = useTranslation();
+  const composerInputRef = useRef<HTMLTextAreaElement | null>(null);
   const [editingTitle, setEditingTitle] = useState(false);
   const [parsingAttach, setParsingAttach] = useState(false);
   const [titleDraft, setTitleDraft] = useState("");
@@ -252,6 +270,18 @@ export function TaskDetailMiddle({
   const stage = activeGroup?.pipeline_stage;
   const isWorking =
     stage === "planning" || stage === "executing" || stage === "checking";
+  const isExecStage =
+    stage === "exec_countdown" ||
+    stage === "executing_actions" ||
+    stage === "exec_stopped";
+  const canToggleQaMode =
+    Boolean(curVer) &&
+    stage !== "need_info" &&
+    !isExecStage &&
+    !activeGroup?.archived_at;
+  const isQaMode = canToggleQaMode && composerMode === "ask";
+  const isQaBusy = Boolean(qaStreaming);
+  const composerLocked = isWorking || pausingTask || resumingTask || isQaBusy;
 
   useEffect(() => {
     if (isWorking && openMenu === "ask") {
@@ -1046,7 +1076,11 @@ export function TaskDetailMiddle({
               const isHuman = msg.role === "user";
               const isErrorMsg =
                 msg.slot.startsWith("system:llm_error") ||
-                msg.slot.startsWith("system:pipeline_error");
+                msg.slot.startsWith("system:pipeline_error") ||
+                msg.slot.startsWith("system:qa_error");
+              const isQaQuestion = msg.slot === "human:question";
+              const isReviseMsg = msg.slot === "human:reject";
+              const isQaAnswer = msg.slot === "qa:answer";
               const isMe =
                 isHuman &&
                 (msg.sender_user_id === currentUserId ||
@@ -1097,6 +1131,19 @@ export function TaskDetailMiddle({
                           {roleTag.label}
                         </span>
                       )}
+                      {isQaQuestion && (
+                        <span className={styles.msgSlotTagQa}>提问</span>
+                      )}
+                      {isReviseMsg && (
+                        <span className={styles.msgSlotTagRevise}>
+                          修改意见
+                        </span>
+                      )}
+                      {isQaAnswer && (
+                        <span className={styles.msgSlotTagQa}>
+                          只读答疑 · 未改报告
+                        </span>
+                      )}
                       <span className={styles.msgTime}>{msg.time_label}</span>
                     </div>
 
@@ -1116,11 +1163,43 @@ export function TaskDetailMiddle({
                       ) : isHuman ? (
                         msg.text
                       ) : (
-                        <DeliverableMarkdown
-                          contentMd={msg.text}
-                          groupCitations={groupCitations}
-                          onOpenCiteDrawer={onOpenCiteDrawer}
-                        />
+                        <>
+                          <DeliverableMarkdown
+                            contentMd={msg.text}
+                            groupCitations={groupCitations}
+                            onOpenCiteDrawer={onOpenCiteDrawer}
+                          />
+                          {isQaAnswer &&
+                            canToggleQaMode &&
+                            !isWorking &&
+                            !isQaBusy && (
+                              <div className={styles.qaActionBar}>
+                                {onAdoptQaAsRevision && (
+                                  <button
+                                    type="button"
+                                    className={styles.qaAdoptBtn}
+                                    disabled={sendingMsg}
+                                    onClick={() =>
+                                      onAdoptQaAsRevision(msg.text)
+                                    }
+                                  >
+                                    <Sparkles size={12} />
+                                    <span>按此修改报告</span>
+                                  </button>
+                                )}
+                                <button
+                                  type="button"
+                                  className={styles.miniBtn}
+                                  onClick={() => {
+                                    onChangeComposerMode?.("ask");
+                                    composerInputRef.current?.focus();
+                                  }}
+                                >
+                                  继续追问
+                                </button>
+                              </div>
+                            )}
+                        </>
                       )}
                     </div>
 
@@ -1149,6 +1228,45 @@ export function TaskDetailMiddle({
                 </div>
               );
             })}
+
+            {qaStreaming && (
+              <div
+                className={`${styles.msgItem} ${styles.msgHangRow} ${styles.msgEnter}`}
+              >
+                <div className={styles.msgAvatarCol}>
+                  <AiRoleAvatar
+                    agentId={qaStreaming.agentId}
+                    senderName={qaStreaming.roleName}
+                  />
+                </div>
+                <div className={styles.msgBodyCol}>
+                  <div className={styles.msgMeta}>
+                    <span className={styles.msgSender}>
+                      {qaStreaming.roleName}
+                    </span>
+                    <span className={styles.msgSlotTagQa}>只读答疑中…</span>
+                  </div>
+                  <div className={`${styles.bubble} ${styles.bubbleMarkdown}`}>
+                    {qaStreaming.progress && (
+                      <div className={styles.qaProgressLine}>
+                        {qaStreaming.progress}
+                      </div>
+                    )}
+                    {qaStreaming.text ? (
+                      <DeliverableMarkdown
+                        contentMd={qaStreaming.text}
+                        groupCitations={groupCitations}
+                        onOpenCiteDrawer={onOpenCiteDrawer}
+                      />
+                    ) : (
+                      <span style={{ color: "var(--text-muted)", fontSize: 13 }}>
+                        正在结合当前报告核对并组织回答…
+                      </span>
+                    )}
+                  </div>
+                </div>
+              </div>
+            )}
 
             {/* Opinion Conflict Resolution Card */}
             {activeGroup.conflict && (
@@ -1553,12 +1671,52 @@ export function TaskDetailMiddle({
             {stage !== "need_info" && (
               <div className={styles.composerToolbar}>
                 <div className={styles.composerLeftBtns}>
+                  {canToggleQaMode && onChangeComposerMode && (
+                    <div
+                      className={styles.composerModeSwitch}
+                      role="group"
+                      aria-label="发送模式"
+                    >
+                      <button
+                        type="button"
+                        disabled={composerLocked}
+                        aria-pressed={isQaMode}
+                        className={`${styles.composerModeBtn} ${
+                          isQaMode ? styles.composerModeBtnActive : ""
+                        }`}
+                        onClick={() => onChangeComposerMode("ask")}
+                      >
+                        <MessageCircle size={12} />
+                        <span>向 AI 提问</span>
+                      </button>
+                      <button
+                        type="button"
+                        data-tour-target="revise-btn"
+                        disabled={composerLocked}
+                        aria-pressed={!isQaMode}
+                        className={`${styles.composerModeBtn} ${
+                          !isQaMode ? styles.composerModeBtnActive : ""
+                        }`}
+                        onClick={() => onChangeComposerMode("revise")}
+                      >
+                        <Pencil size={12} />
+                        <span>提修改意见</span>
+                      </button>
+                    </div>
+                  )}
+
                   <label
                     className={`${styles.miniBtn} ${
-                      isWorking || parsingAttach ? styles.miniBtnDisabled : ""
+                      isWorking || isQaBusy || parsingAttach
+                        ? styles.miniBtnDisabled
+                        : ""
                     }`}
                     title={
-                      isWorking ? "AI 生成中，如需调整请先暂停任务" : undefined
+                      isWorking
+                        ? "AI 生成中，如需调整请先暂停任务"
+                        : isQaBusy
+                        ? "AI 正在回答提问，请稍候"
+                        : undefined
                     }
                   >
                     <Paperclip size={13} />
@@ -1566,7 +1724,7 @@ export function TaskDetailMiddle({
                     <input
                       type="file"
                       accept={TASK_FILE_ACCEPT}
-                      disabled={isWorking || parsingAttach}
+                      disabled={isWorking || isQaBusy || parsingAttach}
                       style={{ display: "none" }}
                       onChange={(e) => {
                         const f = e.target.files?.[0];
@@ -1595,9 +1753,13 @@ export function TaskDetailMiddle({
 
                   <button
                     type="button"
-                    disabled={isWorking}
+                    disabled={isWorking || isQaBusy}
                     title={
-                      isWorking ? "AI 生成中，如需调整请先暂停任务" : undefined
+                      isWorking
+                        ? "AI 生成中，如需调整请先暂停任务"
+                        : isQaBusy
+                        ? "AI 正在回答提问，请稍候"
+                        : undefined
                     }
                     className={styles.miniBtn}
                     onClick={onOpenCitePicker}
@@ -1609,10 +1771,12 @@ export function TaskDetailMiddle({
                   {otherMembers.length > 0 && (
                     <button
                       type="button"
-                      disabled={isWorking}
+                      disabled={isWorking || isQaBusy}
                       title={
                         isWorking
                           ? "AI 生成中，如需调整请先暂停任务"
+                          : isQaBusy
+                          ? "AI 正在回答提问，请稍候"
                           : undefined
                       }
                       className={styles.miniBtn}
@@ -1636,6 +1800,19 @@ export function TaskDetailMiddle({
                     color: "var(--text-muted)",
                   }}
                 >
+                  {canToggleQaMode && !isWorking && (
+                    <span
+                      className={
+                        isQaMode
+                          ? styles.composerModeHintAsk
+                          : styles.composerModeHintRevise
+                      }
+                    >
+                      {isQaMode
+                        ? "只读答疑 · 不重写报告"
+                        : `将生成第 ${(curVer?.version ?? 0) + 1} 版`}
+                    </span>
+                  )}
                   {pendingAttach && (
                     <span className={styles.provChip}>
                       <span>📎 {pendingAttach.name}</span>
@@ -1655,21 +1832,26 @@ export function TaskDetailMiddle({
 
             <div className={styles.composerInputRow}>
               <textarea
+                ref={composerInputRef}
                 className={styles.composerTextarea}
                 rows={1}
-                disabled={isWorking || pausingTask || resumingTask}
+                disabled={composerLocked}
                 placeholder={
                   isWorking
                     ? rightCollapsed
                       ? "AI 正在生成，如需调整请先点击暂停任务…"
                       : "AI 正在生成，如需调整请先点右侧「暂停任务」…"
+                    : isQaBusy
+                    ? "AI 正在回答提问，请稍候…"
                     : stage === "need_info"
                     ? "回答上面的问题，AI 会接着完成初稿…"
+                    : isQaMode
+                    ? `围绕第 ${curVer?.version ?? 1} 版报告向 AI 提问，不会重写报告（Enter 发送，Shift+Enter 换行）…`
                     : stage === "paused"
                     ? curVer
                       ? "补充修改意见后发送，AI 将重新生成新版…"
                       : "补充说明后发送，AI 将重新生成…"
-                    : "补充说明或提出修改意见（Enter 发送，Shift+Enter 换行）…"
+                    : "写明需要修改或补充的内容，发送后将生成新版报告（Enter 发送，Shift+Enter 换行）…"
                 }
                 value={composerText}
                 onChange={(e) => onUpdateComposerText(e.target.value)}
@@ -1683,9 +1865,7 @@ export function TaskDetailMiddle({
                     e.preventDefault();
                     if (
                       sendingMsg ||
-                      isWorking ||
-                      pausingTask ||
-                      resumingTask ||
+                      composerLocked ||
                       (!composerText.trim() && !pendingAttach)
                     ) {
                       return;
@@ -1710,9 +1890,7 @@ export function TaskDetailMiddle({
                   className={`${styles.btnPrimary} ${styles.composerSendBtn}`}
                   disabled={
                     sendingMsg ||
-                    isWorking ||
-                    pausingTask ||
-                    resumingTask ||
+                    composerLocked ||
                     (!composerText.trim() && !pendingAttach)
                   }
                   onClick={() => onSendMessage()}
@@ -1721,12 +1899,18 @@ export function TaskDetailMiddle({
                   <span>
                     {sendingMsg
                       ? "发送中…"
+                      : isQaBusy
+                      ? "回答中…"
                       : stage === "need_info"
                       ? "发送并继续"
+                      : isQaMode
+                      ? "提问"
                       : stage === "paused"
                       ? curVer
                         ? "发送并生成新版"
                         : "发送并生成"
+                      : canToggleQaMode
+                      ? "提交意见并改稿"
                       : "发送"}
                   </span>
                 </button>

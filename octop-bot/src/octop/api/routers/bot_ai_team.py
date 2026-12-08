@@ -22,6 +22,7 @@ from octop.api.deps import (
 from octop.infra.bot_groups.ai_team_domain import (
     approve_deliverable_version_async,
     archive_task,
+    ask_task_question_async,
     attach_citation_to_group,
     bind_task_code_source_async,
     change_task_execution,
@@ -151,6 +152,15 @@ class TaskSettingsPatchInput(BaseModel):
 
 class TaskMessageInput(BaseModel):
     text: str = Field(default="", max_length=8000)
+    mode: Literal["revise", "ask"] = "revise"
+    version: int | None = Field(default=None, ge=1)
+    attachment_name: str | None = None
+    attachment_content: str | None = None
+
+
+class TaskQuestionInput(BaseModel):
+    text: str = Field(default="", max_length=8000)
+    version: int | None = Field(default=None, ge=1)
     attachment_name: str | None = None
     attachment_content: str | None = None
 
@@ -735,6 +745,31 @@ async def send_task_message(
         caller_user_id=user.id,
         group_id=group_id,
         text=body.text,
+        mode=body.mode,
+        version=body.version,
+        attachment_name=body.attachment_name,
+        attachment_content=body.attachment_content,
+        runtime=getattr(server, "app_runtime", None),
+        caller_user=user,
+    )
+
+
+@router.post(
+    "/groups/{group_id}/ask",
+    summary="Ask a read-only question about a task's report without rewriting it",
+)
+async def ask_task_question(
+    group_id: str,
+    body: TaskQuestionInput,
+    user: User = Depends(require_permission("octop_bot")),
+    server: Any = Depends(get_server),
+) -> dict[str, Any]:
+    return await ask_task_question_async(
+        server.services.db,
+        caller_user_id=user.id,
+        group_id=group_id,
+        text=body.text,
+        version=body.version,
         attachment_name=body.attachment_name,
         attachment_content=body.attachment_content,
         runtime=getattr(server, "app_runtime", None),

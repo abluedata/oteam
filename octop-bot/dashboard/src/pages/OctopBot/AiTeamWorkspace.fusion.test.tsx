@@ -1,4 +1,5 @@
 import {
+  act,
   fireEvent,
   render,
   screen,
@@ -1331,9 +1332,10 @@ describe("AiTeamWorkspace intelligent organization flows & execution guardrails"
 
     // IME guard check on a non-working task
     vi.spyOn(aiTeamApi, "overview").mockResolvedValue(buildOverview());
+    const askSpy = vi.spyOn(aiTeamApi, "askTaskQuestion");
     renderWorkspace({ urlGroupId: "g1" });
     const composer = await screen.findByPlaceholderText(
-      /补充说明或提出修改意见/,
+      /围绕第 \d+ 版报告向 AI 提问/,
     );
     fireEvent.change(composer, { target: { value: "pinyin" } });
     fireEvent.keyDown(composer, {
@@ -1342,6 +1344,7 @@ describe("AiTeamWorkspace intelligent organization flows & execution guardrails"
       isComposing: true,
     });
     expect(postMsgSpy).not.toHaveBeenCalled();
+    expect(askSpy).not.toHaveBeenCalled();
   }, 15000);
 
   it("enforces role-gated LLM error recovery, live collaborator sync on board & detail, URL task targeting, and full table diff rendering", async () => {
@@ -1498,7 +1501,7 @@ describe("AiTeamWorkspace intelligent organization flows & execution guardrails"
     ).not.toBeInTheDocument();
 
     // Type a draft before SSE collaborator confirmation arrives
-    const draftBox = screen.getByPlaceholderText(/补充说明或提出修改意见/);
+    const draftBox = screen.getByPlaceholderText(/围绕第 \d+ 版报告向 AI 提问/);
     fireEvent.change(draftBox, { target: { value: "保留我的未发送草稿" } });
     expect(
       screen.getByRole("button", { name: /等 陈然 确认后完成/ }),
@@ -2116,6 +2119,8 @@ describe("AiTeamWorkspace intelligent organization flows & execution guardrails"
     expect(
       await screen.findByText("本轮改稿已暂停，当前显示第 2 版"),
     ).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: /^提问$/ })).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: /提修改意见/ }));
     expect(
       screen.getByRole("button", { name: /发送并生成新版/ }),
     ).toBeInTheDocument();
@@ -2469,6 +2474,165 @@ describe("AiTeamWorkspace intelligent organization flows & execution guardrails"
       ),
     );
     expect(updateAgentSpy).not.toHaveBeenCalled();
+
+    view.unmount();
+  });
+
+  it("defaults to read-only Q&A after report generation, removes right-panel revise button, and supports adopting answer as revision", async () => {
+    const taskWithReport = buildTaskSummary({
+      group_id: "g_qa_report",
+      name: "当前项目是否有 computer use 类似的功能",
+      pipeline_stage: "awaiting_human",
+      current_version: 1,
+    });
+    const reportVer = {
+      version: 1,
+      title: "当前项目是否有 computer use 类似的功能",
+      content_md: "# 调研报告\n\n已具备浏览器和远程桌面基础能力。",
+      content_hash: "h1",
+      page_summary: "调研结论",
+      input_doc_name: "任务输入资料.md",
+      author_label: "执行 AI",
+      checker_verdict: "passed" as const,
+      check_fixed: "已核对核心流程与团队要求一致",
+      check_attention: "",
+      checker_summary: "",
+      human_status: "pending" as const,
+      human_comment: "",
+      citations: [],
+      experiences: [],
+      time_label: "08:40",
+    };
+    const baseOv = buildOverview({
+      tasks: [taskWithReport],
+      group: taskWithReport,
+      deliverable_versions: [reportVer],
+      group_messages: [
+        {
+          message_id: "m_done",
+          role: "assistant",
+          agent_id: "ai-executor",
+          slot: "stage-2:executor",
+          sender_name: "执行 AI",
+          sender_user_id: null,
+          sender_role_title: "",
+          text: "执行 AI已完成交付物正文。",
+          time_label: "08:40",
+        },
+        {
+          message_id: "m_qa_ans",
+          role: "assistant",
+          agent_id: "ai-executor",
+          slot: "qa:answer",
+          sender_name: "执行 AI",
+          sender_user_id: null,
+          sender_role_title: "",
+          text: "主要还差通用桌面视觉坐标点击闭环。",
+          time_label: "08:41",
+        },
+      ],
+    });
+
+    vi.spyOn(aiTeamApi, "overview").mockResolvedValue(baseOv);
+    vi.spyOn(aiTeamApi, "taskDetail").mockResolvedValue({
+      group: taskWithReport,
+      group_messages: baseOv.group_messages,
+      group_citations: [],
+      stale_requirement_ids: [],
+      deliverable_versions: [reportVer],
+      team_experiences: [],
+      human_requests: [],
+    });
+
+    let capturedOnEvent: ((evt: any) => void) | null = null;
+    vi.spyOn(aiTeamApi, "subscribeTaskEvents").mockImplementation(
+      (_gid, handlers) => {
+        capturedOnEvent = handlers.onEvent;
+        return () => {};
+      },
+    );
+    const askSpy = vi
+      .spyOn(aiTeamApi, "askTaskQuestion")
+      .mockResolvedValue({ qa_running: true });
+    const postSpy = vi
+      .spyOn(aiTeamApi, "postTaskMessage")
+      .mockResolvedValue({ async_running: true });
+    const rejectSpy = vi
+      .spyOn(aiTeamApi, "rejectDeliverable")
+      .mockResolvedValue({
+        group_id: "g_qa_report",
+        running: true,
+        pipeline_stage: "planning",
+      } as any);
+
+    const view = renderWorkspace({
+      activeNav: "tasks",
+      urlGroupId: "g_qa_report",
+    });
+
+    // Right panel has NO "提修改意见" button; only left mode switch carries it
+    await screen.findByText("只读答疑 · 未改报告");
+    const reviseButtons = screen.getAllByRole("button", { name: /提修改意见/ });
+    expect(reviseButtons).toHaveLength(1);
+    expect(reviseButtons[0]).toHaveAttribute("aria-pressed", "false");
+
+    // Left composer defaults to "向 AI 提问"
+    const askModeBtn = screen.getByRole("button", { name: /向 AI 提问/ });
+    expect(askModeBtn).toHaveAttribute("aria-pressed", "true");
+    const input = screen.getByPlaceholderText(/围绕第 1 版报告向 AI 提问/);
+    fireEvent.change(input, { target: { value: "远程桌面具体在哪个模块？" } });
+    fireEvent.click(screen.getByRole("button", { name: /^提问$/ }));
+
+    await waitFor(() =>
+      expect(askSpy).toHaveBeenCalledWith("g_qa_report", {
+        text: "远程桌面具体在哪个模块？",
+        version: 1,
+        attachment_name: null,
+        attachment_content: null,
+      }),
+    );
+    expect(postSpy).not.toHaveBeenCalled();
+
+    // SSE qa_delta renders live answer, qa_finished clears streaming state
+    act(() => {
+      capturedOnEvent?.({
+        type: "qa_delta",
+        group_id: "g_qa_report",
+        agent_id: "ai-executor",
+        role_name: "执行 AI",
+        delta: "在 bridge 模块实现。",
+      });
+    });
+    expect(await screen.findByText(/在 bridge 模块实现/)).toBeInTheDocument();
+    act(() => {
+      capturedOnEvent?.({
+        type: "qa_finished",
+        group_id: "g_qa_report",
+      });
+    });
+
+    // Clicking "按此修改报告" on a Q&A answer calls rejectDeliverable for v1
+    fireEvent.click(await screen.findByRole("button", { name: /按此修改报告/ }));
+    await waitFor(() =>
+      expect(rejectSpy).toHaveBeenCalledWith(
+        "g_qa_report",
+        1,
+        expect.stringContaining("主要还差通用桌面视觉坐标点击闭环"),
+      ),
+    );
+
+    // Switching left composer to "提修改意见" dispatches postTaskMessage
+    fireEvent.click(reviseButtons[0]);
+    expect(reviseButtons[0]).toHaveAttribute("aria-pressed", "true");
+    fireEvent.change(input, { target: { value: "请补充安全权限章节" } });
+    fireEvent.click(screen.getByRole("button", { name: /提交意见并改稿/ }));
+    await waitFor(() =>
+      expect(postSpy).toHaveBeenCalledWith("g_qa_report", {
+        text: "请补充安全权限章节",
+        attachment_name: null,
+        attachment_content: null,
+      }),
+    );
 
     view.unmount();
   });

@@ -57,7 +57,10 @@ import {
   TaskBoardView,
   type BoardStatusFilter,
 } from "./aiTeam/TaskBoardView";
-import { TaskDetailMiddle } from "./aiTeam/TaskDetailMiddle";
+import {
+  TaskDetailMiddle,
+  type QaStreamingState,
+} from "./aiTeam/TaskDetailMiddle";
 import type { CodeSourceSelection } from "./aiTeam/CodeSourcePicker";
 import { GroupChannels } from "./GroupChannels";
 import GroupFiles from "./GroupFiles";
@@ -293,6 +296,10 @@ export default function AiTeamWorkspace({
   const [streamingDraft, setStreamingDraft] = useState("");
   const [liveActivity, setLiveActivity] =
     useState<LiveExecutionActivity | null>(null);
+  const [qaStreaming, setQaStreaming] = useState<QaStreamingState | null>(null);
+  const [composerModeByTask, setComposerModeByTask] = useState<
+    Record<string, "ask" | "revise">
+  >({});
   const [countdownLeft, setCountdownLeft] = useState(8);
   const [showArchived, setShowArchived] = useState(false);
   const [narrowViewport, setNarrowViewport] = useState(
@@ -697,6 +704,7 @@ export default function AiTeamWorkspace({
         if (ver >= 2 && followingLatest) {
           setDocModeByTask((m) => ({ ...m, [gid]: "diff" }));
         }
+        setComposerModeByTask((m) => ({ ...m, [gid]: "ask" }));
         toast(`第 ${ver} 版方案已生成，请大家核对确认`, "success");
       } else if (stage === "error") {
         setStreamingDraft("");
@@ -1036,6 +1044,54 @@ export default function AiTeamWorkspace({
               });
               return;
             }
+            if (evt.type === "qa_started") {
+              setQaStreaming({
+                agentId: String(evt.agent_id || "ai-executor"),
+                roleName: String(evt.role_name || "工作 AI"),
+                text: "",
+              });
+              return;
+            }
+            if (evt.type === "qa_delta") {
+              const delta = typeof evt.delta === "string" ? evt.delta : "";
+              if (!delta) return;
+              setQaStreaming((prev) => ({
+                agentId: prev?.agentId || String(evt.agent_id || "ai-executor"),
+                roleName: prev?.roleName || String(evt.role_name || "工作 AI"),
+                text: (prev?.text || "") + delta,
+                progress: prev?.progress,
+              }));
+              return;
+            }
+            if (evt.type === "qa_progress") {
+              const progressText =
+                typeof evt.title === "string" && evt.title.trim()
+                  ? `只读核对：${evt.title.trim()}`
+                  : typeof evt.text === "string" && evt.text.trim()
+                  ? evt.text.trim()
+                  : "";
+              if (!progressText) return;
+              setQaStreaming((prev) => ({
+                agentId: prev?.agentId || String(evt.agent_id || "ai-executor"),
+                roleName: prev?.roleName || String(evt.role_name || "工作 AI"),
+                text: prev?.text || "",
+                progress: progressText,
+              }));
+              return;
+            }
+            if (evt.type === "qa_finished") {
+              setQaStreaming(null);
+              void refreshTask();
+              return;
+            }
+            if (evt.type === "qa_error") {
+              setQaStreaming(null);
+              if (evt.error_message) {
+                toast(evt.error_message, "error");
+              }
+              void refreshTask();
+              return;
+            }
             if (evt.type === "stage_changed") {
               setStreamingDraft("");
               const nextStage = String(evt.pipeline_stage || "");
@@ -1089,6 +1145,7 @@ export default function AiTeamWorkspace({
     window.addEventListener("focus", onVisibleOrFocus);
 
     return () => {
+      setQaStreaming(null);
       disposed = true;
       unsub?.();
       if (reconnectTimer !== null) window.clearTimeout(reconnectTimer);
@@ -1193,26 +1250,67 @@ export default function AiTeamWorkspace({
 
   /* ── Action Handlers ── */
 
+  const activeComposerMode: "ask" | "revise" = activeGroupId
+    ? composerModeByTask[activeGroupId] ?? "ask"
+    : "ask";
+
   const handleSendTaskMessage = async (overrideText?: string) => {
-    if (!activeGroup || sendingMsg || pausingTask || resumingTask) return;
+    if (!activeGroup || sendingMsg || pausingTask || resumingTask || qaStreaming)
+      return;
     const text = (overrideText ?? composerText).trim();
     if (!text && !pendingAttach) return;
+    const stage = activeGroup.pipeline_stage;
+    const isExecStage =
+      stage === "exec_countdown" ||
+      stage === "executing_actions" ||
+      stage === "exec_stopped";
+    const useQaMode =
+      Boolean(curVer) &&
+      stage !== "need_info" &&
+      !isExecStage &&
+      !activeGroup.archived_at &&
+      activeComposerMode === "ask";
+
     setSendingMsg(true);
     try {
-      const res = await aiTeamApi.postTaskMessage(activeGroup.group_id, {
-        text,
-        attachment_name: pendingAttach?.name ?? null,
-        attachment_content: pendingAttach?.content ?? null,
-      });
-      if (!overrideText) updateComposerText("");
-      setPendingAttach(null);
-      await loadBundle(activeGroup.group_id);
-      if (res.conflict) {
-        toast("大家意见不一致，请先在卡片中选定统一方案", "warn");
-      } else if (res.llm_error) {
-        toast(res.llm_error, "error");
+      if (useQaMode) {
+        const responder =
+          [...activeRoles].reverse().find((r) => r.role_slot === "executor") ||
+          activeRoles[activeRoles.length - 1];
+        setQaStreaming({
+          agentId: responder?.agent_id || "ai-executor",
+          roleName: responder?.name || "工作 AI",
+          text: "",
+        });
+        await aiTeamApi.askTaskQuestion(activeGroup.group_id, {
+          text,
+          version: curVer?.version ?? null,
+          attachment_name: pendingAttach?.name ?? null,
+          attachment_content: pendingAttach?.content ?? null,
+        });
+        if (!overrideText) updateComposerText("");
+        setPendingAttach(null);
+        await loadBundle(activeGroup.group_id);
+      } else {
+        const res = await aiTeamApi.postTaskMessage(activeGroup.group_id, {
+          text,
+          attachment_name: pendingAttach?.name ?? null,
+          attachment_content: pendingAttach?.content ?? null,
+        });
+        if (!overrideText) updateComposerText("");
+        setPendingAttach(null);
+        await loadBundle(activeGroup.group_id);
+        if (res.conflict) {
+          toast("大家意见不一致，请先在卡片中选定统一方案", "warn");
+        } else if (res.llm_error) {
+          toast(res.llm_error, "error");
+        } else if (curVer) {
+          markTourStepDone("revise_diff");
+          toast("已提交修改意见，AI 正在按意见生成新版…", "info");
+        }
       }
     } catch (err) {
+      if (useQaMode) setQaStreaming(null);
       toast(err instanceof Error ? err.message : "发送失败", "error");
     } finally {
       setSendingMsg(false);
@@ -1220,11 +1318,12 @@ export default function AiTeamWorkspace({
   };
 
   const handleSubmitRevision = async (comment: string) => {
-    if (!activeGroup || !curVer) return;
+    const latestVersion = versions[0]?.version ?? curVer?.version;
+    if (!activeGroup || !latestVersion) return;
     try {
       const res = await aiTeamApi.rejectDeliverable(
         activeGroup.group_id,
-        curVer.version,
+        latestVersion,
         comment,
       );
       await loadBundle(activeGroup.group_id);
@@ -1237,6 +1336,13 @@ export default function AiTeamWorkspace({
     } catch (err) {
       toast(err instanceof Error ? err.message : "提交修改意见失败", "error");
     }
+  };
+
+  const handleAdoptQaAsRevision = (answerText: string) => {
+    const clean = answerText.trim();
+    if (!clean) return;
+    const comment = `请结合以下问答结论修改并完善报告：\n${clean.slice(0, 1200)}`;
+    void handleSubmitRevision(comment);
   };
 
   const handleConfirmApprovedWithPlan = async (confirmedHighRisk: boolean) => {
@@ -2504,6 +2610,16 @@ export default function AiTeamWorkspace({
                   staleReqIds={staleReqIds}
                   humanRequests={humanRequests}
                   composerText={composerText}
+                  composerMode={activeComposerMode}
+                  onChangeComposerMode={(mode) => {
+                    if (!activeGroupId) return;
+                    setComposerModeByTask((prev) => ({
+                      ...prev,
+                      [activeGroupId]: mode,
+                    }));
+                  }}
+                  qaStreaming={qaStreaming}
+                  onAdoptQaAsRevision={handleAdoptQaAsRevision}
                   pendingAttach={pendingAttach}
                   sendingMsg={sendingMsg}
                   pausingTask={pausingTask}
@@ -2573,7 +2689,6 @@ export default function AiTeamWorkspace({
                 <DeliverableRightPanel
                   currentUserId={currentUserId}
                   currentUserDisplayName={currentUserName}
-                  currentUserRoleTitle={currentUserRoleTitle}
                   activeGroup={activeGroup}
                   activeRoles={activeRoles}
                   versions={versions}
@@ -2631,7 +2746,6 @@ export default function AiTeamWorkspace({
                   }}
                   onOpenManualEdit={() => setManualEditOpen(true)}
                   onOpenCiteDrawer={setCiteDrawerMsgPk}
-                  onSubmitRevision={handleSubmitRevision}
                   onConfirmCollaborator={() =>
                     activeGroup
                       ? handleQuickConfirmCollaborator(activeGroup.group_id)

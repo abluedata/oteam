@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useState } from "react";
 import { Space, Tooltip } from "antd";
 import {
   Check,
@@ -49,7 +49,6 @@ export interface LiveExecutionActivity {
 export interface DeliverableRightPanelProps {
   currentUserId: number;
   currentUserDisplayName: string;
-  currentUserRoleTitle?: string;
   activeGroup: AiTeamTaskSummary | null;
   activeRoles: AiTeamPipelineRole[];
   versions: AiTeamDeliverableVersion[];
@@ -78,7 +77,6 @@ export interface DeliverableRightPanelProps {
   onResetWidth: () => void;
   onOpenManualEdit: () => void;
   onOpenCiteDrawer: (msgPk: number) => void;
-  onSubmitRevision: (comment: string) => Promise<void>;
   onConfirmCollaborator: () => Promise<void>;
   onRequestApprove: () => void;
   onPauseTask?: () => Promise<void>;
@@ -92,16 +90,9 @@ export interface DeliverableRightPanelProps {
   toast: ToastFn;
 }
 
-const REVISION_QUICK_SAMPLES = [
-  "补充异常情况与失败退回验证条件",
-  "补充接口防重与高并发限流说明",
-  "细化用户前台提示文案与边界条件",
-];
-
 export function DeliverableRightPanel({
   currentUserId,
   currentUserDisplayName,
-  currentUserRoleTitle,
   activeGroup,
   activeRoles,
   versions,
@@ -130,7 +121,6 @@ export function DeliverableRightPanel({
   onResetWidth,
   onOpenManualEdit,
   onOpenCiteDrawer,
-  onSubmitRevision,
   onConfirmCollaborator,
   onRequestApprove,
   onPauseTask,
@@ -144,15 +134,7 @@ export function DeliverableRightPanel({
   toast,
 }: DeliverableRightPanelProps) {
   const [copied, setCopied] = useState(false);
-  const [drawerOpen, setDrawerOpen] = useState(false);
-  const [revisionDraft, setRevisionDraft] = useState("");
-  const [submittingRev, setSubmittingRev] = useState(false);
   const [signingOff, setSigningOff] = useState(false);
-
-  useEffect(() => {
-    setDrawerOpen(false);
-    setRevisionDraft("");
-  }, [activeGroup?.group_id]);
 
   const handleCopyDoc = async () => {
     if (!curVer) return;
@@ -194,22 +176,6 @@ export function DeliverableRightPanel({
   );
   const myCollab = collabs.find((c) => c.user_id === currentUserId);
   const effectiveDocMode = docMode === "diff" && prevVer ? "diff" : "doc";
-
-  const handleSendRevision = async () => {
-    const clean = revisionDraft.trim();
-    if (!clean || submittingRev) {
-      toast("请写一句需要修改的地方", "warn");
-      return;
-    }
-    setSubmittingRev(true);
-    try {
-      await onSubmitRevision(clean);
-      setRevisionDraft("");
-      setDrawerOpen(false);
-    } finally {
-      setSubmittingRev(false);
-    }
-  };
 
   return (
     <aside className={styles.rightCol}>
@@ -753,67 +719,9 @@ export function DeliverableRightPanel({
         )}
       </div>
 
-      {/* Right Panel Footer + Inline Revision Drawer */}
+      {/* Right Panel Footer */}
       {activeGroup && curVer && !isWorking && (
         <div className={styles.acceptFooter}>
-          {drawerOpen && (
-            <div className={styles.revisionDrawer}>
-              <div style={{ fontSize: 13, fontWeight: 600 }}>
-                {isTaskApprover
-                  ? `对第 ${curVer.version} 版提出修改要求`
-                  : `以 ${currentUserDisplayName}${
-                      currentUserRoleTitle ? `（${currentUserRoleTitle}）` : ""
-                    } 身份提修改意见`}
-              </div>
-              <textarea
-                className={styles.composerTextarea}
-                style={{ minHeight: 74, background: "var(--bg-surface)" }}
-                placeholder="写下哪里需要补充、调整做法或统一意见……"
-                value={revisionDraft}
-                onChange={(e) => setRevisionDraft(e.target.value)}
-              />
-              <div
-                style={{
-                  display: "flex",
-                  alignItems: "center",
-                  justifyContent: "space-between",
-                  gap: 8,
-                  flexWrap: "wrap",
-                }}
-              >
-                <div style={{ display: "flex", gap: 6, flexWrap: "wrap" }}>
-                  {REVISION_QUICK_SAMPLES.map((s) => (
-                    <button
-                      key={s}
-                      type="button"
-                      className={styles.miniBtn}
-                      onClick={() => setRevisionDraft(s)}
-                    >
-                      + {s}
-                    </button>
-                  ))}
-                </div>
-                <div style={{ display: "flex", gap: 8 }}>
-                  <button
-                    type="button"
-                    className={`${styles.btnSecondary} ${styles.btnSm}`}
-                    onClick={() => setDrawerOpen(false)}
-                  >
-                    取消
-                  </button>
-                  <button
-                    type="button"
-                    disabled={submittingRev}
-                    className={`${styles.btnPrimary} ${styles.btnSm}`}
-                    onClick={() => void handleSendRevision()}
-                  >
-                    {submittingRev ? "提交中…" : "提交给 AI 修改"}
-                  </button>
-                </div>
-              </div>
-            </div>
-          )}
-
           <div className={styles.acceptBar}>
             {!isLatestVersion ? (
               <>
@@ -939,14 +847,6 @@ export function DeliverableRightPanel({
                       直接编辑
                     </button>
                   )}
-                  <button
-                    type="button"
-                    data-tour-target="revise-btn"
-                    className={`${styles.btnSecondary} ${styles.btnSm}`}
-                    onClick={() => setDrawerOpen((v) => !v)}
-                  >
-                    {isTaskApprover ? "退回重改" : "提修改意见"}
-                  </button>
                 </div>
               </>
             ) : stage === "paused" ? (
@@ -974,14 +874,6 @@ export function DeliverableRightPanel({
                       直接编辑
                     </button>
                   )}
-                  <button
-                    type="button"
-                    data-tour-target="revise-btn"
-                    className={`${styles.btnSecondary} ${styles.btnSm}`}
-                    onClick={() => setDrawerOpen((v) => !v)}
-                  >
-                    提修改意见
-                  </button>
                   {onResumeTask && (
                     <button
                       type="button"
@@ -1025,14 +917,6 @@ export function DeliverableRightPanel({
                     <div style={{ display: "flex", gap: 8 }}>
                       <button
                         type="button"
-                        data-tour-target="revise-btn"
-                        className={styles.btnSecondary}
-                        onClick={() => setDrawerOpen((v) => !v)}
-                      >
-                        提修改意见
-                      </button>
-                      <button
-                        type="button"
                         data-tour-target="approve-or-confirm-btn"
                         disabled={approveDisabled}
                         className={styles.btnPrimary}
@@ -1050,7 +934,7 @@ export function DeliverableRightPanel({
                 const signed = myCollab?.status === "confirmed";
                 const focusHint = myCollab
                   ? `重点看：${myCollab.focus}`
-                  : `由 ${approverName} 最终确认 · 你也可以提修改意见`;
+                  : `由 ${approverName} 最终确认 · 可在左侧提问或提修改意见`;
                 return (
                   <>
                     <span
@@ -1080,14 +964,6 @@ export function DeliverableRightPanel({
                       </span>
                     </span>
                     <div style={{ display: "flex", gap: 8 }}>
-                      <button
-                        type="button"
-                        data-tour-target="revise-btn"
-                        className={styles.btnSecondary}
-                        onClick={() => setDrawerOpen((v) => !v)}
-                      >
-                        提修改意见
-                      </button>
                       <button
                         type="button"
                         data-tour-target="approve-or-confirm-btn"

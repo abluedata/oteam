@@ -9,7 +9,8 @@ import logging
 import re
 import threading
 from collections.abc import Callable
-from typing import Any
+from pathlib import Path
+from typing import Any, Literal
 
 from octop.infra.db.pool import DatabasePool
 from octop.infra.errors import ErrorCode, OctopError
@@ -73,6 +74,30 @@ logger = logging.getLogger(__name__)
 _DRAFT_STAGES = {"planning", "executing", "checking"}
 _EXEC_STAGES = {"exec_countdown", "executing_actions", "exec_stopped"}
 _HUMAN_REQUEST_BLOCK = re.compile(r"<human_requests>(.*?)</human_requests>", re.S)
+_QA_LOCK = threading.Lock()
+_ACTIVE_QA_GROUPS: set[str] = set()
+_MAX_QA_HISTORY_MESSAGES = 12
+
+
+def _resolve_external_engine(db: DatabasePool) -> tuple[str | None, str, str]:
+    try:
+        from octop.infra.agents.settings.execution_engine import (
+            external_agent_policy_allowed,
+            get_execution_engine,
+        )
+        from octop.infra.db.repos.settings import SettingsRepo
+        from octop.infra.db.repos.users import UserRepo
+
+        settings_repo = SettingsRepo(db)
+        user_repo = UserRepo(db)
+        engine = get_execution_engine(settings_repo)
+        if engine.is_external:
+            if not external_agent_policy_allowed(settings_repo, user_repo):
+                return "__policy_blocked__", "", ""
+            return engine.runner, engine.model, engine.thought_level
+    except Exception:
+        return None, "", ""
+    return None, "", ""
 
 
 def _topic_keywords(text: str) -> set[str]:
@@ -425,29 +450,7 @@ async def _run_pipeline(
         if _is_paused():
             raise _ExpiredPipelineLease
 
-    external_runner: str | None = None
-    external_model = ""
-    external_thought_level = ""
-    try:
-        from octop.infra.agents.settings.execution_engine import (
-            external_agent_policy_allowed,
-            get_execution_engine,
-        )
-        from octop.infra.db.repos.settings import SettingsRepo
-        from octop.infra.db.repos.users import UserRepo
-
-        _settings_repo = SettingsRepo(db)
-        _user_repo = UserRepo(db)
-        _engine = get_execution_engine(_settings_repo)
-        if _engine.is_external:
-            if not external_agent_policy_allowed(_settings_repo, _user_repo):
-                external_runner = "__policy_blocked__"
-            else:
-                external_runner = _engine.runner
-                external_model = _engine.model
-                external_thought_level = _engine.thought_level
-    except Exception:
-        external_runner = None
+    external_runner, external_model, external_thought_level = _resolve_external_engine(db)
 
     task_ws: TaskWorkspace | None = None
 
@@ -1110,17 +1113,332 @@ async def _submit_task_feedback(
     return _updated_task_detail(db, group_id, caller_user_id, running=True)
 
 
+async def _run_task_question(
+    db: DatabasePool,
+    gid: str,
+    *,
+    question_text: str,
+    target_version: int,
+    responder: dict[str, Any],
+    caller_user_id: int,
+    runtime: Any | None,
+    caller_user: Any | None,
+) -> None:
+    agent_id = str(responder["agent_id"])
+    role_name = str(responder["name"])
+    task_event_hub.publish(
+        gid,
+        "qa_started",
+        {"agent_id": agent_id, "role_name": role_name, "version": target_version},
+    )
+    try:
+        with db.connect() as conn:
+            group = _task_row(conn, db, gid)
+            ver_row = conn.execute(
+                "SELECT version, title, content_md, input_doc_name FROM deliverable_versions "
+                "WHERE group_id = ? AND version = ?",
+                (gid, target_version),
+            ).fetchone()
+            if ver_row is None:
+                ver_row = conn.execute(
+                    "SELECT version, title, content_md, input_doc_name FROM deliverable_versions "
+                    "WHERE group_id = ? ORDER BY version DESC LIMIT 1",
+                    (gid,),
+                ).fetchone()
+            history_rows = conn.execute(
+                "SELECT role, slot, text FROM bot_group_messages "
+                "WHERE group_id = ? AND slot IN ('human:question', 'qa:answer') "
+                "ORDER BY id DESC LIMIT ?",
+                (gid, _MAX_QA_HISTORY_MESSAGES + 1),
+            ).fetchall()
+
+        raw_goal = str(group["goal"] or "")
+        goal = _extract_json_object(raw_goal)
+        input_doc = str(
+            goal.get("input_doc_name")
+            or (ver_row["input_doc_name"] if ver_row else "任务输入资料.md")
+        )
+        _, _, _, context = _load_context(db, group)
+        report_ver = int(ver_row["version"]) if ver_row else target_version
+        report_md = str(ver_row["content_md"] or "") if ver_row else ""
+
+        # Exclude the just-inserted latest user question from prior QA history.
+        prior_rows = list(reversed(history_rows))
+        if (
+            prior_rows
+            and str(prior_rows[-1]["slot"]) == "human:question"
+            and str(prior_rows[-1]["text"]).strip() == question_text.strip()
+        ):
+            prior_rows = prior_rows[:-1]
+        prior_rows = prior_rows[-_MAX_QA_HISTORY_MESSAGES:]
+
+        group_keys = set(group.keys()) if hasattr(group, "keys") else set()
+        existing_code_ctx = (
+            _json_object(group["code_context_json"])
+            if "code_context_json" in group_keys and group["code_context_json"]
+            else {}
+        )
+        code_block = (
+            build_code_context_prompt_block(existing_code_ctx, writable=False)
+            if existing_code_ctx
+            else ""
+        )
+
+        system_instruction = (
+            f"你是任务中的「{role_name}」。用户正在针对已生成的第 {report_ver} 版报告进行只读提问与讨论。\n"
+            "要求：\n"
+            "1. 直接、准确、有依据地回答用户问题；若涉及报告内容，明确指出对应章节或依据。\n"
+            "2. 当前为只读答疑模式，不要重写整份报告，严禁修改任何文件或执行变更命令。\n"
+            "3. 若发现报告确有遗漏或可补充点，可在回答末尾简短说明建议补充的内容，方便用户决定是否按此修改报告。"
+        )
+        system = "\n\n".join(filter(None, [str(responder.get("system_prompt") or ""), system_instruction]))
+        context_block = (
+            f"任务：{group['name']}\n项目：{group['project_id']}\n"
+            f"目标：{goal.get('goal', raw_goal)}\n"
+            f"验收标准：{goal.get('criteria', '')}\n"
+            f"输入资料（{input_doc}）：\n{str(group['memory'] or '')[:6000]}\n\n"
+            f"{context}\n\n"
+            + (f"{code_block}\n\n" if code_block else "")
+            + f"当前审阅的报告（第 {report_ver} 版）：\n{report_md}"
+        )
+
+        def on_delta(piece: str) -> None:
+            task_event_hub.publish(
+                gid,
+                "qa_delta",
+                {"agent_id": agent_id, "role_name": role_name, "delta": piece},
+            )
+
+        def on_event(event_type: str, payload: dict[str, Any]) -> None:
+            if event_type in {"tool_progress", "tool_finished", "thinking_progress"}:
+                task_event_hub.publish(
+                    gid,
+                    "qa_progress",
+                    {
+                        "agent_id": agent_id,
+                        "role_name": role_name,
+                        "kind": event_type,
+                        **payload,
+                    },
+                )
+
+        external_runner, external_model, external_thought_level = _resolve_external_engine(db)
+        if external_runner == "__policy_blocked__":
+            raise _ModelError(
+                "当前多人服务器环境未开放全局外部智能体接管，请联系管理员在模型配置中确认开启。",
+                error_code="external_policy_blocked",
+            )
+
+        if external_runner is not None:
+            ws_dir_str = str(
+                (_json_object(existing_code_ctx.get("task_workspace")) if existing_code_ctx else {}).get(
+                    "work_dir"
+                )
+                or ""
+            ).strip()
+            qa_cwd: Path | None = Path(ws_dir_str) if ws_dir_str and Path(ws_dir_str).is_dir() else None
+            if qa_cwd is None:
+                task_ws = await prepare_task_workspace(
+                    db,
+                    group,
+                    goal_text=str(goal.get("goal", raw_goal)),
+                    criteria_text=str(goal.get("criteria", "")),
+                    input_doc_name=input_doc,
+                    input_content=str(group["memory"] or ""),
+                    previous_deliverable=report_md,
+                )
+                qa_cwd = task_ws.work_dir
+
+            history_text = "\n".join(
+                f"{'用户提问' if str(r['role']) == 'user' else 'AI 回答'}：{r['text']}"
+                for r in prior_rows
+            )
+            qa_prompt = (
+                f"{system}\n\n{context_block}\n\n"
+                + (f"历史问答：\n{history_text}\n\n" if history_text else "")
+                + f"用户当前问题：\n{question_text}"
+            )
+            ext_result = await run_external_agent_stage(
+                runner=external_runner,
+                stage="checking",
+                cwd=qa_cwd,
+                prompt=qa_prompt,
+                model=external_model,
+                thought_level=external_thought_level,
+                on_delta=on_delta,
+                on_event=on_event,
+            )
+            if not ext_result.ok or not ext_result.text:
+                raise _ModelError(
+                    ext_result.error_message or "外部智能体回答失败，请稍后重试",
+                    error_code=ext_result.error_code or "external_execution_failed",
+                )
+            answer_text = ext_result.text.strip()
+        else:
+            llm_messages: list[dict[str, str]] = [
+                {"role": "system", "content": system},
+                {"role": "user", "content": f"以下是本次任务的上下文与当前报告，请基于此回答后续提问：\n\n{context_block}"},
+                {"role": "assistant", "content": f"已阅读任务资料与第 {report_ver} 版报告，请提出你的问题。"},
+            ]
+            for r in prior_rows:
+                llm_messages.append(
+                    {
+                        "role": "user" if str(r["role"]) == "user" else "assistant",
+                        "content": str(r["text"]),
+                    }
+                )
+            llm_messages.append({"role": "user", "content": question_text})
+            llm_res = await call_llm_chat_async(
+                db,
+                llm_messages,
+                runtime=runtime,
+                caller_user=caller_user,
+                caller_user_id=caller_user_id,
+                group_id=gid,
+                agent_id=agent_id,
+                preferred_model=responder.get("default_model") or None,
+                max_tokens=1800,
+                on_delta=on_delta,
+            )
+            if not llm_res.text:
+                raise _ModelError(llm_res.error or "模型未返回回答，请稍后重试")
+            answer_text = llm_res.text.strip()
+
+        _append_group_msg(
+            db,
+            group_id=gid,
+            role="assistant",
+            agent_id=agent_id,
+            slot="qa:answer",
+            text=answer_text,
+        )
+        task_event_hub.publish(
+            gid,
+            "qa_finished",
+            {"agent_id": agent_id, "role_name": role_name, "version": report_ver},
+        )
+    except Exception as exc:
+        err_text = str(exc) if isinstance(exc, _ModelError) else "提问回答失败，请稍后重试"
+        if not isinstance(exc, _ModelError):
+            logger.exception("AI team task Q&A failed for %s", gid)
+        _append_group_msg(
+            db,
+            group_id=gid,
+            role="system",
+            agent_id=agent_id,
+            slot="system:qa_error",
+            text=err_text,
+        )
+        task_event_hub.publish(
+            gid,
+            "qa_error",
+            {"agent_id": agent_id, "role_name": role_name, "error_message": err_text},
+        )
+    finally:
+        with _QA_LOCK:
+            _ACTIVE_QA_GROUPS.discard(gid)
+
+
+async def ask_task_question_async(
+    db: DatabasePool,
+    *,
+    caller_user_id: int,
+    group_id: str,
+    text: str,
+    version: int | None = None,
+    attachment_name: str | None = None,
+    attachment_content: str | None = None,
+    runtime: Any | None = None,
+    caller_user: Any | None = None,
+) -> dict[str, Any]:
+    """Answer a read-only question about a task's report without rewriting or changing task stage."""
+    clean = text.strip()
+    if attachment_content:
+        clean = f"{clean}\n\n附件《{attachment_name or '补充资料'}》\n{attachment_content}".strip()
+    if not clean:
+        raise AiTeamInputError("请输入你想向 AI 提问的内容")
+
+    name = _user_display_name(db, caller_user_id)
+    with db.connect() as conn:
+        group = _task_row(conn, db, group_id)
+        _assert_group_team_access(db, caller_user_id, group)
+        stage = str(group["pipeline_stage"])
+        current = int(group["current_version"])
+        if group["archived_at"] is not None:
+            raise AiTeamInputError("已归档任务请先恢复归档后再提问")
+        if stage in _DRAFT_STAGES or stage in _EXEC_STAGES:
+            raise AiTeamInputError("AI 正在执行中，请等当前阶段完成后再提问")
+        if current < 1:
+            raise AiTeamInputError("尚未生成报告，请先完成初稿后再提问")
+        roles = _parse_pipeline_roles(group)
+        executors = [r for r in roles if r["role_slot"] == "executor"] or [roles[-1]]
+        responder = dict(executors[-1])
+        target_version = version if (version is not None and 1 <= version <= current) else current
+
+    with _QA_LOCK:
+        if group_id in _ACTIVE_QA_GROUPS:
+            raise AiTeamInputError("AI 正在回答上一条提问，请稍候")
+        _ACTIVE_QA_GROUPS.add(group_id)
+
+    try:
+        with db.transaction() as conn:
+            _insert_group_message(
+                conn,
+                group_id,
+                role="user",
+                agent_id=f"user:{caller_user_id}:{name}",
+                slot="human:question",
+                text=clean,
+            )
+        task_event_hub.publish(group_id, "message_appended", {"slot": "human:question"})
+        spawn_ai_team_task(
+            _run_task_question(
+                db,
+                group_id,
+                question_text=clean,
+                target_version=target_version,
+                responder=responder,
+                caller_user_id=caller_user_id,
+                runtime=runtime,
+                caller_user=caller_user,
+            )
+        )
+    except Exception:
+        with _QA_LOCK:
+            _ACTIVE_QA_GROUPS.discard(group_id)
+        raise
+
+    return {
+        **_updated_task_detail(db, group_id, caller_user_id, running=False),
+        "qa_running": True,
+    }
+
+
 async def post_task_message_async(
     db: DatabasePool,
     *,
     caller_user_id: int,
     group_id: str,
     text: str,
+    mode: Literal["revise", "ask"] = "revise",
+    version: int | None = None,
     attachment_name: str | None = None,
     attachment_content: str | None = None,
     runtime: Any | None = None,
     caller_user: Any | None = None,
 ) -> dict[str, Any]:
+    if mode == "ask":
+        return await ask_task_question_async(
+            db,
+            caller_user_id=caller_user_id,
+            group_id=group_id,
+            text=text,
+            version=version,
+            attachment_name=attachment_name,
+            attachment_content=attachment_content,
+            runtime=runtime,
+            caller_user=caller_user,
+        )
     return await _submit_task_feedback(
         db,
         caller_user_id=caller_user_id,

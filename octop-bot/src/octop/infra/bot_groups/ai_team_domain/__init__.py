@@ -82,6 +82,7 @@ from .llm import (
 )
 from .pipeline import (
     archive_task,
+    ask_task_question_async,
     attach_citation_to_group,
     bind_task_code_source_async,
     create_task_and_run_pipeline_async,
@@ -121,6 +122,7 @@ __all__ = [
     "acquire_task_lease_in_conn",
     "approve_deliverable_version_async",
     "archive_task",
+    "ask_task_question_async",
     "attach_citation_to_group",
     "bind_task_code_source_async",
     "build_code_context_prompt_block",
