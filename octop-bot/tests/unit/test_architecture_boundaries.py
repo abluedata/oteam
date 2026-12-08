@@ -274,7 +274,7 @@ def test_ai_team_domain_public_surface_and_leaf_isolation() -> None:
 
 
 def test_bot_ai_team_routes_all_declare_openapi_summary() -> None:
-    """AGENTS.md §7: Every route in bot_ai_team.py must have a readable non-empty summary."""
+    """AGENTS.md §7 & P1: Every route in bot_ai_team must declare non-empty summary and unique operation_id."""
     from octop.api.routers.bot_ai_team import router
 
     missing = [
@@ -283,6 +283,109 @@ def test_bot_ai_team_routes_all_declare_openapi_summary() -> None:
         if not str(getattr(route, "summary", "") or "").strip()
     ]
     assert not missing, f"bot_ai_team routes missing OpenAPI summary: {missing}"
+
+    op_ids: list[str] = []
+    missing_ops: list[str] = []
+    for route in router.routes:
+        op_id = str(getattr(route, "operation_id", "") or "").strip()
+        if not op_id:
+            missing_ops.append(getattr(route, "path", repr(route)))
+        else:
+            op_ids.append(op_id)
+    assert not missing_ops, f"bot_ai_team routes missing explicit operation_id: {missing_ops}"
+    assert len(op_ids) == len(set(op_ids)), f"Duplicate operation_id in bot_ai_team: {op_ids}"
+
+
+def test_p1_decomposed_subsystems_are_strictly_acyclic_and_public() -> None:
+    """P1: Enforce strict acyclic sub-DAG (including lazy imports) and zero private cross-imports."""
+    subsystem_groups = [
+        (
+            SRC_OCTOP / "infra" / "bot_groups" / "ai_team_domain",
+            "octop.infra.bot_groups.ai_team_domain",
+            (
+                "pipeline",
+                "pipeline_context",
+                "pipeline_execution",
+                "pipeline_guards",
+                "pipeline_qa",
+            ),
+        ),
+        (
+            SRC_OCTOP / "infra" / "agents" / "settings",
+            "octop.infra.agents.settings",
+            ("execution_engine", "execution_engine_catalog", "execution_engine_probe"),
+        ),
+        (
+            SRC_OCTOP / "infra" / "bot_groups",
+            "octop.infra.bot_groups",
+            ("turns", "turn_goals", "turn_speaking"),
+        ),
+        (
+            SRC_OCTOP / "api" / "routers" / "ai_team",
+            "octop.api.routers.ai_team",
+            (
+                "schemas",
+                "deps",
+                "tasks",
+                "teams_roles",
+                "deliverables_qa",
+                "experiences",
+                "code_sources",
+            ),
+        ),
+    ]
+    private_violations: list[str] = []
+    cycle_violations: list[str] = []
+
+    for folder, pkg_prefix, member_names in subsystem_groups:
+        member_set = set(member_names)
+        graph: dict[str, set[str]] = {m: set() for m in member_names}
+        for name in member_names:
+            py_path = folder / f"{name}.py"
+            assert py_path.is_file(), f"Expected decomposed module missing: {py_path}"
+            tree = ast.parse(py_path.read_text(encoding="utf-8"), filename=str(py_path))
+            for node in ast.walk(tree):
+                if isinstance(node, ast.ImportFrom):
+                    target_short: str | None = None
+                    if node.level == 1 and node.module in member_set:
+                        target_short = node.module
+                    elif node.level == 0 and node.module:
+                        for cand in member_set:
+                            if node.module == f"{pkg_prefix}.{cand}":
+                                target_short = cand
+                                break
+                    if target_short and target_short != name:
+                        graph[name].add(target_short)
+                        for alias in node.names:
+                            if alias.name.startswith("_"):
+                                private_violations.append(
+                                    f"{pkg_prefix}.{name}:{node.lineno} imports private {alias.name} from {target_short}"
+                                )
+
+        # Topological cycle check (DFS 3-color) across ALL imports (including function-body lazy imports)
+        color: dict[str, int] = dict.fromkeys(member_names, 0)
+
+        def has_cycle(
+            u: str,
+            adj: dict[str, set[str]] = graph,
+            state: dict[str, int] = color,
+        ) -> bool:
+            state[u] = 1
+            for v in adj[u]:
+                if state[v] == 1 or (state[v] == 0 and has_cycle(v, adj, state)):
+                    return True
+            state[u] = 2
+            return False
+
+        for m in member_names:
+            if color[m] == 0 and has_cycle(m):
+                cycle_violations.append(f"Cycle detected in {pkg_prefix}: {dict(graph)}")
+                break
+
+    assert not private_violations, "Private cross-imports in P1 modules:\n" + "\n".join(
+        private_violations
+    )
+    assert not cycle_violations, "Sub-DAG cycles in P1 modules:\n" + "\n".join(cycle_violations)
 
 
 def test_unique_pydantic_model_names_across_api_layer() -> None:
