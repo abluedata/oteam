@@ -7,9 +7,8 @@ name: Docker Publish
 # 架构：ubuntu-latest 打 linux/amd64，ubuntu-24.04-arm 打 linux/arm64。
 # 每个架构先在本机启动镜像并跑 live 启动测试，通过后才推送该架构 tag，
 # 再合并为 :{version} / :latest（精简版，不含桌面、本地向量和 OCR）。
-# 完整版打 :{version}-full / :full。飞牛 Docker 版 FPK 各用一个标签，
-# NAS 按本机架构拉取对应镜像层。某一架构启动失败（例如 ARM 上 Illegal
-# instruction / 退出码 132）只丢掉该架构，不挡住另一架构和后续 FPK。
+# 完整版打 :{version}-full / :full。某一架构启动失败（例如 ARM 上 Illegal
+# instruction / 退出码 132）只丢掉该架构，不挡住另一架构发布。
 #
 # 触发路径：
 #   1. 人工推送 v* tag → on.push.tags
@@ -21,8 +20,6 @@ name: Docker Publish
 # 必须从 tag / 输入显式解析版本号。
 # 不要把 DOCKERHUB_USERNAME 放进 job outputs：跨 job 传递会被抹成空，
 # 导致只推 GHCR，合并清单时再对空 Hub 名失败。
-#
-# FnOS FPK 由 Release 成功后自动 dispatch，并等待本工作流推送的 :{version} 就绪。
 #
 # 拉取示例：
 #   docker pull ghcr.io/tencentcloud/octop:latest
@@ -204,7 +201,7 @@ jobs:
   merge:
     name: Multi-arch manifest
     needs: [prepare, build]
-    # ARM runner 偶发失败时仍发布已有架构，避免卡住 :{version} 与 Docker FPK。
+    # ARM runner 偶发失败时仍发布已有架构，避免卡住 :{version}。
     if: always() && needs.prepare.result == 'success' && !cancelled()
     runs-on: ubuntu-latest
     env:

@@ -14,7 +14,6 @@ import yaml
         "deploy/docker/docker-compose.yml",
         "deploy/docker/docker-compose.cn.yml",
         "deploy/docker/docker-compose.mobile.yml",
-        "fnos/docker/app/docker/docker-compose.yaml",
     ],
 )
 def test_octop_container_has_explicit_nofile_limit(relative_path):

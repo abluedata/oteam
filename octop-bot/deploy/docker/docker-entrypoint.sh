@@ -168,7 +168,7 @@ octop_warn_small_shm() {
     fi
 }
 
-# 部分 ARM 虚拟机（飞牛在 Parallels 上）会把 CPU 特性报高，OpenBLAS / onnxruntime 随后 SIGILL。
+# 部分 ARM 虚拟机（如 Parallels Linux VM）会把 CPU 特性报高，OpenBLAS / onnxruntime 随后 SIGILL。
 # 基线 OpenBLAS 对真 ARM 只是少用一点新指令。探测失败只写日志，服务继续启动。
 octop_prepare_arm_runtime() {
     local py log code

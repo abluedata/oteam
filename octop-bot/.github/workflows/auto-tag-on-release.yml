@@ -65,14 +65,11 @@ jobs:
 
       # GITHUB_TOKEN tag pushes do not cascade to other workflows. Explicitly
       # dispatch Release / Docker Publish / Desktop Package / Helm Publish
-      # (workflow_dispatch is exempt). FnOS FPK is cascaded from Release after
-      # the GitHub Release exists (reuses Release wheel + waits for GHCR image
-      # from Docker Publish). Helm does not wait on the image: the chart only
-      # records the image tag. Pass tag= so a dispatch whose ref is not refs/tags/v*
-      # still satisfies the workflow's job guard.
-      # Desktop and FnOS upsert their packages onto the same v* GitHub Release
-      # after it exists (FnOS is dispatched from Release.yml). Each of those
-      # workflows then uploads its own assets to COS octop/release/<version>/.
+      # (workflow_dispatch is exempt). Helm does not wait on the image: the chart
+      # only records the image tag. Pass tag= so a dispatch whose ref is not
+      # refs/tags/v* still satisfies the workflow's job guard.
+      # Desktop upserts its packages onto the same v* GitHub Release after it
+      # exists, then uploads its assets to COS octop/release/<version>/.
       - name: Trigger Release, Docker, Desktop, and Helm Publish
         if: steps.check_tag.outputs.should_publish == 'true'
         env:

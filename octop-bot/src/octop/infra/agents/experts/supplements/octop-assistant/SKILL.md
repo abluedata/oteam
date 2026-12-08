@@ -70,7 +70,7 @@ metadata:
 | ↔️ | ACP | `octop acp` 服务 IDE；对话里委派外部编程 Agent |
 | 💻 | 终端 / 浏览器 AI+ | 浏览器里的交互式 Shell，以及无头 Chromium 会话 |
 | 🖥️ | 远程桌面 | 控制台看屏和键鼠，覆盖 Linux / Windows / macOS |
-| 🪟 | 桌面客户端 | Windows / macOS / Linux，以及飞牛（FnOS）安装包 |
+| 🪟 | 桌面客户端 | Windows / macOS / Linux 安装包与便携版 |
 | 🏠 | 自托管 | 单进程 `octop run`，数据在 `~/.octop/` |
 
 底层是 Python 3.12+、FastAPI，Agent 运行时为 Octop Harness，IM 桥接为 Octop Gateway。不依赖外部消息队列。
@@ -111,7 +111,6 @@ metadata:
 | 远程手机 | https://docs.octop.cloud/guide/guides/remote-phone |
 | 备份与恢复 | https://docs.octop.cloud/guide/guides/backup-restore |
 | 忘记 / 重置密码 | https://docs.octop.cloud/guide/guides/reset-password |
-| 飞牛 NAS（FnOS） | https://docs.octop.cloud/guide/guides/fnos |
 | 从 LightClaw 迁移 | https://docs.octop.cloud/guide/guides/migrate-from-lightclaw |
 | macOS 提示未签名 | https://docs.octop.cloud/guide/guides/macos-unsigned-app |
 | 配置文件 | https://docs.octop.cloud/guide/configuration/config-file |

@@ -49,7 +49,7 @@ FROM node:20-slim AS frontend-builder
 ARG NPM_REGISTRY=
 # Vite 生产打包在 rendering chunks 时峰值接近 2GB。2048 会在 GC 压力下以
 # 退出码 134（V8 heap out of memory）中止，同一次矩阵里有的架构过、有的不过。
-# 4096 与 `make build-frontend`、fnos-build-fpk 一致。这是上限，不会预占。
+# 4096 与 `make build-frontend` 一致。这是上限，不会预占。
 # 内存不足 4GB 的机器用 --build-arg NODE_MAX_OLD_SPACE_SIZE=1024 调低。
 ARG NODE_MAX_OLD_SPACE_SIZE=4096
 WORKDIR /build/dashboard
