@@ -127,22 +127,30 @@ export default function TurnTimelineRail({
   useEffect(() => {
     const el = wrapperRef.current;
     if (!el) return;
-    const update = () => {
-      setWideEnough(el.clientWidth >= TURN_TIMELINE_MIN_WIDTH_PX);
-      setTextDirection(readElementDirection(el));
+    const updateWidth = () => {
+      const next = el.clientWidth >= TURN_TIMELINE_MIN_WIDTH_PX;
+      setWideEnough((prev) => (prev === next ? prev : next));
     };
-    update();
-    if (typeof ResizeObserver === "undefined") {
-      window.addEventListener("resize", update);
-      return () => window.removeEventListener("resize", update);
-    }
-    const ro = new ResizeObserver(update);
-    ro.observe(el);
-    const mo = new MutationObserver(update);
+    const updateDir = () => {
+      const nextDir = readElementDirection(el);
+      setTextDirection((prev) => (prev === nextDir ? prev : nextDir));
+    };
+    updateWidth();
+    updateDir();
+    const mo = new MutationObserver(updateDir);
     mo.observe(document.documentElement, {
       attributes: true,
       attributeFilter: ["dir"],
     });
+    if (typeof ResizeObserver === "undefined") {
+      window.addEventListener("resize", updateWidth);
+      return () => {
+        window.removeEventListener("resize", updateWidth);
+        mo.disconnect();
+      };
+    }
+    const ro = new ResizeObserver(updateWidth);
+    ro.observe(el);
     return () => {
       ro.disconnect();
       mo.disconnect();
@@ -153,10 +161,13 @@ export default function TurnTimelineRail({
     const el = railScrollRef.current;
     if (!el || !showRail) return;
     const sync = () => {
-      setRailViewport({
-        scrollTop: el.scrollTop,
-        height: el.clientHeight,
-      });
+      const scrollTop = el.scrollTop;
+      const height = el.clientHeight;
+      setRailViewport((prev) =>
+        prev.scrollTop === scrollTop && prev.height === height
+          ? prev
+          : { scrollTop, height },
+      );
     };
     sync();
     el.addEventListener("scroll", sync, { passive: true });

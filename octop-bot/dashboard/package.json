@@ -24,6 +24,12 @@
   "dependencies": {
     "@aiden0z/pptx-renderer": "^1.2.4",
     "@ant-design/icons": "^5.6.1",
+    "@codemirror/language": "^6.13.1",
+    "@codemirror/legacy-modes": "^6.5.5",
+    "@codemirror/search": "^6.7.3",
+    "@codemirror/state": "^6.7.6",
+    "@codemirror/view": "^6.44.2",
+    "@lezer/highlight": "^1.2.5",
     "@mermaid-js/parser": "^1.1.0",
     "@monaco-editor/react": "^4.7.0",
     "@xterm/addon-fit": "0.10.0",

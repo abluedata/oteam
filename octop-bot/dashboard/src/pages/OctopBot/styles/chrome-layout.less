@@ -228,10 +228,11 @@
   box-shadow: var(--shadow-segmented-active);
 }
 
-/* Main Split Window */
+/* Main Split Window — keep z-index: auto so fixed fullscreen overlays
+   (.rightMaxBackdrop / .rightColMaximized) are not trapped below .stageBar
+   or MainLayout's Sidebar / RailEdgeControl. */
 .appWindow {
   position: relative;
-  z-index: 2;
   width: 100%;
   flex: 1;
   min-height: 0;

@@ -41,12 +41,14 @@ from .pipeline_context import (
     match_initial_task_context,
     prepare_pipeline_run,
 )
-from .pipeline_execution import (
-    execute_pipeline_stages,
-    launch_pipeline_task,
+from .pipeline_controls import (
     pause_task_pipeline_async,
     resume_paused_task_async,
     retry_failed_task_async,
+)
+from .pipeline_execution import (
+    execute_pipeline_stages,
+    launch_pipeline_task,
 )
 from .pipeline_guards import (
     DRAFT_STAGES,
@@ -55,11 +57,13 @@ from .pipeline_guards import (
     inspect_team_deliverable,
     resolve_role_agents,
 )
+from .pipeline_launch import preflight_roles_plan_async
 from .pipeline_qa import (
     ask_task_question_async,
     post_task_message_async,
     reject_deliverable_version_async,
 )
+from .role_engine_store import apply_task_engine_overrides, parse_role_engines_map
 from .threads import get_citation_provenance
 
 configure_pipeline_engine_getters(
@@ -89,6 +93,7 @@ async def create_task_and_run_pipeline_async(
     approver_user_id: int | None = None,
     team_id: str | None = None,
     member_agent_ids: list[str] | None = None,
+    role_engines: dict[str, Any] | None = None,
     code_source_id: str | None = None,
     code_branch: str = "",
     code_subdirectory: str = "",
@@ -109,6 +114,11 @@ async def create_task_and_run_pipeline_async(
     if not any(user["id"] == approver for user in members):
         raise OctopError(ErrorCode.FORBIDDEN, "验收人必须是同团队成员")
     roles = _resolve_pipeline_roles(db, caller_user_id, member_agent_ids, team_id=team)
+    if role_engines:
+        overrides = parse_role_engines_map(
+            role_engines, allowed_agent_ids={r["agent_id"] for r in roles}, strict=True
+        )
+        roles = apply_task_engine_overrides(roles, overrides)
     planner, executor, checker = resolve_role_agents(roles)
     matched = match_initial_task_context(
         db,
@@ -136,6 +146,17 @@ async def create_task_and_run_pipeline_async(
         bound_subdir = str(bound_code_ctx.get("subdirectory") or "")
         if project_id == "default" and str(source_row["project_id"] or "").strip():
             project_id = str(source_row["project_id"]).strip()
+
+    frozen_plan = None
+    if not need_info:
+        frozen_plan = await preflight_roles_plan_async(
+            db,
+            roles=roles,
+            team_id=team,
+            owner_user_id=approver,
+            runtime=runtime,
+            check_eligibility=False,
+        )
 
     lease = None
     with db.transaction() as conn:
@@ -221,7 +242,13 @@ async def create_task_and_run_pipeline_async(
             lease = _prepare_pipeline(conn, db, _task_row(conn, db, gid))
     if lease is not None:
         _launch_pipeline(
-            db, gid, lease, caller_user_id=caller_user_id, runtime=runtime, caller_user=caller_user
+            db,
+            gid,
+            lease,
+            caller_user_id=caller_user_id,
+            runtime=runtime,
+            caller_user=caller_user,
+            frozen_plan=frozen_plan,
         )
     bundle = get_workspace_bundle(db, caller_user_id, group_id=gid, team_id=team)
     bundle.update(
@@ -240,12 +267,14 @@ def update_task_settings(
     name: str | None = None,
     project_id: str | None = None,
     member_agent_ids: list[str] | None = None,
+    role_engines: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
-    """Update a deliverable task's metadata and custom role pipeline."""
+    """Update a deliverable task's metadata, custom role pipeline, and per-task role engines."""
     from .workspace import get_workspace_bundle
 
     caller_name = _user_display_name(db, caller_user_id)
     roles_changed = False
+    engines_changed = False
     pipeline_roles: list[dict[str, Any]] = []
 
     with db.connect() as conn:
@@ -273,8 +302,13 @@ def update_task_settings(
         new_name = (name or "").strip() or str(g_row["name"])
         new_project = (project_id or "").strip() or str(g_row["project_id"] or "default")
         previous_roles = _parse_pipeline_roles(g_row)
+        prev_overrides = {
+            str(r["agent_id"]): r["task_engine"]
+            for r in previous_roles
+            if isinstance(r.get("task_engine"), dict)
+        }
 
-        if resolved_roles is not None:
+        if resolved_roles is not None or role_engines is not None:
             stage = str(g_row["pipeline_stage"] or "")
             if g_row["archived_at"] is not None:
                 raise AiTeamInputError("已归档任务请先恢复归档后再调整 AI 分工")
@@ -291,33 +325,41 @@ def update_task_settings(
             )
             if stage in DRAFT_STAGES or has_active_lease:
                 raise AiTeamInputError("AI 正在执行中，请先暂停任务后再调整 AI 分工")
-            pipeline_roles = resolved_roles
+            base_roles = resolved_roles if resolved_roles is not None else previous_roles
+            if resolved_roles is not None:
+                base_roles = [
+                    {**r, "task_engine": prev_overrides[r["agent_id"]]}
+                    if r["agent_id"] in prev_overrides
+                    else dict(r)
+                    for r in base_roles
+                ]
+            if role_engines is not None:
+                overrides = parse_role_engines_map(
+                    role_engines,
+                    allowed_agent_ids={r["agent_id"] for r in base_roles},
+                    strict=True,
+                )
+                pipeline_roles = apply_task_engine_overrides(base_roles, overrides)
+            else:
+                pipeline_roles = base_roles
             roles_changed = [r["agent_id"] for r in pipeline_roles] != [
                 r["agent_id"] for r in previous_roles
+            ]
+            engines_changed = [r.get("task_engine") for r in pipeline_roles] != [
+                r.get("task_engine") for r in previous_roles
             ]
         else:
             pipeline_roles = previous_roles
 
         member_ids = [r["agent_id"] for r in pipeline_roles]
-        first_role = pipeline_roles[0]
+        first_role, last_role = pipeline_roles[0], pipeline_roles[-1]
         exec_role = next((r for r in pipeline_roles if r.get("role_slot") == "executor"), None) or (
             pipeline_roles[1] if len(pipeline_roles) >= 2 else first_role
         )
-        last_role = pipeline_roles[-1]
-
         conn.execute(
-            """
-            UPDATE bot_groups
-            SET name = ?,
-                project_id = ?,
-                admin_id = ?,
-                member_ids = ?,
-                planner_agent_id = ?,
-                executor_agent_id = ?,
-                checker_agent_id = ?,
-                pipeline_roles_json = ?
-            WHERE group_id = ?
-            """,
+            "UPDATE bot_groups SET name = ?, project_id = ?, admin_id = ?, member_ids = ?, "
+            "planner_agent_id = ?, executor_agent_id = ?, checker_agent_id = ?, pipeline_roles_json = ? "
+            "WHERE group_id = ?",
             (
                 new_name,
                 new_project,
@@ -341,7 +383,7 @@ def update_task_settings(
                 text=f"{caller_name} 调整了本任务的 AI 分工：{role_chain}",
             )
 
-    if member_agent_ids is not None:
+    if member_agent_ids is not None or engines_changed:
         task_event_hub.publish(group_id, "roles_updated", {"pipeline_roles": pipeline_roles})
     return get_workspace_bundle(db, caller_user_id, group_id=group_id, team_id=task_team_id)
 
@@ -384,14 +426,7 @@ async def bind_task_code_source_async(
     if not cleaned_sid:
         with db.transaction() as conn:
             conn.execute(
-                """
-                UPDATE bot_groups
-                SET code_source_id = NULL,
-                    code_branch = '',
-                    code_subdirectory = '',
-                    code_context_json = NULL
-                WHERE group_id = ?
-                """,
+                "UPDATE bot_groups SET code_source_id = NULL, code_branch = '', code_subdirectory = '', code_context_json = NULL WHERE group_id = ?",
                 (group_id,),
             )
             _insert_group_message(
@@ -410,30 +445,13 @@ async def bind_task_code_source_async(
     norm_branch = normalize_and_validate_branch(code_branch)
     norm_sub = normalize_and_validate_subdirectory(code_subdirectory)
     ctx = build_initial_code_context(
-        source_row,
-        branch=norm_branch,
-        subdirectory=norm_sub,
-        group_id=group_id,
+        source_row, branch=norm_branch, subdirectory=norm_sub, group_id=group_id
     )
-    final_branch = str(ctx.get("branch") or "")
-    final_sub = str(ctx.get("subdirectory") or "")
+    final_branch, final_sub = str(ctx.get("branch") or ""), str(ctx.get("subdirectory") or "")
     with db.transaction() as conn:
         conn.execute(
-            """
-            UPDATE bot_groups
-            SET code_source_id = ?,
-                code_branch = ?,
-                code_subdirectory = ?,
-                code_context_json = ?
-            WHERE group_id = ?
-            """,
-            (
-                cleaned_sid,
-                final_branch,
-                final_sub,
-                json.dumps(ctx, ensure_ascii=False),
-                group_id,
-            ),
+            "UPDATE bot_groups SET code_source_id = ?, code_branch = ?, code_subdirectory = ?, code_context_json = ? WHERE group_id = ?",
+            (cleaned_sid, final_branch, final_sub, json.dumps(ctx, ensure_ascii=False), group_id),
         )
         touch_code_source_used(conn, cleaned_sid)
         summary_parts = [f"「{ctx['name']}」"]

@@ -2,13 +2,18 @@
 
 from __future__ import annotations
 
+import contextlib
 import json
 import logging
+import re
+import tempfile
 import threading
 from pathlib import Path
 from typing import Any, Literal
 
 from octop.infra.db.pool import DatabasePool
+from octop.infra.utils.host_dirs import assert_safe_host_path
+from octop.infra.utils.paths import PathLayout
 
 from .code_sources import build_code_context_prompt_block
 from .common import (
@@ -19,7 +24,7 @@ from .common import (
     _user_display_name,
 )
 from .events import _append_group_msg, spawn_ai_team_task, task_event_hub
-from .isolation import _assert_group_team_access, _parse_pipeline_roles
+from .isolation import assert_group_team_access, parse_pipeline_roles, refresh_pipeline_roles
 from .pipeline_context import (
     build_revision_response,
     load_pipeline_context,
@@ -30,15 +35,18 @@ from .pipeline_execution import launch_pipeline_task
 from .pipeline_guards import (
     DRAFT_STAGES,
     EXEC_STAGES,
-    EXTERNAL_POLICY_BLOCKED_MESSAGE,
-    EXTERNAL_POLICY_BLOCKED_SENTINEL,
     ModelExecutionError,
     current_external_stage_runner,
     current_llm_chat_runner,
     extract_json_object,
-    resolve_external_engine,
 )
-from .task_workspace import prepare_task_workspace
+from .pipeline_launch import (
+    FrozenPipelinePlan,
+    ResolvedRoleEngine,
+    assert_group_unchanged_after_preflight,
+    preflight_roles_plan_async,
+    preflight_task_group_async,
+)
 
 logger = logging.getLogger(__name__)
 _QA_LOCK = threading.Lock()
@@ -68,6 +76,39 @@ async def reject_deliverable_version_async(
     )
 
 
+def _validate_feedback_state(
+    conn: Any,
+    db: DatabasePool,
+    group: Any,
+    *,
+    caller_user_id: int,
+    caller_name: str,
+    text: str,
+    version: int | None,
+) -> tuple[str, dict[str, Any] | None]:
+    from .collaboration import detect_opinion_conflict
+
+    assert_group_team_access(db, caller_user_id, group)
+    stage = str(group["pipeline_stage"])
+    current = int(group["current_version"])
+    if group["archived_at"] is not None or stage in EXEC_STAGES:
+        raise AiTeamInputError("请恢复归档或结束当前执行流程后再提交意见")
+    if version is not None and (version != current or current < 1):
+        raise AiTeamInputError(f"请对最新交付物版本 v{current} 提交意见")
+    if group["conflict_json"]:
+        raise AiTeamInputError("请先解决任务中的意见冲突")
+    latest = conn.execute(
+        "SELECT content_md FROM deliverable_versions WHERE group_id = ? AND version = ?",
+        (str(group["group_id"]), current),
+    ).fetchone()
+    conflict = None
+    if latest and stage != "need_info":
+        conflict = detect_opinion_conflict(
+            conn, group, str(latest["content_md"]), caller_user_id, caller_name, text
+        )
+    return stage, conflict
+
+
 async def submit_task_feedback(
     db: DatabasePool,
     *,
@@ -80,8 +121,8 @@ async def submit_task_feedback(
     attachment_name: str | None = None,
     attachment_content: str | None = None,
 ) -> dict[str, Any]:
-    """Record human revision feedback, check for opinion conflicts, and launch revision."""
-    from .collaboration import _put_collaborator, detect_opinion_conflict
+    """Record human revision feedback, check for opinion conflicts, and preflight + launch revision."""
+    from .collaboration import _put_collaborator
 
     text = comment.strip()
     if attachment_content:
@@ -89,27 +130,36 @@ async def submit_task_feedback(
     if not text:
         raise AiTeamInputError("请填写任务意见或补充资料")
     name = _user_display_name(db, caller_user_id)
+
+    with db.connect() as conn:
+        snap = _task_row(conn, db, group_id)
+        _, snap_conflict = _validate_feedback_state(
+            conn,
+            db,
+            snap,
+            caller_user_id=caller_user_id,
+            caller_name=name,
+            text=text,
+            version=version,
+        )
+
+    plan: FrozenPipelinePlan | None = None
+    if snap_conflict is None:
+        plan = await preflight_task_group_async(db, snap, runtime=runtime)
+
     conflict = None
     lease = None
     with db.transaction() as conn:
         group = _task_row(conn, db, group_id, lock=True)
-        _assert_group_team_access(db, caller_user_id, group)
-        stage = str(group["pipeline_stage"])
-        current = int(group["current_version"])
-        if group["archived_at"] is not None or stage in EXEC_STAGES:
-            raise AiTeamInputError("请恢复归档或结束当前执行流程后再提交意见")
-        if version is not None and (version != current or current < 1):
-            raise AiTeamInputError(f"请对最新交付物版本 v{current} 提交意见")
-        if group["conflict_json"]:
-            raise AiTeamInputError("请先解决任务中的意见冲突")
-        latest = conn.execute(
-            "SELECT content_md FROM deliverable_versions WHERE group_id = ? AND version = ?",
-            (group_id, current),
-        ).fetchone()
-        if latest and stage != "need_info":
-            conflict = detect_opinion_conflict(
-                conn, group, str(latest["content_md"]), caller_user_id, name, text
-            )
+        stage, conflict = _validate_feedback_state(
+            conn,
+            db,
+            group,
+            caller_user_id=caller_user_id,
+            caller_name=name,
+            text=text,
+            version=version,
+        )
         if conflict:
             conn.execute(
                 "UPDATE bot_groups SET conflict_json = ? WHERE group_id = ?",
@@ -124,6 +174,9 @@ async def submit_task_feedback(
                 text=f"发现关于「{conflict['topic']}」的意见冲突，请团队统一决定后再修订。",
             )
         else:
+            if plan is None:
+                raise AiTeamInputError("任务冲突状态已变更，请重新提交意见")
+            assert_group_unchanged_after_preflight(db, snap, group, plan)
             lease = prepare_pipeline_run(
                 conn,
                 db,
@@ -165,8 +218,32 @@ async def submit_task_feedback(
         caller_user=caller_user,
         note=text,
         reviewer_id=caller_user_id if version is not None else None,
+        frozen_plan=plan,
     )
     return load_updated_task_detail(db, group_id, caller_user_id, running=True)
+
+
+def _resolve_readonly_qa_cwd(group_id: str, existing_code_ctx: dict[str, Any]) -> Path | None:
+    """Locate an existing directory for read-only Q&A without creating branches or writing files."""
+    raw_ws = existing_code_ctx.get("task_workspace") if existing_code_ctx else None
+    ws_meta = raw_ws if isinstance(raw_ws, dict) else {}
+    ws_dir_str = str(ws_meta.get("work_dir") or "").strip()
+    if ws_dir_str and Path(ws_dir_str).is_dir():
+        return Path(ws_dir_str)
+    source_type = str(existing_code_ctx.get("source_type") or "")
+    location = str(existing_code_ctx.get("location") or "").strip()
+    if source_type in {"local_dir", "server_dir"} and location:
+        with contextlib.suppress(Exception):
+            resolved = assert_safe_host_path(
+                location, restrict_to_home=False, restrict_to_root=None
+            )
+            if resolved.is_dir():
+                return resolved
+    safe_gid = re.sub(r"[^A-Za-z0-9._-]", "_", group_id)
+    repo_cache = PathLayout.from_env().ai_team_repos_dir / safe_gid
+    if repo_cache.is_dir():
+        return repo_cache
+    return None
 
 
 async def execute_task_question(
@@ -176,6 +253,7 @@ async def execute_task_question(
     question_text: str,
     target_version: int,
     responder: dict[str, Any],
+    responder_engine: ResolvedRoleEngine,
     caller_user_id: int,
     runtime: Any | None,
     caller_user: Any | None,
@@ -186,7 +264,12 @@ async def execute_task_question(
     task_event_hub.publish(
         gid,
         "qa_started",
-        {"agent_id": agent_id, "role_name": role_name, "version": target_version},
+        {
+            "agent_id": agent_id,
+            "role_name": role_name,
+            "version": target_version,
+            "engine_label": responder_engine.engine_label,
+        },
     )
     try:
         with db.connect() as conn:
@@ -219,7 +302,6 @@ async def execute_task_question(
         report_ver = int(ver_row["version"]) if ver_row else target_version
         report_md = str(ver_row["content_md"] or "") if ver_row else ""
 
-        # Exclude the just-inserted latest user question from prior QA history.
         prior_rows = list(reversed(history_rows))
         if (
             prior_rows
@@ -281,37 +363,7 @@ async def execute_task_question(
                     },
                 )
 
-        external_runner, external_model, external_thought_level = resolve_external_engine(db)
-        if external_runner == EXTERNAL_POLICY_BLOCKED_SENTINEL:
-            raise ModelExecutionError(
-                EXTERNAL_POLICY_BLOCKED_MESSAGE,
-                error_code="external_policy_blocked",
-            )
-
-        if external_runner is not None:
-            ws_dir_str = str(
-                (
-                    _json_object(existing_code_ctx.get("task_workspace"))
-                    if existing_code_ctx
-                    else {}
-                ).get("work_dir")
-                or ""
-            ).strip()
-            qa_cwd: Path | None = (
-                Path(ws_dir_str) if ws_dir_str and Path(ws_dir_str).is_dir() else None
-            )
-            if qa_cwd is None:
-                task_ws = await prepare_task_workspace(
-                    db,
-                    group,
-                    goal_text=str(goal.get("goal", raw_goal)),
-                    criteria_text=str(goal.get("criteria", "")),
-                    input_doc_name=input_doc,
-                    input_content=str(group["memory"] or ""),
-                    previous_deliverable=report_md,
-                )
-                qa_cwd = task_ws.work_dir
-
+        if responder_engine.kind == "external":
             history_text = "\n".join(
                 f"{'用户提问' if str(r['role']) == 'user' else 'AI 回答'}：{r['text']}"
                 for r in prior_rows
@@ -322,16 +374,24 @@ async def execute_task_question(
                 + f"用户当前问题：\n{question_text}"
             )
             ext_runner = current_external_stage_runner()
-            ext_result = await ext_runner(
-                runner=external_runner,
-                stage="checking",
-                cwd=qa_cwd,
-                prompt=qa_prompt,
-                model=external_model,
-                thought_level=external_thought_level,
-                on_delta=on_delta,
-                on_event=on_event,
-            )
+            qa_cwd = _resolve_readonly_qa_cwd(gid, existing_code_ctx)
+            async with contextlib.AsyncExitStack() as stack:
+                if qa_cwd is None:
+                    tmp_dir = stack.enter_context(
+                        tempfile.TemporaryDirectory(prefix="octop-qa-ro-")
+                    )
+                    qa_cwd = Path(tmp_dir)
+                ext_result = await ext_runner(
+                    runner=responder_engine.runner,
+                    stage="checking",
+                    cwd=qa_cwd,
+                    prompt=qa_prompt,
+                    model=responder_engine.model,
+                    thought_level=responder_engine.thought_level,
+                    strict_options=responder_engine.explicit_options,
+                    on_delta=on_delta,
+                    on_event=on_event,
+                )
             if not ext_result.ok or not ext_result.text:
                 raise ModelExecutionError(
                     ext_result.error_message or "外部智能体回答失败，请稍后重试",
@@ -367,7 +427,9 @@ async def execute_task_question(
                 caller_user_id=caller_user_id,
                 group_id=gid,
                 agent_id=agent_id,
-                preferred_model=responder.get("default_model") or None,
+                preferred_model=responder_engine.model or None,
+                pinned_provider=responder_engine.provider_name or None,
+                bypass_gateway=responder_engine.bypass_gateway,
                 max_tokens=1800,
                 on_delta=on_delta,
             )
@@ -432,7 +494,7 @@ async def ask_task_question_async(
     name = _user_display_name(db, caller_user_id)
     with db.connect() as conn:
         group = _task_row(conn, db, group_id)
-        _assert_group_team_access(db, caller_user_id, group)
+        task_team = assert_group_team_access(db, caller_user_id, group)
         stage = str(group["pipeline_stage"])
         current = int(group["current_version"])
         if group["archived_at"] is not None:
@@ -441,10 +503,22 @@ async def ask_task_question_async(
             raise AiTeamInputError("AI 正在执行中，请等当前阶段完成后再提问")
         if current < 1:
             raise AiTeamInputError("尚未生成报告，请先完成初稿后再提问")
-        roles = _parse_pipeline_roles(group)
+        owner_uid = int(group["user_id"])
+        roles = refresh_pipeline_roles(
+            db,
+            owner_uid,
+            parse_pipeline_roles(group),
+            team_id=task_team,
+            exact_scope_owner_id=owner_uid,
+        )
         executors = [r for r in roles if r["role_slot"] == "executor"] or [roles[-1]]
         responder = dict(executors[-1])
         target_version = version if (version is not None and 1 <= version <= current) else current
+
+    qa_plan = await preflight_roles_plan_async(
+        db, roles=[responder], team_id=task_team, owner_user_id=owner_uid, runtime=runtime
+    )
+    responder_engine = qa_plan.engine_for(responder)
 
     with _QA_LOCK:
         if group_id in _ACTIVE_QA_GROUPS:
@@ -469,6 +543,7 @@ async def ask_task_question_async(
                 question_text=clean,
                 target_version=target_version,
                 responder=responder,
+                responder_engine=responder_engine,
                 caller_user_id=caller_user_id,
                 runtime=runtime,
                 caller_user=caller_user,
@@ -521,12 +596,3 @@ async def post_task_message_async(
         runtime=runtime,
         caller_user=caller_user,
     )
-
-
-__all__ = [
-    "ask_task_question_async",
-    "execute_task_question",
-    "post_task_message_async",
-    "reject_deliverable_version_async",
-    "submit_task_feedback",
-]

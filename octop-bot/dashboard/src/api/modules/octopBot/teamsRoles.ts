@@ -2,6 +2,7 @@ import { request } from "../../request";
 import type {
   AiTeamAvailableRole,
   AiTeamOverview,
+  AiTeamRoleEngineSpec,
   AiTeamTeam,
   AiTeamUser,
 } from "./aiTeamTypes";
@@ -32,6 +33,14 @@ export const aiTeamTeamsRolesApi = {
     request<AiTeamAvailableRole>(
       root + "/ai-team/roles/" + encodeURIComponent(agentId),
       body("PATCH", payload),
+    ),
+  updateRoleEngine: (
+    agentId: string,
+    payload: AiTeamRoleEngineSpec & { team_id?: string | null },
+  ) =>
+    request<AiTeamAvailableRole>(
+      root + "/ai-team/roles/" + encodeURIComponent(agentId) + "/engine",
+      body("PUT", payload),
     ),
   users: (teamId?: string | null) =>
     request<AiTeamUser[]>(

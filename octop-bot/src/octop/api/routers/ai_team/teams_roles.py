@@ -16,6 +16,7 @@ from octop.api.deps import (
 )
 from octop.api.routers.ai_team.deps import ANY_AI_TEAM_PERM
 from octop.api.routers.ai_team.schemas import (
+    AiTeamRoleEngineUpdateInput,
     LlmConfigInput,
     PresetRoleUpdateInput,
     TeamMemberDutiesInput,
@@ -32,6 +33,7 @@ from octop.infra.bot_groups.ai_team_domain import (
     set_thread_visibility,
     test_llm_connection,
     update_preset_role,
+    update_role_engine,
     update_team_member_duties,
 )
 from octop.infra.users.identity import User
@@ -83,6 +85,26 @@ def patch_preset_role(
         description=body.description,
         system_prompt=body.system_prompt,
         default_model=body.default_model,
+        team_id=body.team_id,
+    )
+
+
+@router.put(
+    "/roles/{agent_id}/engine",
+    summary="Set a team or personal default execution engine for an AI role",
+    operation_id="ai_team_put_role_engine",
+)
+def put_role_engine(
+    agent_id: str,
+    body: AiTeamRoleEngineUpdateInput,
+    user: User = Depends(require_permission("octop_bot")),
+    server: Any = Depends(get_server),
+) -> dict[str, Any]:
+    return update_role_engine(
+        server.services.db,
+        caller_user_id=user.id,
+        agent_id=agent_id,
+        engine=body.model_dump(exclude={"team_id"}),
         team_id=body.team_id,
     )
 

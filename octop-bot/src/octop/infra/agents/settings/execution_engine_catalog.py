@@ -87,6 +87,7 @@ class ExternalAgentProbeResult:
     install_script: str = ""
     docs_url: str = ""
     checked_at: int = 0
+    account_verified_at: int = 0
 
     @property
     def is_ready(self) -> bool:
@@ -117,6 +118,7 @@ class ExternalAgentProbeResult:
             "install_script": self.install_script,
             "docs_url": self.docs_url,
             "checked_at": self.checked_at,
+            "account_verified_at": self.account_verified_at,
         }
 
 

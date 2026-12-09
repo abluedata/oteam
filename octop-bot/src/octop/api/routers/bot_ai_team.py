@@ -98,6 +98,8 @@ from octop.api.routers.ai_team.tasks import (
     stop_task_execution,
     task_detail,
     task_events,
+    task_file,
+    task_files,
 )
 from octop.api.routers.ai_team.tasks import router as tasks_router
 from octop.api.routers.ai_team.teams_roles import (
@@ -220,6 +222,8 @@ __all__ = [
     "task_conflict_decision",
     "task_detail",
     "task_events",
+    "task_file",
+    "task_files",
     "task_requirement_ref",
     "task_requirement_sync",
     "test_llm",

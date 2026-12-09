@@ -1,3 +1,4 @@
+import { useCallback, useEffect, useRef } from "react";
 import { AnimatePresence, motion } from "motion/react";
 import type { AiTeamDeliverableVersion } from "../../../api/modules/octopBot";
 import styles from "../AiTeamWorkspace.module.less";
@@ -57,6 +58,40 @@ export function WorkspaceTaskDetailPane({
   const staleReqIds = bundle?.stale_requirement_ids ?? EMPTY_LIST;
   const humanRequests = bundle?.human_requests ?? EMPTY_LIST;
 
+  const { rightCollapsed, toggleRightCollapsed } = layout;
+  const { openTaskFile, closeWorkspaceTab, setRightDockTab } = dialogs;
+
+  const prevGroupIdRef = useRef<string | null>(taskCtx.activeGroupId);
+  useEffect(() => {
+    const prev = prevGroupIdRef.current;
+    prevGroupIdRef.current = taskCtx.activeGroupId;
+    if (prev && taskCtx.activeGroupId && prev !== taskCtx.activeGroupId) {
+      closeWorkspaceTab();
+    }
+  }, [taskCtx.activeGroupId, closeWorkspaceTab]);
+
+  const handleOpenTaskFile = useCallback(
+    (path?: string | null) => {
+      if (rightCollapsed) {
+        toggleRightCollapsed(false);
+      }
+      openTaskFile(path);
+    },
+    [openTaskFile, rightCollapsed, toggleRightCollapsed],
+  );
+
+  const focusDeliverablePanel = () => {
+    setRightDockTab("deliverable");
+    if (rightCollapsed) {
+      toggleRightCollapsed(false);
+    }
+    window.setTimeout(() => {
+      document
+        .getElementById("ai-team-deliverable-view")
+        ?.scrollIntoView({ behavior: "smooth", block: "nearest" });
+    }, 50);
+  };
+
   return (
     <>
       <TaskDetailMiddle
@@ -67,6 +102,7 @@ export function WorkspaceTaskDetailPane({
         activeGroup={taskCtx.activeGroup}
         activeRoles={deliverable.activeRoles}
         curVer={deliverable.curVer}
+        streamingDraft={runtime.streamingDraft}
         canChannels={permissions.canChannels}
         canManageLlm={permissions.canManageLlm}
         rightCollapsed={layout.rightCollapsed}
@@ -91,7 +127,15 @@ export function WorkspaceTaskDetailPane({
         onOpenTransferApprover={() => dialogs.setTransferApproverOpen(true)}
         onArchiveToggle={lifecycle.handleArchiveToggle}
         onDeleteTask={lifecycle.handleDeleteTask}
-        onOpenTaskDrawer={dialogs.setTaskDrawer}
+        onOpenTaskDrawer={(drawer) => {
+          if (drawer === "files") {
+            handleOpenTaskFile(null);
+          } else {
+            dialogs.setTaskDrawer(drawer);
+          }
+        }}
+        onFocusDeliverable={focusDeliverablePanel}
+        onOpenTaskFile={handleOpenTaskFile}
         onInviteCollaborator={collabRules.handleInviteCollaborator}
         onRemoveCollaborator={collabRules.handleRemoveCollaborator}
         onDetachRequirement={(reqId) =>
@@ -116,7 +160,6 @@ export function WorkspaceTaskDetailPane({
         onSetPendingAttach={runtime.setPendingAttach}
         onSendMessage={(text) => void lifecycle.handleSendTaskMessage(text)}
         onOpenNewTask={dialogs.openBlankNewTask}
-        onOpenEditTaskRoles={() => dialogs.setTaskRolesModalOpen(true)}
         activeTeamId={effectiveTeamId}
         codeSources={bundle?.code_sources}
         onCodeSourcesChanged={updateCodeSources}
@@ -141,6 +184,7 @@ export function WorkspaceTaskDetailPane({
       <DeliverableRightPanel
         currentUserId={taskCtx.currentUserId}
         currentUserDisplayName={taskCtx.currentUserName}
+        activeTeamId={effectiveTeamId}
         activeGroup={taskCtx.activeGroup}
         activeRoles={deliverable.activeRoles}
         versions={versions}
@@ -149,6 +193,10 @@ export function WorkspaceTaskDetailPane({
         isLatestVersion={deliverable.isLatestVersion}
         isTaskApprover={taskCtx.isTaskApprover}
         rightCollapsed={layout.rightCollapsed}
+        rightDockTab={dialogs.rightDockTab}
+        workspaceTabOpen={dialogs.workspaceTabOpen}
+        workspaceFilePath={dialogs.taskFilePath}
+        workspaceFileSeq={dialogs.taskFileSeq}
         docMode={deliverable.activeDocMode}
         onlyChanges={deliverable.activeOnlyChanges}
         resizing={layout.resizing}
@@ -156,12 +204,16 @@ export function WorkspaceTaskDetailPane({
         pausingTask={lifecycle.pausingTask}
         resumingTask={lifecycle.resumingTask}
         streamingDraft={runtime.streamingDraft}
+        streamingDraftRoleName={runtime.streamingDraftMeta.roleName}
+        streamingDraftComplete={runtime.streamingDraftMeta.complete}
         liveActivity={runtime.liveActivity}
         countdownLeft={runtime.countdownLeft}
         groupCitations={groupCitations}
         staleReqSet={deliverable.staleReqSet}
         humanRequests={humanRequests}
         onToggleRightCollapsed={layout.toggleRightCollapsed}
+        onSelectRightDockTab={dialogs.setRightDockTab}
+        onCloseWorkspaceTab={dialogs.closeWorkspaceTab}
         onSelectVersion={runtime.selectVersion}
         onChangeDocMode={(mode) => {
           if (!taskCtx.activeGroupId) return;
@@ -173,6 +225,7 @@ export function WorkspaceTaskDetailPane({
         onResetWidth={layout.resetRightWidth}
         onOpenManualEdit={() => dialogs.setManualEditOpen(true)}
         onOpenCiteDrawer={dialogs.setCiteDrawerMsgPk}
+        onOpenTaskFile={handleOpenTaskFile}
         onConfirmCollaborator={() =>
           taskCtx.activeGroup
             ? collabRules.handleQuickConfirmCollaborator(
@@ -183,8 +236,6 @@ export function WorkspaceTaskDetailPane({
         onRequestApprove={() => dialogs.setApproveModalOpen(true)}
         onPauseTask={lifecycle.handlePauseTask}
         onResumeTask={lifecycle.handleResumeTask}
-        canEditRoles={taskCtx.canEditTaskRoles}
-        onOpenEditTaskRoles={() => dialogs.setTaskRolesModalOpen(true)}
         onStartExecNow={lifecycle.handleStartExecNow}
         onCancelExecCountdown={() => lifecycle.handleCancelExecCountdown()}
         onEmergencyStopExec={lifecycle.handleEmergencyStopExec}

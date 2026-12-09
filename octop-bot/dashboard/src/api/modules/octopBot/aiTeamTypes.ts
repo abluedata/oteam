@@ -1,3 +1,12 @@
+export type AiTeamRoleEngineMode = "inherit" | "external" | "model";
+
+export interface AiTeamRoleEngineSpec {
+  mode: AiTeamRoleEngineMode;
+  runner?: string;
+  model?: string;
+  thought_level?: string;
+}
+
 export interface AiTeamPipelineRole {
   agent_id: string;
   name: string;
@@ -5,6 +14,10 @@ export interface AiTeamPipelineRole {
   order: number;
   system_prompt?: string;
   default_model?: string;
+  kind?: string;
+  managed_runner?: string;
+  team_engine?: AiTeamRoleEngineSpec;
+  task_engine?: AiTeamRoleEngineSpec;
 }
 
 export interface AiTeamAvailableRole {
@@ -16,6 +29,9 @@ export interface AiTeamAvailableRole {
   owner_user_id: number;
   is_shared: boolean;
   is_preset: boolean;
+  kind?: string;
+  managed_runner?: string;
+  team_engine?: AiTeamRoleEngineSpec;
   color: string;
   icon_name: string;
 }
@@ -332,6 +348,46 @@ export interface AiTeamGroupCitation {
   requirement_version: number;
 }
 
+export interface AiTeamLiveActivitySnapshot {
+  request_id?: string;
+  node_key?: string;
+  seq?: number;
+  stage?: string;
+  agent_id?: string;
+  role_name?: string;
+  runner?: string;
+  engine_kind?: string;
+  engine_label?: string;
+  model?: string;
+  thinking?: string;
+  tools?: { id: string; title: string; status: string }[];
+}
+
+export interface AiTeamLiveDraft {
+  text: string;
+  stage?: string;
+  role_name?: string;
+  agent_id?: string;
+  complete?: boolean;
+  ts?: number;
+}
+
+export interface AiTeamTaskFileEntry {
+  name: string;
+  path: string;
+  is_dir: boolean;
+  size: number;
+  mtime: number;
+}
+
+export interface AiTeamTaskFilesResponse {
+  group_id: string;
+  path: string;
+  mode: string;
+  has_workspace: boolean;
+  entries: AiTeamTaskFileEntry[];
+}
+
 export interface AiTeamOverview {
   current_user: AiTeamUser;
   active_team_id?: string | null;
@@ -349,6 +405,7 @@ export interface AiTeamOverview {
   group_citations: AiTeamGroupCitation[];
   stale_requirement_ids: string[];
   deliverable_versions: AiTeamDeliverableVersion[];
+  live_draft?: AiTeamLiveDraft | null;
   project_requirements: AiTeamRequirement[];
   team_experiences: AiTeamExperience[];
 }
@@ -370,6 +427,8 @@ export interface AiTeamTaskDetail {
   group_citations: AiTeamGroupCitation[];
   stale_requirement_ids: string[];
   deliverable_versions: AiTeamDeliverableVersion[];
+  live_draft?: AiTeamLiveDraft | null;
+  live_activity?: AiTeamLiveActivitySnapshot | null;
   team_experiences: AiTeamExperience[];
   human_requests?: AiTeamHumanRequest[];
 }
@@ -378,6 +437,9 @@ export interface AiTeamTaskEvent {
   type: string;
   group_id: string;
   ts?: number;
+  seq?: number;
+  request_id?: string;
+  node_key?: string;
   pipeline_stage?: string;
   version?: number;
   slot?: string;
@@ -387,8 +449,17 @@ export interface AiTeamTaskEvent {
   error?: string;
   error_message?: string;
   delta?: string;
+  draft_text?: string;
+  draft_role_name?: string;
+  draft_stage?: string;
+  draft_complete?: boolean;
+  complete?: boolean;
   stage?: string;
   runner?: string;
+  engine_kind?: string;
+  engine_label?: string;
+  model?: string;
+  live_activity?: AiTeamLiveActivitySnapshot | null;
   cwd?: string;
   call_id?: string;
   title?: string;

@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import {
   aiTeamApi,
   type AiTeamDeliverableVersion,
+  type AiTeamLiveDraft,
   type AiTeamTaskDetail,
   type AiTeamTaskSummary,
 } from "../../../api/modules/octopBot";
@@ -11,6 +12,7 @@ import { distillExperienceSentence } from "../aiTeamUtils";
 import { roomDraft } from "../GroupRoomDraft";
 import type { ToastFn } from "../TeamAndRoleModals";
 import {
+  hydrateLiveActivitySnapshot,
   reduceLiveActivityFromEvent,
   reduceQaStreamingFromEvent,
 } from "./workspaceReducers";
@@ -33,6 +35,7 @@ interface UseTaskDetailRuntimeParams {
   draftUserId: number | null;
   currentUserId: number;
   deliverableVersions: AiTeamDeliverableVersion[];
+  liveDraft?: AiTeamLiveDraft | null;
   canManageLlm: boolean;
   canTeamExp: boolean;
   toast: ToastFn;
@@ -66,6 +69,7 @@ export function useTaskDetailRuntime({
   draftUserId,
   currentUserId,
   deliverableVersions,
+  liveDraft,
   canManageLlm,
   canTeamExp,
   toast,
@@ -89,6 +93,11 @@ export function useTaskDetailRuntime({
   );
 
   const [streamingDraft, setStreamingDraft] = useState("");
+  const [streamingDraftMeta, setStreamingDraftMeta] = useState<{
+    roleName?: string;
+    complete: boolean;
+  }>({ complete: false });
+  const resetDraftOnNextDeltaRef = useRef(false);
   const [liveActivity, setLiveActivity] =
     useState<LiveExecutionActivity | null>(null);
   const [qaStreaming, setQaStreaming] = useState<QaStreamingState | null>(null);
@@ -208,7 +217,9 @@ export function useTaskDetailRuntime({
       gid && stage ? { groupId: gid, stage, version: curVersionNum } : null;
 
     if (!isRunningPipelineStage(stage)) {
+      resetDraftOnNextDeltaRef.current = false;
       setStreamingDraft("");
+      setStreamingDraftMeta({ complete: false });
     }
   }, [
     activeGroup?.group_id,
@@ -226,9 +237,29 @@ export function useTaskDetailRuntime({
     onPromptRememberExperience,
   ]);
 
+  // Hydrate streaming draft from server live_draft snapshot after refresh/re-entry
+  useEffect(() => {
+    const stage = activeGroup?.pipeline_stage;
+    if (!isRunningPipelineStage(stage) || !liveDraft?.text) return;
+    setStreamingDraft((prev) => (prev ? prev : liveDraft.text));
+    setStreamingDraftMeta((prev) =>
+      prev.roleName || prev.complete
+        ? prev
+        : {
+            roleName: liveDraft.role_name || undefined,
+            complete: Boolean(liveDraft.complete || stage === "checking"),
+          },
+    );
+    if (liveDraft.complete || stage === "checking") {
+      resetDraftOnNextDeltaRef.current = true;
+    }
+  }, [activeGroup?.group_id, activeGroup?.pipeline_stage, liveDraft]);
+
   // Persistent detail SSE stream across ALL stages
   useEffect(() => {
+    resetDraftOnNextDeltaRef.current = false;
     setStreamingDraft("");
+    setStreamingDraftMeta({ complete: false });
     setLiveActivity(null);
     const gid = activeGroupId;
     if (activeNav !== "tasks" || taskSubView !== "detail" || !gid) {
@@ -251,6 +282,15 @@ export function useTaskDetailRuntime({
         const detail = await aiTeamApi.taskDetail(gid, activeTeamId);
         if (!disposed) {
           onApplyLiveTaskDetail(gid, detail);
+          if (
+            detail.live_activity &&
+            isRunningPipelineStage(detail.group?.pipeline_stage)
+          ) {
+            setLiveActivity(
+              (prev) =>
+                prev ?? hydrateLiveActivitySnapshot(detail.live_activity),
+            );
+          }
         }
       } catch {
         // ignore transient refresh failure
@@ -273,9 +313,56 @@ export function useTaskDetailRuntime({
         {
           onEvent: (evt) => {
             if (evt.group_id && evt.group_id !== gid) return;
+            if (evt.type === "snapshot") {
+              if (
+                evt.live_activity &&
+                isRunningPipelineStage(evt.pipeline_stage)
+              ) {
+                const hydrated = hydrateLiveActivitySnapshot(evt.live_activity);
+                if (hydrated) setLiveActivity(hydrated);
+              }
+              if (
+                typeof evt.draft_text === "string" &&
+                evt.draft_text &&
+                isRunningPipelineStage(evt.pipeline_stage)
+              ) {
+                const isDone =
+                  Boolean(evt.draft_complete) ||
+                  evt.pipeline_stage === "checking";
+                resetDraftOnNextDeltaRef.current = isDone;
+                setStreamingDraft(evt.draft_text);
+                setStreamingDraftMeta({
+                  roleName: evt.draft_role_name || undefined,
+                  complete: isDone,
+                });
+              }
+              void refreshTask();
+              return;
+            }
+            if (evt.type === "draft_snapshot") {
+              if (typeof evt.draft_text === "string" && evt.draft_text) {
+                const isDone = evt.complete !== false;
+                resetDraftOnNextDeltaRef.current = isDone;
+                setStreamingDraft(evt.draft_text);
+                setStreamingDraftMeta({
+                  roleName: evt.role_name || undefined,
+                  complete: isDone,
+                });
+              }
+              return;
+            }
             if (evt.type === "draft_delta" || evt.type === "stage_delta") {
               if (typeof evt.delta === "string" && evt.delta) {
-                setStreamingDraft((prev) => prev + evt.delta);
+                if (resetDraftOnNextDeltaRef.current) {
+                  resetDraftOnNextDeltaRef.current = false;
+                  setStreamingDraft(evt.delta);
+                } else {
+                  setStreamingDraft((prev) => prev + evt.delta);
+                }
+                setStreamingDraftMeta({
+                  roleName: evt.role_name || undefined,
+                  complete: false,
+                });
               }
               return;
             }
@@ -301,7 +388,15 @@ export function useTaskDetailRuntime({
               return;
             }
             if (evt.type === "stage_changed") {
-              setStreamingDraft("");
+              const nextStage = String(evt.pipeline_stage || "");
+              if (nextStage === "checking") {
+                resetDraftOnNextDeltaRef.current = true;
+                setStreamingDraftMeta((prev) => ({ ...prev, complete: true }));
+              } else {
+                resetDraftOnNextDeltaRef.current = false;
+                setStreamingDraft("");
+                setStreamingDraftMeta({ complete: false });
+              }
               setLiveActivity((prev) => reduceLiveActivityFromEvent(prev, evt));
             }
             void refreshTask();
@@ -409,7 +504,9 @@ export function useTaskDetailRuntime({
   );
 
   const clearStreamingDraft = useCallback(() => {
+    resetDraftOnNextDeltaRef.current = false;
     setStreamingDraft("");
+    setStreamingDraftMeta({ complete: false });
   }, []);
 
   const startOptimisticQaStream = useCallback((state: QaStreamingState) => {
@@ -434,6 +531,7 @@ export function useTaskDetailRuntime({
     pendingAttach,
     setPendingAttach,
     streamingDraft,
+    streamingDraftMeta,
     clearStreamingDraft,
     liveActivity,
     qaStreaming,

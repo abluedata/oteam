@@ -15,9 +15,7 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
-import json
 import os
-import re
 from collections.abc import AsyncIterator
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -26,7 +24,6 @@ from typing import Any, Literal
 from octop.infra.db.pool import DatabasePool
 from octop.infra.git.binary import GitBinary, resolve_git_binary
 from octop.infra.utils.host_dirs import assert_safe_host_path
-from octop.infra.utils.paths import PathLayout
 
 from .code_sources import (
     _git_env_for_remote,
@@ -35,15 +32,27 @@ from .code_sources import (
     get_code_source_row,
 )
 from .common import _json_object, open_setting_secret
+from .task_workspace_sync import (
+    lock_directory_path,
+    lock_task_workspace_scope,
+    persist_workspace_meta,
+    persist_workspace_outcome,
+    safe_workspace_segment,
+    stat_deliverable_file,
+    sync_workspace_deliverable_draft,
+    workspaces_base_dir,
+)
 
 WorkspaceMode = Literal["git_checkout", "git_worktree", "local_dir", "documents"]
 
-_DIR_LOCKS: dict[str, asyncio.Lock] = {}
 _SKIP_SCAN_DIRS = frozenset(
     {".git", "node_modules", ".venv", "venv", "__pycache__", ".mypy_cache", ".ruff_cache", "dist"}
 )
 _MAX_SCAN_FILES = 4000
 _MAX_DELIVERABLE_BYTES = 512 * 1024
+_safe_segment = safe_workspace_segment
+_workspaces_base = workspaces_base_dir
+_persist_workspace_meta = persist_workspace_meta
 
 
 @dataclass
@@ -99,15 +108,6 @@ class WorkspaceOutcome:
         }
 
 
-def _safe_segment(raw: str, fallback: str = "default") -> str:
-    cleaned = re.sub(r"[^A-Za-z0-9._-]", "_", (raw or "").strip())
-    return cleaned[:80] or fallback
-
-
-def _workspaces_base(octop_home: Path | None = None) -> Path:
-    return PathLayout.resolve(octop_home).ai_team_workspaces_dir
-
-
 def _snapshot_files(root: Path) -> dict[str, tuple[int, int]]:
     snap: dict[str, tuple[int, int]] = {}
     if not root.is_dir():
@@ -144,12 +144,7 @@ def _apply_subdirectory(base: Path, subdirectory: str) -> Path:
 @contextlib.asynccontextmanager
 async def task_workspace_lock(ws: TaskWorkspace) -> AsyncIterator[None]:
     """Serialize concurrent writes when directly editing a non-Git local directory."""
-    if not ws.needs_dir_lock:
-        yield
-        return
-    key = str(ws.work_dir.resolve()).lower()
-    lock = _DIR_LOCKS.setdefault(key, asyncio.Lock())
-    async with lock:
+    async with lock_directory_path(ws.work_dir, enabled=ws.needs_dir_lock):
         yield
 
 
@@ -179,6 +174,7 @@ async def prepare_task_workspace(
     previous_deliverable: str = "",
     configured_git: str | None = None,
     octop_home: Path | None = None,
+    lease: tuple[str, str] | None = None,
 ) -> TaskWorkspace:
     """Prepare a real, persistent, isolated workspace directory for an AI Team task."""
     group_id = str(group["group_id"])
@@ -251,7 +247,9 @@ async def prepare_task_workspace(
             baseline_files=await asyncio.to_thread(_snapshot_files, work_dir),
             warning=warning,
         )
-        _persist_workspace_meta(db, group_id, ws.to_metadata())
+        _persist_workspace_meta(
+            db, group_id, ws.to_metadata(), lease=lease, source_id=code_source_id
+        )
         return ws
 
     if code_source_id and source_type in {"local_dir", "server_dir"} and location:
@@ -321,7 +319,9 @@ async def prepare_task_workspace(
                 baseline_files=await asyncio.to_thread(_snapshot_files, work_dir),
                 needs_dir_lock=True,
             )
-            _persist_workspace_meta(db, group_id, ws.to_metadata())
+            _persist_workspace_meta(
+                db, group_id, ws.to_metadata(), lease=lease, source_id=code_source_id
+            )
             return ws
 
     # Pure document task (or fallback when no code directory is bound).
@@ -359,8 +359,53 @@ async def prepare_task_workspace(
         deliverable_path=deliverable_path,
         baseline_files=await asyncio.to_thread(_snapshot_files, doc_dir),
     )
-    _persist_workspace_meta(db, group_id, ws.to_metadata())
+    _persist_workspace_meta(db, group_id, ws.to_metadata(), lease=lease, source_id=code_source_id)
     return ws
+
+
+def read_workspace_deliverable_draft(
+    ws: TaskWorkspace,
+    *,
+    fallback_text: str = "",
+) -> str:
+    """Read updated Markdown deliverable from a document workspace when present."""
+    if ws.mode != "documents":
+        return fallback_text
+    after_files = _snapshot_files(ws.work_dir)
+    changed = {rel for rel, meta in after_files.items() if ws.baseline_files.get(rel) != meta}
+    fallback_trimmed = fallback_text.strip()
+    prefer_disk = not fallback_trimmed or fallback_trimmed == "已完成工作区执行。"
+    candidate = ws.deliverable_path
+    if candidate is not None and candidate.is_file():
+        rel = candidate.relative_to(ws.work_dir).as_posix()
+        if rel in changed or prefer_disk:
+            with contextlib.suppress(OSError):
+                text = (
+                    candidate.read_bytes()[:_MAX_DELIVERABLE_BYTES]
+                    .decode("utf-8", errors="replace")
+                    .strip()
+                )
+                if text:
+                    return text
+    deliv_dir = ws.work_dir / "deliverables"
+    if deliv_dir.is_dir():
+        md_files = sorted(
+            deliv_dir.glob("*.md"),
+            key=lambda p: p.stat().st_mtime_ns if p.exists() else 0,
+            reverse=True,
+        )
+        for md in md_files:
+            rel = md.relative_to(ws.work_dir).as_posix()
+            if rel in changed or prefer_disk:
+                with contextlib.suppress(OSError):
+                    text = (
+                        md.read_bytes()[:_MAX_DELIVERABLE_BYTES]
+                        .decode("utf-8", errors="replace")
+                        .strip()
+                    )
+                    if text:
+                        return text
+    return fallback_text
 
 
 async def collect_workspace_outcome(
@@ -428,31 +473,8 @@ async def collect_workspace_outcome(
 
     deliverable_markdown = ""
     if ws.mode == "documents":
-        candidate = ws.deliverable_path
-        if candidate is not None and candidate.is_file():
-            rel = candidate.relative_to(ws.work_dir).as_posix()
-            if rel in changed_files or not fallback_text.strip():
-                with contextlib.suppress(OSError):
-                    raw = candidate.read_bytes()[:_MAX_DELIVERABLE_BYTES]
-                    deliverable_markdown = raw.decode("utf-8", errors="replace").strip()
-        if not deliverable_markdown:
-            deliv_dir = ws.work_dir / "deliverables"
-            if deliv_dir.is_dir():
-                md_files = sorted(
-                    deliv_dir.glob("*.md"),
-                    key=lambda p: p.stat().st_mtime_ns if p.exists() else 0,
-                    reverse=True,
-                )
-                for md in md_files:
-                    rel = md.relative_to(ws.work_dir).as_posix()
-                    if rel in changed_files:
-                        with contextlib.suppress(OSError):
-                            deliverable_markdown = (
-                                md.read_bytes()[:_MAX_DELIVERABLE_BYTES]
-                                .decode("utf-8", errors="replace")
-                                .strip()
-                            )
-                            break
+        disk_md = await asyncio.to_thread(read_workspace_deliverable_draft, ws, fallback_text="")
+        deliverable_markdown = disk_md.strip()
 
     if not deliverable_markdown:
         deliverable_markdown = fallback_text.strip()
@@ -487,49 +509,16 @@ async def collect_workspace_outcome(
     )
 
 
-def _persist_workspace_meta(db: DatabasePool, group_id: str, ws_meta: dict[str, Any]) -> None:
-    try:
-        with db.transaction() as conn:
-            row = conn.execute(
-                "SELECT code_context_json FROM bot_groups WHERE group_id = ?",
-                (group_id,),
-            ).fetchone()
-            ctx = _json_object(row["code_context_json"]) if row is not None else {}
-            ctx["task_workspace"] = ws_meta
-            conn.execute(
-                "UPDATE bot_groups SET code_context_json = ? WHERE group_id = ?",
-                (json.dumps(ctx, ensure_ascii=False), group_id),
-            )
-    except Exception:
-        return
-
-
-def persist_workspace_outcome(db: DatabasePool, group_id: str, outcome: WorkspaceOutcome) -> None:
-    try:
-        with db.transaction() as conn:
-            row = conn.execute(
-                "SELECT code_context_json FROM bot_groups WHERE group_id = ?",
-                (group_id,),
-            ).fetchone()
-            ctx = _json_object(row["code_context_json"]) if row is not None else {}
-            raw_meta = ctx.get("task_workspace")
-            ws_meta: dict[str, Any] = dict(raw_meta) if isinstance(raw_meta, dict) else {}
-            ws_meta["last_outcome"] = outcome.to_metadata()
-            ctx["task_workspace"] = ws_meta
-            conn.execute(
-                "UPDATE bot_groups SET code_context_json = ? WHERE group_id = ?",
-                (json.dumps(ctx, ensure_ascii=False), group_id),
-            )
-    except Exception:
-        return
-
-
 __all__ = [
     "TaskWorkspace",
     "WorkspaceMode",
     "WorkspaceOutcome",
     "collect_workspace_outcome",
+    "lock_task_workspace_scope",
     "persist_workspace_outcome",
     "prepare_task_workspace",
+    "read_workspace_deliverable_draft",
+    "stat_deliverable_file",
+    "sync_workspace_deliverable_draft",
     "task_workspace_lock",
 ]

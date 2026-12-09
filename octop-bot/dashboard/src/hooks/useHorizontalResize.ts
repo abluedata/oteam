@@ -6,6 +6,8 @@ interface UseHorizontalResizeOptions {
   max: number;
   defaultSize: number;
   storageKey?: string;
+  /** Which side of the divider the resizable pane sits on (default `"left"`). */
+  side?: "left" | "right";
 }
 
 function loadSize(key: string | undefined, fallback: number): number {
@@ -25,9 +27,9 @@ function clamp(n: number, min: number, max: number): number {
 }
 
 /**
- * Drag-to-resize a left panel width (pixels).
+ * Drag-to-resize a docked panel width (pixels).
  *
- * During drag, width is written to the tree pane via rAF — React state commits
+ * During drag, width is written to the pane via rAF — React state commits
  * only on pointerup so tree/Monaco panels stay smooth.
  */
 export function useHorizontalResize({
@@ -35,6 +37,7 @@ export function useHorizontalResize({
   max,
   defaultSize,
   storageKey,
+  side = "left",
 }: UseHorizontalResizeOptions) {
   const [size, setSize] = useState(() => loadSize(storageKey, defaultSize));
   const [isResizing, setIsResizing] = useState(false);
@@ -52,24 +55,32 @@ export function useHorizontalResize({
 
       const handle = e.currentTarget as HTMLElement;
 
-      // Prefer previous sibling (tree pane); fall back to parent of divider.
+      // Prefer adjacent sibling on `side`; fall back to parent of divider.
       const prev = handle.previousElementSibling;
+      const nextEl = handle.nextElementSibling;
       const parent = handle.parentElement;
-      const treeCandidate =
-        prev instanceof HTMLElement
+      const siblingCandidate =
+        side === "right"
+          ? nextEl instanceof HTMLElement
+            ? nextEl
+            : parent?.nextElementSibling instanceof HTMLElement
+            ? parent.nextElementSibling
+            : null
+          : prev instanceof HTMLElement
           ? prev
           : parent?.previousElementSibling instanceof HTMLElement
           ? parent.previousElementSibling
           : null;
-      // WorkspaceDrawer: resizeHandle is inside splitDivider; tree is
-      // splitDivider.previousElementSibling.
+      // Split divider wrapper: tree is previous/next sibling of data-split-divider.
       const divider =
         handle.closest("[data-split-divider]") ?? handle.parentElement;
+      const dividerSibling =
+        side === "right"
+          ? divider?.nextElementSibling
+          : divider?.previousElementSibling;
       const fromDivider =
-        divider?.previousElementSibling instanceof HTMLElement
-          ? divider.previousElementSibling
-          : null;
-      targetRef.current = fromDivider ?? treeCandidate;
+        dividerSibling instanceof HTMLElement ? dividerSibling : null;
+      targetRef.current = fromDivider ?? siblingCandidate;
 
       startRef.current = { x: e.clientX, w: sizeRef.current };
       pendingRef.current = sizeRef.current;
@@ -81,11 +92,11 @@ export function useHorizontalResize({
       // MouseEvent path (no pointerId) — keep a minimal document listener.
       if (!("pointerId" in e)) {
         const onMove = (ev: MouseEvent) => {
-          const next = clamp(
-            startRef.current.w + ev.clientX - startRef.current.x,
-            min,
-            max,
-          );
+          const delta =
+            side === "right"
+              ? startRef.current.x - ev.clientX
+              : ev.clientX - startRef.current.x;
+          const next = clamp(startRef.current.w + delta, min, max);
           pendingRef.current = next;
           if (targetRef.current) {
             targetRef.current.style.width = `${next}px`;
@@ -122,11 +133,11 @@ export function useHorizontalResize({
         target: handle,
         cursor: "col-resize",
         onMove: (clientX) => {
-          const next = clamp(
-            startRef.current.w + clientX - startRef.current.x,
-            min,
-            max,
-          );
+          const delta =
+            side === "right"
+              ? startRef.current.x - clientX
+              : clientX - startRef.current.x;
+          const next = clamp(startRef.current.w + delta, min, max);
           pendingRef.current = next;
           if (targetRef.current) {
             targetRef.current.style.width = `${next}px`;
@@ -149,7 +160,7 @@ export function useHorizontalResize({
         },
       });
     },
-    [min, max, storageKey],
+    [min, max, side, storageKey],
   );
 
   useEffect(() => {

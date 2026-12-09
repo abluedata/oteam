@@ -267,6 +267,9 @@ describe("AiTeamWorkspace pause/resume, task AI role assignment & attachments", 
 
     // Paused state: single "继续任务" button in expanded view, composer unlocked with "发送并生成"
     expect(await screen.findByText("AI 起草已暂停")).toBeInTheDocument();
+    expect(screen.queryByText("星轨拆解")).not.toBeInTheDocument();
+    expect(screen.queryByText("靛紫智核")).not.toBeInTheDocument();
+    expect(screen.queryByText("翠绿核验")).not.toBeInTheDocument();
     expect(screen.getAllByText("任务已暂停").length).toBeGreaterThanOrEqual(1);
     expect(screen.getByText("待小李确认")).toBeInTheDocument();
     expect(screen.getAllByRole("button", { name: /^继续任务$/ })).toHaveLength(
@@ -502,9 +505,11 @@ describe("AiTeamWorkspace pause/resume, task AI role assignment & attachments", 
       urlGroupId: "g_roles_live",
     });
 
-    // Click "调整分工" while task is executing
-    const editBtns = await screen.findAllByRole("button", { name: /调整分工/ });
-    fireEvent.click(editBtns[0]);
+    // Open "AI 分工" while task is executing (task-level "调整分工" buttons are removed)
+    expect(
+      screen.queryByRole("button", { name: /调整分工/ }),
+    ).not.toBeInTheDocument();
+    fireEvent.click(await screen.findByRole("button", { name: /AI 分工/ }));
 
     // Running banner & "暂停并调整" button appear; checkboxes are locked
     const dialog = await screen.findByRole("dialog");
@@ -549,5 +554,162 @@ describe("AiTeamWorkspace pause/resume, task AI role assignment & attachments", 
     expect(updateAgentSpy).not.toHaveBeenCalled();
 
     view.unmount();
+  });
+
+  it("merges team role specs and task role assignment into one unified dialog and preserves unsaved task selection during inline role edits", async () => {
+    const pausedGroup = buildTaskSummary({
+      group_id: "g_merged_roles",
+      name: "合并分工页验证",
+      pipeline_stage: "paused",
+      current_version: 0,
+      pipeline_roles: [
+        {
+          agent_id: "ai-planner",
+          name: "规划 AI",
+          role_slot: "planner",
+          order: 1,
+        },
+        {
+          agent_id: "ai-executor",
+          name: "执行 AI",
+          role_slot: "executor",
+          order: 2,
+        },
+        {
+          agent_id: "ai-checker",
+          name: "检查 AI",
+          role_slot: "checker",
+          order: 3,
+        },
+      ],
+    });
+    const availableRoles = [
+      {
+        agent_id: "ai-planner",
+        name: "规划 AI",
+        description: "梳理目标",
+        system_prompt: "",
+        default_model: "",
+        owner_user_id: 1,
+        is_shared: true,
+        is_preset: true,
+        color: "",
+        icon_name: "",
+      },
+      {
+        agent_id: "ai-executor",
+        name: "执行 AI",
+        description: "起草正文",
+        system_prompt: "",
+        default_model: "",
+        owner_user_id: 1,
+        is_shared: true,
+        is_preset: true,
+        color: "",
+        icon_name: "",
+      },
+      {
+        agent_id: "ai-checker",
+        name: "检查 AI",
+        description: "核对遗漏",
+        system_prompt: "",
+        default_model: "",
+        owner_user_id: 1,
+        is_shared: true,
+        is_preset: true,
+        color: "",
+        icon_name: "",
+      },
+    ];
+    vi.spyOn(aiTeamApi, "overview").mockResolvedValue(
+      buildOverview({
+        tasks: [pausedGroup],
+        group: pausedGroup,
+        available_roles: availableRoles,
+        group_messages: [],
+        group_citations: [],
+        stale_requirement_ids: [],
+        deliverable_versions: [],
+        team_experiences: [],
+      }),
+    );
+    vi.spyOn(aiTeamApi, "roles").mockResolvedValue(availableRoles);
+    const updatePresetRoleSpy = vi
+      .spyOn(aiTeamApi, "updatePresetRole")
+      .mockResolvedValue({
+        ...availableRoles[0],
+        system_prompt: "先检查接口边界再输出",
+      });
+    const updateSettingsSpy = vi
+      .spyOn(aiTeamApi, "updateTaskSettings")
+      .mockResolvedValue(
+        buildOverview({
+          tasks: [pausedGroup],
+          group: pausedGroup,
+          available_roles: availableRoles,
+        }),
+      );
+
+    // 1. Inside task detail: both task assignment and team member specs appear in the same dialog
+    const detailView = renderWorkspace({
+      activeNav: "tasks",
+      urlGroupId: "g_merged_roles",
+    });
+    expect(
+      screen.queryByRole("button", { name: /调整分工/ }),
+    ).not.toBeInTheDocument();
+    fireEvent.click(await screen.findByRole("button", { name: /AI 分工/ }));
+
+    const dialog = await screen.findByRole("dialog");
+    expect(within(dialog).getByText("调整当前任务分工")).toBeInTheDocument();
+    expect(
+      within(dialog).getByText("团队 AI 成员分工说明"),
+    ).toBeInTheDocument();
+    expect(within(dialog).getByText("规划")).toBeInTheDocument();
+    expect(within(dialog).getByText("执行")).toBeInTheDocument();
+    expect(within(dialog).getByText("检查")).toBeInTheDocument();
+
+    // Uncheck "检查 AI", then edit "规划 AI" inline inside the same dialog
+    const checkerCheckbox = within(dialog).getByLabelText("检查 AI");
+    fireEvent.click(checkerCheckbox);
+    expect(checkerCheckbox).not.toBeChecked();
+
+    const editDescBtns = within(dialog).getAllByRole("button", {
+      name: "修改分工说明",
+    });
+    fireEvent.click(editDescBtns[0]);
+    fireEvent.change(
+      within(dialog).getByPlaceholderText(/说明这位 AI 成员重点关注什么/),
+      { target: { value: "先检查接口边界再输出" } },
+    );
+    fireEvent.click(within(dialog).getByRole("button", { name: /^保\s*存$/ }));
+    await waitFor(() =>
+      expect(updatePresetRoleSpy).toHaveBeenCalledWith(
+        "ai-planner",
+        expect.objectContaining({ system_prompt: "先检查接口边界再输出" }),
+      ),
+    );
+
+    // Unsaved checkbox change is preserved after role refresh -> click "仅保存"
+    expect(checkerCheckbox).not.toBeChecked();
+    fireEvent.click(within(dialog).getByRole("button", { name: "仅保存" }));
+    await waitFor(() =>
+      expect(updateSettingsSpy).toHaveBeenCalledWith("g_merged_roles", {
+        member_agent_ids: ["ai-planner", "ai-executor"],
+      }),
+    );
+    detailView.unmount();
+
+    // 2. Outside task detail (board view): clicking "AI 分工" omits task-specific section
+    const boardView = renderWorkspace({ activeNav: "tasks" });
+    fireEvent.click(await screen.findByRole("button", { name: /AI 分工/ }));
+    const boardDialog = await screen.findByRole("dialog");
+    expect(
+      within(boardDialog).getByText("团队 AI 成员分工说明"),
+    ).toBeInTheDocument();
+    expect(
+      within(boardDialog).queryByText("调整当前任务分工"),
+    ).not.toBeInTheDocument();
+    boardView.unmount();
   });
 });

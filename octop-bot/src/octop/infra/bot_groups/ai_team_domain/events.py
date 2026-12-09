@@ -7,8 +7,9 @@ import contextlib
 import json
 import logging
 import threading
+import time
 from collections.abc import AsyncIterator, Callable, Coroutine
-from contextlib import asynccontextmanager, suppress
+from contextlib import asynccontextmanager
 from dataclasses import dataclass, field
 from typing import Any
 
@@ -17,63 +18,10 @@ from octop.infra.errors import ErrorCode, OctopError
 from octop.infra.utils.ulid import new_ulid
 
 from .common import _insert_group_message, _now
+from .event_hub import TaskEventHub as TaskEventHub
+from .event_hub import task_event_hub as task_event_hub
 
 LEASE_SECONDS = 120
-
-
-class TaskEventHub:
-    """Thread-safe process-local pub/sub hub for task pipeline SSE streams."""
-
-    def __init__(self) -> None:
-        self._lock = threading.Lock()
-        self._subs: dict[
-            str, set[tuple[asyncio.AbstractEventLoop, asyncio.Queue[dict[str, Any]]]]
-        ] = {}
-
-    @asynccontextmanager
-    async def subscribe(self, group_id: str) -> AsyncIterator[asyncio.Queue[dict[str, Any]]]:
-        loop = asyncio.get_running_loop()
-        queue: asyncio.Queue[dict[str, Any]] = asyncio.Queue(maxsize=256)
-        entry = (loop, queue)
-        with self._lock:
-            self._subs.setdefault(group_id, set()).add(entry)
-        try:
-            yield queue
-        finally:
-            with self._lock:
-                group_subs = self._subs.get(group_id)
-                if group_subs is not None:
-                    group_subs.discard(entry)
-                    if not group_subs:
-                        self._subs.pop(group_id, None)
-
-    def publish(
-        self, group_id: str, event_type: str, payload: dict[str, Any] | None = None
-    ) -> None:
-        evt = {
-            "type": event_type,
-            "group_id": group_id,
-            "ts": _now(),
-            **(payload or {}),
-        }
-        with self._lock:
-            targets = list(self._subs.get(group_id, ()))
-        for loop, queue in targets:
-            with suppress(RuntimeError):
-
-                def _deliver(
-                    q: asyncio.Queue[dict[str, Any]] = queue, item: dict[str, Any] = evt
-                ) -> None:
-                    if q.full():
-                        with suppress(asyncio.QueueEmpty):
-                            q.get_nowait()
-                    with suppress(asyncio.QueueFull):
-                        q.put_nowait(item)
-
-                loop.call_soon_threadsafe(_deliver)
-
-
-task_event_hub = TaskEventHub()
 
 
 def _append_group_msg(
@@ -140,8 +88,8 @@ def acquire_task_lease_in_conn(
         )
     conn.execute(
         "UPDATE bot_group_turns SET finished = 1, lease_until = 0 "
-        "WHERE group_id = ? AND finished = 0 AND lease_until <= ? AND request_id LIKE 'ai-team:%'",
-        (group_id, ts),
+        "WHERE group_id = ? AND finished = 0 AND lease_until <= ? AND request_id LIKE ?",
+        (group_id, ts, "ai-team:%"),
     )
     conn.execute(
         """
@@ -170,23 +118,38 @@ async def task_lease_heartbeat(
     group_id: str,
     lease_info: tuple[str, str] | None,
     interval: float = 30.0,
+    on_lease_lost: Callable[[], None] | None = None,
 ) -> AsyncIterator[None]:
-    """Periodically extend the DB task lease while an async pipeline is executing."""
+    """Periodically extend the DB task lease; actively self-cancel if lost or past hard deadline."""
     if lease_info is None:
         yield
         return
 
     req_id, token = lease_info
     stop_evt = asyncio.Event()
+    deadline_mono = time.monotonic() + max(10.0, LEASE_SECONDS - 5.0)
 
     async def _beat() -> None:
+        nonlocal deadline_mono
         while not stop_evt.is_set():
+            wait_s = min(interval, max(0.5, deadline_mono - time.monotonic()))
             try:
-                await asyncio.wait_for(stop_evt.wait(), timeout=interval)
+                await asyncio.wait_for(stop_evt.wait(), timeout=wait_s)
                 break
             except TimeoutError:
+                refreshed: bool | None = None
                 with contextlib.suppress(Exception):
-                    await asyncio.to_thread(refresh_task_lease, db, group_id, req_id, token)
+                    refreshed = await asyncio.to_thread(
+                        refresh_task_lease, db, group_id, req_id, token
+                    )
+                if refreshed is True:
+                    deadline_mono = time.monotonic() + max(10.0, LEASE_SECONDS - 5.0)
+                    continue
+                if refreshed is False or time.monotonic() >= deadline_mono:
+                    if on_lease_lost is not None:
+                        with contextlib.suppress(Exception):
+                            on_lease_lost()
+                    break
 
     beat_task = asyncio.create_task(_beat())
     try:
@@ -198,13 +161,16 @@ async def task_lease_heartbeat(
             await beat_task
 
 
-def refresh_task_lease(db: DatabasePool, group_id: str, request_id: str, token: str) -> None:
+def refresh_task_lease(db: DatabasePool, group_id: str, request_id: str, token: str) -> bool:
+    now = _now()
     with db.transaction() as conn:
-        conn.execute(
+        res = conn.execute(
             "UPDATE bot_group_turns SET lease_until = ? "
-            "WHERE group_id = ? AND request_id = ? AND lease_token = ? AND finished = 0",
-            (_now() + LEASE_SECONDS, group_id, request_id, token),
+            "WHERE group_id = ? AND request_id = ? AND lease_token = ? "
+            "AND finished = 0 AND lease_until > ?",
+            (now + LEASE_SECONDS, group_id, request_id, token, now),
         )
+        return bool(res.rowcount)
 
 
 def release_task_lease(db: DatabasePool, group_id: str, request_id: str, token: str) -> None:
@@ -229,6 +195,7 @@ class PipelineRunHandle:
     token: str
     task: asyncio.Task[Any]
     cancel_event: threading.Event
+    run_exited: threading.Event = field(default_factory=threading.Event)
     _lock: threading.Lock = field(default_factory=threading.Lock)
     _cancel_hooks: list[Callable[[], None]] = field(default_factory=list)
 
@@ -272,6 +239,7 @@ class PipelineRunHandle:
 
 
 _PIPELINE_RUNS: dict[tuple[int, str], PipelineRunHandle] = {}
+_EXITING_RUNS: dict[tuple[int, str], list[PipelineRunHandle]] = {}
 
 
 def _track_task(coro: Coroutine[Any, Any, Any], tasks: set[asyncio.Task[Any]]) -> asyncio.Task[Any]:
@@ -307,21 +275,74 @@ def register_pipeline_run(
         cancel_event=cancel_event,
     )
     with _PIPELINE_RUNS_LOCK:
+        prev = _PIPELINE_RUNS.get(key)
+        if prev is not None and not prev.run_exited.is_set():
+            _EXITING_RUNS.setdefault(key, []).append(prev)
         _PIPELINE_RUNS[key] = handle
 
-    def _cleanup(done: asyncio.Task[Any]) -> None:
+    def _cleanup(_done: asyncio.Task[Any]) -> None:
+        handle.run_exited.set()
         with _PIPELINE_RUNS_LOCK:
             if _PIPELINE_RUNS.get(key) is handle:
                 _PIPELINE_RUNS.pop(key, None)
+            exiting = _EXITING_RUNS.get(key)
+            if exiting:
+                _EXITING_RUNS[key] = [h for h in exiting if not h.run_exited.is_set()]
+                if not _EXITING_RUNS[key]:
+                    _EXITING_RUNS.pop(key, None)
 
     task.add_done_callback(_cleanup)
     return handle
 
 
+def mark_pipeline_run_exited(db: DatabasePool, group_id: str, request_id: str) -> None:
+    """Mark the whole pipeline run (all stages & child processes) completely exited."""
+    key = (id(db), group_id)
+    with _PIPELINE_RUNS_LOCK:
+        cur = _PIPELINE_RUNS.get(key)
+        if cur is not None and cur.request_id == request_id:
+            cur.run_exited.set()
+            _PIPELINE_RUNS.pop(key, None)
+        exiting = _EXITING_RUNS.get(key)
+        if exiting:
+            for item in exiting:
+                if item.request_id == request_id:
+                    item.run_exited.set()
+            _EXITING_RUNS[key] = [h for h in exiting if not h.run_exited.is_set()]
+            if not _EXITING_RUNS[key]:
+                _EXITING_RUNS.pop(key, None)
+
+
+async def await_previous_pipeline_exit(
+    db: DatabasePool,
+    group_id: str,
+    *,
+    exclude_request_id: str = "",
+    timeout: float = 15.0,
+) -> None:
+    """Wait until any prior in-process pipeline run for *group_id* has fully exited."""
+    key = (id(db), group_id)
+    with _PIPELINE_RUNS_LOCK:
+        candidates: list[PipelineRunHandle] = list(_EXITING_RUNS.get(key, ()))
+        cur = _PIPELINE_RUNS.get(key)
+        if cur is not None:
+            candidates.append(cur)
+    pending = [
+        h.run_exited
+        for h in candidates
+        if h.request_id != exclude_request_id and not h.run_exited.is_set()
+    ]
+    for evt in pending:
+        await asyncio.to_thread(evt.wait, timeout)
+
+
 def cancel_running_pipeline(db: DatabasePool, group_id: str) -> bool:
     key = (id(db), group_id)
     with _PIPELINE_RUNS_LOCK:
-        handle = _PIPELINE_RUNS.pop(key, None)
+        handle = _PIPELINE_RUNS.get(key)
+        if handle is not None and not handle.run_exited.is_set():
+            _EXITING_RUNS.setdefault(key, []).append(handle)
+        _PIPELINE_RUNS.pop(key, None)
     if handle is None:
         return False
     handle.cancel()
@@ -354,36 +375,65 @@ def recover_ai_team_turn(
     db: DatabasePool, turn: dict[str, Any], runtime: Any | None = None
 ) -> None:
     gid = str(turn["group_id"])
+    req_id = str(turn["request_id"])
+    approver_uid: int | None = None
     with db.transaction() as conn:
+        # Enforce canonical lock order: bot_groups FIRST, then bot_group_turns.
+        suffix = " FOR UPDATE" if db.dialect in ("postgres", "postgresql") else ""
+        row = conn.execute(
+            "SELECT approver_user_id, pipeline_stage FROM bot_groups "
+            "WHERE group_id = ? AND group_kind = 'task'" + suffix,
+            (gid,),
+        ).fetchone()
+        now = _now()
         released = conn.execute(
             "UPDATE bot_group_turns SET finished = 1, lease_until = 0 "
             "WHERE group_id = ? AND request_id = ? AND finished = 0 AND lease_until <= ?",
-            (gid, turn["request_id"], _now()),
+            (gid, req_id, now),
         )
-        if not released.rowcount:
+        if not released.rowcount or row is None:
             return
-        row = conn.execute(
-            "SELECT approver_user_id, pipeline_stage FROM bot_groups WHERE group_id = ?", (gid,)
-        ).fetchone()
-        if row is None or row["pipeline_stage"] not in ("planning", "executing", "checking"):
+        if row["pipeline_stage"] not in ("planning", "executing", "checking"):
             return
         if conn.execute(
             "SELECT 1 FROM bot_group_turns WHERE group_id = ? AND finished = 0 AND lease_until > ?",
-            (gid, _now()),
+            (gid, now),
         ).fetchone():
             return
         conn.execute(
             "UPDATE bot_groups SET pipeline_stage = 'error', error_message = ? WHERE group_id = ?",
             ("服务重启中断了任务，请重新运行。", gid),
         )
+        approver_uid = int(row["approver_user_id"])
+    if approver_uid is None:
+        return
     try:
         asyncio.get_running_loop()
     except RuntimeError:
         return
     from .pipeline import retry_failed_task_async
 
-    spawn_ai_team_task(
-        retry_failed_task_async(
-            db, gid, caller_user_id=int(row["approver_user_id"]), runtime=runtime
-        )
-    )
+    async def _recover_run() -> None:
+        try:
+            await retry_failed_task_async(db, gid, caller_user_id=approver_uid, runtime=runtime)
+        except OctopError as exc:
+            err_msg = str(exc.message or exc)
+            with db.transaction() as c2:
+                r2 = c2.execute(
+                    "SELECT pipeline_stage FROM bot_groups WHERE group_id = ?" + suffix,
+                    (gid,),
+                ).fetchone()
+                has_active = c2.execute(
+                    "SELECT 1 FROM bot_group_turns WHERE group_id = ? AND finished = 0 AND lease_until > ?",
+                    (gid, _now()),
+                ).fetchone()
+                if r2 is not None and r2["pipeline_stage"] == "error" and not has_active:
+                    c2.execute(
+                        "UPDATE bot_groups SET error_message = ? WHERE group_id = ?",
+                        (err_msg[:300], gid),
+                    )
+            task_event_hub.publish(
+                gid, "error", {"pipeline_stage": "error", "error_message": err_msg[:300]}
+            )
+
+    spawn_ai_team_task(_recover_run())

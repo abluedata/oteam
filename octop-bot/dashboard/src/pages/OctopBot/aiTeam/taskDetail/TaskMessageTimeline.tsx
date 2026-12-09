@@ -9,6 +9,7 @@ import type {
 } from "../../../../api/modules/octopBot";
 import { DeliverableMarkdown } from "../DeliverableMarkdown";
 import { HumanAvatar } from "../TaskBoardView";
+import { ExecutorHandoffCard } from "./ExecutorHandoffCard";
 import { AiRoleAvatar } from "./TaskRoleAvatar";
 import { TaskTimelineStatusCards } from "./TaskTimelineCards";
 import {
@@ -24,6 +25,7 @@ export interface TaskMessageTimelineProps {
   currentUserDisplayName: string;
   activeGroup: AiTeamTaskSummary | null;
   curVer: AiTeamDeliverableVersion | null;
+  streamingDraft?: string;
   stage: string | undefined;
   isWorking: boolean;
   isQaBusy: boolean;
@@ -39,6 +41,8 @@ export interface TaskMessageTimelineProps {
   qaStreaming: QaStreamingState | null;
   onOpenNewTask?: () => void;
   onOpenCiteDrawer: (msgPk: number) => void;
+  onFocusDeliverable?: () => void;
+  onOpenTaskFile?: (path?: string | null) => void;
   onAdoptQaAsRevision?: (answerText: string) => void;
   onChangeComposerMode?: (mode: "ask" | "revise") => void;
   onFocusComposer: () => void;
@@ -59,6 +63,7 @@ export function TaskMessageTimeline({
   currentUserDisplayName,
   activeGroup,
   curVer,
+  streamingDraft = "",
   stage,
   isWorking,
   isQaBusy,
@@ -74,6 +79,8 @@ export function TaskMessageTimeline({
   qaStreaming,
   onOpenNewTask,
   onOpenCiteDrawer,
+  onFocusDeliverable,
+  onOpenTaskFile,
   onAdoptQaAsRevision,
   onChangeComposerMode,
   onFocusComposer,
@@ -143,6 +150,11 @@ export function TaskMessageTimeline({
             const isQaQuestion = msg.slot === "human:question";
             const isReviseMsg = msg.slot === "human:reject";
             const isQaAnswer = msg.slot === "qa:answer";
+            const isExecutorHandoff =
+              !isHuman &&
+              !isErrorMsg &&
+              msg.slot.endsWith(":executor") &&
+              msg.text.includes("已完成交付物正文");
             const isMe =
               isHuman &&
               (msg.sender_user_id === currentUserId ||
@@ -153,7 +165,7 @@ export function TaskMessageTimeline({
               msg.message_id === messages[messages.length - 1]?.message_id;
 
             const roleTag = !isHuman
-              ? aiRoleBadgeMeta(msg.agent_id, msg.sender_name)
+              ? aiRoleBadgeMeta(msg.agent_id, msg.sender_name, msg.slot)
               : null;
 
             return (
@@ -173,6 +185,7 @@ export function TaskMessageTimeline({
                     <AiRoleAvatar
                       agentId={msg.agent_id}
                       senderName={msg.sender_name}
+                      slot={msg.slot}
                     />
                   )}
                 </div>
@@ -222,12 +235,25 @@ export function TaskMessageTimeline({
                       renderModelConfigText(msg.text)
                     ) : isHuman ? (
                       msg.text
+                    ) : isExecutorHandoff ? (
+                      <ExecutorHandoffCard
+                        text={msg.text}
+                        stage={stage}
+                        curVer={curVer}
+                        streamingDraft={streamingDraft}
+                        rightCollapsed={rightCollapsed}
+                        groupCitations={groupCitations}
+                        onOpenCiteDrawer={onOpenCiteDrawer}
+                        onFocusDeliverable={onFocusDeliverable}
+                        onOpenTaskFile={onOpenTaskFile}
+                      />
                     ) : (
                       <>
                         <DeliverableMarkdown
                           contentMd={msg.text}
                           groupCitations={groupCitations}
                           onOpenCiteDrawer={onOpenCiteDrawer}
+                          onOpenFile={onOpenTaskFile}
                         />
                         {isQaAnswer &&
                           canToggleQaMode &&
@@ -315,6 +341,7 @@ export function TaskMessageTimeline({
                       contentMd={qaStreaming.text}
                       groupCitations={groupCitations}
                       onOpenCiteDrawer={onOpenCiteDrawer}
+                      onOpenFile={onOpenTaskFile}
                     />
                   ) : (
                     <span style={{ color: "var(--text-muted)", fontSize: 13 }}>

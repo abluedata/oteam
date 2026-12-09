@@ -1,4 +1,5 @@
 import type {
+  AiTeamLiveActivitySnapshot,
   AiTeamOverview,
   AiTeamTaskDetail,
   AiTeamTaskEvent,
@@ -34,6 +35,7 @@ export function mergeStrictTaskDetailIntoOverview(
     group_citations: detail.group_citations,
     stale_requirement_ids: detail.stale_requirement_ids,
     deliverable_versions: detail.deliverable_versions,
+    live_draft: detail.live_draft ?? null,
     team_experiences: detail.team_experiences,
     human_requests: mergedRequests,
     tasks: upsertTaskInList(ov.tasks, detail.group),
@@ -61,6 +63,7 @@ export function mergeLiveTaskDetailIntoBundle(
     group_citations: detail.group_citations,
     stale_requirement_ids: detail.stale_requirement_ids,
     deliverable_versions: detail.deliverable_versions,
+    live_draft: detail.live_draft ?? null,
     team_experiences: detail.team_experiences,
     human_requests: nextReqs,
     tasks: upsertTaskInList(prev.tasks, detail.group),
@@ -118,13 +121,62 @@ export function mergeTaskListPollIntoBundle(
   };
 }
 
+export function hydrateLiveActivitySnapshot(
+  snap?: AiTeamLiveActivitySnapshot | null,
+): LiveExecutionActivity | null {
+  if (!snap) return null;
+  const tools = (snap.tools ?? []).map((item) => ({
+    id: item.id,
+    stage: snap.stage || "",
+    roleName: snap.role_name || undefined,
+    title: item.title,
+    status: (item.status === "done" || item.status === "completed"
+      ? "completed"
+      : item.status === "failed"
+      ? "failed"
+      : "running") as "running" | "completed" | "failed",
+    ts: Date.now(),
+  }));
+  return {
+    requestId: snap.request_id || undefined,
+    seq: snap.seq,
+    runner: snap.runner || undefined,
+    engineLabel: snap.engine_label || undefined,
+    stage: snap.stage || undefined,
+    roleName: snap.role_name || undefined,
+    thinking: snap.thinking || "",
+    tools,
+    totalToolEvents: tools.length,
+  };
+}
+
 export function reduceLiveActivityFromEvent(
   prev: LiveExecutionActivity | null,
   evt: AiTeamTaskEvent,
 ): LiveExecutionActivity | null {
+  if (
+    prev?.requestId &&
+    evt.request_id &&
+    evt.request_id !== prev.requestId &&
+    evt.type !== "engine_started" &&
+    evt.type !== "stage_changed"
+  ) {
+    return prev;
+  }
+  if (
+    typeof evt.seq === "number" &&
+    typeof prev?.seq === "number" &&
+    evt.seq < prev.seq &&
+    evt.type !== "engine_started"
+  ) {
+    return prev;
+  }
   if (evt.type === "engine_started") {
     return {
+      requestId: evt.request_id || prev?.requestId,
+      seq: evt.seq,
       runner: evt.runner || undefined,
+      engineLabel: evt.engine_label || evt.runner || undefined,
       stage: evt.stage || undefined,
       roleName: evt.role_name || undefined,
       thinking: "",
@@ -136,7 +188,10 @@ export function reduceLiveActivityFromEvent(
     const snippet = typeof evt.text === "string" ? evt.text.trim() : "";
     if (!snippet) return prev;
     return {
+      requestId: evt.request_id || prev?.requestId,
+      seq: evt.seq ?? prev?.seq,
       runner: prev?.runner,
+      engineLabel: evt.engine_label || prev?.engineLabel,
       stage: evt.stage || prev?.stage,
       roleName: evt.role_name || prev?.roleName,
       thinking: snippet,
@@ -195,7 +250,10 @@ export function reduceLiveActivityFromEvent(
       ];
     }
     return {
+      requestId: evt.request_id || prev?.requestId,
+      seq: evt.seq ?? prev?.seq,
       runner: prev?.runner,
+      engineLabel: evt.engine_label || prev?.engineLabel,
       stage: evt.stage || prev?.stage,
       roleName: evt.role_name || prev?.roleName,
       thinking: prev?.thinking,
@@ -209,6 +267,8 @@ export function reduceLiveActivityFromEvent(
       return prev
         ? {
             ...prev,
+            requestId: evt.request_id || prev.requestId,
+            seq: evt.seq ?? prev.seq,
             stage: nextStage,
             thinking: "",
             tools: [],

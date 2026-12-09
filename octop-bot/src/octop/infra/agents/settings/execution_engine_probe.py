@@ -292,6 +292,7 @@ async def probe_external_agent(
             return res
         prev = _PROBE_CACHE.get(clean)
         prev_ready = bool(prev and prev.get("account_ok") and prev.get("status") == "ready")
+        prev_verified_at = int((prev or {}).get("account_verified_at") or 0) if prev_ready else 0
         final_status: Literal["ready", "installed"] = "ready" if prev_ready else "installed"
         cached_models = (
             list(prev.get("available_models") or [])
@@ -335,6 +336,7 @@ async def probe_external_agent(
             install_script=install_script,
             docs_url=docs_url,
             checked_at=now_ts,
+            account_verified_at=prev_verified_at,
         )
         _PROBE_CACHE[clean] = res.to_dict()
         return res
@@ -387,6 +389,7 @@ async def probe_external_agent(
             install_script=install_script,
             docs_url=docs_url,
             checked_at=now_ts,
+            account_verified_at=now_ts,
         )
         _PROBE_CACHE[clean] = res.to_dict()
         return res

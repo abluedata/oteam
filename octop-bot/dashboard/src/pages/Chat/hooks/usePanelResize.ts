@@ -19,6 +19,18 @@ function applyPanelSize(
   }
 }
 
+function resolveDockPanelElement(
+  resizeHandle: HTMLElement,
+): HTMLElement | null {
+  const sibling = resizeHandle.nextElementSibling;
+  if (!(sibling instanceof HTMLElement)) return null;
+  // ChatDockPanels wraps the keep-alive panel in a ``display: contents`` div,
+  // which has no box and ignores width/height writes. Target the inner
+  // ``[data-dock-panel]`` node so DOM sizing and ``data-dock-resizing`` work.
+  if (sibling.hasAttribute("data-dock-panel")) return sibling;
+  return sibling.querySelector<HTMLElement>("[data-dock-panel]") ?? sibling;
+}
+
 /**
  * Shared docked-panel resize (right width / bottom height).
  *
@@ -26,8 +38,8 @@ function applyPanelSize(
  * React does not re-render the chat tree / iframes on every pointermove.
  * React state + persist run only on pointerup.
  *
- * Expects the resize handle's nextElementSibling to be the sized panel
- * (matches current ChatDockPanels markup).
+ * Expects the resize handle's nextElementSibling (or a keep-alive wrapper
+ * around ``[data-dock-panel]``) to contain the sized panel.
  */
 export function usePanelResize(
   initialSizes: PanelSizes,
@@ -46,13 +58,12 @@ export function usePanelResize(
 
   const handleResizeStart = useCallback(
     (e: React.PointerEvent, direction: PanelResizeDirection) => {
-      if (e.button !== 0) return;
+      if (typeof e.button === "number" && e.button !== 0) return;
       e.preventDefault();
       e.stopPropagation();
 
       const resizeHandle = e.currentTarget as HTMLElement;
-      const sibling = resizeHandle.nextElementSibling;
-      panelElRef.current = sibling instanceof HTMLElement ? sibling : null;
+      panelElRef.current = resolveDockPanelElement(resizeHandle);
       if (panelElRef.current) {
         panelElRef.current.setAttribute("data-dock-resizing", "1");
         if (!panelElRef.current.hasAttribute("data-dock-panel")) {

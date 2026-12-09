@@ -13,6 +13,17 @@ class ThreadVisibilityPatch(BaseModel):
     team_id: str | None = Field(default=None, max_length=120)
 
 
+class AiTeamRoleEngineSpecInput(BaseModel):
+    mode: Literal["inherit", "external", "model"] = "inherit"
+    runner: str = Field(default="", max_length=60)
+    model: str = Field(default="", max_length=200)
+    thought_level: str = Field(default="", max_length=60)
+
+
+class AiTeamRoleEngineUpdateInput(AiTeamRoleEngineSpecInput):
+    team_id: str | None = Field(default=None, max_length=120)
+
+
 class CreateTaskInput(BaseModel):
     name: str = Field(default="", max_length=200)
     project_id: str = Field(default="default", min_length=1, max_length=120)
@@ -23,6 +34,7 @@ class CreateTaskInput(BaseModel):
     approver_user_id: int | None = Field(default=None, ge=1)
     team_id: str | None = Field(default=None, max_length=120)
     member_agent_ids: list[str] | None = Field(default=None, max_length=16)
+    role_engines: dict[str, AiTeamRoleEngineSpecInput] | None = None
     code_source_id: str | None = Field(default=None, max_length=120)
     code_branch: str = Field(default="", max_length=160)
     code_subdirectory: str = Field(default="", max_length=240)
@@ -67,6 +79,7 @@ class TaskSettingsPatchInput(BaseModel):
     name: str | None = Field(default=None, min_length=1, max_length=200)
     project_id: str | None = Field(default=None, min_length=1, max_length=120)
     member_agent_ids: list[str] | None = Field(default=None, max_length=16)
+    role_engines: dict[str, AiTeamRoleEngineSpecInput] | None = None
 
 
 class TaskMessageInput(BaseModel):
@@ -205,6 +218,8 @@ class PresetRoleUpdateInput(BaseModel):
 
 
 __all__ = [
+    "AiTeamRoleEngineSpecInput",
+    "AiTeamRoleEngineUpdateInput",
     "ApproverInput",
     "AttachCitationInput",
     "CodeSourceCreateInput",

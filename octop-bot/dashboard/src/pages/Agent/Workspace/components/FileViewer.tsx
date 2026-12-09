@@ -49,6 +49,10 @@ interface FileViewerProps {
   previewMode?: boolean;
   /** Bump to reload media/document previews without unmounting. */
   refreshToken?: number;
+  /** Optional relative link navigation callback inside rendered HTML preview. */
+  onNavigateLink?: (href: string) => void;
+  /** Optional callback to switch from preview mode back to source view. */
+  onSwitchToSource?: () => void;
 }
 
 export default function FileViewer({
@@ -62,6 +66,8 @@ export default function FileViewer({
   fileLoading = false,
   previewMode = true,
   refreshToken = 0,
+  onNavigateLink,
+  onSwitchToSource,
 }: FileViewerProps) {
   const { t } = useTranslation();
 
@@ -136,7 +142,14 @@ export default function FileViewer({
   }
 
   if (previewKind && previewMode) {
-    return <FilePreview kind={previewKind} content={value} />;
+    return (
+      <FilePreview
+        kind={previewKind}
+        content={value}
+        onNavigateLink={onNavigateLink}
+        onSwitchToSource={onSwitchToSource}
+      />
+    );
   }
 
   return <pre className={styles.viewerPre}>{value}</pre>;

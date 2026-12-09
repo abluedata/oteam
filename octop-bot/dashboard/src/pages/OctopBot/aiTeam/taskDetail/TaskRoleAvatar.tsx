@@ -5,11 +5,13 @@ import styles from "../../AiTeamWorkspace.module.less";
 export function AiRoleAvatar({
   agentId,
   senderName,
+  slot,
 }: {
   agentId: string;
   senderName: string;
+  slot?: string;
 }) {
-  const kind = resolveAiRoleVisualKind(agentId, senderName);
+  const kind = resolveAiRoleVisualKind(agentId, senderName, slot);
   const svgPath =
     kind === "plan"
       ? "assets/svg/avatar-ai-planner.svg"

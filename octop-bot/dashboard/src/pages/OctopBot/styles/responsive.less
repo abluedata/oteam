@@ -113,6 +113,16 @@
     bottom: 124px;
     top: auto;
   }
+  .rightColMaximized.rightColMaximized {
+    top: max(
+      calc(8px + min(24px, var(--window-controls-inset-start, 0px))),
+      env(safe-area-inset-top, 0px)
+    );
+    right: 8px;
+    bottom: max(8px, env(safe-area-inset-bottom, 0px));
+    left: 8px;
+    border-radius: 10px;
+  }
 }
 
 /* Motion & Helpers */
@@ -151,6 +161,10 @@
 .resizing.resizing * {
   user-select: none;
   cursor: col-resize;
+}
+.root.resizing iframe,
+.resizing iframe {
+  pointer-events: none;
 }
 .rightPanelSmooth {
   transition: grid-template-columns

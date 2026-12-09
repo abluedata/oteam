@@ -223,9 +223,11 @@ async def assemble_pipeline_run_context(
     gid: str,
     *,
     note: str,
-    external_runner: str | None,
+    external_runner: str | None = None,
+    has_external: bool = False,
+    lease: tuple[str, str] | None = None,
 ) -> PipelineRunContext:
-    """Refresh code snapshot, prepare isolated workspace if needed, and build the stage prompt."""
+    """Refresh code snapshot, prepare isolated workspace if needed, and build the base prompt."""
     with db.connect() as conn:
         group = _task_row(conn, db, gid)
         previous = conn.execute(
@@ -251,9 +253,12 @@ async def assemble_pipeline_run_context(
         or existing_code_ctx.get("location")
         or existing_code_ctx.get("source_id")
     )
+    need_ws = has_external or (
+        external_runner is not None and external_runner != EXTERNAL_POLICY_BLOCKED_SENTINEL
+    )
     if has_code_binding:
-        code_ctx = await refresh_task_code_snapshot_async(db, gid)
-        code_block = build_code_context_prompt_block(code_ctx, writable=external_runner is not None)
+        code_ctx = await refresh_task_code_snapshot_async(db, gid, lease=lease)
+        code_block = build_code_context_prompt_block(code_ctx, writable=need_ws)
         task_event_hub.publish(gid, "code_context_updated", {"group_id": gid})
 
     if external_runner == EXTERNAL_POLICY_BLOCKED_SENTINEL:
@@ -263,8 +268,7 @@ async def assemble_pipeline_run_context(
         )
 
     task_ws: TaskWorkspace | None = None
-    workspace_block = ""
-    if external_runner is not None:
+    if need_ws:
         task_ws = await prepare_task_workspace(
             db,
             group,
@@ -273,31 +277,13 @@ async def assemble_pipeline_run_context(
             input_doc_name=input_doc,
             input_content=str(group["memory"] or ""),
             previous_deliverable=str(previous["content_md"] or "") if previous else "",
+            lease=lease,
         )
-        if task_ws.mode == "documents":
-            workspace_block = (
-                "【任务独立工作区（文档协作模式）】\n"
-                f"- 工作目录：{task_ws.work_dir}\n"
-                "- 输入资料位于 `inbound/` 目录。\n"
-                "- 规划与检查阶段保持只读；执行阶段请将完整 Markdown 交付物写入 `deliverables/deliverable.md`（如有附带文件也放在 `deliverables/`），并同步输出清晰的 Markdown 正文。"
-            )
-        else:
-            branch_line = f"- 任务分支：{task_ws.branch}\n" if task_ws.branch else ""
-            warn_line = f"- 注意：{task_ws.warning}\n" if task_ws.warning else ""
-            workspace_block = (
-                "【任务独立工作区（代码可执行模式）】\n"
-                f"- 工作目录：{task_ws.work_dir}\n"
-                f"{branch_line}{warn_line}"
-                "- 规划与检查阶段保持只读，只读取并核验实际文件；执行阶段可在当前工作目录内直接修改代码、新增文件并运行验证命令，最后输出包含变更说明与验证结果的完整 Markdown 交付说明。"
-            )
 
     prompt = (
         f"任务：{group['name']}\n项目：{group['project_id']}\n目标：{goal.get('goal', raw_goal)}\n"
         f"验收标准：{goal.get('criteria', '')}\n输入资料（{input_doc}）：\n{group['memory'] or ''}\n\n"
-        f"{context}\n\n"
-        + (f"{code_block}\n\n" if code_block else "")
-        + (f"{workspace_block}\n\n" if workspace_block else "")
-        + f"本轮修订意见：{note}\n"
+        f"{context}\n\n" + (f"{code_block}\n\n" if code_block else "") + f"本轮修订意见：{note}\n"
     )
     if previous:
         prompt += f"\n上一版交付物（保留其中有效内容）：\n{previous['content_md']}"
@@ -316,9 +302,9 @@ async def assemble_pipeline_run_context(
 def latest_pipeline_input(conn: Any, group_id: str) -> tuple[str, int | None]:
     """Recover ``(note, reviewer_id)`` from the latest recorded AI Team turn on *group_id*."""
     prior = conn.execute(
-        "SELECT input_json FROM bot_group_turns WHERE group_id = ? AND request_id LIKE 'ai-team:%' "
+        "SELECT input_json FROM bot_group_turns WHERE group_id = ? AND request_id LIKE ? "
         "ORDER BY substr(request_id, length(request_id) - 25) DESC LIMIT 1",
-        (group_id,),
+        (group_id, "ai-team:%"),
     ).fetchone()
     data = _json_object(prior["input_json"]) if prior else {}
     note = str(data.get("note") or "")

@@ -2,6 +2,7 @@ import { memo, useCallback, useMemo, type ReactNode } from "react";
 import type { PluggableList } from "unified";
 import type { AiTeamGroupCitation } from "../../../api/modules/octopBot";
 import Markdown from "../../../components/Markdown";
+import { decodeFileUriHref } from "../../../utils/workspaceIoPath";
 import { buildMarkdownDiffSummary } from "../aiTeamUtils";
 import styles from "../AiTeamWorkspace.module.less";
 
@@ -67,6 +68,29 @@ export interface DeliverableMarkdownProps {
   groupCitations?: AiTeamGroupCitation[];
   staleReqSet?: Set<string>;
   onOpenCiteDrawer?: (msgPk: number) => void;
+  onOpenFile?: (path: string) => void;
+}
+
+const LINE_HASH_RE = /(#L\d+(?:-L?\d+)?)$/i;
+
+function resolveTaskFileHref(href: string): string | null {
+  const trimmed = href.trim();
+  if (!trimmed) return null;
+  const lineHash = LINE_HASH_RE.exec(trimmed)?.[1] ?? "";
+  const fromFileUri = decodeFileUriHref(trimmed);
+  if (fromFileUri) return `${fromFileUri}${lineHash}`;
+  if (
+    /^(?:https?:|mailto:|tel:|javascript:|data:|#)/i.test(trimmed) ||
+    trimmed.startsWith("/api/")
+  ) {
+    return null;
+  }
+  const clean = trimmed.split("#", 1)[0].split("?", 1)[0].trim();
+  if (!clean) return null;
+  if (clean.includes("/") || /\.[a-z0-9]{1,10}$/i.test(clean)) {
+    return `${clean}${lineHash}`;
+  }
+  return null;
 }
 
 export const DeliverableMarkdown = memo(function DeliverableMarkdown({
@@ -74,30 +98,51 @@ export const DeliverableMarkdown = memo(function DeliverableMarkdown({
   groupCitations = [],
   staleReqSet,
   onOpenCiteDrawer,
+  onOpenFile,
 }: DeliverableMarkdownProps) {
   const renderCustomLink = useCallback(
     (href: string, children: ReactNode): ReactNode | null => {
       const match = CITE_HREF_RE.exec(href);
-      if (!match) return null;
-      const pk = Number(match[1]);
-      const cite = groupCitations.find((c) => c.msg_pk === pk);
-      const isStale = Boolean(
-        cite?.requirement_id && staleReqSet?.has(cite.requirement_id),
-      );
-      return (
-        <button
-          type="button"
-          className={`${styles.docCitePill} ${
-            isStale ? styles.docCitePillStale : ""
-          }`}
-          onClick={() => onOpenCiteDrawer?.(pk)}
-        >
-          {isStale ? "⚠️ " : ""}
-          {children}
-        </button>
-      );
+      if (match) {
+        const pk = Number(match[1]);
+        const cite = groupCitations.find((c) => c.msg_pk === pk);
+        const isStale = Boolean(
+          cite?.requirement_id && staleReqSet?.has(cite.requirement_id),
+        );
+        return (
+          <button
+            type="button"
+            className={`${styles.docCitePill} ${
+              isStale ? styles.docCitePillStale : ""
+            }`}
+            onClick={() => onOpenCiteDrawer?.(pk)}
+          >
+            {isStale ? "⚠️ " : ""}
+            {children}
+          </button>
+        );
+      }
+      if (onOpenFile) {
+        const fileTarget = resolveTaskFileHref(href);
+        if (fileTarget) {
+          return (
+            <a
+              href={href}
+              className={styles.docFileLink}
+              title={`打开文件：${fileTarget}`}
+              onClick={(e) => {
+                e.preventDefault();
+                onOpenFile(fileTarget);
+              }}
+            >
+              {children}
+            </a>
+          );
+        }
+      }
+      return null;
     },
-    [groupCitations, staleReqSet, onOpenCiteDrawer],
+    [groupCitations, staleReqSet, onOpenCiteDrawer, onOpenFile],
   );
 
   return (
@@ -121,6 +166,7 @@ export interface DeliverableMarkdownDiffProps {
   groupCitations?: AiTeamGroupCitation[];
   staleReqSet?: Set<string>;
   onOpenCiteDrawer?: (msgPk: number) => void;
+  onOpenFile?: (path: string) => void;
 }
 
 export const DeliverableMarkdownDiff = memo(function DeliverableMarkdownDiff({
@@ -134,6 +180,7 @@ export const DeliverableMarkdownDiff = memo(function DeliverableMarkdownDiff({
   groupCitations = [],
   staleReqSet,
   onOpenCiteDrawer,
+  onOpenFile,
 }: DeliverableMarkdownDiffProps) {
   const summary = useMemo(
     () => buildMarkdownDiffSummary(oldMd, newMd, onlyChanges),
@@ -200,6 +247,7 @@ export const DeliverableMarkdownDiff = memo(function DeliverableMarkdownDiff({
                     groupCitations={groupCitations}
                     staleReqSet={staleReqSet}
                     onOpenCiteDrawer={onOpenCiteDrawer}
+                    onOpenFile={onOpenFile}
                   />
                 );
               }
@@ -223,6 +271,7 @@ export const DeliverableMarkdownDiff = memo(function DeliverableMarkdownDiff({
                     groupCitations={groupCitations}
                     staleReqSet={staleReqSet}
                     onOpenCiteDrawer={onOpenCiteDrawer}
+                    onOpenFile={onOpenFile}
                   />
                 </div>
               );

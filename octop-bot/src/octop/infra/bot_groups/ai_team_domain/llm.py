@@ -15,25 +15,30 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from typing import Any, Literal
 
-from octop.infra.crypto.sealed_repos import SealedProviderRepo
 from octop.infra.db.pool import DatabasePool
-from octop.infra.db.repos.providers import ProviderRepo
-from octop.infra.db.repos.secrets import SecretRepo
 from octop.infra.db.repos.settings import SettingsRepo
 from octop.infra.db.repos.usage import UsageRepo
 
 from .common import (
     DEFAULT_PIPELINE_ROLES,
     LLM_CONFIG_KEY,
+    AiTeamInputError,
     _now,
-    open_setting_secret,
     seal_setting_secret,
+)
+from .llm_resolver import (
+    LEGACY_LLM_PROVIDER,
+    UNCONFIGURED_LLM_MESSAGE,
+    ResolvedApiEndpoint,
+    read_raw_legacy_llm_config,
+    resolve_provider_endpoint,
+    resolve_strict_api_model,
 )
 
 logger = logging.getLogger(__name__)
 
-
-_UNCONFIGURED = "尚未连接可用模型，请先连接模型后再试"
+_UNCONFIGURED = UNCONFIGURED_LLM_MESSAGE
+_resolve_provider_endpoint = resolve_provider_endpoint
 
 
 @dataclass(frozen=True)
@@ -45,28 +50,9 @@ class LLMCallResult:
 
 
 def get_llm_config(db: DatabasePool, *, mask_key: bool = False) -> dict[str, Any]:
-    settings_repo = SettingsRepo(db)
-    raw_value = settings_repo.get(LLM_CONFIG_KEY)
-    cfg: dict[str, Any] = {
-        "provider_name": "DeepSeek / OpenAI 兼容",
-        "base_url": "https://api.deepseek.com/v1",
-        "api_key": "",
-        "model": "deepseek-chat",
-        "enabled": False,
-    }
-    if raw_value:
-        try:
-            loaded = json.loads(str(raw_value))
-            if isinstance(loaded, dict):
-                cfg.update(loaded)
-        except Exception:
-            pass
-    raw_stored = str(cfg.get("api_key") or "").strip()
-    plain_key = open_setting_secret(db, raw_stored) if raw_stored else ""
-    has_key = bool(plain_key.strip())
-    cfg["api_key"] = plain_key
-    cfg["has_api_key"] = has_key
-    cfg["enabled"] = bool(cfg.get("enabled", False)) and has_key
+    cfg = read_raw_legacy_llm_config(db)
+    plain_key = str(cfg.get("api_key") or "")
+    has_key = bool(cfg.get("has_api_key"))
     try:
         from octop.infra.agents.settings.execution_engine import (
             external_agent_label,
@@ -76,10 +62,10 @@ def get_llm_config(db: DatabasePool, *, mask_key: bool = False) -> dict[str, Any
         )
         from octop.infra.db.repos.users import UserRepo
 
-        user_repo = UserRepo(db)
+        settings_repo = SettingsRepo(db)
         engine = get_execution_engine(settings_repo)
         if engine.is_external:
-            policy_ok = external_agent_policy_allowed(settings_repo, user_repo)
+            policy_ok = external_agent_policy_allowed(settings_repo, UserRepo(db))
             snap = quick_external_agent_snapshot(engine.runner)
             ext_ready = bool(policy_ok and snap.get("status") in {"ready", "installed"})
             label = external_agent_label(engine.runner)
@@ -123,7 +109,7 @@ def save_llm_config(
     provider_name: str = "DeepSeek / OpenAI 兼容",
     enabled: bool = True,
 ) -> dict[str, Any]:
-    existing = get_llm_config(db, mask_key=False)
+    existing = read_raw_legacy_llm_config(db)
     final_key = (
         api_key.strip()
         if api_key is not None and api_key.strip()
@@ -142,7 +128,6 @@ def save_llm_config(
 
 
 def _build_ssl_context() -> ssl.SSLContext:
-    """Build an SSL context backed by certifi CA bundle when available."""
     try:
         import certifi
 
@@ -154,147 +139,9 @@ def _build_ssl_context() -> ssl.SSLContext:
 def _llm_timeout_seconds() -> int:
     raw = os.environ.get("OCTOP_AI_TEAM_LLM_TIMEOUT", "").strip()
     if raw:
-        try:
+        with contextlib.suppress(ValueError):
             return max(15, min(300, int(raw)))
-        except ValueError:
-            pass
     return 120
-
-
-def _load_decrypted_providers(db: DatabasePool) -> list[dict[str, Any]]:
-    """Load enabled providers with Fernet-decrypted API keys via SealedProviderRepo."""
-    try:
-        sealed = SealedProviderRepo(ProviderRepo(db), SecretRepo(db))
-        rows = sealed.list_all()
-        out: list[dict[str, Any]] = []
-        for r in rows:
-            if not getattr(r, "enabled", 1):
-                continue
-            out.append(
-                {
-                    "name": str(r.name or ""),
-                    "base_url": str(r.base_url or ""),
-                    "api_key": str(r.api_key or ""),
-                    "models_json": r.models_json,
-                    "extra_json": r.extra_json,
-                }
-            )
-        return out
-    except Exception:
-        try:
-            with db.connect() as conn:
-                raw_rows = conn.execute(
-                    "SELECT name, base_url, api_key, models_json, extra_json, enabled "
-                    "FROM providers WHERE COALESCE(enabled, 1) = 1"
-                ).fetchall()
-            return [
-                {
-                    "name": str(r["name"] or ""),
-                    "base_url": str(r["base_url"] or ""),
-                    "api_key": str(r["api_key"] or ""),
-                    "models_json": r["models_json"],
-                    "extra_json": r["extra_json"],
-                }
-                for r in raw_rows
-            ]
-        except Exception:
-            return []
-
-
-def _is_chat_provider(extra_json: Any) -> bool:
-    if not extra_json:
-        return True
-    try:
-        parsed = json.loads(str(extra_json)) if isinstance(extra_json, str) else extra_json
-        if isinstance(parsed, dict):
-            purpose = str(parsed.get("purpose") or "").strip().lower()
-            if purpose and purpose != "chat":
-                return False
-    except Exception:
-        pass
-    return True
-
-
-def _resolve_provider_endpoint(
-    db: DatabasePool, *, preferred_model: str | None = None
-) -> tuple[str, str, str] | None:
-    """Resolve ``(base_url, api_key, model)`` following the priority chain."""
-    prov_rows = _load_decrypted_providers(db)
-    try:
-        with db.connect() as conn:
-            active_row = conn.execute(
-                "SELECT value FROM settings WHERE key IN ('active_model', 'default_model') LIMIT 1"
-            ).fetchone()
-    except Exception:
-        active_row = None
-
-    def _provider_models(raw: Any, *, enabled_only: bool = False) -> list[str]:
-        if not raw:
-            return []
-        try:
-            parsed = json.loads(str(raw))
-            if isinstance(parsed, list):
-                out: list[str] = []
-                for item in parsed:
-                    if isinstance(item, str) and item.strip():
-                        out.append(item.strip())
-                    elif isinstance(item, dict) and item.get("id"):
-                        if enabled_only and item.get("enabled") is False:
-                            continue
-                        out.append(str(item["id"]).strip())
-                return out
-        except Exception:
-            pass
-        return []
-
-    def _match_model_ref(ref: str) -> tuple[str, str, str] | None:
-        cleaned = ref.strip()
-        if not cleaned:
-            return None
-        prov_hint, sep, model_name = cleaned.partition("/")
-        for p in prov_rows:
-            base = str(p["base_url"] or "").strip()
-            key = str(p["api_key"] or "").strip()
-            if not base or not key:
-                continue
-            pname = str(p["name"] or "")
-            models = _provider_models(p["models_json"])
-            if sep and pname == prov_hint and model_name:
-                return base, key, model_name
-            if cleaned in models:
-                return base, key, cleaned
-        return None
-
-    if preferred_model:
-        hit = _match_model_ref(preferred_model)
-        if hit:
-            return hit
-
-    if active_row and active_row["value"]:
-        hit = _match_model_ref(str(active_row["value"]))
-        if hit:
-            return hit
-
-    cfg = get_llm_config(db, mask_key=False)
-    if cfg.get("enabled") and all(
-        str(cfg.get(key) or "").strip() for key in ("base_url", "api_key", "model")
-    ):
-        return str(cfg["base_url"]), str(cfg["api_key"]), str(cfg["model"])
-
-    for p in prov_rows:
-        if not _is_chat_provider(p.get("extra_json")):
-            continue
-        base = str(p["base_url"] or "").strip()
-        key = str(p["api_key"] or "").strip()
-        if not base or not key:
-            continue
-        enabled_models = _provider_models(p["models_json"], enabled_only=True)
-        if not enabled_models:
-            enabled_models = _provider_models(p["models_json"], enabled_only=False)
-        if enabled_models:
-            return base, key, enabled_models[0]
-
-    return None
 
 
 def _record_ai_team_usage(
@@ -388,6 +235,7 @@ def call_llm_chat_detailed(
     max_tokens: int = 1600,
     timeout: int | None = None,
     preferred_model: str | None = None,
+    pinned_provider: str | None = None,
     record_usage: dict[str, Any] | None = None,
     on_delta: Callable[[str], None] | None = None,
     cancel_event: threading.Event | None = None,
@@ -397,15 +245,22 @@ def call_llm_chat_detailed(
     if cancel_event is not None and cancel_event.is_set():
         return LLMCallResult(None, False, "error", "任务已暂停")
     eff_timeout = timeout if timeout is not None else _llm_timeout_seconds()
-    resolved = _resolve_provider_endpoint(db, preferred_model=preferred_model)
-    if resolved is None:
-        return LLMCallResult(
-            text=None, used_real_llm=False, mode="unconfigured", error=_UNCONFIGURED
+    try:
+        ep = resolve_strict_api_model(
+            db,
+            preferred_model=preferred_model,
+            pinned_provider=pinned_provider,
+            explicit_model=bool(pinned_provider),
         )
-    raw_url, api_key, model_name = resolved
-    url = raw_url.rstrip("/")
+    except AiTeamInputError as exc:
+        if exc.message == _UNCONFIGURED:
+            return LLMCallResult(None, False, "unconfigured", _UNCONFIGURED)
+        return LLMCallResult(None, False, "error", exc.message)
+
+    url = ep.base_url.rstrip("/")
     if not url.endswith("/chat/completions"):
         url = url + "/chat/completions"
+    model_name = ep.model_name
     req_body = json.dumps(
         {
             "model": model_name,
@@ -422,7 +277,7 @@ def call_llm_chat_detailed(
         headers={
             "Content-Type": "application/json",
             "Accept": "text/event-stream, application/json",
-            "Authorization": f"Bearer {api_key}",
+            "Authorization": f"Bearer {ep.api_key}",
             "User-Agent": "OctopBot-AiTeam/1.0",
         },
         method="POST",
@@ -486,9 +341,8 @@ def call_llm_chat_detailed(
         if cancel_event is not None and cancel_event.is_set():
             return LLMCallResult(None, False, "error", "任务已暂停")
         if not content:
-            err = f"模型 {model_name} 返回内容为空"
             logger.warning("ai_team LLM empty content from %s", url)
-            return LLMCallResult(None, False, "error", err)
+            return LLMCallResult(None, False, "error", f"模型 {model_name} 返回内容为空")
         if not usage:
             prompt_chars = sum(len(str(m.get("content") or "")) for m in messages)
             usage = {
@@ -531,7 +385,7 @@ def test_llm_connection(
     model: str | None = None,
     api_key: str | None = None,
 ) -> dict[str, Any]:
-    cfg = get_llm_config(db, mask_key=False)
+    cfg = read_raw_legacy_llm_config(db)
     use_key = (api_key or "").strip() or str(cfg.get("api_key") or "").strip()
     use_base = (base_url or "").strip() or str(cfg.get("base_url") or "https://api.deepseek.com/v1")
     use_model = (model or "").strip() or str(cfg.get("model") or "deepseek-chat")
@@ -596,6 +450,8 @@ async def call_llm_chat_async(
     group_id: str = "",
     agent_id: str = "",
     preferred_model: str | None = None,
+    pinned_provider: str | None = None,
+    bypass_gateway: bool = False,
     max_tokens: int = 1600,
     temperature: float = 0.4,
     on_delta: Callable[[str], None] | None = None,
@@ -608,7 +464,9 @@ async def call_llm_chat_async(
     processor = getattr(gateway, "processor", None)
     registry = getattr(gateway, "thread_registry", None)
     if (
-        runtime is not None
+        not bypass_gateway
+        and pinned_provider is None
+        and runtime is not None
         and caller_user_id is not None
         and processor is not None
         and registry is not None
@@ -694,6 +552,7 @@ async def call_llm_chat_async(
         temperature=temperature,
         max_tokens=max_tokens,
         preferred_model=preferred_model,
+        pinned_provider=pinned_provider,
         record_usage=(
             {"agent_id": agent_id, "user_id": caller_user_id, "group_id": group_id}
             if agent_id and caller_user_id is not None
@@ -706,3 +565,16 @@ async def call_llm_chat_async(
     if cancel_event is not None and cancel_event.is_set():
         raise asyncio.CancelledError
     return result
+
+
+__all__ = [
+    "LEGACY_LLM_PROVIDER",
+    "LLMCallResult",
+    "ResolvedApiEndpoint",
+    "call_llm_chat_async",
+    "call_llm_chat_detailed",
+    "get_llm_config",
+    "resolve_strict_api_model",
+    "save_llm_config",
+    "test_llm_connection",
+]

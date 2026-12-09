@@ -9,8 +9,8 @@ import {
   type AiTeamRequirement,
 } from "../../../api/modules/octopBot";
 import { GuidedTourDock } from "../aiTeam/GuidedTourDock";
+import type { RightDockTabId } from "../aiTeam/RightDockHeaderBar";
 import { GroupChannels } from "../GroupChannels";
-import GroupFiles from "../GroupFiles";
 import {
   ApproveExecutionModal,
   CitationProvenanceDrawer,
@@ -20,8 +20,7 @@ import {
   NewTaskModal,
   RememberExperienceModal,
   RequirementModal,
-  RoleLibraryDrawer,
-  TaskRolesModal,
+  TeamAndTaskRolesModal,
   TeamManagementModal,
   TransferApproverModal,
 } from "../TeamAndRoleModals";
@@ -55,9 +54,13 @@ export function useWorkspaceDialogs({
 }) {
   const [mobileSidebarOpen, setMobileSidebarOpen] = useState(false);
   const [taskDrawer, setTaskDrawer] = useState<TaskDrawerKind>(null);
+  const [rightDockTab, setRightDockTab] =
+    useState<RightDockTabId>("deliverable");
+  const [workspaceTabOpen, setWorkspaceTabOpen] = useState(false);
+  const [taskFilePath, setTaskFilePath] = useState<string | null>(null);
+  const [taskFileSeq, setTaskFileSeq] = useState(0);
   const [teamsModalOpen, setTeamsModalOpen] = useState(false);
-  const [rolesDrawerOpen, setRolesDrawerOpen] = useState(false);
-  const [taskRolesModalOpen, setTaskRolesModalOpen] = useState(false);
+  const [aiRolesModalOpen, setAiRolesModalOpen] = useState(false);
   const [newTaskOpen, setNewTaskOpen] = useState(false);
   const [newTaskPrefill, setNewTaskPrefill] = useState<NewTaskPrefill | null>(
     null,
@@ -76,21 +79,14 @@ export function useWorkspaceDialogs({
     useState<RememberModalState | null>(null);
 
   useEffect(() => {
-    if (!rolesDrawerOpen && !newTaskOpen && !taskRolesModalOpen) return;
+    if (!aiRolesModalOpen && !newTaskOpen) return;
     void aiTeamApi
       .roles(activeTeamId)
       .then(onRolesLoaded)
       .catch(() => {
         // ignore
       });
-  }, [
-    rolesDrawerOpen,
-    newTaskOpen,
-    taskRolesModalOpen,
-    botsCount,
-    activeTeamId,
-    onRolesLoaded,
-  ]);
+  }, [aiRolesModalOpen, newTaskOpen, botsCount, activeTeamId, onRolesLoaded]);
 
   const openBlankNewTask = useCallback(() => {
     setNewTaskPrefill(null);
@@ -133,6 +129,23 @@ export function useWorkspaceDialogs({
     setMobileSidebarOpen(false);
   }, []);
 
+  const openTaskFile = useCallback((path?: string | null) => {
+    setTaskFilePath(path?.trim() || null);
+    setTaskFileSeq((n) => n + 1);
+    setWorkspaceTabOpen(true);
+    setRightDockTab("workspace");
+  }, []);
+
+  const closeWorkspaceTab = useCallback(() => {
+    setWorkspaceTabOpen(false);
+    setRightDockTab("deliverable");
+    setTaskFilePath(null);
+  }, []);
+
+  const closeTaskDrawer = useCallback(() => {
+    setTaskDrawer(null);
+  }, []);
+
   const closeApproveModal = useCallback(() => {
     setApproveModalOpen(false);
   }, []);
@@ -149,8 +162,7 @@ export function useWorkspaceDialogs({
     mobileSidebarOpen ||
       taskDrawer ||
       teamsModalOpen ||
-      rolesDrawerOpen ||
-      taskRolesModalOpen ||
+      aiRolesModalOpen ||
       newTaskOpen ||
       citeDrawerMsgPk !== null ||
       citePickerOpen ||
@@ -168,12 +180,18 @@ export function useWorkspaceDialogs({
     closeMobileSidebar,
     taskDrawer,
     setTaskDrawer,
+    rightDockTab,
+    setRightDockTab,
+    workspaceTabOpen,
+    taskFilePath,
+    taskFileSeq,
+    openTaskFile,
+    closeWorkspaceTab,
+    closeTaskDrawer,
     teamsModalOpen,
     setTeamsModalOpen,
-    rolesDrawerOpen,
-    setRolesDrawerOpen,
-    taskRolesModalOpen,
-    setTaskRolesModalOpen,
+    aiRolesModalOpen,
+    setAiRolesModalOpen,
     newTaskOpen,
     setNewTaskOpen,
     newTaskPrefill,
@@ -264,12 +282,6 @@ export function WorkspaceModalsHost({
 
   return (
     <>
-      {dialogs.taskDrawer === "files" && activeGroup && (
-        <GroupFiles
-          id={activeGroup.group_id}
-          onClose={() => dialogs.setTaskDrawer(null)}
-        />
-      )}
       {dialogs.taskDrawer === "channels" && activeGroup && (
         <Drawer
           open
@@ -297,12 +309,27 @@ export function WorkspaceModalsHost({
         toast={toast}
       />
 
-      <RoleLibraryDrawer
-        open={dialogs.rolesDrawerOpen}
-        onClose={() => dialogs.setRolesDrawerOpen(false)}
+      <TeamAndTaskRolesModal
+        open={dialogs.aiRolesModalOpen}
+        onClose={() => dialogs.setAiRolesModalOpen(false)}
         roles={bundle?.available_roles ?? EMPTY_LIST}
         activeTeamId={effectiveTeamId}
         hasRunningTask={taskCtx.hasRunningTask}
+        taskContext={
+          activeNav === "tasks" && taskSubView === "detail" && activeGroup
+            ? {
+                taskId: activeGroup.group_id,
+                taskName: activeGroup.name ?? "",
+                stage: activeGroup.pipeline_stage,
+                currentRoles: deliverable.activeRoles,
+                canEditTaskRoles: taskCtx.canEditTaskRoles,
+                pausingTask: lifecycle.pausingTask,
+                resumingTask: lifecycle.resumingTask,
+                onPauseTask: lifecycle.handlePauseTask,
+                onSaveRoles: lifecycle.handleUpdateTaskRoles,
+              }
+            : null
+        }
         onCreateNativeBot={onCreateNativeBot}
         onCreateManagedBot={onCreateManagedBot}
         onChanged={() => {
@@ -310,20 +337,6 @@ export function WorkspaceModalsHost({
           onRefreshNativeWorkspace();
         }}
         toast={toast}
-      />
-
-      <TaskRolesModal
-        open={dialogs.taskRolesModalOpen && Boolean(activeGroup)}
-        taskName={activeGroup?.name ?? ""}
-        stage={activeGroup?.pipeline_stage}
-        currentRoles={deliverable.activeRoles}
-        availableRoles={bundle?.available_roles ?? EMPTY_LIST}
-        pausingTask={lifecycle.pausingTask}
-        resumingTask={lifecycle.resumingTask}
-        onPauseTask={lifecycle.handlePauseTask}
-        onSaveRoles={lifecycle.handleUpdateTaskRoles}
-        onOpenRoleLibrary={() => dialogs.setRolesDrawerOpen(true)}
-        onClose={() => dialogs.setTaskRolesModalOpen(false)}
       />
 
       <NewTaskModal

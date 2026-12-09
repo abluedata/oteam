@@ -3,8 +3,10 @@ import {
   aiTeamApi,
   type AiTeamAvailableRole,
   type AiTeamPipelineRole,
+  type AiTeamRoleEngineSpec,
   type AiTeamUser,
 } from "../../../api/modules/octopBot";
+import type { CodeSourceSelection } from "../aiTeam/CodeSourcePicker";
 
 export interface ToastAction {
   label: string;
@@ -77,10 +79,10 @@ export interface SelectableTaskRole {
 }
 
 export function roleSlotLabel(idx: number, total: number): string {
-  if (total <= 1) return "执行起草";
-  if (idx === 0) return "规划拆解";
-  if (total >= 3 && idx === total - 1) return "核对把关";
-  return "执行起草";
+  if (total <= 1) return "执行";
+  if (idx === 0) return "规划";
+  if (total >= 3 && idx === total - 1) return "检查";
+  return "执行";
 }
 
 export function fileExt(name: string): string {
@@ -246,16 +248,36 @@ export function resolveDefaultNewTaskRoleIds(
     : availableRoles.slice(0, 3).map((r) => r.agent_id);
 }
 
+export interface TaskRoleMeta {
+  name: string;
+  description?: string;
+  managed_runner?: string;
+  team_engine?: AiTeamRoleEngineSpec;
+  task_engine?: AiTeamRoleEngineSpec;
+}
+
 export function buildTaskRoleMap(
   currentRoles: AiTeamPipelineRole[],
   availableRoles: AiTeamAvailableRole[],
-): Map<string, { name: string; description?: string }> {
-  const map = new Map<string, { name: string; description?: string }>();
+): Map<string, TaskRoleMeta> {
+  const map = new Map<string, TaskRoleMeta>();
   for (const r of currentRoles) {
-    map.set(r.agent_id, { name: r.name });
+    map.set(r.agent_id, {
+      name: r.name,
+      managed_runner: r.managed_runner,
+      team_engine: r.team_engine,
+      task_engine: r.task_engine,
+    });
   }
   for (const r of availableRoles) {
-    map.set(r.agent_id, { name: r.name, description: r.description });
+    const prev = map.get(r.agent_id);
+    map.set(r.agent_id, {
+      name: r.name,
+      description: r.description,
+      managed_runner: r.managed_runner || prev?.managed_runner,
+      team_engine: r.team_engine ?? prev?.team_engine,
+      task_engine: prev?.task_engine,
+    });
   }
   return map;
 }
@@ -328,4 +350,120 @@ export function resolveTaskInputDocName(
     0,
     200,
   );
+}
+
+export interface NewTaskDraft {
+  promptText: string;
+  customTitle: string;
+  attachFiles: TaskUploadedDoc[];
+  codeSelection: CodeSourceSelection | null;
+}
+
+const NEW_TASK_DRAFT_STORAGE_PREFIX = "octop.ai_team.new_task_draft.v1:";
+
+function newTaskDraftStorageKey(
+  userId?: number,
+  teamId?: string | null,
+): string {
+  return (
+    NEW_TASK_DRAFT_STORAGE_PREFIX + JSON.stringify([userId ?? 0, teamId ?? ""])
+  );
+}
+
+export function hasNewTaskDraftContent(draft: NewTaskDraft): boolean {
+  return Boolean(
+    draft.promptText ||
+      draft.customTitle ||
+      draft.attachFiles.length > 0 ||
+      draft.codeSelection,
+  );
+}
+
+function isValidUploadedDoc(item: unknown): item is TaskUploadedDoc {
+  if (!item || typeof item !== "object") return false;
+  const doc = item as Record<string, unknown>;
+  return (
+    typeof doc.id === "string" &&
+    typeof doc.name === "string" &&
+    typeof doc.content === "string"
+  );
+}
+
+function isValidCodeSelection(item: unknown): item is CodeSourceSelection {
+  if (!item || typeof item !== "object") return false;
+  const sel = item as Record<string, unknown>;
+  return (
+    typeof sel.source_id === "string" &&
+    sel.source_id.length > 0 &&
+    typeof sel.branch === "string" &&
+    typeof sel.subdirectory === "string"
+  );
+}
+
+export function readNewTaskDraft(
+  userId?: number,
+  teamId?: string | null,
+): NewTaskDraft | null {
+  try {
+    const raw = sessionStorage.getItem(newTaskDraftStorageKey(userId, teamId));
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as Record<string, unknown>;
+    if (!parsed || typeof parsed !== "object") return null;
+    const draft: NewTaskDraft = {
+      promptText:
+        typeof parsed.promptText === "string" ? parsed.promptText : "",
+      customTitle:
+        typeof parsed.customTitle === "string" ? parsed.customTitle : "",
+      attachFiles: Array.isArray(parsed.attachFiles)
+        ? parsed.attachFiles.filter(isValidUploadedDoc)
+        : [],
+      codeSelection: isValidCodeSelection(parsed.codeSelection)
+        ? parsed.codeSelection
+        : null,
+    };
+    return hasNewTaskDraftContent(draft) ? draft : null;
+  } catch {
+    return null;
+  }
+}
+
+export function writeNewTaskDraft(
+  userId: number | undefined,
+  teamId: string | null | undefined,
+  draft: NewTaskDraft,
+): void {
+  const key = newTaskDraftStorageKey(userId, teamId);
+  try {
+    if (!hasNewTaskDraftContent(draft)) {
+      sessionStorage.removeItem(key);
+      return;
+    }
+    sessionStorage.setItem(key, JSON.stringify(draft));
+  } catch {
+    // QuotaExceededError (e.g. large parsed attachments): fall back to keeping text + codeSelection
+    try {
+      const lite: NewTaskDraft = {
+        promptText: draft.promptText,
+        customTitle: draft.customTitle,
+        attachFiles: [],
+        codeSelection: draft.codeSelection,
+      };
+      if (hasNewTaskDraftContent(lite)) {
+        sessionStorage.setItem(key, JSON.stringify(lite));
+      }
+    } catch {
+      // sessionStorage unavailable
+    }
+  }
+}
+
+export function clearNewTaskDraft(
+  userId?: number,
+  teamId?: string | null,
+): void {
+  try {
+    sessionStorage.removeItem(newTaskDraftStorageKey(userId, teamId));
+  } catch {
+    // sessionStorage unavailable
+  }
 }

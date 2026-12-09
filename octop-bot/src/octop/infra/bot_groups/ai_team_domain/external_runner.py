@@ -1,11 +1,10 @@
 """Run one AI Team pipeline stage directly through an unmodified local ACP external agent.
 
-Enforces stage-scoped permission boundaries:
-- ``planning`` / ``checking``: strictly read-only (cancels write/shell requests and
-  requests ``read-only`` / ``plan`` ACP session mode when supported).
+Enforces stage-scoped permission boundaries via ``external_stage_policy``:
+- ``planning`` / ``checking``: strictly read-only tool allowlist (rejects unknown,
+  mutating, or out-of-workspace tools regardless of ``set_session_mode`` support).
 - ``executing``: auto-approves workspace-scoped reads, writes, and verification
-  commands inside the isolated ``TaskWorkspace.work_dir``, while rejecting
-  dangerous path traversal outside the workspace.
+  commands inside the isolated ``TaskWorkspace.work_dir``.
 """
 
 from __future__ import annotations
@@ -13,15 +12,12 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import logging
-import os
-import re
-import shlex
 import threading
 import time
 from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any, Literal, cast
+from typing import Any, cast
 
 from octop.infra.agents.settings.acp_host import _kill_process
 from octop.infra.agents.settings.execution_engine import (
@@ -31,126 +27,22 @@ from octop.infra.agents.settings.execution_engine import (
     external_runner_config_for,
 )
 
+from .external_stage_policy import (
+    DENIED_FALLBACK_PROMPT,
+    EXECUTE_SESSION_MODE,
+    READONLY_SESSION_MODE,
+    READONLY_STAGE_NOTE,
+    StageKind,
+    apply_stage_session_options,
+    build_safe_stage_env,
+    describe_tool_call,
+    is_stage_tool_allowed,
+    pick_permission_option,
+)
+
 logger = logging.getLogger(__name__)
 
-StageKind = Literal["planning", "executing", "checking"]
-
 _STAGE_TIMEOUT_S = 600.0
-_READONLY_SESSION_MODE: dict[str, str] = {
-    "codex": "read-only",
-    "antigravity": "plan",
-}
-_EXECUTE_SESSION_MODE: dict[str, str] = {
-    "codex": "auto",
-    "antigravity": "auto",
-}
-_HARD_WRITE_KEYWORDS = (
-    "write",
-    "edit",
-    "delete",
-    "remove",
-    "apply_patch",
-    "create",
-    "replace",
-    "mkdir",
-    "move",
-    "rename",
-)
-_SHELL_KEYWORDS = (
-    "shell",
-    "terminal",
-    "exec",
-    "command",
-    "bash",
-    "powershell",
-)
-_READONLY_SHELL_CMDS = frozenset(
-    {
-        "ls",
-        "ll",
-        "dir",
-        "tree",
-        "pwd",
-        "find",
-        "fd",
-        "rg",
-        "grep",
-        "egrep",
-        "fgrep",
-        "ag",
-        "cat",
-        "head",
-        "tail",
-        "wc",
-        "stat",
-        "file",
-        "nl",
-        "cut",
-        "sort",
-        "uniq",
-        "tr",
-        "basename",
-        "dirname",
-        "realpath",
-        "which",
-        "echo",
-    }
-)
-_READONLY_GIT_SUBCMDS = frozenset(
-    {
-        "status",
-        "log",
-        "diff",
-        "show",
-        "branch",
-        "tag",
-        "rev-parse",
-        "ls-files",
-        "ls-tree",
-        "grep",
-        "blame",
-        "shortlog",
-        "describe",
-    }
-)
-_GIT_BRANCH_TAG_MUTATING_FLAGS = frozenset(
-    {
-        "-d",
-        "-D",
-        "-m",
-        "-M",
-        "-c",
-        "-C",
-        "-f",
-        "-u",
-        "--delete",
-        "--move",
-        "--copy",
-        "--force",
-        "--set-upstream-to",
-        "--unset-upstream",
-        "--edit-description",
-        "--annotate",
-        "-a",
-        "-s",
-        "--sign",
-    }
-)
-_FIND_MUTATING_FLAGS = frozenset(
-    {
-        "-delete",
-        "-exec",
-        "-execdir",
-        "-ok",
-        "-okdir",
-        "-fprint",
-        "-fprint0",
-        "-fprintf",
-        "-fls",
-    }
-)
-_FD_MUTATING_FLAGS = frozenset({"-x", "--exec", "-X", "--exec-batch"})
-_STDERR_DEVNULL_RE = re.compile(r"(?:^|\s)2>\s*(?:/dev/null|&1)(?=\s|$)")
 
 
 @dataclass(frozen=True)
@@ -171,278 +63,6 @@ def _extract_text(content: Any) -> str:
     if isinstance(content, dict) and content.get("type") == "text":
         return str(content.get("text") or "")
     return ""
-
-
-_READONLY_STAGE_NOTE = (
-    "【当前阶段权限】当前为只读规划/检查阶段，严禁写入/修改/删除文件或执行构建、安装、测试等变更命令；"
-    "允许在当前工作目录内使用只读文件读取和只读目录/搜索命令（如 ls、find、rg、grep、git status/log）快速定位关键代码。"
-    "请先高效查看目录结构再按需读取关键文件，避免盲目猜测不存在的文件路径，直接按要求格式输出结果。"
-)
-_DENIED_FALLBACK_PROMPT = (
-    "上述受限工具已被当前阶段权限策略拦截。请勿再调用写入、变更命令或越界工具，"
-    "直接按要求格式输出本阶段结果。"
-)
-
-
-def _opt_field(opt: Any, *keys: str) -> str:
-    for key in keys:
-        val = opt.get(key) if isinstance(opt, dict) else getattr(opt, key, None)
-        if val:
-            return str(val)
-    return ""
-
-
-def _pick_permission_option(options: Any, *, allow: bool) -> str | None:
-    if not isinstance(options, list):
-        return None
-    preferred_kinds = (
-        ("allow_always", "allow_once", "allow")
-        if allow
-        else ("reject_once", "reject_always", "reject", "deny")
-    )
-    name_tokens = (
-        ("allow", "approve", "yes", "允许", "同意")
-        if allow
-        else ("reject", "deny", "decline", "refuse", "拒绝", "不允许")
-    )
-    parsed = [
-        (
-            _opt_field(opt, "optionId", "option_id"),
-            _opt_field(opt, "kind").lower(),
-            _opt_field(opt, "name").lower(),
-        )
-        for opt in options
-    ]
-    for preferred in preferred_kinds:
-        for oid, kind, _ in parsed:
-            if oid and kind == preferred:
-                return oid
-    for oid, _, name in parsed:
-        if oid and any(tok in name for tok in name_tokens):
-            return oid
-    return None
-
-
-def _is_outside_workspace(title: str, raw_input: Any, workspace: Path) -> bool:
-    """Reject obvious path traversal, destructive commands, or remote pushes."""
-    text = f"{title} {raw_input or ''}".lower()
-    if any(bad in text for bad in ("rm -rf /", "format c:", "del /s /q c:\\", "git push")):
-        return True
-    if isinstance(raw_input, dict):
-        ws_root = workspace.resolve()
-        for key in ("path", "file_path", "target", "cwd", "directory"):
-            val = raw_input.get(key)
-            if isinstance(val, str) and val.strip():
-                candidate = Path(val.strip())
-                resolved = (
-                    candidate.resolve()
-                    if candidate.is_absolute()
-                    else (ws_root / candidate).resolve()
-                )
-                try:
-                    resolved.relative_to(ws_root)
-                except ValueError:
-                    return True
-    return False
-
-
-def _extract_shell_command(raw_input: Any) -> str:
-    if isinstance(raw_input, str):
-        return raw_input.strip()
-    if isinstance(raw_input, dict):
-        for key in ("command", "CommandLine", "cmd", "script", "input"):
-            val = raw_input.get(key)
-            if isinstance(val, str) and val.strip():
-                return val.strip()
-        args = raw_input.get("args")
-        if isinstance(args, list) and args and all(isinstance(a, str) for a in args):
-            return shlex.join(args)
-    return ""
-
-
-def _path_token_escapes_workspace(token: str, ws_root: Path) -> bool:
-    cleaned = token.strip()
-    if not cleaned or cleaned == "/dev/null":
-        return False
-    if cleaned.startswith("~"):
-        return True
-    if cleaned.startswith("-"):
-        if "=" in cleaned:
-            _, rhs = cleaned.split("=", 1)
-            return _path_token_escapes_workspace(rhs, ws_root)
-        return False
-    # Reject explicit parent directory traversal components
-    normalized = cleaned.replace("\\", "/")
-    if ".." in normalized.split("/"):
-        return True
-    if normalized.startswith("/") or (len(normalized) >= 2 and normalized[1] == ":"):
-        try:
-            resolved = Path(cleaned).resolve()
-            resolved.relative_to(ws_root)
-        except (OSError, ValueError):
-            return True
-    return False
-
-
-def _is_readonly_git_segment(tokens: list[str], ws_root: Path) -> bool:
-    idx = 1
-    while idx < len(tokens):
-        tok = tokens[idx]
-        if tok in {"--no-pager", "-P", "--literal-pathspecs"}:
-            idx += 1
-            continue
-        if tok == "-C":
-            if idx + 1 >= len(tokens) or _path_token_escapes_workspace(tokens[idx + 1], ws_root):
-                return False
-            idx += 2
-            continue
-        if tok.startswith("-"):
-            # Reject config/worktree/git-dir overrides or unknown global flags
-            return False
-        break
-    if idx >= len(tokens):
-        return False
-    subcmd = tokens[idx].lower()
-    if subcmd not in _READONLY_GIT_SUBCMDS:
-        return False
-    rest = tokens[idx + 1 :]
-    if any(arg == "--output" or arg.startswith("--output=") for arg in rest):
-        return False
-    if subcmd in {"branch", "tag"}:
-        # Allow listing flags only; reject create/delete/rename operations
-        for arg in rest:
-            if subcmd == "branch" and arg in {"-a", "--all", "-r", "--remotes", "-v", "-vv", "--list", "--show-current", "--merged", "--no-merged"}:
-                continue
-            if subcmd == "tag" and arg in {"-l", "--list", "-n", "--contains", "--points-at"}:
-                continue
-            if arg in _GIT_BRANCH_TAG_MUTATING_FLAGS or not arg.startswith("-"):
-                return False
-    return True
-
-
-def _is_readonly_shell_command(raw_input: Any, workspace: Path) -> bool:
-    """Allow strictly read-only inspection commands scoped inside *workspace*."""
-    cmd = _extract_shell_command(raw_input)
-    if not cmd or len(cmd) > 2000:
-        return False
-    if "\n" in cmd or "\r" in cmd or "`" in cmd or "$(" in cmd or "<(" in cmd or ">(" in cmd:
-        return False
-    cleaned = _STDERR_DEVNULL_RE.sub(" ", cmd).strip()
-    if not cleaned:
-        return False
-
-    try:
-        lexer = shlex.shlex(cleaned, posix=True, punctuation_chars=";&|<>")
-        lexer.whitespace_split = True
-        tokens = list(lexer)
-    except ValueError:
-        return False
-    if not tokens:
-        return False
-
-    ws_root = workspace.resolve()
-    segments: list[list[str]] = []
-    curr: list[str] = []
-    for tok in tokens:
-        if tok in {"|", "&&", "||", ";"}:
-            if not curr:
-                return False
-            segments.append(curr)
-            curr = []
-            continue
-        if tok in {">", ">>", "<", "<<", "<>", ">|", "&", "&>", "&>>"} or tok.startswith((">", "<")):
-            # Any unquoted redirection or backgrounding is forbidden
-            return False
-        curr.append(tok)
-    if not curr:
-        return False
-    segments.append(curr)
-
-    for seg in segments:
-        exe = Path(seg[0]).name.lower()
-        args = seg[1:]
-        if any(_path_token_escapes_workspace(arg, ws_root) for arg in args):
-            return False
-        if exe == "git":
-            if not _is_readonly_git_segment(seg, ws_root):
-                return False
-            continue
-        if exe == "sed":
-            if any(
-                arg == "-i" or arg.startswith(("-i", "--in-place", "-f", "--file"))
-                for arg in args
-            ):
-                return False
-            if "-n" not in args:
-                return False
-            continue
-        if exe not in _READONLY_SHELL_CMDS:
-            return False
-        if exe == "find" and any(
-            arg in _FIND_MUTATING_FLAGS or arg.startswith(("-exec", "-ok", "-fprint"))
-            for arg in args
-        ):
-            return False
-        if exe == "fd" and any(arg in _FD_MUTATING_FLAGS for arg in args):
-            return False
-    return True
-
-
-def is_stage_tool_allowed(
-    stage: StageKind,
-    title: str,
-    kind: str,
-    raw_input: Any,
-    workspace: Path,
-) -> tuple[bool, str]:
-    """Enforce read-only plan/check vs workspace-scoped execute permission policy."""
-    if _is_outside_workspace(title, raw_input, workspace):
-        return False, "outside_workspace"
-    if stage in {"planning", "checking"}:
-        combined = f"{kind} {title}".lower()
-        if any(kw in combined for kw in _HARD_WRITE_KEYWORDS):
-            return False, "readonly_stage"
-        if any(kw in combined for kw in _SHELL_KEYWORDS):
-            if _is_readonly_shell_command(raw_input, workspace):
-                return True, "ok"
-            return False, "readonly_stage"
-        return True, "ok"
-    return True, "ok"
-
-
-def _describe_tool_call(update: Any) -> str:
-    """Build a concise human-readable label for a tool call progress event."""
-    title = str(getattr(update, "title", None) or getattr(update, "kind", None) or "tool").strip()
-    raw_input = getattr(update, "raw_input", None) or getattr(update, "rawInput", None)
-    detail = ""
-    if isinstance(raw_input, dict):
-        for key in ("Path", "path", "file_path", "target"):
-            val = raw_input.get(key)
-            if isinstance(val, str) and val.strip():
-                p = val.strip().strip('"').replace("\\", "/")
-                parts = [seg for seg in p.split("/") if seg]
-                detail = "/".join(parts[-2:]) if len(parts) >= 2 else (parts[0] if parts else p)
-                break
-        if not detail:
-            cmd = _extract_shell_command(raw_input)
-            if cmd:
-                detail = cmd.replace("\n", " ").strip()[:80]
-        if not detail:
-            for key in ("pattern", "query", "Role", "TypeName"):
-                val = raw_input.get(key)
-                if isinstance(val, str) and val.strip():
-                    detail = val.strip().strip('"')[:60]
-                    break
-    if not detail:
-        locs = getattr(update, "locations", None)
-        if isinstance(locs, list) and locs:
-            loc_path = str(getattr(locs[0], "path", None) or "").strip().replace("\\", "/")
-            if loc_path:
-                parts = [seg for seg in loc_path.split("/") if seg]
-                detail = "/".join(parts[-2:]) if len(parts) >= 2 else loc_path
-    if detail and detail.lower() not in title.lower():
-        return f"{title}: {detail}"[:160]
-    return title[:160]
 
 
 class _TeamStageAcpClient:
@@ -490,7 +110,7 @@ class _TeamStageAcpClient:
                     {"stage": self._stage, "title": title[:160]},
                 )
 
-        option_id = _pick_permission_option(options, allow=allowed)
+        option_id = pick_permission_option(options, allow=allowed)
         if option_id:
             return RequestPermissionResponse(
                 outcome=AllowedOutcome(outcome="selected", option_id=option_id)
@@ -549,7 +169,7 @@ class _TeamStageAcpClient:
         if type_name in {"ToolCallStart", "ToolCallProgress"} or hasattr(update, "tool_call_id"):
             self.tool_events += 1
             status = str(getattr(update, "status", None) or "running")
-            title = _describe_tool_call(update)
+            title = describe_tool_call(update)
             event_name = "tool_finished" if status in {"completed", "failed"} else "tool_progress"
             if self._on_event is not None:
                 self._on_event(
@@ -622,7 +242,7 @@ def _friendly_external_error(runner: str, code: str, *, detail: str = "") -> str
         "external_auth_required": f"{label} 尚未在本机完成登录，请先在「模型配置 → 本地 → 外部智能体」查看登录指引并完成登录。",
         "external_quota_limited": f"{label} 当前账号额度受限或触发限流，请稍后重试或切换常规模型。",
         "external_network_error": f"{label} 网络连接异常或响应超时，请稍后重试。",
-        "external_model_unavailable": f"{label} 未获取到可用模型，请检查网络或代理连接，或在「模型配置 → 本地 → 外部智能体」指定模型后重试。",
+        "external_model_unavailable": f"{label} 未获取到可用模型，请检查网络或代理连接，或在角色引擎设置中更换模型后重试。",
         "external_policy_blocked": "当前多人服务器环境未开放全局外部智能体接管，请联系管理员确认后开启。",
     }
     base = mapping.get(
@@ -643,6 +263,7 @@ async def run_external_agent_stage(
     prompt: str,
     model: str = "",
     thought_level: str = "",
+    strict_options: bool = False,
     on_delta: Callable[[str], None] | None = None,
     on_event: Callable[[str, dict[str, Any]], None] | None = None,
     cancel_event: threading.Event | None = None,
@@ -670,7 +291,6 @@ async def run_external_agent_stage(
     from acp import PROTOCOL_VERSION, spawn_agent_process
     from acp.schema import ClientCapabilities, Implementation, TextContentBlock
 
-    from octop.infra.agents.acp.runtime_options import apply_acp_session_options
     from octop.infra.agents.settings.antigravity_launch import (
         antigravity_isolated_dirs,
         apply_antigravity_launch_env,
@@ -683,9 +303,7 @@ async def run_external_agent_stage(
         on_delta=on_delta,
         on_event=on_event,
     )
-    proc_env = dict(os.environ)
-    proc_env.update(cfg.env)
-    proc_env.setdefault("PYTHONUTF8", "1")
+    proc_env = build_safe_stage_env(cfg.env)
     process_cwd = str(cwd)
     if runner == "antigravity" or is_antigravity_command(cfg.command, cfg.args):
         _, empty_cwd = antigravity_isolated_dirs()
@@ -706,7 +324,19 @@ async def run_external_agent_stage(
     session_id = ""
     try:
         if on_event is not None:
-            on_event("engine_started", {"runner": runner, "stage": stage, "cwd": str(cwd)})
+            label = external_agent_label(runner)
+            engine_label = f"{label} ({model})" if model else label
+            on_event(
+                "engine_started",
+                {
+                    "runner": runner,
+                    "engine_kind": "external",
+                    "engine_label": engine_label,
+                    "model": model,
+                    "stage": stage,
+                    "cwd": str(cwd),
+                },
+            )
         async with asyncio.timeout(timeout_s):
             async with spawn_agent_process(
                 cast(Any, client),
@@ -736,23 +366,42 @@ async def run_external_agent_stage(
                     session = await conn.new_session(cwd=str(cwd))
                     session_id = str(getattr(session, "session_id", "") or "")
                     if model or thought_level:
-                        await apply_acp_session_options(
+                        opt_err = await apply_stage_session_options(
                             conn,
                             session_id,
+                            runner=runner,
                             model=model,
                             thought_level=thought_level,
                             session=session,
+                            strict=strict_options,
                         )
+                        if opt_err is not None:
+                            return ExternalStageResult(
+                                text=None,
+                                ok=False,
+                                error_code="external_model_unavailable",
+                                error_message=_friendly_external_error(
+                                    runner, "external_model_unavailable", detail=opt_err
+                                ),
+                                session_id=session_id,
+                            )
                     readonly = stage in {"planning", "checking"}
                     mode_id = (
-                        _READONLY_SESSION_MODE.get(runner)
+                        READONLY_SESSION_MODE.get(runner)
                         if readonly
-                        else _EXECUTE_SESSION_MODE.get(runner)
+                        else EXECUTE_SESSION_MODE.get(runner)
                     )
                     if mode_id and hasattr(conn, "set_session_mode"):
-                        with contextlib.suppress(Exception):
+                        try:
                             await conn.set_session_mode(session_id=session_id, mode_id=mode_id)
-                    effective_prompt = f"{_READONLY_STAGE_NOTE}\n\n{prompt}" if readonly else prompt
+                        except Exception as exc:
+                            logger.debug(
+                                "ACP set_session_mode(%s) unsupported/failed on %s (client guard remains active): %s",
+                                mode_id,
+                                runner,
+                                exc,
+                            )
+                    effective_prompt = f"{READONLY_STAGE_NOTE}\n\n{prompt}" if readonly else prompt
                     await conn.prompt(
                         session_id=session_id,
                         prompt=[TextContentBlock(type="text", text=effective_prompt)],
@@ -760,7 +409,7 @@ async def run_external_agent_stage(
                     if not client.text.strip() and client.denied_reasons and not _is_cancelled():
                         await conn.prompt(
                             session_id=session_id,
-                            prompt=[TextContentBlock(type="text", text=_DENIED_FALLBACK_PROMPT)],
+                            prompt=[TextContentBlock(type="text", text=DENIED_FALLBACK_PROMPT)],
                         )
                 finally:
                     if pid_box and getattr(process, "returncode", None) is None:
@@ -854,4 +503,9 @@ async def run_external_agent_stage(
             remove_hook()
 
 
-__all__ = ["ExternalStageResult", "StageKind", "run_external_agent_stage"]
+__all__ = [
+    "ExternalStageResult",
+    "StageKind",
+    "is_stage_tool_allowed",
+    "run_external_agent_stage",
+]

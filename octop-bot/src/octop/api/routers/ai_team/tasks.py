@@ -4,12 +4,14 @@ from __future__ import annotations
 
 import asyncio
 import json
+import mimetypes
 from collections.abc import AsyncIterator
 from typing import Annotated, Any
 
 from fastapi import APIRouter, Depends, File, Query, Request, UploadFile
-from fastapi.responses import StreamingResponse
+from fastapi.responses import Response, StreamingResponse
 
+from octop.api.common.content_disposition import content_disposition
 from octop.api.common.upload_limit import read_upload_capped
 from octop.api.deps import get_server, require_permission
 from octop.api.routers.ai_team.deps import (
@@ -31,8 +33,10 @@ from octop.infra.bot_groups.ai_team_domain import (
     get_task_detail,
     get_workspace_bundle,
     has_task_access,
+    list_task_files,
     list_team_tasks,
     pause_task_pipeline_async,
+    read_task_file,
     resume_paused_task_async,
     retry_failed_task_async,
     task_event_hub,
@@ -123,14 +127,31 @@ async def task_events(
         get_task_detail, server.services.db, user.id, group_id, team_id=team_id
     )
 
+    def _build_snapshot(detail_payload: dict[str, Any]) -> dict[str, Any]:
+        stage_val = detail_payload["group"]["pipeline_stage"]
+        snap_payload: dict[str, Any] = {
+            "type": "snapshot",
+            "group_id": group_id,
+            "pipeline_stage": stage_val,
+            "current_version": detail_payload["group"]["current_version"],
+        }
+        if stage_val in ("planning", "executing", "checking"):
+            live = task_event_hub.get_draft_snapshot(group_id)
+            if live and live.get("text"):
+                snap_payload["draft_text"] = str(live["text"])
+                snap_payload["draft_role_name"] = str(live.get("role_name") or "")
+                snap_payload["draft_stage"] = str(live.get("stage") or stage_val)
+                snap_payload["draft_complete"] = bool(live.get("complete"))
+            act = task_event_hub.get_activity_snapshot(group_id)
+            if act:
+                snap_payload["live_activity"] = act
+                if act.get("request_id"):
+                    snap_payload["request_id"] = str(act["request_id"])
+        return snap_payload
+
     async def _stream() -> AsyncIterator[str]:
         if once:
-            snap = {
-                "type": "snapshot",
-                "group_id": group_id,
-                "pipeline_stage": initial["group"]["pipeline_stage"],
-                "current_version": initial["group"]["current_version"],
-            }
+            snap = _build_snapshot(initial)
             yield f"event: snapshot\ndata: {json.dumps(snap, ensure_ascii=False)}\n\n"
             return
         async with task_event_hub.subscribe(group_id) as queue:
@@ -140,12 +161,7 @@ async def task_events(
                 )
             except OctopError:
                 return
-            snap = {
-                "type": "snapshot",
-                "group_id": group_id,
-                "pipeline_stage": fresh["group"]["pipeline_stage"],
-                "current_version": fresh["group"]["current_version"],
-            }
+            snap = _build_snapshot(fresh)
             yield f"event: snapshot\ndata: {json.dumps(snap, ensure_ascii=False)}\n\n"
             while True:
                 if await request.is_disconnected():
@@ -229,6 +245,7 @@ async def create_task(
         approver_user_id=body.approver_user_id,
         team_id=body.team_id,
         member_agent_ids=body.member_agent_ids,
+        role_engines=body.role_engines,
         code_source_id=body.code_source_id,
         code_branch=body.code_branch,
         code_subdirectory=body.code_subdirectory,
@@ -255,6 +272,7 @@ def patch_task_settings(
         name=body.name,
         project_id=body.project_id,
         member_agent_ids=body.member_agent_ids,
+        role_engines=body.role_engines,
     )
 
 
@@ -349,6 +367,70 @@ def remove_task(
     )
 
 
+@router.get(
+    "/tasks/{group_id}/files",
+    summary="List files inside an AI Team task workspace and deliverables",
+    operation_id="ai_team_list_task_files",
+)
+async def task_files(
+    group_id: str,
+    path: str = Query(default="."),
+    team_id: str | None = Query(default=None),
+    user: User = Depends(require_permission("octop_bot")),
+    server: Any = Depends(get_server),
+) -> dict[str, Any]:
+    octop_home = getattr(getattr(server, "paths", None), "root", None)
+    return await asyncio.to_thread(
+        list_task_files,
+        server.services.db,
+        user.id,
+        group_id,
+        path=path,
+        team_id=team_id,
+        octop_home=octop_home,
+    )
+
+
+@router.get(
+    "/tasks/{group_id}/file",
+    summary="Preview or download a file inside an AI Team task workspace",
+    operation_id="ai_team_read_task_file",
+    response_class=Response,
+    responses={200: {"content": {"application/octet-stream": {}}}},
+)
+async def task_file(
+    group_id: str,
+    path: str = Query(...),
+    inline: bool = Query(default=True),
+    team_id: str | None = Query(default=None),
+    user: User = Depends(require_permission("octop_bot")),
+    server: Any = Depends(get_server),
+) -> Response:
+    octop_home = getattr(getattr(server, "paths", None), "root", None)
+    name, data, _rel = await asyncio.to_thread(
+        read_task_file,
+        server.services.db,
+        user.id,
+        group_id,
+        path=path,
+        team_id=team_id,
+        octop_home=octop_home,
+    )
+    media_type = (
+        (mimetypes.guess_type(name)[0] or "application/octet-stream")
+        if inline
+        else "application/octet-stream"
+    )
+    headers = {
+        "Content-Disposition": "inline" if inline else content_disposition(name),
+        "X-Content-Type-Options": "nosniff",
+    }
+    if inline:
+        headers["Content-Security-Policy"] = "sandbox"
+        headers["Cache-Control"] = "private, max-age=60"
+    return Response(content=data, media_type=media_type, headers=headers)
+
+
 @router.post(
     "/tasks/{group_id}/execution/start-now",
     summary="Skip post-approval countdown and start execution immediately",
@@ -419,4 +501,6 @@ __all__ = [
     "stop_task_execution",
     "task_detail",
     "task_events",
+    "task_file",
+    "task_files",
 ]

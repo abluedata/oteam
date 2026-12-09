@@ -1,8 +1,13 @@
 import type { RefObject } from "react";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
+import { Alert, Button } from "antd";
 import Markdown from "../../../../components/Markdown/LazyMarkdown";
 import styles from "../index.module.less";
-import { isolateHtmlPreview } from "./htmlPreviewDoc";
+import {
+  describeHtmlEntryNotice,
+  inspectHtmlPreview,
+  isolateHtmlPreview,
+} from "./htmlPreviewDoc";
 
 /**
  * Rich preview kinds — documents that benefit from rendered view.
@@ -57,14 +62,16 @@ function MarkdownPreview({ content }: { content: string }) {
   const liveRef = useRef<HTMLDivElement | null>(null);
   const freezeHtmlRef = useRef("");
   const heightRef = useRef(0);
+  const widthRef = useRef(0);
   const [frozenHtml, setFrozenHtml] = useState<string | null>(null);
   const resizing = useDockResizing(wrapRef);
 
   useEffect(() => {
     if (resizing) {
       const live = liveRef.current;
-      if (live && !frozenHtml) {
+      if (live && frozenHtml === null) {
         heightRef.current = live.offsetHeight;
+        widthRef.current = live.offsetWidth;
         freezeHtmlRef.current = live.innerHTML;
         setFrozenHtml(freezeHtmlRef.current);
       }
@@ -80,27 +87,121 @@ function MarkdownPreview({ content }: { content: string }) {
       ref={wrapRef}
       className={styles.markdownPreviewHost}
       style={
-        frozenHtml
+        frozenHtml !== null
           ? {
               minHeight: heightRef.current || undefined,
+              height: heightRef.current || undefined,
               overflow: "hidden",
               position: "relative",
             }
           : { position: "relative" }
       }
     >
-      {frozenHtml ? (
+      {frozenHtml !== null && (
         <div
           className={styles.markdownPreview}
-          style={{ pointerEvents: "none" }}
+          style={{
+            pointerEvents: "none",
+            width: widthRef.current || undefined,
+          }}
           dangerouslySetInnerHTML={{ __html: frozenHtml }}
           aria-hidden
         />
-      ) : (
-        <div ref={liveRef}>
-          <Markdown content={content} className={styles.markdownPreview} />
-        </div>
       )}
+      <div
+        ref={liveRef}
+        style={frozenHtml !== null ? { display: "none" } : undefined}
+      >
+        <Markdown content={content} className={styles.markdownPreview} />
+      </div>
+    </div>
+  );
+}
+
+function HtmlSandboxPreview({
+  content,
+  onNavigateLink,
+  onSwitchToSource,
+}: {
+  content: string;
+  onNavigateLink?: (href: string) => void;
+  onSwitchToSource?: () => void;
+}) {
+  const iframeRef = useRef<HTMLIFrameElement | null>(null);
+  const navRef = useRef(onNavigateLink);
+  navRef.current = onNavigateLink;
+
+  useEffect(() => {
+    const onMessage = (event: MessageEvent) => {
+      const win = iframeRef.current?.contentWindow;
+      if (!win || event.source !== win) return;
+      const data = event.data as Record<string, unknown> | null;
+      if (!data || typeof data !== "object") return;
+      if (data.__IFRAME_READY__ === true) {
+        try {
+          win.postMessage({ __ALLOW_IFRAME__: true }, "*");
+        } catch {
+          // ignore sandbox postMessage errors
+        }
+        return;
+      }
+      if (
+        data.__OCTOP_PREVIEW_NAV__ === true &&
+        typeof data.href === "string" &&
+        data.href.trim()
+      ) {
+        navRef.current?.(data.href.trim());
+      }
+    };
+    window.addEventListener("message", onMessage);
+    return () => window.removeEventListener("message", onMessage);
+  }, []);
+
+  const inspection = useMemo(() => inspectHtmlPreview(content), [content]);
+  const srcDoc = useMemo(() => isolateHtmlPreview(content), [content]);
+
+  // Render in a sandboxed iframe with an opaque origin (no
+  // ``allow-same-origin``) so the previewed markup cannot reach our
+  // cookies, JWT, or parent DOM. Scripts run in that isolated origin only.
+  const frame = (
+    <iframe
+      ref={iframeRef}
+      title="HTML preview"
+      className={styles.htmlFrame}
+      srcDoc={srcDoc}
+      sandbox="allow-scripts allow-popups allow-forms"
+    />
+  );
+
+  if (!inspection.autoSourceMode) {
+    return frame;
+  }
+
+  return (
+    <div
+      style={{
+        display: "flex",
+        flexDirection: "column",
+        flex: 1,
+        minHeight: 0,
+        width: "100%",
+        height: "100%",
+      }}
+    >
+      <Alert
+        type="info"
+        showIcon
+        banner
+        message={describeHtmlEntryNotice(inspection, true)}
+        action={
+          onSwitchToSource ? (
+            <Button size="small" type="link" onClick={onSwitchToSource}>
+              查看源码
+            </Button>
+          ) : undefined
+        }
+      />
+      {frame}
     </div>
   );
 }
@@ -108,23 +209,23 @@ function MarkdownPreview({ content }: { content: string }) {
 export default function FilePreview({
   kind,
   content,
+  onNavigateLink,
+  onSwitchToSource,
 }: {
   kind: PreviewKind;
   content: string;
+  onNavigateLink?: (href: string) => void;
+  onSwitchToSource?: () => void;
 }) {
   switch (kind) {
     case "markdown":
       return <MarkdownPreview content={content} />;
     case "html":
-      // Render in a sandboxed iframe with an opaque origin (no
-      // ``allow-same-origin``) so the previewed markup cannot reach our
-      // cookies, JWT, or parent DOM. Scripts run in that isolated origin only.
       return (
-        <iframe
-          title="HTML preview"
-          className={styles.htmlFrame}
-          srcDoc={isolateHtmlPreview(content)}
-          sandbox="allow-scripts allow-popups allow-forms"
+        <HtmlSandboxPreview
+          content={content}
+          onNavigateLink={onNavigateLink}
+          onSwitchToSource={onSwitchToSource}
         />
       );
     default:

@@ -26,10 +26,9 @@ export {
   type TeamManagementModalProps,
 } from "./modals/TeamManagementModal";
 export {
-  RoleLibraryDrawer,
-  TaskRolesModal,
-  type RoleLibraryDrawerProps,
-  type TaskRolesModalProps,
+  TeamAndTaskRolesModal,
+  type TaskRoleAssignmentContext,
+  type TeamAndTaskRolesModalProps,
 } from "./modals/RoleAndAssignmentModals";
 export {
   NewTaskComposerSection,

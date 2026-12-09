@@ -1,9 +1,16 @@
-import { request, requestRawResponse, requestUpload } from "../../request";
+import {
+  request,
+  requestBlob,
+  requestRawResponse,
+  requestUpload,
+} from "../../request";
 import type {
   AiTeamExecutionState,
   AiTeamOverview,
+  AiTeamRoleEngineSpec,
   AiTeamTaskDetail,
   AiTeamTaskEvent,
+  AiTeamTaskFilesResponse,
   AiTeamTasksListResponse,
 } from "./aiTeamTypes";
 
@@ -41,6 +48,57 @@ export const aiTeamTasksApi = {
         encodeURIComponent(groupId) +
         (teamId ? "?team_id=" + encodeURIComponent(teamId) : ""),
     ),
+  listTaskFiles: (groupId: string, path = ".", teamId?: string | null) => {
+    const qs = new URLSearchParams();
+    if (path && path !== ".") qs.set("path", path);
+    if (teamId) qs.set("team_id", teamId);
+    const suffix = qs.toString() ? "?" + qs.toString() : "";
+    return request<AiTeamTaskFilesResponse>(
+      root +
+        "/ai-team/tasks/" +
+        encodeURIComponent(groupId) +
+        "/files" +
+        suffix,
+    );
+  },
+  taskFileUrl: (
+    groupId: string,
+    path: string,
+    inline = true,
+    teamId?: string | null,
+  ) => {
+    const qs = new URLSearchParams({
+      path,
+      inline: inline ? "true" : "false",
+    });
+    if (teamId) qs.set("team_id", teamId);
+    return (
+      root +
+      "/ai-team/tasks/" +
+      encodeURIComponent(groupId) +
+      "/file?" +
+      qs.toString()
+    );
+  },
+  downloadTaskFile: (
+    groupId: string,
+    path: string,
+    inline = false,
+    teamId?: string | null,
+  ) => {
+    const qs = new URLSearchParams({
+      path,
+      inline: inline ? "true" : "false",
+    });
+    if (teamId) qs.set("team_id", teamId);
+    return requestBlob(
+      root +
+        "/ai-team/tasks/" +
+        encodeURIComponent(groupId) +
+        "/file?" +
+        qs.toString(),
+    );
+  },
   subscribeTaskEvents: (
     groupId: string,
     handlers: {
@@ -126,6 +184,7 @@ export const aiTeamTasksApi = {
     approver_user_id?: number | null;
     team_id?: string | null;
     member_agent_ids?: string[] | null;
+    role_engines?: Record<string, AiTeamRoleEngineSpec> | null;
     code_source_id?: string | null;
     code_branch?: string;
     code_subdirectory?: string;
@@ -144,6 +203,7 @@ export const aiTeamTasksApi = {
       project_id?: string;
       goal?: string;
       member_agent_ids?: string[] | null;
+      role_engines?: Record<string, AiTeamRoleEngineSpec> | null;
     },
   ) =>
     request<AiTeamOverview>(

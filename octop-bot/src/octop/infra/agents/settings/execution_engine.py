@@ -259,6 +259,36 @@ def external_agent_policy_allowed(settings_repo: Any, user_repo: Any) -> bool:
     return is_multi_user_external_agents_allowed(settings_repo)
 
 
+def external_agent_policy_allowed_strict(settings_repo: Any, user_repo: Any) -> bool:
+    """Fail-closed variant for Team Task execution: requires valid user_repo unless explicit single-user mode."""
+    if os.environ.get("OCTOP_DESKTOP_MODE", "").strip().lower() in {"1", "true", "yes"}:
+        return True
+    if os.environ.get("OCTOP_CLIENT_MODE", "").strip().lower() == "bot":
+        return True
+    if is_multi_user_external_agents_allowed(settings_repo):
+        return True
+    if user_repo is None:
+        return False
+    try:
+        if hasattr(user_repo, "list"):
+            rows = user_repo.list(include_disabled=False)
+        elif hasattr(user_repo, "list_all"):
+            rows = user_repo.list_all()
+        else:
+            return False
+    except Exception:
+        return False
+    enabled_users = [
+        row
+        for row in rows
+        if not getattr(row, "disabled", False)
+        and getattr(row, "enabled", True) is not False
+        and getattr(row, "is_active", True) is not False
+        and getattr(row, "deleted_at", None) is None
+    ]
+    return len(enabled_users) <= 1
+
+
 def active_external_runner(settings_repo: Any, user_repo: Any = None) -> str | None:
     """Return the active external runner id when enabled and permitted by host policy."""
     engine = get_execution_engine(settings_repo)
@@ -388,6 +418,7 @@ __all__ = [
     "external_agent_label",
     "external_agent_login_steps",
     "external_agent_policy_allowed",
+    "external_agent_policy_allowed_strict",
     "external_runner_config_for",
     "get_cached_probe",
     "get_execution_engine",

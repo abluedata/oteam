@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import json
-import re
 from typing import Any, Literal
 
 from octop.infra.db.pool import DatabasePool
@@ -20,6 +19,7 @@ from .common import (
     _person_name,
     _task_row,
 )
+from .conflict_detector import detect_opinion_conflict as detect_opinion_conflict
 from .events import task_event_hub
 from .isolation import (
     _assert_group_team_access,
@@ -28,41 +28,9 @@ from .isolation import (
     _job_title,
     same_team_user_ids,
 )
-from .pipeline import (
-    _EXEC_STAGES,
-    _launch_pipeline,
-    _prepare_pipeline,
-    _updated_task_detail,
-)
+from .pipeline import _EXEC_STAGES, _launch_pipeline, _prepare_pipeline, _updated_task_detail
+from .pipeline_launch import assert_group_unchanged_after_preflight, preflight_task_group_async
 from .threads import _insert_requirement
-
-_CONFLICT_PATTERNS = (
-    (
-        "积分是否允许为负",
-        r"严禁负|不能为负|不记负|禁止负|禁止记录负|冻结[^。\n]*抵扣",
-        r"直接记负|允许记负|负积分|先兑后扣",
-    ),
-    (
-        "优惠券与双倍积分是否叠加",
-        r"不可叠加|不享双倍(?:积分)?|按单倍|禁止叠加|不叠加|不能叠加",
-        r"叠加|双倍积分",
-    ),
-    ("接口一致性与阻塞策略", r"必须同步阻塞|实时强一致", r"异步队列|最终一致"),
-)
-
-
-def _member_title(conn: Any, user_id: int, team_id: str | None) -> str:
-    row = conn.execute(
-        """
-        SELECT u.username, u.role, m.role_title FROM users u
-        LEFT JOIN user_group_member m ON m.user_id = u.id AND m.user_group_id = ?
-        WHERE u.id = ?
-        """,
-        (team_id, user_id),
-    ).fetchone()
-    return (
-        str(row["role_title"] or _job_title(str(row["username"]), str(row["role"]))) if row else ""
-    )
 
 
 def _put_collaborator(
@@ -205,60 +173,6 @@ def set_task_approver(
     return result
 
 
-def _stance(text: str, negative: str, positive: str) -> tuple[bool, str] | None:
-    no = re.search(negative, text)
-    if no is not None:
-        return False, str(no[0])
-    yes = re.search(positive, text)
-    return (True, str(yes[0])) if yes is not None else None
-
-
-def detect_opinion_conflict(
-    conn: Any,
-    g_row: Any,
-    latest_ver_content: str,
-    caller_user_id: int,
-    caller_name: str,
-    comment: str,
-) -> dict[str, Any] | None:
-    collaborators = conn.execute(
-        "SELECT user_id, last_comment FROM task_collaborators "
-        "WHERE group_id = ? AND user_id <> ? AND last_comment <> '' ORDER BY updated_at DESC, user_id",
-        (g_row["group_id"], caller_user_id),
-    ).fetchall()
-    for topic, negative, positive in _CONFLICT_PATTERNS:
-        incoming = _stance(comment, negative, positive)
-        if incoming is None:
-            continue
-        candidates = [(int(row["user_id"]), str(row["last_comment"])) for row in collaborators]
-        candidates.append((int(g_row["approver_user_id"]), latest_ver_content))
-        for other_id, prior in candidates:
-            existing = _stance(prior, negative, positive)
-            if existing is None or existing[0] == incoming[0]:
-                continue
-            return {
-                "id": new_ulid(),
-                "topic": topic,
-                "sides": [
-                    {
-                        "user_id": other_id,
-                        "user_name": _person_name(conn, other_id),
-                        "role_title": _member_title(conn, other_id, g_row["user_group_id"]),
-                        "stance": existing[1],
-                    },
-                    {
-                        "user_id": caller_user_id,
-                        "user_name": caller_name,
-                        "role_title": _member_title(conn, caller_user_id, g_row["user_group_id"]),
-                        "stance": comment,
-                    },
-                ],
-                "ai_suggestion": "请根据已确认的项目要求和影响范围统一口径，再生成修订版。",
-                "options": [f"保留当前方案：{existing[1]}", f"采用新意见：{incoming[1]}"],
-            }
-    return None
-
-
 def _human_message(conn: Any, group_id: str, user_id: int, slot: str, text: str) -> None:
     _insert_group_message(
         conn,
@@ -279,9 +193,17 @@ async def resolve_task_conflict_async(
     runtime: Any | None = None,
     caller_user: Any | None = None,
 ) -> dict[str, Any]:
+    with db.connect() as conn:
+        snap = _task_row(conn, db, group_id)
+        _assert_group_team_access(db, caller_user_id, snap)
+        snap_conflict = _json_object(snap["conflict_json"])
+        if not snap_conflict or chosen_option not in snap_conflict.get("options", []):
+            raise AiTeamInputError("请选择当前意见冲突中的有效选项")
+    plan = await preflight_task_group_async(db, snap, runtime=runtime)
     with db.transaction() as conn:
         group = _task_row(conn, db, group_id, lock=True)
         _assert_group_team_access(db, caller_user_id, group)
+        assert_group_unchanged_after_preflight(db, snap, group, plan)
         conflict = _json_object(group["conflict_json"])
         if not conflict or chosen_option not in conflict["options"]:
             raise AiTeamInputError("请选择当前意见冲突中的有效选项")
@@ -303,6 +225,7 @@ async def resolve_task_conflict_async(
         runtime=runtime,
         caller_user=caller_user,
         note=note,
+        frozen_plan=plan,
     )
     return {**_updated_task_detail(db, group_id, caller_user_id, running=True), "conflict": None}
 
@@ -433,20 +356,41 @@ async def reply_human_request_async(
     answer = answer.strip()
     if not answer:
         raise AiTeamInputError("请填写确认回复")
+    with db.connect() as conn:
+        req_snap = conn.execute(
+            "SELECT * FROM task_human_requests WHERE request_id = ?", (request_id,)
+        ).fetchone()
+        if req_snap is None:
+            raise OctopError.localized(ErrorCode.NOT_FOUND)
+        if int(req_snap["target_user_id"]) != caller_user_id:
+            raise OctopError(ErrorCode.FORBIDDEN, "仅被咨询的成员可以回复")
+        if str(req_snap["status"]) != "pending":
+            raise AiTeamInputError("该问题已回复")
+        gid = str(req_snap["group_id"])
+        snap = _task_row(conn, db, gid)
+        _assert_group_team_access(db, caller_user_id, snap)
+        _assert_collaboration_open(snap)
+        want_rerun = bool(snap["current_version"] and not snap["conflict_json"])
+
+    plan = None
+    auto_rerun_error = ""
+    if want_rerun:
+        try:
+            plan = await preflight_task_group_async(db, snap, runtime=runtime)
+        except OctopError as exc:
+            auto_rerun_error = str(exc.message or exc)
+
     lease = None
     saved_req_id = None
     with db.transaction() as conn:
+        group = _task_row(conn, db, gid, lock=True)
+        team = _assert_group_team_access(db, caller_user_id, group)
+        _assert_collaboration_open(group)
         request = conn.execute(
             "SELECT * FROM task_human_requests WHERE request_id = ?", (request_id,)
         ).fetchone()
         if request is None:
             raise OctopError.localized(ErrorCode.NOT_FOUND)
-        if int(request["target_user_id"]) != caller_user_id:
-            raise OctopError(ErrorCode.FORBIDDEN, "仅被咨询的成员可以回复")
-        gid = str(request["group_id"])
-        group = _task_row(conn, db, gid, lock=True)
-        team = _assert_group_team_access(db, caller_user_id, group)
-        _assert_collaboration_open(group)
         updated = conn.execute(
             "UPDATE task_human_requests SET status = 'answered', answer = ?, answered_at = ? "
             "WHERE request_id = ? AND status = 'pending'",
@@ -455,8 +399,6 @@ async def reply_human_request_async(
         if not updated.rowcount:
             raise AiTeamInputError("该问题已回复")
         note = f"同事确认：{request['question']}\n答复：{answer}"
-        if group["current_version"] and not group["conflict_json"]:
-            lease = _prepare_pipeline(conn, db, group, note=note)
         if save_as_rule:
             requirement = _insert_requirement(
                 conn,
@@ -476,6 +418,12 @@ async def reply_human_request_async(
         if caller_user_id != group["approver_user_id"]:
             _put_collaborator(conn, gid, caller_user_id, status="confirmed", comment=answer)
         _human_message(conn, gid, caller_user_id, "human:request_reply", note)
+        if plan is not None and group["current_version"] and not group["conflict_json"]:
+            try:
+                assert_group_unchanged_after_preflight(db, snap, group, plan)
+                lease = _prepare_pipeline(conn, db, group, note=note)
+            except OctopError as exc:
+                auto_rerun_error = str(exc.message or exc)
     task_event_hub.publish(
         gid, "human_request_updated", {"request_id": request_id, "status": "answered"}
     )
@@ -488,11 +436,13 @@ async def reply_human_request_async(
             runtime=runtime,
             caller_user=caller_user,
             note=note,
+            frozen_plan=plan,
         )
     return {
         "request_id": request_id,
         "status": "answered",
         "saved_req_id": saved_req_id,
+        "auto_rerun_error": auto_rerun_error or None,
         **_updated_task_detail(
             db,
             gid,
@@ -557,11 +507,21 @@ async def sync_task_requirement_async(
     runtime: Any | None = None,
     caller_user: Any | None = None,
 ) -> dict[str, Any]:
+    with db.connect() as conn:
+        snap = _task_row(conn, db, group_id)
+        _task_requirement(db, conn, snap, caller_user_id, req_id)
+        if snap["conflict_json"]:
+            raise AiTeamInputError("请先解决任务中的意见冲突")
+        if not conn.execute(
+            "SELECT 1 FROM group_requirement_bindings WHERE group_id = ? AND req_id = ?",
+            (group_id, req_id),
+        ).fetchone():
+            raise AiTeamInputError("任务尚未关联该项目要求")
+    plan = await preflight_task_group_async(db, snap, runtime=runtime)
     with db.transaction() as conn:
         group = _task_row(conn, db, group_id, lock=True)
         req = _task_requirement(db, conn, group, caller_user_id, req_id)
-        if group["conflict_json"]:
-            raise AiTeamInputError("请先解决任务中的意见冲突")
+        assert_group_unchanged_after_preflight(db, snap, group, plan)
         changed = conn.execute(
             "UPDATE group_requirement_bindings SET stale_alerted = 0, bound_version = ? WHERE group_id = ? AND req_id = ?",
             (req["version"], group_id, req_id),
@@ -581,6 +541,7 @@ async def sync_task_requirement_async(
         runtime=runtime,
         caller_user=caller_user,
         note=note,
+        frozen_plan=plan,
     )
     return {**_updated_task_detail(db, group_id, caller_user_id, running=True), "req_id": req_id}
 

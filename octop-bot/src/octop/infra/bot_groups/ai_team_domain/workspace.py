@@ -12,16 +12,18 @@ from octop.infra.errors import ErrorCode, OctopError
 from .code_sources import format_task_code_source, list_code_sources
 from .collaboration import (
     _list_human_requests,
-    _member_title,
     list_human_requests,
     list_task_collaborators,
 )
 from .common import _hhmm, _json_object, _person_name, demo_mode_enabled
+from .conflict_detector import member_title as _member_title
 from .deliverables import build_execution_plan
+from .events import task_event_hub
 from .experiences import list_team_experiences
 from .isolation import (
     _assert_group_team_access,
     _parse_pipeline_roles,
+    _refresh_pipeline_roles,
     _team_scope,
     list_available_roles,
     list_demo_users,
@@ -386,6 +388,18 @@ def has_task_access(
     return not (team_id and resolved_team and resolved_team != team_id)
 
 
+def _live_draft_for(group: dict[str, Any] | None) -> dict[str, Any] | None:
+    if not group or group.get("pipeline_stage") not in ("planning", "executing", "checking"):
+        return None
+    return task_event_hub.get_draft_snapshot(str(group["group_id"]))
+
+
+def _live_activity_for(group: dict[str, Any] | None) -> dict[str, Any] | None:
+    if not group or group.get("pipeline_stage") not in ("planning", "executing", "checking"):
+        return None
+    return task_event_hub.get_activity_snapshot(str(group["group_id"]))
+
+
 def get_task_detail(
     db: DatabasePool,
     caller_user_id: int,
@@ -401,6 +415,14 @@ def get_task_detail(
         if team_id and resolved_team and resolved_team != team_id:
             raise OctopError.localized(ErrorCode.FORBIDDEN)
         group = _format_task_summary(conn, task, is_admin=_is_user_admin(conn, caller_user_id))
+        owner_uid = int(task["user_id"])
+        group["pipeline_roles"] = _refresh_pipeline_roles(
+            db,
+            owner_uid,
+            group["pipeline_roles"],
+            team_id=resolved_team,
+            exact_scope_owner_id=owner_uid,
+        )
         versions, messages, citations, stale_ids = _load_task_detail_parts(conn, group_id, group)
         requests = list_human_requests(conn, group_id)
     return {
@@ -409,6 +431,8 @@ def get_task_detail(
         "group_citations": citations,
         "stale_requirement_ids": stale_ids,
         "deliverable_versions": versions,
+        "live_draft": _live_draft_for(group),
+        "live_activity": _live_activity_for(group),
         "human_requests": requests,
         "team_experiences": list_team_experiences(
             db, caller_user_id=caller_user_id, team_id=team_id or resolved_team
@@ -549,6 +573,7 @@ def get_workspace_bundle(
         "group_citations": citations,
         "stale_requirement_ids": stale_ids,
         "deliverable_versions": versions,
+        "live_draft": _live_draft_for(selected),
         "project_requirements": list_team_requirements(
             db, caller_user_id, team_id=resolved_team_id
         ),

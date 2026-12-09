@@ -4,6 +4,7 @@ import {
   type AiTeamDeliverableVersion,
   type AiTeamOverview,
   type AiTeamPipelineRole,
+  type AiTeamRoleEngineSpec,
   type AiTeamTaskDetail,
   type AiTeamTaskSummary,
 } from "../../../api/modules/octopBot";
@@ -332,13 +333,17 @@ export function useTaskLifecycleActions(params: UseTaskLifecycleActionsParams) {
 
   const handleUpdateTaskRoles = async (
     memberAgentIds: string[],
-    options?: { resumeAfterSave?: boolean },
+    options?: {
+      resumeAfterSave?: boolean;
+      roleEngines?: Record<string, AiTeamRoleEngineSpec>;
+    },
   ) => {
     if (!activeGroup) return;
     const gid = activeGroup.group_id;
     try {
       const res = await aiTeamApi.updateTaskSettings(gid, {
         member_agent_ids: memberAgentIds,
+        role_engines: options?.roleEngines,
       });
       applyOverviewSnapshot(res);
       if (options?.resumeAfterSave) {

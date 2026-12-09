@@ -33,6 +33,7 @@ from .common import (
     seal_setting_secret,
 )
 from .isolation import _resolve_active_team_id, _team_scope
+from .task_workspace_sync import lease_still_valid
 
 CodeSourceType = Literal["git", "local_dir", "server_dir"]
 _VALID_SOURCE_TYPES = {"git", "local_dir", "server_dir"}
@@ -44,37 +45,16 @@ _MAX_SCAN_DEPTH = 4
 _MAX_CHILDREN_DEEP = 16
 _MAX_MANIFEST_CHARS = 3600
 _MANIFEST_NAMES = (
-    "README.md",
-    "pom.xml",
-    "build.gradle",
-    "build.gradle.kts",
-    "package.json",
-    "pyproject.toml",
-    "Cargo.toml",
-    "go.mod",
+    *("README.md", "pom.xml", "build.gradle", "build.gradle.kts"),
+    *("package.json", "pyproject.toml", "Cargo.toml", "go.mod"),
 )
 
 _SKIP_SCAN_DIRS = frozenset(
-    {
-        ".git",
-        ".hg",
-        ".svn",
-        "node_modules",
-        ".venv",
-        "venv",
-        "__pycache__",
-        ".mypy_cache",
-        ".pytest_cache",
-        ".ruff_cache",
-        "dist",
-        "build",
-        ".next",
-        ".nuxt",
-        "target",
-        "coverage",
-        ".idea",
-        ".vscode",
-    }
+    (
+        *(".git", ".hg", ".svn", "node_modules", ".venv", "venv", "__pycache__"),
+        *(".mypy_cache", ".pytest_cache", ".ruff_cache", "dist", "build"),
+        *(".next", ".nuxt", "target", "coverage", ".idea", ".vscode"),
+    )
 )
 
 _SCP_SSH_RE = re.compile(
@@ -879,19 +859,13 @@ def build_initial_code_context(
     }
 
 
-def format_task_code_source(
-    group_row: Any,
-    *,
-    is_admin: bool = False,
-) -> dict[str, Any] | None:
+def format_task_code_source(group_row: Any, *, is_admin: bool = False) -> dict[str, Any] | None:
     keys = set(group_row.keys()) if hasattr(group_row, "keys") else set()
     ctx = _json_object(group_row["code_context_json"]) if "code_context_json" in keys else {}
     sid = str(group_row["code_source_id"] or "") if "code_source_id" in keys else ""
-    has_code_ctx = bool(ctx.get("source_type") or ctx.get("location") or ctx.get("source_id"))
-    if not sid and not has_code_ctx:
+    if not sid and not (ctx.get("source_type") or ctx.get("location") or ctx.get("source_id")):
         return None
-    source_type = str(ctx.get("source_type") or "git")
-    location = str(ctx.get("location") or "")
+    source_type, location = str(ctx.get("source_type") or "git"), str(ctx.get("location") or "")
     branch = (
         str(group_row["code_branch"] or "")
         if "code_branch" in keys and group_row["code_branch"]
@@ -935,6 +909,7 @@ async def refresh_task_code_snapshot_async(
     *,
     octop_home: Path | None = None,
     configured_git: str | None = None,
+    lease: tuple[str, str] | None = None,
 ) -> dict[str, Any] | None:
     """Inspect linked codebase (local dir or shallow-cached Git repo) for AI prompt grounding."""
     with db.connect() as conn:
@@ -1083,9 +1058,11 @@ async def refresh_task_code_snapshot_async(
                 ][:5]
 
     with db.transaction() as conn:
+        if not lease_still_valid(conn, group_id, lease):
+            return updated
         conn.execute(
-            "UPDATE bot_groups SET code_context_json = ? WHERE group_id = ?",
-            (json.dumps(updated, ensure_ascii=False), group_id),
+            "UPDATE bot_groups SET code_context_json = ? WHERE group_id = ? AND COALESCE(code_source_id, '') = ?",
+            (json.dumps(updated, ensure_ascii=False), group_id, sid),
         )
     return updated
 

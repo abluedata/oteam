@@ -71,12 +71,15 @@ from .isolation import (
     list_my_teams,
     same_team_user_ids,
     update_preset_role,
+    update_role_engine,
 )
 from .llm import (
     LLMCallResult,
+    ResolvedApiEndpoint,
     call_llm_chat_async,
     call_llm_chat_detailed,
     get_llm_config,
+    resolve_strict_api_model,
     save_llm_config,
     test_llm_connection,
 )
@@ -92,6 +95,22 @@ from .pipeline import (
     resume_paused_task_async,
     retry_failed_task_async,
     update_task_settings,
+)
+from .pipeline_launch import (
+    FrozenPipelinePlan,
+    ResolvedRoleEngine,
+    preflight_roles_plan_async,
+    preflight_task_group_async,
+)
+from .role_engine_store import (
+    RoleEngineMode,
+    RoleEngineSpec,
+    load_scope_role_engines,
+    normalize_role_engine_spec,
+)
+from .task_files import (
+    list_task_files,
+    read_task_file,
 )
 from .threads import (
     build_readonly_context_prompt_block,
@@ -113,10 +132,15 @@ from .workspace import (
 
 __all__ = [
     "DEFAULT_PIPELINE_ROLES",
+    "FrozenPipelinePlan",
     "LLMCallResult",
     "LLM_CONFIG_KEY",
     "MAX_TASK_ATTACHMENT_CHARS",
     "AiTeamInputError",
+    "ResolvedApiEndpoint",
+    "ResolvedRoleEngine",
+    "RoleEngineMode",
+    "RoleEngineSpec",
     "TaskEventHub",
     "acquire_task_lease",
     "acquire_task_lease_in_conn",
@@ -161,17 +185,23 @@ __all__ = [
     "list_code_sources",
     "list_demo_users",
     "list_my_teams",
+    "list_task_files",
     "list_team_experiences",
     "list_team_public_threads",
     "list_team_requirements",
     "list_team_tasks",
+    "load_scope_role_engines",
     "manage_requirement_ref",
     "manage_task_collaborator",
+    "normalize_role_engine_spec",
     "pause_task_pipeline_async",
     "post_task_message_async",
+    "preflight_roles_plan_async",
+    "preflight_task_group_async",
     "probe_code_source_async",
     "promote_my_ai_rule",
     "publish_experience",
+    "read_task_file",
     "recover_ai_team_turn",
     "refresh_task_code_snapshot_async",
     "refresh_task_lease",
@@ -179,6 +209,7 @@ __all__ = [
     "release_task_lease",
     "reply_human_request_async",
     "reset_demo_data",
+    "resolve_strict_api_model",
     "resolve_task_conflict_async",
     "resume_paused_task_async",
     "retry_failed_task_async",
@@ -194,6 +225,7 @@ __all__ = [
     "update_code_source",
     "update_or_revoke_requirement",
     "update_preset_role",
+    "update_role_engine",
     "update_task_settings",
     "update_team_member_duties",
 ]

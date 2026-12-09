@@ -23,6 +23,7 @@ export function useWorkspaceSplitLayout({
   mobile,
   toast,
 }: UseWorkspaceSplitLayoutParams) {
+  const rootRef = useRef<HTMLDivElement>(null);
   const appWindowRef = useRef<HTMLDivElement>(null);
 
   const [rightCollapsed, setRightCollapsed] = useState<boolean>(() => {
@@ -44,6 +45,9 @@ export function useWorkspaceSplitLayout({
       return null;
     }
   });
+  const pendingRightWidthRef = useRef<number | null>(null);
+  const rightWidthRef = useRef<number | null>(rightWidth);
+  rightWidthRef.current = rightWidth;
 
   const [resizing, setResizing] = useState(false);
   const [narrowViewport, setNarrowViewport] = useState(
@@ -93,8 +97,10 @@ export function useWorkspaceSplitLayout({
   useEffect(() => {
     if (!resizing) return;
     let rafId: number | null = null;
+    const cachedRect = appWindowRef.current?.getBoundingClientRect() ?? null;
+    pendingRightWidthRef.current = rightWidthRef.current;
     const onMove = (e: PointerEvent) => {
-      const rect = appWindowRef.current?.getBoundingClientRect();
+      const rect = cachedRect ?? appWindowRef.current?.getBoundingClientRect();
       if (!rect || window.innerWidth <= 920) return;
       const clientX = e.clientX;
       if (rafId !== null) window.cancelAnimationFrame(rafId);
@@ -104,21 +110,32 @@ export function useWorkspaceSplitLayout({
           340,
           Math.min(maxW, Math.round(rect.right - clientX)),
         );
-        setRightWidth(next);
+        pendingRightWidthRef.current = next;
+        if (rootRef.current) {
+          rootRef.current.style.setProperty("--right-w", `${next}px`);
+        } else {
+          setRightWidth(next);
+        }
       });
     };
     const onUp = () => {
       if (rafId !== null) window.cancelAnimationFrame(rafId);
+      const committed = pendingRightWidthRef.current;
+      pendingRightWidthRef.current = null;
       setResizing(false);
       setRightWidth((cur) => {
-        if (cur) {
+        const finalWidth = committed ?? cur;
+        if (finalWidth) {
           try {
-            localStorage.setItem(RIGHT_PANEL_STORAGE_KEYS.width, String(cur));
+            localStorage.setItem(
+              RIGHT_PANEL_STORAGE_KEYS.width,
+              String(finalWidth),
+            );
           } catch {
             // ignore
           }
         }
-        return cur;
+        return finalWidth;
       });
     };
     window.addEventListener("pointermove", onMove);
@@ -172,6 +189,7 @@ export function useWorkspaceSplitLayout({
       : undefined;
 
   return {
+    rootRef,
     appWindowRef,
     rightCollapsed,
     toggleRightCollapsed,

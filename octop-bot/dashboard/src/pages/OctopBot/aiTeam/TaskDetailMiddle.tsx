@@ -34,6 +34,7 @@ export interface TaskDetailMiddleProps {
   activeGroup: AiTeamTaskSummary | null;
   activeRoles: AiTeamPipelineRole[];
   curVer: AiTeamDeliverableVersion | null;
+  streamingDraft?: string;
   canChannels: boolean;
   canManageLlm: boolean;
   rightCollapsed: boolean;
@@ -59,6 +60,8 @@ export interface TaskDetailMiddleProps {
   onArchiveToggle: (archived: boolean) => Promise<void>;
   onDeleteTask: () => Promise<void>;
   onOpenTaskDrawer: (drawer: "files" | "channels") => void;
+  onFocusDeliverable?: () => void;
+  onOpenTaskFile?: (path?: string | null) => void;
   onInviteCollaborator: (userId: number) => Promise<void>;
   onRemoveCollaborator: (userId: number) => Promise<void>;
   onDetachRequirement: (reqId: string) => Promise<void>;
@@ -88,7 +91,6 @@ export interface TaskDetailMiddleProps {
   onSetPendingAttach: (next: { name: string; content: string } | null) => void;
   onSendMessage: (overrideText?: string) => void;
   onOpenNewTask?: () => void;
-  onOpenEditTaskRoles?: () => void;
   activeTeamId?: string | null;
   codeSources?: AiTeamCodeSource[];
   onCodeSourcesChanged?: (items: AiTeamCodeSource[]) => void;
@@ -104,6 +106,7 @@ export function TaskDetailMiddle({
   activeGroup,
   activeRoles,
   curVer,
+  streamingDraft = "",
   canChannels,
   canManageLlm,
   rightCollapsed,
@@ -129,6 +132,8 @@ export function TaskDetailMiddle({
   onArchiveToggle,
   onDeleteTask,
   onOpenTaskDrawer,
+  onFocusDeliverable,
+  onOpenTaskFile,
   onInviteCollaborator,
   onRemoveCollaborator,
   onDetachRequirement,
@@ -151,7 +156,6 @@ export function TaskDetailMiddle({
   onSetPendingAttach,
   onSendMessage,
   onOpenNewTask,
-  onOpenEditTaskRoles,
   activeTeamId,
   codeSources,
   onCodeSourcesChanged,
@@ -178,7 +182,6 @@ export function TaskDetailMiddle({
     requirements,
     staleReqIds,
     humanRequests,
-    hasEditTaskRolesHandler: Boolean(onOpenEditTaskRoles),
     hasBindCodeSourceHandler: Boolean(onBindCodeSource),
   });
 
@@ -233,7 +236,6 @@ export function TaskDetailMiddle({
         onEmergencyStopExec={onEmergencyStopExec}
         onRollbackExec={onRollbackExec}
         onOpenCiteDrawer={onOpenCiteDrawer}
-        onOpenEditTaskRoles={onOpenEditTaskRoles}
         activeTeamId={activeTeamId}
         codeSources={codeSources}
         onCodeSourcesChanged={onCodeSourcesChanged}
@@ -247,6 +249,7 @@ export function TaskDetailMiddle({
         currentUserDisplayName={currentUserDisplayName}
         activeGroup={activeGroup}
         curVer={curVer}
+        streamingDraft={streamingDraft}
         stage={derived.stage}
         isWorking={derived.isWorking}
         isQaBusy={derived.isQaBusy}
@@ -262,6 +265,8 @@ export function TaskDetailMiddle({
         qaStreaming={qaStreaming}
         onOpenNewTask={onOpenNewTask}
         onOpenCiteDrawer={onOpenCiteDrawer}
+        onFocusDeliverable={onFocusDeliverable}
+        onOpenTaskFile={onOpenTaskFile}
         onAdoptQaAsRevision={onAdoptQaAsRevision}
         onChangeComposerMode={onChangeComposerMode}
         onFocusComposer={() => composerInputRef.current?.focus()}

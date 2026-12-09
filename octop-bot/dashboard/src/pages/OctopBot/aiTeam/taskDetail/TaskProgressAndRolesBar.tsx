@@ -9,7 +9,6 @@ import {
   Pencil,
   Radio,
   Repeat,
-  SlidersHorizontal,
   Trash2,
 } from "lucide-react";
 import type {
@@ -23,6 +22,7 @@ import type {
 import type { ToastFn } from "../../TeamAndRoleModals";
 import type { CodeSourceSelection } from "../CodeSourcePicker";
 import { HumanAvatar } from "../TaskBoardView";
+import { resolveEffectiveRoleEngineSummary } from "../../modals/roleEngineHelpers";
 import { TaskCollaboratorStrip } from "./TaskCollaboratorStrip";
 import {
   deriveFinalPipeStepMeta,
@@ -66,7 +66,6 @@ export interface TaskProgressAndRolesBarProps {
   onEmergencyStopExec: () => Promise<void>;
   onRollbackExec: () => Promise<void>;
   onOpenCiteDrawer: (msgPk: number) => void;
-  onOpenEditTaskRoles?: () => void;
   activeTeamId?: string | null;
   codeSources?: AiTeamCodeSource[];
   onCodeSourcesChanged?: (items: AiTeamCodeSource[]) => void;
@@ -104,7 +103,6 @@ export function TaskProgressAndRolesBar({
   onEmergencyStopExec,
   onRollbackExec,
   onOpenCiteDrawer,
-  onOpenEditTaskRoles,
   activeTeamId,
   codeSources,
   onCodeSourcesChanged,
@@ -129,7 +127,6 @@ export function TaskProgressAndRolesBar({
     approverName,
     canManage,
     collabs,
-    canEditRoles,
     canEditCodeBinding,
     boundCodeValue,
     confirmedCnt,
@@ -381,6 +378,7 @@ export function TaskProgressAndRolesBar({
               activeGroup.current_version,
               isWorking,
             );
+            const effEngine = resolveEffectiveRoleEngineSummary(role, null);
             return (
               <span
                 key={role.agent_id}
@@ -398,7 +396,10 @@ export function TaskProgressAndRolesBar({
                   {isDone && !isActive && (
                     <span className={styles.pipeCheck}>✓</span>
                   )}
-                  <span>{role.name}</span>
+                  <span>
+                    {role.name}
+                    {effEngine.shortBadge ? ` (${effEngine.shortBadge})` : ""}
+                  </span>
                 </span>
                 <span className={styles.pipeArrow}>›</span>
               </span>
@@ -446,17 +447,6 @@ export function TaskProgressAndRolesBar({
               finalPipeStep.label
             )}
           </span>
-
-          {canEditRoles && (
-            <button
-              type="button"
-              className={styles.pipeEditBtn}
-              onClick={onOpenEditTaskRoles}
-            >
-              <SlidersHorizontal size={12} />
-              <span>调整分工</span>
-            </button>
-          )}
         </div>
       )}
 

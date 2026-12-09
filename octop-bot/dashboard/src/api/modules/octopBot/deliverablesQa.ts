@@ -116,6 +116,7 @@ export const aiTeamDeliverablesQaApi = {
       status: string;
       saved_req_id?: string | null;
       async_running?: boolean;
+      auto_rerun_error?: string | null;
     }>(
       root +
         "/ai-team/human-requests/" +

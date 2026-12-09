@@ -143,6 +143,7 @@ export default function AiTeamWorkspace({
     draftUserId: taskCtx.draftUserId,
     currentUserId: taskCtx.currentUserId,
     deliverableVersions: versions,
+    liveDraft: bundle?.live_draft ?? null,
     canManageLlm: permissions.canManageLlm,
     canTeamExp: permissions.canTeamExp,
     toast,
@@ -294,6 +295,7 @@ export default function AiTeamWorkspace({
   return (
     <MotionConfig reducedMotion="user">
       <div
+        ref={layout.rootRef}
         className={`${styles.root} ${layout.resizing ? styles.resizing : ""}`}
         style={layout.rootStyle}
       >
@@ -314,7 +316,7 @@ export default function AiTeamWorkspace({
           onOpenSearch={onOpenSearch}
           onOpenMobileSidebar={() => dialogs.setMobileSidebarOpen(true)}
           onOpenTeamsModal={() => dialogs.setTeamsModalOpen(true)}
-          onOpenRolesDrawer={() => dialogs.setRolesDrawerOpen(true)}
+          onOpenRolesDrawer={() => dialogs.setAiRolesModalOpen(true)}
           tourTotalSteps={tour.availableTourSteps.length}
           tourActive={tour.tourActive}
           safeTourIdx={tour.safeTourIdx}

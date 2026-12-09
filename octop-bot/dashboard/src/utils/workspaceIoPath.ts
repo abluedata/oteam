@@ -121,3 +121,28 @@ export function decodeFileUriHref(href: string): string | null {
   }
   return body || null;
 }
+
+export interface ParsedFileLineAnchor {
+  path: string;
+  startLine: number | null;
+  endLine: number | null;
+}
+
+const LINE_ANCHOR_SUFFIX_RE = /#L(\d+)(?:-L?(\d+))?$/i;
+
+/** Split optional ``#L10`` / ``#L10-L20`` anchor from a file path. */
+export function splitFileLineAnchor(raw: string): ParsedFileLineAnchor {
+  const trimmed = raw.trim();
+  const match = LINE_ANCHOR_SUFFIX_RE.exec(trimmed);
+  if (!match) {
+    return { path: trimmed, startLine: null, endLine: null };
+  }
+  const start = Number(match[1]);
+  const end = match[2] ? Number(match[2]) : start;
+  const cleanPath = trimmed.slice(0, match.index).trim();
+  if (!Number.isFinite(start) || start < 1) {
+    return { path: cleanPath, startLine: null, endLine: null };
+  }
+  const safeEnd = Number.isFinite(end) && end >= start ? end : start;
+  return { path: cleanPath, startLine: start, endLine: safeEnd };
+}

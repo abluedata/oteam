@@ -1,29 +1,48 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { Checkbox, Input, Modal, Select, Space, Tag } from "antd";
-import { ArrowDown, ArrowUp, ChevronRight } from "lucide-react";
+import { Modal, Select, Space } from "antd";
 import {
   aiTeamApi,
   type AiTeamAvailableRole,
   type AiTeamCodeSource,
+  type AiTeamRoleEngineSpec,
   type AiTeamUser,
 } from "../../../api/modules/octopBot";
 import type { CodeSourceSelection } from "../aiTeam/CodeSourcePicker";
 import { extractTaskTitle, STARTER_EXAMPLES } from "../aiTeamUtils";
 import styles from "../AiTeamWorkspace.module.less";
 import {
+  clearNewTaskDraft,
   formatCombinedAttachmentText,
+  hasNewTaskDraftContent,
   MAX_TASK_ATTACH_COUNT,
   MAX_TASK_INPUT_CHARS,
   movePipelineRoleId,
   parseUploadedTaskFile,
+  readNewTaskDraft,
   resolveDefaultNewTaskRoleIds,
   resolveTaskInputDocName,
   togglePipelineRoleId,
+  writeNewTaskDraft,
+  type NewTaskDraft,
   type TaskUploadedDoc,
   type ToastFn,
 } from "./modalHelpers";
 import { NewTaskComposerSection } from "./NewTaskComposerSection";
+import { useExecutionEngineCatalog } from "./RoleEngineFields";
+import { buildTaskRoleEnginesMap } from "./roleEngineHelpers";
+import { NewTaskAdvancedRolesSection } from "./TaskRolesAssignmentSection";
+
+const EMPTY_NEW_TASK_DRAFT: NewTaskDraft = {
+  promptText: "",
+  customTitle: "",
+  attachFiles: [],
+  codeSelection: null,
+};
+
+function hasNewTaskPrefill(prefill?: NewTaskModalPrefill | null): boolean {
+  return Boolean(prefill?.goal || prefill?.input_content || prefill?.name);
+}
 
 export interface NewTaskModalPrefill {
   name?: string;
@@ -69,6 +88,10 @@ export function NewTaskModal({
     "ai-executor",
     "ai-checker",
   ]);
+  const [taskRoleEngines, setTaskRoleEngines] = useState<
+    Record<string, AiTeamRoleEngineSpec>
+  >({});
+  const engineCatalog = useExecutionEngineCatalog(open);
   const [codeSelection, setCodeSelection] =
     useState<CodeSourceSelection | null>(null);
   const [codeHintDismissed, setCodeHintDismissed] = useState(false);
@@ -76,32 +99,155 @@ export function NewTaskModal({
   const [advancedOpen, setAdvancedOpen] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const draftEpochRef = useRef(0);
+  const wasOpenRef = useRef(false);
+  const prevPrefillRef = useRef<NewTaskModalPrefill | null | undefined>(
+    undefined,
+  );
+  const rolesCustomizedRef = useRef(false);
+  const dirtyDraftRef = useRef(false);
+  const draftStateRef = useRef<NewTaskDraft>(EMPTY_NEW_TASK_DRAFT);
+  const openedScopeRef = useRef<{ userId?: number; teamId?: string | null }>({
+    userId: currentUserId,
+    teamId: activeTeamId,
+  });
+  const latestMetaRef = useRef({
+    currentUserId,
+    activeTeamId,
+    users,
+    availableRoles,
+  });
+  latestMetaRef.current = {
+    currentUserId,
+    activeTeamId,
+    users,
+    availableRoles,
+  };
   const uploadingFiles = uploadingCount > 0;
 
+  const commitDraft = (next: NewTaskDraft) => {
+    draftStateRef.current = next;
+    dirtyDraftRef.current = true;
+    writeNewTaskDraft(
+      latestMetaRef.current.currentUserId,
+      latestMetaRef.current.activeTeamId,
+      next,
+    );
+  };
+
+  const updatePromptText = (next: string) => {
+    setPromptText(next);
+    commitDraft({ ...draftStateRef.current, promptText: next });
+  };
+
+  const updateCustomTitle = (next: string) => {
+    setCustomTitle(next);
+    commitDraft({ ...draftStateRef.current, customTitle: next });
+  };
+
+  const updateCodeSelection = (next: CodeSourceSelection | null) => {
+    setCodeSelection(next);
+    commitDraft({ ...draftStateRef.current, codeSelection: next });
+  };
+
+  const removeAttachFile = (id: string) => {
+    const nextFiles = draftStateRef.current.attachFiles.filter(
+      (item) => item.id !== id,
+    );
+    setAttachFiles(nextFiles);
+    commitDraft({ ...draftStateRef.current, attachFiles: nextFiles });
+  };
+
   useEffect(() => {
-    draftEpochRef.current += 1;
+    const justOpened = open && !wasOpenRef.current;
+    const prefillChangedWhileOpen =
+      open &&
+      wasOpenRef.current &&
+      prefill !== prevPrefillRef.current &&
+      hasNewTaskPrefill(prefill);
+    wasOpenRef.current = open;
+    prevPrefillRef.current = prefill;
+
     if (!open) {
+      draftEpochRef.current += 1;
       setUploadingCount(0);
       return;
     }
-    setPromptText(prefill?.goal || prefill?.input_content || "");
-    setCustomTitle(prefill?.name || "");
-    setAttachFiles([]);
+
+    if (!justOpened && !prefillChangedWhileOpen) {
+      return;
+    }
+
+    const {
+      currentUserId: latestUserId,
+      activeTeamId: latestTeamId,
+      users: latestUsers,
+      availableRoles: latestRoles,
+    } = latestMetaRef.current;
+
+    draftEpochRef.current += 1;
+    rolesCustomizedRef.current = false;
+    openedScopeRef.current = { userId: latestUserId, teamId: latestTeamId };
     setUploadingCount(0);
-    setApproverId(currentUserId || users[0]?.id || 0);
-    setCodeSelection(null);
     setCodeHintDismissed(false);
     setCodePickerOpenSignal(0);
-    setAdvancedOpen(false);
+
+    const usePrefill = hasNewTaskPrefill(prefill);
+    const nextDraft: NewTaskDraft = usePrefill
+      ? {
+          promptText: prefill?.goal || prefill?.input_content || "",
+          customTitle: prefill?.name || "",
+          attachFiles: [],
+          codeSelection: null,
+        }
+      : readNewTaskDraft(latestUserId, latestTeamId) ?? EMPTY_NEW_TASK_DRAFT;
+
+    draftStateRef.current = nextDraft;
+    dirtyDraftRef.current = !usePrefill && hasNewTaskDraftContent(nextDraft);
+    setPromptText(nextDraft.promptText);
+    setCustomTitle(nextDraft.customTitle);
+    setAttachFiles(nextDraft.attachFiles);
+    setCodeSelection(nextDraft.codeSelection);
+    setAdvancedOpen(Boolean(nextDraft.customTitle));
+    setApproverId(latestUserId || latestUsers[0]?.id || 0);
+    setSelectedRoleIds(resolveDefaultNewTaskRoleIds(latestRoles));
+    setTaskRoleEngines({});
+  }, [open, prefill]);
+
+  useEffect(() => {
+    if (!open || !dirtyDraftRef.current) return;
+    writeNewTaskDraft(currentUserId, activeTeamId, draftStateRef.current);
+  }, [open, currentUserId, activeTeamId]);
+
+  useEffect(() => {
+    if (!open) return;
+    setApproverId((prev) => {
+      if (prev && (users.length === 0 || users.some((u) => u.id === prev))) {
+        return prev;
+      }
+      return currentUserId || users[0]?.id || 0;
+    });
+  }, [open, currentUserId, users]);
+
+  useEffect(() => {
+    if (!open || rolesCustomizedRef.current || availableRoles.length === 0) {
+      return;
+    }
     setSelectedRoleIds(resolveDefaultNewTaskRoleIds(availableRoles));
-  }, [open, prefill, currentUserId, users, availableRoles]);
+  }, [open, availableRoles]);
 
   const toggleRole = (aid: string) => {
+    rolesCustomizedRef.current = true;
     setSelectedRoleIds((prev) => togglePipelineRoleId(prev, aid, 0));
   };
 
   const moveRole = (idx: number, delta: -1 | 1) => {
+    rolesCustomizedRef.current = true;
     setSelectedRoleIds((prev) => movePipelineRoleId(prev, idx, delta));
+  };
+
+  const changeTaskRoleEngine = (aid: string, spec: AiTeamRoleEngineSpec) => {
+    rolesCustomizedRef.current = true;
+    setTaskRoleEngines((prev) => ({ ...prev, [aid]: spec }));
   };
 
   const combinedAttachmentText = useMemo(
@@ -166,7 +312,9 @@ export function NewTaskModal({
         }
       }
       if (draftEpochRef.current === epoch && parsedDocs.length > 0) {
-        setAttachFiles((prev) => [...prev, ...parsedDocs]);
+        const nextFiles = [...draftStateRef.current.attachFiles, ...parsedDocs];
+        setAttachFiles(nextFiles);
+        commitDraft({ ...draftStateRef.current, attachFiles: nextFiles });
       }
     } finally {
       if (draftEpochRef.current === epoch) {
@@ -209,6 +357,11 @@ export function NewTaskModal({
       customTitle.trim() || extractTaskTitle(raw, attachFiles[0]?.name);
     setSubmitting(true);
     try {
+      const roleEngines = buildTaskRoleEnginesMap(
+        selectedRoleIds,
+        taskRoleEngines,
+        false,
+      );
       const res = await aiTeamApi.createTask({
         name: title,
         goal: raw,
@@ -218,10 +371,22 @@ export function NewTaskModal({
         team_id: activeTeamId || undefined,
         member_agent_ids:
           selectedRoleIds.length > 0 ? selectedRoleIds : undefined,
+        role_engines: roleEngines,
         code_source_id: codeSelection?.source_id || undefined,
         code_branch: codeSelection?.branch || undefined,
         code_subdirectory: codeSelection?.subdirectory || undefined,
       });
+      clearNewTaskDraft(currentUserId, activeTeamId);
+      clearNewTaskDraft(
+        openedScopeRef.current.userId,
+        openedScopeRef.current.teamId,
+      );
+      draftStateRef.current = EMPTY_NEW_TASK_DRAFT;
+      dirtyDraftRef.current = false;
+      setPromptText("");
+      setCustomTitle("");
+      setAttachFiles([]);
+      setCodeSelection(null);
       toast(`已交给 AI 团队处理「${title}」`, "success");
       onCreated(res);
       onClose();
@@ -237,6 +402,7 @@ export function NewTaskModal({
   return (
     <Modal
       open={open}
+      maskClosable={false}
       onCancel={onClose}
       onOk={() => void handleSubmit()}
       okButtonProps={{ disabled: uploadingFiles || overCharLimit }}
@@ -255,18 +421,16 @@ export function NewTaskModal({
           open={open}
           activeTeamId={activeTeamId}
           promptText={promptText}
-          onPromptTextChange={setPromptText}
+          onPromptTextChange={updatePromptText}
           attachFiles={attachFiles}
-          onRemoveAttachFile={(id) =>
-            setAttachFiles((prev) => prev.filter((item) => item.id !== id))
-          }
+          onRemoveAttachFile={removeAttachFile}
           onIngestFiles={(files) => void ingestFiles(files)}
           combinedCharCount={combinedAttachmentText.length}
           overCharLimit={overCharLimit}
           uploadingFiles={uploadingFiles}
           submitting={submitting}
           codeSelection={codeSelection}
-          onCodeSelectionChange={setCodeSelection}
+          onCodeSelectionChange={updateCodeSelection}
           codeSources={codeSources}
           onCodeSourcesChanged={onCodeSourcesChanged}
           codeHintDismissed={codeHintDismissed}
@@ -313,7 +477,7 @@ export function NewTaskModal({
                 key={ex.id}
                 type="button"
                 className={styles.miniBtn}
-                onClick={() => setPromptText(ex.prompt)}
+                onClick={() => updatePromptText(ex.prompt)}
               >
                 {ex.title}
               </button>
@@ -321,122 +485,20 @@ export function NewTaskModal({
           </div>
         </div>
 
-        <div
-          style={{
-            borderRadius: 10,
-            border: "1px solid var(--fn-border-primary, #e5e7eb)",
-            background: "var(--fn-bg-secondary, #f7f8fa)",
-            overflow: "hidden",
-          }}
-        >
-          <button
-            type="button"
-            aria-expanded={advancedOpen}
-            onClick={() => setAdvancedOpen((v) => !v)}
-            style={{
-              width: "100%",
-              padding: "8px 12px",
-              border: "none",
-              background: "transparent",
-              display: "flex",
-              alignItems: "center",
-              justifyContent: "space-between",
-              fontSize: 12,
-              fontWeight: 600,
-              color: "var(--fn-text-secondary, #4b5563)",
-              cursor: "pointer",
-            }}
-          >
-            <span
-              style={{ display: "inline-flex", alignItems: "center", gap: 6 }}
-            >
-              <ChevronRight
-                size={13}
-                style={{
-                  transform: advancedOpen ? "rotate(90deg)" : "rotate(0deg)",
-                  transition: "transform 180ms ease",
-                }}
-              />
-              可选设置（自定义任务标题 / 调整 AI 成员顺序）
-            </span>
-            <span style={{ color: "var(--fn-color-brand, #4f46e5)" }}>
-              {advancedOpen ? "收起" : "展开"}
-            </span>
-          </button>
-
-          {advancedOpen && (
-            <div
-              style={{
-                padding: "10px 12px 12px",
-                borderTop: "1px solid var(--fn-border-secondary, #f3f4f6)",
-                display: "flex",
-                flexDirection: "column",
-                gap: 10,
-              }}
-            >
-              <div>
-                <div style={{ fontSize: 12, marginBottom: 4 }}>
-                  自定义任务标题（留空则自动根据内容提炼）
-                </div>
-                <Input
-                  placeholder="例如：客户 A 会员积分系统方案"
-                  value={customTitle}
-                  onChange={(e) => setCustomTitle(e.target.value)}
-                />
-              </div>
-              <div>
-                <div style={{ fontSize: 12, marginBottom: 6 }}>
-                  参与的 AI 成员及顺序（已选 {selectedRoleIds.length} 个）
-                </div>
-                <div
-                  style={{
-                    display: "flex",
-                    flexWrap: "wrap",
-                    gap: 6,
-                    marginBottom: 8,
-                  }}
-                >
-                  {availableRoles.map((r) => (
-                    <Checkbox
-                      key={r.agent_id}
-                      checked={selectedRoleIds.includes(r.agent_id)}
-                      onChange={() => toggleRole(r.agent_id)}
-                    >
-                      {r.name}
-                    </Checkbox>
-                  ))}
-                </div>
-                <div style={{ display: "flex", flexWrap: "wrap", gap: 6 }}>
-                  {selectedRoleIds.map((aid, idx) => (
-                    <Tag
-                      key={aid}
-                      color="blue"
-                      style={{
-                        display: "inline-flex",
-                        alignItems: "center",
-                        gap: 4,
-                      }}
-                    >
-                      <span>
-                        {idx + 1}. {roleMap.get(aid)?.name || aid}
-                      </span>
-                      <ArrowUp
-                        size={12}
-                        style={{ cursor: "pointer" }}
-                        onClick={() => moveRole(idx, -1)}
-                      />
-                      <ArrowDown
-                        size={12}
-                        style={{ cursor: "pointer" }}
-                        onClick={() => moveRole(idx, 1)}
-                      />
-                    </Tag>
-                  ))}
-                </div>
-              </div>
-            </div>
-          )}
-        </div>
+        <NewTaskAdvancedRolesSection
+          advancedOpen={advancedOpen}
+          onToggleAdvanced={() => setAdvancedOpen((v) => !v)}
+          customTitle={customTitle}
+          onCustomTitleChange={updateCustomTitle}
+          availableRoles={availableRoles}
+          selectedRoleIds={selectedRoleIds}
+          roleMap={roleMap}
+          taskRoleEngines={taskRoleEngines}
+          catalog={engineCatalog}
+          onToggleRole={toggleRole}
+          onMoveRole={moveRole}
+          onChangeRoleEngine={changeTaskRoleEngine}
+        />
       </Space>
     </Modal>
   );

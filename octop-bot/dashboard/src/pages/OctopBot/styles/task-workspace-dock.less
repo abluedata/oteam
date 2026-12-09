@@ -1,0 +1,421 @@
+/* Chat-style Right Dock Tabs & Embedded Split Task Workspace Panel */
+
+.rightDockTabs {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  min-width: 0;
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+.rightDockTabs::-webkit-scrollbar {
+  display: none;
+}
+
+.rightDockTab {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  height: 30px;
+  padding: 0 6px 0 10px;
+  border-radius: 7px;
+  color: var(--text-secondary);
+  border: 1px solid transparent;
+  flex-shrink: 0;
+  transition:
+    background-color 140ms ease,
+    color 140ms ease,
+    border-color 140ms ease;
+}
+.rightDockTabNoClose {
+  padding-right: 10px;
+}
+.rightDockTab:hover {
+  color: var(--text-primary);
+  background: var(--bg-hover);
+}
+.rightDockTabActive,
+.rightDockTabActive:hover {
+  color: var(--text-primary);
+  background: var(--bg-surface-2);
+  border-color: var(--border-default);
+  font-weight: 600;
+}
+
+.rightDockTabLabel {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 100%;
+  border: none;
+  background: transparent;
+  color: inherit;
+  font-size: 13px;
+  font-weight: inherit;
+  cursor: pointer;
+  padding: 0;
+  white-space: nowrap;
+}
+
+.rightDockTabClose {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 18px;
+  height: 18px;
+  border: none;
+  border-radius: 4px;
+  background: transparent;
+  color: var(--text-muted);
+  cursor: pointer;
+  padding: 0;
+  margin-left: 2px;
+}
+.rightDockTabClose:hover {
+  color: var(--text-primary);
+  background: var(--bg-hover);
+}
+
+.rightDockAddBtn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  height: 28px;
+  padding: 0 8px;
+  border-radius: 7px;
+  border: 1px dashed var(--border-default);
+  background: transparent;
+  color: var(--text-secondary);
+  font-size: 12.5px;
+  cursor: pointer;
+  flex-shrink: 0;
+  white-space: nowrap;
+}
+.rightDockAddBtn:hover {
+  color: var(--accent-blue);
+  border-color: var(--accent-blue);
+  background: var(--accent-blue-bg);
+}
+
+/* Stack above MainLayout Sidebar (3), stageBar (20), RailEdgeControl (30),
+   mobile drawer (100) and GuidedTourDock (950), while staying below portaled
+   Ant Design Modals/Drawers (1000), Tooltips (1070) and toastStack (1120). */
+.rightMaxBackdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 980;
+  background: var(--bg-backdrop);
+  backdrop-filter: blur(2px);
+  -webkit-backdrop-filter: blur(2px);
+}
+
+.rightColMaximized.rightColMaximized {
+  position: fixed;
+  /* Reserve clearance for macOS traffic lights & 28px window drag band when
+     not in native OS fullscreen (--window-controls-inset-start = 76px). */
+  top: calc(14px + min(20px, var(--window-controls-inset-start, 0px)));
+  right: 14px;
+  bottom: 14px;
+  left: 14px;
+  width: auto;
+  height: auto;
+  z-index: 981;
+  border: 1px solid var(--border-default);
+  border-radius: 12px;
+  box-shadow: var(--shadow-drawer);
+}
+
+.wsRoot {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  background: var(--bg-surface);
+}
+
+.wsSplit {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  overflow: hidden;
+  padding: 8px 10px 10px;
+}
+
+.wsTreePane {
+  flex-shrink: 0;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  border: 1px solid var(--border-default);
+  border-left: none;
+  border-radius: 0 8px 8px 0;
+  background: var(--bg-surface);
+  overflow: hidden;
+}
+
+.wsTreeScroll {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  padding: 6px 4px;
+}
+
+.wsTreeNodeTitle {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  max-width: 100%;
+  font-size: 12.5px;
+}
+
+.wsTreeNodeName {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.wsSplitDivider {
+  flex-shrink: 0;
+  align-self: stretch;
+  width: 7px;
+  margin: 0 -1px;
+  position: relative;
+  z-index: 3;
+  background: var(--border-subtle);
+}
+
+.wsSplitDividerCollapsed {
+  width: 0;
+  margin: 0;
+  background: transparent;
+}
+
+.wsResizeHandle {
+  position: absolute;
+  inset: 0;
+  cursor: col-resize;
+  z-index: 1;
+}
+
+.wsSplitToggleBtn {
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  z-index: 4;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 18px;
+  height: 44px;
+  padding: 0;
+  border: 1px solid var(--border-default);
+  border-radius: 8px;
+  background: var(--bg-surface);
+  color: var(--text-secondary);
+  box-shadow: 0 1px 4px rgba(15, 23, 42, 0.08);
+  cursor: pointer;
+  transform: translate(-50%, -50%);
+}
+.wsSplitToggleBtn:hover {
+  color: var(--text-primary);
+  border-color: var(--accent-blue);
+  background: var(--bg-surface-2);
+}
+
+.wsViewerPane {
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  border: 1px solid var(--border-default);
+  border-right: none;
+  border-radius: 8px 0 0 8px;
+  background: var(--bg-surface);
+  overflow: hidden;
+}
+
+.wsViewerPaneFull {
+  border-right: 1px solid var(--border-default);
+  border-radius: 8px;
+}
+
+.wsViewerHeader {
+  flex-shrink: 0;
+  min-height: 40px;
+  padding: 5px 10px 5px 12px;
+  border-bottom: 1px solid var(--border-subtle);
+  background: var(--bg-surface-2);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.wsBreadcrumb {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  flex-wrap: nowrap;
+  overflow: hidden;
+  font-size: 12px;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  gap: 1px;
+}
+
+.wsCrumbSeg {
+  display: inline-flex;
+  align-items: center;
+  min-width: 0;
+}
+
+.wsCrumbSep {
+  color: var(--text-muted);
+  padding: 0 2px;
+  user-select: none;
+  flex-shrink: 0;
+}
+
+.wsCrumbLink {
+  border: none;
+  background: transparent;
+  padding: 2px 5px;
+  border-radius: 4px;
+  color: var(--text-secondary);
+  cursor: pointer;
+  font: inherit;
+  max-width: 140px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.wsCrumbLink:hover {
+  color: var(--accent-blue);
+  background: var(--bg-hover);
+}
+
+.wsCrumbCurrent {
+  padding: 2px 4px;
+  color: var(--text-primary);
+  font-weight: 600;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  min-width: 0;
+}
+
+.wsToolbar {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
+}
+
+.wsThemeSelect {
+  height: 26px;
+  border-radius: 6px;
+  border: 1px solid var(--border-default);
+  background: var(--bg-surface);
+  color: var(--text-secondary);
+  padding: 0 6px;
+  font-size: 12px;
+  cursor: pointer;
+}
+
+.wsToolIconBtn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 26px;
+  height: 26px;
+  padding: 0;
+  border-radius: 6px;
+  border: 1px solid var(--border-default);
+  background: var(--bg-surface);
+  color: var(--text-secondary);
+  cursor: pointer;
+}
+.wsToolIconBtn:hover {
+  color: var(--text-primary);
+  border-color: var(--border-strong);
+  background: var(--bg-hover);
+}
+
+.wsViewerBody {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  overscroll-behavior: contain;
+}
+
+.wsViewerBodyFill {
+  flex: 1;
+  min-height: 0;
+  overflow: hidden;
+  display: flex;
+  flex-direction: column;
+}
+
+.wsMdPad {
+  padding: 16px 20px;
+}
+
+.wsDirTable {
+  display: flex;
+  flex-direction: column;
+  font-size: 13px;
+}
+
+.wsDirHead {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 76px 86px;
+  gap: 8px;
+  padding: 8px 14px;
+  font-size: 11.5px;
+  font-weight: 600;
+  color: var(--text-muted);
+  border-bottom: 1px solid var(--border-subtle);
+  background: var(--bg-surface-2);
+}
+
+.wsDirRow {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 76px 86px;
+  gap: 8px;
+  align-items: center;
+  width: 100%;
+  padding: 9px 14px;
+  border: none;
+  border-bottom: 1px solid var(--border-subtle);
+  background: transparent;
+  color: var(--text-primary);
+  text-align: left;
+  cursor: pointer;
+  font-size: 13px;
+}
+.wsDirRow:hover {
+  background: var(--bg-hover);
+}
+
+.wsDirName {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  font-weight: 500;
+}
+.wsDirName span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.wsDirMeta {
+  font-size: 12px;
+  color: var(--text-muted);
+  font-variant-numeric: tabular-nums;
+}

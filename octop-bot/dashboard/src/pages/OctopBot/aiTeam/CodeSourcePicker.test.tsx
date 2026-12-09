@@ -90,6 +90,7 @@ const SAMPLE_SOURCES: AiTeamCodeSource[] = [
 describe("NewTaskModal code source selection UX", () => {
   beforeEach(() => {
     vi.restoreAllMocks();
+    sessionStorage.clear();
     delete (window as unknown as { octopDesktop?: unknown }).octopDesktop;
   });
 

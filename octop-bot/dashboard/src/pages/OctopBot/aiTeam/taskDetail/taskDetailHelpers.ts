@@ -29,7 +29,13 @@ export const NEED_INFO_QUICK_ANSWERS = [
 export function resolveAiRoleVisualKind(
   agentId: string,
   senderName: string,
+  slot?: string,
 ): AiRoleVisualKind {
+  if (slot) {
+    if (slot.endsWith(":planner")) return "plan";
+    if (slot.endsWith(":checker")) return "check";
+    if (slot.endsWith(":executor")) return "exec";
+  }
   const lower = `${agentId} ${senderName}`.toLowerCase();
   if (lower.includes("plan") || senderName.includes("规划")) {
     return "plan";
@@ -43,15 +49,16 @@ export function resolveAiRoleVisualKind(
 export function aiRoleBadgeMeta(
   agentId: string,
   senderName: string,
+  slot?: string,
 ): { label: string; cls: string } {
-  const kind = resolveAiRoleVisualKind(agentId, senderName);
+  const kind = resolveAiRoleVisualKind(agentId, senderName, slot);
   if (kind === "plan") {
-    return { label: "星轨拆解", cls: styles.aiRoleTagPlan };
+    return { label: "规划", cls: styles.aiRoleTagPlan };
   }
   if (kind === "check") {
-    return { label: "翠绿核验", cls: styles.aiRoleTagCheck };
+    return { label: "检查", cls: styles.aiRoleTagCheck };
   }
-  return { label: "靛紫智核", cls: styles.aiRoleTagExec };
+  return { label: "执行", cls: styles.aiRoleTagExec };
 }
 
 export interface DerivedTaskDetailState {
@@ -70,7 +77,6 @@ export interface DerivedTaskDetailState {
   approverName: string;
   canManage: boolean;
   collabs: AiTeamCollaborator[];
-  canEditRoles: boolean;
   canEditCodeBinding: boolean;
   boundCodeValue: CodeSourceSelection | null;
   confirmedCnt: number;
@@ -93,7 +99,6 @@ export interface DeriveTaskDetailInput {
   requirements: AiTeamRequirement[];
   staleReqIds: string[];
   humanRequests: AiTeamHumanRequest[];
-  hasEditTaskRolesHandler: boolean;
   hasBindCodeSourceHandler: boolean;
 }
 
@@ -110,7 +115,6 @@ export function deriveTaskDetailState({
   requirements,
   staleReqIds,
   humanRequests,
-  hasEditTaskRolesHandler,
   hasBindCodeSourceHandler,
 }: DeriveTaskDetailInput): DerivedTaskDetailState {
   const stage = activeGroup?.pipeline_stage;
@@ -156,16 +160,6 @@ export function deriveTaskDetailState({
   const canManage = currentUserId === approverId || currentUserId === creatorId;
   const collabs = activeGroup?.collaborators ?? [];
 
-  const canEditRoles = Boolean(
-    activeGroup &&
-      hasEditTaskRolesHandler &&
-      canManage &&
-      !activeGroup.archived_at &&
-      stage !== "approved" &&
-      stage !== "exec_countdown" &&
-      stage !== "executing_actions" &&
-      stage !== "exec_stopped",
-  );
   const canEditCodeBinding = Boolean(
     activeGroup &&
       hasBindCodeSourceHandler &&
@@ -213,7 +207,6 @@ export function deriveTaskDetailState({
     approverName,
     canManage,
     collabs,
-    canEditRoles,
     canEditCodeBinding,
     boundCodeValue,
     confirmedCnt,

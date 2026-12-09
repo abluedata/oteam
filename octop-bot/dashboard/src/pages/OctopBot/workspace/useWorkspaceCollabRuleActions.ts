@@ -118,18 +118,31 @@ export function useWorkspaceCollabRuleActions(
       });
       if (saveAsRule) markTourStepDone("team_rules");
       await loadBundle(activeGroup?.group_id ?? undefined);
-      toast(
-        saveAsRule
-          ? "已答复并记为团队要求，AI 正在自动修改方案"
-          : "已答复，AI 正在自动修改方案",
-        "success",
-        res.group_id
-          ? {
-              label: "查看改稿 →",
-              onClick: () => onSelectTask(res.group_id),
-            }
-          : undefined,
-      );
+      if (res.auto_rerun_error) {
+        toast(
+          `答复已保存，请检查执行引擎后手动继续：${res.auto_rerun_error}`,
+          "warn",
+          res.group_id
+            ? {
+                label: "前往任务 →",
+                onClick: () => onSelectTask(res.group_id),
+              }
+            : undefined,
+        );
+      } else {
+        toast(
+          saveAsRule
+            ? "已答复并记为团队要求，AI 正在自动修改方案"
+            : "已答复，AI 正在自动修改方案",
+          "success",
+          res.group_id
+            ? {
+                label: "查看改稿 →",
+                onClick: () => onSelectTask(res.group_id),
+              }
+            : undefined,
+        );
+      }
     } catch (err) {
       toast(err instanceof Error ? err.message : "答复失败", "error");
     }
