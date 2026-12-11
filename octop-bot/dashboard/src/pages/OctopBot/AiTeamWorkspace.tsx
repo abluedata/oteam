@@ -1,4 +1,7 @@
 import { useCallback, useMemo } from "react";
+import { useTranslation } from "react-i18next";
+import { useListPanelCollapsed } from "../../hooks/useListPanelCollapsed";
+import { TeamTaskDirectory } from "./workspace/TeamTaskDirectory";
 import { MotionConfig } from "motion/react";
 import type { AiTeamOverview } from "../../api/modules/octopBot";
 import { useCurrentUser } from "../../hooks/useCurrentUser";
@@ -44,6 +47,8 @@ export type {
 
 export default function AiTeamWorkspace({
   activeNav,
+  taskDirectory = false,
+  onOpenBoard,
   onChangeNav,
   onOpenChat,
   urlGroupId,
@@ -58,6 +63,11 @@ export default function AiTeamWorkspace({
 }: AiTeamWorkspaceProps) {
   const authUser = useCurrentUser();
   const mobile = useIsMobile();
+  const { t } = useTranslation();
+  const directoryLayout = taskDirectory && activeNav === "tasks";
+  const directoryCollapse = useListPanelCollapsed(
+    "oteam.teamTasks.directory.collapsed",
+  );
   const permissions = useMemo(
     () => deriveWorkspacePermissions(authUser),
     [authUser],
@@ -67,6 +77,8 @@ export default function AiTeamWorkspace({
     authUserId: authUser?.id ?? null,
     activeNav,
     urlGroupId,
+    selectFirstTask: directoryLayout && !mobile,
+    refreshDirectory: directoryLayout,
     onChangeNav,
     onSelectTaskUrl,
     onSyncSearchItems,
@@ -209,8 +221,8 @@ export default function AiTeamWorkspace({
     [openTaskDetail],
   );
   const handleBackToBoard = useCallback(
-    () => returnToBoard(true),
-    [returnToBoard],
+    () => (onOpenBoard ? onOpenBoard() : returnToBoard(true)),
+    [onOpenBoard, returnToBoard],
   );
   const expandRightPanel = useCallback(
     () => toggleRightCollapsed(false),
@@ -292,11 +304,20 @@ export default function AiTeamWorkspace({
     !urlTaskError &&
     !taskCtx.switchingTask;
 
+  const showDirectory =
+    directoryLayout &&
+    (mobile
+      ? !urlGroupId || dialogs.mobileSidebarOpen
+      : !directoryCollapse.collapsed);
+
   return (
     <MotionConfig reducedMotion="user">
       <div
         ref={layout.rootRef}
-        className={`${styles.root} ${layout.resizing ? styles.resizing : ""}`}
+        className={`${styles.root} ${
+          showDirectory ? styles.directoryLayout : ""
+        } ${layout.resizing ? styles.resizing : ""}`}
+        data-mobile-directory={(mobile && showDirectory) || undefined}
         style={layout.rootStyle}
       >
         <WorkspaceToastStack
@@ -304,7 +325,36 @@ export default function AiTeamWorkspace({
           onDismiss={overview.dismissToast}
         />
 
+        {directoryLayout && (
+          <TeamTaskDirectory
+            visible={showDirectory}
+            loading={loading}
+            pageMode={mobile}
+            tasks={tasks}
+            selectedId={taskSubView === "detail" ? selectedGroupId : null}
+            showArchived={overview.showArchived}
+            onShowArchived={overview.toggleShowArchived}
+            onSelect={selectTask}
+            onNew={
+              permissions.canTeamTasks
+                ? (project) =>
+                    project
+                      ? dialogs.openProjectNewTask(project)
+                      : openBlankNewTask()
+                : undefined
+            }
+            onCollapse={
+              mobile
+                ? urlGroupId
+                  ? closeMobileSidebar
+                  : undefined
+                : directoryCollapse.toggle
+            }
+          />
+        )}
         <WorkspaceStageHeader
+          directoryLayout={directoryLayout}
+          showDirectoryButton={directoryLayout && !showDirectory}
           mobile={mobile}
           activeNav={activeNav}
           taskSubView={taskSubView}
@@ -314,7 +364,11 @@ export default function AiTeamWorkspace({
           searchQuery={overview.searchQuery}
           onChangeSearchQuery={overview.setSearchQuery}
           onOpenSearch={onOpenSearch}
-          onOpenMobileSidebar={() => dialogs.setMobileSidebarOpen(true)}
+          onOpenMobileSidebar={() =>
+            directoryLayout && !mobile
+              ? directoryCollapse.toggle()
+              : dialogs.setMobileSidebarOpen(true)
+          }
           onOpenTeamsModal={() => dialogs.setTeamsModalOpen(true)}
           onOpenRolesDrawer={() => dialogs.setAiRolesModalOpen(true)}
           tourTotalSteps={tour.availableTourSteps.length}
@@ -330,7 +384,7 @@ export default function AiTeamWorkspace({
 
         <div ref={layout.appWindowRef} className={layout.windowClass}>
           <WorkspaceMobileNavDrawer
-            mobile={mobile}
+            mobile={mobile && !directoryLayout}
             open={dialogs.mobileSidebarOpen}
             onClose={closeMobileSidebar}
             currentUserId={taskCtx.currentUserId}
@@ -351,34 +405,47 @@ export default function AiTeamWorkspace({
             onSelectTask={selectTask}
           />
 
-          {activeNav === "tasks" && taskSubView === "board" && (
-            <TaskBoardView
-              currentUser={bundle?.current_user ?? null}
-              users={users}
-              tasks={tasks}
-              activeGroup={taskCtx.activeGroup}
-              humanRequests={humanRequests}
-              pendingCollaborations={pendingCollaborations}
-              requirements={projectRequirements}
-              experiences={teamExperiences}
-              boardStatusFilter={overview.boardStatusFilter}
-              canManageLlm={permissions.canManageLlm}
-              showArchived={overview.showArchived}
-              searchQuery={overview.searchQuery}
-              onToggleShowArchived={overview.toggleShowArchived}
-              onChangeFilter={overview.setBoardStatusFilter}
-              onSelectTask={selectTask}
-              onQuickConfirmCollaborator={
-                collabRules.handleQuickConfirmCollaborator
-              }
-              onReplyHumanRequest={collabRules.handleReplyHumanRequest}
-              canSaveAsRule={permissions.canTeamExp}
-              onJumpToRules={
-                permissions.canTeamExp ? () => onChangeNav("exp") : undefined
-              }
-              onOpenNewTask={dialogs.openBoardNewTask}
-            />
+          {directoryLayout && taskSubView === "board" && (
+            <div className={styles.directoryEmpty} role="status">
+              {loading
+                ? t("teamTaskDirectory.loading", "加载任务中…")
+                : tasks.some(
+                    (task) => !task.archived_at && task.group_kind !== "chat",
+                  )
+                ? t("teamTaskDirectory.selectTask", "从目录选择任务")
+                : t("teamTaskDirectory.empty", "暂无团队任务")}
+            </div>
           )}
+          {!directoryLayout &&
+            activeNav === "tasks" &&
+            taskSubView === "board" && (
+              <TaskBoardView
+                currentUser={bundle?.current_user ?? null}
+                users={users}
+                tasks={tasks}
+                activeGroup={taskCtx.activeGroup}
+                humanRequests={humanRequests}
+                pendingCollaborations={pendingCollaborations}
+                requirements={projectRequirements}
+                experiences={teamExperiences}
+                boardStatusFilter={overview.boardStatusFilter}
+                canManageLlm={permissions.canManageLlm}
+                showArchived={overview.showArchived}
+                searchQuery={overview.searchQuery}
+                onToggleShowArchived={overview.toggleShowArchived}
+                onChangeFilter={overview.setBoardStatusFilter}
+                onSelectTask={selectTask}
+                onQuickConfirmCollaborator={
+                  collabRules.handleQuickConfirmCollaborator
+                }
+                onReplyHumanRequest={collabRules.handleReplyHumanRequest}
+                canSaveAsRule={permissions.canTeamExp}
+                onJumpToRules={
+                  permissions.canTeamExp ? () => onChangeNav("exp") : undefined
+                }
+                onOpenNewTask={dialogs.openBoardNewTask}
+              />
+            )}
 
           {activeNav === "tasks" && taskSubView === "detail" && (
             <WorkspaceDetailFallbackPane

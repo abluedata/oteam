@@ -1,3 +1,4 @@
+import { useTranslation } from "react-i18next";
 import { Button, Drawer, Popconfirm } from "antd";
 import {
   ChevronDown,
@@ -74,6 +75,8 @@ export function WorkspaceToastStack({
 }
 
 interface WorkspaceStageHeaderProps {
+  directoryLayout?: boolean;
+  showDirectoryButton?: boolean;
   mobile: boolean;
   activeNav: WorkspaceNavView;
   taskSubView: TaskSubView;
@@ -98,6 +101,8 @@ interface WorkspaceStageHeaderProps {
 }
 
 export function WorkspaceStageHeader({
+  directoryLayout,
+  showDirectoryButton,
   mobile,
   activeNav,
   taskSubView,
@@ -120,17 +125,22 @@ export function WorkspaceStageHeader({
   onOpenNewTask,
   onResetDemo,
 }: WorkspaceStageHeaderProps) {
+  const { t } = useTranslation();
   const displayTeamName = teamName || "产品研发团队";
   const { canTeamExp, canTeamTasks, canManageAdmin } = permissions;
 
   return (
     <header className={styles.stageBar}>
       <div className={styles.stageLeft}>
-        {mobile && (
+        {(mobile || showDirectoryButton) && (
           <button
             type="button"
             className={styles.stageBtn}
-            aria-label="打开导航菜单"
+            aria-label={
+              directoryLayout
+                ? t("teamTaskDirectory.openDirectory", "打开任务目录")
+                : "打开导航菜单"
+            }
             onClick={onOpenMobileSidebar}
           >
             <Menu size={15} />
@@ -142,7 +152,9 @@ export function WorkspaceStageHeader({
             ? "团队要求"
             : taskSubView === "detail"
             ? "任务详情"
-            : "团队任务"}
+            : directoryLayout
+            ? t("teamTaskDirectory.title", "团队任务")
+            : t("teamTaskDirectory.board", "组织看板")}
         </span>
 
         <button
@@ -186,37 +198,39 @@ export function WorkspaceStageHeader({
       </div>
 
       <div className={styles.stageRight}>
-        <div className={`${styles.searchWrap} ${styles.hideOnNarrow}`}>
-          <Search size={14} className={styles.searchIcon} />
-          <input
-            type="text"
-            className={styles.searchInput}
-            placeholder={
-              activeNav === "exp" ? "搜索要求或经验…" : "搜索任务或要求…"
-            }
-            value={searchQuery}
-            onChange={(e) => onChangeSearchQuery(e.target.value)}
-          />
-          {searchQuery ? (
-            <button
-              type="button"
-              className={styles.searchClear}
-              aria-label="清空搜索"
-              onClick={() => onChangeSearchQuery("")}
-            >
-              <X size={12} />
-            </button>
-          ) : (
-            <button
-              type="button"
-              className={styles.stageKbdBtn}
-              title="打开全局搜索 (Ctrl/Cmd + K)"
-              onClick={onOpenSearch}
-            >
-              ⌘K
-            </button>
-          )}
-        </div>
+        {!directoryLayout && (
+          <div className={`${styles.searchWrap} ${styles.hideOnNarrow}`}>
+            <Search size={14} className={styles.searchIcon} />
+            <input
+              type="text"
+              className={styles.searchInput}
+              placeholder={
+                activeNav === "exp" ? "搜索要求或经验…" : "搜索任务或要求…"
+              }
+              value={searchQuery}
+              onChange={(e) => onChangeSearchQuery(e.target.value)}
+            />
+            {searchQuery ? (
+              <button
+                type="button"
+                className={styles.searchClear}
+                aria-label="清空搜索"
+                onClick={() => onChangeSearchQuery("")}
+              >
+                <X size={12} />
+              </button>
+            ) : (
+              <button
+                type="button"
+                className={styles.stageKbdBtn}
+                title="打开全局搜索 (Ctrl/Cmd + K)"
+                onClick={onOpenSearch}
+              >
+                ⌘K
+              </button>
+            )}
+          </div>
+        )}
 
         <button
           type="button"

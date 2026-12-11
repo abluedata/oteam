@@ -446,16 +446,11 @@
 }
 
 .userText {
-  background: color-mix(
-    in srgb,
-    var(--fn-color-brand, #4f46e5) 9%,
-    var(--fn-bg-secondary, #f1f5f9)
-  );
-  border: 1px solid
-    color-mix(in srgb, var(--fn-color-brand, #4f46e5) 16%, transparent);
+  background: var(--fn-primary-bg);
+  border: 1px solid var(--fn-color-brand-border);
   color: var(--fn-text-primary);
   padding: 10px 14px;
-  border-radius: 16px 16px 6px 16px;
+  border-radius: 11px 3px 11px 11px;
   font-size: 14px;
   line-height: 1.55;
   white-space: pre-wrap;
@@ -1969,7 +1964,11 @@
   justify-content: space-between;
   gap: 12px;
   padding: 7px 16px;
-  background: color-mix(in srgb, var(--fn-color-brand) 6%, var(--fn-bg-primary));
+  background: color-mix(
+    in srgb,
+    var(--fn-color-brand) 6%,
+    var(--fn-bg-primary)
+  );
   border-bottom: 1px solid var(--fn-color-brand-border);
   font-size: 12.5px;
   color: var(--fn-text-secondary);

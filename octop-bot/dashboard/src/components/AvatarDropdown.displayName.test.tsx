@@ -2,15 +2,14 @@ import { render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { describe, expect, it, vi } from "vitest";
 
-vi.mock("react-i18next", () => ({
-  useTranslation: () => ({
-    t: (key: string) => key,
-    i18n: { language: "zh" },
-  }),
-}));
+vi.mock("react-i18next", () => {
+  const translation = { t: (key: string) => key, i18n: { language: "zh" } };
+  return { useTranslation: () => translation };
+});
 
 vi.mock("react-router-dom", () => ({
   useNavigate: () => vi.fn(),
+  useLocation: () => ({ key: "account-test" }),
 }));
 
 vi.mock("../hooks/useUserRole", () => ({
@@ -117,6 +116,23 @@ describe("AvatarDropdown personal settings", () => {
     expect(
       screen.getByRole("button", { name: "account.settings" }),
     ).toBeInTheDocument();
+  });
+
+  it("shows administrative destinations using the existing module permissions", async () => {
+    const view = userEvent.setup();
+    render(
+      <AvatarDropdown
+        user={{ ...user, permissions: ["providers"] }}
+        placement="sidebar"
+        compact
+      />,
+    );
+    await view.click(screen.getByRole("button", { name: "Ada" }));
+    expect(screen.getByRole("button", { name: "nav.models" })).toBeVisible();
+    expect(screen.queryByRole("button", { name: "nav.adminUsers" })).toBeNull();
+    await view.keyboard("{Escape}");
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(screen.getByRole("button", { name: "Ada" })).toHaveFocus();
   });
 
   it("opens account security with the password form in one drawer", async () => {

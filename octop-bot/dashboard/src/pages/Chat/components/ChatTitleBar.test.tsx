@@ -25,6 +25,29 @@ const noop = vi.fn();
 
 describe("ChatTitleBar", () => {
   it.each([
+    [false, "单聊"],
+    [true, "群聊"],
+  ])(
+    "shows the actual conversation kind and peer above the title",
+    (isTeam, kind) => {
+      render(
+        <ChatTitleBar
+          session={session}
+          title={session.name}
+          peer="产品组"
+          isTeam={isTeam}
+          onRename={noop}
+          onPin={noop}
+          onFork={noop}
+          onDelete={noop}
+        />,
+      );
+      expect(screen.getByText(kind + " · 产品组")).toBeVisible();
+      expect(screen.getByRole("heading", { name: session.name })).toBeVisible();
+    },
+  );
+
+  it.each([
     ["短标题", "Weekly recap"],
     ["超长标题", "很长的会话标题".repeat(80)],
   ])("将%s右侧的编辑和更多放在标题旁", (_label, title) => {

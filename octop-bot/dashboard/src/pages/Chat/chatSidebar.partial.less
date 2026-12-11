@@ -27,13 +27,14 @@
     position: fixed;
     top: max(12px, env(safe-area-inset-top, 0px));
     bottom: max(12px, env(safe-area-inset-bottom, 0px));
-    left: max(16px, env(safe-area-inset-left, 0px));
+    left: calc(var(--oteam-rail-edge, 48px) + 4px);
     right: max(20px, env(safe-area-inset-right, 0px));
     width: auto;
     min-width: unset;
     z-index: 200;
     transform: translateX(calc(-100% - 16px));
     opacity: 0;
+    visibility: hidden;
     height: auto;
     box-shadow: var(--fn-shadow-xl);
   }
@@ -65,12 +66,13 @@
   @media (max-width: 767px) {
     transform: translateX(0);
     opacity: 1;
+    visibility: visible;
   }
 }
 
 .overlay {
   position: fixed;
-  inset: 0;
+  inset: 0 0 0 var(--oteam-rail-edge, 48px);
   z-index: 199;
   background: rgba(0, 0, 0, 0.35);
   transition: opacity var(--fn-transition-fast) ease;
@@ -283,4 +285,16 @@
   &::selection {
     background: color-mix(in srgb, var(--fn-color-brand) 20%, transparent);
   }
+}
+
+.directoryReturn {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  color: var(--fn-text-secondary);
+  background: transparent;
+  border: 0;
+  padding: 8px 12px;
+  cursor: pointer;
+  font: inherit;
 }

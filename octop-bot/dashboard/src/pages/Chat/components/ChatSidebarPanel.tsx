@@ -1,3 +1,4 @@
+import DirectoryMenuPortal from "../../../layouts/DirectoryMenuPortal";
 import { useCallback, type RefObject } from "react";
 import { useTranslation } from "react-i18next";
 import cx from "classnames";
@@ -22,6 +23,7 @@ interface ChatSidebarPanelProps {
   isSidebarResizing?: boolean;
   sidebarElRef?: RefObject<HTMLDivElement>;
   agents: OctopAgent[];
+  historyAgents?: OctopAgent[];
   /** Owned experts that cannot chat yet — see ``SessionList.unreadyExperts``. */
   unreadyExperts?: number;
   sessions: Session[];
@@ -54,6 +56,8 @@ interface ChatSidebarPanelProps {
    * (no second rail chrome / mobile overlay).
    */
   navEmbedded?: boolean;
+  workspaceDirectory?: boolean;
+  pinnedGroupIds?: string[];
   freeGroups?: BotGroup[];
   freeGroupBots?: WorkspaceBot[];
   freeGroupsLoading?: boolean;
@@ -71,6 +75,7 @@ export default function ChatSidebarPanel({
   isSidebarResizing = false,
   sidebarElRef,
   agents,
+  historyAgents,
   unreadyExperts,
   sessions,
   activeThreadId,
@@ -93,6 +98,8 @@ export default function ChatSidebarPanel({
   onSidebarResizeStart,
   layoutRail = false,
   navEmbedded = false,
+  workspaceDirectory = false,
+  pinnedGroupIds,
   freeGroups = [],
   freeGroupBots = [],
   freeGroupsLoading = false,
@@ -123,67 +130,78 @@ export default function ChatSidebarPanel({
     isMacPlatform(),
   )})`;
 
-  const sessionList = navEmbedded ? (
-    <MinimalAgentSessionNav
-      agents={agents}
-      activeId={activeThreadId}
-      activeAgentId={resolvedAgentId ?? null}
-      activeSessions={sessions}
-      onSelect={onSelectSession}
-      onAgentSelect={onAgentSelect}
-      onNewChat={onNewChatWithAgent}
-      onDeleteActive={onDeleteSession}
-      onRenameActive={onRenameSession}
-      onPinActive={onPinSession}
-      onFork={onForkSession}
-      onShare={onShareSession}
-      activeForkDisabled={forkDisabled}
-      activeForkDisabledHint={forkDisabledHint}
-      freeGroups={freeGroups}
-      freeGroupBots={freeGroupBots}
-      freeGroupsLoading={freeGroupsLoading}
-      activeGroupId={activeGroupId}
-      onSelectGroup={onSelectGroup}
-      onCreateGroup={onCreateGroup}
-      onEditGroup={onEditGroup}
-      onDeleteGroup={onDeleteGroup}
-    />
-  ) : (
-    <SessionList
-      agents={agents}
-      unreadyExperts={unreadyExperts}
-      sessions={sessions}
-      activeId={activeThreadId}
-      activeAgentId={resolvedAgentId ?? null}
-      hasMore={sessionsHasMore}
-      loadingMore={sessionsLoadingMore}
-      onLoadMore={onLoadMoreSessions}
-      onFetchAllSessions={onFetchAllSessions}
-      onSelect={onSelectSession}
-      onAgentSelect={onAgentSelect}
-      onNewChat={onNewChatWithAgent}
-      onDelete={onDeleteSession}
-      onRename={onRenameSession}
-      onPin={onPinSession}
-      onFork={onForkSession}
-      onShare={onShareSession}
-      activeForkDisabled={forkDisabled}
-      activeForkDisabledHint={forkDisabledHint}
-      freeGroups={freeGroups}
-      freeGroupBots={freeGroupBots}
-      freeGroupsLoading={freeGroupsLoading}
-      activeGroupId={activeGroupId}
-      onSelectGroup={onSelectGroup}
-      onCreateGroup={onCreateGroup}
-      onEditGroup={onEditGroup}
-      onDeleteGroup={onDeleteGroup}
-    />
-  );
+  const sessionList =
+    navEmbedded && !workspaceDirectory ? (
+      <MinimalAgentSessionNav
+        agents={agents}
+        activeId={activeThreadId}
+        activeAgentId={resolvedAgentId ?? null}
+        activeSessions={sessions}
+        onSelect={onSelectSession}
+        onAgentSelect={onAgentSelect}
+        onNewChat={onNewChatWithAgent}
+        onDeleteActive={onDeleteSession}
+        onRenameActive={onRenameSession}
+        onPinActive={onPinSession}
+        onFork={onForkSession}
+        onShare={onShareSession}
+        activeForkDisabled={forkDisabled}
+        activeForkDisabledHint={forkDisabledHint}
+        freeGroups={freeGroups}
+        freeGroupBots={freeGroupBots}
+        freeGroupsLoading={freeGroupsLoading}
+        activeGroupId={activeGroupId}
+        onSelectGroup={onSelectGroup}
+        onCreateGroup={onCreateGroup}
+        onEditGroup={onEditGroup}
+        onDeleteGroup={onDeleteGroup}
+      />
+    ) : (
+      <SessionList
+        workspaceDirectory={workspaceDirectory}
+        pinnedGroupIds={pinnedGroupIds}
+        agents={agents}
+        historyAgents={historyAgents}
+        unreadyExperts={unreadyExperts}
+        sessions={sessions}
+        activeId={activeThreadId}
+        activeAgentId={resolvedAgentId ?? null}
+        hasMore={sessionsHasMore}
+        loadingMore={sessionsLoadingMore}
+        onLoadMore={onLoadMoreSessions}
+        onFetchAllSessions={onFetchAllSessions}
+        onSelect={onSelectSession}
+        onAgentSelect={onAgentSelect}
+        onNewChat={onNewChatWithAgent}
+        onDelete={onDeleteSession}
+        onRename={onRenameSession}
+        onPin={onPinSession}
+        onFork={onForkSession}
+        onShare={onShareSession}
+        activeForkDisabled={forkDisabled}
+        activeForkDisabledHint={forkDisabledHint}
+        freeGroups={freeGroups}
+        freeGroupBots={freeGroupBots}
+        freeGroupsLoading={freeGroupsLoading}
+        activeGroupId={activeGroupId}
+        onSelectGroup={onSelectGroup}
+        onCreateGroup={onCreateGroup}
+        onEditGroup={onEditGroup}
+        onDeleteGroup={onDeleteGroup}
+      />
+    );
 
+  const directoryContent = (
+    <DirectoryMenuPortal>{sessionList}</DirectoryMenuPortal>
+  );
   if (navEmbedded) {
     return (
-      <div className={styles.sidebarNavEmbedded} data-testid="chat-nav-records">
-        {sessionList}
+      <div
+        data-oteam-directory="conversations"
+        className={styles.sidebarNavEmbedded}
+        data-testid="chat-nav-records"
+      >
+        {directoryContent}
       </div>
     );
   }
@@ -205,6 +223,7 @@ export default function ChatSidebarPanel({
 
       <div
         ref={sidebarElRef}
+        data-oteam-directory={sidebarOpen ? "conversations" : undefined}
         className={cx(
           styles.sidebar,
           sidebarOpen && styles.sidebarOpen,
@@ -216,7 +235,7 @@ export default function ChatSidebarPanel({
             : undefined
         }
       >
-        {sessionList}
+        {directoryContent}
       </div>
 
       {!isMobile && sidebarOpen && (

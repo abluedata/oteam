@@ -863,11 +863,35 @@
     "GIT_COMMIT_MESSAGE_INVALID": "The model did not return a usable commit message; please write one.",
     "GIT_PUSH_DETACHED": "Cannot push while HEAD is detached."
   },
+  "teamTaskDirectory": {
+    "title": "Team tasks",
+    "board": "Organization board",
+    "recent": "Recent tasks",
+    "workspaces": "Workspaces",
+    "defaultWorkspace": "Default workspace",
+    "search": "Search tasks and workspaces",
+    "newTask": "New team task",
+    "showMore": "Show {{count}} more",
+    "showLess": "Show less",
+    "expandAll": "Expand all workspaces",
+    "collapseAll": "Collapse all workspaces",
+    "noMatches": "No matching tasks or workspaces",
+    "empty": "No team tasks yet",
+    "openDirectory": "Open task directory",
+    "showArchived": "Show archived tasks",
+    "archived": "Archived",
+    "selectTask": "Select a task from the directory",
+    "loading": "Loading tasks…"
+  },
   "nav": {
+    "mainNavigation": "Main navigation",
+    "teamTasks": "Team tasks",
+    "library": "Library",
+    "members": "Members",
     "octopBot": "Oteam Bot",
-    "octopBotBoard": "Team Tasks",
+    "octopBotBoard": "Board",
     "octopBotExp": "Team Rules",
-    "chat": "Conversation",
+    "chat": "Chats",
     "common": "Common",
     "control": "Control",
     "experts": "Experts",
@@ -2070,6 +2094,21 @@
     "path_outside_root": "The file path is outside this expert's storage root, so it cannot be read or written. Use a path under the storage root, or widen the storage root in expert settings (on Windows, set an explicit drive path such as D:/octop-data)."
   },
   "chat": {
+    "workspace": {
+      "title": "Conversations",
+      "directory": "Conversation directory",
+      "all": "All",
+      "direct": "Direct",
+      "new": "New conversation",
+      "newDirect": "New direct chat",
+      "browseExperts": "Browse by expert",
+      "filter": "Conversation type",
+      "pinned": "Pinned",
+      "recent": "Recent conversations",
+      "empty": "No conversations yet",
+      "search": "Search conversations",
+      "loadMore": "Load more conversations"
+    },
     "sharedExpert": {
       "banner": "Shared expert · provided by {{name}}"
     },

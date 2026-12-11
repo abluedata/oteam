@@ -353,7 +353,7 @@ function visibleSessionsForAgent(
   return visible.slice(0, limit);
 }
 
-async function fetchSessionsPage(
+export async function fetchSessionsPage(
   agentId: string,
   limit: number,
 ): Promise<{ sessions: Session[]; hasMore: boolean }> {

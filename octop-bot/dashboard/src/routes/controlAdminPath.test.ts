@@ -96,6 +96,9 @@ describe("pathPermissionKeys", () => {
       ...PERM.octopBotExp,
     ]);
     expect(pathPermissionKeys("/experts")).toEqual([...PERM.experts]);
+    expect(pathPermissionKeys("/team-tasks")).toEqual([...PERM.octopBot]);
+    expect(pathPermissionKeys("/team-tasks/g1")).toEqual([...PERM.octopBot]);
+    expect(routeNeedsPermission("/team-tasks/:groupId")).toBe(true);
     expect(pathPermissionKeys("/tasks")).toEqual([...PERM.tasks]);
     expect(pathPermissionKeys("/token-usage")).toEqual([...PERM.tokenUsage]);
     expect(routeNeedsPermission("/chat")).toBe(true);

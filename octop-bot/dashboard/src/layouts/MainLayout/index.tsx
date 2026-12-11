@@ -2,6 +2,7 @@ import { Layout } from "antd";
 import { lazy, Suspense, useEffect, useState, useCallback } from "react";
 import { Routes, Route, useLocation, useNavigate } from "react-router-dom";
 import Sidebar from "../Sidebar";
+import WorkspacePopupBoundary from "../WorkspacePopupBoundary";
 import Header from "../Header";
 import PageLoading from "../../components/PageLoading";
 import { ServiceRestartProvider } from "../../context/ServiceRestartContext";
@@ -157,14 +158,14 @@ export default function MainLayout() {
     onToggleHistory: handleHistoryRailToggle,
   });
 
-  // When switching to mobile, always collapse; restore saved preference on desktop
+  // The classic rail stays in the layout on phones. The minimal menu is a drawer.
   useEffect(() => {
     if (isMobile) {
-      setCollapsed(true);
+      setCollapsed(isMinimalLayout);
     } else {
       setCollapsed(getSavedCollapsed());
     }
-  }, [isMobile]);
+  }, [isMobile, isMinimalLayout]);
 
   // Escape closes whichever mobile rail is covering the page. Desktop rails
   // stay put: there they are part of the layout, not an overlay.
@@ -173,25 +174,36 @@ export default function MainLayout() {
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.key !== "Escape" || event.defaultPrevented) return;
       // Dialogs (and the composer's popovers) close first, on their own.
-      if (document.querySelector('[role="dialog"], [role="alertdialog"]')) {
+      if (
+        document.querySelector(
+          '[role="dialog"], [role="alertdialog"], [data-oteam-nav-surface]',
+        )
+      ) {
         return;
       }
       if (chatSidebarOpen && isChatPath(currentPath)) {
         setChatSidebarOpen(false);
         return;
       }
-      if (!collapsed) setCollapsed(true);
+      if (isMinimalLayout && !collapsed) setCollapsed(true);
     };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [chatSidebarOpen, collapsed, currentPath, isMobile, setChatSidebarOpen]);
+  }, [
+    chatSidebarOpen,
+    collapsed,
+    currentPath,
+    isMobile,
+    isMinimalLayout,
+    setChatSidebarOpen,
+  ]);
 
   // On mobile, collapse sidebar when navigating to a new page
   useEffect(() => {
-    if (isMobile) {
+    if (isMobile && isMinimalLayout) {
       setCollapsed(true);
     }
-  }, [currentPath, isMobile]);
+  }, [currentPath, isMobile, isMinimalLayout]);
 
   // Listen for custom event from ChatPage mobile header to toggle the global
   // navigation sidebar (since the global Header is hidden on mobile fullscreen).
@@ -264,9 +276,17 @@ export default function MainLayout() {
               /* The title row's height, for columns that paint their own
                  surface behind it (see the band below). */
               "--octop-shell-top-band": `${shellTopBand}px`,
+              "--oteam-rail-edge": isMobile
+                ? collapsed
+                  ? "44px"
+                  : "48px"
+                : collapsed
+                ? "46px"
+                : "54px",
             } as React.CSSProperties
           }
         >
+          <WorkspacePopupBoundary />
           {/* macOS only: one drag strip beside the traffic lights. Windows drags
               from the caption menu row, not from the page. */}
           {shellTopBand > 0 && <DesktopWindowDragBand position="absolute" />}
@@ -281,7 +301,7 @@ export default function MainLayout() {
             }}
           >
             {/* Mobile overlay backdrop */}
-            {isMobile && !collapsed && (
+            {isMobile && isMinimalLayout && !collapsed && (
               <div
                 onClick={toggleCollapsed}
                 style={{
@@ -294,6 +314,9 @@ export default function MainLayout() {
             )}
 
             <div
+              data-oteam-navigation={
+                isMinimalLayout && (!isMobile || !collapsed) ? "" : undefined
+              }
               style={{
                 position: "relative",
                 flexShrink: 0,
@@ -345,6 +368,7 @@ export default function MainLayout() {
 
             {/* Right column: mobile header (if any) + page content */}
             <div
+              data-oteam-workspace=""
               style={{
                 flex: 1,
                 minWidth: 0,

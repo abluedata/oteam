@@ -19,12 +19,6 @@
     min-width: 0;
     overflow: visible;
   }
-
-  .sidebar {
-    height: 100%;
-    /* Vertical line drawn by RailEdgeControl */
-    border-right: none;
-  }
 }
 
 .chatRailEdgeOpen {
@@ -68,11 +62,10 @@
   border-right: none;
 
   @media (max-width: 767px) {
-    left: 16px;
-    right: 20px;
+    height: auto;
     width: auto;
-    min-width: unset;
-    border-radius: 28px;
+    min-width: 0;
+    border-radius: 14px;
     border-right: none;
     box-shadow: 0 8px 32px rgba(15, 23, 42, 0.1);
   }

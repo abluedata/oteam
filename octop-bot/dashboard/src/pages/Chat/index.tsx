@@ -109,7 +109,10 @@ import {
   dockTabIdForToolCall,
 } from "./ChatToolDockContext";
 import ChatSidebarPanel from "./components/ChatSidebarPanel";
-import ChatTitleBar, { ChatSidePanelToggle } from "./components/ChatTitleBar";
+import ChatTitleBar, {
+  ChatSidePanelToggle,
+  ConversationHeading,
+} from "./components/ChatTitleBar";
 import ShareConversationDialog from "./components/ShareConversationDialog";
 import { saveSessionShared } from "./utils/shareSession";
 import { publicShareAvailable } from "./utils/publicShareHost";
@@ -176,6 +179,7 @@ function ChatPageInner() {
   const embedded = useEmbeddedChat();
   const inFreeGroup = !embedded && Boolean(groupId);
   const freeGroups = useChatFreeGroups(!embedded);
+  const { refresh: refreshFreeGroups } = freeGroups;
   const activeGroup = useMemo(
     () =>
       inFreeGroup && groupId
@@ -298,21 +302,13 @@ function ChatPageInner() {
   const ProfileIcon = isTeamChat ? Users : GraduationCap;
   const noAgents = !agentsLoading && agents.length === 0;
 
-  // Sidebar only lists "enabled" experts (harness running). Stopped / failed
-  // experts are hidden so the nav stays focused on agents that can actually
-  // chat right now — including the focused expert the user just stopped. The
-  // main panel still renders ``AgentNotReadyScreen`` on the same URL so users
-  // see a clear path back to ``/experts`` to re-enable it.
+  // Expert browsing and new conversations use enabled agents. Existing history
+  // belongs to the user's accessible agents, even when their runtime is offline.
   const sidebarAgents = useMemo(
     () => selectEnabledExperts(agents, resolvedAgentId, { pinActive: false }),
     [agents, resolvedAgentId],
   );
 
-  /**
-   * Experts the user owns that are not chat-ready. The history rail only lists
-   * agents that can chat, so it needs this to tell "you have no experts" apart
-   * from "none of yours are running" before offering the create-expert nudge.
-   */
   const unreadyExperts = Math.max(0, agents.length - sidebarAgents.length);
 
   const {
@@ -1506,9 +1502,11 @@ function ChatPageInner() {
   }, [showWelcome, agentChatReady, noAgents]);
 
   const activeSession = useMemo(() => {
-    if (!activeThreadId || showWelcome) return null;
+    if (!activeThreadId) return null;
+    const existing = sessions.find((s) => s.id === activeThreadId);
+    if (showWelcome && (!existing || existing.name === "New Chat")) return null;
     return (
-      sessions.find((s) => s.id === activeThreadId) ?? {
+      existing ?? {
         id: activeThreadId,
         name: "New Chat",
         threadId: activeThreadId,
@@ -1545,26 +1543,35 @@ function ChatPageInner() {
     }
     if (prevFreeGroupAgentKeyRef.current !== freeGroupAgentKey) {
       prevFreeGroupAgentKeyRef.current = freeGroupAgentKey;
-      void freeGroups.refresh();
+      void refreshFreeGroups();
     }
-  }, [embedded, freeGroupAgentKey, freeGroups.refresh]);
+  }, [embedded, freeGroupAgentKey, refreshFreeGroups]);
 
   const openGroupDialog = useCallback(
     (dialog: { mode: "create" } | { mode: "edit"; group: BotGroup }) => {
-      void freeGroups.refresh();
+      void refreshFreeGroups();
       setGroupDialog(dialog);
     },
-    [freeGroups.refresh],
+    [refreshFreeGroups],
   );
+
+  const toggleMobileHistory = () => {
+    if (isMinimalLayout)
+      window.dispatchEvent(new Event(OPEN_NAV_RECORDS_EVENT));
+    else setSidebarOpen(!sidebarOpen);
+  };
 
   const chatSidebarPanel = (
     <ChatSidebarPanel
+      workspaceDirectory
+      pinnedGroupIds={freeGroups.pinnedGroupIds}
       isMobile={isMobile}
       sidebarOpen={sidebarOpen}
       sidebarWidth={sidebarWidth}
       isSidebarResizing={isSidebarResizing}
       sidebarElRef={sidebarElRef}
       agents={sidebarAgents}
+      historyAgents={agents}
       unreadyExperts={unreadyExperts}
       sessions={sessions}
       activeThreadId={inFreeGroup ? null : activeThreadId}
@@ -1611,9 +1618,7 @@ function ChatPageInner() {
         openGroupDialog({ mode: "create" });
         if (isMobile) setSidebarOpen(false);
       }}
-      onEditGroup={(group) => {
-        openGroupDialog({ mode: "edit", group });
-      }}
+      onEditGroup={(group) => openGroupDialog({ mode: "edit", group })}
       onDeleteGroup={async (group) => {
         await freeGroups.removeGroup(group.group_id);
         try {
@@ -1627,9 +1632,7 @@ function ChatPageInner() {
         } catch {
           // Ignore storage access errors.
         }
-        if (groupId === group.group_id) {
-          navigate("/chat", { replace: true });
-        }
+        if (groupId === group.group_id) navigate("/chat", { replace: true });
       }}
     />
   );
@@ -1663,6 +1666,7 @@ function ChatPageInner() {
           ? createPortal(chatSidebarPanel, chatHistoryRail)
           : null}
         <div
+          data-oteam-workspace={embedded ? undefined : "conversations"}
           className={cx(
             styles.chatPage,
             !inFreeGroup && dockIsResizing && styles.panelResizeActive,
@@ -1692,15 +1696,7 @@ function ChatPageInner() {
                       <button
                         type="button"
                         className={styles.menuBtn}
-                        onClick={() => {
-                          if (isMinimalLayout) {
-                            window.dispatchEvent(
-                              new Event(OPEN_NAV_RECORDS_EVENT),
-                            );
-                            return;
-                          }
-                          setSidebarOpen(!sidebarOpen);
-                        }}
+                        onClick={toggleMobileHistory}
                         title={t("nav.chatHistory") || "会话列表"}
                       >
                         <PanelLeftOpen size={18} strokeWidth={1.8} />
@@ -1799,15 +1795,7 @@ function ChatPageInner() {
                   <div className={styles.mobileToolbar}>
                     <button
                       className={styles.menuBtn}
-                      onClick={() => {
-                        if (isMinimalLayout) {
-                          window.dispatchEvent(
-                            new Event(OPEN_NAV_RECORDS_EVENT),
-                          );
-                          return;
-                        }
-                        setSidebarOpen(!sidebarOpen);
-                      }}
+                      onClick={toggleMobileHistory}
                       title={t("nav.chatHistory") || "会话列表"}
                     >
                       <PanelLeftOpen size={18} strokeWidth={1.8} />
@@ -1901,6 +1889,7 @@ function ChatPageInner() {
                     <ChatTitleBar
                       session={activeSession}
                       title={activeSessionTitle}
+                      peer={embedded ? undefined : activeAgent?.name}
                       onRename={renameSession}
                       onPin={pinSession}
                       onFork={handleForkSession}
@@ -1935,9 +1924,14 @@ function ChatPageInner() {
                       sideSlot={sidePanelToggle}
                     />
                   ) : (
-                    /* Empty chat: same row, same bounds — the composer must not
-                   jump up before the first message exists. */
                     <div className={styles.chatTitleBarEmpty}>
+                      {!embedded && activeAgent && (
+                        <ConversationHeading
+                          title={t("chat.workspace.new", "新建会话")}
+                          peer={activeAgent.name}
+                          isTeam={isTeamChat}
+                        />
+                      )}
                       {sidePanelToggle}
                     </div>
                   ))}
@@ -2057,7 +2051,7 @@ function ChatPageInner() {
                   className={styles.chatContent}
                 >
                   {(!agentChatReady || noAgents) &&
-                  !(embedded && activeThreadId && hasMessages) ? (
+                  !(activeThreadId && hasMessages) ? (
                     <AgentNotReadyScreen
                       agent={activeAgent}
                       noAgents={noAgents}
@@ -2409,6 +2403,11 @@ function ChatPageInner() {
                       />
                     </div>
                   </div>
+                ) : !embedded &&
+                  !agentChatReady &&
+                  activeAgent &&
+                  hasMessages ? (
+                  <AgentNotReadyScreen agent={activeAgent} compact />
                 ) : null}
                 <ChatInput
                   ref={chatInputRef}

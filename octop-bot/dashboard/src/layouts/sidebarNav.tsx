@@ -6,7 +6,7 @@ import {
   Timer,
   SlidersHorizontal,
   Link2,
-  Database,
+  LibraryBig,
   Cpu,
   Users as UsersIcon,
   Activity,
@@ -16,7 +16,7 @@ import {
   Puzzle,
   Package,
   HardDrive,
-  GraduationCap,
+  ListChecks,
   Shield,
   PanelsTopLeft,
   LayoutGrid,
@@ -67,6 +67,7 @@ export interface NavSection {
 /** Every nav item key the sidebar can show. Keep in sync with `SIDEBAR_NAV_KEYS` in `octop.infra.users.preferences`. */
 export const SIDEBAR_NAV_KEYS = [
   "chat",
+  "team-tasks",
   "octop-bot",
   "octop-bot-exp",
   "experts",
@@ -125,10 +126,12 @@ export function navSectionLabel(
  * comes from {@link buildNavSections}.
  */
 export const SIDEBAR_GROUPED_NAV_KEYS = [
+  "octop-bot-exp",
+  "tasks",
+  "token-usage",
   "personalization",
   "connectors",
   "skill-packages",
-  "knowledge-bases",
   "bridge",
   "workbench",
   "remote-desktop",
@@ -163,48 +166,46 @@ export function buildNavSections(
   }
   if (navAllowed(user, "octop-bot")) {
     topItems.push({
+      key: "team-tasks",
+      path: "/team-tasks",
+      icon: <ListChecks size={iconSize} strokeWidth={iconStroke} />,
+      labelKey: "nav.teamTasks",
+    });
+    topItems.push({
       key: "octop-bot",
       path: "/octop-bot",
       icon: <LayoutGrid size={iconSize} strokeWidth={iconStroke} />,
       labelKey: "nav.octopBotBoard",
     });
   }
-  if (navAllowed(user, "octop-bot-exp")) {
+  if (navAllowed(user, "knowledge-bases")) {
     topItems.push({
-      key: "octop-bot-exp",
-      path: "/octop-bot/experiences",
-      icon: <Award size={iconSize} strokeWidth={iconStroke} />,
-      labelKey: "nav.octopBotExp",
+      key: "knowledge-bases",
+      path: "/knowledge-bases",
+      icon: <LibraryBig size={iconSize} strokeWidth={iconStroke} />,
+      labelKey: "nav.library",
     });
   }
   if (navAllowed(user, "experts")) {
     topItems.push({
       key: "experts",
       path: "/experts",
-      icon: <GraduationCap size={iconSize} strokeWidth={iconStroke} />,
-      labelKey: "nav.experts",
-    });
-  }
-  if (navAllowed(user, "tasks")) {
-    topItems.push({
-      key: "tasks",
-      path: "/tasks",
-      icon: <Timer size={iconSize} strokeWidth={iconStroke} />,
-      labelKey: "nav.tasks",
-    });
-  }
-  if (navAllowed(user, "token-usage")) {
-    topItems.push({
-      key: "token-usage",
-      path: "/token-usage",
-      icon: <Activity size={iconSize} strokeWidth={iconStroke} />,
-      labelKey: "nav.tokenUsage",
+      icon: <UsersIcon size={iconSize} strokeWidth={iconStroke} />,
+      labelKey: "nav.members",
     });
   }
   const sections: NavSection[] =
     topItems.length > 0 ? [{ items: topItems }] : [];
 
   const settingsItems: NavItem[] = [];
+  if (navAllowed(user, "octop-bot-exp")) {
+    settingsItems.push({
+      key: "octop-bot-exp",
+      path: "/octop-bot/experiences",
+      icon: <Award size={iconSize} strokeWidth={iconStroke} />,
+      labelKey: "nav.octopBotExp",
+    });
+  }
   if (navAllowed(user, "personalization")) {
     settingsItems.push({
       key: "personalization",
@@ -229,14 +230,6 @@ export function buildNavSections(
       labelKey: "nav.skillPackages",
     });
   }
-  if (navAllowed(user, "knowledge-bases")) {
-    settingsItems.push({
-      key: "knowledge-bases",
-      path: "/knowledge-bases",
-      icon: <Database size={iconSize} strokeWidth={iconStroke} />,
-      labelKey: "nav.knowledgeBases",
-    });
-  }
   if (navAllowed(user, "bridge")) {
     settingsItems.push({
       key: "bridge",
@@ -254,6 +247,22 @@ export function buildNavSections(
   }
 
   const controlItems: NavItem[] = [];
+  if (navAllowed(user, "tasks")) {
+    controlItems.push({
+      key: "tasks",
+      path: "/tasks",
+      icon: <Timer size={iconSize} strokeWidth={iconStroke} />,
+      labelKey: "nav.tasks",
+    });
+  }
+  if (navAllowed(user, "token-usage")) {
+    controlItems.push({
+      key: "token-usage",
+      path: "/token-usage",
+      icon: <Activity size={iconSize} strokeWidth={iconStroke} />,
+      labelKey: "nav.tokenUsage",
+    });
+  }
   if (navAllowed(user, "workbench")) {
     controlItems.push({
       key: "workbench",

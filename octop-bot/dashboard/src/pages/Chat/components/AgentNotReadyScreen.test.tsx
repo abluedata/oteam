@@ -42,6 +42,17 @@ function renderScreen(agent: OctopAgent, canConfigureModels?: boolean) {
  * routing between the two.
  */
 describe("AgentNotReadyScreen", () => {
+  it("keeps the shutdown explanation compact for a thread with readable history", () => {
+    render(
+      <MemoryRouter>
+        <AgentNotReadyScreen agent={agentWith({ state: "stopped" })} compact />
+      </MemoryRouter>,
+    );
+    expect(screen.getByRole("alert")).toHaveTextContent(
+      "chat.agentNotRunningHint",
+    );
+  });
+
   it("answers a missing model with the setup prompt, not a failure", () => {
     renderScreen(
       agentWith({ last_error: "octop:agent_errors.no_models_configured" }),

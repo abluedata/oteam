@@ -95,7 +95,7 @@ function renderHarness(props?: {
         <Routes>
           <Route path="/chat" element={<BridgeHarness {...props} />} />
           <Route
-            path="/octop-bot"
+            path="/team-tasks"
             element={<div data-testid="octop-bot-route">团队任务页</div>}
           />
           <Route

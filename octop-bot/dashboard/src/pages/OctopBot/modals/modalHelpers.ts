@@ -353,6 +353,7 @@ export function resolveTaskInputDocName(
 }
 
 export interface NewTaskDraft {
+  projectId?: string;
   promptText: string;
   customTitle: string;
   attachFiles: TaskUploadedDoc[];
@@ -372,7 +373,8 @@ function newTaskDraftStorageKey(
 
 export function hasNewTaskDraftContent(draft: NewTaskDraft): boolean {
   return Boolean(
-    draft.promptText ||
+    draft.projectId ||
+      draft.promptText ||
       draft.customTitle ||
       draft.attachFiles.length > 0 ||
       draft.codeSelection,
@@ -410,6 +412,8 @@ export function readNewTaskDraft(
     const parsed = JSON.parse(raw) as Record<string, unknown>;
     if (!parsed || typeof parsed !== "object") return null;
     const draft: NewTaskDraft = {
+      projectId:
+        typeof parsed.projectId === "string" ? parsed.projectId : undefined,
       promptText:
         typeof parsed.promptText === "string" ? parsed.promptText : "",
       customTitle:
@@ -443,6 +447,7 @@ export function writeNewTaskDraft(
     // QuotaExceededError (e.g. large parsed attachments): fall back to keeping text + codeSelection
     try {
       const lite: NewTaskDraft = {
+        projectId: draft.projectId,
         promptText: draft.promptText,
         customTitle: draft.customTitle,
         attachFiles: [],

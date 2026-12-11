@@ -11,13 +11,7 @@ import { useLocation, useNavigate } from "react-router-dom";
 import { useTranslation } from "react-i18next";
 import type { TFunction } from "i18next";
 import AvatarDropdown from "../components/AvatarDropdown";
-import {
-  ArrowLeftRight,
-  ChevronDown,
-  PanelLeftClose,
-  PanelLeftOpen,
-  X,
-} from "lucide-react";
+import { ChevronDown, PanelLeftClose, PanelLeftOpen, X } from "lucide-react";
 import { LayoutGroup, MotionConfig, motion } from "motion/react";
 import cx from "classnames";
 import { useTheme } from "../context/ThemeContext";
@@ -58,6 +52,8 @@ import {
 } from "./sidebarNav";
 import { sectionsFromLayout, type SidebarNavLayout } from "./sidebarNavLayout";
 import SidebarNavCustomizer from "./SidebarNavCustomizer";
+import WorkspaceRail from "./WorkspaceRail";
+import { isAccountNavKey } from "./WorkspaceMoreMenu";
 import OnboardingGuide from "../components/OnboardingGuide";
 import { buildOnboardingSteps } from "../components/OnboardingGuide/onboardingSteps";
 import styles from "./Sidebar.module.less";
@@ -146,19 +142,6 @@ interface SidebarProps {
   isMobile?: boolean;
 }
 
-function historyRailLabels(
-  t: TFunction<"translation", undefined>,
-  open: boolean,
-) {
-  const label = open
-    ? t("chat.collapseHistorySidebar", "收起对话历史")
-    : t("chat.expandHistorySidebar", "展开对话历史");
-  return {
-    label,
-    hint: `${label} (${railShortcutLabel("toggle-history", isMacPlatform())})`,
-  };
-}
-
 const ACTIVE_PILL_TRANSITION = {
   type: "spring",
   stiffness: 460,
@@ -179,9 +162,6 @@ function NavItemButton({
   isMobile,
   onNavigate,
   onReclickActive,
-  onToggleChatRail,
-  showChatRailToggle,
-  chatRailOpen,
   role,
   hasUpdate,
   t,
@@ -193,21 +173,10 @@ function NavItemButton({
   isMobile?: boolean;
   onNavigate: (path: string) => void;
   onReclickActive: () => void;
-  onToggleChatRail?: () => void;
-  showChatRailToggle?: boolean;
-  chatRailOpen?: boolean;
   role: string | null;
   hasUpdate: boolean;
   t: TFunction<"translation", undefined>;
 }) {
-  const [railPulsing, setRailPulsing] = useState(false);
-  const showToggle = Boolean(
-    showChatRailToggle && item.key === "chat" && onToggleChatRail,
-  );
-  const { label: railLabel, hint: railHint } = historyRailLabels(
-    t,
-    Boolean(chatRailOpen),
-  );
   const renderPill = active && !suppressActivePill;
 
   return (
@@ -267,7 +236,7 @@ function NavItemButton({
             : "var(--fn-text-secondary)",
           fontSize: typeSize(14, isMobile),
           fontWeight: active ? 500 : 400,
-          paddingRight: showToggle ? 4 : 12,
+          paddingRight: 12,
         }}
       >
         <span className={styles.navItemContent}>
@@ -324,40 +293,6 @@ function NavItemButton({
           </span>
         </span>
       </button>
-      {showToggle ? (
-        <button
-          type="button"
-          className={styles.chatRailExpandBtn}
-          onClick={(e) => {
-            e.stopPropagation();
-            setRailPulsing(true);
-            onToggleChatRail?.();
-          }}
-          aria-expanded={Boolean(chatRailOpen)}
-          aria-label={railLabel}
-          aria-keyshortcuts={railShortcutAria("toggle-history")}
-          title={railHint}
-        >
-          <span
-            className={cx(
-              styles.chatRailIconWrap,
-              railPulsing && styles.chatRailIconPulse,
-            )}
-            onAnimationEnd={() => setRailPulsing(false)}
-            aria-hidden
-          >
-            <ArrowLeftRight
-              size={14}
-              strokeWidth={1.8}
-              aria-hidden
-              className={cx(
-                styles.chatRailArrowSvg,
-                !chatRailOpen && styles.chatRailArrowSvgFolded,
-              )}
-            />
-          </span>
-        </button>
-      ) : null}
     </div>
   );
 }
@@ -369,9 +304,6 @@ function NavList({
   suppressActivePill,
   onNavigate,
   onReclickActive,
-  onToggleChatRail,
-  showChatRailToggle,
-  chatRailOpen,
   isMobile,
   isGroupCollapsed,
   toggleGroup,
@@ -385,9 +317,6 @@ function NavList({
   suppressActivePill?: boolean;
   onNavigate: (path: string) => void;
   onReclickActive: () => void;
-  onToggleChatRail?: () => void;
-  showChatRailToggle?: boolean;
-  chatRailOpen?: boolean;
   isMobile?: boolean;
   isGroupCollapsed: (groupId: string) => boolean;
   toggleGroup: (groupId: string) => void;
@@ -446,9 +375,6 @@ function NavList({
                     isMobile={isMobile}
                     onNavigate={onNavigate}
                     onReclickActive={onReclickActive}
-                    onToggleChatRail={onToggleChatRail}
-                    showChatRailToggle={showChatRailToggle}
-                    chatRailOpen={chatRailOpen}
                     role={role}
                     hasUpdate={hasUpdate}
                     t={t}
@@ -493,9 +419,6 @@ function NavList({
                     isMobile={isMobile}
                     onNavigate={onNavigate}
                     onReclickActive={onReclickActive}
-                    onToggleChatRail={onToggleChatRail}
-                    showChatRailToggle={showChatRailToggle}
-                    chatRailOpen={chatRailOpen}
                     role={role}
                     hasUpdate={hasUpdate}
                     t={t}
@@ -530,15 +453,25 @@ export default function Sidebar({
   const isMinimal = layoutMode === "minimal";
   const canChat = navAllowed(user, "chat");
   const onChatPath = isChatPath(location.pathname);
-  const [chatSidebarOpen, setChatSidebarOpen] = useChatSidebarOpen();
-  const showChatRailToggle = !isMinimal;
-  const chatRailOpen = showChatRailToggle && onChatPath && chatSidebarOpen;
+  const [, setChatSidebarOpen] = useChatSidebarOpen();
   const catalog = useMemo(
     () => buildNavSections(user, { mobileEnabled }),
     [user, mobileEnabled],
   );
   const [savedLayout, setSavedLayout] = useState<SidebarNavLayout | null>(null);
   const [customizerOpen, setCustomizerOpen] = useState(false);
+  const customizableCatalog = useMemo(
+    () =>
+      isMinimal
+        ? catalog
+        : catalog
+            .map((section) => ({
+              ...section,
+              items: section.items.filter((item) => !isAccountNavKey(item.key)),
+            }))
+            .filter((section) => section.items.length > 0),
+    [catalog, isMinimal],
+  );
   const [onboardingOpen, setOnboardingOpen] = useState(false);
   const onboardingChecked = useRef(false);
   const hasOnboarding = useMemo(
@@ -642,12 +575,9 @@ export default function Sidebar({
     // When navigating to /chat, preserve the current chatId or groupId in the URL
     // so the user stays on their active conversation / AI group instead of
     // dropping back into the default 1:1 DM.
-    if (
-      path === "/chat" &&
-      (location.pathname.startsWith("/chat/") ||
-        window.location.pathname.startsWith("/chat/"))
-    ) {
-      if (isMobile) onToggle();
+    if (path === "/chat" && isChatPath(location.pathname)) {
+      if (isMobile && isMinimal) onToggle();
+      if (!isMinimal) setChatSidebarOpen(true);
       return;
     }
     if (path === "/chat") {
@@ -655,7 +585,7 @@ export default function Sidebar({
         const lastChat = window.sessionStorage.getItem("octop.lastChatPath");
         if (lastChat && lastChat.startsWith("/chat/")) {
           navigate(lastChat);
-          if (isMobile) onToggle();
+          if (isMobile && isMinimal) onToggle();
           return;
         }
       } catch {
@@ -663,7 +593,7 @@ export default function Sidebar({
       }
     }
     navigate(path);
-    if (isMobile) onToggle();
+    if (isMobile && isMinimal) onToggle();
   };
 
   const brandInner = (
@@ -682,6 +612,22 @@ export default function Sidebar({
     />
   );
 
+  const account = (
+    <AvatarDropdown
+      user={user}
+      onUserChange={setUser}
+      placement="sidebar"
+      compact={!isMinimal || isRailCollapsed}
+      onBeforeOpenSettings={
+        isMinimal && isMobile && !collapsed ? onToggle : undefined
+      }
+      onCustomizeNav={() => setCustomizerOpen(true)}
+      onOpenOnboarding={
+        hasOnboarding ? () => setOnboardingOpen(true) : undefined
+      }
+    />
+  );
+
   const userFooter = (
     <div
       className={styles.sidebarUser}
@@ -696,24 +642,14 @@ export default function Sidebar({
         justifyContent: isRailCollapsed ? "center" : "stretch",
       }}
     >
-      <AvatarDropdown
-        user={user}
-        onUserChange={setUser}
-        placement="sidebar"
-        compact={isRailCollapsed}
-        onBeforeOpenSettings={isMobile && !collapsed ? onToggle : undefined}
-        onCustomizeNav={() => setCustomizerOpen(true)}
-        onOpenOnboarding={
-          hasOnboarding ? () => setOnboardingOpen(true) : undefined
-        }
-      />
+      {account}
     </div>
   );
 
   const customizer = (
     <SidebarNavCustomizer
       open={customizerOpen}
-      catalog={catalog}
+      catalog={customizableCatalog}
       layout={savedLayout}
       onClose={() => setCustomizerOpen(false)}
       onSaved={setSavedLayout}
@@ -743,17 +679,6 @@ export default function Sidebar({
     }
   }, [isMinimal, settingsPaneLabel, minimalPane, setMinimalPane]);
 
-  const handleToggleChatRail = useCallback(() => {
-    if (!canChat) return;
-    if (onChatPath && chatSidebarOpen) {
-      setChatSidebarOpen(false);
-      return;
-    }
-    window.dispatchEvent(new Event(EXPAND_CHAT_RAIL_EVENT));
-    setChatSidebarOpen(true);
-    if (!onChatPath) navigate("/chat");
-  }, [canChat, chatSidebarOpen, navigate, onChatPath, setChatSidebarOpen]);
-
   const paneToggle =
     canChat && settingsPaneLabel ? (
       <SidebarMinimalPaneToggle
@@ -764,37 +689,24 @@ export default function Sidebar({
       />
     ) : null;
 
-  const classicNavBody = isRailCollapsed ? (
-    <SidebarCollapsedIconNav
-      items={navSections.flatMap((section) => {
-        if (section.id && isGroupCollapsed(section.id)) {
-          return [];
-        }
-        return section.items;
-      })}
-      selectedKey={selectedKey}
-      animSeq={animSeq}
-      onNavigate={handleNavigate}
-      onReclickActive={triggerActiveReplay}
-      role={role}
-      hasUpdate={hasUpdate}
-      t={t}
-    />
-  ) : (
-    <NavList
-      sections={navSections}
-      selectedKey={selectedKey}
-      animSeq={animSeq}
-      onNavigate={handleNavigate}
-      onReclickActive={triggerActiveReplay}
-      onToggleChatRail={handleToggleChatRail}
-      showChatRailToggle={showChatRailToggle}
-      chatRailOpen={chatRailOpen}
-      isMobile={isMobile}
-      isGroupCollapsed={isGroupCollapsed}
-      toggleGroup={toggleGroup}
-    />
-  );
+  if (!isMinimal) {
+    return (
+      <>
+        <WorkspaceRail
+          sections={navSections}
+          selectedKey={selectedKey}
+          collapsed={collapsed}
+          macChrome={reserveTrafficLightBand && !isMobile}
+          onFold={onNavFold ?? onToggle}
+          onNavigate={handleNavigate}
+          onCustomize={() => setCustomizerOpen(true)}
+          account={account}
+        />
+        {customizer}
+        {onboarding}
+      </>
+    );
+  }
 
   const minimalNavBody = (
     <div className={styles.minimalNavBody}>
@@ -893,7 +805,7 @@ export default function Sidebar({
             : "sidebar-expanded-nav"
         }
       >
-        {isMinimal ? minimalNavBody : classicNavBody}
+        {minimalNavBody}
       </LayoutGroup>
     </MotionConfig>
   );

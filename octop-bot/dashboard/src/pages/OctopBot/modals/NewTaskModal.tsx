@@ -1,6 +1,6 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useId, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { Modal, Select, Space } from "antd";
+import { AutoComplete, Input, Modal, Select, Space } from "antd";
 import {
   aiTeamApi,
   type AiTeamAvailableRole,
@@ -45,6 +45,7 @@ function hasNewTaskPrefill(prefill?: NewTaskModalPrefill | null): boolean {
 }
 
 export interface NewTaskModalPrefill {
+  project_id?: string;
   name?: string;
   goal?: string;
   input_content?: string;
@@ -59,6 +60,7 @@ export interface NewTaskModalProps {
   codeSources?: AiTeamCodeSource[];
   onCodeSourcesChanged?: (items: AiTeamCodeSource[]) => void;
   activeTeamId?: string | null;
+  projects?: string[];
   prefill?: NewTaskModalPrefill | null;
   onCreated: (bundle: Awaited<ReturnType<typeof aiTeamApi.createTask>>) => void;
   toast: ToastFn;
@@ -73,6 +75,7 @@ export function NewTaskModal({
   codeSources,
   onCodeSourcesChanged,
   activeTeamId,
+  projects = [],
   prefill,
   onCreated,
   toast,
@@ -80,6 +83,8 @@ export function NewTaskModal({
   const { t } = useTranslation();
   const [promptText, setPromptText] = useState("");
   const [customTitle, setCustomTitle] = useState("");
+  const [projectId, setProjectId] = useState("");
+  const projectInputId = useId();
   const [attachFiles, setAttachFiles] = useState<TaskUploadedDoc[]>([]);
   const [uploadingCount, setUploadingCount] = useState(0);
   const [approverId, setApproverId] = useState<number>(currentUserId || 0);
@@ -201,7 +206,9 @@ export function NewTaskModal({
         }
       : readNewTaskDraft(latestUserId, latestTeamId) ?? EMPTY_NEW_TASK_DRAFT;
 
-    draftStateRef.current = nextDraft;
+    const project = prefill?.project_id ?? nextDraft.projectId ?? "";
+    setProjectId(project);
+    draftStateRef.current = { ...nextDraft, projectId: project };
     dirtyDraftRef.current = !usePrefill && hasNewTaskDraftContent(nextDraft);
     setPromptText(nextDraft.promptText);
     setCustomTitle(nextDraft.customTitle);
@@ -369,6 +376,7 @@ export function NewTaskModal({
         input_content: combinedAttachmentText,
         approver_user_id: approverId || undefined,
         team_id: activeTeamId || undefined,
+        project_id: projectId.trim() || undefined,
         member_agent_ids:
           selectedRoleIds.length > 0 ? selectedRoleIds : undefined,
         role_engines: roleEngines,
@@ -439,6 +447,32 @@ export function NewTaskModal({
           onRequestOpenCodePicker={() => setCodePickerOpenSignal((n) => n + 1)}
           toast={toast}
         />
+
+        <div>
+          <label htmlFor={projectInputId}>
+            {t("teamTaskDirectory.workspaces", "工作区")}
+          </label>
+          <AutoComplete
+            id={projectInputId}
+            style={{ width: "100%" }}
+            value={projectId}
+            options={projects.map((value) => ({ value }))}
+            filterOption={(input, option) =>
+              Boolean(
+                option?.value
+                  .toLocaleLowerCase()
+                  .includes(input.toLocaleLowerCase()),
+              )
+            }
+            onChange={(value) => {
+              setProjectId(value);
+              commitDraft({ ...draftStateRef.current, projectId: value });
+            }}
+            placeholder={t("teamTaskDirectory.defaultWorkspace", "默认工作区")}
+          >
+            <Input maxLength={120} />
+          </AutoComplete>
+        </div>
 
         {users.length > 0 && (
           <div

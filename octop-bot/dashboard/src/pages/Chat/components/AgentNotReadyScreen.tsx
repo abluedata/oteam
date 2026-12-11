@@ -1,4 +1,4 @@
-import { Button, Result, Spin } from "antd";
+import { Alert, Button, Result, Spin } from "antd";
 import { useTranslation } from "react-i18next";
 import { useNavigate } from "react-router-dom";
 import { OctopEmptyMascot } from "../../../components/EmptyState";
@@ -13,6 +13,7 @@ import ModelConfigEmpty from "./ModelConfigEmpty";
 interface AgentNotReadyScreenProps {
   agent: OctopAgent | null;
   noAgents?: boolean;
+  compact?: boolean;
   loading?: boolean;
   /** Whether this user may open the model settings themselves. */
   canConfigureModels?: boolean;
@@ -21,6 +22,7 @@ interface AgentNotReadyScreenProps {
 export default function AgentNotReadyScreen({
   agent,
   noAgents = false,
+  compact = false,
   loading = false,
   canConfigureModels = true,
 }: AgentNotReadyScreenProps) {
@@ -79,7 +81,7 @@ export default function AgentNotReadyScreen({
    * still wins, because that is the state the user has to act on right now and
    * last_error may only be a leftover.
    */
-  if (state === "failed" && isModelError && !disconnected) {
+  if (!compact && state === "failed" && isModelError && !disconnected) {
     return <ModelConfigEmpty canConfigure={canConfigureModels} />;
   }
 
@@ -109,6 +111,16 @@ export default function AgentNotReadyScreen({
   } else if (state === "starting" || state === "stopping") {
     title = t("chat.agentStarting");
     subTitle = t("chat.agentStartingHint");
+  }
+
+  if (compact) {
+    return (
+      <div className={styles.modelConfigDock}>
+        <div className={styles.modelConfigDockInner}>
+          <Alert type="info" showIcon message={title} description={subTitle} />
+        </div>
+      </div>
+    );
   }
 
   return (

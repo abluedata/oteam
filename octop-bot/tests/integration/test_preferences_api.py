@@ -104,6 +104,7 @@ async def test_preferences_sidebar_nav_roundtrip(env) -> None:
                 {"key": "chat"},
                 {"key": "experts", "group": "c_aabbccdd1122"},
                 {"key": "tasks", "hidden": True},
+                {"key": "team-tasks"},
             ],
         }
     }
@@ -114,6 +115,7 @@ async def test_preferences_sidebar_nav_roundtrip(env) -> None:
     assert saved["items"][1]["group"] == "c_aabbccdd1122"
     assert saved["items"][2]["key"] == "tasks"
     assert saved["items"][2]["hidden"] is True
+    assert saved["items"][3]["key"] == "team-tasks"
 
     r = await client.patch("/api/preferences", headers=auth, json={"sidebar_nav": None})
     assert r.status_code == 200

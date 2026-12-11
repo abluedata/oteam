@@ -16,12 +16,14 @@ export interface ChatFreeGroupListProps {
   searchQuery: string;
   loading?: boolean;
   onSelectGroup: (groupId: string) => void;
-  onCreateGroup: () => void;
+  rowsOnly?: boolean;
+  onCreateGroup?: () => void;
   onEditGroup: (group: BotGroup) => void;
   onDeleteGroup: (group: BotGroup) => Promise<void>;
 }
 
 export default function ChatFreeGroupList({
+  rowsOnly = false,
   groups,
   bots,
   activeGroupId,
@@ -57,7 +59,8 @@ export default function ChatFreeGroupList({
       title: t("chat.deleteGroupTitle", "删除这个 AI 群聊？"),
       content: t("chat.deleteGroupDesc", {
         name: group.name,
-        defaultValue: "将删除「{{name}}」及群内聊天记录，不影响各个 AI 助手本身。",
+        defaultValue:
+          "将删除「{{name}}」及群内聊天记录，不影响各个 AI 助手本身。",
       }),
       okText: t("common.delete", "删除"),
       cancelText: t("common.cancel", "取消"),
@@ -68,16 +71,18 @@ export default function ChatFreeGroupList({
 
   return (
     <div data-testid="chat-free-group-list">
-      <div className={styles.sessionCreateRow} style={{ paddingBottom: 6 }}>
-        <button
-          type="button"
-          className={styles.sessionScopeCreate}
-          onClick={onCreateGroup}
-        >
-          <Plus size={14} strokeWidth={2} aria-hidden />
-          {t("chat.navCreateGroup", "新建 AI 群聊")}
-        </button>
-      </div>
+      {!rowsOnly && (
+        <div className={styles.sessionCreateRow} style={{ paddingBottom: 6 }}>
+          <button
+            type="button"
+            className={styles.sessionScopeCreate}
+            onClick={onCreateGroup}
+          >
+            <Plus size={14} strokeWidth={2} aria-hidden />
+            {t("chat.navCreateGroup", "新建 AI 群聊")}
+          </button>
+        </div>
+      )}
 
       {loading && groups.length === 0 ? (
         <div className={styles.agentCardSessionsEmpty}>
@@ -162,7 +167,10 @@ export default function ChatFreeGroupList({
               }
               onClick={() => onSelectGroup(group.group_id)}
               onKeyDown={(e) => {
-                if (e.key === "Enter" || e.key === " ") {
+                if (
+                  e.target === e.currentTarget &&
+                  (e.key === "Enter" || e.key === " ")
+                ) {
                   e.preventDefault();
                   onSelectGroup(group.group_id);
                 }

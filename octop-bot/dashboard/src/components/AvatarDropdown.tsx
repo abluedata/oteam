@@ -7,23 +7,11 @@ import {
   type ReactNode,
   type SyntheticEvent,
 } from "react";
-import {
-  Drawer,
-  Form,
-  Input,
-  Button,
-  Tag,
-  Divider,
-  Segmented,
-  Tooltip,
-  Popover,
-} from "antd";
+import { Drawer, Form, Input, Button, Tag, Divider, Segmented } from "antd";
 import { message } from "@/utils/antdMessage";
 
 import {
   LogOut,
-  ChevronDown,
-  ChevronUp,
   Settings,
   Palette,
   CircleHelp,
@@ -33,7 +21,7 @@ import {
   SlidersHorizontal,
   Compass,
 } from "lucide-react";
-import { useNavigate } from "react-router-dom";
+import { useLocation, useNavigate } from "react-router-dom";
 import { useTranslation } from "react-i18next";
 import cx from "classnames";
 import { authApi } from "../api/modules/auth";
@@ -60,6 +48,8 @@ import {
   ProfileAvatar,
   ProfileAvatarPicker,
 } from "../pages/Admin/Users/ProfileAvatar";
+import { buildNavSections } from "../layouts/sidebarNav";
+import AccountMenuLauncher from "./AccountMenuLauncher";
 import styles from "./AvatarDropdown.module.less";
 
 const AccountSecurityDrawer = lazy(() => import("./AccountSecurityDrawer"));
@@ -109,14 +99,25 @@ export default function AvatarDropdown({
 }: AvatarDropdownProps) {
   const { t, i18n } = useTranslation();
   const navigate = useNavigate();
+  const location = useLocation();
   const role = useUserRole();
   const isMobile = useIsMobile();
   const { layoutMode, setLayoutMode } = useLayoutMode();
+  const workspaceAccount = placement === "sidebar";
   const [menuOpen, setMenuOpen] = useState(false);
+  const adminItems = workspaceAccount
+    ? buildNavSections(user).find((section) => section.id === "admin")?.items ??
+      []
+    : [];
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [securityOpen, setSecurityOpen] = useState(false);
   const [securityMounted, setSecurityMounted] = useState(false);
   const [saving, setSaving] = useState(false);
+  useEffect(() => {
+    setMenuOpen(false);
+    setSettingsOpen(false);
+    setSecurityOpen(false);
+  }, [location.key]);
   const [ssoProviders, setSsoProviders] = useState<
     { kind: string; display_name: string; enabled: boolean }[]
   >([]);
@@ -388,6 +389,27 @@ export default function AvatarDropdown({
         <span>{t("account.security")}</span>
       </button>
 
+      {adminItems.length > 0 && (
+        <div className={styles.management}>
+          <div className={styles.managementLabel}>{t("nav.admin")}</div>
+          {adminItems.map((item) => (
+            <button
+              type="button"
+              key={item.key}
+              className={styles.menuItem}
+              onClick={() => {
+                setMenuOpen(false);
+                onBeforeOpenSettings?.();
+                navigate(item.path);
+              }}
+            >
+              {item.icon}
+              <span>{t(item.labelKey)}</span>
+            </button>
+          ))}
+        </div>
+      )}
+
       {userCan(user, "update") && (
         <button
           type="button"
@@ -414,46 +436,6 @@ export default function AvatarDropdown({
       </button>
     </div>
   );
-
-  const triggerButton =
-    placement === "sidebar" && !compact ? (
-      <button
-        type="button"
-        className={styles.triggerExpanded}
-        onMouseEnter={(e) => {
-          e.currentTarget.style.background = "var(--fn-sidebar-item-hover)";
-        }}
-        onMouseLeave={(e) => {
-          e.currentTarget.style.background = "transparent";
-        }}
-      >
-        {avatar}
-        <span className={styles.triggerName}>{displayName}</span>
-        {menuOpen ? (
-          <ChevronUp
-            size={14}
-            strokeWidth={1.8}
-            className={styles.triggerChevron}
-          />
-        ) : (
-          <ChevronDown
-            size={14}
-            strokeWidth={1.8}
-            className={styles.triggerChevron}
-          />
-        )}
-      </button>
-    ) : (
-      <Tooltip
-        title={placement === "sidebar" ? displayName : undefined}
-        placement="right"
-        mouseEnterDelay={0.3}
-      >
-        <span role="button" tabIndex={0} className={styles.triggerCompact}>
-          {avatar}
-        </span>
-      </Tooltip>
-    );
 
   const settingsBody = (
     <div className={styles.settingsBody}>
@@ -702,19 +684,16 @@ export default function AvatarDropdown({
           placement === "sidebar" && compact && styles.accountRowCompact,
         )}
       >
-        <Popover
-          content={menuContent}
-          trigger="click"
+        <AccountMenuLauncher
+          avatar={avatar}
+          sidebar={workspaceAccount}
+          compact={compact}
+          name={displayName}
           open={menuOpen}
           onOpenChange={setMenuOpen}
-          placement="topLeft"
-          arrow={false}
-          overlayClassName={styles.menuPopover}
-          destroyOnHidden
-          getPopupContainer={() => document.body}
         >
-          {triggerButton}
-        </Popover>
+          {menuContent}
+        </AccountMenuLauncher>
         {placement === "sidebar" ? (
           <div
             className={cx(

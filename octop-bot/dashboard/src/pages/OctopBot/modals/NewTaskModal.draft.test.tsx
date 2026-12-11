@@ -224,6 +224,10 @@ describe("NewTaskModal draft preservation & reset guards", () => {
       target: { value: "保留的自定义标题" },
     });
 
+    fireEvent.change(screen.getByRole("combobox", { name: "工作区" }), {
+      target: { value: "产品研发" },
+    });
+
     // Simulate navigating away from /octop-bot (full unmount)
     first.unmount();
 
@@ -273,6 +277,10 @@ describe("NewTaskModal draft preservation & reset guards", () => {
       ).value,
     ).toBe("保留的自定义标题");
 
+    expect(screen.getByRole("combobox", { name: "工作区" })).toHaveValue(
+      "产品研发",
+    );
+
     // Failed submission keeps draft intact
     fireEvent.click(screen.getByRole("button", { name: "交给 AI 团队" }));
     await waitFor(() => expect(createSpy).toHaveBeenCalledTimes(1));
@@ -280,6 +288,10 @@ describe("NewTaskModal draft preservation & reset guards", () => {
       (screen.getByPlaceholderText(/说说要做什么/) as HTMLTextAreaElement)
         .value,
     ).toBe("切页面回来也不能丢的需求内容");
+
+    expect(createSpy).toHaveBeenCalledWith(
+      expect.objectContaining({ project_id: "产品研发" }),
+    );
 
     // Successful submission clears draft
     fireEvent.click(screen.getByRole("button", { name: "交给 AI 团队" }));

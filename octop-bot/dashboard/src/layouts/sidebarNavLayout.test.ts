@@ -36,11 +36,10 @@ describe("sidebarNavLayout", () => {
     const editor = editorFromCatalog(sections, null);
     expect(editor.ungrouped).toEqual([
       "chat",
+      "team-tasks",
       "octop-bot",
-      "octop-bot-exp",
+      "knowledge-bases",
       "experts",
-      "tasks",
-      "token-usage",
     ]);
     expect(editor.groups.map((group) => group.id)).toEqual([
       "settings",
@@ -72,6 +71,7 @@ describe("sidebarNavLayout", () => {
     ]);
     expect(applied[0]?.items.map((item) => item.key)).toEqual([
       "chat",
+      "team-tasks",
       "octop-bot",
       "octop-bot-exp",
     ]);
@@ -89,6 +89,7 @@ describe("sidebarNavLayout", () => {
     });
     expect(editor.ungrouped).toEqual([
       "chat",
+      "team-tasks",
       "octop-bot",
       "octop-bot-exp",
     ]);
@@ -108,10 +109,9 @@ describe("sidebarNavLayout", () => {
     const editor = editorFromCatalog(catalog(), null);
     const next = deleteGroup(editor, "settings");
     expect(next.groups.map((group) => group.id)).toEqual(["control", "admin"]);
-    expect(next.ungrouped.slice(0, 2)).toEqual([
-      "personalization",
-      "connectors",
-    ]);
+    expect(
+      next.ungrouped.slice(0, editor.itemsByGroup.settings.length),
+    ).toEqual(editor.itemsByGroup.settings);
     expect(next.ungrouped).toContain("chat");
   });
 

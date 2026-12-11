@@ -22,12 +22,14 @@ import SessionShareMark from "./SessionShareMark";
 import TeamChatBadge from "./TeamChatBadge";
 import RemoteExpertHint from "./RemoteExpertHint";
 import styles from "../index.module.less";
+import workspaceStyles from "./ConversationWorkspace.module.less";
 import { isImeComposing } from "../../../utils/ime";
 import { useCollapseThinking } from "../hooks/useCollapseThinking";
 
 interface ChatTitleBarProps {
   session: Session;
   title: string;
+  peer?: string;
   onRename: (id: string, name: string) => void;
   onPin: (id: string, pinned: boolean) => void;
   onFork: (id: string) => void;
@@ -51,6 +53,33 @@ interface ChatTitleBarProps {
   extraActions?: ReactNode;
   /** Top-right control, usually the side-panel toggle. */
   sideSlot?: ReactNode;
+}
+
+export function ConversationHeading({
+  title,
+  peer,
+  isTeam,
+}: {
+  title: string;
+  peer?: string;
+  isTeam?: boolean;
+}) {
+  const { t } = useTranslation();
+  return (
+    <div className={workspaceStyles.threadHeading}>
+      {peer && (
+        <small>
+          {isTeam
+            ? t("chat.navScopeGroups", "群聊")
+            : t("chat.workspace.direct", "单聊")}{" "}
+          · {peer}
+        </small>
+      )}
+      <h1 className={styles.chatTitleText} title={title}>
+        {title}
+      </h1>
+    </div>
+  );
 }
 
 export function ChatSidePanelToggle({
@@ -95,6 +124,7 @@ export function ChatSidePanelToggle({
 export default function ChatTitleBar({
   session,
   title,
+  peer,
   onRename,
   onPin,
   onFork,
@@ -258,9 +288,7 @@ export default function ChatTitleBar({
             />
           ) : (
             <div className={styles.chatTitleHeading}>
-              <h1 className={styles.chatTitleText} title={title}>
-                {title}
-              </h1>
+              <ConversationHeading title={title} peer={peer} isTeam={isTeam} />
               <SessionShareMark
                 contributed={session.contributed}
                 owned={session.owned}

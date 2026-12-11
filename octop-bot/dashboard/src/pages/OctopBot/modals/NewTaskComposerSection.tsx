@@ -153,7 +153,12 @@ export function NewTaskComposerSection({
                   key={f.id}
                   closable={!uploadingFiles && !submitting}
                   color="processing"
-                  style={{ margin: 0 }}
+                  style={{
+                    margin: 0,
+                    maxWidth: "100%",
+                    whiteSpace: "normal",
+                    overflowWrap: "anywhere",
+                  }}
                   onClose={() => onRemoveAttachFile(f.id)}
                 >
                   📎 {f.name}（
@@ -209,11 +214,13 @@ export function NewTaskComposerSection({
               display: "flex",
               alignItems: "center",
               flexWrap: "wrap",
+              minWidth: 0,
+              maxWidth: "100%",
               gap: 6,
             }}
           >
             <label
-              className={styles.iconChipBtn}
+              className={`${styles.iconChipBtn} ${styles.uploadFileChip}`}
               style={{
                 cursor: uploadingFiles ? "not-allowed" : "pointer",
                 opacity: uploadingFiles ? 0.65 : 1,

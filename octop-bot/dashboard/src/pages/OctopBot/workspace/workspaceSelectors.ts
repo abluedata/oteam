@@ -42,6 +42,7 @@ export interface PendingAttachment {
 }
 
 export interface NewTaskPrefill {
+  project_id?: string;
   name?: string;
   goal?: string;
   input_content?: string;
@@ -53,6 +54,8 @@ export interface RememberModalState {
 }
 
 export interface AiTeamWorkspaceProps {
+  taskDirectory?: boolean;
+  onOpenBoard?: () => void;
   activeNav: WorkspaceNavView;
   onChangeNav: (next: WorkspaceNavView) => void;
   onOpenChat?: () => void;

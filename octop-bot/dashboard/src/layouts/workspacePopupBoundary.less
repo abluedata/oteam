@@ -1,0 +1,118 @@
+// Portaled dialogs keep their native controls, focus cycle and close animation.
+// Inline drawers belong to their own local container.
+html[data-oteam-workspace-popups] {
+  :is(.octop-modal-mask, .octop-modal-wrap) {
+    inset-inline-start: var(--oteam-popup-edge, 0px);
+    inset-block-start: var(--oteam-popup-top, 0px);
+    width: auto;
+  }
+  .octop-modal-mask {
+    background: rgba(28, 35, 48, 0.17);
+  }
+  .octop-modal-wrap .octop-modal {
+    max-width: calc(100% - 16px);
+  }
+  .octop-drawer:not(.octop-drawer-inline) {
+    position: fixed;
+    inset: var(--oteam-popup-top, 0px) 0 0 var(--oteam-popup-edge, 0px);
+    width: auto;
+    height: auto;
+    overflow: clip;
+  }
+  .octop-drawer[data-oteam-sheet] {
+    --oteam-sheet-gap: 8px;
+    > .octop-drawer-mask {
+      background: transparent;
+      backdrop-filter: none;
+    }
+    > .octop-drawer-content-wrapper {
+      position: absolute;
+      inset: var(--oteam-sheet-gap);
+      height: auto !important;
+      min-width: 0;
+      max-width: none;
+      max-height: none;
+      box-sizing: border-box;
+      overflow: hidden;
+      border: 1px solid var(--fn-border-primary, #dcdfe5);
+      border-radius: 10px;
+      box-shadow:
+        0 3px 12px rgba(31, 38, 53, 0.1),
+        0 1px 2px rgba(31, 38, 53, 0.04);
+      > .octop-drawer-content {
+        min-width: 0;
+        border-radius: inherit;
+      }
+    }
+    &:not(.octop-drawer-left) > .octop-drawer-content-wrapper {
+      width: auto !important;
+    }
+    // Keep navigation drawers narrow. Their width is supplied by the owner.
+    &.octop-drawer-left > .octop-drawer-content-wrapper {
+      right: auto;
+      max-width: calc(100% - 2 * var(--oteam-sheet-gap));
+    }
+    .octop-drawer-header {
+      display: flex;
+      align-items: center;
+      column-gap: 12px;
+    }
+    .octop-drawer-header-title {
+      display: contents;
+    }
+    .octop-drawer-title {
+      flex: 1;
+      min-width: 0;
+    }
+    .octop-drawer-close {
+      order: 2;
+      flex: none;
+      margin: 0;
+    }
+    &[data-oteam-sheet="nested"] {
+      --oteam-sheet-gap: 15px;
+      > .octop-drawer-mask {
+        background: rgba(29, 37, 48, 0.09);
+      }
+      &:not(.octop-drawer-left) > .octop-drawer-content-wrapper {
+        left: max(var(--oteam-sheet-gap), calc(100% - 820px));
+      }
+    }
+  }
+}
+@media (max-width: 767px) {
+  html[data-oteam-workspace-popups] {
+    // Shared mobile rules constrain all modal elements to the full viewport.
+    // Use the width of the actual workspace and reserve space for the rail.
+    :is(.octop-modal-wrap, .octop-modal-mask) {
+      max-width: none !important;
+      margin: 0 !important;
+    }
+    .octop-modal-wrap .octop-modal {
+      max-width: calc(100% - 12px) !important;
+      margin-inline: auto !important;
+    }
+    .octop-modal-body {
+      min-width: 0;
+      overflow-x: auto;
+    }
+  }
+  html[data-oteam-workspace-popups] .octop-drawer[data-oteam-sheet] {
+    --oteam-sheet-gap: 6px;
+    &[data-oteam-sheet="nested"] {
+      --oteam-sheet-gap: 10px;
+    }
+  }
+}
+
+html[data-oteam-stacked-popup] {
+  [data-oteam-directory] {
+    max-height: var(--oteam-directory-popup-height);
+    overflow: auto;
+    overscroll-behavior: contain;
+  }
+  .octop-modal-wrap .octop-modal {
+    top: 8px;
+    padding-bottom: 8px;
+  }
+}

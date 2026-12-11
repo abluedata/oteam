@@ -111,6 +111,7 @@ export const PLUGIN_TAB_PERMISSIONS = {
 export const NAV_PERMISSIONS = {
   chat: PERM.chat,
   "octop-bot": PERM.octopBot,
+  "team-tasks": PERM.octopBot,
   "octop-bot-exp": PERM.octopBotExp,
   experts: PERM.experts,
   tasks: PERM.tasks,
@@ -379,7 +380,12 @@ export function pathPermissionKeys(rawPathname: string): PermissionKeys | null {
   ) {
     return PERM.octopBotShared;
   }
-  if (pathname === "/octop-bot" || pathname.startsWith("/octop-bot/")) {
+  if (
+    pathname === "/team-tasks" ||
+    pathname.startsWith("/team-tasks/") ||
+    pathname === "/octop-bot" ||
+    pathname.startsWith("/octop-bot/")
+  ) {
     return PERM.octopBot;
   }
   if (pathname === "/experts" || pathname.startsWith("/experts/")) {
@@ -419,7 +425,10 @@ const PERSONALIZATION_LANDING_TABS: readonly {
   key: string | readonly string[];
   path: string;
 }[] = [
-  { key: PERSONALIZATION_TAB_PERMISSIONS.skills, path: "/personalization/skills" },
+  {
+    key: PERSONALIZATION_TAB_PERMISSIONS.skills,
+    path: "/personalization/skills",
+  },
   { key: "subagents", path: "/personalization/subagents" },
   { key: "tools", path: "/personalization/tools" },
   { key: "agent_plugins", path: "/personalization/plugins" },

@@ -9,6 +9,11 @@ import {
   type AiTeamTaskDetail,
   type AiTeamTaskSummary,
 } from "../../../api/modules/octopBot";
+import {
+  directoryTaskKey,
+  preferredDirectoryTask,
+  rememberDirectoryTask,
+} from "./lastDirectoryTask";
 import type { ExpStatusFilter } from "../aiTeam/ExperienceLibraryView";
 import type { BoardStatusFilter } from "../aiTeam/TaskBoardView";
 import {
@@ -34,6 +39,8 @@ interface UseWorkspaceOverviewStateParams {
   authUserId: number | null;
   activeNav: WorkspaceNavView;
   urlGroupId?: string;
+  selectFirstTask?: boolean;
+  refreshDirectory?: boolean;
   onChangeNav: (next: WorkspaceNavView) => void;
   onSelectTaskUrl?: (groupId: string) => void;
   onSyncSearchItems?: (items: {
@@ -47,6 +54,8 @@ export function useWorkspaceOverviewState({
   authUserId,
   activeNav,
   urlGroupId,
+  selectFirstTask = false,
+  refreshDirectory = false,
   onChangeNav,
   onSelectTaskUrl,
   onSyncSearchItems,
@@ -243,7 +252,10 @@ export function useWorkspaceOverviewState({
     [toast],
   );
 
+  const openFirstTask =
+    useRef<(gid: string, snapshot?: AiTeamOverview) => void>();
   useEffect(() => {
+    let active = true;
     if (urlGroupId) {
       queryDefaultsRef.current.selectedGroupId = urlGroupId;
       setSelectedGroupId(urlGroupId);
@@ -256,15 +268,43 @@ export function useWorkspaceOverviewState({
       lastUrlLoadedRef.current = undefined;
       setUrlTaskError(null);
       setTaskSubView("board");
-      void loadBundle(null);
+      void loadBundle(null).then((snapshot) => {
+        if (!active || !refreshDirectory || !snapshot) return;
+        const next = preferredDirectoryTask(snapshot, selectFirstTask);
+        if (next)
+          openFirstTask.current?.(
+            next.group_id,
+            snapshot.group?.group_id === next.group_id ? snapshot : undefined,
+          );
+      });
     }
-  }, [urlGroupId, activeTeamId, loadBundle]);
+    return () => {
+      active = false;
+    };
+  }, [urlGroupId, activeTeamId, loadBundle, selectFirstTask, refreshDirectory]);
+
+  const activeTask = bundle?.group;
+  const historyKey = bundle && directoryTaskKey(bundle);
+  const confirmedId =
+    activeNav === "tasks" &&
+    taskSubView === "detail" &&
+    !urlTaskError &&
+    activeTask &&
+    !activeTask.archived_at &&
+    activeTask.group_kind !== "chat" &&
+    activeTask.group_id === (urlGroupId ?? selectedGroupId)
+      ? activeTask.group_id
+      : null;
+  useEffect(() => {
+    if (historyKey && confirmedId)
+      rememberDirectoryTask(historyKey, confirmedId);
+  }, [historyKey, confirmedId]);
 
   // Board auto-refresh: poll lightweight /tasks summary every 3s when visible
   useEffect(() => {
     if (
       activeNav !== "tasks" ||
-      taskSubView !== "board" ||
+      (taskSubView !== "board" && !refreshDirectory) ||
       typeof aiTeamApi.listTasks !== "function"
     ) {
       return;
@@ -361,7 +401,7 @@ export function useWorkspaceOverviewState({
       document.removeEventListener("visibilitychange", onVisibleOrFocus);
       window.removeEventListener("focus", onVisibleOrFocus);
     };
-  }, [activeNav, taskSubView, activeTeamId, showArchived]);
+  }, [activeNav, taskSubView, activeTeamId, showArchived, refreshDirectory]);
 
   const tasks = useMemo(() => bundle?.tasks ?? [], [bundle?.tasks]);
   useEffect(() => {
@@ -398,6 +438,8 @@ export function useWorkspaceOverviewState({
     },
     [loadBundle, onChangeNav, onSelectTaskUrl],
   );
+
+  openFirstTask.current = navigateToTaskDetail;
 
   const returnToBoard = useCallback(
     (notifyNav = true) => {

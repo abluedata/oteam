@@ -94,6 +94,7 @@ export interface RouteConfig {
 
 export const pathToKey: Record<string, string> = {
   "/chat": "chat",
+  "/team-tasks": "team-tasks",
   "/octop-bot": "octop-bot",
   "/octop-bot/experiences": "octop-bot-exp",
   // Common
@@ -152,6 +153,7 @@ export const FULLSCREEN_PATHS = new Set([
   "/workbench/browser",
   "/workbench/cloud",
   "/chat",
+  "/team-tasks",
   "/octop-bot",
   "/octop-bot/experiences",
   "/octop-bot/cloud",
@@ -196,6 +198,7 @@ export function resolveSelectedKey(pathname: string): string {
     return "chat";
   }
   if (norm.startsWith("/octop-bot/")) return "octop-bot";
+  if (norm.startsWith("/team-tasks/")) return "team-tasks";
   if (norm.startsWith("/chat/")) return "chat";
   if (norm.startsWith("/workbench/")) return "workbench";
   if (norm.startsWith("/remote-desktop/")) return "remote-desktop";
@@ -210,6 +213,8 @@ export const routeConfigs: RouteConfig[] = [
   { path: "/chat/:agentId", element: null, useWrapper: true },
   { path: "/chat/:agentId/:threadId", element: null, useWrapper: true },
 
+  { path: "/team-tasks", element: <OctopBotPage /> },
+  { path: "/team-tasks/:groupId", element: <OctopBotPage /> },
   { path: "/octop-bot", element: <OctopBotPage /> },
   {
     path: "/octop-bot/my-ai",

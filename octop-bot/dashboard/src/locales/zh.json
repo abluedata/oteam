@@ -863,11 +863,35 @@
     "GIT_COMMIT_MESSAGE_INVALID": "模型没有返回可用的提交信息，请手动填写。",
     "GIT_PUSH_DETACHED": "当前处于 detached HEAD，无法推送。"
   },
+  "teamTaskDirectory": {
+    "title": "团队任务",
+    "board": "组织看板",
+    "recent": "最近任务",
+    "workspaces": "工作区",
+    "defaultWorkspace": "默认工作区",
+    "search": "搜索任务和工作区",
+    "newTask": "新建团队任务",
+    "showMore": "还有 {{count}} 个",
+    "showLess": "收起",
+    "expandAll": "展开全部工作区",
+    "collapseAll": "折叠全部工作区",
+    "noMatches": "没有匹配的任务或工作区",
+    "empty": "暂无团队任务",
+    "openDirectory": "打开任务目录",
+    "showArchived": "显示已归档",
+    "archived": "已归档",
+    "selectTask": "从目录选择任务",
+    "loading": "加载任务中…"
+  },
   "nav": {
+    "mainNavigation": "主导航",
+    "teamTasks": "团队任务",
+    "library": "资料库",
+    "members": "成员",
     "octopBot": "Oteam Bot",
-    "octopBotBoard": "团队任务",
+    "octopBotBoard": "看板",
     "octopBotExp": "团队要求",
-    "chat": "对话",
+    "chat": "会话",
     "common": "常用",
     "control": "控制",
     "experts": "专家",
@@ -2070,6 +2094,21 @@
     "path_outside_root": "文件路径超出当前专家的存储根目录，无法读写。请改用存储根目录内的路径，或在专家设置中扩大存储根目录（Windows 上请显式指定盘符路径，例如 D:/octop-data）。"
   },
   "chat": {
+    "workspace": {
+      "title": "会话",
+      "directory": "会话目录",
+      "all": "全部",
+      "direct": "单聊",
+      "new": "新建会话",
+      "newDirect": "新建单聊",
+      "browseExperts": "按专家浏览",
+      "filter": "会话类型",
+      "pinned": "已置顶",
+      "recent": "最近会话",
+      "empty": "暂无会话",
+      "search": "搜索会话",
+      "loadMore": "加载更多会话"
+    },
     "sharedExpert": {
       "banner": "共享专家 · 由 {{name}} 提供"
     },

@@ -12,6 +12,7 @@ export interface ChatFreeGroupsState {
   chiefId: string;
   bots: WorkspaceBot[];
   groups: BotGroup[];
+  pinnedGroupIds: string[];
   refresh: () => Promise<void>;
   upsertGroup: (group: BotGroup) => void;
   removeGroup: (groupId: string) => Promise<void>;
@@ -27,6 +28,7 @@ export function useChatFreeGroups(enabled: boolean): ChatFreeGroupsState {
   const [error, setError] = useState("");
   const [chiefId, setChiefId] = useState("");
   const [bots, setBots] = useState<WorkspaceBot[]>([]);
+  const [pinnedGroupIds, setPinnedGroupIds] = useState<string[]>([]);
   const [groups, setGroups] = useState<BotGroup[]>([]);
   const seqRef = useRef(0);
   const mountedRef = useRef(true);
@@ -40,7 +42,14 @@ export function useChatFreeGroups(enabled: boolean): ChatFreeGroupsState {
       if (!mountedRef.current || seq !== seqRef.current) return;
       setChiefId(ws.chief_id || "");
       setBots(ws.bots ?? []);
-      setGroups(ws.groups ?? []);
+      setGroups(
+        (ws.groups ?? []).filter((group) => group.group_kind !== "task"),
+      );
+      setPinnedGroupIds(
+        (ws.pinned ?? [])
+          .filter((key) => key.startsWith("group:"))
+          .map((key) => key.slice(6)),
+      );
       setError("");
       setLoaded(true);
     } catch (err) {
@@ -83,6 +92,7 @@ export function useChatFreeGroups(enabled: boolean): ChatFreeGroupsState {
     chiefId,
     bots,
     groups,
+    pinnedGroupIds,
     refresh,
     upsertGroup,
     removeGroup,

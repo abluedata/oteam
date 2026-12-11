@@ -61,9 +61,9 @@ function renderSidebar(opts: {
 /**
  * Desktop fold control sits in the brand row, against the rail's right edge.
  */
-describe("nav rail fold control", () => {
+describe("minimal layout rail fold control", () => {
   beforeEach(() => {
-    localStorage.removeItem(LAYOUT_MODE_KEY);
+    localStorage.setItem(LAYOUT_MODE_KEY, "minimal");
   });
 
   it("places the fold button at the end of the brand row", async () => {
@@ -148,35 +148,28 @@ describe("nav rail fold control", () => {
   });
 });
 
-describe("对话行上的会话开关", () => {
+describe("会话工作区入口", () => {
   beforeEach(() => {
     localStorage.removeItem(LAYOUT_MODE_KEY);
     localStorage.setItem("octop:chat-sidebar:open", "false");
   });
 
-  it("用左右箭头按钮展开或收起对话历史", async () => {
-    renderSidebar({ collapsed: false });
-    const toggle = screen.getByRole("button", {
-      name: /展开对话历史|收起对话历史/,
-    });
-    const wasOpen = toggle.getAttribute("aria-expanded") === "true";
-    await userEvent.setup().click(toggle);
-    const updatedToggle = screen.getByRole("button", {
-      name: wasOpen ? "展开对话历史" : "收起对话历史",
-    });
-    expect(updatedToggle).toHaveAttribute(
-      "aria-expanded",
-      wasOpen ? "false" : "true",
+  it("小屏收起标签后仍可分别进入会话、团队任务和看板", () => {
+    const { container } = renderSidebar({ collapsed: true, isMobile: true });
+    const rail = container.querySelector("[data-oteam-navigation]")!;
+    expect(rail.querySelector('[data-nav-key="chat"]')).toHaveAttribute(
+      "aria-current",
+      "page",
     );
-    expect(
-      Boolean(updatedToggle.querySelector(`.${styles.chatRailArrowSvgFolded}`)),
-    ).toBe(wasOpen);
+    expect(rail.querySelector('[data-nav-key="team-tasks"]')).toBeVisible();
+    expect(rail.querySelector('[data-nav-key="octop-bot"]')).toBeVisible();
+    expect(rail.querySelector("[data-workspace-more-trigger]")).toBeVisible();
   });
 });
 
-describe("选中态微渐变胶囊与流光动效", () => {
+describe("极简布局的选中态动效", () => {
   beforeEach(() => {
-    localStorage.removeItem(LAYOUT_MODE_KEY);
+    localStorage.setItem(LAYOUT_MODE_KEY, "minimal");
   });
 
   it("展开态在当前选中项渲染微渐变胶囊、品牌指示条与流光层，切换路由后跟随迁移", () => {
@@ -244,7 +237,7 @@ describe("组织协作导航平铺项", () => {
     localStorage.removeItem(LAYOUT_MODE_KEY);
   });
 
-  it("直接平铺对话/团队任务/团队要求且不再显示我的 AI 或旧父级入口", () => {
+  it("提供独立会话、团队任务和看板按钮，通过更多进入团队要求", async () => {
     render(
       <CurrentUserProvider user={defaultUser} setUser={() => undefined}>
         <LayoutModeProvider>
@@ -277,7 +270,13 @@ describe("组织协作导航平铺项", () => {
       screen.getByRole("button", { name: "nav.octopBotBoard" }),
     ).toBeInTheDocument();
     expect(
-      screen.getByRole("button", { name: "nav.octopBotExp" }),
+      screen.getByRole("button", { name: "nav.teamTasks" }),
+    ).toBeInTheDocument();
+    await userEvent
+      .setup()
+      .click(screen.getByRole("button", { name: "common.more" }));
+    expect(
+      screen.getByRole("menuitem", { name: "nav.octopBotExp" }),
     ).toBeInTheDocument();
   });
 

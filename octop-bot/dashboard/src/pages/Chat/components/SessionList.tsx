@@ -1,29 +1,13 @@
-import { memo, useCallback, useMemo, useState, useRef, useEffect } from "react";
+import { useCallback, useMemo, useState, useRef, useEffect } from "react";
 import { useTranslation } from "react-i18next";
 import { useNavigate } from "react-router-dom";
-import { Dropdown } from "antd";
-import type { MenuProps } from "antd";
-import {
-  GitFork,
-  Link2,
-  MoreHorizontal,
-  Pencil,
-  Pin,
-  PinOff,
-  Search,
-  Share2,
-  Trash2,
-} from "lucide-react";
-import cx from "classnames";
+
+import { ArrowLeft, Search } from "lucide-react";
 import { type Session } from "../hooks/useSessions";
 import { saveSessionShared } from "../utils/shareSession";
 import type { OctopAgent } from "../../../context/AgentContext";
 import { isAgentChatReady } from "../../../utils/agentError";
-import {
-  confirmDeleteConversation,
-  deleteConversation,
-} from "../utils/deleteConversation";
-import { isImeComposing } from "../../../utils/ime";
+import { deleteConversation } from "../utils/deleteConversation";
 import { ExpertIcon } from "../../Experts/components/iconForName";
 import {
   ManagedAvatarMark,
@@ -31,9 +15,6 @@ import {
 } from "../../Experts/components/ManagedAvatarMark";
 import { useHiddenSharedExperts } from "../hooks/useHiddenSharedExperts";
 import HiddenExpertsToggle from "./HiddenExpertsToggle";
-import SessionChannelIcon from "./SessionChannelIcon";
-import SessionShareMark from "./SessionShareMark";
-import SessionWorkStatusIcon from "./SessionWorkStatusIcon";
 import SharedExpertHint, { ExpertOwnerShareFlag } from "./SharedExpertHint";
 import RemoteExpertHint from "./RemoteExpertHint";
 import TeamChatBadge from "./TeamChatBadge";
@@ -54,10 +35,10 @@ import {
   matchesChatNavScope,
   type ChatNavScope,
 } from "../utils/chatNavScope";
-import ChatNavScopeTabs, {
-  ChatNavScopeEmpty,
-} from "./ChatNavScopeTabs";
+import ChatNavScopeTabs, { ChatNavScopeEmpty } from "./ChatNavScopeTabs";
 import ChatFreeGroupList from "./ChatFreeGroupList";
+import SessionItem from "./SessionItem";
+import ConversationDirectory from "./ConversationDirectory";
 import { useChatNavDrawers } from "./ChatNavDrawers";
 import type { BotGroup, WorkspaceBot } from "../../../api/modules/octopBot";
 import ExpertSortMenu from "./ExpertSortMenu";
@@ -67,241 +48,9 @@ import ExpertNavActions, { ExpertPinMark } from "./ExpertNavActions";
 import ChatEditExpertDrawer, {
   canEditExpertFromChat,
 } from "./ChatEditExpertDrawer";
-import {
-  resolveSessionWorkStatus,
-  type SessionWorkStatus,
-} from "../utils/sessionWorkStatus";
+import { resolveSessionWorkStatus } from "../utils/sessionWorkStatus";
 import styles from "../index.module.less";
 import { openAgentUnread } from "../utils/openUnreadSession";
-
-interface SessionItemProps {
-  session: Session;
-  isActive: boolean;
-  workStatus?: SessionWorkStatus;
-  onSelect: (id: string) => void;
-  onDelete: (
-    id: string,
-    compact: boolean,
-  ) => void | Promise<boolean | null | void>;
-  onRename: (id: string, name: string) => void;
-  onPin: (id: string, pinned: boolean) => void;
-  onFork: (id: string) => void;
-  onShare?: (id: string) => void;
-  onContribute: (id: string, contributed: boolean) => void;
-  shareable: boolean;
-  forkDisabled?: boolean;
-  forkDisabledHint?: string;
-}
-
-const SessionItem = memo(function SessionItem({
-  session,
-  isActive,
-  workStatus = "idle",
-  onSelect,
-  onDelete,
-  onRename,
-  onPin,
-  onFork,
-  onShare,
-  onContribute,
-  shareable,
-  forkDisabled,
-  forkDisabledHint,
-}: SessionItemProps) {
-  const { t } = useTranslation();
-  const [isEditing, setIsEditing] = useState(false);
-  const [editValue, setEditValue] = useState(session.name);
-  const inputRef = useRef<HTMLInputElement>(null);
-
-  useEffect(() => {
-    if (!isEditing) setEditValue(session.name);
-  }, [session.name, isEditing]);
-
-  useEffect(() => {
-    if (isEditing) {
-      inputRef.current?.focus();
-      inputRef.current?.select();
-    }
-  }, [isEditing]);
-
-  const commitEdit = useCallback(() => {
-    const trimmed = editValue.trim();
-    if (trimmed && trimmed !== session.name) {
-      onRename(session.id, trimmed);
-    } else {
-      setEditValue(session.name);
-    }
-    setIsEditing(false);
-  }, [editValue, session.name, session.id, onRename]);
-
-  const itemForkDisabled = Boolean(forkDisabled) || !session.hasActivity;
-  const itemForkHint = !session.hasActivity
-    ? t("chat.forkNoAssistant")
-    : forkDisabledHint;
-  const owned = session.owned !== false;
-
-  const menuItems: MenuProps["items"] = owned
-    ? [
-        ...(onShare
-          ? [
-              {
-                key: "share",
-                label: t("chat.publicShare.action", "分享链接"),
-                icon: <Link2 size={14} />,
-                onClick: ({
-                  domEvent,
-                }: {
-                  domEvent: { stopPropagation(): void };
-                }) => {
-                  domEvent.stopPropagation();
-                  onShare(session.id);
-                },
-              },
-            ]
-          : []),
-        ...(shareable
-          ? [
-              {
-                key: "contribute",
-                label: session.contributed
-                  ? t("chat.uncontribute", "取消共享")
-                  : t("chat.contribute", "共享会话"),
-                icon: <Share2 size={14} />,
-                onClick: (event: { domEvent: { stopPropagation(): void } }) => {
-                  event.domEvent.stopPropagation();
-                  onContribute(session.id, !session.contributed);
-                },
-              },
-            ]
-          : []),
-        {
-          key: "pin",
-          label: session.pinned
-            ? t("chat.unpin", "取消置顶")
-            : t("chat.pin", "置顶"),
-          icon: session.pinned ? <PinOff size={14} /> : <Pin size={14} />,
-          onClick: ({ domEvent }) => {
-            domEvent.stopPropagation();
-            onPin(session.id, !session.pinned);
-          },
-        },
-        {
-          key: "fork",
-          label: t("chat.fork", "分叉"),
-          icon: <GitFork size={14} />,
-          disabled: itemForkDisabled,
-          title: itemForkDisabled && itemForkHint ? itemForkHint : undefined,
-          onClick: ({ domEvent }) => {
-            domEvent.stopPropagation();
-            onFork(session.id);
-          },
-        },
-        {
-          key: "rename",
-          label: t("common.rename"),
-          icon: <Pencil size={14} />,
-          onClick: ({ domEvent }) => {
-            domEvent.stopPropagation();
-            setIsEditing(true);
-          },
-        },
-        {
-          key: "delete",
-          label: t("common.delete", "Delete"),
-          icon: <Trash2 size={14} />,
-          danger: true,
-          onClick: ({ domEvent }) => {
-            domEvent.stopPropagation();
-            confirmDeleteConversation(t, (compact) =>
-              onDelete(session.id, compact),
-            );
-          },
-        },
-      ]
-    : [];
-
-  return (
-    <div
-      className={cx(
-        styles.sessionRow,
-        isActive && styles.sessionRowActive,
-        session.pinned && styles.sessionRowPinned,
-      )}
-      onClick={() => {
-        if (!isEditing) onSelect(session.id);
-      }}
-      role="button"
-      tabIndex={0}
-      onKeyDown={(e) => {
-        if (e.key === "Enter" && !isEditing) onSelect(session.id);
-      }}
-    >
-      <span className={styles.sessionRowLead}>
-        {workStatus !== "idle" ? (
-          <SessionWorkStatusIcon status={workStatus} />
-        ) : (
-          <SessionChannelIcon
-            channelType={session.channelType}
-            size={12}
-            className={styles.sessionRowIcon}
-          />
-        )}
-      </span>
-      {isEditing ? (
-        <input
-          ref={inputRef}
-          className={styles.sessionNameInput}
-          value={editValue}
-          onChange={(e) => setEditValue(e.target.value)}
-          onBlur={commitEdit}
-          onKeyDown={(e) => {
-            if (isImeComposing(e)) return;
-            if (e.key === "Enter") commitEdit();
-            if (e.key === "Escape") {
-              setEditValue(session.name);
-              setIsEditing(false);
-            }
-          }}
-          onClick={(e) => e.stopPropagation()}
-        />
-      ) : (
-        <>
-          <span className={styles.sessionRowTitleGroup}>
-            <span className={styles.sessionRowTitle}>{session.name}</span>
-            <SessionShareMark
-              contributed={session.contributed}
-              owned={session.owned}
-            />
-          </span>
-          {session.pinned ? (
-            <span
-              className={styles.sessionRowPinIndicator}
-              title={t("chat.unpin")}
-            >
-              <Pin size={12} strokeWidth={2} />
-            </span>
-          ) : null}
-          {menuItems && menuItems.length > 0 ? (
-            <Dropdown
-              menu={{ items: menuItems }}
-              trigger={["click"]}
-              placement="bottomRight"
-            >
-              <button
-                type="button"
-                className={styles.sessionRowMore}
-                aria-label={t("common.more", "More")}
-                onClick={(e) => e.stopPropagation()}
-              >
-                <MoreHorizontal size={15} />
-              </button>
-            </Dropdown>
-          ) : null}
-        </>
-      )}
-    </div>
-  );
-});
 
 interface AgentCardProps {
   agent: OctopAgent;
@@ -596,7 +345,10 @@ function InactiveAgentRow({
 }
 
 interface SessionListProps {
+  workspaceDirectory?: boolean;
+  pinnedGroupIds?: string[];
   agents: OctopAgent[];
+  historyAgents?: OctopAgent[];
   /**
    * Experts the user owns that are not chat-ready (stopped, failed, still
    * starting). The rail lists only agents that can chat, so without this count
@@ -634,7 +386,10 @@ interface SessionListProps {
 }
 
 export default function SessionList({
+  workspaceDirectory = false,
+  pinnedGroupIds = [],
   agents,
+  historyAgents = agents,
   unreadyExperts = 0,
   sessions,
   activeId,
@@ -666,6 +421,9 @@ export default function SessionList({
   const navigate = useNavigate();
   const liveWorkingIds = useSessionWorkIds();
   const [searchQuery, setSearchQuery] = useState("");
+  const [directoryLimit, setDirectoryLimit] = useState(15);
+  const [browseExperts, setBrowseExperts] = useState(false);
+  const directoryOpen = workspaceDirectory && !browseExperts;
   const [showingHidden, setShowingHidden] = useState(false);
   const [editAgent, setEditAgent] = useState<OctopAgent | null>(null);
   const [navScope, setNavScope] = useState<ChatNavScope>(() =>
@@ -720,7 +478,17 @@ export default function SessionList({
     fetchAllRequestedRef.current = true;
     onFetchAllSessions();
   }, [onFetchAllSessions, searching]);
-  const catalog = useExpertSessionCatalog(sortedAgents, searching);
+  const availableAgents = useMemo(
+    () => filterVisible(agents),
+    [agents, filterVisible],
+  );
+  const catalog = useExpertSessionCatalog(
+    directoryOpen ? historyAgents : sortedAgents,
+    directoryOpen || searching,
+    directoryOpen ? activeAgentId : null,
+    directoryOpen ? Math.max(directoryLimit, searching ? 100 : 0) : undefined,
+    directoryOpen,
+  );
   const sessionsFor = useCallback(
     (agentId: string): Session[] => {
       const catalogList = catalog.byAgent[agentId] ?? [];
@@ -904,8 +672,89 @@ export default function SessionList({
     );
   };
 
+  if (directoryOpen)
+    return (
+      <ConversationDirectory
+        agents={historyAgents}
+        availableAgents={availableAgents}
+        sessionsFor={(id) =>
+          id === activeAgentId ? sessions : catalog.byAgent[id] ?? []
+        }
+        groups={freeGroups}
+        bots={freeGroupBots}
+        pinnedGroupIds={pinnedGroupIds}
+        activeGroupId={activeGroupId}
+        query={searchQuery}
+        onQuery={setSearchQuery}
+        loading={catalog.loading || freeGroupsLoading}
+        onBrowseExperts={() => setBrowseExperts(true)}
+        onNewDirect={onNewChat}
+        onNewGroup={onCreateGroup}
+        hasMore={hasMore || catalog.hasMore}
+        loadingMore={loadingMore || catalog.loading}
+        onLoadMore={() => {
+          if (hasMore) onLoadMore();
+          if (catalog.hasMore)
+            setDirectoryLimit((n) => Math.max(n, searching ? 100 : 0) + 15);
+        }}
+        onSelectGroup={onSelectGroup}
+        onEditGroup={onEditGroup}
+        onDeleteGroup={onDeleteGroup}
+        renderSession={(agent, session) => {
+          const currentAgent = agent.agent_id === activeAgentId;
+          const selected =
+            !activeGroupId && currentAgent && session.id === activeId;
+          return (
+            <SessionItem
+              key={JSON.stringify([agent.agent_id, session.id])}
+              session={session}
+              subtitle={agent.name}
+              isActive={selected}
+              workStatus={resolveSessionWorkStatus(session, liveWorkingIds)}
+              onSelect={(id) => onSelect(id, agent.agent_id)}
+              onDelete={
+                currentAgent
+                  ? onDelete
+                  : (id, compact) => deleteOther(agent.agent_id, id, compact)
+              }
+              onRename={
+                currentAgent
+                  ? onRename
+                  : (id, name) => renameOther(agent.agent_id, id, name)
+              }
+              onPin={
+                currentAgent
+                  ? onPin
+                  : (id, pinned) => pinOther(agent.agent_id, id, pinned)
+              }
+              onContribute={(id, shared) =>
+                contributeSession(agent.agent_id, id, shared)
+              }
+              shareable={Boolean(agent.is_shared)}
+              onFork={(id) => onFork(id, agent.agent_id)}
+              onShare={
+                onShare ? (id) => onShare(id, agent.agent_id) : undefined
+              }
+              forkDisabled={selected && activeForkDisabled}
+              forkDisabledHint={selected ? activeForkDisabledHint : undefined}
+            />
+          );
+        }}
+      />
+    );
+
   return (
     <div className={styles.sessionList}>
+      {workspaceDirectory && (
+        <button
+          type="button"
+          className={styles.directoryReturn}
+          onClick={() => setBrowseExperts(false)}
+        >
+          <ArrowLeft size={15} />
+          {t("chat.workspace.title", "会话")}
+        </button>
+      )}
       <ChatEditExpertDrawer
         agent={editAgent}
         onClose={() => setEditAgent(null)}

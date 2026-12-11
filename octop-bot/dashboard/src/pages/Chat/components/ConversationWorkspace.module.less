@@ -1,0 +1,129 @@
+.directory {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+  height: 100%;
+  color: var(--fn-text-primary);
+  background: var(--fn-bg-sidebar);
+  font-size: 13px;
+  button {
+    font-family: inherit;
+    cursor: pointer;
+  }
+  button:focus-visible,
+  input:focus-visible {
+    outline: 2px solid var(--fn-color-brand);
+    outline-offset: -2px;
+  }
+}
+.heading {
+  display: flex;
+  align-items: center;
+  gap: 3px;
+  padding: 12px 10px 9px 14px;
+  h2 {
+    flex: 1;
+    margin: 0;
+    font-size: 17px;
+    font-weight: 650;
+  }
+  button {
+    border: 0;
+    border-radius: 5px;
+    color: inherit;
+    background: transparent;
+    width: 27px;
+    height: 27px;
+    display: grid;
+    place-items: center;
+  }
+  button:hover {
+    background: var(--fn-sidebar-item-hover);
+  }
+}
+.search {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin: 0 10px;
+  padding: 6px 8px;
+  border: 1px solid var(--fn-border);
+  border-radius: 7px;
+  color: var(--fn-text-tertiary);
+  input {
+    width: 100%;
+    min-width: 0;
+    background: transparent;
+    border: 0;
+    font: inherit;
+    color: var(--fn-text-primary);
+  }
+}
+.filters {
+  display: flex;
+  gap: 3px;
+  padding: 9px 10px 4px;
+  button {
+    border: 0;
+    border-radius: 5px;
+    padding: 4px 9px;
+    background: transparent;
+    color: var(--fn-text-secondary);
+    font-size: 12px;
+  }
+  button[aria-pressed="true"] {
+    color: var(--fn-sidebar-item-active-text);
+    background: var(--fn-sidebar-item-active-bg);
+    font-weight: 600;
+  }
+}
+.list {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  overscroll-behavior: contain;
+  padding: 0 7px 12px;
+  h3 {
+    margin: 13px 6px 5px;
+    font-size: 11px;
+    font-weight: 600;
+    color: var(--fn-text-tertiary);
+  }
+  small {
+    display: block;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    font-size: 11px;
+    font-weight: 400;
+    color: var(--fn-text-tertiary);
+  }
+}
+.empty {
+  margin: 18px 6px;
+  font-size: 12px;
+  color: var(--fn-text-tertiary);
+}
+.more {
+  background: transparent;
+  color: var(--fn-color-brand);
+  border: 0;
+  border-radius: 5px;
+  padding: 6px;
+  font-size: 12px;
+}
+
+.threadHeading {
+  min-width: 0;
+  max-width: 100%;
+
+  small {
+    display: block;
+    margin-bottom: 2px;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    color: var(--fn-text-tertiary);
+    font-size: 11px;
+  }
+}

@@ -80,7 +80,7 @@
     }
   }
 
-  &:active:not(:has(.chatRailExpandBtn:active)) {
+  &:active {
     transform: scale(0.984);
   }
 
@@ -88,7 +88,7 @@
     transition: none;
 
     &:not(.navItemRowActive):hover .navItemContent,
-    &:active:not(:has(.chatRailExpandBtn:active)) {
+    &:active {
       transform: none;
     }
   }
@@ -166,74 +166,6 @@
   @media (prefers-reduced-motion: reduce) {
     animation: none;
   }
-}
-
-.chatRailExpandBtn {
-  position: relative;
-  z-index: 1;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  flex-shrink: 0;
-  width: 28px;
-  height: 28px;
-  margin: 6px 6px 6px 0;
-  padding: 0;
-  border: none;
-  border-radius: var(--fn-radius-md);
-  appearance: none;
-  background: none;
-  color: var(--fn-text-tertiary);
-  cursor: pointer;
-  transition:
-    background var(--fn-transition-fast),
-    color var(--fn-transition-fast),
-    transform 140ms var(--fn-ease-spring, ease);
-
-  &:hover {
-    color: var(--fn-sidebar-item-active-text);
-    background: color-mix(in srgb, var(--fn-color-brand) 10%, transparent);
-  }
-
-  &:active {
-    transform: scale(0.92);
-  }
-
-  @media (prefers-reduced-motion: reduce) {
-    transition: none;
-
-    &:active {
-      transform: none;
-    }
-  }
-}
-
-.chatRailIconWrap {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-}
-
-.chatRailIconPulse {
-  animation: navRailNudge 280ms
-    var(--fn-ease-spring, cubic-bezier(0.34, 1.35, 0.64, 1));
-
-  @media (prefers-reduced-motion: reduce) {
-    animation: none;
-  }
-}
-
-.chatRailArrowSvg {
-  transition: transform 280ms
-    var(--fn-ease-spring, cubic-bezier(0.34, 1.35, 0.64, 1));
-
-  @media (prefers-reduced-motion: reduce) {
-    transition: none;
-  }
-}
-
-.chatRailArrowSvgFolded {
-  transform: rotate(180deg);
 }
 
 .navItemMain {
@@ -363,18 +295,6 @@
   }
   100% {
     transform: scale(1) rotate(0deg);
-  }
-}
-
-@keyframes navRailNudge {
-  0% {
-    transform: scale(0.88) translateX(0);
-  }
-  50% {
-    transform: scale(1.12) translateX(-2px);
-  }
-  100% {
-    transform: scale(1) translateX(0);
   }
 }
 

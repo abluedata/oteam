@@ -93,6 +93,11 @@ export function useWorkspaceDialogs({
     setNewTaskOpen(true);
   }, []);
 
+  const openProjectNewTask = (project_id: string) => {
+    setNewTaskPrefill({ project_id });
+    setNewTaskOpen(true);
+  };
+
   const openBoardNewTask = useCallback((prefillPrompt?: string) => {
     setNewTaskPrefill(prefillPrompt ? { goal: prefillPrompt } : null);
     setNewTaskOpen(true);
@@ -197,6 +202,7 @@ export function useWorkspaceDialogs({
     newTaskPrefill,
     openBlankNewTask,
     openBoardNewTask,
+    openProjectNewTask,
     citeDrawerMsgPk,
     setCiteDrawerMsgPk,
     citePickerOpen,
@@ -348,6 +354,11 @@ export function WorkspaceModalsHost({
         codeSources={bundle?.code_sources}
         onCodeSourcesChanged={updateCodeSources}
         activeTeamId={effectiveTeamId}
+        projects={[
+          ...new Set(
+            overview.tasks.map((task) => task.project_id).filter(Boolean),
+          ),
+        ]}
         prefill={dialogs.newTaskPrefill}
         onCreated={(res) => {
           tour.markTourStepDone(

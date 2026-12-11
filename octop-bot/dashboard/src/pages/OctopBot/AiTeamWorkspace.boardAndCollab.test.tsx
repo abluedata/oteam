@@ -1,5 +1,6 @@
 import { fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import { useIsMobile } from "../../hooks/useIsMobile";
 import { invitesApi } from "../../api/modules/invites";
 import { octopAgentsApi } from "../../api/modules/octopAgents";
 import {
@@ -24,7 +25,7 @@ vi.mock("../../context/AgentContext", () => ({
 }));
 
 vi.mock("../../hooks/useIsMobile", () => ({
-  useIsMobile: () => false,
+  useIsMobile: vi.fn(() => false),
 }));
 
 vi.mock("../../utils/desktopBridge", () => ({
@@ -35,6 +36,113 @@ vi.mock("../../utils/desktopBridge", () => ({
 describe("AiTeamWorkspace board panorama, multi-human collaboration, team rules & guided tour", () => {
   beforeEach(() => {
     resetAiTeamWorkspaceTestEnv();
+    vi.mocked(useIsMobile).mockReturnValue(false);
+  });
+
+  it("opens the first available team task, filters its workspace directory, and drills into the real task detail", async () => {
+    const first = buildTaskSummary({
+      group_id: "first",
+      name: "需求澄清",
+      project_id: "产品",
+    });
+    const second = buildTaskSummary({
+      group_id: "second",
+      name: "验收交接",
+      project_id: "交付",
+    });
+    const chat = buildTaskSummary({
+      group_id: "chat",
+      group_kind: "chat",
+      name: "私聊",
+    });
+    const archived = buildTaskSummary({
+      group_id: "old",
+      name: "旧任务",
+      archived_at: 1,
+    });
+    vi.spyOn(aiTeamApi, "overview").mockImplementation(async (id) =>
+      buildOverview({
+        group: id === second.group_id ? second : first,
+        tasks: [chat, archived, first, second],
+      }),
+    );
+    const onSelectTaskUrl = vi.fn();
+    renderWorkspace({ taskDirectory: true, onSelectTaskUrl });
+
+    const directory = within(
+      await screen.findByRole("navigation", { name: "团队任务" }),
+    );
+    await waitFor(() => expect(onSelectTaskUrl).toHaveBeenCalledWith("first"));
+    expect(directory.queryByText("私聊")).not.toBeInTheDocument();
+    expect(directory.queryByText("旧任务")).not.toBeInTheDocument();
+    expect(screen.queryByText("所有团队任务")).not.toBeInTheDocument();
+
+    fireEvent.change(directory.getByRole("searchbox"), {
+      target: { value: "交付" },
+    });
+    expect(directory.queryByText("需求澄清")).not.toBeInTheDocument();
+    fireEvent.click(
+      directory.getByRole("button", { name: "验收交接", exact: true }),
+    );
+    await waitFor(() =>
+      expect(onSelectTaskUrl).toHaveBeenLastCalledWith("second"),
+    );
+    expect(aiTeamApi.taskDetail).toHaveBeenCalledWith("second");
+    fireEvent.click(
+      directory.getByRole("button", { name: "收起", exact: true }),
+    );
+    fireEvent.click(screen.getByRole("button", { name: "打开任务目录" }));
+    expect(screen.getByRole("searchbox")).toHaveValue("交付");
+  });
+
+  it("shows the empty directory without selecting another task or mounting the board", async () => {
+    vi.spyOn(aiTeamApi, "overview").mockResolvedValue(
+      buildOverview({ tasks: [], group: null }),
+    );
+    const onSelectTaskUrl = vi.fn();
+    renderWorkspace({ taskDirectory: true, onSelectTaskUrl });
+    await screen.findByText("暂无团队任务");
+    expect(onSelectTaskUrl).not.toHaveBeenCalled();
+    expect(screen.queryByText("所有团队任务")).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "新建团队任务" }));
+    expect(await screen.findByText("把一件事交给 AI 团队")).toBeInTheDocument();
+  });
+
+  it("keeps the directory open for mobile browsing and opens the selected task only on request", async () => {
+    vi.mocked(useIsMobile).mockReturnValue(true);
+    vi.spyOn(aiTeamApi, "overview").mockResolvedValue(buildOverview());
+    const onSelectTaskUrl = vi.fn();
+    renderWorkspace({ taskDirectory: true, onSelectTaskUrl });
+    const directory = await screen.findByRole("navigation", {
+      name: "团队任务",
+    });
+    expect(directory).toHaveAttribute("data-oteam-directory-mode", "page");
+    const task = await within(directory).findByRole("button", {
+      name: "客户 A 会员积分系统方案",
+      exact: true,
+    });
+    expect(onSelectTaskUrl).not.toHaveBeenCalled();
+    fireEvent.click(task);
+    expect(onSelectTaskUrl).toHaveBeenCalledWith("g1");
+  });
+
+  it("resumes the last authorized task when returning to the team directory, including on mobile", async () => {
+    const snapshot = buildOverview();
+    const target = snapshot.tasks[1];
+    vi.spyOn(aiTeamApi, "overview").mockImplementation(async (id) => ({
+      ...snapshot,
+      group: id === target.group_id ? target : snapshot.group,
+    }));
+    const deep = renderWorkspace({
+      taskDirectory: true,
+      urlGroupId: target.group_id,
+    });
+    await screen.findByRole("button", { name: "我负责的部分没问题" });
+    deep.unmount();
+    vi.mocked(useIsMobile).mockReturnValue(true);
+    const reopen = vi.fn();
+    renderWorkspace({ taskDirectory: true, onSelectTaskUrl: reopen });
+    await waitFor(() => expect(reopen).toHaveBeenCalledWith(target.group_id));
   });
 
   it("renders 3-section Organization Panorama, replies to decision request, confirms collaborator sign-off, and navigates into task detail", async () => {

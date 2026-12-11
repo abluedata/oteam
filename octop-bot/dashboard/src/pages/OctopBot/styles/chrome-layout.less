@@ -251,6 +251,37 @@
   grid-template-columns: minmax(0, 1fr);
 }
 
+.root.directoryLayout {
+  display: grid;
+  grid-template-columns: clamp(196px, 15.4vw, 256px) minmax(0, 1fr);
+  grid-template-rows: auto minmax(0, 1fr);
+  --right-w: clamp(310px, 31vw, 540px);
+}
+.directoryLayout > .stageBar,
+.directoryLayout > .appWindow {
+  grid-column: 2;
+  min-width: 0;
+}
+.directoryLayout > .stageBar {
+  grid-row: 1;
+}
+.directoryLayout > .appWindow {
+  grid-row: 2;
+}
+.directoryLayout[data-mobile-directory] {
+  grid-template-columns: minmax(0, 1fr);
+}
+.directoryLayout[data-mobile-directory] > .stageBar,
+.directoryLayout[data-mobile-directory] > .appWindow {
+  display: none;
+}
+.directoryEmpty {
+  display: grid;
+  place-items: center;
+  color: var(--text-muted);
+  font-size: 14px;
+}
+
 /* Mobile Drawer Sidebar */
 .sidebar {
   display: flex;

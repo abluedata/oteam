@@ -1,0 +1,22 @@
+.oteam-directory-menu-layer {
+  position: fixed;
+  inset: var(--oteam-popup-top, 0px) 0 0 var(--oteam-popup-edge, 0px);
+  z-index: 2100;
+  overflow: hidden;
+  pointer-events: none;
+}
+.oteam-directory-menu-slot {
+  display: contents;
+  > :is(.octop-dropdown, .octop-dropdown-menu-submenu-popup) {
+    position: absolute;
+    inset: var(--directory-menu-y, 6px) auto auto var(--directory-menu-x, 6px) !important;
+    box-sizing: border-box;
+    max-width: calc(100% - 12px);
+    max-height: calc(100% - 12px);
+    overflow: auto;
+    overscroll-behavior: contain;
+    border-radius: 8px;
+    box-shadow: 0 3px 12px rgb(28 35 48 / 14%);
+    pointer-events: auto;
+  }
+}

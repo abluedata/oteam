@@ -83,7 +83,10 @@ const urlFor = (item: Item) =>
 
 function navForPath(pathname: string): WorkspaceNavView {
   const norm = normalizeRoutePath(pathname);
-  if (norm === "/octop-bot/experiences" || norm === "/octop-bot/team-dialogue") {
+  if (
+    norm === "/octop-bot/experiences" ||
+    norm === "/octop-bot/team-dialogue"
+  ) {
     return "exp";
   }
   return "tasks";
@@ -94,9 +97,6 @@ export default function OctopBotPage() {
   const navigate = useNavigate();
   const location = useLocation();
   const { agentId, threadId, groupId } = useParams();
-  const [navTab, setNavTab] = useState<WorkspaceNavView>(() =>
-    navForPath(location.pathname),
-  );
   const standalone = false;
   const motion = useBotMotion(threadId);
   const [newLook, setNewLook] = useState<AppearanceChoice | null>(null);
@@ -361,29 +361,19 @@ export default function OctopBotPage() {
       setSearchOpen(shortcut === "search");
     }
   }, [shortcut, workspace, agentId, groupId, navigate, location.pathname]);
-  // Sync URL params / route path -> active workspace view
-  useEffect(() => {
-    const norm = normalizeRoutePath(location.pathname);
-    if (
-      norm === "/octop-bot/experiences" ||
-      norm === "/octop-bot/team-dialogue"
-    ) {
-      setNavTab("exp");
-    } else if (norm === "/octop-bot" || groupId) {
-      setNavTab("tasks");
-    }
-  }, [groupId, location.pathname]);
-
   // Clear focused single-Bot chat session when not in standalone bot chat to prevent idle WS leak
   useEffect(() => {
     const norm = normalizeRoutePath(location.pathname);
-    const inBotChat = standalone && (Boolean(agentId) || norm === "/octop-bot/bots");
+    const inBotChat =
+      standalone && (Boolean(agentId) || norm === "/octop-bot/bots");
     if (!inBotChat) {
       chatStore.setFocusedChatSession?.(null);
     }
   }, [standalone, agentId, location.pathname]);
 
   const normPath = normalizeRoutePath(location.pathname);
+  const taskDirectory =
+    normPath === "/team-tasks" || normPath.startsWith("/team-tasks/");
   if (!standalone) {
     if (agentId) {
       const target = threadId
@@ -443,7 +433,11 @@ export default function OctopBotPage() {
   }
   const { bots, groups, sections, pinned } = workspace;
   const selectedBot = bots.find((bot) => bot.agent_id === agentId);
-  const selectedGroup = groups.find((group) => group.group_id === groupId);
+  const selectedGroup = !taskDirectory
+    ? groups.find(
+        (group) => group.group_id === groupId && group.group_kind !== "task",
+      )
+    : undefined;
   if (groupId && user) {
     const allowedForGroup = selectedGroup
       ? navAllowed(user, "chat")
@@ -1165,12 +1159,16 @@ export default function OctopBotPage() {
     bots[0] ??
     null;
 
+  const openTeamTask = (gid: string) => {
+    const path = "/team-tasks/" + encodeURIComponent(gid);
+    if (location.pathname !== path)
+      navigate(path, { replace: taskDirectory && !groupId });
+  };
   const handleChangeNav = (next: WorkspaceNavView) => {
-    setNavTab(next);
     if (next === "exp") {
       navigate(BASE + "/experiences", { replace: true });
     } else {
-      navigate(BASE, { replace: true });
+      navigate(taskDirectory ? "/team-tasks" : BASE, { replace: true });
     }
   };
 
@@ -1181,7 +1179,9 @@ export default function OctopBotPage() {
       Boolean(selectedGroup) ||
       (normPath === "/octop-bot" &&
         !groupId &&
-        Boolean(user && !navAllowed(user, "octop-bot") && navAllowed(user, "chat"))));
+        Boolean(
+          user && !navAllowed(user, "octop-bot") && navAllowed(user, "chat"),
+        )));
 
   return (
     <div
@@ -1239,16 +1239,13 @@ export default function OctopBotPage() {
         </div>
       ) : (
         <AiTeamWorkspace
-          activeNav={navTab}
+          taskDirectory={taskDirectory}
+          onOpenBoard={() => navigate(BASE)}
+          activeNav={navForPath(normPath)}
           onChangeNav={handleChangeNav}
           onOpenChat={() => navigate(standalone ? BASE + "/bots" : "/chat")}
           urlGroupId={selectedGroup ? undefined : groupId}
-          onSelectTaskUrl={(gid) => {
-            setNavTab("tasks");
-            navigate(BASE + "/groups/" + encodeURIComponent(gid), {
-              replace: true,
-            });
-          }}
+          onSelectTaskUrl={openTeamTask}
           bots={bots}
           onOpenSearch={() => setSearchOpen(true)}
           onOpenCreateBot={() => setDialog("bot")}
@@ -1408,16 +1405,12 @@ export default function OctopBotPage() {
               if (user && !navAllowed(user, "octop-bot")) return;
               const gid = key.slice(5);
               setSearchOpen(false);
-              setNavTab("tasks");
-              navigate(BASE + "/groups/" + encodeURIComponent(gid), {
-                replace: true,
-              });
+              openTeamTask(gid);
               return;
             }
             if (key.startsWith("exp:") || key.startsWith("req:")) {
               if (user && !navAllowed(user, "octop-bot-exp")) return;
               setSearchOpen(false);
-              setNavTab("exp");
               navigate(BASE + "/experiences", { replace: true });
               return;
             }

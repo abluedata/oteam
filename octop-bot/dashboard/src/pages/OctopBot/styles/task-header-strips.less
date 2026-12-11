@@ -139,6 +139,19 @@
     color var(--fn-transition-fast),
     background-color var(--fn-transition-fast);
 }
+.iconChipBtn.uploadFileChip {
+  min-width: 0;
+  max-width: 100%;
+  min-height: 30px;
+  height: auto;
+  padding-block: 3px;
+  box-sizing: border-box;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  svg {
+    flex-shrink: 0;
+  }
+}
 .iconChipBtn:hover:not(:disabled) {
   border-color: var(--accent-blue);
   color: var(--accent-blue);
