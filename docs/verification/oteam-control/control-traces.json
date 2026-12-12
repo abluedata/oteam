@@ -1,0 +1,271 @@
+{
+  "revision": "4276ada",
+  "database": "Temporary SQLite",
+  "notes": "Isolated, independent test runs. Browser identifiers are SHA-256 prefixes. Times are Unix seconds. Null step end means no end was recorded by the assertion point. Delta events omitted after verifying all sequence numbers.",
+  "columns": {
+    "receipts": ["seq", "received_at", "source", "kind", "status_at_receipt", "generation", "requirements_version", "command_id"],
+    "events": ["seq", "kind", "status", "generation", "requirements_version", "ticket_revision"],
+    "steps": ["node", "status", "generation", "requirements_version", "started_at", "finished_at"]
+  },
+  "runs": [
+    {
+      "case": "J01",
+      "run_id": "R3",
+      "checkpoint": {
+        "generation": 8,
+        "requirements_version": 2,
+        "through_seq": 41,
+        "status": "stopped"
+      },
+      "receipts": [
+        [1, 1797063255, "desktop", "create", "accepted", 1, 1, "01M9MN29SZTSHXE614C90X5EH9"],
+        [2, 1797063255, "desktop", "append", "accepted", 1, 2, "A"],
+        [3, 1797063255, "desktop", "pause", "paused", 2, 2, "pause0"],
+        [4, 1797063255, "desktop", "resume", "accepted", 3, 2, "resume0"],
+        [5, 1797063255, "desktop", "pause", "paused", 4, 2, "pause1"],
+        [6, 1797063255, "desktop", "resume", "accepted", 5, 2, "resume1"],
+        [7, 1797063255, "desktop", "pause", "paused", 6, 2, "pause2"],
+        [8, 1797063255, "desktop", "resume", "accepted", 7, 2, "resume2"],
+        [41, 1797063255, "phone", "stop", "stopped", 8, 2, "C7"]
+      ],
+      "events": [
+        [1, "create", "accepted", 1, 1, null],
+        [2, "append", "accepted", 1, 2, null],
+        [3, "pause", "paused", 2, 2, null],
+        [4, "resume", "accepted", 3, 2, null],
+        [5, "pause", "paused", 4, 2, null],
+        [6, "resume", "accepted", 5, 2, null],
+        [7, "pause", "paused", 6, 2, null],
+        [8, "resume", "accepted", 7, 2, null],
+        [9, "started", "running", 7, 2, null],
+        [39, "completed", "accepted", 7, 2, null],
+        [40, "pending", "waiting", 7, 2, 1],
+        [41, "stop", "stopped", 8, 2, null]
+      ],
+      "steps": [
+        ["read", "completed", 7, 2, 1797063255, 1797063255]
+      ]
+    },
+    {
+      "case": "J02-stop-first",
+      "run_id": "R3",
+      "checkpoint": {
+        "generation": 3,
+        "requirements_version": 2,
+        "through_seq": 7,
+        "status": "running"
+      },
+      "receipts": [
+        [1, 1797063256, "desktop", "create", "accepted", 1, 1, "01M9MN29YKGJCDVHA3CT7TJ63G"],
+        [3, 1797063256, "phone", "stop", "stopping", 2, 1, "S"],
+        [4, 1797063256, "desktop", "append", "stopping", 2, 2, "A"],
+        [6, 1797063256, "desktop", "resume", "accepted", 3, 2, "ok"]
+      ],
+      "events": [
+        [1, "create", "accepted", 1, 1, null],
+        [2, "started", "running", 1, 1, null],
+        [3, "stop", "stopping", 2, 1, null],
+        [4, "append", "stopping", 2, 2, null],
+        [5, "completed", "stopped", 2, 2, null],
+        [6, "resume", "accepted", 3, 2, null],
+        [7, "started", "running", 3, 2, null]
+      ],
+      "steps": [
+        ["read", "completed", 1, 1, 1797063256, 1797063256],
+        ["review", "running", 3, 2, 1797063256, null]
+      ]
+    },
+    {
+      "case": "J02-append-first",
+      "run_id": "R3",
+      "checkpoint": {
+        "generation": 3,
+        "requirements_version": 2,
+        "through_seq": 7,
+        "status": "running"
+      },
+      "receipts": [
+        [1, 1797063256, "desktop", "create", "accepted", 1, 1, "01M9MN2A2V70RKV6K8NKSFBEDV"],
+        [3, 1797063256, "desktop", "append", "running", 1, 2, "A"],
+        [4, 1797063256, "phone", "stop", "stopping", 2, 2, "S"],
+        [6, 1797063256, "desktop", "resume", "accepted", 3, 2, "ok"]
+      ],
+      "events": [
+        [1, "create", "accepted", 1, 1, null],
+        [2, "started", "running", 1, 1, null],
+        [3, "append", "running", 1, 2, null],
+        [4, "stop", "stopping", 2, 2, null],
+        [5, "completed", "stopped", 2, 2, null],
+        [6, "resume", "accepted", 3, 2, null],
+        [7, "started", "running", 3, 2, null]
+      ],
+      "steps": [
+        ["read", "completed", 1, 1, 1797063256, 1797063256],
+        ["review", "running", 3, 2, 1797063256, null]
+      ]
+    },
+    {
+      "case": "J03",
+      "run_id": "R3",
+      "checkpoint": {
+        "generation": 1,
+        "requirements_version": 2,
+        "through_seq": 5,
+        "status": "running"
+      },
+      "receipts": [
+        [1, 1797063256, "desktop", "create", "waiting", 1, 1, "01M9MN2A8RAZ19X292H5XB6FB0"],
+        [2, 1797063256, "desktop", "reply", "waiting", 1, 1, "question"],
+        [3, 1797063256, "desktop", "append", "waiting", 1, 2, "A"],
+        [4, 1797063256, "phone", "confirm_prototype", "accepted", 1, 2, "mobile"]
+      ],
+      "events": [
+        [1, "create", "waiting", 1, 1, 1],
+        [2, "reply", "waiting", 1, 1, null],
+        [3, "append", "waiting", 1, 2, null],
+        [4, "confirm_prototype", "accepted", 1, 2, 2],
+        [5, "started", "running", 1, 2, null]
+      ],
+      "steps": [
+        ["write", "running", 1, 2, 1797063256, null]
+      ]
+    },
+    {
+      "case": "J04",
+      "run_id": "R3",
+      "checkpoint": {
+        "generation": 3,
+        "requirements_version": 1,
+        "through_seq": 9,
+        "status": "accepted"
+      },
+      "receipts": [
+        [1, 1797063256, "desktop", "create", "accepted", 1, 1, "01M9MN2AFENNDY5MGCCXC2Y99T"],
+        [5, 1797063256, "phone", "stop", "stopping", 2, 1, "S"],
+        [9, 1797063256, "desktop", "resume", "accepted", 3, 1, "R"]
+      ],
+      "events": [
+        [1, "create", "accepted", 1, 1, null],
+        [2, "started", "running", 1, 1, null],
+        [3, "completed", "accepted", 1, 1, null],
+        [4, "started", "running", 1, 1, null],
+        [5, "stop", "stopping", 2, 1, null],
+        [6, "interrupted", "stop_unconfirmed", 2, 1, null],
+        [7, "evidence", "stop_unconfirmed", 2, 1, null],
+        [8, "reconciled", "stopped", 2, 1, null],
+        [9, "resume", "accepted", 3, 1, null]
+      ],
+      "steps": [
+        ["read", "completed", 1, 1, 1797063256, 1797063256],
+        ["write", "completed", 1, 1, 1797063256, 1797063256]
+      ]
+    },
+    {
+      "case": "browser-stop",
+      "run_id": "4e058d2ca945",
+      "checkpoint": {
+        "generation": 2,
+        "requirements_version": 2,
+        "through_seq": 16,
+        "status": "stopped"
+      },
+      "receipts": [
+        [1, 1797063669, "desktop", "create", "accepted", 1, 1, "41f4d5b8e0f5"],
+        [8, 1797063674, "phone", "append", "waiting", 1, 2, "6b87db05b52b"],
+        [16, 1797063674, "phone", "stop", "stopped", 2, 2, "5cbd629660da"]
+      ],
+      "events": [
+        [1, "create", "accepted", 1, 1, null],
+        [2, "started", "running", 1, 1, null],
+        [6, "completed", "accepted", 1, 1, null],
+        [7, "pending", "waiting", 1, 1, 1],
+        [8, "append", "waiting", 1, 2, null],
+        [9, "invalidated", "accepted", 1, 2, null],
+        [10, "started", "running", 1, 2, null],
+        [14, "completed", "accepted", 1, 2, null],
+        [15, "pending", "waiting", 1, 2, 3],
+        [16, "stop", "stopped", 2, 2, null]
+      ],
+      "steps": [
+        ["prototype-draft", "completed", 1, 1, 1797063670, 1797063670],
+        ["prototype-draft", "completed", 1, 2, 1797063674, 1797063674]
+      ]
+    },
+    {
+      "case": "browser-accept",
+      "run_id": "627022ff487f",
+      "checkpoint": {
+        "generation": 1,
+        "requirements_version": 2,
+        "through_seq": 28,
+        "status": "completed"
+      },
+      "receipts": [
+        [1, 1797063699, "desktop", "create", "accepted", 1, 1, "ba6b445518d8"],
+        [8, 1797063703, "phone", "append", "waiting", 1, 2, "a2d5b9063f96"],
+        [16, 1797063704, "phone", "confirm_prototype", "accepted", 1, 2, "b1bea96e9fa5"],
+        [27, 1797063705, "desktop", "accept_delivery", "accepted", 1, 2, "0b885093e936"]
+      ],
+      "events": [
+        [1, "create", "accepted", 1, 1, null],
+        [2, "started", "running", 1, 1, null],
+        [6, "completed", "accepted", 1, 1, null],
+        [7, "pending", "waiting", 1, 1, 1],
+        [8, "append", "waiting", 1, 2, null],
+        [9, "invalidated", "accepted", 1, 2, null],
+        [10, "started", "running", 1, 2, null],
+        [14, "completed", "accepted", 1, 2, null],
+        [15, "pending", "waiting", 1, 2, 3],
+        [16, "confirm_prototype", "accepted", 1, 2, 3],
+        [17, "started", "running", 1, 2, null],
+        [21, "completed", "accepted", 1, 2, null],
+        [22, "started", "running", 1, 2, null],
+        [23, "completed", "accepted", 1, 2, null],
+        [24, "started", "running", 1, 2, null],
+        [25, "completed", "accepted", 1, 2, null],
+        [26, "pending", "waiting", 1, 2, 1],
+        [27, "accept_delivery", "accepted", 1, 2, 1],
+        [28, "run_finished", "completed", 1, 2, null]
+      ],
+      "steps": [
+        ["prototype-draft", "completed", 1, 1, 1797063699, 1797063699],
+        ["prototype-draft", "completed", 1, 2, 1797063703, 1797063703],
+        ["draft-0", "completed", 1, 2, 1797063704, 1797063704],
+        ["evidence", "completed", 1, 2, 1797063704, 1797063704],
+        ["verify", "completed", 1, 2, 1797063704, 1797063704]
+      ]
+    },
+    {
+      "case": "browser-reject",
+      "run_id": "600b19dbfdb8",
+      "checkpoint": {
+        "generation": 1,
+        "requirements_version": 2,
+        "through_seq": 16,
+        "status": "waiting"
+      },
+      "receipts": [
+        [1, 1797063712, "desktop", "create", "accepted", 1, 1, "89d8746e99bd"],
+        [8, 1797063716, "phone", "append", "waiting", 1, 2, "00ae3f2b8a3b"],
+        [16, 1797063717, "phone", "reject", "waiting", 1, 2, "613bb91cc06c"]
+      ],
+      "events": [
+        [1, "create", "accepted", 1, 1, null],
+        [2, "started", "running", 1, 1, null],
+        [6, "completed", "accepted", 1, 1, null],
+        [7, "pending", "waiting", 1, 1, 1],
+        [8, "append", "waiting", 1, 2, null],
+        [9, "invalidated", "accepted", 1, 2, null],
+        [10, "started", "running", 1, 2, null],
+        [14, "completed", "accepted", 1, 2, null],
+        [15, "pending", "waiting", 1, 2, 3],
+        [16, "reject", "waiting", 1, 2, 3]
+      ],
+      "steps": [
+        ["prototype-draft", "completed", 1, 1, 1797063712, 1797063712],
+        ["prototype-draft", "completed", 1, 2, 1797063716, 1797063716]
+      ]
+    }
+  ],
+  "browser_verification_revision": "c935802"
+}

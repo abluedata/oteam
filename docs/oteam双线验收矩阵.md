@@ -1,10 +1,10 @@
 # Oteam 智能组织与手机远控双线验收矩阵
 
-2026-12-12 · 集成分支 `integration/oteam-control` · 审查范围 `9024022..5620065`
+2026-12-12 · 集成分支 `integration/oteam-control` · 初审 `9024022..5620065` · 应用代码复核至 `4276ada`，试用与取证复核至 `c935802`
 
-**电脑新建受控团队目标后，已配对的手机网页可以追加要求和叫停。两端能同步版本，电脑可撤销设备。** 已跑通的双屏是同机两个 Chrome 页面，手机视口为 390 × 844，使用隔离 SQLite、回环 TLS 中继和固定输出的 `LocalModel`。个人会话与自由群聊在手机端只读。尚无真机、公网、真实跨仓研发或 Mira 同条件对测结论。
+**电脑新建受控团队目标后，已配对的手机网页可以追加要求、叫停、确认或拒绝本人有权处理的待办。两端能同步版本，电脑可撤销设备。** 已跑通的双屏是同机两个 Chrome 页面，手机视口为 390 × 844，使用隔离 SQLite、回环 TLS 中继和固定输出的 `LocalModel`。个人会话与自由群聊在手机端只读。尚无真机、公网、真实跨仓研发或 Mira 同条件对测结论。
 
-对照 [并行计划第 6 节](superpowers/plans/2026-12-12-oteam-parallel-delivery.md)、[组织方案第 11 节及附录 A](Oteam智能组织协作架构设计.md#acceptance) 和 [手机方案第 10 节](oteam手机远程操控与实时同步技术方案.md)。「定向」仅表示列出的隔离检查已通过，「部分」仍缺原场景的关键环节，「待测」缺少合格样本，「未接入」表示目标路径尚不可用。复验栏列出入口与应核对的结果，用例存在不代表场景已验收。全量回归、数据库分组和最终实测结果另报。
+对照 [并行计划第 6 节](superpowers/plans/2026-12-12-oteam-parallel-delivery.md)、[组织方案第 11 节及附录 A](Oteam智能组织协作架构设计.md#acceptance) 和 [手机方案第 10 节](oteam手机远程操控与实时同步技术方案.md)。「定向」仅表示列出的隔离检查已通过，「部分」仍缺原场景的关键环节，「待测」缺少合格样本，「未接入」表示目标路径尚不可用。复验栏列出入口与应核对的结果，用例存在不代表场景已验收。全量回归、数据库分组、审查修复及实测证据见[双端联调报告](oteam双端联调与代码审查.md)。表中行号按初审版本记录，后续补测按文件和测试名定位。
 
 ## 优先补齐
 
@@ -17,7 +17,7 @@
 
 路径相对 `octop-bot/`。表内 `I/` 指 [tests/integration/](../octop-bot/tests/integration/)，`U/` 指 [tests/unit/organization/](../octop-bot/tests/unit/organization/)，`O/` 指 [src/octop/infra/organization/](../octop-bot/src/octop/infra/organization/)，`F/` 指 [dashboard/src/pages/Remote/](../octop-bot/dashboard/src/pages/Remote/)。L 后是核对起始行。按 `run_id` 对齐命令、代次、要求版本、事件序号与步骤记录，额外核对执行器调用或隔离文件计数。
 
-本次在 `5620065` 独立抽查，后端定向测试 116 项通过，PostgreSQL 参数 1 项跳过，前端 7 个文件共 47 项通过。后端使用现有虚拟环境和隔离目录，前端有 jsdom 伪元素样式提示。以下复验命令在 `octop-bot/` 执行，最后一组浏览器回归单独计数，需已构建的 Dashboard 和本机 Chrome。手机服务默认关闭，详情见 [回环与内网试用说明](../octop-bot/docs/phone-relay.md)。
+初审在 `5620065` 独立抽查，后端定向测试 116 项通过，PostgreSQL 参数 1 项跳过，前端 7 个文件共 47 项通过。后端使用现有虚拟环境和隔离目录，前端有 jsdom 伪元素样式提示。以下复验命令在 `octop-bot/` 执行，最后一组浏览器回归单独计数，需已构建的 Dashboard 和本机 Chrome。手机服务默认关闭，详情见 [回环与内网试用说明](../octop-bot/docs/phone-relay.md)。
 
 ```sh
 (
@@ -54,7 +54,7 @@
 | J05 | 部分 · 设备、目标和执行授权分别校验 | `I/test_remote_access.py` L277、`I/test_run_control_revocation.py` L85、`U/test_coordination.py` L284。越界读写被拒，撤销设备后待用追加冻结，撤销代码源后不能验收 | 未实测派生 Agent 正在写仓时撤权，设备撤销与已启动动作结果需分开记录 |
 | J06 | 部分 · 乱序补齐、慢端换快照、切换隔离 | `F/useRemoteStream.test.ts` L62、`I/test_remote_access.py` L418 和 `I/test_remote_snapshot_parts.py` L64。乱序 40 → 42 → 40 → 41 只续 41、42，慢端换快照，长正文按 UTF-8 分片重组，期间可叫停 | 超过 32 MiB 的快照无法取回全文。缺 A 输出、B 待办、C 完成时锁屏换网的真机记录 |
 | J07 | 部分 · 受控目标限制旧入口，另两类手机入口只读 | `I/test_legacy_control_isolation.py`、`I/test_team_control_compat.py` L70、`I/test_run_control.py` L183。旧房间不能改材料，旧问答不能启动预检，旧恢复被拒，停止前已认领的步骤不能再启动 | 参数化的三种目标类型只验证公共调度。旧 WS、审批续流、重试、倒计时及成员接力仍需逐引擎实测 |
-| J08 | 部分 · 冲突裁决、原型、授权、验收和带读可分段验证 | `U/test_coordination.py` L202 用积分规则检查选择后另行确认。`I/test_prototype_delivery.py` L51、L94 用采购撤回检查先确认、再授权生成示例，验收后自选带读 | 两套测试数据分开运行。人工节点会阻塞整个串行计划，缺自动找人、双仓实现和真实联调 |
+| J08 | 部分 · 冲突裁决、原型、授权、验收和带读可分段验证 | `U/test_coordination.py` L202 用积分规则检查选择后另行确认。`I/test_prototype_delivery.py` L51、L94 用采购撤回检查先确认、再授权生成示例，验收后自选带读 | [双临时仓与本机 HTTP 示例](verification/oteam-control/contract-example/README.md)已通过。两套测试数据仍分开运行。人工节点会阻塞整个串行计划，缺自动找人、真实双仓改造和业务环境联调 |
 
 ## V01–V18 智能组织
 
@@ -90,11 +90,11 @@
 | Q5 | 部分 · 任务驻留电脑，手机重连读回原运行 | `I/test_remote_relay_site.py` L148、L360 和 `I/test_remote_journal_browser.py` L59。刷新或发送中关页再开，恢复原目标并查件，命令只发一次 | 仍需锁屏 30 秒和 5 分钟、系统回收后检查执行中、已完成、待确认三种状态 |
 | Q6 | 待测 · 有固定输出与回环 SSE 数据 | `I/test_organization_model.py` L10 核对单次请求和中文偏移。按手机方案 §8.2 同模型同强度比对 T2 全文与 T3 盲评 | 缺真实模型、上下文、缓存条件和质量评审记录 |
 | Q7 | 待测 · 尚无可用慢尾统计 | 手机方案 §8.3。每层列样本数、中位数、时长 P95、速度 P5、最差 5% 均值及置信区间 | 每条回答内的锚点不能算独立试验，不能从单次回放推算 |
-| Q8 | 部分 · 收件、开始与正文在事件层可区分 | `/remote/replay` 和 `F/useRemoteStream.test.ts` L101。回放 200 条，间隔 50 毫秒，第 80 条后多停 1 秒。另查实际命令、`started` 和首条回答 `delta` | 回放状态为静态示例。没有真实发送、收件、执行、首字的同框时序 |
-| Q9 | 部分 · 追加递增要求版本并记录采用步骤 | `I/test_run_control.py` L283、`I/test_control_browser.py` L88。旧认领失效，新要求进入下一轮提示词，核对 `applied_step_id` | 启动步骤时即标采用，不能证明模型遵守指令或真实工具降为只读 |
+| Q8 | 部分 · 收件、开始与正文在事件层可区分 | `/remote/replay` 和 `F/useRemoteStream.test.ts` L101。回放 200 条，间隔 50 毫秒，第 80 条后多停 1 秒。另查实际命令、`started` 和首条回答 `delta` | 浏览器双栏实测全文一致。回放状态为静态示例。没有真实发送、收件、执行、首字的同框时序 |
+| Q9 | 部分 · 追加递增要求版本并记录采用步骤 | `I/test_run_control.py` L283、`I/test_control_browser.py` L88。旧认领失效，新要求进入下一轮提示词，核对 `applied_step_id`。终态拒收或本地加密失败时，原文可在当前页面复制，切换或刷新后不保留 | 启动步骤时即标采用，不能证明模型遵守指令或真实工具降为只读 |
 | Q10 | 部分 · 停止冻结新动作，未知结果需人工核清 | `I/test_team_control_compat.py` L110、`I/test_run_control_recovery.py` L177。阻塞中应显示正在停止，失联时保持停止未确认，核查与恢复分开 | 未实际中止外部引擎、并行工具和子进程，缺完整未启动动作清单 |
-| Q11 | 定向 · 加密保存待核对命令，先查件再恢复，手动重发沿用原 ID | `F/useRemoteStream.test.ts` L141、L205 和 `I/test_remote_control_sync.py` L36。在收件前后分别断开，核对查件先于快照，已收不重发，未收重发同 ID | 仍需验证服务不可达、记录过期和第三方结果未知，查件去重只约束电脑端 |
-| Q12 | 部分 · 手机按授权查看步骤、正文和确认卡 | `I/test_remote_access.py` L277、L377 和 `F/Remote.test.tsx` L102、L145。确认携带席位版本，错目标拒绝，只读用户无操作按钮 | 没有独立驳回命令，取消确认框不会提交拒绝决定。个人、群聊审批不可在手机处理 |
+| Q11 | 定向 · 加密保存待核对命令，先查件再恢复，手动重发沿用原 ID | `F/useRemoteStream.test.ts` L141、L205 和 `I/test_remote_control_sync.py` L36。在收件前后分别断开，核对查件先于快照，已收不重发，未收重发同 ID。查件超时仅为叫停提供重发入口，需核对最新快照、权限和代次并手动确认 | 仍需验证服务不可达、记录过期和第三方结果未知，查件去重只约束电脑端 |
+| Q12 | 定向 · 受控团队任务可批准或拒绝本人待办 | `I/test_control_browser.py` 的 accept 和 reject 两条路径、`I/test_remote_device_scope.py` 及 `F/Remote.test.tsx`。取消无决定，拒绝后两端均待修订，旧版不能恢复，错目标拒绝。批准原型后单独验收 | 个人、群聊审批不可在手机处理。未实测真机和真实工具写入 |
 | Q13 | 部分 · 有独立手机页、安装清单与图标 | `I/test_remote_relay_site.py` L130、L148。核对手机包与 `/phone` 配对刷新，再用两种系统添加到主屏幕冷启 | 缺 iOS、Android 设备版本、独立窗口凭据与网页恢复对照 |
 | Q14 | 部分 · 一次性邀请、设备签名、电脑确认与撤销 | `I/test_remote_access.py` L184、L230、L330 和 `I/test_remote_split.py`。旧邀请、被替代连接和撤销设备均应失效。另核对分进程中继仅转发受限站点 | 未验证公网可达、同源跨网免配对、直连与中继切换及双路径撤销 |
 | Q15 | 部分 · 前台按序接正文，其他任务接摘要 | `F/Remote.test.tsx` L305、`F/useRemoteStream.test.ts`、`I/test_remote_access.py` L418。重排列表、切换再注入旧回调，当前任务不能串流 | 手机周期比对摘要，桌面轮询。缺独立摘要游标、短时待办无遗漏证明及三任务追平耗时 |
