@@ -1,0 +1,48 @@
+{
+  "case": "J01",
+  "target_type": "team_task",
+  "target_id": "T1",
+  "run_id": "R3",
+  "initial": {
+    "generation": 7,
+    "requirements_version": 2,
+    "through_seq": 40
+  },
+  "inputs": [
+    {
+      "source": "phone",
+      "kind": "stop",
+      "command_id": "C7",
+      "generation": 7,
+      "drop_receipt": true
+    },
+    {
+      "source": "desktop",
+      "kind": "confirm_prototype",
+      "command_id": "C8",
+      "pending_id": "P1",
+      "revision": 1,
+      "seat_id": "owner",
+      "generation": 7
+    },
+    {
+      "source": "phone",
+      "kind": "lookup",
+      "command_id": "C7"
+    },
+    {
+      "source": "phone",
+      "kind": "stop",
+      "command_id": "C7",
+      "generation": 7,
+      "drop_receipt": false
+    }
+  ],
+  "expected": {
+    "accepted_stop_count": 1,
+    "generation": 8,
+    "prototype_released": false,
+    "write_starts": 0,
+    "resolved_run": "R3"
+  }
+}
