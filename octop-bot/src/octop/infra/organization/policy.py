@@ -223,7 +223,9 @@ def rules_for(conn: Any, goal: Goal, snap: Snapshot) -> RuleSet:
             "SELECT req_id,bound_version,stale_alerted FROM group_requirement_bindings WHERE group_id=?",
             (goal.group_id,),
         ).fetchall()
-        versions = {r.req_id: r.version for r in effective}
+        # A renewed seat still has to confirm the selection. Compare the candidate
+        # against its pin even before that confirmation to distinguish it from removal.
+        versions = {r.req_id: r.version for r in (*effective, *selected)}
         bound = {row["req_id"]: row["bound_version"] for row in pins}
         changed.update(
             key for key in bound.keys() | versions.keys() if bound.get(key) != versions.get(key)

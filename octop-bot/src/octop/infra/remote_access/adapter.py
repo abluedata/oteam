@@ -13,6 +13,7 @@ from octop.infra.db.pool import DatabasePool
 from octop.infra.errors import ErrorCode, OctopError
 from octop.infra.organization.conversations import Conversations
 from octop.infra.organization.goals import Goal, module_allowed
+from octop.infra.organization.policy import RULE_NODE, rules_for
 from octop.infra.organization.runtime import Organization
 from octop.infra.run_control import Command, ControlError, Snapshot
 from octop.infra.run_control.journal import State
@@ -125,7 +126,42 @@ class ControlAdapter:
 
     def view(self, uid: int, snap: Snapshot) -> Payload:
         goal = self.org.goals.read(uid, snap.target_id)
-        return {**snap.model_dump(), "capabilities": _capabilities(goal, uid, snap)}
+        data = snap.model_dump()
+        actions = _capabilities(goal, uid, snap)
+        if any(item.node_id == RULE_NODE for item in (*snap.pending, *snap.confirmations)):
+            with self.org.db.connect() as conn:
+                rules = rules_for(conn, goal, snap)
+            for ticket in (*data["pending"], *data["confirmations"]):
+                if ticket["node_id"] != RULE_NODE:
+                    continue
+                if (
+                    goal.revoked
+                    or rules.outdated
+                    or uid not in {goal.owner_id, goal.plan.decider}
+                    or ticket["summary"] != rules.summary
+                ):
+                    ticket["summary"] = (
+                        rules.summary
+                        if rules.outdated
+                        and uid in {goal.owner_id, goal.plan.decider}
+                        and not goal.revoked
+                        else ""
+                    )
+            if rules.outdated or rules.conflicts and not rules.selectable:
+                actions = [
+                    a
+                    for a in actions
+                    if a
+                    not in {
+                        "confirm_decision",
+                        "confirm_prototype",
+                        "accept_delivery",
+                        "authorize_execution",
+                    }
+                ]
+            if any(p.node_id == RULE_NODE for p in snap.pending):
+                data["pending"] = [p for p in data["pending"] if p["node_id"] == RULE_NODE]
+        return {**data, "capabilities": actions}
 
     def _snapshot(self, uid: int, typ: str, tid: str, rid: str) -> Payload:
         if typ != "team_task":
@@ -173,6 +209,11 @@ class ControlAdapter:
             )
             if any((e.target_type, e.target_id) != (target_type, target_id) for e in batch):
                 raise denied()
+            # Rule content can be withdrawn after an event is recorded. Only the
+            # freshly authorized snapshot can disclose it, never a journal replay.
+            for e in batch:
+                if e.pending and e.pending.node_id == RULE_NODE:
+                    e.pending.summary = ""
             return [e.model_dump() for e in batch]
 
     async def command(

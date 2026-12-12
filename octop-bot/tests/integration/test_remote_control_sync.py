@@ -107,3 +107,24 @@ async def test_non_phone_may_run_directly_and_personal_authority_never_leaks(env
     plan = (await client.get(url, headers=auth)).json()["plan"]
     assert plan["agents"] == ["ai-executor"]
     assert (await client.post(url + "/revoke", headers=auth)).json()["status"] == "stopped"
+
+
+async def test_personal_router_is_bound_to_the_real_decider_and_model_is_not_started(
+    env_admin_alice,
+):
+    client, _, auth, other = env_admin_alice
+    request = {"command_id": "route", "intent": {"goal": "不向外部发送", "decision": "仅允许查看"}}
+    created = (await client.post("/api/organization/goals", headers=auth, json=request)).json()
+    await wait_for_status(client, auth, created, "waiting")
+    url = "/api/organization/inbox"
+    params = {"kind": "personal", "group_id": created["target_id"]}
+    result = await client.get(url, params=params, headers=auth)
+    assert result.status_code == 200, result.text
+    active = [row for row in result.json()["items"] if row["can_act"]]
+    assert (
+        len(active) == 1
+        and active[0]["event"] == "decision"
+        and active[0]["run_id"] == created["run_id"]
+    )
+    leaked = await client.get(url, params=params, headers=other)
+    assert leaked.status_code == 403 or leaked.json()["items"] == []

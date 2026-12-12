@@ -340,3 +340,59 @@ async def test_rule_update_during_generation_holds_automatic_handoff(db):
     s = await apply(org, s, "append", "撤销后重做")
     assert len(writer.calls) == 3 and not writer.calls[-1]["rules"]
     assert s.pending[0].kind == "delivery"
+
+
+async def test_rule_summaries_are_live_projections_in_the_run_and_its_event_log(db):
+    from octop.infra.remote_access.adapter import ControlAdapter
+
+    promote_my_ai_rule(
+        db,
+        caller_user_id=2,
+        project_id="customer-a",
+        title="积分兑换必须防止重复扣减",
+        statement="按订单号去重",
+    )
+    adapter = ControlAdapter(db)
+    org = adapter.org
+    org.executor = Writer()
+    s = await start(org, project_id="customer-a")
+    s = await apply(org, s, "append", "采用规则 R-POINTS-IDEMPOTENCY v1")
+    args = (1, s.target_type, s.target_id, s.run_id)
+    assert "相同请求" in (await adapter.snapshot(*args))["pending"][0]["summary"]
+    with db.transaction() as c:
+        c.execute("UPDATE threads SET visibility='private'")
+    snapshot = await adapter.snapshot(*args)
+    assert "相同请求" not in str(snapshot)
+    assert "confirm_decision" not in snapshot["capabilities"]
+    assert "相同请求" not in str(await adapter.events(*args, 0, 1))
+
+
+async def test_conflict_selection_is_renewable_after_explicit_stop_without_regeneration(db):
+    promote_my_ai_rule(
+        db,
+        caller_user_id=2,
+        project_id="customer-a",
+        title="积分兑换必须防止重复扣减",
+        statement="按订单号去重",
+    )
+    writer = Writer()
+    org = Organization(db, executor=writer)
+    s = await start(org, project_id="customer-a")
+    s = await apply(org, s, "append", "采用规则 R-POINTS-IDEMPOTENCY v1")
+    s = await apply(org, s, "confirm_decision")
+    assert s.pending[0].kind == "delivery"
+    s = await apply(org, s, "stop")
+    await org.submit(
+        org.principal(1),
+        cmd(s, "resume").model_copy(update={"requirements_version": s.requirements_version}),
+    )
+    s = await org.drain(org.principal(1), s.run_id)
+    decision = next(p for p in s.pending if p.kind == "decision")
+    assert len(writer.calls) == 1
+    await org.submit(
+        org.principal(1),
+        cmd(s, "confirm_decision").model_copy(
+            update={"pending_id": decision.pending_id, "revision": decision.revision}
+        ),
+    )
+    assert len(writer.calls) == 1

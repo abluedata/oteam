@@ -10,6 +10,7 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from octop.api.deps import require_permission
 from octop.infra.errors import ErrorCode, OctopError
+from octop.infra.organization.coordination import Coordination, RouterInbox, RouterKind
 from octop.infra.organization.goals import Goal, NewGoal
 from octop.infra.organization.prototype import ContractBundle, bundle_for
 from octop.infra.organization.study import StudyReply, StudyRequest, study
@@ -98,3 +99,20 @@ async def contract(group_id: str, user: Owner, runs: Runs) -> ContractBundle:
 async def study_contract(group_id: str, body: StudyRequest, user: Owner, runs: Runs) -> StudyReply:
     with control_errors():
         return await study(runs.org, user.id, group_id, body)
+
+
+@router.get("/inbox", summary="Inspect authorized personal, workspace or agent coordination")
+async def inbox(
+    user: Owner,
+    runs: Runs,
+    kind: RouterKind | None = None,
+    workspace_id: str | None = None,
+    group_id: str | None = None,
+) -> RouterInbox:
+    return await asyncio.to_thread(
+        Coordination(runs.org.db).inbox,
+        user.id,
+        kind=kind,
+        workspace_id=workspace_id,
+        group_id=group_id,
+    )
