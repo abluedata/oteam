@@ -112,7 +112,9 @@
   font-size: 12.5px;
   text-align: left;
   cursor: pointer;
-  transition: background 0.12s ease, color 0.12s ease;
+  transition:
+    background 0.12s ease,
+    color 0.12s ease;
 }
 
 .treeRow:hover {
@@ -143,7 +145,9 @@
   flex: none;
 }
 
-.treeRowActive .treeIcon { color: var(--ws-accent-ink); }
+.treeRowActive .treeIcon {
+  color: var(--ws-accent-ink);
+}
 
 .treeLabel {
   flex: 1;
@@ -171,10 +175,16 @@
   flex: none;
 }
 
-.gitStatus_modified { color: var(--ws-warn); }
+.gitStatus_modified {
+  color: var(--ws-warn);
+}
 .gitStatus_added,
-.gitStatus_untracked { color: var(--ws-ok); }
-.gitStatus_deleted { color: var(--ws-danger); }
+.gitStatus_untracked {
+  color: var(--ws-ok);
+}
+.gitStatus_deleted {
+  color: var(--ws-danger);
+}
 
 .explorerFooter {
   padding: 8px 10px 10px;
