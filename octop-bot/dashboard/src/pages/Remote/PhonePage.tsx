@@ -8,9 +8,13 @@ import {
   type Claim,
   type Identity,
 } from "../../api/modules/remote/identity";
-import type { RemoteApi, Target } from "../../api/modules/remote/types";
+import {
+  sameScope,
+  type RemoteApi,
+  type Target,
+} from "../../api/modules/remote/types";
 import { publicUrl } from "../../utils/publicUrl";
-import { clearPrivateData } from "./useRemoteRun";
+import { clearPrivateData } from "../../api/modules/remote/journal";
 import { RemoteWorkspace } from "./RemoteWorkspace";
 import styles from "./Remote.module.less";
 
@@ -134,9 +138,9 @@ export default function PhonePage() {
       } else if (state.type === "superseded") {
         setSession(undefined);
         setPaused(true);
-      } else if (state.type === "forbidden") {
-        if (device) erase(device);
-        later();
+      } else if (state.type === "forbidden" || state.type === "snapshotError") {
+        setSession(undefined);
+        setPaused(true);
       } else if (device) {
         setSession((value) =>
           value ? { ...value, api: undefined } : undefined,
@@ -174,9 +178,17 @@ export default function PhonePage() {
             ? t("remote.path." + session.path)
             : undefined
         }
-        onDenied={() => {
-          erase(session.identity);
-          setRetry((r) => r + 1);
+        onDenied={(target) => {
+          setSession((value) =>
+            value
+              ? {
+                  ...value,
+                  targets: value.targets.filter(
+                    (row) => !sameScope(row, target),
+                  ),
+                }
+              : undefined,
+          );
         }}
       />
     );

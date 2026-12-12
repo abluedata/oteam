@@ -75,12 +75,21 @@ export function RunDetail({
   target: Target;
   identity: string;
   api?: RemoteApi;
-  onDenied: () => void;
+  onDenied: (target: Target) => void;
   taskPicker: ReactNode;
 }) {
   const { t } = useTranslation();
-  const { snapshot, receipt, unsettled, syncing, issue, send, renew, dismiss } =
-    useRemoteRun(api, target, identity, onDenied);
+  const {
+    snapshot,
+    receipt,
+    unsettled,
+    syncing,
+    canStop,
+    issue,
+    send,
+    renew,
+    dismiss,
+  } = useRemoteRun(api, target, identity, onDenied);
   const [draft, setDraft] = useState("");
   const [reviewed, setReviewed] = useState("");
   const needsReview = !!snapshot?.review_required;
@@ -179,7 +188,7 @@ export function RunDetail({
           <button
             className={styles.stop}
             disabled={
-              !canWrite || unsettled.some((e) => e.command.kind === "stop")
+              !canStop || unsettled.some((e) => e.command.kind === "stop")
             }
             onClick={() => command("stop")}
           >
@@ -202,7 +211,7 @@ export function RunDetail({
           {readOnly && (
             <div className={styles.hint}>{t("remote.readOnly")}</div>
           )}
-          {syncing && (
+          {syncing && issue !== "snapshotError" && (
             <div role="status" className={styles.hint}>
               {t("remote.syncing")}
             </div>
@@ -344,7 +353,16 @@ export function RunDetail({
             {t("remote.latest")}
           </button>
         )}
-        {issue && <div role="alert">{t("remote." + issue)}</div>}
+        {issue && (
+          <div role="alert">
+            {t("remote." + issue)}
+            {issue === "snapshotError" && (
+              <button disabled={!api} onClick={renew}>
+                {t("remote.reconnect")}
+              </button>
+            )}
+          </div>
+        )}
         {receipt && (
           <small role="status">
             {t("remote.received")} ·{" "}
@@ -368,7 +386,11 @@ export function RunDetail({
                   {t("remote.lookup")}
                 </button>
                 <button
-                  disabled={!canWrite || !allowed(entry.command.kind)}
+                  disabled={
+                    entry.state !== "missing" ||
+                    !(entry.command.kind === "stop" ? canStop : canWrite) ||
+                    !allowed(entry.command.kind)
+                  }
                   onClick={() => void send(entry.command)}
                 >
                   {t("remote.resend")}

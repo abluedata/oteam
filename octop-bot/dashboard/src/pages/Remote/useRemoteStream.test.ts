@@ -1,9 +1,30 @@
-import { expect, it, vi } from "vitest";
+import { webcrypto } from "node:crypto";
+import { beforeEach, afterEach, expect, it, vi } from "vitest";
+import {
+  scopeKey,
+  clearPrivateData,
+  loadCommands,
+  storeCommand,
+} from "../../api/modules/remote/journal";
 import { renderHook, waitFor, act } from "@testing-library/react";
 import fixture from "../../../../tests/fixtures/oteam_control_v1.json";
 import { RemoteStream } from "./useRemoteStream";
 import { replayEvents, playReplay } from "./replay";
 import { useRemoteRun } from "./useRemoteRun";
+
+let testKey: CryptoKey;
+afterEach(() => {
+  vi.unstubAllGlobals();
+});
+beforeEach(async () => {
+  localStorage.clear();
+  vi.stubGlobal("crypto", webcrypto);
+  testKey = await crypto.subtle.generateKey(
+    { name: "AES-GCM", length: 256 },
+    false,
+    ["encrypt", "decrypt"],
+  );
+});
 
 const target = {
   target_type: fixture.target_type,
@@ -130,6 +151,7 @@ it("J01 stores original ID before sending, looks up before resuming, never auto-
   await act(() => result.current.send(stop));
   expect(result.current.unsettled[0].command.command_id).toBe("C7");
   unmount();
+  sessionStorage.clear();
   api.lookup.mockResolvedValue({
     ...snapshot,
     command_id: "C7",
@@ -200,4 +222,62 @@ it("rechecks desktop unknown commands before enabling a retry with the same iden
   await act(() => result.current.send(result.current.unsettled[0].command));
   expect(api.command.mock.calls[1][0]).toEqual(api.command.mock.calls[0][0]);
   expect(result.current.unsettled).toHaveLength(0);
+});
+
+vi.mock("../../api/modules/remote/identity", () => ({
+  journalKey: vi.fn().mockImplementation(async () => testKey),
+  forgetJournalKey: vi.fn().mockResolvedValue(undefined),
+}));
+
+it("clears only the denied scope and retains other devices and targets for later lookup", async () => {
+  const api = fakeApi();
+  const denied = vi.fn();
+  const own = "phone:D7";
+  const other = "phone:D8";
+  const a = {
+    ...target,
+    kind: "append",
+    text: "private update",
+    command_id: "c1",
+  };
+  const b = { ...a, target_id: "another", command_id: "c2" };
+  const active = () => true;
+  await storeCommand(own, a, active);
+  await storeCommand(own, b, active);
+  await storeCommand(other, a, active);
+  api.lookup.mockRejectedValueOnce({ status: 403 });
+  const view = renderHook(() => useRemoteRun(api, target, own, denied));
+  await waitFor(() => expect(denied).toHaveBeenCalledWith(target));
+  expect(view.result.current.unsettled).toEqual([]);
+  expect(await loadCommands(own, a, active)).toEqual([]);
+  expect(await loadCommands(own, b, active)).toEqual([b]);
+  expect(await loadCommands(other, a, active)).toEqual([a]);
+  clearPrivateData(own);
+  expect(await loadCommands(own, b, active)).toEqual([]);
+  expect(await loadCommands(other, a, active)).toEqual([a]);
+  expect(api.command).not.toHaveBeenCalled();
+});
+
+it("does not accept a copied ciphertext under another target, device or command ID", async () => {
+  const original = {
+    ...target,
+    kind: "append",
+    text: "内部🙂",
+    command_id: "C1",
+  };
+  const active = () => true;
+  await storeCommand("phone:D", original, active);
+  const key = Object.keys(localStorage)[0];
+  const value = localStorage.getItem(key)!;
+  for (const [user, t, id] of [
+    ["phone:D", target, "C2"],
+    ["phone:E", target, "C1"],
+    ["phone:D", { ...target, target_id: "other" }, "C1"],
+  ] as const) {
+    const name = scopeKey(user, t) + ":" + id;
+    localStorage.setItem(name, value);
+    await expect(loadCommands(user, t, active)).rejects.toBeDefined();
+    localStorage.removeItem(name);
+  }
+  expect(await loadCommands("phone:D", target, active)).toEqual([original]);
 });

@@ -4,8 +4,11 @@ import { useSearchParams } from "react-router-dom";
 import { useTranslation } from "react-i18next";
 import { useCurrentUser } from "../../hooks/useCurrentUser";
 import { desktopApi, devicesApi } from "../../api/modules/remote/desktop";
-import { type Target, statusOf } from "../../api/modules/remote/types";
-import { clearPrivateData } from "./useRemoteRun";
+import {
+  sameScope,
+  type Target,
+  statusOf,
+} from "../../api/modules/remote/types";
 import { DeviceManager } from "./DeviceManager";
 import { RemoteWorkspace } from "./RemoteWorkspace";
 
@@ -20,13 +23,10 @@ export default function RemotePage() {
   const [reload, setReload] = useState(0);
   const identity = "desktop:" + user?.id;
 
-  function denied() {
-    clearPrivateData(identity);
-    setTargets([]);
+  function denied(target: Target) {
+    setTargets((items) => items.filter((item) => !sameScope(item, target)));
     setManage(undefined);
     setNotice("denied");
-    setOnline(false);
-    setReload((r) => r + 1);
   }
 
   useEffect(() => {
@@ -45,7 +45,6 @@ export default function RemotePage() {
         if (statusOf(error) === 403) {
           setTargets([]);
           setManage(undefined);
-          clearPrivateData(identity);
         }
         setOnline(false);
         setNotice(statusOf(error) === 403 ? "denied" : "listError");

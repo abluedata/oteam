@@ -15,7 +15,12 @@ import {
   type Target,
   type RemoteApi,
 } from "../../api/modules/remote/types";
-import { clearPrivateData } from "./useRemoteRun";
+import {
+  checkOtherTargets,
+  clearPrivateData,
+  lastSelection,
+  rememberSelection,
+} from "../../api/modules/remote/journal";
 import { RunDetail } from "./RunDetail";
 import styles from "./Remote.module.less";
 
@@ -31,21 +36,25 @@ export function RemoteWorkspace({
   api?: RemoteApi;
   identity: string;
   targets: Target[];
-  onDenied: () => void;
+  onDenied: (target: Target) => void;
   onManage?: (target?: Target) => void;
   initialTargetId?: string;
   notice?: string;
 }) {
   const { t } = useTranslation();
-  const [pick, setPick] = useState<Scope>();
+  const [pick, setPick] = useState<Scope | undefined>(() =>
+    initialTargetId
+      ? { target_type: "team_task", target_id: initialTargetId }
+      : lastSelection(identity),
+  );
   const [showList, setShowList] = useState(false);
   useEffect(() => {
     setPick(
       initialTargetId
         ? { target_type: "team_task", target_id: initialTargetId }
-        : undefined,
+        : lastSelection(identity),
     );
-  }, [initialTargetId]);
+  }, [identity, initialTargetId]);
   const current = pick
     ? targets.find((row) => sameScope(row, pick))
     : targets.find(
@@ -55,7 +64,25 @@ export function RemoteWorkspace({
   const selected = current ?? targets[0];
   useEffect(() => {
     if (!current && selected) setPick(scopeOf(selected));
-  }, [current, selected]);
+    if (api && selected) rememberSelection(identity, selected);
+  }, [api, identity, current, selected]);
+  useEffect(() => {
+    if (!api || !selected) return;
+    let active = true;
+    void checkOtherTargets(
+      identity,
+      api,
+      targets,
+      selected,
+      () => active,
+      onDenied,
+    );
+    return () => {
+      active = false;
+    };
+    // Only check on connection. The active pane handles target switches.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [api, identity]);
   const phone = !onManage;
   useEffect(() => {
     if (api) clearPrivateData(identity, targets);
