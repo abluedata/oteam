@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import time
 from collections.abc import Iterator
 from contextlib import contextmanager
 from typing import Any
@@ -17,6 +18,7 @@ from octop.infra.organization.policy import RULE_NODE, rules_for
 from octop.infra.organization.runtime import Organization
 from octop.infra.organization.transaction import RunPool
 from octop.infra.run_control import Command, ControlError, Snapshot
+from octop.infra.run_control.commands import APPROVAL
 from octop.infra.run_control.journal import State
 
 from .contracts import Payload
@@ -59,6 +61,16 @@ def _capabilities(goal: Goal, uid: int, snap: Snapshot) -> list[str]:
             actions.append("reply")
         if uid == goal.plan.decider:
             actions.extend(["confirm_prototype", "confirm_decision", "accept_delivery"])
+    if snap.rejected:
+        return [a for a in actions if a in {"append", "reply", "stop", "pair"}]
+    if any(
+        item.assignee_id == uid
+        and APPROVAL[item.kind] in actions
+        and item.requirements_version == snap.requirements_version
+        and (not item.expires_at or item.expires_at > time.time())
+        for item in snap.pending
+    ):
+        actions.append("reject")
     return actions
 
 
@@ -131,6 +143,11 @@ class ControlAdapter:
         goal = self.org.goals.read(uid, snap.target_id)
         data = snap.model_dump()
         actions = _capabilities(goal, uid, snap)
+        for item in data["rejections"]:
+            # Historical refusals are not active rule proposals. Do not send their text,
+            # even if the user can currently see the matching candidate.
+            if item["node_id"] == RULE_NODE:
+                item["summary"] = ""
         if any(item.node_id == RULE_NODE for item in (*snap.pending, *snap.confirmations)):
             with self.org.db.connect() as conn:
                 rules = rules_for(conn, goal, snap)
@@ -160,6 +177,7 @@ class ControlAdapter:
                         "confirm_prototype",
                         "accept_delivery",
                         "authorize_execution",
+                        "reject",
                     }
                 ]
             if any(p.node_id == RULE_NODE for p in snap.pending):

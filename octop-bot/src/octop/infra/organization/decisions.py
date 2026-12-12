@@ -7,11 +7,22 @@ import time
 from typing import Any
 
 from octop.infra.db.pool import DatabasePool
-from octop.infra.run_control import ControlError, Principal, RunControl, Snapshot
+from octop.infra.run_control import ControlError, Pending, Principal, RunControl, Snapshot
 
 from .execution import digest, draft, finished
 from .goals import Goal
 from .policy import RULE_NODE, resource_refs, rules_for
+
+
+def validate_decision(conn: Any, goal: Goal, before: Snapshot, item: Pending) -> None:
+    """Both outcomes require the same live resource grant and current rule proposal."""
+    resource_refs(conn, goal)
+    rules = rules_for(conn, goal, before)
+    if item.node_id == RULE_NODE:
+        if not rules.selectable or item.summary != rules.summary:
+            raise ControlError("stale")
+    else:
+        rules.ensure_current()
 
 
 def record(conn: Any, goal: Goal, snapshot: Snapshot) -> None:
@@ -35,17 +46,11 @@ def record(conn: Any, goal: Goal, snapshot: Snapshot) -> None:
         )
 
         if result.rowcount:
-            resource_refs(conn, goal)
             # Reject stale confirmation and its receipt in the *same* transaction.
             before = snapshot.model_copy(
                 update={"confirmations": [p for p in snapshot.confirmations if p is not item]}
             )
-            rules = rules_for(conn, goal, before)
-            if item.node_id == RULE_NODE:
-                if not rules.selectable or item.summary != rules.summary:
-                    raise ControlError("stale")
-            else:
-                rules.ensure_current()
+            validate_decision(conn, goal, before, item)
 
 
 def hold_for_rules(

@@ -145,3 +145,59 @@ async def test_optional_study_uses_accepted_example_not_user_supplied_code(env_a
     )
     assert explained.status_code == 200
     assert final == await wait_for_status(client, auth, run, "completed")
+
+
+async def test_execution_denial_requires_owner_even_when_decider_approved_preview(db):
+    org = Organization(db, executor=Driver())
+    owner, decider = org.principal(1), org.principal(2)
+    goal = request(build_contract=True).model_copy(update={"decider_id": 2})
+    s = await org.create(1, goal)
+    s = await org.drain(owner, s.run_id)
+    await org.submit(decider, command(s, "confirm_prototype"))
+    s = await org.drain(owner, s.run_id)
+    p = s.pending[0]
+    assert p.kind == "execution"
+    refusal = command(s, "reject", pending_id=p.pending_id, revision=p.revision, seat_id=p.seat_id)
+    with pytest.raises(ControlError, match="forbidden"):
+        await org.submit(decider, refusal)
+    await org.submit(decider, command(s, "reply", text="拒绝执行"))
+    assert (await org.drain(owner, s.run_id)).pending == [p]
+    await org.submit(owner, refusal)
+    denied = await org.drain(owner, s.run_id)
+    assert denied.status == "waiting" and not denied.pending
+    assert [i.kind for i in denied.confirmations] == ["prototype"]
+    assert [i.kind for i in denied.rejections] == ["execution"]
+    assert all(step.node_id != "contract" for step in denied.steps)
+    with pytest.raises(ControlError):
+        bundle_for(denied)
+    await org.submit(owner, command(denied, "append", text="重新确认范围"))
+    revised = await org.drain(owner, s.run_id)
+    assert [p.kind for p in revised.pending] == ["prototype"]
+    assert not revised.confirmations and all(step.node_id != "contract" for step in revised.steps)
+
+
+async def test_delivery_refusal_does_not_publish_or_implicitly_approve(db):
+    from tests.integration.test_team_control_compat import Executor
+
+    org = Organization(db, executor=Executor())
+    owner = org.principal(1)
+    s = await org.create(1, request())
+    s = await org.drain(owner, s.run_id)
+    assert s.pending[0].kind == "delivery"
+    approval = command(s, "accept_delivery")
+    refusal = approval.model_copy(update={"kind": "reject", "command_id": "reject-final"})
+    await org.submit(owner, refusal)
+    denied = await org.drain(owner, s.run_id)
+    assert denied.status == "waiting" and not denied.confirmations and denied.rejected
+    with pytest.raises(ControlError):
+        await org.submit(owner, approval)
+    with db.connect() as c:
+        assert not c.execute(
+            "SELECT 1 FROM deliverable_versions WHERE group_id=?", (s.target_id,)
+        ).fetchone()
+    await org.submit(owner, command(denied, "append", text="补充边界条件"))
+    revised = await org.drain(owner, s.run_id)
+    assert revised.status == "waiting" and not revised.rejected and revised.pending[0].revision > 1
+    await org.submit(owner, command(revised, "accept_delivery"))
+    done = await org.drain(owner, s.run_id)
+    assert done.status == "completed" and done.rejections == denied.rejections

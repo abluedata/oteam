@@ -151,7 +151,7 @@ class Goals:
             return False
         if action in {"confirm_prototype", "confirm_decision", "accept_delivery"}:
             return user_id == goal.plan.decider
-        if action == "reply":
+        if action in {"reply", "reject"}:
             return user_id in {goal.owner_id, goal.plan.decider}
         return user_id == goal.owner_id and action in {
             "append",

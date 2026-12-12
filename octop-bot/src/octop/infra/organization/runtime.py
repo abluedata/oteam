@@ -13,7 +13,7 @@ from octop.infra.db.pool import DatabasePool
 from octop.infra.run_control import Command, ControlError, Principal, Receipt, RunControl, Snapshot
 from octop.infra.utils.ulid import new_ulid
 
-from .decisions import hold_for_rules, project, publish, record
+from .decisions import hold_for_rules, project, publish, record, validate_decision
 from .execution import Cancellation, DraftExecutor, Executor, context, digest, draft, finished
 from .goals import Goal, Goals, NewGoal
 from .prototype import generate, parse
@@ -152,6 +152,8 @@ class Organization:
                     (int(time.time()), goal.group_id),
                 )
             after = self.control.snapshot(actor, cmd.run_id, conn=conn)
+            if cmd.kind == "reject":
+                validate_decision(conn, goal, before, after.rejections[-1])
             record(conn, goal, after)
             project(conn, after)
             receipt.status = after.status

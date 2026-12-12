@@ -274,6 +274,10 @@ async def test_withdrawn_rule_origin_redacts_stale_candidate_and_blocks_receipt(
     inbox = Coordination(db).inbox(1)
     assert "相同请求" not in inbox.model_dump_json()
     assert any(i.event == "rule_changed" and not i.can_act for i in inbox.items)
+    refusal = cmd(s, "confirm_decision").model_copy(update={"kind": "reject"})
+    with pytest.raises(ControlError, match="stale"):
+        await org.submit(org.principal(1), refusal)
+    assert not org.control.lookup(org.principal(1), refusal.command_id)
     with pytest.raises(ControlError, match="stale"):
         await apply(org, s, "confirm_decision")
     assert not writer.calls
@@ -452,3 +456,40 @@ async def test_partial_download_discards_withdrawn_rule_even_while_target_is_vis
     assert channel.transfer is None
     await channel.handle(json.dumps({**request, "type": "snapshot"}))
     assert "相同请求".encode() not in channel.transfer.data
+
+
+async def test_rule_rejection_is_personal_and_never_exposes_a_withdrawn_candidate(db):
+    from octop.infra.remote_access.adapter import ControlAdapter
+
+    promote_my_ai_rule(
+        db,
+        caller_user_id=2,
+        project_id="customer-a",
+        title="积分兑换必须防止重复扣减",
+        statement="按订单号去重",
+    )
+    adapter = ControlAdapter(db)
+    adapter.org.executor = writer = Writer()
+    s = await start(adapter.org, project_id="customer-a", decider_id=2, decision="按订单号去重")
+    assert "按订单号去重" in s.pending[0].summary
+    refuse = cmd(s, "confirm_decision").model_copy(update={"kind": "reject"})
+    with pytest.raises(ControlError, match="forbidden"):
+        await adapter.org.submit(adapter.org.principal(1), refuse)
+    await adapter.org.submit(adapter.org.principal(2), refuse)
+    denied = await adapter.org.drain(adapter.org.principal(1), s.run_id)
+    assert not writer.calls and denied.status == "waiting"
+    personal = Coordination(db).inbox(2, kind="personal").items
+    assert any(i.event == "rejected" and not i.can_act for i in personal)
+    assert not any(i.event == "rejected" for i in Coordination(db).inbox(3).items)
+    with db.transaction() as c:
+        c.execute("UPDATE threads SET visibility='private'")
+    for user in (1, 2, 3):
+        view = await adapter.snapshot(user, "team_task", s.target_id, s.run_id)
+        assert view["rejections"][0]["summary"] == ""
+        events = await adapter.events(user, "team_task", s.target_id, s.run_id, 0, 1)
+        assert events[-1]["kind"] == "reject" and events[-1]["pending"]["summary"] == ""
+        assert "按订单号去重" not in json.dumps([view, events], ensure_ascii=False)
+    with db.connect() as c:
+        assert not c.execute(
+            "SELECT 1 FROM organization_decisions WHERE group_id=?", (s.target_id,)
+        ).fetchone()

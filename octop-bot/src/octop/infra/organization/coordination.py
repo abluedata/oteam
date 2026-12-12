@@ -10,6 +10,7 @@ from pydantic import BaseModel, Field
 from octop.infra.db.pool import DatabasePool
 from octop.infra.errors import OctopError
 from octop.infra.run_control import ControlError, Event, Snapshot
+from octop.infra.run_control.commands import APPROVAL
 from octop.infra.run_control.journal import State
 
 from .execution import consultations, finished
@@ -26,6 +27,7 @@ RouterEvent = Literal[
     "delivery",
     "consultation",
     "approved",
+    "rejected",
     "expired",
     "revoked",
     "blocked",
@@ -161,7 +163,13 @@ class Coordination:
             revoked = True
         rules = rules_for(conn, goal, snap)
         missing_recipient = not goals.allows(goal.plan.decider, goal.group_id, "read")
-        blocked = missing_recipient or rules.outdated or rules.conflicts or goal.plan.missing_tools
+        blocked = (
+            snap.rejected
+            or missing_recipient
+            or rules.outdated
+            or rules.conflicts
+            or goal.plan.missing_tools
+        )
         event: RouterEvent = "assignment"
         if revoked or missing_recipient:
             event = "revoked"
@@ -229,12 +237,7 @@ class Coordination:
         for p in snap.pending:
             if p.assignee_id != uid and not owner:
                 continue
-            action = {
-                "prototype": "confirm_prototype",
-                "decision": "confirm_decision",
-                "delivery": "accept_delivery",
-                "execution": "authorize_execution",
-            }[p.kind]
+            action = APPROVAL[p.kind]
             expired = bool(p.expires_at and p.expires_at <= now)
             valid = (
                 (rules.selectable and p.summary == rules.summary)
@@ -247,7 +250,7 @@ class Coordination:
                 ticket = "revoked"
             elif expired:
                 ticket = "expired"
-            elif not valid or snap.status != "waiting":
+            elif snap.rejected or not valid or snap.status != "waiting":
                 ticket = "blocked"
             emit(
                 "personal",
@@ -265,6 +268,19 @@ class Coordination:
                     and p.requirements_version == snap.requirements_version
                 ),
             )
+        for rejected in reversed(snap.rejections[-32:]):
+            if owner or uid == rejected.assignee_id:
+                emit(
+                    "personal",
+                    "rejected",
+                    f"reject:{rejected.pending_id}:{rejected.seat_id}:{rejected.revision}",
+                    pending_id=rejected.pending_id,
+                    revision=rejected.revision,
+                    node_id=rejected.node_id or rejected.kind,
+                    assignee_id=rejected.assignee_id,
+                    updated_at=rejected.rejected_at,
+                    requirements_version=rejected.requirements_version,
+                )
         for reply in consultations(conn, pool.dialect, snap, limit=1):
             emit(
                 "personal",

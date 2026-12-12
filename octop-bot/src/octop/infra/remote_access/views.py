@@ -73,6 +73,12 @@ class RemotePending(BaseModel):
     confirmed_at: int = 0
 
 
+class RemoteRejection(RemotePending):
+    rejected_at: int
+    generation: int
+    command_id: str
+
+
 class RemoteAppend(BaseModel):
     command_id: str
     text: str
@@ -91,6 +97,7 @@ class RemoteSnapshot(RemoteRun):
     pending: list[RemotePending]
     appends: list[RemoteAppend]
     confirmations: list[RemotePending] = []
+    rejections: list[RemoteRejection] = []
     capabilities: list[str] | None = None
 
 

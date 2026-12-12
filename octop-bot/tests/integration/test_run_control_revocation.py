@@ -298,3 +298,38 @@ async def test_second_phone_revoked_during_desktop_review_requires_new_snapshot(
         assert writer.calls[0]["changes"] == ["first", "second"]
     finally:
         await fresh.shutdown()
+
+
+async def test_review_of_a_revoked_device_never_adopts_a_rejected_version(db):
+    org, initial = setup(db, decision="首版审批", decider_id=2)
+    owner, phone = org.principal(1), org.principal(1, "lost")
+    await org.submit(phone, command(initial, "append", key="amend", text="补充业务范围"))
+    pending = await org.drain(owner, initial.run_id)
+    assert pending.pending[0].kind == "decision"
+    refusal = command(pending, "confirm_decision").model_copy(update={"kind": "reject"})
+    await org.submit(org.principal(2, "lost"), refusal)
+    denied = await org.drain(owner, initial.run_id)
+    writer = Writer()
+    fresh = Organization(db, executor=writer, device_check=lambda *_: False)
+    await fresh.startup()
+    try:
+        frozen = await fresh.drain(owner, initial.run_id)
+        assert frozen.review_required and frozen.review_append_ids == ["amend"]
+        assert frozen.status == "stopped" and frozen.rejections == denied.rejections
+        with pytest.raises(ControlError, match="blocked"):
+            await fresh.submit(owner, command(frozen, "resume", reviewed_appends=["amend"]))
+        assert not writer.calls
+        await fresh.submit(owner, command(frozen, "append", text="修订本次范围"))
+        edited = await fresh.drain(owner, initial.run_id)
+        assert edited.status == "stopped" and edited.review_required and not edited.rejected
+        with pytest.raises(ControlError, match="unconfirmed"):
+            await fresh.submit(owner, command(edited, "resume"))
+        await fresh.submit(owner, command(edited, "resume", reviewed_appends=["amend"]))
+        current = await fresh.drain(owner, initial.run_id)
+        assert not writer.calls and current.status == "waiting" and current.pending[0].revision > 1
+        assert not current.confirmations and current.rejections == denied.rejections
+        await fresh.submit(fresh.principal(2), command(current, "confirm_decision"))
+        result = await fresh.drain(owner, initial.run_id)
+        assert len(writer.calls) == 1 and result.pending[0].kind == "delivery"
+    finally:
+        await fresh.shutdown()
