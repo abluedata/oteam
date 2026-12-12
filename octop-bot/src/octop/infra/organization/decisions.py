@@ -2,18 +2,21 @@
 
 from __future__ import annotations
 
+import json
 import time
 from typing import Any
 
-from octop.infra.run_control import ControlError, Snapshot
+from octop.infra.db.pool import DatabasePool
+from octop.infra.run_control import ControlError, Principal, RunControl, Snapshot
 
-from .execution import digest, draft
+from .execution import digest, draft, finished
 from .goals import Goal
+from .policy import RULE_NODE, resource_refs, rules_for
 
 
 def record(conn: Any, goal: Goal, snapshot: Snapshot) -> None:
     for item in snapshot.confirmations:
-        conn.execute(
+        result = conn.execute(
             """INSERT INTO organization_decisions
                         (pending_id, seat_id, group_id, requirements_version, revision, kind,
                          summary, confirmed_by, confirmed_at) VALUES (?,?,?,?,?,?,?,?,?)
@@ -31,6 +34,55 @@ def record(conn: Any, goal: Goal, snapshot: Snapshot) -> None:
             ),
         )
 
+        if result.rowcount:
+            resource_refs(conn, goal)
+            # Reject stale confirmation and its receipt in the *same* transaction.
+            before = snapshot.model_copy(
+                update={"confirmations": [p for p in snapshot.confirmations if p is not item]}
+            )
+            rules = rules_for(conn, goal, before)
+            if item.node_id == RULE_NODE:
+                if not rules.selectable or item.summary != rules.summary:
+                    raise ControlError("stale")
+            else:
+                rules.ensure_current()
+
+
+def hold_for_rules(
+    db: DatabasePool, control: RunControl, actor: Principal, goal: Goal, snap: Snapshot
+) -> bool:
+    """Interrupt accepted work at a checkpoint. Polling never approves a proposal."""
+    with db.transaction() as conn:
+        rules = rules_for(conn, goal, snap)
+        try:
+            resource_refs(conn, goal)
+        except ControlError:
+            summary = "任务的资源授权已撤销。请恢复授权后追加要求，或停止任务。"
+        else:
+            if not rules.outdated and not rules.conflicts:
+                return False
+            summary = rules.summary
+        # One explicit choice should satisfy the corresponding decision node.
+        # A separate unrelated business decision still needs its own approval.
+        pending_key = "decision" if rules.covers_decision else RULE_NODE
+        latest = control.snapshot(actor, snap.run_id, conn=conn)
+        if latest.status != "accepted" or latest.through_seq != snap.through_seq:
+            raise ControlError("stale")
+        control.request(
+            actor,
+            snap.run_id,
+            kind="decision",
+            node_id=RULE_NODE,
+            assignee_id=goal.plan.decider,
+            pending_id=f"{snap.run_id}:{pending_key}",
+            summary=summary,
+            generation=snap.generation,
+            requirements_version=snap.requirements_version,
+            conn=conn,
+        )
+        project(conn, control.snapshot(actor, snap.run_id, conn=conn))
+    return True
+
 
 def publish(conn: Any, goal: Goal, snapshot: Snapshot) -> None:
     body = draft(snapshot)
@@ -38,12 +90,20 @@ def publish(conn: Any, goal: Goal, snapshot: Snapshot) -> None:
     if not body or not ticket or digest(body) not in ticket.summary:
         raise ControlError("stale")
     # Acceptance records the version. It never installs a countdown or authorizes a new operation.
-    author = next(m.speaker_id for m in reversed(snapshot.messages) if m.text == body)
+    resource_refs(conn, goal)
+    rules = rules_for(conn, goal, snapshot)
+    rules.ensure_current()
+    drafts = {step for key, step in finished(snapshot).items() if key != "review"}
+    author = next(
+        m.speaker_id
+        for m in reversed(snapshot.messages)
+        if m.message_id in drafts and m.text == body
+    )
     conn.execute(
         """INSERT INTO deliverable_versions(group_id,version,title,content_md,content_hash,
                page_summary,input_doc_name,author_agent_id,checker_verdict,human_status,
-               human_reviewer_id,created_at,reviewed_at)
-               VALUES(?,1,?,?,?,?,'',?,'pending','approved',?,?,?)""",
+               human_reviewer_id,created_at,reviewed_at,citations_json)
+               VALUES(?,1,?,?,?,?,'',?,'pending','approved',?,?,?,?)""",
         (
             goal.group_id,
             goal.name,
@@ -54,6 +114,7 @@ def publish(conn: Any, goal: Goal, snapshot: Snapshot) -> None:
             ticket.assignee_id,
             int(time.time()),
             ticket.confirmed_at,
+            json.dumps([r.citation() for r in rules.rules], ensure_ascii=False),
         ),
     )
     conn.execute("UPDATE bot_groups SET current_version=1 WHERE group_id=?", (goal.group_id,))
