@@ -30,24 +30,24 @@ class RunControl(Commands):
     """A claim may expire before launch. Once started, a step is never leased out again."""
 
     def _check(
-        self, state: State, node_id: str, generation: int, requirements_version: int
+        self, state: State, node_id: str | None, generation: int, requirements_version: int
     ) -> None:
         snap = state.view
         if snap.status in FROZEN | TERMINAL | {"paused"}:
             raise ControlError("blocked")
         if snap.generation != generation or snap.requirements_version != requirements_version:
             raise ControlError("stale")
-        if any(not p.node_id or p.node_id == node_id for p in snap.pending):
+        if any(node_id is None or not p.node_id or p.node_id == node_id for p in snap.pending):
             raise ControlError("blocked")
         for item in snap.confirmations:
             if (
-                (not item.node_id or item.node_id == node_id)
+                (node_id is None or not item.node_id or item.node_id == node_id)
                 and item.expires_at
                 and item.expires_at <= now_ts()
             ):
                 raise ControlError("stale")
         for origin in state.origins:
-            if not origin.node_id or origin.node_id == node_id:
+            if node_id is None or not origin.node_id or origin.node_id == node_id:
                 self.require(origin.actor, snap.target_type, snap.target_id, origin.action)
 
     def claim(
@@ -234,8 +234,11 @@ class RunControl(Commands):
                 s.status in ("running", "claimed", "unknown") for s in snap.steps
             ):
                 raise ControlError("blocked")
-            if not failed and (snap.pending or any(not a.applied_step_id for a in snap.appends)):
-                raise ControlError("blocked")
+            if not failed:
+                # Acceptance may lead straight to publication without another start().
+                self._check(state, None, generation, snap.requirements_version)
+                if any(not a.applied_step_id for a in snap.appends):
+                    raise ControlError("blocked")
             snap.status = "failed" if failed else "completed"
             state.emit(db, "run_finished")
             return state.output(db)

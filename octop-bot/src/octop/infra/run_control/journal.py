@@ -29,10 +29,9 @@ class State(BaseModel):
     origins: list[Origin] = Field(default_factory=list)
 
     def gate(self, actor: Principal, action: str, node_id: str = "") -> None:
-        if actor.device_id:
-            origin = Origin(actor=actor, action=action, node_id=node_id)
-            if origin not in self.origins:
-                self.origins.append(origin)
+        origin = Origin(actor=actor, action=action, node_id=node_id)
+        if origin not in self.origins:
+            self.origins.append(origin)
 
     def output(self, db: ControlRepo) -> Snapshot:
         result = self.view.model_copy(deep=True)
