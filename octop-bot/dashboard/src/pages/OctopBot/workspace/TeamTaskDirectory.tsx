@@ -11,6 +11,7 @@ import {
   PanelLeftClose,
   Plus,
   Search,
+  Target,
 } from "lucide-react";
 import type { AiTeamTaskSummary } from "../../../api/modules/octopBot";
 import { taskStatusMeta } from "../aiTeamUtils";
@@ -25,6 +26,7 @@ interface Props {
   showArchived: boolean;
   onShowArchived: (next: boolean) => void;
   onSelect: (id: string) => void;
+  onNewGoal?: () => void;
   onNew?: (project?: string) => void;
   onCollapse?: () => void;
 }
@@ -38,6 +40,7 @@ export function TeamTaskDirectory({
   showArchived,
   onShowArchived,
   onSelect,
+  onNewGoal,
   onNew,
   onCollapse,
 }: Props) {
@@ -83,6 +86,8 @@ export function TeamTaskDirectory({
     const status = taskStatusMeta(task.pipeline_stage, task);
     const description = task.archived_at
       ? t("teamTaskDirectory.archived", "已归档")
+      : task.controlled
+      ? t("controlledGoal.title")
       : status.label;
     return (
       <button
@@ -95,7 +100,9 @@ export function TeamTaskDirectory({
         aria-current={selectedId === task.group_id ? "page" : undefined}
         onClick={() => onSelect(task.group_id)}
       >
-        {nested ? (
+        {task.controlled ? (
+          <Target size={13} aria-hidden />
+        ) : nested ? (
           <ListChecks size={13} aria-hidden />
         ) : (
           <span className={styles.dot} data-tone={status.tone} aria-hidden />
@@ -140,6 +147,12 @@ export function TeamTaskDirectory({
           </button>
         )}
       </header>
+      {onNewGoal && (
+        <button className={styles.goal} type="button" onClick={onNewGoal}>
+          <Target size={15} aria-hidden />
+          {t("controlledGoal.new")}
+        </button>
+      )}
       <label className={styles.search}>
         <Search size={14} aria-hidden />
         <input

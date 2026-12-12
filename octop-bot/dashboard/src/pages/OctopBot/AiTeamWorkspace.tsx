@@ -1,4 +1,7 @@
 import { useCallback, useMemo } from "react";
+import { useSearchParams } from "react-router-dom";
+import { ControlledGoalDetail } from "./workspace/ControlledGoalDetail";
+import { NewGoalModal } from "./workspace/NewGoalModal";
 import { useTranslation } from "react-i18next";
 import { useListPanelCollapsed } from "../../hooks/useListPanelCollapsed";
 import { TeamTaskDirectory } from "./workspace/TeamTaskDirectory";
@@ -73,12 +76,23 @@ export default function AiTeamWorkspace({
     [authUser],
   );
 
+  const [params, setParams] = useSearchParams();
+  const canCreateGoal = activeNav === "tasks" && permissions.canTeamTasks;
+  const creatingGoal = canCreateGoal && params.get("new") === "controlled";
+  const toggleGoal = (open: boolean) => {
+    const next = new URLSearchParams(params);
+    if (open) next.set("new", "controlled");
+    else next.delete("new");
+    setParams(next, { replace: !open });
+  };
+  const openGoal = canCreateGoal ? () => toggleGoal(true) : undefined;
+
   const overview = useWorkspaceOverviewState({
     authUserId: authUser?.id ?? null,
     activeNav,
     urlGroupId,
     selectFirstTask: directoryLayout && !mobile,
-    refreshDirectory: directoryLayout,
+    refreshDirectory: directoryLayout && !creatingGoal,
     onChangeNav,
     onSelectTaskUrl,
     onSyncSearchItems,
@@ -245,7 +259,7 @@ export default function AiTeamWorkspace({
     mobile,
     narrowViewport: layout.narrowViewport,
     rightCollapsed: layout.rightCollapsed,
-    tourAnyModalOpen: dialogs.anyDialogOpen,
+    tourAnyModalOpen: dialogs.anyDialogOpen || creatingGoal,
     canChatWithCallback: permissions.canChat && Boolean(onOpenChat),
     canTeamTasks: permissions.canTeamTasks,
     canTeamExp: permissions.canTeamExp,
@@ -335,6 +349,7 @@ export default function AiTeamWorkspace({
             showArchived={overview.showArchived}
             onShowArchived={overview.toggleShowArchived}
             onSelect={selectTask}
+            onNewGoal={openGoal}
             onNew={
               permissions.canTeamTasks
                 ? (project) =>
@@ -377,6 +392,7 @@ export default function AiTeamWorkspace({
           onClickTour={tour.handleTopBarTourClick}
           permissions={permissions}
           demoMode={bundle?.demo_mode}
+          onNewGoal={showDirectory ? undefined : openGoal}
           onOpenCreateRequirement={dialogs.openCreateRequirement}
           onOpenNewTask={openBlankNewTask}
           onResetDemo={collabRules.handleResetDemo}
@@ -455,7 +471,17 @@ export default function AiTeamWorkspace({
             />
           )}
 
-          {showDetailPanels && (
+          {showDetailPanels && taskCtx.controlledGroup && bundle && (
+            <ControlledGoalDetail
+              key={
+                taskCtx.currentUserId + ":" + taskCtx.controlledGroup.group_id
+              }
+              groupId={taskCtx.controlledGroup.group_id}
+              overview={bundle}
+              onBack={handleBackToBoard}
+            />
+          )}
+          {showDetailPanels && !taskCtx.controlledGroup && (
             <WorkspaceTaskDetailPane
               overview={overview}
               layout={layout}
@@ -491,6 +517,13 @@ export default function AiTeamWorkspace({
           )}
         </div>
 
+        {creatingGoal && bundle && (
+          <NewGoalModal
+            key={JSON.stringify([taskCtx.currentUserId, bundle.active_team_id])}
+            overview={bundle}
+            onClose={() => toggleGoal(false)}
+          />
+        )}
         <WorkspaceModalsHost
           activeNav={activeNav}
           dialogs={dialogs}

@@ -1,0 +1,210 @@
+.title,
+.notice,
+.checks,
+.actions,
+.modes,
+.form label.check,
+.form summary {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.title svg,
+.notice svg {
+  color: var(--accent-blue);
+  flex-shrink: 0;
+}
+.form,
+.advanced,
+.form label {
+  min-width: 0;
+  display: grid;
+  gap: 14px;
+}
+.form {
+  padding: 8px 2px;
+  border: none;
+  margin: 0;
+  overflow: auto;
+  max-height: calc(100dvh - 186px);
+  scrollbar-width: thin;
+  color: var(--text-primary);
+}
+.form label {
+  gap: 5px;
+  font-size: 13px;
+  font-weight: 500;
+}
+.form input[type="number"],
+.form select,
+.form textarea {
+  box-sizing: border-box;
+  width: 100%;
+  min-width: 0;
+  min-height: 32px;
+  padding: 5px 9px;
+  color: var(--text-primary);
+  background: var(--bg-surface);
+  border: 1px solid var(--border-strong);
+  border-radius: 6px;
+  font: inherit;
+  font-weight: 400;
+  resize: vertical;
+  &:focus {
+    outline: 1px solid var(--accent-blue);
+    border-color: var(--accent-blue);
+  }
+  &[aria-invalid="true"] {
+    border-color: var(--accent-red);
+  }
+  &:disabled {
+    background: var(--bg-surface-2);
+    color: var(--text-muted);
+  }
+}
+.form input {
+  accent-color: var(--accent-blue);
+}
+.fields {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(200px, 100%), 1fr));
+  gap: 12px;
+}
+.hint,
+.notice {
+  font-size: 12px;
+  line-height: 1.5;
+  color: var(--text-muted);
+  margin: 0;
+}
+.hint {
+  margin-top: -6px;
+}
+.form summary {
+  user-select: none;
+  cursor: pointer;
+  padding: 10px 0;
+  font-size: 13px;
+  font-weight: 500;
+  border-block: 1px solid var(--border-default);
+  &::-webkit-details-marker {
+    display: none;
+  }
+  span {
+    margin-inline-start: auto;
+    color: var(--accent-blue);
+  }
+}
+.form details[open] summary svg {
+  transform: rotate(90deg);
+}
+.advanced {
+  padding: 16px 0 6px;
+}
+.checks,
+.actions {
+  flex-wrap: wrap;
+  gap: 8px 16px;
+}
+.modes {
+  padding: 3px;
+  border-radius: 8px;
+  background: var(--bg-surface-2);
+  border: 1px solid var(--border-default);
+  gap: 2px;
+  label {
+    flex: 1;
+    position: relative;
+    text-align: center;
+    padding: 6px;
+    border-radius: 6px;
+    cursor: pointer;
+    color: var(--text-secondary);
+    &:has(:checked) {
+      color: var(--accent-blue);
+      background: var(--bg-surface);
+      box-shadow: var(--shadow-segmented-active);
+    }
+    &:focus-within {
+      outline: 2px solid var(--accent-blue);
+    }
+  }
+  input {
+    position: absolute;
+    opacity: 0;
+  }
+}
+.detail {
+  grid-column: 1 / -1;
+  min-width: 0;
+  overflow: auto;
+  color: var(--text-primary);
+  font-size: 14px;
+  overflow-wrap: anywhere;
+  .inner {
+    width: min(calc(100% - 36px), 720px);
+    margin: 20px auto 56px;
+    > button {
+      margin-inline-start: -14px;
+      margin-bottom: 18px;
+    }
+  }
+  .title {
+    color: var(--accent-blue);
+    font-size: 13px;
+    font-weight: 600;
+    span {
+      font-weight: 400;
+      color: var(--text-muted);
+    }
+  }
+  h2 {
+    margin: 12px 0 18px;
+    font-size: clamp(18px, 2.4vw, 24px);
+    line-height: 1.45;
+    white-space: pre-wrap;
+  }
+  h3 {
+    margin: 24px 0 8px;
+    font-size: 16px;
+  }
+  dl {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(min(175px, 100%), 1fr));
+    gap: 16px;
+    padding: 16px;
+    margin: 20px 0;
+    background: var(--bg-surface-2);
+    border-radius: 10px;
+  }
+  dt,
+  li span,
+  .actions span[role="status"] {
+    color: var(--text-muted);
+    font-size: 12px;
+  }
+  dd {
+    margin: 4px 0 0;
+  }
+  ol {
+    margin-top: 12px;
+    padding-inline-start: 26px;
+  }
+  li {
+    padding: 11px 6px;
+    line-height: 1.5;
+    border-bottom: 1px solid var(--border-subtle);
+    &::marker {
+      color: var(--accent-blue);
+      font-variant-numeric: tabular-nums;
+    }
+    span {
+      margin-inline-start: 12px;
+    }
+    p {
+      white-space: pre-wrap;
+      color: var(--text-secondary);
+      margin: 6px 0 0;
+    }
+  }
+}
