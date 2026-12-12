@@ -14,10 +14,21 @@ def arguments() -> argparse.Namespace:
     parser.add_argument(
         "--assets", required=True, type=Path, help="Directory produced by scripts/build_phone.mjs"
     )
-    parser.add_argument("--cert", required=True, type=Path, help="PEM chain valid for 127.0.0.1")
+    parser.add_argument(
+        "--cert", required=True, type=Path, help="PEM chain valid for the phone origin"
+    )
     parser.add_argument("--key", required=True, type=Path, help="Phone site PEM private key")
     parser.add_argument("--desktop-port", type=int, default=18088)
     parser.add_argument("--phone-port", type=int, default=18443)
+    parser.add_argument(
+        "--phone-bind",
+        default="127.0.0.1",
+        help="An explicit private LAN IPv4 address, or loopback",
+    )
+    parser.add_argument(
+        "--phone-name",
+        help="Optional certificate DNS name resolving to the selected private interface",
+    )
     args = parser.parse_args()
     home = os.environ.get("OCTOP_HOME")
     if not home or os.environ.get("OCTOP_REMOTE_ACCESS") != "1":
@@ -34,16 +45,24 @@ def arguments() -> argparse.Namespace:
 
 
 async def run(options: argparse.Namespace) -> None:
+    import re
+
     import uvicorn
 
     from octop.api.app import build_app
     from octop.infra.remote_access.devices import DeviceAccess
-    from octop.infra.remote_access.relay import desktop_link, loopback_relay
+    from octop.infra.remote_access.relay import desktop_link, loopback_relay, phone_address
     from octop.infra.remote_access.relay_tls import relay_contexts
     from octop.infra.server import OctopServer
     from octop.infra.utils.log_redact import install_query_secret_filter
 
-    origin = f"https://127.0.0.1:{options.phone_port}"
+    address = phone_address(options.phone_bind)
+    host = options.phone_name or address
+    if options.phone_name and not re.fullmatch(
+        r"(?=.{1,253}$)(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}", host
+    ):
+        raise ValueError("Invalid phone DNS name")
+    origin = f"https://{host}:{options.phone_port}"
     os.environ["OCTOP_REMOTE_ORIGIN"] = origin
     registration, outbound, site = await asyncio.to_thread(
         relay_contexts, options.cert, options.key
@@ -64,7 +83,9 @@ async def run(options: argparse.Namespace) -> None:
         )
         install_query_secret_filter()
         async with (
-            loopback_relay(registration, phone_port=options.phone_port) as route,
+            loopback_relay(
+                registration, phone_port=options.phone_port, phone_bind=address
+            ) as route,
             desktop_link(
                 route.registration_port,
                 outbound,

@@ -1,4 +1,4 @@
-"""Loopback-only reverse relay experiment, never installed in the dashboard app.
+"""Local reverse relay with a private, opt-in phone listener, never installed in the dashboard app.
 
 A desktop registers idle connections with mutual TLS. Browser TLS records are
 carried inside that WSS connection without terminating browser TLS at the relay.
@@ -9,6 +9,7 @@ its own certificate. No arbitrary destination, HTTP forwarding or offline queue.
 from __future__ import annotations
 
 import asyncio
+import ipaddress
 import socket
 import ssl
 from collections.abc import AsyncIterator
@@ -34,6 +35,7 @@ _SLOTS = 12
 class LoopbackRoute:
     registration_port: int
     phone_port: int
+    phone_bind: str = _LOCAL
 
     @property
     def registration_url(self) -> str:
@@ -41,7 +43,7 @@ class LoopbackRoute:
 
     @property
     def phone_url(self) -> str:
-        return f"wss://{_LOCAL}:{self.phone_port}"
+        return f"wss://{self.phone_bind}:{self.phone_port}"
 
 
 async def _exchange(
@@ -71,11 +73,28 @@ async def _exchange(
         await ws.close()
 
 
+def phone_address(host: str) -> str:
+    """Leave registration on loopback. A phone can use one explicitly selected LAN interface."""
+    if host == _LOCAL:
+        return host
+    try:
+        ip = ipaddress.IPv4Address(host)
+    except ValueError as exc:
+        raise ValueError("Invalid phone interface") from exc
+    if not any(
+        ip in ipaddress.ip_network(cidr)
+        for cidr in ("10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16")
+    ):
+        raise ValueError("A private phone interface is required")
+    return str(ip)
+
+
 @asynccontextmanager
 async def loopback_relay(
-    registration_tls: ssl.SSLContext, *, phone_port: int = 0
+    registration_tls: ssl.SSLContext, *, phone_port: int = 0, phone_bind: str = _LOCAL
 ) -> AsyncIterator[LoopbackRoute]:
     """One computer, bounded idle outbound registrations under a private test CA."""
+    address = phone_address(phone_bind)
     if registration_tls.verify_mode != ssl.CERT_REQUIRED:
         raise ValueError("mTLS required")
     idle: set[ServerConnection] = set()
@@ -108,10 +127,12 @@ async def loopback_relay(
             max_queue=4,
             close_timeout=1,
         ) as registrations,
-        await asyncio.start_server(pair, _LOCAL, phone_port, limit=_BLOCK) as incoming,
+        await asyncio.start_server(pair, address, phone_port, limit=_BLOCK) as incoming,
     ):
         yield LoopbackRoute(
-            next(iter(registrations.sockets)).getsockname()[1], incoming.sockets[0].getsockname()[1]
+            next(iter(registrations.sockets)).getsockname()[1],
+            incoming.sockets[0].getsockname()[1],
+            address,
         )
 
 

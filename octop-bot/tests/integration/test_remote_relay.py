@@ -15,6 +15,7 @@ from cryptography.hazmat.primitives.asymmetric import ec
 from websockets.asyncio.client import connect
 from websockets.exceptions import ConnectionClosed, InvalidHandshake
 
+from octop.infra.remote_access import relay
 from tests.integration.test_remote_access import (
     REQUEST,
     URL,
@@ -80,7 +81,6 @@ async def test_blind_relay_forwards_only_scoped_wss_and_cannot_present_its_own_c
 ):
     import json
 
-    from octop.infra.remote_access import relay
     from octop.infra.remote_access.devices import DeviceAccess
 
     monkeypatch.setenv("OCTOP_REMOTE_ACCESS", "1")
@@ -143,7 +143,6 @@ async def test_blind_relay_forwards_only_scoped_wss_and_cannot_present_its_own_c
 
 
 async def test_relay_refuses_unauthenticated_registration(tmp_path):
-    from octop.infra.remote_access import relay
 
     relay_tls, outbound, _, _ = contexts(tmp_path)
     async with relay.loopback_relay(relay_tls) as route:
@@ -156,3 +155,19 @@ async def test_relay_refuses_unauthenticated_registration(tmp_path):
         async with relay.loopback_relay(relay_tls):
             pytest.fail("registration must require mTLS")
     assert outbound.check_hostname
+
+
+@pytest.mark.parametrize(
+    "host", ["0.0.0.0", "8.8.8.8", "::", "localhost", "192.168.1.20:80", "127.0.0.1/foo"]
+)
+async def test_never_bind_a_wildcard_or_public_phone_listener(host, tmp_path):
+    tls, *_ = contexts(tmp_path)
+    with pytest.raises(ValueError, match="phone"):
+        async with relay.loopback_relay(tls, phone_bind=host):
+            pytest.fail("invalid listener opened")
+
+
+def test_phone_bind_accepts_only_an_explicit_local_private_address():
+    assert relay.phone_address("127.0.0.1") == "127.0.0.1"
+    assert relay.phone_address("192.168.1.14") == "192.168.1.14"
+    assert relay.phone_address("10.10.10.8") == "10.10.10.8"
