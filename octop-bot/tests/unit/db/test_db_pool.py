@@ -116,6 +116,7 @@ def test_run_migrations_creates_tables(db: SqlitePool):
         "sso_providers",
         "sso_login_states",
         "trajectory_events",
+        "remote_devices",
         "control_runs",
         "control_commands",
         "control_events",
