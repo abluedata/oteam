@@ -181,6 +181,8 @@ function controlledTask(owner: number) {
       intent: {
         goal: "验收采购计划原型",
         mode: "hybrid",
+        prototype_first: true,
+        build_contract: true,
         source_ids: [],
         action_budget: 16,
       },
@@ -191,6 +193,13 @@ function controlledTask(owner: number) {
           action: "prototype",
           children: [],
         },
+        {
+          node_id: "execution",
+          kind: "Human",
+          action: "execution",
+          children: [],
+        },
+        { node_id: "contract", kind: "Tool", action: "contract", children: [] },
         {
           node_id: "handover",
           kind: "Workflow",
@@ -214,7 +223,10 @@ it("shows the plan instead of the legacy composer and confirms owner revocation"
   controlledTask(1);
   await screen.findByText("验收采购计划原型");
   expect(transport.request).toHaveBeenCalledWith("/organization/goals/goal-1");
-  expect(screen.getByText("prototype")).toBeVisible();
+  expect(screen.getByText("prototype").closest("li")).toHaveTextContent("小张");
+  expect(screen.getByText("execution").closest("li")).toHaveTextContent("小李");
+  expect(screen.getByText("contract")).toBeVisible();
+  expect(screen.getByText("controlledGoal.buildContract")).toBeVisible();
   expect(screen.getByText("verify")).toBeVisible();
   expect(aiTeamApi.subscribeTaskEvents).not.toHaveBeenCalled();
   expect(
@@ -250,3 +262,45 @@ it("offers a non-owner only the control link", async () => {
     expect(screen.getByText("/remote?target_id=goal-1")).toBeVisible(),
   );
 });
+
+it.each([true, false])(
+  "only sends build_contract after explicit prototype opt-in, enabled=%s",
+  async (enabled) => {
+    show();
+    const dialog = within(await screen.findByRole("dialog"));
+    fireEvent.change(dialog.getByLabelText("controlledGoal.goal"), {
+      target: { value: "采购撤回接口" },
+    });
+    fireEvent.click(dialog.getByText("controlledGoal.options"));
+    const prototype = dialog.getByLabelText("controlledGoal.prototypeFirst");
+    expect(
+      dialog.queryByLabelText("controlledGoal.buildContract"),
+    ).not.toBeInTheDocument();
+    fireEvent.click(prototype);
+    const check = dialog.getByLabelText("controlledGoal.buildContract");
+    expect(check).not.toBeChecked();
+    fireEvent.click(check);
+    expect(
+      dialog.queryByText("controlledGoal.textOnly"),
+    ).not.toBeInTheDocument();
+    if (!enabled) {
+      fireEvent.click(prototype);
+      expect(
+        dialog.queryByLabelText("controlledGoal.buildContract"),
+      ).not.toBeInTheDocument();
+      fireEvent.click(prototype);
+      expect(
+        dialog.getByLabelText("controlledGoal.buildContract"),
+      ).not.toBeChecked();
+    }
+    fireEvent.click(
+      dialog.getByRole("button", { name: "controlledGoal.create" }),
+    );
+    await screen.findByText("/remote?target_id=group%20a");
+    const [, init] = vi.mocked(transport.request).mock.calls[0];
+    const { intent } = JSON.parse(String(init?.body));
+    expect(intent.prototype_first).toBe(true);
+    if (enabled) expect(intent.build_contract).toBe(true);
+    else expect(intent).not.toHaveProperty("build_contract");
+  },
+);

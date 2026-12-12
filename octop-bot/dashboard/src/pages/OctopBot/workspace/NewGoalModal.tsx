@@ -266,7 +266,12 @@ export function NewGoalModal({
                 <input
                   type="checkbox"
                   checked={intent.prototype_first}
-                  onChange={(e) => patch({ prototype_first: e.target.checked })}
+                  onChange={(e) =>
+                    patch({
+                      prototype_first: e.target.checked,
+                      build_contract: undefined,
+                    })
+                  }
                 />
                 {t("controlledGoal.prototypeFirst")}
               </label>
@@ -282,6 +287,18 @@ export function NewGoalModal({
                 {t("controlledGoal.independent")}
               </label>
             </div>
+            {intent.prototype_first && (
+              <label className={styles.check}>
+                <input
+                  type="checkbox"
+                  checked={!!intent.build_contract}
+                  onChange={(e) =>
+                    patch({ build_contract: e.target.checked || undefined })
+                  }
+                />
+                {t("controlledGoal.buildContract")}
+              </label>
+            )}
             <label>
               {t("controlledGoal.decision")}
               <textarea
@@ -367,7 +384,11 @@ export function NewGoalModal({
         </details>
         <p className={styles.notice}>
           <ShieldCheck size={16} />
-          {t("controlledGoal.textOnly")}
+          {t(
+            intent.build_contract
+              ? "controlledGoal.contractScope"
+              : "controlledGoal.textOnly",
+          )}
         </p>
       </fieldset>
       {error && <Alert type="error" message={error} showIcon />}

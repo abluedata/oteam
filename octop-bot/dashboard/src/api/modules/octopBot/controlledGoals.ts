@@ -6,6 +6,7 @@ export interface GoalIntent {
   visibility: "workspace" | "task" | "private";
   agents: string[];
   prototype_first: boolean;
+  build_contract?: boolean;
   decision: string;
   independent_review: boolean;
   allow_delegate: boolean;
