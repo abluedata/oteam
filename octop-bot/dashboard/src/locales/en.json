@@ -37,6 +37,11 @@
     "readOnly": "View only. Remote actions are unavailable for this task.",
     "syncing": "Checking receipts and task progress…",
     "startHint": "Send the first instruction for this task.",
+    "confirmReject": "Confirm rejection",
+    "rejected": "Rejected",
+    "rejectedBy": "Seat {{seat}} · Rejected by #{{id}}",
+    "awaitingRevision": "Rejected · Awaiting revision",
+    "revisionHint": "This version cannot continue or resume. The task owner must append revised instructions before a new review.",
     "confirmed": "Confirmed",
     "received": "Received by desktop",
     "sending": "Sending…",
@@ -91,6 +96,7 @@
       "stopped": "Stopped. Completed external actions remain in effect. Review saved instructions before resuming."
     },
     "action": {
+      "reject": "Reject",
       "start": "Start",
       "stop": "Stop",
       "pause": "Pause",
@@ -103,6 +109,7 @@
       "accept_delivery": "Accept delivery"
     },
     "review": {
+      "reject": "Rejecting blocks this version from continuing or resuming. The task owner must append revised instructions for a new review.",
       "retryStop": "The receipt check timed out. Your computer may have already received the stop request. Send it again with the same ID?",
       "confirm_prototype": "Release steps that depend on this prototype version.",
       "confirm_decision": "Confirm this business rule. Execution requires separate authorization.",

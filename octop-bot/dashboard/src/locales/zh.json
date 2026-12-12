@@ -37,6 +37,11 @@
     "readOnly": "仅可查看。当前任务未开放远程操作。",
     "syncing": "正在核对收件和最新进度…",
     "startHint": "为当前任务发送第一条要求。",
+    "confirmReject": "确认拒绝",
+    "rejected": "已拒绝",
+    "rejectedBy": "拒绝席位 {{seat}} · 操作人 #{{id}}",
+    "awaitingRevision": "已拒绝，待修订",
+    "revisionHint": "本版无法继续或恢复。请由任务发起人追加修订要求，再确认新版。",
     "confirmed": "已确认",
     "received": "电脑已接收",
     "sending": "发送中…",
@@ -91,6 +96,7 @@
       "stopped": "已停止。已完成的外部操作会保留，恢复前请核对追加要求。"
     },
     "action": {
+      "reject": "拒绝",
       "start": "开始",
       "stop": "叫停",
       "pause": "暂停",
@@ -103,6 +109,7 @@
       "accept_delivery": "验收交付"
     },
     "review": {
+      "reject": "拒绝后，本版无法继续或恢复。任务发起人需要追加修订要求，再提交新版确认。",
       "retryStop": "查件超时，无法确认电脑是否已收到叫停请求。是否按上方原编号再次叫停？",
       "confirm_prototype": "放行依赖此版本原型的后续步骤。",
       "confirm_decision": "确认以上范围内的业务规则，执行权限仍需单独授权。",

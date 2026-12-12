@@ -54,6 +54,7 @@ export class SnapshotReader {
         appends: [],
         steps: [],
         confirmations: [],
+        rejections: [],
       });
       if (
         frame.oversized ||

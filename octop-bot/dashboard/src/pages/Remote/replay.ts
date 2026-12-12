@@ -1,6 +1,6 @@
 import type { RemoteEvent, Snapshot } from "../../api/modules/remote/types";
 
-export const replaySnapshot: Snapshot = {
+const replayStream = {
   target_type: "team_task",
   target_id: "T1",
   run_id: "R3",
@@ -9,6 +9,10 @@ export const replaySnapshot: Snapshot = {
   requirements_version: 2,
   stream_id: "replay",
   epoch: 1,
+} as const;
+
+export const replaySnapshot: Snapshot = {
+  ...replayStream,
   through_seq: 0,
   messages: [],
   pending: [],
@@ -25,7 +29,7 @@ export function replayEvents(language: string): RemoteEvent[] {
       ? `第 ${seq} 条，完成核对。\n`
       : `Item ${seq} checked.\n`;
     const event = {
-      ...replaySnapshot,
+      ...replayStream,
       seq,
       kind: "delta",
       message_id: "M1",
