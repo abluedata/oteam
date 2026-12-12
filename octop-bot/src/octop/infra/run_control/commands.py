@@ -249,6 +249,7 @@ class Commands(Journal):
                 node_id=node_id,
                 requirements_version=snap.requirements_version,
             )
+            ticket.revision = state.retired.get(ticket.pending_id, 0) + 1
             for collection in (snap.pending, snap.confirmations):
                 for old in collection.copy():
                     if old.pending_id == ticket.pending_id and old.seat_id == seat_id:
@@ -258,6 +259,33 @@ class Commands(Journal):
             refresh_status(snap)
             state.emit(db, "pending", pending=ticket)
             return ticket
+
+    def invalidate(
+        self,
+        actor: Principal,
+        run_id: str,
+        *,
+        generation: int,
+        requirements_version: int,
+        conn: Any = None,
+    ) -> Snapshot:
+        """Retire obsolete draft decisions atomically with a caller's document replacement."""
+        with self.transaction(conn) as db:
+            state = self.load(db, actor, run_id, "request")
+            snap = state.view
+            if generation != snap.generation or requirements_version != snap.requirements_version:
+                raise ControlError("stale")
+            for item in (*snap.pending, *snap.confirmations):
+                state.retired[item.pending_id] = max(
+                    item.revision, state.retired.get(item.pending_id, 0)
+                )
+            snap.pending.clear()
+            snap.confirmations.clear()
+            state.origins = [o for o in state.origins if o.action not in CONFIRMS]
+            cancel_claims(snap)
+            refresh_status(snap)
+            state.emit(db, "invalidated")
+            return state.output(db)
 
     def submit(self, actor: Principal, command: Command, *, conn: Any = None) -> Receipt:
         with self.transaction(conn) as db:

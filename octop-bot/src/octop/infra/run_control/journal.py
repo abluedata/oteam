@@ -25,6 +25,7 @@ class State(BaseModel):
     """Private checkpoint. Never return the dispatch origins or worker leases to clients."""
 
     view: Snapshot
+    retired: dict[str, int] = Field(default_factory=dict)
     origins: list[Origin] = Field(default_factory=list)
 
     def gate(self, actor: Principal, action: str, node_id: str = "") -> None:

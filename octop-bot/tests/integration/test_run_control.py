@@ -223,3 +223,78 @@ def test_event_cursor_and_messages_are_consistent(pair):
     assert mobile.events(PHONE, "R3", after_seq=snap.through_seq) == []
     with pytest.raises(ControlError, match="snapshot_required"):
         mobile.events(PHONE, "R3", after_seq=snap.through_seq, epoch=snap.epoch + 1)
+
+
+def test_invalidation_is_atomic_and_reusing_pending_id_does_not_reuse_revision(pair):
+    desktop, mobile = pair
+    pending = Pending(pending_id="P", summary="old", assignee_id=1)
+    desktop.create(DESK, **TARGET, pending=pending)
+    fields = {"pending_id": "P", "revision": 1, "seat_id": "owner"}
+    mobile.submit(PHONE, cmd("confirm_prototype", "approved", **fields))
+    append = cmd("append", "amend", text="redraft")
+    with pytest.raises(ControlError, match="stale"), desktop.pool.transaction() as conn:
+        desktop.submit(DESK, append, conn=conn)
+        desktop.invalidate(DESK, "R3", generation=1, requirements_version=1, conn=conn)
+    assert desktop.lookup(DESK, "amend") is None
+    assert len(mobile.snapshot(PHONE, "R3").confirmations) == 1
+    with desktop.pool.transaction() as conn:
+        desktop.submit(DESK, append, conn=conn)
+        new = desktop.invalidate(DESK, "R3", generation=1, requirements_version=2, conn=conn)
+    assert not new.pending and not new.confirmations and new.status == "accepted"
+    ticket = desktop.request(
+        DESK, "R3", kind="prototype", summary="new", pending_id="P", assignee_id=1
+    )
+    assert ticket.revision > 1
+    with pytest.raises(ControlError, match="stale"):
+        mobile.submit(PHONE, cmd("confirm_prototype", "stale", **fields))
+    desktop.submit(DESK, cmd("stop", "S"))
+    frozen = desktop.invalidate(DESK, "R3", generation=2, requirements_version=2)
+    assert frozen.status == "stopped" and not frozen.pending
+
+
+def test_read_and_execution_authority_are_live_and_separate(pair):
+    desktop, mobile = pair
+    desktop.create(DESK, **TARGET, pending=Pending(pending_id="P", summary="v1", assignee_id=1))
+    mobile.submit(
+        PHONE, cmd("confirm_prototype", "approved", pending_id="P", revision=1, seat_id="owner")
+    )
+    restricted = RunControl(desktop.pool, lambda a, t, i, action: action != "write" and a != PHONE)
+    for fn in (
+        lambda: restricted.snapshot(PHONE, "R3"),
+        lambda: restricted.lookup(PHONE, "approved"),
+        lambda: restricted.events(PHONE, "R3", after_seq=0),
+        lambda: start(restricted),
+        lambda: start(restricted, action="write"),
+    ):
+        with pytest.raises(ControlError, match="forbidden"):
+            fn()
+    assert not desktop.snapshot(DESK, "R3").steps
+    desktop.submit(DESK, cmd("stop", "S"))
+    desktop.submit(DESK, cmd("resume", "R", 2, requirements_version=1))
+    ticket = desktop.snapshot(DESK, "R3").pending[0]
+    assert ticket.revision == 2 and not ticket.confirmed_at
+    desktop.submit(
+        DESK, cmd("confirm_prototype", "approved2", 3, pending_id="P", revision=2, seat_id="owner")
+    )
+    with pytest.raises(ControlError, match="forbidden"):
+        start(restricted, gen=3, action="write")
+
+
+def test_unstarted_claim_revoked_by_append_replanned_once(pair):
+    desktop, mobile = pair
+    desktop.create(DESK, **TARGET)
+    options = {"step_id": "next", "node_id": "next", "generation": 1, "requirements_version": 1}
+    claim = desktop.claim(DESK, "R3", **options)
+    with pytest.raises(ControlError):
+        mobile.claim(DESK, "R3", **options)
+    mobile.submit(PHONE, cmd("append", "A", text="change"))
+    with pytest.raises(ControlError):
+        desktop.start(DESK, "R3", claim_id=claim.claim_id, **options)
+    options["requirements_version"] = 2
+    fresh = desktop.claim(DESK, "R3", **options)
+    desktop.start(DESK, "R3", claim_id=fresh.claim_id, **options)
+    with pytest.raises(ControlError):
+        desktop.start(DESK, "R3", claim_id=fresh.claim_id, **options)
+    desktop.finish(DESK, "R3", "next")
+    done = desktop.complete(DESK, "R3", generation=1)
+    assert done.status == "completed" and done.appends[0].applied_step_id == "next"
