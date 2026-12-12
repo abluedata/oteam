@@ -13,14 +13,9 @@ from octop.api.deps import current_user, get_server
 from octop.api.routers.remote_access_models import (
     RemoteApproval,
     RemoteDevices,
-    RemoteEvents,
-    RemoteLookup,
     RemoteOk,
     RemotePairing,
     RemotePairingRequest,
-    RemoteReceipt,
-    RemoteSnapshot,
-    RemoteTargetList,
 )
 from octop.infra.errors import ErrorCode, OctopError
 from octop.infra.remote_access.contracts import (
@@ -35,6 +30,13 @@ from octop.infra.remote_access.contracts import (
 )
 from octop.infra.remote_access.devices import DeviceAccess
 from octop.infra.remote_access.transport import allowed_origin, serve
+from octop.infra.remote_access.views import (
+    RemoteEvents,
+    RemoteLookup,
+    RemoteReceipt,
+    RemoteSnapshot,
+    RemoteTargetList,
+)
 from octop.infra.server import OctopServer
 from octop.infra.users.identity import User
 
@@ -64,7 +66,11 @@ Devices = Annotated[DeviceAccess, Depends(_devices)]
 Runs = Annotated[RemoteRuns, Depends(_runs)]
 
 
-@router.post("/pairings", summary="Invite one phone to selected conversations")
+@router.post(
+    "/pairings",
+    response_model_exclude_none=True,
+    summary="Invite one phone to selected conversations",
+)
 async def invite(
     body: RemotePairingRequest, uid: Owner, runs: Runs, devices: Devices
 ) -> RemotePairing:
@@ -169,6 +175,7 @@ async def connect(websocket: WebSocket) -> None:
         or not server.user_manager
         or runs is None
         or websocket.query_params
+        or len(websocket.headers.getlist("origin")) != 1
         or not allowed_origin(websocket.scope["scheme"], websocket.headers.get("origin", ""), peer)
     ):
         await websocket.close(code=1008)
@@ -185,7 +192,14 @@ async def connect(websocket: WebSocket) -> None:
         return text
 
     try:
-        await serve(_devices(server), runs, peer, receive, websocket.send_text)
+        await serve(
+            _devices(server),
+            runs,
+            peer,
+            receive,
+            websocket.send_text,
+            path="loopback" if websocket.scope["scheme"] == "ws" else "direct",
+        )
     except (WebSocketDisconnect, TimeoutError):
         pass
     finally:

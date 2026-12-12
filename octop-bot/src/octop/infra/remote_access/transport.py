@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import asyncio
 import json
-import os
 import secrets
 import time
 from collections import deque
@@ -31,7 +30,14 @@ from octop.infra.remote_access.contracts import (
     request,
     submit,
 )
-from octop.infra.remote_access.devices import DeviceAccess, denied, enabled
+from octop.infra.remote_access.devices import DeviceAccess, denied, enabled, phone_origin
+from octop.infra.remote_access.views import (
+    RemoteEvent,
+    RemoteReceipt,
+    RemoteSnapshot,
+    RemoteTarget,
+    project,
+)
 
 type Receive = Callable[[], Awaitable[str]]
 type Send = Callable[[str], Awaitable[None]]
@@ -45,7 +51,7 @@ def allowed_origin(scheme: str, origin: str, peer: str) -> bool:
     if not enabled() or not origin:
         return False
     if scheme == "wss":
-        return origin.startswith("https://") and origin == os.environ.get("OCTOP_REMOTE_ORIGIN")
+        return origin == phone_origin()
     if scheme != "ws" or peer not in _LOOPBACK:
         return False
     try:
@@ -130,7 +136,10 @@ async def _authorize(
 
 
 class PhoneChannel:
-    def __init__(self, devices: DeviceAccess, session: DeviceRow, runs: RemoteRuns, send: Send):
+    def __init__(
+        self, devices: DeviceAccess, session: DeviceRow, runs: RemoteRuns, send: Send, path: str
+    ):
+        self.path = path
         self.devices = devices
         self.session = session
         self.uid = session.user_id
@@ -150,7 +159,7 @@ class PhoneChannel:
     async def summaries(self) -> None:
         available = await self.runs.targets(self.uid)
         targets = [
-            item
+            RemoteTarget.model_validate(item).model_dump(exclude_none=True)
             for item in available["items"]
             if {"target_type": item["target_type"], "target_id": item["target_id"]}
             in self.session.targets
@@ -159,7 +168,11 @@ class PhoneChannel:
             await self.check()
             await _send(
                 self.send,
-                {"type": "ready" if self.summary is None else "targets", "targets": targets},
+                {
+                    "type": "ready" if self.summary is None else "targets",
+                    "targets": targets,
+                    "path": self.path,
+                },
             )
             self.summary = targets
 
@@ -197,7 +210,7 @@ class PhoneChannel:
                 ):
                     raise denied()
                 receipt = await submit(self.runs, self.uid, self.session.id, cmd)
-                payload.update(type="receipt", receipt=receipt)
+                payload.update(type="receipt", receipt=project(op, receipt, RemoteReceipt))
             elif isinstance(op, Lookup):
                 found = await self.runs.lookup(
                     self.uid,
@@ -207,12 +220,15 @@ class PhoneChannel:
                     op.run_id,
                     op.command_id,
                 )
-                payload.update(type="receipt", receipt=found)
+                payload.update(
+                    type="receipt",
+                    receipt=project(op, found, RemoteReceipt) if found is not None else None,
+                )
             else:
                 snapshot = await self.runs.snapshot(
                     self.uid, op.target_type, op.target_id, op.run_id
                 )
-                payload.update(type="snapshot", snapshot=snapshot)
+                payload.update(type="snapshot", snapshot=project(op, snapshot, RemoteSnapshot))
             await self.check()
             await _send(self.send, payload)
         except OctopError as exc:
@@ -230,12 +246,6 @@ class PhoneChannel:
                 self.uid, op.target_type, op.target_id, op.run_id, op.after_seq, op.epoch
             )
             for event in events[:8]:
-                if (event["target_type"], event["target_id"], event["run_id"]) != (
-                    op.target_type,
-                    op.target_id,
-                    op.run_id,
-                ):
-                    raise denied()
                 if event["epoch"] != op.epoch or event["seq"] != op.after_seq + 1:
                     raise OctopError(
                         ErrorCode.FORBIDDEN,
@@ -250,7 +260,7 @@ class PhoneChannel:
                         "type": "event",
                         "request_id": op.request_id,
                         "run_id": op.run_id,
-                        "event": event,
+                        "event": project(op, event, RemoteEvent),
                     },
                 )
                 op.after_seq = event["seq"]
@@ -284,12 +294,12 @@ class PhoneChannel:
 
 
 async def serve(
-    devices: DeviceAccess, runs: RemoteRuns, peer: str, receive: Receive, send: Send
+    devices: DeviceAccess, runs: RemoteRuns, peer: str, receive: Receive, send: Send, *, path: str
 ) -> None:
     try:
         session = await _authorize(devices, receive, send, peer)
         if session is not None:
-            await PhoneChannel(devices, session, runs, send).run(receive)
+            await PhoneChannel(devices, session, runs, send, path).run(receive)
     except ValidationError:
         await _send(send, {"type": "error", "status": 422, "code": "invalid_request"})
     except OctopError as exc:

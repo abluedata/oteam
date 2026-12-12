@@ -296,7 +296,19 @@ async def test_phone_stream_ack_lookup_and_permission_loss(remote):
         await ws.send_json({**REQUEST, "type": "snapshot"})
         assert (await ws.receive_json())["snapshot"]["through_seq"] == 0
         await ws.send_json({**REQUEST, "type": "subscribe", "after_seq": 0, "epoch": 1})
-        runs.frames.append({**RUN, "epoch": 1, "seq": 1, "kind": "delta", "delta": "中文"})
+        runs.frames.append(
+            {
+                **RUN,
+                "stream_id": "S1",
+                "status": "waiting",
+                "generation": 7,
+                "requirements_version": 2,
+                "epoch": 1,
+                "seq": 1,
+                "kind": "delta",
+                "delta": "中文",
+            }
+        )
         event = await ws.receive_json(timeout=2)
         assert event["event"]["delta"] == "中文"
         await ws.send_json({**REQUEST, "type": "command", "command": COMMAND})
@@ -332,3 +344,72 @@ async def test_new_connection_retires_old_one_and_auth_version_change_invalidate
                 "UPDATE users SET password_version=password_version+1 WHERE id=?", (runs.owner,)
             )
         assert (await new.receive_json(timeout=2))["code"] == "revoked"
+
+
+async def test_pairing_returns_only_valid_https_origins_and_clocked_stream_path(
+    remote, monkeypatch
+):
+    c, _, runs, auth, _ = remote
+    for invalid in [
+        "http://untrusted.test",
+        "https://user@site.test",
+        "https://site.test/path",
+        "https://site.test?query",
+    ]:
+        monkeypatch.setenv("OCTOP_REMOTE_ORIGIN", invalid)
+        assert not (await invite(c, auth)).get("phone_origin")
+    monkeypatch.setenv("OCTOP_REMOTE_ORIGIN", "https://phone.example")
+    issued = await invite(c, auth)
+    assert issued.get("phone_origin") == "https://phone.example"
+    key = ec.generate_private_key(ec.SECP256R1())
+    grant = await claim(c, key, issued["code"])
+    await approve(c, auth, grant)
+    async with ws_for(c) as ws:
+        await login(ws, key, grant["device_id"])
+        assert (await ws.receive_json())["path"] == "loopback"
+        await ws.send_json({"type": "ping", "request_id": "123", "run_id": ""})
+        assert (await ws.receive_json())["type"] == "pong"
+        runs.frames.append({**RUN, "epoch": 1, "seq": 2, "kind": "delta", "delta": "gap"})
+        await ws.send_json({**REQUEST, "type": "subscribe", "epoch": 1, "after_seq": 0})
+        assert (await ws.receive_json(timeout=2))["code"] == "snapshot_required"
+
+
+async def test_phone_projections_protect_executor_claims_and_wrong_target_results(remote):
+    c, _, runs, auth, _ = remote
+    key = ec.generate_private_key(ec.SECP256R1())
+    grant = await claim(c, key, (await invite(c, auth))["code"])
+    await approve(c, auth, grant)
+    original = runs.snapshot
+
+    async def additional(*args):
+        result = await original(*args)
+        return {
+            **result,
+            "internal": "never-share",
+            "steps": [
+                {
+                    "step_id": "S1",
+                    "node_id": "N",
+                    "status": "running",
+                    "generation": 7,
+                    "requirements_version": 2,
+                    "claim_id": "never-share",
+                    "evidence": "never-share",
+                }
+            ],
+        }
+
+    async def other(*args):
+        return {**(await original(*args)), **B, "run_id": "R4"}
+
+    runs.snapshot = additional
+    async with ws_for(c) as ws:
+        await login(ws, key, grant["device_id"])
+        await ws.receive_json()
+        await ws.send_json({**REQUEST, "type": "snapshot"})
+        frame = await ws.receive_json()
+        assert frame["snapshot"]["steps"][0]["step_id"] == "S1"
+        assert "never-share" not in str(frame)
+        runs.snapshot = other
+        await ws.send_json({**REQUEST, "type": "snapshot"})
+        assert (await ws.receive_json())["code"] == "forbidden"
