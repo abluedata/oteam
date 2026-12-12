@@ -396,3 +396,59 @@ async def test_conflict_selection_is_renewable_after_explicit_stop_without_regen
         ),
     )
     assert len(writer.calls) == 1
+
+
+@pytest.mark.parametrize("confirmed", [True, False])
+async def test_partial_download_discards_withdrawn_rule_even_while_target_is_visible(db, confirmed):
+    from types import SimpleNamespace
+    from unittest.mock import Mock
+
+    from octop.infra.remote_access.adapter import ControlAdapter
+    from octop.infra.remote_access.transport import PhoneChannel
+
+    promote_my_ai_rule(
+        db,
+        caller_user_id=2,
+        project_id="customer-a",
+        title="积分兑换必须防止重复扣减",
+        statement="按订单号去重",
+    )
+
+    class LongTranscript(ControlAdapter):
+        async def snapshot(self, *args):
+            row = await super().snapshot(*args)
+            row["messages"] = [{"message_id": "m", "speaker_id": "s", "text": "字" * 400000}]
+            return row
+
+    adapter = LongTranscript(db)
+    org = adapter.org
+    org.executor = Writer()
+    s = await start(org, project_id="customer-a")
+    s = await apply(org, s, "append", "采用规则 R-POINTS-IDEMPOTENCY v1")
+    if confirmed:
+        s = await apply(org, s, "confirm_decision")
+    target = {"target_type": s.target_type, "target_id": s.target_id}
+    request = {**target, "request_id": "p", "run_id": s.run_id}
+    session = SimpleNamespace(user_id=1, targets=[target])
+    frames = []
+
+    async def send(text):
+        frames.append(json.loads(text))
+
+    channel = PhoneChannel(Mock(), session, adapter, send, "relay")
+    await channel.handle(json.dumps({**request, "type": "snapshot"}))
+    assert frames[-1]["type"] == "snapshot_begin"
+    assert "相同请求".encode() in channel.transfer.data
+    part = {**request, "type": "snapshot_next", "offset": 0}
+    await channel.handle(json.dumps(part))
+    assert frames[-1]["type"] == "snapshot_part"
+    part["offset"] = len(frames[-1]["data"].encode())
+    with db.transaction() as c:
+        c.execute("UPDATE threads SET visibility='private'")
+    assert await adapter.authorize(1, s.target_type, s.target_id, s.run_id)
+    await channel.handle(json.dumps(part))
+    assert frames[-1]["type"] == "error"
+    assert frames[-1]["code"] == "snapshot_required"
+    assert channel.transfer is None
+    await channel.handle(json.dumps({**request, "type": "snapshot"}))
+    assert "相同请求".encode() not in channel.transfer.data

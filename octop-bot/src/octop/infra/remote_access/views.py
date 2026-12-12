@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from pydantic import BaseModel
 
+from octop.infra.organization.policy import RULE_NODE
 from octop.infra.remote_access.contracts import Payload, ScopedRequest, TargetType
 from octop.infra.remote_access.devices import denied
 
@@ -110,6 +111,16 @@ class RemoteEvent(RemoteRun):
 
 class RemoteEvents(BaseModel):
     events: list[RemoteEvent]
+
+
+def visible_rules(snapshot: Payload) -> tuple[str, ...]:
+    """Only previously disclosed text needs checking before the next chunk."""
+    return tuple(
+        ticket["summary"]
+        for key in ("pending", "confirmations")
+        for ticket in snapshot.get(key, ())
+        if ticket.get("node_id") == RULE_NODE and ticket.get("summary")
+    )
 
 
 def project(op: ScopedRequest, row: Payload, model: type[RemoteRun]) -> Payload:

@@ -21,6 +21,7 @@ from octop.infra.run_control.journal import State
 
 from .contracts import Payload
 from .devices import DeviceAccess, denied, enabled
+from .views import visible_rules
 
 
 @contextmanager
@@ -164,6 +165,20 @@ class ControlAdapter:
             if any(p.node_id == RULE_NODE for p in snap.pending):
                 data["pending"] = [p for p in data["pending"] if p["node_id"] == RULE_NODE]
         return {**data, "capabilities": actions}
+
+    def _rule_summaries(self, uid: int, tid: str, rid: str) -> tuple[str, ...]:
+        # Reproject the checkpoint only. Loading the whole transcript per fragment
+        # would turn large downloads into quadratic reads.
+        control = self.org.control
+        with control.transaction() as db:
+            snap = control.load(db, self.org.principal(uid), rid, "read").view
+        if (snap.target_type, snap.target_id) != ("team_task", tid):
+            raise denied()
+        return visible_rules(self.view(uid, snap))
+
+    async def rule_summaries(self, user_id: int, target_id: str, run_id: str) -> tuple[str, ...]:
+        with control_errors():
+            return await asyncio.to_thread(self._rule_summaries, user_id, target_id, run_id)
 
     def _snapshot(self, uid: int, typ: str, tid: str, rid: str) -> Payload:
         if typ != "team_task":

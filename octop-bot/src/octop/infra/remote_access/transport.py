@@ -40,6 +40,7 @@ from octop.infra.remote_access.views import (
     RemoteSnapshot,
     RemoteTarget,
     project,
+    visible_rules,
 )
 
 type Receive = Callable[[], Awaitable[str]]
@@ -66,6 +67,7 @@ class Transfer:
     op: Read
     data: bytearray
     expires: float
+    rules: tuple[str, ...]
     offset: int = 0
 
     def pull(self, op: SnapshotNext) -> str:
@@ -247,6 +249,11 @@ class PhoneChannel:
             raise denied()
         await authorize(self.runs, self.uid, op.target_type, op.target_id, op.run_id)
 
+    async def verify_rules(self, op: Read, rules: tuple[str, ...]) -> None:
+        if rules and rules != await self.runs.rule_summaries(self.uid, op.target_id, op.run_id):
+            self.transfer = None
+            raise _snapshot_required()
+
     async def snapshot(self, op: Read, payload: Payload) -> None:
         # Pull one part per authorized request so slow readers cannot queue
         # an entire transcript in front of a stop command.
@@ -255,6 +262,8 @@ class PhoneChannel:
         snapshot = project(op, row, RemoteSnapshot)
         data = await asyncio.to_thread(_encode_snapshot, snapshot)
         await self.verify(op)
+        rules = visible_rules(snapshot)
+        await self.verify_rules(op, rules)
         if data is not None and len(data) <= MAX_FRAME_BYTES - 4096:
             payload.update(type="snapshot", snapshot=snapshot)
             return
@@ -275,7 +284,7 @@ class PhoneChannel:
             if name in snapshot
         }
         if data is not None:
-            self.transfer = Transfer(op, data, time.monotonic() + PART_TIMEOUT)
+            self.transfer = Transfer(op, data, time.monotonic() + PART_TIMEOUT, rules)
         payload.update(
             type="snapshot_begin",
             head=head,
@@ -334,6 +343,7 @@ class PhoneChannel:
                 transfer = self.transfer
                 if transfer is None:
                     raise _snapshot_required()
+                await self.verify_rules(transfer.op, transfer.rules)
                 payload.update(type="snapshot_part", offset=op.offset, data=transfer.pull(op))
                 if transfer.offset == len(transfer.data):
                     self.transfer = None

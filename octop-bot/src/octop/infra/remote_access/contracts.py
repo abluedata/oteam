@@ -19,6 +19,9 @@ class RemoteRuns(Protocol):
     async def authorize(
         self, user_id: int, target_type: str, target_id: str, run_id: str
     ) -> bool: ...
+    async def rule_summaries(
+        self, user_id: int, target_id: str, run_id: str
+    ) -> tuple[str, ...]: ...
     async def snapshot(
         self, user_id: int, target_type: str, target_id: str, run_id: str
     ) -> Payload: ...
