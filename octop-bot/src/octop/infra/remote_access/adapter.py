@@ -15,6 +15,7 @@ from octop.infra.organization.conversations import Conversations
 from octop.infra.organization.goals import Goal, module_allowed
 from octop.infra.organization.policy import RULE_NODE, rules_for
 from octop.infra.organization.runtime import Organization
+from octop.infra.organization.transaction import RunPool
 from octop.infra.run_control import Command, ControlError, Snapshot
 from octop.infra.run_control.journal import State
 
@@ -62,7 +63,8 @@ def _capabilities(goal: Goal, uid: int, snap: Snapshot) -> list[str]:
 
 class ControlAdapter:
     def __init__(self, db: DatabasePool, gateway: Any = None):
-        self.org = Organization(db, device_check=DeviceAccess(db).authorized)
+        scoped = RunPool(db)
+        self.org = Organization(scoped, device_check=DeviceAccess(scoped).authorized)
         self.conversations = Conversations(db, gateway=gateway)
 
     def _targets(self, uid: int) -> Payload:

@@ -23,7 +23,9 @@ from tests.support.postgresql import requires_postgresql
 )
 def pool(request, tmp_path):
     if request.param == "postgresql":
-        db = PostgresPool(os.environ["OCTOP_TEST_DATABASE_URL"])
+        # Make nested pool borrowing a deterministic regression, even at low traffic.
+        db = PostgresPool(os.environ["OCTOP_TEST_DATABASE_URL"], max_size=1)
+        db._pool.timeout = 2
         _reset_public_schema(db)
     else:
         db = SqlitePool(tmp_path / "upgrade.db")
