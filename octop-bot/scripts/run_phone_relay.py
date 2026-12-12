@@ -5,7 +5,7 @@ from __future__ import annotations
 import argparse
 import asyncio
 import os
-from contextlib import suppress
+from contextlib import AsyncExitStack, suppress
 from pathlib import Path
 
 
@@ -29,7 +29,20 @@ def arguments() -> argparse.Namespace:
         "--phone-name",
         help="Optional certificate DNS name resolving to the selected private interface",
     )
+    parser.add_argument("--relay-host", help="Private IPv4 of a separate single-computer relay")
+    parser.add_argument("--register-port", type=int, default=18444)
+    parser.add_argument("--relay-ca", type=Path)
+    parser.add_argument("--computer-cert", type=Path)
+    parser.add_argument("--computer-key", type=Path)
     args = parser.parse_args()
+    peer = [args.relay_ca, args.computer_cert, args.computer_key]
+    if args.relay_host:
+        if args.phone_bind != "127.0.0.1" or not all(path and path.is_file() for path in peer):
+            parser.error("Supply relay CA and computer identity, without --phone-bind.")
+        if not 1024 <= args.register_port <= 65535 or args.register_port == args.phone_port:
+            parser.error("Invalid registration port")
+    elif any(peer):
+        parser.error("Missing --relay-host")
     home = os.environ.get("OCTOP_HOME")
     if not home or os.environ.get("OCTOP_REMOTE_ACCESS") != "1":
         parser.error("Set OCTOP_HOME to an initialized isolated profile and OCTOP_REMOTE_ACCESS=1.")
@@ -52,21 +65,27 @@ async def run(options: argparse.Namespace) -> None:
     from octop.api.app import build_app
     from octop.infra.remote_access.devices import DeviceAccess
     from octop.infra.remote_access.relay import desktop_link, loopback_relay, phone_address
-    from octop.infra.remote_access.relay_tls import relay_contexts
+    from octop.infra.remote_access.relay_tls import desktop_contexts, relay_contexts
     from octop.infra.server import OctopServer
     from octop.infra.utils.log_redact import install_query_secret_filter
 
     address = phone_address(options.phone_bind)
-    host = options.phone_name or address
+    registration_host = phone_address(options.relay_host or "127.0.0.1")
+    host = options.phone_name or options.relay_host or address
     if options.phone_name and not re.fullmatch(
         r"(?=.{1,253}$)(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}", host
     ):
         raise ValueError("Invalid phone DNS name")
     origin = f"https://{host}:{options.phone_port}"
     os.environ["OCTOP_REMOTE_ORIGIN"] = origin
-    registration, outbound, site = await asyncio.to_thread(
-        relay_contexts, options.cert, options.key
-    )
+    if options.relay_host:
+        outbound, site = desktop_contexts(
+            options.cert, options.key, options.relay_ca, options.computer_cert, options.computer_key
+        )
+    else:
+        registration, outbound, site = await asyncio.to_thread(
+            relay_contexts, options.cert, options.key
+        )
     server = OctopServer(home=Path(os.environ["OCTOP_HOME"]))
     await server.start()
     try:
@@ -82,19 +101,24 @@ async def run(options: argparse.Namespace) -> None:
             workers=1,
         )
         install_query_secret_filter()
-        async with (
-            loopback_relay(
-                registration, phone_port=options.phone_port, phone_bind=address
-            ) as route,
-            desktop_link(
-                route.registration_port,
-                outbound,
-                site,
-                DeviceAccess(server.services.db),
-                app.state.remote_runs,
-                assets=options.assets,
-            ),
-        ):
+        async with AsyncExitStack() as stack:
+            registration_port = options.register_port
+            if not options.relay_host:
+                route = await stack.enter_async_context(
+                    loopback_relay(registration, phone_port=options.phone_port, phone_bind=address)
+                )
+                registration_port = route.registration_port
+            await stack.enter_async_context(
+                desktop_link(
+                    registration_port,
+                    outbound,
+                    site,
+                    DeviceAccess(server.services.db),
+                    app.state.remote_runs,
+                    assets=options.assets,
+                    registration_host=registration_host,
+                )
+            )
             print(f"Desktop  http://127.0.0.1:{options.desktop_port}/remote", flush=True)
             print(f"Phone    {origin}/phone", flush=True)
             await uvicorn.Server(config).serve()

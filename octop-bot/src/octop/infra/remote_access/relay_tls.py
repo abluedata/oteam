@@ -59,3 +59,14 @@ def relay_contexts(
         outbound = ssl.create_default_context(cafile=relay[0])
         outbound.load_cert_chain(*desktop)
     return server, outbound, site
+
+
+def desktop_contexts(
+    certificate: Path, key: Path, relay_ca: Path, computer_cert: Path, computer_key: Path
+) -> tuple[ssl.SSLContext, ssl.SSLContext]:
+    """Trust a dedicated relay identity and serve the phone site only on this computer."""
+    outbound = ssl.create_default_context(cafile=str(relay_ca))
+    outbound.load_cert_chain(computer_cert, computer_key)
+    site = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+    site.load_cert_chain(certificate, key)
+    return outbound, site

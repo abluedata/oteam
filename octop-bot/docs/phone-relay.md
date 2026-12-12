@@ -50,3 +50,26 @@ OCTOP_REMOTE_ACCESS=1 uv run --frozen python scripts/run_phone_relay.py \
 独立构建仅含手机页面必需的 JS、CSS、清单和两张图标。中继只传输 TLS 数据。浏览器 TLS 在受限的手机站点终止，站点仅处理 `/phone`、上述五个静态文件和 `/api/remote/connect`。手机通道与桌面复用同一执行服务，桌面 JWT、管理入口和文件系统均不通过该端口转发。
 
 本机登记使用进程启动时生成的双向 TLS 凭证，有效期一天，临时密钥文件加载后移除。12 条出站登记连接供 HTTP 和 WebSocket 共用，连接断开后补位，满载时拒绝新连接。中继不缓存或重发命令。日常长时间运行、远端中继部署、证书轮换、iOS 与 Android 真机以及移动网络性能均需另外验证。
+
+## 分开运行电脑和中继
+
+需要手机和电脑都能访问的专用网络，例如企业已有的内网。中继只接受一台电脑的双向 TLS 身份。给每台电脑单独配置中继与信任材料，勿复用面向整家公司的客户端 CA。以下方式无需向手机开放电脑的 HTTP 服务。没有现成专网与证书时，先跑上面的自动验证。
+
+在中继机指定一个内网 IPv4 地址。登记站点证书应当覆盖该地址，默认端口为 18444。仅把电脑登记用的公开证书或其专属 CA 交给中继。手机站点的私钥始终留在电脑上。
+
+```sh
+OCTOP_REMOTE_ACCESS=1 uv run --frozen python scripts/phone_relay_server.py \
+  --bind "$RELAY_IP" --cert "$REGISTER_CERT" --key "$REGISTER_KEY" \
+  --computer-ca "$COMPUTER_CA"
+```
+
+在电脑上采用上述独立测试账号和手机资源目录。将手机站点域名解析到中继地址，对外仅使用独立的 18443 手机端口。登记端口应仅允许指定电脑访问。
+
+```sh
+OCTOP_REMOTE_ACCESS=1 uv run --frozen python scripts/run_phone_relay.py \
+  --assets "$assets" --cert "$PHONE_CERT" --key "$PHONE_KEY" \
+  --relay-host "$RELAY_IP" --phone-name "$PHONE_NAME" \
+  --relay-ca "$REGISTER_CA" --computer-cert "$COMPUTER_CERT" --computer-key "$COMPUTER_KEY"
+```
+
+中继不载入账户、设备授权或任务库。断开电脑后不能独立处理命令。分进程回归在同机回环完成，见 `tests/integration/test_remote_split.py`。跨主机、切换网络、证书续期和公网运维仍需独立验证。本次未启动任何面向外部网络的监听。

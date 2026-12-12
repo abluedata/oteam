@@ -36,10 +36,11 @@ class LoopbackRoute:
     registration_port: int
     phone_port: int
     phone_bind: str = _LOCAL
+    registration_bind: str = _LOCAL
 
     @property
     def registration_url(self) -> str:
-        return f"wss://{_LOCAL}:{self.registration_port}/desktop"
+        return f"wss://{self.registration_bind}:{self.registration_port}/desktop"
 
     @property
     def phone_url(self) -> str:
@@ -91,10 +92,16 @@ def phone_address(host: str) -> str:
 
 @asynccontextmanager
 async def loopback_relay(
-    registration_tls: ssl.SSLContext, *, phone_port: int = 0, phone_bind: str = _LOCAL
+    registration_tls: ssl.SSLContext,
+    *,
+    phone_port: int = 0,
+    phone_bind: str = _LOCAL,
+    registration_bind: str = _LOCAL,
+    registration_port: int = 0,
 ) -> AsyncIterator[LoopbackRoute]:
     """One computer, bounded idle outbound registrations under a private test CA."""
     address = phone_address(phone_bind)
+    registration = phone_address(registration_bind)
     if registration_tls.verify_mode != ssl.CERT_REQUIRED:
         raise ValueError("mTLS required")
     idle: set[ServerConnection] = set()
@@ -119,8 +126,8 @@ async def loopback_relay(
     async with (
         serve(
             register,
-            _LOCAL,
-            0,
+            registration,
+            registration_port,
             ssl=registration_tls,
             compression=None,
             max_size=_BLOCK,
@@ -133,17 +140,20 @@ async def loopback_relay(
             next(iter(registrations.sockets)).getsockname()[1],
             incoming.sockets[0].getsockname()[1],
             address,
+            registration,
         )
 
 
 @asynccontextmanager
-async def _outbound(port: int, tls: ssl.SSLContext) -> AsyncIterator[Connection]:
-    # A pre-connected loopback socket also disallows environment proxies and redirects.
+async def _outbound(
+    port: int, tls: ssl.SSLContext, host: str = _LOCAL
+) -> AsyncIterator[Connection]:
+    # A pre-connected socket also disallows environment proxies and redirects.
     with socket.socket() as sock:
         sock.setblocking(False)
-        await asyncio.get_running_loop().sock_connect(sock, (_LOCAL, port))
+        await asyncio.get_running_loop().sock_connect(sock, (host, port))
         async with connect(
-            f"wss://{_LOCAL}:{port}/desktop",
+            f"wss://{host}:{port}/desktop",
             sock=sock,
             ssl=tls,
             max_size=_BLOCK,
@@ -159,12 +169,13 @@ async def _registration(
     outbound_tls: ssl.SSLContext,
     port: int,
     ready: asyncio.Event,
+    host: str,
 ) -> None:
     """Replenish a slot after its phone disconnects. Never replay client data."""
     delay = 0.1
     while True:
         try:
-            async with _outbound(registration_port, outbound_tls) as channel:
+            async with _outbound(registration_port, outbound_tls, host) as channel:
                 if await asyncio.wait_for(channel.recv(), timeout=5) != "ready":
                     raise ConnectionError("registration failed")
                 ready.set()
@@ -191,6 +202,7 @@ async def desktop_link(
     runs: RemoteRuns,
     *,
     assets: Path | None = None,
+    registration_host: str = _LOCAL,
 ) -> AsyncIterator[None]:
     """Hold outgoing links to the phone-only site, or a WS-only link without assets."""
     if (
@@ -200,13 +212,14 @@ async def desktop_link(
     ):
         raise ValueError("device access and verified TLS required")
 
+    host = phone_address(registration_host)
     async with (
         phone_endpoint(gateway_tls, devices, runs, assets) as port,
         asyncio.TaskGroup() as group,
     ):
         signals = [asyncio.Event() for _ in range(_SLOTS if assets else 1)]
         tasks = [
-            group.create_task(_registration(registration_port, outbound_tls, port, ready))
+            group.create_task(_registration(registration_port, outbound_tls, port, ready, host))
             for ready in signals
         ]
         try:
