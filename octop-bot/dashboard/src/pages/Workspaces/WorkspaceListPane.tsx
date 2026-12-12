@@ -10,7 +10,7 @@ import {
   Trash2,
 } from "lucide-react";
 import type { StandaloneWorkspaceItem } from "../../api/modules/workspaces";
-import { desktopBridge } from "../../utils/desktopBridge";
+import { getDesktopBridge } from "../../utils/desktopBridge";
 import styles from "./index.module.less";
 
 interface WorkspaceListPaneProps {
@@ -52,7 +52,7 @@ export default function WorkspaceListPane({
   }, [workspaces, query]);
 
   const handlePickNativeOrModal = async () => {
-    const bridge = desktopBridge();
+    const bridge = getDesktopBridge();
     if (bridge?.openDirectoryPicker) {
       try {
         const picked = await bridge.openDirectoryPicker();
@@ -253,11 +253,11 @@ export default function WorkspaceListPane({
               onPressEnter={() => void handleConfirmAdd()}
             />
           </div>
-          {desktopBridge()?.openDirectoryPicker && (
+          {getDesktopBridge()?.openDirectoryPicker && (
             <Button
               size="small"
               onClick={async () => {
-                const picked = await desktopBridge()?.openDirectoryPicker();
+                const picked = await getDesktopBridge()?.openDirectoryPicker();
                 if (picked) setLocationInput(picked);
               }}
             >
