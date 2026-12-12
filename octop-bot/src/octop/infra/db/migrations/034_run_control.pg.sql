@@ -43,4 +43,52 @@ CREATE TABLE IF NOT EXISTS control_messages (
     UNIQUE (run_id, message_id, speaker_id)
 );
 
+
+-- Historical tasks retain the legacy scheduler. A new goal has a single control owner.
+ALTER TABLE bot_groups ADD COLUMN IF NOT EXISTS control_scope TEXT NOT NULL DEFAULT '';
+
+CREATE TABLE IF NOT EXISTS organization_workspaces (
+    id BIGSERIAL PRIMARY KEY,
+    workspace_id TEXT NOT NULL UNIQUE,
+    scope_key TEXT NOT NULL,
+    project_id TEXT NOT NULL,
+    created_at INTEGER NOT NULL,
+    UNIQUE (scope_key, project_id)
+);
+CREATE TABLE IF NOT EXISTS organization_goals (
+    id BIGSERIAL PRIMARY KEY,
+    group_id TEXT NOT NULL UNIQUE REFERENCES bot_groups(group_id) ON DELETE CASCADE,
+    workspace_id TEXT NOT NULL REFERENCES organization_workspaces(workspace_id),
+    owner_id INTEGER NOT NULL REFERENCES users(id),
+    command_id TEXT NOT NULL,
+    digest TEXT NOT NULL,
+    plan_json TEXT NOT NULL,
+    revoked_at INTEGER,
+    created_at INTEGER NOT NULL,
+    UNIQUE (owner_id, command_id)
+);
+CREATE INDEX IF NOT EXISTS idx_org_workspace_goals ON organization_goals(workspace_id, id);
+CREATE TABLE IF NOT EXISTS organization_resources (
+    group_id TEXT NOT NULL REFERENCES organization_goals(group_id) ON DELETE CASCADE,
+    source_id TEXT NOT NULL,
+    allowed_action TEXT NOT NULL CHECK (allowed_action IN ('read', 'write')),
+    revoked_at INTEGER,
+    PRIMARY KEY (group_id, source_id)
+);
+CREATE TABLE IF NOT EXISTS organization_decisions (
+    id BIGSERIAL PRIMARY KEY,
+    pending_id TEXT NOT NULL,
+    seat_id TEXT NOT NULL,
+    group_id TEXT NOT NULL REFERENCES organization_goals(group_id) ON DELETE CASCADE,
+    requirements_version INTEGER NOT NULL,
+    revision INTEGER NOT NULL,
+    kind TEXT NOT NULL,
+    summary TEXT NOT NULL,
+    confirmed_by INTEGER NOT NULL REFERENCES users(id),
+    confirmed_at INTEGER NOT NULL,
+    superseded_at INTEGER,
+    UNIQUE(group_id, pending_id, seat_id, revision)
+);
+CREATE INDEX IF NOT EXISTS idx_org_decisions ON organization_decisions(group_id, requirements_version);
+
 UPDATE _schema_version SET version = 34;

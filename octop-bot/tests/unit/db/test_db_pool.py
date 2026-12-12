@@ -120,6 +120,10 @@ def test_run_migrations_creates_tables(db: SqlitePool):
         "control_commands",
         "control_events",
         "control_messages",
+        "organization_workspaces",
+        "organization_goals",
+        "organization_decisions",
+        "organization_resources",
     }
     assert expected.issubset(names)
     assert "knowledge_base_members" not in names
