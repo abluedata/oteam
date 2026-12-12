@@ -201,3 +201,43 @@ async def test_thread_partial_text_and_live_approval_without_tool_payload(data):
     waiting = data.svc.snapshot(*args)
     assert waiting["status"] == "waiting" and waiting["pending"][0]["summary"] == "apply"
     assert "hidden" not in json.dumps(waiting)
+
+
+def test_group_stop_is_not_proof_of_executor_exit(data):
+    args = scope(data, "group")
+    data.rooms.claim(data.room, "r", "[]", "input", "lease")
+    data.rooms.stop(data.room, data.owner)
+    assert data.svc.snapshot(*args)["status"] == "stopping"
+    data.rooms.lease(data.room, "r", "lease", close=True)
+    assert data.svc.snapshot(*args)["status"] == "stop_unconfirmed"
+    data.rooms.lease(data.room, "r", "lease", finished=True)
+    assert data.svc.snapshot(*args)["status"] == "stopped"
+
+
+def test_room_question_and_message_pages_are_owner_scoped(data):
+    args = scope(data, "group")
+    info = {"version": 2, "status": "waiting_user", "revision": {"reason": "规则变化"}}
+    data.rooms.set_goal(data.room, data.owner, json.dumps(info), None)
+    data.rooms.import_messages(
+        data.room,
+        [
+            {
+                "request_id": f"r{i}",
+                "slot": "user",
+                "role": "user",
+                "agent_id": None,
+                "text": f"q{i}",
+                "created_at": i,
+            }
+            for i in range(203)
+        ],
+    )
+    snap = data.svc.snapshot(*args)
+    assert snap["pending"][0]["summary"] == "规则变化" and snap["status"] == "waiting"
+    page = data.svc.events(*args, 0, snap["epoch"])
+    assert len(page) == 200 and page[0]["delta"] == "q0" and page[-1]["delta"] == "q199"
+    assert [e["delta"] for e in data.svc.events(*args, 200, snap["epoch"])] == [
+        "q200",
+        "q201",
+        "q202",
+    ]

@@ -41,6 +41,8 @@ _ROOMS = """
                      WHERE m.group_id=g.group_id AND m.role<>'pass'),g.created_at) AS updated_at,
            (SELECT MAX(t.lease_until) FROM bot_group_turns t
              WHERE t.group_id=g.group_id AND t.finished=0 AND t.paused IS NULL) AS lease_until,
+           (SELECT MIN(t.lease_until) FROM bot_group_turns t
+             WHERE t.group_id=g.group_id AND t.finished=0 AND t.paused='stopped') AS stopping_until,
            (SELECT t.paused FROM bot_group_turns t JOIN bot_group_messages m
              ON m.group_id=t.group_id AND m.request_id=t.request_id
              WHERE m.group_id=g.group_id AND m.role='user' ORDER BY m.id DESC LIMIT 1) AS paused
@@ -141,6 +143,8 @@ def _room_status(snap: Snapshot, row: Row) -> None:
         )
     if row["lease_until"] and row["lease_until"] > now_ts():
         snap.status = "running"
+    elif row["stopping_until"] is not None:
+        snap.status = "stopping" if row["stopping_until"] > now_ts() else "stop_unconfirmed"
     elif row["paused"] == "stopped":
         snap.status = "stopped"
     elif row["paused"] or goal.get("status") == "paused":
