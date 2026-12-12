@@ -6,7 +6,11 @@ import asyncio
 import json
 import logging
 from collections.abc import Awaitable, Callable
+from dataclasses import dataclass, field
+from threading import Lock
 from typing import Any
+
+from octop.infra.utils.llm_text import strip_thinking
 
 logger = logging.getLogger(__name__)
 
@@ -21,6 +25,14 @@ def stamp_thread_id(frame: dict[str, Any], thread_id: str) -> dict[str, Any]:
     stamped = dict(frame)
     stamped["thread_id"] = tid
     return stamped
+
+
+@dataclass
+class _Draft:
+    turn_id: str
+    question: str = ""
+    parts: list[str] = field(default_factory=list)
+    length: int = 0
 
 
 class WebSocketHub:
@@ -39,6 +51,8 @@ class WebSocketHub:
         self._user_conns: dict[int, set[str]] = {}
         self._conn_user: dict[str, int] = {}
         self._active_turns: set[str] = set()
+        self._draft_lock = Lock()
+        self._drafts: dict[str, _Draft] = {}
 
     def register(
         self,
@@ -103,10 +117,55 @@ class WebSocketHub:
     def mark_turn_active(self, thread_id: str) -> None:
         tid = thread_id.strip()
         if tid:
-            self._active_turns.add(tid)
+            with self._draft_lock:
+                self._active_turns.add(tid)
+                self._drafts.pop(tid, None)
 
     def mark_turn_idle(self, thread_id: str) -> None:
-        self._active_turns.discard(thread_id.strip())
+        tid = thread_id.strip()
+        with self._draft_lock:
+            self._active_turns.discard(tid)
+            self._drafts.pop(tid, None)
+
+    def public_draft(self, thread_id: str) -> tuple[str, str, str] | None:
+        """Only the current question and visible token text, never raw frames or tool data."""
+        with self._draft_lock:
+            draft = self._drafts.get(thread_id.strip())
+            if draft is None:
+                return None
+            turn_id, question, text = draft.turn_id, draft.question, "".join(draft.parts)
+        return turn_id, question, strip_thinking(text)
+
+    def _capture_draft(self, tid: str, frame: dict[str, Any]) -> None:
+        kind = frame.get("type")
+        if kind not in ("turn.started", "user", "token") or frame.get("thread_id", tid) != tid:
+            return
+        turn_id = frame.get("turn_id")
+        with self._draft_lock:
+            if tid not in self._active_turns:
+                return
+            if kind == "turn.started":
+                # Fall back to durable history when the live cache is full.
+                if isinstance(turn_id, str) and 0 < len(turn_id) <= 256 and len(self._drafts) < 64:
+                    self._drafts[tid] = _Draft(turn_id)
+                return
+            draft = self._drafts.get(tid)
+            content = frame.get("content")
+            if (
+                draft is None
+                or (turn_id and turn_id != draft.turn_id)
+                or not isinstance(content, str)
+                or not content
+                or frame.get("team_snapshot")
+            ):
+                return
+            if kind == "user":
+                draft = self._drafts[tid] = _Draft(draft.turn_id, question=content)
+            draft.length += len(content)
+            if draft.length > 65_536 or len(draft.parts) >= 8192:
+                self._drafts.pop(tid)
+            elif kind == "token":
+                draft.parts.append(content)
 
     def is_turn_active(self, thread_id: str) -> bool:
         return thread_id.strip() in self._active_turns
@@ -128,6 +187,7 @@ class WebSocketHub:
 
     async def push_to_thread(self, thread_id: str, frame: dict[str, Any]) -> None:
         tid = thread_id.strip()
+        self._capture_draft(tid, frame)
         conns = self._thread_subscribers.get(tid)
         if not conns:
             logger.debug("ws hub: no subscriber for thread %s", thread_id)

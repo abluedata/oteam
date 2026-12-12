@@ -298,3 +298,80 @@ def test_unstarted_claim_revoked_by_append_replanned_once(pair):
     desktop.finish(DESK, "R3", "next")
     done = desktop.complete(DESK, "R3", generation=1)
     assert done.status == "completed" and done.appends[0].applied_step_id == "next"
+
+
+def test_acceptance_device_must_still_be_valid_at_finalization(pair):
+    desktop, mobile = pair
+    desktop.create(
+        DESK,
+        **TARGET,
+        pending=Pending(kind="delivery", pending_id="P", summary="draft", assignee_id=1),
+    )
+    mobile.submit(PHONE, cmd("accept_delivery", "ok", pending_id="P", revision=1, seat_id="owner"))
+    restricted = RunControl(desktop.pool, lambda actor, *_: actor != PHONE)
+    with pytest.raises(ControlError, match="forbidden"):
+        restricted.complete(DESK, "R3", generation=1)
+    assert desktop.snapshot(DESK, "R3").status != "completed"
+
+
+def test_material_read_resume_fresh_approval_and_one_real_write(pair, tmp_path):
+    desktop, mobile = pair
+    material = tmp_path / "input"
+    counter = tmp_path / "starts"
+    material.write_text("原型", encoding="utf8")
+    desktop.create(DESK, **TARGET)
+    start(desktop, "read")
+    text = material.read_text(encoding="utf8")
+    desktop.write(DESK, "R3", step_id="read", message_id="M", speaker_id="reader", delta=text)
+    desktop.finish(DESK, "R3", "read")
+    item = desktop.request(DESK, "R3", kind="prototype", summary=text, assignee_id=1)
+    mobile.submit(PHONE, cmd("stop", "S"))
+    desktop.submit(DESK, cmd("resume", "R", 2, requirements_version=1))
+    with pytest.raises(ControlError):
+        desktop.submit(
+            DESK,
+            cmd(
+                "confirm_prototype",
+                "v1",
+                3,
+                pending_id=item.pending_id,
+                revision=1,
+                seat_id="owner",
+            ),
+        )
+    with pytest.raises(ControlError):
+        start(desktop, gen=3, action="write")
+    assert not counter.exists()
+    confirm = cmd(
+        "confirm_prototype", "v2", 3, pending_id=item.pending_id, revision=2, seat_id="owner"
+    )
+    for i in range(2):
+        mobile.submit(PHONE, confirm)
+        try:
+            start(desktop, gen=3, action="write")
+        except ControlError as exc:
+            assert i == 1 and exc.code == "conflict"
+        else:
+            with counter.open("a") as out:
+                out.write("1")
+            desktop.finish(DESK, "R3", "write")
+    assert counter.read_text() == "1"
+    trace = desktop.events(DESK, "R3", after_seq=0)
+    assert [
+        (event.seq, event.kind, event.step_id)
+        for event in trace
+        if event.kind in ("started", "stop", "resume")
+    ] == [(2, "started", "read"), (6, "stop", ""), (7, "resume", ""), (9, "started", "write")]
+
+
+def test_designated_seat_needs_current_authority_at_launch(pair):
+    desktop, _ = pair
+    desktop.create(
+        DESK, **TARGET, pending=Pending(pending_id="P", summary="approval", assignee_id=2)
+    )
+    desktop.submit(
+        COLLEAGUE, cmd("confirm_prototype", "approved", pending_id="P", revision=1, seat_id="owner")
+    )
+    restricted = RunControl(desktop.pool, lambda actor, *_: actor != COLLEAGUE)
+    with pytest.raises(ControlError, match="forbidden"):
+        start(restricted)
