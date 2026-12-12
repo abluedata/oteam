@@ -365,6 +365,7 @@ async def test_database(
 
 @router.post("/setup/database", summary="Persist control-plane database and bind")
 async def apply_database(
+    request: Request,
     body: DatabaseSetupBody,
     server: Any = Depends(get_server),
     authorization: str | None = Header(default=None),
@@ -395,10 +396,18 @@ async def apply_database(
     if not adopt:
         assert_control_plane_database_empty(db_cfg, server.paths)
     persist_database_config(server.paths.config, db_cfg)
-    if server.database_bound:
-        rebind_control_plane(server, adopt_existing=adopt)
-    else:
-        await server.bind_control_plane()
+    from octop.api import control_lifecycle
+
+    await control_lifecycle.stop(request.app)
+    try:
+        if server.database_bound:
+            rebind_control_plane(server, adopt_existing=adopt)
+        else:
+            await server.bind_control_plane()
+    finally:
+        control_lifecycle.bind(request.app)
+        if getattr(request.app.state, "control_live", False):
+            await control_lifecycle.start(request.app)
     assert server.services is not None
     assert server.user_manager is not None
     return {

@@ -14,6 +14,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, PlainTextResponse
 from scalar_fastapi import get_scalar_api_reference
 
+from octop.api import control_lifecycle
 from octop.api.middleware.jwt_auth import install as install_jwt_auth
 from octop.api.middleware.setup_lockdown import install as install_setup_lockdown
 from octop.api.openapi_meta import API_DESCRIPTION, OPENAPI_TAGS, configure_openapi
@@ -173,17 +174,11 @@ def build_app(server: OctopServer) -> FastAPI:
         description=API_DESCRIPTION,
         openapi_url="/api/openapi.json" if enable_api_docs else None,
         openapi_tags=OPENAPI_TAGS,
+        lifespan=control_lifecycle.lifespan,
     )
     configure_openapi(app)
-    from octop.infra.remote_access.adapter import ControlAdapter
-
     app.state.octop_server = server
-    db = getattr(server.services, "db", None)
-    app.state.remote_runs = (
-        ControlAdapter(db, getattr(getattr(server, "app_runtime", None), "gateway", None))
-        if db is not None
-        else None
-    )
+    control_lifecycle.bind(app)
     _install_exception_handlers(app)
 
     if cfg and cfg.cors_origins:
