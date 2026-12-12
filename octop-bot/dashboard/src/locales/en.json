@@ -863,6 +863,21 @@
     "GIT_COMMIT_MESSAGE_INVALID": "The model did not return a usable commit message; please write one.",
     "GIT_PUSH_DETACHED": "Cannot push while HEAD is detached."
   },
+  "goalContract": {
+    "title": "API example and code walkthrough",
+    "forbidden": "Access has been withdrawn or you do not have permission to view this example.",
+    "pending": "This version is not ready. Check prototype approval, separate authorization and generation progress in the controls.",
+    "scope": "These files are isolated examples. They have not been integrated with a repository, tested against a live service, committed or released.",
+    "ownerOnly": "Only the task owner can request a walkthrough after final acceptance.",
+    "afterAcceptance": "You can request a walkthrough once final acceptance is complete.",
+    "notice": "These actions send the example and any answer you provide for review to the current model. This conversation stays in this panel and does not change the task.",
+    "ask": "Ask me a question",
+    "answer": "Your answer (optional)",
+    "explain": "Walk me through the code",
+    "followup": "Try a different scenario",
+    "changed": "The example version or acceptance status changed. Reload the example.",
+    "studyFailed": "Could not generate a walkthrough. Please try again later."
+  },
   "goalInbox": {
     "title": "Task inbox and recovery",
     "refresh": "Refresh inbox",

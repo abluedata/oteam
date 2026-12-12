@@ -863,6 +863,21 @@
     "GIT_COMMIT_MESSAGE_INVALID": "模型没有返回可用的提交信息，请手动填写。",
     "GIT_PUSH_DETACHED": "当前处于 detached HEAD，无法推送。"
   },
+  "goalContract": {
+    "title": "接口示例与代码带读",
+    "forbidden": "此示例的授权已撤销或你无权查看。",
+    "pending": "此版本的示例尚未就绪。请在控制台核对原型确认、单独授权和生成进度。",
+    "scope": "这些文件是隔离示例。尚未接入实际仓库，也未进行联调、提交或发布。",
+    "ownerOnly": "仅任务发起人可在最终验收后使用模型带读。",
+    "afterAcceptance": "最终验收完成后，你可手动发起代码带读。",
+    "notice": "点击下方按钮会将示例与回答交给当前模型。问答仅在此处显示，不改变任务。",
+    "ask": "反向提问",
+    "answer": "你的回答（选填）",
+    "explain": "请 AI 带读代码",
+    "followup": "换个场景追问",
+    "changed": "示例版本或验收状态已变化，请重新加载。",
+    "studyFailed": "暂时无法生成带读内容，请稍后重试。"
+  },
   "goalInbox": {
     "title": "任务收件箱与异常核查",
     "refresh": "刷新收件箱",

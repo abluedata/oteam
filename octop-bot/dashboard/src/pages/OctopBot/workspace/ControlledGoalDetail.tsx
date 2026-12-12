@@ -9,6 +9,7 @@ import {
   type ControlledGoal,
 } from "../../../api/modules/octopBot/controlledGoals";
 import { apiErrorMessage } from "../../../utils/apiError";
+import { GoalContract } from "./GoalContract";
 import { GoalInbox } from "./GoalInbox";
 import styles from "./ControlledGoal.module.less";
 
@@ -69,6 +70,8 @@ export function ControlledGoalDetail({
   const agentName = (id: string) =>
     overview.available_roles.find((role) => role.agent_id === id)?.name || id;
   const plan = goal?.plan;
+  const task =
+    overview.tasks.find((item) => item.group_id === groupId) ?? overview.group;
   const onControl = () =>
     navigate("/remote?target_id=" + encodeURIComponent(groupId));
 
@@ -173,6 +176,17 @@ export function ControlledGoalDetail({
               ownerId={goal.owner_id}
               onControl={onControl}
             />
+            {plan.intent.build_contract && (
+              <GoalContract
+                groupId={groupId}
+                owner={goal.owner_id === overview.current_user.id}
+                completed={
+                  task?.group_id === groupId &&
+                  task.pipeline_stage === "approved"
+                }
+                revoked={goal.revoked}
+              />
+            )}
             <h3>{t("controlledGoal.plan")}</h3>
             <p className={styles.notice}>
               <ShieldCheck size={16} />
