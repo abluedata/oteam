@@ -60,7 +60,7 @@ def _resolve_task_file_context(
     octop_home: Path | None = None,
 ) -> _TaskFileContext:
     with db.connect() as conn:
-        group = _task_row(conn, db, group_id)
+        group = _task_row(conn, db, group_id, caller_user_id)
     resolved_team = _assert_group_team_access(db, caller_user_id, group)
     if team_id and resolved_team and resolved_team != team_id:
         raise OctopError.localized(ErrorCode.FORBIDDEN)

@@ -118,11 +118,15 @@ def group_row(
     owner_only: bool = False,
 ) -> dict[str, Any]:
     row = services.repos.bot_group_repo.get(group_id, user_id)
-    if row:
+    if row and not row.get("control_scope"):
         return row
-    if not owner_only:
+    if not owner_only and row is None:
         candidate = services.repos.bot_group_repo.get_by_id(group_id)
-        if candidate and candidate.get("group_kind") == "task":
+        if (
+            candidate
+            and candidate.get("group_kind") == "task"
+            and not candidate.get("control_scope")
+        ):
             from octop.infra.bot_groups.ai_team_domain import same_team_user_ids
 
             team_id = str(candidate.get("user_group_id") or "") or None

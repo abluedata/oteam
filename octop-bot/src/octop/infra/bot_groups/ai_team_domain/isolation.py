@@ -10,6 +10,7 @@ from octop.infra.db.pool import DatabasePool
 from octop.infra.errors import ErrorCode, OctopError
 
 from .common import DEFAULT_PIPELINE_ROLES
+from .common import task_scope_visible as task_scope_visible
 from .role_engine_store import (
     PRESET_ROLE_DEFAULT_DESCS,
     RoleEngineSpec,
@@ -21,6 +22,7 @@ from .role_engine_store import (
     save_preset_role_override,
     save_scope_role_engine,
 )
+from .task_projection import add_controlled_counts
 
 _DEMO_JOB_TITLES = {
     "xiaoli": "产品负责人",
@@ -190,7 +192,7 @@ def list_demo_users(
             f"""
             WITH visible AS (
                 SELECT g.* FROM bot_groups g
-                WHERE g.group_kind = 'task' AND g.archived_at IS NULL AND {scope}
+                WHERE g.group_kind = 'task' AND g.control_scope='' AND g.archived_at IS NULL AND {scope}
             ), pending AS (
                 SELECT r.target_user_id AS user_id FROM task_human_requests r
                 JOIN visible g ON g.group_id = r.group_id WHERE r.status = 'pending'
@@ -209,7 +211,9 @@ def list_demo_users(
             """,
             tuple(scope_params),
         ).fetchall()
-    counts = {r["user_id"]: int(r["pending_count"]) for r in pending_rows}
+        counts = {r["user_id"]: int(r["pending_count"]) for r in pending_rows}
+        if caller_user_id is not None:
+            add_controlled_counts(conn, caller_user_id, scope, scope_params, counts)
     out: list[dict[str, Any]] = []
     seen: set[int] = set()
     for r in rows:
@@ -566,18 +570,6 @@ def _resolve_active_team_id(
         return team_id
     teams = list_my_teams(db, caller_user_id)
     return teams[0]["team_id"] if teams else None
-
-
-def task_scope_visible(user_id: int, row: Any) -> bool:
-    # Call only after, or in conjunction with, the enabled-team query.
-    scope = row["control_scope"]
-    if not scope:
-        return True
-    if user_id == row["creator_user_id"]:
-        return True
-    if not row["user_group_id"]:
-        return False
-    return bool(scope == "workspace" or (scope == "task" and row["approver_user_id"] == user_id))
 
 
 resolve_active_team_id = _resolve_active_team_id

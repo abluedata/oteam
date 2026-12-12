@@ -278,7 +278,7 @@ def update_task_settings(
     pipeline_roles: list[dict[str, Any]] = []
 
     with db.connect() as conn:
-        preview_row = _task_row(conn, db, group_id)
+        preview_row = _task_row(conn, db, group_id, caller_user_id)
     task_team_id = _assert_group_team_access(db, caller_user_id, preview_row)
     allowed_owners = {
         int(preview_row["user_id"]),
@@ -298,7 +298,7 @@ def update_task_settings(
         )
 
     with db.transaction() as conn:
-        g_row = _task_row(conn, db, group_id, lock=True)
+        g_row = _task_row(conn, db, group_id, caller_user_id, lock=True)
         new_name = (name or "").strip() or str(g_row["name"])
         new_project = (project_id or "").strip() or str(g_row["project_id"] or "default")
         previous_roles = _parse_pipeline_roles(g_row)
@@ -401,7 +401,7 @@ async def bind_task_code_source_async(
     from .workspace import get_task_detail
 
     with db.connect() as conn:
-        task = _task_row(conn, db, group_id)
+        task = _task_row(conn, db, group_id, caller_user_id)
         team_id = _assert_group_team_access(db, caller_user_id, task)
         stage = str(task["pipeline_stage"] or "")
         if task["archived_at"] is not None or stage in EXEC_STAGES:
@@ -425,6 +425,7 @@ async def bind_task_code_source_async(
     ts = _now()
     if not cleaned_sid:
         with db.transaction() as conn:
+            _task_row(conn, db, group_id, caller_user_id, lock=True)
             conn.execute(
                 "UPDATE bot_groups SET code_source_id = NULL, code_branch = '', code_subdirectory = '', code_context_json = NULL WHERE group_id = ?",
                 (group_id,),
@@ -449,6 +450,7 @@ async def bind_task_code_source_async(
     )
     final_branch, final_sub = str(ctx.get("branch") or ""), str(ctx.get("subdirectory") or "")
     with db.transaction() as conn:
+        _task_row(conn, db, group_id, caller_user_id, lock=True)
         conn.execute(
             "UPDATE bot_groups SET code_source_id = ?, code_branch = ?, code_subdirectory = ?, code_context_json = ? WHERE group_id = ?",
             (cleaned_sid, final_branch, final_sub, json.dumps(ctx, ensure_ascii=False), group_id),
@@ -484,9 +486,7 @@ def attach_citation_to_group(
     """Attach a same-team public conversation message (#M-xxx) as a traceable citation on a task."""
     prov = get_citation_provenance(db, caller_user_id=caller_user_id, msg_pk=msg_pk)
     with db.connect() as conn:
-        g_row = conn.execute("SELECT * FROM bot_groups WHERE group_id = ?", (group_id,)).fetchone()
-        if g_row is None:
-            raise OctopError.localized(ErrorCode.TEAM_NOT_FOUND)
+        g_row = _task_row(conn, db, group_id, caller_user_id)
         task_team = _assert_group_team_access(db, caller_user_id, g_row)
         if prov["visibility"] != "public" or (
             prov["user_group_id"] and prov["user_group_id"] != task_team
@@ -499,6 +499,7 @@ def attach_citation_to_group(
     req_id = req["req_id"] if req else None
     ts = _now()
     with db.transaction() as conn:
+        _task_row(conn, db, group_id, caller_user_id, lock=True)
         conn.execute(
             """
             INSERT INTO bot_group_citations(
@@ -556,7 +557,7 @@ def archive_task(
     """Soft-archive or unarchive an ai-team task while preserving audit history and experiences."""
     archived_at = _now() if archived else None
     with db.transaction() as conn:
-        task = _task_row(conn, db, group_id, lock=True)
+        task = _task_row(conn, db, group_id, caller_user_id, lock=True)
         _assert_group_team_access(db, caller_user_id, task)
         if caller_user_id != task["approver_user_id"]:
             raise OctopError(ErrorCode.FORBIDDEN, "仅任务验收人可归档或恢复归档任务")

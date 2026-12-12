@@ -18,7 +18,10 @@ from octop.config import resolve_server_zoneinfo
 from octop.infra.crypto.fernet import PURPOSE_SETTINGS, open_text, seal_text
 from octop.infra.db.pool import DatabasePool
 from octop.infra.db.repos.secrets import SecretRepo
+from octop.infra.db.repos.users import UserRow
 from octop.infra.errors import ErrorCode, OctopError
+from octop.infra.users.identity import User
+from octop.infra.users.permissions import user_has_permission
 from octop.infra.utils.locale import Locale
 from octop.infra.utils.paths import PathLayout
 from octop.infra.utils.ulid import new_ulid
@@ -119,22 +122,73 @@ def open_setting_secret(db: DatabasePool, stored: str) -> str:
         return cleaned
 
 
-def _task_row(conn: Any, db: DatabasePool, group_id: str, *, lock: bool = False) -> Any:
-    suffix = " FOR UPDATE" if lock and db.dialect in ("postgres", "postgresql") else ""
-    row = conn.execute(
-        "SELECT * FROM bot_groups WHERE group_id = ? AND group_kind = 'task'" + suffix,
-        (group_id,),
-    ).fetchone()
-    if row is None:
+def task_scope_visible(user_id: int, row: Any) -> bool:
+    # Call only after, or in conjunction with, the enabled-team query.
+    scope = row["control_scope"]
+    if not scope:
+        return True
+    if user_id == row["creator_user_id"]:
+        return True
+    if not row["user_group_id"]:
+        return False
+    return bool(scope == "workspace" or (scope == "task" and row["approver_user_id"] == user_id))
+
+
+def task_module_allowed(conn: Any, user_id: int) -> bool:
+    row = conn.execute("SELECT * FROM users WHERE id=? AND disabled=0", (user_id,)).fetchone()
+    if not row:
+        return False
+    u = UserRow.from_row(row)
+    return user_has_permission(
+        User(u.id, u.username, u.role, u.display_name, permissions=u.permissions), "octop_bot"
+    )
+
+
+def controlled_task_visible(conn: Any, user_id: int, row: Any) -> bool:
+    if not task_scope_visible(user_id, row) or not task_module_allowed(conn, user_id):
+        return False
+    return (
+        not row["user_group_id"]
+        or conn.execute(
+            """SELECT 1 FROM user_group_member m JOIN user_group t ON m.user_group_id=t.user_group_id
+           WHERE t.enabled=1 AND m.user_id=? AND t.user_group_id=?""",
+            (user_id, row["user_group_id"]),
+        ).fetchone()
+        is not None
+    )
+
+
+def assert_legacy_task(conn: Any, row: Any, caller_user_id: int | None = None) -> None:
+    if row is None or (
+        row["control_scope"]
+        and caller_user_id is not None
+        and not controlled_task_visible(conn, caller_user_id, row)
+    ):
         raise OctopError.localized(ErrorCode.TEAM_NOT_FOUND)
-    if lock and row["control_scope"]:
-        # All legacy task mutators take this lock before writing or re-dispatching.
+    if row["control_scope"]:
         raise OctopError(
             ErrorCode.THREAD_TURN_ACTIVE,
             "Controlled task",
             status=409,
             details={"reason": "controlled_task"},
         )
+
+
+def _task_row(
+    conn: Any,
+    db: DatabasePool,
+    group_id: str,
+    caller_user_id: int | None = None,
+    *,
+    lock: bool = False,
+) -> Any:
+    suffix = " FOR UPDATE" if lock and db.dialect in ("postgres", "postgresql") else ""
+    row = conn.execute(
+        "SELECT * FROM bot_groups WHERE group_id = ? AND group_kind = 'task'" + suffix,
+        (group_id,),
+    ).fetchone()
+    # Legacy preflights and read-only questions can dispatch engines before taking a write lock.
+    assert_legacy_task(conn, row, caller_user_id)
     return row
 
 

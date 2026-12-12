@@ -102,7 +102,7 @@ def create_deliverable_version(
     stored_verdict = "passed" if checker_verdict == "self_fixed" else checker_verdict
     next_stage = "awaiting_human" if stored_verdict == "passed" else "checking"
     with db.transaction() as conn:
-        group = _task_row(conn, db, group_id, lock=True)
+        group = _task_row(conn, db, group_id, caller_user_id, lock=True)
         if caller_user_id is not None:
             _assert_group_team_access(db, caller_user_id, group)
             if group["conflict_json"]:
@@ -220,7 +220,7 @@ async def approve_deliverable_version_async(
     confirmed_high_risk: bool = False,
 ) -> dict[str, Any]:
     with db.transaction() as conn:
-        group = _task_row(conn, db, group_id, lock=True)
+        group = _task_row(conn, db, group_id, caller_user_id, lock=True)
         _assert_approver(group, caller_user_id)
         _assert_group_team_access(db, caller_user_id, group)
         if int(group["current_version"]) != version or version < 1:
@@ -357,7 +357,7 @@ async def change_task_execution(
     expected, stage, message = transitions[action]
     counts: dict[str, int] = {}
     with db.transaction() as conn:
-        group = _task_row(conn, db, group_id, lock=True)
+        group = _task_row(conn, db, group_id, caller_user_id, lock=True)
         _assert_group_team_access(db, caller_user_id, group)
         if action != "stop":
             _assert_approver(group, caller_user_id)

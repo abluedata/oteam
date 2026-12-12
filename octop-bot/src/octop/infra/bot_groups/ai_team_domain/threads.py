@@ -9,7 +9,14 @@ from octop.infra.db.pool import DatabasePool
 from octop.infra.errors import ErrorCode, OctopError
 from octop.infra.utils.ulid import new_ulid
 
-from .common import AiTeamInputError, _clean_title, _hhmm, _now, _user_display_name
+from .common import (
+    AiTeamInputError,
+    _clean_title,
+    _hhmm,
+    _now,
+    _user_display_name,
+    controlled_task_visible,
+)
 from .events import task_event_hub
 from .isolation import (
     _assert_team_member,
@@ -424,17 +431,18 @@ def update_or_revoke_requirement(
     new_status = "revoked" if revoke else ("active" if enable else str(req["status"]))
     edited = new_title != req["title"] or statement != req["statement"]
     new_version = int(req["version"]) + int(edited)
-    if not edited and new_status == req["status"]:
-        return {
-            "req_id": req_id,
-            "title": new_title,
-            "status": new_status,
-            "version": new_version,
-            "statement": statement,
-            "alerted_groups": [],
-        }
-
     alerted_groups: list[str] = []
+    result = {
+        "req_id": req_id,
+        "title": new_title,
+        "status": new_status,
+        "version": new_version,
+        "statement": statement,
+        "alerted_groups": alerted_groups,
+    }
+    if not edited and new_status == req["status"]:
+        return result
+
     with db.transaction() as conn:
         conn.execute(
             """
@@ -445,23 +453,20 @@ def update_or_revoke_requirement(
             (new_title, statement, new_status, new_version, ts, req_id),
         )
         bound_rows = conn.execute(
-            """
-            SELECT b.group_id, g.pipeline_stage
-            FROM group_requirement_bindings b
-            JOIN bot_groups g ON g.group_id = b.group_id
-            WHERE b.req_id = ? AND g.pipeline_stage <> 'approved' AND g.archived_at IS NULL
-            """,
+            """SELECT b.group_id, g.control_scope, g.creator_user_id, g.approver_user_id, g.user_group_id
+               FROM group_requirement_bindings b JOIN bot_groups g ON g.group_id = b.group_id
+               WHERE b.req_id = ? AND g.pipeline_stage <> 'approved' AND g.archived_at IS NULL""",
             (req_id,),
         ).fetchall()
         for b_row in bound_rows:
             g_id = str(b_row["group_id"])
-            stage = str(b_row["pipeline_stage"] or "planning")
             conn.execute(
                 "UPDATE group_requirement_bindings SET stale_alerted = 1 WHERE group_id = ? AND req_id = ?",
                 (g_id, req_id),
             )
-            if stage != "approved":
+            if not b_row["control_scope"] or controlled_task_visible(conn, caller_user_id, b_row):
                 alerted_groups.append(g_id)
+            if not b_row["control_scope"]:
                 req_turn_id = f"req-alert-{req_id}-v{new_version}-{ts}"
                 conn.execute(
                     """
@@ -493,14 +498,7 @@ def update_or_revoke_requirement(
             g_id, "message_appended", {"slot": "system:req_alert", "req_id": req_id}
         )
 
-    return {
-        "req_id": req_id,
-        "title": new_title,
-        "status": new_status,
-        "version": new_version,
-        "statement": statement,
-        "alerted_groups": alerted_groups,
-    }
+    return result
 
 
 def get_citation_provenance(

@@ -29,7 +29,7 @@ async def pause_task_pipeline_async(
     """Pause an active drafting/revision pipeline and release its execution lease."""
     caller_name = _user_display_name(db, caller_user_id)
     with db.transaction() as conn:
-        group = _task_row(conn, db, group_id, lock=True)
+        group = _task_row(conn, db, group_id, caller_user_id, lock=True)
         assert_group_team_access(db, caller_user_id, group)
         if group["archived_at"] is not None:
             raise AiTeamInputError("已归档任务无法暂停")
@@ -70,7 +70,7 @@ async def resume_paused_task_async(
     """Preflight role engines, then resume a paused task pipeline."""
     caller_name = _user_display_name(db, caller_user_id)
     with db.connect() as conn:
-        snap = _task_row(conn, db, group_id)
+        snap = _task_row(conn, db, group_id, caller_user_id)
         assert_group_team_access(db, caller_user_id, snap)
         if snap["archived_at"] is not None:
             raise AiTeamInputError("已归档任务请先恢复归档")
@@ -81,7 +81,7 @@ async def resume_paused_task_async(
 
     plan = await preflight_task_group_async(db, snap, runtime=runtime)
     with db.transaction() as conn:
-        group = _task_row(conn, db, group_id, lock=True)
+        group = _task_row(conn, db, group_id, caller_user_id, lock=True)
         assert_group_team_access(db, caller_user_id, group)
         assert_group_unchanged_after_preflight(db, snap, group, plan)
         note, reviewer = latest_pipeline_input(conn, group_id)
@@ -121,7 +121,7 @@ async def retry_failed_task_async(
 ) -> dict[str, Any]:
     """Preflight role engines, then retry a failed task pipeline."""
     with db.connect() as conn:
-        snap = _task_row(conn, db, group_id)
+        snap = _task_row(conn, db, group_id, caller_user_id)
         assert_group_team_access(db, caller_user_id, snap)
         if caller_user_id not in (snap["creator_user_id"], snap["approver_user_id"]):
             raise OctopError(ErrorCode.FORBIDDEN, "仅创建人或验收人可以重试任务")
@@ -132,7 +132,7 @@ async def retry_failed_task_async(
 
     plan = await preflight_task_group_async(db, snap, runtime=runtime)
     with db.transaction() as conn:
-        group = _task_row(conn, db, group_id, lock=True)
+        group = _task_row(conn, db, group_id, caller_user_id, lock=True)
         assert_group_team_access(db, caller_user_id, group)
         assert_group_unchanged_after_preflight(db, snap, group, plan)
         note, reviewer = latest_pipeline_input(conn, group_id)

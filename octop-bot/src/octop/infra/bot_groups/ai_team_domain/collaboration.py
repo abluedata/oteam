@@ -101,7 +101,7 @@ def manage_task_collaborator(
     focus: str | None = None,
 ) -> dict[str, Any]:
     with db.transaction() as conn:
-        group = _task_row(conn, db, group_id, lock=True)
+        group = _task_row(conn, db, group_id, caller_user_id, lock=True)
         team = _assert_group_team_access(db, caller_user_id, group)
         _assert_collaboration_open(group)
         if action == "confirm":
@@ -139,7 +139,7 @@ def set_task_approver(
     approver_user_id: int,
 ) -> dict[str, Any]:
     with db.transaction() as conn:
-        group = _task_row(conn, db, group_id, lock=True)
+        group = _task_row(conn, db, group_id, caller_user_id, lock=True)
         team = _assert_group_team_access(db, caller_user_id, group)
         _assert_task_manager(group, caller_user_id)
         _assert_collaboration_open(group)
@@ -194,14 +194,14 @@ async def resolve_task_conflict_async(
     caller_user: Any | None = None,
 ) -> dict[str, Any]:
     with db.connect() as conn:
-        snap = _task_row(conn, db, group_id)
+        snap = _task_row(conn, db, group_id, caller_user_id)
         _assert_group_team_access(db, caller_user_id, snap)
         snap_conflict = _json_object(snap["conflict_json"])
         if not snap_conflict or chosen_option not in snap_conflict.get("options", []):
             raise AiTeamInputError("请选择当前意见冲突中的有效选项")
     plan = await preflight_task_group_async(db, snap, runtime=runtime)
     with db.transaction() as conn:
-        group = _task_row(conn, db, group_id, lock=True)
+        group = _task_row(conn, db, group_id, caller_user_id, lock=True)
         _assert_group_team_access(db, caller_user_id, group)
         assert_group_unchanged_after_preflight(db, snap, group, plan)
         conflict = _json_object(group["conflict_json"])
@@ -294,7 +294,7 @@ def _list_human_requests(conn: Any, scope: str, params: tuple[Any, ...]) -> list
         FROM task_human_requests r JOIN bot_groups g ON g.group_id = r.group_id
         JOIN users f ON f.id = r.from_user_id JOIN users t ON t.id = r.target_user_id
         LEFT JOIN user_group_member duties ON duties.user_group_id = g.user_group_id AND duties.user_id = t.id
-        WHERE g.group_kind = 'task' AND {scope}
+        WHERE g.group_kind = 'task' AND g.control_scope = '' AND {scope}
         ORDER BY r.created_at DESC, r.id DESC
         """,
         params,
@@ -320,7 +320,7 @@ def create_human_request(
     if not question:
         raise AiTeamInputError("请填写需同事确认的问题")
     with db.transaction() as conn:
-        group = _task_row(conn, db, group_id, lock=True)
+        group = _task_row(conn, db, group_id, caller_user_id, lock=True)
         team = _assert_group_team_access(db, caller_user_id, group)
         _assert_collaboration_open(group)
         if target_user_id not in same_team_user_ids(db, caller_user_id, team_id=team):
@@ -367,7 +367,7 @@ async def reply_human_request_async(
         if str(req_snap["status"]) != "pending":
             raise AiTeamInputError("该问题已回复")
         gid = str(req_snap["group_id"])
-        snap = _task_row(conn, db, gid)
+        snap = _task_row(conn, db, gid, caller_user_id)
         _assert_group_team_access(db, caller_user_id, snap)
         _assert_collaboration_open(snap)
         want_rerun = bool(snap["current_version"] and not snap["conflict_json"])
@@ -383,7 +383,7 @@ async def reply_human_request_async(
     lease = None
     saved_req_id = None
     with db.transaction() as conn:
-        group = _task_row(conn, db, gid, lock=True)
+        group = _task_row(conn, db, gid, caller_user_id, lock=True)
         team = _assert_group_team_access(db, caller_user_id, group)
         _assert_collaboration_open(group)
         request = conn.execute(
@@ -478,7 +478,7 @@ def manage_requirement_ref(
     action: Literal["attach", "detach"],
 ) -> dict[str, Any]:
     with db.transaction() as conn:
-        group = _task_row(conn, db, group_id, lock=True)
+        group = _task_row(conn, db, group_id, caller_user_id, lock=True)
         _assert_collaboration_open(group)
         req = _task_requirement(db, conn, group, caller_user_id, req_id)
         if action == "attach":
@@ -508,7 +508,7 @@ async def sync_task_requirement_async(
     caller_user: Any | None = None,
 ) -> dict[str, Any]:
     with db.connect() as conn:
-        snap = _task_row(conn, db, group_id)
+        snap = _task_row(conn, db, group_id, caller_user_id)
         _task_requirement(db, conn, snap, caller_user_id, req_id)
         if snap["conflict_json"]:
             raise AiTeamInputError("请先解决任务中的意见冲突")
@@ -519,7 +519,7 @@ async def sync_task_requirement_async(
             raise AiTeamInputError("任务尚未关联该项目要求")
     plan = await preflight_task_group_async(db, snap, runtime=runtime)
     with db.transaction() as conn:
-        group = _task_row(conn, db, group_id, lock=True)
+        group = _task_row(conn, db, group_id, caller_user_id, lock=True)
         req = _task_requirement(db, conn, group, caller_user_id, req_id)
         assert_group_unchanged_after_preflight(db, snap, group, plan)
         changed = conn.execute(
@@ -574,7 +574,7 @@ def update_team_member_duties(
 
 def delete_task(db: DatabasePool, *, caller_user_id: int, group_id: str) -> dict[str, Any]:
     with db.transaction() as conn:
-        group = _task_row(conn, db, group_id, lock=True)
+        group = _task_row(conn, db, group_id, caller_user_id, lock=True)
         _assert_group_team_access(db, caller_user_id, group)
         _assert_task_manager(group, caller_user_id)
         if (

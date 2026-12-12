@@ -336,7 +336,7 @@ def create_team_experience(
     team = _resolve_active_team_id(db, caller_user_id, team_id=team_id)
     with db.transaction() as conn:
         if source_group_id:
-            group = _task_row(conn, db, source_group_id)
+            group = _task_row(conn, db, source_group_id, caller_user_id)
             task_team = _assert_group_team_access(db, caller_user_id, group)
             if team_id and team_id != task_team:
                 raise OctopError.localized(ErrorCode.FORBIDDEN)

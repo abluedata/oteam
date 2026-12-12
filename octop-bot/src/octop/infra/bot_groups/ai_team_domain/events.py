@@ -17,7 +17,7 @@ from octop.infra.db.pool import DatabasePool
 from octop.infra.errors import ErrorCode, OctopError
 from octop.infra.utils.ulid import new_ulid
 
-from .common import _insert_group_message, _now
+from .common import _insert_group_message, _now, assert_legacy_task
 from .event_hub import TaskEventHub as TaskEventHub
 from .event_hub import task_event_hub as task_event_hub
 
@@ -72,11 +72,12 @@ def acquire_task_lease_in_conn(
     request_id = f"ai-team:{kind}:{new_ulid().lower()}"
     token = new_ulid()
     input_json = json.dumps({"mode": f"ai_team_{kind}", **(payload or {})}, ensure_ascii=False)
-    if db_dialect in ("postgres", "postgresql"):
-        conn.execute(
-            "SELECT group_id FROM bot_groups WHERE group_id = ? FOR UPDATE",
-            (group_id,),
-        ).fetchone()
+    suffix = " FOR UPDATE" if db_dialect in ("postgres", "postgresql") else ""
+    row = conn.execute(
+        "SELECT control_scope FROM bot_groups WHERE group_id = ?" + suffix,
+        (group_id,),
+    ).fetchone()
+    assert_legacy_task(conn, row)
     active = conn.execute(
         "SELECT 1 FROM bot_group_turns WHERE group_id = ? AND finished = 0 AND lease_until > ? LIMIT 1",
         (group_id, ts),
@@ -382,7 +383,7 @@ def recover_ai_team_turn(
         suffix = " FOR UPDATE" if db.dialect in ("postgres", "postgresql") else ""
         row = conn.execute(
             "SELECT approver_user_id, pipeline_stage FROM bot_groups "
-            "WHERE group_id = ? AND group_kind = 'task'" + suffix,
+            "WHERE group_id = ? AND group_kind = 'task' AND control_scope = ''" + suffix,
             (gid,),
         ).fetchone()
         now = _now()

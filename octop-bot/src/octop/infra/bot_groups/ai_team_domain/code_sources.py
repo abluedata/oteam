@@ -915,7 +915,7 @@ async def refresh_task_code_snapshot_async(
     with db.connect() as conn:
         row = conn.execute(
             "SELECT code_source_id, code_branch, code_subdirectory, code_context_json "
-            "FROM bot_groups WHERE group_id = ?",
+            "FROM bot_groups WHERE group_id = ? AND control_scope = ''",
             (group_id,),
         ).fetchone()
         if row is None:
@@ -1061,7 +1061,7 @@ async def refresh_task_code_snapshot_async(
         if not lease_still_valid(conn, group_id, lease):
             return updated
         conn.execute(
-            "UPDATE bot_groups SET code_context_json = ? WHERE group_id = ? AND COALESCE(code_source_id, '') = ?",
+            "UPDATE bot_groups SET code_context_json = ? WHERE group_id = ? AND control_scope = '' AND COALESCE(code_source_id, '') = ?",
             (json.dumps(updated, ensure_ascii=False), group_id, sid),
         )
     return updated

@@ -132,7 +132,7 @@ async def submit_task_feedback(
     name = _user_display_name(db, caller_user_id)
 
     with db.connect() as conn:
-        snap = _task_row(conn, db, group_id)
+        snap = _task_row(conn, db, group_id, caller_user_id)
         _, snap_conflict = _validate_feedback_state(
             conn,
             db,
@@ -150,7 +150,7 @@ async def submit_task_feedback(
     conflict = None
     lease = None
     with db.transaction() as conn:
-        group = _task_row(conn, db, group_id, lock=True)
+        group = _task_row(conn, db, group_id, caller_user_id, lock=True)
         stage, conflict = _validate_feedback_state(
             conn,
             db,
@@ -273,7 +273,7 @@ async def execute_task_question(
     )
     try:
         with db.connect() as conn:
-            group = _task_row(conn, db, gid)
+            group = _task_row(conn, db, gid, caller_user_id)
             ver_row = conn.execute(
                 "SELECT version, title, content_md, input_doc_name FROM deliverable_versions "
                 "WHERE group_id = ? AND version = ?",
@@ -493,7 +493,7 @@ async def ask_task_question_async(
 
     name = _user_display_name(db, caller_user_id)
     with db.connect() as conn:
-        group = _task_row(conn, db, group_id)
+        group = _task_row(conn, db, group_id, caller_user_id)
         task_team = assert_group_team_access(db, caller_user_id, group)
         stage = str(group["pipeline_stage"])
         current = int(group["current_version"])
@@ -527,6 +527,7 @@ async def ask_task_question_async(
 
     try:
         with db.transaction() as conn:
+            _task_row(conn, db, group_id, caller_user_id, lock=True)
             _insert_group_message(
                 conn,
                 group_id,
