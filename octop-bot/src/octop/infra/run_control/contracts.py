@@ -74,6 +74,8 @@ class Command(Target):
     pending_id: str = ""
     revision: int | None = Field(default=None, ge=1)
     seat_id: str = ""
+    # An empty list must preserve pre-review command digests on retries.
+    reviewed_appends: list[Identifier] = Field(default_factory=list, exclude_if=lambda x: not x)
 
 
 class RunVersion(Target):
@@ -136,6 +138,8 @@ class StreamVersion(RunVersion):
 
 
 class Snapshot(StreamVersion):
+    review_required: bool = False
+    review_append_ids: list[Identifier] = Field(default_factory=list)
     through_seq: int = 0
     messages: list[Message] = Field(default_factory=list)
     pending: list[Pending] = Field(default_factory=list)
@@ -155,3 +159,4 @@ class Event(StreamVersion):
     speaker_id: str = ""
     offset: int = 0
     delta: str = ""
+    reviewed_appends: list[Identifier] = Field(default_factory=list, exclude_if=lambda x: not x)

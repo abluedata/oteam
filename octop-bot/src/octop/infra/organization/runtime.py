@@ -138,7 +138,7 @@ class Organization:
             if receipt.seq <= before.through_seq:
                 return receipt, before, False
             goal = self.goals.read(actor.user_id, cmd.target_id)
-            if cmd.kind == "append" and before.status not in ("completed", "failed"):
+            if cmd.kind == "append":
                 self.control.invalidate(
                     self.principal(goal.owner_id),
                     cmd.run_id,
@@ -231,7 +231,11 @@ class Organization:
                 try:
                     await self._advance(actor, goal, rid)
                 except ControlError as exc:
-                    if exc.code not in ("blocked", "stale", "conflict", "forbidden", "unconfirmed"):
+                    if exc.code == "forbidden":
+                        # A grant can disappear after selection but before start().
+                        # Commit the fence outside the failed dispatch transaction.
+                        await asyncio.to_thread(self._recovery.checkpoint, actor, rid)
+                    elif exc.code not in ("blocked", "stale", "conflict", "unconfirmed"):
                         raise
                 if rid not in self._wake:
                     return
@@ -294,7 +298,7 @@ class Organization:
 
     async def _advance(self, actor: Principal, goal: Goal, rid: str) -> None:
         while not self._closing:
-            snap = await asyncio.to_thread(self.control.snapshot, actor, rid)
+            snap = await asyncio.to_thread(self._recovery.checkpoint, actor, rid)
             if self._closing or snap.status != "accepted":
                 return
             if snap.steps:
