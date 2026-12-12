@@ -42,6 +42,8 @@ from octop.infra.remote_access.views import (
 type Receive = Callable[[], Awaitable[str]]
 type Send = Callable[[str], Awaitable[None]]
 MAX_FRAME_BYTES = 1024 * 1024
+MAX_BACKLOG = 128
+EVENT_BATCH = 8
 SESSION_SECONDS = 900
 _LOOPBACK = {"127.0.0.1", "::1", "::ffff:127.0.0.1"}
 _failures: dict[str, deque[float]] = {}
@@ -245,15 +247,21 @@ class PhoneChannel:
             events = await self.runs.events(
                 self.uid, op.target_type, op.target_id, op.run_id, op.after_seq, op.epoch
             )
-            for event in events[:8]:
-                if event["epoch"] != op.epoch or event["seq"] != op.after_seq + 1:
-                    raise OctopError(
-                        ErrorCode.FORBIDDEN,
-                        "snapshot_required",
-                        status=409,
-                        details={"reason": "snapshot_required"},
-                    )
+            # The durable journal is the queue. Never buffer a growing backlog in the socket.
+            batch = events[:EVENT_BATCH]
+            if len(events) > MAX_BACKLOG or any(
+                event["epoch"] != op.epoch or event["seq"] != op.after_seq + index
+                for index, event in enumerate(batch, start=1)
+            ):
+                raise OctopError(
+                    ErrorCode.FORBIDDEN,
+                    "snapshot_required",
+                    status=409,
+                    details={"reason": "snapshot_required"},
+                )
+            for event in batch:
                 await self.check()
+                await self.verify(op)
                 await _send(
                     self.send,
                     {

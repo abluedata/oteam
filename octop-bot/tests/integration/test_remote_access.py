@@ -413,3 +413,39 @@ async def test_phone_projections_protect_executor_claims_and_wrong_target_result
         runs.snapshot = other
         await ws.send_json({**REQUEST, "type": "snapshot"})
         assert (await ws.receive_json())["code"] == "forbidden"
+
+
+async def test_lagging_phone_gets_a_snapshot_boundary_while_live_phone_keeps_receiving(remote):
+    c, _, runs, auth, _ = remote
+    credentials = []
+    for _ in range(2):
+        key = ec.generate_private_key(ec.SECP256R1())
+        grant = await claim(c, key, (await invite(c, auth))["code"])
+        await approve(c, auth, grant)
+        credentials.append((key, grant["device_id"]))
+    runs.frames.extend(
+        {
+            **RUN,
+            "stream_id": "S1",
+            "status": "waiting",
+            "generation": 7,
+            "requirements_version": 2,
+            "epoch": 1,
+            "seq": seq,
+            "kind": "delta",
+            "delta": "中",
+        }
+        for seq in range(1, 201)
+    )
+    async with ws_for(c) as lagging, ws_for(c) as live:
+        for channel, identity in zip((lagging, live), credentials, strict=True):
+            await login(channel, *identity)
+            assert (await channel.receive_json())["type"] == "ready"
+        await lagging.send_json({**REQUEST, "type": "subscribe", "epoch": 1, "after_seq": 0})
+        await live.send_json({**REQUEST, "type": "subscribe", "epoch": 1, "after_seq": 199})
+        assert (await live.receive_json(timeout=2))["event"]["seq"] == 200
+        assert (await lagging.receive_json(timeout=2)).get("code") == "snapshot_required"
+        await lagging.send_json({**REQUEST, "type": "snapshot"})
+        assert (await lagging.receive_json())["snapshot"]["through_seq"] == 200
+        await lagging.send_json({**REQUEST, "type": "command", "command": COMMAND})
+        assert (await lagging.receive_json())["receipt"]["command_id"] == "C7"

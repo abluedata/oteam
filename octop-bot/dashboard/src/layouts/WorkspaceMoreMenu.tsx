@@ -1,5 +1,5 @@
 import { useId, useRef, useState } from "react";
-import { Ellipsis, SlidersHorizontal } from "lucide-react";
+import { Ellipsis, SlidersHorizontal, Smartphone } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import type { NavSection } from "./sidebarNav";
 import WorkspaceMenuSurface from "./WorkspaceMenuSurface";
@@ -89,6 +89,23 @@ export default function WorkspaceMoreMenu({
             </div>
           ))}
           <div className={styles.group}>
+            {sections.some(({ items }) =>
+              items.some(({ key }) => key === "team-tasks" || key === "chat"),
+            ) && (
+              <button
+                type="button"
+                role="menuitem"
+                data-nav-key="remote"
+                aria-current={selectedKey === "remote" ? "page" : undefined}
+                onClick={() => {
+                  setOpen(false);
+                  onNavigate("/remote");
+                }}
+              >
+                <Smartphone size={15} />
+                {t("remote.title")}
+              </button>
+            )}
             <button
               type="button"
               role="menuitem"

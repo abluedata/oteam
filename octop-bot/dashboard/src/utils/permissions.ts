@@ -384,6 +384,8 @@ export function pathPermissionKeys(rawPathname: string): PermissionKeys | null {
   ) {
     return PERM.octopBotShared;
   }
+  if (pathname === "/remote" || pathname === "/remote/replay")
+    return PERM.octopBotGroups;
   if (
     pathname === "/team-tasks" ||
     pathname.startsWith("/team-tasks/") ||
