@@ -323,17 +323,14 @@ def list_available_roles(
         granted_agent_ids: set[str] = set()
         if group_ids:
             g_ph = ",".join("?" for _ in group_ids)
-            try:
-                g_rows = conn.execute(
-                    f"""
-                    SELECT resource_id FROM resource_group_grant
-                    WHERE resource_type IN ('expert', 'agent') AND user_group_id IN ({g_ph})
-                    """,
-                    tuple(group_ids),
-                ).fetchall()
-                granted_agent_ids = {str(r["resource_id"]) for r in g_rows}
-            except Exception:
-                granted_agent_ids = set()
+            g_rows = conn.execute(
+                f"""
+                SELECT resource_key FROM resource_group_grant
+                WHERE resource_type IN ('expert', 'agent') AND user_group_id IN ({g_ph})
+                """,
+                tuple(group_ids),
+            ).fetchall()
+            granted_agent_ids = {str(r["resource_key"]) for r in g_rows}
 
         rows = conn.execute(
             """
@@ -580,7 +577,7 @@ def task_scope_visible(user_id: int, row: Any) -> bool:
         return True
     if not row["user_group_id"]:
         return False
-    return scope == "workspace" or (scope == "task" and row["approver_user_id"] == user_id)
+    return bool(scope == "workspace" or (scope == "task" and row["approver_user_id"] == user_id))
 
 
 resolve_active_team_id = _resolve_active_team_id
