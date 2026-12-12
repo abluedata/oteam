@@ -279,7 +279,7 @@ async def get_workspace_file(
         content=data,
         media_type=media_type,
         headers={
-            "Content-Disposition": content_disposition(disposition, name),
+            "Content-Disposition": content_disposition(name, disposition=disposition),
             "X-File-Size": str(size),
             "X-File-Mtime": str(modified_ms),
             "Cache-Control": "no-store",
