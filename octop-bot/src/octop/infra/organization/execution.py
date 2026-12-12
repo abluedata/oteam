@@ -5,7 +5,6 @@ from __future__ import annotations
 import hashlib
 import json
 import threading
-import time
 from collections.abc import Callable
 from typing import Any, Protocol
 
@@ -13,12 +12,12 @@ from octop.infra.bot_groups.ai_team_domain.isolation import resolve_pipeline_rol
 from octop.infra.bot_groups.ai_team_domain.llm import call_llm_chat_async
 from octop.infra.bot_groups.ai_team_domain.pipeline_launch import preflight_roles_plan_async
 from octop.infra.db.pool import DatabasePool
-from octop.infra.run_control import ControlError, Snapshot
+from octop.infra.run_control import ControlError, Event, Snapshot
 
 from .goals import Goal
-from .policy import Authorization, can_act
+from .policy import resource_refs, rules_for
 from .prototype import PROMPT
-from .routing import Node
+from .routing import Node, split_materials
 
 
 class Cancellation(threading.Event):
@@ -80,61 +79,78 @@ def draft(snap: Snapshot, *, include_review: bool = False) -> str:
     return next((m.text for m in reversed(snap.messages) if m.message_id in eligible), "")
 
 
+def consultations(conn: Any, dialect: str, snap: Snapshot, *, limit: int = 32) -> list[Event]:
+    # Receipts contain no model output. Join only actual replies, not all user messages.
+    seq = (
+        "(c.receipt_json::jsonb ->> 'seq')::bigint"
+        if dialect == "postgresql"
+        else "json_extract(c.receipt_json,'$.seq')"
+    )
+    kind = (
+        "c.receipt_json::jsonb ->> 'kind'"
+        if dialect == "postgresql"
+        else "json_extract(c.receipt_json,'$.kind')"
+    )
+    rows = conn.execute(
+        f"""SELECT e.event_json FROM control_commands c
+             JOIN control_events e ON e.run_id=c.run_id AND e.seq={seq}
+             WHERE c.run_id=? AND {kind}='reply' AND e.epoch=? AND e.seq<=?
+             ORDER BY e.seq DESC LIMIT ?""",
+        (snap.run_id, snap.epoch, snap.through_seq, limit),
+    ).fetchall()
+    return [Event.model_validate_json(row["event_json"]) for row in reversed(rows)]
+
+
 def context(db: DatabasePool, goal: Goal, snap: Snapshot, node: Node) -> str:
-    with db.connect() as c:
+    if goal.revoked:
+        raise ControlError("forbidden")
+    if goal.plan.missing_tools:
+        raise ControlError("missing_tool")
+    prior = finished(snap)
+    with db.transaction() as c:
         row = c.execute(
             "SELECT goal, memory FROM bot_groups WHERE group_id=?", (goal.group_id,)
         ).fetchone()
         info = json.loads(row["goal"])
         materials = str(row["memory"])
-        rules = c.execute(
-            """SELECT req_id,version,statement FROM project_requirements
-                     WHERE project_id=? AND status='active' AND
-                     (user_group_id=? OR (user_group_id IS NULL AND confirmed_by=?))
-                     ORDER BY req_id""",
-            (goal.project_id, goal.team_id, goal.owner_id if not goal.team_id else -1),
-        ).fetchall()
-        sources = c.execute(
-            """SELECT b.source_id,b.revoked_at,b.allowed_action,s.user_group_id,s.name,
-                            s.created_by,s.updated_at FROM organization_resources b
-                            LEFT JOIN ai_team_code_sources s ON s.source_id=b.source_id
-                            WHERE b.group_id=? ORDER BY b.source_id""",
-            (goal.group_id,),
-        ).fetchall()
-    refs = []
-    chain = Authorization(
-        resources=frozenset(goal.plan.intent.source_ids), actions=frozenset({"read"})
-    )
-    for source in sources:
-        key = source["source_id"]
-        resource = Authorization(
-            resources=frozenset([key]),
-            actions=frozenset([source["allowed_action"]]),
-            revoked=source["revoked_at"] is not None,
-        )
-        if (
-            not source["name"]
-            or source["user_group_id"] != goal.team_id
-            or (not goal.team_id and source["created_by"] != goal.owner_id)
-            or not can_act("read", key, [chain, resource], int(time.time()))
-        ):
-            raise ControlError("forbidden")
-        # Metadata only. No credentials, local paths, or repository contents enter model requests.
-        refs.append({"source_id": key, "name": source["name"], "updated_at": source["updated_at"]})
-    if goal.plan.strategy == "partition" and node.action == "draft":
-        mid = len(materials) // 2
-        materials = materials[:mid] if node.node_id == "draft-0" else materials[mid:]
-    prior = finished(snap)
+        rules = rules_for(c, goal, snap)
+        rules.ensure_current()
+        replies = consultations(c, db.dialect, snap)
+        if not prior:
+            rules.bind(c, goal.group_id)
+        refs = resource_refs(c, goal)
+    scope = ""
+    if goal.plan.strategy == "partition":
+        if node.node_id in {"draft-0", "draft-1"}:
+            index = int(node.node_id[-1])
+            if goal.plan.estimate > goal.plan.context_limit:
+                try:
+                    materials = split_materials(materials)[index]
+                except ValueError as exc:
+                    raise ControlError("context_budget") from exc
+            if goal.plan.intent.independent_deliverables:
+                scope = goal.plan.intent.independent_deliverables[index]
+            # Historical plans lack a synthesis node. Preserve their sequential handoff.
+            if "synthesis" in goal.plan.reasons:
+                prior = {k: v for k, v in prior.items() if k == "prototype-draft"}
+        elif node.node_id in {"synthesis", "review"}:
+            materials = ""
+            prior = {
+                k: v
+                for k, v in prior.items()
+                if k in ({"draft-0", "draft-1"} if node.node_id == "synthesis" else {"synthesis"})
+            }
     values: dict[str, Any] = {
         "goal": goal.plan.intent.goal,
+        "assigned_deliverable": scope,
         "criteria": info["criteria"],
         "materials": materials,
-        "rules": [dict(r) for r in rules],
+        "rules": [r.model_dump() for r in rules.rules],
         "sources": refs,
         "confirmed": [p.summary for p in snap.confirmations if p.kind in ("decision", "prototype")],
         "changes": [a.text for a in snap.appends],
         "previous": [m.text for m in snap.messages if m.message_id in prior.values()],
-        "consultation": [m.text for m in snap.messages if m.speaker_id.startswith("user:")],
+        "consultation": [e.delta for e in replies],
     }
     text = json.dumps(values, ensure_ascii=False)
     if len(text.encode()) > 2 * goal.plan.context_limit:
@@ -177,6 +193,12 @@ class DraftExecutor:
         }[node.action]
         if node.action == "prototype_draft" and goal.plan.intent.build_contract:
             instruction = PROMPT
+        if node.node_id == "synthesis":
+            instruction = (
+                "按已确认的范围合并两份独立成果，核对差异并输出完整交付草稿，标明无法核实之处。"
+            )
+        elif goal.plan.strategy == "partition" and node.node_id.startswith("draft-"):
+            instruction = "只处理分配的材料或 assigned_deliverable 指定的成果，保留依据和不确定项，供后续合并。"
         system = "\n".join(
             [
                 str(roles[0].get("system_prompt") or ""),

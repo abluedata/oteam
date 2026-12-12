@@ -1,0 +1,342 @@
+"""Router projections share the real scheduler and persisted run journal."""
+
+import json
+import time
+from uuid import uuid4
+
+import pytest
+
+from octop.infra.bot_groups import ai_team_domain as team
+from octop.infra.bot_groups.ai_team_domain.threads import (
+    promote_my_ai_rule,
+    update_or_revoke_requirement,
+)
+from octop.infra.db.migrate import run_migrations
+from octop.infra.db.pool import SqlitePool
+from octop.infra.organization.coordination import Coordination, RouterInbox
+from octop.infra.organization.goals import NewGoal
+from octop.infra.organization.routing import Intent
+from octop.infra.organization.runtime import Organization
+from octop.infra.run_control import Command, ControlError
+
+
+@pytest.fixture
+def db(tmp_path):
+    pool = SqlitePool(tmp_path / "coordination.db")
+    try:
+        run_migrations(pool)
+        team.ensure_demo_seeded(pool)
+        with pool.transaction() as c:
+            c.execute("UPDATE users SET permissions=?", ('["octop_bot"]',))
+        yield pool
+    finally:
+        pool.close()
+
+
+class Writer:
+    def __init__(self):
+        self.calls = []
+
+    async def __call__(self, goal, node, prompt, write, cancel):
+        self.calls.append(json.loads(prompt))
+        return f"草稿 {node.node_id}"
+
+
+async def start(org, *, decider_id=1, materials="", project_id="default", **intent):
+    initial = await org.create(
+        1,
+        NewGoal(
+            command_id=str(uuid4()),
+            intent=Intent(goal="核查", **intent),
+            materials=materials,
+            project_id=project_id,
+            decider_id=decider_id,
+        ),
+    )
+    return await org.drain(org.principal(1), initial.run_id)
+
+
+def cmd(snap, kind, text=""):
+    extra = {}
+    if kind in ("confirm_decision", "confirm_prototype", "accept_delivery"):
+        p = snap.pending[0]
+        extra.update(pending_id=p.pending_id, revision=p.revision, seat_id=p.seat_id)
+    return Command(
+        command_id=str(uuid4()),
+        kind=kind,
+        run_id=snap.run_id,
+        target_id=snap.target_id,
+        target_type="team_task",
+        generation=snap.generation,
+        text=text,
+        requirements_version=snap.requirements_version,
+        **extra,
+    )
+
+
+async def apply(org, snap, kind, text="", user=1):
+    await org.submit(org.principal(user), cmd(snap, kind, text))
+    return await org.drain(org.principal(1), snap.run_id)
+
+
+async def test_distinct_routers_consultation_and_approval_cycle(db):
+    writer = Writer()
+    org = Organization(db, executor=writer)
+    inbox = Coordination(db)
+    snap = await start(org, decider_id=2, decision="只在初审前撤回", independent_review=True)
+    gid = snap.target_id
+    entry = inbox.inbox(2, kind="personal", group_id=gid)
+    assert isinstance(entry, RouterInbox)
+    (assigned,) = entry.items
+    assert assigned.can_act and assigned.assignee_id == 2 and assigned.router_id == "personal:2"
+    assert assigned.pending_id == snap.pending[0].pending_id and assigned.event == "decision"
+    assert {i.kind for i in inbox.inbox(3).items} == {"organization"}
+    assert not inbox.inbox(4).items and not inbox.inbox(2, workspace_id="other").items
+    assert not any(i.can_act for i in inbox.inbox(1).items)
+    agents = inbox.inbox(1, kind="agent").items
+    assert {i.agent_id for i in agents} == {"ai-checker", "ai-executor"}
+    assert all(i.event == "blocked" and i.node_id for i in agents)
+    snap = await apply(org, snap, "reply", "建议允许代批")
+    assert not writer.calls
+    assert {i.event for i in inbox.inbox(2, kind="personal").items} == {"decision", "consultation"}
+    assert "建议允许代批" not in inbox.inbox(3).model_dump_json()
+    assert "只在初审前撤回" not in inbox.inbox(3).model_dump_json()
+    snap = await apply(org, snap, "confirm_decision", user=2)
+    assert writer.calls[0]["confirmed"] == ["只在初审前撤回"]
+    assert writer.calls[0]["consultation"] == ["建议允许代批"]
+    assert {i.event for i in Coordination(db).inbox(2, kind="personal").items} >= {
+        "approved",
+        "delivery",
+    }
+    assert all(i.event == "completed" for i in inbox.inbox(1, kind="agent").items)
+    snap = await apply(org, snap, "append", "增加禁用场景")
+    entries = inbox.inbox(2, kind="personal").items
+    assert "rerouted" in {i.event for i in entries}
+    assert len({i.entry_id for i in entries}) == len(entries)
+    assert sum(i.can_act for i in entries) == 1 and snap.pending[0].revision > 1
+    with db.transaction() as c:
+        c.execute("DELETE FROM user_group_member WHERE user_id=2")
+    assert not inbox.inbox(2).items
+    assert "revoked" in {i.event for i in inbox.inbox(1).items}
+    with pytest.raises(ControlError):
+        await apply(org, snap, "confirm_decision", user=2)
+
+
+async def test_private_expiry_halt_and_revocation(db):
+    org = Organization(db, executor=Writer())
+    snap = await start(org, visibility="private", decision="机密")
+    inbox = Coordination(db)
+    assert not inbox.inbox(2).items and not inbox.inbox(1, kind="organization").items
+    org.control.request(
+        org.principal(1),
+        snap.run_id,
+        kind="decision",
+        summary="更新",
+        pending_id=snap.pending[0].pending_id,
+        assignee_id=1,
+        expires_at=int(time.time()) - 1,
+    )
+    (expired,) = inbox.inbox(1, kind="personal").items
+    assert expired.event == "expired" and not expired.can_act
+    snap = await apply(org, snap, "stop")
+    assert not any(i.can_act for i in inbox.inbox(1).items)
+    await org.revoke(1, snap.target_id)
+    assert {i.event for i in inbox.inbox(1).items} == {"revoked"}
+    assert "更新" not in inbox.inbox(1).model_dump_json()
+
+
+async def test_bound_version_changes_hold_approval_and_preserve_citations(db):
+    writer = Writer()
+    org = Organization(db, executor=writer)
+    s = await start(org, project_id="customer-a")
+    rule = writer.calls[0]["rules"][0]
+    key = "R-POINTS-IDEMPOTENCY"
+    assert rule["req_id"] == key and rule["confirmed_by"] == 2 and rule["source_msg_pk"] > 0
+    assert "客户 A 确认" not in json.dumps(writer.calls, ensure_ascii=False)
+    result = update_or_revoke_requirement(
+        db, caller_user_id=2, req_id=key, new_statement="必须提供幂等记录"
+    )
+    assert s.target_id in result["alerted_groups"]
+    inbox = Coordination(db)
+    for user in [1, 2, 3]:
+        assert any(i.event == "rule_changed" and key in i.rule_ids for i in inbox.inbox(user).items)
+    assert not any(i.can_act for i in inbox.inbox(1).items)
+    approval = cmd(s, "accept_delivery")
+    with pytest.raises(ControlError, match="stale"):
+        await org.submit(org.principal(1), approval)
+    assert org.control.lookup(org.principal(1), approval.command_id) is None
+    s = await apply(org, s, "append", "依据新规则重做")
+    assert writer.calls[-1]["rules"][0]["version"] == 2
+    assert all(i.event != "rule_changed" for i in inbox.inbox(1).items)
+    s = await apply(org, s, "reply", "草稿 draft-0")
+    s = await apply(org, s, "accept_delivery")
+    assert s.status == "completed"
+    with db.connect() as c:
+        version = c.execute(
+            "SELECT citations_json,author_agent_id FROM deliverable_versions WHERE group_id=?",
+            (s.target_id,),
+        ).fetchone()
+    assert version["author_agent_id"] == "ai-executor"
+    (citation,) = json.loads(version["citations_json"])
+    assert (
+        citation["requirement_id"] == key
+        and citation["version"] == 2
+        and citation["owner_user_id"] == 2
+    )
+
+
+@pytest.mark.parametrize("mode", ["private", "ai", "cross_team"])
+async def test_private_assistant_or_foreign_thread_cannot_be_authoritative(db, mode):
+    with db.transaction() as c:
+        if mode == "private":
+            c.execute("UPDATE threads SET visibility='private'")
+        elif mode == "ai":
+            c.execute("UPDATE thread_messages SET role='assistant'")
+        else:
+            c.execute("UPDATE threads SET user_group_id=NULL")
+    writer = Writer()
+    s = await start(Organization(db, executor=writer), project_id="customer-a")
+    assert writer.calls[0]["rules"] == [] and s.pending[0].kind == "delivery"
+
+
+async def test_conflicting_rules_require_selection_and_separate_decider_approval(db):
+    writer = Writer()
+    org = Organization(db, executor=writer)
+    rule = promote_my_ai_rule(
+        db,
+        caller_user_id=2,
+        project_id="customer-a",
+        title="积分兑换必须防止重复扣减",
+        statement="按订单号去重",
+    )
+    s = await start(org, project_id="customer-a", decider_id=2)
+    assert not writer.calls and s.pending[0].kind == "decision"
+    assert "按订单号去重" in s.pending[0].summary and "相同请求" in s.pending[0].summary
+    assert any(i.event == "rule_conflict" for i in Coordination(db).inbox(1).items)
+    choice = f"采用规则 {rule['req_id']} v1"
+    s = await apply(org, s, "reply", choice, user=2)
+    with pytest.raises(ControlError):
+        await apply(org, s, "confirm_decision", user=2)
+    s = await apply(org, s, "append", choice)
+    assert "按订单号去重" in s.pending[0].summary and "相同请求" not in s.pending[0].summary
+    with pytest.raises(ControlError):
+        await apply(org, s, "confirm_decision")
+    s = await apply(org, s, "confirm_decision", user=2)
+    assert s.pending[0].kind == "delivery" and len(writer.calls) == 1
+    (selected,) = writer.calls[0]["rules"]
+    assert selected["statement"] == "按订单号去重"
+    assert any(i.event == "approved" for i in Coordination(db).inbox(2).items)
+
+
+async def test_bounded_independent_drafts_and_synthesis(db):
+    writer = Writer()
+    org = Organization(db, executor=writer)
+    a, b = "# 甲\n" + "甲" * 13000 + "\n", "# 乙\n" + "乙" * 14500
+    s = await start(org, materials=a + b, allow_delegate=True, independent_inputs=True)
+    first, second, summary = writer.calls
+    assert first["materials"] == a and second["materials"] == b and not second["previous"]
+    assert summary["materials"] == "" and summary["previous"] == ["草稿 draft-0", "草稿 draft-1"]
+    assert "草稿 synthesis" in s.pending[0].summary
+
+
+@pytest.mark.parametrize(
+    ("intent", "materials", "reason"),
+    [
+        ({"required_tools": ["publish"]}, "", "missing_tool"),
+        ({"independent_inputs": True, "allow_delegate": True}, "不可拆分" * 6000, "context_budget"),
+    ],
+)
+async def test_missing_tools_and_unsafe_boundaries_do_not_invoke_model(
+    db, intent, materials, reason
+):
+    writer = Writer()
+    org = Organization(db, executor=writer)
+    s = await start(org, materials=materials, **intent)
+    assert not writer.calls and s.status == "failed"
+    assert any(step.evidence == reason for step in s.steps)
+
+
+async def test_withdrawn_rule_origin_redacts_stale_candidate_and_blocks_receipt(db):
+    promote_my_ai_rule(
+        db,
+        caller_user_id=2,
+        project_id="customer-a",
+        title="积分兑换必须防止重复扣减",
+        statement="按订单号去重",
+    )
+    writer = Writer()
+    org = Organization(db, executor=writer)
+    s = await start(org, project_id="customer-a")
+    s = await apply(org, s, "append", "采用规则 R-POINTS-IDEMPOTENCY v1")
+    assert "相同请求" in s.pending[0].summary
+    with db.transaction() as c:
+        c.execute("UPDATE threads SET visibility='private'")
+    inbox = Coordination(db).inbox(1)
+    assert "相同请求" not in inbox.model_dump_json()
+    assert any(i.event == "rule_changed" and not i.can_act for i in inbox.items)
+    with pytest.raises(ControlError, match="stale"):
+        await apply(org, s, "confirm_decision")
+    assert not writer.calls
+    s = await apply(org, s, "append", "使用有效规则")
+    assert s.pending[0].kind == "delivery" and len(writer.calls) == 1
+
+
+async def test_source_removed_after_generation_prevents_acceptance_but_not_stop(db):
+    from octop.infra.bot_groups.ai_team_domain.code_sources import create_code_source
+
+    source = create_code_source(
+        db, 1, name="团队项目", location="https://example.org/team/example.git"
+    )
+    writer = Writer()
+    org = Organization(db, executor=writer)
+    s = await start(org, source_ids=[source["source_id"]])
+    assert writer.calls[0]["sources"][0]["name"] == "团队项目"
+    assert "example.org" not in json.dumps(writer.calls)
+    with db.transaction() as c:
+        c.execute("UPDATE organization_resources SET revoked_at=1 WHERE group_id=?", (s.target_id,))
+    assert {i.event for i in Coordination(db).inbox(1).items} == {"revoked"}
+    with pytest.raises(ControlError, match="forbidden"):
+        await apply(org, s, "accept_delivery")
+    assert (await apply(org, s, "stop")).status == "stopped"
+
+
+async def test_explicit_candidate_uses_one_approval_for_same_decision(db):
+    promote_my_ai_rule(
+        db,
+        caller_user_id=2,
+        project_id="customer-a",
+        title="积分兑换必须防止重复扣减",
+        statement="按订单号去重",
+    )
+    writer = Writer()
+    org = Organization(db, executor=writer)
+    s = await start(org, project_id="customer-a", decision="按订单号去重")
+    assert s.pending[0].kind == "decision" and "按订单号去重" in s.pending[0].summary
+    s = await apply(org, s, "confirm_decision")
+    assert s.pending[0].kind == "delivery" and len(s.confirmations) == 1
+    assert len(writer.calls) == 1 and writer.calls[0]["rules"][0]["statement"] == "按订单号去重"
+
+
+async def test_rule_update_during_generation_holds_automatic_handoff(db):
+    class ConcurrentWriter(Writer):
+        async def __call__(self, goal, node, prompt, write, cancel):
+            if not self.calls:
+                update_or_revoke_requirement(
+                    db, caller_user_id=2, req_id="R-POINTS-IDEMPOTENCY", revoke=True
+                )
+            return await super().__call__(goal, node, prompt, write, cancel)
+
+    writer = ConcurrentWriter()
+    org = Organization(db, executor=writer)
+    s = await start(org, project_id="customer-a", independent_review=True)
+    assert (
+        len(writer.calls) == 1
+        and s.pending[0].kind == "decision"
+        and "变更" in s.pending[0].summary
+    )
+    assert not any(i.can_act for i in Coordination(db).inbox(1).items)
+    with pytest.raises(ControlError, match="stale"):
+        await apply(org, s, "confirm_decision")
+    s = await apply(org, s, "append", "撤销后重做")
+    assert len(writer.calls) == 3 and not writer.calls[-1]["rules"]
+    assert s.pending[0].kind == "delivery"

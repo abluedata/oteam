@@ -13,7 +13,7 @@ from octop.infra.db.pool import DatabasePool
 from octop.infra.run_control import Command, ControlError, Principal, Receipt, RunControl, Snapshot
 from octop.infra.utils.ulid import new_ulid
 
-from .decisions import project, publish, record
+from .decisions import hold_for_rules, project, publish, record
 from .execution import Cancellation, DraftExecutor, Executor, context, digest, draft, finished
 from .goals import Goal, Goals, NewGoal
 from .prototype import generate, parse
@@ -308,6 +308,8 @@ class Organization:
                         self._finish, actor, goal, snap, last.evidence or "execution_failed"
                     )
                     return
+            if await asyncio.to_thread(hold_for_rules, self.db, self.control, actor, goal, snap):
+                return
             done = finished(snap)
             approved = {p.pending_id for p in snap.confirmations}
             node = next(
