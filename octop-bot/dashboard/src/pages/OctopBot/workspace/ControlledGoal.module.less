@@ -208,3 +208,48 @@
     }
   }
 }
+.inbox {
+  font-size: 13px;
+  border-block: 1px solid var(--border-default);
+  padding: 12px 0;
+  summary {
+    font-size: 14px;
+    font-weight: 600;
+    cursor: pointer;
+    svg {
+      margin: 0 6px;
+      vertical-align: middle;
+      color: var(--accent-blue);
+    }
+  }
+  > .actions {
+    margin-top: 12px;
+  }
+  h4 {
+    margin: 14px 0 0;
+    color: var(--text-secondary);
+  }
+  article {
+    padding: 10px 0;
+    border-bottom: 1px solid var(--border-subtle);
+  }
+  article span,
+  small {
+    color: var(--text-muted);
+    font-size: 12px;
+  }
+  p {
+    line-height: 1.5;
+    white-space: pre-wrap;
+    margin: 5px 0;
+  }
+}
+.checkRun {
+  background: var(--bg-surface-2);
+  border-radius: 8px;
+  margin-top: 10px;
+  padding: 10px;
+  .form {
+    max-height: none;
+  }
+}

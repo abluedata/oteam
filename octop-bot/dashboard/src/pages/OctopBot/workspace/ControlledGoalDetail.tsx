@@ -9,6 +9,7 @@ import {
   type ControlledGoal,
 } from "../../../api/modules/octopBot/controlledGoals";
 import { apiErrorMessage } from "../../../utils/apiError";
+import { GoalInbox } from "./GoalInbox";
 import styles from "./ControlledGoal.module.less";
 
 export function ControlledGoalDetail({
@@ -68,6 +69,8 @@ export function ControlledGoalDetail({
   const agentName = (id: string) =>
     overview.available_roles.find((role) => role.agent_id === id)?.name || id;
   const plan = goal?.plan;
+  const onControl = () =>
+    navigate("/remote?target_id=" + encodeURIComponent(groupId));
 
   return (
     <section className={styles.detail}>
@@ -102,9 +105,7 @@ export function ControlledGoalDetail({
               <Button
                 type="primary"
                 icon={<ArrowUpRight size={16} />}
-                onClick={() =>
-                  navigate("/remote?target_id=" + encodeURIComponent(groupId))
-                }
+                onClick={onControl}
               >
                 {t("controlledGoal.control")}
               </Button>
@@ -164,6 +165,14 @@ export function ControlledGoalDetail({
                 </div>
               )}
             </dl>
+            <GoalInbox
+              key={String(goal.revoked)}
+              groupId={groupId}
+              workspaceId={goal.workspace_id}
+              userId={overview.current_user.id}
+              ownerId={goal.owner_id}
+              onControl={onControl}
+            />
             <h3>{t("controlledGoal.plan")}</h3>
             <p className={styles.notice}>
               <ShieldCheck size={16} />
