@@ -2487,30 +2487,28 @@ def _apply_sqlite_migration(db: DatabasePool, version: int, path: Path) -> None:
         with db.connect() as conn:
             conn.execute("UPDATE _schema_version SET version = ?", (version,))
         return
-    if version == 28:
-        _ensure_ai_team_fusion_schema(db)
+    repair = {
+        28: _ensure_ai_team_fusion_schema,
+        29: _ensure_ai_team_isolation_schema,
+        31: _ensure_ai_team_collab_org_schema,
+        32: _ensure_bot_group_calls_schema,
+        33: _ensure_ai_team_code_sources_schema,
+    }.get(version)
+    if repair is not None:
+        repair(db)
         with db.connect() as conn:
             conn.execute("UPDATE _schema_version SET version = ?", (version,))
         return
-    if version == 29:
-        _ensure_ai_team_isolation_schema(db)
-        with db.connect() as conn:
-            conn.execute("UPDATE _schema_version SET version = ?", (version,))
-        return
-    if version == 31:
-        _ensure_ai_team_collab_org_schema(db)
-        with db.connect() as conn:
-            conn.execute("UPDATE _schema_version SET version = ?", (version,))
-        return
-    if version == 32:
-        _ensure_bot_group_calls_schema(db)
-        with db.connect() as conn:
-            conn.execute("UPDATE _schema_version SET version = ?", (version,))
-        return
-    if version == 33:
-        _ensure_ai_team_code_sources_schema(db)
-        with db.connect() as conn:
-            conn.execute("UPDATE _schema_version SET version = ?", (version,))
+    if version == 34:
+        # A repaired database may already contain the v34 group column.
+        added = "control_scope" in _table_columns(db, "bot_groups")
+        with db.transaction() as conn:
+            for sql in _split_pg_sql(path.read_text(encoding="utf-8")):
+                if added and sql.lstrip().startswith(
+                    "ALTER TABLE bot_groups ADD COLUMN control_scope "
+                ):
+                    continue
+                conn.execute(sql)
         return
     if version == 30:
         _ensure_ai_team_lifecycle_schema(db, historical=True)

@@ -116,6 +116,14 @@ def test_run_migrations_creates_tables(db: SqlitePool):
         "sso_providers",
         "sso_login_states",
         "trajectory_events",
+        "control_runs",
+        "control_commands",
+        "control_events",
+        "control_messages",
+        "organization_workspaces",
+        "organization_goals",
+        "organization_decisions",
+        "organization_resources",
     }
     assert expected.issubset(names)
     assert "knowledge_base_members" not in names
@@ -858,3 +866,31 @@ def test_transaction_completes_while_a_competing_writer_waits(
         keys = {row["k"] for row in conn.execute("SELECT k FROM scratch").fetchall()}
     assert keys == {"competitor", "ours"}
     competitor.close()
+
+
+def test_034_upgrade_preserves_prior_database(tmp_path, monkeypatch):
+    from octop.infra.db import migrate
+    from octop.infra.db.repos.users import UserRepo
+
+    db = SqlitePool(tmp_path / "upgrade.db")
+    try:
+        with monkeypatch.context() as patch:
+            patch.setattr(
+                migrate,
+                "_discover",
+                lambda dialect="sqlite": [
+                    (v, path) for v, path in _discover_migrations(dialect) if v <= 33
+                ],
+            )
+            run_migrations(db)
+            user_id = UserRepo(db).create(username="existing", password_hash="h", role="user")
+        run_migrations(db)
+        run_migrations(db)
+        with db.connect() as conn:
+            assert conn.execute("SELECT version FROM _schema_version").fetchone()[0] >= 34
+            assert conn.execute("SELECT COUNT(*) FROM control_runs").fetchone()[0] == 0
+            assert conn.execute("PRAGMA foreign_key_check").fetchall() == []
+        assert UserRepo(db).get(user_id).username == "existing"
+        assert any(v == 34 for v, _ in _discover_migrations("postgresql"))
+    finally:
+        db.close()

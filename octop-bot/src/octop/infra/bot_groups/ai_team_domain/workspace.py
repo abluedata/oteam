@@ -28,6 +28,7 @@ from .isolation import (
     list_available_roles,
     list_demo_users,
     list_my_teams,
+    task_scope_visible,
 )
 from .llm import get_llm_config
 from .threads import list_team_public_threads
@@ -124,6 +125,7 @@ def _format_task_summary(
     return {
         "group_id": gid,
         "group_kind": "task",
+        "controlled": bool(task["control_scope"]),
         "user_group_id": str(task["user_group_id"] or ""),
         "creator_user_id": creator,
         "creator_name": _person_name(conn, creator),
@@ -309,7 +311,11 @@ def _list_task_rows(
     with db.connect() as conn:
         is_admin = _is_user_admin(conn, caller_user_id)
         rows = conn.execute(sql, tuple(params)).fetchall()
-        return [_format_task_summary(conn, row, is_admin=is_admin) for row in rows]
+        return [
+            _format_task_summary(conn, row, is_admin=is_admin)
+            for row in rows
+            if task_scope_visible(caller_user_id, row)
+        ]
 
 
 def _board(

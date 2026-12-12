@@ -127,6 +127,14 @@ def _task_row(conn: Any, db: DatabasePool, group_id: str, *, lock: bool = False)
     ).fetchone()
     if row is None:
         raise OctopError.localized(ErrorCode.TEAM_NOT_FOUND)
+    if lock and row["control_scope"]:
+        # All legacy task mutators take this lock before writing or re-dispatching.
+        raise OctopError(
+            ErrorCode.THREAD_TURN_ACTIVE,
+            "Controlled task",
+            status=409,
+            details={"reason": "controlled_task"},
+        )
     return row
 
 

@@ -115,6 +115,8 @@ def _assert_group_team_access(db: DatabasePool, caller_user_id: int, g_row: Any)
     """Enforce exact team access when a task carries ``user_group_id`` (no multi-team bridge)."""
     row_keys = set(g_row.keys()) if hasattr(g_row, "keys") else set()
     g_team_id = str(g_row["user_group_id"] or "") if "user_group_id" in row_keys else ""
+    if "control_scope" in row_keys and not task_scope_visible(caller_user_id, g_row):
+        raise OctopError.localized(ErrorCode.FORBIDDEN)
     if g_team_id:
         _assert_team_member(db, caller_user_id, g_team_id)
         return g_team_id
@@ -567,3 +569,18 @@ def _resolve_active_team_id(
         return team_id
     teams = list_my_teams(db, caller_user_id)
     return teams[0]["team_id"] if teams else None
+
+
+def task_scope_visible(user_id: int, row: Any) -> bool:
+    # Call only after, or in conjunction with, the enabled-team query.
+    scope = row["control_scope"]
+    if not scope:
+        return True
+    if user_id == row["creator_user_id"]:
+        return True
+    if not row["user_group_id"]:
+        return False
+    return scope == "workspace" or (scope == "task" and row["approver_user_id"] == user_id)
+
+
+resolve_active_team_id = _resolve_active_team_id

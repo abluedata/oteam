@@ -1,0 +1,369 @@
+"""Apply command intent under one database lock, shared with execution dispatch."""
+
+from __future__ import annotations
+
+import hashlib
+import json
+from typing import Any
+
+from octop.infra.db.repos._base import now_ts
+from octop.infra.db.repos.run_control import ControlRepo
+from octop.infra.utils.ulid import new_ulid
+
+from .contracts import (
+    Append,
+    Command,
+    ControlError,
+    Pending,
+    PendingKind,
+    Principal,
+    Receipt,
+    Snapshot,
+)
+from .journal import Journal, State
+
+FROZEN = {"stopping", "stop_unconfirmed", "stopped"}
+TERMINAL = {"completed", "failed"}
+CONFIRMS = {
+    "confirm_prototype": "prototype",
+    "authorize_execution": "execution",
+    "confirm_decision": "decision",
+    "accept_delivery": "delivery",
+}
+
+
+def _digest(data: object) -> str:
+    return hashlib.sha256(json.dumps(data, sort_keys=True).encode()).hexdigest()
+
+
+def _existing(db: ControlRepo, actor: Principal, command_id: str, digest: str) -> Receipt | None:
+    row = db.receipt(actor.computer_id, actor.user_id, command_id)
+    if not row:
+        return None
+    if row["device_id"] != actor.device_id:
+        raise ControlError("forbidden")
+    if row["digest"] != digest:
+        raise ControlError("conflict")
+    return Receipt.model_validate_json(row["receipt_json"])
+
+
+def _receive(
+    db: ControlRepo,
+    state: State,
+    actor: Principal,
+    kind: str,
+    key: str,
+    digest: str,
+    *,
+    text: str = "",
+    pending: Pending | None = None,
+) -> Receipt:
+    snap = state.view
+    receipt = Receipt(
+        target_type=snap.target_type,
+        target_id=snap.target_id,
+        run_id=snap.run_id,
+        generation=snap.generation,
+        requirements_version=snap.requirements_version,
+        status=snap.status,
+        command_id=key,
+        kind=kind,
+        received_at=now_ts(),
+        seq=snap.through_seq + 1,
+    )
+    if not db.receive(
+        actor.computer_id,
+        actor.user_id,
+        key,
+        actor.device_id,
+        snap.run_id,
+        digest,
+        receipt.model_dump_json(),
+    ):
+        raise ControlError("conflict")
+    state.emit(
+        db,
+        kind,
+        command_id=key,
+        pending=pending,
+        delta=text,
+        message_id=new_ulid() if text else "",
+        speaker_id=f"user:{actor.user_id}" if text else "",
+    )
+    return receipt
+
+
+def cancel_claims(snap: Snapshot) -> None:
+    # A claim has never been handed to a running executor. Keep cancellation in the event
+    # history and free its stable step ID for planning again under the new version.
+    snap.steps = [step for step in snap.steps if step.status != "claimed"]
+
+
+def refresh_status(snap: Snapshot) -> None:
+    running = any(s.status == "running" for s in snap.steps)
+    if any(s.status == "unknown" for s in snap.steps):
+        snap.status = "stop_unconfirmed"
+    elif snap.status in FROZEN:
+        snap.status = "stopping" if running else "stopped"
+    elif snap.status != "paused" and snap.status not in TERMINAL:
+        snap.status = "running" if running else ("waiting" if snap.pending else "accepted")
+
+
+def _reopen(state: State) -> None:
+    snap = state.view
+    snap.pending.extend(snap.confirmations)
+    snap.confirmations.clear()
+    for item in snap.pending:
+        item.revision += 1
+        item.requirements_version = snap.requirements_version
+        item.confirmed_at = 0
+    state.origins = [o for o in state.origins if o.action not in CONFIRMS]
+
+
+def _decide(state: State, actor: Principal, command: Command) -> Pending:
+    snap = state.view
+    item = next(
+        (
+            p
+            for p in snap.pending
+            if p.pending_id == command.pending_id and p.seat_id == command.seat_id
+        ),
+        None,
+    )
+    if item is None or item.kind != CONFIRMS[command.kind] or item.revision != command.revision:
+        raise ControlError("stale")
+    if item.assignee_id != actor.user_id:
+        raise ControlError("forbidden")
+    if (
+        item.expires_at and item.expires_at <= now_ts()
+    ) or item.requirements_version != snap.requirements_version:
+        raise ControlError("stale")
+    snap.pending.remove(item)
+    item.confirmed_at = now_ts()
+    snap.confirmations.append(item)
+    state.gate(actor, command.kind, item.node_id)
+    return item
+
+
+class Commands(Journal):
+    def create(
+        self,
+        actor: Principal,
+        target_type: str,
+        target_id: str,
+        *,
+        run_id: str = "",
+        command_id: str = "",
+        text: str = "",
+        pending: Pending | None = None,
+        conn: Any = None,
+    ) -> Snapshot:
+        with self.transaction(conn) as db:
+            self.require(actor, target_type, target_id, "create")
+            self.require(actor, target_type, target_id, "read")
+            digest = _digest(
+                [
+                    "create",
+                    target_type,
+                    target_id,
+                    run_id,
+                    text,
+                    pending.model_dump() if pending else None,
+                ]
+            )
+            raw = db.current(actor.computer_id, target_type, target_id)
+            if command_id and (prior := _existing(db, actor, command_id, digest)):
+                return self.load(db, actor, prior.run_id, "read").output(db)
+            if raw:
+                current = State.model_validate_json(raw)
+                if not command_id and (not run_id or current.view.run_id == run_id):
+                    return current.output(db)
+                if current.view.status not in TERMINAL:
+                    raise ControlError("conflict")
+                db.archive(current.view.run_id)
+            snap = Snapshot(
+                target_type=target_type,
+                target_id=target_id,
+                run_id=run_id or new_ulid(),
+                stream_id=new_ulid(),
+            )
+            if pending is not None:
+                snap.pending.append(
+                    pending.model_copy(update={"requirements_version": 1, "confirmed_at": 0})
+                )
+                snap.status = "waiting"
+            state = State(view=snap)
+            state.gate(actor, "create")
+            if not db.insert(
+                actor.computer_id, snap.run_id, target_type, target_id, state.model_dump_json()
+            ):
+                # Two PostgreSQL producers can race to open the first run for a target.
+                if command_id and (prior := _existing(db, actor, command_id, digest)):
+                    return self.load(db, actor, prior.run_id, "read").output(db)
+                raise ControlError("conflict")
+            _receive(
+                db,
+                state,
+                actor,
+                "create",
+                command_id or new_ulid(),
+                digest,
+                text=text,
+                pending=pending,
+            )
+            return state.output(db)
+
+    def request(
+        self,
+        actor: Principal,
+        run_id: str,
+        *,
+        kind: PendingKind,
+        summary: str,
+        assignee_id: int,
+        pending_id: str = "",
+        seat_id: str = "owner",
+        expires_at: int = 0,
+        node_id: str = "",
+        generation: int | None = None,
+        requirements_version: int | None = None,
+        conn: Any = None,
+    ) -> Pending:
+        with self.transaction(conn) as db:
+            state = self.load(db, actor, run_id, "request")
+            snap = state.view
+            if snap.status in FROZEN | TERMINAL | {"paused"}:
+                raise ControlError("blocked")
+            if generation not in (None, snap.generation) or requirements_version not in (
+                None,
+                snap.requirements_version,
+            ):
+                raise ControlError("stale")
+            ticket = Pending(
+                kind=kind,
+                summary=summary,
+                assignee_id=assignee_id,
+                pending_id=pending_id or new_ulid(),
+                seat_id=seat_id,
+                expires_at=expires_at,
+                node_id=node_id,
+                requirements_version=snap.requirements_version,
+            )
+            ticket.revision = state.retired.get(ticket.pending_id, 0) + 1
+            for collection in (snap.pending, snap.confirmations):
+                for old in collection.copy():
+                    if old.pending_id == ticket.pending_id and old.seat_id == seat_id:
+                        ticket.revision = old.revision + 1
+                        collection.remove(old)
+            snap.pending.append(ticket)
+            refresh_status(snap)
+            state.emit(db, "pending", pending=ticket)
+            return ticket
+
+    def invalidate(
+        self,
+        actor: Principal,
+        run_id: str,
+        *,
+        generation: int,
+        requirements_version: int,
+        conn: Any = None,
+    ) -> Snapshot:
+        """Retire obsolete draft decisions atomically with a caller's document replacement."""
+        with self.transaction(conn) as db:
+            state = self.load(db, actor, run_id, "request")
+            snap = state.view
+            if generation != snap.generation or requirements_version != snap.requirements_version:
+                raise ControlError("stale")
+            for item in (*snap.pending, *snap.confirmations):
+                state.retired[item.pending_id] = max(
+                    item.revision, state.retired.get(item.pending_id, 0)
+                )
+            snap.pending.clear()
+            snap.confirmations.clear()
+            state.origins = [o for o in state.origins if o.action not in CONFIRMS]
+            cancel_claims(snap)
+            refresh_status(snap)
+            state.emit(db, "invalidated")
+            return state.output(db)
+
+    def submit(self, actor: Principal, command: Command, *, conn: Any = None) -> Receipt:
+        with self.transaction(conn) as db:
+            state = self.load(db, actor, command.run_id, command.kind)
+            snap = state.view
+            if (command.target_type, command.target_id) != (snap.target_type, snap.target_id):
+                raise ControlError("forbidden")
+            digest = _digest(command.model_dump())
+            if prior := _existing(db, actor, command.command_id, digest):
+                return prior
+            kind = command.kind
+            if command.generation != snap.generation and not (
+                kind == "append"
+                and snap.status in FROZEN
+                and command.generation + 1 == snap.generation
+            ):
+                raise ControlError("stale")
+            if kind not in ("stop", "append") and command.requirements_version not in (
+                None,
+                snap.requirements_version,
+            ):
+                raise ControlError("stale")
+            if kind in ("append", "reply") and not command.text.strip():
+                raise ControlError("invalid")
+            if kind not in ("append", "reply") and command.text:
+                raise ControlError("invalid")
+            pending = None
+            if kind == "append":
+                snap.requirements_version += 1
+                snap.appends.append(
+                    Append(
+                        command_id=command.command_id,
+                        text=command.text,
+                        requirements_version=snap.requirements_version,
+                    )
+                )
+                cancel_claims(snap)
+                _reopen(state)
+                state.gate(actor, kind)
+            elif snap.status in TERMINAL:
+                raise ControlError("blocked")
+            elif kind == "resume":
+                if snap.status not in ("stopped", "paused") or any(
+                    s.status in ("unknown", "running") for s in snap.steps
+                ):
+                    raise ControlError("unconfirmed")
+                if command.requirements_version != snap.requirements_version:
+                    raise ControlError("stale")
+                if snap.status == "stopped":
+                    _reopen(state)
+                snap.generation += 1
+                snap.status = "accepted"
+                state.gate(actor, kind)
+            elif snap.status in FROZEN:
+                raise ControlError("blocked")
+            elif kind == "stop":
+                snap.generation += 1
+                cancel_claims(snap)
+                snap.status = "stopping"
+                state.origins = [o for o in state.origins if o.action != "resume"]
+            elif snap.status == "paused":
+                raise ControlError("blocked")
+            elif kind == "pause":
+                cancel_claims(snap)
+                snap.generation += 1
+                snap.status = "paused"
+            elif kind in CONFIRMS:
+                pending = _decide(state, actor, command)
+            elif kind != "reply":
+                raise ControlError("invalid")
+            refresh_status(snap)
+            return _receive(
+                db,
+                state,
+                actor,
+                kind,
+                command.command_id,
+                digest,
+                text=command.text,
+                pending=pending,
+            )
