@@ -1,5 +1,19 @@
 {
   "remote": {
+    "approvalRevision": "Approval request {{n}}",
+    "checkedContent": "Requirements v{{v}} · Show summary and checksum",
+    "contractScope": "Generate example code and tests for this revision only. No access or writes to the product repository.",
+    "steps": {
+      "prototype-draft": "Draft the prototype",
+      "draft": "Draft the delivery",
+      "review": "Independent review",
+      "evidence": "Collect evidence",
+      "verify": "Check the delivery",
+      "contract": "Generate isolated API examples"
+    },
+    "previewHint": "Interactive preview · No submission or task approval",
+    "previewApply": "Simulate confirmation",
+    "previewReset": "Try again",
     "title": "Phone access",
     "newGoal": "New goal",
     "devices": "Devices",
@@ -84,7 +98,7 @@
     "review": {
       "confirm_prototype": "Release steps that depend on this prototype version.",
       "confirm_decision": "Confirm this business rule. Execution requires separate authorization.",
-      "authorize_execution": "Allow the action shown above. Check its resources and scope first.",
+      "authorize_execution": "Generate isolated examples for this revision only. No repository changes, code execution or publishing.",
       "accept_delivery": "Accept this version. Publishing is separate.",
       "resume": "Resume with the latest requirements. Review saved instructions and previous results first."
     },

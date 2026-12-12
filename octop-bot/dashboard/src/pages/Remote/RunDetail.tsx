@@ -15,6 +15,8 @@ import {
   type Target,
   type Pending,
 } from "../../api/modules/remote/types";
+import { TicketSummary, StepName } from "./TicketSummary";
+import { PrototypePreview } from "./PrototypePreview";
 import { useRemoteRun } from "./useRemoteRun";
 import styles from "./Remote.module.less";
 
@@ -106,6 +108,7 @@ export function RunDetail({
     "completed",
     "failed",
   ].includes(status);
+  const inactive = stopped || status === "paused";
   const command = (kind: string, text?: string, pending?: Pending) => {
     void send({
       ...scopeOf(target),
@@ -194,12 +197,24 @@ export function RunDetail({
           {snapshot?.messages.map((m) => (
             <article key={JSON.stringify([m.message_id, m.speaker_id])}>
               <h3>{m.speaker_id}</h3>
-              <p>{m.text}</p>
+              {snapshot.steps.some(
+                (step) =>
+                  step.node_id === "prototype-draft" &&
+                  step.step_id === m.message_id &&
+                  step.status === "completed" &&
+                  step.requirements_version === snapshot.requirements_version,
+              ) ? (
+                <PrototypePreview text={m.text} />
+              ) : (
+                <p>{m.text}</p>
+              )}
             </article>
           ))}
           {snapshot?.steps.map((step) => (
             <div key={step.step_id} className={styles.step}>
-              <strong>{step.node_id}</strong>
+              <strong>
+                <StepName id={step.node_id} />
+              </strong>
               <small>
                 {t("remote.status." + step.status, {
                   defaultValue: step.status,
@@ -230,50 +245,53 @@ export function RunDetail({
             >
               <small>
                 <Check size={13} /> {t("remote.confirmed")} ·{" "}
-                {t("remote.action." + decisions[item.kind])} · v{item.revision}
+                {t("remote.action." + decisions[item.kind])} ·{" "}
+                {t("remote.approvalRevision", { n: item.revision })}
               </small>
-              <p>{item.summary}</p>
+              <TicketSummary item={item} />
             </article>
           ))}
-          {snapshot?.pending.map((item) => {
-            const action = decisions[item.kind];
-            const expired =
-              item.expires_at > 0 && Date.now() >= item.expires_at * 1000;
-            return (
-              <article
-                className={styles.pending}
-                key={JSON.stringify([
-                  item.pending_id,
-                  item.seat_id,
-                  item.revision,
-                ])}
-              >
-                <h3>
-                  {t("remote.action." + action)} · v{item.revision}
-                </h3>
-                <small>
-                  {t("remote.seat", {
-                    seat: item.seat_id,
-                    id: item.assignee_id,
-                  })}
-                </small>
-                <p>{item.summary}</p>
-                {expired ? (
-                  <small>{t("remote.expired")}</small>
-                ) : (
-                  action &&
-                  allowed(action) &&
-                  !stopped && (
-                    <ConfirmButton
-                      kind={action}
-                      disabled={locked}
-                      onConfirm={() => command(action, undefined, item)}
-                    />
-                  )
-                )}
-              </article>
-            );
-          })}
+          {!inactive &&
+            snapshot?.pending.map((item) => {
+              const action = decisions[item.kind];
+              const expired =
+                item.expires_at > 0 && Date.now() >= item.expires_at * 1000;
+              return (
+                <article
+                  className={styles.pending}
+                  key={JSON.stringify([
+                    item.pending_id,
+                    item.seat_id,
+                    item.revision,
+                  ])}
+                >
+                  <h3>
+                    {t("remote.action." + action)} ·{" "}
+                    {t("remote.approvalRevision", { n: item.revision })}
+                  </h3>
+                  <small>
+                    {t("remote.seat", {
+                      seat: item.seat_id,
+                      id: item.assignee_id,
+                    })}
+                  </small>
+                  <TicketSummary item={item} />
+                  {expired ? (
+                    <small>{t("remote.expired")}</small>
+                  ) : (
+                    action &&
+                    allowed(action) &&
+                    !stopped && (
+                      <ConfirmButton
+                        kind={action}
+                        disabled={locked}
+                        onConfirm={() => command(action, undefined, item)}
+                      />
+                    )
+                  )}
+                </article>
+              );
+            })}
           {["stopping", "stop_unconfirmed", "stopped"].includes(status) && (
             <div className={styles.hint}>{t("remote.notice." + status)}</div>
           )}

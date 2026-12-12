@@ -87,7 +87,9 @@ class ControlAdapter:
                         "status": snap.status,
                         "capabilities": _capabilities(goal, uid, snap),
                         "updated_at": goal.created_at,
-                        "pending_count": len(snap.pending),
+                        "pending_count": len(snap.pending)
+                        if snap.status == "waiting" and not goal.revoked
+                        else 0,
                     }
                 )
         if module_allowed(self.org.db, uid, "chat"):

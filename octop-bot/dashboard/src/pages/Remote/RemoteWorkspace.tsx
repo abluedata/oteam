@@ -136,9 +136,17 @@ export function RemoteWorkspace({
                   defaultValue: item.status,
                 })}
               </small>
-              {!!item.pending_count && (
-                <em>{t("remote.pendingCount", { n: item.pending_count })}</em>
-              )}
+              {!!item.pending_count &&
+                ![
+                  "stopped",
+                  "stopping",
+                  "stop_unconfirmed",
+                  "paused",
+                  "failed",
+                  "completed",
+                ].includes(item.status) && (
+                  <em>{t("remote.pendingCount", { n: item.pending_count })}</em>
+                )}
             </button>
           ))}
         </aside>

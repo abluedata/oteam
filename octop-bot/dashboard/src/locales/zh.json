@@ -1,5 +1,19 @@
 {
   "remote": {
+    "approvalRevision": "第 {{n}} 次确认请求",
+    "checkedContent": "要求 v{{v}} · 查看内容摘要与校验值",
+    "contractScope": "仅生成本版前后端代码示例和测试用例，不会接入或改写业务仓库。",
+    "steps": {
+      "prototype-draft": "生成交互原型",
+      "draft": "起草交付内容",
+      "review": "独立复核",
+      "evidence": "收集交付证据",
+      "verify": "核验交付内容",
+      "contract": "生成隔离的接口示例"
+    },
+    "previewHint": "交互预览 · 仅在本页演示，不会提交或批准任务",
+    "previewApply": "模拟确认",
+    "previewReset": "重新体验",
     "title": "手机协同",
     "newGoal": "新建目标",
     "devices": "手机管理",
@@ -84,7 +98,7 @@
     "review": {
       "confirm_prototype": "放行依赖此版本原型的后续步骤。",
       "confirm_decision": "确认以上范围内的业务规则，执行权限仍需单独授权。",
-      "authorize_execution": "允许电脑执行上方列出的操作，请先核对资源和范围。",
+      "authorize_execution": "仅授权生成本版隔离接口示例。不会写入仓库、运行代码或发布。",
       "accept_delivery": "仅验收当前版本，不会自动发布。",
       "resume": "按最新要求继续。请先核对保留的追加内容和上次执行结果。"
     },
