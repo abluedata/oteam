@@ -16,6 +16,7 @@ from octop.infra.utils.ulid import new_ulid
 from .decisions import project, publish, record
 from .execution import Cancellation, DraftExecutor, Executor, context, digest, draft, finished
 from .goals import Goal, Goals, NewGoal
+from .prototype import generate, parse
 from .recovery import Recovery, Resolution
 from .routing import Node, flatten
 
@@ -264,7 +265,7 @@ class Organization:
             project(conn, end, reason)
 
     def _ask(self, actor: Principal, goal: Goal, snap: Snapshot, node: Node) -> None:
-        kind = cast(Literal["prototype", "delivery", "decision"], node.action)
+        kind = cast(Literal["prototype", "delivery", "decision", "execution"], node.action)
         text = draft(snap)
         summary = (
             goal.plan.intent.decision
@@ -282,7 +283,7 @@ class Organization:
                 actor,
                 snap.run_id,
                 kind=kind,
-                assignee_id=goal.plan.decider,
+                assignee_id=goal.owner_id if kind == "execution" else goal.plan.decider,
                 pending_id=f"{snap.run_id}:{node.node_id}",
                 summary=summary,
                 generation=snap.generation,
@@ -378,7 +379,11 @@ class Organization:
                     body = "".join(chunks)
                     if not body.strip() or body.strip() != text.strip():
                         raise ControlError("incomplete_output")
+                    if node.action == "prototype_draft" and goal.plan.intent.build_contract:
+                        parse(body)
                     evidence = "sha256:" + digest(body)
+                elif node.action == "contract":
+                    evidence = "contract:" + generate(snap).sha256
                 elif node.kind == "Tool":
                     evidence = "text_only:" + digest(draft(snap))
                 elif node.kind == "Condition":

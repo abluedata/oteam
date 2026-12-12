@@ -169,6 +169,7 @@ class Goals:
             "review",
             "verify",
             "evidence",
+            "contract",
         }
 
     def intake(self, actor: Principal, request: NewGoal) -> Snapshot:

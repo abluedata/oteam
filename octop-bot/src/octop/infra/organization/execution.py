@@ -17,6 +17,7 @@ from octop.infra.run_control import ControlError, Snapshot
 
 from .goals import Goal
 from .policy import Authorization, can_act
+from .prototype import PROMPT
 from .routing import Node
 
 
@@ -167,10 +168,15 @@ class DraftExecutor:
         if cancel.is_set():
             raise ControlError("stale")
         instruction = {
+            "study_ask": "就所附接口示例和测试提出一个需要解释设计选择或异常路径的问题。只问一题，先不要给答案。",
+            "study_explain": "根据回答指出理解缺口，结合所附文件、函数和测试逐步带读。明确示例与真实系统的区别，不臆测测试结果。",
+            "study_followup": "针对上一题的理解难点换一个具体的异常场景，提出一道需要迁移理解的问题，不给答案。",
             "prototype_draft": "生成可预览的交互原型，给出按钮、前置条件、状态变化与错误提示。等待用户确认后再进入下一步。",
             "review": "独立复核交付物，指出具体遗漏、验证方法和仍缺的证据。",
             "draft": "按已经确认的范围生成完整交付草稿。涉及研发时提供接口契约、变更建议与验收用例。",
         }[node.action]
+        if node.action == "prototype_draft" and goal.plan.intent.build_contract:
+            instruction = PROMPT
         system = "\n".join(
             [
                 str(roles[0].get("system_prompt") or ""),

@@ -49,6 +49,8 @@ def _capabilities(goal: Goal, uid: int, snap: Snapshot) -> list[str]:
             actions.append("resume")
         elif snap.status in ("accepted", "running", "waiting"):
             actions.append("pause")
+            if goal.plan.intent.build_contract:
+                actions.append("authorize_execution")
     if snap.status in ("accepted", "running", "waiting"):
         if uid in {goal.owner_id, goal.plan.decider}:
             actions.append("reply")
