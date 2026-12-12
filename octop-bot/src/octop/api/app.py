@@ -175,7 +175,15 @@ def build_app(server: OctopServer) -> FastAPI:
         openapi_tags=OPENAPI_TAGS,
     )
     configure_openapi(app)
+    from octop.infra.remote_access.adapter import ControlAdapter
+
     app.state.octop_server = server
+    db = getattr(server.services, "db", None)
+    app.state.remote_runs = (
+        ControlAdapter(db, getattr(getattr(server, "app_runtime", None), "gateway", None))
+        if db is not None
+        else None
+    )
     _install_exception_handlers(app)
 
     if cfg and cfg.cors_origins:
@@ -260,6 +268,7 @@ def build_app(server: OctopServer) -> FastAPI:
         mobile,
         ollama_models,
         onnx_models,
+        organization,
         plugins,
         preferences,
         proactive_care,
@@ -308,6 +317,7 @@ def build_app(server: OctopServer) -> FastAPI:
             _RouterMount(auth_ldap.router, "/api/auth", ["auth"]),
             _RouterMount(invites.public_router, "/api/auth/invite", ["auth"]),
             _RouterMount(preferences.router, "/api", ["auth"]),
+            _RouterMount(organization.router, "/api/organization", ["teams"]),
             _RouterMount(remote_access.router, "/api/remote", ["teams"]),
             _RouterMount(i18n.router, "/api", ["i18n"]),
             _RouterMount(health.router, "/api/health", ["health"]),

@@ -1,0 +1,218 @@
+"""Expose the same computer-owned runs to the desktop and the authenticated phone."""
+
+from __future__ import annotations
+
+import asyncio
+from collections.abc import Iterator
+from contextlib import contextmanager
+from typing import Any
+
+from pydantic import ValidationError
+
+from octop.infra.db.pool import DatabasePool
+from octop.infra.errors import ErrorCode, OctopError
+from octop.infra.organization.conversations import Conversations
+from octop.infra.organization.goals import Goal, module_allowed
+from octop.infra.organization.runtime import Organization
+from octop.infra.run_control import Command, ControlError, Snapshot
+from octop.infra.run_control.journal import State
+
+from .contracts import Payload
+from .devices import DeviceAccess, denied, enabled
+
+
+@contextmanager
+def control_errors() -> Iterator[None]:
+    try:
+        yield
+    except ControlError as exc:
+        if exc.code in {"forbidden", "not_found"}:
+            raise denied() from exc
+        error = ErrorCode.SLASH_BAD_ARGS if exc.code == "invalid" else ErrorCode.THREAD_TURN_ACTIVE
+        raise OctopError(
+            error,
+            exc.code,
+            details={"reason": exc.code},
+            status=422 if exc.code == "invalid" else 409,
+        ) from exc
+
+
+def _capabilities(goal: Goal, uid: int, snap: Snapshot) -> list[str]:
+    actions = ["pair"] if enabled() else []
+    if goal.revoked or snap.status in ("failed", "completed"):
+        return actions
+    if uid == goal.owner_id:
+        actions.append("append")
+        if snap.status not in ("stopping", "stopped", "stop_unconfirmed"):
+            actions.append("stop")
+        if snap.status in ("stopped", "paused"):
+            actions.append("resume")
+        elif snap.status in ("accepted", "running", "waiting"):
+            actions.append("pause")
+    if snap.status in ("accepted", "running", "waiting"):
+        if uid in {goal.owner_id, goal.plan.decider}:
+            actions.append("reply")
+        if uid == goal.plan.decider:
+            actions.extend(["confirm_prototype", "confirm_decision", "accept_delivery"])
+    return actions
+
+
+class ControlAdapter:
+    def __init__(self, db: DatabasePool, gateway: Any = None):
+        self.org = Organization(db, device_check=DeviceAccess(db).authorized)
+        self.conversations = Conversations(db, gateway=gateway)
+
+    def _targets(self, uid: int) -> Payload:
+        items: list[Payload] = []
+        goals = self.org.goals.list_for(uid)
+        with self.org.db.connect() as conn:
+            for goal in goals:
+                # Summaries never load the message bodies or acquire the run's write lock.
+                row = conn.execute(
+                    """SELECT state_json FROM control_runs WHERE computer_id='local'
+                       AND target_type='team_task' AND target_id=? AND current_run=1""",
+                    (goal.group_id,),
+                ).fetchone()
+                if not row:
+                    continue
+                snap = State.model_validate_json(row["state_json"]).view
+                items.append(
+                    {
+                        "target_type": snap.target_type,
+                        "target_id": snap.target_id,
+                        "title": goal.name,
+                        "run_id": snap.run_id,
+                        "status": snap.status,
+                        "capabilities": _capabilities(goal, uid, snap),
+                        "updated_at": goal.created_at,
+                        "pending_count": len(snap.pending),
+                    }
+                )
+        if module_allowed(self.org.db, uid, "chat"):
+            for item in self.conversations.targets(uid):
+                if not enabled():
+                    item["capabilities"] = []
+                items.append(item)
+        return {"items": items}
+
+    async def targets(self, user_id: int) -> Payload:
+        with control_errors():
+            return await asyncio.to_thread(self._targets, user_id)
+
+    def _authorize(self, uid: int, typ: str, tid: str, rid: str) -> bool:
+        if typ != "team_task":
+            return module_allowed(self.org.db, uid, "chat") and self.conversations.authorize(
+                uid, typ, tid, rid
+            )
+        if not rid or not self.org.goals.allows(uid, tid, "read"):
+            return False
+        with self.org.db.connect() as conn:
+            return (
+                conn.execute(
+                    """SELECT 1 FROM control_runs WHERE computer_id='local' AND target_type=?
+                   AND target_id=? AND run_id=?""",
+                    (typ, tid, rid),
+                ).fetchone()
+                is not None
+            )
+
+    async def authorize(self, user_id: int, target_type: str, target_id: str, run_id: str) -> bool:
+        return await asyncio.to_thread(self._authorize, user_id, target_type, target_id, run_id)
+
+    def view(self, uid: int, snap: Snapshot) -> Payload:
+        goal = self.org.goals.read(uid, snap.target_id)
+        return {**snap.model_dump(), "capabilities": _capabilities(goal, uid, snap)}
+
+    def _snapshot(self, uid: int, typ: str, tid: str, rid: str) -> Payload:
+        if typ != "team_task":
+            result = self.conversations.snapshot(uid, typ, tid, rid)
+            if not enabled():
+                result["capabilities"] = []
+            return result
+        snap = self.org.control.snapshot(self.org.principal(uid), rid)
+        if (snap.target_type, snap.target_id) != (typ, tid):
+            raise denied()
+        return self.view(uid, snap)
+
+    async def snapshot(
+        self, user_id: int, target_type: str, target_id: str, run_id: str
+    ) -> Payload:
+        with control_errors():
+            return await asyncio.to_thread(self._snapshot, user_id, target_type, target_id, run_id)
+
+    async def events(
+        self,
+        user_id: int,
+        target_type: str,
+        target_id: str,
+        run_id: str,
+        after_seq: int,
+        epoch: int,
+    ) -> list[Payload]:
+        with control_errors():
+            if target_type != "team_task":
+                return await asyncio.to_thread(
+                    self.conversations.events,
+                    user_id,
+                    target_type,
+                    target_id,
+                    run_id,
+                    after_seq,
+                    epoch,
+                )
+            batch = await asyncio.to_thread(
+                self.org.control.events,
+                self.org.principal(user_id),
+                run_id,
+                after_seq=after_seq,
+                epoch=epoch,
+            )
+            if any((e.target_type, e.target_id) != (target_type, target_id) for e in batch):
+                raise denied()
+            return [e.model_dump() for e in batch]
+
+    async def command(
+        self,
+        user_id: int,
+        device_id: str,
+        target_type: str,
+        target_id: str,
+        run_id: str,
+        command: Payload,
+    ) -> Payload:
+        if target_type != "team_task":
+            raise denied()
+        try:
+            cmd = Command.model_validate(command)
+        except ValidationError as exc:
+            raise OctopError(ErrorCode.SLASH_BAD_ARGS, "invalid", status=422) from exc
+        if (cmd.target_type, cmd.target_id, cmd.run_id) != (target_type, target_id, run_id):
+            raise denied()
+        with control_errors():
+            result = await self.org.submit(self.org.principal(user_id, device_id), cmd)
+            return result.model_dump()
+
+    async def lookup(
+        self,
+        user_id: int,
+        device_id: str,
+        target_type: str,
+        target_id: str,
+        run_id: str,
+        command_id: str,
+    ) -> Payload | None:
+        if target_type != "team_task":
+            raise denied()
+        with control_errors():
+            found = await asyncio.to_thread(
+                self.org.control.lookup, self.org.principal(user_id, device_id), command_id
+            )
+            if not found:
+                return None
+            if (found.target_type, found.target_id, found.run_id) != (
+                target_type,
+                target_id,
+                run_id,
+            ):
+                raise denied()
+            return found.model_dump()
