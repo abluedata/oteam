@@ -68,7 +68,7 @@ async def capture(page, name, *, desktop=False):
         # Playwright masks off-screen elements as well. Avoid covering an unrelated
         # header when the author label has scrolled behind the fixed toolbar.
         masks = []
-        for label in await page.get_by_text(re.compile(r"^(确认席位|user:)")).all():
+        for label in await page.get_by_text(re.compile(r"^(确认席位|拒绝席位|user:)")).all():
             if await label.evaluate("""el => {
                 const r = el.getBoundingClientRect();
                 return el.contains(document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2));
@@ -220,6 +220,9 @@ async def test_desktop_goal_and_phone_share_one_run(env, monkeypatch, tmp_path, 
                 await expect(page.get_by_role("button", name="确认原型")).to_have_count(0)
                 await expect(page.get_by_role("button", name="恢复", exact=True)).to_be_enabled()
             await capture(phone, "03-phone-stopped")
+            await expect(desktop.locator('aside button[aria-current="page"] small')).to_have_text(
+                "团队任务 · 已停止"
+            )
             await capture(desktop, "04-desktop-stopped", desktop=True)
             await desktop.get_by_role("button", name="手机管理").click()
             await desktop.get_by_role("button", name="撤销授权", exact=True).click()
@@ -274,6 +277,9 @@ async def decide(choice, client, auth, run, updated, desktop, phone, model):
     for page in (phone, desktop):
         await expect(page.locator('strong[data-state="completed"]').first).to_be_visible()
         await expect(page.get_by_role("button", name="验收交付")).to_have_count(0)
+    await expect(desktop.locator('aside button[aria-current="page"] small')).to_have_text(
+        "团队任务 · 已完成"
+    )
     await capture(desktop, "07-desktop-accepted", desktop=True)
 
 
