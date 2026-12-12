@@ -673,3 +673,247 @@ it("does not offer a resend of an uncertain append after lookup times out", asyn
   expect(screen.getByRole("button", { name: "remote.resend" })).toBeDisabled();
   expect(api.command).not.toHaveBeenCalled();
 });
+
+const reviewer = {
+  ...target,
+  capabilities: [...target.capabilities, "reject"],
+};
+const reviewSnapshot = { ...snapshot, ...reviewer };
+const rejected = {
+  ...pending,
+  confirmed_at: 0,
+  rejected_at: 1750000000,
+  requirements_version: 2,
+};
+const rejectButton = () =>
+  screen.getByRole("button", { name: "remote.action.reject" });
+const approveButton = () =>
+  screen.getByRole("button", { name: "remote.action.confirm_prototype" });
+
+it("Q12 explicitly rejects the displayed version and seat only after reviewing the impact", async () => {
+  const api = channel();
+  api.snapshot.mockResolvedValueOnce(reviewSnapshot).mockResolvedValue({
+    ...reviewSnapshot,
+    pending: [],
+    rejections: [rejected],
+    capabilities: ["append", "stop"],
+  });
+  render(
+    <RemoteWorkspace
+      api={api}
+      identity="phone:D"
+      targets={[reviewer]}
+      onDenied={vi.fn()}
+    />,
+  );
+  await screen.findByText(pending.summary);
+  fireEvent.click(rejectButton());
+  expect(screen.getByText("remote.review.reject")).toBeVisible();
+  expect(
+    screen.queryByRole("button", { name: "remote.action.confirm_prototype" }),
+  ).toBeNull();
+  fireEvent.click(screen.getByRole("button", { name: "remote.cancel" }));
+  expect(approveButton()).toBeEnabled();
+  expect(api.command).not.toHaveBeenCalled();
+  fireEvent.click(rejectButton());
+  expect(api.command).not.toHaveBeenCalled();
+  fireEvent.click(screen.getByRole("button", { name: "remote.confirmReject" }));
+  await screen.findByText("remote.awaitingRevision");
+  expect(api.command).toHaveBeenCalledOnce();
+  expect(api.command).toHaveBeenCalledWith({
+    target_type: "team_task",
+    target_id: "T1",
+    run_id: "R3",
+    generation: 7,
+    requirements_version: 2,
+    kind: "reject",
+    command_id: expect.any(String),
+    pending_id: "P1",
+    revision: 2,
+    seat_id: "owner",
+  });
+  expect(screen.getByText("remote.rejected")).toBeVisible();
+  expect(screen.getByText(pending.summary)).toBeVisible();
+  expect(
+    screen.queryByRole("button", { name: "remote.action.reject" }),
+  ).toBeNull();
+  expect(
+    screen.getByRole("textbox", { name: "remote.input.append" }),
+  ).toBeEnabled();
+});
+
+it.each([
+  { caps: ["reject"], kind: "prototype" },
+  { caps: ["reject", "confirm_decision"], kind: "prototype" },
+  { caps: ["reject", "confirm_prototype"], kind: "delivery" },
+  { caps: ["confirm_prototype"], kind: "prototype" },
+  { caps: ["reject", "confirm_prototype"], kind: "prototype", expires_at: 1 },
+])(
+  "requires both rejection and exact approval permissions for a live card %j",
+  async ({ caps, kind, expires_at }) => {
+    const api = channel();
+    api.snapshot.mockResolvedValue({
+      ...reviewSnapshot,
+      capabilities: caps,
+      pending: [
+        { ...pending, kind, expires_at: expires_at ?? pending.expires_at },
+      ],
+    });
+    render(
+      <RemoteWorkspace
+        api={api}
+        identity="phone:D"
+        targets={[reviewer]}
+        onDenied={vi.fn()}
+      />,
+    );
+    await screen.findByText(pending.summary);
+    expect(
+      screen.queryByRole("button", { name: "remote.action.reject" }),
+    ).toBeNull();
+    expect(api.command).not.toHaveBeenCalled();
+  },
+);
+
+it("discards an open rejection when access is withdrawn before the second click", async () => {
+  const api = channel();
+  api.snapshot.mockResolvedValue(reviewSnapshot);
+  const props = { api, identity: "phone:D", onDenied: vi.fn() };
+  const view = render(<RemoteWorkspace {...props} targets={[reviewer]} />);
+  await screen.findByText(pending.summary);
+  fireEvent.click(rejectButton());
+  view.rerender(<RemoteWorkspace {...props} targets={[target]} />);
+  expect(screen.queryByText("remote.review.reject")).toBeNull();
+  expect(approveButton()).toBeEnabled();
+  view.rerender(<RemoteWorkspace {...props} targets={[reviewer]} />);
+  expect(
+    screen.queryByRole("button", { name: "remote.confirmReject" }),
+  ).toBeNull();
+  expect(api.command).not.toHaveBeenCalled();
+});
+
+it("does not offer to resume a stopped rejected version, even with a stale resume grant", async () => {
+  const api = channel();
+  const stopped = {
+    ...reviewer,
+    status: "stopped",
+    capabilities: ["append", "resume"],
+  };
+  api.snapshot.mockResolvedValue({
+    ...snapshot,
+    ...stopped,
+    pending: [],
+    rejections: [rejected],
+  });
+  render(
+    <RemoteWorkspace
+      api={api}
+      identity="phone:D"
+      targets={[stopped]}
+      onDenied={vi.fn()}
+    />,
+  );
+  await screen.findByText("Read 4 files.");
+  expect(
+    screen.queryByRole("button", { name: "remote.action.resume" }),
+  ).toBeNull();
+  expect(screen.getByText("remote.rejected")).toBeVisible();
+  expect(screen.getByText("remote.revisionHint")).toBeVisible();
+});
+
+it("refreshes a remote rejection and retains its history beside a later approval request", async () => {
+  const api = channel();
+  api.snapshot
+    .mockResolvedValueOnce(reviewSnapshot)
+    .mockResolvedValueOnce({
+      ...reviewSnapshot,
+      pending: [],
+      rejections: [rejected],
+      through_seq: 41,
+    })
+    .mockResolvedValue({
+      ...reviewSnapshot,
+      through_seq: 42,
+      requirements_version: 3,
+      rejections: [rejected],
+      pending: [
+        {
+          ...pending,
+          requirements_version: 3,
+          revision: 3,
+          summary: "New version",
+        },
+      ],
+    });
+  render(
+    <RemoteWorkspace
+      api={api}
+      identity="phone:D"
+      targets={[reviewer]}
+      onDenied={vi.fn()}
+    />,
+  );
+  await screen.findByText(pending.summary);
+  const rejectEvent = {
+    ...snapshot,
+    kind: "reject",
+    seq: 41,
+    pending: rejected,
+  };
+  await act(async () => api.subscribe.mock.calls[0][2](rejectEvent));
+  expect(screen.getByText("remote.awaitingRevision")).toBeVisible();
+  expect(
+    screen.queryByRole("button", { name: "remote.action.reject" }),
+  ).toBeNull();
+  await act(async () =>
+    api.subscribe.mock.calls[1][2]({ ...rejectEvent, seq: 42, kind: "append" }),
+  );
+  expect(screen.getByText("New version")).toBeVisible();
+  expect(screen.getByText(pending.summary)).toBeVisible();
+  expect(screen.getByText("remote.rejected")).toBeVisible();
+  expect(screen.queryByText("remote.awaitingRevision")).toBeNull();
+  fireEvent.click(approveButton());
+  fireEvent.click(screen.getByRole("button", { name: "remote.confirm" }));
+  await waitFor(() =>
+    expect(api.command).toHaveBeenCalledWith(
+      expect.objectContaining({
+        revision: 3,
+        requirements_version: 3,
+        kind: "confirm_prototype",
+      }),
+    ),
+  );
+});
+
+it("blocks resending an unreceived rejection if approval for that type was removed", async () => {
+  const { storeCommand } = await import("../../api/modules/remote/journal");
+  await storeCommand(
+    "phone:D",
+    {
+      ...originalStop,
+      kind: "reject",
+      seat_id: "owner",
+      pending_id: "P1",
+      revision: 2,
+      requirements_version: 2,
+    },
+    () => true,
+  );
+  const api = channel();
+  api.snapshot.mockResolvedValue({
+    ...reviewSnapshot,
+    capabilities: ["reject", "confirm_decision"],
+  });
+  api.lookup.mockResolvedValue(null);
+  render(
+    <RemoteWorkspace
+      api={api}
+      identity="phone:D"
+      targets={[reviewer]}
+      onDenied={vi.fn()}
+    />,
+  );
+  await screen.findByText(pending.summary);
+  expect(screen.getByRole("button", { name: "remote.resend" })).toBeDisabled();
+  expect(api.command).not.toHaveBeenCalled();
+});

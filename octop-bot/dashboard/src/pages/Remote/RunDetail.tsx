@@ -1,13 +1,6 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
-import {
-  ArrowDown,
-  Check,
-  CirclePause,
-  CircleStop,
-  Play,
-  Send,
-} from "lucide-react";
+import { ArrowDown, CirclePause, CircleStop, Send } from "lucide-react";
 import {
   newId,
   scopeOf,
@@ -15,55 +8,12 @@ import {
   type Target,
   type Pending,
 } from "../../api/modules/remote/types";
-import { TicketSummary, StepName } from "./TicketSummary";
+import { StepName } from "./TicketSummary";
+import { ConfirmButton, DecisionCards } from "./DecisionCards";
+import { needsRevision, canRepeat, expired } from "./decisionAccess";
 import { PrototypePreview } from "./PrototypePreview";
 import { useRemoteRun } from "./useRemoteRun";
 import styles from "./Remote.module.less";
-
-const decisions = {
-  prototype: "confirm_prototype",
-  decision: "confirm_decision",
-  execution: "authorize_execution",
-  delivery: "accept_delivery",
-};
-
-function ConfirmButton({
-  kind,
-  disabled,
-  onConfirm,
-}: {
-  kind: string;
-  disabled: boolean;
-  onConfirm: () => void;
-}) {
-  const { t } = useTranslation();
-  const [reviewing, setReviewing] = useState(false);
-  return reviewing ? (
-    <div className={styles.actions}>
-      <span>{t("remote.review." + kind)}</span>
-      <button
-        disabled={disabled}
-        className={styles.primary}
-        onClick={() => {
-          setReviewing(false);
-          onConfirm();
-        }}
-      >
-        {t("remote.confirm")}
-      </button>
-      <button onClick={() => setReviewing(false)}>{t("remote.cancel")}</button>
-    </div>
-  ) : (
-    <button
-      disabled={disabled}
-      className={styles.primary}
-      onClick={() => setReviewing(true)}
-    >
-      {kind === "resume" ? <Play size={15} /> : <Check size={16} />}
-      {t(kind === "retryStop" ? "remote.resend" : "remote.action." + kind)}
-    </button>
-  );
-}
 
 function UnappliedDraft({
   text,
@@ -128,6 +78,7 @@ export function RunDetail({
     onDenied(denied);
   });
   const [reviewed, setReviewed] = useState("");
+  const rejected = needsRevision(snapshot);
   const needsReview = !!snapshot?.review_required;
   const reviewIds = snapshot?.review_append_ids ?? [];
   const reviewKey = JSON.stringify([
@@ -172,6 +123,10 @@ export function RunDetail({
   ].includes(status);
   const inactive = stopped || status === "paused";
   const command = (kind: string, text?: string, pending?: Pending) => {
+    if (pending && expired(pending)) {
+      renew();
+      return;
+    }
     void send(
       {
         ...scopeOf(target),
@@ -231,7 +186,9 @@ export function RunDetail({
           </small>
         </div>
         <strong className={styles.status} data-state={status}>
-          {t("remote.status." + status, { defaultValue: status })}
+          {rejected && status === "waiting"
+            ? t("remote.awaitingRevision")
+            : t("remote.status." + status, { defaultValue: status })}
         </strong>
         {allowed("stop") && !stopped && (
           <button
@@ -335,67 +292,19 @@ export function RunDetail({
               )}
             </article>
           )}
-          {snapshot?.confirmations?.map((item) => (
-            <article
-              key={JSON.stringify([
-                item.pending_id,
-                item.seat_id,
-                item.revision,
-              ])}
-              className={styles.append}
-            >
-              <small>
-                <Check size={13} /> {t("remote.confirmed")} ·{" "}
-                {t("remote.action." + decisions[item.kind])} ·{" "}
-                {t("remote.approvalRevision", { n: item.revision })}
-              </small>
-              <TicketSummary item={item} />
-            </article>
-          ))}
-          {!inactive &&
-            snapshot?.pending.map((item) => {
-              const action = decisions[item.kind];
-              const expired =
-                item.expires_at > 0 && Date.now() >= item.expires_at * 1000;
-              return (
-                <article
-                  className={styles.pending}
-                  key={JSON.stringify([
-                    item.pending_id,
-                    item.seat_id,
-                    item.revision,
-                  ])}
-                >
-                  <h3>
-                    {t("remote.action." + action)} ·{" "}
-                    {t("remote.approvalRevision", { n: item.revision })}
-                  </h3>
-                  <small>
-                    {t("remote.seat", {
-                      seat: item.seat_id,
-                      id: item.assignee_id,
-                    })}
-                  </small>
-                  <TicketSummary item={item} />
-                  {expired ? (
-                    <small>{t("remote.expired")}</small>
-                  ) : (
-                    action &&
-                    allowed(action) &&
-                    !stopped && (
-                      <ConfirmButton
-                        kind={action}
-                        disabled={locked}
-                        onConfirm={() => command(action, undefined, item)}
-                      />
-                    )
-                  )}
-                </article>
-              );
-            })}
-          {["stopping", "stop_unconfirmed", "stopped"].includes(status) && (
-            <div className={styles.hint}>{t("remote.notice." + status)}</div>
+          {snapshot && (
+            <DecisionCards
+              snapshot={snapshot}
+              allowed={allowed}
+              inactive={inactive}
+              locked={locked}
+              decide={(kind, item) => command(kind, undefined, item)}
+            />
           )}
+          {!(rejected && status === "stopped") &&
+            ["stopping", "stop_unconfirmed", "stopped"].includes(status) && (
+              <div className={styles.hint}>{t("remote.notice." + status)}</div>
+            )}
         </div>
       </div>
       <footer className={styles.footer}>
@@ -460,12 +369,24 @@ export function RunDetail({
                       void send(entry.command, { confirmRetry: true })
                     }
                   />
+                ) : entry.state === "missing" &&
+                  entry.command.kind === "reject" &&
+                  canRepeat(entry.command, snapshot, allowed) ? (
+                  <ConfirmButton
+                    kind="reject"
+                    disabled={!canWrite}
+                    onConfirm={() => {
+                      if (canRepeat(entry.command, snapshot, allowed))
+                        void send(entry.command);
+                      else renew();
+                    }}
+                  />
                 ) : (
                   <button
                     disabled={
                       entry.state !== "missing" ||
                       !(entry.command.kind === "stop" ? canStop : canWrite) ||
-                      !allowed(entry.command.kind)
+                      !canRepeat(entry.command, snapshot, allowed)
                     }
                     onClick={() => void send(entry.command)}
                   >
@@ -480,13 +401,14 @@ export function RunDetail({
           </div>
         ))}
         <div className={styles.actions}>
-          {allowed("pause") && !stopped && status !== "paused" && (
+          {allowed("pause") && !rejected && !stopped && status !== "paused" && (
             <button disabled={locked} onClick={() => command("pause")}>
               <CirclePause size={16} />
               {t("remote.action.pause")}
             </button>
           )}
           {allowed("resume") &&
+            !rejected &&
             (!needsReview || (desktopOwner && reviewed === reviewKey)) &&
             ["paused", "stopped"].includes(status) && (
               <ConfirmButton

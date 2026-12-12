@@ -19,6 +19,8 @@ export type Pending = {
   revision: number;
   summary: string;
   expires_at: number;
+  requirements_version?: number;
+  confirmed_at?: number;
 };
 
 export type Command = Scope & {
@@ -54,6 +56,7 @@ export type RemoteEvent = Stream & {
   speaker_id: string;
   offset: number;
   delta: string;
+  pending?: Pending;
 };
 export type Snapshot = Stream & {
   review_required?: boolean;
@@ -61,6 +64,10 @@ export type Snapshot = Stream & {
   through_seq: number;
   pending: Pending[];
   confirmations?: Pending[];
+  rejections?: (Pending & {
+    requirements_version: number;
+    rejected_at: number;
+  })[];
   steps: {
     step_id: string;
     node_id: string;
