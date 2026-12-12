@@ -20,7 +20,7 @@ from .contracts import (
     Receipt,
     Snapshot,
 )
-from .journal import Journal, State
+from .journal import Journal, Origin, State
 
 FROZEN = {"stopping", "stop_unconfirmed", "stopped"}
 TERMINAL = {"completed", "failed"}
@@ -57,6 +57,7 @@ def _receive(
     *,
     text: str = "",
     pending: Pending | None = None,
+    reviewed_appends: list[str] | None = None,
 ) -> Receipt:
     snap = state.view
     receipt = Receipt(
@@ -87,6 +88,7 @@ def _receive(
         command_id=key,
         pending=pending,
         delta=text,
+        reviewed_appends=reviewed_appends or [],
         message_id=new_ulid() if text else "",
         speaker_id=f"user:{actor.user_id}" if text else "",
     )
@@ -146,6 +148,70 @@ def _decide(state: State, actor: Principal, command: Command) -> Pending:
 
 
 class Commands(Journal):
+    def revoked_origins(self, state: State) -> list[Origin]:
+        """Only unused decisions, amendments and wakeups can require owner review."""
+        snap = state.view
+        return [
+            o
+            for o in state.origins
+            if (o.action in CONFIRMS or o.action in {"append", "resume"})
+            and not self.authorize(o.actor, snap.target_type, snap.target_id, o.action)
+        ]
+
+    def freeze_revoked(self, db: ControlRepo, state: State) -> bool:
+        """Fence invalid unused grants, leaving any live or uncertain step to settle."""
+        snap = state.view
+        if snap.status in TERMINAL:
+            return False
+        revoked = self.revoked_origins(state)
+        if not revoked:
+            return False
+        # Historical origin records group amendments by principal. The receipt
+        # identifies exactly which unconsumed texts belong to the withdrawn grant.
+        required = set(snap.review_append_ids)
+        for origin in revoked:
+            if origin.action != "append":
+                continue
+            for item in snap.appends:
+                if item.applied_step_id:
+                    continue
+                row = db.receipt(origin.actor.computer_id, origin.actor.user_id, item.command_id)
+                if (
+                    row
+                    and row["run_id"] == snap.run_id
+                    and row["device_id"] == origin.actor.device_id
+                ):
+                    required.add(item.command_id)
+        snap.review_append_ids = [a.command_id for a in snap.appends if a.command_id in required]
+        snap.review_required = True
+        snap.generation += 1
+        cancel_claims(snap)
+        _reopen(state)
+        state.origins = [o for o in state.origins if o not in revoked and o.action != "resume"]
+        snap.status = "stopping"
+        refresh_status(snap)
+        state.emit(db, "authorization_revoked")
+        return True
+
+    def _review(self, db: ControlRepo, state: State, actor: Principal, command: Command) -> None:
+        """Desktop-only adoption never satisfies a reopened human approval."""
+        snap = state.view
+        if actor.device_id:
+            raise ControlError("forbidden")
+        creator = db.conn.execute(
+            "SELECT user_id FROM control_commands WHERE run_id=? ORDER BY id LIMIT 1",
+            (snap.run_id,),
+        ).fetchone()
+        if not creator or creator["user_id"] != actor.user_id:
+            raise ControlError("forbidden")
+        if sorted(command.reviewed_appends) != sorted(snap.review_append_ids):
+            raise ControlError("unconfirmed")
+        if snap.review_append_ids:
+            self.require(actor, snap.target_type, snap.target_id, "append")
+            state.gate(actor, "append")
+        snap.review_required = False
+        snap.review_append_ids.clear()
+
     def create(
         self,
         actor: Principal,
@@ -297,6 +363,10 @@ class Commands(Journal):
             if prior := _existing(db, actor, command.command_id, digest):
                 return prior
             kind = command.kind
+            if snap.status in TERMINAL:
+                raise ControlError("blocked")
+            if command.reviewed_appends and (kind != "resume" or not snap.review_required):
+                raise ControlError("invalid")
             if command.generation != snap.generation and not (
                 kind == "append"
                 and snap.status in FROZEN
@@ -325,8 +395,6 @@ class Commands(Journal):
                 cancel_claims(snap)
                 _reopen(state)
                 state.gate(actor, kind)
-            elif snap.status in TERMINAL:
-                raise ControlError("blocked")
             elif kind == "resume":
                 if snap.status not in ("stopped", "paused") or any(
                     s.status in ("unknown", "running") for s in snap.steps
@@ -334,7 +402,13 @@ class Commands(Journal):
                     raise ControlError("unconfirmed")
                 if command.requirements_version != snap.requirements_version:
                     raise ControlError("stale")
-                if snap.status == "stopped":
+                # A second revocation may race the review screen. Refresh the
+                # checkpoint first, never accept a partial or outdated review.
+                if self.revoked_origins(state):
+                    raise ControlError("stale")
+                if snap.review_required:
+                    self._review(db, state, actor, command)
+                elif snap.status == "stopped":
                     _reopen(state)
                 snap.generation += 1
                 snap.status = "accepted"
@@ -366,4 +440,5 @@ class Commands(Journal):
                 digest,
                 text=command.text,
                 pending=pending,
+                reviewed_appends=command.reviewed_appends,
             )

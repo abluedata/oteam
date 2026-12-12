@@ -59,7 +59,7 @@ class RunControl(Commands):
         self, state: State, node_id: str | None, generation: int, requirements_version: int
     ) -> None:
         snap = state.view
-        if snap.status in FROZEN | TERMINAL | {"paused"}:
+        if snap.review_required or snap.status in FROZEN | TERMINAL | {"paused"}:
             raise ControlError("blocked")
         if snap.generation != generation or snap.requirements_version != requirements_version:
             raise ControlError("stale")
@@ -67,13 +67,24 @@ class RunControl(Commands):
             raise ControlError("blocked")
         for item in snap.confirmations:
             if (
-                (node_id is None or not item.node_id or item.node_id == node_id)
+                (
+                    node_id is None
+                    or not item.node_id
+                    or item.node_id == node_id
+                    or (snap.target_type == "team_task" and item.kind == "decision")
+                )
                 and item.expires_at
                 and item.expires_at <= now_ts()
             ):
                 raise ControlError("stale")
         for origin in state.origins:
-            if node_id is None or not origin.node_id or origin.node_id == node_id:
+            # A team rule is a prerequisite of the draft, not an executable node.
+            if (
+                node_id is None
+                or not origin.node_id
+                or origin.node_id == node_id
+                or (snap.target_type == "team_task" and origin.action == "confirm_decision")
+            ):
                 self.require(origin.actor, snap.target_type, snap.target_id, origin.action)
 
     def claim(
@@ -173,6 +184,7 @@ class RunControl(Commands):
             for requirement in snap.appends:
                 if not requirement.applied_step_id:
                     requirement.applied_step_id = step_id
+            # Named rule decisions remain an authority for later nodes and finalization.
             state.origins = [o for o in state.origins if o.node_id and o.node_id != node_id]
             refresh_status(snap)
             state.emit(db, "started", step_id=step_id)
@@ -305,6 +317,7 @@ class RunControl(Commands):
             elif any(s.status == "claimed" and s.lease_until <= now for s in snap.steps):
                 snap.steps = [s for s in snap.steps if s.status != "claimed" or s.lease_until > now]
                 state.emit(db, "claim_expired")
+            self.freeze_revoked(db, state)
             if snap.status == "accepted":
                 self._check(state, None, snap.generation, snap.requirements_version)
             return state.output(db)

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import time
 from typing import Literal
 
 from octop.infra.db.lease import RENEW_SECONDS
@@ -24,12 +25,37 @@ class Recovery:
         self.control = control
         self.worker_id = new_ulid()
 
+    def checkpoint(self, actor: Principal, rid: str, *, exiting: bool = False) -> Snapshot:
+        """Commit any authorization fence before another dispatched step can be selected."""
+        with self.db.transaction() as conn:
+            snap = self.control.recover(
+                actor, rid, lost_worker=self.worker_id if exiting else "", conn=conn
+            )
+            if snap.review_required:
+                conn.execute(
+                    """UPDATE organization_decisions SET superseded_at=?
+                         WHERE group_id=? AND superseded_at IS NULL""",
+                    (int(time.time()), snap.target_id),
+                )
+            if snap.review_required or snap.status == "stop_unconfirmed":
+                project(conn, snap)
+            return snap
+
     def scan(self, *, exiting: bool = False) -> list[Snapshot]:
         """Re-read each selected run under its execution lock before taking any action."""
         status = (
             "r.state_json::jsonb #>> '{view,status}'"
             if self.db.dialect == "postgresql"
             else "json_extract(r.state_json,'$.view.status')"
+        )
+        # A phone can append to a stopped goal. Recheck unused grants even if
+        # there is currently no runnable node; never wake a stopped checkpoint.
+        outstanding = (
+            """EXISTS (SELECT 1 FROM jsonb_array_elements(r.state_json::jsonb -> 'origins') AS o
+                      WHERE o ->> 'action' <> 'create')"""
+            if self.db.dialect == "postgresql"
+            else """EXISTS (SELECT 1 FROM json_each(r.state_json, '$.origins') AS o
+                      WHERE json_extract(o.value, '$.action') <> 'create')"""
         )
         with self.db.connect() as conn:
             rows = conn.execute(
@@ -39,26 +65,21 @@ class Recovery:
                    WHERE r.computer_id='local' AND r.target_type='team_task' AND r.current_run=1
                    AND g.archived_at IS NULL AND g.group_kind='task'
                    AND """
-                + status
-                + " IN ('accepted','running','stopping','paused','stop_unconfirmed')"
+                + f"""({status} IN ('accepted','running','stopping','paused','stop_unconfirmed')
+                       OR ({status} IN ('stopped','waiting') AND {outstanding}))"""
             ).fetchall()
         ready = []
         for row in rows:
             actor = Principal(user_id=row["owner_id"], computer_id="local")
             rid = row["run_id"]
             try:
-                with self.db.transaction() as conn:
-                    snap = self.control.recover(
-                        actor, rid, lost_worker=self.worker_id if exiting else "", conn=conn
-                    )
-                    if snap.status == "stop_unconfirmed":
-                        project(conn, snap)
-                    if (
-                        not exiting
-                        and snap.status == "accepted"
-                        and not any(s.status == "claimed" for s in snap.steps)
-                    ):
-                        ready.append(snap)
+                snap = self.checkpoint(actor, rid, exiting=exiting)
+                if (
+                    not exiting
+                    and snap.status == "accepted"
+                    and not any(s.status == "claimed" for s in snap.steps)
+                ):
+                    ready.append(snap)
             except ControlError as exc:
                 # A removed device, executor or team membership cannot revive queued work.
                 if exc.code not in ("forbidden", "stale", "blocked", "not_found"):
