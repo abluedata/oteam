@@ -76,7 +76,10 @@ export type Snapshot = Stream & {
 };
 
 export type RemoteApi = {
-  snapshot(target: Target): Promise<Snapshot>;
+  snapshot(
+    target: Target,
+    preview?: (head: Snapshot) => void,
+  ): Promise<Snapshot>;
   subscribe(
     target: Target,
     snapshot: Snapshot,

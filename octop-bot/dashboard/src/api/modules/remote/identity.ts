@@ -76,3 +76,30 @@ export const identityStore = {
     transact((store) => store.put(identity, "device")),
   clear: () => transact((store) => store.delete("device")),
 };
+
+// The signing key and per-identity journal key have disjoint usages. An
+// IndexedDB add (never put) prevents two new tabs replacing each other's key.
+export async function journalKey(identity: string, create: boolean) {
+  const name = "journal:" + identity;
+  const read = () =>
+    transact<CryptoKey | undefined>((store) => store.get(name));
+  const existing = await read();
+  if (existing) return existing;
+  if (!create) throw new Error("storage");
+  const key = await crypto.subtle.generateKey(
+    { name: "AES-GCM", length: 256 },
+    false,
+    ["encrypt", "decrypt"],
+  );
+  try {
+    await transact((store) => store.add(key, name));
+    return key;
+  } catch (error) {
+    const winner = await read();
+    if (winner) return winner;
+    throw error;
+  }
+}
+
+export const forgetJournalKey = (identity: string) =>
+  transact((store) => store.delete("journal:" + identity));

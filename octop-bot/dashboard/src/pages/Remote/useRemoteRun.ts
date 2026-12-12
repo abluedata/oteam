@@ -8,39 +8,17 @@ import {
   type Snapshot,
   type Target,
 } from "../../api/modules/remote/types";
+import {
+  clearScope,
+  loadCommands,
+  matchesCommand,
+  removeCommand,
+  scopeKey,
+  storeCommand,
+} from "../../api/modules/remote/journal";
 import { RemoteStream } from "./useRemoteStream";
 
 type Entry = { command: Command; state: "sending" | "unknown" | "missing" };
-const prefix = "oteam:remote:";
-function journalKey(identity: string, target: Target) {
-  return (
-    prefix + JSON.stringify([identity, target.target_type, target.target_id])
-  );
-}
-
-export function clearPrivateData(identity: string, allowed: Target[] = []) {
-  const keep = new Set(allowed.map((target) => journalKey(identity, target)));
-  for (const key of Object.keys(sessionStorage)) {
-    if (
-      !keep.has(key) &&
-      key.startsWith(prefix + "[" + JSON.stringify(identity) + ",")
-    )
-      sessionStorage.removeItem(key);
-  }
-}
-
-function load(key: string): Entry[] {
-  const raw = sessionStorage.getItem(key);
-  if (!raw) return [];
-  try {
-    return JSON.parse(raw).map((command: Command) => ({
-      command,
-      state: "unknown",
-    }));
-  } catch {
-    return [];
-  }
-}
 
 // Key the owning pane by target. An offline connection keeps the same pane,
 // including its draft and unresolved commands, until the identity changes.
@@ -48,47 +26,48 @@ export function useRemoteRun(
   api: RemoteApi | undefined,
   target: Target,
   identity: string,
-  onDenied: () => void,
+  onDenied: (target: Target) => void,
 ) {
-  const key = journalKey(identity, target);
+  const key = scopeKey(identity, target);
   const [snapshot, setSnapshot] = useState<Snapshot>();
   const [receipt, setReceipt] = useState<Receipt>();
-  const [unsettled, setUnsettled] = useState<Entry[]>(() => load(key));
+  const [unsettled, setUnsettled] = useState<Entry[]>([]);
   const [issue, setIssue] = useState("");
   const [syncing, setSyncing] = useState(true);
+  const [partial, setPartial] = useState(false);
+  const failures = useRef(0);
   const [refresh, setRefresh] = useState(0);
   const commands = useRef(unsettled);
   const active = useRef(0);
   const { run_id } = target;
-  const renew = () => setRefresh((n) => n + 1);
+  const refreshRun = () => setRefresh((n) => n + 1);
+  const renew = () => {
+    failures.current = 0;
+    refreshRun();
+  };
 
   function save(entries: Entry[]) {
-    if (entries.length)
-      sessionStorage.setItem(
-        key,
-        JSON.stringify(entries.map((e) => e.command)),
-      );
-    else sessionStorage.removeItem(key);
+    for (const item of commands.current) {
+      if (
+        !entries.some((e) => e.command.command_id === item.command.command_id)
+      )
+        removeCommand(identity, item.command);
+    }
     commands.current = entries;
     setUnsettled(entries);
   }
 
   function deny() {
-    sessionStorage.removeItem(key);
+    clearScope(identity, target);
     commands.current = [];
     setUnsettled([]);
     setSnapshot(undefined);
     setReceipt(undefined);
-    onDenied();
+    onDenied(target);
   }
 
   function settle(command: Command, answer: Receipt) {
-    if (
-      answer.command_id !== command.command_id ||
-      !sameScope(command, answer) ||
-      (command.run_id && answer.run_id !== command.run_id)
-    )
-      throw new Error("receipt");
+    if (!matchesCommand(command, answer)) throw new Error("receipt");
     save(
       commands.current.filter(
         (e) => e.command.command_id !== command.command_id,
@@ -106,6 +85,8 @@ export function useRemoteRun(
     let subscription = 0;
     let recovering = false;
     setSyncing(true);
+    setPartial(false);
+    setIssue((previous) => (previous === "snapshotError" ? "" : previous));
     if (!api) return;
     const channel = api;
     const failed = (error: unknown) => {
@@ -118,9 +99,17 @@ export function useRemoteRun(
       unsubscribe?.();
       setSyncing(true);
       window.clearTimeout(retry);
-      retry = window.setTimeout(renew, 2000);
+      if (
+        (status >= 400 && status < 500 && status !== 408 && status !== 409) ||
+        ++failures.current > 2
+      ) {
+        setIssue("snapshotError");
+        return;
+      }
+      retry = window.setTimeout(refreshRun, 2000);
     };
 
+    let lastCursor = "";
     function listen(stream: RemoteStream) {
       const id = ++subscription;
       unsubscribe?.();
@@ -159,27 +148,62 @@ export function useRemoteRun(
         setSyncing(false);
         return;
       }
-      const fresh = await channel.snapshot(target);
+      const fresh = await channel.snapshot(target, (head) => {
+        if (!valid() || head.run_id !== run_id || !sameScope(head, target))
+          return;
+        setSnapshot(head);
+        setPartial(true);
+      });
       if (!valid()) return;
       if (fresh.run_id !== run_id || !sameScope(fresh, target)) {
         deny();
         return;
       }
+      const cursor = JSON.stringify([
+        fresh.stream_id,
+        fresh.epoch,
+        fresh.through_seq,
+      ]);
+      if (lastCursor === cursor && ++failures.current > 2) {
+        setIssue("snapshotError");
+        return;
+      }
+      if (lastCursor !== cursor) failures.current = 0;
+      lastCursor = cursor;
       setSnapshot(fresh);
+      setPartial(false);
       recovering = false;
       listen(new RemoteStream(fresh));
       setSyncing(false);
     }
 
     async function recover() {
-      const pending = load(key);
+      let pending: Entry[];
+      try {
+        const stored = await loadCommands(identity, target, valid);
+        if (!valid()) return;
+        pending = stored.map((command) => ({ command, state: "unknown" }));
+      } catch {
+        if (!valid()) return;
+        setIssue("storage");
+        pending = commands.current;
+      }
       commands.current = pending;
       setUnsettled(pending);
       for (const { command } of pending) {
-        const answer = await channel.lookup(
-          { ...target, run_id: command.run_id },
-          command.command_id,
-        );
+        let answer: Receipt | null;
+        try {
+          answer = await channel.lookup(
+            { ...target, run_id: command.run_id },
+            command.command_id,
+          );
+        } catch (error) {
+          if (!valid()) return;
+          if ([403, 404].includes(statusOf(error))) throw error;
+          // Keep uncertain entries locked for manual lookup. They should not
+          // prevent a fresh snapshot or a stop on the same target.
+          continue;
+        }
         if (!valid()) return;
         if (answer) settle(command, answer);
         else
@@ -203,7 +227,12 @@ export function useRemoteRun(
   }, [key, run_id, api, refresh]);
 
   async function send(command: Command) {
-    if (!api || syncing || !sameScope(command, target)) return;
+    if (
+      !api ||
+      (syncing && !(partial && command.kind === "stop")) ||
+      !sameScope(command, target)
+    )
+      return;
     const version = active.current;
     const existing = commands.current.find(
       (e) => e.command.command_id === command.command_id,
@@ -223,7 +252,13 @@ export function useRemoteRun(
         ...commands.current.filter((e) => e !== existing),
         { command, state: "sending" },
       ]);
+      if (!existing)
+        await storeCommand(identity, command, () => active.current === version);
+      if (active.current !== version) return;
     } catch {
+      if (active.current !== version) return;
+      commands.current = commands.current.filter((e) => e.command !== command);
+      setUnsettled(commands.current);
       setIssue("storage");
       return;
     }
@@ -255,7 +290,14 @@ export function useRemoteRun(
         );
       }
     }
-    renew();
+    // An append may settle while the stop is still being encrypted.
+    // Refreshing here would invalidate and silently cancel the stop.
+    if (
+      !commands.current.some(
+        (e) => e.state === "sending" && e.command.kind === "stop",
+      )
+    )
+      renew();
   }
 
   return {
@@ -263,6 +305,7 @@ export function useRemoteRun(
     receipt,
     unsettled,
     syncing,
+    canStop: !!api && !!snapshot && (!syncing || partial),
     issue,
     send,
     renew,

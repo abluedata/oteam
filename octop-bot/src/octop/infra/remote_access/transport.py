@@ -9,14 +9,17 @@ import time
 from collections import deque
 from collections.abc import Awaitable, Callable
 from contextlib import suppress
+from dataclasses import dataclass
+from typing import Literal
 from urllib.parse import urlsplit
 
-from pydantic import ValidationError
+from pydantic import Field, ValidationError
 
 from octop.infra.db.repos.remote_devices import DeviceRow
 from octop.infra.errors import ErrorCode, OctopError
 from octop.infra.remote_access.contracts import (
     Claim,
+    Identifier,
     Lookup,
     Payload,
     Ping,
@@ -42,11 +45,71 @@ from octop.infra.remote_access.views import (
 type Receive = Callable[[], Awaitable[str]]
 type Send = Callable[[str], Awaitable[None]]
 MAX_FRAME_BYTES = 1024 * 1024
+MAX_SNAPSHOT_BYTES = 32 * MAX_FRAME_BYTES
+PART_BYTES = MAX_FRAME_BYTES // 4  # Wrapped JSON strings can double in size.
+PART_TIMEOUT = 30
 MAX_BACKLOG = 128
 EVENT_BATCH = 8
 SESSION_SECONDS = 900
 _LOOPBACK = {"127.0.0.1", "::1", "::ffff:127.0.0.1"}
 _failures: dict[str, deque[float]] = {}
+
+
+class SnapshotNext(ScopedRequest):
+    type: Literal["snapshot_next"]
+    run_id: Identifier
+    offset: int = Field(ge=0, le=MAX_SNAPSHOT_BYTES)
+
+
+@dataclass
+class Transfer:
+    op: Read
+    data: bytearray
+    expires: float
+    offset: int = 0
+
+    def pull(self, op: SnapshotNext) -> str:
+        if (
+            op.request_id != self.op.request_id
+            or op.target_type != self.op.target_type
+            or op.target_id != self.op.target_id
+            or op.run_id != self.op.run_id
+            or op.offset != self.offset
+            or time.monotonic() >= self.expires
+        ):
+            raise _snapshot_required()
+        end = min(self.offset + PART_BYTES, len(self.data))
+        while end < len(self.data) and self.data[end] & 0xC0 == 0x80:
+            end -= 1
+        part = self.data[self.offset : end].decode()
+        self.offset = end
+        self.expires = time.monotonic() + PART_TIMEOUT
+        return part
+
+
+def _snapshot_required() -> OctopError:
+    return OctopError(
+        ErrorCode.FORBIDDEN,
+        "snapshot_required",
+        status=409,
+        details={"reason": "snapshot_required"},
+    )
+
+
+def _encode_snapshot(snapshot: Payload) -> bytearray | None:
+    # Cap the retained body even if the adapter returns one giant message.
+    if any(len(row["text"]) > MAX_SNAPSHOT_BYTES for row in snapshot["messages"]):
+        return None
+    data = bytearray()
+    encoder = json.JSONEncoder(ensure_ascii=False, separators=(",", ":"))
+    for chunk in encoder.iterencode(snapshot):
+        if len(data) + len(chunk) > MAX_SNAPSHOT_BYTES:
+            return None
+        piece = chunk.encode()
+        if len(data) + len(piece) > MAX_SNAPSHOT_BYTES:
+            return None
+        data.extend(piece)
+    return data
 
 
 def allowed_origin(scheme: str, origin: str, peer: str) -> bool:
@@ -149,6 +212,7 @@ class PhoneChannel:
         self.send = send
         self.expires = time.monotonic() + SESSION_SECONDS
         self.subscription: Subscribe | None = None
+        self.transfer: Transfer | None = None
         self.summary: list[Payload] | None = None
 
     async def check(self) -> None:
@@ -183,9 +247,49 @@ class PhoneChannel:
             raise denied()
         await authorize(self.runs, self.uid, op.target_type, op.target_id, op.run_id)
 
+    async def snapshot(self, op: Read, payload: Payload) -> None:
+        # Pull one part per authorized request so slow readers cannot queue
+        # an entire transcript in front of a stop command.
+        self.transfer = None
+        row = await self.runs.snapshot(self.uid, op.target_type, op.target_id, op.run_id)
+        snapshot = project(op, row, RemoteSnapshot)
+        data = await asyncio.to_thread(_encode_snapshot, snapshot)
+        await self.verify(op)
+        if data is not None and len(data) <= MAX_FRAME_BYTES - 4096:
+            payload.update(type="snapshot", snapshot=snapshot)
+            return
+        head = {
+            name: snapshot[name]
+            for name in (
+                "target_type",
+                "target_id",
+                "run_id",
+                "generation",
+                "status",
+                "requirements_version",
+                "stream_id",
+                "epoch",
+                "through_seq",
+                "capabilities",
+            )
+            if name in snapshot
+        }
+        if data is not None:
+            self.transfer = Transfer(op, data, time.monotonic() + PART_TIMEOUT)
+        payload.update(
+            type="snapshot_begin",
+            head=head,
+            total=len(data) if data is not None else MAX_SNAPSHOT_BYTES + 1,
+            oversized=data is None,
+        )
+
     async def handle(self, raw: str) -> None:
+        op: Ping | Read | Subscribe | Lookup | Submit | SnapshotNext
         try:
-            op = request.validate_json(raw)
+            try:
+                op = request.validate_json(raw)
+            except ValidationError:
+                op = SnapshotNext.model_validate_json(raw)
         except ValidationError:
             await _send(self.send, {"type": "error", "status": 422, "code": "invalid_request"})
             return
@@ -226,14 +330,20 @@ class PhoneChannel:
                     type="receipt",
                     receipt=project(op, found, RemoteReceipt) if found is not None else None,
                 )
+            elif isinstance(op, SnapshotNext):
+                transfer = self.transfer
+                if transfer is None:
+                    raise _snapshot_required()
+                payload.update(type="snapshot_part", offset=op.offset, data=transfer.pull(op))
+                if transfer.offset == len(transfer.data):
+                    self.transfer = None
             else:
-                snapshot = await self.runs.snapshot(
-                    self.uid, op.target_type, op.target_id, op.run_id
-                )
-                payload.update(type="snapshot", snapshot=project(op, snapshot, RemoteSnapshot))
+                await self.snapshot(op, payload)
             await self.check()
             await _send(self.send, payload)
         except OctopError as exc:
+            if isinstance(op, SnapshotNext) and exc.status in (403, 404):
+                self.transfer = None
             if exc.details.get("reason") in ("revoked", "renew", "superseded"):
                 raise
             await _send(self.send, _error(exc, op.request_id))
@@ -253,12 +363,7 @@ class PhoneChannel:
                 event["epoch"] != op.epoch or event["seq"] != op.after_seq + index
                 for index, event in enumerate(batch, start=1)
             ):
-                raise OctopError(
-                    ErrorCode.FORBIDDEN,
-                    "snapshot_required",
-                    status=409,
-                    details={"reason": "snapshot_required"},
-                )
+                raise _snapshot_required()
             for event in batch:
                 await self.check()
                 await self.verify(op)
@@ -276,6 +381,8 @@ class PhoneChannel:
             if exc.details.get("reason") in ("revoked", "renew", "superseded"):
                 raise
             self.subscription = None
+            if exc.status == 413:
+                exc = _snapshot_required()
             await _send(self.send, _error(exc, op.request_id))
 
     async def run(self, receive: Receive) -> None:
@@ -290,6 +397,8 @@ class PhoneChannel:
                     await self.handle(read.result())
                     read = asyncio.create_task(_read(receive))
                 await self.check()
+                if self.transfer and time.monotonic() >= self.transfer.expires:
+                    self.transfer = None
                 if time.monotonic() >= next_summary:
                     await self.summaries()
                     next_summary = time.monotonic() + 1

@@ -1,3 +1,4 @@
+import { webcrypto } from "node:crypto";
 import {
   act,
   fireEvent,
@@ -5,7 +6,7 @@ import {
   screen,
   waitFor,
 } from "@testing-library/react";
-import { it, expect, vi, afterEach } from "vitest";
+import { it, expect, vi, beforeEach, afterEach } from "vitest";
 import { MemoryRouter } from "react-router-dom";
 import { RemoteWorkspace } from "./RemoteWorkspace";
 import { DeviceManager } from "./DeviceManager";
@@ -28,11 +29,24 @@ vi.mock("../../api/modules/remote/desktop", () => ({
 vi.mock("../../api/modules/remote/identity", () => ({
   identityStore: { read: vi.fn(), clear: vi.fn(), save: vi.fn() },
   createKeys: vi.fn(),
+  journalKey: vi.fn().mockImplementation(async () => testKey),
+  forgetJournalKey: vi.fn().mockResolvedValue(undefined),
 }));
 vi.mock("../../api/modules/remote/phone", () => ({ connectPhone: vi.fn() }));
 vi.mock("../../hooks/useServerTimezone", () => ({
   useServerTimezone: () => "UTC",
 }));
+
+let testKey: CryptoKey;
+beforeEach(async () => {
+  localStorage.clear();
+  vi.stubGlobal("crypto", webcrypto);
+  testKey = await crypto.subtle.generateKey(
+    { name: "AES-GCM", length: 256 },
+    false,
+    ["encrypt", "decrypt"],
+  );
+});
 
 const target = {
   target_type: "team_task",
@@ -82,6 +96,7 @@ afterEach(() => {
   vi.clearAllMocks();
   vi.unstubAllGlobals();
   sessionStorage.clear();
+  localStorage.clear();
 });
 
 it("guards both desktop pages, links goal creation and sends the pending revision for the same seat", async () => {
@@ -155,6 +170,7 @@ it("withholds controls from read-only users, including on a legacy task without 
   );
   expect(screen.queryByText("Read 4 files.")).toBeNull();
   expect(screen.getByText("remote.readOnly")).toBeVisible();
+  await waitFor(() => expect(screen.queryByText("remote.syncing")).toBeNull());
 });
 
 it("keeps stop immediately available while append is in flight", async () => {
@@ -174,10 +190,10 @@ it("keeps stop immediately available while append is in flight", async () => {
   });
   fireEvent.click(screen.getByRole("button", { name: "remote.action.append" }));
   fireEvent.click(screen.getByRole("button", { name: "remote.action.stop" }));
-  expect(api.command.mock.calls.map(([command]) => command.kind)).toEqual([
-    "append",
-    "stop",
-  ]);
+  await waitFor(() => expect(api.command).toHaveBeenCalledTimes(2));
+  expect(
+    api.command.mock.calls.map(([command]) => command.kind).sort(),
+  ).toEqual(["append", "stop"]);
 });
 
 it("scopes invitations to checked items and requires a deliberate desktop confirmation", async () => {
@@ -251,10 +267,17 @@ it("erases unresolved content when a task disappears from the authorized list", 
   });
   fireEvent.click(screen.getByRole("button", { name: "remote.action.append" }));
   await screen.findByText("confidential update");
-  expect(JSON.stringify(sessionStorage)).toContain("confidential update");
+  await waitFor(() => expect(api.lookup).toHaveBeenCalled());
+  expect(JSON.stringify(sessionStorage)).not.toContain("confidential update");
+  expect(JSON.stringify(localStorage)).not.toContain("confidential update");
+  expect(
+    Object.keys(localStorage).some((k) => k.startsWith("oteam:remote:[")),
+  ).toBe(true);
   view.rerender(<RemoteWorkspace {...props} targets={[]} />);
   expect(screen.queryByText("Read 4 files.")).toBeNull();
-  expect(JSON.stringify(sessionStorage)).not.toContain("confidential update");
+  expect(
+    Object.keys(localStorage).some((k) => k.startsWith("oteam:remote:[")),
+  ).toBe(false);
 });
 
 it("shows completed decisions even after the pending card is removed", async () => {
@@ -296,4 +319,98 @@ it("keeps the same selected task and draft when summaries reorder", async () => 
   });
   view.rerender(<RemoteWorkspace {...props} targets={[other, target]} />);
   expect(screen.getByDisplayValue("Keep this draft")).toBeVisible();
+});
+
+it("remembers only the last allowed selection when the phone window closes", async () => {
+  const api = channel();
+  const other = { ...target, target_id: "T2", title: "Second task" };
+  api.snapshot.mockImplementation(async (row) => ({ ...snapshot, ...row }));
+  const props = {
+    api,
+    identity: "phone:D",
+    onDenied: vi.fn(),
+    targets: [target, other],
+  };
+  const view = render(<RemoteWorkspace {...props} />);
+  fireEvent.click(screen.getByRole("button", { name: /Second task/ }));
+  await waitFor(() =>
+    expect(api.snapshot).toHaveBeenCalledWith(other, expect.any(Function)),
+  );
+  view.unmount();
+  sessionStorage.clear();
+  api.snapshot.mockClear();
+  const second = render(<RemoteWorkspace {...props} />);
+  await waitFor(() => expect(api.snapshot).toHaveBeenCalledOnce());
+  expect(api.snapshot.mock.calls[0][0]).toEqual(other);
+  second.unmount();
+  api.snapshot.mockClear();
+  render(<RemoteWorkspace {...props} identity="phone:another" />);
+  await waitFor(() => expect(api.snapshot).toHaveBeenCalledOnce());
+  expect(api.snapshot.mock.calls[0][0]).toEqual(target);
+});
+
+it("offers only stop and manual recovery after exceeding the snapshot bound", async () => {
+  const api = channel();
+  api.snapshot.mockImplementation(async (item, preview) => {
+    preview({ ...snapshot, messages: [], pending: [] });
+    throw { status: 413 };
+  });
+  render(
+    <RemoteWorkspace
+      api={api}
+      targets={[target]}
+      identity="phone:D"
+      onDenied={vi.fn()}
+    />,
+  );
+  await screen.findByText("remote.snapshotError");
+  expect(screen.queryByText("remote.syncing")).toBeNull();
+  fireEvent.click(screen.getByRole("button", { name: "remote.action.stop" }));
+  await waitFor(() =>
+    expect(api.command).toHaveBeenCalledWith(
+      expect.objectContaining({ generation: 7, kind: "stop" }),
+    ),
+  );
+});
+
+it("rechecks inactive authorized targets on a new connection without resending or losing missing commands", async () => {
+  const { loadCommands, storeCommand } = await import(
+    "../../api/modules/remote/journal"
+  );
+  const identity = "phone:D";
+  const other = { ...target, target_id: "T2", title: "Second" };
+  const missing = { ...target, target_id: "T3", title: "Third" };
+  const active = () => true;
+  const pending = {
+    ...missing,
+    text: "stored only",
+    kind: "append",
+    command_id: "C3",
+  };
+  await storeCommand(
+    identity,
+    { ...other, kind: "stop", command_id: "C2" },
+    active,
+  );
+  await storeCommand(identity, pending, active);
+  const api = channel();
+  api.lookup.mockImplementation(async (item, id) =>
+    id === "C2" ? { ...item, command_id: id } : null,
+  );
+  render(
+    <RemoteWorkspace
+      api={api}
+      targets={[target, other, missing]}
+      identity={identity}
+      onDenied={vi.fn()}
+    />,
+  );
+  await screen.findByText("Read 4 files.");
+  await waitFor(() => expect(api.lookup).toHaveBeenCalledTimes(2), {
+    timeout: 1000,
+  });
+  expect(await loadCommands(identity, other, active)).toEqual([]);
+  expect(await loadCommands(identity, missing, active)).toEqual([pending]);
+  expect(screen.queryByText("stored only")).toBeNull();
+  expect(api.command).not.toHaveBeenCalled();
 });

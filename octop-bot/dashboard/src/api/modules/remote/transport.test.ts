@@ -138,3 +138,88 @@ it("only subscribes after ready, correlates receipts, and clears the channel on 
   expect(socket.close).toHaveBeenCalled();
   stop();
 });
+
+it("pulls long UTF-8 snapshots one part at a time, keeping stop and other scopes available", async () => {
+  vi.stubGlobal("crypto", webcrypto);
+  vi.stubGlobal("WebSocket", Socket);
+  const keys = await createKeys();
+  const change = vi.fn();
+  const close = connectPhone(
+    { privateKey: keys.privateKey, device_id: "D7" },
+    change,
+  );
+  const ws = Socket.instance;
+  await ws.frame({ type: "challenge", challenge: "new" });
+  await ws.frame({ type: "ready", targets: [target] });
+  const { api } = change.mock.calls.at(-1)[0];
+  const preview = vi.fn();
+  const head = {
+    ...target,
+    generation: 7,
+    epoch: 1,
+    stream_id: "S",
+    through_seq: 1,
+    requirements_version: 1,
+  };
+  const text = "视图🙂".repeat(18000);
+  const snapshot = {
+    ...head,
+    messages: [{ message_id: "m", speaker_id: "s", text }],
+    pending: [],
+    steps: [],
+    appends: [],
+  };
+  const chunks = JSON.stringify(snapshot).split("🙂");
+  const first = chunks.shift() + "🙂";
+  const second = chunks.join("🙂");
+  const response = api.snapshot(target, preview);
+  const start = {
+    ...ws.sent.at(-1),
+    type: "snapshot_begin",
+    head,
+    total: new TextEncoder().encode(first + second).length,
+  };
+  await ws.frame(start);
+  expect(preview).toHaveBeenCalledWith(
+    expect.objectContaining({ generation: 7, messages: [] }),
+  );
+  expect(ws.sent.at(-1)).toMatchObject({ type: "snapshot_next", offset: 0 });
+  const command = api.command({
+    ...target,
+    kind: "stop",
+    generation: 7,
+    command_id: "C7",
+  });
+  await ws.frame({
+    ...ws.sent.at(-1),
+    type: "receipt",
+    receipt: { command_id: "C7" },
+  });
+  expect(await command).toMatchObject({ command_id: "C7" });
+  await ws.frame({ ...start, type: "snapshot_part", offset: 0, data: first });
+  const offset = new TextEncoder().encode(first).length;
+  expect(ws.sent.at(-1)).toMatchObject({ type: "snapshot_next", offset });
+  await ws.frame({ ...start, type: "snapshot_part", offset, data: second });
+  expect(await response).toEqual(snapshot);
+  const over = api.snapshot(target, preview);
+  await ws.frame({
+    ...start,
+    request_id: ws.sent.at(-1)?.request_id,
+    total: 32 * 1024 ** 2 + 1,
+  });
+  await expect(over).rejects.toMatchObject({ status: 413 });
+  const invalid = api.snapshot(target);
+  const frame = { ...start, request_id: ws.sent.at(-1)?.request_id };
+  await ws.frame(frame);
+  await ws.frame({ ...frame, type: "snapshot_part", offset: 1, data: first });
+  await expect(invalid).rejects.toMatchObject({ status: 413 });
+  const denied = api.snapshot(target);
+  await ws.frame({
+    type: "error",
+    status: 403,
+    request_id: ws.sent.at(-1)?.request_id,
+  });
+  await expect(denied).rejects.toMatchObject({ status: 403 });
+  expect(ws.close).not.toHaveBeenCalled();
+  close();
+});

@@ -1,3 +1,4 @@
+import { SnapshotReader, type SnapshotFrame } from "./snapshotReader";
 import { getWsUrl } from "../../config";
 import { prove, type Claim, type Identity } from "./identity";
 import {
@@ -21,6 +22,7 @@ type Change =
         | "offline"
         | "revoked"
         | "invalid_pairing"
+        | "snapshotError"
         | "forbidden"
         | "superseded";
     };
@@ -54,6 +56,7 @@ export function connectPhone(
   const requests = new Map<string, Listener>();
   let closed = false;
   let ready = false;
+  let snapshotId: string | undefined;
   let path: Path | undefined;
   let challenged = false;
   let heartbeat: number;
@@ -78,21 +81,70 @@ export function connectPhone(
     type: string,
     target?: Scope & { run_id?: string },
     fields: object = {},
+    preview?: (head: Snapshot) => void,
   ) {
     const request_id = newId();
     const run_id = target?.run_id ?? "";
     return new Promise<Frame>((resolve, reject) => {
-      const timer = window.setTimeout(() => finish({ type: "offline" }), 10000);
+      let timer: number;
+      const arm = () => {
+        window.clearTimeout(timer);
+        timer = window.setTimeout(() => {
+          if (type === "snapshot" || type === "lookup")
+            requests.get(request_id)?.reject({ status: 408 });
+          else finish({ type: "offline" });
+        }, 10000);
+      };
+      let reader: SnapshotReader | undefined;
+      if (type === "snapshot" && target) {
+        if (snapshotId) requests.get(snapshotId)?.reject({ status: 409 });
+        snapshotId = request_id;
+        reader = new SnapshotReader(
+          target,
+          (offset) => {
+            arm();
+            send({
+              type: "snapshot_next",
+              request_id,
+              run_id,
+              ...scopeOf(target),
+              offset,
+            });
+          },
+          preview,
+        );
+      }
+      arm();
       const clear = () => {
         window.clearTimeout(timer);
         requests.delete(request_id);
+        if (snapshotId === request_id) snapshotId = undefined;
       };
       requests.set(request_id, {
         resolve: (frame) => {
-          clear();
-          if (frame.run_id !== run_id && run_id !== "")
+          if (frame.run_id !== run_id && run_id !== "") {
+            clear();
             reject(new Error("run mismatch"));
-          else resolve(frame);
+            return;
+          }
+          if (
+            reader &&
+            (frame.type === "snapshot_begin" || frame.type === "snapshot_part")
+          ) {
+            try {
+              const snapshot = reader.receive(
+                frame as unknown as SnapshotFrame,
+              );
+              if (!snapshot) return;
+              frame = { ...frame, type: "snapshot", snapshot };
+            } catch {
+              clear();
+              reject({ status: 413 });
+              return;
+            }
+          }
+          clear();
+          resolve(frame);
         },
         reject: (error) => {
           clear();
@@ -115,7 +167,8 @@ export function connectPhone(
   }
 
   const api: RemoteApi = {
-    snapshot: async (target) => (await ask("snapshot", target)).snapshot,
+    snapshot: async (target, preview) =>
+      (await ask("snapshot", target, {}, preview)).snapshot,
     async command(command) {
       const { receipt } = await ask("command", command, { command });
       if (!receipt) throw new Error("receipt");
@@ -165,9 +218,12 @@ export function connectPhone(
           frame.code === "invalid_pairing"
         ) {
           finish({ type: frame.code });
-        } else if (frame.status === 403) finish({ type: "forbidden" });
-        else if (requests.has(frame.request_id))
+        } else if (frame.request_id) {
+          // An expired subscription may have a late error. It cannot revoke
+          // the authenticated device or any unrelated target.
           requests.get(frame.request_id)?.reject(frame);
+        } else if (frame.status === 403) finish({ type: "forbidden" });
+        else if (frame.status === 413) finish({ type: "snapshotError" });
         else finish({ type: "offline" });
         return;
       }
