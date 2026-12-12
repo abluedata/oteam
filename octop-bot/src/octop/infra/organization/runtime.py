@@ -8,6 +8,7 @@ import time
 from collections.abc import Callable
 from typing import Literal, cast
 
+from octop.infra.db.lease import RECONCILE_SECONDS
 from octop.infra.db.pool import DatabasePool
 from octop.infra.run_control import Command, ControlError, Principal, Receipt, RunControl, Snapshot
 from octop.infra.utils.ulid import new_ulid
@@ -15,6 +16,7 @@ from octop.infra.utils.ulid import new_ulid
 from .decisions import project, publish, record
 from .execution import Cancellation, DraftExecutor, Executor, context, digest, draft, finished
 from .goals import Goal, Goals, NewGoal
+from .recovery import Recovery, Resolution
 from .routing import Node, flatten
 
 logger = logging.getLogger(__name__)
@@ -38,6 +40,76 @@ class Organization:
         self._running: dict[str, asyncio.Task[None]] = {}
         self._wake: set[str] = set()
         self._cancellations: dict[str, Cancellation] = {}
+        self._recovery = Recovery(db, self.control)
+        self._monitor: asyncio.Task[None] | None = None
+        self._lifecycle = asyncio.Lock()
+        self._closing = False
+
+    async def startup(self) -> None:
+        """Wake accepted checkpoints and check leases until server shutdown."""
+        async with self._lifecycle:
+            if self._monitor and not self._monitor.done():
+                return
+            self._closing = False
+            await self._scan()
+            self._monitor = asyncio.create_task(self._watch(), name="organization-recovery")
+
+    async def _scan(self) -> None:
+        for snap in await asyncio.to_thread(self._recovery.scan):
+            self._notify(snap)
+
+    async def _watch(self) -> None:
+        while not self._closing:
+            await asyncio.sleep(RECONCILE_SECONDS)
+            try:
+                await self._scan()
+            except Exception:
+                logger.exception("Could not poll organization checkpoints")
+
+    async def shutdown(self, timeout: float = 5.0) -> None:
+        """Stop scheduling and fence outstanding local calls before the database closes."""
+        async with self._lifecycle:
+            if self._closing:
+                return
+            self._closing = True
+            if self._monitor:
+                self._monitor.cancel()
+                await asyncio.gather(self._monitor, return_exceptions=True)
+                self._monitor = None
+            jobs = list(self._running.values())
+            if not jobs:
+                return
+            signals = list(self._cancellations.values())
+            for signal in signals:
+                signal.set()
+            aborts = [asyncio.create_task(asyncio.to_thread(signal.abort)) for signal in signals]
+            _, pending = await asyncio.wait([*jobs, *aborts], timeout=max(0.0, timeout))
+            for task in pending:
+                task.cancel()
+            if pending:
+                await asyncio.to_thread(self._recovery.scan, exiting=True)
+            await asyncio.gather(*jobs, *aborts, return_exceptions=True)
+
+    async def reconcile(
+        self,
+        uid: int,
+        run_id: str,
+        step_id: str,
+        *,
+        generation: int,
+        outcome: Resolution,
+        evidence: str,
+    ) -> Snapshot:
+        """Desktop owner only. Reconciliation does not constitute a resume command."""
+        return await asyncio.to_thread(
+            self._recovery.reconcile,
+            self.principal(uid),
+            run_id,
+            step_id,
+            generation=generation,
+            outcome=outcome,
+            evidence=evidence,
+        )
 
     @staticmethod
     def principal(uid: int, device_id: str = "") -> Principal:
@@ -54,16 +126,7 @@ class Organization:
         return self.goals.allows(actor.user_id, gid, action)
 
     async def create(self, uid: int, request: NewGoal) -> Snapshot:
-        goal = await asyncio.to_thread(self.goals.create, uid, request)
-        actor = self.principal(uid)
-        snap = await asyncio.to_thread(
-            self.control.create,
-            actor,
-            "team_task",
-            goal.group_id,
-            command_id=request.command_id,
-            text=request.intent.goal,
-        )
+        snap = await asyncio.to_thread(self.goals.intake, self.principal(uid), request)
         self._notify(snap)
         return snap
 
@@ -144,7 +207,7 @@ class Organization:
         return result
 
     def _notify(self, snap: Snapshot) -> None:
-        if snap.status in _FROZEN:
+        if self._closing or snap.status in _FROZEN:
             return
         rid = snap.run_id
         if rid in self._running:
@@ -229,10 +292,21 @@ class Organization:
             project(conn, self.control.snapshot(actor, snap.run_id, conn=conn))
 
     async def _advance(self, actor: Principal, goal: Goal, rid: str) -> None:
-        while True:
+        while not self._closing:
             snap = await asyncio.to_thread(self.control.snapshot, actor, rid)
-            if snap.status != "accepted":
+            if self._closing or snap.status != "accepted":
                 return
+            if snap.steps:
+                last = snap.steps[-1]
+                if (
+                    last.status == "failed"
+                    and last.generation == snap.generation
+                    and last.requirements_version == snap.requirements_version
+                ):
+                    await asyncio.to_thread(
+                        self._finish, actor, goal, snap, last.evidence or "execution_failed"
+                    )
+                    return
             done = finished(snap)
             approved = {p.pending_id for p in snap.confirmations}
             node = next(
@@ -262,6 +336,7 @@ class Organization:
         step_id = f"{node.node_id}-{snap.generation}-{snap.requirements_version}"
         signal = Cancellation()
         self._cancellations[rid] = signal
+        heartbeat: asyncio.Task[None] | None = None
         try:
             await asyncio.to_thread(
                 self.control.start,
@@ -272,7 +347,9 @@ class Organization:
                 requirements_version=snap.requirements_version,
                 generation=snap.generation,
                 action=node.action,
+                worker_id=self._recovery.worker_id,
             )
+            heartbeat = asyncio.create_task(self._recovery.heartbeat(actor, rid, step_id, signal))
             problem = ""
             evidence = ""
             interrupted = False
@@ -324,13 +401,18 @@ class Organization:
             def report() -> Snapshot:
                 with self.db.transaction() as conn:
                     current = self.control.snapshot(actor, rid, conn=conn)
-                    stopped = cancelled or current.generation != snap.generation
+                    stopped = current.generation != snap.generation
+                    uncertain = cancelled and (self._closing or not stopped)
                     result = self.control.finish(
                         actor,
                         rid,
                         step_id,
-                        outcome="cancelled" if stopped else ("failed" if problem else "completed"),
-                        evidence="cancelled" if stopped else problem or evidence,
+                        outcome="unknown"
+                        if uncertain
+                        else ("cancelled" if stopped else ("failed" if problem else "completed")),
+                        evidence="interrupted"
+                        if uncertain
+                        else ("cancelled" if stopped else problem or evidence),
                         conn=conn,
                     )
                     project(conn, result)
@@ -344,4 +426,7 @@ class Organization:
                 return False
             return True
         finally:
+            if heartbeat:
+                heartbeat.cancel()
+                await asyncio.gather(heartbeat, return_exceptions=True)
             self._cancellations.pop(rid, None)

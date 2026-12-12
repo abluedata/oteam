@@ -5,6 +5,8 @@ from __future__ import annotations
 import hashlib
 import json
 import time
+from collections.abc import Iterator
+from contextlib import contextmanager
 from typing import Any
 
 from pydantic import BaseModel, ConfigDict, Field
@@ -21,6 +23,7 @@ from octop.infra.bot_groups.ai_team_domain.isolation import (
 from octop.infra.db.pool import DatabasePool
 from octop.infra.db.repos.users import UserRepo
 from octop.infra.errors import ErrorCode, OctopError
+from octop.infra.run_control import Principal, RunControl, Snapshot
 from octop.infra.users.identity import User
 from octop.infra.users.permissions import user_has_permission
 from octop.infra.utils.ulid import new_ulid
@@ -86,6 +89,27 @@ def _forbidden() -> OctopError:
     return OctopError.localized(ErrorCode.FORBIDDEN)
 
 
+class IntakeTransaction:
+    """Share a single transaction with nested identity, team and resource readers.
+
+    In particular PostgreSQL cannot authorize a newly inserted goal via a second
+    connection until commit. Only the outer pool may commit or roll back here.
+    """
+
+    def __init__(self, dialect: str, connection: Any):
+        self.dialect = dialect
+        self.connection = connection
+
+    @contextmanager
+    def connect(self) -> Iterator[Any]:
+        yield self.connection
+
+    transaction = connect
+
+    def close(self) -> None:
+        pass
+
+
 class Goals:
     def __init__(self, db: DatabasePool):
         self.db = db
@@ -121,7 +145,7 @@ class Goals:
             return False
         if action == "read":
             return True
-        if action in {"stop", "finish", "recover"}:
+        if action in {"stop", "finish", "recover", "reconcile"}:
             return user_id == goal.owner_id
         if goal.revoked:
             return False
@@ -138,7 +162,6 @@ class Goals:
             "request",
             "write_output",
             "complete",
-            "reconcile",
             "authorize_execution",
             "goal",
             "draft",
@@ -147,6 +170,32 @@ class Goals:
             "verify",
             "evidence",
         }
+
+    def intake(self, actor: Principal, request: NewGoal) -> Snapshot:
+        """Desktop-only intake. A receipt conflict must also roll back the new goal."""
+        if actor.device_id or actor.computer_id != "local":
+            raise _forbidden()
+        with self.db.transaction() as conn:
+            pool = IntakeTransaction(self.db.dialect, conn)
+            goals = Goals(pool)
+            goal = goals.create(actor.user_id, request)
+
+            def allows(caller: Principal, typ: str, gid: str, action: str) -> bool:
+                return (
+                    caller == actor
+                    and typ == "team_task"
+                    and gid == goal.group_id
+                    and goals.allows(caller.user_id, gid, action)
+                )
+
+            return RunControl(pool, allows).create(
+                actor,
+                "team_task",
+                goal.group_id,
+                command_id=request.command_id,
+                text=request.intent.goal,
+                conn=conn,
+            )
 
     def create(self, user_id: int, request: NewGoal) -> Goal:
         if not module_allowed(self.db, user_id):
