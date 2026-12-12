@@ -59,7 +59,7 @@ class RunControl(Commands):
         self, state: State, node_id: str | None, generation: int, requirements_version: int
     ) -> None:
         snap = state.view
-        if snap.review_required or snap.status in FROZEN | TERMINAL | {"paused"}:
+        if snap.review_required or snap.rejected or snap.status in FROZEN | TERMINAL | {"paused"}:
             raise ControlError("blocked")
         if snap.generation != generation or snap.requirements_version != requirements_version:
             raise ControlError("stale")

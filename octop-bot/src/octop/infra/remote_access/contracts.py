@@ -73,6 +73,7 @@ class RemoteCommand(RemoteScope):
         "resume",
         "append",
         "reply",
+        "reject",
         "confirm_prototype",
         "confirm_decision",
         "authorize_execution",

@@ -18,6 +18,7 @@ from .contracts import (
     PendingKind,
     Principal,
     Receipt,
+    Rejection,
     Snapshot,
 )
 from .journal import Journal, Origin, State
@@ -30,6 +31,9 @@ CONFIRMS = {
     "confirm_decision": "decision",
     "accept_delivery": "delivery",
 }
+
+
+APPROVAL = {ticket: action for action, ticket in CONFIRMS.items()}
 
 
 def _digest(data: object) -> str:
@@ -108,7 +112,9 @@ def refresh_status(snap: Snapshot) -> None:
     elif snap.status in FROZEN:
         snap.status = "stopping" if running else "stopped"
     elif snap.status != "paused" and snap.status not in TERMINAL:
-        snap.status = "running" if running else ("waiting" if snap.pending else "accepted")
+        snap.status = (
+            "running" if running else ("waiting" if snap.pending or snap.rejected else "accepted")
+        )
 
 
 def _reopen(state: State) -> None:
@@ -122,7 +128,7 @@ def _reopen(state: State) -> None:
     state.origins = [o for o in state.origins if o.action not in CONFIRMS]
 
 
-def _decide(state: State, actor: Principal, command: Command) -> Pending:
+def _ticket(state: State, actor: Principal, command: Command) -> Pending:
     snap = state.view
     item = next(
         (
@@ -132,7 +138,12 @@ def _decide(state: State, actor: Principal, command: Command) -> Pending:
         ),
         None,
     )
-    if item is None or item.kind != CONFIRMS[command.kind] or item.revision != command.revision:
+    if item is None or item.revision != command.revision:
+        raise ControlError("stale")
+    if command.kind == "reject":
+        if command.requirements_version != snap.requirements_version:
+            raise ControlError("stale")
+    elif item.kind != CONFIRMS[command.kind]:
         raise ControlError("stale")
     if item.assignee_id != actor.user_id:
         raise ControlError("forbidden")
@@ -140,10 +151,6 @@ def _decide(state: State, actor: Principal, command: Command) -> Pending:
         item.expires_at and item.expires_at <= now_ts()
     ) or item.requirements_version != snap.requirements_version:
         raise ControlError("stale")
-    snap.pending.remove(item)
-    item.confirmed_at = now_ts()
-    snap.confirmations.append(item)
-    state.gate(actor, command.kind, item.node_id)
     return item
 
 
@@ -298,7 +305,7 @@ class Commands(Journal):
         with self.transaction(conn) as db:
             state = self.load(db, actor, run_id, "request")
             snap = state.view
-            if snap.status in FROZEN | TERMINAL | {"paused"}:
+            if snap.rejected or snap.status in FROZEN | TERMINAL | {"paused"}:
                 raise ControlError("blocked")
             if generation not in (None, snap.generation) or requirements_version not in (
                 None,
@@ -361,6 +368,13 @@ class Commands(Journal):
                 raise ControlError("forbidden")
             digest = _digest(command.model_dump())
             if prior := _existing(db, actor, command.command_id, digest):
+                if command.kind == "reject":
+                    prior_item = next(
+                        r
+                        for r in snap.rejections
+                        if r.command_id == command.command_id and r.assignee_id == actor.user_id
+                    )
+                    self.require(actor, snap.target_type, snap.target_id, APPROVAL[prior_item.kind])
                 return prior
             kind = command.kind
             if snap.status in TERMINAL:
@@ -383,7 +397,16 @@ class Commands(Journal):
             if kind not in ("append", "reply") and command.text:
                 raise ControlError("invalid")
             pending = None
+            if snap.rejected and kind not in {"append", "stop", "reply"}:
+                raise ControlError("blocked")
             if kind == "append":
+                # Reissue a fresh ticket for a generic run. The organization scheduler
+                # invalidates these copies when replacing a draft in the same transaction.
+                snap.pending.extend(
+                    Pending.model_validate(r.model_dump())
+                    for r in snap.rejections
+                    if r.requirements_version == snap.requirements_version
+                )
                 snap.requirements_version += 1
                 snap.appends.append(
                     Append(
@@ -426,8 +449,26 @@ class Commands(Journal):
                 cancel_claims(snap)
                 snap.generation += 1
                 snap.status = "paused"
-            elif kind in CONFIRMS:
-                pending = _decide(state, actor, command)
+            elif kind in CONFIRMS or kind == "reject":
+                pending = _ticket(state, actor, command)
+                snap.pending.remove(pending)
+                if kind == "reject":
+                    self.require(actor, snap.target_type, snap.target_id, APPROVAL[pending.kind])
+                    # A denial is not an unused grant. Never put it into origins,
+                    # confirmations, or the list reopened by a stop/resume cycle.
+                    snap.rejections.append(
+                        Rejection(
+                            **pending.model_dump(),
+                            generation=snap.generation,
+                            command_id=command.command_id,
+                            rejected_at=now_ts(),
+                        )
+                    )
+                    cancel_claims(snap)
+                else:
+                    pending.confirmed_at = now_ts()
+                    snap.confirmations.append(pending)
+                    state.gate(actor, kind, pending.node_id)
             elif kind != "reply":
                 raise ControlError("invalid")
             refresh_status(snap)

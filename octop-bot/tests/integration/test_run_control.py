@@ -375,3 +375,91 @@ def test_designated_seat_needs_current_authority_at_launch(pair):
     restricted = RunControl(desktop.pool, lambda actor, *_: actor != COLLEAGUE)
     with pytest.raises(ControlError, match="forbidden"):
         start(restricted)
+
+
+def test_reject_is_seat_bound_versioned_and_not_an_authorization(pair):
+    desktop, mobile = pair
+    desktop.create(DESK, **TARGET)
+    info = {
+        "kind": "execution",
+        "pending_id": "E",
+        "summary": "write",
+        "seat_id": "ops",
+        "assignee_id": 1,
+    }
+    desktop.request(DESK, "R3", **info, expires_at=1)
+    fields = {"requirements_version": 1, "pending_id": "E", "seat_id": "ops", "revision": 1}
+    with pytest.raises(ControlError, match="stale"):
+        mobile.submit(PHONE, cmd("reject", "expired", **fields))
+    desktop.request(DESK, "R3", **info)
+    fields["revision"] = 2
+    for invalid in [
+        {"revision": 1},
+        {"seat_id": "wrong"},
+        {"requirements_version": None},
+        {"requirements_version": 2},
+        {"generation": 2},
+        {"pending_id": "other"},
+    ]:
+        with pytest.raises(ControlError):
+            mobile.submit(PHONE, cmd("reject", "invalid", **(fields | invalid)))
+    reject = cmd("reject", "no", **fields)
+    with pytest.raises(ControlError, match="forbidden"):
+        mobile.submit(COLLEAGUE, reject)
+    denied = RunControl(mobile.pool, lambda *args: args[-1] != "authorize_execution")
+    with pytest.raises(ControlError, match="forbidden"):
+        denied.submit(PHONE, reject)
+    assert not desktop.lookup(PHONE, "no")
+    receipt = mobile.submit(PHONE, reject)
+    assert receipt.status == "waiting" and desktop.submit(PHONE, reject) == receipt
+    with pytest.raises(ControlError, match="forbidden"):
+        desktop.submit(DESK, reject)
+    with pytest.raises(ControlError, match="conflict"):
+        mobile.submit(PHONE, cmd("authorize_execution", "no", **fields))
+    snap = desktop.snapshot(DESK, "R3")
+    assert not snap.pending and not snap.confirmations
+    (refusal,) = snap.rejections
+    assert refusal.rejected_at and refusal.assignee_id == 1 and not refusal.confirmed_at
+    assert refusal.revision == 2 and refusal.pending_id == "E" and refusal.seat_id == "ops"
+    with pytest.raises(ControlError):
+        desktop.submit(DESK, cmd("authorize_execution", "late", **fields))
+    with pytest.raises(ControlError, match="blocked"):
+        start(desktop)
+    with pytest.raises(ControlError, match="blocked"):
+        desktop.complete(DESK, "R3", generation=1)
+    with pytest.raises(ControlError):
+        desktop.request(DESK, "R3", **info)
+    desktop.submit(DESK, cmd("stop", "stop"))
+    with pytest.raises(ControlError):
+        desktop.submit(DESK, cmd("resume", "unsafe", 2, requirements_version=1))
+    desktop.submit(DESK, cmd("append", "change", 2, text="revised scope"))
+    desktop.submit(DESK, cmd("resume", "ok", 2, requirements_version=2))
+    renewed = desktop.snapshot(DESK, "R3")
+    assert renewed.status == "waiting" and renewed.rejections == [refusal]
+    assert renewed.pending[0].revision > 2 and renewed.pending[0].requirements_version == 2
+    with pytest.raises(ControlError, match="blocked"):
+        start(desktop, gen=3, version=2)
+
+
+def test_phone_rejection_and_desktop_confirmation_have_one_winner(pair):
+    desktop, mobile = pair
+    desktop.create(DESK, **TARGET, pending=Pending(pending_id="P", summary="v1", assignee_id=1))
+    fields = {"requirements_version": 1, "pending_id": "P", "seat_id": "owner", "revision": 1}
+    barrier = threading.Barrier(2)
+
+    def submit(service, actor, kind):
+        barrier.wait(timeout=5)
+        try:
+            return service.submit(actor, cmd(kind, kind, **fields)).kind
+        except ControlError as e:
+            assert e.code in ("stale", "blocked")
+            return None
+
+    with ThreadPoolExecutor(2) as pool:
+        approval = pool.submit(submit, desktop, DESK, "confirm_prototype")
+        refusal = pool.submit(submit, mobile, PHONE, "reject")
+    (winner,) = [r for r in (approval.result(), refusal.result()) if r]
+    after = desktop.snapshot(DESK, "R3")
+    assert len(after.rejections) + len(after.confirmations) == 1
+    assert bool(after.rejections) == (winner == "reject")
+    assert [e.kind for e in desktop.events(DESK, "R3", after_seq=1)] == [winner]

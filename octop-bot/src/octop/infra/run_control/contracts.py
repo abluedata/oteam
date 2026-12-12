@@ -17,6 +17,7 @@ CommandKind = Literal[
     "resume",
     "append",
     "reply",
+    "reject",
     "confirm_prototype",
     "confirm_decision",
     "authorize_execution",
@@ -110,6 +111,14 @@ class Pending(BaseModel):
     confirmed_at: int = 0
 
 
+class Rejection(Pending):
+    """A denial stays in history even if the device that sent it is later removed."""
+
+    rejected_at: int
+    generation: int
+    command_id: Identifier
+
+
 class Step(BaseModel):
     step_id: Identifier
     node_id: Identifier
@@ -144,8 +153,15 @@ class Snapshot(StreamVersion):
     messages: list[Message] = Field(default_factory=list)
     pending: list[Pending] = Field(default_factory=list)
     confirmations: list[Pending] = Field(default_factory=list)
+    rejections: list[Rejection] = Field(default_factory=list)
     appends: list[Append] = Field(default_factory=list)
     steps: list[Step] = Field(default_factory=list)
+
+    @property
+    def rejected(self) -> bool:
+        return any(
+            item.requirements_version == self.requirements_version for item in self.rejections
+        )
 
 
 class Event(StreamVersion):
