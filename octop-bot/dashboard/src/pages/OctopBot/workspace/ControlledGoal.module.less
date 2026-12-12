@@ -253,3 +253,37 @@
     max-height: none;
   }
 }
+.inbox + .inbox {
+  border-top: none;
+}
+.example {
+  margin-top: 12px;
+  details {
+    background: var(--bg-surface-2);
+    border-radius: 6px;
+    padding: 9px 10px;
+    margin: 6px 0;
+    summary {
+      font:
+        12px/1.5 ui-monospace,
+        monospace;
+    }
+  }
+  pre {
+    max-height: 340px;
+    overflow: auto;
+    margin: 8px 0 0;
+    font-size: 12px;
+    line-height: 1.6;
+    tab-size: 2;
+  }
+}
+.study {
+  margin-top: 14px;
+  p {
+    margin: 10px 0;
+  }
+  > p:first-child {
+    color: var(--text-muted);
+  }
+}

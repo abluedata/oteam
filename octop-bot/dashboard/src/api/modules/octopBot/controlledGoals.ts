@@ -130,3 +130,35 @@ export const goalInboxApi = {
       { method: "POST", body: JSON.stringify(result) },
     ),
 };
+
+export interface ContractBundle {
+  prototype: {
+    title: string;
+    label: string;
+    confirm: string;
+    initial: string;
+    result: string;
+    denied: string;
+    endpoint: string;
+  };
+  sha256: string;
+  files: Record<string, string>;
+  requirements_version: number;
+}
+
+export interface StudyRequest {
+  mode: "ask" | "explain" | "followup";
+  sha256: string;
+  question?: string;
+  answer?: string;
+}
+
+export const goalContractApi = {
+  read: (id: string) =>
+    request<ContractBundle>(path(id) + "/contract", { cache: "no-store" }),
+  study: (id: string, input: StudyRequest) =>
+    request<{ text: string; sha256: string }>(path(id) + "/study", {
+      method: "POST",
+      body: JSON.stringify(input),
+    }),
+};
