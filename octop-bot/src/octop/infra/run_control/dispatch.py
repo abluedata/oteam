@@ -4,7 +4,9 @@ from __future__ import annotations
 
 from typing import Any
 
+from octop.infra.db.lease import LEASE_SECONDS, unix_now_sql
 from octop.infra.db.repos._base import now_ts
+from octop.infra.db.repos.run_control import ControlRepo
 from octop.infra.utils.ulid import new_ulid
 
 from .commands import FROZEN, TERMINAL, Commands, cancel_claims, refresh_status
@@ -28,6 +30,30 @@ def _freeze(snap: Snapshot) -> None:
 
 class RunControl(Commands):
     """A claim may expire before launch. Once started, a step is never leased out again."""
+
+    def lease_time(self, db: ControlRepo) -> int:
+        """Use one authoritative database clock across different server processes."""
+        return int(db.conn.execute("SELECT " + unix_now_sql(self.pool.dialect)).fetchone()[0])
+
+    def renew(self, actor: Principal, run_id: str, step_id: str, worker_id: str) -> bool:
+        """A heartbeat may extend only a live lease. It cannot resurrect lost work."""
+        with self.transaction() as db:
+            state = self.load(db, actor, run_id, "finish")
+            snap = state.view
+            step = _find(snap, step_id)
+            now = self.lease_time(db)
+            if (
+                not worker_id
+                or step.claim_id != worker_id
+                or step.status != "running"
+                or step.generation != snap.generation
+                or step.lease_until <= now
+            ):
+                return False
+            self.require(actor, snap.target_type, snap.target_id, step.action)
+            step.lease_until = now + LEASE_SECONDS
+            db.update(run_id, state.model_dump_json())
+            return True
 
     def _check(
         self, state: State, node_id: str | None, generation: int, requirements_version: int
@@ -79,12 +105,12 @@ class RunControl(Commands):
                 requirements_version=requirements_version,
                 status="claimed",
                 claim_id=new_ulid(),
-                lease_until=now_ts() + lease_seconds,
+                lease_until=self.lease_time(db) + lease_seconds,
                 operation_id=operation_id or step_id,
             )
             for old in snap.steps.copy():
                 if old.step_id == step_id or old.operation_id == step.operation_id:
-                    if old.status != "claimed" or old.lease_until > now_ts():
+                    if old.status != "claimed" or old.lease_until > self.lease_time(db):
                         raise ControlError("conflict")
                     snap.steps.remove(old)
             snap.steps.append(step)
@@ -103,6 +129,7 @@ class RunControl(Commands):
         action: str = "execute",
         operation_id: str = "",
         claim_id: str = "",
+        worker_id: str = "",
         conn: Any = None,
     ) -> Step:
         """Final dispatch point. Call immediately before launching, never when queuing work."""
@@ -115,7 +142,7 @@ class RunControl(Commands):
                 if (
                     step.status != "claimed"
                     or step.claim_id != claim_id
-                    or step.lease_until <= now_ts()
+                    or step.lease_until <= self.lease_time(db)
                     or step.node_id != node_id
                     or step.action != action
                     or (operation_id and step.operation_id != operation_id)
@@ -140,6 +167,9 @@ class RunControl(Commands):
                     raise ControlError("conflict")
                 snap.steps.append(step)
             step.started_at = now_ts()
+            if worker_id:
+                step.claim_id = worker_id
+                step.lease_until = self.lease_time(db) + LEASE_SECONDS
             for requirement in snap.appends:
                 if not requirement.applied_step_id:
                     requirement.applied_step_id = step_id
@@ -162,7 +192,11 @@ class RunControl(Commands):
         with self.transaction(conn) as db:
             state = self.load(db, actor, run_id, "write_output")
             step = _find(state.view, step_id)
-            if step.status != "running" or step.generation != state.view.generation:
+            if (
+                step.status != "running"
+                or step.generation != state.view.generation
+                or (step.lease_until and step.lease_until <= self.lease_time(db))
+            ):
                 raise ControlError("stale")
             if not delta or not message_id.strip() or not speaker_id.strip():
                 raise ControlError("invalid")
@@ -202,6 +236,10 @@ class RunControl(Commands):
                 "unknown",
             ):
                 raise ControlError("conflict")
+            if step.lease_until and step.lease_until <= self.lease_time(db):
+                outcome = "unknown"
+            step.claim_id = ""
+            step.lease_until = 0
             step.status = outcome
             step.evidence = evidence
             if outcome == "unknown":
@@ -243,17 +281,32 @@ class RunControl(Commands):
             state.emit(db, "run_finished")
             return state.output(db)
 
-    def recover(self, actor: Principal, run_id: str, *, conn: Any = None) -> Snapshot:
-        """Call when the dispatcher is lost. Never infer completion from a new process."""
+    def recover(
+        self, actor: Principal, run_id: str, *, lost_worker: str = "", conn: Any = None
+    ) -> Snapshot:
+        """Reclaim unlaunched plans. Fence lost actions without stealing a live worker's turn."""
         with self.transaction(conn) as db:
             state = self.load(db, actor, run_id, "recover")
             snap = state.view
-            interrupted = [s for s in snap.steps if s.status == "running"]
+            now = self.lease_time(db)
+            interrupted = [
+                s
+                for s in snap.steps
+                if s.status == "running"
+                and (s.lease_until <= now or (lost_worker and s.claim_id == lost_worker))
+            ]
             if interrupted:
                 _freeze(snap)
                 for step in interrupted:
                     step.status = "unknown"
+                    step.lease_until = 0
+                    step.claim_id = ""
                 state.emit(db, "interrupted")
+            elif any(s.status == "claimed" and s.lease_until <= now for s in snap.steps):
+                snap.steps = [s for s in snap.steps if s.status != "claimed" or s.lease_until > now]
+                state.emit(db, "claim_expired")
+            if snap.status == "accepted":
+                self._check(state, None, snap.generation, snap.requirements_version)
             return state.output(db)
 
     def reconcile(
