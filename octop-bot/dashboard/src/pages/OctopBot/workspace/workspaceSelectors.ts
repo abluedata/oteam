@@ -161,11 +161,14 @@ export function deriveActiveTaskContext(params: {
     taskSubView === "detail"
       ? urlGroupId || selectedGroupId || null
       : selectedGroupId;
-  const activeGroup =
+  const selectedTask =
     bundle?.group &&
     (!expectedGroupId || bundle.group.group_id === expectedGroupId)
       ? bundle.group
       : null;
+  // The legacy composer, role editor and approval actions only operate on legacy tasks.
+  const controlledGroup = selectedTask?.controlled ? selectedTask : null;
+  const activeGroup = controlledGroup ? null : selectedTask;
   const activeGroupId = activeGroup?.group_id ?? null;
   const switchingTask =
     activeNav === "tasks" &&
@@ -205,6 +208,7 @@ export function deriveActiveTaskContext(params: {
 
   return {
     expectedGroupId,
+    controlledGroup,
     activeGroup,
     activeGroupId,
     switchingTask,

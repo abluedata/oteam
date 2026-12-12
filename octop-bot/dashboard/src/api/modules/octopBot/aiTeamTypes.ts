@@ -284,6 +284,7 @@ export interface AiTeamTaskCodeBinding {
 }
 
 export interface AiTeamTaskSummary {
+  controlled?: boolean;
   group_id: string;
   group_kind?: "task" | "chat";
   user_group_id?: string;

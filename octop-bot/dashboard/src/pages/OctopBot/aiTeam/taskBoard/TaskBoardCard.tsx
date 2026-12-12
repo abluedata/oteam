@@ -1,3 +1,4 @@
+import { useTranslation } from "react-i18next";
 import { Check } from "lucide-react";
 import type {
   AiTeamTaskSummary,
@@ -6,6 +7,39 @@ import type {
 import { taskStatusMeta } from "../../aiTeamUtils";
 import styles from "../../AiTeamWorkspace.module.less";
 import { BoardCodeBadge, HumanAvatar } from "./DecisionRequestCard";
+
+function ControlledTaskCard({
+  task,
+  onSelectTask,
+}: Pick<TaskBoardCardProps, "task" | "onSelectTask">) {
+  const { t } = useTranslation();
+  return (
+    <button
+      type="button"
+      className={styles.boardCard}
+      onClick={() => onSelectTask(task.group_id)}
+    >
+      <div className={styles.boardCardAccent} />
+      <div className={styles.boardCardBody}>
+        <div className={styles.boardCardHead}>
+          <span className={styles.boardCardTitle}>{task.name}</span>
+          <span className={`${styles.statusPill} ${styles.pillBlue}`}>
+            {t("controlledGoal.title")}
+          </span>
+        </div>
+      </div>
+      <div className={styles.boardCardFoot}>
+        <span>
+          {t("controlledGoal.decider")} ·{" "}
+          {task.approver_name || task.owner_name}
+        </span>
+        <span className={styles.boardCardEnter}>
+          {t("controlledGoal.view")} ›
+        </span>
+      </div>
+    </button>
+  );
+}
 
 export function PendingCollabTaskCard({
   task,
@@ -22,6 +56,8 @@ export function PendingCollabTaskCard({
   onSelectTask: (groupId: string) => void;
   onQuickConfirm: (groupId: string) => void;
 }) {
+  if (task.controlled)
+    return <ControlledTaskCard task={task} onSelectTask={onSelectTask} />;
   const creatorName = task.creator_name || task.owner_name;
   const approverName = task.approver_name || task.owner_name;
   const myCol = (task.collaborators ?? []).find((c) => c.user_id === myId);
@@ -125,6 +161,8 @@ export function PendingOwnerWaitingCard({
   canManageLlm: boolean;
   onSelectTask: (groupId: string) => void;
 }) {
+  if (task.controlled)
+    return <ControlledTaskCard task={task} onSelectTask={onSelectTask} />;
   const verNum = task.current_version || 1;
   const stage = task.pipeline_stage;
   const desc =
@@ -212,6 +250,8 @@ export function TaskBoardCard({
   findUserName,
   onSelectTask,
 }: TaskBoardCardProps) {
+  if (task.controlled)
+    return <ControlledTaskCard task={task} onSelectTask={onSelectTask} />;
   const st = taskStatusMeta(task.pipeline_stage, task);
   const pillCls =
     st.tone === "amber"
