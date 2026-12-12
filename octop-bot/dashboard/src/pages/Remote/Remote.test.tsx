@@ -414,3 +414,210 @@ it("rechecks inactive authorized targets on a new connection without resending o
   expect(screen.queryByText("stored only")).toBeNull();
   expect(api.command).not.toHaveBeenCalled();
 });
+
+const unsent = "  只处理初审\n保留其余内容  ";
+function submitAppend() {
+  fireEvent.change(
+    screen.getByRole("textbox", { name: "remote.input.append" }),
+    { target: { value: unsent } },
+  );
+  fireEvent.click(screen.getByRole("button", { name: "remote.action.append" }));
+}
+
+it.each(["completed", "failed"])(
+  "keeps the exact rejected text when the run becomes %s before append arrives",
+  async (status) => {
+    const api = channel();
+    api.snapshot.mockResolvedValueOnce(snapshot).mockResolvedValue({
+      ...snapshot,
+      status,
+      pending: [],
+      capabilities: [],
+    });
+    api.command.mockRejectedValue({ status: 409 });
+    const props = {
+      api,
+      identity: "phone:D",
+      targets: [target],
+      onDenied: vi.fn(),
+    };
+    const view = render(<RemoteWorkspace {...props} />);
+    await screen.findByText("Read 4 files.");
+    submitAppend();
+    await screen.findByText("remote.conflict");
+    await waitFor(() =>
+      expect(
+        screen.queryByRole("textbox", { name: "remote.input.append" }),
+      ).toBeNull(),
+    );
+    const copy = screen.getByRole("textbox", { name: "remote.notApplied" });
+    expect(copy).toHaveValue(unsent);
+    expect(copy).toHaveAttribute("readonly");
+    expect(screen.getByText("remote.newRoundHint")).toBeVisible();
+    expect(api.command).toHaveBeenCalledOnce();
+    expect(api.lookup).not.toHaveBeenCalled();
+    expect(JSON.stringify([localStorage, sessionStorage])).not.toContain(
+      "只处理初审",
+    );
+    view.rerender(<RemoteWorkspace {...props} targets={[]} />);
+    expect(
+      screen.queryByRole("textbox", { name: "remote.notApplied" }),
+    ).toBeNull();
+  },
+);
+
+it("keeps an unencrypted draft in the task pane after local key failure without dispatch or storage", async () => {
+  const { journalKey } = await import("../../api/modules/remote/identity");
+  vi.mocked(journalKey).mockRejectedValueOnce(new Error("storage"));
+  const api = channel();
+  const props = {
+    api,
+    identity: "phone:D",
+    targets: [target],
+    onDenied: vi.fn(),
+  };
+  const view = render(<RemoteWorkspace {...props} />);
+  await screen.findByText("Read 4 files.");
+  submitAppend();
+  await screen.findByText("remote.storage");
+  expect(
+    screen.getByRole("textbox", { name: "remote.notApplied" }),
+  ).toHaveValue(unsent);
+  expect(api.command).not.toHaveBeenCalled();
+  expect(api.lookup).not.toHaveBeenCalled();
+  expect(JSON.stringify([localStorage, sessionStorage])).not.toContain(
+    "只处理初审",
+  );
+  view.rerender(<RemoteWorkspace {...props} identity="phone:D2" />);
+  await screen.findByText("Read 4 files.");
+  expect(
+    screen.queryByRole("textbox", { name: "remote.notApplied" }),
+  ).toBeNull();
+});
+
+const originalStop = {
+  target_type: target.target_type,
+  target_id: target.target_id,
+  run_id: target.run_id,
+  generation: 7,
+  kind: "stop",
+  command_id: "C7",
+};
+
+it("Q11 requires a completed lookup attempt, a fresh snapshot and explicit confirmation before resending C7", async () => {
+  const { storeCommand } = await import("../../api/modules/remote/journal");
+  await storeCommand("phone:D", originalStop, () => true);
+  const api = channel();
+  let fail!: (err: unknown) => void;
+  api.lookup.mockImplementation(
+    () =>
+      new Promise((_, reject) => {
+        fail = reject;
+      }),
+  );
+  render(
+    <RemoteWorkspace
+      api={api}
+      identity="phone:D"
+      targets={[target]}
+      onDenied={vi.fn()}
+    />,
+  );
+  await waitFor(() => expect(api.lookup).toHaveBeenCalledWith(target, "C7"));
+  const resend = () => screen.getByRole("button", { name: "remote.resend" });
+  expect(resend()).toBeDisabled();
+  expect(api.snapshot).not.toHaveBeenCalled();
+  await act(async () => fail({ status: 408 }));
+  await screen.findByText("Read 4 files.");
+  expect(resend()).toBeEnabled();
+  expect(api.command).not.toHaveBeenCalled();
+  fireEvent.click(resend());
+  expect(screen.getByText("remote.review.retryStop")).toBeVisible();
+  fireEvent.click(screen.getByRole("button", { name: "remote.cancel" }));
+  expect(api.command).not.toHaveBeenCalled();
+  fireEvent.click(resend());
+  fireEvent.click(screen.getByRole("button", { name: "remote.confirm" }));
+  await waitFor(() => expect(api.command).toHaveBeenCalledOnce());
+  expect(api.command).toHaveBeenCalledWith(originalStop);
+});
+
+it.each([{ generation: 8 }, { capabilities: [] }, { status: "completed" }])(
+  "blocks an uncertain stop against a changed snapshot %j",
+  async (change) => {
+    const { storeCommand } = await import("../../api/modules/remote/journal");
+    await storeCommand("phone:D", originalStop, () => true);
+    const api = channel();
+    api.lookup.mockRejectedValue({ status: 408 });
+    api.snapshot.mockResolvedValue({ ...snapshot, ...change });
+    render(
+      <RemoteWorkspace
+        api={api}
+        identity="phone:D"
+        targets={[target]}
+        onDenied={vi.fn()}
+      />,
+    );
+    await screen.findByText("Read 4 files.");
+    expect(
+      screen.getByRole("button", { name: "remote.resend" }),
+    ).toBeDisabled();
+    expect(api.command).not.toHaveBeenCalled();
+  },
+);
+
+it("keeps the new editor contents while a prior append is rejected and lets the user discard only the rejected draft", async () => {
+  const api = channel();
+  let rejectRequest!: (reason: unknown) => void;
+  api.command.mockImplementation(
+    () =>
+      new Promise((_, reject) => {
+        rejectRequest = reject;
+      }),
+  );
+  render(
+    <RemoteWorkspace
+      api={api}
+      identity="phone:D"
+      targets={[target]}
+      onDenied={vi.fn()}
+    />,
+  );
+  await screen.findByText("Read 4 files.");
+  submitAppend();
+  await waitFor(() => expect(api.command).toHaveBeenCalledOnce());
+  const editor = screen.getByRole("textbox", { name: "remote.input.append" });
+  fireEvent.change(editor, { target: { value: "next draft" } });
+  await act(async () => rejectRequest({ status: 409 }));
+  expect(editor).toHaveValue("next draft");
+  expect(
+    screen.getByRole("textbox", { name: "remote.notApplied" }),
+  ).toHaveValue(unsent);
+  fireEvent.click(screen.getByRole("button", { name: "remote.discardDraft" }));
+  expect(
+    screen.queryByRole("textbox", { name: "remote.notApplied" }),
+  ).toBeNull();
+  expect(editor).toHaveValue("next draft");
+  expect(api.command).toHaveBeenCalledOnce();
+});
+
+it("does not offer a resend of an uncertain append after lookup times out", async () => {
+  const { storeCommand } = await import("../../api/modules/remote/journal");
+  await storeCommand(
+    "phone:D",
+    { ...originalStop, kind: "append", text: "check me" },
+    () => true,
+  );
+  const api = channel();
+  api.lookup.mockRejectedValue({ status: 408 });
+  render(
+    <RemoteWorkspace
+      api={api}
+      identity="phone:D"
+      targets={[target]}
+      onDenied={vi.fn()}
+    />,
+  );
+  await screen.findByText("Read 4 files.");
+  expect(screen.getByRole("button", { name: "remote.resend" })).toBeDisabled();
+  expect(api.command).not.toHaveBeenCalled();
+});
