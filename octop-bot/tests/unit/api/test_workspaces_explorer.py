@@ -1,0 +1,62 @@
+"""Unit tests for standalone panoramic workspace explorer domain helpers."""
+
+from __future__ import annotations
+
+from pathlib import Path
+
+import pytest
+
+from octop.infra.errors import OctopError
+from octop.infra.workspaces.explorer import (
+    create_workspace_subfolder,
+    list_workspace_files,
+    list_workspace_memories,
+    read_workspace_file,
+)
+
+
+def test_list_search_read_and_mkdir(tmp_path: Path) -> None:
+    (tmp_path / "docs").mkdir()
+    md = tmp_path / "docs" / "guide.md"
+    md.write_text("# 标题一\n\n## 子章节\n内容\n", encoding="utf-8")
+    (tmp_path / "AGENTS.md").write_text("# Agents\n", encoding="utf-8")
+    (tmp_path / ".git").mkdir()
+    (tmp_path / ".git" / "config").write_text("[core]\n", encoding="utf-8")
+
+    root_listing = list_workspace_files(tmp_path, path=".")
+    names = [e["name"] for e in root_listing["entries"]]
+    assert "docs" in names
+    assert "AGENTS.md" in names
+    assert ".git" not in names
+
+    search_res = list_workspace_files(tmp_path, path=".", query="guide")
+    assert [e["path"] for e in search_res["entries"]] == ["docs/guide.md"]
+
+    name, data, rel, size, modified_ms = read_workspace_file(tmp_path, path="docs/guide.md")
+    assert name == "guide.md"
+    assert rel == "docs/guide.md"
+    assert size == len(data)
+    assert modified_ms > 0
+    assert "# 标题一" in data.decode("utf-8")
+
+    created = create_workspace_subfolder(tmp_path, parent_path="docs", name="notes")
+    assert created["is_dir"] is True
+    assert created["path"] == "docs/notes"
+    assert (tmp_path / "docs" / "notes").is_dir()
+
+    memories = list_workspace_memories(tmp_path)
+    assert [m["path"] for m in memories] == ["AGENTS.md"]
+
+
+def test_blocks_path_traversal_and_git_dir(tmp_path: Path) -> None:
+    (tmp_path / ".git").mkdir()
+    (tmp_path / ".git" / "HEAD").write_text("ref: refs/heads/main\n", encoding="utf-8")
+
+    with pytest.raises(OctopError):
+        read_workspace_file(tmp_path, path="../outside.txt")
+
+    with pytest.raises(OctopError):
+        read_workspace_file(tmp_path, path=".git/HEAD")
+
+    with pytest.raises(OctopError):
+        create_workspace_subfolder(tmp_path, parent_path=".", name="../evil")

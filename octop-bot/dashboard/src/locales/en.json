@@ -885,6 +885,7 @@
   },
   "nav": {
     "mainNavigation": "Main navigation",
+    "workspaces": "Workspaces",
     "teamTasks": "Team tasks",
     "library": "Library",
     "members": "Members",

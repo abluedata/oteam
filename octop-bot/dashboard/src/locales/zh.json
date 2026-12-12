@@ -885,6 +885,7 @@
   },
   "nav": {
     "mainNavigation": "主导航",
+    "workspaces": "工作区",
     "teamTasks": "团队任务",
     "library": "资料库",
     "members": "成员",

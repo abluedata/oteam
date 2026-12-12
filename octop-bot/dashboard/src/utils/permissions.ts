@@ -110,6 +110,7 @@ export const PLUGIN_TAB_PERMISSIONS = {
 
 export const NAV_PERMISSIONS = {
   chat: PERM.chat,
+  workspaces: PERM.octopBotGroups,
   "octop-bot": PERM.octopBot,
   "team-tasks": PERM.octopBot,
   "octop-bot-exp": PERM.octopBotExp,
@@ -339,6 +340,9 @@ export function pathPermissionKeys(rawPathname: string): PermissionKeys | null {
   // ACP: no module key this round — admin role only.
   if (pathname === "/acp" || pathname.startsWith("/acp/")) {
     return "admin";
+  }
+  if (pathname === "/workspaces" || pathname.startsWith("/workspaces/")) {
+    return PERM.octopBotGroups;
   }
   if (
     pathname === "/chat" ||

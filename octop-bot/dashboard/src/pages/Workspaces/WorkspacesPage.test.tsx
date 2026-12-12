@@ -1,0 +1,199 @@
+import { render, screen, waitFor } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { beforeEach, describe, expect, it, vi } from "vitest";
+import { extractMarkdownHeadings } from "./markdownOutline";
+import WorkspacesPage from "./index";
+
+const mockApi = vi.hoisted(() => ({
+  list: vi.fn(),
+  create: vi.fn(),
+  remove: vi.fn(),
+  listFiles: vi.fn(),
+  createFolder: vi.fn(),
+  fetchFileBlob: vi.fn(),
+  listMemories: vi.fn(),
+  gitStatus: vi.fn(),
+  gitDiff: vi.fn(),
+}));
+
+vi.mock("../../api/modules/workspaces", () => ({
+  workspacesApi: mockApi,
+  workspaceFileEndpoint: (id: string, path: string) =>
+    `/workspaces/${id}/file?path=${encodeURIComponent(path)}&inline=true`,
+}));
+
+vi.mock("../../hooks/useServerTimezone", () => ({
+  useServerTimezone: () => "Asia/Shanghai",
+}));
+
+describe("markdownOutline", () => {
+  it("extracts headings while ignoring fenced code blocks", () => {
+    const md = [
+      "# 一、现状诊断",
+      "```markdown",
+      "# 代码块中的伪标题",
+      "```",
+      "## 1. 当前代码规模",
+      "### 细节说明",
+    ].join("\n");
+    const headings = extractMarkdownHeadings(md);
+    expect(headings.map((h) => [h.level, h.text])).toEqual([
+      [1, "一、现状诊断"],
+      [2, "1. 当前代码规模"],
+      [3, "细节说明"],
+    ]);
+  });
+});
+
+describe("WorkspacesPage", () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    localStorage.clear();
+    mockApi.list.mockResolvedValue({
+      items: [
+        {
+          id: "default",
+          name: "Default Workspace",
+          display_path: "Default Workspace",
+          root_path: "/tmp/default",
+          kind: "default",
+          is_git_repo: false,
+          branch: null,
+          changed_count: 0,
+          exists: true,
+          can_remove: false,
+        },
+        {
+          id: "code_ai_team",
+          name: "ai-team",
+          display_path: "D:/workspace/agent/ai-team",
+          root_path: "D:/workspace/agent/ai-team",
+          kind: "local_dir",
+          is_git_repo: true,
+          branch: "1211",
+          changed_count: 1,
+          exists: true,
+          can_remove: true,
+        },
+      ],
+      capabilities: {
+        is_admin: true,
+        in_container: false,
+        git_available: true,
+        workspace_root_dir: null,
+      },
+    });
+    mockApi.listFiles.mockImplementation(async (_wsId: string, path = ".") => {
+      if (path === ".") {
+        return {
+          path: ".",
+          query: "",
+          truncated: false,
+          entries: [
+            {
+              name: "docs",
+              path: "docs",
+              is_dir: true,
+              size: 0,
+              modified_ms: 1765200000000,
+            },
+            {
+              name: "README.md",
+              path: "README.md",
+              is_dir: false,
+              size: 1024,
+              modified_ms: 1765200000000,
+            },
+          ],
+        };
+      }
+      return {
+        path,
+        query: "",
+        truncated: false,
+        entries: [
+          {
+            name: "plan.md",
+            path: "docs/plan.md",
+            is_dir: false,
+            size: 2048,
+            modified_ms: 1765200000000,
+          },
+        ],
+      };
+    });
+    mockApi.gitStatus.mockResolvedValue({
+      is_repo: true,
+      git_available: true,
+      branch: "1211",
+      upstream: "origin/1211",
+      ahead: 0,
+      behind: 0,
+      head_short: "5cd3621",
+      added: 4,
+      removed: 1,
+      files: [
+        {
+          path: "README.md",
+          status: "modified",
+          staged: false,
+          added: 4,
+          removed: 1,
+          orig_path: null,
+        },
+      ],
+    });
+    mockApi.gitDiff.mockResolvedValue({
+      path: "README.md",
+      staged: false,
+      diff: "@@ -1,1 +1,2 @@\n # Oteam\n+Workspaces page",
+      truncated: false,
+      binary: false,
+    });
+    mockApi.listMemories.mockResolvedValue({
+      items: [
+        {
+          name: "AGENTS.md",
+          path: "AGENTS.md",
+          is_dir: false,
+          size: 512,
+          modified_ms: 1765200000000,
+          category: "instruction",
+        },
+      ],
+    });
+    mockApi.fetchFileBlob.mockResolvedValue(
+      new Blob(["# 总览\n\n## 第一节\n\n内容段落"], { type: "text/markdown" }),
+    );
+  });
+
+  it("switches workspaces, expands folders, renders markdown outline, and views git diff", async () => {
+    const user = userEvent.setup();
+    render(<WorkspacesPage />);
+
+    const wsOption = await screen.findByTestId("workspace-item-code_ai_team");
+    await user.click(wsOption);
+
+    const docsFolder = await screen.findByRole("button", { name: "docs" });
+    await user.click(docsFolder);
+    const planFile = await screen.findByRole("button", { name: "plan.md" });
+    await user.click(planFile);
+
+    const outline = await screen.findByTestId("workspace-markdown-outline");
+    expect(outline).toHaveTextContent("总览");
+    expect(outline).toHaveTextContent("第一节");
+
+    await user.click(screen.getByRole("tab", { name: /Git/ }));
+    const gitFileBtn = await screen.findByRole("button", {
+      name: /README\.md/,
+    });
+    await user.click(gitFileBtn);
+    await waitFor(() => {
+      expect(mockApi.gitDiff).toHaveBeenCalledWith(
+        "code_ai_team",
+        "README.md",
+        false,
+      );
+    });
+  });
+});

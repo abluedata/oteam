@@ -1,0 +1,524 @@
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { message } from "antd";
+import {
+  workspacesApi,
+  type StandaloneWorkspaceFileEntry,
+  type StandaloneWorkspaceGitDiff,
+  type StandaloneWorkspaceGitFile,
+  type StandaloneWorkspaceGitStatus,
+  type StandaloneWorkspaceItem,
+  type StandaloneWorkspaceMemoryEntry,
+} from "../../api/modules/workspaces";
+import { useHorizontalResize } from "../../hooks/useHorizontalResize";
+import { apiErrorMessage } from "../../utils/apiError";
+import { copyText } from "../../utils/copyText";
+import { saveBlobAsFile } from "../../utils/saveBlobAsFile";
+import { getDocKind } from "../Agent/Workspace/utils/docKind";
+import { getMediaKind } from "../Agent/Workspace/utils/mediaKind";
+import {
+  decodeUtf8IfText,
+  fileBasename,
+  hasKnownBinaryExt,
+  MAX_PROBED_TEXT_BYTES,
+  readBlobBytes,
+} from "../OctopBot/aiTeam/taskFileProbe";
+import WorkspaceExplorerPane, {
+  type ExplorerTabKey,
+} from "./WorkspaceExplorerPane";
+import WorkspaceFileStage from "./WorkspaceFileStage";
+import WorkspaceListPane from "./WorkspaceListPane";
+import styles from "./index.module.less";
+
+const LAST_WORKSPACE_KEY = "octop:standalone-workspace-id";
+
+export default function WorkspacesPage() {
+  const { size: listWidth, onResizeStart: onListResizeStart } =
+    useHorizontalResize({
+      min: 180,
+      max: 320,
+      defaultSize: 224,
+      storageKey: "octop:ws-page-list-width",
+      side: "left",
+    });
+  const { size: explorerWidth, onResizeStart: onExplorerResizeStart } =
+    useHorizontalResize({
+      min: 210,
+      max: 420,
+      defaultSize: 268,
+      storageKey: "octop:ws-page-explorer-width",
+      side: "left",
+    });
+
+  const [workspaces, setWorkspaces] = useState<StandaloneWorkspaceItem[]>([]);
+  const [listLoading, setListLoading] = useState(true);
+  const [selectedId, setSelectedId] = useState<string>(() => {
+    try {
+      return localStorage.getItem(LAST_WORKSPACE_KEY) || "default";
+    } catch {
+      return "default";
+    }
+  });
+
+  const [activeTab, setActiveTab] = useState<ExplorerTabKey>("files");
+  const [filterQuery, setFilterQuery] = useState("");
+  const [searchResults, setSearchResults] = useState<
+    StandaloneWorkspaceFileEntry[]
+  >([]);
+  const [searchLoading, setSearchLoading] = useState(false);
+
+  const [dirCache, setDirCache] = useState<
+    Record<string, StandaloneWorkspaceFileEntry[]>
+  >({});
+  const [expandedDirs, setExpandedDirs] = useState<Set<string>>(new Set());
+  const [loadingDirs, setLoadingDirs] = useState<Set<string>>(new Set());
+
+  const [gitStatus, setGitStatus] =
+    useState<StandaloneWorkspaceGitStatus | null>(null);
+  const [gitLoading, setGitLoading] = useState(false);
+  const [memories, setMemories] = useState<StandaloneWorkspaceMemoryEntry[]>(
+    [],
+  );
+  const [memoriesLoading, setMemoriesLoading] = useState(false);
+
+  const [activeEntry, setActiveEntry] =
+    useState<StandaloneWorkspaceFileEntry | null>(null);
+  const [fileText, setFileText] = useState("");
+  const [fileLoading, setFileLoading] = useState(false);
+  const [fileError, setFileError] = useState("");
+  const [isBinary, setIsBinary] = useState(false);
+
+  const [activeGitKey, setActiveGitKey] = useState<string | null>(null);
+  const [gitDiff, setGitDiff] = useState<StandaloneWorkspaceGitDiff | null>(
+    null,
+  );
+  const [gitDiffLoading, setGitDiffLoading] = useState(false);
+  const [viewKind, setViewKind] = useState<"file" | "diff">("file");
+  const [fullscreen, setFullscreen] = useState(false);
+
+  const loadSeqRef = useRef(0);
+
+  const activeWorkspace = useMemo(
+    () =>
+      workspaces.find((w) => w.id === selectedId) ?? workspaces[0] ?? null,
+    [workspaces, selectedId],
+  );
+
+  const loadWorkspaces = useCallback(async () => {
+    setListLoading(true);
+    try {
+      const res = await workspacesApi.list();
+      const items = res.items ?? [];
+      setWorkspaces(items);
+      setSelectedId((prev) => {
+        if (items.some((w) => w.id === prev)) return prev;
+        return items[0]?.id ?? "default";
+      });
+    } catch (err) {
+      message.error(apiErrorMessage(err, "加载工作区列表失败"));
+    } finally {
+      setListLoading(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    void loadWorkspaces();
+  }, [loadWorkspaces]);
+
+  useEffect(() => {
+    if (!selectedId) return;
+    try {
+      localStorage.setItem(LAST_WORKSPACE_KEY, selectedId);
+    } catch {
+      // ignore storage quota errors
+    }
+  }, [selectedId]);
+
+  const loadDirectory = useCallback(
+    async (workspaceId: string, dirPath: string) => {
+      setLoadingDirs((prev) => new Set(prev).add(dirPath));
+      try {
+        const res = await workspacesApi.listFiles(workspaceId, dirPath);
+        setDirCache((prev) => ({ ...prev, [dirPath]: res.entries ?? [] }));
+      } catch (err) {
+        message.error(apiErrorMessage(err, "读取目录失败"));
+      } finally {
+        setLoadingDirs((prev) => {
+          const next = new Set(prev);
+          next.delete(dirPath);
+          return next;
+        });
+      }
+    },
+    [],
+  );
+
+  const loadWorkspaceContext = useCallback(
+    async (workspaceId: string) => {
+      setDirCache({});
+      setExpandedDirs(new Set());
+      setFilterQuery("");
+      setSearchResults([]);
+      setActiveEntry(null);
+      setFileText("");
+      setFileError("");
+      setIsBinary(false);
+      setGitDiff(null);
+      setActiveGitKey(null);
+      setViewKind("file");
+
+      void loadDirectory(workspaceId, ".");
+
+      setGitLoading(true);
+      workspacesApi
+        .gitStatus(workspaceId)
+        .then((snap) => setGitStatus(snap))
+        .catch(() => setGitStatus(null))
+        .finally(() => setGitLoading(false));
+
+      setMemoriesLoading(true);
+      workspacesApi
+        .listMemories(workspaceId)
+        .then((res) => setMemories(res.items ?? []))
+        .catch(() => setMemories([]))
+        .finally(() => setMemoriesLoading(false));
+    },
+    [loadDirectory],
+  );
+
+  useEffect(() => {
+    if (!activeWorkspace) return;
+    void loadWorkspaceContext(activeWorkspace.id);
+  }, [activeWorkspace?.id, loadWorkspaceContext]);
+
+  useEffect(() => {
+    const wsId = activeWorkspace?.id;
+    const q = filterQuery.trim();
+    if (!wsId || !q) {
+      setSearchResults([]);
+      setSearchLoading(false);
+      return;
+    }
+    let cancelled = false;
+    const timer = window.setTimeout(async () => {
+      setSearchLoading(true);
+      try {
+        const res = await workspacesApi.listFiles(wsId, ".", q);
+        if (!cancelled) setSearchResults(res.entries ?? []);
+      } catch {
+        if (!cancelled) setSearchResults([]);
+      } finally {
+        if (!cancelled) setSearchLoading(false);
+      }
+    }, 180);
+    return () => {
+      cancelled = true;
+      window.clearTimeout(timer);
+    };
+  }, [activeWorkspace?.id, filterQuery]);
+
+  const handleToggleDir = useCallback(
+    (dirPath: string) => {
+      if (!activeWorkspace) return;
+      setExpandedDirs((prev) => {
+        const next = new Set(prev);
+        if (next.has(dirPath)) {
+          next.delete(dirPath);
+        } else {
+          next.add(dirPath);
+          if (!dirCache[dirPath]) {
+            void loadDirectory(activeWorkspace.id, dirPath);
+          }
+        }
+        return next;
+      });
+    },
+    [activeWorkspace, dirCache, loadDirectory],
+  );
+
+  const openFileEntry = useCallback(
+    async (
+      entry: StandaloneWorkspaceFileEntry,
+      opts?: { keepDiff?: boolean },
+    ) => {
+      if (!activeWorkspace || entry.is_dir) return;
+      const seq = ++loadSeqRef.current;
+      setActiveEntry(entry);
+      if (!opts?.keepDiff) {
+        setViewKind("file");
+        setGitDiff(null);
+        setActiveGitKey(null);
+      }
+      setFileError("");
+      setIsBinary(false);
+
+      if (getMediaKind(entry.path) || getDocKind(entry.path)) {
+        setFileText("");
+        setFileLoading(false);
+        return;
+      }
+
+      if (hasKnownBinaryExt(entry.path)) {
+        setFileText("");
+        setIsBinary(true);
+        setFileLoading(false);
+        return;
+      }
+
+      setFileLoading(true);
+      try {
+        const blob = await workspacesApi.fetchFileBlob(
+          activeWorkspace.id,
+          entry.path,
+          true,
+        );
+        if (seq !== loadSeqRef.current) return;
+        if (blob.size > MAX_PROBED_TEXT_BYTES) {
+          setIsBinary(true);
+          setFileText("");
+          return;
+        }
+        const bytes = await readBlobBytes(blob);
+        if (seq !== loadSeqRef.current) return;
+        const decoded = decodeUtf8IfText(bytes);
+        if (decoded === null) {
+          setIsBinary(true);
+          setFileText("");
+        } else {
+          setIsBinary(false);
+          setFileText(decoded);
+        }
+      } catch (err) {
+        if (seq === loadSeqRef.current) {
+          setFileError(apiErrorMessage(err, "读取文件内容失败"));
+          setFileText("");
+        }
+      } finally {
+        if (seq === loadSeqRef.current) {
+          setFileLoading(false);
+        }
+      }
+    },
+    [activeWorkspace],
+  );
+
+  const handleSelectGitFile = useCallback(
+    async (file: StandaloneWorkspaceGitFile) => {
+      if (!activeWorkspace) return;
+      const key = `${file.staged ? "s" : "w"}:${file.path}`;
+      setActiveGitKey(key);
+      setViewKind("diff");
+      setGitDiffLoading(true);
+      try {
+        const diff = await workspacesApi.gitDiff(
+          activeWorkspace.id,
+          file.path,
+          file.staged,
+        );
+        setGitDiff(diff);
+      } catch (err) {
+        message.error(apiErrorMessage(err, "读取 Git 差异失败"));
+        setGitDiff(null);
+      } finally {
+        setGitDiffLoading(false);
+      }
+
+      if (file.status !== "deleted") {
+        void openFileEntry(
+          {
+            name: fileBasename(file.path),
+            path: file.path,
+            is_dir: false,
+            size: 0,
+            modified_ms: 0,
+          },
+          { keepDiff: true },
+        );
+      } else {
+        setActiveEntry(null);
+      }
+    },
+    [activeWorkspace, openFileEntry],
+  );
+
+  const handleAddWorkspace = useCallback(
+    async (location: string, name?: string) => {
+      try {
+        const created = await workspacesApi.create({ location, name });
+        message.success(`已添加工作区「${created.name}」`);
+        await loadWorkspaces();
+        setSelectedId(created.id);
+      } catch (err) {
+        message.error(apiErrorMessage(err, "添加工作区失败"));
+        throw err;
+      }
+    },
+    [loadWorkspaces],
+  );
+
+  const handleRemoveWorkspace = useCallback(
+    async (workspaceId: string) => {
+      try {
+        await workspacesApi.remove(workspaceId);
+        message.success("已从工作区列表移除");
+        await loadWorkspaces();
+      } catch (err) {
+        message.error(apiErrorMessage(err, "移除工作区失败"));
+      }
+    },
+    [loadWorkspaces],
+  );
+
+  const handleCreateFolder = useCallback(
+    async (parentPath: string, name: string) => {
+      if (!activeWorkspace) return;
+      try {
+        await workspacesApi.createFolder(activeWorkspace.id, parentPath, name);
+        message.success(`已创建文件夹「${name}」`);
+        await loadDirectory(activeWorkspace.id, parentPath);
+      } catch (err) {
+        message.error(apiErrorMessage(err, "创建文件夹失败"));
+        throw err;
+      }
+    },
+    [activeWorkspace, loadDirectory],
+  );
+
+  const handleCopyPath = useCallback((path: string) => {
+    void copyText(path).then((ok) => {
+      if (ok) message.success("已复制路径");
+    });
+  }, []);
+
+  const handleDownload = useCallback(
+    async (path: string) => {
+      if (!activeWorkspace) return;
+      try {
+        const blob = await workspacesApi.fetchFileBlob(
+          activeWorkspace.id,
+          path,
+          false,
+        );
+        saveBlobAsFile(blob, fileBasename(path));
+      } catch (err) {
+        message.error(apiErrorMessage(err, "下载文件失败"));
+      }
+    },
+    [activeWorkspace],
+  );
+
+  const handleRevealFolder = useCallback(
+    (dirPath: string) => {
+      if (!activeWorkspace) return;
+      setActiveTab("files");
+      setFilterQuery("");
+      if (dirPath === ".") return;
+      const parts = dirPath.split("/").filter(Boolean);
+      let acc = "";
+      for (const p of parts) {
+        acc = acc ? `${acc}/${p}` : p;
+        const target = acc;
+        setExpandedDirs((prev) => new Set(prev).add(target));
+        if (!dirCache[target]) {
+          void loadDirectory(activeWorkspace.id, target);
+        }
+      }
+    },
+    [activeWorkspace, dirCache, loadDirectory],
+  );
+
+  const handleRefreshWorkspace = useCallback(() => {
+    if (!activeWorkspace) return;
+    void loadDirectory(activeWorkspace.id, ".");
+    expandedDirs.forEach((d) => void loadDirectory(activeWorkspace.id, d));
+    workspacesApi
+      .gitStatus(activeWorkspace.id)
+      .then((snap) => setGitStatus(snap))
+      .catch(() => {});
+    workspacesApi
+      .listMemories(activeWorkspace.id)
+      .then((res) => setMemories(res.items ?? []))
+      .catch(() => {});
+  }, [activeWorkspace, expandedDirs, loadDirectory]);
+
+  return (
+    <div
+      className={`${styles.page} ${fullscreen ? styles.pageFullscreen : ""}`}
+      data-testid="standalone-workspaces-page"
+    >
+      <WorkspaceListPane
+        width={listWidth}
+        workspaces={workspaces}
+        loading={listLoading}
+        selectedId={activeWorkspace?.id ?? selectedId}
+        onSelect={setSelectedId}
+        onRefresh={() => void loadWorkspaces()}
+        onAddWorkspace={handleAddWorkspace}
+        onRemoveWorkspace={handleRemoveWorkspace}
+      />
+      <div
+        className={styles.divider}
+        data-split-divider=""
+        onPointerDown={onListResizeStart}
+        role="separator"
+        aria-orientation="vertical"
+      />
+      <WorkspaceExplorerPane
+        width={explorerWidth}
+        workspace={activeWorkspace}
+        activeTab={activeTab}
+        onTabChange={setActiveTab}
+        filterQuery={filterQuery}
+        onFilterQueryChange={setFilterQuery}
+        searchResults={searchResults}
+        searchLoading={searchLoading}
+        dirCache={dirCache}
+        expandedDirs={expandedDirs}
+        loadingDirs={loadingDirs}
+        activeFilePath={activeEntry?.path ?? null}
+        activeGitPath={activeGitKey}
+        gitStatus={gitStatus}
+        gitLoading={gitLoading}
+        memories={memories}
+        memoriesLoading={memoriesLoading}
+        onToggleDir={handleToggleDir}
+        onSelectFile={(entry) => void openFileEntry(entry)}
+        onSelectGitFile={(file) => void handleSelectGitFile(file)}
+        onRefresh={handleRefreshWorkspace}
+        onCreateFolder={handleCreateFolder}
+      />
+      <div
+        className={styles.divider}
+        data-split-divider=""
+        onPointerDown={onExplorerResizeStart}
+        role="separator"
+        aria-orientation="vertical"
+      />
+      <WorkspaceFileStage
+        workspace={activeWorkspace}
+        activeEntry={activeEntry}
+        fileText={fileText}
+        fileLoading={fileLoading}
+        fileError={fileError}
+        isBinary={isBinary}
+        gitDiff={gitDiff}
+        gitDiffLoading={gitDiffLoading}
+        viewKind={viewKind}
+        onViewKindChange={setViewKind}
+        fullscreen={fullscreen}
+        onToggleFullscreen={() => setFullscreen((v) => !v)}
+        onCloseFile={() => {
+          setActiveEntry(null);
+          setGitDiff(null);
+          setActiveGitKey(null);
+          setViewKind("file");
+          setFullscreen(false);
+        }}
+        onCopyPath={handleCopyPath}
+        onDownload={(p) => void handleDownload(p)}
+        onRevealFolder={handleRevealFolder}
+        quickEntries={dirCache["."] ?? []}
+        onSelectFile={(entry) => void openFileEntry(entry)}
+      />
+    </div>
+  );
+}

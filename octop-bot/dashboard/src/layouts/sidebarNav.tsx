@@ -20,6 +20,7 @@ import {
   Shield,
   PanelsTopLeft,
   LayoutGrid,
+  FolderOpen,
 } from "lucide-react";
 import type { OctopUser } from "../api/modules/auth";
 import { navAllowed, userCan } from "../utils/permissions";
@@ -67,6 +68,7 @@ export interface NavSection {
 /** Every nav item key the sidebar can show. Keep in sync with `SIDEBAR_NAV_KEYS` in `octop.infra.users.preferences`. */
 export const SIDEBAR_NAV_KEYS = [
   "chat",
+  "workspaces",
   "team-tasks",
   "octop-bot",
   "octop-bot-exp",
@@ -162,6 +164,14 @@ export function buildNavSections(
       path: "/chat",
       icon: <MessageSquareText size={iconSize} strokeWidth={iconStroke} />,
       labelKey: "nav.chat",
+    });
+  }
+  if (navAllowed(user, "workspaces")) {
+    topItems.push({
+      key: "workspaces",
+      path: "/workspaces",
+      icon: <FolderOpen size={iconSize} strokeWidth={iconStroke} />,
+      labelKey: "nav.workspaces",
     });
   }
   if (navAllowed(user, "octop-bot")) {

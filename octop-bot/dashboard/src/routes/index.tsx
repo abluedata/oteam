@@ -5,6 +5,7 @@ import { useServerCapabilities } from "../hooks/useServerCapabilities";
 import { resolveLandingPath } from "../utils/permissions";
 
 // Lazy-loaded pages — Common
+const WorkspacesPage = lazy(() => import("../pages/Workspaces"));
 const OctopBotPage = lazy(() => import("../pages/OctopBot"));
 const CloudWorkspacePage = lazy(
   () => import("../pages/OctopBot/CloudWorkspace"),
@@ -94,6 +95,7 @@ export interface RouteConfig {
 
 export const pathToKey: Record<string, string> = {
   "/chat": "chat",
+  "/workspaces": "workspaces",
   "/team-tasks": "team-tasks",
   "/octop-bot": "octop-bot",
   "/octop-bot/experiences": "octop-bot-exp",
@@ -153,6 +155,7 @@ export const FULLSCREEN_PATHS = new Set([
   "/workbench/browser",
   "/workbench/cloud",
   "/chat",
+  "/workspaces",
   "/team-tasks",
   "/octop-bot",
   "/octop-bot/experiences",
@@ -198,6 +201,7 @@ export function resolveSelectedKey(pathname: string): string {
     return "chat";
   }
   if (norm.startsWith("/octop-bot/")) return "octop-bot";
+  if (norm.startsWith("/workspaces/")) return "workspaces";
   if (norm.startsWith("/team-tasks/")) return "team-tasks";
   if (norm.startsWith("/chat/")) return "chat";
   if (norm.startsWith("/workbench/")) return "workbench";
@@ -213,6 +217,8 @@ export const routeConfigs: RouteConfig[] = [
   { path: "/chat/:agentId", element: null, useWrapper: true },
   { path: "/chat/:agentId/:threadId", element: null, useWrapper: true },
 
+  { path: "/workspaces", element: <WorkspacesPage /> },
+  { path: "/workspaces/:workspaceId", element: <WorkspacesPage /> },
   { path: "/team-tasks", element: <OctopBotPage /> },
   { path: "/team-tasks/:groupId", element: <OctopBotPage /> },
   { path: "/octop-bot", element: <OctopBotPage /> },

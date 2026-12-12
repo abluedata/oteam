@@ -36,6 +36,7 @@ describe("sidebarNavLayout", () => {
     const editor = editorFromCatalog(sections, null);
     expect(editor.ungrouped).toEqual([
       "chat",
+      "workspaces",
       "team-tasks",
       "octop-bot",
       "knowledge-bases",
@@ -71,6 +72,7 @@ describe("sidebarNavLayout", () => {
     ]);
     expect(applied[0]?.items.map((item) => item.key)).toEqual([
       "chat",
+      "workspaces",
       "team-tasks",
       "octop-bot",
       "octop-bot-exp",
@@ -89,6 +91,7 @@ describe("sidebarNavLayout", () => {
     });
     expect(editor.ungrouped).toEqual([
       "chat",
+      "workspaces",
       "team-tasks",
       "octop-bot",
       "octop-bot-exp",
