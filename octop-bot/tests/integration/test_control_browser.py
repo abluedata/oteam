@@ -85,7 +85,8 @@ async def capture(page, name, *, desktop=False):
 @pytest.mark.skipif(
     not BROWSER, reason="build the dashboard and set OTEAM_PHONE_BROWSER=chrome for dual UI smoke"
 )
-async def test_desktop_goal_and_phone_share_one_run(env, monkeypatch, tmp_path):
+@pytest.mark.parametrize("choice", ["stop", "accept", "reject"])
+async def test_desktop_goal_and_phone_share_one_run(env, monkeypatch, tmp_path, choice):
     from playwright.async_api import async_playwright, expect
 
     assert (ROOT / "src/octop/dashboard/index.html").is_file(), "build the dashboard first"
@@ -158,7 +159,8 @@ async def test_desktop_goal_and_phone_share_one_run(env, monkeypatch, tmp_path):
             waiting = await wait_for_status(client, auth, run, "waiting")
             assert waiting["pending"][0]["kind"] == "prototype"
             await expect(desktop.get_by_role("button", name="确认原型")).to_be_enabled()
-            await capture(desktop, "01-desktop-waiting", desktop=True)
+            if choice == "stop":
+                await capture(desktop, "01-desktop-waiting", desktop=True)
 
             await desktop.get_by_role("button", name="手机管理").click()
             await expect(
@@ -184,7 +186,8 @@ async def test_desktop_goal_and_phone_share_one_run(env, monkeypatch, tmp_path):
             await expect(phone.get_by_text("通过中继连接")).to_be_visible()
             await expect(phone.get_by_text("采购撤回方案", exact=True)).to_be_visible()
             await expect(phone.get_by_role("button", name="确认原型")).to_be_enabled()
-            await capture(phone, "02-phone-reloaded")
+            if choice == "stop":
+                await capture(phone, "02-phone-reloaded")
             assert len(model.calls) == 1
 
             await phone.get_by_role("textbox", name="追加要求，下一步前采用").fill(
@@ -202,6 +205,11 @@ async def test_desktop_goal_and_phone_share_one_run(env, monkeypatch, tmp_path):
             assert updated["requirements_version"] == waiting["requirements_version"] + 1
             assert updated["pending"][0]["revision"] > waiting["pending"][0]["revision"]
             assert "仅梳理未审批的计划" in model.calls[1][1]
+            if choice != "stop":
+                await decide(choice, client, auth, run, updated, desktop, phone, model)
+                return
+            await expect(phone.get_by_role("button", name="确认原型")).to_be_enabled()
+            await capture(phone, "02b-phone-amended")
             await phone.get_by_role("button", name="叫停").click()
             stopped = await wait_for_status(client, auth, run, "stopped")
             assert stopped["generation"] == waiting["generation"] + 1
@@ -220,5 +228,64 @@ async def test_desktop_goal_and_phone_share_one_run(env, monkeypatch, tmp_path):
             await capture(phone, "05-phone-revoked")
             assert [kind for kind, _ in model.calls] == ["prototype_draft", "prototype_draft"]
             assert all(url.startswith(mobile + "/") and "/api/" not in url for url in urls)
+            await verify_replay(desktop, origin)
         finally:
             await browser.close()
+
+
+async def decide(choice, client, auth, run, updated, desktop, phone, model):
+    from playwright.async_api import expect
+
+    async def click(page, name):
+        await page.get_by_role("button", name=name, exact=True).click()
+
+    # Cancelling the review panel cannot be mistaken for a decision.
+    await click(phone, "确认原型")
+    await click(phone, "取消")
+    assert (await wait_for_status(client, auth, run, "waiting"))["pending"] == updated["pending"]
+    assert len(model.calls) == 2
+    if choice == "reject":
+        await click(phone, "拒绝")
+        await click(phone, "确认拒绝")
+        for page in (desktop, phone):
+            await expect(page.get_by_text("已拒绝，待修订", exact=True).first).to_be_visible()
+            await expect(page.get_by_role("button", name="确认原型")).to_have_count(0)
+        refused = await wait_for_status(client, auth, run, "waiting")
+        assert not refused["pending"] and not refused["confirmations"]
+        entry = refused["rejections"][-1]
+        assert entry["pending_id"] == updated["pending"][0]["pending_id"] and entry["rejected_at"]
+        assert len(model.calls) == 2
+        await capture(phone, "08-phone-rejected")
+        return
+
+    await click(phone, "确认原型")
+    await click(phone, "确认提交")
+    for page in (phone, desktop):
+        await expect(page.get_by_role("button", name="验收交付")).to_be_enabled()
+    delivery = await wait_for_status(client, auth, run, "waiting")
+    assert delivery["confirmations"][0]["pending_id"] == updated["pending"][0]["pending_id"]
+    assert delivery["pending"][0]["kind"] == "delivery"
+    await capture(phone, "06-phone-delivery")
+    await click(desktop, "验收交付")
+    await click(desktop, "确认提交")
+    complete = await wait_for_status(client, auth, run, "completed")
+    assert [t["kind"] for t in complete["confirmations"]] == ["prototype", "delivery"]
+    assert [action for action, _ in model.calls] == ["prototype_draft", "prototype_draft", "draft"]
+    for page in (phone, desktop):
+        await expect(page.locator('strong[data-state="completed"]').first).to_be_visible()
+        await expect(page.get_by_role("button", name="验收交付")).to_have_count(0)
+    await capture(desktop, "07-desktop-accepted", desktop=True)
+
+
+async def verify_replay(desktop, origin):
+    from playwright.async_api import expect
+
+    await desktop.goto(origin + "/remote/replay")
+    await desktop.get_by_role("button", name="开始回放").click()
+    await expect(desktop.get_by_text("全文与源一致", exact=True)).to_have_count(2, timeout=30000)
+    expected = "".join(f"第 {i} 条，完成核对。\n" for i in range(1, 201))
+    assert await desktop.locator("section pre").all_text_contents() == [expected, expected]
+    timing = await desktop.locator("section small").all_text_contents()
+    assert len(timing) == 2 and all(re.fullmatch(r"200 / 200 · 首句 [0-9]+ ms", t) for t in timing)
+    if folder := os.environ.get("OTEAM_DUAL_EVIDENCE"):
+        (Path(folder) / "replay.txt").write_text("\n".join(timing), encoding="utf-8")
