@@ -20,9 +20,11 @@ from tests.integration.test_remote_relay_site import ROOT, build
 from tests.support.app import octop_client
 from tests.support.auth import auth_header, bootstrap_admin
 
+from octop.infra.db.pool import SqlitePool
 from octop.infra.remote_access.devices import DeviceAccess
 from octop.infra.remote_access.relay import desktop_link, loopback_relay, phone_address
 from octop.infra.remote_access.relay_tls import relay_contexts
+from octop.infra.utils.paths import PathLayout
 
 
 def settings():
@@ -76,14 +78,23 @@ async def test_phone_trial(tmp_octop_home, tmp_path, monkeypatch, capfd):
     from playwright.async_api import async_playwright, expect
 
     assert (ROOT / "src/octop/dashboard/index.html").is_file(), "请先构建 dashboard"
+    # Startup can migrate the configured database before any account is created.
+    # Isolate first, including any settings inherited by the bundle builder and Chrome.
+    for name in tuple(os.environ):
+        if name.startswith("OCTOP_"):
+            monkeypatch.delenv(name)
+    db_path = PathLayout(tmp_octop_home).db
     monkeypatch.setenv("OCTOP_HOME", str(tmp_octop_home))
-    monkeypatch.delenv("OCTOP_TEST_DATABASE_URL", raising=False)
+    monkeypatch.setenv("OCTOP_DATABASE_DRIVER", "sqlite")
+    monkeypatch.setenv("OCTOP_DATABASE_SQLITE_PATH", str(db_path))
     monkeypatch.setenv("OCTOP_PORTAL_ORIGIN", "")
     monkeypatch.setenv("OCTOP_REMOTE_ACCESS", "1")
     assets = tmp_path / "mobile"
     assets.mkdir()
     await build(assets)
     async with octop_client(tmp_octop_home) as (client, server), async_playwright() as pw:
+        assert isinstance(server.services.db, SqlitePool)
+        assert server.services.db.path.resolve() == db_path.resolve()
         target, token = await prepare(client, tmp_octop_home)
         browser = await pw.chromium.launch(
             channel="chrome",
