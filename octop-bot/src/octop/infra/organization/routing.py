@@ -13,6 +13,7 @@ class Intent(BaseModel):
     mode: Literal["auto", "fixed", "hybrid"] = "auto"
     agents: list[str] = Field(default_factory=list, max_length=12)
     prototype_first: bool = False
+    build_contract: bool = False
     decision: str = Field(default="", max_length=1500)
     independent_review: bool = False
     allow_delegate: bool = False
@@ -96,11 +97,18 @@ def route(
     nodes = [Node(node_id="goal", kind="Goal", action="goal")]
     if intent.decision:
         nodes.append(Node(node_id="decision", kind="Human", action="decision"))
-    if intent.prototype_first:
+    if intent.prototype_first or intent.build_contract:
         nodes.extend(
             [
                 Node(node_id="prototype-draft", kind="Agent", action="prototype_draft", agent=lead),
                 Node(node_id="prototype", kind="Human", action="prototype"),
+            ]
+        )
+    if intent.build_contract:
+        nodes.extend(
+            [
+                Node(node_id="execution", kind="Human", action="execution"),
+                Node(node_id="contract", kind="Tool", action="contract"),
             ]
         )
     for idx, agent in enumerate(agents):
