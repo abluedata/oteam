@@ -7,6 +7,7 @@ import hashlib
 import os
 import secrets
 from typing import Any
+from urllib.parse import urlsplit
 
 from cryptography.exceptions import InvalidSignature, UnsupportedAlgorithm
 from cryptography.hazmat.primitives import hashes, serialization
@@ -21,6 +22,20 @@ from octop.infra.errors import ErrorCode, OctopError
 
 def enabled() -> bool:
     return os.environ.get("OCTOP_REMOTE_ACCESS") == "1"
+
+
+def phone_origin() -> str | None:
+    raw = os.environ.get("OCTOP_REMOTE_ORIGIN", "")
+    try:
+        url = urlsplit(raw)
+        if url.hostname and not any(c.isspace() or c == "\\" for c in raw):
+            host = f"[{url.hostname}]" if ":" in url.hostname else url.hostname
+            port = f":{url.port}" if url.port else ""
+            if raw == f"https://{host}{port}":
+                return raw
+    except ValueError:
+        pass
+    return None
 
 
 def denied(code: str = "forbidden") -> OctopError:
@@ -79,7 +94,12 @@ class DeviceAccess:
             user_id, secrets.token_urlsafe(24), pairing_id, targets, _digest(code), expires, now
         ):
             raise denied()
-        return {"pairing_id": pairing_id, "code": code, "expires_at": expires}
+        return {
+            "pairing_id": pairing_id,
+            "code": code,
+            "expires_at": expires,
+            "phone_origin": phone_origin(),
+        }
 
     def list_devices(self, user_id: int) -> list[dict[str, Any]]:
         return [
