@@ -18,7 +18,17 @@ import {
 } from "../../api/modules/remote/journal";
 import { RemoteStream } from "./useRemoteStream";
 
-type Entry = { command: Command; state: "sending" | "unknown" | "missing" };
+type Entry = {
+  command: Command;
+  state: "sending" | "unknown" | "missing";
+  lookupTimedOut?: boolean;
+};
+type Draft = { id: string; text: string };
+type SendOptions = {
+  draft?: string;
+  onRetained?: () => void;
+  confirmRetry?: boolean;
+};
 
 // Key the owning pane by target. An offline connection keeps the same pane,
 // including its draft and unresolved commands, until the identity changes.
@@ -32,6 +42,9 @@ export function useRemoteRun(
   const [snapshot, setSnapshot] = useState<Snapshot>();
   const [receipt, setReceipt] = useState<Receipt>();
   const [unsettled, setUnsettled] = useState<Entry[]>([]);
+  // Rejected text is no longer an outstanding command. Keep it only on
+  // the current authorized pane, even when encryption itself failed.
+  const [notApplied, setNotApplied] = useState<Draft[]>([]);
   const [issue, setIssue] = useState("");
   const [syncing, setSyncing] = useState(true);
   const [partial, setPartial] = useState(false);
@@ -61,6 +74,7 @@ export function useRemoteRun(
     clearScope(identity, target);
     commands.current = [];
     setUnsettled([]);
+    setNotApplied([]);
     setSnapshot(undefined);
     setReceipt(undefined);
     onDenied(target);
@@ -200,8 +214,19 @@ export function useRemoteRun(
         } catch (error) {
           if (!valid()) return;
           if ([403, 404].includes(statusOf(error))) throw error;
-          // Keep uncertain entries locked for manual lookup. They should not
-          // prevent a fresh snapshot or a stop on the same target.
+          // A failed lookup never sends a command. A timeout may permit
+          // a separately confirmed retry of a stop after the next snapshot.
+          if (
+            [408, 504].includes(statusOf(error)) ||
+            (error instanceof Error &&
+              ["TimeoutError", "AbortError"].includes(error.name))
+          ) {
+            save(
+              commands.current.map((e) =>
+                e.command === command ? { ...e, lookupTimedOut: true } : e,
+              ),
+            );
+          }
           continue;
         }
         if (!valid()) return;
@@ -226,7 +251,29 @@ export function useRemoteRun(
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [key, run_id, api, refresh]);
 
-  async function send(command: Command) {
+  function retryableStop(entry: Entry) {
+    const { command } = entry;
+    return (
+      !!api &&
+      !syncing &&
+      !!snapshot &&
+      entry.state === "unknown" &&
+      !!entry.lookupTimedOut &&
+      command.kind === "stop" &&
+      sameScope(command, target) &&
+      sameScope(command, snapshot) &&
+      command.run_id === snapshot.run_id &&
+      command.run_id === target.run_id &&
+      command.generation === snapshot.generation &&
+      target.capabilities.includes("stop") &&
+      (snapshot.capabilities?.includes("stop") ?? true) &&
+      [snapshot.status, target.status].every((status) =>
+        ["accepted", "running", "waiting", "paused"].includes(status),
+      )
+    );
+  }
+
+  async function send(command: Command, options: SendOptions = {}) {
     if (
       !api ||
       (syncing && !(partial && command.kind === "stop")) ||
@@ -239,6 +286,10 @@ export function useRemoteRun(
     );
     if (
       existing?.state === "sending" ||
+      (existing && existing.command !== command) ||
+      (existing?.state === "unknown" &&
+        !(options.confirmRetry && retryableStop(existing))) ||
+      (options.confirmRetry && !existing) ||
       (!existing && commands.current.length && command.kind !== "stop")
     )
       return;
@@ -247,6 +298,14 @@ export function useRemoteRun(
       commands.current.some((e) => e !== existing && e.command.kind === "stop")
     )
       return;
+    const preserve = () => {
+      const text = options.draft ?? command.text;
+      if (text)
+        setNotApplied((drafts) => [
+          ...drafts,
+          { id: command.command_id, text },
+        ]);
+    };
     try {
       save([
         ...commands.current.filter((e) => e !== existing),
@@ -259,9 +318,12 @@ export function useRemoteRun(
       if (active.current !== version) return;
       commands.current = commands.current.filter((e) => e.command !== command);
       setUnsettled(commands.current);
+      preserve();
+      options.onRetained?.();
       setIssue("storage");
       return;
     }
+    options.onRetained?.();
     setIssue("");
     setReceipt(undefined);
     try {
@@ -276,6 +338,7 @@ export function useRemoteRun(
         return;
       }
       if ([400, 409, 422].includes(status)) {
+        preserve();
         save(
           commands.current.filter(
             (e) => e.command.command_id !== command.command_id,
@@ -304,6 +367,10 @@ export function useRemoteRun(
     snapshot,
     receipt,
     unsettled,
+    notApplied,
+    discard: (id: string) =>
+      setNotApplied((drafts) => drafts.filter((draft) => draft.id !== id)),
+    retryableStop,
     syncing,
     canStop: !!api && !!snapshot && (!syncing || partial),
     issue,

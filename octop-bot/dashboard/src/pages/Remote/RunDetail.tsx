@@ -60,8 +60,38 @@ function ConfirmButton({
       onClick={() => setReviewing(true)}
     >
       {kind === "resume" ? <Play size={15} /> : <Check size={16} />}
-      {t("remote.action." + kind)}
+      {t(kind === "retryStop" ? "remote.resend" : "remote.action." + kind)}
     </button>
+  );
+}
+
+function UnappliedDraft({
+  text,
+  ended,
+  discard,
+}: {
+  text: string;
+  ended: boolean;
+  discard: () => void;
+}) {
+  const { t } = useTranslation();
+  return (
+    <div className={styles.check}>
+      <strong>{t("remote.notApplied")}</strong>
+      {ended && <span>{t("remote.newRoundHint")}</span>}
+      <div className={styles.composer}>
+        <textarea
+          readOnly
+          rows={2}
+          value={text}
+          aria-label={t("remote.notApplied")}
+          onFocus={(event) => event.currentTarget.select()}
+        />
+      </div>
+      <div className={styles.actions}>
+        <button onClick={discard}>{t("remote.discardDraft")}</button>
+      </div>
+    </div>
   );
 }
 
@@ -79,18 +109,24 @@ export function RunDetail({
   taskPicker: ReactNode;
 }) {
   const { t } = useTranslation();
+  const [draft, setDraft] = useState("");
   const {
     snapshot,
     receipt,
     unsettled,
+    notApplied,
+    discard,
+    retryableStop,
     syncing,
     canStop,
     issue,
     send,
     renew,
     dismiss,
-  } = useRemoteRun(api, target, identity, onDenied);
-  const [draft, setDraft] = useState("");
+  } = useRemoteRun(api, target, identity, (denied) => {
+    setDraft("");
+    onDenied(denied);
+  });
   const [reviewed, setReviewed] = useState("");
   const needsReview = !!snapshot?.review_required;
   const reviewIds = snapshot?.review_append_ids ?? [];
@@ -123,6 +159,10 @@ export function RunDetail({
   const canWrite = !!api && !syncing && (isStart || !!snapshot);
   const locked = !canWrite || unsettled.length > 0;
   const status = snapshot?.status ?? target.status;
+  const ended = [status, target.status].some((state) =>
+    ["completed", "failed"].includes(state),
+  );
+  const canCompose = isStart || (!ended && allowed(inputKind));
   const stopped = [
     "stopping",
     "stop_unconfirmed",
@@ -132,28 +172,37 @@ export function RunDetail({
   ].includes(status);
   const inactive = stopped || status === "paused";
   const command = (kind: string, text?: string, pending?: Pending) => {
-    void send({
-      ...scopeOf(target),
-      command_id: newId(),
-      kind,
-      ...(snapshot
-        ? { run_id: snapshot.run_id, generation: snapshot.generation }
-        : {}),
-      ...(snapshot && kind !== "stop"
-        ? { requirements_version: snapshot.requirements_version }
-        : {}),
-      ...(text ? { text } : {}),
-      ...(kind === "resume" && needsReview && reviewed === reviewKey
-        ? { reviewed_appends: reviewIds }
-        : {}),
-      ...(pending
+    void send(
+      {
+        ...scopeOf(target),
+        command_id: newId(),
+        kind,
+        ...(snapshot
+          ? { run_id: snapshot.run_id, generation: snapshot.generation }
+          : {}),
+        ...(snapshot && kind !== "stop"
+          ? { requirements_version: snapshot.requirements_version }
+          : {}),
+        ...(text ? { text: text.trim() } : {}),
+        ...(kind === "resume" && needsReview && reviewed === reviewKey
+          ? { reviewed_appends: reviewIds }
+          : {}),
+        ...(pending
+          ? {
+              pending_id: pending.pending_id,
+              revision: pending.revision,
+              seat_id: pending.seat_id,
+            }
+          : {}),
+      },
+      text
         ? {
-            pending_id: pending.pending_id,
-            revision: pending.revision,
-            seat_id: pending.seat_id,
+            draft: text,
+            onRetained: () =>
+              setDraft((current) => (current === text ? "" : current)),
           }
-        : {}),
-    });
+        : undefined,
+    );
   };
 
   function latest() {
@@ -254,9 +303,12 @@ export function RunDetail({
                 v{entry.requirements_version} ·{" "}
                 {entry.applied_step_id
                   ? t("remote.applied", { step: entry.applied_step_id })
-                  : t("remote.retained")}
+                  : t(ended ? "remote.notApplied" : "remote.retained")}
               </small>
               <p>{entry.text}</p>
+              {ended && !entry.applied_step_id && (
+                <small>{t("remote.newRoundHint")}</small>
+              )}
             </article>
           ))}
           {needsReview && (
@@ -372,6 +424,21 @@ export function RunDetail({
             )}
           </small>
         )}
+        {notApplied.map((item) => (
+          <UnappliedDraft
+            key={item.id}
+            text={item.text}
+            ended={ended}
+            discard={() => discard(item.id)}
+          />
+        ))}
+        {!canCompose && draft && (
+          <UnappliedDraft
+            text={draft}
+            ended={ended}
+            discard={() => setDraft("")}
+          />
+        )}
         {unsettled.map((entry) => (
           <div className={styles.check} key={entry.command.command_id}>
             <strong>
@@ -385,16 +452,26 @@ export function RunDetail({
                 <button disabled={!api} onClick={renew}>
                   {t("remote.lookup")}
                 </button>
-                <button
-                  disabled={
-                    entry.state !== "missing" ||
-                    !(entry.command.kind === "stop" ? canStop : canWrite) ||
-                    !allowed(entry.command.kind)
-                  }
-                  onClick={() => void send(entry.command)}
-                >
-                  {t("remote.resend")}
-                </button>
+                {retryableStop(entry) ? (
+                  <ConfirmButton
+                    kind="retryStop"
+                    disabled={false}
+                    onConfirm={() =>
+                      void send(entry.command, { confirmRetry: true })
+                    }
+                  />
+                ) : (
+                  <button
+                    disabled={
+                      entry.state !== "missing" ||
+                      !(entry.command.kind === "stop" ? canStop : canWrite) ||
+                      !allowed(entry.command.kind)
+                    }
+                    onClick={() => void send(entry.command)}
+                  >
+                    {t("remote.resend")}
+                  </button>
+                )}
                 <button onClick={() => dismiss(entry)}>
                   {t("remote.dismiss")}
                 </button>
@@ -423,14 +500,13 @@ export function RunDetail({
             <button onClick={renew}>{t("remote.lookup")}</button>
           )}
         </div>
-        {(isStart || allowed(inputKind)) && (
+        {canCompose && (
           <form
             className={styles.composer}
             onSubmit={(event) => {
               event.preventDefault();
               if (locked || !draft.trim()) return;
-              command(inputKind, draft.trim());
-              setDraft("");
+              command(inputKind, draft);
             }}
           >
             {allowed("reply") && allowed("append") && (

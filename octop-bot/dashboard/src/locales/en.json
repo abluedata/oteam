@@ -45,6 +45,9 @@
     "lookup": "Check again",
     "resend": "Resend original",
     "dismiss": "Dismiss",
+    "notApplied": "Not applied",
+    "newRoundHint": "This run has ended. To start a new run, copy the text and create a goal on your computer.",
+    "discardDraft": "Discard draft",
     "retained": "Saved for the next applicable step",
     "applied": "Applied to {{step}}",
     "expired": "Expired",
@@ -100,6 +103,7 @@
       "accept_delivery": "Accept delivery"
     },
     "review": {
+      "retryStop": "The receipt check timed out. Your computer may have already received the stop request. Send it again with the same ID?",
       "confirm_prototype": "Release steps that depend on this prototype version.",
       "confirm_decision": "Confirm this business rule. Execution requires separate authorization.",
       "authorize_execution": "Generate isolated examples for this revision only. No repository changes, code execution or publishing.",

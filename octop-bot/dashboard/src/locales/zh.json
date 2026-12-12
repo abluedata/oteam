@@ -45,6 +45,9 @@
     "lookup": "继续核对",
     "resend": "重发原请求",
     "dismiss": "暂不发送",
+    "notApplied": "未采用",
+    "newRoundHint": "本轮已结束。要开始新一轮吗？请先复制内容，再在电脑上新建目标。",
+    "discardDraft": "丢弃草稿",
     "retained": "已保留，等待采用",
     "applied": "已用于步骤 {{step}}",
     "expired": "此项已过期",
@@ -100,6 +103,7 @@
       "accept_delivery": "验收交付"
     },
     "review": {
+      "retryStop": "查件超时，无法确认电脑是否已收到叫停请求。是否按上方原编号再次叫停？",
       "confirm_prototype": "放行依赖此版本原型的后续步骤。",
       "confirm_decision": "确认以上范围内的业务规则，执行权限仍需单独授权。",
       "authorize_execution": "仅授权生成本版隔离接口示例。不会写入仓库、运行代码或发布。",
