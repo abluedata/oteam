@@ -176,7 +176,11 @@ export function ControlledGoalDetail({
             <h3>{t("controlledGoal.plan")}</h3>
             <p className={styles.notice}>
               <ShieldCheck size={16} />
-              {t("controlledGoal.textOnly")}
+              {t(
+                plan.intent.build_contract
+                  ? "controlledGoal.buildContract"
+                  : "controlledGoal.textOnly",
+              )}
             </p>
             <ol>
               {plan.nodes
@@ -190,7 +194,13 @@ export function ControlledGoalDetail({
                     </strong>
                     {node.agent && <span>{agentName(node.agent)}</span>}
                     {node.kind === "Human" && (
-                      <span>{userName(plan.decider)}</span>
+                      <span>
+                        {userName(
+                          node.action === "execution"
+                            ? goal.owner_id
+                            : plan.decider,
+                        )}
+                      </span>
                     )}
                     {node.action === "decision" && (
                       <p>{plan.intent.decision}</p>
