@@ -1,5 +1,9 @@
 {
   "remote": {
+    "snapshotError": "暂时无法载入完整内容，请检查连接后重试。",
+    "reviewWithdrawn": "授权已变更，任务已冻结",
+    "adoptReviewed": "我已核对保留的要求，同意以本人的权限采用上列内容。恢复后需要重新确认原审批。",
+    "reviewOnDesktop": "请由任务发起人在电脑端复核保留的要求后恢复。",
     "approvalRevision": "第 {{n}} 次确认请求",
     "checkedContent": "要求 v{{v}} · 查看内容摘要与校验值",
     "contractScope": "仅生成本版前后端代码示例和测试用例，不会接入或改写业务仓库。",

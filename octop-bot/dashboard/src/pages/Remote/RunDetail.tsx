@@ -82,6 +82,19 @@ export function RunDetail({
   const { snapshot, receipt, unsettled, syncing, issue, send, renew, dismiss } =
     useRemoteRun(api, target, identity, onDenied);
   const [draft, setDraft] = useState("");
+  const [reviewed, setReviewed] = useState("");
+  const needsReview = !!snapshot?.review_required;
+  const reviewIds = snapshot?.review_append_ids ?? [];
+  const reviewKey = JSON.stringify([
+    snapshot?.generation,
+    snapshot?.requirements_version,
+    reviewIds,
+  ]);
+  const desktopOwner =
+    identity.startsWith("desktop:") &&
+    target.capabilities.includes("resume") &&
+    !!snapshot?.capabilities?.includes("resume");
+
   const [reply, setReply] = useState(false);
   const body = useRef<HTMLDivElement>(null);
   const atBottom = useRef(true);
@@ -121,6 +134,9 @@ export function RunDetail({
         ? { requirements_version: snapshot.requirements_version }
         : {}),
       ...(text ? { text } : {}),
+      ...(kind === "resume" && needsReview && reviewed === reviewKey
+        ? { reviewed_appends: reviewIds }
+        : {}),
       ...(pending
         ? {
             pending_id: pending.pending_id,
@@ -234,6 +250,30 @@ export function RunDetail({
               <p>{entry.text}</p>
             </article>
           ))}
+          {needsReview && (
+            <article className={styles.pending}>
+              <strong>{t("remote.reviewWithdrawn")}</strong>
+              {desktopOwner ? (
+                <>
+                  {snapshot?.appends
+                    .filter((a) => reviewIds.includes(a.command_id))
+                    .map((a) => <p key={a.command_id}>{a.text}</p>)}
+                  <label>
+                    <input
+                      type="checkbox"
+                      checked={reviewed === reviewKey}
+                      onChange={(e) =>
+                        setReviewed(e.target.checked ? reviewKey : "")
+                      }
+                    />{" "}
+                    {t("remote.adoptReviewed")}
+                  </label>
+                </>
+              ) : (
+                <p>{t("remote.reviewOnDesktop")}</p>
+              )}
+            </article>
+          )}
           {snapshot?.confirmations?.map((item) => (
             <article
               key={JSON.stringify([
@@ -347,14 +387,16 @@ export function RunDetail({
               {t("remote.action.pause")}
             </button>
           )}
-          {allowed("resume") && ["paused", "stopped"].includes(status) && (
-            <ConfirmButton
-              key={snapshot?.requirements_version}
-              kind="resume"
-              disabled={locked}
-              onConfirm={() => command("resume")}
-            />
-          )}
+          {allowed("resume") &&
+            (!needsReview || (desktopOwner && reviewed === reviewKey)) &&
+            ["paused", "stopped"].includes(status) && (
+              <ConfirmButton
+                key={snapshot?.requirements_version}
+                kind="resume"
+                disabled={locked}
+                onConfirm={() => command("resume")}
+              />
+            )}
           {status === "stop_unconfirmed" && (
             <button onClick={renew}>{t("remote.lookup")}</button>
           )}

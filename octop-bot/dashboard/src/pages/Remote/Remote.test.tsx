@@ -297,3 +297,55 @@ it("keeps the same selected task and draft when summaries reorder", async () => 
   view.rerender(<RemoteWorkspace {...props} targets={[other, target]} />);
   expect(screen.getByDisplayValue("Keep this draft")).toBeVisible();
 });
+
+it("requires explicit desktop review before adopting withdrawn phone amendments", async () => {
+  const api = channel();
+  const stopped = {
+    ...target,
+    status: "stopped",
+    capabilities: ["resume", "append"],
+  };
+  api.snapshot.mockResolvedValue({
+    ...snapshot,
+    ...stopped,
+    review_required: true,
+    review_append_ids: ["C7"],
+    appends: [
+      {
+        command_id: "C7",
+        text: "Please keep this request",
+        requirements_version: 2,
+        applied_step_id: "",
+      },
+    ],
+  });
+  render(
+    <MemoryRouter>
+      <RemoteWorkspace
+        api={api}
+        identity="desktop:4"
+        targets={[stopped]}
+        onDenied={vi.fn()}
+        onManage={vi.fn()}
+      />
+    </MemoryRouter>,
+  );
+  expect(await screen.findByText("remote.reviewWithdrawn")).toBeVisible();
+  expect(screen.queryByText("remote.pendingCount")).toBeNull();
+  expect(
+    screen.queryByRole("button", { name: "remote.action.resume" }),
+  ).toBeNull();
+  fireEvent.click(screen.getByRole("checkbox"));
+  fireEvent.click(screen.getByRole("button", { name: "remote.action.resume" }));
+  fireEvent.click(screen.getByRole("button", { name: "remote.confirm" }));
+  await waitFor(() =>
+    expect(api.command).toHaveBeenCalledWith(
+      expect.objectContaining({
+        kind: "resume",
+        reviewed_appends: ["C7"],
+        generation: 7,
+        requirements_version: 2,
+      }),
+    ),
+  );
+});

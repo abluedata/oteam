@@ -80,6 +80,8 @@ class RemoteAppend(BaseModel):
 
 
 class RemoteSnapshot(RemoteRun):
+    review_required: bool = False
+    review_append_ids: list[str] = []
     stream_id: str
     epoch: int
     through_seq: int

@@ -1,5 +1,9 @@
 {
   "remote": {
+    "snapshotError": "Could not load the full conversation. Check the connection and retry.",
+    "reviewWithdrawn": "Authorization changed. Dispatch is blocked.",
+    "adoptReviewed": "I reviewed the retained requests and authorize the listed changes. Prior approvals must be renewed.",
+    "reviewOnDesktop": "The owner must review these requests on the desktop before resuming.",
     "approvalRevision": "Approval request {{n}}",
     "checkedContent": "Requirements v{{v}} · Show summary and checksum",
     "contractScope": "Generate example code and tests for this revision only. No access or writes to the product repository.",

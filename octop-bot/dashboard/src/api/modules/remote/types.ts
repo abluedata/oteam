@@ -22,6 +22,7 @@ export type Pending = {
 };
 
 export type Command = Scope & {
+  reviewed_appends?: string[];
   command_id: string;
   kind: string;
   run_id?: string;
@@ -55,6 +56,8 @@ export type RemoteEvent = Stream & {
   delta: string;
 };
 export type Snapshot = Stream & {
+  review_required?: boolean;
+  review_append_ids?: string[];
   through_seq: number;
   pending: Pending[];
   confirmations?: Pending[];

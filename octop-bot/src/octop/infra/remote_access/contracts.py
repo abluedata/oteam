@@ -61,6 +61,7 @@ class RemoteScope(Input):
 
 
 class RemoteCommand(RemoteScope):
+    reviewed_appends: list[Identifier] = Field(default_factory=list, max_length=512)
     command_id: Identifier
     kind: Literal[
         "start",
