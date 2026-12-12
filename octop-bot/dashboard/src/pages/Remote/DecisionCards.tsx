@@ -107,6 +107,7 @@ export function DecisionCards({
 }) {
   const { t } = useTranslation();
   const blocked = needsRevision(snapshot);
+  const timezone = snapshot.server_timezone || "UTC";
   return (
     <>
       {snapshot.confirmations?.map((item) => (
@@ -132,7 +133,7 @@ export function DecisionCards({
               id: item.assignee_id,
             })}{" "}
             · {t("remote.approvalRevision", { n: item.revision })} ·{" "}
-            {formatServerDateTime(item.rejected_at, "UTC")} UTC
+            {formatServerDateTime(item.rejected_at, timezone)} {timezone}
           </small>
           <TicketSummary item={item} />
         </article>

@@ -75,7 +75,8 @@ def _capabilities(goal: Goal, uid: int, snap: Snapshot) -> list[str]:
 
 
 class ControlAdapter:
-    def __init__(self, db: DatabasePool, gateway: Any = None):
+    def __init__(self, db: DatabasePool, gateway: Any = None, *, timezone: str = "UTC"):
+        self.timezone = timezone
         scoped = RunPool(db)
         self.org = Organization(scoped, device_check=DeviceAccess(scoped).authorized)
         self.conversations = Conversations(db, gateway=gateway)
@@ -182,7 +183,8 @@ class ControlAdapter:
                 ]
             if any(p.node_id == RULE_NODE for p in snap.pending):
                 data["pending"] = [p for p in data["pending"] if p["node_id"] == RULE_NODE]
-        return {**data, "capabilities": actions}
+        # The phone-only site never exposes the general settings endpoint.
+        return {**data, "capabilities": actions, "server_timezone": self.timezone}
 
     def _rule_summaries(self, uid: int, tid: str, rid: str) -> tuple[str, ...]:
         # Reproject the checkpoint only. Loading the whole transcript per fragment

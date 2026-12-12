@@ -12,7 +12,12 @@ def bind(app: FastAPI) -> None:
     server = app.state.octop_server
     db = getattr(server.services, "db", None)
     gateway = getattr(getattr(server, "app_runtime", None), "gateway", None)
-    app.state.remote_runs = ControlAdapter(db, gateway) if db is not None else None
+    config = getattr(server.services, "config", None)
+    app.state.remote_runs = (
+        ControlAdapter(db, gateway, timezone=getattr(config, "default_timezone", "UTC"))
+        if db is not None
+        else None
+    )
 
 
 async def start(app: FastAPI) -> None:

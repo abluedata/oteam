@@ -59,6 +59,7 @@ export type RemoteEvent = Stream & {
   pending?: Pending;
 };
 export type Snapshot = Stream & {
+  server_timezone?: string;
   review_required?: boolean;
   review_append_ids?: string[];
   through_seq: number;

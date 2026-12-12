@@ -48,6 +48,8 @@ async def test_authenticated_owner_stops_from_second_screen_and_recovers_origina
     same = await client.post("/api/organization/goals", headers=auth, json=body)
     assert same.json()["target_id"] == run["target_id"]
     waiting = await wait_for_status(client, auth, run, "waiting")
+    timezone = await client.get("/api/settings/timezone", headers=auth)
+    assert waiting["server_timezone"] == timezone.json()["timezone"]
     assert waiting["messages"][-1]["text"] == "采购撤回方案"
     assert all("claim_id" not in step for step in waiting["steps"])
     targets = (await client.get(URL + "/targets", headers=auth)).json()["items"]

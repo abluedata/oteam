@@ -87,6 +87,7 @@ class RemoteAppend(BaseModel):
 
 
 class RemoteSnapshot(RemoteRun):
+    server_timezone: str | None = None
     review_required: bool = False
     review_append_ids: list[str] = []
     stream_id: str

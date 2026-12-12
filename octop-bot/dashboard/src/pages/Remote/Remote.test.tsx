@@ -696,6 +696,7 @@ it("Q12 explicitly rejects the displayed version and seat only after reviewing t
     ...reviewSnapshot,
     pending: [],
     rejections: [rejected],
+    server_timezone: "Asia/Shanghai",
     capabilities: ["append", "stop"],
   });
   render(
@@ -733,6 +734,7 @@ it("Q12 explicitly rejects the displayed version and seat only after reviewing t
     seat_id: "owner",
   });
   expect(screen.getByText("remote.rejected")).toBeVisible();
+  expect(screen.getByText(/Asia\/Shanghai/)).toBeVisible();
   expect(screen.getByText(pending.summary)).toBeVisible();
   expect(
     screen.queryByRole("button", { name: "remote.action.reject" }),

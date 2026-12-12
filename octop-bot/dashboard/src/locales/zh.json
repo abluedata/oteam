@@ -1083,6 +1083,7 @@
       "delivery": "交付验收",
       "consultation": "咨询",
       "approved": "已确认",
+      "rejected": "已拒绝",
       "expired": "已过期",
       "revoked": "授权已撤销",
       "blocked": "执行受阻",

@@ -1083,6 +1083,7 @@
       "delivery": "Delivery review",
       "consultation": "Consultation",
       "approved": "Approved",
+      "rejected": "Rejected",
       "expired": "Expired",
       "revoked": "Access revoked",
       "blocked": "Blocked",
