@@ -25,6 +25,7 @@ const LoginPage = lazy(() => import("./pages/Login"));
 const OidcComplete = lazy(() => import("./pages/Login/OidcComplete"));
 const SetupPage = lazy(() => import("./pages/Setup"));
 const InvitePage = lazy(() => import("./pages/Invite"));
+const PhonePage = lazy(() => import("./pages/Remote/PhonePage"));
 const SharePage = lazy(() => import("./pages/Share"));
 import { AntdAppProvider } from "./components/AntdAppProvider";
 import { popupLayer } from "./utils/overlayLayers";
@@ -150,6 +151,7 @@ function ThemedApp() {
               <Route path="/login/oidc/complete" element={<OidcComplete />} />
               <Route path="/setup" element={<SetupPage />} />
               <Route path="/invite" element={<InvitePage />} />
+              <Route path="/phone" element={<PhonePage />} />
               <Route path="/share/:shareId" element={<SharePage />} />
               <Route
                 path="/*"

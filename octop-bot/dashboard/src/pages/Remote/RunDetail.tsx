@@ -1,0 +1,384 @@
+import { useEffect, useRef, useState, type ReactNode } from "react";
+import { useTranslation } from "react-i18next";
+import {
+  ArrowDown,
+  Check,
+  CirclePause,
+  CircleStop,
+  Play,
+  Send,
+} from "lucide-react";
+import {
+  newId,
+  scopeOf,
+  type RemoteApi,
+  type Target,
+  type Pending,
+} from "../../api/modules/remote/types";
+import { useRemoteRun } from "./useRemoteRun";
+import styles from "./Remote.module.less";
+
+const decisions = {
+  prototype: "confirm_prototype",
+  decision: "confirm_decision",
+  execution: "authorize_execution",
+  delivery: "accept_delivery",
+};
+
+function ConfirmButton({
+  kind,
+  disabled,
+  onConfirm,
+}: {
+  kind: string;
+  disabled: boolean;
+  onConfirm: () => void;
+}) {
+  const { t } = useTranslation();
+  const [reviewing, setReviewing] = useState(false);
+  return reviewing ? (
+    <div className={styles.actions}>
+      <span>{t("remote.review." + kind)}</span>
+      <button
+        disabled={disabled}
+        className={styles.primary}
+        onClick={() => {
+          setReviewing(false);
+          onConfirm();
+        }}
+      >
+        {t("remote.confirm")}
+      </button>
+      <button onClick={() => setReviewing(false)}>{t("remote.cancel")}</button>
+    </div>
+  ) : (
+    <button
+      disabled={disabled}
+      className={styles.primary}
+      onClick={() => setReviewing(true)}
+    >
+      {kind === "resume" ? <Play size={15} /> : <Check size={16} />}
+      {t("remote.action." + kind)}
+    </button>
+  );
+}
+
+export function RunDetail({
+  target,
+  identity,
+  api,
+  onDenied,
+  taskPicker,
+}: {
+  target: Target;
+  identity: string;
+  api?: RemoteApi;
+  onDenied: () => void;
+  taskPicker: ReactNode;
+}) {
+  const { t } = useTranslation();
+  const { snapshot, receipt, unsettled, syncing, issue, send, renew, dismiss } =
+    useRemoteRun(api, target, identity, onDenied);
+  const [draft, setDraft] = useState("");
+  const [reply, setReply] = useState(false);
+  const body = useRef<HTMLDivElement>(null);
+  const atBottom = useRef(true);
+  const [newOutput, setNewOutput] = useState(false);
+  const allowed = (kind: string) =>
+    target.capabilities.includes(kind) &&
+    (snapshot?.capabilities?.includes(kind) ?? true);
+  const readOnly = !target.capabilities.some(
+    (kind) => kind !== "pair" && kind !== "read" && allowed(kind),
+  );
+  const isStart = !target.run_id && allowed("start");
+  const inputKind = isStart
+    ? "start"
+    : (reply && allowed("reply")) || !allowed("append")
+    ? "reply"
+    : "append";
+  const canWrite = !!api && !syncing && (isStart || !!snapshot);
+  const locked = !canWrite || unsettled.length > 0;
+  const status = snapshot?.status ?? target.status;
+  const stopped = [
+    "stopping",
+    "stop_unconfirmed",
+    "stopped",
+    "completed",
+    "failed",
+  ].includes(status);
+  const command = (kind: string, text?: string, pending?: Pending) => {
+    void send({
+      ...scopeOf(target),
+      command_id: newId(),
+      kind,
+      ...(snapshot
+        ? { run_id: snapshot.run_id, generation: snapshot.generation }
+        : {}),
+      ...(snapshot && kind !== "stop"
+        ? { requirements_version: snapshot.requirements_version }
+        : {}),
+      ...(text ? { text } : {}),
+      ...(pending
+        ? {
+            pending_id: pending.pending_id,
+            revision: pending.revision,
+            seat_id: pending.seat_id,
+          }
+        : {}),
+    });
+  };
+
+  function latest() {
+    if (body.current) body.current.scrollTop = body.current.scrollHeight;
+    atBottom.current = true;
+    setNewOutput(false);
+  }
+  useEffect(() => {
+    if (atBottom.current) latest();
+    else setNewOutput(true);
+  }, [snapshot?.through_seq]);
+
+  return (
+    <>
+      <div className={styles.taskHeader}>
+        {taskPicker}
+        <div className={styles.taskName}>
+          <h2>{target.title || target.target_id}</h2>
+          <small>
+            {t("remote.kind." + target.target_type)}{" "}
+            {snapshot &&
+              t("remote.version", {
+                n: snapshot.generation,
+                v: snapshot.requirements_version,
+              })}
+          </small>
+        </div>
+        <strong className={styles.status} data-state={status}>
+          {t("remote.status." + status, { defaultValue: status })}
+        </strong>
+        {allowed("stop") && !stopped && (
+          <button
+            className={styles.stop}
+            disabled={
+              !canWrite || unsettled.some((e) => e.command.kind === "stop")
+            }
+            onClick={() => command("stop")}
+          >
+            <CircleStop size={17} />
+            {t("remote.action.stop")}
+          </button>
+        )}
+      </div>
+      <div
+        ref={body}
+        className={styles.scroll}
+        onScroll={(event) => {
+          const el = event.currentTarget;
+          atBottom.current =
+            el.scrollHeight - el.scrollTop - el.clientHeight < 60;
+          if (atBottom.current) setNewOutput(false);
+        }}
+      >
+        <div className={styles.flow}>
+          {readOnly && (
+            <div className={styles.hint}>{t("remote.readOnly")}</div>
+          )}
+          {syncing && (
+            <div role="status" className={styles.hint}>
+              {t("remote.syncing")}
+            </div>
+          )}
+          {isStart && (
+            <div className={styles.empty}>{t("remote.startHint")}</div>
+          )}
+          {snapshot?.messages.map((m) => (
+            <article key={JSON.stringify([m.message_id, m.speaker_id])}>
+              <h3>{m.speaker_id}</h3>
+              <p>{m.text}</p>
+            </article>
+          ))}
+          {snapshot?.steps.map((step) => (
+            <div key={step.step_id} className={styles.step}>
+              <strong>{step.node_id}</strong>
+              <small>
+                {t("remote.status." + step.status, {
+                  defaultValue: step.status,
+                })}{" "}
+                · v{step.requirements_version}
+              </small>
+            </div>
+          ))}
+          {snapshot?.appends.map((entry) => (
+            <article key={entry.command_id} className={styles.append}>
+              <small>
+                v{entry.requirements_version} ·{" "}
+                {entry.applied_step_id
+                  ? t("remote.applied", { step: entry.applied_step_id })
+                  : t("remote.retained")}
+              </small>
+              <p>{entry.text}</p>
+            </article>
+          ))}
+          {snapshot?.confirmations?.map((item) => (
+            <article
+              key={JSON.stringify([
+                item.pending_id,
+                item.seat_id,
+                item.revision,
+              ])}
+              className={styles.append}
+            >
+              <small>
+                <Check size={13} /> {t("remote.confirmed")} ·{" "}
+                {t("remote.action." + decisions[item.kind])} · v{item.revision}
+              </small>
+              <p>{item.summary}</p>
+            </article>
+          ))}
+          {snapshot?.pending.map((item) => {
+            const action = decisions[item.kind];
+            const expired =
+              item.expires_at > 0 && Date.now() >= item.expires_at * 1000;
+            return (
+              <article
+                className={styles.pending}
+                key={JSON.stringify([
+                  item.pending_id,
+                  item.seat_id,
+                  item.revision,
+                ])}
+              >
+                <h3>
+                  {t("remote.action." + action)} · v{item.revision}
+                </h3>
+                <small>
+                  {t("remote.seat", {
+                    seat: item.seat_id,
+                    id: item.assignee_id,
+                  })}
+                </small>
+                <p>{item.summary}</p>
+                {expired ? (
+                  <small>{t("remote.expired")}</small>
+                ) : (
+                  action &&
+                  allowed(action) &&
+                  !stopped && (
+                    <ConfirmButton
+                      kind={action}
+                      disabled={locked}
+                      onConfirm={() => command(action, undefined, item)}
+                    />
+                  )
+                )}
+              </article>
+            );
+          })}
+          {["stopping", "stop_unconfirmed", "stopped"].includes(status) && (
+            <div className={styles.hint}>{t("remote.notice." + status)}</div>
+          )}
+        </div>
+      </div>
+      <footer className={styles.footer}>
+        {newOutput && (
+          <button onClick={latest}>
+            <ArrowDown size={15} />
+            {t("remote.latest")}
+          </button>
+        )}
+        {issue && <div role="alert">{t("remote." + issue)}</div>}
+        {receipt && (
+          <small role="status">
+            {t("remote.received")} ·{" "}
+            {t(
+              "remote.action." +
+                (receipt.kind === "create" ? "start" : receipt.kind),
+            )}
+          </small>
+        )}
+        {unsettled.map((entry) => (
+          <div className={styles.check} key={entry.command.command_id}>
+            <strong>
+              {t("remote.action." + entry.command.kind)} ·{" "}
+              {t("remote." + entry.state)}
+            </strong>
+            <small>{entry.command.command_id}</small>
+            {entry.command.text && <p>{entry.command.text}</p>}
+            {entry.state !== "sending" && (
+              <div className={styles.actions}>
+                <button disabled={!api} onClick={renew}>
+                  {t("remote.lookup")}
+                </button>
+                <button
+                  disabled={!canWrite || !allowed(entry.command.kind)}
+                  onClick={() => void send(entry.command)}
+                >
+                  {t("remote.resend")}
+                </button>
+                <button onClick={() => dismiss(entry)}>
+                  {t("remote.dismiss")}
+                </button>
+              </div>
+            )}
+          </div>
+        ))}
+        <div className={styles.actions}>
+          {allowed("pause") && !stopped && status !== "paused" && (
+            <button disabled={locked} onClick={() => command("pause")}>
+              <CirclePause size={16} />
+              {t("remote.action.pause")}
+            </button>
+          )}
+          {allowed("resume") && ["paused", "stopped"].includes(status) && (
+            <ConfirmButton
+              key={snapshot?.requirements_version}
+              kind="resume"
+              disabled={locked}
+              onConfirm={() => command("resume")}
+            />
+          )}
+          {status === "stop_unconfirmed" && (
+            <button onClick={renew}>{t("remote.lookup")}</button>
+          )}
+        </div>
+        {(isStart || allowed(inputKind)) && (
+          <form
+            className={styles.composer}
+            onSubmit={(event) => {
+              event.preventDefault();
+              if (locked || !draft.trim()) return;
+              command(inputKind, draft.trim());
+              setDraft("");
+            }}
+          >
+            {allowed("reply") && allowed("append") && (
+              <button
+                type="button"
+                aria-pressed={reply}
+                onClick={() => setReply(!reply)}
+              >
+                {t("remote.action.reply")}
+              </button>
+            )}
+            <textarea
+              maxLength={16000}
+              rows={2}
+              value={draft}
+              onChange={(e) => setDraft(e.target.value)}
+              placeholder={t("remote.input." + inputKind)}
+              aria-label={t("remote.input." + inputKind)}
+            />
+            <button
+              className={styles.primary}
+              type="submit"
+              disabled={locked || !draft.trim()}
+            >
+              <Send size={15} />
+              {t("remote.action." + inputKind)}
+            </button>
+          </form>
+        )}
+      </footer>
+    </>
+  );
+}

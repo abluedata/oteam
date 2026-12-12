@@ -1,0 +1,106 @@
+export type Scope = {
+  target_type: "team_task" | "thread" | "group";
+  target_id: string;
+};
+
+export type Target = Scope & {
+  title: string;
+  run_id?: string;
+  status: string;
+  capabilities: string[];
+  pending_count?: number;
+};
+
+export type Pending = {
+  pending_id: string;
+  kind: "prototype" | "execution" | "decision" | "delivery";
+  seat_id: string;
+  assignee_id: number;
+  revision: number;
+  summary: string;
+  expires_at: number;
+};
+
+export type Command = Scope & {
+  command_id: string;
+  kind: string;
+  run_id?: string;
+  generation?: number;
+  requirements_version?: number;
+  text?: string;
+  pending_id?: string;
+  revision?: number;
+  seat_id?: string;
+};
+
+type Run = Scope & {
+  run_id: string;
+  generation: number;
+  requirements_version: number;
+  status: string;
+};
+
+export type Receipt = Run & {
+  command_id: string;
+  kind: string;
+  received_at: number;
+};
+type Stream = Run & { stream_id: string; epoch: number };
+export type RemoteEvent = Stream & {
+  seq: number;
+  kind: string;
+  message_id: string;
+  speaker_id: string;
+  offset: number;
+  delta: string;
+};
+export type Snapshot = Stream & {
+  through_seq: number;
+  pending: Pending[];
+  confirmations?: Pending[];
+  steps: {
+    step_id: string;
+    node_id: string;
+    status: string;
+    generation: number;
+    requirements_version: number;
+  }[];
+  appends: {
+    command_id: string;
+    text: string;
+    requirements_version: number;
+    applied_step_id: string;
+  }[];
+  messages: { message_id: string; speaker_id: string; text: string }[];
+  capabilities?: string[];
+};
+
+export type RemoteApi = {
+  snapshot(target: Target): Promise<Snapshot>;
+  subscribe(
+    target: Target,
+    snapshot: Snapshot,
+    event: (e: RemoteEvent) => void,
+    error: (reason: unknown) => void,
+  ): () => void;
+  command(command: Command): Promise<Receipt>;
+  lookup(target: Target, commandId: string): Promise<Receipt | null>;
+};
+
+export function scopeOf({ target_type, target_id }: Scope): Scope {
+  return { target_type, target_id };
+}
+
+export function sameScope(a: Scope, b: Scope) {
+  return a.target_type === b.target_type && a.target_id === b.target_id;
+}
+
+export function statusOf(error: unknown) {
+  return Number((error as { status?: number })?.status || 0);
+}
+
+export function newId() {
+  return Array.from(crypto.getRandomValues(new Uint8Array(16)), (b) =>
+    b.toString(16).padStart(2, "0"),
+  ).join("");
+}

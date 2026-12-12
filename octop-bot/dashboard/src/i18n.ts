@@ -1,6 +1,7 @@
 import i18n from "i18next";
 import { initReactI18next } from "react-i18next";
 import { i18nApi } from "./api/modules/i18n";
+import { publicUrl } from "./utils/publicUrl";
 import { probeSetupRequired } from "./api/setupProbe";
 import {
   resolveInitialLocale,
@@ -59,6 +60,12 @@ async function hydrateSkillLabels(lng: string) {
 }
 
 async function hydrateServerLabels(lng: string) {
+  // A paired phone uses device-scoped transport and no dashboard session.
+  if (
+    typeof window !== "undefined" &&
+    window.location.pathname.replace(/\/$/, "") === publicUrl("phone")
+  )
+    return;
   if (await isSetupRequired()) return;
   await Promise.all([hydrateToolLabels(lng), hydrateSkillLabels(lng)]);
 }

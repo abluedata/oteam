@@ -5,6 +5,8 @@ import { useServerCapabilities } from "../hooks/useServerCapabilities";
 import { resolveLandingPath } from "../utils/permissions";
 
 // Lazy-loaded pages — Common
+const RemotePage = lazy(() => import("../pages/Remote"));
+const ReplayPage = lazy(() => import("../pages/Remote/ReplayPage"));
 const WorkspacesPage = lazy(() => import("../pages/Workspaces"));
 const OctopBotPage = lazy(() => import("../pages/OctopBot"));
 const CloudWorkspacePage = lazy(
@@ -94,6 +96,8 @@ export interface RouteConfig {
 }
 
 export const pathToKey: Record<string, string> = {
+  "/remote": "remote",
+  "/remote/replay": "remote",
   "/chat": "chat",
   "/workspaces": "workspaces",
   "/team-tasks": "team-tasks",
@@ -150,6 +154,8 @@ export const pathToKey: Record<string, string> = {
  * Pages that should fill the entire content area without padding/scroll wrapper.
  */
 export const FULLSCREEN_PATHS = new Set([
+  "/remote",
+  "/remote/replay",
   "/workbench",
   "/workbench/terminal",
   "/workbench/browser",
@@ -217,6 +223,8 @@ export const routeConfigs: RouteConfig[] = [
   { path: "/chat/:agentId", element: null, useWrapper: true },
   { path: "/chat/:agentId/:threadId", element: null, useWrapper: true },
 
+  { path: "/remote", element: <RemotePage /> },
+  { path: "/remote/replay", element: <ReplayPage /> },
   { path: "/workspaces", element: <WorkspacesPage /> },
   { path: "/workspaces/:workspaceId", element: <WorkspacesPage /> },
   { path: "/team-tasks", element: <OctopBotPage /> },

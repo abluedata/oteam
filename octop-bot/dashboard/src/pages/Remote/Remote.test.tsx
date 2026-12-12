@@ -1,0 +1,299 @@
+import {
+  act,
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+} from "@testing-library/react";
+import { it, expect, vi, afterEach } from "vitest";
+import { MemoryRouter } from "react-router-dom";
+import { RemoteWorkspace } from "./RemoteWorkspace";
+import { DeviceManager } from "./DeviceManager";
+import PhonePage from "./PhonePage";
+import { devicesApi } from "../../api/modules/remote/desktop";
+import { identityStore } from "../../api/modules/remote/identity";
+import { connectPhone } from "../../api/modules/remote/phone";
+import { pathPermissionKeys, PERM } from "../../utils/permissions";
+import { routeConfigs } from "../../routes";
+
+vi.mock("../../api/modules/remote/desktop", () => ({
+  devicesApi: {
+    invite: vi.fn(),
+    list: vi.fn(),
+    approve: vi.fn(),
+    revoke: vi.fn(),
+    cancel: vi.fn(),
+  },
+}));
+vi.mock("../../api/modules/remote/identity", () => ({
+  identityStore: { read: vi.fn(), clear: vi.fn(), save: vi.fn() },
+  createKeys: vi.fn(),
+}));
+vi.mock("../../api/modules/remote/phone", () => ({ connectPhone: vi.fn() }));
+vi.mock("../../hooks/useServerTimezone", () => ({
+  useServerTimezone: () => "UTC",
+}));
+
+const target = {
+  target_type: "team_task",
+  target_id: "T1",
+  run_id: "R3",
+  title: "Spring review",
+  status: "waiting",
+  capabilities: ["append", "stop", "confirm_prototype", "pair"],
+  pending_count: 1,
+};
+const pending = {
+  kind: "prototype",
+  pending_id: "P1",
+  seat_id: "owner",
+  revision: 2,
+  summary: "Check these changes",
+  assignee_id: 4,
+  expires_at: Math.floor(Date.now() / 1000) + 600,
+};
+const snapshot = {
+  ...target,
+  generation: 7,
+  requirements_version: 2,
+  through_seq: 40,
+  stream_id: "one",
+  epoch: 1,
+  messages: [
+    { message_id: "M1", speaker_id: "Developer", text: "Read 4 files." },
+  ],
+  pending: [pending],
+  steps: [],
+  appends: [],
+};
+function channel() {
+  return {
+    snapshot: vi.fn().mockResolvedValue(snapshot),
+    command: vi.fn().mockImplementation(async (command) => ({
+      ...snapshot,
+      command_id: command.command_id,
+    })),
+    subscribe: vi.fn(),
+    lookup: vi.fn(),
+  };
+}
+
+afterEach(() => {
+  vi.clearAllMocks();
+  vi.unstubAllGlobals();
+  sessionStorage.clear();
+});
+
+it("guards both desktop pages, links goal creation and sends the pending revision for the same seat", async () => {
+  for (const path of ["/remote", "/remote/replay"]) {
+    expect(routeConfigs.some((r) => r.path === path)).toBe(true);
+    expect(pathPermissionKeys(path)).toEqual(PERM.octopBotGroups);
+  }
+  const api = channel();
+  render(
+    <MemoryRouter>
+      <RemoteWorkspace
+        api={api}
+        identity="desktop:4"
+        targets={[target]}
+        onDenied={vi.fn()}
+        onManage={vi.fn()}
+      />
+    </MemoryRouter>,
+  );
+  expect(screen.getByRole("link", { name: "remote.newGoal" })).toHaveAttribute(
+    "href",
+    "/team-tasks?new=controlled",
+  );
+  expect(await screen.findByText("Read 4 files.")).toBeVisible();
+  expect(screen.getByText("Check these changes")).toBeVisible();
+  fireEvent.click(
+    screen.getByRole("button", { name: "remote.action.confirm_prototype" }),
+  );
+  expect(api.command).not.toHaveBeenCalled();
+  fireEvent.click(screen.getByRole("button", { name: "remote.confirm" }));
+  await waitFor(() =>
+    expect(api.command).toHaveBeenCalledWith(
+      expect.objectContaining({
+        kind: "confirm_prototype",
+        target_id: "T1",
+        run_id: "R3",
+        generation: 7,
+        revision: 2,
+        pending_id: "P1",
+        seat_id: "owner",
+      }),
+    ),
+  );
+});
+
+it("withholds controls from read-only users, including on a legacy task without a run", async () => {
+  const api = channel();
+  const view = render(
+    <RemoteWorkspace
+      api={api}
+      identity="phone:D"
+      targets={[{ ...target, capabilities: [] }]}
+      onDenied={vi.fn()}
+    />,
+  );
+  expect(await screen.findByText("Read 4 files.")).toBeVisible();
+  expect(
+    screen.queryByRole("button", { name: "remote.action.stop" }),
+  ).toBeNull();
+  expect(
+    screen.queryByRole("button", { name: "remote.action.confirm_prototype" }),
+  ).toBeNull();
+  expect(screen.queryByRole("link")).toBeNull();
+  view.rerender(
+    <RemoteWorkspace
+      api={api}
+      identity="phone:D"
+      targets={[{ ...target, capabilities: [], run_id: undefined }]}
+      onDenied={vi.fn()}
+    />,
+  );
+  expect(screen.queryByText("Read 4 files.")).toBeNull();
+  expect(screen.getByText("remote.readOnly")).toBeVisible();
+});
+
+it("keeps stop immediately available while append is in flight", async () => {
+  const api = channel();
+  api.command.mockImplementation(() => new Promise(() => {}));
+  render(
+    <RemoteWorkspace
+      api={api}
+      identity="phone:D"
+      targets={[target]}
+      onDenied={vi.fn()}
+    />,
+  );
+  await screen.findByText("Read 4 files.");
+  fireEvent.change(screen.getByRole("textbox"), {
+    target: { value: "Read only" },
+  });
+  fireEvent.click(screen.getByRole("button", { name: "remote.action.append" }));
+  fireEvent.click(screen.getByRole("button", { name: "remote.action.stop" }));
+  expect(api.command.mock.calls.map(([command]) => command.kind)).toEqual([
+    "append",
+    "stop",
+  ]);
+});
+
+it("scopes invitations to checked items and requires a deliberate desktop confirmation", async () => {
+  const device = {
+    device_id: "D7",
+    name: "My phone",
+    verification_code: "471009",
+    status: "pending",
+    targets: [target],
+  };
+  vi.mocked(devicesApi.list).mockResolvedValue({ devices: [device] });
+  vi.mocked(devicesApi.invite).mockResolvedValue({
+    code: "ABCD2345EFGH",
+    pairing_id: "I1",
+    expires_at: Date.now() / 1000 + 90,
+  });
+  render(
+    <DeviceManager
+      targets={[target, { ...target, target_id: "T2", title: "Other" }]}
+      selected={target}
+    />,
+  );
+  expect(await screen.findByText("471009")).toBeVisible();
+  expect(devicesApi.approve).not.toHaveBeenCalled();
+  fireEvent.click(screen.getByRole("button", { name: "remote.approve" }));
+  expect(devicesApi.approve).toHaveBeenCalledWith(device);
+  await waitFor(() =>
+    expect(screen.getByRole("button", { name: "remote.invite" })).toBeEnabled(),
+  );
+  fireEvent.click(screen.getByRole("button", { name: "remote.invite" }));
+  expect(await screen.findByText("ABCD2345EFGH")).toBeVisible();
+  expect(devicesApi.invite).toHaveBeenCalledWith([target]);
+});
+
+it("does not show login or task content before ready, clears the view and key on revocation", async () => {
+  vi.stubGlobal("isSecureContext", true);
+  vi.stubGlobal("indexedDB", {});
+  vi.stubGlobal("crypto", {
+    ...crypto,
+    subtle: {},
+    getRandomValues: crypto.getRandomValues.bind(crypto),
+  });
+  vi.mocked(identityStore.read).mockResolvedValue({
+    device_id: "D",
+    privateKey: {},
+  });
+  vi.mocked(identityStore.clear).mockResolvedValue(undefined);
+  vi.mocked(connectPhone).mockReturnValue(() => {});
+  render(<PhonePage />);
+  await waitFor(() => expect(connectPhone).toHaveBeenCalledOnce());
+  expect(screen.queryByText(target.title)).toBeNull();
+  const notify = vi.mocked(connectPhone).mock.calls[0][1];
+  await act(async () =>
+    notify({ type: "ready", api: channel(), targets: [target] }),
+  );
+  expect(await screen.findByText("Read 4 files.")).toBeVisible();
+  await act(async () => notify({ type: "revoked" }));
+  expect(identityStore.clear).toHaveBeenCalled();
+  expect(screen.queryByText("Read 4 files.")).toBeNull();
+  expect(screen.getByText("remote.revoked")).toBeVisible();
+});
+
+it("erases unresolved content when a task disappears from the authorized list", async () => {
+  const api = channel();
+  api.command.mockRejectedValue(new Error("offline"));
+  const props = { api, identity: "phone:D7", onDenied: vi.fn() };
+  const view = render(<RemoteWorkspace {...props} targets={[target]} />);
+  await screen.findByText("Read 4 files.");
+  fireEvent.change(screen.getByRole("textbox"), {
+    target: { value: "confidential update" },
+  });
+  fireEvent.click(screen.getByRole("button", { name: "remote.action.append" }));
+  await screen.findByText("confidential update");
+  expect(JSON.stringify(sessionStorage)).toContain("confidential update");
+  view.rerender(<RemoteWorkspace {...props} targets={[]} />);
+  expect(screen.queryByText("Read 4 files.")).toBeNull();
+  expect(JSON.stringify(sessionStorage)).not.toContain("confidential update");
+});
+
+it("shows completed decisions even after the pending card is removed", async () => {
+  const api = channel();
+  api.snapshot.mockResolvedValue({
+    ...snapshot,
+    pending: [],
+    confirmations: [pending],
+  });
+  render(
+    <RemoteWorkspace
+      api={api}
+      identity="phone:D"
+      targets={[target]}
+      onDenied={vi.fn()}
+    />,
+  );
+  await screen.findByText("Read 4 files.");
+  expect(screen.getByText("Check these changes")).toBeVisible();
+  expect(
+    screen.queryByRole("button", { name: "remote.action.confirm_prototype" }),
+  ).toBeNull();
+});
+
+it("keeps the same selected task and draft when summaries reorder", async () => {
+  const api = channel();
+  const props = { api, identity: "phone:D7", onDenied: vi.fn() };
+  const other = {
+    ...target,
+    target_id: "T2",
+    run_id: undefined,
+    capabilities: [],
+    title: "Different",
+  };
+  const view = render(<RemoteWorkspace {...props} targets={[target, other]} />);
+  await screen.findByText("Read 4 files.");
+  fireEvent.change(screen.getByRole("textbox"), {
+    target: { value: "Keep this draft" },
+  });
+  view.rerender(<RemoteWorkspace {...props} targets={[other, target]} />);
+  expect(screen.getByDisplayValue("Keep this draft")).toBeVisible();
+});
