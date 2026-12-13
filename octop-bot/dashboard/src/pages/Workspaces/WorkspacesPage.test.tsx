@@ -1,5 +1,6 @@
 import { render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
+import { MemoryRouter } from "react-router-dom";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { extractMarkdownHeadings } from "./markdownOutline";
 import WorkspacesPage from "./index";
@@ -224,5 +225,16 @@ describe("WorkspacesPage", () => {
       mockApi.gitStatus.mock.calls.filter(([wsId]) => wsId === "code_ai_team")
         .length,
     ).toBe(gitCallsAfterFirst);
+  });
+
+  it("opens directly to the workspace id in the URL when deep-linked from Sessions", async () => {
+    render(
+      <MemoryRouter initialEntries={["/workspaces/code_ai_team"]}>
+        <WorkspacesPage />
+      </MemoryRouter>,
+    );
+    await waitFor(() =>
+      expect(mockApi.listFiles).toHaveBeenCalledWith("code_ai_team", "."),
+    );
   });
 });

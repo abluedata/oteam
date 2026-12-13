@@ -1,6 +1,10 @@
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { MemoryRouter, Route, Routes } from "react-router-dom";
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import { acpApi } from "../../api/modules/acp";
+import { executionEngineApi } from "../../api/modules/executionEngine";
+import { octopAgentsApi } from "../../api/modules/octopAgents";
+import { workspacesApi } from "../../api/modules/workspaces";
 import {
   workspaceSessionsApi,
   type WorkspaceSessionsOverview,
@@ -99,6 +103,49 @@ describe("SessionsPage", () => {
     vi.spyOn(workspaceSessionsApi, "subscribe").mockImplementation(() =>
       vi.fn(),
     );
+    vi.spyOn(workspacesApi, "list").mockResolvedValue({
+      items: [
+        {
+          id: "ws-1",
+          name: "Oteam 核心仓",
+          display_path: "D:/workspace/agent/ai-team",
+          root_path: "D:/workspace/agent/ai-team",
+          kind: "local_dir",
+          is_git_repo: true,
+          branch: "1.0",
+          changed_count: 0,
+          exists: true,
+          can_remove: true,
+        },
+      ],
+      capabilities: {
+        is_admin: true,
+        in_container: false,
+        git_available: true,
+        workspace_root_dir: null,
+      },
+    });
+    vi.spyOn(executionEngineApi, "get").mockResolvedValue({
+      engine: {
+        kind: "external_agent",
+        runner: "antigravity",
+        provider_name: "",
+        model: "",
+        activated_at: 0,
+        activated_by: 1,
+      },
+      label: "Antigravity",
+      ready: true,
+      regular_model_available: false,
+      background_assist_mode: "degraded",
+      multi_user_server: false,
+      multi_user_allowed: false,
+      policy_allowed: true,
+      can_manage: true,
+      is_admin: true,
+      external_agents: [],
+    });
+    vi.spyOn(acpApi, "getGlobalRunners").mockResolvedValue({ runners: {} });
   });
 
   it("embeds live agent chat in execution layer without exposing approval controls", async () => {
@@ -168,5 +215,41 @@ describe("SessionsPage", () => {
     await screen.findByText(/Oteam 核心仓/);
     fireEvent.click(screen.getByRole("button", { name: /启动|start/i }));
     await waitFor(() => expect(startSpy).toHaveBeenCalledWith("agent-planner"));
+  });
+
+  it("shows registered workspaces when no local agents exist and creates one directly", async () => {
+    vi.spyOn(workspaceSessionsApi, "list")
+      .mockResolvedValueOnce({
+        workspaces: [],
+        total_sessions: 0,
+        running_sessions: 0,
+      })
+      .mockResolvedValue(sampleOverview);
+    const createSpy = vi
+      .spyOn(octopAgentsApi, "createWorkspaceAgent")
+      .mockResolvedValue({
+        agent_id: "agent-codex",
+        name: "Oteam 核心仓 执行智能体",
+      });
+
+    renderPage("/sessions");
+    const startBtn = await screen.findByTestId("start-workspace-agent-ws-1");
+    fireEvent.click(startBtn);
+
+    const confirmBtn = await screen.findByRole("button", {
+      name: /新建并启动|createConfirm/i,
+    });
+    fireEvent.click(confirmBtn);
+
+    await waitFor(() =>
+      expect(createSpy).toHaveBeenCalledWith(
+        expect.objectContaining({
+          workspace_dir: "D:/workspace/agent/ai-team",
+        }),
+      ),
+    );
+    expect(
+      await screen.findByTestId("embedded-session-chat"),
+    ).toHaveTextContent("/sessions:agent-codex:th-1");
   });
 });

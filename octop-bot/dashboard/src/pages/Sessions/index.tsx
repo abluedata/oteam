@@ -1,5 +1,5 @@
-import { useEffect, useMemo, useState } from "react";
-import { useNavigate, useParams } from "react-router-dom";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useNavigate, useParams, useSearchParams } from "react-router-dom";
 import { useTranslation } from "react-i18next";
 import {
   Alert,
@@ -8,26 +8,28 @@ import {
   Input,
   Segmented,
   Space,
-  Spin,
-  Tag,
   Typography,
 } from "antd";
-import { RefreshCw } from "lucide-react";
+import { FolderOpen, Plus, RefreshCw } from "lucide-react";
+import {
+  workspacesApi,
+  type StandaloneWorkspaceItem,
+} from "../../api/modules/workspaces";
 import {
   workspaceSessionsApi,
   type WorkspaceAgentSession,
   type WorkspaceSessionGroup,
 } from "../../api/modules/workspaceSessions";
+import { useAgent } from "../../context/AgentContext";
 import { apiErrorMessage } from "../../utils/apiError";
 import { useIsMobile } from "../../hooks/useIsMobile";
 import { message } from "../../utils/antdMessage";
 import ChatPage from "../Chat";
 import { ChatRouteContext } from "../Chat/ChatRouteContext";
 import chatStyles from "../Chat/index.module.less";
-import {
-  SESSION_STATUS_TAG_COLOR,
-  SessionDetailHeader,
-} from "./SessionDetailHeader";
+import { CreateWorkspaceAgentModal } from "./CreateWorkspaceAgentModal";
+import { SessionDetailHeader } from "./SessionDetailHeader";
+import { SessionRailList } from "./SessionRailList";
 import { useWorkspaceSessionsStream } from "./useWorkspaceSessionsStream";
 
 /**
@@ -37,7 +39,11 @@ import { useWorkspaceSessionsStream } from "./useWorkspaceSessionsStream";
  */
 export default function SessionsPage() {
   const { t } = useTranslation();
+  const tRef = useRef(t);
+  tRef.current = t;
   const navigate = useNavigate();
+  const { refresh: refreshAgents } = useAgent();
+  const [searchParams, setSearchParams] = useSearchParams();
   const { agentId: routeAgentId, threadId: routeThreadId } = useParams<{
     agentId?: string;
     threadId?: string;
@@ -56,9 +62,53 @@ export default function SessionsPage() {
   const [cancellingAgentId, setCancellingAgentId] = useState<string | null>(
     null,
   );
+  const [registeredWorkspaces, setRegisteredWorkspaces] = useState<
+    StandaloneWorkspaceItem[]
+  >([]);
+  const [workspacesLoading, setWorkspacesLoading] = useState(true);
+  const [workspacesError, setWorkspacesError] = useState("");
+  const [createOpen, setCreateOpen] = useState(false);
+  const [createWorkspaceId, setCreateWorkspaceId] = useState<string | null>(
+    null,
+  );
 
   const { overview, loading, error, load, applyUpdatedSession } =
     useWorkspaceSessionsStream(statusFilter);
+
+  const loadWorkspaces = useCallback(async () => {
+    setWorkspacesLoading(true);
+    setWorkspacesError("");
+    try {
+      const res = await workspacesApi.list();
+      setRegisteredWorkspaces(res.items ?? []);
+    } catch (err) {
+      setWorkspacesError(
+        apiErrorMessage(
+          err,
+          tRef.current(
+            "workspaceSessions.loadWorkspacesFailed",
+            "工作区加载失败",
+          ),
+          tRef.current,
+        ),
+      );
+    } finally {
+      setWorkspacesLoading(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    void loadWorkspaces();
+  }, [loadWorkspaces]);
+
+  useEffect(() => {
+    if (searchParams.get("create") !== "1") return;
+    setCreateWorkspaceId(null);
+    setCreateOpen(true);
+    const next = new URLSearchParams(searchParams);
+    next.delete("create");
+    setSearchParams(next, { replace: true });
+  }, [searchParams, setSearchParams]);
 
   useEffect(() => {
     if (routeAgentId) {
@@ -229,6 +279,36 @@ export default function SessionsPage() {
     return t("workspaceSessions.statusStopped", "已停止");
   };
 
+  const unassignedWorkspaces = useMemo(() => {
+    if (statusFilter !== "all") return [];
+    const activeIds = new Set(
+      (overview?.workspaces ?? []).map((g) => g.workspace_id),
+    );
+    const q = query.trim().toLowerCase();
+    return registeredWorkspaces
+      .filter((ws) => ws.exists && !activeIds.has(ws.id))
+      .filter(
+        (ws) =>
+          !q ||
+          ws.name.toLowerCase().includes(q) ||
+          ws.display_path.toLowerCase().includes(q),
+      )
+      .sort((a, b) => Number(a.id === "default") - Number(b.id === "default"));
+  }, [overview?.workspaces, query, registeredWorkspaces, statusFilter]);
+
+  const openCreateModal = (workspaceId: string | null = null) => {
+    setCreateWorkspaceId(workspaceId);
+    setCreateOpen(true);
+  };
+
+  const handleAgentCreated = async (agentId: string) => {
+    setStatusFilter("all");
+    setSelectedAgentId(agentId);
+    setMobileDetailOpen(true);
+    await Promise.all([refreshAgents({ force: true }), load()]);
+    navigate(`/sessions/${encodeURIComponent(agentId)}`, { replace: true });
+  };
+
   const showList = !narrow || !mobileDetailOpen;
   const showDetail = !narrow || mobileDetailOpen;
   const hasQuery = Boolean(query.trim());
@@ -264,14 +344,28 @@ export default function SessionsPage() {
             <Typography.Title level={5} style={{ margin: 0 }}>
               {t("nav.sessions", "会话")}
             </Typography.Title>
-            <Button
-              size="small"
-              type="text"
-              icon={<RefreshCw size={14} />}
-              loading={loading}
-              onClick={() => void load()}
-              aria-label={t("common.refresh", "刷新")}
-            />
+            <Space size={4}>
+              <Button
+                size="small"
+                type="primary"
+                icon={<Plus size={14} />}
+                data-testid="sessions-create-agent-btn"
+                onClick={() => openCreateModal(null)}
+              >
+                {t("workspaceSessions.createAgent", "新建智能体")}
+              </Button>
+              <Button
+                size="small"
+                type="text"
+                icon={<RefreshCw size={14} />}
+                loading={loading}
+                onClick={() => {
+                  void load();
+                  void loadWorkspaces();
+                }}
+                aria-label={t("common.refresh", "刷新")}
+              />
+            </Space>
           </div>
 
           <Input.Search
@@ -307,107 +401,20 @@ export default function SessionsPage() {
           />
 
           <div style={{ flex: 1, minHeight: 0, overflowY: "auto" }}>
-            {loading && !overview ? (
-              <div style={{ padding: 24, textAlign: "center" }}>
-                <Spin size="small" />
-              </div>
-            ) : filteredGroups.length === 0 ? (
-              <Empty
-                image={Empty.PRESENTED_IMAGE_SIMPLE}
-                description={
-                  hasQuery
-                    ? t("workspaceSessions.emptySearch", "未找到匹配的智能体")
-                    : statusFilter === "running"
-                    ? t(
-                        "workspaceSessions.emptyRunning",
-                        "没有正在运行的智能体",
-                      )
-                    : t("workspaceSessions.empty", "暂无本地智能体")
-                }
-              >
-                {hasQuery ? (
-                  <Button size="small" onClick={() => setQuery("")}>
-                    {t("workspaceSessions.clearSearch", "清除搜索")}
-                  </Button>
-                ) : statusFilter === "running" ? (
-                  <Button size="small" onClick={() => setStatusFilter("all")}>
-                    {t("workspaceSessions.showAll", "查看全部")}
-                  </Button>
-                ) : null}
-              </Empty>
-            ) : (
-              filteredGroups.map((group) => (
-                <div key={group.workspace_id} style={{ marginBottom: 12 }}>
-                  <Typography.Text
-                    type="secondary"
-                    style={{
-                      fontSize: 12,
-                      display: "block",
-                      padding: "4px 6px",
-                      fontWeight: 600,
-                    }}
-                  >
-                    {group.workspace_name} ({group.sessions.length})
-                  </Typography.Text>
-                  <Space
-                    direction="vertical"
-                    size={4}
-                    style={{ width: "100%" }}
-                  >
-                    {group.sessions.map((session) => {
-                      const selected =
-                        activeEntry?.session.agent_id === session.agent_id;
-                      const preview =
-                        session.live_draft_preview ||
-                        session.last_message_preview;
-                      return (
-                        <Button
-                          key={session.agent_id}
-                          type={selected ? "primary" : "text"}
-                          ghost={selected}
-                          block
-                          onClick={() => handleSelect(session)}
-                          style={{
-                            height: "auto",
-                            padding: "8px 10px",
-                            textAlign: "left",
-                            justifyContent: "flex-start",
-                          }}
-                        >
-                          <div style={{ width: "100%", minWidth: 0 }}>
-                            <div
-                              style={{
-                                display: "flex",
-                                alignItems: "center",
-                                justifyContent: "space-between",
-                                gap: 6,
-                              }}
-                            >
-                              <Typography.Text strong ellipsis>
-                                {session.name}
-                              </Typography.Text>
-                              <Tag
-                                color={SESSION_STATUS_TAG_COLOR[session.status]}
-                                style={{ marginInlineEnd: 0 }}
-                              >
-                                {statusLabel(session.status)}
-                              </Tag>
-                            </div>
-                            <Typography.Text
-                              type="secondary"
-                              ellipsis
-                              style={{ fontSize: 12, display: "block" }}
-                            >
-                              {preview || session.engine}
-                            </Typography.Text>
-                          </div>
-                        </Button>
-                      );
-                    })}
-                  </Space>
-                </div>
-              ))
-            )}
+            <SessionRailList
+              loading={loading}
+              hasOverview={Boolean(overview)}
+              hasQuery={hasQuery}
+              statusFilter={statusFilter}
+              filteredGroups={filteredGroups}
+              unassignedWorkspaces={unassignedWorkspaces}
+              activeAgentId={activeEntry?.session.agent_id}
+              statusLabel={statusLabel}
+              onSelectSession={handleSelect}
+              onClearSearch={() => setQuery("")}
+              onShowAll={() => setStatusFilter("all")}
+              onOpenCreate={openCreateModal}
+            />
           </div>
         </aside>
       )}
@@ -449,12 +456,52 @@ export default function SessionsPage() {
                 description={
                   missingRouteTarget
                     ? t("workspaceSessions.unavailable", "此会话暂时无法打开")
+                    : allEntries.length === 0
+                    ? t(
+                        "workspaceSessions.emptyDetailHint",
+                        "选择一个工作区，新建智能体后即可开始对话。",
+                      )
                     : t(
                         "workspaceSessions.selectHint",
                         "从左侧选择一个本地智能体查看最近消息",
                       )
                 }
-              />
+              >
+                {missingRouteTarget ? (
+                  <Button size="small" onClick={() => void load()}>
+                    {t("common.retry", "重试")}
+                  </Button>
+                ) : allEntries.length === 0 ? (
+                  registeredWorkspaces.some((ws) => ws.exists) ? (
+                    <Space wrap>
+                      <Button
+                        type="primary"
+                        icon={<Plus size={14} />}
+                        onClick={() => openCreateModal(null)}
+                      >
+                        {t(
+                          "workspaceSessions.createModalTitle",
+                          "新建工作区智能体",
+                        )}
+                      </Button>
+                      <Button
+                        icon={<FolderOpen size={14} />}
+                        onClick={() => navigate("/workspaces")}
+                      >
+                        {t("workspaceSessions.manageWorkspaces", "管理工作区")}
+                      </Button>
+                    </Space>
+                  ) : (
+                    <Button
+                      type="primary"
+                      icon={<FolderOpen size={14} />}
+                      onClick={() => navigate("/workspaces")}
+                    >
+                      {t("workspaceSessions.addWorkspace", "添加工作区")}
+                    </Button>
+                  )
+                ) : null}
+              </Empty>
             </div>
           ) : (
             <>
@@ -504,6 +551,17 @@ export default function SessionsPage() {
           )}
         </section>
       )}
+      <CreateWorkspaceAgentModal
+        open={createOpen}
+        workspaces={registeredWorkspaces}
+        workspacesLoading={workspacesLoading}
+        workspacesError={workspacesError}
+        initialWorkspaceId={createWorkspaceId}
+        onRetryWorkspaces={() => void loadWorkspaces()}
+        onClose={() => setCreateOpen(false)}
+        onOpenWorkspaces={() => navigate("/workspaces")}
+        onCreated={handleAgentCreated}
+      />
     </div>
   );
 }

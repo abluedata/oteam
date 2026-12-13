@@ -25,6 +25,10 @@ import WorkspaceExplorerPane, {
 import WorkspaceFileStage from "./WorkspaceFileStage";
 import WorkspaceListPane from "./WorkspaceListPane";
 import {
+  parseWorkspaceIdFromPath,
+  WorkspaceRouteSync,
+} from "./WorkspaceRouteSync";
+import {
   createEmptyWorkspaceSnapshot,
   probeWorkspaceTextBlob,
   type WorkspaceViewSnapshot,
@@ -54,6 +58,8 @@ export default function WorkspacesPage() {
   const [workspaces, setWorkspaces] = useState<StandaloneWorkspaceItem[]>([]);
   const [listLoading, setListLoading] = useState(true);
   const [selectedId, setSelectedId] = useState<string>(() => {
+    const fromUrl = parseWorkspaceIdFromPath(window.location.pathname);
+    if (fromUrl) return fromUrl;
     try {
       return localStorage.getItem(LAST_WORKSPACE_KEY) || "default";
     } catch {
@@ -510,6 +516,7 @@ export default function WorkspacesPage() {
       className={`${styles.page} ${fullscreen ? styles.pageFullscreen : ""}`}
       data-testid="standalone-workspaces-page"
     >
+      <WorkspaceRouteSync onMatch={setSelectedId} />
       <WorkspaceListPane
         width={listWidth}
         workspaces={workspaces}

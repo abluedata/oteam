@@ -6,11 +6,12 @@ import {
   type LinkedTaskMessage,
 } from "../../../api/modules/organizationMessages";
 import { desktopApi } from "../../../api/modules/remote/desktop";
+import { workspaceSessionsApi } from "../../../api/modules/workspaceSessions";
 import { PublishedTaskMessagesBar } from "./PublishedTaskMessagesBar";
 
 function LocationProbe() {
-  const { pathname } = useLocation();
-  return <output data-testid="loc-probe">{pathname}</output>;
+  const { pathname, search } = useLocation();
+  return <output data-testid="loc-probe">{`${pathname}${search}`}</output>;
 }
 
 const sampleTask: LinkedTaskMessage = {
@@ -197,5 +198,38 @@ describe("PublishedTaskMessagesBar", () => {
       }),
     );
     expect(onTaskUpdated).toHaveBeenCalledWith(sampleTask);
+  });
+
+  it("offers a shortcut to create a workspace agent in Sessions when none exist", async () => {
+    vi.spyOn(workspaceSessionsApi, "list").mockResolvedValue({
+      workspaces: [],
+      total_sessions: 0,
+      running_sessions: 0,
+    });
+
+    render(
+      <MemoryRouter initialEntries={["/chat"]}>
+        <Routes>
+          <Route
+            path="/chat"
+            element={
+              <PublishedTaskMessagesBar
+                items={[{ ...sampleTask, dispatched_agents: [] }]}
+                loading={false}
+                onRefresh={vi.fn()}
+                onOpenDetail={vi.fn()}
+              />
+            }
+          />
+          <Route path="/sessions" element={<LocationProbe />} />
+        </Routes>
+      </MemoryRouter>,
+    );
+
+    fireEvent.click(screen.getByTestId("task-dispatch-btn-goal-42"));
+    fireEvent.click(await screen.findByText(/去新建智能体|goCreateAgent/i));
+    expect(await screen.findByTestId("loc-probe")).toHaveTextContent(
+      "/sessions?create=1",
+    );
   });
 });

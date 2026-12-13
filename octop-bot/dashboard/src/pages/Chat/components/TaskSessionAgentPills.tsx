@@ -115,9 +115,16 @@ export function TaskSessionAgentPills({
   };
 
   const handleMenuOpenChange = (open: boolean) => {
-    if (!open || sessionsCache || loadingAgents) return;
+    if (!open || loadingAgents) return;
     fetchAgents();
   };
+
+  const hasAvailableAgents = Boolean(
+    sessionsCache?.workspaces.some((g) => g.sessions.length > 0),
+  );
+  const confirmedEmpty = Boolean(
+    !loadingAgents && !loadFailed && sessionsCache && !hasAvailableAgents,
+  );
 
   const manualItems: NonNullable<MenuProps["items"]> = loadingAgents
     ? [
@@ -135,8 +142,7 @@ export function TaskSessionAgentPills({
           onClick: () => fetchAgents(),
         },
       ]
-    : sessionsCache &&
-      sessionsCache.workspaces.some((g) => g.sessions.length > 0)
+    : hasAvailableAgents && sessionsCache
     ? sessionsCache.workspaces.flatMap((group) =>
         group.sessions.map((session) => ({
           key: session.agent_id,
@@ -146,26 +152,33 @@ export function TaskSessionAgentPills({
           onClick: () => void handleDispatch(session.agent_id),
         })),
       )
-    : sessionsCache
+    : confirmedEmpty
     ? [
         {
           key: "__empty__",
           disabled: true,
-          label: t("chat.publishTask.noAgents", "没有可选的智能体"),
+          label: t("chat.publishTask.noAgents", "暂无可派发的智能体"),
+        },
+        {
+          key: "__create_agent__",
+          label: t("chat.publishTask.goCreateAgent", "去新建智能体"),
+          onClick: () => navigate("/sessions?create=1"),
         },
       ]
     : [];
 
-  const menuItems: MenuProps["items"] = [
-    {
-      key: "__auto__",
-      label: t("chat.publishTask.dispatchAuto", "自动选一个智能体"),
-      onClick: () => void handleDispatch(),
-    },
-    ...(manualItems.length
-      ? [{ type: "divider" as const }, ...manualItems]
-      : []),
-  ];
+  const menuItems: MenuProps["items"] = confirmedEmpty
+    ? manualItems
+    : [
+        {
+          key: "__auto__",
+          label: t("chat.publishTask.dispatchAuto", "自动选一个智能体"),
+          onClick: () => void handleDispatch(),
+        },
+        ...(manualItems.length
+          ? [{ type: "divider" as const }, ...manualItems]
+          : []),
+      ];
 
   if (!dispatched.length && !legacyAgentId && !canDispatch) return null;
 
