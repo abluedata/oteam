@@ -1,34 +1,28 @@
 import { useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
+import { Button, Empty, Spin, Tooltip } from "antd";
 import {
-  Badge,
-  Button,
-  Empty,
-  Input,
-  Segmented,
-  Space,
-  Spin,
-  Tooltip,
-  Typography,
-} from "antd";
-import {
-  ChevronDown,
-  ChevronRight,
+  ChevronsDownUp,
+  ChevronsUpDown,
   Columns2,
-  Folder,
-  GitBranch,
+  ListFilter,
+  Maximize2,
   Plus,
   RefreshCw,
+  Search,
+  X,
 } from "lucide-react";
 import type {
   LocalSessionSummary,
   LocalSessionWorkspaceGroup,
   LocalSessionsOverview,
 } from "../../api/modules/localSessions";
-import { formatRelativeAge } from "./SessionProviderBadge";
-
-const DEFAULT_VISIBLE_RECENT = 5;
-const DEFAULT_VISIBLE_PER_WORKSPACE = 5;
+import {
+  SessionRailWorkspaceGroup,
+  type WorkspaceTreeNode,
+} from "./SessionRailWorkspaceGroup";
+import type { SessionViewMode } from "./useSessionPanes";
+import styles from "./SessionsRail.module.less";
 
 interface Props {
   overview: LocalSessionsOverview | null;
@@ -38,8 +32,12 @@ interface Props {
   selectedSessionKey: string | null;
   openSessionKeys: string[];
   canSplit: boolean;
+  viewMode: SessionViewMode;
+  paneCount: number;
   onQueryChange: (next: string) => void;
   onStatusFilterChange: (next: "all" | "running") => void;
+  onOpenQuickSwitcher?: () => void;
+  onToggleViewMode: () => void;
   onRefresh: () => void;
   onSelectSession: (
     session: LocalSessionSummary,
@@ -62,101 +60,6 @@ function matchesSession(item: LocalSessionSummary, query: string): boolean {
   );
 }
 
-function SessionRow({
-  session,
-  selected,
-  opened,
-  canSplit,
-  onClick,
-  onSplit,
-}: {
-  session: LocalSessionSummary;
-  selected: boolean;
-  opened: boolean;
-  canSplit: boolean;
-  onClick: (split: boolean) => void;
-  onSplit: () => void;
-}) {
-  const { t } = useTranslation();
-  const [hovered, setHovered] = useState(false);
-  const age = formatRelativeAge(session.updated_at);
-  const showSplitAction = canSplit && hovered && !opened;
-
-  return (
-    <div
-      onMouseEnter={() => setHovered(true)}
-      onMouseLeave={() => setHovered(false)}
-      style={{
-        display: "flex",
-        alignItems: "center",
-        gap: 2,
-        width: "100%",
-        minWidth: 0,
-      }}
-    >
-      <Button
-        type={selected ? "primary" : "text"}
-        ghost={selected}
-        block
-        data-testid={`local-session-row-${session.session_key}`}
-        onClick={(e) => onClick(Boolean(e.ctrlKey || e.metaKey))}
-        style={{
-          flex: 1,
-          minWidth: 0,
-          height: "auto",
-          padding: "5px 7px",
-          textAlign: "left",
-          justifyContent: "flex-start",
-          background:
-            !selected && opened
-              ? "var(--fn-bg-hover, rgba(127,127,127,0.08))"
-              : undefined,
-        }}
-      >
-        <div
-          style={{
-            width: "100%",
-            minWidth: 0,
-            display: "flex",
-            alignItems: "center",
-            gap: 5,
-          }}
-        >
-          <Typography.Text
-            strong={selected}
-            ellipsis
-            style={{ flex: 1, minWidth: 0, fontSize: 12.5 }}
-          >
-            {session.title}
-          </Typography.Text>
-          {session.is_turn_active && <Badge status="processing" />}
-          {age && (
-            <Typography.Text
-              type="secondary"
-              style={{ fontSize: 11, flexShrink: 0 }}
-            >
-              {age}
-            </Typography.Text>
-          )}
-        </div>
-      </Button>
-      {showSplitAction && (
-        <Tooltip title={t("workspaceSessions.openInSplit", "在右侧分屏中打开")}>
-          <Button
-            size="small"
-            type="text"
-            icon={<Columns2 size={12} />}
-            data-testid={`split-session-btn-${session.session_key}`}
-            aria-label={t("workspaceSessions.openInSplit", "在右侧分屏中打开")}
-            style={{ flexShrink: 0, width: 22, height: 22, padding: 0 }}
-            onClick={onSplit}
-          />
-        </Tooltip>
-      )}
-    </div>
-  );
-}
-
 export function LocalSessionsRail({
   overview,
   loading,
@@ -165,17 +68,17 @@ export function LocalSessionsRail({
   selectedSessionKey,
   openSessionKeys,
   canSplit,
+  viewMode,
+  paneCount,
   onQueryChange,
   onStatusFilterChange,
+  onOpenQuickSwitcher,
+  onToggleViewMode,
   onRefresh,
   onSelectSession,
   onCreateSession,
 }: Props) {
   const { t } = useTranslation();
-  const [recentExpanded, setRecentExpanded] = useState(false);
-  const [expandedWorkspaces, setExpandedWorkspaces] = useState<
-    Record<string, boolean>
-  >({});
   const [collapsedWorkspaces, setCollapsedWorkspaces] = useState<
     Record<string, boolean>
   >({});
@@ -183,383 +86,389 @@ export function LocalSessionsRail({
   const openSet = useMemo(() => new Set(openSessionKeys), [openSessionKeys]);
   const q = query.trim().toLowerCase();
 
-  const filteredRecent = useMemo(
-    () => (overview?.recent ?? []).filter((item) => matchesSession(item, q)),
-    [overview?.recent, q],
-  );
+  const workspaceTree = useMemo<WorkspaceTreeNode[]>(() => {
+    const rawGroups = overview?.workspaces ?? [];
+    const filteredById = new Map<string, LocalSessionWorkspaceGroup>();
 
-  const filteredGroups = useMemo<LocalSessionWorkspaceGroup[]>(() => {
-    const groups = overview?.workspaces ?? [];
-    return groups
-      .map((group) => {
-        const wsHit =
-          !q ||
-          group.workspace_name.toLowerCase().includes(q) ||
-          group.workspace_path.toLowerCase().includes(q) ||
-          (group.branch ?? "").toLowerCase().includes(q);
-        const sessions = group.sessions.filter(
-          (item) => wsHit || matchesSession(item, q),
-        );
-        return { ...group, sessions };
-      })
-      .filter((group) => {
-        if (q || statusFilter === "running") {
-          return (
-            group.sessions.length > 0 ||
-            (statusFilter !== "running" &&
-              Boolean(q) &&
-              (group.workspace_name.toLowerCase().includes(q) ||
-                group.workspace_path.toLowerCase().includes(q)))
-          );
+    for (const group of rawGroups) {
+      const wsHit =
+        !q ||
+        group.workspace_name.toLowerCase().includes(q) ||
+        group.workspace_path.toLowerCase().includes(q) ||
+        (group.branch ?? "").toLowerCase().includes(q);
+      const sessions = group.sessions.filter((item) => {
+        if (statusFilter === "running" && !item.is_turn_active) {
+          return false;
         }
-        return true;
+        return wsHit || matchesSession(item, q);
       });
+      filteredById.set(group.workspace_id, { ...group, sessions });
+    }
+
+    const childrenByParent = new Map<string, LocalSessionWorkspaceGroup[]>();
+    const roots: LocalSessionWorkspaceGroup[] = [];
+
+    for (const group of filteredById.values()) {
+      if (
+        group.is_worktree &&
+        group.parent_workspace_id &&
+        filteredById.has(group.parent_workspace_id)
+      ) {
+        const list = childrenByParent.get(group.parent_workspace_id) ?? [];
+        list.push(group);
+        childrenByParent.set(group.parent_workspace_id, list);
+      } else {
+        roots.push(group);
+      }
+    }
+
+    const nodes: WorkspaceTreeNode[] = [];
+    for (const root of roots) {
+      const children = childrenByParent.get(root.workspace_id) ?? [];
+      const activeWorktrees = children.filter((wt) => wt.sessions.length > 0);
+      const emptyWorktrees =
+        !q && statusFilter === "all"
+          ? children.filter((wt) => wt.sessions.length === 0)
+          : [];
+
+      if (statusFilter === "running") {
+        if (root.sessions.length === 0 && activeWorktrees.length === 0) {
+          continue;
+        }
+      } else if (q) {
+        const rootNameMatch =
+          root.workspace_name.toLowerCase().includes(q) ||
+          root.workspace_path.toLowerCase().includes(q) ||
+          (root.branch ?? "").toLowerCase().includes(q);
+        const childNameMatch = children.some(
+          (wt) =>
+            wt.workspace_name.toLowerCase().includes(q) ||
+            (wt.branch ?? "").toLowerCase().includes(q),
+        );
+        if (
+          root.sessions.length === 0 &&
+          activeWorktrees.length === 0 &&
+          !rootNameMatch &&
+          !childNameMatch
+        ) {
+          continue;
+        }
+      }
+
+      nodes.push({ group: root, activeWorktrees, emptyWorktrees });
+    }
+
+    return nodes;
   }, [overview?.workspaces, q, statusFilter]);
 
-  const visibleRecent = recentExpanded
-    ? filteredRecent
-    : filteredRecent.slice(0, DEFAULT_VISIBLE_RECENT);
+  const allCollapsed =
+    workspaceTree.length > 0 &&
+    workspaceTree.every((n) =>
+      Boolean(collapsedWorkspaces[n.group.workspace_id]),
+    );
+
+  const toggleAllCollapsed = () => {
+    if (allCollapsed) {
+      setCollapsedWorkspaces({});
+      return;
+    }
+    const next: Record<string, boolean> = {};
+    for (const n of workspaceTree) {
+      next[n.group.workspace_id] = true;
+      for (const wt of n.activeWorktrees) next[wt.workspace_id] = true;
+    }
+    setCollapsedWorkspaces(next);
+  };
+
+  const toggleWorkspace = (workspaceId: string) => {
+    setCollapsedWorkspaces((prev) => ({
+      ...prev,
+      [workspaceId]: !prev[workspaceId],
+    }));
+  };
+
+  const runningCount = overview?.running_sessions ?? 0;
+  const splitTooltip =
+    viewMode === "split"
+      ? t("workspaceSessions.maximizeActive", "单独查看当前会话")
+      : paneCount >= 2
+      ? t("workspaceSessions.switchToSplit", "并排查看")
+      : t("workspaceSessions.splitNewPane", "在右侧新建会话");
 
   return (
     <>
-      <div
-        style={{
-          display: "flex",
-          alignItems: "center",
-          justifyContent: "space-between",
-          gap: 6,
-          paddingInline: 2,
-        }}
-      >
-        <div style={{ minWidth: 0 }}>
-          <Typography.Text strong style={{ fontSize: 15, display: "block" }}>
-            {t("nav.sessions", "会话")}
-          </Typography.Text>
-          <Typography.Text type="secondary" style={{ fontSize: 11 }}>
-            ● {t("workspaceSessions.hostLocal", "本机")}
-          </Typography.Text>
+      <div className={styles.railHeader}>
+        <div className={styles.railTitleBlock}>
+          <span className={styles.railTitle}>{t("nav.sessions", "会话")}</span>
+          <span className={styles.railHostMeta}>
+            <span className={styles.hostDot} aria-hidden="true" />
+            <span>{t("workspaceSessions.hostLocal", "本机")}</span>
+          </span>
         </div>
-        <Space size={2}>
+        <div className={styles.railHeaderActions}>
+          <Tooltip
+            title={
+              statusFilter === "running"
+                ? t("workspaceSessions.showAllSessions", "显示全部会话")
+                : t("workspaceSessions.filterRunningOnly", {
+                    count: runningCount,
+                    defaultValue: `仅显示运行中的会话 (${runningCount})`,
+                  })
+            }
+          >
+            <button
+              type="button"
+              className={`${styles.iconBtn} ${
+                statusFilter === "running" ? styles.iconBtnActive : ""
+              }`}
+              data-testid="sessions-filter-running-btn"
+              aria-label={
+                statusFilter === "running"
+                  ? t("workspaceSessions.showAllSessions", "显示全部会话")
+                  : t("workspaceSessions.filterRunningOnly", {
+                      count: runningCount,
+                      defaultValue: `仅显示运行中的会话 (${runningCount})`,
+                    })
+              }
+              aria-pressed={statusFilter === "running"}
+              onClick={() =>
+                onStatusFilterChange(
+                  statusFilter === "running" ? "all" : "running",
+                )
+              }
+            >
+              <ListFilter size={14} />
+            </button>
+          </Tooltip>
           <Tooltip title={t("workspaceSessions.newSession", "新建会话")}>
-            <Button
-              size="small"
-              type="text"
-              icon={<Plus size={14} />}
+            <button
+              type="button"
+              className={styles.iconBtn}
               data-testid="sessions-new-session-btn"
               aria-label={t("workspaceSessions.newSession", "新建会话")}
               onClick={() => onCreateSession(null)}
-            />
+            >
+              <Plus size={15} />
+            </button>
           </Tooltip>
-          <Tooltip title={t("common.refresh", "刷新")}>
-            <Button
-              size="small"
-              type="text"
-              icon={<RefreshCw size={13} />}
-              loading={loading}
-              onClick={onRefresh}
-              aria-label={t("common.refresh", "刷新")}
-            />
+          <Tooltip title={splitTooltip}>
+            <button
+              type="button"
+              className={`${styles.iconBtn} ${
+                viewMode === "split" ? styles.iconBtnActive : ""
+              }`}
+              data-testid="rail-toggle-split-btn"
+              aria-label={splitTooltip}
+              onClick={onToggleViewMode}
+            >
+              {viewMode === "split" ? (
+                <Maximize2 size={13} />
+              ) : (
+                <Columns2 size={14} />
+              )}
+            </button>
           </Tooltip>
-        </Space>
+        </div>
       </div>
 
-      <Input.Search
-        size="small"
-        allowClear
-        value={query}
-        onChange={(e) => onQueryChange(e.target.value)}
-        placeholder={t(
-          "workspaceSessions.searchSessionsPlaceholder",
-          "搜索会话和工作区",
+      <div className={styles.railSearch}>
+        <Search size={13} className={styles.railSearchIcon} />
+        <input
+          type="search"
+          className={styles.railSearchInput}
+          value={query}
+          onChange={(e) => onQueryChange(e.target.value)}
+          placeholder={t(
+            "workspaceSessions.searchSessionsShortcut",
+            "搜索会话和工作区 · Ctrl+K",
+          )}
+          aria-label={t(
+            "workspaceSessions.searchSessionsPlaceholder",
+            "搜索会话和工作区",
+          )}
+        />
+        {query ? (
+          <button
+            type="button"
+            className={styles.railSearchClear}
+            aria-label={t("workspaceSessions.clearSearch", "清除搜索")}
+            onClick={() => onQueryChange("")}
+          >
+            <X size={11} />
+          </button>
+        ) : (
+          onOpenQuickSwitcher && (
+            <Tooltip
+              title={t(
+                "workspaceSessions.openQuickSwitcher",
+                "快捷跳转会话与工作区 (Ctrl+K)",
+              )}
+            >
+              <button
+                type="button"
+                data-testid="sessions-quick-switcher-btn"
+                aria-label={t(
+                  "workspaceSessions.openQuickSwitcher",
+                  "快捷跳转会话与工作区 (Ctrl+K)",
+                )}
+                onClick={onOpenQuickSwitcher}
+                style={{
+                  border: "1px solid var(--fn-border-primary)",
+                  background: "transparent",
+                  color: "var(--fn-text-tertiary)",
+                  borderRadius: 4,
+                  fontSize: 10,
+                  lineHeight: "16px",
+                  padding: "0 4px",
+                  cursor: "pointer",
+                  flexShrink: 0,
+                }}
+              >
+                ⌘K
+              </button>
+            </Tooltip>
+          )
         )}
-      />
+      </div>
 
-      <Segmented
-        block
-        size="small"
-        value={statusFilter}
-        onChange={(val) => onStatusFilterChange(val as "all" | "running")}
-        options={[
-          {
-            value: "all",
-            label: `${t("common.all", "全部")} (${
-              overview?.total_sessions ?? 0
-            })`,
-          },
-          {
-            value: "running",
-            label: `${t("workspaceSessions.statusRunning", "运行中")} (${
-              overview?.running_sessions ?? 0
-            })`,
-          },
-        ]}
-      />
+      {statusFilter === "running" && (
+        <div className={styles.filterBanner}>
+          <span>
+            {t("workspaceSessions.statusRunning", "运行中")} ({runningCount})
+          </span>
+          <button
+            type="button"
+            className={styles.filterBannerClear}
+            onClick={() => onStatusFilterChange("all")}
+          >
+            {t("workspaceSessions.showAll", "查看全部")}
+          </button>
+        </div>
+      )}
 
-      <div style={{ flex: 1, minHeight: 0, overflowY: "auto" }}>
+      <div className={styles.railScroll}>
         {loading && !overview ? (
           <div style={{ padding: 24, textAlign: "center" }}>
             <Spin size="small" />
           </div>
-        ) : filteredRecent.length === 0 && filteredGroups.length === 0 ? (
+        ) : workspaceTree.length === 0 ? (
           <Empty
             image={Empty.PRESENTED_IMAGE_SIMPLE}
             description={
-              q
+              q && statusFilter === "running"
+                ? t("workspaceSessions.emptyCombined", "当前条件下未找到会话")
+                : q
                 ? t("workspaceSessions.emptySearch", "未找到匹配的工作区或会话")
                 : statusFilter === "running"
                 ? t("workspaceSessions.emptyRunning", "没有正在运行的会话")
-                : t("workspaceSessions.empty", "暂无本地会话")
+                : t("workspaceSessions.empty", "暂无会话")
             }
           >
-            {q ? (
-              <Button size="small" onClick={() => onQueryChange("")}>
-                {t("workspaceSessions.clearSearch", "清除搜索")}
-              </Button>
-            ) : statusFilter === "running" ? (
-              <Button size="small" onClick={() => onStatusFilterChange("all")}>
-                {t("workspaceSessions.showAll", "查看全部")}
-              </Button>
-            ) : (
-              <Button
-                size="small"
-                type="primary"
-                icon={<Plus size={12} />}
-                onClick={() => onCreateSession(null)}
-              >
-                {t("workspaceSessions.newSession", "新建会话")}
-              </Button>
-            )}
+            <div
+              style={{
+                display: "flex",
+                gap: 6,
+                justifyContent: "center",
+                flexWrap: "wrap",
+              }}
+            >
+              {q && (
+                <Button size="small" onClick={() => onQueryChange("")}>
+                  {t("workspaceSessions.clearSearch", "清除搜索")}
+                </Button>
+              )}
+              {statusFilter === "running" && (
+                <Button
+                  size="small"
+                  onClick={() => onStatusFilterChange("all")}
+                >
+                  {t("workspaceSessions.cancelRunningFilter", "取消运行中筛选")}
+                </Button>
+              )}
+              {!q && statusFilter !== "running" && (
+                <Button
+                  size="small"
+                  type="primary"
+                  icon={<Plus size={12} />}
+                  onClick={() => onCreateSession(null)}
+                >
+                  {t("workspaceSessions.newSession", "新建会话")}
+                </Button>
+              )}
+            </div>
           </Empty>
         ) : (
           <>
-            {filteredRecent.length > 0 && (
-              <div style={{ marginBottom: 12 }}>
-                <Typography.Text
-                  type="secondary"
-                  style={{
-                    fontSize: 11.5,
-                    display: "block",
-                    padding: "2px 6px 4px",
-                    fontWeight: 600,
-                  }}
+            <div className={styles.sectionHeader}>
+              <span className={styles.sectionLabel}>
+                {t("workspaceSessions.workspacesSection", "工作区")}
+              </span>
+              <div className={styles.sectionActions}>
+                <Tooltip
+                  title={
+                    allCollapsed
+                      ? t(
+                          "workspaceSessions.expandAllWorkspaces",
+                          "展开全部工作区",
+                        )
+                      : t(
+                          "workspaceSessions.collapseAllWorkspaces",
+                          "折叠全部工作区",
+                        )
+                  }
                 >
-                  {t("workspaceSessions.recentSection", "最近")}
-                </Typography.Text>
-                <div
-                  style={{
-                    display: "flex",
-                    flexDirection: "column",
-                    gap: 1,
-                  }}
-                >
-                  {visibleRecent.map((session) => (
-                    <SessionRow
-                      key={`recent-${session.session_key}`}
-                      session={session}
-                      selected={selectedSessionKey === session.session_key}
-                      opened={openSet.has(session.session_key)}
-                      canSplit={canSplit}
-                      onClick={(split) => onSelectSession(session, { split })}
-                      onSplit={() => onSelectSession(session, { split: true })}
-                    />
-                  ))}
-                </div>
-                {filteredRecent.length > DEFAULT_VISIBLE_RECENT && (
-                  <Button
-                    type="link"
-                    size="small"
-                    style={{ paddingInline: 8, fontSize: 11.5 }}
-                    onClick={() => setRecentExpanded((v) => !v)}
+                  <button
+                    type="button"
+                    className={styles.iconBtn}
+                    style={{ width: 22, height: 22 }}
+                    aria-label={
+                      allCollapsed
+                        ? t(
+                            "workspaceSessions.expandAllWorkspaces",
+                            "展开全部工作区",
+                          )
+                        : t(
+                            "workspaceSessions.collapseAllWorkspaces",
+                            "折叠全部工作区",
+                          )
+                    }
+                    onClick={toggleAllCollapsed}
                   >
-                    {recentExpanded
-                      ? t("workspaceSessions.collapseList", "收起")
-                      : t("workspaceSessions.moreCount", {
-                          count: filteredRecent.length - DEFAULT_VISIBLE_RECENT,
-                          defaultValue: `+ 还有 ${
-                            filteredRecent.length - DEFAULT_VISIBLE_RECENT
-                          } 个`,
-                        })}
-                  </Button>
-                )}
+                    {allCollapsed ? (
+                      <ChevronsUpDown size={12} />
+                    ) : (
+                      <ChevronsDownUp size={12} />
+                    )}
+                  </button>
+                </Tooltip>
+                <Tooltip title={t("common.refresh", "刷新")}>
+                  <button
+                    type="button"
+                    className={styles.iconBtn}
+                    style={{ width: 22, height: 22 }}
+                    aria-label={t("common.refresh", "刷新")}
+                    onClick={onRefresh}
+                  >
+                    <RefreshCw size={12} />
+                  </button>
+                </Tooltip>
               </div>
-            )}
+            </div>
 
-            {filteredGroups.length > 0 && (
-              <div>
-                <Typography.Text
-                  type="secondary"
-                  style={{
-                    fontSize: 11.5,
-                    display: "block",
-                    padding: "2px 6px 4px",
-                    fontWeight: 600,
-                  }}
-                >
-                  {t("workspaceSessions.workspacesSection", "工作区")}
-                </Typography.Text>
-                {filteredGroups.map((group) => {
-                  const collapsed = Boolean(
-                    collapsedWorkspaces[group.workspace_id],
-                  );
-                  const expanded = Boolean(
-                    expandedWorkspaces[group.workspace_id],
-                  );
-                  const visibleSessions = expanded
-                    ? group.sessions
-                    : group.sessions.slice(0, DEFAULT_VISIBLE_PER_WORKSPACE);
-                  const remaining =
-                    group.sessions.length - DEFAULT_VISIBLE_PER_WORKSPACE;
-                  return (
-                    <div key={group.workspace_id} style={{ marginBottom: 8 }}>
-                      <div
-                        style={{
-                          display: "flex",
-                          alignItems: "center",
-                          justifyContent: "space-between",
-                          gap: 4,
-                          padding: "3px 4px",
-                        }}
-                      >
-                        <button
-                          type="button"
-                          onClick={() =>
-                            setCollapsedWorkspaces((prev) => ({
-                              ...prev,
-                              [group.workspace_id]: !prev[group.workspace_id],
-                            }))
-                          }
-                          style={{
-                            border: "none",
-                            background: "transparent",
-                            padding: 0,
-                            display: "inline-flex",
-                            alignItems: "center",
-                            gap: 4,
-                            minWidth: 0,
-                            flex: 1,
-                            cursor: "pointer",
-                            color: "inherit",
-                            textAlign: "left",
-                          }}
-                        >
-                          {collapsed ? (
-                            <ChevronRight size={12} />
-                          ) : (
-                            <ChevronDown size={12} />
-                          )}
-                          {group.is_worktree ? (
-                            <GitBranch size={12} />
-                          ) : (
-                            <Folder size={12} />
-                          )}
-                          <Typography.Text
-                            strong
-                            ellipsis
-                            style={{ fontSize: 12 }}
-                          >
-                            {group.workspace_name}
-                          </Typography.Text>
-                          {group.sessions.length > 0 && (
-                            <Typography.Text
-                              type="secondary"
-                              style={{ fontSize: 11, flexShrink: 0 }}
-                            >
-                              {group.sessions.length}
-                            </Typography.Text>
-                          )}
-                        </button>
-                        <Tooltip
-                          title={t("workspaceSessions.newSessionInWorkspace", {
-                            name: group.workspace_name,
-                            defaultValue: `在 ${group.workspace_name} 新建会话`,
-                          })}
-                        >
-                          <Button
-                            size="small"
-                            type="text"
-                            icon={<Plus size={12} />}
-                            data-testid={`new-session-ws-${group.workspace_id}`}
-                            aria-label={t(
-                              "workspaceSessions.newSessionInWorkspace",
-                              {
-                                name: group.workspace_name,
-                                defaultValue: `在 ${group.workspace_name} 新建会话`,
-                              },
-                            )}
-                            style={{ width: 22, height: 22, padding: 0 }}
-                            onClick={() => onCreateSession(group.workspace_id)}
-                          />
-                        </Tooltip>
-                      </div>
-
-                      {!collapsed &&
-                        (group.sessions.length === 0 ? (
-                          <Typography.Text
-                            type="secondary"
-                            style={{
-                              fontSize: 11.5,
-                              display: "block",
-                              padding: "3px 20px",
-                            }}
-                          >
-                            {t("workspaceSessions.noSessionsInWs", "无会话")}
-                          </Typography.Text>
-                        ) : (
-                          <>
-                            <div
-                              style={{
-                                display: "flex",
-                                flexDirection: "column",
-                                gap: 1,
-                                paddingInlineStart: 6,
-                              }}
-                            >
-                              {visibleSessions.map((session) => (
-                                <SessionRow
-                                  key={session.session_key}
-                                  session={session}
-                                  selected={
-                                    selectedSessionKey === session.session_key
-                                  }
-                                  opened={openSet.has(session.session_key)}
-                                  canSplit={canSplit}
-                                  onClick={(split) =>
-                                    onSelectSession(session, { split })
-                                  }
-                                  onSplit={() =>
-                                    onSelectSession(session, { split: true })
-                                  }
-                                />
-                              ))}
-                            </div>
-                            {remaining > 0 && (
-                              <Button
-                                type="link"
-                                size="small"
-                                style={{ paddingInline: 14, fontSize: 11.5 }}
-                                onClick={() =>
-                                  setExpandedWorkspaces((prev) => ({
-                                    ...prev,
-                                    [group.workspace_id]:
-                                      !prev[group.workspace_id],
-                                  }))
-                                }
-                              >
-                                {expanded
-                                  ? t("workspaceSessions.collapseList", "收起")
-                                  : t("workspaceSessions.moreCount", {
-                                      count: remaining,
-                                      defaultValue: `+ 还有 ${remaining} 个`,
-                                    })}
-                              </Button>
-                            )}
-                          </>
-                        ))}
-                    </div>
-                  );
-                })}
-              </div>
-            )}
+            {workspaceTree.map((node) => (
+              <SessionRailWorkspaceGroup
+                key={node.group.workspace_id}
+                node={node}
+                collapsedMap={collapsedWorkspaces}
+                forceExpand={Boolean(q)}
+                selectedSessionKey={selectedSessionKey}
+                openSet={openSet}
+                canSplit={canSplit}
+                onToggleCollapse={toggleWorkspace}
+                onSelectSession={onSelectSession}
+                onCreateSession={onCreateSession}
+              />
+            ))}
           </>
         )}
       </div>

@@ -553,4 +553,15 @@ async def get_workspace_git_diff_async(
     """Return unified diff for one changed file in a standalone workspace."""
     binary = await asyncio.to_thread(resolve_git_binary, configured_git)
     target = HostGitTarget(root, binary)
-    return await get_diff(target, path, staged=staged)
+    result = await get_diff(target, path, staged=staged)
+    diff_text = str(result.get("diff") or "")
+    is_binary = any(
+        line.startswith(("Binary files ", "GIT binary patch")) for line in diff_text.splitlines()
+    )
+    return {
+        "path": str(result.get("path") or path),
+        "staged": bool(staged),
+        "diff": diff_text,
+        "truncated": bool(result.get("truncated")),
+        "binary": is_binary,
+    }

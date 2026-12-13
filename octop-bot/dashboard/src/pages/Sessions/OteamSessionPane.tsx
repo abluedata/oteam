@@ -1,4 +1,4 @@
-import { useMemo, useState } from "react";
+import { useMemo, useState, type CSSProperties } from "react";
 import { useTranslation } from "react-i18next";
 import type {
   LocalSessionSummary,
@@ -13,6 +13,7 @@ import { apiErrorMessage } from "../../utils/apiError";
 import { message } from "../../utils/antdMessage";
 import ChatPage from "../Chat";
 import { ChatRouteContext } from "../Chat/ChatRouteContext";
+import { ExternalSessionHeader } from "./ExternalSessionHeader";
 import { SessionDetailHeader } from "./SessionDetailHeader";
 
 interface Props {
@@ -22,9 +23,16 @@ interface Props {
   allSessions: LocalSessionSummary[];
   workspaces: LocalSessionWorkspaceGroup[];
   narrow: boolean;
+  paneCount?: number;
+  isActivePane?: boolean;
+  isLastPane?: boolean;
+  canSplit?: boolean;
   onBack: () => void;
   onOpenWorkspace: (workspaceId: string) => void;
   onSelectThread: (threadId: string) => void;
+  onMaximizePane?: () => void;
+  onSplitNew?: () => void;
+  onClosePane?: () => void;
   onRefresh: () => void;
 }
 
@@ -35,9 +43,16 @@ export function OteamSessionPane({
   allSessions,
   workspaces,
   narrow,
+  paneCount = 1,
+  isActivePane = true,
+  isLastPane = true,
+  canSplit = false,
   onBack,
   onOpenWorkspace,
   onSelectThread,
+  onMaximizePane,
+  onSplitNew,
+  onClosePane,
   onRefresh,
 }: Props) {
   const { t } = useTranslation();
@@ -165,6 +180,12 @@ export function OteamSessionPane({
     }
   };
 
+  const isSplit = paneCount > 1;
+  const directWorkspace = Boolean(
+    payload.group.workspace_id &&
+      !payload.group.workspace_id.startsWith("local-"),
+  );
+
   return (
     <div
       style={{
@@ -175,29 +196,56 @@ export function OteamSessionPane({
         height: "100%",
       }}
     >
-      <SessionDetailHeader
-        group={payload.group}
-        session={payload.session}
-        activeThreadId={threadId}
-        narrow={narrow}
-        busy={busy}
-        cancelling={cancelling}
-        statusLabel={statusLabel}
-        onBack={onBack}
-        onOpenWorkspace={onOpenWorkspace}
-        onSelectThread={onSelectThread}
-        onCancelTurn={(s) => void handleCancelTurn(s)}
-        onToggleRun={(s) => void handleToggleRun(s)}
-      />
+      {isSplit ? (
+        <ExternalSessionHeader
+          mode="session"
+          title={payload.session.name}
+          workspaceId={payload.group.workspace_id}
+          workspaceName={payload.group.workspace_name}
+          directWorkspace={directWorkspace}
+          isRunning={payload.session.status === "running"}
+          showCancel={Boolean(payload.session.is_turn_active)}
+          cancelling={cancelling}
+          narrow={narrow}
+          paneCount={paneCount}
+          isActivePane={isActivePane}
+          isLastPane={isLastPane}
+          canSplit={canSplit}
+          onBack={onBack}
+          onCancel={() => void handleCancelTurn(payload.session)}
+          onOpenWorkspace={onOpenWorkspace}
+          onMaximizePane={onMaximizePane}
+          onSplitNew={onSplitNew}
+          onClosePane={onClosePane}
+        />
+      ) : (
+        <SessionDetailHeader
+          group={payload.group}
+          session={payload.session}
+          activeThreadId={threadId}
+          narrow={narrow}
+          busy={busy}
+          cancelling={cancelling}
+          statusLabel={statusLabel}
+          onBack={onBack}
+          onOpenWorkspace={onOpenWorkspace}
+          onSelectThread={onSelectThread}
+          onCancelTurn={(s) => void handleCancelTurn(s)}
+          onToggleRun={(s) => void handleToggleRun(s)}
+        />
+      )}
       <div
         data-testid="session-live-stream-host"
-        style={{
-          flex: 1,
-          minHeight: 0,
-          display: "flex",
-          flexDirection: "column",
-          overflow: "hidden",
-        }}
+        style={
+          {
+            flex: 1,
+            minHeight: 0,
+            display: "flex",
+            flexDirection: "column",
+            overflow: "hidden",
+            "--octop-caption-top": "0px",
+          } as CSSProperties
+        }
       >
         <ChatRouteContext.Provider value={chatHost}>
           <ChatPage key={agentId} routeParams={{ agentId, threadId }} />

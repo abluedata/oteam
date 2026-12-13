@@ -1,0 +1,236 @@
+import { useTranslation } from "react-i18next";
+import { Button, Empty, Space } from "antd";
+import { FolderOpen, Plus } from "lucide-react";
+import type {
+  LocalSessionEngineInfo,
+  LocalSessionSummary,
+  LocalSessionWorkspaceGroup,
+} from "../../api/modules/localSessions";
+import { ExternalSessionConversation } from "./ExternalSessionConversation";
+import { OteamSessionPane } from "./OteamSessionPane";
+import type { SessionPane } from "./useSessionPanes";
+import type { CompanionDrawerTab } from "./useSessionWorkspaceState";
+import styles from "./Sessions.module.less";
+
+interface Props {
+  pane: SessionPane;
+  isPrimary: boolean;
+  isLastPane: boolean;
+  isActive: boolean;
+  splitMode: boolean;
+  visiblePaneCount: number;
+  resolved: LocalSessionSummary | null;
+  allSessions: LocalSessionSummary[];
+  workspaces: LocalSessionWorkspaceGroup[];
+  engines: LocalSessionEngineInfo[];
+  loading: boolean;
+  hasOverview: boolean;
+  routeSessionKey?: string;
+  routeAgentId?: string;
+  routeThreadId?: string;
+  narrow: boolean;
+  canSplit: boolean;
+  activeWorkspaceId: string;
+  changedCount: number;
+  drawerOpen: boolean;
+  onBack: () => void;
+  onReload: () => void;
+  onOpenWorkspace: (workspaceId: string) => void;
+  onManageWorkspaces: () => void;
+  onToggleDrawer: (paneId: string, tab?: CompanionDrawerTab) => void;
+  onMaximizePane: (paneId: string) => void;
+  onSplitNew: (workspaceId: string | null) => void;
+  onNewSession: () => void;
+  onClosePane: (paneId: string) => void;
+  onSelectOteamThread: (paneId: string, agentId: string, tid: string) => void;
+  onSessionOpened: (
+    paneId: string,
+    created: LocalSessionSummary,
+  ) => void | Promise<void>;
+  onSessionUpdated: (session: LocalSessionSummary) => void;
+}
+
+export function SessionPaneContent({
+  pane,
+  isPrimary,
+  isLastPane,
+  isActive,
+  splitMode,
+  visiblePaneCount,
+  resolved,
+  allSessions,
+  workspaces,
+  engines,
+  loading,
+  hasOverview,
+  routeSessionKey,
+  routeAgentId,
+  routeThreadId,
+  narrow,
+  canSplit,
+  activeWorkspaceId,
+  changedCount,
+  drawerOpen,
+  onBack,
+  onReload,
+  onOpenWorkspace,
+  onManageWorkspaces,
+  onToggleDrawer,
+  onMaximizePane,
+  onSplitNew,
+  onNewSession,
+  onClosePane,
+  onSelectOteamThread,
+  onSessionOpened,
+  onSessionUpdated,
+}: Props) {
+  const { t } = useTranslation();
+
+  const missingRoute = Boolean(
+    pane.mode === "session" &&
+      isPrimary &&
+      !loading &&
+      hasOverview &&
+      routeSessionKey &&
+      !resolved,
+  );
+
+  const oteamAgentId =
+    pane.mode === "session" && resolved?.provider === "oteam"
+      ? resolved.agent_id
+      : pane.mode === "session" && isPrimary && routeAgentId && !routeSessionKey
+      ? routeAgentId
+      : null;
+  const oteamThreadId =
+    pane.mode === "session" && resolved?.provider === "oteam"
+      ? resolved.thread_id ?? undefined
+      : pane.mode === "session" && isPrimary && routeAgentId && !routeSessionKey
+      ? routeThreadId
+      : undefined;
+
+  if (pane.mode === "new") {
+    return (
+      <ExternalSessionConversation
+        key={pane.id}
+        paneId={pane.id}
+        mode="new"
+        session={null}
+        workspaces={workspaces}
+        engines={engines}
+        initialWorkspaceId={pane.newWorkspaceId}
+        narrow={narrow}
+        paneCount={splitMode ? visiblePaneCount : 1}
+        showHeader={splitMode}
+        isActivePane={isActive}
+        isLastPane={isLastPane && !drawerOpen}
+        canSplit={canSplit}
+        changedCount={isActive ? changedCount : 0}
+        drawerOpen={drawerOpen}
+        onBack={onBack}
+        onOpenWorkspace={onOpenWorkspace}
+        onToggleDrawer={(tab) => onToggleDrawer(pane.id, tab)}
+        onMaximizePane={() => onMaximizePane(pane.id)}
+        onSplitNew={() => onSplitNew(null)}
+        onClosePane={() => onClosePane(pane.id)}
+        onSessionOpened={(created) => onSessionOpened(pane.id, created)}
+        onSessionUpdated={onSessionUpdated}
+      />
+    );
+  }
+
+  if (missingRoute) {
+    return (
+      <div key={pane.id} className={styles.paneFallback}>
+        <Empty
+          description={t("workspaceSessions.unavailable", "此会话暂时无法打开")}
+        >
+          <Button size="small" onClick={onReload}>
+            {t("common.retry", "重试")}
+          </Button>
+        </Empty>
+      </div>
+    );
+  }
+
+  if (oteamAgentId) {
+    return (
+      <OteamSessionPane
+        key={pane.id}
+        agentId={oteamAgentId}
+        threadId={oteamThreadId}
+        primary={resolved}
+        allSessions={allSessions}
+        workspaces={workspaces}
+        narrow={narrow}
+        paneCount={splitMode ? visiblePaneCount : 1}
+        isActivePane={isActive}
+        isLastPane={isLastPane && !drawerOpen}
+        canSplit={canSplit}
+        onBack={onBack}
+        onOpenWorkspace={onOpenWorkspace}
+        onSelectThread={(tid) =>
+          onSelectOteamThread(pane.id, oteamAgentId, tid)
+        }
+        onMaximizePane={() => onMaximizePane(pane.id)}
+        onSplitNew={() => onSplitNew(resolved?.workspace_id ?? null)}
+        onClosePane={() => onClosePane(pane.id)}
+        onRefresh={onReload}
+      />
+    );
+  }
+
+  if (resolved) {
+    return (
+      <ExternalSessionConversation
+        key={pane.id}
+        paneId={pane.id}
+        mode="session"
+        session={resolved}
+        workspaces={workspaces}
+        engines={engines}
+        narrow={narrow}
+        paneCount={splitMode ? visiblePaneCount : 1}
+        showHeader={splitMode}
+        isActivePane={isActive}
+        isLastPane={isLastPane && !drawerOpen}
+        canSplit={canSplit}
+        changedCount={
+          resolved.workspace_id === activeWorkspaceId ? changedCount : 0
+        }
+        drawerOpen={drawerOpen}
+        onBack={onBack}
+        onOpenWorkspace={onOpenWorkspace}
+        onToggleDrawer={(tab) => onToggleDrawer(pane.id, tab)}
+        onMaximizePane={() => onMaximizePane(pane.id)}
+        onSplitNew={() => onSplitNew(resolved.workspace_id)}
+        onClosePane={() => onClosePane(pane.id)}
+        onSessionOpened={(created) => onSessionOpened(pane.id, created)}
+        onSessionUpdated={onSessionUpdated}
+      />
+    );
+  }
+
+  return (
+    <div key={pane.id} className={styles.paneFallback}>
+      <Empty
+        description={t(
+          "workspaceSessions.emptyDetailHint",
+          "选择一个已有会话继续对话，或直接新建一条工作区会话。",
+        )}
+      >
+        <Space wrap>
+          <Button
+            type="primary"
+            icon={<Plus size={14} />}
+            onClick={onNewSession}
+          >
+            {t("workspaceSessions.newSession", "新建会话")}
+          </Button>
+          <Button icon={<FolderOpen size={14} />} onClick={onManageWorkspaces}>
+            {t("workspaceSessions.manageWorkspaces", "管理工作区")}
+          </Button>
+        </Space>
+      </Empty>
+    </div>
+  );
+}

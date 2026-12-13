@@ -1,10 +1,13 @@
 import { useTranslation } from "react-i18next";
-import { Collapse, Space, Spin, Tag, Typography } from "antd";
+import { Collapse, Space, Spin, Typography } from "antd";
+import { Wrench } from "lucide-react";
 import type {
   LocalSessionMessage,
   LocalSessionProvider,
 } from "../../api/modules/localSessions";
 import LazyMarkdown from "../../components/Markdown/LazyMarkdown";
+import { useServerTimezone } from "../../hooks/useServerTimezone";
+import { formatMessageTime } from "../../utils/formatMessageTime";
 import { formatTurnIdentity, ProviderIcon } from "./SessionProviderBadge";
 
 interface Props {
@@ -40,13 +43,12 @@ function TurnIdentityRow({
         alignItems: "center",
         gap: 6,
         marginBottom: 4,
-        opacity: 0.78,
+        color: "var(--fn-text-tertiary)",
+        fontSize: 12,
       }}
     >
       <ProviderIcon provider={provider} size={13} />
-      <Typography.Text type="secondary" style={{ fontSize: 12 }}>
-        {formatTurnIdentity(provider, providerLabel, model, effort)}
-      </Typography.Text>
+      <span>{formatTurnIdentity(provider, providerLabel, model, effort)}</span>
     </div>
   );
 }
@@ -65,66 +67,112 @@ export function ExternalSessionMessages({
   liveTool,
 }: Props) {
   const { t } = useTranslation();
+  const timeZone = useServerTimezone();
 
   return (
     <>
-      {messages.map((msg) => (
-        <div
-          key={msg.message_id}
-          style={{
-            display: "flex",
-            flexDirection: "column",
-            alignItems: msg.role === "user" ? "flex-end" : "flex-start",
-            gap: 4,
-          }}
-        >
-          {msg.role === "assistant" && (
-            <TurnIdentityRow
-              provider={provider}
-              providerLabel={providerLabel}
-              model={msg.model || sessionModel}
-              effort={msg.effort || sessionEffort}
-            />
-          )}
+      {messages.map((msg) => {
+        const isUser = msg.role === "user";
+        const timeText = msg.created_at
+          ? formatMessageTime(msg.created_at * 1000, timeZone)
+          : "";
+        return (
           <div
+            key={msg.message_id}
             style={{
-              maxWidth: msg.role === "user" ? "78%" : "100%",
-              padding: msg.role === "user" ? "10px 14px" : "2px 2px 6px",
-              borderRadius: 12,
-              background:
-                msg.role === "user"
-                  ? "var(--fn-bg-secondary, rgba(127,127,127,0.12))"
-                  : "transparent",
-              overflowWrap: "anywhere",
+              display: "flex",
+              flexDirection: "column",
+              alignItems: isUser ? "flex-end" : "flex-start",
+              gap: 4,
             }}
           >
-            {msg.thinking && (
-              <Collapse
-                ghost
-                size="small"
-                items={[
-                  {
-                    key: "thinking",
-                    label: t("workspaceSessions.thinkingBlock", "思考过程"),
-                    children: (
-                      <Typography.Text
-                        type="secondary"
-                        style={{ whiteSpace: "pre-wrap", fontSize: 12 }}
-                      >
-                        {msg.thinking}
-                      </Typography.Text>
-                    ),
-                  },
-                ]}
+            {msg.role === "assistant" && (
+              <TurnIdentityRow
+                provider={provider}
+                providerLabel={providerLabel}
+                model={msg.model || sessionModel}
+                effort={msg.effort || sessionEffort}
               />
             )}
-            {msg.tool_summary && (
-              <Tag style={{ marginBottom: 6 }}>{msg.tool_summary}</Tag>
+            <div
+              style={{
+                maxWidth: isUser ? "76%" : "100%",
+                padding: isUser ? "9px 14px" : "2px 0 4px",
+                borderRadius: isUser ? 12 : 0,
+                background: isUser ? "var(--fn-bg-subtle)" : "transparent",
+                color: "var(--fn-text-primary)",
+                fontSize: 13.5,
+                lineHeight: 1.65,
+                overflowWrap: "anywhere",
+              }}
+            >
+              {msg.thinking && (
+                <Collapse
+                  ghost
+                  size="small"
+                  style={{ marginBottom: 4 }}
+                  items={[
+                    {
+                      key: "thinking",
+                      label: (
+                        <span
+                          style={{
+                            fontSize: 12,
+                            color: "var(--fn-text-tertiary)",
+                          }}
+                        >
+                          {t("workspaceSessions.thinkingBlock", "思考过程")}
+                        </span>
+                      ),
+                      children: (
+                        <Typography.Text
+                          type="secondary"
+                          style={{ whiteSpace: "pre-wrap", fontSize: 12 }}
+                        >
+                          {msg.thinking}
+                        </Typography.Text>
+                      ),
+                    },
+                  ]}
+                />
+              )}
+              {msg.tool_summary && (
+                <div
+                  style={{
+                    display: "inline-flex",
+                    alignItems: "center",
+                    gap: 5,
+                    fontSize: 12,
+                    color: "var(--fn-text-tertiary)",
+                    marginBottom: 6,
+                  }}
+                >
+                  <Wrench size={12} />
+                  <span>{msg.tool_summary}</span>
+                </div>
+              )}
+              <LazyMarkdown content={msg.content} />
+            </div>
+            {msg.role === "assistant" && timeText && (
+              <div
+                style={{
+                  width: "100%",
+                  display: "flex",
+                  alignItems: "center",
+                  justifyContent: "flex-end",
+                  fontSize: 11.5,
+                  color: "var(--fn-text-tertiary)",
+                  opacity: 0.85,
+                }}
+              >
+                <span style={{ fontVariantNumeric: "tabular-nums" }}>
+                  {timeText}
+                </span>
+              </div>
             )}
-            <LazyMarkdown content={msg.content} />
           </div>
-        </div>
-      ))}
+        );
+      })}
 
       {(turnActive || liveDelta || liveThinking) && (
         <div style={{ display: "flex", flexDirection: "column", gap: 6 }}>

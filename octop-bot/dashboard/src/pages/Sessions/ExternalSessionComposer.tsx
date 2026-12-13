@@ -1,7 +1,7 @@
 import { useMemo } from "react";
 import { useTranslation } from "react-i18next";
-import { Button, Input, Select, Space, Typography } from "antd";
-import { FolderOpen, Gauge, GitBranch, Send } from "lucide-react";
+import { Input, Select, Tooltip } from "antd";
+import { ArrowUp, Folder, Gauge, GitBranch, Square } from "lucide-react";
 import type {
   LocalSessionEngineInfo,
   LocalSessionProvider,
@@ -12,12 +12,14 @@ import {
   providerDisplayLabel,
   ProviderIcon,
 } from "./SessionProviderBadge";
+import styles from "./SessionsComposer.module.less";
 
 interface Props {
   mode: "new" | "session";
   compact?: boolean;
   draft: string;
   sending: boolean;
+  cancelling?: boolean;
   turnActive: boolean;
   canCreate: boolean;
   engines: LocalSessionEngineInfo[];
@@ -32,20 +34,29 @@ interface Props {
   headerWorkspaceId: string;
   headerWorkspaceName: string;
   headerBranch: string | null;
+  changedCount?: number;
   onDraftChange: (value: string) => void;
   onProviderChange: (provider: LocalSessionProvider) => void;
   onWorkspaceChange: (workspaceId: string) => void;
   onModelChange: (model: string) => void;
   onEffortChange: (effort: string) => void;
   onOpenWorkspace: (workspaceId: string) => void;
+  onOpenChangesDrawer?: () => void;
+  onCancel?: () => void;
   onSubmit: () => void;
 }
 
+/**
+ * Mira-inspired rounded composer card (Image 1/2/3):
+ * Borderless prompt input, compact inline agent/model/effort selectors, circular
+ * send/stop control, and a quiet workspace + branch bar underneath.
+ */
 export function ExternalSessionComposer({
   mode,
   compact = false,
   draft,
   sending,
+  cancelling = false,
   turnActive,
   canCreate,
   engines,
@@ -60,12 +71,15 @@ export function ExternalSessionComposer({
   headerWorkspaceId,
   headerWorkspaceName,
   headerBranch,
+  changedCount = 0,
   onDraftChange,
   onProviderChange,
   onWorkspaceChange,
   onModelChange,
   onEffortChange,
   onOpenWorkspace,
+  onOpenChangesDrawer,
+  onCancel,
   onSubmit,
 }: Props) {
   const { t } = useTranslation();
@@ -98,69 +112,287 @@ export function ExternalSessionComposer({
   }, [activeEngineInfo?.efforts, selectedEffort]);
 
   const cleanSelectedModel = cleanModelName(selectedModel);
+  const canSend =
+    !sending &&
+    !turnActive &&
+    (mode !== "new" || canCreate) &&
+    (Boolean(draft.trim()) || (mode === "new" && selectedProvider === "oteam"));
+
+  const sendLabel =
+    mode === "new"
+      ? draft.trim()
+        ? t("workspaceSessions.startSession", "发送并开始")
+        : t("workspaceSessions.createEmptySession", "创建空白会话")
+      : t("common.send", "发送");
 
   return (
     <div
-      style={{
-        padding: compact ? "10px 12px" : "12px 18px",
-        borderTop: "1px solid var(--fn-border-primary)",
-        display: "flex",
-        flexDirection: "column",
-        gap: 8,
-        flexShrink: 0,
-      }}
+      className={`${styles.composerOuter} ${
+        compact ? styles.composerOuterCompact : ""
+      }`}
     >
-      <Input.TextArea
-        value={draft}
-        onChange={(e) => onDraftChange(e.target.value)}
-        autoSize={{ minRows: 2, maxRows: 6 }}
-        placeholder={
-          mode === "new"
-            ? selectedProvider === "oteam"
-              ? t(
-                  "workspaceSessions.newOteamPlaceholder",
-                  "输入第一句话开始新会话，或直接点右侧按钮先创建空白对话",
-                )
-              : t(
-                  "workspaceSessions.newSessionPlaceholder",
-                  "输入要开始的新会话内容（Enter 发送，Shift+Enter 换行）",
-                )
-            : t(
-                "workspaceSessions.continuePlaceholder",
-                "继续在这个会话里追问（Enter 发送，Shift+Enter 换行）",
-              )
-        }
-        onPressEnter={(e) => {
-          if (!e.shiftKey) {
-            e.preventDefault();
-            if (!sending && !turnActive) onSubmit();
-          }
-        }}
-      />
-
       <div
-        style={{
-          display: "flex",
-          alignItems: "center",
-          justifyContent: "space-between",
-          gap: 8,
-        }}
+        className={`${styles.composerInner} ${
+          compact ? styles.composerInnerCompact : ""
+        }`}
       >
-        <Space size={6} wrap align="center" style={{ flex: 1, minWidth: 0 }}>
-          {mode === "new" ? (
-            <>
-              <Select
-                size="small"
-                style={{ minWidth: compact ? 112 : 140 }}
-                aria-label={t("workspaceSessions.createEngineLabel", "智能体")}
-                value={selectedProvider}
-                onChange={(val) =>
-                  onProviderChange(val as LocalSessionProvider)
-                }
-                options={engines.map((eng) => ({
-                  value: eng.provider,
-                  disabled: !eng.available || !eng.can_create,
-                  label: (
+        <div
+          className={styles.composerCard}
+          data-testid="session-composer-card"
+        >
+          <Input.TextArea
+            variant="borderless"
+            className={styles.composerTextarea}
+            value={draft}
+            onChange={(e) => onDraftChange(e.target.value)}
+            autoSize={{ minRows: compact ? 1 : 2, maxRows: 6 }}
+            placeholder={
+              mode === "new"
+                ? selectedProvider === "oteam"
+                  ? t(
+                      "workspaceSessions.newOteamPlaceholder",
+                      "输入消息开始新会话，或直接点击发送创建空白对话…",
+                    )
+                  : t("workspaceSessions.inputPlaceholder", "输入消息…")
+                : t("workspaceSessions.inputPlaceholder", "输入消息…")
+            }
+            onPressEnter={(e) => {
+              if (e.nativeEvent.isComposing || e.keyCode === 229) return;
+              if (!e.shiftKey) {
+                e.preventDefault();
+                if (canSend) onSubmit();
+              }
+            }}
+          />
+
+          <div
+            className={`${styles.composerToolbar} ${
+              compact ? styles.composerToolbarCompact : ""
+            }`}
+          >
+            <div
+              className={`${styles.composerControls} ${
+                compact ? styles.composerControlsCompact : ""
+              }`}
+            >
+              {mode === "new" ? (
+                <>
+                  <Select
+                    size="small"
+                    variant="borderless"
+                    popupMatchSelectWidth={false}
+                    style={
+                      compact
+                        ? { minWidth: 88, maxWidth: 112, flexShrink: 0 }
+                        : { minWidth: 124 }
+                    }
+                    aria-label={t(
+                      "workspaceSessions.createEngineLabel",
+                      "智能体",
+                    )}
+                    value={selectedProvider}
+                    onChange={(val) =>
+                      onProviderChange(val as LocalSessionProvider)
+                    }
+                    options={engines.map((eng) => ({
+                      value: eng.provider,
+                      disabled: !eng.available || !eng.can_create,
+                      label: (
+                        <span
+                          style={{
+                            display: "inline-flex",
+                            alignItems: "center",
+                            gap: 5,
+                            fontSize: 12.5,
+                          }}
+                        >
+                          <ProviderIcon provider={eng.provider} size={13} />
+                          <span>
+                            {eng.available && eng.can_create
+                              ? eng.label
+                              : eng.available
+                              ? `${eng.label}（${t(
+                                  "workspaceSessions.engineCannotCreate",
+                                  "无法新建会话",
+                                )}）`
+                              : `${eng.label}（${t(
+                                  "workspaceSessions.engineUnavailable",
+                                  "当前不可用",
+                                )}）`}
+                          </span>
+                        </span>
+                      ),
+                    }))}
+                  />
+                  {modelOptions.length > 0 && (
+                    <Select
+                      size="small"
+                      variant="borderless"
+                      popupMatchSelectWidth={false}
+                      allowClear
+                      style={
+                        compact
+                          ? {
+                              minWidth: 56,
+                              maxWidth: 110,
+                              flex: "0 1 110px",
+                              overflow: "hidden",
+                            }
+                          : { minWidth: 126, maxWidth: 210 }
+                      }
+                      aria-label={t("workspaceSessions.modelLabel", "模型")}
+                      placeholder={t(
+                        "workspaceSessions.modelDefault",
+                        "默认模型",
+                      )}
+                      value={cleanSelectedModel || undefined}
+                      onChange={(val) => onModelChange(val ?? "")}
+                      options={modelOptions.map((m) => ({
+                        value: m,
+                        label: m,
+                      }))}
+                    />
+                  )}
+                </>
+              ) : (
+                <span
+                  data-testid="composer-provider-identity"
+                  className={styles.composerIdentity}
+                >
+                  <ProviderIcon provider={activeProvider} size={13} />
+                  <span style={{ fontWeight: 500, flexShrink: 0 }}>
+                    {resolvedProviderLabel}
+                  </span>
+                  {modelOptions.length > 0 ? (
+                    <Select
+                      size="small"
+                      variant="borderless"
+                      popupMatchSelectWidth={false}
+                      allowClear
+                      style={
+                        compact
+                          ? {
+                              minWidth: 56,
+                              maxWidth: 124,
+                              flex: "0 1 124px",
+                              overflow: "hidden",
+                            }
+                          : { minWidth: 122, maxWidth: 204 }
+                      }
+                      aria-label={t("workspaceSessions.modelLabel", "模型")}
+                      placeholder={t(
+                        "workspaceSessions.modelDefault",
+                        "默认模型",
+                      )}
+                      value={cleanSelectedModel || undefined}
+                      onChange={(val) => onModelChange(val ?? "")}
+                      options={modelOptions.map((m) => ({
+                        value: m,
+                        label: m,
+                      }))}
+                    />
+                  ) : cleanSelectedModel ? (
+                    <span
+                      style={{
+                        color: "var(--fn-text-tertiary)",
+                        overflow: "hidden",
+                        textOverflow: "ellipsis",
+                        whiteSpace: "nowrap",
+                      }}
+                    >
+                      · {cleanSelectedModel}
+                    </span>
+                  ) : null}
+                </span>
+              )}
+
+              {effortOptions.length > 0 && (
+                <Select
+                  size="small"
+                  variant="borderless"
+                  popupMatchSelectWidth={false}
+                  allowClear
+                  prefix={<Gauge size={12} />}
+                  style={{ minWidth: compact ? 64 : 88, flexShrink: 0 }}
+                  aria-label={t("workspaceSessions.effortLabel", "思考强度")}
+                  placeholder={t("workspaceSessions.effortDefault", "默认强度")}
+                  value={selectedEffort || undefined}
+                  onChange={(val) => onEffortChange(val ?? "")}
+                  options={effortOptions.map((ef) => ({
+                    value: ef,
+                    label: ef,
+                  }))}
+                />
+              )}
+            </div>
+
+            <div className={styles.composerActions}>
+              {mode === "session" && turnActive && onCancel ? (
+                <Tooltip
+                  title={
+                    cancelling
+                      ? t("workspaceSessions.cancellingTurn", "正在中断…")
+                      : t("workspaceSessions.cancelTurn", "中断本次输出")
+                  }
+                >
+                  <button
+                    type="button"
+                    className={styles.stopCircleBtn}
+                    disabled={cancelling}
+                    data-testid="local-session-cancel-btn"
+                    aria-label={
+                      cancelling
+                        ? t("workspaceSessions.cancellingTurn", "正在中断…")
+                        : t("workspaceSessions.cancelTurn", "中断本次输出")
+                    }
+                    onClick={onCancel}
+                  >
+                    <Square size={11} fill="currentColor" />
+                  </button>
+                </Tooltip>
+              ) : (
+                <Tooltip title={sendLabel}>
+                  <button
+                    type="button"
+                    className={styles.sendCircleBtn}
+                    disabled={!canSend}
+                    data-testid="local-session-send-btn"
+                    aria-label={sendLabel}
+                    onClick={onSubmit}
+                  >
+                    <ArrowUp size={15} strokeWidth={2.2} />
+                  </button>
+                </Tooltip>
+              )}
+            </div>
+          </div>
+        </div>
+
+        <div className={styles.composerFooter}>
+          <div className={styles.composerFooterLeft}>
+            {mode === "new" ? (
+              <>
+                <Select
+                  size="small"
+                  variant="borderless"
+                  popupMatchSelectWidth={false}
+                  prefix={<Folder size={12} />}
+                  style={{
+                    minWidth: compact ? 96 : 112,
+                    maxWidth: compact ? 180 : 240,
+                  }}
+                  aria-label={t(
+                    "workspaceSessions.createWorkspaceLabel",
+                    "工作区",
+                  )}
+                  value={selectedWorkspaceId}
+                  onChange={onWorkspaceChange}
+                  options={workspaces.map((ws) => ({
+                    value: ws.workspace_id,
+                    label: ws.workspace_name,
+                    branch: ws.branch,
+                  }))}
+                  optionRender={(option) => (
                     <span
                       style={{
                         display: "inline-flex",
@@ -168,168 +400,80 @@ export function ExternalSessionComposer({
                         gap: 6,
                       }}
                     >
-                      <ProviderIcon provider={eng.provider} size={13} />
-                      <span>
-                        {eng.available
-                          ? eng.label
-                          : `${eng.label}（${t(
-                              "workspaceSessions.engineUnavailable",
-                              "未检测到",
-                            )}）`}
-                      </span>
+                      <span>{option.label}</span>
+                      {option.data.branch && (
+                        <span
+                          style={{
+                            fontSize: 11.5,
+                            color: "var(--fn-text-tertiary)",
+                          }}
+                        >
+                          {option.data.branch}
+                        </span>
+                      )}
                     </span>
-                  ),
-                }))}
-              />
-              {modelOptions.length > 0 && (
-                <Select
-                  size="small"
-                  allowClear
-                  style={{
-                    minWidth: compact ? 106 : 140,
-                    maxWidth: compact ? 168 : 220,
-                  }}
-                  aria-label={t("workspaceSessions.modelDefault", "默认模型")}
-                  placeholder={t("workspaceSessions.modelDefault", "默认模型")}
-                  value={cleanSelectedModel || undefined}
-                  onChange={(val) => onModelChange(val ?? "")}
-                  options={modelOptions.map((m) => ({
-                    value: m,
-                    label: m,
-                  }))}
+                  )}
                 />
-              )}
-            </>
-          ) : (
-            <span
-              data-testid="composer-provider-identity"
-              style={{
-                display: "inline-flex",
-                alignItems: "center",
-                gap: 6,
-                minWidth: 0,
-              }}
-            >
-              <ProviderIcon provider={activeProvider} size={13} />
-              <Typography.Text
-                style={{ fontSize: 12, fontWeight: 500, flexShrink: 0 }}
+                {headerBranch && (
+                  <span
+                    style={{
+                      display: "inline-flex",
+                      alignItems: "center",
+                      gap: 4,
+                      fontSize: 12,
+                      color: "var(--fn-text-tertiary)",
+                    }}
+                  >
+                    <GitBranch size={12} />
+                    <span>{headerBranch}</span>
+                  </span>
+                )}
+              </>
+            ) : (
+              headerWorkspaceName && (
+                <button
+                  type="button"
+                  className={styles.composerFooterLink}
+                  onClick={() => onOpenWorkspace(headerWorkspaceId)}
+                >
+                  <Folder size={12} />
+                  <span>{headerWorkspaceName}</span>
+                  {headerBranch && (
+                    <>
+                      <GitBranch size={11} style={{ marginInlineStart: 4 }} />
+                      <span>{headerBranch}</span>
+                    </>
+                  )}
+                </button>
+              )
+            )}
+            {mode === "session" && changedCount > 0 && onOpenChangesDrawer && (
+              <button
+                type="button"
+                className={styles.composerFooterLink}
+                data-testid="composer-changes-pill"
+                style={{ color: "var(--fn-color-brand)" }}
+                onClick={onOpenChangesDrawer}
               >
-                {resolvedProviderLabel}
-              </Typography.Text>
-              {modelOptions.length > 0 ? (
-                <Select
-                  size="small"
-                  allowClear
-                  style={{
-                    minWidth: compact ? 104 : 140,
-                    maxWidth: compact ? 164 : 220,
-                  }}
-                  aria-label={t("workspaceSessions.modelDefault", "默认模型")}
-                  placeholder={t("workspaceSessions.modelDefault", "默认模型")}
-                  value={cleanSelectedModel || undefined}
-                  onChange={(val) => onModelChange(val ?? "")}
-                  options={modelOptions.map((m) => ({
-                    value: m,
-                    label: m,
-                  }))}
-                />
-              ) : cleanSelectedModel ? (
-                <Typography.Text type="secondary" style={{ fontSize: 12 }}>
-                  · {cleanSelectedModel}
-                </Typography.Text>
-              ) : null}
+                <span>
+                  {t("workspaceSessions.changedFilesPill", {
+                    count: changedCount,
+                    defaultValue: `已改动 ${changedCount} 个文件`,
+                  })}
+                </span>
+              </button>
+            )}
+          </div>
+          {!compact && (
+            <span className={styles.composerFooterHint}>
+              {t(
+                "workspaceSessions.composerShortcut",
+                "Enter 发送 · Shift+Enter 换行",
+              )}
             </span>
           )}
-
-          {effortOptions.length > 0 && (
-            <Select
-              size="small"
-              allowClear
-              prefix={<Gauge size={12} />}
-              style={{ minWidth: compact ? 76 : 96 }}
-              aria-label={t("workspaceSessions.effortDefault", "默认强度")}
-              placeholder={t("workspaceSessions.effortDefault", "默认强度")}
-              value={selectedEffort || undefined}
-              onChange={(val) => onEffortChange(val ?? "")}
-              options={effortOptions.map((ef) => ({
-                value: ef,
-                label: ef,
-              }))}
-            />
-          )}
-
-          {mode === "new" && (
-            <Select
-              size="small"
-              style={{
-                minWidth: compact ? 120 : 156,
-                maxWidth: compact ? 180 : 240,
-              }}
-              aria-label={t("workspaceSessions.createWorkspaceLabel", "工作区")}
-              value={selectedWorkspaceId}
-              onChange={onWorkspaceChange}
-              options={workspaces.map((ws) => ({
-                value: ws.workspace_id,
-                label: ws.branch
-                  ? `${ws.workspace_name} · ${ws.branch}`
-                  : ws.workspace_name,
-              }))}
-            />
-          )}
-        </Space>
-
-        <Button
-          type="primary"
-          size="small"
-          icon={<Send size={13} />}
-          loading={sending}
-          disabled={
-            turnActive ||
-            (mode === "new" && !canCreate) ||
-            (!draft.trim() && !(mode === "new" && selectedProvider === "oteam"))
-          }
-          data-testid="local-session-send-btn"
-          aria-label={t("common.send", "发送")}
-          style={{ flexShrink: 0 }}
-          onClick={onSubmit}
-        >
-          {mode === "new"
-            ? draft.trim()
-              ? t("workspaceSessions.startSession", "发送并开始")
-              : t("workspaceSessions.createEmptySession", "创建会话")
-            : !compact && t("common.send", "发送")}
-        </Button>
-      </div>
-
-      {mode === "session" && headerWorkspaceName && (
-        <div
-          style={{
-            display: "flex",
-            alignItems: "center",
-            gap: 4,
-            marginTop: -2,
-          }}
-        >
-          <Button
-            size="small"
-            type="text"
-            style={{
-              paddingInline: 4,
-              height: 22,
-              fontSize: 12,
-              color: "var(--fn-text-secondary)",
-            }}
-            icon={
-              headerBranch ? <GitBranch size={12} /> : <FolderOpen size={12} />
-            }
-            onClick={() => onOpenWorkspace(headerWorkspaceId)}
-          >
-            {headerBranch
-              ? `${headerWorkspaceName} · ${headerBranch}`
-              : headerWorkspaceName}
-          </Button>
         </div>
-      )}
+      </div>
     </div>
   );
 }

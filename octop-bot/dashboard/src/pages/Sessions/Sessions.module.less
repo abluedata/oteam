@@ -1,0 +1,434 @@
+.sessionsRoot {
+  display: flex;
+  height: 100%;
+  width: 100%;
+  min-width: 0;
+  overflow: hidden;
+  background: var(--fn-bg-toolbar, #fafbfc);
+}
+
+.iconBtn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 26px;
+  height: 26px;
+  padding: 0;
+  border: 0;
+  border-radius: 7px;
+  background: transparent;
+  color: var(--fn-text-secondary);
+  cursor: pointer;
+  flex-shrink: 0;
+  transition:
+    background-color 140ms ease,
+    color 140ms ease;
+
+  &:hover:not(:disabled) {
+    background: var(--fn-fill-hover);
+    color: var(--fn-text-primary);
+  }
+
+  &:disabled {
+    opacity: 0.4;
+    cursor: default;
+  }
+
+  &:focus-visible {
+    outline: 2px solid var(--fn-border-focus);
+    outline-offset: -2px;
+  }
+}
+
+.wsIcon {
+  color: var(--fn-text-tertiary);
+  flex-shrink: 0;
+}
+
+.sessionRowRunningDot {
+  width: 6px;
+  height: 6px;
+  border-radius: 9999px;
+  background: var(--fn-color-brand);
+  flex-shrink: 0;
+}
+
+/* ---- Right stage frame ---- */
+.stageOuter {
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+  height: 100%;
+  padding: 6px 8px 0 4px;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  background: var(--fn-bg-toolbar, #fafbfc);
+}
+
+.stageOuterNarrow {
+  padding: 0;
+}
+
+.stageFrame {
+  flex: 1;
+  min-height: 0;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  background: var(--fn-bg-primary);
+  border: 1px solid var(--fn-border-primary);
+  border-bottom: 0;
+  border-radius: 10px 10px 0 0;
+  overflow: hidden;
+}
+
+.stageFrameNarrow {
+  border: 0;
+  border-radius: 0;
+}
+
+/* ---- Single-session maximized tab bar ---- */
+.tabStrip {
+  display: flex;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: 8px;
+  height: 38px;
+  padding: 5px 8px 0;
+  background: var(--fn-bg-subtle);
+  border-bottom: 1px solid var(--fn-border-primary);
+  flex-shrink: 0;
+}
+
+.tabList {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  align-items: flex-end;
+  gap: 2px;
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+
+.tabItem {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 32px;
+  max-width: 240px;
+  min-width: 88px;
+  padding: 0 10px;
+  border: 1px solid transparent;
+  border-bottom: 0;
+  border-radius: 8px 8px 0 0;
+  background: transparent;
+  color: var(--fn-text-secondary);
+  font-size: 12.5px;
+  cursor: pointer;
+  flex-shrink: 0;
+  transition:
+    background-color 120ms ease,
+    color 120ms ease;
+
+  &:hover {
+    background: var(--fn-fill-hover);
+    color: var(--fn-text-primary);
+  }
+}
+
+.tabItemActive {
+  background: var(--fn-bg-primary);
+  color: var(--fn-text-primary);
+  border-color: var(--fn-border-primary);
+  margin-bottom: -1px;
+  padding-bottom: 1px;
+  font-weight: 500;
+
+  &:hover {
+    background: var(--fn-bg-primary);
+  }
+}
+
+.tabTitle {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  text-align: left;
+}
+
+.tabCloseBtn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 18px;
+  height: 18px;
+  padding: 0;
+  border: 0;
+  border-radius: 5px;
+  background: transparent;
+  color: var(--fn-text-tertiary);
+  cursor: pointer;
+  flex-shrink: 0;
+
+  &:hover {
+    background: var(--fn-fill-hover);
+    color: var(--fn-text-primary);
+  }
+}
+
+.tabAddBtn {
+  composes: iconBtn;
+  margin-bottom: 3px;
+  margin-inline-start: 2px;
+}
+
+.tabRightActions {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  padding-bottom: 3px;
+  flex-shrink: 0;
+}
+
+/* ---- Multi-session split columns ---- */
+.splitRow {
+  flex: 1;
+  min-height: 0;
+  min-width: 0;
+  display: flex;
+  flex-direction: row;
+  overflow: hidden;
+}
+
+.splitPane {
+  flex: 1;
+  min-width: 0;
+  height: 100%;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  background: var(--fn-bg-primary);
+
+  & + & {
+    border-inline-start: 1px solid var(--fn-border-primary);
+  }
+}
+
+.paneHeader {
+  height: 36px;
+  padding: 0 10px 0 12px;
+  border-bottom: 1px solid var(--fn-border-primary);
+  background: var(--fn-bg-toolbar, #fafbfc);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-shrink: 0;
+  transition: background-color 140ms ease;
+}
+
+.paneHeaderActive {
+  background: var(--fn-color-brand-light);
+}
+
+.paneHeaderLeft {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  overflow: hidden;
+}
+
+.paneHeaderWs {
+  font-size: 12px;
+  color: var(--fn-text-secondary);
+  flex-shrink: 0;
+  max-width: 110px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.paneHeaderSep {
+  font-size: 12px;
+  color: var(--fn-text-tertiary);
+  opacity: 0.5;
+  flex-shrink: 0;
+}
+
+.paneHeaderTitle {
+  flex: 1;
+  min-width: 0;
+  font-size: 12.5px;
+  font-weight: 500;
+  color: var(--fn-text-primary);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.paneHeaderActive .paneHeaderTitle {
+  font-weight: 600;
+}
+
+.paneHeaderActions {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  flex-shrink: 0;
+}
+
+/* ---- Conversation & New Session Hero ---- */
+.conversationRoot {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  position: relative;
+}
+
+.scrollArea {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  padding: 18px 20px 12px;
+  display: flex;
+  flex-direction: column;
+}
+
+.scrollAreaCompact {
+  padding: 12px 14px 8px;
+}
+
+.messageContainer {
+  width: 100%;
+  max-width: 780px;
+  margin: 0 auto;
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  flex: 1;
+}
+
+.messageContainerCompact {
+  max-width: none;
+  gap: 14px;
+}
+
+.newSessionHero {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  text-align: center;
+  gap: 8px;
+  padding: 24px 16px;
+}
+
+.newSessionLogo {
+  width: 44px;
+  height: 44px;
+  display: block;
+  margin-bottom: 4px;
+}
+
+.newSessionLogoCompact {
+  width: 34px;
+  height: 34px;
+}
+
+:global(html[data-theme="dark"]) .newSessionLogo {
+  filter: brightness(1.18) saturate(0.92);
+}
+
+.newSessionLead {
+  font-size: 13.5px;
+  font-weight: 500;
+  color: var(--fn-text-secondary);
+  line-height: 1.5;
+  margin: 0;
+}
+
+.newSessionSub {
+  font-size: 12.5px;
+  color: var(--fn-text-tertiary);
+  line-height: 1.5;
+  margin: 0;
+}
+
+.newSessionPath {
+  font-family: var(--fn-font-mono);
+  font-size: 12px;
+  color: var(--fn-text-tertiary);
+  margin: 2px 0 4px;
+  word-break: break-all;
+}
+
+.newSessionActions {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 6px;
+}
+
+.scrollBottomWrap {
+  position: relative;
+  height: 0;
+  display: flex;
+  justify-content: center;
+  pointer-events: none;
+  z-index: 2;
+}
+
+.scrollBottomBtn {
+  pointer-events: auto;
+  transform: translateY(-38px);
+  width: 28px;
+  height: 28px;
+  border-radius: 9999px;
+  border: 1px solid var(--fn-border-primary);
+  background: var(--fn-bg-elevated);
+  color: var(--fn-text-secondary);
+  box-shadow: var(--fn-shadow-xs);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+
+  &:hover {
+    color: var(--fn-text-primary);
+    border-color: var(--fn-border-strong);
+  }
+}
+
+.paneFallback {
+  flex: 1;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 24px;
+}
+
+.singlePaneHost {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .iconBtn,
+  .tabItem,
+  .paneHeader {
+    transition: none;
+  }
+}

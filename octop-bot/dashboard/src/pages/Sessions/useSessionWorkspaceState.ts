@@ -1,0 +1,274 @@
+import { useCallback, useEffect, useRef, useState } from "react";
+import {
+  workspacesApi,
+  type StandaloneWorkspaceFileEntry,
+  type StandaloneWorkspaceGitDiff,
+  type StandaloneWorkspaceGitFile,
+  type StandaloneWorkspaceGitStatus,
+} from "../../api/modules/workspaces";
+import { probeWorkspaceTextBlob } from "../Workspaces/workspaceCache";
+
+export type CompanionDrawerTab = "files" | "git";
+
+export function isRegisteredWorkspaceId(workspaceId: string | null): boolean {
+  return Boolean(workspaceId && !workspaceId.startsWith("local-"));
+}
+
+export function useSessionWorkspaceState(
+  workspaceId: string | null,
+  open: boolean,
+) {
+  const registered = isRegisteredWorkspaceId(workspaceId);
+  const seqRef = useRef(0);
+  const fileSeqRef = useRef(0);
+
+  const [gitStatusByWs, setGitStatusByWs] = useState<
+    Record<string, StandaloneWorkspaceGitStatus | null>
+  >({});
+  const [gitLoading, setGitLoading] = useState(false);
+  const [gitError, setGitError] = useState("");
+  const [dirError, setDirError] = useState("");
+  const [gitDiffError, setGitDiffError] = useState("");
+
+  const [dirCache, setDirCache] = useState<
+    Record<string, StandaloneWorkspaceFileEntry[]>
+  >({});
+  const [expandedDirs, setExpandedDirs] = useState<Set<string>>(new Set());
+  const [loadingDirs, setLoadingDirs] = useState<Set<string>>(new Set());
+  const [searchQuery, setSearchQuery] = useState("");
+  const [searchResults, setSearchResults] = useState<
+    StandaloneWorkspaceFileEntry[]
+  >([]);
+  const [searchLoading, setSearchLoading] = useState(false);
+
+  const [activeFile, setActiveFile] =
+    useState<StandaloneWorkspaceFileEntry | null>(null);
+  const [fileText, setFileText] = useState("");
+  const [fileBinary, setFileBinary] = useState(false);
+  const [fileLoading, setFileLoading] = useState(false);
+  const [fileError, setFileError] = useState("");
+
+  const [activeGitFile, setActiveGitFile] =
+    useState<StandaloneWorkspaceGitFile | null>(null);
+  const [gitDiff, setGitDiff] = useState<StandaloneWorkspaceGitDiff | null>(
+    null,
+  );
+  const [gitDiffLoading, setGitDiffLoading] = useState(false);
+
+  const loadGitStatus = useCallback(async (wsId: string) => {
+    setGitLoading(true);
+    setGitError("");
+    try {
+      const status = await workspacesApi.gitStatus(wsId);
+      setGitStatusByWs((prev) => ({ ...prev, [wsId]: status }));
+    } catch {
+      setGitError("加载 Git 改动失败");
+    } finally {
+      setGitLoading(false);
+    }
+  }, []);
+
+  const loadDir = useCallback(
+    async (wsId: string, dirPath: string, seq: number) => {
+      setLoadingDirs((prev) => new Set(prev).add(dirPath));
+      if (dirPath === ".") setDirError("");
+      try {
+        const res = await workspacesApi.listFiles(wsId, dirPath);
+        if (seq !== seqRef.current) return;
+        setDirCache((prev) => ({ ...prev, [dirPath]: res.entries ?? [] }));
+      } catch {
+        if (seq === seqRef.current && dirPath === ".") {
+          setDirError("加载工作区目录失败");
+        }
+      } finally {
+        setLoadingDirs((prev) => {
+          const next = new Set(prev);
+          next.delete(dirPath);
+          return next;
+        });
+      }
+    },
+    [],
+  );
+
+  // Lightweight changed-file count fetch whenever active workspace changes
+  useEffect(() => {
+    if (!workspaceId || !registered) return;
+    if (workspaceId in gitStatusByWs) return;
+    void loadGitStatus(workspaceId);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [workspaceId, registered]);
+
+  // Reset & hydrate directory + git status when workspace changes while open
+  useEffect(() => {
+    const seq = ++seqRef.current;
+    fileSeqRef.current += 1;
+    setDirCache({});
+    setExpandedDirs(new Set());
+    setSearchQuery("");
+    setSearchResults([]);
+    setActiveFile(null);
+    setFileText("");
+    setFileBinary(false);
+    setFileError("");
+    setActiveGitFile(null);
+    setGitDiff(null);
+
+    if (!open || !workspaceId || !registered) return;
+    void loadDir(workspaceId, ".", seq);
+    void loadGitStatus(workspaceId);
+  }, [loadDir, loadGitStatus, open, registered, workspaceId]);
+
+  useEffect(() => {
+    const q = searchQuery.trim();
+    if (!open || !workspaceId || !registered || !q) {
+      setSearchResults([]);
+      setSearchLoading(false);
+      return;
+    }
+    const seq = seqRef.current;
+    let active = true;
+    const timer = window.setTimeout(() => {
+      setSearchLoading(true);
+      void workspacesApi
+        .listFiles(workspaceId, ".", q)
+        .then((res) => {
+          if (active && seq === seqRef.current) {
+            setSearchResults(res.entries ?? []);
+          }
+        })
+        .catch(() => {
+          if (active && seq === seqRef.current) setSearchResults([]);
+        })
+        .finally(() => {
+          if (active) setSearchLoading(false);
+        });
+    }, 180);
+    return () => {
+      active = false;
+      window.clearTimeout(timer);
+    };
+  }, [open, registered, searchQuery, workspaceId]);
+
+  const toggleDir = useCallback(
+    (dirPath: string) => {
+      if (!workspaceId || !registered) return;
+      setExpandedDirs((prev) => {
+        const next = new Set(prev);
+        if (next.has(dirPath)) {
+          next.delete(dirPath);
+        } else {
+          next.add(dirPath);
+          if (!(dirPath in dirCache)) {
+            void loadDir(workspaceId, dirPath, seqRef.current);
+          }
+        }
+        return next;
+      });
+    },
+    [dirCache, loadDir, registered, workspaceId],
+  );
+
+  const selectFile = useCallback(
+    async (entry: StandaloneWorkspaceFileEntry) => {
+      if (!workspaceId || !registered || entry.is_dir) return;
+      const seq = ++fileSeqRef.current;
+      setActiveFile(entry);
+      setFileLoading(true);
+      setFileError("");
+      setFileText("");
+      setFileBinary(false);
+      try {
+        const blob = await workspacesApi.fetchFileBlob(
+          workspaceId,
+          entry.path,
+          true,
+        );
+        const probed = await probeWorkspaceTextBlob(blob);
+        if (seq !== fileSeqRef.current) return;
+        setFileBinary(probed.isBinary);
+        setFileText(probed.text);
+      } catch {
+        if (seq === fileSeqRef.current) {
+          setFileError("无法读取该文件内容");
+        }
+      } finally {
+        if (seq === fileSeqRef.current) setFileLoading(false);
+      }
+    },
+    [registered, workspaceId],
+  );
+
+  const selectGitFile = useCallback(
+    async (file: StandaloneWorkspaceGitFile) => {
+      if (!workspaceId || !registered) return;
+      const seq = ++fileSeqRef.current;
+      setActiveGitFile(file);
+      setGitDiffLoading(true);
+      setGitDiffError("");
+      setGitDiff(null);
+      try {
+        const res = await workspacesApi.gitDiff(
+          workspaceId,
+          file.path,
+          file.staged,
+        );
+        if (seq !== fileSeqRef.current) return;
+        setGitDiff(res);
+      } catch {
+        if (seq === fileSeqRef.current) {
+          setGitDiff(null);
+          setGitDiffError("加载文件差异失败");
+        }
+      } finally {
+        if (seq === fileSeqRef.current) setGitDiffLoading(false);
+      }
+    },
+    [registered, workspaceId],
+  );
+
+  const refresh = useCallback(() => {
+    if (!workspaceId || !registered) return;
+    const seq = seqRef.current;
+    void loadDir(workspaceId, ".", seq);
+    void loadGitStatus(workspaceId);
+  }, [loadDir, loadGitStatus, registered, workspaceId]);
+
+  const gitStatus =
+    workspaceId && registered ? gitStatusByWs[workspaceId] ?? null : null;
+  const changedCount = gitStatus?.files?.length ?? 0;
+
+  return {
+    registered,
+    gitStatus,
+    changedCount,
+    gitLoading,
+    gitError,
+    dirError,
+    gitDiffError,
+    dirCache,
+    expandedDirs,
+    loadingDirs,
+    searchQuery,
+    setSearchQuery,
+    searchResults,
+    searchLoading,
+    activeFile,
+    clearActiveFile: () => setActiveFile(null),
+    fileText,
+    fileBinary,
+    fileLoading,
+    fileError,
+    activeGitFile,
+    clearActiveGitFile: () => {
+      setActiveGitFile(null);
+      setGitDiff(null);
+    },
+    gitDiff,
+    gitDiffLoading,
+    toggleDir,
+    selectFile,
+    selectGitFile,
+    refresh,
+  };
+}

@@ -1,0 +1,177 @@
+.composerOuter {
+  padding: 6px 20px 14px;
+  flex-shrink: 0;
+}
+
+.composerOuterCompact {
+  padding: 6px 12px 10px;
+}
+
+.composerInner {
+  width: 100%;
+  max-width: 780px;
+  margin: 0 auto;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.composerInnerCompact {
+  max-width: none;
+}
+
+.composerCard {
+  border-radius: 14px;
+  border: 1px solid var(--fn-border-input-alt);
+  background: var(--fn-bg-elevated);
+  transition:
+    border-color 150ms ease,
+    box-shadow 150ms ease;
+
+  &:focus-within {
+    border-color: var(--fn-border-focus);
+    box-shadow: 0 0 0 2px var(--fn-color-brand-glow);
+  }
+}
+
+.composerTextarea {
+  padding: 10px 14px 4px !important;
+  font-size: 13.5px !important;
+  line-height: 1.55 !important;
+  resize: none !important;
+  background: transparent !important;
+}
+
+.composerToolbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 4px 10px 8px;
+}
+
+.composerToolbarCompact {
+  gap: 6px;
+  padding: 4px 8px 8px;
+}
+
+.composerControls {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+
+.composerControlsCompact {
+  flex-wrap: nowrap;
+  overflow: hidden;
+  gap: 2px;
+
+  .composerIdentity {
+    flex: 0 1 auto;
+    overflow: hidden;
+  }
+}
+
+.composerIdentity {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  min-width: 0;
+  font-size: 12.5px;
+  color: var(--fn-text-secondary);
+}
+
+.composerActions {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
+}
+
+.sendCircleBtn {
+  width: 28px;
+  height: 28px;
+  border-radius: 9999px;
+  border: 0;
+  padding: 0;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  background: var(--fn-color-brand);
+  color: var(--fn-color-on-brand, #ffffff);
+  cursor: pointer;
+  transition:
+    background-color 140ms ease,
+    opacity 140ms ease;
+
+  &:hover:not(:disabled) {
+    background: var(--fn-color-brand-hover);
+  }
+
+  &:disabled {
+    background: var(--fn-fill-tertiary);
+    color: var(--fn-text-disabled);
+    cursor: not-allowed;
+  }
+}
+
+.stopCircleBtn {
+  composes: sendCircleBtn;
+  background: var(--fn-color-danger);
+
+  &:hover:not(:disabled) {
+    opacity: 0.9;
+    background: var(--fn-color-danger);
+  }
+}
+
+.composerFooter {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 0 4px;
+  min-height: 22px;
+}
+
+.composerFooterLeft {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  flex-wrap: wrap;
+}
+
+.composerFooterLink {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  border: 0;
+  background: transparent;
+  padding: 2px 5px;
+  border-radius: 6px;
+  font-size: 12px;
+  color: var(--fn-text-secondary);
+  cursor: pointer;
+
+  &:hover {
+    background: var(--fn-fill-hover);
+    color: var(--fn-text-primary);
+  }
+}
+
+.composerFooterHint {
+  font-size: 11.5px;
+  color: var(--fn-text-tertiary);
+  flex-shrink: 0;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .composerCard,
+  .sendCircleBtn {
+    transition: none;
+  }
+}

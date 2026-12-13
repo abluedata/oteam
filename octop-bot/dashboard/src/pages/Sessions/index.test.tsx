@@ -5,6 +5,7 @@ import {
   localSessionsApi,
   type LocalSessionsOverview,
 } from "../../api/modules/localSessions";
+import { workspacesApi } from "../../api/modules/workspaces";
 import { useEmbeddedChat, type ChatPageProps } from "../Chat/ChatRouteContext";
 import SessionsPage from "./index";
 
@@ -175,6 +176,48 @@ describe("SessionsPage (Multi-Agent Session Hub)", () => {
     vi.spyOn(localSessionsApi, "subscribeTurn").mockImplementation(() =>
       vi.fn(),
     );
+    vi.spyOn(workspacesApi, "gitStatus").mockResolvedValue({
+      is_repo: true,
+      git_available: true,
+      branch: "1.0",
+      upstream: null,
+      ahead: 0,
+      behind: 0,
+      head_short: "2697b81",
+      added: 12,
+      removed: 3,
+      files: [
+        {
+          path: "src/app.tsx",
+          status: "modified",
+          staged: false,
+          added: 12,
+          removed: 3,
+          orig_path: null,
+        },
+      ],
+    });
+    vi.spyOn(workspacesApi, "listFiles").mockResolvedValue({
+      path: ".",
+      query: "",
+      entries: [
+        {
+          name: "README.md",
+          path: "README.md",
+          is_dir: false,
+          size: 42,
+          modified_ms: 1765580000000,
+        },
+      ],
+      truncated: false,
+    });
+    vi.spyOn(workspacesApi, "gitDiff").mockResolvedValue({
+      path: "src/app.tsx",
+      staged: false,
+      diff: "@@ -1,2 +1,3 @@\n+export const ok = true;\n",
+      truncated: false,
+      binary: false,
+    });
     vi.spyOn(localSessionsApi, "detail").mockResolvedValue({
       session: sampleOverview.recent[0],
       messages: [
@@ -309,5 +352,138 @@ describe("SessionsPage (Multi-Agent Session Hub)", () => {
       await screen.findByTestId("embedded-session-chat"),
     ).toHaveTextContent("/sessions:agent-worker:th-1");
     expect(screen.queryByRole("button", { name: /批准|驳回|审批/ })).toBeNull();
+  });
+
+  it("switches smoothly between multi-session split panes and maximized single-session tab view", async () => {
+    renderPage();
+    await screen.findByText("接口已核对完成，返回结构正常。");
+    expect(screen.getByTestId("session-tab-strip")).toBeInTheDocument();
+
+    // Ctrl+Click opens second session side-by-side in split view
+    fireEvent.click(
+      screen.getAllByTestId("local-session-row-antigravity:ag-1")[0],
+      { ctrlKey: true },
+    );
+    await waitFor(() =>
+      expect(screen.getByTestId("sessions-split-row")).toBeInTheDocument(),
+    );
+    expect(screen.getAllByTestId("pane-maximize-btn")).toHaveLength(2);
+
+    // Clicking Maximize switches to single-session maximized view with both sessions kept as tabs
+    fireEvent.click(screen.getAllByTestId("pane-maximize-btn")[1]);
+    await waitFor(() =>
+      expect(screen.getByTestId("session-tab-strip")).toBeInTheDocument(),
+    );
+    expect(screen.getAllByRole("tab")).toHaveLength(2);
+
+    // Clicking the split toggle button restores multi-session side-by-side split view
+    fireEvent.click(screen.getByTestId("stage-toggle-split-btn"));
+    await waitFor(() =>
+      expect(screen.getByTestId("sessions-split-row")).toBeInTheDocument(),
+    );
+  });
+
+  it("displays Oteam brand logo in new session empty state and groups nested worktrees cleanly", async () => {
+    const multiProjectOverview: LocalSessionsOverview = {
+      ...sampleOverview,
+      workspaces: [
+        ...sampleOverview.workspaces,
+        {
+          workspace_id: "ws-wt-active",
+          workspace_name: "refactor/arch-governance",
+          workspace_path: "D:/workspace/agent/ai-team-wt-arch",
+          branch: "refactor/arch-governance",
+          is_registered: true,
+          is_worktree: true,
+          parent_workspace_id: "ws-ai-team",
+          running_count: 0,
+          session_count: 1,
+          sessions: [
+            {
+              ...sampleOverview.recent[1],
+              session_key: "codex:wt-1",
+              workspace_id: "ws-wt-active",
+              workspace_name: "refactor/arch-governance",
+              branch: "refactor/arch-governance",
+              title: "治理架构边界检查",
+            },
+          ],
+        },
+        {
+          workspace_id: "ws-wt-empty",
+          workspace_name: "feat/empty-wt",
+          workspace_path: "D:/workspace/agent/ai-team-wt-empty",
+          branch: "feat/empty-wt",
+          is_registered: true,
+          is_worktree: true,
+          parent_workspace_id: "ws-ai-team",
+          running_count: 0,
+          session_count: 0,
+          sessions: [],
+        },
+        {
+          workspace_id: "ws-other-project",
+          workspace_name: "runtime-agent",
+          workspace_path: "D:/workspace/agent/runtime-agent",
+          branch: "main",
+          is_registered: true,
+          is_worktree: false,
+          parent_workspace_id: null,
+          running_count: 0,
+          session_count: 0,
+          sessions: [],
+        },
+      ],
+    };
+    vi.spyOn(localSessionsApi, "list").mockResolvedValue(multiProjectOverview);
+
+    renderPage("/sessions");
+    expect(await screen.findByText("runtime-agent")).toBeInTheDocument();
+    expect(screen.getByText("refactor/arch-governance")).toBeInTheDocument();
+    expect(screen.getByText("治理架构边界检查")).toBeInTheDocument();
+    expect(screen.getByText("1 个 worktree 没有对话")).toBeInTheDocument();
+
+    // Open a new session tab and verify Oteam product logo is shown
+    fireEvent.click(screen.getByTestId("session-tab-add-btn"));
+    const logo = await screen.findByTestId("new-session-brand-logo");
+    expect(logo).toHaveAttribute("alt", "Oteam");
+    expect(logo.getAttribute("src")).toContain("logo_mark.svg");
+  });
+
+  it("opens companion workspace drawer beside the session for files and Git diff without leaving /sessions", async () => {
+    renderPage("/sessions");
+    await screen.findByText("接口已核对完成，返回结构正常。");
+
+    const changesPill = await screen.findByTestId("composer-changes-pill");
+    expect(changesPill).toHaveTextContent("1");
+    fireEvent.click(changesPill);
+
+    expect(
+      await screen.findByTestId("session-workspace-drawer"),
+    ).toBeInTheDocument();
+    const gitRow = await screen.findByTestId("companion-git-file-src/app.tsx");
+    fireEvent.click(gitRow);
+    expect(
+      await screen.findByText(/export const ok = true/),
+    ).toBeInTheDocument();
+
+    fireEvent.click(screen.getByTestId("close-workspace-drawer-btn"));
+    await waitFor(() =>
+      expect(screen.queryByTestId("session-workspace-drawer")).toBeNull(),
+    );
+  });
+
+  it("opens Ctrl+K quick switcher modal to search and jump across sessions", async () => {
+    renderPage("/sessions");
+    await screen.findByText("接口已核对完成，返回结构正常。");
+
+    fireEvent.keyDown(window, { key: "k", ctrlKey: true });
+    const input = await screen.findByTestId("quick-switcher-input");
+    fireEvent.change(input, { target: { value: "导航高亮" } });
+    fireEvent.keyDown(input, { key: "Enter" });
+
+    await waitFor(() =>
+      expect(screen.queryByTestId("sessions-quick-switcher")).toBeNull(),
+    );
   });
 });

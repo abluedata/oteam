@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Alert, Button, Empty, Spin } from "antd";
+import { ArrowDown } from "lucide-react";
 import {
   localSessionsApi,
   type LocalSessionEngineInfo,
@@ -15,8 +16,15 @@ import { cleanModelName } from "./SessionProviderBadge";
 import { ExternalSessionComposer } from "./ExternalSessionComposer";
 import { ExternalSessionHeader } from "./ExternalSessionHeader";
 import { ExternalSessionMessages } from "./ExternalSessionMessages";
+import {
+  NewSessionHero,
+  sessionDraftStore,
+  type SessionDraftSnapshot,
+} from "./NewSessionHero";
+import styles from "./Sessions.module.less";
 
 interface Props {
+  paneId?: string;
   mode: "new" | "session";
   session: LocalSessionSummary | null;
   workspaces: LocalSessionWorkspaceGroup[];
@@ -24,11 +32,16 @@ interface Props {
   initialWorkspaceId?: string | null;
   narrow: boolean;
   paneCount?: number;
+  showHeader?: boolean;
   isActivePane?: boolean;
   isLastPane?: boolean;
   canSplit?: boolean;
+  changedCount?: number;
+  drawerOpen?: boolean;
   onBack: () => void;
   onOpenWorkspace: (workspaceId: string) => void;
+  onToggleDrawer?: (tab?: "files" | "git") => void;
+  onMaximizePane?: () => void;
   onSplitNew?: () => void;
   onClosePane?: () => void;
   onSessionOpened: (session: LocalSessionSummary) => void | Promise<void>;
@@ -36,6 +49,7 @@ interface Props {
 }
 
 export function ExternalSessionConversation({
+  paneId = "pane-1",
   mode,
   session,
   workspaces,
@@ -43,11 +57,16 @@ export function ExternalSessionConversation({
   initialWorkspaceId,
   narrow,
   paneCount = 1,
+  showHeader = true,
   isActivePane = true,
   isLastPane = true,
   canSplit = false,
+  changedCount = 0,
+  drawerOpen = false,
   onBack,
   onOpenWorkspace,
+  onToggleDrawer,
+  onMaximizePane,
   onSplitNew,
   onClosePane,
   onSessionOpened,
@@ -55,14 +74,20 @@ export function ExternalSessionConversation({
 }: Props) {
   const { t } = useTranslation();
   const scrollRef = useRef<HTMLDivElement | null>(null);
+  const pinnedToBottomRef = useRef(true);
   const loadSeqRef = useRef(0);
-  const draftsByKeyRef = useRef<Record<string, string>>({});
+
+  const sessionKey = mode === "session" ? session?.session_key ?? null : null;
+  const draftBucketKey =
+    mode === "new" ? `new:${paneId}` : sessionKey ?? `empty:${paneId}`;
+  const saved = sessionDraftStore.get(draftBucketKey);
 
   const [messages, setMessages] = useState<LocalSessionMessage[]>([]);
   const [detailLoading, setDetailLoading] = useState(false);
   const [detailError, setDetailError] = useState("");
+  const [showScrollBottom, setShowScrollBottom] = useState(false);
 
-  const [draft, setDraft] = useState("");
+  const [draft, setDraft] = useState(() => saved?.draft ?? "");
   const [sending, setSending] = useState(false);
   const [cancelling, setCancelling] = useState(false);
   const [turnActive, setTurnActive] = useState(false);
@@ -70,7 +95,6 @@ export function ExternalSessionConversation({
   const [liveThinking, setLiveThinking] = useState("");
   const [liveTool, setLiveTool] = useState("");
 
-  // New-session controls
   const availableEngines = useMemo(
     () => engines.filter((e) => e.available && e.can_create),
     [engines],
@@ -88,21 +112,38 @@ export function ExternalSessionConversation({
   }, [initialWorkspaceId, workspaces]);
 
   const [selectedWorkspaceId, setSelectedWorkspaceId] = useState<string>(
-    preferredWorkspace?.workspace_id ?? "",
+    () => saved?.workspaceId ?? preferredWorkspace?.workspace_id ?? "",
   );
   const [selectedProvider, setSelectedProvider] =
     useState<LocalSessionProvider>(
-      availableEngines[0]?.provider ?? engines[0]?.provider ?? "oteam",
+      () =>
+        saved?.provider ??
+        availableEngines[0]?.provider ??
+        engines[0]?.provider ??
+        "oteam",
     );
-  const [selectedModel, setSelectedModel] = useState<string>("");
-  const [selectedEffort, setSelectedEffort] = useState<string>("");
+  const [selectedModel, setSelectedModel] = useState<string>(
+    () => saved?.model ?? "",
+  );
+  const [selectedEffort, setSelectedEffort] = useState<string>(
+    () => saved?.effort ?? "",
+  );
+
+  const persistSnapshot = (patch: Partial<SessionDraftSnapshot>) => {
+    const prev = sessionDraftStore.get(draftBucketKey) ?? { draft };
+    sessionDraftStore.set(draftBucketKey, { ...prev, ...patch });
+  };
 
   useEffect(() => {
     if (mode !== "new") return;
-    if (preferredWorkspace?.workspace_id) {
+    if (initialWorkspaceId) {
+      setSelectedWorkspaceId(initialWorkspaceId);
+      persistSnapshot({ workspaceId: initialWorkspaceId });
+    } else if (!selectedWorkspaceId && preferredWorkspace?.workspace_id) {
       setSelectedWorkspaceId(preferredWorkspace.workspace_id);
     }
-  }, [mode, preferredWorkspace?.workspace_id]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [initialWorkspaceId, mode, preferredWorkspace?.workspace_id]);
 
   useEffect(() => {
     if (mode !== "new") return;
@@ -122,14 +163,20 @@ export function ExternalSessionConversation({
   );
 
   useEffect(() => {
+    const stored = sessionDraftStore.get(draftBucketKey);
+    setDraft(stored?.draft ?? "");
     setSelectedModel(
-      cleanModelName(mode === "session" ? session?.model : "") ||
-        cleanModelName(activeEngineInfo?.default_model) ||
-        "",
+      stored?.model ??
+        (cleanModelName(mode === "session" ? session?.model : "") ||
+          cleanModelName(activeEngineInfo?.default_model) ||
+          ""),
     );
-    setSelectedEffort((mode === "session" ? session?.effort : "") || "");
+    setSelectedEffort(
+      stored?.effort ?? ((mode === "session" ? session?.effort : "") || ""),
+    );
   }, [
     activeEngineInfo?.default_model,
+    draftBucketKey,
     mode,
     session?.effort,
     session?.model,
@@ -144,17 +191,30 @@ export function ExternalSessionConversation({
     return workspaces.find((w) => w.workspace_id === targetId) ?? null;
   }, [mode, selectedWorkspaceId, session, workspaces]);
 
-  const sessionKey = mode === "session" ? session?.session_key ?? null : null;
-  const draftBucketKey = mode === "new" ? "__new__" : sessionKey ?? "__empty__";
-
   const handleDraftChange = (value: string) => {
-    draftsByKeyRef.current[draftBucketKey] = value;
     setDraft(value);
+    persistSnapshot({ draft: value });
   };
 
-  useEffect(() => {
-    setDraft(draftsByKeyRef.current[draftBucketKey] ?? "");
-  }, [draftBucketKey]);
+  const handleProviderChange = (provider: LocalSessionProvider) => {
+    setSelectedProvider(provider);
+    persistSnapshot({ provider });
+  };
+
+  const handleWorkspaceChange = (workspaceId: string) => {
+    setSelectedWorkspaceId(workspaceId);
+    persistSnapshot({ workspaceId });
+  };
+
+  const handleModelChange = (model: string) => {
+    setSelectedModel(model);
+    persistSnapshot({ model });
+  };
+
+  const handleEffortChange = (effort: string) => {
+    setSelectedEffort(effort);
+    persistSnapshot({ effort });
+  };
 
   const reloadDetail = async (key: string) => {
     const seq = ++loadSeqRef.current;
@@ -195,6 +255,7 @@ export function ExternalSessionConversation({
     setLiveTool("");
     setMessages([]);
     setDetailError("");
+    setShowScrollBottom(false);
     if (!sessionKey) {
       setTurnActive(false);
       return;
@@ -232,10 +293,31 @@ export function ExternalSessionConversation({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [sessionKey, turnActive, session?.is_turn_active]);
 
-  useEffect(() => {
+  const scrollToBottom = () => {
     const el = scrollRef.current;
-    if (el) el.scrollTop = el.scrollHeight;
+    if (el) {
+      el.scrollTop = el.scrollHeight;
+      pinnedToBottomRef.current = true;
+      setShowScrollBottom(false);
+    }
+  };
+
+  useEffect(() => {
+    pinnedToBottomRef.current = true;
+    scrollToBottom();
+  }, [sessionKey]);
+
+  useEffect(() => {
+    if (pinnedToBottomRef.current) scrollToBottom();
   }, [messages.length, liveDelta, liveThinking]);
+
+  const handleScroll = () => {
+    const el = scrollRef.current;
+    if (!el) return;
+    const distance = el.scrollHeight - el.scrollTop - el.clientHeight;
+    pinnedToBottomRef.current = distance <= 80;
+    setShowScrollBottom(distance > 120);
+  };
 
   const canCreateSelected = Boolean(
     mode === "new" &&
@@ -349,6 +431,8 @@ export function ExternalSessionConversation({
   const headerWorkspaceId =
     session?.workspace_id || activeWorkspace?.workspace_id || "";
   const headerBranch = session?.branch || activeWorkspace?.branch || null;
+  const workspacePath =
+    activeWorkspace?.workspace_path || preferredWorkspace?.workspace_path || "";
   const directWorkspace = Boolean(
     headerWorkspaceId && !headerWorkspaceId.startsWith("local-"),
   );
@@ -360,112 +444,124 @@ export function ExternalSessionConversation({
   return (
     <div
       data-testid="external-session-conversation"
-      style={{
-        flex: 1,
-        minHeight: 0,
-        display: "flex",
-        flexDirection: "column",
-        height: "100%",
-      }}
+      className={styles.conversationRoot}
     >
-      <ExternalSessionHeader
-        mode={mode}
-        title={session?.title ?? ""}
-        workspaceId={headerWorkspaceId}
-        workspaceName={headerWorkspaceName}
-        directWorkspace={directWorkspace}
-        isRunning={Boolean(mode === "session" && session?.status === "running")}
-        showCancel={showCancel}
-        cancelling={cancelling}
-        narrow={narrow}
-        paneCount={paneCount}
-        isActivePane={isActivePane}
-        isLastPane={isLastPane}
-        canSplit={canSplit}
-        onBack={onBack}
-        onCancel={() => void handleCancel()}
-        onOpenWorkspace={onOpenWorkspace}
-        onSplitNew={onSplitNew}
-        onClosePane={onClosePane}
-      />
+      {showHeader && (
+        <ExternalSessionHeader
+          mode={mode}
+          title={session?.title ?? ""}
+          workspaceId={headerWorkspaceId}
+          workspaceName={headerWorkspaceName}
+          directWorkspace={directWorkspace}
+          isRunning={Boolean(
+            mode === "session" && session?.status === "running",
+          )}
+          showCancel={showCancel}
+          cancelling={cancelling}
+          narrow={narrow}
+          paneCount={paneCount}
+          isActivePane={isActivePane}
+          isLastPane={isLastPane}
+          canSplit={canSplit}
+          changedCount={changedCount}
+          drawerOpen={drawerOpen}
+          onBack={onBack}
+          onCancel={() => void handleCancel()}
+          onOpenWorkspace={onOpenWorkspace}
+          onToggleDrawer={onToggleDrawer}
+          onMaximizePane={onMaximizePane}
+          onSplitNew={onSplitNew}
+          onClosePane={onClosePane}
+        />
+      )}
 
       <div
         ref={scrollRef}
-        style={{
-          flex: 1,
-          minHeight: 0,
-          overflowY: "auto",
-          padding: "16px 20px",
-          display: "flex",
-          flexDirection: "column",
-          gap: 14,
-        }}
+        onScroll={handleScroll}
+        className={`${styles.scrollArea} ${
+          isSplit ? styles.scrollAreaCompact : ""
+        }`}
       >
-        {mode === "new" ? (
-          <div
-            style={{
-              flex: 1,
-              display: "flex",
-              alignItems: "center",
-              justifyContent: "center",
-            }}
-          >
+        <div
+          className={`${styles.messageContainer} ${
+            isSplit ? styles.messageContainerCompact : ""
+          }`}
+        >
+          {mode === "new" ? (
+            <NewSessionHero
+              selectedProvider={selectedProvider}
+              workspaceId={headerWorkspaceId}
+              workspacePath={workspacePath}
+              directWorkspace={directWorkspace}
+              compact={isSplit}
+              onOpenWorkspace={onOpenWorkspace}
+            />
+          ) : detailLoading && messages.length === 0 ? (
+            <div style={{ padding: 32, textAlign: "center" }}>
+              <Spin />
+            </div>
+          ) : detailError ? (
+            <Alert
+              type="error"
+              showIcon
+              message={detailError}
+              action={
+                sessionKey ? (
+                  <Button
+                    size="small"
+                    onClick={() => void reloadDetail(sessionKey)}
+                  >
+                    {t("common.retry", "重试")}
+                  </Button>
+                ) : null
+              }
+            />
+          ) : messages.length === 0 && !liveDelta && !turnActive ? (
             <Empty
               image={Empty.PRESENTED_IMAGE_SIMPLE}
               description={t(
-                "workspaceSessions.newSessionHint",
-                "在下方选好工作区和智能体引擎，输入第一句话即可开始新会话。",
+                "workspaceSessions.emptySessionContinue",
+                "输入消息继续此会话",
               )}
             />
-          </div>
-        ) : detailLoading && messages.length === 0 ? (
-          <div style={{ padding: 32, textAlign: "center" }}>
-            <Spin />
-          </div>
-        ) : detailError ? (
-          <Alert
-            type="error"
-            showIcon
-            message={detailError}
-            action={
-              sessionKey ? (
-                <Button
-                  size="small"
-                  onClick={() => void reloadDetail(sessionKey)}
-                >
-                  {t("common.retry", "重试")}
-                </Button>
-              ) : null
-            }
-          />
-        ) : messages.length === 0 && !liveDelta && !turnActive ? (
-          <Empty
-            image={Empty.PRESENTED_IMAGE_SIMPLE}
-            description={t("workspaceSessions.noPreview", "暂无消息")}
-          />
-        ) : (
-          <ExternalSessionMessages
-            provider={activeProvider}
-            providerLabel={session?.provider_label || activeEngineInfo?.label}
-            sessionModel={session?.model}
-            sessionEffort={session?.effort}
-            activeModel={selectedModel}
-            activeEffort={selectedEffort}
-            messages={messages}
-            turnActive={turnActive}
-            liveDelta={liveDelta}
-            liveThinking={liveThinking}
-            liveTool={liveTool}
-          />
-        )}
+          ) : (
+            <ExternalSessionMessages
+              provider={activeProvider}
+              providerLabel={session?.provider_label || activeEngineInfo?.label}
+              sessionModel={session?.model}
+              sessionEffort={session?.effort}
+              activeModel={selectedModel}
+              activeEffort={selectedEffort}
+              messages={messages}
+              turnActive={turnActive}
+              liveDelta={liveDelta}
+              liveThinking={liveThinking}
+              liveTool={liveTool}
+            />
+          )}
+        </div>
       </div>
+
+      {mode === "session" && showScrollBottom && (
+        <div className={styles.scrollBottomWrap}>
+          <button
+            type="button"
+            className={styles.scrollBottomBtn}
+            aria-label={t("workspaceSessions.scrollToLatest", "回到最新消息")}
+            onClick={scrollToBottom}
+          >
+            <ArrowDown size={14} />
+          </button>
+        </div>
+      )}
 
       <ExternalSessionComposer
         mode={mode}
         compact={isSplit}
         draft={draft}
         sending={sending}
-        turnActive={turnActive}
+        cancelling={cancelling}
+        turnActive={showCancel}
         canCreate={canCreateSelected}
         engines={engines}
         workspaces={workspaces}
@@ -479,12 +575,17 @@ export function ExternalSessionConversation({
         headerWorkspaceId={headerWorkspaceId}
         headerWorkspaceName={headerWorkspaceName}
         headerBranch={headerBranch}
+        changedCount={changedCount}
         onDraftChange={handleDraftChange}
-        onProviderChange={setSelectedProvider}
-        onWorkspaceChange={setSelectedWorkspaceId}
-        onModelChange={setSelectedModel}
-        onEffortChange={setSelectedEffort}
+        onProviderChange={handleProviderChange}
+        onWorkspaceChange={handleWorkspaceChange}
+        onModelChange={handleModelChange}
+        onEffortChange={handleEffortChange}
         onOpenWorkspace={onOpenWorkspace}
+        onOpenChangesDrawer={
+          onToggleDrawer ? () => onToggleDrawer("git") : undefined
+        }
+        onCancel={showCancel ? () => void handleCancel() : undefined}
         onSubmit={() => void handleSubmit()}
       />
     </div>
