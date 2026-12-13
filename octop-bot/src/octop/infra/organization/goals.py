@@ -215,6 +215,15 @@ class Goals:
             row = get_code_source_row(db, user_id, source, team_id=team)
             if row["user_group_id"] != team or (not team and row["created_by"] != user_id):
                 raise _forbidden()
+            if (
+                request.intent.source_permissions.get(source) == "write"
+                and row["source_type"] != "local_dir"
+            ):
+                raise OctopError(
+                    ErrorCode.SLASH_BAD_ARGS,
+                    "only local_dir sources support write authorization",
+                    status=400,
+                )
         try:
             plan = route(
                 request.intent,
@@ -283,7 +292,7 @@ class Goals:
             )
             for source in dict.fromkeys(request.intent.source_ids):
                 conn.execute(
-                    "INSERT INTO organization_resources(group_id,source_id,allowed_action) VALUES(?,?,'read')",
-                    (gid, source),
+                    "INSERT INTO organization_resources(group_id,source_id,allowed_action) VALUES(?,?,?)",
+                    (gid, source, request.intent.source_permissions.get(source, "read")),
                 )
             return _goal(conn.execute(_SELECT + " AND o.group_id=?", (gid,)).fetchone())

@@ -31,6 +31,7 @@ export interface ControlledDraftOptions {
   decision: string;
   action_budget: number;
   source_ids: string[];
+  source_permissions: Record<string, "read" | "write">;
 }
 
 export function createDefaultControlledOptions(
@@ -47,6 +48,7 @@ export function createDefaultControlledOptions(
     decision: "",
     action_budget: 16,
     source_ids: [],
+    source_permissions: {},
   };
 }
 
@@ -77,6 +79,16 @@ export async function submitControlledGoalFromModal({
     throw new Error(requiredMsg);
   }
   const personal = options.visibility === "private";
+  const normalizedPermissions: Record<string, "read" | "write"> = {};
+  for (const sid of options.source_ids) {
+    const perm = options.source_permissions[sid];
+    if (perm === "write" || perm === "read") {
+      normalizedPermissions[sid] = perm;
+    }
+  }
+  const hasExplicitPermissions = Object.values(normalizedPermissions).some(
+    (p) => p === "write",
+  );
   const input: Omit<NewGoal, "command_id"> = {
     team_id: teamId,
     project_id: projectId.trim() || "default",
@@ -95,6 +107,9 @@ export async function submitControlledGoalFromModal({
       independent_inputs: options.allow_delegate,
       action_budget: options.action_budget,
       source_ids: options.source_ids,
+      ...(hasExplicitPermissions
+        ? { source_permissions: normalizedPermissions }
+        : {}),
     },
     materials: materials.trim(),
     criteria: "",
@@ -341,28 +356,128 @@ export function ControlledExecutionFields({
           />
 
           {codeSources && codeSources.length > 0 && (
-            <Select
-              mode="multiple"
-              size="small"
-              style={{ width: "100%" }}
-              value={options.source_ids}
-              onChange={(source_ids) => onChange({ source_ids })}
-              placeholder={t("controlledGoal.sources")}
-              options={codeSources.map((s) => ({
-                value: s.source_id,
-                label: s.name,
-              }))}
-            />
+            <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
+              <Select
+                mode="multiple"
+                size="small"
+                style={{ width: "100%" }}
+                value={options.source_ids}
+                onChange={(source_ids) => {
+                  const nextPermissions: Record<string, "read" | "write"> = {};
+                  for (const id of source_ids) {
+                    nextPermissions[id] =
+                      options.source_permissions[id] ?? "read";
+                  }
+                  onChange({ source_ids, source_permissions: nextPermissions });
+                }}
+                placeholder={t("controlledGoal.sources")}
+                options={codeSources.map((s) => ({
+                  value: s.source_id,
+                  label: s.name,
+                }))}
+              />
+              {options.source_ids.length > 0 && (
+                <div
+                  data-testid="controlled-repo-permissions"
+                  style={{
+                    display: "flex",
+                    flexDirection: "column",
+                    gap: 6,
+                    padding: "8px 10px",
+                    borderRadius: 8,
+                    border: "1px solid var(--fn-border-primary)",
+                    background: "var(--fn-bg-primary)",
+                  }}
+                >
+                  <Typography.Text type="secondary" style={{ fontSize: 12 }}>
+                    {t(
+                      "controlledGoal.repoPermissionsTitle",
+                      "按代码仓分别设置权限（默认只读，可随时单仓撤回写权限）",
+                    )}
+                  </Typography.Text>
+                  {options.source_ids.map((sid) => {
+                    const src = codeSources.find((s) => s.source_id === sid);
+                    const isLocalDir = src?.source_type === "local_dir";
+                    const perm = isLocalDir
+                      ? options.source_permissions[sid] ?? "read"
+                      : "read";
+                    return (
+                      <div
+                        key={sid}
+                        data-testid={`repo-perm-row-${sid}`}
+                        style={{
+                          display: "flex",
+                          alignItems: "center",
+                          justifyContent: "space-between",
+                          gap: 8,
+                        }}
+                      >
+                        <div
+                          style={{
+                            flex: 1,
+                            minWidth: 0,
+                            display: "flex",
+                            flexDirection: "column",
+                          }}
+                        >
+                          <Typography.Text ellipsis style={{ fontSize: 12.5 }}>
+                            {src?.name || sid}
+                          </Typography.Text>
+                          {!isLocalDir && (
+                            <Typography.Text
+                              type="secondary"
+                              style={{ fontSize: 11 }}
+                            >
+                              {t(
+                                "controlledGoal.repoLocalOnlyWriteHint",
+                                "仅本地目录可设为可写",
+                              )}
+                            </Typography.Text>
+                          )}
+                        </div>
+                        <Radio.Group
+                          size="small"
+                          aria-label={src?.name || sid}
+                          value={perm}
+                          onChange={(e) =>
+                            onChange({
+                              source_permissions: {
+                                ...options.source_permissions,
+                                [sid]: e.target.value as "read" | "write",
+                              },
+                            })
+                          }
+                        >
+                          <Radio.Button value="read">
+                            {t("controlledGoal.repoPermRead", "只读")}
+                          </Radio.Button>
+                          <Radio.Button value="write" disabled={!isLocalDir}>
+                            {t("controlledGoal.repoPermWrite", "可写")}
+                          </Radio.Button>
+                        </Radio.Group>
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
+            </div>
           )}
 
           <Alert
             type="info"
             showIcon
-            message={t(
-              options.prototype_first && options.build_contract
-                ? "controlledGoal.contractScope"
-                : "controlledGoal.textOnly",
-            )}
+            message={
+              Object.values(options.source_permissions).includes("write")
+                ? t(
+                    "controlledGoal.repoWriteScope",
+                    "已按仓库分别授权：可写仓支持受控写入，只读仓越权写入会被程序拦下并进入申请，随时可按单仓撤回写权限。",
+                  )
+                : t(
+                    options.prototype_first && options.build_contract
+                      ? "controlledGoal.contractScope"
+                      : "controlledGoal.textOnly",
+                  )
+            }
           />
         </Space>
       )}

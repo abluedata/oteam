@@ -31,10 +31,18 @@ class Intent(BaseModel):
     visibility: Literal["private", "workspace", "task"] | None = None
     # The desktop may narrow access. All sources are resolved again server-side.
     source_ids: list[str] = Field(default_factory=list, max_length=8)
+    source_permissions: dict[str, Literal["read", "write"]] = Field(
+        default_factory=dict, exclude_if=lambda x: not x
+    )
     require_evidence: bool = False
 
     @model_validator(mode="after")
     def valid(self) -> Self:
+        if any(
+            not key or len(key) > 120 or key not in self.source_ids
+            for key in self.source_permissions
+        ):
+            raise ValueError("source permission must reference a bound source_id")
         if self.mode == "fixed" and not self.agents:
             raise ValueError("fixed workflow requires an agent")
         if any(
@@ -97,6 +105,8 @@ def route(
         tools.add("review")
     if intent.source_ids:
         tools.add("read_metadata")
+    if "write" in intent.source_permissions.values():
+        tools.add("write_repo")
     if intent.build_contract:
         tools.add("contract")
     missing = sorted(set(intent.required_tools) - tools)

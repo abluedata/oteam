@@ -13,6 +13,7 @@ export interface GoalIntent {
   independent_inputs: boolean;
   action_budget: number;
   source_ids: string[];
+  source_permissions?: Record<string, "read" | "write">;
 }
 
 export interface NewGoal {
@@ -152,6 +153,90 @@ export interface StudyRequest {
   question?: string;
   answer?: string;
 }
+
+export interface RepoWriteRecord {
+  write_id: string;
+  group_id: string;
+  run_id: string;
+  step_id: string;
+  source_id: string;
+  agent_id: string;
+  actor_user_id: number;
+  rel_path: string;
+  operation: "create" | "update" | "delete";
+  before_sha256: string;
+  after_sha256: string;
+  bytes_written: number;
+  created_at: number;
+}
+
+export interface WritePermissionRequest {
+  request_id: string;
+  group_id: string;
+  run_id: string;
+  source_id: string;
+  source_name: string;
+  agent_id: string;
+  rel_path: string;
+  reason: string;
+  status: "pending" | "approved" | "rejected" | "revoked";
+  decided_by: number | null;
+  created_at: number;
+  decided_at: number | null;
+}
+
+export interface RepoGrantItem {
+  source_id: string;
+  name: string;
+  source_type: string;
+  allowed_action: "read" | "write";
+  revoked: boolean;
+  revoked_at: number | null;
+  write_count: number;
+  writes: RepoWriteRecord[];
+}
+
+export interface RepoGrantsOverview {
+  group_id: string;
+  goal_revoked: boolean;
+  repos: RepoGrantItem[];
+  pending_requests: WritePermissionRequest[];
+}
+
+export interface RepoRevokeReceipt {
+  group_id: string;
+  source_id: string;
+  allowed_action: "read" | "write";
+  revoked: boolean;
+  revoked_at: number | null;
+  written_files: RepoWriteRecord[];
+}
+
+export const goalRepoGrantsApi = {
+  list: (groupId: string) =>
+    request<RepoGrantsOverview>(path(groupId) + "/resources", {
+      cache: "no-store",
+    }),
+  revokeWrite: (groupId: string, sourceId: string, revokeRead = false) =>
+    request<RepoRevokeReceipt>(
+      path(groupId) +
+        "/resources/" +
+        encodeURIComponent(sourceId) +
+        "/revoke-write",
+      {
+        method: "POST",
+        body: JSON.stringify({ revoke_read: revokeRead }),
+      },
+    ),
+  decideWriteRequest: (groupId: string, requestId: string, approve: boolean) =>
+    request<WritePermissionRequest>(
+      path(groupId) + "/write-requests/" + encodeURIComponent(requestId),
+      {
+        method: "POST",
+        body: JSON.stringify({ approve }),
+      },
+    ),
+};
 
 export const goalContractApi = {
   read: (id: string) =>

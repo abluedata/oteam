@@ -11,6 +11,7 @@ import {
 import { apiErrorMessage } from "../../../utils/apiError";
 import { GoalContract } from "./GoalContract";
 import { GoalInbox } from "./GoalInbox";
+import { GoalRepoGrantsPanel } from "./GoalRepoGrantsPanel";
 import styles from "./ControlledGoal.module.less";
 
 export function ControlledGoalDetail({
@@ -176,6 +177,17 @@ export function ControlledGoalDetail({
               ownerId={goal.owner_id}
               onControl={onControl}
             />
+            {plan.intent.source_ids.length > 0 && (
+              <GoalRepoGrantsPanel
+                groupId={groupId}
+                isOwner={goal.owner_id === overview.current_user.id}
+                canDecide={
+                  goal.owner_id === overview.current_user.id ||
+                  plan.decider === overview.current_user.id
+                }
+                goalRevoked={goal.revoked}
+              />
+            )}
             {plan.intent.build_contract && (
               <GoalContract
                 groupId={groupId}

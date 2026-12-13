@@ -13,6 +13,17 @@ from octop.infra.errors import ErrorCode, OctopError
 from octop.infra.organization.coordination import Coordination, RouterInbox, RouterKind
 from octop.infra.organization.goals import Goal, NewGoal
 from octop.infra.organization.prototype import ContractBundle, bundle_for
+from octop.infra.organization.repo_grants import (
+    ControlledRepoWriteRequest,
+    RepoGrantsOverview,
+    RepoRevokeReceipt,
+    RepoWriteResult,
+    WritePermissionRequest,
+    controlled_repo_write,
+    decide_write_request,
+    list_repo_grants,
+    revoke_repo_write,
+)
 from octop.infra.organization.study import StudyReply, StudyRequest, study
 from octop.infra.remote_access.adapter import ControlAdapter, control_errors
 from octop.infra.remote_access.views import RemoteSnapshot
@@ -31,6 +42,60 @@ def _runs(request: Request, response: Response) -> ControlAdapter:
 
 Owner = Annotated[User, Depends(require_permission("octop_bot"))]
 Runs = Annotated[ControlAdapter, Depends(_runs)]
+
+
+class RevokeRepoWriteBody(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    revoke_read: bool = False
+
+
+class DecideWriteRequestBody(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    approve: bool
+
+
+@router.get(
+    "/goals/{group_id}/resources",
+    summary="List repository permissions, writes and pending requests",
+)
+def resources(group_id: str, user: Owner, runs: Runs) -> RepoGrantsOverview:
+    return list_repo_grants(runs.org.db, user.id, group_id)
+
+
+@router.post(
+    "/goals/{group_id}/resources/{source_id}/revoke-write",
+    summary="Withdraw repository access and return its written files",
+)
+def revoke_write(
+    group_id: str, source_id: str, body: RevokeRepoWriteBody, user: Owner, runs: Runs
+) -> RepoRevokeReceipt:
+    return revoke_repo_write(
+        runs.org.db, user.id, group_id, source_id, revoke_read=body.revoke_read
+    )
+
+
+@router.post(
+    "/goals/{group_id}/resources/write",
+    summary="Apply a file change under the current repository grants",
+)
+def write_resource(
+    group_id: str, body: ControlledRepoWriteRequest, user: Owner, runs: Runs
+) -> RepoWriteResult:
+    with control_errors():
+        return controlled_repo_write(runs.org.db, user.id, group_id, body)
+
+
+@router.post(
+    "/goals/{group_id}/write-requests/{request_id}",
+    summary="Approve or reject a repository write permission request",
+)
+def decide_repo_write(
+    group_id: str, request_id: str, body: DecideWriteRequestBody, user: Owner, runs: Runs
+) -> WritePermissionRequest:
+    with control_errors():
+        return decide_write_request(
+            runs.org.db, user.id, group_id, request_id, approve=body.approve
+        )
 
 
 @router.post("/goals", summary="Create or look up a controlled team goal")

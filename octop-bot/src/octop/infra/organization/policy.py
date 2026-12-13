@@ -24,6 +24,14 @@ class Authorization(BaseModel):
     revoked: bool = False
 
 
+def repo_authorization(source_id: str, allowed_action: str, revoked: bool) -> Authorization:
+    return Authorization(
+        resources=frozenset({source_id}),
+        actions=frozenset({"read", "write"} if allowed_action == "write" else {"read"}),
+        revoked=revoked,
+    )
+
+
 def can_act(action: str, resource: str, chain: Sequence[Authorization], now: int) -> bool:
     return bool(chain) and all(
         not grant.revoked
@@ -69,10 +77,8 @@ def resource_refs(c: Any, goal: Goal) -> list[dict[str, Any]]:
     )
     for source in sources:
         key = source["source_id"]
-        resource = Authorization(
-            resources=frozenset([key]),
-            actions=frozenset([source["allowed_action"]]),
-            revoked=source["revoked_at"] is not None,
+        resource = repo_authorization(
+            key, source["allowed_action"], source["revoked_at"] is not None
         )
         if (
             not source["name"]
@@ -82,7 +88,14 @@ def resource_refs(c: Any, goal: Goal) -> list[dict[str, Any]]:
         ):
             raise ControlError("forbidden")
         # Metadata only. No credentials, local paths, or repository contents enter model requests.
-        refs.append({"source_id": key, "name": source["name"], "updated_at": source["updated_at"]})
+        refs.append(
+            {
+                "source_id": key,
+                "name": source["name"],
+                "updated_at": source["updated_at"],
+                "allowed_action": source["allowed_action"],
+            }
+        )
     return refs
 
 
