@@ -3,9 +3,10 @@
 from __future__ import annotations
 
 import time
-from typing import Literal
+from dataclasses import dataclass
+from typing import TYPE_CHECKING, Literal
 
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
 from octop.infra.db.repos._base import DbRow
 from octop.infra.errors import ErrorCode, OctopError
@@ -15,6 +16,11 @@ from octop.infra.run_control.commands import APPROVAL
 from octop.infra.run_control.journal import State
 
 from .goals import Goal
+from .session_dispatch import DispatchedSessionAgent, resolve_dispatched_agents
+
+if TYPE_CHECKING:
+    from octop.infra.db.services import SharedServices
+    from octop.infra.server import AppRuntime
 
 MessageSourceKind = Literal["chat_thread", "bot_group"]
 
@@ -40,16 +46,33 @@ class LinkedTaskMessage(BaseModel):
     run_id: str
     pending: list[LinkedTaskPending]
     created_at: int
+    strategy: Literal["single", "explicit", "partition"] = "single"
+    dispatched_agents: list[DispatchedSessionAgent] = Field(default_factory=list)
 
 
 class LinkedTaskMessageList(BaseModel):
     items: list[LinkedTaskMessage]
 
 
+@dataclass(frozen=True)
+class LinkedGoalSnapshot:
+    goal: Goal
+    link: DbRow
+    view: RemoteSnapshot
+
+
 class MessageLinks:
-    def __init__(self, runs: ControlAdapter):
+    def __init__(
+        self,
+        runs: ControlAdapter,
+        *,
+        services: SharedServices | None = None,
+        runtime: AppRuntime | None = None,
+    ):
         self.runs = runs
         self.db = runs.org.db
+        self.services = services
+        self.runtime = runtime
 
     def link(
         self,
@@ -61,13 +84,7 @@ class MessageLinks:
     ) -> LinkedTaskMessage:
         with self.db.transaction() as conn:
             goal = self.runs.org.goals.read(user_id, group_id)
-            conn.execute(
-                """INSERT INTO organization_message_links
-                   (group_id, source_kind, source_id, agent_id, created_by, created_at)
-                   VALUES (?, ?, ?, ?, ?, ?)
-                   ON CONFLICT (group_id, source_kind, source_id) DO NOTHING""",
-                (group_id, source_kind, source_id, agent_id, user_id, int(time.time())),
-            )
+            self._insert(user_id, group_id, source_kind, source_id, agent_id)
             row = conn.execute(
                 """SELECT id, group_id, source_kind, source_id, agent_id, created_at
                    FROM organization_message_links
@@ -76,7 +93,60 @@ class MessageLinks:
             ).fetchone()
             if row is None:
                 raise OctopError.localized(ErrorCode.FORBIDDEN)
-            return self._message(user_id, goal, row)
+            snapshot = self._snapshot(user_id, goal, row)
+        return self._message(user_id, snapshot)
+
+    def _insert(
+        self,
+        user_id: int,
+        group_id: str,
+        kind: MessageSourceKind,
+        source_id: str,
+        agent_id: str | None,
+    ) -> None:
+        with self.db.connect() as conn:
+            conn.execute(
+                """INSERT INTO organization_message_links
+                   (group_id, source_kind, source_id, agent_id, created_by, created_at)
+                   VALUES (?, ?, ?, ?, ?, ?)
+                   ON CONFLICT (group_id, source_kind, source_id) DO NOTHING""",
+                (group_id, kind, source_id, agent_id, user_id, int(time.time())),
+            )
+
+    def update_agent(
+        self,
+        user_id: int,
+        group_id: str,
+        agent_id: str,
+        *,
+        source_kind: MessageSourceKind | None = None,
+        source_id: str | None = None,
+    ) -> LinkedGoalSnapshot:
+        """Return the committed link data for projection after the outer transaction."""
+        with self.db.transaction() as conn:
+            if not self.runs.org.goals.allows(user_id, group_id, "execute"):
+                raise OctopError.localized(ErrorCode.FORBIDDEN)
+            goal = self.runs.org.goals.read(user_id, group_id)
+            if source_kind is not None and source_id is not None:
+                self._insert(user_id, group_id, source_kind, source_id, agent_id)
+            rows = conn.execute(
+                """UPDATE organization_message_links SET agent_id=? WHERE group_id=?
+                   RETURNING id, group_id, source_kind, source_id, agent_id, created_at""",
+                (agent_id, group_id),
+            ).fetchall()
+            row = max(
+                (
+                    r
+                    for r in rows
+                    if (source_kind is None or r["source_kind"] == source_kind)
+                    and (source_id is None or r["source_id"] == source_id)
+                ),
+                key=lambda r: r["id"],
+                default=None,
+            )
+            if row is None:
+                raise OctopError.localized(ErrorCode.NOT_FOUND)
+            return self._snapshot(user_id, goal, row)
 
     def list_for_source(
         self, user_id: int, source_kind: MessageSourceKind, source_id: str
@@ -92,13 +162,13 @@ class MessageLinks:
         for row in rows:
             try:
                 goal = self.runs.org.goals.read(user_id, row["group_id"])
-                items.append(self._message(user_id, goal, row))
+                items.append(self._message(user_id, self._snapshot(user_id, goal, row)))
             except OctopError as exc:
                 if exc.code != ErrorCode.FORBIDDEN:
                     raise
         return LinkedTaskMessageList(items=items)
 
-    def _message(self, user_id: int, goal: Goal, link: DbRow) -> LinkedTaskMessage:
+    def _snapshot(self, user_id: int, goal: Goal, link: DbRow) -> LinkedGoalSnapshot:
         with self.db.connect() as conn:
             # The checkpoint carries approval state separately from the run transcript.
             row = conn.execute(
@@ -112,6 +182,24 @@ class MessageLinks:
         if (snap.target_type, snap.target_id) != ("team_task", goal.group_id):
             raise OctopError.localized(ErrorCode.FORBIDDEN)
         view = RemoteSnapshot.model_validate(self.runs.view(user_id, snap))
+        return LinkedGoalSnapshot(goal, link, view)
+
+    def project_dispatch(
+        self, user_id: int, snapshot: LinkedGoalSnapshot, thread_id: str, *, reused: bool
+    ) -> LinkedTaskMessage:
+        message = self._message(user_id, snapshot, dispatch_thread_id=thread_id)
+        target = next(
+            (c for c in message.dispatched_agents if c.agent_id == message.agent_id), None
+        )
+        if target is None:
+            raise OctopError.localized(ErrorCode.FORBIDDEN)
+        target.reused_session = reused
+        return message
+
+    def _message(
+        self, user_id: int, snapshot: LinkedGoalSnapshot, *, dispatch_thread_id: str | None = None
+    ) -> LinkedTaskMessage:
+        goal, link, view = snapshot.goal, snapshot.link, snapshot.view
         actions = view.capabilities or []
         now = int(time.time())
         return LinkedTaskMessage(
@@ -143,4 +231,16 @@ class MessageLinks:
                 for ticket in view.pending
             ],
             created_at=link["created_at"],
+            strategy=goal.plan.strategy,
+            dispatched_agents=resolve_dispatched_agents(
+                self.services or self.db,
+                user_id,
+                goal,
+                link["agent_id"],
+                agent_registry=self.runtime.agent_registry if self.runtime else None,
+                ws_hub=self.runtime.gateway.ws_hub
+                if self.runtime and self.runtime.gateway
+                else None,
+                dispatch_thread_id=dispatch_thread_id,
+            ),
         )
