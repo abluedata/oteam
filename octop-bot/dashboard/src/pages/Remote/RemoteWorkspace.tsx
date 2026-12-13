@@ -121,7 +121,7 @@ export function RemoteWorkspace({
               <span>{t("remote.replay")}</span>
             </Link>
             <Link
-              to="/team-tasks?new=controlled"
+              to="/octop-bot?new=controlled"
               title={t("remote.newGoal")}
               aria-label={t("remote.newGoal")}
             >

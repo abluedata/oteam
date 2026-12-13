@@ -95,8 +95,8 @@ function renderHarness(props?: {
         <Routes>
           <Route path="/chat" element={<BridgeHarness {...props} />} />
           <Route
-            path="/team-tasks"
-            element={<div data-testid="octop-bot-route">团队任务页</div>}
+            path="/octop-bot"
+            element={<div data-testid="octop-bot-route">组织看板页</div>}
           />
           <Route
             path="/octop-bot/experiences"
@@ -201,7 +201,7 @@ describe("useChatTeamBridge", () => {
     expect(await screen.findByText("已选 2 段内容")).toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: /合并交给团队做任务/ }));
 
-    expect(await screen.findByText("把一件事交给 AI 团队")).toBeInTheDocument();
+    expect(await screen.findByRole("dialog")).toHaveTextContent("发布任务");
     const goalTextarea = screen
       .getByTestId("new-task-composer-box")
       .querySelector("textarea") as HTMLTextAreaElement;

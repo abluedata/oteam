@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useState } from "react";
+import { useNavigate } from "react-router-dom";
 import { Drawer } from "antd";
 import {
   aiTeamApi,
@@ -62,6 +63,8 @@ export function useWorkspaceDialogs({
   const [teamsModalOpen, setTeamsModalOpen] = useState(false);
   const [aiRolesModalOpen, setAiRolesModalOpen] = useState(false);
   const [newTaskOpen, setNewTaskOpen] = useState(false);
+  const [newTaskDefaultControlled, setNewTaskDefaultControlled] =
+    useState(false);
   const [newTaskPrefill, setNewTaskPrefill] = useState<NewTaskPrefill | null>(
     null,
   );
@@ -82,24 +85,29 @@ export function useWorkspaceDialogs({
     if (!aiRolesModalOpen && !newTaskOpen) return;
     void aiTeamApi
       .roles(activeTeamId)
-      .then(onRolesLoaded)
+      .then((roles) => {
+        if (Array.isArray(roles)) onRolesLoaded(roles);
+      })
       .catch(() => {
         // ignore
       });
   }, [aiRolesModalOpen, newTaskOpen, botsCount, activeTeamId, onRolesLoaded]);
 
-  const openBlankNewTask = useCallback(() => {
+  const openBlankNewTask = useCallback((controlled = false) => {
     setNewTaskPrefill(null);
+    setNewTaskDefaultControlled(controlled);
     setNewTaskOpen(true);
   }, []);
 
   const openProjectNewTask = (project_id: string) => {
     setNewTaskPrefill({ project_id });
+    setNewTaskDefaultControlled(false);
     setNewTaskOpen(true);
   };
 
   const openBoardNewTask = useCallback((prefillPrompt?: string) => {
     setNewTaskPrefill(prefillPrompt ? { goal: prefillPrompt } : null);
+    setNewTaskDefaultControlled(false);
     setNewTaskOpen(true);
   }, []);
 
@@ -199,6 +207,8 @@ export function useWorkspaceDialogs({
     setAiRolesModalOpen,
     newTaskOpen,
     setNewTaskOpen,
+    newTaskDefaultControlled,
+    setNewTaskDefaultControlled,
     newTaskPrefill,
     openBlankNewTask,
     openBoardNewTask,
@@ -270,6 +280,7 @@ export function WorkspaceModalsHost({
   onCreateManagedBot,
   onRefreshNativeWorkspace,
 }: WorkspaceModalsHostProps) {
+  const navigate = useNavigate();
   const {
     bundle,
     activeTeamId,
@@ -347,7 +358,10 @@ export function WorkspaceModalsHost({
 
       <NewTaskModal
         open={dialogs.newTaskOpen}
-        onClose={() => dialogs.setNewTaskOpen(false)}
+        onClose={() => {
+          dialogs.setNewTaskOpen(false);
+          dialogs.setNewTaskDefaultControlled(false);
+        }}
         currentUserId={currentUserId}
         users={users}
         availableRoles={bundle?.available_roles ?? EMPTY_LIST}
@@ -360,6 +374,15 @@ export function WorkspaceModalsHost({
           ),
         ]}
         prefill={dialogs.newTaskPrefill}
+        defaultControlled={dialogs.newTaskDefaultControlled}
+        onControlledCreated={({ target_id }) => {
+          if (dialogs.newTaskDefaultControlled) {
+            navigate(`/remote?target_id=${encodeURIComponent(target_id)}`);
+            return;
+          }
+          toast("已发布受控任务并同步到看板", "success");
+          void loadBundle();
+        }}
         onCreated={(res) => {
           tour.markTourStepDone(
             "create_task",

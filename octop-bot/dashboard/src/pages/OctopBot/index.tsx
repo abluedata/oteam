@@ -1168,7 +1168,7 @@ export default function OctopBotPage() {
     if (next === "exp") {
       navigate(BASE + "/experiences", { replace: true });
     } else {
-      navigate(taskDirectory ? "/team-tasks" : BASE, { replace: true });
+      navigate(BASE, { replace: true });
     }
   };
 

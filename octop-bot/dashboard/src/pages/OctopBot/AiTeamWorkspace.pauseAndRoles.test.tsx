@@ -73,9 +73,9 @@ describe("AiTeamWorkspace pause/resume, task AI role assignment & attachments", 
 
     const view1 = renderWorkspace({ activeNav: "tasks" });
     fireEvent.click(
-      (await screen.findAllByRole("button", { name: /新建任务/ }))[0],
+      (await screen.findAllByRole("button", { name: /发布任务/ }))[0],
     );
-    expect(await screen.findByText("把一件事交给 AI 团队")).toBeInTheDocument();
+    const dialog1 = await screen.findByRole("dialog");
 
     const composerBox = screen.getByTestId("new-task-composer-box");
     const mdFile = new File(
@@ -104,7 +104,7 @@ describe("AiTeamWorkspace pause/resume, task AI role assignment & attachments", 
     expect(await screen.findByText(/采购规范\.docx/)).toBeInTheDocument();
     expect(parseSpy).toHaveBeenCalledWith(docxFile);
 
-    fireEvent.click(screen.getByRole("button", { name: /交给 AI 团队/ }));
+    fireEvent.click(within(dialog1).getByRole("button", { name: /发布任务/ }));
 
     await waitFor(() =>
       expect(createTaskSpy).toHaveBeenCalledWith(
@@ -121,9 +121,9 @@ describe("AiTeamWorkspace pause/resume, task AI role assignment & attachments", 
     createTaskSpy.mockClear();
     renderWorkspace({ activeNav: "tasks" });
     fireEvent.click(
-      (await screen.findAllByRole("button", { name: /新建任务/ }))[0],
+      (await screen.findAllByRole("button", { name: /发布任务/ }))[0],
     );
-    expect(await screen.findByText("把一件事交给 AI 团队")).toBeInTheDocument();
+    const dialog2 = await screen.findByRole("dialog");
 
     const composerBox2 = screen.getByTestId("new-task-composer-box");
     const bigA = new File(["A".repeat(30000)], "part1.txt", {
@@ -137,7 +137,7 @@ describe("AiTeamWorkspace pause/resume, task AI role assignment & attachments", 
     });
 
     expect(await screen.findByText(/超出上限/)).toBeInTheDocument();
-    const submitBtn = screen.getByRole("button", { name: /交给 AI 团队/ });
+    const submitBtn = within(dialog2).getByRole("button", { name: /发布任务/ });
     expect(submitBtn).toBeDisabled();
     expect(createTaskSpy).not.toHaveBeenCalled();
   });

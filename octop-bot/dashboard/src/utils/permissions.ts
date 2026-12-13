@@ -110,6 +110,7 @@ export const PLUGIN_TAB_PERMISSIONS = {
 
 export const NAV_PERMISSIONS = {
   chat: PERM.chat,
+  sessions: PERM.octopBotGroups,
   workspaces: PERM.octopBotGroups,
   "octop-bot": PERM.octopBot,
   "team-tasks": PERM.octopBot,
@@ -344,11 +345,10 @@ export function pathPermissionKeys(rawPathname: string): PermissionKeys | null {
   if (pathname === "/workspaces" || pathname.startsWith("/workspaces/")) {
     return PERM.octopBotGroups;
   }
-  if (
-    pathname === "/chat" ||
-    pathname.startsWith("/chat/") ||
-    pathname === "/sessions"
-  ) {
+  if (pathname === "/sessions" || pathname.startsWith("/sessions/")) {
+    return PERM.octopBotGroups;
+  }
+  if (pathname === "/chat" || pathname.startsWith("/chat/")) {
     return PERM.chat;
   }
   if (pathname === "/octop-bot/settings") {

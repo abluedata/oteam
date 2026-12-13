@@ -152,7 +152,7 @@ describe("NewTaskModal code source selection UX", () => {
     );
 
     // Submit task
-    fireEvent.click(screen.getByRole("button", { name: "交给 AI 团队" }));
+    fireEvent.click(screen.getByRole("button", { name: "发布任务" }));
     await waitFor(() => {
       expect(createSpy).toHaveBeenCalledWith(
         expect.objectContaining({

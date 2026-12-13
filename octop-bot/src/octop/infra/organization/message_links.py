@@ -37,6 +37,7 @@ class LinkedTaskMessage(BaseModel):
     requirements_version: int
     decider_id: int
     revoked: bool
+    run_id: str
     pending: list[LinkedTaskPending]
     created_at: int
 
@@ -127,6 +128,7 @@ class MessageLinks:
             requirements_version=view.requirements_version,
             decider_id=goal.plan.decider,
             revoked=goal.revoked,
+            run_id=view.run_id,
             pending=[
                 LinkedTaskPending(
                     **ticket.model_dump(),

@@ -7,7 +7,6 @@ import {
   Plus,
   Search,
   Sparkles,
-  Target,
   Users,
   X,
 } from "lucide-react";
@@ -96,7 +95,6 @@ interface WorkspaceStageHeaderProps {
   onClickTour: () => void;
   permissions: WorkspacePermissions;
   demoMode?: boolean;
-  onNewGoal?: () => void;
   onOpenCreateRequirement: () => void;
   onOpenNewTask: () => void;
   onResetDemo: () => void;
@@ -123,7 +121,6 @@ export function WorkspaceStageHeader({
   onClickTour,
   permissions,
   demoMode,
-  onNewGoal,
   onOpenCreateRequirement,
   onOpenNewTask,
   onResetDemo,
@@ -140,7 +137,7 @@ export function WorkspaceStageHeader({
             type="button"
             className={styles.stageBtn}
             aria-label={
-              directoryLayout
+              showDirectoryButton
                 ? t("teamTaskDirectory.openDirectory", "打开任务目录")
                 : "打开导航菜单"
             }
@@ -262,20 +259,6 @@ export function WorkspaceStageHeader({
           </button>
         )}
 
-        {onNewGoal && (
-          <button
-            type="button"
-            className={styles.stageBtn}
-            onClick={onNewGoal}
-            aria-label={t("controlledGoal.new")}
-            title={t("controlledGoal.new")}
-          >
-            <Target size={14} />
-            <span className={styles.hideOnNarrow}>
-              {t("controlledGoal.new")}
-            </span>
-          </button>
-        )}
         {activeNav === "exp"
           ? canTeamExp && (
               <>
@@ -301,7 +284,7 @@ export function WorkspaceStageHeader({
                   icon={<Plus size={14} />}
                   onClick={onOpenNewTask}
                 >
-                  新建任务
+                  {t("controlledGoal.publishTask", "发布任务")}
                 </Button>
               </>
             )}

@@ -48,7 +48,6 @@ import {
   modelOptionLabel,
   modelOptionValue,
 } from "../../../utils/modelOptions";
-import { customProviderLogo, getProviderLogo } from "../../../assets/providers";
 import ContextWindowRing from "./ContextWindowRing";
 import SkillPickerPopover from "./SkillPickerPopover";
 import ExpertPickerPopover from "./ExpertPickerPopover";
@@ -74,6 +73,12 @@ import {
   mentionedExpertIds,
   mentionedSubagentSlugs,
 } from "../utils/expertMention";
+import {
+  capPickerPanelHeight,
+  PlusMenuCount,
+  resolveModelLogo,
+} from "./chatInputActionsHelpers";
+import { PublishTaskShortcutBtn } from "./PublishedTaskMessagesBar";
 import styles from "../index.module.less";
 
 /** Picker opened from the composer plus menu. */
@@ -90,45 +95,8 @@ type CompactPickerKey =
 
 type ToolbarPickerKey = Exclude<CompactPickerKey, "shortcut" | "upload">;
 
-function resolveModelLogo(model: {
-  provider_name: string;
-  provider_kind: string;
-}): string {
-  const name = model.provider_name;
-  const slug = name.toLowerCase().replace(/\s+/g, "-");
-  return (
-    getProviderLogo(name) ??
-    getProviderLogo(name.toLowerCase()) ??
-    getProviderLogo(slug) ??
-    getProviderLogo(model.provider_kind) ??
-    customProviderLogo
-  );
-}
-
 // These browser APIs never change at runtime — compute once.
 const _sttAvailable = isSttAvailable();
-const PICKER_PANEL_TARGET_HEIGHT = 400;
-const PICKER_PANEL_VIEWPORT_GUTTER = 16;
-
-function capPickerPanelHeight(menuHeight: number): number {
-  const available = window.innerHeight - PICKER_PANEL_VIEWPORT_GUTTER;
-  return Math.max(menuHeight, Math.min(PICKER_PANEL_TARGET_HEIGHT, available));
-}
-
-function PlusMenuCount({
-  count,
-  className,
-}: {
-  count: number;
-  className?: string;
-}) {
-  if (count <= 0) return null;
-  return (
-    <span className={cx(styles.mobileOverflowItemCount, className)}>
-      <span className={styles.mobileOverflowItemCountText}>{count}</span>
-    </span>
-  );
-}
 
 export type WorkspaceModelAction = {
   name: string;
@@ -207,6 +175,7 @@ interface ChatInputActionsRowProps {
   onFileSelect: () => void;
   onFolderSelect: () => void;
   onNewChat: () => void;
+  onPublishTask?: () => void;
   onPolish: () => void;
   onToggleVoice: () => void;
   onCancel: () => void;
@@ -273,6 +242,7 @@ export default function ChatInputActionsRow({
   onFileSelect,
   onFolderSelect,
   onNewChat,
+  onPublishTask,
   onPolish,
   onToggleVoice,
   onCancel,
@@ -1356,6 +1326,12 @@ export default function ChatInputActionsRow({
             <MessageSquarePlus size={16} strokeWidth={1.75} />
           </button>
         </Tooltip>
+        {onPublishTask && (
+          <PublishTaskShortcutBtn
+            compact={useCompactControls}
+            onClick={onPublishTask}
+          />
+        )}
         {!useCompactControls && (
           <Popover
             trigger="click"

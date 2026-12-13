@@ -118,7 +118,7 @@ it("guards both desktop pages, links goal creation and sends the pending revisio
   );
   expect(screen.getByRole("link", { name: "remote.newGoal" })).toHaveAttribute(
     "href",
-    "/team-tasks?new=controlled",
+    "/octop-bot?new=controlled",
   );
   expect(await screen.findByText("Read 4 files.")).toBeVisible();
   expect(screen.getByText("Check these changes")).toBeVisible();

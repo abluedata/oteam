@@ -264,6 +264,7 @@ def build_app(server: OctopServer) -> FastAPI:
         ollama_models,
         onnx_models,
         organization,
+        organization_messages,
         plugins,
         preferences,
         proactive_care,
@@ -288,6 +289,7 @@ def build_app(server: OctopServer) -> FastAPI:
         voice,
         workspace,
         workspace_git,
+        workspace_sessions,
         workspaces,
     )
     from octop.api.routers.decision import router as decision_router
@@ -313,6 +315,7 @@ def build_app(server: OctopServer) -> FastAPI:
             _RouterMount(invites.public_router, "/api/auth/invite", ["auth"]),
             _RouterMount(preferences.router, "/api", ["auth"]),
             _RouterMount(organization.router, "/api/organization", ["teams"]),
+            _RouterMount(organization_messages.router, "/api/organization", ["teams"]),
             _RouterMount(remote_access.router, "/api/remote", ["teams"]),
             _RouterMount(i18n.router, "/api", ["i18n"]),
             _RouterMount(health.router, "/api/health", ["health"]),
@@ -367,6 +370,7 @@ def build_app(server: OctopServer) -> FastAPI:
             _RouterMount(text_assist.router, "/api", ["text-assist"]),
             _RouterMount(workspace.router, "/api", ["workspace"]),
             _RouterMount(workspaces.router, "/api/workspaces", ["workspace"]),
+            _RouterMount(workspace_sessions.router, "/api/workspace-sessions", ["workspace"]),
             _RouterMount(workspace_git.router, "/api", ["git"]),
             _RouterMount(file_checkpoints.router, "/api", ["git"]),
             _RouterMount(agent_files.router, "/api", ["agent_files"]),

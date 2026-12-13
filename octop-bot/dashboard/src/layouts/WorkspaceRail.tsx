@@ -87,7 +87,7 @@ export default function WorkspaceRail({
               data-tour-target={
                 item.key === "chat"
                   ? "nav-chat"
-                  : item.key === "team-tasks"
+                  : item.key === "octop-bot"
                   ? "nav-tasks"
                   : item.key === "octop-bot-exp"
                   ? "nav-exp"

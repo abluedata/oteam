@@ -6,7 +6,6 @@ import {
   useMemo,
   forwardRef,
   useImperativeHandle,
-  type ReactNode,
 } from "react";
 import { useTranslation } from "react-i18next";
 import { useEmbeddedChat } from "../ChatRouteContext";
@@ -23,17 +22,11 @@ import { useSlashCommands } from "../../../hooks/useSlashCommands";
 import SlashCommandMenu from "./SlashCommandMenu";
 import { textAssistApi } from "../../../api/modules/textAssist";
 import type { ChatAttachment } from "../hooks/useChat";
-import type { AcpSessionMode } from "../../../api/modules/acp";
-import type { ResolvedModel } from "../../../api/types";
-import type { KnowledgeBase } from "../../../api/modules/knowledgeBases";
-import type { SkillSpec } from "../../Agent/Skills/useSkills";
 import type { ChatAgentOption } from "./ExpertAgentAvatar";
 import type { AgentSubagentSummary } from "../../../api/modules/subagents";
 import MentionPickerMenu from "./MentionPickerMenu";
 import ChatInputPreviewBar from "./ChatInputPreviewBar";
-import ChatInputActionsRow, {
-  type WorkspaceModelAction,
-} from "./ChatInputActionsRow";
+import ChatInputActionsRow from "./ChatInputActionsRow";
 import ChatQueuedMessages from "./ChatQueuedMessages";
 import { useVoiceInput } from "../../../hooks/useVoiceInput";
 import { useChatAttachments } from "../hooks/useChatAttachments";
@@ -61,104 +54,10 @@ import {
   buildComposerContext,
   resolveTurnModelRef,
 } from "../utils/chatMessages";
-import type {
-  EnqueueChatItemInput,
-  QueuedChatItem,
-} from "../hooks/useChatMessageQueue";
-import type { HitlSessionPolicy } from "../utils/hitlSessionPolicy";
+import type { ChatInputHandle, ChatInputProps } from "./chatInputTypes";
 import styles from "../index.module.less";
 
-/** Imperative handle exposed via ref for programmatic text injection. */
-export interface ChatInputHandle {
-  insertQuote: (quote: string) => void;
-  setPrefillText: (text: string) => void;
-  setPrefillComposer: (text: string, attachments?: ChatAttachment[]) => void;
-  focusComposer: () => void;
-}
-
-interface ChatInputProps {
-  botName?: string;
-  workspaceModel?: WorkspaceModelAction;
-  onSideChat?: (question: string) => void;
-  onSend: (text: string, attachments?: ChatAttachment[]) => void;
-  /** Queue a message while the current turn is still streaming. */
-  onQueue?: (item: EnqueueChatItemInput) => "ok" | "empty" | "full";
-  queuedItems?: QueuedChatItem[];
-  onRemoveQueued?: (id: string) => void;
-  onReclaimQueued?: (id: string) => QueuedChatItem | null;
-  /** Commit a local queued draft as a mid-turn steer (chip-row ↑ Steer). */
-  onSteerQueued?: (id: string) => void;
-  onCancel: () => void;
-  onNewChat: () => void;
-  onUserInput?: () => void;
-  browserRecording?: boolean;
-  browserReplayBusy?: boolean;
-  browserLastRecordingId?: string | null;
-  onStartBrowserRecording?: () => void;
-  onStopBrowserRecording?: () => void;
-  onReplayBrowserRecording?: () => void;
-  isStreaming: boolean;
-  /**
-   * Team members are still producing. Queue the next message instead of
-   * starting another host turn on top of them.
-   */
-  holdSend?: boolean;
-  /** Team room: the host turn itself can still be interrupted while it is the only speaker. */
-  isTeam?: boolean;
-  disabled?: boolean;
-  /** Pre-fill the input with this text on mount (e.g. navigated from another page). */
-  initialText?: string;
-  /** Called when the composer is cleared after a successful send/queue. */
-  onComposerCleared?: () => void;
-  availableModels?: ResolvedModel[];
-  selectedModel?: string | null;
-  onModelChange?: (model: string | null) => void;
-  reasoningMode?: "auto" | "enabled" | "disabled";
-  reasoningEffort?: string | null;
-  onReasoningChange?: (
-    mode: "auto" | "enabled" | "disabled",
-    effort: string | null,
-  ) => void;
-  conversationMode?: "ask" | "plan" | "craft";
-  onConversationModeChange?: (mode: "ask" | "plan" | "craft") => void;
-  sessionModes?: AcpSessionMode[];
-  sessionMode?: string;
-  onSessionModeChange?: (modeId: string) => void;
-  hitlPolicy?: HitlSessionPolicy;
-  onHitlPolicyChange?: (policy: HitlSessionPolicy) => void;
-  /** Shared conversation: model, reasoning, mode, and approval stay with the owner. */
-  lockThreadSettings?: boolean;
-  availableConnectors?: {
-    mcp_server_name: string;
-    label: string;
-    kind: string;
-  }[];
-  selectedConnectors?: string[];
-  onConnectorsChange?: (names: string[]) => void;
-  availableKnowledgeBases?: KnowledgeBase[];
-  selectedKnowledgeBaseIds?: string[];
-  onKnowledgeBaseIdsChange?: (ids: string[]) => void;
-  availableSkills?: SkillSpec[];
-  availableAgents?: ChatAgentOption[];
-  /**
-   * Subset of experts the user can currently pick — only running ones
-   * (stopped / failed experts would dispatch into an unloaded harness and
-   * silently fail). Pass the same list as ``availableAgents`` if every
-   * expert is guaranteed to be running.
-   */
-  availableExperts?: ChatAgentOption[];
-  availableSubagents?: AgentSubagentSummary[];
-  agentId?: string | null;
-  threadId?: string | null;
-  defaultModel?: string | null;
-  contextUsedTokens?: number | null;
-  contextMaxTokens?: number;
-  decisionSaved?: number;
-  /** Managed experts hide model, connectors, knowledge, and expert pickers. */
-  managed?: boolean;
-  /** Quiet controls sitting on the top edge of the composer. */
-  leading?: ReactNode;
-}
+export type { ChatInputHandle, ChatInputProps };
 
 const ChatInput = forwardRef<ChatInputHandle, ChatInputProps>(
   function ChatInput(
@@ -187,6 +86,7 @@ const ChatInput = forwardRef<ChatInputHandle, ChatInputProps>(
       initialText = "",
       onComposerCleared,
       onSideChat,
+      onPublishTask,
       availableModels,
       selectedModel,
       onModelChange,
@@ -907,10 +807,7 @@ const ChatInput = forwardRef<ChatInputHandle, ChatInputProps>(
         id="octop-chat-file-drop"
         data-file-drop-target=""
         data-octop-chat-drop="1"
-        className={cx(
-          styles.chatInput,
-          showDrop && styles.dropActive,
-        )}
+        className={cx(styles.chatInput, showDrop && styles.dropActive)}
         onDragEnter={handleDragEnter}
         onDragLeave={handleDragLeave}
         onDragOver={handleDragOver}
@@ -919,10 +816,7 @@ const ChatInput = forwardRef<ChatInputHandle, ChatInputProps>(
         {leading ? (
           <div className={styles.composerLeading}>{leading}</div>
         ) : null}
-        <div
-          data-tour-target="chat-composer"
-          className={styles.inputWrapper}
-        >
+        <div data-tour-target="chat-composer" className={styles.inputWrapper}>
           {showDrop && (
             <div className={styles.dropOverlay} data-testid="chat-drop-overlay">
               {t("upload.dropHint", "Drop files or a folder to upload")}
@@ -951,10 +845,7 @@ const ChatInput = forwardRef<ChatInputHandle, ChatInputProps>(
             onModelChange={onModelChange}
           />
 
-          <div
-            className={styles.inputRow}
-            style={{ position: "relative" }}
-          >
+          <div className={styles.inputRow} style={{ position: "relative" }}>
             <textarea
               ref={textareaRef}
               className={styles.textarea}
@@ -1124,6 +1015,9 @@ const ChatInput = forwardRef<ChatInputHandle, ChatInputProps>(
             onFileSelect={handleFileSelect}
             onFolderSelect={handleFolderSelect}
             onNewChat={onNewChat}
+            onPublishTask={
+              onPublishTask ? () => onPublishTask(text) : undefined
+            }
             onReference={
               chatHost
                 ? () =>

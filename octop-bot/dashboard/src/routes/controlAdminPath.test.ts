@@ -81,7 +81,10 @@ describe("pathPermissionKeys", () => {
       ...PERM.chat,
     ]);
     expect(pathPermissionKeys("/chat/groups/g-free-1")).toEqual([...PERM.chat]);
-    expect(pathPermissionKeys("/sessions")).toEqual([...PERM.chat]);
+    expect(pathPermissionKeys("/sessions")).toEqual([...PERM.octopBotGroups]);
+    expect(pathPermissionKeys("/sessions/agent-1")).toEqual([
+      ...PERM.octopBotGroups,
+    ]);
     expect(pathPermissionKeys("/octop-bot")).toEqual([...PERM.octopBot]);
     expect(pathPermissionKeys("/octop-bot/groups/g1")).toEqual([
       ...PERM.octopBotGroups,

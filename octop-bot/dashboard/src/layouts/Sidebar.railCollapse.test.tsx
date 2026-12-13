@@ -154,14 +154,14 @@ describe("会话工作区入口", () => {
     localStorage.setItem("octop:chat-sidebar:open", "false");
   });
 
-  it("小屏收起标签后仍可分别进入会话、团队任务和看板", () => {
+  it("小屏收起标签后仍可分别进入消息、会话和看板", () => {
     const { container } = renderSidebar({ collapsed: true, isMobile: true });
     const rail = container.querySelector("[data-oteam-navigation]")!;
     expect(rail.querySelector('[data-nav-key="chat"]')).toHaveAttribute(
       "aria-current",
       "page",
     );
-    expect(rail.querySelector('[data-nav-key="team-tasks"]')).toBeVisible();
+    expect(rail.querySelector('[data-nav-key="sessions"]')).toBeVisible();
     expect(rail.querySelector('[data-nav-key="octop-bot"]')).toBeVisible();
     expect(rail.querySelector("[data-workspace-more-trigger]")).toBeVisible();
   });
@@ -237,7 +237,7 @@ describe("组织协作导航平铺项", () => {
     localStorage.removeItem(LAYOUT_MODE_KEY);
   });
 
-  it("提供独立会话、团队任务和看板按钮，通过更多进入团队要求", async () => {
+  it("提供独立消息、会话、工作区和看板按钮，通过更多进入团队要求", async () => {
     render(
       <CurrentUserProvider user={defaultUser} setUser={() => undefined}>
         <LayoutModeProvider>
@@ -264,13 +264,19 @@ describe("组织协作导航平铺项", () => {
       screen.queryByRole("button", { name: "nav.octopBotMyAi" }),
     ).not.toBeInTheDocument();
     expect(
+      screen.queryByRole("button", { name: "nav.teamTasks" }),
+    ).not.toBeInTheDocument();
+    expect(
       screen.getByRole("button", { name: "nav.chat" }),
     ).toBeInTheDocument();
     expect(
-      screen.getByRole("button", { name: "nav.octopBotBoard" }),
+      screen.getByRole("button", { name: "nav.sessions" }),
     ).toBeInTheDocument();
     expect(
-      screen.getByRole("button", { name: "nav.teamTasks" }),
+      screen.getByRole("button", { name: "nav.workspaces" }),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByRole("button", { name: "nav.octopBotBoard" }),
     ).toBeInTheDocument();
     await userEvent
       .setup()

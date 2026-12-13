@@ -1,8 +1,6 @@
-import { useCallback, useMemo } from "react";
+import { useCallback, useEffect, useMemo } from "react";
 import { useSearchParams } from "react-router-dom";
 import { ControlledGoalDetail } from "./workspace/ControlledGoalDetail";
-import { NewGoalModal } from "./workspace/NewGoalModal";
-import { useTranslation } from "react-i18next";
 import { useListPanelCollapsed } from "../../hooks/useListPanelCollapsed";
 import { TeamTaskDirectory } from "./workspace/TeamTaskDirectory";
 import { MotionConfig } from "motion/react";
@@ -66,10 +64,10 @@ export default function AiTeamWorkspace({
 }: AiTeamWorkspaceProps) {
   const authUser = useCurrentUser();
   const mobile = useIsMobile();
-  const { t } = useTranslation();
-  const directoryLayout = taskDirectory && activeNav === "tasks";
+  const directoryAvailable = activeNav === "tasks";
   const directoryCollapse = useListPanelCollapsed(
     "oteam.teamTasks.directory.collapsed",
+    { defaultCollapsed: !taskDirectory },
   );
   const permissions = useMemo(
     () => deriveWorkspacePermissions(authUser),
@@ -79,20 +77,13 @@ export default function AiTeamWorkspace({
   const [params, setParams] = useSearchParams();
   const canCreateGoal = activeNav === "tasks" && permissions.canTeamTasks;
   const creatingGoal = canCreateGoal && params.get("new") === "controlled";
-  const toggleGoal = (open: boolean) => {
-    const next = new URLSearchParams(params);
-    if (open) next.set("new", "controlled");
-    else next.delete("new");
-    setParams(next, { replace: !open });
-  };
-  const openGoal = canCreateGoal ? () => toggleGoal(true) : undefined;
 
   const overview = useWorkspaceOverviewState({
     authUserId: authUser?.id ?? null,
     activeNav,
     urlGroupId,
-    selectFirstTask: directoryLayout && !mobile,
-    refreshDirectory: directoryLayout && !creatingGoal,
+    selectFirstTask: taskDirectory && !mobile && !creatingGoal,
+    refreshDirectory: taskDirectory && !creatingGoal,
     onChangeNav,
     onSelectTaskUrl,
     onSyncSearchItems,
@@ -312,6 +303,15 @@ export default function AiTeamWorkspace({
   });
 
   const effectiveTeamId = activeTeamId ?? bundle?.active_team_id ?? null;
+
+  useEffect(() => {
+    if (!creatingGoal) return;
+    openBlankNewTask(true);
+    const next = new URLSearchParams(params);
+    next.delete("new");
+    setParams(next, { replace: true });
+  }, [creatingGoal, openBlankNewTask, params, setParams]);
+
   const showDetailPanels =
     activeNav === "tasks" &&
     taskSubView === "detail" &&
@@ -319,10 +319,8 @@ export default function AiTeamWorkspace({
     !taskCtx.switchingTask;
 
   const showDirectory =
-    directoryLayout &&
-    (mobile
-      ? !urlGroupId || dialogs.mobileSidebarOpen
-      : !directoryCollapse.collapsed);
+    directoryAvailable &&
+    (mobile ? dialogs.mobileSidebarOpen : !directoryCollapse.collapsed);
 
   return (
     <MotionConfig reducedMotion="user">
@@ -339,7 +337,7 @@ export default function AiTeamWorkspace({
           onDismiss={overview.dismissToast}
         />
 
-        {directoryLayout && (
+        {directoryAvailable && (
           <TeamTaskDirectory
             visible={showDirectory}
             loading={loading}
@@ -349,7 +347,6 @@ export default function AiTeamWorkspace({
             showArchived={overview.showArchived}
             onShowArchived={overview.toggleShowArchived}
             onSelect={selectTask}
-            onNewGoal={openGoal}
             onNew={
               permissions.canTeamTasks
                 ? (project) =>
@@ -358,18 +355,12 @@ export default function AiTeamWorkspace({
                       : openBlankNewTask()
                 : undefined
             }
-            onCollapse={
-              mobile
-                ? urlGroupId
-                  ? closeMobileSidebar
-                  : undefined
-                : directoryCollapse.toggle
-            }
+            onCollapse={mobile ? closeMobileSidebar : directoryCollapse.toggle}
           />
         )}
         <WorkspaceStageHeader
-          directoryLayout={directoryLayout}
-          showDirectoryButton={directoryLayout && !showDirectory}
+          directoryLayout={false}
+          showDirectoryButton={directoryAvailable && !showDirectory}
           mobile={mobile}
           activeNav={activeNav}
           taskSubView={taskSubView}
@@ -380,7 +371,7 @@ export default function AiTeamWorkspace({
           onChangeSearchQuery={overview.setSearchQuery}
           onOpenSearch={onOpenSearch}
           onOpenMobileSidebar={() =>
-            directoryLayout && !mobile
+            directoryAvailable && !mobile
               ? directoryCollapse.toggle()
               : dialogs.setMobileSidebarOpen(true)
           }
@@ -392,15 +383,14 @@ export default function AiTeamWorkspace({
           onClickTour={tour.handleTopBarTourClick}
           permissions={permissions}
           demoMode={bundle?.demo_mode}
-          onNewGoal={showDirectory ? undefined : openGoal}
           onOpenCreateRequirement={dialogs.openCreateRequirement}
-          onOpenNewTask={openBlankNewTask}
+          onOpenNewTask={() => openBlankNewTask()}
           onResetDemo={collabRules.handleResetDemo}
         />
 
         <div ref={layout.appWindowRef} className={layout.windowClass}>
           <WorkspaceMobileNavDrawer
-            mobile={mobile && !directoryLayout}
+            mobile={false}
             open={dialogs.mobileSidebarOpen}
             onClose={closeMobileSidebar}
             currentUserId={taskCtx.currentUserId}
@@ -415,53 +405,40 @@ export default function AiTeamWorkspace({
             activeRuleCount={counts.activeRuleCount}
             permissions={permissions}
             onOpenChat={onOpenChat}
-            onOpenNewTask={openBlankNewTask}
+            onOpenNewTask={() => openBlankNewTask()}
             onSelectTasksNav={overview.openTasksBoardNav}
             onSelectExpNav={() => onChangeNav("exp")}
             onSelectTask={selectTask}
           />
 
-          {directoryLayout && taskSubView === "board" && (
-            <div className={styles.directoryEmpty} role="status">
-              {loading
-                ? t("teamTaskDirectory.loading", "加载任务中…")
-                : tasks.some(
-                    (task) => !task.archived_at && task.group_kind !== "chat",
-                  )
-                ? t("teamTaskDirectory.selectTask", "从目录选择任务")
-                : t("teamTaskDirectory.empty", "暂无团队任务")}
-            </div>
+          {activeNav === "tasks" && taskSubView === "board" && (
+            <TaskBoardView
+              currentUser={bundle?.current_user ?? null}
+              users={users}
+              tasks={tasks}
+              activeGroup={taskCtx.activeGroup}
+              humanRequests={humanRequests}
+              pendingCollaborations={pendingCollaborations}
+              requirements={projectRequirements}
+              experiences={teamExperiences}
+              boardStatusFilter={overview.boardStatusFilter}
+              canManageLlm={permissions.canManageLlm}
+              showArchived={overview.showArchived}
+              searchQuery={overview.searchQuery}
+              onToggleShowArchived={overview.toggleShowArchived}
+              onChangeFilter={overview.setBoardStatusFilter}
+              onSelectTask={selectTask}
+              onQuickConfirmCollaborator={
+                collabRules.handleQuickConfirmCollaborator
+              }
+              onReplyHumanRequest={collabRules.handleReplyHumanRequest}
+              canSaveAsRule={permissions.canTeamExp}
+              onJumpToRules={
+                permissions.canTeamExp ? () => onChangeNav("exp") : undefined
+              }
+              onOpenNewTask={dialogs.openBoardNewTask}
+            />
           )}
-          {!directoryLayout &&
-            activeNav === "tasks" &&
-            taskSubView === "board" && (
-              <TaskBoardView
-                currentUser={bundle?.current_user ?? null}
-                users={users}
-                tasks={tasks}
-                activeGroup={taskCtx.activeGroup}
-                humanRequests={humanRequests}
-                pendingCollaborations={pendingCollaborations}
-                requirements={projectRequirements}
-                experiences={teamExperiences}
-                boardStatusFilter={overview.boardStatusFilter}
-                canManageLlm={permissions.canManageLlm}
-                showArchived={overview.showArchived}
-                searchQuery={overview.searchQuery}
-                onToggleShowArchived={overview.toggleShowArchived}
-                onChangeFilter={overview.setBoardStatusFilter}
-                onSelectTask={selectTask}
-                onQuickConfirmCollaborator={
-                  collabRules.handleQuickConfirmCollaborator
-                }
-                onReplyHumanRequest={collabRules.handleReplyHumanRequest}
-                canSaveAsRule={permissions.canTeamExp}
-                onJumpToRules={
-                  permissions.canTeamExp ? () => onChangeNav("exp") : undefined
-                }
-                onOpenNewTask={dialogs.openBoardNewTask}
-              />
-            )}
 
           {activeNav === "tasks" && taskSubView === "detail" && (
             <WorkspaceDetailFallbackPane
@@ -517,13 +494,6 @@ export default function AiTeamWorkspace({
           )}
         </div>
 
-        {creatingGoal && bundle && (
-          <NewGoalModal
-            key={JSON.stringify([taskCtx.currentUserId, bundle.active_team_id])}
-            overview={bundle}
-            onClose={() => toggleGoal(false)}
-          />
-        )}
         <WorkspaceModalsHost
           activeNav={activeNav}
           dialogs={dialogs}

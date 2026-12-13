@@ -443,6 +443,7 @@ export interface AiTeamTaskEvent {
   node_key?: string;
   pipeline_stage?: string;
   version?: number;
+  current_version?: number;
   slot?: string;
   agent_id?: string;
   role_name?: string;

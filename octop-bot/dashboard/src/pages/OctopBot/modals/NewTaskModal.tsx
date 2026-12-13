@@ -1,6 +1,6 @@
-import { useEffect, useId, useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { AutoComplete, Input, Modal, Select, Space } from "antd";
+import { Modal, Space } from "antd";
 import {
   aiTeamApi,
   type AiTeamAvailableRole,
@@ -9,8 +9,7 @@ import {
   type AiTeamUser,
 } from "../../../api/modules/octopBot";
 import type { CodeSourceSelection } from "../aiTeam/CodeSourcePicker";
-import { extractTaskTitle, STARTER_EXAMPLES } from "../aiTeamUtils";
-import styles from "../AiTeamWorkspace.module.less";
+import { extractTaskTitle } from "../aiTeamUtils";
 import {
   clearNewTaskDraft,
   formatCombinedAttachmentText,
@@ -29,9 +28,16 @@ import {
   type ToastFn,
 } from "./modalHelpers";
 import { NewTaskComposerSection } from "./NewTaskComposerSection";
+import { NewTaskMetaFields } from "./NewTaskMetaFields";
 import { useExecutionEngineCatalog } from "./RoleEngineFields";
 import { buildTaskRoleEnginesMap } from "./roleEngineHelpers";
 import { NewTaskAdvancedRolesSection } from "./TaskRolesAssignmentSection";
+import {
+  ControlledExecutionFields,
+  createDefaultControlledOptions,
+  submitControlledGoalFromModal,
+  type ControlledDraftOptions,
+} from "./ControlledExecutionFields";
 
 const EMPTY_NEW_TASK_DRAFT: NewTaskDraft = {
   promptText: "",
@@ -62,6 +68,11 @@ export interface NewTaskModalProps {
   activeTeamId?: string | null;
   projects?: string[];
   prefill?: NewTaskModalPrefill | null;
+  defaultControlled?: boolean;
+  onControlledCreated?: (result: {
+    target_id: string;
+    goal: string;
+  }) => void | Promise<void>;
   onCreated: (bundle: Awaited<ReturnType<typeof aiTeamApi.createTask>>) => void;
   toast: ToastFn;
 }
@@ -77,6 +88,8 @@ export function NewTaskModal({
   activeTeamId,
   projects = [],
   prefill,
+  defaultControlled = false,
+  onControlledCreated,
   onCreated,
   toast,
 }: NewTaskModalProps) {
@@ -84,7 +97,6 @@ export function NewTaskModal({
   const [promptText, setPromptText] = useState("");
   const [customTitle, setCustomTitle] = useState("");
   const [projectId, setProjectId] = useState("");
-  const projectInputId = useId();
   const [attachFiles, setAttachFiles] = useState<TaskUploadedDoc[]>([]);
   const [uploadingCount, setUploadingCount] = useState(0);
   const [approverId, setApproverId] = useState<number>(currentUserId || 0);
@@ -102,6 +114,12 @@ export function NewTaskModal({
   const [codeHintDismissed, setCodeHintDismissed] = useState(false);
   const [codePickerOpenSignal, setCodePickerOpenSignal] = useState(0);
   const [advancedOpen, setAdvancedOpen] = useState(false);
+  const [controlledMode, setControlledMode] = useState(defaultControlled);
+  const [controlledOpts, setControlledOpts] = useState<ControlledDraftOptions>(
+    () => createDefaultControlledOptions(Boolean(activeTeamId)),
+  );
+  const controlledCmdRef = useRef<{ body: string; id: string }>();
+  const visibilityCustomizedRef = useRef(false);
   const [submitting, setSubmitting] = useState(false);
   const draftEpochRef = useRef(0);
   const wasOpenRef = useRef(false);
@@ -218,7 +236,21 @@ export function NewTaskModal({
     setApproverId(latestUserId || latestUsers[0]?.id || 0);
     setSelectedRoleIds(resolveDefaultNewTaskRoleIds(latestRoles));
     setTaskRoleEngines({});
-  }, [open, prefill]);
+    setControlledMode(Boolean(defaultControlled));
+    setControlledOpts(createDefaultControlledOptions(Boolean(latestTeamId)));
+    visibilityCustomizedRef.current = false;
+    controlledCmdRef.current = undefined;
+  }, [open, prefill, defaultControlled]);
+
+  useEffect(() => {
+    if (!open || visibilityCustomizedRef.current) return;
+    setControlledOpts((prev) => {
+      const nextVis = activeTeamId ? "workspace" : "private";
+      return prev.visibility === nextVis
+        ? prev
+        : { ...prev, visibility: nextVis };
+    });
+  }, [open, activeTeamId]);
 
   useEffect(() => {
     if (!open || !dirtyDraftRef.current) return;
@@ -227,18 +259,16 @@ export function NewTaskModal({
 
   useEffect(() => {
     if (!open) return;
-    setApproverId((prev) => {
-      if (prev && (users.length === 0 || users.some((u) => u.id === prev))) {
-        return prev;
-      }
-      return currentUserId || users[0]?.id || 0;
-    });
+    setApproverId((prev) =>
+      prev && (users.length === 0 || users.some((u) => u.id === prev))
+        ? prev
+        : currentUserId || users[0]?.id || 0,
+    );
   }, [open, currentUserId, users]);
 
   useEffect(() => {
-    if (!open || rolesCustomizedRef.current || availableRoles.length === 0) {
+    if (!open || rolesCustomizedRef.current || availableRoles.length === 0)
       return;
-    }
     setSelectedRoleIds(resolveDefaultNewTaskRoleIds(availableRoles));
   }, [open, availableRoles]);
 
@@ -362,8 +392,41 @@ export function NewTaskModal({
     );
     const title =
       customTitle.trim() || extractTaskTitle(raw, attachFiles[0]?.name);
+    const resetLocalDraft = () => {
+      clearNewTaskDraft(currentUserId, activeTeamId);
+      clearNewTaskDraft(
+        openedScopeRef.current.userId,
+        openedScopeRef.current.teamId,
+      );
+      draftStateRef.current = EMPTY_NEW_TASK_DRAFT;
+      dirtyDraftRef.current = false;
+      setPromptText("");
+      setCustomTitle("");
+      setAttachFiles([]);
+      setCodeSelection(null);
+    };
     setSubmitting(true);
     try {
+      if (controlledMode) {
+        const res = await submitControlledGoalFromModal({
+          goalText: raw,
+          projectId,
+          materials: combinedAttachmentText,
+          teamId: activeTeamId || null,
+          deciderId: approverId || currentUserId || users[0]?.id || 0,
+          ownerId: currentUserId || users[0]?.id || 0,
+          options: controlledOpts,
+          commandRef: controlledCmdRef,
+          requiredMsg: t("controlledGoal.required"),
+          failedMsg: t("controlledGoal.failed"),
+        });
+        resetLocalDraft();
+        await (onControlledCreated
+          ? onControlledCreated({ target_id: res.target_id, goal: raw })
+          : toast(`已发布受控任务「${title}」`, "success"));
+        onClose();
+        return;
+      }
       const roleEngines = buildTaskRoleEnginesMap(
         selectedRoleIds,
         taskRoleEngines,
@@ -384,22 +447,15 @@ export function NewTaskModal({
         code_branch: codeSelection?.branch || undefined,
         code_subdirectory: codeSelection?.subdirectory || undefined,
       });
-      clearNewTaskDraft(currentUserId, activeTeamId);
-      clearNewTaskDraft(
-        openedScopeRef.current.userId,
-        openedScopeRef.current.teamId,
-      );
-      draftStateRef.current = EMPTY_NEW_TASK_DRAFT;
-      dirtyDraftRef.current = false;
-      setPromptText("");
-      setCustomTitle("");
-      setAttachFiles([]);
-      setCodeSelection(null);
+      resetLocalDraft();
       toast(`已交给 AI 团队处理「${title}」`, "success");
       onCreated(res);
       onClose();
     } catch (err) {
-      toast(err instanceof Error ? err.message : "创建任务失败", "error");
+      const fallback = controlledMode
+        ? t("controlledGoal.failed")
+        : "创建任务失败";
+      toast(err instanceof Error ? err.message : fallback, "error");
     } finally {
       setSubmitting(false);
     }
@@ -415,8 +471,8 @@ export function NewTaskModal({
       onOk={() => void handleSubmit()}
       okButtonProps={{ disabled: uploadingFiles || overCharLimit }}
       confirmLoading={submitting}
-      title="把一件事交给 AI 团队"
-      okText="交给 AI 团队"
+      title={t("controlledGoal.publishTask", "发布任务")}
+      okText={t("controlledGoal.publishTask", "发布任务")}
       width={620}
     >
       <Space direction="vertical" style={{ width: "100%" }} size={12}>
@@ -448,91 +504,51 @@ export function NewTaskModal({
           toast={toast}
         />
 
-        <div>
-          <label htmlFor={projectInputId}>
-            {t("teamTaskDirectory.workspaces", "工作区")}
-          </label>
-          <AutoComplete
-            id={projectInputId}
-            style={{ width: "100%" }}
-            value={projectId}
-            options={projects.map((value) => ({ value }))}
-            filterOption={(input, option) =>
-              Boolean(
-                option?.value
-                  .toLocaleLowerCase()
-                  .includes(input.toLocaleLowerCase()),
-              )
-            }
-            onChange={(value) => {
-              setProjectId(value);
-              commitDraft({ ...draftStateRef.current, projectId: value });
-            }}
-            placeholder={t("teamTaskDirectory.defaultWorkspace", "默认工作区")}
-          >
-            <Input maxLength={120} />
-          </AutoComplete>
-        </div>
-
-        {users.length > 0 && (
-          <div
-            style={{
-              display: "flex",
-              alignItems: "center",
-              justifyContent: "flex-end",
-            }}
-          >
-            <Select
-              size="small"
-              style={{ minWidth: 260 }}
-              value={approverId || users[0]?.id}
-              onChange={(val) => setApproverId(val)}
-              options={users.map((u) => {
-                const uname = u.display_name || u.username;
-                const isMe = u.id === currentUserId;
-                return {
-                  value: u.id,
-                  label: `最终确认：${uname}（${
-                    isMe ? "同事确认后我来通过" : "指定由他最终确认"
-                  }）`,
-                };
-              })}
-            />
-          </div>
-        )}
-
-        <div style={{ display: "flex", flexDirection: "column", gap: 6 }}>
-          <div style={{ fontSize: 12, color: "var(--fn-text-tertiary)" }}>
-            点一个示例可快速填入：
-          </div>
-          <div style={{ display: "flex", flexWrap: "wrap", gap: 6 }}>
-            {STARTER_EXAMPLES.map((ex) => (
-              <button
-                key={ex.id}
-                type="button"
-                className={styles.miniBtn}
-                onClick={() => updatePromptText(ex.prompt)}
-              >
-                {ex.title}
-              </button>
-            ))}
-          </div>
-        </div>
-
-        <NewTaskAdvancedRolesSection
-          advancedOpen={advancedOpen}
-          onToggleAdvanced={() => setAdvancedOpen((v) => !v)}
-          customTitle={customTitle}
-          onCustomTitleChange={updateCustomTitle}
-          availableRoles={availableRoles}
-          selectedRoleIds={selectedRoleIds}
-          roleMap={roleMap}
-          taskRoleEngines={taskRoleEngines}
-          catalog={engineCatalog}
-          onToggleRole={toggleRole}
-          onMoveRole={moveRole}
-          onChangeRoleEngine={changeTaskRoleEngine}
+        <NewTaskMetaFields
+          projectId={projectId}
+          projects={projects}
+          onProjectChange={(value) => {
+            setProjectId(value);
+            commitDraft({ ...draftStateRef.current, projectId: value });
+          }}
+          users={users}
+          currentUserId={currentUserId}
+          approverId={approverId}
+          onApproverChange={setApproverId}
+          onPickExample={updatePromptText}
         />
+
+        <ControlledExecutionFields
+          enabled={controlledMode}
+          onToggle={setControlledMode}
+          options={controlledOpts}
+          onChange={(patch) => {
+            if (patch.visibility !== undefined) {
+              visibilityCustomizedRef.current = true;
+            }
+            setControlledOpts((prev) => ({ ...prev, ...patch }));
+          }}
+          hasTeam={Boolean(activeTeamId)}
+          availableRoles={availableRoles}
+          codeSources={codeSources}
+        />
+
+        {!controlledMode && (
+          <NewTaskAdvancedRolesSection
+            advancedOpen={advancedOpen}
+            onToggleAdvanced={() => setAdvancedOpen((v) => !v)}
+            customTitle={customTitle}
+            onCustomTitleChange={updateCustomTitle}
+            availableRoles={availableRoles}
+            selectedRoleIds={selectedRoleIds}
+            roleMap={roleMap}
+            taskRoleEngines={taskRoleEngines}
+            catalog={engineCatalog}
+            onToggleRole={toggleRole}
+            onMoveRole={moveRole}
+            onChangeRoleEngine={changeTaskRoleEngine}
+          />
+        )}
       </Space>
     </Modal>
   );

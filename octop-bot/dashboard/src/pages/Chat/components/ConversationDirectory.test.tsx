@@ -147,7 +147,7 @@ describe("the conversation workspace", () => {
     await user.type(screen.getByRole("searchbox"), "离线时");
     await user.click(await screen.findByText("离线时仍可读"));
     expect(onSelect).toHaveBeenCalledWith("retained", "offline");
-    await user.click(screen.getByRole("button", { name: "新建会话" }));
+    await user.click(screen.getByRole("button", { name: "新建消息" }));
     await user.click(await screen.findByText("新建单聊"));
     expect(
       await screen.findByRole("menuitem", { name: "审核专家" }),
@@ -160,7 +160,7 @@ describe("the conversation workspace", () => {
   it("opens real threads with their expert and keeps task groups out of every filter", async () => {
     const user = userEvent.setup();
     const { onSelect, onSelectGroup } = setupDirectory();
-    expect(screen.getByRole("heading", { name: "会话" })).toBeInTheDocument();
+    expect(screen.getByRole("heading", { name: "消息" })).toBeInTheDocument();
     expect(
       within(screen.getByText("已置顶").parentElement!).getByText("发版交接"),
     ).toBeInTheDocument();
@@ -186,12 +186,12 @@ describe("the conversation workspace", () => {
   it("routes both new-conversation actions to the existing composers", async () => {
     const user = userEvent.setup();
     const { onNewChat, onCreateGroup } = setupDirectory();
-    await user.click(screen.getByRole("button", { name: "新建会话" }));
+    await user.click(screen.getByRole("button", { name: "新建消息" }));
     const direct = await screen.findByText("新建单聊");
     await user.click(direct);
     await user.click(await screen.findByRole("menuitem", { name: "审核专家" }));
     expect(onNewChat).toHaveBeenCalledWith("expert-1");
-    await user.click(screen.getByRole("button", { name: "新建会话" }));
+    await user.click(screen.getByRole("button", { name: "新建消息" }));
     await user.click(
       await screen.findByRole("menuitem", { name: /新建.*群聊/ }),
     );

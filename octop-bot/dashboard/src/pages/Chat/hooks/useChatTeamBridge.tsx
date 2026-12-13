@@ -776,7 +776,7 @@ export function useChatTeamBridge({
         stepIdx: idx,
       });
       navigate(
-        step.targetNav === "exp" ? "/octop-bot/experiences" : "/team-tasks",
+        step.targetNav === "exp" ? "/octop-bot/experiences" : "/octop-bot",
       );
     },
     [availableTourSteps, hasMessages, navigate, onFocusComposer, updateTour],
@@ -794,7 +794,7 @@ export function useChatTeamBridge({
       });
       if (step && step.targetNav !== "chat") {
         navigate(
-          step.targetNav === "exp" ? "/octop-bot/experiences" : "/team-tasks",
+          step.targetNav === "exp" ? "/octop-bot/experiences" : "/octop-bot",
         );
       }
     },
@@ -818,7 +818,7 @@ export function useChatTeamBridge({
         if (res.group?.group_id) {
           navigate("/team-tasks/" + encodeURIComponent(res.group.group_id));
         } else {
-          navigate("/team-tasks");
+          navigate("/octop-bot");
         }
       }}
       toast={toast}
@@ -869,7 +869,7 @@ export function useChatTeamBridge({
             minimized: false,
             stepIdx: 1,
           });
-          navigate("/team-tasks");
+          navigate("/octop-bot");
         }}
         onJumpToRules={() => {
           setTourFinishOpen(false);
@@ -879,7 +879,7 @@ export function useChatTeamBridge({
         onJumpToBoard={() => {
           setTourFinishOpen(false);
           updateTour({ active: false, minimized: false });
-          if (canTeamTasks) navigate("/team-tasks");
+          if (canTeamTasks) navigate("/octop-bot");
         }}
       />
     ) : null;

@@ -147,6 +147,10 @@ import { GroupForm } from "../OctopBot/GroupForms";
 import { GroupCharacter } from "../OctopBot/BotCharacter";
 import { useChatFreeGroups } from "./hooks/useChatFreeGroups";
 import { useChatTeamBridge } from "./hooks/useChatTeamBridge";
+import {
+  appendCreateTaskQuickCard,
+  useChatPublishTask,
+} from "./hooks/useChatPublishTask";
 import teamBridgeStyles from "./components/ChatTeamBridge.module.less";
 import styles from "./index.module.less";
 
@@ -210,32 +214,21 @@ function ChatPageInner({ isVisible = true, routeParams }: ChatPageProps) {
     handleSidebarResizeStart,
   } = useChatSidebarState(isMobile);
 
-  // Pre-fill text from router state or module-level pending prefill
-  // (set by cron-jobs suggestions before navigating here).
-  // Stored as a ref (not state) so it never triggers a parent re-render —
-  // re-renders would cause ChatInput to receive a new initialText prop and
-  // potentially overwrite text the user is already editing.
+  // Pre-fill text from router state or pending prefill ref (avoids re-render overwrite).
   const prefillInputRef = useRef(
     chatStore.consumePendingPrefillText() ||
       ((location.state as { prefillInput?: string } | null)?.prefillInput ??
         ""),
   );
-  // Imperative handle to push a new prefill into the already-mounted ChatInput.
   const chatInputRef = useRef<ChatInputHandle | null>(null);
 
-  // Clear the router state after consuming prefillInput so it doesn't persist
-  // on subsequent visits or page refreshes.
   useEffect(() => {
     if (prefillInputRef.current) {
       navigate(location.pathname, { replace: true, state: {} });
     }
-    // Only run once on mount
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  // When location.state arrives with a new prefillInput (component already mounted,
-  // user navigated here again from another page), push it imperatively so we
-  // never trigger a parent re-render that could disrupt the user's editing.
   useEffect(() => {
     const pending = chatStore.consumePendingPrefillText();
     const val =
@@ -324,26 +317,19 @@ function ChatPageInner({ isVisible = true, routeParams }: ChatPageProps) {
 
   const { quickCards: rawExpertQuickCards, welcomeSuffix } =
     useExpertChatWelcome(activeAgent);
-  const expertQuickCards = useMemo(() => {
-    if (!embedded?.onOpenNewTask) return rawExpertQuickCards;
-    const createTaskCard = {
-      title: t("chatWelcome.createTaskTitle", "新建任务"),
-      description: t(
-        "chatWelcome.createTaskDesc",
-        "上传文件或描述目标，交给 AI 团队协作完成",
+  const expertQuickCards = useMemo(
+    () =>
+      appendCreateTaskQuickCard(
+        rawExpertQuickCards,
+        embedded?.onOpenNewTask,
+        t("chatWelcome.createTaskTitle", "新建任务"),
+        t(
+          "chatWelcome.createTaskDesc",
+          "上传文件或描述目标，交给 AI 团队协作完成",
+        ),
       ),
-      prompt: "",
-      color: "#fff1f0",
-      icon_name: "list-todo",
-      onAction: embedded.onOpenNewTask,
-    };
-    const insertIdx = Math.min(2, rawExpertQuickCards.length);
-    return [
-      ...rawExpertQuickCards.slice(0, insertIdx),
-      createTaskCard,
-      ...rawExpertQuickCards.slice(insertIdx),
-    ];
-  }, [embedded?.onOpenNewTask, rawExpertQuickCards, t]);
+    [embedded?.onOpenNewTask, rawExpertQuickCards, t],
+  );
   const { skills: chatSkills } = useSkills(
     chatSkillCatalogAgentId(resolvedAgentId, agentChatReady, agentsLoading),
   );
@@ -767,6 +753,14 @@ function ChatPageInner({ isVisible = true, routeParams }: ChatPageProps) {
     hasMessages: messages.length > 0,
     onFocusComposer: () => chatInputRef.current?.focusComposer(),
     hostRef: chatContentRef,
+  });
+  const publishTask = useChatPublishTask({
+    enabled: !embedded,
+    sourceKind: inFreeGroup ? "bot_group" : "chat_thread",
+    sourceId: inFreeGroup ? activeGroup?.group_id ?? null : activeThreadId,
+    activeAgentId: resolvedAgentId,
+    createSession,
+    onClearComposer: () => chatInputRef.current?.setPrefillText(""),
   });
 
   // Full projection — used by surfaces that render an *existing* agent chip
@@ -1723,6 +1717,7 @@ function ChatPageInner({ isVisible = true, routeParams }: ChatPageProps) {
                   </div>
                   {activeGroup ? (
                     <div className={teamBridgeStyles.freeGroupHeaderActions}>
+                      {publishTask.headerButton}
                       <Button
                         type="text"
                         icon={<Settings2 size={17} />}
@@ -1735,6 +1730,7 @@ function ChatPageInner({ isVisible = true, routeParams }: ChatPageProps) {
                   ) : null}
                 </header>
                 <div className={teamBridgeStyles.freeGroupRoomWrap}>
+                  {publishTask.cards}
                   {activeGroup ? (
                     <GroupRoom
                       key={activeGroup.group_id}
@@ -1919,7 +1915,7 @@ function ChatPageInner({ isVisible = true, routeParams }: ChatPageProps) {
                     <div className={styles.chatTitleBarEmpty}>
                       {!embedded && activeAgent && (
                         <ConversationHeading
-                          title={t("chat.workspace.new", "新建会话")}
+                          title={t("chat.workspace.new", "新建消息")}
                           peer={activeAgent.name}
                           isTeam={isTeamChat}
                         />
@@ -2020,6 +2016,7 @@ function ChatPageInner({ isVisible = true, routeParams }: ChatPageProps) {
                   />
                 )}
                 {teamBridge.selectionBanner}
+                {publishTask.cards}
                 <div
                   ref={chatContentRef}
                   style={
@@ -2413,6 +2410,7 @@ function ChatPageInner({ isVisible = true, routeParams }: ChatPageProps) {
                   }
                   onSend={wrappedHandleSend}
                   onSideChat={embedded?.openSide}
+                  onPublishTask={publishTask.openFromComposer}
                   onQueue={enqueueUnlessSharedBusy}
                   queuedItems={displayQueuedItems}
                   onRemoveQueued={removeQueued}
@@ -2566,6 +2564,7 @@ function ChatPageInner({ isVisible = true, routeParams }: ChatPageProps) {
             />
           ) : null}
           {teamBridge.modal}
+          {publishTask.overlays}
           {teamBridge.tourDock}
         </div>
       </ChatToolDockProvider>

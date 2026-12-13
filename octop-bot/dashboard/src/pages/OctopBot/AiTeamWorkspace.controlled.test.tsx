@@ -29,13 +29,14 @@ function Location() {
   const { pathname, search } = useLocation();
   return <output>{pathname + search}</output>;
 }
-function show(path = "/team-tasks?new=controlled", groupId?: string) {
+
+function show(path = "/octop-bot?new=controlled", groupId?: string) {
   const select = vi.fn();
   render(
     <MemoryRouter initialEntries={[path]}>
       <AiTeamWorkspace
         activeNav="tasks"
-        taskDirectory
+        taskDirectory={false}
         urlGroupId={groupId}
         onSelectTaskUrl={select}
         onChangeNav={vi.fn()}
@@ -55,26 +56,39 @@ function show(path = "/team-tasks?new=controlled", groupId?: string) {
 beforeEach(() => {
   resetAiTeamWorkspaceTestEnv();
   vi.spyOn(aiTeamApi, "overview").mockResolvedValue(buildOverview());
+  vi.spyOn(aiTeamApi, "roles").mockResolvedValue(
+    buildOverview().available_roles,
+  );
   vi.spyOn(transport, "request").mockResolvedValue({ target_id: "group a" });
 });
 
-it("preserves the direct creation link and starts a single agent in the team workspace", async () => {
+it("opens the unified publish modal with controlled mode ON via ?new=controlled and submits a goal", async () => {
   localStorage.setItem('oteam.teamTasks.last.[1,"ug_ai_team_default"]', "g2");
   const select = show();
   const dialog = within(await screen.findByRole("dialog"));
   expect(select).not.toHaveBeenCalled();
-  const create = dialog.getByRole("button", { name: "controlledGoal.create" });
-  expect(create).toBeDisabled();
-  fireEvent.change(dialog.getByLabelText("controlledGoal.goal"), {
-    target: { value: "  整理采购撤回规则  " },
-  });
-  fireEvent.click(create);
-  await screen.findByText("/remote?target_id=group%20a");
-  expect(transport.request).toHaveBeenCalledTimes(1);
-  const [path, init] = vi.mocked(transport.request).mock.calls[0];
-  expect(path).toBe("/organization/goals");
-  expect(init?.method).toBe("POST");
-  expect(JSON.parse(String(init?.body))).toMatchObject({
+  expect(dialog.getByRole("switch", { name: "关键步骤需审批" })).toBeChecked();
+
+  const goalInput = dialog.getByPlaceholderText(/说说要做什么/);
+  fireEvent.change(goalInput, { target: { value: "  整理采购撤回规则  " } });
+  fireEvent.click(dialog.getByRole("button", { name: /发布任务/ }));
+
+  await waitFor(() =>
+    expect(transport.request).toHaveBeenCalledWith(
+      "/organization/goals",
+      expect.objectContaining({ method: "POST" }),
+    ),
+  );
+  await waitFor(() =>
+    expect(screen.getByRole("status")).toHaveTextContent(
+      "/remote?target_id=group%20a",
+    ),
+  );
+  const call = vi
+    .mocked(transport.request)
+    .mock.calls.find(([path]) => path === "/organization/goals");
+  expect(call).toBeTruthy();
+  expect(JSON.parse(String(call?.[1]?.body))).toMatchObject({
     team_id: "ug_ai_team_default",
     project_id: "default",
     command_id: expect.any(String),
@@ -84,82 +98,72 @@ it("preserves the direct creation link and starts a single agent in the team wor
       mode: "auto",
       agents: [],
       visibility: "workspace",
-      allow_delegate: false,
-      prototype_first: false,
-    },
-  });
-});
-
-it("opens from the directory, requires a fixed agent and limits a private goal to the owner", async () => {
-  vi.mocked(aiTeamApi.overview).mockResolvedValue(
-    buildOverview({ tasks: [], group: null }),
-  );
-  show("/team-tasks");
-  fireEvent.click(
-    await screen.findByRole("button", { name: "controlledGoal.new" }),
-  );
-  const dialog = within(await screen.findByRole("dialog"));
-  fireEvent.change(dialog.getByLabelText("controlledGoal.goal"), {
-    target: { value: "撤回原型" },
-  });
-  const advanced = dialog.getByText("controlledGoal.options");
-  expect(advanced.closest("details")).not.toHaveAttribute("open");
-  fireEvent.click(advanced);
-  fireEvent.click(dialog.getByRole("radio", { name: "controlledGoal.fixed" }));
-  const create = dialog.getByRole("button", { name: "controlledGoal.create" });
-  expect(create).toBeDisabled();
-  fireEvent.mouseDown(
-    dialog.getByRole("combobox", { name: "controlledGoal.agents" }),
-  );
-  fireEvent.click(await screen.findByText("执行 AI"));
-  fireEvent.click(dialog.getByLabelText("controlledGoal.prototypeFirst"));
-  fireEvent.change(dialog.getByLabelText("controlledGoal.decision"), {
-    target: { value: "允许全量撤回？" },
-  });
-  const decider = dialog.getByLabelText("controlledGoal.decider");
-  fireEvent.change(decider, { target: { value: "2" } });
-  expect(decider).toHaveValue("2");
-  fireEvent.change(dialog.getByLabelText("controlledGoal.visibility"), {
-    target: { value: "private" },
-  });
-  expect(decider).toHaveValue("1");
-  expect(decider).toBeDisabled();
-  expect(create).toBeEnabled();
-  fireEvent.click(create);
-  await screen.findByText("/remote?target_id=group%20a");
-  const [, init] = vi.mocked(transport.request).mock.calls[0];
-  expect(JSON.parse(String(init?.body))).toMatchObject({
-    decider_id: 1,
-    intent: {
-      mode: "fixed",
-      agents: ["ai-executor"],
-      visibility: "private",
-      decision: "允许全量撤回？",
       prototype_first: true,
     },
   });
 });
 
-it("reuses the command on manual retry and keeps personal goals private", async () => {
+it("defaults controlled switch OFF from board publish button and validates fixed agents when toggled ON", async () => {
+  vi.mocked(aiTeamApi.overview).mockResolvedValue(
+    buildOverview({ tasks: [], group: null }),
+  );
+  show("/octop-bot");
+  fireEvent.click(
+    (await screen.findAllByRole("button", { name: /发布任务/ }))[0],
+  );
+  const dialog = within(await screen.findByRole("dialog"));
+  const toggle = dialog.getByRole("switch", { name: "关键步骤需审批" });
+  expect(toggle).not.toBeChecked();
+
+  fireEvent.click(toggle);
+  expect(toggle).toBeChecked();
+  fireEvent.change(dialog.getByPlaceholderText(/说说要做什么/), {
+    target: { value: "撤回原型" },
+  });
+  fireEvent.click(dialog.getByRole("radio", { name: "controlledGoal.fixed" }));
+  fireEvent.click(dialog.getByRole("button", { name: /发布任务/ }));
+
+  await screen.findByText("controlledGoal.required");
+  expect(
+    vi
+      .mocked(transport.request)
+      .mock.calls.filter(([path]) => path === "/organization/goals"),
+  ).toHaveLength(0);
+});
+
+it("reuses command_id on manual retry and keeps personal goals private", async () => {
   vi.mocked(aiTeamApi.overview).mockResolvedValue(
     buildOverview({ active_team_id: null, teams: [] }),
   );
-  vi.mocked(transport.request).mockRejectedValueOnce(new Error("lost receipt"));
+  vi.mocked(transport.request).mockImplementation(async (path) => {
+    if (path === "/organization/goals") {
+      throw new Error("lost receipt");
+    }
+    return { target_id: "group a" };
+  });
   show();
   const dialog = within(await screen.findByRole("dialog"));
-  expect(dialog.getByLabelText("controlledGoal.visibility")).toBeDisabled();
-  fireEvent.change(dialog.getByLabelText("controlledGoal.goal"), {
+  fireEvent.change(dialog.getByPlaceholderText(/说说要做什么/), {
     target: { value: "整理客户反馈" },
   });
-  const create = dialog.getByRole("button", { name: "controlledGoal.create" });
-  fireEvent.click(create);
+  const submit = dialog.getByRole("button", { name: /发布任务/ });
+  fireEvent.click(submit);
   await screen.findByText("lost receipt");
-  expect(transport.request).toHaveBeenCalledTimes(1);
-  fireEvent.click(create);
-  await screen.findByText("/remote?target_id=group%20a");
-  const [first, second] = vi.mocked(transport.request).mock.calls;
-  expect(first).toEqual(second);
-  expect(JSON.parse(String(first[1]?.body))).toMatchObject({
+
+  vi.mocked(transport.request).mockResolvedValue({ target_id: "group a" });
+  fireEvent.click(submit);
+  await waitFor(() =>
+    expect(
+      vi
+        .mocked(transport.request)
+        .mock.calls.filter(([path]) => path === "/organization/goals"),
+    ).toHaveLength(2),
+  );
+  const goalCalls = vi
+    .mocked(transport.request)
+    .mock.calls.filter(([path]) => path === "/organization/goals");
+  expect(goalCalls[0]).toEqual(goalCalls[1]);
+  expect(JSON.parse(String(goalCalls[0][1]?.body))).toMatchObject({
     team_id: null,
     intent: { visibility: "private" },
   });
@@ -268,22 +272,18 @@ it.each([true, false])(
   async (enabled) => {
     show();
     const dialog = within(await screen.findByRole("dialog"));
-    fireEvent.change(dialog.getByLabelText("controlledGoal.goal"), {
+    fireEvent.change(dialog.getByPlaceholderText(/说说要做什么/), {
       target: { value: "采购撤回接口" },
     });
-    fireEvent.click(dialog.getByText("controlledGoal.options"));
     const prototype = dialog.getByLabelText("controlledGoal.prototypeFirst");
-    expect(
-      dialog.queryByLabelText("controlledGoal.buildContract"),
-    ).not.toBeInTheDocument();
-    fireEvent.click(prototype);
+    expect(prototype).toBeChecked();
     const check = dialog.getByLabelText("controlledGoal.buildContract");
     expect(check).not.toBeChecked();
-    fireEvent.click(check);
-    expect(
-      dialog.queryByText("controlledGoal.textOnly"),
-    ).not.toBeInTheDocument();
-    if (!enabled) {
+    if (enabled) {
+      fireEvent.click(check);
+      expect(check).toBeChecked();
+    } else {
+      fireEvent.click(check);
       fireEvent.click(prototype);
       expect(
         dialog.queryByLabelText("controlledGoal.buildContract"),
@@ -293,12 +293,17 @@ it.each([true, false])(
         dialog.getByLabelText("controlledGoal.buildContract"),
       ).not.toBeChecked();
     }
-    fireEvent.click(
-      dialog.getByRole("button", { name: "controlledGoal.create" }),
+    fireEvent.click(dialog.getByRole("button", { name: /发布任务/ }));
+    await waitFor(() =>
+      expect(transport.request).toHaveBeenCalledWith(
+        "/organization/goals",
+        expect.objectContaining({ method: "POST" }),
+      ),
     );
-    await screen.findByText("/remote?target_id=group%20a");
-    const [, init] = vi.mocked(transport.request).mock.calls[0];
-    const { intent } = JSON.parse(String(init?.body));
+    const call = vi
+      .mocked(transport.request)
+      .mock.calls.find(([path]) => path === "/organization/goals");
+    const { intent } = JSON.parse(String(call?.[1]?.body));
     expect(intent.prototype_first).toBe(true);
     if (enabled) expect(intent.build_contract).toBe(true);
     else expect(intent).not.toHaveProperty("build_contract");

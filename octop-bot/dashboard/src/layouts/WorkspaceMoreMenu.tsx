@@ -90,7 +90,7 @@ export default function WorkspaceMoreMenu({
           ))}
           <div className={styles.group}>
             {sections.some(({ items }) =>
-              items.some(({ key }) => key === "team-tasks" || key === "chat"),
+              items.some(({ key }) => key === "octop-bot" || key === "chat"),
             ) && (
               <button
                 type="button"

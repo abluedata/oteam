@@ -752,7 +752,7 @@ export default function SessionList({
           onClick={() => setBrowseExperts(false)}
         >
           <ArrowLeft size={15} />
-          {t("chat.workspace.title", "会话")}
+          {t("chat.workspace.title", "消息")}
         </button>
       )}
       <ChatEditExpertDrawer

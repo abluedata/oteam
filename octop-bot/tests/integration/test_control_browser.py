@@ -145,12 +145,11 @@ async def test_desktop_goal_and_phone_share_one_run(env, monkeypatch, tmp_path, 
             urls = []
             phone.on("request", lambda request: urls.append(request.url))
             await desktop.goto(origin + "/team-tasks?new=controlled")
-            dialog = desktop.get_by_role("dialog").filter(has_text="受控目标")
-            await dialog.get_by_label("希望 AI 交付什么？").fill("采购计划撤回")
-            await dialog.get_by_text("流程与验收设置").click()
+            dialog = desktop.get_by_role("dialog").filter(has_text="发布任务")
+            await dialog.get_by_placeholder(re.compile("说说要做什么")).fill("采购计划撤回")
             await dialog.get_by_label("先确认原型再起草").check()
             async with desktop.expect_response("**/api/organization/goals") as create:
-                await dialog.get_by_role("button", name="创建并打开控制台").click()
+                await dialog.get_by_role("button", name="发布任务").click()
             result = await create.value
             assert result.status == 200
             run = await result.json()

@@ -66,9 +66,9 @@ export default function ConversationDirectory({
     direct: t("chat.workspace.direct", "单聊"),
     group: t("chat.navScopeGroups", "群聊"),
   };
-  const title = t("chat.workspace.title", "会话");
-  const search = t("chat.workspace.search", "搜索会话");
-  const create = t("chat.workspace.new", "新建会话");
+  const title = t("chat.workspace.title", "消息");
+  const search = t("chat.workspace.search", "搜索消息");
+  const create = t("chat.workspace.new", "新建消息");
   const browse = t("chat.workspace.browseExperts", "按专家浏览");
   const soloAgents = availableAgents.filter(
     (agent) => !isTeamAgent(agent) && isAgentChatReady(agent.state, agent),
@@ -100,6 +100,10 @@ export default function ConversationDirectory({
         ]
       : []),
   ];
+  const mainBotIds = new Set(
+    bots.filter((b) => b.is_main).map((b) => b.agent_id),
+  );
+  mainBotIds.add("main");
   const threadRows = agents
     .filter(
       (agent) =>
@@ -114,9 +118,14 @@ export default function ConversationDirectory({
         )
         .map((session) => ({ agent, session })),
     )
-    .sort((a, b) =>
-      (b.session.updatedAt ?? "").localeCompare(a.session.updatedAt ?? ""),
-    );
+    .sort((a, b) => {
+      const aMain = mainBotIds.has(a.agent.agent_id) ? 1 : 0;
+      const bMain = mainBotIds.has(b.agent.agent_id) ? 1 : 0;
+      if (aMain !== bMain) return bMain - aMain;
+      return (b.session.updatedAt ?? "").localeCompare(
+        a.session.updatedAt ?? "",
+      );
+    });
 
   const botNames = new Map(bots.map((b) => [b.agent_id, b.name]));
   const groupRows =
@@ -134,7 +143,7 @@ export default function ConversationDirectory({
   return (
     <section
       className={styles.directory}
-      aria-label={t("chat.workspace.directory", "会话目录")}
+      aria-label={t("chat.workspace.directory", "消息目录")}
     >
       <header className={styles.heading}>
         <h2>{title}</h2>
@@ -188,7 +197,7 @@ export default function ConversationDirectory({
       <div
         className={styles.filters}
         role="group"
-        aria-label={t("chat.workspace.filter", "会话类型")}
+        aria-label={t("chat.workspace.filter", "消息类型")}
       >
         {(Object.keys(filters) as Filter[]).map((kind) => (
           <button
@@ -215,7 +224,7 @@ export default function ConversationDirectory({
               <h3>
                 {pinned
                   ? t("chat.workspace.pinned", "已置顶")
-                  : t("chat.workspace.recent", "最近会话")}
+                  : t("chat.workspace.recent", "最近消息")}
               </h3>
               {threads.map(({ agent, session }) =>
                 renderSession(agent, session),
@@ -248,7 +257,7 @@ export default function ConversationDirectory({
           >
             {loadingMore
               ? t("common.loading", "加载中…")
-              : t("chat.workspace.loadMore", "加载更多会话")}
+              : t("chat.workspace.loadMore", "加载更多消息")}
           </button>
         )}
         {!threadRows.length && !groupRows.length && (
@@ -256,8 +265,8 @@ export default function ConversationDirectory({
             {loading
               ? t("common.loading", "加载中…")
               : query.trim()
-              ? t("chat.noSearchResults", "没有匹配的会话")
-              : t("chat.workspace.empty", "暂无会话")}
+              ? t("chat.noSearchResults", "没有匹配的消息")
+              : t("chat.workspace.empty", "暂无消息")}
           </p>
         )}
       </div>

@@ -1,4 +1,4 @@
-import { fireEvent, screen, waitFor } from "@testing-library/react";
+import { fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { aiTeamApi } from "../../api/modules/octopBot";
 import {
@@ -453,7 +453,12 @@ describe("AiTeamWorkspace execution guardrails, role-gated LLM errors & model se
       current_version: 0,
     });
     vi.spyOn(aiTeamApi, "overview").mockResolvedValue(
-      buildOverview({ tasks: [], group: null, deliverable_versions: [] }),
+      buildOverview({
+        tasks: [],
+        group: null,
+        deliverable_versions: [],
+        human_requests: [],
+      }),
     );
     vi.spyOn(aiTeamApi, "listTasks").mockResolvedValue({
       current_user: buildOverview().current_user,
@@ -476,13 +481,18 @@ describe("AiTeamWorkspace execution guardrails, role-gated LLM errors & model se
       onChangeNav: onChangeNavSpy,
       onSelectTaskUrl: onSelectTaskUrlSpy,
     });
+    await screen.findByText("产品研发团队");
     const newTaskBtns = await screen.findAllByRole("button", {
-      name: /新建任务/,
+      name: /发布任务/,
     });
     fireEvent.click(newTaskBtns[0]);
     const goalInput = await screen.findByPlaceholderText(/说说要做什么/);
     fireEvent.change(goalInput, { target: { value: "整理验收清单" } });
-    fireEvent.click(screen.getByRole("button", { name: /交给 AI 团队/ }));
+    fireEvent.click(
+      within(screen.getByRole("dialog")).getByRole("button", {
+        name: /发布任务/,
+      }),
+    );
     await waitFor(() =>
       expect(onSelectTaskUrlSpy).toHaveBeenCalledWith("g_created_99"),
     );

@@ -112,7 +112,7 @@ function TaskBoardEmptyOnboarding({
               onClick={() => onOpenNewTask()}
             >
               <Plus size={15} />
-              <span>新建任务</span>
+              <span>发布任务</span>
             </button>
           </div>
 

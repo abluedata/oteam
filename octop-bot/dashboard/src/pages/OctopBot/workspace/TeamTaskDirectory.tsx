@@ -26,7 +26,6 @@ interface Props {
   showArchived: boolean;
   onShowArchived: (next: boolean) => void;
   onSelect: (id: string) => void;
-  onNewGoal?: () => void;
   onNew?: (project?: string) => void;
   onCollapse?: () => void;
 }
@@ -40,7 +39,6 @@ export function TeamTaskDirectory({
   showArchived,
   onShowArchived,
   onSelect,
-  onNewGoal,
   onNew,
   onCollapse,
 }: Props) {
@@ -147,12 +145,6 @@ export function TeamTaskDirectory({
           </button>
         )}
       </header>
-      {onNewGoal && (
-        <button className={styles.goal} type="button" onClick={onNewGoal}>
-          <Target size={15} aria-hidden />
-          {t("controlledGoal.new")}
-        </button>
-      )}
       <label className={styles.search}>
         <Search size={14} aria-hidden />
         <input

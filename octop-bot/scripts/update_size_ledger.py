@@ -30,6 +30,7 @@ DEFAULT_GUARDRAILS: dict[str, int] = {
 
 _SKIP_DIR_NAMES = frozenset(
     {
+        ".dev-runtime",
         ".git",
         "__pycache__",
         ".mypy_cache",
@@ -49,6 +50,7 @@ _SKIP_REL_PREFIXES = (
     "src/octop/infra/agents/experts/library/",
     "src/octop/infra/agents/plugins/bundled/",
     "src/octop/infra/agents/subagents/library/",
+    "desktop/portable/",
     "desktop/resources/",
 )
 
@@ -98,6 +100,9 @@ def iter_scoped_files(root: Path = OCTOP_ROOT) -> list[tuple[str, str, int]]:
             if entry.name in _SKIP_DIR_NAMES:
                 continue
             if entry.is_dir():
+                rel_dir = entry.relative_to(root).as_posix() + "/"
+                if any(rel_dir.startswith(prefix) for prefix in _SKIP_REL_PREFIXES):
+                    continue
                 walk(entry)
             elif entry.is_file():
                 rel_posix = entry.relative_to(root).as_posix()

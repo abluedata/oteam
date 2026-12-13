@@ -95,24 +95,29 @@ describe("AiTeamWorkspace board panorama, multi-human collaboration, team rules 
     expect(screen.getByRole("searchbox")).toHaveValue("交付");
   });
 
-  it("shows the empty directory without selecting another task or mounting the board", async () => {
+  it("keeps the board visible alongside the empty collapsible task directory", async () => {
     vi.spyOn(aiTeamApi, "overview").mockResolvedValue(
       buildOverview({ tasks: [], group: null }),
     );
     const onSelectTaskUrl = vi.fn();
     renderWorkspace({ taskDirectory: true, onSelectTaskUrl });
-    await screen.findByText("暂无团队任务");
+    const directory = await screen.findByRole("navigation", {
+      name: "团队任务",
+    });
+    expect(directory).toBeInTheDocument();
     expect(onSelectTaskUrl).not.toHaveBeenCalled();
-    expect(screen.queryByText("所有团队任务")).not.toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: "新建团队任务" }));
-    expect(await screen.findByText("把一件事交给 AI 团队")).toBeInTheDocument();
+    expect(await screen.findByRole("dialog")).toHaveTextContent("发布任务");
   });
 
-  it("keeps the directory open for mobile browsing and opens the selected task only on request", async () => {
+  it("opens the collapsible directory on mobile on request and selects a task", async () => {
     vi.mocked(useIsMobile).mockReturnValue(true);
     vi.spyOn(aiTeamApi, "overview").mockResolvedValue(buildOverview());
     const onSelectTaskUrl = vi.fn();
     renderWorkspace({ taskDirectory: true, onSelectTaskUrl });
+    fireEvent.click(
+      await screen.findByRole("button", { name: "打开任务目录" }),
+    );
     const directory = await screen.findByRole("navigation", {
       name: "团队任务",
     });
@@ -436,13 +441,18 @@ describe("AiTeamWorkspace board panorama, multi-human collaboration, team rules 
       );
     const postMsgSpy = vi.spyOn(aiTeamApi, "postTaskMessage");
 
-    // 1. New Task modal has zero budget/circuit-breaker fields and collapsed advanced settings
+    // 1. Unified Publish Task modal defaults controlled switch OFF and keeps advanced settings collapsed
     const boardView = renderWorkspace({ activeNav: "tasks" });
     fireEvent.click(
-      (await screen.findAllByRole("button", { name: /新建任务/ }))[0],
+      (await screen.findAllByRole("button", { name: /发布任务/ }))[0],
     );
-    expect(await screen.findByText("把一件事交给 AI 团队")).toBeInTheDocument();
-    expect(screen.queryByText(/预算/)).not.toBeInTheDocument();
+    const publishDialog = await screen.findByRole("dialog");
+    expect(
+      within(publishDialog).getByText("关键步骤需审批"),
+    ).toBeInTheDocument();
+    expect(
+      within(publishDialog).getByRole("switch", { name: "关键步骤需审批" }),
+    ).not.toBeChecked();
     expect(screen.queryByText(/熔断/)).not.toBeInTheDocument();
 
     const advToggle = screen.getByRole("button", { name: /可选设置/ });
@@ -457,7 +467,7 @@ describe("AiTeamWorkspace board panorama, multi-human collaboration, team rules 
       await screen.findByRole("button", { name: /新增要求/ }),
     ).toBeInTheDocument();
     expect(
-      screen.queryByRole("button", { name: /新建任务/ }),
+      screen.queryByRole("button", { name: /发布任务/ }),
     ).not.toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: "总结的经验" }));
     expect(screen.getByText("对账与退回验证")).toBeInTheDocument();

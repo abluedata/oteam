@@ -93,6 +93,7 @@ def test_link_is_persisted_once_and_scoped_to_source(env, kind, agent_id):
         "requirements_version": snap.requirements_version,
         "decider_id": uid,
         "revoked": False,
+        "run_id": snap.run_id,
         "pending": [],
         "created_at": link["created_at"],
     }

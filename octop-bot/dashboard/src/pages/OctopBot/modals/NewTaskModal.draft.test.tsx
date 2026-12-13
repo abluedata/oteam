@@ -185,7 +185,7 @@ describe("NewTaskModal draft preservation & reset guards", () => {
 
     expect(textarea.value).toBe("先输入再等元数据加载");
 
-    fireEvent.click(screen.getByRole("button", { name: "交给 AI 团队" }));
+    fireEvent.click(screen.getByRole("button", { name: "发布任务" }));
     await waitFor(() => {
       expect(createSpy).toHaveBeenCalledWith(
         expect.objectContaining({
@@ -282,7 +282,7 @@ describe("NewTaskModal draft preservation & reset guards", () => {
     );
 
     // Failed submission keeps draft intact
-    fireEvent.click(screen.getByRole("button", { name: "交给 AI 团队" }));
+    fireEvent.click(screen.getByRole("button", { name: "发布任务" }));
     await waitFor(() => expect(createSpy).toHaveBeenCalledTimes(1));
     expect(
       (screen.getByPlaceholderText(/说说要做什么/) as HTMLTextAreaElement)
@@ -294,7 +294,7 @@ describe("NewTaskModal draft preservation & reset guards", () => {
     );
 
     // Successful submission clears draft
-    fireEvent.click(screen.getByRole("button", { name: "交给 AI 团队" }));
+    fireEvent.click(screen.getByRole("button", { name: "发布任务" }));
     await waitFor(() => expect(onClose).toHaveBeenCalledTimes(1));
     second.unmount();
 

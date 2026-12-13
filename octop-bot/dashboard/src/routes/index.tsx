@@ -7,6 +7,7 @@ import { resolveLandingPath } from "../utils/permissions";
 // Lazy-loaded pages — Common
 const RemotePage = lazy(() => import("../pages/Remote"));
 const ReplayPage = lazy(() => import("../pages/Remote/ReplayPage"));
+const SessionsPage = lazy(() => import("../pages/Sessions"));
 const WorkspacesPage = lazy(() => import("../pages/Workspaces"));
 const OctopBotPage = lazy(() => import("../pages/OctopBot"));
 const CloudWorkspacePage = lazy(
@@ -99,8 +100,9 @@ export const pathToKey: Record<string, string> = {
   "/remote": "remote",
   "/remote/replay": "remote",
   "/chat": "chat",
+  "/sessions": "sessions",
   "/workspaces": "workspaces",
-  "/team-tasks": "team-tasks",
+  "/team-tasks": "octop-bot",
   "/octop-bot": "octop-bot",
   "/octop-bot/experiences": "octop-bot-exp",
   // Common
@@ -161,6 +163,7 @@ export const FULLSCREEN_PATHS = new Set([
   "/workbench/browser",
   "/workbench/cloud",
   "/chat",
+  "/sessions",
   "/workspaces",
   "/team-tasks",
   "/octop-bot",
@@ -208,7 +211,8 @@ export function resolveSelectedKey(pathname: string): string {
   }
   if (norm.startsWith("/octop-bot/")) return "octop-bot";
   if (norm.startsWith("/workspaces/")) return "workspaces";
-  if (norm.startsWith("/team-tasks/")) return "team-tasks";
+  if (norm.startsWith("/sessions/")) return "sessions";
+  if (norm.startsWith("/team-tasks/")) return "octop-bot";
   if (norm.startsWith("/chat/")) return "chat";
   if (norm.startsWith("/workbench/")) return "workbench";
   if (norm.startsWith("/remote-desktop/")) return "remote-desktop";
@@ -225,9 +229,11 @@ export const routeConfigs: RouteConfig[] = [
 
   { path: "/remote", element: <RemotePage /> },
   { path: "/remote/replay", element: <ReplayPage /> },
+  { path: "/sessions", element: <SessionsPage /> },
+  { path: "/sessions/:agentId", element: <SessionsPage /> },
   { path: "/workspaces", element: <WorkspacesPage /> },
   { path: "/workspaces/:workspaceId", element: <WorkspacesPage /> },
-  { path: "/team-tasks", element: <OctopBotPage /> },
+  { path: "/team-tasks", element: <RedirectPreserveSearch to="/octop-bot" /> },
   { path: "/team-tasks/:groupId", element: <OctopBotPage /> },
   { path: "/octop-bot", element: <OctopBotPage /> },
   {
@@ -387,7 +393,6 @@ export const routeConfigs: RouteConfig[] = [
     path: "/plugins",
     element: <Navigate to="/admin/plugins" replace />,
   },
-  { path: "/sessions", element: <Navigate to="/chat" replace /> },
   { path: "/cron-jobs", element: <Navigate to="/tasks" replace /> },
 
   // Misc
