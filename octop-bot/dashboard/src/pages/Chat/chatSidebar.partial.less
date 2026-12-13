@@ -1,3 +1,11 @@
+/* Seamless top caption whitespace matching .chatTitleBar surface on Windows/Linux. */
+.chatMain::before {
+  content: "";
+  display: block;
+  flex: 0 0 var(--octop-caption-top, 0px);
+  background: var(--fn-bg-primary);
+}
+
 /* Session sidebar + list */
 /* ---------- Sidebar ---------- */
 .sidebarWrapper {
@@ -12,6 +20,8 @@
   width: 248px;
   min-width: 248px;
   height: 100%;
+  box-sizing: border-box;
+  padding-top: var(--octop-caption-top, 0px);
   display: flex;
   flex-direction: column;
   position: relative;
@@ -24,6 +34,7 @@
   overflow: hidden;
 
   @media (max-width: 767px) {
+    padding-top: 0;
     position: fixed;
     top: max(12px, env(safe-area-inset-top, 0px));
     bottom: max(12px, env(safe-area-inset-bottom, 0px));

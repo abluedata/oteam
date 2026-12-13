@@ -68,6 +68,7 @@
 .column,
 .groupRoom {
   position: relative;
+  padding-top: var(--octop-caption-top, 0px);
   background: var(--bot-paper);
 }
 .directory {
@@ -80,7 +81,7 @@
   height: 100%;
   min-height: 0;
   min-width: 0;
-  padding: 0 11px 12px;
+  padding: var(--octop-caption-top, 0px) 11px 12px;
 }
 .navHeader,
 .roomHeader {
@@ -799,8 +800,7 @@
   padding: 16px;
   text-align: center;
 }
-:global(html[data-octop-desktop-chrome="windows"]:not([data-octop-caption-row]))
-  .panelActions {
+:global(html[data-octop-desktop-chrome="windows"]) .panelActions {
   margin-top: 25px;
 }
 @media (max-width: 767px) {

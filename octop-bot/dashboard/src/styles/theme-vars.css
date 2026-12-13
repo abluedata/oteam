@@ -42,8 +42,8 @@ html[data-theme="light"] {
 
   /* ---- Text (WCAG AA contrast calibrated) ---- */
   --fn-text-primary: #0f172a;
-  --fn-text-secondary: #475569;
-  --fn-text-tertiary: #5b6678;
+  --fn-text-secondary: #3d4d63;
+  --fn-text-tertiary: #556478;
   --fn-text-quaternary: #6e7889;
   --fn-text-placeholder: #7a8596;
   --fn-text-disabled: #94a3b8;
@@ -259,8 +259,8 @@ html[data-theme="dark"] {
 
   /* ---- Text (WCAG AA contrast calibrated) ---- */
   --fn-text-primary: rgba(255, 255, 255, 0.92);
-  --fn-text-secondary: rgba(255, 255, 255, 0.72);
-  --fn-text-tertiary: rgba(255, 255, 255, 0.56);
+  --fn-text-secondary: rgba(255, 255, 255, 0.78);
+  --fn-text-tertiary: rgba(255, 255, 255, 0.64);
   --fn-text-quaternary: rgba(255, 255, 255, 0.45);
   --fn-text-placeholder: rgba(255, 255, 255, 0.42);
   --fn-text-disabled: rgba(255, 255, 255, 0.28);

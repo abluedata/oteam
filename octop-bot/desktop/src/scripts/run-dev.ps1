@@ -34,7 +34,12 @@ if ($LASTEXITCODE) { throw 'Could not read the Octop version from the project en
 Push-Location $shellDir
 try {
     if (!$NoBuild) {
-        & pnpm.cmd run build
+        $electronVite = Join-Path $shellDir 'node_modules\.bin\electron-vite.cmd'
+        if (Test-Path -LiteralPath $electronVite) {
+            & $electronVite build
+        } else {
+            & pnpm.cmd run build
+        }
         if ($LASTEXITCODE) { throw 'Electron build failed.' }
     }
     if (!(Test-Path -LiteralPath 'out\main\index.js')) { throw 'Build the Electron shell first.' }

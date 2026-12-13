@@ -39,71 +39,89 @@ html {
      browser mode and the unused edge need no special casing. */
   --window-controls-inset-start: 0px;
   --window-controls-inset-end: 0px;
+  --octop-caption-top: 0px;
+  --octop-caption-top-viewport: 0px;
   --safe-area-top: env(safe-area-inset-top, 0px);
   --safe-area-right: env(safe-area-inset-right, 0px);
   --safe-area-bottom: env(safe-area-inset-bottom, 0px);
   --safe-area-left: env(safe-area-inset-left, 0px);
 }
 
-/* Window dragging: the shell hides its titlebar but keeps the native buttons,
-   so the element under the cursor has to opt in to be a drag handle. */
-/* Windows and Linux have no native menu bar under the transparent caption.
-   The page draws one full-width row for File / Edit / View / Help, sharing
-   that row with the window buttons. The row and the page are a column:
-   `#octop-chrome` on top, `#octop-stage` (popup container) below. */
-html[data-octop-caption-row] body {
+/* Global cohesive top bar (Windows / Linux non-fullscreen):
+   The left icon rail extends smoothly to y=0; everything to its right shares
+   one continuous 32px top bar with a crisp hairline bottom seam so every route
+   (Chat, Sessions, Workspaces, Tasks, Remote, Settings) aligns identically
+   underneath the native window controls without per-page drift. */
+html[data-octop-caption-band] {
+  --octop-caption-top-viewport: 32px;
+}
+
+.octop-shell-body {
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
   display: flex;
   flex-direction: column;
-}
-
-html[data-octop-caption-row] #octop-chrome {
-  flex: 0 0 auto;
-}
-
-html[data-octop-caption-row] #octop-stage {
-  position: relative;
-  flex: 1 1 auto;
-  min-height: 0;
   overflow: hidden;
-  /* Containing block for position:fixed popups mounted in this stage, so a
-     drawer or toast with top:0 starts under the menu instead of the window. */
-  transform: translateY(0);
 }
 
-html[data-octop-caption-row] #root {
-  position: absolute;
-  inset: 0;
-  /* index.html pins #root to 100lvh for the boot splash. That height is the
-     whole window, and this node already sits under the caption row, so the
-     extra row is clipped off the bottom of the shell. */
-  min-height: 0;
+.octop-global-caption-bar {
+  display: none;
 }
 
-html[data-octop-desktop-chrome="windows"] .octop-win-menu {
-  position: relative;
-  display: flex;
-  align-items: center;
-  box-sizing: border-box;
+html[data-octop-caption-band] .octop-global-caption-bar {
+  display: block;
+  flex: 0 0 var(--octop-caption-top, 32px);
+  height: var(--octop-caption-top, 32px);
   width: 100%;
-  height: var(--octop-caption-row, 32px);
-  padding-left: 4px;
-  padding-right: var(--window-controls-inset-end, 138px);
-  background: var(--fn-bg-layout, #0e0e0e);
+  background: var(--fn-bg-toolbar, #fafbfc);
+  border-bottom: 1px solid var(--fn-border-secondary, #eef0f4);
+  box-sizing: border-box;
+}
+
+html[data-theme="dark"][data-octop-caption-band] .octop-global-caption-bar {
+  background: var(--fn-bg-toolbar, #161616);
+  border-bottom-color: var(--fn-border-primary);
+}
+
+.octop-shell-body-row {
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+  display: flex;
+  flex-direction: row;
+  overflow: hidden;
+}
+
+html[data-octop-caption-band] .octop-shell-body-row {
+  --octop-caption-top: 0px;
+}
+
+html[data-octop-caption-band] #root,
+html[data-octop-caption-band] .octop-drawer,
+html[data-octop-caption-band] .ant-drawer {
+  --window-controls-inset-end: 0px;
+}
+
+html[data-octop-caption-band] #root [data-octop-window-controls-spacer] {
+  display: none;
 }
 
 /* Linux caption buttons. Electron's overlay paints Adwaita circles; these
    are the Windows caption rectangles: 46×32, no radius, close turns red. */
-html[data-octop-desktop-chrome="windows"] .octop-linux-controls {
-  position: absolute;
-  z-index: 1;
+.octop-linux-controls {
+  position: fixed;
+  z-index: 12000;
   top: 0;
   right: 0;
   display: flex;
   direction: ltr;
-  height: 100%;
+  height: 32px;
+  -webkit-app-region: no-drag;
+  app-region: no-drag;
 }
 
-html[data-octop-desktop-chrome="windows"] .octop-linux-controls button {
+.octop-linux-controls button {
   display: flex;
   align-items: center;
   justify-content: center;
@@ -118,127 +136,28 @@ html[data-octop-desktop-chrome="windows"] .octop-linux-controls button {
   cursor: default;
 }
 
-html[data-octop-desktop-chrome="windows"] .octop-linux-controls svg {
+.octop-linux-controls svg {
   display: block;
   width: 14px;
   height: 14px;
 }
 
-html[data-octop-desktop-chrome="windows"]
-  .octop-linux-controls
-  button:not(.octop-linux-controls-close):hover {
+.octop-linux-controls button:not(.octop-linux-controls-close):hover {
   background: rgba(127, 127, 127, 0.2);
 }
 
-html[data-octop-desktop-chrome="windows"]
-  .octop-linux-controls
-  button:not(.octop-linux-controls-close):active {
+.octop-linux-controls button:not(.octop-linux-controls-close):active {
   background: rgba(127, 127, 127, 0.32);
 }
 
-html[data-octop-desktop-chrome="windows"] .octop-linux-controls-close:hover,
-html[data-octop-desktop-chrome="windows"] .octop-linux-controls-close:active {
+.octop-linux-controls-close:hover,
+.octop-linux-controls-close:active {
   background: #e81123;
   color: #fff;
 }
 
-html[data-octop-desktop-chrome="windows"] .octop-linux-controls-close:active {
+.octop-linux-controls-close:active {
   background: #c50f1f;
-}
-
-html[data-octop-desktop-chrome="windows"] .octop-win-menu-item {
-  height: 24px;
-  margin: 0;
-  padding: 0 8px;
-  border: 0;
-  border-radius: 4px;
-  background: transparent;
-  color: var(--fn-text-primary, #1a1a1a);
-  font:
-    13px/24px "Segoe UI",
-    "Microsoft YaHei",
-    sans-serif;
-  cursor: default;
-}
-
-html[data-octop-desktop-chrome="windows"] .octop-win-menu-item:hover,
-html[data-octop-desktop-chrome="windows"] .octop-win-menu-item.is-open {
-  background: rgba(127, 127, 127, 0.2);
-}
-
-html[data-octop-desktop-chrome="windows"] .octop-win-menu-slot {
-  position: relative;
-  display: flex;
-  align-items: center;
-  height: 100%;
-}
-
-html[data-octop-desktop-chrome="windows"] .octop-win-menu-popup {
-  /* Portaled to document.body, above the caption row and every overlay under it. */
-  position: fixed;
-  z-index: 12000;
-  min-width: 232px;
-  margin: 0;
-  padding: 6px;
-  border: 1px solid rgba(0, 0, 0, 0.08);
-  border-radius: 8px;
-  background: #ffffff;
-  box-shadow: 0 12px 32px rgba(0, 0, 0, 0.18);
-  color: var(--fn-text-primary, #1a1a1a);
-}
-
-html[data-theme="dark"][data-octop-desktop-chrome="windows"]
-  .octop-win-menu-popup {
-  border-color: rgba(255, 255, 255, 0.08);
-  background: #2c2c2c;
-  box-shadow: 0 12px 32px rgba(0, 0, 0, 0.48);
-}
-
-html[data-octop-desktop-chrome="windows"] .octop-win-menu-command {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 28px;
-  width: 100%;
-  height: 28px;
-  margin: 0;
-  padding: 0 10px;
-  border: 0;
-  border-radius: 6px;
-  background: transparent;
-  color: inherit;
-  font:
-    13px/28px "Segoe UI",
-    "Microsoft YaHei",
-    sans-serif;
-  text-align: left;
-  cursor: default;
-}
-
-html[data-octop-desktop-chrome="windows"] .octop-win-menu-command:hover {
-  background: rgba(0, 0, 0, 0.06);
-}
-
-html[data-theme="dark"][data-octop-desktop-chrome="windows"]
-  .octop-win-menu-command:hover {
-  background: rgba(255, 255, 255, 0.08);
-}
-
-html[data-octop-desktop-chrome="windows"] .octop-win-menu-accel {
-  flex: 0 0 auto;
-  color: var(--fn-text-secondary, #8a8a8a);
-  font-size: 12px;
-}
-
-html[data-octop-desktop-chrome="windows"] .octop-win-menu-sep {
-  height: 1px;
-  margin: 4px 8px;
-  background: rgba(0, 0, 0, 0.08);
-}
-
-html[data-theme="dark"][data-octop-desktop-chrome="windows"]
-  .octop-win-menu-sep {
-  background: rgba(255, 255, 255, 0.1);
 }
 
 html[data-octop-desktop-chrome] .octop-desktop-drag {
@@ -280,10 +199,29 @@ html[data-octop-desktop-chrome] [data-octop-chrome-end-pad] {
   ) !important;
 }
 
-html[data-octop-desktop-chrome]:not([data-octop-caption-row])
+/* Full-height drawers paint seamlessly up to y=0; push their header below
+   the 32px caption whitespace band so the drawer title and close button stay
+   clear of the native window buttons without shifting inward horizontally. */
+html[data-octop-caption-band] .octop-drawer-right .octop-drawer-header,
+html[data-octop-caption-band] .ant-drawer-right .ant-drawer-header,
+html[data-octop-caption-band] .octop-drawer-left .octop-drawer-header,
+html[data-octop-caption-band] .ant-drawer-left .ant-drawer-header,
+html[data-octop-caption-band] .octop-drawer-top .octop-drawer-header,
+html[data-octop-caption-band] .ant-drawer-top .ant-drawer-header {
+  padding-top: calc(16px + var(--octop-caption-top, 0px));
+}
+
+html[data-octop-caption-band] .octop-notification-topRight,
+html[data-octop-caption-band] .ant-notification-topRight,
+html[data-octop-caption-band] .octop-message,
+html[data-octop-caption-band] .ant-message {
+  margin-top: var(--octop-caption-top, 0px);
+}
+
+html[data-octop-desktop-chrome]:not([data-octop-caption-band])
   .octop-drawer-right
   .octop-drawer-header,
-html[data-octop-desktop-chrome]:not([data-octop-caption-row])
+html[data-octop-desktop-chrome]:not([data-octop-caption-band])
   .ant-drawer-right
   .ant-drawer-header {
   padding-inline-end: max(
@@ -292,21 +230,20 @@ html[data-octop-desktop-chrome]:not([data-octop-caption-row])
   ) !important;
 }
 
-html[data-octop-desktop-chrome]:not([data-octop-caption-row])
+html[data-octop-desktop-chrome]:not([data-octop-caption-band])
   .octop-drawer-right
   .octop-drawer-close,
-html[data-octop-desktop-chrome]:not([data-octop-caption-row])
+html[data-octop-desktop-chrome]:not([data-octop-caption-band])
   .ant-drawer-right
   .ant-drawer-close {
   inset-inline-end: var(--window-controls-inset-end, 0px) !important;
 }
 
-/* macOS only: a drawer covers the title-bar drag strip, and the dialog is
-   no-drag. The header is the replacement hit target. Controls inside stay
-   clickable via the no-drag rules above. Windows and Linux drag from the
-   caption menu. */
-html[data-octop-desktop-chrome="mac"] .octop-drawer-header,
-html[data-octop-desktop-chrome="mac"] .ant-drawer-header {
+/* A drawer covers the top drag strip, and the dialog is no-drag. Its header
+   becomes the replacement hit target while controls inside stay clickable via
+   the no-drag rules above. */
+html[data-octop-desktop-chrome] .octop-drawer-header,
+html[data-octop-desktop-chrome] .ant-drawer-header {
   -webkit-app-region: drag;
   app-region: drag;
   user-select: none;

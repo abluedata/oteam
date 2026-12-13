@@ -18,7 +18,7 @@ import AuthGuard from "./components/AuthGuard";
 import BrandLoading from "./components/BrandLoading";
 import PwaUpdatePrompt from "./components/PwaUpdatePrompt";
 import DesktopWindowDragBand from "./components/DesktopWindowDragBand";
-import WindowsAppMenu from "./components/WindowsAppMenu";
+import LinuxWindowControls from "./components/LinuxWindowControls";
 import OctopSpinner from "./components/OctopSpinner";
 
 const MainLayout = lazy(() => import("./layouts/MainLayout"));
@@ -29,7 +29,6 @@ const InvitePage = lazy(() => import("./pages/Invite"));
 const PhonePage = lazy(() => import("./pages/Remote/PhonePage"));
 const SharePage = lazy(() => import("./pages/Share"));
 import { AntdAppProvider } from "./components/AntdAppProvider";
-import { popupLayer } from "./utils/overlayLayers";
 import GlobalErrorBoundary from "./components/ErrorBoundary";
 import { ThemeProvider, useTheme } from "./context/ThemeContext";
 import { AgentProvider } from "./context/AgentContext";
@@ -138,7 +137,6 @@ function ThemedApp() {
       theme={themeConfig}
       prefixCls="octop"
       locale={antdLocale}
-      getPopupContainer={popupLayer}
       spin={{ indicator: <OctopSpinner /> }}
     >
       <AntdAppProvider>
@@ -147,7 +145,7 @@ function ThemedApp() {
           {/* Login, setup and invite sit outside MainLayout, so the drag
               strip has to live above the router, not only inside the shell. */}
           <DesktopWindowDragBand />
-          <WindowsAppMenu />
+          <LinuxWindowControls />
           <Suspense fallback={<BrandLoading viewport />}>
             <Routes>
               <Route path="/login" element={<LoginPage />} />

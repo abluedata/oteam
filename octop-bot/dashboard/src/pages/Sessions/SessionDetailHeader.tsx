@@ -76,6 +76,7 @@ export function SessionDetailHeader({
     <header
       style={{
         padding: "10px 18px",
+        paddingInlineEnd: "max(18px, var(--window-controls-inset-end, 0px))",
         borderBottom: "1px solid var(--fn-border-primary)",
         display: "flex",
         alignItems: "center",

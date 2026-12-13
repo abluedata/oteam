@@ -4,9 +4,7 @@ import { cleanup, render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
-import { DesktopChromeProvider } from "../hooks/useDesktopChrome";
 import LinuxWindowControls from "./LinuxWindowControls";
-import WindowsAppMenu from "./WindowsAppMenu";
 
 const state = vi.hoisted(() => ({
   fullscreen: false,
@@ -36,10 +34,6 @@ vi.mock("../utils/desktopBridge", () => ({
         };
       },
     },
-    windowsMenu: {
-      model: async () => ({ titles: ["文件"], menus: [[]] }),
-      invoke: vi.fn(),
-    },
   }),
 }));
 
@@ -53,23 +47,24 @@ afterEach(() => {
 });
 
 describe("Linux 方形窗口按钮", () => {
-  it("画在标题栏右侧，关闭按钮单独成组", async () => {
-    render(
-      <DesktopChromeProvider value="windows">
-        <WindowsAppMenu />
-      </DesktopChromeProvider>,
-    );
+  it("浮在窗口右上角留白区，关闭按钮单独成组且不画菜单栏", async () => {
+    render(<LinuxWindowControls />);
     const close = await screen.findByRole("button", { name: "关闭" });
     expect(close).toHaveClass("octop-linux-controls-close");
     expect(close.parentElement).toHaveClass("octop-linux-controls");
+    expect(close.parentElement?.parentElement).toBe(document.body);
+    expect(document.querySelector(".octop-win-menu")).toBeNull();
     expect(screen.getByRole("button", { name: "最小化" })).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "最大化" })).toBeInTheDocument();
   });
 
-  it("方形且关闭悬停变红", () => {
+  it("方形且固定在右上角、关闭悬停变红", () => {
     const css = readFileSync(
       resolve(__dirname, "../styles/layout.css"),
       "utf8",
+    );
+    expect(css).toMatch(
+      /\.octop-linux-controls\s*\{[^}]*position:\s*fixed;[^}]*top:\s*0;[^}]*right:\s*0;/,
     );
     expect(css).toMatch(
       /\.octop-linux-controls button \{[^}]*border-radius:\s*0/,
@@ -106,7 +101,7 @@ describe("Linux 方形窗口按钮", () => {
 
   it("全屏不占那一角", () => {
     state.fullscreen = true;
-    const { container } = render(<LinuxWindowControls />);
-    expect(container).toBeEmptyDOMElement();
+    render(<LinuxWindowControls />);
+    expect(document.querySelector(".octop-linux-controls")).toBeNull();
   });
 });

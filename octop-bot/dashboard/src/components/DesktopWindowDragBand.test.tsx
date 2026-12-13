@@ -3,6 +3,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { DesktopChromeProvider } from "../hooks/useDesktopChrome";
 import {
   MAC_TITLEBAR_HEIGHT,
+  WINDOWS_CAPTION_HEIGHT,
   WINDOW_CONTROLS_INSET,
   type DesktopChromeStyle,
 } from "../utils/desktopChrome";
@@ -50,14 +51,28 @@ describe("窗口顶部拖拽条", () => {
     });
   });
 
-  it("Windows 不在页面上放拖动条", () => {
+  it("Windows 与 Linux 在顶部 32px 留白带可拖动，并避开右上角窗口按钮", () => {
     const { container } = renderBand("windows");
-    expect(container.querySelector(".octop-shell-drag-band")).toBeNull();
+    const band = container.querySelector(".octop-shell-drag-band");
+
+    expect(band).not.toBeNull();
+    expect(band).toHaveClass("octop-desktop-drag");
+    expect(band).toHaveAttribute("aria-hidden", "true");
+    expect(band).toHaveStyle({
+      position: "fixed",
+      top: "0px",
+      height: `${WINDOWS_CAPTION_HEIGHT}px`,
+      left: "0px",
+      right: `${WINDOW_CONTROLS_INSET.windows}px`,
+      pointerEvents: "none",
+    });
   });
 
   it("全屏时移除拖拽条", () => {
     state.fullscreen = true;
-    const { container } = renderBand("mac");
-    expect(container.querySelector(".octop-shell-drag-band")).toBeNull();
+    const { container: macContainer } = renderBand("mac");
+    expect(macContainer.querySelector(".octop-shell-drag-band")).toBeNull();
+    const { container: winContainer } = renderBand("windows");
+    expect(winContainer.querySelector(".octop-shell-drag-band")).toBeNull();
   });
 });

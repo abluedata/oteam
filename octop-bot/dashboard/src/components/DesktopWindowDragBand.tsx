@@ -7,10 +7,11 @@ import {
 } from "../utils/desktopChrome";
 
 /**
- * macOS title-bar hit target, beside the traffic lights. Windows does not use
- * this strip: the caption menu row is the only place you can hold and drag
- * the window. `pointer-events: none` lets clicks reach controls underneath;
- * those controls opt out of dragging via the `no-drag` rules in `layout.css`.
+ * Transparent top-edge window drag hit target beside the window buttons
+ * (macOS traffic lights on the left, Windows/Linux caption buttons on the right).
+ * Columns paint their own surfaces seamlessly up to y=0 underneath this band
+ * and push interactive headers down by `--octop-caption-top`, keeping the full
+ * top strip draggable without an opaque bar cutting across columns.
  */
 export default function DesktopWindowDragBand({
   position = "fixed",
@@ -19,7 +20,7 @@ export default function DesktopWindowDragBand({
 }) {
   const desktopChrome = useDesktopChromeStyle();
   const windowFullscreen = useWindowFullscreen();
-  if (desktopChrome !== "mac" || windowFullscreen) return null;
+  if (!desktopChrome || windowFullscreen) return null;
 
   return (
     <div

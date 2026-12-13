@@ -105,7 +105,9 @@ function PageShell({
   const isMobile = useIsMobile();
   const { activeAgent } = useAgent();
   const outerPad = isMobile ? 12 : 32;
-  const outerPadTop = isMobile ? 12 : 24;
+  const outerPadTop = isMobile
+    ? "12px"
+    : "calc(24px + var(--octop-caption-top, 0px))";
   const contentPad = isMobile ? 12 : 24;
   /** Fill layout, or mobile path-tabs that must stay pinned above the body. */
   const pinBody = Boolean(fill || (isMobile && pathTabs));
@@ -137,7 +139,7 @@ function PageShell({
         display: "flex",
         flexDirection: "column",
         height: "100%",
-        padding: `${outerPadTop}px ${outerPad}px ${outerPadBottom}`,
+        padding: `${outerPadTop} ${outerPad}px ${outerPadBottom}`,
         boxSizing: "border-box",
         overflow: "hidden",
       }}

@@ -71,12 +71,7 @@ import {
   resolveGitStamp,
   windowsInstallScope,
 } from "./windows/about-info";
-import {
-  windowsApplicationMenu,
-  windowsMenuCommandId,
-  windowsMenuModel,
-  type WindowsMenuCommandId,
-} from "./windows/app-menu";
+import { windowsApplicationMenu } from "./windows/app-menu";
 import { createEarlyWindow } from "./windows/early-window";
 import { createMainWindow, installDashboardGuards } from "./windows/main-window";
 import type { EarlyWindow } from "./windows/early-window";
@@ -426,18 +421,6 @@ function registerIpcHandlers(): void {
     return result.filePaths[0] ?? null;
   });
 
-  ipcMain.handle(IPC_CHANNELS.windowsMenuModel, () => {
-    if (!usesCaptionOverlay()) return null;
-    return windowsMenuModel(app.getLocale());
-  });
-  ipcMain.handle(IPC_CHANNELS.windowsMenuInvoke, (event, id: unknown) => {
-    const command = windowsMenuCommandId(id);
-    if (!command || !usesCaptionOverlay()) return;
-    const win = BrowserWindow.fromWebContents(event.sender);
-    if (!win || win.isDestroyed()) return;
-    runWindowsMenuCommand(win, command);
-  });
-
   ipcMain.on(IPC_CHANNELS.windowMinimize, (event) => {
     linuxCaptionWindow(event.sender)?.minimize();
   });
@@ -735,64 +718,6 @@ function showAboutDialog(version: string): void {
       os: formatAboutOs(osType(), process.arch, osRelease()),
     }),
   });
-}
-
-/** Run one caption-menu command. Roles stay on the native menu for accelerators. */
-function runWindowsMenuCommand(win: BrowserWindow, command: WindowsMenuCommandId): void {
-  const contents = win.webContents;
-  switch (command) {
-    case "close":
-      win.close();
-      return;
-    case "quit":
-      app.quit();
-      return;
-    case "undo":
-      contents.undo();
-      return;
-    case "redo":
-      contents.redo();
-      return;
-    case "cut":
-      contents.cut();
-      return;
-    case "copy":
-      contents.copy();
-      return;
-    case "paste":
-      contents.paste();
-      return;
-    case "delete":
-      contents.delete();
-      return;
-    case "selectAll":
-      contents.selectAll();
-      return;
-    case "reload":
-      contents.reload();
-      return;
-    case "forceReload":
-      contents.reloadIgnoringCache();
-      return;
-    case "toggleDevTools":
-      contents.toggleDevTools();
-      return;
-    case "resetZoom":
-      contents.setZoomLevel(0);
-      return;
-    case "zoomIn":
-      contents.setZoomLevel(contents.getZoomLevel() + 1);
-      return;
-    case "zoomOut":
-      contents.setZoomLevel(contents.getZoomLevel() - 1);
-      return;
-    case "togglefullscreen":
-      win.setFullScreen(!win.isFullScreen());
-      return;
-    case "about":
-      showAboutDialog(appVersion);
-      return;
-  }
 }
 
 function installAppMenu(version: string): void {

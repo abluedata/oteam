@@ -29,8 +29,9 @@ export const WINDOWS_CAPTION_HEIGHT = 32;
  * Horizontal space the *native* buttons occupy, by platform convention:
  * - macOS: three 12×12 traffic lights on the LEFT, with the standard 12px
  *   margin on both sides of the group. The page header below stays taller.
- * - Windows and Linux: three caption buttons on the RIGHT (titleBarOverlay).
- *   Linux shares this contract so the menu and the buttons occupy one row.
+ * - Windows and Linux: three caption buttons on the RIGHT (native overlay on
+ *   Windows, page-drawn square controls on Linux) inside a clean blank 32px
+ *   top caption bar (no menu items). Page content mounts below that bar.
  *
  * The buttons are drawn by the OS above the page, so the page must keep this
  * strip empty — it cannot draw under them.
@@ -85,6 +86,7 @@ export const DOCK_WINDOW_CONTROLS_PAD_PX = 18;
 
 const INSET_START_VAR = "--window-controls-inset-start";
 const INSET_END_VAR = "--window-controls-inset-end";
+const CAPTION_TOP_VAR = "--octop-caption-top";
 
 /** Inline padding so CSS-module `padding` shorthands cannot clobber the inset. */
 export function chromeEndPadValue(minPx = 12): string {
@@ -128,8 +130,8 @@ export const DESKTOP_NO_DRAG_CLASS = "octop-desktop-no-drag";
  * Which chrome — if any — the page has to make room for.
  *
  * macOS traffic lights and the Windows/Linux caption overlay both sit on the
- * page, so the page reserves their strip. `"windows"` is that shared overlay
- * (buttons on the trailing edge, menu in the same row), including UOS and
+ * page, so the page reserves their strip. `"windows"` is that shared top-right
+ * overlay (buttons on the trailing edge, no menu bar), including UOS and
  * other desktop Linux. Android keeps the browser frame.
  */
 export function resolveDesktopChromeStyle(
@@ -162,11 +164,19 @@ export function applyDesktopChrome(
 ): void {
   if (!style) {
     delete root.dataset.octopDesktopChrome;
+    delete root.dataset.octopCaptionBand;
     root.style.removeProperty(INSET_START_VAR);
     root.style.removeProperty(INSET_END_VAR);
+    root.style.removeProperty(CAPTION_TOP_VAR);
     return;
   }
   root.dataset.octopDesktopChrome = style;
+  const captionBand = style === "windows" && !fullscreen;
+  if (captionBand) {
+    root.dataset.octopCaptionBand = "";
+  } else {
+    delete root.dataset.octopCaptionBand;
+  }
   // Fullscreen hides the native buttons, so neither edge keeps a gap.
   // Only one edge carries buttons per platform; the other stays at 0 so every
   // consumer can use both variables unconditionally.
@@ -177,5 +187,9 @@ export function applyDesktopChrome(
   root.style.setProperty(
     INSET_END_VAR,
     `${fullscreen ? 0 : windowControlsInset(style, "end")}px`,
+  );
+  root.style.setProperty(
+    CAPTION_TOP_VAR,
+    `${captionBand ? WINDOWS_CAPTION_HEIGHT : 0}px`,
   );
 }

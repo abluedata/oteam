@@ -42,13 +42,13 @@ test("macOS 交通灯用系统常规尺寸，不拉高到页面顶栏", () => {
   });
 });
 
-test("Windows 标题栏透明，菜单和窗口按钮同一行", () => {
+test("Windows 标题栏透明且不启用自动弹出菜单栏", () => {
   assert.equal(chrome.WINDOWS_TITLE_BAR_COLOR, "#00000000");
   onPlatform("win32", () => {
     assert.equal(chrome.usesCaptionOverlay(), true);
     assert.deepEqual(chrome.windowChrome("light"), {
       titleBarStyle: "hidden",
-      autoHideMenuBar: true,
+      autoHideMenuBar: false,
       titleBarOverlay: {
         color: "#00000000",
         symbolColor: "#1a1a1a",
@@ -61,18 +61,18 @@ test("Windows 标题栏透明，菜单和窗口按钮同一行", () => {
   });
 });
 
-test("Linux 隐藏标题栏但不启用圆形系统按钮", () => {
+test("Linux 隐藏标题栏但不启用圆形系统按钮和自动弹出菜单栏", () => {
   onPlatform("linux", () => {
     assert.equal(chrome.usesCaptionOverlay(), true);
     assert.deepEqual(chrome.windowChrome("light"), {
       titleBarStyle: "hidden",
-      autoHideMenuBar: true,
+      autoHideMenuBar: false,
     });
     assert.equal(chrome.windowChrome("dark").titleBarOverlay, undefined);
   });
 });
 
-test("Windows 与 Linux 再次收起菜单栏，避免启动页多出一行", () => {
+test("Windows 与 Linux 永久隐藏原生菜单栏，按 Alt 也不弹出", () => {
   for (const platform of ["win32", "linux"] as const) {
     onPlatform(platform, () => {
       const calls: string[] = [];
@@ -86,7 +86,7 @@ test("Windows 与 Linux 再次收起菜单栏，避免启动页多出一行", ()
         },
       } as unknown as BrowserWindow;
       chrome.concealWindowsMenuBar(win);
-      assert.deepEqual(calls, ["autoHide:true", "visible:false"]);
+      assert.deepEqual(calls, ["autoHide:false", "visible:false"]);
     });
   }
 });

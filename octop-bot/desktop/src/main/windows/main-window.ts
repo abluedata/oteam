@@ -35,7 +35,7 @@ export function installDashboardGuards(
   });
 
   // Fullscreen hides the native buttons (traffic lights / caption overlay).
-  // The page keeps its menu row and drops the space those buttons occupied.
+  // The page drops the inset space those buttons occupied.
   const sendFullscreen = (fullscreen: boolean) => {
     if (win.isDestroyed() || win.webContents.isDestroyed()) return;
     win.webContents.send(IPC_CHANNELS.windowChromeFullscreen, fullscreen);
@@ -45,6 +45,7 @@ export function installDashboardGuards(
     sendFullscreen(true);
   });
   win.on("leave-full-screen", () => {
+    concealWindowsMenuBar(win);
     setWindowsCaptionVisible(win, true);
     sendFullscreen(false);
   });
@@ -69,8 +70,8 @@ export function createMainWindow(options: {
     minHeight: MIN_WINDOW_SIZE.height,
     show: false,
     // macOS pins traffic lights over the page. Windows overlays transparent
-    // caption buttons on the menu row. Linux keeps that hidden title bar, and
-    // the page draws square buttons in the same corner.
+    // caption buttons on the top-right corner. Linux keeps that hidden title
+    // bar, and the page draws square buttons in the same corner.
     ...windowChrome(options.theme.mode),
     backgroundColor: options.backgroundColor,
     webPreferences: {
@@ -84,8 +85,7 @@ export function createMainWindow(options: {
 
   installDashboardGuards(win, options);
 
-  // The boot splash (#octop-boot) is still the loading page. The page menu
-  // appears only after React replaces that splash.
+  // Keep the native menu bar hidden from the first frame onward.
   concealWindowsMenuBar(win);
   win.once("ready-to-show", () => {
     concealWindowsMenuBar(win);

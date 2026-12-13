@@ -21,7 +21,7 @@ function linuxDesktop(): boolean {
 }
 
 /**
- * Square caption buttons while the dashboard menu row is not mounted yet.
+ * Square caption buttons while the dashboard is not mounted yet.
  * Same 46×32 rectangles as the dashboard: no radius, close turns red.
  */
 export function LinuxWindowControls() {

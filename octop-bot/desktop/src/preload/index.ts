@@ -70,22 +70,7 @@ const bridge = {
     },
   },
   /**
-   * Windows draws no native menu bar under the transparent caption, so the
-   * page draws the titles and the submenus, then asks the shell to run a command.
-   */
-  windowsMenu: {
-    model(): Promise<{
-      titles: string[];
-      menus: Array<Array<{ kind: "separator" } | { kind: "command"; id: string; label: string; accelerator: string | null }>>;
-    } | null> {
-      return ipcRenderer.invoke(IPC_CHANNELS.windowsMenuModel);
-    },
-    invoke(id: string): Promise<void> {
-      return ipcRenderer.invoke(IPC_CHANNELS.windowsMenuInvoke, id);
-    },
-  },
-  /**
-   * Full screen hides the macOS traffic lights, so the page stops reserving
+   * Full screen hides the native window buttons, so the page stops reserving
    * room for them. Fires only on change; the app never starts full screen.
    */
   onWindowFullscreenChange(callback: (fullscreen: boolean) => void): () => void {

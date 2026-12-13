@@ -7,14 +7,13 @@ import type { BrowserWindow, BrowserWindowConstructorOptions } from "electron";
  * - macOS   `titleBarStyle: "hidden"` keeps the traffic lights and pins them
  *           over the Dashboard's chrome row; the titlebar itself is gone.
  * - Windows hides the opaque caption and overlays the native buttons on a
- *           transparent strip, so the page shows through. The menu and the
- *           window buttons share that one row: the native menu bar stays
- *           hidden, and the dashboard draws File / Edit / View / Help once
- *           it mounts. The menu stays installed so its accelerators still fire.
- * - Linux uses the same hidden title bar and the same menu row, but does not
+ *           transparent strip, so the page shows through. No menu bar is drawn
+ *           in the window; the native menu stays installed and hidden so its
+ *           accelerators still fire without Alt toggling a bar back into view.
+ * - Linux uses the same hidden title bar without a menu bar, and does not
  *           enable the overlay. That overlay paints Adwaita circles. The page
- *           draws square caption buttons instead, and the close button turns
- *           red on hover.
+ *           draws square caption buttons in the top-right corner instead, and
+ *           the close button turns red on hover.
  */
 
 /** Caption buttons sit on the page. macOS uses traffic lights instead. */
@@ -131,11 +130,9 @@ export function windowChrome(
   if (usesCaptionOverlay()) {
     return {
       titleBarStyle: "hidden",
-      // Hidden from the first frame. The splash and the dashboard boot screen
-      // have no page menu; showing the native bar there is a second row above
-      // the caption buttons. The dashboard draws the menu into that same row
-      // after it mounts.
-      autoHideMenuBar: true,
+      // Never auto-hide/reveal the native menu bar on Alt; concealWindowsMenuBar
+      // keeps it permanently hidden while application-menu accelerators remain active.
+      autoHideMenuBar: false,
       // Linux omits the overlay. Electron's Linux overlay buttons are round;
       // the page draws square ones and talks to the window over IPC.
       ...(process.platform === "linux"
@@ -165,13 +162,13 @@ export function windowsCaptionOverlay(visible: boolean): {
 }
 
 /**
- * Keep the native menu bar off this window. `autoHideMenuBar` alone still
- * paints the bar on the first show when an application menu was installed
- * before the window existed — which is exactly the splash.
+ * Keep the native menu bar permanently off this window. Disabling auto-hide
+ * prevents Alt from revealing a Win32/Linux menu bar, while the installed
+ * application menu still handles accelerators (Ctrl+R, Ctrl+Shift+I, F11, …).
  */
 export function concealWindowsMenuBar(win: BrowserWindow): void {
   if (!usesCaptionOverlay() || win.isDestroyed()) return;
-  win.setAutoHideMenuBar(true);
+  win.setAutoHideMenuBar(false);
   win.setMenuBarVisibility(false);
 }
 

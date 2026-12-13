@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import { createPortal } from "react-dom";
 import { useTranslation } from "react-i18next";
 
 import { useWindowFullscreen } from "../hooks/useWindowFullscreen";
@@ -17,8 +18,8 @@ const GLYPH = {
 
 /**
  * Square caption buttons for the Linux shell. Electron's title-bar overlay
- * paints Adwaita circles, so that overlay stays off and these sit in the
- * reserved corner of the menu row. Close turns red on hover.
+ * paints Adwaita circles, so that overlay stays off and these float cleanly in
+ * the top-right 32px caption whitespace. Close turns red on hover.
  */
 export default function LinuxWindowControls() {
   const { t } = useTranslation();
@@ -47,7 +48,7 @@ export default function LinuxWindowControls() {
   const restoreLabel = t("layout.windowRestore", "还原");
   const maximizeLabel = t("layout.windowMaximize", "最大化");
 
-  return (
+  return createPortal(
     <div
       className="octop-linux-controls"
       role="group"
@@ -78,7 +79,8 @@ export default function LinuxWindowControls() {
       >
         <CaptionGlyph kind="close" />
       </button>
-    </div>
+    </div>,
+    document.body,
   );
 }
 

@@ -207,10 +207,23 @@ describe("MainLayout 共享顶栏", () => {
     });
   });
 
-  it("Windows 页面里没有拖拽条", () => {
+  it("Windows 拖拽区域限制在顶部 32px 留白带且避开右上角系统按钮", () => {
     state.desktopChrome = "windows";
     const { container } = render(<MainLayout />);
-    expect(container.querySelector(".octop-shell-drag-band")).toBeNull();
+    const bands = container.querySelectorAll(".octop-shell-drag-band");
+
+    expect(bands).toHaveLength(1);
+    expect(bands[0]).toHaveClass("octop-desktop-drag");
+    expect(bands[0]).toHaveAttribute("aria-hidden", "true");
+    expect(bands[0].parentElement).toBe(getShell(container));
+    expect(bands[0]).toHaveStyle({
+      position: "absolute",
+      top: "0px",
+      height: `${chromeTopBandPx("windows")}px`,
+      left: "0px",
+      right: `${WINDOW_CONTROLS_INSET.windows}px`,
+      pointerEvents: "none",
+    });
   });
 
   describe.each(routeCases)("$path 路由", ({ path, page }) => {
@@ -240,13 +253,9 @@ describe("MainLayout 共享顶栏", () => {
         const shellStyle = shell.getAttribute("style");
         const rightColumnStyle = rightColumn.getAttribute("style");
         const pageElement = screen.getByTestId(page);
-        if (chrome === "windows") {
-          expect(container.querySelector(".octop-shell-drag-band")).toBeNull();
-        } else {
-          expect(
-            container.querySelector(".octop-shell-drag-band"),
-          ).not.toBeNull();
-        }
+        expect(
+          container.querySelector(".octop-shell-drag-band"),
+        ).not.toBeNull();
 
         state.windowFullscreen = true;
         rerender(<MainLayout />);
@@ -264,13 +273,9 @@ describe("MainLayout 共享顶栏", () => {
 
         state.windowFullscreen = false;
         rerender(<MainLayout />);
-        if (chrome === "windows") {
-          expect(container.querySelector(".octop-shell-drag-band")).toBeNull();
-        } else {
-          expect(
-            container.querySelector(".octop-shell-drag-band"),
-          ).not.toBeNull();
-        }
+        expect(
+          container.querySelector(".octop-shell-drag-band"),
+        ).not.toBeNull();
         expect(shell).toHaveAttribute("style", shellStyle);
       },
     );
@@ -288,5 +293,20 @@ describe("MainLayout 共享顶栏", () => {
     state.pathname = "/chat";
     rerender(<MainLayout />);
     expect(screen.getByTestId("chat-page")).toBe(chatPage);
+  });
+
+  it("在右侧工作区容器顶部渲染全局统一的衔接顶栏节点", () => {
+    state.desktopChrome = "windows";
+    const { container } = render(<MainLayout />);
+    const globalBar = container.querySelector<HTMLElement>(
+      "[data-octop-global-caption-bar]",
+    );
+    const bodyRow = container.querySelector<HTMLElement>(
+      ".octop-shell-body-row",
+    );
+    expect(globalBar).not.toBeNull();
+    expect(bodyRow).not.toBeNull();
+    expect(globalBar?.parentElement).toBe(bodyRow?.parentElement);
+    expect(globalBar).toHaveClass("octop-desktop-drag");
   });
 });

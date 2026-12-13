@@ -521,24 +521,21 @@ query（页面是 `sandbox: true`、无 preload、无 IPC，这是两者唯一�
 > 尚未实现：[§3.4](#34-任务感知退出与全进程树清理) 第 1 步的「退出前任务检查确认框」
 > （后端还没有对应的任务查询接口），以及真机安装包端到端验证。
 >
-> 窗口装饰现状：窗口按钮全部交给系统，壳与 Dashboard 都不再自绘（对齐 opencode
-> desktop 的做法）。`main/windows/chrome.ts` 按平台给出一份 `windowChrome()`：
+> 窗口装饰现状：`main/windows/chrome.ts` 按平台给出一份 `windowChrome()`：
 > macOS 用 `titleBarStyle: "hidden"` 保留原生交通灯。灯是系统的 12×12，间距 8，
 > 整组宽 52，放在 28px 的常规标题栏里垂直居中，不拉高到 58px 的页面顶栏。
-> Linux 用系统边框。Windows 去掉实心标题栏，标题栏覆盖层颜色为全透明，页面背景
-> 直接透出；最小化、最大化、关闭叠在右上角，并保留 Snap Layouts。应用菜单仍在，
-> 左上角是文件、编辑、视图、帮助，子项用 Electron 的常规 role（关闭、退出、撤销、
-> 剪切、复制、粘贴、重新加载、缩放、全屏、开发者工具，以及关于）。
+> Windows 去掉实心标题栏与「文件、编辑、视图、帮助」菜单栏，标题栏覆盖层颜色为
+> 全透明；各分栏（左侧导航栏、列表栏、主内容区与抽屉）的背景和竖向分隔线直接贯通
+> 到窗口最顶边，并通过统一的 `--octop-caption-top`（32px）在各自顶部留出干净留白，
+> 右上角叠放系统原生最小化、最大化、关闭按钮并保留 Snap Layouts，其余顶部 32px
+> 区域由透明拖拽带承接拖动与双击最大化。Linux 复用同一布局，右上角绘制方形
+> 最小化/最大化/关闭按钮（关闭悬停变红）。原生菜单栏永久隐藏（按 Alt 也不弹出），
+> 仅保留应用菜单以支持常规快捷键（关闭、退出、撤销、剪切、复制、粘贴、重新加载、
+> 缩放、全屏、开发者工具等）。
 >
-> 因此 Dashboard 在 macOS 和 Windows 上都要「让位」：macOS 用
-> `--window-controls-inset-start` 给交通灯留白，Windows 用
-> `--window-controls-inset-end` 给右侧标题按钮留白。拖动仍然是纯 CSS `app-region`。
-> 窗口顶部由 `MainLayout` 统一渲染一条壳标题行（`DESKTOP_CHROME_HEIGHT`），横跨
-> 侧边栏与页面。macOS 的交通灯落在这条带子里，页面内容因此从该高度之下开始。
-> 全屏时系统按钮隐藏，这条带子随之消失、像素还给页面。IPC 里没有任何
-> minimize / maximize / close 通道；只有
-> `setWindowChrome({ mode, scheme })` 用于把 Dashboard 的主题（含「跟随系统」）
-> 同步给 `nativeTheme`，让系统按钮在深色主题下保持可见。
+> 全屏时系统按钮、顶部拖拽带与 `--octop-caption-top` 留白一起收起、像素还给页面。
+> `setWindowChrome({ mode, scheme })` 把 Dashboard 的主题（含「跟随系统」）同步给
+> `nativeTheme`，让系统按钮在深色主题下保持可见。
 
 ---
 

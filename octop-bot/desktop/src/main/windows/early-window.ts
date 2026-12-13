@@ -67,7 +67,7 @@ export function createEarlyWindow(options: EarlyWindowOptions): EarlyWindow {
       ...(options.preload ? { preload: options.preload } : {}),
     },
   });
-  // Before the first paint: the splash is a loading page and draws no menu.
+  // Keep the native menu bar permanently hidden from the first paint.
   concealWindowsMenuBar(win);
   win.once("ready-to-show", () => {
     concealWindowsMenuBar(win);

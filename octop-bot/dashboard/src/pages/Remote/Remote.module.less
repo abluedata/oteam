@@ -110,7 +110,8 @@
   gap: 10px;
 }
 .top {
-  padding: 12px 22px;
+  padding: calc(12px + var(--octop-caption-top, 0px)) 22px 12px;
+  padding-inline-end: max(22px, var(--window-controls-inset-end, 0px));
   justify-content: space-between;
   border-bottom: 1px solid var(--fn-border);
   .subtle {

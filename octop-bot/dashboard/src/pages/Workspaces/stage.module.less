@@ -4,12 +4,15 @@
   min-height: 0;
   display: flex;
   flex-direction: column;
+  padding-top: var(--octop-caption-top, 0px);
+  box-sizing: border-box;
   background: var(--ws-bg-stage);
 }
 
 .stageHeader {
   min-height: 52px;
   padding: 8px 16px;
+  padding-inline-end: max(16px, var(--window-controls-inset-end, 0px));
   border-bottom: 1px solid var(--ws-border);
   display: flex;
   align-items: center;

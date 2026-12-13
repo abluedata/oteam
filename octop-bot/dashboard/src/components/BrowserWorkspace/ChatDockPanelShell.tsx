@@ -22,6 +22,7 @@ import cx from "classnames";
 import { beginPointerDragSession } from "../../hooks/usePointerDragSession";
 import type { PanelMode } from "./index";
 import { useDesktopChromeStyle } from "../../hooks/useDesktopChrome";
+import { useWindowFullscreen } from "../../hooks/useWindowFullscreen";
 import {
   DOCK_WINDOW_CONTROLS_PAD_PX,
   resolveDesktopChromeStyle,
@@ -394,11 +395,14 @@ const ChatDockPanelShell: React.FC<ChatDockPanelShellProps> = ({
     [mode, onModeChange, style],
   );
 
-  const windowControlsSpacerPx = windowControlsEndSpacerPx(
-    desktopChrome,
-    mode === "right" || mode === "popup",
-    DOCK_WINDOW_CONTROLS_PAD_PX,
-  );
+  const windowFullscreen = useWindowFullscreen();
+  const windowControlsSpacerPx = windowFullscreen
+    ? 0
+    : windowControlsEndSpacerPx(
+        desktopChrome,
+        mode === "right" || mode === "popup",
+        DOCK_WINDOW_CONTROLS_PAD_PX,
+      );
   const toolbarStyle: React.CSSProperties | undefined = popupFullscreen
     ? { cursor: "default" }
     : undefined;

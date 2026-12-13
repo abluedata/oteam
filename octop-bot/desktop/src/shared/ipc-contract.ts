@@ -68,8 +68,6 @@ export const IPC_CHANNELS = {
   checkForUpdates: "octop:check-for-updates",
   /** Page already confirmed. No arguments: the shell re-selects the release. */
   installUpdate: "octop:install-update",
-  windowsMenuModel: "octop:windows-menu:model",
-  windowsMenuInvoke: "octop:windows-menu:invoke",
   /** Linux square caption buttons. No-op on the other platforms. */
   windowMinimize: "octop:window-minimize",
   windowToggleMaximize: "octop:window-toggle-maximize",

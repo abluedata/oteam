@@ -158,41 +158,54 @@ describe("desktopChrome", () => {
     expect(css).toMatch(/padding-inline-end:\s*max\(/);
   });
 
-  it("drags macOS windows from the drawer header only", () => {
+  it("reserves seamless column-continuous caption whitespace without a separate gray bar or menu row", () => {
     const css = readFileSync(
       resolve(__dirname, "../styles/layout.css"),
       "utf8",
     );
+    expect(css).toContain("--octop-caption-top: 0px;");
     expect(css).toMatch(
-      /html\[data-octop-desktop-chrome="mac"\] \.octop-drawer-header,[\s\S]*?-webkit-app-region:\s*drag/,
+      /html\[data-octop-caption-band\] #root,[\s\S]*?--window-controls-inset-end:\s*0px;/,
     );
     expect(css).toMatch(
-      /html\[data-octop-desktop-chrome="mac"\] \.ant-drawer-header[\s\S]*?-webkit-app-region:\s*drag/,
+      /html\[data-octop-desktop-chrome\] \.octop-drawer-header,[\s\S]*?-webkit-app-region:\s*drag/,
     );
-    expect(css).not.toMatch(
-      /html\[data-octop-desktop-chrome="windows"\][^{]*drawer-header/,
+    expect(css).toMatch(
+      /html\[data-octop-desktop-chrome\] \.ant-drawer-header[\s\S]*?-webkit-app-region:\s*drag/,
     );
+    expect(css).not.toContain("octop-win-menu");
+    expect(css).not.toContain("octop-win-caption-bar");
   });
 
-  it("lays the Windows caption above the popup stage", () => {
+  it("propagates cohesive global top caption bar across MainLayout and primary rails", () => {
     const css = readFileSync(
       resolve(__dirname, "../styles/layout.css"),
       "utf8",
     );
+    expect(css).toContain(".octop-global-caption-bar");
     expect(css).toMatch(
-      /html\[data-octop-caption-row\] body\s*\{[^}]*display:\s*flex;[^}]*flex-direction:\s*column/,
+      /html\[data-octop-caption-band\] \.octop-shell-body-row\s*\{[\s\S]*?--octop-caption-top:\s*0px;/,
     );
-    expect(css).toMatch(
-      /html\[data-octop-caption-row\] #octop-stage\s*\{[^}]*flex:\s*1 1 auto;[^}]*transform:\s*translateY\(0\)/,
+    const mainLayout = readFileSync(
+      resolve(__dirname, "../layouts/MainLayout/index.tsx"),
+      "utf8",
     );
-    expect(css).toMatch(
-      /html\[data-octop-caption-row\] #root\s*\{[^}]*min-height:\s*0/,
-    );
-    expect(css).not.toMatch(/\.octop-win-menu\s*\{[^}]*z-index/);
-    expect(css).not.toMatch(/\.octop-win-menu\s*\{[^}]*position:\s*fixed/);
-    expect(css).not.toMatch(
-      /html\[data-octop-caption-row\] \.octop-drawer\s*\{[^}]*--octop-caption-row/,
-    );
+    expect(mainLayout).toContain("data-octop-global-caption-bar");
+    expect(mainLayout).toContain("octop-shell-body-row");
+
+    for (const file of [
+      "../layouts/WorkspaceRail.module.less",
+      "../layouts/PageShell.tsx",
+      "../pages/Chat/chatSidebar.partial.less",
+      "../pages/Workspaces/index.module.less",
+      "../pages/Workspaces/explorer.less",
+      "../pages/Workspaces/stage.module.less",
+      "../pages/OctopBot/styles/chrome-layout.less",
+      "../pages/Remote/Remote.module.less",
+    ]) {
+      const source = readFileSync(resolve(__dirname, file), "utf8");
+      expect(source).toContain("var(--octop-caption-top, 0px)");
+    }
   });
 
   it("drags shell windows through the app-region CSS property", () => {
@@ -277,6 +290,10 @@ describe("desktopChrome", () => {
   it("writes both inset tokens on <html> and can clear them", () => {
     applyDesktopChrome("mac");
     expect(document.documentElement.dataset.octopDesktopChrome).toBe("mac");
+    expect(document.documentElement.dataset.octopCaptionBand).toBeUndefined();
+    expect(
+      document.documentElement.style.getPropertyValue("--octop-caption-top"),
+    ).toBe("0px");
     expect(
       document.documentElement.style.getPropertyValue(
         "--window-controls-inset-start",
@@ -289,6 +306,10 @@ describe("desktopChrome", () => {
     ).toBe("0px");
 
     applyDesktopChrome("windows");
+    expect(document.documentElement.dataset.octopCaptionBand).toBe("");
+    expect(
+      document.documentElement.style.getPropertyValue("--octop-caption-top"),
+    ).toBe(`${WINDOWS_CAPTION_HEIGHT}px`);
     expect(
       document.documentElement.style.getPropertyValue(
         "--window-controls-inset-start",
@@ -302,6 +323,10 @@ describe("desktopChrome", () => {
 
     applyDesktopChrome("windows", document.documentElement, true);
     expect(document.documentElement.dataset.octopDesktopChrome).toBe("windows");
+    expect(document.documentElement.dataset.octopCaptionBand).toBeUndefined();
+    expect(
+      document.documentElement.style.getPropertyValue("--octop-caption-top"),
+    ).toBe("0px");
     expect(
       document.documentElement.style.getPropertyValue(
         "--window-controls-inset-end",
@@ -310,6 +335,10 @@ describe("desktopChrome", () => {
 
     applyDesktopChrome(null);
     expect(document.documentElement.dataset.octopDesktopChrome).toBeUndefined();
+    expect(document.documentElement.dataset.octopCaptionBand).toBeUndefined();
+    expect(
+      document.documentElement.style.getPropertyValue("--octop-caption-top"),
+    ).toBe("");
     expect(
       document.documentElement.style.getPropertyValue(
         "--window-controls-inset-start",

@@ -28,6 +28,7 @@ test("preload exposes the unified Oteam desktop bridge without bot-only hooks", 
   assert.equal("showBotOrb" in bridge, false);
   assert.equal("onBotShortcut" in bridge, false);
   assert.equal("onOpenBotSettings" in bridge, false);
+  assert.equal("windowsMenu" in bridge, false);
   assert.equal(typeof bridge.getPlatformInfo, "function");
   assert.equal(typeof bridge.checkForUpdates, "function");
   assert.equal(typeof bridge.installUpdate, "function");

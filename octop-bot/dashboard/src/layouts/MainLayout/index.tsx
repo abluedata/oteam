@@ -332,8 +332,7 @@ export default function MainLayout() {
           }
         >
           <WorkspacePopupBoundary />
-          {/* macOS only: one drag strip beside the traffic lights. Windows drags
-              from the caption menu row, not from the page. */}
+          {/* Transparent top drag strip beside the window buttons (macOS left, Windows/Linux right). */}
           {shellTopBand > 0 && <DesktopWindowDragBand position="absolute" />}
 
           <div
@@ -397,161 +396,170 @@ export default function MainLayout() {
               )}
             </div>
 
-            {isChatRoute && !isMinimalLayout && (
+            <div className="octop-shell-body">
               <div
-                id={CHAT_HISTORY_RAIL_ID}
-                style={{
-                  flexShrink: 0,
-                  display: "flex",
-                  alignSelf: "stretch",
-                  minHeight: 0,
-                  height: "100%",
-                  position: "relative",
-                }}
+                className="octop-global-caption-bar octop-desktop-drag"
+                data-octop-global-caption-bar=""
+                aria-hidden="true"
               />
-            )}
-
-            {/* Right column: mobile header (if any) + page content */}
-            <div
-              data-oteam-workspace=""
-              style={{
-                flex: 1,
-                minWidth: 0,
-                minHeight: 0,
-                display: "flex",
-                flexDirection: "column",
-                overflow: "hidden",
-                position: "relative",
-              }}
-            >
-              {isMobile &&
-                !(
-                  SELF_HEADER_PATHS.has(currentPath) ||
-                  [...SELF_HEADER_PATHS].some((p) =>
-                    currentPath.startsWith(p + "/"),
-                  )
-                ) && (
-                  <Header
-                    selectedKey={selectedKey}
-                    collapsed={collapsed}
-                    onToggle={toggleCollapsed}
-                    isMobile={isMobile}
+              <div className="octop-shell-body-row">
+                {isChatRoute && !isMinimalLayout && (
+                  <div
+                    id={CHAT_HISTORY_RAIL_ID}
+                    style={{
+                      flexShrink: 0,
+                      display: "flex",
+                      alignSelf: "stretch",
+                      minHeight: 0,
+                      height: "100%",
+                      position: "relative",
+                    }}
                   />
                 )}
 
-              <Layout
-                style={{
-                  background: "transparent",
-                  flex: 1,
-                  display: "flex",
-                  flexDirection: "column",
-                  overflow: "hidden",
-                  minWidth: 0,
-                  minHeight: 0,
-                }}
-              >
-                <Content
-                  className="page-container"
+                {/* Right column: mobile header (if any) + page content */}
+                <div
+                  data-oteam-workspace=""
                   style={{
-                    background: isChatRoute
-                      ? "var(--fn-bg-elevated, #fff)"
-                      : "var(--fn-bg-layout)",
-                    transition: "background var(--fn-transition)",
                     flex: 1,
-                    overflow: "hidden",
+                    minWidth: 0,
+                    minHeight: 0,
                     display: "flex",
                     flexDirection: "column",
-                    minHeight: 0,
+                    overflow: "hidden",
+                    position: "relative",
                   }}
                 >
-                  <PwaAutoPrompt />
+                  {isMobile &&
+                    !(
+                      SELF_HEADER_PATHS.has(currentPath) ||
+                      [...SELF_HEADER_PATHS].some((p) =>
+                        currentPath.startsWith(p + "/"),
+                      )
+                    ) && (
+                      <Header
+                        selectedKey={selectedKey}
+                        collapsed={collapsed}
+                        onToggle={toggleCollapsed}
+                        isMobile={isMobile}
+                      />
+                    )}
 
-                  {chatMounted && (
-                    <div
-                      style={{
-                        flex: 1,
-                        minHeight: 0,
-                        overflow: "hidden",
-                        display: isChatRoute ? "flex" : "none",
-                        flexDirection: "column",
-                      }}
-                    >
-                      <RequirePermission path="/chat">
-                        <Suspense fallback={<PageLoading />}>
-                          <Chat
-                            isVisible={isChatRoute}
-                            routeParams={lastChatParamsRef.current}
-                          />
-                        </Suspense>
-                      </RequirePermission>
-                    </div>
-                  )}
-
-                  {workspacesMounted && (
-                    <div
-                      style={{
-                        flex: 1,
-                        minHeight: 0,
-                        overflow: "hidden",
-                        display: onWorkspaces ? "flex" : "none",
-                        flexDirection: "column",
-                      }}
-                    >
-                      <RequirePermission path="/workspaces">
-                        <Suspense fallback={<PageLoading />}>
-                          <WorkspacesPage />
-                        </Suspense>
-                      </RequirePermission>
-                    </div>
-                  )}
-
-                  {workbenchMounted && (
-                    <div
-                      style={{
-                        flex: 1,
-                        minHeight: 0,
-                        overflow: "hidden",
-                        display: onWorkbench ? "flex" : "none",
-                        flexDirection: "column",
-                      }}
-                    >
-                      <RequirePermission path="/workbench">
-                        <Suspense fallback={<PageLoading />}>
-                          <WorkbenchPage isVisible={onWorkbench} />
-                        </Suspense>
-                      </RequirePermission>
-                    </div>
-                  )}
-
-                  {/* Keep Routes mounted when visiting keep-alive surfaces so
-                  leaving/re-entering does not remount pages (lag + lost UI state). */}
-                  <div
+                  <Layout
                     style={{
+                      background: "transparent",
                       flex: 1,
-                      minHeight: 0,
-                      overflow: "hidden",
-                      display: onKeepAliveRoute ? "none" : "flex",
+                      display: "flex",
                       flexDirection: "column",
+                      overflow: "hidden",
+                      minWidth: 0,
+                      minHeight: 0,
                     }}
                   >
-                    {isFullscreen ? (
+                    <Content
+                      className="page-container"
+                      style={{
+                        background: isChatRoute
+                          ? "var(--fn-bg-elevated, #fff)"
+                          : "var(--fn-bg-layout)",
+                        transition: "background var(--fn-transition)",
+                        flex: 1,
+                        overflow: "hidden",
+                        display: "flex",
+                        flexDirection: "column",
+                        minHeight: 0,
+                      }}
+                    >
+                      <PwaAutoPrompt />
+
+                      {chatMounted && (
+                        <div
+                          style={{
+                            flex: 1,
+                            minHeight: 0,
+                            overflow: "hidden",
+                            display: isChatRoute ? "flex" : "none",
+                            flexDirection: "column",
+                          }}
+                        >
+                          <RequirePermission path="/chat">
+                            <Suspense fallback={<PageLoading />}>
+                              <Chat
+                                isVisible={isChatRoute}
+                                routeParams={lastChatParamsRef.current}
+                              />
+                            </Suspense>
+                          </RequirePermission>
+                        </div>
+                      )}
+
+                      {workspacesMounted && (
+                        <div
+                          style={{
+                            flex: 1,
+                            minHeight: 0,
+                            overflow: "hidden",
+                            display: onWorkspaces ? "flex" : "none",
+                            flexDirection: "column",
+                          }}
+                        >
+                          <RequirePermission path="/workspaces">
+                            <Suspense fallback={<PageLoading />}>
+                              <WorkspacesPage />
+                            </Suspense>
+                          </RequirePermission>
+                        </div>
+                      )}
+
+                      {workbenchMounted && (
+                        <div
+                          style={{
+                            flex: 1,
+                            minHeight: 0,
+                            overflow: "hidden",
+                            display: onWorkbench ? "flex" : "none",
+                            flexDirection: "column",
+                          }}
+                        >
+                          <RequirePermission path="/workbench">
+                            <Suspense fallback={<PageLoading />}>
+                              <WorkbenchPage isVisible={onWorkbench} />
+                            </Suspense>
+                          </RequirePermission>
+                        </div>
+                      )}
+
+                      {/* Keep Routes mounted when visiting keep-alive surfaces so
+                  leaving/re-entering does not remount pages (lag + lost UI state). */}
                       <div
                         style={{
                           flex: 1,
                           minHeight: 0,
                           overflow: "hidden",
-                          display: "flex",
+                          display: onKeepAliveRoute ? "none" : "flex",
                           flexDirection: "column",
                         }}
                       >
-                        {routes}
+                        {isFullscreen ? (
+                          <div
+                            style={{
+                              flex: 1,
+                              minHeight: 0,
+                              overflow: "hidden",
+                              display: "flex",
+                              flexDirection: "column",
+                            }}
+                          >
+                            {routes}
+                          </div>
+                        ) : (
+                          <div className="page-content">{routes}</div>
+                        )}
                       </div>
-                    ) : (
-                      <div className="page-content">{routes}</div>
-                    )}
-                  </div>
-                </Content>
-              </Layout>
+                    </Content>
+                  </Layout>
+                </div>
+              </div>
             </div>
           </div>
         </div>

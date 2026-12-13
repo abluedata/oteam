@@ -112,9 +112,21 @@
 
 .rightColMaximized.rightColMaximized {
   position: fixed;
-  /* Reserve clearance for macOS traffic lights & 28px window drag band when
-     not in native OS fullscreen (--window-controls-inset-start = 76px). */
-  top: calc(14px + min(20px, var(--window-controls-inset-start, 0px)));
+  /* Reserve clearance for macOS traffic lights / Windows-Linux caption buttons
+     and the top drag band when not in native OS fullscreen. */
+  top: calc(
+    14px +
+      max(
+        var(--octop-caption-top, 0px),
+        min(
+          20px,
+          max(
+            var(--window-controls-inset-start, 0px),
+            var(--window-controls-inset-end, 0px)
+          )
+        )
+      )
+  );
   right: 14px;
   bottom: 14px;
   left: 14px;

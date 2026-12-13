@@ -54,7 +54,8 @@
 
 @media (max-width: 640px) {
   .stageBar {
-    padding: 0 10px;
+    padding: var(--octop-caption-top, 0px) 10px 0;
+    padding-inline-end: max(10px, var(--window-controls-inset-end, 0px));
     gap: 6px;
   }
   .stageLeft {
@@ -115,7 +116,19 @@
   }
   .rightColMaximized.rightColMaximized {
     top: max(
-      calc(8px + min(24px, var(--window-controls-inset-start, 0px))),
+      calc(
+        8px +
+          max(
+            var(--octop-caption-top, 0px),
+            min(
+              24px,
+              max(
+                var(--window-controls-inset-start, 0px),
+                var(--window-controls-inset-end, 0px)
+              )
+            )
+          )
+      ),
       env(safe-area-inset-top, 0px)
     );
     right: 8px;

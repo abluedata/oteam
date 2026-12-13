@@ -526,8 +526,8 @@ export default function Sidebar({
   }, [user, hasOnboarding]);
   const isRailCollapsed = collapsed && !isMobile;
   const desktopChrome = useDesktopChromeStyle();
-  // macOS traffic lights sit above the brand; Windows already has its own
-  // caption row, so the logo starts at the top of the rail.
+  // macOS traffic lights sit on the left above the brand; Windows/Linux window
+  // buttons sit on the right, so the logo starts at the top of the rail.
   const reserveTrafficLightBand = desktopChrome === "mac";
   const wordmarkSrc = isDark
     ? publicUrl("logo_horizontal_white.png")
@@ -976,10 +976,11 @@ export default function Sidebar({
           flexShrink: 0,
           alignSelf: "stretch",
           minHeight: 0,
+          paddingTop: isMobile ? 0 : "var(--octop-caption-top, 0px)",
         }}
       >
-        {/* macOS only: room for the traffic lights. Windows caption is a
-            separate full-width row above the shell, so no blank here. */}
+        {/* macOS only: room for the left-edge traffic lights. Windows/Linux
+            uses `--octop-caption-top` padding on the rail above. */}
         {reserveTrafficLightBand ? (
           <div className={styles.navChrome} aria-hidden />
         ) : null}
