@@ -1,5 +1,6 @@
+import { useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { Collapse, Space, Spin, Typography } from "antd";
+import { Button, Collapse, Space, Spin, Typography } from "antd";
 import { Wrench } from "lucide-react";
 import type {
   LocalSessionMessage,
@@ -53,6 +54,9 @@ function TurnIdentityRow({
   );
 }
 
+const INITIAL_VISIBLE_MESSAGES = 40;
+const LOAD_MORE_STEP = 40;
+
 export function ExternalSessionMessages({
   provider,
   providerLabel,
@@ -68,10 +72,40 @@ export function ExternalSessionMessages({
 }: Props) {
   const { t } = useTranslation();
   const timeZone = useServerTimezone();
+  const [visibleCount, setVisibleCount] = useState(INITIAL_VISIBLE_MESSAGES);
+  const firstId = messages[0]?.message_id ?? "";
+  useEffect(() => {
+    setVisibleCount(INITIAL_VISIBLE_MESSAGES);
+  }, [firstId]);
+
+  const hiddenCount = Math.max(0, messages.length - visibleCount);
+  const displayedMessages =
+    hiddenCount > 0 ? messages.slice(hiddenCount) : messages;
 
   return (
     <>
-      {messages.map((msg) => {
+      {hiddenCount > 0 && (
+        <div
+          style={{
+            display: "flex",
+            justifyContent: "center",
+            padding: "4px 0",
+          }}
+        >
+          <Button
+            size="small"
+            type="default"
+            data-testid="load-older-session-messages"
+            onClick={() => setVisibleCount((prev) => prev + LOAD_MORE_STEP)}
+          >
+            {t("workspaceSessions.loadOlderMessages", {
+              count: hiddenCount,
+              defaultValue: `查看更早的 ${hiddenCount} 条消息`,
+            })}
+          </Button>
+        </div>
+      )}
+      {displayedMessages.map((msg) => {
         const isUser = msg.role === "user";
         const timeText = msg.created_at
           ? formatMessageTime(msg.created_at * 1000, timeZone)

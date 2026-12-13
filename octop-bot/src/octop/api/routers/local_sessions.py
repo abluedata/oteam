@@ -110,26 +110,33 @@ async def overview(
 async def stream(
     request: Request,
     status: Literal["all", "running"] = "all",
+    skip_initial: bool = False,
     user: User = Depends(_WORKSPACE_PERM),
     server: OctopServer = Depends(get_server),
 ) -> StreamingResponse:
-    initial = (await overview(status, user, server)).model_dump_json()
+    initial_model = None if skip_initial else await overview(status, user, server)
+    initial = initial_model.model_dump_json() if initial_model is not None else ""
+    running_now = initial_model.running_sessions if initial_model is not None else 0
 
     async def frames() -> AsyncIterator[str]:
         previous = initial
-        yield f"event: snapshot\ndata: {previous}\n\n"
+        running = running_now
+        if initial:
+            yield f"event: snapshot\ndata: {previous}\n\n"
         ticks = 0
         while True:
-            await asyncio.sleep(1)
+            await asyncio.sleep(1.5 if running > 0 else 4.0)
             if await request.is_disconnected():
                 return
-            current = (await overview(status, user, server)).model_dump_json()
+            current_model = await overview(status, user, server)
+            running = current_model.running_sessions
+            current = current_model.model_dump_json()
             ticks += 1
             if current != previous:
                 previous = current
                 ticks = 0
                 yield f"event: snapshot\ndata: {current}\n\n"
-            elif ticks >= 15:
+            elif ticks >= (10 if running > 0 else 4):
                 ticks = 0
                 yield ": keepalive\n\n"
 

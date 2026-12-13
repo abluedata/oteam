@@ -190,17 +190,21 @@ export const localSessionsApi = {
       onSnapshot: (overview: LocalSessionsOverview) => void;
       onError?: () => void;
     },
-  ) =>
-    subscribeSse<LocalSessionsOverview>(
-      status === "running"
-        ? "/local-sessions/stream?status=running"
-        : "/local-sessions/stream",
+    options?: { skipInitial?: boolean },
+  ) => {
+    const sp = new URLSearchParams();
+    if (status === "running") sp.set("status", "running");
+    if (options?.skipInitial) sp.set("skip_initial", "true");
+    const qs = sp.toString();
+    return subscribeSse<LocalSessionsOverview>(
+      qs ? `/local-sessions/stream?${qs}` : "/local-sessions/stream",
       {
         onData: handlers.onSnapshot,
         onError: handlers.onError,
         onClose: handlers.onError,
       },
-    ),
+    );
+  },
 
   detail: (sessionKey: string) =>
     request<LocalSessionDetail>(

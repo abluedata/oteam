@@ -69,7 +69,12 @@ class HostGitTarget:
 
     def read_text(self, rel: str) -> str | None:
         try:
-            return (self._ws_dir / rel).read_text(encoding="utf-8", errors="replace")
+            with (self._ws_dir / rel).open("rb") as fh:
+                head = fh.read(8192)
+                if b"\x00" in head:
+                    return "\x00"
+                raw = head + fh.read(1024 * 1024 - len(head))
+            return raw.decode("utf-8", errors="replace").replace("\r\n", "\n")
         except OSError:
             return None
 

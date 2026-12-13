@@ -1,11 +1,10 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Alert, Button, Empty, Spin } from "antd";
 import { ArrowDown } from "lucide-react";
 import {
   localSessionsApi,
   type LocalSessionEngineInfo,
-  type LocalSessionMessage,
   type LocalSessionProvider,
   type LocalSessionSummary,
   type LocalSessionWorkspaceGroup,
@@ -21,6 +20,7 @@ import {
   sessionDraftStore,
   type SessionDraftSnapshot,
 } from "./NewSessionHero";
+import { useExternalSessionDetail } from "./useExternalSessionDetail";
 import styles from "./Sessions.module.less";
 
 interface Props {
@@ -75,25 +75,17 @@ export function ExternalSessionConversation({
   const { t } = useTranslation();
   const scrollRef = useRef<HTMLDivElement | null>(null);
   const pinnedToBottomRef = useRef(true);
-  const loadSeqRef = useRef(0);
 
   const sessionKey = mode === "session" ? session?.session_key ?? null : null;
   const draftBucketKey =
     mode === "new" ? `new:${paneId}` : sessionKey ?? `empty:${paneId}`;
   const saved = sessionDraftStore.get(draftBucketKey);
 
-  const [messages, setMessages] = useState<LocalSessionMessage[]>([]);
-  const [detailLoading, setDetailLoading] = useState(false);
-  const [detailError, setDetailError] = useState("");
   const [showScrollBottom, setShowScrollBottom] = useState(false);
 
   const [draft, setDraft] = useState(() => saved?.draft ?? "");
   const [sending, setSending] = useState(false);
   const [cancelling, setCancelling] = useState(false);
-  const [turnActive, setTurnActive] = useState(false);
-  const [liveDelta, setLiveDelta] = useState("");
-  const [liveThinking, setLiveThinking] = useState("");
-  const [liveTool, setLiveTool] = useState("");
 
   const availableEngines = useMemo(
     () => engines.filter((e) => e.available && e.can_create),
@@ -191,107 +183,61 @@ export function ExternalSessionConversation({
     return workspaces.find((w) => w.workspace_id === targetId) ?? null;
   }, [mode, selectedWorkspaceId, session, workspaces]);
 
-  const handleDraftChange = (value: string) => {
-    setDraft(value);
-    persistSnapshot({ draft: value });
+  const handleDraftChange = (v: string) => {
+    setDraft(v);
+    persistSnapshot({ draft: v });
+  };
+  const handleProviderChange = (p: LocalSessionProvider) => {
+    setSelectedProvider(p);
+    persistSnapshot({ provider: p });
+  };
+  const handleWorkspaceChange = (w: string) => {
+    setSelectedWorkspaceId(w);
+    persistSnapshot({ workspaceId: w });
+  };
+  const handleModelChange = (m: string) => {
+    setSelectedModel(m);
+    persistSnapshot({ model: m });
+  };
+  const handleEffortChange = (e: string) => {
+    setSelectedEffort(e);
+    persistSnapshot({ effort: e });
   };
 
-  const handleProviderChange = (provider: LocalSessionProvider) => {
-    setSelectedProvider(provider);
-    persistSnapshot({ provider });
-  };
+  const handleDetectedModel = useCallback(
+    (nextModel: string) => setSelectedModel((prev) => prev || nextModel),
+    [],
+  );
+  const handleDetectedEffort = useCallback(
+    (nextEffort: string) => setSelectedEffort((prev) => prev || nextEffort),
+    [],
+  );
 
-  const handleWorkspaceChange = (workspaceId: string) => {
-    setSelectedWorkspaceId(workspaceId);
-    persistSnapshot({ workspaceId });
-  };
-
-  const handleModelChange = (model: string) => {
-    setSelectedModel(model);
-    persistSnapshot({ model });
-  };
-
-  const handleEffortChange = (effort: string) => {
-    setSelectedEffort(effort);
-    persistSnapshot({ effort });
-  };
-
-  const reloadDetail = async (key: string) => {
-    const seq = ++loadSeqRef.current;
-    setDetailLoading(true);
-    setDetailError("");
-    try {
-      const detail = await localSessionsApi.detail(key);
-      if (seq !== loadSeqRef.current) return;
-      setMessages(detail.messages ?? []);
-      setTurnActive(Boolean(detail.session.is_turn_active));
-      if (detail.session.live_draft_preview) {
-        setLiveDelta((prev) => prev || detail.session.live_draft_preview);
-      }
-      const nextModel = cleanModelName(detail.session.model);
-      if (nextModel) setSelectedModel((prev) => prev || nextModel);
-      if (detail.session.effort) {
-        setSelectedEffort((prev) => prev || detail.session.effort || "");
-      }
-      onSessionUpdated(detail.session);
-    } catch (err) {
-      if (seq !== loadSeqRef.current) return;
-      setDetailError(
-        apiErrorMessage(
-          err,
-          t("workspaceSessions.loadDetailFailed", "加载会话内容失败"),
-          t,
-        ),
-      );
-    } finally {
-      if (seq === loadSeqRef.current) setDetailLoading(false);
-    }
-  };
+  const {
+    messages,
+    setMessages,
+    detailLoading,
+    detailError,
+    turnActive,
+    setTurnActive,
+    liveDelta,
+    setLiveDelta,
+    liveThinking,
+    setLiveThinking,
+    liveTool,
+    setLiveTool,
+    reloadDetail,
+  } = useExternalSessionDetail({
+    sessionKey,
+    sessionTurnActive: Boolean(session?.is_turn_active),
+    onModelDetected: handleDetectedModel,
+    onEffortDetected: handleDetectedEffort,
+    onSessionUpdated,
+  });
 
   useEffect(() => {
-    loadSeqRef.current += 1;
-    setLiveDelta("");
-    setLiveThinking("");
-    setLiveTool("");
-    setMessages([]);
-    setDetailError("");
     setShowScrollBottom(false);
-    if (!sessionKey) {
-      setTurnActive(false);
-      return;
-    }
-    void reloadDetail(sessionKey);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [sessionKey]);
-
-  useEffect(() => {
-    if (!sessionKey || (!turnActive && !session?.is_turn_active)) return;
-    const unsubscribe = localSessionsApi.subscribeTurn(sessionKey, {
-      onEvent: (event) => {
-        if (event.type === "delta" && event.text) {
-          setTurnActive(true);
-          setLiveDelta((prev) => prev + event.text);
-        } else if (event.type === "thinking" && event.text) {
-          setTurnActive(true);
-          setLiveThinking((prev) => prev + event.text);
-        } else if (event.type === "tool" && event.summary) {
-          setTurnActive(true);
-          setLiveTool(event.summary);
-        } else if (event.type === "done") {
-          setTurnActive(false);
-          setLiveDelta("");
-          setLiveThinking("");
-          setLiveTool("");
-          void reloadDetail(sessionKey);
-        } else if (event.type === "error") {
-          setTurnActive(false);
-          if (event.message) message.error(event.message);
-        }
-      },
-    });
-    return unsubscribe;
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [sessionKey, turnActive, session?.is_turn_active]);
 
   const scrollToBottom = () => {
     const el = scrollRef.current;

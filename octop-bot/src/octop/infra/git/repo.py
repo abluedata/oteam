@@ -31,6 +31,7 @@ _HISTORY_MAX_BYTES = 4 * 1024 * 1024
 _PUSH_MAX_BYTES = 2 * 1024 * 1024
 _SMALL_MAX_BYTES = 64 * 1024
 _UNTRACKED_SAMPLE_BYTES = 1024 * 1024
+_MAX_UNTRACKED_LINE_COUNTS = 100
 _LOG_MAX_LIMIT = 200
 
 _STATUS_NAMES = {
@@ -242,6 +243,12 @@ async def get_status(target: GitTarget) -> GitStatusSnapshot:
     info = _parse_status_porcelain(status_out)
     unstaged_stats = _parse_numstat(unstaged_out)
     staged_stats = _parse_numstat(staged_out)
+    untracked = [e.path for e in info.entries if e.untracked][:_MAX_UNTRACKED_LINE_COUNTS]
+    untracked_counts: dict[str, int | None] = (
+        await asyncio.to_thread(lambda: {p: _untracked_added_lines(target, p) for p in untracked})
+        if untracked
+        else {}
+    )
     files: list[GitFileChange] = []
     for entry in info.entries:
         if entry.untracked:
@@ -250,7 +257,7 @@ async def get_status(target: GitTarget) -> GitStatusSnapshot:
                     path=entry.path,
                     status="untracked",
                     staged=False,
-                    added=_untracked_added_lines(target, entry.path),
+                    added=untracked_counts.get(entry.path),
                 )
             )
             continue

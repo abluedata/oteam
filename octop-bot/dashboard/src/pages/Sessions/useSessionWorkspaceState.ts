@@ -7,6 +7,7 @@ import {
   type StandaloneWorkspaceGitStatus,
 } from "../../api/modules/workspaces";
 import { probeWorkspaceTextBlob } from "../Workspaces/workspaceCache";
+import { getCachedGitStatus, setCachedGitStatus } from "./sessionCaches";
 
 export type CompanionDrawerTab = "files" | "git";
 
@@ -60,6 +61,7 @@ export function useSessionWorkspaceState(
     setGitError("");
     try {
       const status = await workspacesApi.gitStatus(wsId);
+      setCachedGitStatus(wsId, status);
       setGitStatusByWs((prev) => ({ ...prev, [wsId]: status }));
     } catch {
       setGitError("加载 Git 改动失败");
@@ -91,13 +93,29 @@ export function useSessionWorkspaceState(
     [],
   );
 
-  // Lightweight changed-file count fetch whenever active workspace changes
+  // Lightweight changed-file count fetch whenever active workspace changes (deferred when drawer closed)
   useEffect(() => {
     if (!workspaceId || !registered) return;
+    const cached = getCachedGitStatus(workspaceId);
+    if (cached) {
+      setGitStatusByWs((prev) =>
+        prev[workspaceId] === cached
+          ? prev
+          : { ...prev, [workspaceId]: cached },
+      );
+      return;
+    }
     if (workspaceId in gitStatusByWs) return;
-    void loadGitStatus(workspaceId);
+    if (open) {
+      void loadGitStatus(workspaceId);
+      return;
+    }
+    const timer = window.setTimeout(() => {
+      void loadGitStatus(workspaceId);
+    }, 250);
+    return () => window.clearTimeout(timer);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [workspaceId, registered]);
+  }, [workspaceId, registered, open]);
 
   // Reset & hydrate directory + git status when workspace changes while open
   useEffect(() => {

@@ -92,8 +92,12 @@ async def _fetch_antigravity_sessions() -> list[ExternalSession]:
             ok = True
     except Exception:
         result = list(_list_cache[1])
-    _list_cache = (time.monotonic() + (60 if ok else 15), result)
+    _list_cache = (time.monotonic() + (180 if ok else 20), result)
     return result
+
+
+def has_cached_antigravity_session(native_id: str) -> bool:
+    return any(item.native_id == native_id for item in _list_cache[1])
 
 
 async def list_antigravity_sessions(*, wait: bool = True) -> list[ExternalSession]:

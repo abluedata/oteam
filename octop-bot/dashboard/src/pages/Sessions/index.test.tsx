@@ -7,6 +7,7 @@ import {
 } from "../../api/modules/localSessions";
 import { workspacesApi } from "../../api/modules/workspaces";
 import { useEmbeddedChat, type ChatPageProps } from "../Chat/ChatRouteContext";
+import { clearSessionCaches } from "./sessionCaches";
 import SessionsPage from "./index";
 
 vi.mock("../Chat", () => ({
@@ -170,6 +171,7 @@ function renderPage(initialPath = "/sessions") {
 
 describe("SessionsPage (Multi-Agent Session Hub)", () => {
   beforeEach(() => {
+    clearSessionCaches();
     vi.restoreAllMocks();
     vi.spyOn(localSessionsApi, "list").mockResolvedValue(sampleOverview);
     vi.spyOn(localSessionsApi, "subscribe").mockImplementation(() => vi.fn());

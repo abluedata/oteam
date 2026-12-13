@@ -6,7 +6,9 @@ import asyncio
 import json
 import shutil
 import sys
+import time
 from dataclasses import dataclass, field
+from functools import lru_cache
 from pathlib import Path
 
 from langchain_core.messages import messages_from_dict
@@ -21,7 +23,11 @@ from octop.infra.db.services import SharedServices
 from octop.infra.errors import ErrorCode, OctopError
 from octop.infra.gateway.ws.ws_hub import WebSocketHub
 from octop.infra.users.identity import User
-from octop.infra.workspaces.local_sessions_acp import antigravity_history, list_antigravity_sessions
+from octop.infra.workspaces.local_sessions_acp import (
+    antigravity_history,
+    has_cached_antigravity_session,
+    list_antigravity_sessions,
+)
 from octop.infra.workspaces.local_sessions_history import (
     ExternalSession,
     file_sessions,
@@ -48,6 +54,12 @@ from octop.infra.workspaces.local_sessions_workspaces import (
     safe_path,
     workspace_agents,
 )
+
+
+@lru_cache(maxsize=32)
+def _which_cached(binary_name: str, period: int) -> bool:
+    _ = period
+    return bool(shutil.which(binary_name))
 
 
 def require_provider_access(provider: str, user: User) -> None:
@@ -88,7 +100,7 @@ def engine_catalog(
                 )
             )
             continue
-        available = user.is_admin and bool(shutil.which(BINARIES[provider]))
+        available = user.is_admin and _which_cached(BINARIES[provider], int(time.monotonic() // 30))
         catalog = load_external_agent_catalog(
             services.settings_repo if user.is_admin else None, provider
         )
@@ -354,6 +366,30 @@ def _seed_observed_engine_models(index: SessionIndex) -> None:
             engine.default_model = seen[0]
 
 
+_inflight_discover: dict[tuple[int, int, bool, str | None], asyncio.Task[SessionIndex]] = {}
+
+
+async def _run_discover(
+    services: SharedServices,
+    manager: AgentManager,
+    hub: WebSocketHub,
+    user: User,
+    live: list[LocalSessionSummary],
+    key: str | None,
+) -> SessionIndex:
+    need_ag_wait = bool(
+        key
+        and key.startswith("antigravity:")
+        and not has_cached_antigravity_session(key.partition(":")[2])
+    )
+    acp = (
+        await list_antigravity_sessions(wait=need_ag_wait)
+        if user.is_admin and (key is None or key.startswith("antigravity:"))
+        else []
+    )
+    return await asyncio.to_thread(_collect, services, manager, hub, user, acp, live, key)
+
+
 async def discover_sessions(
     services: SharedServices,
     manager: AgentManager,
@@ -364,12 +400,19 @@ async def discover_sessions(
 ) -> SessionIndex:
     if key is not None:
         require_provider_access(key.partition(":")[0], user)
-    acp = (
-        await list_antigravity_sessions(wait=bool(key and key.startswith("antigravity:")))
-        if user.is_admin and (key is None or key.startswith("antigravity:"))
-        else []
-    )
-    return await asyncio.to_thread(_collect, services, manager, hub, user, acp, live, key)
+    if key is not None or live:
+        return await _run_discover(services, manager, hub, user, live, key)
+    flight_key = (id(services.db), user.id, user.is_admin, key)
+    existing = _inflight_discover.get(flight_key)
+    if existing is not None and not existing.done():
+        return await asyncio.shield(existing)
+    task = asyncio.create_task(_run_discover(services, manager, hub, user, live, key))
+    _inflight_discover[flight_key] = task
+    try:
+        return await asyncio.shield(task)
+    finally:
+        if _inflight_discover.get(flight_key) is task:
+            _inflight_discover.pop(flight_key, None)
 
 
 async def session_detail(

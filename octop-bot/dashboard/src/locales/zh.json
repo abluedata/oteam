@@ -1336,7 +1336,8 @@
     "gitStatusDeleted": "删除",
     "gitStatusRenamed": "重命名",
     "gitStatusUntracked": "未跟踪",
-    "gitStaged": "已暂存"
+    "gitStaged": "已暂存",
+    "loadOlderMessages": "查看更早的 {{count}} 条消息"
   },
   "nav": {
     "mainNavigation": "主导航",

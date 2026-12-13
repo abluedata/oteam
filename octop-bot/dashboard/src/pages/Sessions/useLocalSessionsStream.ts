@@ -6,76 +6,94 @@ import {
   type LocalSessionsOverview,
 } from "../../api/modules/localSessions";
 import { apiErrorMessage } from "../../utils/apiError";
+import { getCachedOverview, setCachedOverview } from "./sessionCaches";
 
 export function useLocalSessionsStream(statusFilter: "all" | "running") {
   const { t } = useTranslation();
   const tRef = useRef(t);
   tRef.current = t;
 
-  const [overview, setOverview] = useState<LocalSessionsOverview | null>(null);
-  const [loading, setLoading] = useState(true);
+  const [overview, setOverview] = useState<LocalSessionsOverview | null>(() =>
+    getCachedOverview(statusFilter),
+  );
+  const [loading, setLoading] = useState(
+    () => getCachedOverview(statusFilter) === null,
+  );
   const [error, setError] = useState("");
+  const overviewRef = useRef<LocalSessionsOverview | null>(overview);
+  overviewRef.current = overview;
 
   const load = useCallback(async () => {
-    setLoading(true);
+    if (!overviewRef.current) setLoading(true);
     setError("");
     try {
       const data = await localSessionsApi.list({ status: statusFilter });
+      setCachedOverview(statusFilter, data);
       setOverview(data);
     } catch (err) {
-      setError(
-        apiErrorMessage(
-          err,
-          tRef.current(
-            "workspaceSessions.loadFailed",
-            "未能加载本地工作区会话",
+      if (!overviewRef.current) {
+        setError(
+          apiErrorMessage(
+            err,
+            tRef.current(
+              "workspaceSessions.loadFailed",
+              "未能加载本地工作区会话",
+            ),
+            tRef.current,
           ),
-          tRef.current,
-        ),
-      );
+        );
+      }
     } finally {
       setLoading(false);
     }
   }, [statusFilter]);
 
   useEffect(() => {
-    void load();
-  }, [load]);
-
-  useEffect(() => {
-    if (typeof localSessionsApi.subscribe !== "function") return;
+    const cached = getCachedOverview(statusFilter);
+    if (cached) {
+      setOverview(cached);
+      setLoading(false);
+    }
     let disposed = false;
     let unsubscribe: (() => void) | null = null;
     let reconnectTimer: number | null = null;
     let attempt = 0;
 
-    const connect = () => {
-      if (disposed) return;
+    const connect = (skipInitial: boolean) => {
+      if (disposed || typeof localSessionsApi.subscribe !== "function") return;
       unsubscribe?.();
-      unsubscribe = localSessionsApi.subscribe(statusFilter, {
-        onSnapshot: (snapshot) => {
-          if (disposed) return;
-          attempt = 0;
-          setError("");
-          setLoading(false);
-          setOverview(snapshot);
+      unsubscribe = localSessionsApi.subscribe(
+        statusFilter,
+        {
+          onSnapshot: (snapshot) => {
+            if (disposed) return;
+            attempt = 0;
+            setError("");
+            setLoading(false);
+            setCachedOverview(statusFilter, snapshot);
+            setOverview(snapshot);
+          },
+          onError: () => {
+            if (disposed) return;
+            const delay = Math.min(12_000, 3_000 * 2 ** attempt);
+            attempt = Math.min(attempt + 1, 3);
+            reconnectTimer = window.setTimeout(() => connect(false), delay);
+          },
         },
-        onError: () => {
-          if (disposed) return;
-          const delay = Math.min(12_000, 3_000 * 2 ** attempt);
-          attempt = Math.min(attempt + 1, 3);
-          reconnectTimer = window.setTimeout(connect, delay);
-        },
-      });
+        { skipInitial },
+      );
     };
 
-    connect();
+    void load().finally(() => {
+      if (!disposed) connect(true);
+    });
+
     return () => {
       disposed = true;
       if (reconnectTimer !== null) window.clearTimeout(reconnectTimer);
       unsubscribe?.();
     };
-  }, [statusFilter]);
+  }, [load, statusFilter]);
 
   const applyUpdatedSession = useCallback((updated: LocalSessionSummary) => {
     setOverview((prev) => {

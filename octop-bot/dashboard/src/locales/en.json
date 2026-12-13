@@ -1336,7 +1336,8 @@
     "gitStatusDeleted": "Deleted",
     "gitStatusRenamed": "Renamed",
     "gitStatusUntracked": "Untracked",
-    "gitStaged": "Staged"
+    "gitStaged": "Staged",
+    "loadOlderMessages": "Load {{count}} earlier messages"
   },
   "nav": {
     "mainNavigation": "Main navigation",
