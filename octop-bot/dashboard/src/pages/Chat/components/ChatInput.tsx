@@ -1019,9 +1019,9 @@ const ChatInput = forwardRef<ChatInputHandle, ChatInputProps>(
               onPublishTask ? () => onPublishTask(text) : undefined
             }
             onReference={
-              chatHost
+              chatHost?.openReference
                 ? () =>
-                    chatHost.openReference((reference) => {
+                    chatHost.openReference?.((reference) => {
                       setText((draft) =>
                         draft ? draft + "\n\n" + reference : reference,
                       );

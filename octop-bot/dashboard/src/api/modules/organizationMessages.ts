@@ -7,6 +7,18 @@ export interface LinkedTaskPending extends Pending {
   can_act: boolean;
 }
 
+export interface DispatchedSessionAgent {
+  agent_id: string;
+  name: string;
+  engine: string;
+  workspace_id: string;
+  workspace_name: string;
+  status: "running" | "idle" | "stopped";
+  active_thread_id: string | null;
+  live_preview: string;
+  reused_session: boolean;
+}
+
 export interface LinkedTaskMessage {
   link_id: number;
   group_id: string;
@@ -22,6 +34,8 @@ export interface LinkedTaskMessage {
   decider_id: number;
   revoked: boolean;
   run_id?: string;
+  strategy?: "single" | "explicit" | "partition";
+  dispatched_agents?: DispatchedSessionAgent[];
   pending: LinkedTaskPending[];
   created_at: number;
 }
@@ -35,6 +49,13 @@ export interface LinkGoalMessageInput {
   source_kind: TaskMessageSourceKind;
   source_id: string;
   agent_id?: string | null;
+}
+
+export interface DispatchGoalSessionInput {
+  agent_id?: string | null;
+  instruction?: string | null;
+  source_kind?: TaskMessageSourceKind | null;
+  source_id?: string | null;
 }
 
 export const organizationMessagesApi = {
@@ -52,4 +73,12 @@ export const organizationMessagesApi = {
       `/organization/message-links?${query.toString()}`,
     );
   },
+  dispatch: (groupId: string, body: DispatchGoalSessionInput = {}) =>
+    request<LinkedTaskMessage>(
+      `/organization/message-links/${encodeURIComponent(groupId)}/dispatch`,
+      {
+        method: "POST",
+        body: JSON.stringify(body),
+      },
+    ),
 };

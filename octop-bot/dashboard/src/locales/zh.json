@@ -1216,11 +1216,18 @@
     "openWorkspace": "打开工作区",
     "joinSession": "加入会话",
     "openStream": "打开对话",
-    "start": "启动",
+    "start": "启动智能体",
     "stop": "停止智能体",
     "confirmStop": "停止 {{name}}？",
     "latestSync": "最近消息",
-    "noPreview": "暂无消息"
+    "noPreview": "暂无消息",
+    "switchThread": "切换会话",
+    "cancelTurn": "中断本次输出",
+    "cancelledToast": "已中断 {{name}} 当前输出",
+    "cancelFailed": "中断输出失败",
+    "untitledSession": "未命名会话",
+    "unavailable": "此会话暂时无法打开",
+    "openWorkspaceList": "查看工作区列表"
   },
   "nav": {
     "mainNavigation": "主导航",
@@ -2478,7 +2485,18 @@
       "approveExecDesc": "仅生成本版接口示例，不改动仓库。",
       "rejectConfirmTitle": "驳回这一版？",
       "rejectConfirmDesc": "本版将停止，发起人需提交新版供确认。",
-      "confirmReject": "确认驳回"
+      "confirmReject": "确认驳回",
+      "dispatchAgent": "派给本地智能体",
+      "dispatchAuto": "自动选一个智能体",
+      "dispatchedToast": "已派给本地智能体",
+      "dispatchFailed": "派任务失败，请重试",
+      "reusedSession": "复用已有会话",
+      "dispatchedToToast": "已派给 {{name}}",
+      "loadingAgents": "正在加载智能体…",
+      "retryLoadAgents": "加载失败，重试",
+      "noAgents": "没有可选的智能体",
+      "openSessionPrefix": "打开会话",
+      "viewSession": "查看会话"
     },
     "sharedExpert": {
       "banner": "共享专家 · 由 {{name}} 提供"

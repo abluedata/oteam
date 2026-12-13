@@ -231,6 +231,7 @@ export const routeConfigs: RouteConfig[] = [
   { path: "/remote/replay", element: <ReplayPage /> },
   { path: "/sessions", element: <SessionsPage /> },
   { path: "/sessions/:agentId", element: <SessionsPage /> },
+  { path: "/sessions/:agentId/:threadId", element: <SessionsPage /> },
   { path: "/workspaces", element: <WorkspacesPage /> },
   { path: "/workspaces/:workspaceId", element: <WorkspacesPage /> },
   { path: "/team-tasks", element: <RedirectPreserveSearch to="/octop-bot" /> },

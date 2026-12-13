@@ -32,6 +32,7 @@ import { decisionActions } from "../../Remote/decisionAccess";
 import { ControlledGoalDetail } from "../../OctopBot/workspace/ControlledGoalDetail";
 import { useIsMobile } from "../../../hooks/useIsMobile";
 import { apiErrorMessage } from "../../../utils/apiError";
+import { TaskSessionAgentPills } from "./TaskSessionAgentPills";
 import styles from "../index.module.less";
 
 const ACTIVE_TASK_STATUSES = new Set([
@@ -111,11 +112,13 @@ export function PublishedTaskMessagesBar({
   loading,
   onRefresh,
   onOpenDetail,
+  onTaskUpdated,
 }: {
   items: LinkedTaskMessage[];
   loading: boolean;
   onRefresh: () => void;
   onOpenDetail: (groupId: string) => void;
+  onTaskUpdated?: (updated: LinkedTaskMessage) => void;
 }) {
   const { t } = useTranslation();
   const navigate = useNavigate();
@@ -251,20 +254,6 @@ export function PublishedTaskMessagesBar({
                     {item.project_id && item.project_id !== "default" && (
                       <Tag>{item.project_id}</Tag>
                     )}
-                    {item.agent_id && item.agent_id !== "main" && (
-                      <Button
-                        type="link"
-                        size="small"
-                        style={{ paddingInline: 4 }}
-                        onClick={() =>
-                          navigate(
-                            `/sessions/${encodeURIComponent(item.agent_id!)}`,
-                          )
-                        }
-                      >
-                        {item.agent_id}
-                      </Button>
-                    )}
                   </Space>
                   <Space size={4} wrap>
                     {canStop && (
@@ -311,6 +300,12 @@ export function PublishedTaskMessagesBar({
                     </Button>
                   </Space>
                 </div>
+
+                <TaskSessionAgentPills
+                  item={item}
+                  canDispatch={canStop}
+                  onTaskUpdated={onTaskUpdated}
+                />
 
                 {item.pending.map((ticket) => {
                   const approveAction = decisionActions[ticket.kind];

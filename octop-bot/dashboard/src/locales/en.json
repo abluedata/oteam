@@ -1216,11 +1216,18 @@
     "openWorkspace": "Open workspace",
     "joinSession": "Join session",
     "openStream": "Open chat",
-    "start": "Start",
+    "start": "Start agent",
     "stop": "Stop agent",
     "confirmStop": "Stop {{name}}?",
     "latestSync": "Latest message",
-    "noPreview": "No messages yet"
+    "noPreview": "No messages yet",
+    "switchThread": "Switch session",
+    "cancelTurn": "Stop this output",
+    "cancelledToast": "Interrupted current output for {{name}}",
+    "cancelFailed": "Failed to interrupt output",
+    "untitledSession": "Untitled session",
+    "unavailable": "This session is currently unavailable",
+    "openWorkspaceList": "View workspaces"
   },
   "nav": {
     "mainNavigation": "Main navigation",
@@ -2478,7 +2485,18 @@
       "approveExecDesc": "Generates an isolated contract sample only without changing repositories.",
       "rejectConfirmTitle": "Reject this version?",
       "rejectConfirmDesc": "This version stops and the owner must submit a revised version.",
-      "confirmReject": "Confirm reject"
+      "confirmReject": "Confirm reject",
+      "dispatchAgent": "Dispatch to local agent",
+      "dispatchAuto": "Auto-pick an agent",
+      "dispatchedToast": "Dispatched to local agent",
+      "dispatchFailed": "Failed to dispatch task, please retry",
+      "reusedSession": "Reused session",
+      "dispatchedToToast": "Dispatched to {{name}}",
+      "loadingAgents": "Loading agents…",
+      "retryLoadAgents": "Failed to load, retry",
+      "noAgents": "No local agents available",
+      "openSessionPrefix": "Open session",
+      "viewSession": "View session"
     },
     "sharedExpert": {
       "banner": "Shared expert · provided by {{name}}"

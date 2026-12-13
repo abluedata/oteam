@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { useNavigate, useParams } from "react-router-dom";
 import { useTranslation } from "react-i18next";
 import {
@@ -6,59 +6,44 @@ import {
   Button,
   Empty,
   Input,
-  Popconfirm,
   Segmented,
   Space,
   Spin,
   Tag,
   Typography,
 } from "antd";
-import {
-  ArrowLeft,
-  FolderOpen,
-  MessageSquare,
-  Play,
-  RefreshCw,
-  Square,
-  TerminalSquare,
-} from "lucide-react";
+import { RefreshCw } from "lucide-react";
 import {
   workspaceSessionsApi,
   type WorkspaceAgentSession,
   type WorkspaceSessionGroup,
-  type WorkspaceSessionsOverview,
 } from "../../api/modules/workspaceSessions";
 import { apiErrorMessage } from "../../utils/apiError";
-import { useServerTimezone } from "../../hooks/useServerTimezone";
 import { useIsMobile } from "../../hooks/useIsMobile";
-import { formatServerDateTime } from "../../utils/formatMessageTime";
 import { message } from "../../utils/antdMessage";
+import ChatPage from "../Chat";
+import { ChatRouteContext } from "../Chat/ChatRouteContext";
 import chatStyles from "../Chat/index.module.less";
-
-const STATUS_TAG_COLOR: Record<WorkspaceAgentSession["status"], string> = {
-  running: "success",
-  idle: "processing",
-  stopped: "default",
-};
+import {
+  SESSION_STATUS_TAG_COLOR,
+  SessionDetailHeader,
+} from "./SessionDetailHeader";
+import { useWorkspaceSessionsStream } from "./useWorkspaceSessionsStream";
 
 /**
- * Execution-layer Sessions view: manages local workspace agents (excluding the
- * personal assistant) grouped by workspace, without any approval controls.
+ * Execution-layer Sessions view: groups local workspace agents (excluding the
+ * personal assistant) on the left and embeds their live execution stream for
+ * direct observation and intervention on the right — zero approval controls.
  */
 export default function SessionsPage() {
   const { t } = useTranslation();
-  const tRef = useRef(t);
-  tRef.current = t;
   const navigate = useNavigate();
-  const { agentId: routeAgentId } = useParams<{ agentId?: string }>();
-  const timeZone = useServerTimezone();
+  const { agentId: routeAgentId, threadId: routeThreadId } = useParams<{
+    agentId?: string;
+    threadId?: string;
+  }>();
   const narrow = useIsMobile();
 
-  const [overview, setOverview] = useState<WorkspaceSessionsOverview | null>(
-    null,
-  );
-  const [loading, setLoading] = useState(true);
-  const [error, setError] = useState("");
   const [statusFilter, setStatusFilter] = useState<"all" | "running">("all");
   const [query, setQuery] = useState("");
   const [selectedAgentId, setSelectedAgentId] = useState<string | null>(
@@ -68,32 +53,12 @@ export default function SessionsPage() {
     Boolean(routeAgentId),
   );
   const [busyAgentId, setBusyAgentId] = useState<string | null>(null);
+  const [cancellingAgentId, setCancellingAgentId] = useState<string | null>(
+    null,
+  );
 
-  const load = useCallback(async () => {
-    setLoading(true);
-    setError("");
-    try {
-      const data = await workspaceSessionsApi.list(statusFilter);
-      setOverview(data);
-    } catch (err) {
-      setError(
-        apiErrorMessage(
-          err,
-          tRef.current(
-            "workspaceSessions.loadFailed",
-            "未能加载工作区智能体会话",
-          ),
-          tRef.current,
-        ),
-      );
-    } finally {
-      setLoading(false);
-    }
-  }, [statusFilter]);
-
-  useEffect(() => {
-    void load();
-  }, [load]);
+  const { overview, loading, error, load, applyUpdatedSession } =
+    useWorkspaceSessionsStream(statusFilter);
 
   useEffect(() => {
     if (routeAgentId) {
@@ -117,12 +82,21 @@ export default function SessionsPage() {
               (item) =>
                 item.name.toLowerCase().includes(q) ||
                 item.engine.toLowerCase().includes(q) ||
+                (item.live_draft_preview ?? "").toLowerCase().includes(q) ||
                 item.last_message_preview.toLowerCase().includes(q),
             );
         return { ...group, sessions };
       })
       .filter((group) => group.sessions.length > 0);
   }, [overview, query]);
+
+  const allEntries = useMemo(
+    () =>
+      (overview?.workspaces ?? []).flatMap((group) =>
+        group.sessions.map((session) => ({ group, session })),
+      ),
+    [overview],
+  );
 
   const flatEntries = useMemo(
     () =>
@@ -132,18 +106,53 @@ export default function SessionsPage() {
     [filteredGroups],
   );
 
-  const activeEntry = useMemo(() => {
-    if (flatEntries.length === 0) return null;
-    return (
-      flatEntries.find((entry) => entry.session.agent_id === selectedAgentId) ??
-      flatEntries[0]
-    );
-  }, [flatEntries, selectedAgentId]);
+  const targetAgentId = routeAgentId ?? selectedAgentId;
+  const missingRouteTarget = Boolean(
+    routeAgentId &&
+      !loading &&
+      overview &&
+      !allEntries.some((entry) => entry.session.agent_id === routeAgentId),
+  );
 
-  const handleSelect = (agentId: string) => {
-    setSelectedAgentId(agentId);
+  const activeEntry = useMemo(() => {
+    if (missingRouteTarget) return null;
+    if (targetAgentId) {
+      const hit = allEntries.find(
+        (entry) => entry.session.agent_id === targetAgentId,
+      );
+      if (hit) return hit;
+    }
+    return flatEntries[0] ?? allEntries[0] ?? null;
+  }, [allEntries, flatEntries, missingRouteTarget, targetAgentId]);
+
+  const activeThreadId =
+    routeAgentId === activeEntry?.session.agent_id && routeThreadId
+      ? routeThreadId
+      : activeEntry?.session.active_thread_id ?? undefined;
+
+  const sessionChatHost = useMemo(
+    () =>
+      activeEntry
+        ? {
+            basePath: "/sessions",
+            recipient: {
+              id: activeEntry.session.agent_id,
+              name: activeEntry.session.name,
+            },
+          }
+        : null,
+    [activeEntry],
+  );
+
+  const handleSelect = (session: WorkspaceAgentSession) => {
+    setSelectedAgentId(session.agent_id);
     setMobileDetailOpen(true);
-    navigate(`/sessions/${encodeURIComponent(agentId)}`, { replace: true });
+    const nextPath = session.active_thread_id
+      ? `/sessions/${encodeURIComponent(session.agent_id)}/${encodeURIComponent(
+          session.active_thread_id,
+        )}`
+      : `/sessions/${encodeURIComponent(session.agent_id)}`;
+    navigate(nextPath, { replace: true });
   };
 
   const handleToggleRun = async (session: WorkspaceAgentSession) => {
@@ -153,21 +162,7 @@ export default function SessionsPage() {
         session.status === "stopped"
           ? await workspaceSessionsApi.start(session.agent_id)
           : await workspaceSessionsApi.stop(session.agent_id);
-      setOverview((prev) => {
-        if (!prev) return prev;
-        let runningTotal = 0;
-        const workspaces = prev.workspaces.map((group) => {
-          const sessions = group.sessions.map((item) =>
-            item.agent_id === updated.agent_id ? updated : item,
-          );
-          const runningCount = sessions.filter(
-            (item) => item.status === "running",
-          ).length;
-          runningTotal += runningCount;
-          return { ...group, sessions, running_count: runningCount };
-        });
-        return { ...prev, workspaces, running_sessions: runningTotal };
-      });
+      applyUpdatedSession(updated);
       message.success(
         updated.status === "stopped"
           ? t("workspaceSessions.stoppedToast", {
@@ -183,7 +178,7 @@ export default function SessionsPage() {
       message.error(
         apiErrorMessage(
           err,
-          t("workspaceSessions.actionFailed", "操作会话智能体失败"),
+          t("workspaceSessions.actionFailed", "操作智能体失败"),
           t,
         ),
       );
@@ -192,13 +187,39 @@ export default function SessionsPage() {
     }
   };
 
-  const openDirectChat = (session: WorkspaceAgentSession) => {
-    const path = session.active_thread_id
-      ? `/chat/${encodeURIComponent(session.agent_id)}/${encodeURIComponent(
-          session.active_thread_id,
-        )}`
-      : `/chat/${encodeURIComponent(session.agent_id)}`;
-    navigate(path);
+  const handleCancelTurn = async (session: WorkspaceAgentSession) => {
+    setCancellingAgentId(session.agent_id);
+    try {
+      const updated = await workspaceSessionsApi.cancel(
+        session.agent_id,
+        activeThreadId ?? session.active_thread_id,
+      );
+      applyUpdatedSession(updated);
+      message.success(
+        t("workspaceSessions.cancelledToast", {
+          name: updated.name,
+          defaultValue: `已中断 ${updated.name} 当前输出`,
+        }),
+      );
+    } catch (err) {
+      message.error(
+        apiErrorMessage(
+          err,
+          t("workspaceSessions.cancelFailed", "中断输出失败"),
+          t,
+        ),
+      );
+    } finally {
+      setCancellingAgentId(null);
+    }
+  };
+
+  const handleOpenWorkspace = (workspaceId: string) => {
+    if (!workspaceId || workspaceId.startsWith("local-")) {
+      navigate("/workspaces");
+      return;
+    }
+    navigate(`/workspaces/${encodeURIComponent(workspaceId)}`);
   };
 
   const statusLabel = (status: WorkspaceAgentSession["status"]) => {
@@ -336,13 +357,16 @@ export default function SessionsPage() {
                     {group.sessions.map((session) => {
                       const selected =
                         activeEntry?.session.agent_id === session.agent_id;
+                      const preview =
+                        session.live_draft_preview ||
+                        session.last_message_preview;
                       return (
                         <Button
                           key={session.agent_id}
                           type={selected ? "primary" : "text"}
                           ghost={selected}
                           block
-                          onClick={() => handleSelect(session.agent_id)}
+                          onClick={() => handleSelect(session)}
                           style={{
                             height: "auto",
                             padding: "8px 10px",
@@ -363,7 +387,7 @@ export default function SessionsPage() {
                                 {session.name}
                               </Typography.Text>
                               <Tag
-                                color={STATUS_TAG_COLOR[session.status]}
+                                color={SESSION_STATUS_TAG_COLOR[session.status]}
                                 style={{ marginInlineEnd: 0 }}
                               >
                                 {statusLabel(session.status)}
@@ -374,7 +398,7 @@ export default function SessionsPage() {
                               ellipsis
                               style={{ fontSize: 12, display: "block" }}
                             >
-                              {session.engine}
+                              {preview || session.engine}
                             </Typography.Text>
                           </div>
                         </Button>
@@ -411,7 +435,7 @@ export default function SessionsPage() {
                 }
               />
             </div>
-          ) : !activeEntry ? (
+          ) : !activeEntry || !sessionChatHost ? (
             <div
               style={{
                 flex: 1,
@@ -422,146 +446,59 @@ export default function SessionsPage() {
               }}
             >
               <Empty
-                description={t(
-                  "workspaceSessions.selectHint",
-                  "从左侧选择一个本地智能体查看最近消息",
-                )}
+                description={
+                  missingRouteTarget
+                    ? t("workspaceSessions.unavailable", "此会话暂时无法打开")
+                    : t(
+                        "workspaceSessions.selectHint",
+                        "从左侧选择一个本地智能体查看最近消息",
+                      )
+                }
               />
             </div>
           ) : (
             <>
-              <header
+              <SessionDetailHeader
+                group={activeEntry.group}
+                session={activeEntry.session}
+                activeThreadId={activeThreadId}
+                narrow={narrow}
+                busy={busyAgentId === activeEntry.session.agent_id}
+                cancelling={cancellingAgentId === activeEntry.session.agent_id}
+                statusLabel={statusLabel}
+                onBack={() => setMobileDetailOpen(false)}
+                onOpenWorkspace={handleOpenWorkspace}
+                onSelectThread={(tid) =>
+                  navigate(
+                    `/sessions/${encodeURIComponent(
+                      activeEntry.session.agent_id,
+                    )}/${encodeURIComponent(tid)}`,
+                    { replace: true },
+                  )
+                }
+                onCancelTurn={(session) => void handleCancelTurn(session)}
+                onToggleRun={(session) => void handleToggleRun(session)}
+              />
+
+              <div
+                data-testid="session-live-stream-host"
                 style={{
-                  padding: "12px 20px",
-                  borderBottom: "1px solid var(--fn-border-primary)",
+                  flex: 1,
+                  minHeight: 0,
                   display: "flex",
-                  alignItems: "center",
-                  justifyContent: "space-between",
-                  gap: 12,
-                  flexWrap: "wrap",
+                  flexDirection: "column",
+                  overflow: "hidden",
                 }}
               >
-                <div style={{ minWidth: 0 }}>
-                  <Space size={8} wrap>
-                    {narrow && (
-                      <Button
-                        size="small"
-                        type="text"
-                        icon={<ArrowLeft size={14} />}
-                        onClick={() => setMobileDetailOpen(false)}
-                      >
-                        {t("workspaceSessions.backToList", "返回会话")}
-                      </Button>
-                    )}
-                    <TerminalSquare size={16} />
-                    <Typography.Text strong style={{ fontSize: 15 }}>
-                      {activeEntry.session.name}
-                    </Typography.Text>
-                    <Tag color={STATUS_TAG_COLOR[activeEntry.session.status]}>
-                      {statusLabel(activeEntry.session.status)}
-                    </Tag>
-                    <Tag>{activeEntry.session.engine}</Tag>
-                  </Space>
-                  <Typography.Text
-                    type="secondary"
-                    style={{
-                      display: "block",
-                      fontSize: 12,
-                      marginTop: 2,
-                      overflowWrap: "anywhere",
+                <ChatRouteContext.Provider value={sessionChatHost}>
+                  <ChatPage
+                    key={activeEntry.session.agent_id}
+                    routeParams={{
+                      agentId: activeEntry.session.agent_id,
+                      threadId: activeThreadId,
                     }}
-                  >
-                    {activeEntry.group.workspace_path}
-                    {activeEntry.group.branch
-                      ? ` · ${activeEntry.group.branch}`
-                      : ""}
-                  </Typography.Text>
-                </div>
-                <Space wrap>
-                  <Button
-                    size="small"
-                    icon={<FolderOpen size={14} />}
-                    onClick={() =>
-                      navigate(
-                        `/workspaces/${encodeURIComponent(
-                          activeEntry.group.workspace_id,
-                        )}`,
-                      )
-                    }
-                  >
-                    {t("workspaceSessions.openWorkspace", "打开工作区")}
-                  </Button>
-                  <Button
-                    size="small"
-                    icon={<MessageSquare size={14} />}
-                    onClick={() => openDirectChat(activeEntry.session)}
-                  >
-                    {activeEntry.session.active_thread_id
-                      ? t("workspaceSessions.joinSession", "加入会话")
-                      : t("workspaceSessions.openStream", "打开对话")}
-                  </Button>
-                  {activeEntry.session.status === "stopped" ? (
-                    <Button
-                      size="small"
-                      type="primary"
-                      loading={busyAgentId === activeEntry.session.agent_id}
-                      icon={<Play size={14} />}
-                      onClick={() => void handleToggleRun(activeEntry.session)}
-                    >
-                      {t("workspaceSessions.start", "启动")}
-                    </Button>
-                  ) : (
-                    <Popconfirm
-                      title={t("workspaceSessions.confirmStop", {
-                        name: activeEntry.session.name,
-                        defaultValue: `停止 ${activeEntry.session.name}？`,
-                      })}
-                      okText={t("workspaceSessions.stop", "停止智能体")}
-                      okButtonProps={{ danger: true }}
-                      onConfirm={() =>
-                        void handleToggleRun(activeEntry.session)
-                      }
-                    >
-                      <Button
-                        size="small"
-                        danger
-                        loading={busyAgentId === activeEntry.session.agent_id}
-                        icon={<Square size={14} />}
-                      >
-                        {t("workspaceSessions.stop", "停止智能体")}
-                      </Button>
-                    </Popconfirm>
-                  )}
-                </Space>
-              </header>
-
-              <div style={{ flex: 1, overflowY: "auto", padding: 24 }}>
-                <div
-                  style={{
-                    width: "100%",
-                    maxWidth: 780,
-                    padding: 16,
-                    borderRadius: 10,
-                    border: "1px solid var(--fn-border-primary)",
-                    background: "var(--fn-bg-primary)",
-                  }}
-                >
-                  <Typography.Text type="secondary" style={{ fontSize: 12 }}>
-                    {t("workspaceSessions.latestSync", "最近消息")}
-                    {activeEntry.session.updated_at
-                      ? ` · ${formatServerDateTime(
-                          activeEntry.session.updated_at * 1000,
-                          timeZone,
-                        )}`
-                      : ""}
-                  </Typography.Text>
-                  <Typography.Paragraph
-                    style={{ marginTop: 8, marginBottom: 0 }}
-                  >
-                    {activeEntry.session.last_message_preview ||
-                      t("workspaceSessions.noPreview", "暂无消息")}
-                  </Typography.Paragraph>
-                </div>
+                  />
+                </ChatRouteContext.Provider>
               </div>
             </>
           )}

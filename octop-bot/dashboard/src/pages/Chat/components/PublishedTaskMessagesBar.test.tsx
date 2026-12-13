@@ -1,9 +1,17 @@
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
-import { MemoryRouter } from "react-router-dom";
+import { MemoryRouter, Route, Routes, useLocation } from "react-router-dom";
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import type { LinkedTaskMessage } from "../../../api/modules/organizationMessages";
+import {
+  organizationMessagesApi,
+  type LinkedTaskMessage,
+} from "../../../api/modules/organizationMessages";
 import { desktopApi } from "../../../api/modules/remote/desktop";
 import { PublishedTaskMessagesBar } from "./PublishedTaskMessagesBar";
+
+function LocationProbe() {
+  const { pathname } = useLocation();
+  return <output data-testid="loc-probe">{pathname}</output>;
+}
 
 const sampleTask: LinkedTaskMessage = {
   link_id: 1,
@@ -20,6 +28,20 @@ const sampleTask: LinkedTaskMessage = {
   decider_id: 1,
   revoked: false,
   run_id: "run-99",
+  strategy: "single",
+  dispatched_agents: [
+    {
+      agent_id: "agent-codex",
+      name: "Codex 执行助手",
+      engine: "codex",
+      workspace_id: "ws-default",
+      workspace_name: "Oteam 核心仓",
+      status: "running",
+      active_thread_id: "th-7",
+      live_preview: "正在修改登录回调",
+      reused_session: true,
+    },
+  ],
   pending: [
     {
       pending_id: "p-1",
@@ -114,5 +136,66 @@ describe("PublishedTaskMessagesBar", () => {
       screen.getByRole("button", { name: /openDetail|查看详情/i }),
     );
     expect(onOpenDetail).toHaveBeenCalledWith("goal-42");
+  });
+
+  it("navigates directly to the dispatched workspace session stream when clicking a session capsule", async () => {
+    render(
+      <MemoryRouter initialEntries={["/chat"]}>
+        <Routes>
+          <Route
+            path="/chat"
+            element={
+              <PublishedTaskMessagesBar
+                items={[sampleTask]}
+                loading={false}
+                onRefresh={vi.fn()}
+                onOpenDetail={vi.fn()}
+              />
+            }
+          />
+          <Route
+            path="/sessions/:agentId/:threadId?"
+            element={<LocationProbe />}
+          />
+        </Routes>
+      </MemoryRouter>,
+    );
+
+    const pill = screen.getByTestId("task-session-pill-agent-codex");
+    expect(pill).toHaveTextContent("Codex 执行助手");
+    fireEvent.click(pill);
+    expect(await screen.findByTestId("loc-probe")).toHaveTextContent(
+      "/sessions/agent-codex/th-7",
+    );
+  });
+
+  it("dispatches a linked task to an auto-matched workspace session agent", async () => {
+    const dispatchSpy = vi
+      .spyOn(organizationMessagesApi, "dispatch")
+      .mockResolvedValue(sampleTask);
+    const onTaskUpdated = vi.fn();
+
+    render(
+      <MemoryRouter>
+        <PublishedTaskMessagesBar
+          items={[{ ...sampleTask, dispatched_agents: [] }]}
+          loading={false}
+          onRefresh={vi.fn()}
+          onOpenDetail={vi.fn()}
+          onTaskUpdated={onTaskUpdated}
+        />
+      </MemoryRouter>,
+    );
+
+    fireEvent.click(screen.getByTestId("task-dispatch-btn-goal-42"));
+    fireEvent.click(await screen.findByText(/自动选一个智能体|dispatchAuto/i));
+    await waitFor(() =>
+      expect(dispatchSpy).toHaveBeenCalledWith("goal-42", {
+        agent_id: null,
+        source_kind: "chat_thread",
+        source_id: "thread-1",
+      }),
+    );
+    expect(onTaskUpdated).toHaveBeenCalledWith(sampleTask);
   });
 });

@@ -5,10 +5,18 @@ import {
   workspaceSessionsApi,
   type WorkspaceSessionsOverview,
 } from "../../api/modules/workspaceSessions";
+import { useEmbeddedChat, type ChatPageProps } from "../Chat/ChatRouteContext";
 import SessionsPage from "./index";
 
-vi.mock("../../hooks/useServerTimezone", () => ({
-  useServerTimezone: () => "Asia/Shanghai",
+vi.mock("../Chat", () => ({
+  default: function MockEmbeddedChat({ routeParams }: ChatPageProps) {
+    const host = useEmbeddedChat();
+    return (
+      <div data-testid="embedded-session-chat">
+        {host?.basePath}:{routeParams?.agentId}:{routeParams?.threadId ?? ""}
+      </div>
+    );
+  },
 }));
 
 const sampleOverview: WorkspaceSessionsOverview = {
@@ -29,6 +37,24 @@ const sampleOverview: WorkspaceSessionsOverview = {
           source: "acp",
           status: "running",
           active_thread_id: "th-1",
+          is_turn_active: true,
+          live_draft_preview: "正在生成 workspace_sessions 流式推送",
+          recent_threads: [
+            {
+              thread_id: "th-1",
+              title: "阶段 2 实时流",
+              is_active: true,
+              is_turn_active: true,
+              updated_at: 1765580000,
+            },
+            {
+              thread_id: "th-2",
+              title: "历史排障",
+              is_active: false,
+              is_turn_active: false,
+              updated_at: 1765578000,
+            },
+          ],
           last_message_preview: "正在生成 workspace_sessions API",
           updated_at: 1765580000,
         },
@@ -39,6 +65,9 @@ const sampleOverview: WorkspaceSessionsOverview = {
           source: "managed",
           status: "stopped",
           active_thread_id: null,
+          is_turn_active: false,
+          live_draft_preview: "",
+          recent_threads: [],
           last_message_preview: "",
           updated_at: 1765579000,
         },
@@ -53,9 +82,10 @@ function renderPage(initialPath = "/sessions") {
       <Routes>
         <Route path="/sessions" element={<SessionsPage />} />
         <Route path="/sessions/:agentId" element={<SessionsPage />} />
+        <Route path="/sessions/:agentId/:threadId" element={<SessionsPage />} />
         <Route
-          path="/chat/:agentId/:threadId?"
-          element={<div>chat-view</div>}
+          path="/workspaces/:workspaceId?"
+          element={<div>workspace-view</div>}
         />
       </Routes>
     </MemoryRouter>,
@@ -66,22 +96,56 @@ describe("SessionsPage", () => {
   beforeEach(() => {
     vi.restoreAllMocks();
     vi.spyOn(workspaceSessionsApi, "list").mockResolvedValue(sampleOverview);
+    vi.spyOn(workspaceSessionsApi, "subscribe").mockImplementation(() =>
+      vi.fn(),
+    );
   });
 
-  it("groups workspace execution sessions without exposing approval controls", async () => {
+  it("embeds live agent chat in execution layer without exposing approval controls", async () => {
     renderPage();
     expect(await screen.findByText(/Oteam 核心仓/)).toBeInTheDocument();
     expect(screen.getAllByText("Codex 执行助手").length).toBeGreaterThan(0);
     expect(
-      screen.getByText("正在生成 workspace_sessions API"),
+      screen.getByText("正在生成 workspace_sessions 流式推送"),
     ).toBeInTheDocument();
+    expect(screen.getByTestId("embedded-session-chat")).toHaveTextContent(
+      "/sessions:agent-codex:th-1",
+    );
     expect(screen.queryByRole("button", { name: /批准|驳回|审批/ })).toBeNull();
+  });
+
+  it("cancels an active turn without stopping the agent", async () => {
+    const cancelSpy = vi
+      .spyOn(workspaceSessionsApi, "cancel")
+      .mockResolvedValue({
+        ...sampleOverview.workspaces[0].sessions[0],
+        status: "idle",
+        is_turn_active: false,
+        live_draft_preview: "",
+      });
+    renderPage("/sessions/agent-codex/th-1");
+    await screen.findByText(/Oteam 核心仓/);
+    fireEvent.click(
+      screen.getByRole("button", { name: /中断本次输出|cancelTurn/i }),
+    );
+    await waitFor(() =>
+      expect(cancelSpy).toHaveBeenCalledWith("agent-codex", "th-1"),
+    );
+  });
+
+  it("hides turn cancel button when viewing an inactive historical thread", async () => {
+    renderPage("/sessions/agent-codex/th-2");
+    await screen.findByText(/Oteam 核心仓/);
+    expect(
+      screen.queryByRole("button", { name: /中断本次输出|cancelTurn/i }),
+    ).toBeNull();
   });
 
   it("confirms before stopping a running workspace session agent", async () => {
     const stopSpy = vi.spyOn(workspaceSessionsApi, "stop").mockResolvedValue({
       ...sampleOverview.workspaces[0].sessions[0],
       status: "stopped",
+      is_turn_active: false,
     });
     renderPage("/sessions/agent-codex");
     await screen.findByText(/Oteam 核心仓/);

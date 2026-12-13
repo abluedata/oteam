@@ -111,6 +111,22 @@ export function useChatPublishTask({
     return () => document.removeEventListener("visibilitychange", onVisible);
   }, [canPublish, sourceId, refreshLinks]);
 
+  const hasActiveTasks = items.some(
+    (item) =>
+      !item.revoked &&
+      ["claimed", "accepted", "running", "waiting", "paused"].includes(
+        item.status,
+      ),
+  );
+
+  useEffect(() => {
+    if (!canPublish || !sourceId || !hasActiveTasks) return;
+    const timer = window.setInterval(() => {
+      if (document.visibilityState === "visible") void refreshLinks();
+    }, 4000);
+    return () => window.clearInterval(timer);
+  }, [canPublish, sourceId, hasActiveTasks, refreshLinks]);
+
   const ensureOverview = useCallback(async () => {
     if (!canPublish) return;
     setOverviewLoading(true);
@@ -191,12 +207,19 @@ export function useChatPublishTask({
     ],
   );
 
+  const handleTaskUpdated = useCallback((updated: LinkedTaskMessage) => {
+    setItems((prev) =>
+      prev.map((item) => (item.group_id === updated.group_id ? updated : item)),
+    );
+  }, []);
+
   const cards = canPublish ? (
     <PublishedTaskMessagesBar
       items={items}
       loading={loading}
       onRefresh={() => void refreshLinks()}
       onOpenDetail={setDetailGroupId}
+      onTaskUpdated={handleTaskUpdated}
     />
   ) : null;
 

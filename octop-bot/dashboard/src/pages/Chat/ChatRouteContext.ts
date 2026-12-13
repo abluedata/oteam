@@ -25,8 +25,8 @@ export const ChatRouteContext = createContext<{
   basePath: string;
   recipient?: { id: string; name: string };
   isChief?: boolean;
-  openSide: (question: string) => void;
-  openReference: (insert: (text: string) => void) => void;
+  openSide?: (question: string) => void;
+  openReference?: (insert: (text: string) => void) => void;
   renderAvatar?: (
     agentId: string | null | undefined,
     size: number,
