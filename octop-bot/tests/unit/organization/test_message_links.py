@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+from types import SimpleNamespace
 from uuid import uuid4
 
 import pytest
@@ -12,15 +13,19 @@ from fastapi.testclient import TestClient
 
 from octop.api.deps import current_user
 from octop.api.routers.organization_messages import router
+from octop.config import OctopConfig
 from octop.infra.bot_groups import ai_team_domain as team
 from octop.infra.db.migrate import run_migrations
 from octop.infra.db.pool import SqlitePool
+from octop.infra.db.services import build_shared_services
 from octop.infra.errors import OctopError
 from octop.infra.organization.goals import NewGoal
+from octop.infra.organization.message_links import MessageLinks
 from octop.infra.organization.routing import Intent
 from octop.infra.remote_access.adapter import ControlAdapter
 from octop.infra.run_control import Command
 from octop.infra.users.identity import User
+from octop.infra.utils.paths import PathLayout
 
 URL = "/api/organization/message-links"
 
@@ -32,13 +37,18 @@ def env(tmp_path):
         run_migrations(db)
         team.ensure_demo_seeded(db)
         with db.transaction() as conn:
-            conn.execute("UPDATE users SET permissions=?", ('["octop_bot"]',))
+            conn.execute("UPDATE users SET role='user', permissions=?", ('["octop_bot"]',))
             users = {
                 row["username"]: row["id"]
                 for row in conn.execute("SELECT id, username FROM users").fetchall()
             }
         runs = ControlAdapter(db)
         app = FastAPI()
+        app.state.octop_server = SimpleNamespace(
+            _started=True,
+            services=build_shared_services(db=db, paths=PathLayout(tmp_path), config=OctopConfig()),
+            app_runtime=None,
+        )
         app.state.remote_runs = runs
         app.include_router(router, prefix="/api/organization", tags=["teams"])
 
@@ -95,6 +105,8 @@ def test_link_is_persisted_once_and_scoped_to_source(env, kind, agent_id):
         "revoked": False,
         "run_id": snap.run_id,
         "pending": [],
+        "strategy": "single",
+        "dispatched_agents": [],
         "created_at": link["created_at"],
     }
     assert link["link_id"] > 0 and link["created_at"] > 0
@@ -114,6 +126,27 @@ def test_link_is_persisted_once_and_scoped_to_source(env, kind, agent_id):
     other_kind = "bot_group" if kind == "chat_thread" else "chat_thread"
     assert client.get(URL, params={**query, "source_kind": other_kind}).json() == {"items": []}
     assert client.get(URL, params={**query, "source_id": "ordinary-chat"}).json() == {"items": []}
+
+
+def test_db_only_link_projects_explicit_agent(env):
+    client, runs, _, users = env
+    uid = users["xiaoli"]
+    aid = "ai-executor"
+    services = client.app.state.octop_server.services
+    services.agent_repo.create(agent_id=aid, name="Executor", user_id=uid)
+    snap = start_goal(runs, uid, "Review", agents=[aid])
+    links = MessageLinks(runs)
+    card = links.link(uid, snap.target_id, "chat_thread", "source-1", None)
+    assert card.strategy == "explicit"
+    (capsule,) = card.dispatched_agents
+    assert capsule.agent_id == aid and capsule.status == "stopped"
+    assert capsule.active_thread_id is None and capsule.live_preview == ""
+    assert links.list_for_source(uid, "chat_thread", "source-1").items == [card]
+    services.agent_repo.create(agent_id="linked-worker", name="Linked", user_id=uid)
+    linked = links.link(uid, snap.target_id, "bot_group", "room", "linked-worker")
+    assert [a.agent_id for a in linked.dispatched_agents] == ["linked-worker", aid]
+    duplicate = links.link(uid, snap.target_id, "chat_thread", "source-2", aid)
+    assert [a.agent_id for a in duplicate.dispatched_agents] == [aid]
 
 
 def test_list_orders_ties_and_filters_hidden_goals(env):
