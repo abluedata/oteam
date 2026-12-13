@@ -11,99 +11,23 @@ import * as chatStore from "./chatStore";
 import { onSessionEvent } from "./chatStore";
 import { formatThreadTitle } from "../utils/threadTitle";
 import { parseHitlSessionPolicy } from "../utils/hitlSessionPolicy";
+import {
+  clearCachedSessionPages,
+  readCachedSessionPage,
+  writeCachedSessionPage,
+} from "./sessionPageCache";
 
-export interface Session {
-  id: string;
-  name: string;
-  threadId: string;
-  updatedAt: string | null;
-  channelType: string;
-  isActive?: boolean;
-  hasActivity?: boolean;
-  pinned?: boolean;
-  modelRef?: string | null;
-  reasoningMode?: "auto" | "enabled" | "disabled" | null;
-  reasoningEffort?: string | null;
-  conversationMode?: "ask" | "plan" | "craft" | null;
-  sessionMode?: string | null;
-  pendingPlanPath?: string | null;
-  hitlPolicy?: HitlSessionPolicy | null;
-  artifacts?: ThreadArtifact[];
-  turnActive?: boolean;
-  awaitingUser?: boolean;
-  unreadCount?: number;
-  contributed?: boolean;
-  /** False when another user contributed this conversation. */
-  owned?: boolean;
-}
+import { sortSessions, toSession, type Session } from "./sessionHelpers";
+
+export {
+  pickPreferredSession,
+  sortSessions,
+  toSession,
+  type Session,
+} from "./sessionHelpers";
 
 /** Result of probing whether a thread exists for the current agent. */
 export type ThreadProbeResult = "found" | "missing" | "unknown";
-
-export function toSession(row: {
-  thread_id: string;
-  title: string | null;
-  last_active: number;
-  created_at?: number;
-  channel_type?: string;
-  is_active?: boolean;
-  has_messages?: boolean;
-  pinned?: boolean;
-  model_ref?: string | null;
-  reasoning_mode?: "auto" | "enabled" | "disabled" | null;
-  reasoning_effort?: string | null;
-  conversation_mode?: "ask" | "plan" | "craft" | null;
-  session_mode?: string | null;
-  pending_plan_path?: string | null;
-  hitl_policy?: HitlSessionPolicy | null;
-  artifacts?: Array<string | ThreadArtifact> | null;
-  artifact_refs?: ThreadArtifact[] | null;
-  agent_id?: string | null;
-  turn_active?: boolean;
-  awaiting_user?: boolean;
-  unread_count?: number;
-  contributed?: boolean;
-  owned?: boolean;
-}): Session {
-  const hasActivity =
-    Boolean(row.has_messages) || Boolean(row.title) || row.last_active > 0;
-  // Match backend list order: empty threads (last_active=0) sort by created_at.
-  const sortTs =
-    row.last_active > 0
-      ? row.last_active
-      : typeof row.created_at === "number" && row.created_at > 0
-      ? row.created_at
-      : 0;
-  return {
-    id: row.thread_id,
-    name: formatThreadTitle(row.title) || "New Chat",
-    threadId: row.thread_id,
-    updatedAt: sortTs > 0 ? new Date(sortTs * 1000).toISOString() : null,
-    channelType: row.channel_type ?? "dashboard",
-    isActive: row.is_active ?? false,
-    hasActivity,
-    pinned: Boolean(row.pinned),
-    modelRef: row.model_ref ?? null,
-    reasoningMode: row.reasoning_mode ?? null,
-    reasoningEffort: row.reasoning_effort ?? null,
-    conversationMode: row.conversation_mode ?? null,
-    sessionMode: row.session_mode ?? null,
-    pendingPlanPath: row.pending_plan_path ?? null,
-    hitlPolicy: row.hitl_policy
-      ? parseHitlSessionPolicy(row.hitl_policy)
-      : null,
-    artifacts: normalizeThreadArtifacts(
-      row.artifacts,
-      row.agent_id,
-      row.artifact_refs,
-    ),
-    turnActive: Boolean(row.turn_active),
-    awaitingUser: Boolean(row.awaiting_user),
-    unreadCount: row.unread_count ?? 0,
-    contributed: Boolean(row.contributed),
-    owned: row.owned !== false,
-  };
-}
 
 /** Update one thread already held in the chat session store. */
 export function patchStoredSession(id: string, patch: Partial<Session>) {
@@ -111,29 +35,6 @@ export function patchStoredSession(id: string, patch: Partial<Session>) {
     prev.map((session) =>
       session.id === id ? { ...session, ...patch } : session,
     ),
-  );
-}
-
-/** Mirror server order: pinned first, then recency (empty chats use created_at). */
-export function sortSessions(sessions: Session[]): Session[] {
-  return [...sessions].sort((a, b) => {
-    if (a.pinned !== b.pinned) return a.pinned ? -1 : 1;
-    const ta = a.updatedAt ? Date.parse(a.updatedAt) : 0;
-    const tb = b.updatedAt ? Date.parse(b.updatedAt) : 0;
-    if (tb !== ta) return tb - ta;
-    return b.id.localeCompare(a.id);
-  });
-}
-
-/** Pick the thread bound to the dashboard session_key, else best history candidate. */
-export function pickPreferredSession(sessions: Session[]): Session | null {
-  if (sessions.length === 0) return null;
-  return (
-    sessions.find((s) => s.isActive) ??
-    sessions.find((s) => s.hasActivity && s.name !== "New Chat") ??
-    sessions.find((s) => s.hasActivity) ??
-    sessions.find((s) => s.name !== "New Chat") ??
-    sessions[0]
   );
 }
 
@@ -378,9 +279,9 @@ function applySessionPage(
 ) {
   _loadedLimitByAgent.set(agentId, limit);
   _hasMore = hasMore;
-  setModuleSessions(
-    visibleSessionsForAgent(allSessions, agentId, activeThreadId),
-  );
+  const visible = visibleSessionsForAgent(allSessions, agentId, activeThreadId);
+  writeCachedSessionPage(agentId, { sessions: visible, hasMore, limit });
+  setModuleSessions(visible);
 }
 
 function setModuleLoadingMore(value: boolean) {
@@ -402,9 +303,10 @@ function setModuleLoadingMore(value: boolean) {
 function syncStoreToAgent(agentId: string | null) {
   if (_storeAgentId === agentId) return;
   _storeAgentId = agentId;
-  _sessions = [];
-  _loading = agentId != null;
-  _hasMore = false;
+  const cached = readCachedSessionPage(agentId);
+  _sessions = cached?.sessions ?? [];
+  _loading = agentId != null && !cached;
+  _hasMore = cached?.hasMore ?? false;
   _loadingMore = false;
   _snapshot = {
     sessions: _sessions,
@@ -422,6 +324,7 @@ export function resetSessionStoreForTests() {
   _hasMore = false;
   _loadingMore = false;
   _loadedLimitByAgent.clear();
+  clearCachedSessionPages();
   _pendingThreadIds.clear();
   _snapshot = {
     sessions: _sessions,
@@ -556,23 +459,25 @@ export function useSessions(agentId: string | null) {
   // Fetch only: agent switches are synced in-render via syncStoreToAgent.
   useEffect(() => {
     if (!agentId) return;
-    resetSessionPagination(agentId);
-    setModuleLoading(true);
+    const cached = readCachedSessionPage(agentId);
+    const limit = cached?.limit ?? SESSION_PAGE_SIZE;
+    if (!cached) {
+      resetSessionPagination(agentId);
+      setModuleLoading(true);
+    }
     void (async () => {
       const requestedAgent = agentId;
       try {
         const { sessions: valid, hasMore: more } = await fetchSessionsPage(
           requestedAgent,
-          SESSION_PAGE_SIZE,
+          limit,
         );
         if (_storeAgentId !== requestedAgent) return;
-        applySessionPage(valid, more, SESSION_PAGE_SIZE, requestedAgent);
+        applySessionPage(valid, more, limit, requestedAgent);
       } catch {
         /* ignore */
       } finally {
-        if (_storeAgentId === requestedAgent) {
-          setModuleLoading(false);
-        }
+        if (_storeAgentId === requestedAgent) setModuleLoading(false);
       }
     })();
   }, [agentId]);

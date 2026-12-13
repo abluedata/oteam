@@ -407,19 +407,19 @@ sequenceDiagram
 
 | 领域 | 已有基础与差距 | 演进建议 |
 | --- | --- | --- |
-| 创建任务与角色 | [新建任务](../octop-bot/dashboard/src/pages/OctopBot/modals/NewTaskModal.tsx#L372) 已能传项目和代码源，也会提交预选角色。[角色解析](../octop-bot/src/octop/infra/bot_groups/ai_team_domain/isolation.py#L507) 对未传或空列表使用默认三角色，按 ID 去重并按顺序分配职责 | 显式区分自动路由和用户指定配置。保留单角色和原有角色模板，用节点 ID 表示步骤 |
-| 调度与 Goal | [群聊目标](../octop-bot/src/octop/infra/bot_groups/goal.py#L68) 和[目标推进](../octop-bot/src/octop/infra/bot_groups/turn_goals.py#L382) 已有依赖阶段、检查与有限修复。[团队任务](../octop-bot/src/octop/infra/bot_groups/ai_team_domain/pipeline_execution.py#L312) 按角色串行处理草稿 | 共用节点、状态、证据和恢复语义。群聊与团队任务保留不同入口，避免新增第三套相互独立的调度器 |
-| 人工求证与会签 | [回复处理](../octop-bot/src/octop/infra/bot_groups/ai_team_domain/collaboration.py#L418) 会将非验收人的回复写成协作者已确认。[最终验收](../octop-bot/src/octop/infra/bot_groups/ai_team_domain/deliverables.py#L232) 检查全部未确认者和待答问题 | 区分咨询、业务决策、会签和验收。仅本次明确要求的阻塞项参与放行判断 |
-| 验收与执行 | [验收处理](../octop-bot/src/octop/infra/bot_groups/ai_team_domain/deliverables.py#L249) 生成执行计划，高风险动作要求额外确认。通过后启动执行倒计时 | 验收记录只证明成果获认可。执行前单独核验动作授权，已有有效授权时无需重复询问 |
-| 恢复与重试 | [暂停后恢复](../octop-bot/src/octop/infra/bot_groups/ai_team_domain/pipeline_controls.py#L82) 重新预检并启动流水线。[准备运行](../octop-bot/src/octop/infra/bot_groups/ai_team_domain/pipeline_context.py#L315) 将阶段置为规划 | 复用数据库租约，补充节点检查点、失效范围、重复操作保护 |
-| 身份与执行引擎 | [个人 Chief](../octop-bot/src/octop/infra/agents/bot_tools.py#L21) 有所属人校验。[更换验收人](../octop-bot/src/octop/infra/bot_groups/ai_team_domain/collaboration.py#L148) 同时更新任务用户字段，[再次预检](../octop-bot/src/octop/infra/bot_groups/ai_team_domain/pipeline_launch.py#L408) 依赖该字段 | 将业务负责人、执行身份、资源授权、验收职责分开。复用引擎继承和预检，新增授权范围检查 |
-| 项目与规则 | [创建任务](../octop-bot/src/octop/infra/bot_groups/ai_team_domain/pipeline.py#L123) 先匹配上下文，再从代码源补项目，留空时可能漏选规则。[引用资料](../octop-bot/src/octop/infra/bot_groups/ai_team_domain/threads.py#L622) 按只读依据注入，已有[经验发布](../octop-bot/src/octop/infra/bot_groups/ai_team_domain/experiences.py#L149) | 先确定工作区，再加载必需规则与相关依据。保留来源、版本和审核流程，把强制动作检查放到执行路径 |
-| 工作区 | [任务分组](../octop-bot/dashboard/src/pages/OctopBot/workspace/TeamTaskDirectory.tsx#L59) 使用项目 ID，[文件工作区](../octop-bot/src/octop/infra/workspaces/explorer.py#L125) 使用目录资源，[任务执行目录](../octop-bot/src/octop/infra/bot_groups/ai_team_domain/task_workspace.py#L255) 可使用独立工作树或原目录加锁 | 增加稳定的业务工作区与多资源绑定，区分浏览、关联、执行和写入权限 |
-| 成果与进度 | [自动体检](../octop-bot/src/octop/infra/bot_groups/ai_team_domain/pipeline_guards.py#L196) 主要检查 Markdown。[结果写入](../octop-bot/src/octop/infra/bot_groups/ai_team_domain/pipeline_execution.py#L458) 的检查标识不能单独证明独立复核。[前端进度](../octop-bot/dashboard/src/pages/OctopBot/aiTeam/taskDetail/taskDetailHelpers.ts#L220) 依赖角色顺序 | 分开记录文档检查、实际测试、独立复核、人工验收。前端渲染真实节点状态 |
+| 创建任务与角色 | [新建任务](../../octop-bot/dashboard/src/pages/OctopBot/modals/NewTaskModal.tsx#L372) 已能传项目和代码源，也会提交预选角色。[角色解析](../../octop-bot/src/octop/infra/bot_groups/ai_team_domain/isolation.py#L507) 对未传或空列表使用默认三角色，按 ID 去重并按顺序分配职责 | 显式区分自动路由和用户指定配置。保留单角色和原有角色模板，用节点 ID 表示步骤 |
+| 调度与 Goal | [群聊目标](../../octop-bot/src/octop/infra/bot_groups/goal.py#L68) 和[目标推进](../../octop-bot/src/octop/infra/bot_groups/turn_goals.py#L382) 已有依赖阶段、检查与有限修复。[团队任务](../../octop-bot/src/octop/infra/bot_groups/ai_team_domain/pipeline_execution.py#L312) 按角色串行处理草稿 | 共用节点、状态、证据和恢复语义。群聊与团队任务保留不同入口，避免新增第三套相互独立的调度器 |
+| 人工求证与会签 | [回复处理](../../octop-bot/src/octop/infra/bot_groups/ai_team_domain/collaboration.py#L418) 会将非验收人的回复写成协作者已确认。[最终验收](../../octop-bot/src/octop/infra/bot_groups/ai_team_domain/deliverables.py#L232) 检查全部未确认者和待答问题 | 区分咨询、业务决策、会签和验收。仅本次明确要求的阻塞项参与放行判断 |
+| 验收与执行 | [验收处理](../../octop-bot/src/octop/infra/bot_groups/ai_team_domain/deliverables.py#L249) 生成执行计划，高风险动作要求额外确认。通过后启动执行倒计时 | 验收记录只证明成果获认可。执行前单独核验动作授权，已有有效授权时无需重复询问 |
+| 恢复与重试 | [暂停后恢复](../../octop-bot/src/octop/infra/bot_groups/ai_team_domain/pipeline_controls.py#L82) 重新预检并启动流水线。[准备运行](../../octop-bot/src/octop/infra/bot_groups/ai_team_domain/pipeline_context.py#L315) 将阶段置为规划 | 复用数据库租约，补充节点检查点、失效范围、重复操作保护 |
+| 身份与执行引擎 | [个人 Chief](../../octop-bot/src/octop/infra/agents/bot_tools.py#L21) 有所属人校验。[更换验收人](../../octop-bot/src/octop/infra/bot_groups/ai_team_domain/collaboration.py#L148) 同时更新任务用户字段，[再次预检](../../octop-bot/src/octop/infra/bot_groups/ai_team_domain/pipeline_launch.py#L408) 依赖该字段 | 将业务负责人、执行身份、资源授权、验收职责分开。复用引擎继承和预检，新增授权范围检查 |
+| 项目与规则 | [创建任务](../../octop-bot/src/octop/infra/bot_groups/ai_team_domain/pipeline.py#L123) 先匹配上下文，再从代码源补项目，留空时可能漏选规则。[引用资料](../../octop-bot/src/octop/infra/bot_groups/ai_team_domain/threads.py#L622) 按只读依据注入，已有[经验发布](../../octop-bot/src/octop/infra/bot_groups/ai_team_domain/experiences.py#L149) | 先确定工作区，再加载必需规则与相关依据。保留来源、版本和审核流程，把强制动作检查放到执行路径 |
+| 工作区 | [任务分组](../../octop-bot/dashboard/src/pages/OctopBot/workspace/TeamTaskDirectory.tsx#L59) 使用项目 ID，[文件工作区](../../octop-bot/src/octop/infra/workspaces/explorer.py#L125) 使用目录资源，[任务执行目录](../../octop-bot/src/octop/infra/bot_groups/ai_team_domain/task_workspace.py#L255) 可使用独立工作树或原目录加锁 | 增加稳定的业务工作区与多资源绑定，区分浏览、关联、执行和写入权限 |
+| 成果与进度 | [自动体检](../../octop-bot/src/octop/infra/bot_groups/ai_team_domain/pipeline_guards.py#L196) 主要检查 Markdown。[结果写入](../../octop-bot/src/octop/infra/bot_groups/ai_team_domain/pipeline_execution.py#L458) 的检查标识不能单独证明独立复核。[前端进度](../../octop-bot/dashboard/src/pages/OctopBot/aiTeam/taskDetail/taskDetailHelpers.ts#L220) 依赖角色顺序 | 分开记录文档检查、实际测试、独立复核、人工验收。前端渲染真实节点状态 |
 
 ### 10.2 建议实施次序
 
-沿用现有 [架构治理边界](./architecture-governance.md) 和 [仓库职责划分](../AGENTS.md)。工作台经 API 进入领域层，持久化状态为准，SSE 传递变化。保留团队隔离、混合执行引擎、代码源、工作区、引用溯源和交付版本。上游智能体运行时、网关、记忆与浏览器能力继续通过现有边界接入。
+沿用现有 [架构治理边界](../architecture-governance.md) 和 [仓库职责划分](../../AGENTS.md)。工作台经 API 进入领域层，持久化状态为准，SSE 传递变化。保留团队隔离、混合执行引擎、代码源、工作区、引用溯源和交付版本。上游智能体运行时、网关、记忆与浏览器能力继续通过现有边界接入。
 
 | 阶段 | 建议交付 | 可验证的退出条件 |
 | --- | --- | --- |

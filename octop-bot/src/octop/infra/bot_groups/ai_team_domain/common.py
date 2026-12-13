@@ -65,9 +65,13 @@ def _sha256(text: str) -> str:
     return hashlib.sha256(text.encode("utf-8")).hexdigest()
 
 
-def _hhmm(ts: int | None = None) -> str:
-    tz = resolve_server_zoneinfo(PathLayout.from_env().config)
-    return datetime.fromtimestamp(ts if ts is not None else _now(), tz=tz).strftime("%H:%M")
+def server_zoneinfo() -> Any:
+    return resolve_server_zoneinfo(PathLayout.from_env().config)
+
+
+def _hhmm(ts: int | None = None, *, tz: Any | None = None) -> str:
+    zone = tz if tz is not None else server_zoneinfo()
+    return datetime.fromtimestamp(ts if ts is not None else _now(), tz=zone).strftime("%H:%M")
 
 
 def _clean_title(text: str, fallback: str = "新任务") -> str:
@@ -90,6 +94,17 @@ def _person_name(conn: Any, user_id: int) -> str:
         (user_id,),
     ).fetchone()
     return str(row["display_name"] or row["username"]) if row else f"成员-{user_id}"
+
+
+def batch_person_names(conn: Any, user_ids: set[int]) -> dict[int, str]:
+    if not user_ids:
+        return {}
+    placeholders = ",".join("?" for _ in user_ids)
+    rows = conn.execute(
+        f"SELECT id, display_name, username FROM users WHERE id IN ({placeholders})",
+        tuple(sorted(user_ids)),
+    ).fetchall()
+    return {int(r["id"]): str(r["display_name"] or r["username"]) for r in rows}
 
 
 def _user_display_name(db: DatabasePool, user_id: int) -> str:

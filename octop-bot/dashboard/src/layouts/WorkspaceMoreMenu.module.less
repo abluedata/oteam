@@ -5,27 +5,62 @@
   align-items: center;
   justify-content: center;
   flex: none;
-  gap: 2px;
-  width: min(44px, calc(100% - 4px));
-  height: 43px;
-  padding: 2px;
-  color: #e0e7ff;
+  gap: 4px;
+  width: 56px;
+  min-height: 56px;
+  padding: 4px 2px;
+  color: var(--rail-text, #414b63);
   background: transparent;
   border: 0;
-  border-radius: 8px;
+  border-radius: 14px;
   font: inherit;
-  font-size: 10px;
-  line-height: 1.25;
+  font-size: 12px;
+  font-weight: 500;
+  line-height: 17px;
   text-align: center;
   cursor: pointer;
+  transition:
+    background-color 0.17s,
+    color 0.17s,
+    width 0.17s,
+    min-height 0.17s,
+    border-radius 0.17s;
+
+  svg {
+    flex: none;
+    width: 22px;
+    height: 22px;
+  }
+
+  span {
+    max-width: 100%;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
   &:hover,
   &[aria-expanded="true"] {
-    color: white;
-    background: rgb(255 255 255 / 15%);
+    color: var(--rail-accent, #4338ca);
+    background: var(--rail-hover, #5156bb0e);
   }
+
   &:focus-visible {
-    outline: 2px solid #a5f3fc;
+    outline: 2px solid var(--rail-accent, #4338ca);
     outline-offset: -2px;
+  }
+
+  &[data-compact="true"] {
+    width: 40px;
+    min-height: 40px;
+    border-radius: 11px;
+    padding: 0;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .trigger {
+    transition: none;
   }
 }
 .surface {

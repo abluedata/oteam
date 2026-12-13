@@ -12,10 +12,19 @@ from octop.infra.errors import ErrorCode, OctopError
 from .code_sources import format_task_code_source, list_code_sources
 from .collaboration import (
     _list_human_requests,
+    format_collaborator_row,
     list_human_requests,
     list_task_collaborators,
 )
-from .common import _hhmm, _json_object, _person_name, controlled_task_visible, demo_mode_enabled
+from .common import (
+    _hhmm,
+    _json_object,
+    _person_name,
+    batch_person_names,
+    controlled_task_visible,
+    demo_mode_enabled,
+    server_zoneinfo,
+)
 from .conflict_detector import member_title as _member_title
 from .deliverables import build_execution_plan
 from .events import task_event_hub
@@ -32,6 +41,9 @@ from .isolation import (
 from .llm import get_llm_config
 from .task_projection import (
     SOURCE_VISIBLE,
+    batch_collaborator_rows,
+    batch_exp_authors,
+    batch_legacy_task_refs,
     controlled_citations,
     current_bindings,
     legacy_citations,
@@ -81,6 +93,7 @@ def _format_task_summary(
     task: Any,
     *,
     is_admin: bool = False,
+    batch: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     gid = str(task["group_id"])
     creator = int(task["creator_user_id"] or task["user_id"])
@@ -95,10 +108,12 @@ def _format_task_summary(
             int(execution["countdown_seconds"]),
             max(0, int(execution["countdown_until"]) - int(time.time())),
         )
-    refs = (
-        current_bindings(conn, gid)
-        if controlled
-        else conn.execute(
+    if controlled:
+        refs = current_bindings(conn, gid)
+    elif batch is not None:
+        refs = batch["refs"].get(gid, [])
+    else:
+        refs = conn.execute(
             """
         SELECT r.req_id, r.confirmed_by FROM project_requirements r
         WHERE r.status = 'active' AND (
@@ -108,7 +123,6 @@ def _format_task_summary(
         """,
             (gid, gid),
         ).fetchall()
-    )
     authors = {int(r["confirmed_by"]) for r in refs}
     experience_snapshots = json.loads(task["experiences_json"] or "[]")
     authors.update(
@@ -122,13 +136,11 @@ def _format_task_summary(
         if item.get("exp_id") and item.get("author_user_id") is None
     }
     if legacy_exp_ids:
-        placeholders = ",".join("?" for _ in legacy_exp_ids)
-        source_authors = conn.execute(
-            f"SELECT COALESCE(author_user_id, reviewed_by, 1) AS author "
-            f"FROM team_experiences WHERE exp_id IN ({placeholders})",
-            tuple(sorted(legacy_exp_ids)),
-        ).fetchall()
-        authors.update(int(row["author"]) for row in source_authors)
+        if batch is not None:
+            exp_map = batch["exp_authors"]
+            authors.update(exp_map[eid] for eid in legacy_exp_ids if eid in exp_map)
+        else:
+            authors.update(batch_exp_authors(conn, legacy_exp_ids).values())
     goal = str(task["goal"] or "")
     if goal.lstrip().startswith("{"):
         goal = str(_json_object(goal).get("goal") or "")
@@ -140,8 +152,21 @@ def _format_task_summary(
         preview = "已暂停 · 可继续或补充说明"
     elif stage == "error" and task["error_message"]:
         preview = str(task["error_message"])
-    creator_name = _person_name(conn, creator)
-    approver_name = _person_name(conn, approver)
+    names = batch["names"] if batch is not None else None
+    creator_name = (
+        names.get(creator, f"成员-{creator}") if names is not None else _person_name(conn, creator)
+    )
+    approver_name = (
+        names.get(approver, f"成员-{approver}")
+        if names is not None
+        else _person_name(conn, approver)
+    )
+    collaborators = (
+        [format_collaborator_row(r) for r in batch["collabs"].get(gid, [])]
+        if batch is not None
+        else list_task_collaborators(conn, gid, task["user_group_id"])
+    )
+    tz = batch["tz"] if batch is not None else None
     roles = _parse_pipeline_roles(task)
     if controlled:
         roles = [{k: r[k] for k in ("agent_id", "name", "role_slot", "order")} for r in roles]
@@ -165,7 +190,7 @@ def _format_task_summary(
         "pipeline_roles": roles,
         "revision_count": int(task["revision_count"]),
         "current_version": version,
-        "collaborators": list_task_collaborators(conn, gid, task["user_group_id"]),
+        "collaborators": collaborators,
         "conflict": _json_object(task["conflict_json"]) or None,
         "execution": execution,
         "execution_plan": build_execution_plan(task, latest),
@@ -174,7 +199,7 @@ def _format_task_summary(
         "code_source": None if controlled else format_task_code_source(task, is_admin=is_admin),
         "task_workspace": None if controlled else _extract_task_workspace(task, is_admin=is_admin),
         "preview": preview,
-        "time_label": _hhmm(int(task["last_msg_at"] or task["created_at"])),
+        "time_label": _hhmm(int(task["last_msg_at"] or task["created_at"]), tz=tz),
     }
 
 
@@ -194,6 +219,7 @@ def _load_task_detail_parts(
         for pr in active_group.get("pipeline_roles") or []:
             agent_name_map[str(pr["agent_id"])] = str(pr["name"])
 
+    tz = server_zoneinfo()
     v_rows = conn.execute(
         "SELECT * FROM deliverable_versions WHERE group_id = ? ORDER BY version DESC",
         (selected_gid,),
@@ -223,7 +249,7 @@ def _load_task_detail_parts(
             "human_comment": str(v["human_comment"] or ""),
             "citations": json.loads(v["citations_json"] or "[]"),
             "experiences": json.loads(v["experiences_json"] or "[]"),
-            "time_label": _hhmm(int(v["created_at"] or 0)),
+            "time_label": _hhmm(int(v["created_at"] or 0), tz=tz),
         }
         for v in v_rows
     ]
@@ -265,7 +291,7 @@ def _load_task_detail_parts(
                 if sender_id is not None
                 else "",
                 "text": str(m["text"]),
-                "time_label": _hhmm(int(m["created_at"] or 0)),
+                "time_label": _hhmm(int(m["created_at"] or 0), tz=tz),
             }
         )
 
@@ -290,7 +316,29 @@ def _list_task_rows(
         rows = conn.execute(
             sql + f" AND {visible} ORDER BY g.created_at DESC, g.id DESC", (*params, *extra)
         ).fetchall()
-        return [_format_task_summary(conn, row, is_admin=is_admin) for row in rows]
+        if not rows:
+            return []
+        all_gids = [str(r["group_id"]) for r in rows]
+        legacy_gids = [str(r["group_id"]) for r in rows if not r["control_scope"]]
+        user_ids = {
+            int(uid)
+            for r in rows
+            for uid in (r["creator_user_id"] or r["user_id"], r["approver_user_id"] or r["user_id"])
+        }
+        exp_ids = {
+            str(item["exp_id"])
+            for r in rows
+            for item in json.loads(r["experiences_json"] or "[]")
+            if item.get("exp_id") and item.get("author_user_id") is None
+        }
+        batch = {
+            "refs": batch_legacy_task_refs(conn, legacy_gids),
+            "exp_authors": batch_exp_authors(conn, exp_ids),
+            "names": batch_person_names(conn, user_ids),
+            "collabs": batch_collaborator_rows(conn, all_gids),
+            "tz": server_zoneinfo(),
+        }
+        return [_format_task_summary(conn, row, is_admin=is_admin, batch=batch) for row in rows]
 
 
 def _board(

@@ -6,6 +6,8 @@ import ForbiddenPage from "./ForbiddenPage";
 
 interface Props {
   children: React.ReactNode;
+  /** Override route path when checking permission for a keep-alive surface. */
+  path?: string;
 }
 
 /**
@@ -13,9 +15,10 @@ interface Props {
  * Shows a spinner while /auth/me is loading, and a permission-denied
  * page when the current user cannot access the path.
  */
-export default function RequirePermission({ children }: Props) {
+export default function RequirePermission({ children, path }: Props) {
   const user = useCurrentUser();
   const location = useLocation();
+  const targetPath = path ?? location.pathname;
 
   if (user === null) {
     return (
@@ -32,7 +35,7 @@ export default function RequirePermission({ children }: Props) {
     );
   }
 
-  if (!canAccessPath(user, location.pathname)) {
+  if (!canAccessPath(user, targetPath)) {
     return <ForbiddenPage />;
   }
 

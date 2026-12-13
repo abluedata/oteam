@@ -290,7 +290,7 @@ export function ManualDeliverableModal({
         rows={15}
         value={contentMd}
         onChange={(e) => setContentMd(e.target.value)}
-        style={{ fontFamily: "ui-monospace, SFMono-Regular, Menlo, monospace" }}
+        style={{ fontFamily: "var(--fn-font-mono)" }}
       />
     </Modal>
   );

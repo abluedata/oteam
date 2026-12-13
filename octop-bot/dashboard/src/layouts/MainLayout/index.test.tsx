@@ -275,4 +275,18 @@ describe("MainLayout 共享顶栏", () => {
       },
     );
   });
+
+  it("离开 /chat 后再切回时保留会话页挂载不重建", () => {
+    state.pathname = "/chat";
+    const { rerender } = render(<MainLayout />);
+    const chatPage = screen.getByTestId("chat-page");
+
+    state.pathname = "/tasks";
+    rerender(<MainLayout />);
+    expect(screen.getByTestId("chat-page")).toBe(chatPage);
+
+    state.pathname = "/chat";
+    rerender(<MainLayout />);
+    expect(screen.getByTestId("chat-page")).toBe(chatPage);
+  });
 });

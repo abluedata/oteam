@@ -98,6 +98,30 @@ export function useRemoteRun(
     let unsubscribe: (() => void) | undefined;
     let subscription = 0;
     let recovering = false;
+    let frameId: number | undefined;
+    let queuedSnapshot: Snapshot | undefined;
+    const cancelQueuedFrame = () => {
+      if (frameId !== undefined) {
+        window.cancelAnimationFrame(frameId);
+        frameId = undefined;
+      }
+      queuedSnapshot = undefined;
+    };
+    const commitSnapshot = (next: Snapshot, immediate: boolean) => {
+      if (immediate || typeof window.requestAnimationFrame !== "function") {
+        cancelQueuedFrame();
+        setSnapshot(next);
+        return;
+      }
+      queuedSnapshot = next;
+      if (frameId !== undefined) return;
+      frameId = window.requestAnimationFrame(() => {
+        frameId = undefined;
+        const latest = queuedSnapshot;
+        queuedSnapshot = undefined;
+        if (latest && valid()) setSnapshot(latest);
+      });
+    };
     setSyncing(true);
     setPartial(false);
     setIssue((previous) => (previous === "snapshotError" ? "" : previous));
@@ -135,12 +159,17 @@ export function useRemoteRun(
           const result = stream.receive(event);
           if (result === "ignored") return;
           if (result === "snapshot" || (recovering && result === "gap")) {
+            cancelQueuedFrame();
             ++subscription;
             unsubscribe?.();
             void replace().catch(failed);
             return;
           }
-          setSnapshot(stream.value);
+          const isDelta =
+            event.kind === "delta" ||
+            event.kind === "message_delta" ||
+            event.kind === "output_delta";
+          commitSnapshot(stream.value, !isDelta || result === "gap");
           recovering = result === "gap";
           if (recovering) listen(stream);
         },
@@ -243,6 +272,7 @@ export function useRemoteRun(
     void recover().catch(failed);
     return () => {
       active.current = version + 1;
+      cancelQueuedFrame();
       window.clearTimeout(retry);
       unsubscribe?.();
     };

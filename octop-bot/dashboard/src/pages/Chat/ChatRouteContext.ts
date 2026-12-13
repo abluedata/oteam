@@ -1,6 +1,17 @@
 import { createContext, useCallback, useContext } from "react";
 import { useNavigate, type NavigateOptions } from "react-router-dom";
 
+export type ChatRouteParams = {
+  agentId?: string;
+  threadId?: string;
+  groupId?: string;
+};
+
+export interface ChatPageProps {
+  isVisible?: boolean;
+  routeParams?: ChatRouteParams;
+}
+
 export interface EmbeddedMessageSlotMeta {
   id: string;
   role: string;

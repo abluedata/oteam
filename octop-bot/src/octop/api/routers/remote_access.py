@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import asyncio
+import platform
+import socket
 from contextlib import suppress
 from typing import Annotated
 
@@ -16,6 +18,10 @@ from octop.api.routers.remote_access_models import (
     RemoteOk,
     RemotePairing,
     RemotePairingRequest,
+    RemoteSelfRegisterRequest,
+    RemoteSelfRegisterResponse,
+    RemoteSpace,
+    RemoteSpaces,
 )
 from octop.infra.errors import ErrorCode, OctopError
 from octop.infra.remote_access.contracts import (
@@ -29,6 +35,7 @@ from octop.infra.remote_access.contracts import (
     verify_scope,
 )
 from octop.infra.remote_access.devices import DeviceAccess
+from octop.infra.remote_access.devices import enabled as remote_ws_enabled
 from octop.infra.remote_access.transport import allowed_origin, serve
 from octop.infra.remote_access.views import (
     RemoteEvents,
@@ -108,6 +115,63 @@ async def approve(
 async def revoke(device_id: Identifier, uid: Owner, devices: Devices) -> RemoteOk:
     await asyncio.to_thread(devices.revoke, uid, device_id)
     return RemoteOk()
+
+
+@router.get(
+    "/spaces",
+    summary="List computer spaces linked to the signed-in account",
+    response_model_exclude_none=True,
+)
+async def spaces(uid: Owner, runs: Runs) -> RemoteSpaces:
+    target_payload = await runs.targets(uid)
+    items = target_payload.get("items") or []
+    pending_total = sum(
+        int(item.get("pending_count") or 0)
+        for item in items
+        if item.get("status")
+        not in ("stopped", "stopping", "stop_unconfirmed", "paused", "failed", "completed")
+    )
+    host = socket.gethostname() or "Oteam Desktop"
+    return RemoteSpaces(
+        spaces=[
+            RemoteSpace(
+                space_id="local",
+                name=host,
+                hostname=host,
+                platform=platform.system().lower() or "unknown",
+                kind="desktop",
+                online=True,
+                remote_ws_enabled=remote_ws_enabled(),
+                target_count=len(items),
+                pending_count=pending_total,
+                ws_path="/api/remote/connect",
+            )
+        ]
+    )
+
+
+@router.post(
+    "/devices/register-self",
+    summary="Register a mobile device directly under the signed-in account",
+    response_model_exclude_none=True,
+)
+async def register_self(
+    body: RemoteSelfRegisterRequest, uid: Owner, runs: Runs, devices: Devices
+) -> RemoteSelfRegisterResponse:
+    if body.targets:
+        scopes = [target.model_dump() for target in body.targets]
+        await verify_scope(runs, uid, scopes)
+    else:
+        target_payload = await runs.targets(uid)
+        scopes = [
+            {"target_type": item["target_type"], "target_id": item["target_id"]}
+            for item in (target_payload.get("items") or [])
+            if "pair" in (item.get("capabilities") or [])
+        ]
+    registered = await asyncio.to_thread(
+        devices.register_self, uid, body.name, body.public_key, scopes
+    )
+    return RemoteSelfRegisterResponse.model_validate({**registered, "space_id": "local"})
 
 
 @router.get(

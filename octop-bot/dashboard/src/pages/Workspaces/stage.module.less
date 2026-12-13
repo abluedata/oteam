@@ -54,7 +54,7 @@
 .stageFileMeta {
   font-size: 11px;
   color: var(--ws-ink-3);
-  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-family: var(--fn-font-mono);
 }
 
 .stageToolbar {
@@ -75,7 +75,9 @@
   align-items: center;
   justify-content: center;
   cursor: pointer;
-  transition: background 0.14s ease, color 0.14s ease;
+  transition:
+    background 0.14s ease,
+    color 0.14s ease;
 }
 
 .iconBtn:hover {
@@ -243,7 +245,7 @@
 .overviewPath {
   font-size: 12.5px;
   color: var(--ws-ink-3);
-  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-family: var(--fn-font-mono);
 }
 
 .quickGrid {
@@ -263,7 +265,9 @@
   color: var(--ws-ink-1);
   text-align: left;
   cursor: pointer;
-  transition: border-color 0.14s ease, background 0.14s ease;
+  transition:
+    border-color 0.14s ease,
+    background 0.14s ease;
 }
 
 .quickCard:hover {

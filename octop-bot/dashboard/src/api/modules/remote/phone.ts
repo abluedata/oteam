@@ -51,8 +51,9 @@ type Listener = {
 export function connectPhone(
   identity: Identity | Claim,
   change: (state: Change) => void,
+  wsUrlOverride?: string,
 ) {
-  const ws = new WebSocket(getWsUrl("/remote/connect"));
+  const ws = new WebSocket(wsUrlOverride || getWsUrl("/remote/connect"));
   const requests = new Map<string, Listener>();
   let closed = false;
   let ready = false;

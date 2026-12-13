@@ -95,7 +95,7 @@
   padding: 2px 6px;
   border-radius: 4px;
   background: var(--fn-bg-tertiary, rgba(0, 0, 0, 0.06));
-  font-family: "SFMono-Regular", Consolas, "Liberation Mono", Menlo, monospace;
+  font-family: var(--fn-font-mono);
   font-size: 0.9em;
   color: var(--fn-text-secondary);
   /* Single-line fences still render inside <pre>, which inherits white-space:pre
@@ -154,7 +154,7 @@
 
 .codeBlockLang {
   color: var(--fn-text-tertiary);
-  font-family: "SFMono-Regular", Consolas, monospace;
+  font-family: var(--fn-font-mono);
   text-transform: lowercase;
 }
 
@@ -187,7 +187,7 @@
   border: 1px solid var(--fn-border-secondary);
   overflow-x: auto;
   font-size: 13px;
-  font-family: "SFMono-Regular", Consolas, "Liberation Mono", Menlo, monospace;
+  font-family: var(--fn-font-mono);
 
   code {
     background: none;

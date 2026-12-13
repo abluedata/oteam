@@ -155,3 +155,25 @@ class RemoteDeviceRepo:
                    AND status='approved' AND session_version=? AND last_seen_at<?""",
                 (now, device.id, device.session_version, now - 60),
             )
+
+    def register_approved(
+        self,
+        user_id: int,
+        device_id: str,
+        pairing_id: str,
+        name: str,
+        public_key: str,
+        targets: list[dict[str, str]],
+        now: int,
+    ) -> DeviceRow | None:
+        with self.db.transaction() as conn:
+            row = conn.execute(
+                """INSERT INTO remote_devices
+                   (user_id,password_version,mfa_version,device_id,pairing_id,name,public_key,
+                    verification_code,targets_json,code_digest,expires_at,status,grant_version,last_seen_at)
+                   SELECT id,password_version,mfa_version,?,?,?,?,'',?,NULL,0,'approved',1,?
+                   FROM users WHERE id=? AND disabled=0
+                   RETURNING *""",
+                (device_id, pairing_id, name, public_key, json.dumps(targets), now, user_id),
+            ).fetchone()
+        return DeviceRow.from_row(row) if row else None

@@ -196,4 +196,33 @@ describe("WorkspacesPage", () => {
       );
     });
   });
+
+  it("caches workspace context when switching back and forth", async () => {
+    const user = userEvent.setup();
+    render(<WorkspacesPage />);
+
+    const aiTeamBtn = await screen.findByTestId("workspace-item-code_ai_team");
+    await user.click(aiTeamBtn);
+    await screen.findByRole("button", { name: "docs" });
+
+    const listCallsAfterFirst = mockApi.listFiles.mock.calls.filter(
+      ([wsId]) => wsId === "code_ai_team",
+    ).length;
+    const gitCallsAfterFirst = mockApi.gitStatus.mock.calls.filter(
+      ([wsId]) => wsId === "code_ai_team",
+    ).length;
+
+    await user.click(screen.getByTestId("workspace-item-default"));
+    await user.click(screen.getByTestId("workspace-item-code_ai_team"));
+    await screen.findByRole("button", { name: "docs" });
+
+    expect(
+      mockApi.listFiles.mock.calls.filter(([wsId]) => wsId === "code_ai_team")
+        .length,
+    ).toBe(listCallsAfterFirst);
+    expect(
+      mockApi.gitStatus.mock.calls.filter(([wsId]) => wsId === "code_ai_team")
+        .length,
+    ).toBe(gitCallsAfterFirst);
+  });
 });

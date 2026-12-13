@@ -16,17 +16,19 @@ import { saveBlobAsFile } from "../../utils/saveBlobAsFile";
 import { getDocKind } from "../Agent/Workspace/utils/docKind";
 import { getMediaKind } from "../Agent/Workspace/utils/mediaKind";
 import {
-  decodeUtf8IfText,
   fileBasename,
   hasKnownBinaryExt,
-  MAX_PROBED_TEXT_BYTES,
-  readBlobBytes,
 } from "../OctopBot/aiTeam/taskFileProbe";
 import WorkspaceExplorerPane, {
   type ExplorerTabKey,
 } from "./WorkspaceExplorerPane";
 import WorkspaceFileStage from "./WorkspaceFileStage";
 import WorkspaceListPane from "./WorkspaceListPane";
+import {
+  createEmptyWorkspaceSnapshot,
+  probeWorkspaceTextBlob,
+  type WorkspaceViewSnapshot,
+} from "./workspaceCache";
 import styles from "./index.module.less";
 
 const LAST_WORKSPACE_KEY = "octop:standalone-workspace-id";
@@ -96,12 +98,36 @@ export default function WorkspacesPage() {
   const [fullscreen, setFullscreen] = useState(false);
 
   const loadSeqRef = useRef(0);
+  const contextSeqRef = useRef(0);
+  const currentContextIdRef = useRef<string | null>(null);
+  const cacheByWorkspaceRef = useRef<Map<string, WorkspaceViewSnapshot>>(
+    new Map(),
+  );
+  const latestStateRef = useRef<Omit<WorkspaceViewSnapshot, "cachedAt">>(
+    createEmptyWorkspaceSnapshot(),
+  );
+  latestStateRef.current = {
+    activeTab,
+    filterQuery,
+    searchResults,
+    dirCache,
+    expandedDirs,
+    gitStatus,
+    memories,
+    activeEntry,
+    fileText,
+    fileError,
+    isBinary,
+    activeGitKey,
+    gitDiff,
+    viewKind,
+  };
 
   const activeWorkspace = useMemo(
-    () =>
-      workspaces.find((w) => w.id === selectedId) ?? workspaces[0] ?? null,
+    () => workspaces.find((w) => w.id === selectedId) ?? workspaces[0] ?? null,
     [workspaces, selectedId],
   );
+  const effectiveWorkspaceId = activeWorkspace?.id ?? selectedId;
 
   const loadWorkspaces = useCallback(async () => {
     setListLoading(true);
@@ -134,13 +160,16 @@ export default function WorkspacesPage() {
   }, [selectedId]);
 
   const loadDirectory = useCallback(
-    async (workspaceId: string, dirPath: string) => {
+    async (workspaceId: string, dirPath: string, seq?: number) => {
       setLoadingDirs((prev) => new Set(prev).add(dirPath));
       try {
         const res = await workspacesApi.listFiles(workspaceId, dirPath);
+        if (seq !== undefined && seq !== contextSeqRef.current) return;
         setDirCache((prev) => ({ ...prev, [dirPath]: res.entries ?? [] }));
       } catch (err) {
-        message.error(apiErrorMessage(err, "读取目录失败"));
+        if (seq === undefined || seq === contextSeqRef.current) {
+          message.error(apiErrorMessage(err, "读取目录失败"));
+        }
       } finally {
         setLoadingDirs((prev) => {
           const next = new Set(prev);
@@ -152,43 +181,89 @@ export default function WorkspacesPage() {
     [],
   );
 
-  const loadWorkspaceContext = useCallback(
-    async (workspaceId: string) => {
-      setDirCache({});
-      setExpandedDirs(new Set());
-      setFilterQuery("");
-      setSearchResults([]);
-      setActiveEntry(null);
-      setFileText("");
-      setFileError("");
-      setIsBinary(false);
-      setGitDiff(null);
-      setActiveGitKey(null);
-      setViewKind("file");
+  const applyWorkspaceSnapshot = useCallback(
+    (snap: Omit<WorkspaceViewSnapshot, "cachedAt">) => {
+      setActiveTab(snap.activeTab);
+      setFilterQuery(snap.filterQuery);
+      setSearchResults(snap.searchResults);
+      setDirCache(snap.dirCache);
+      setExpandedDirs(new Set(snap.expandedDirs));
+      setGitStatus(snap.gitStatus);
+      setMemories(snap.memories);
+      setActiveEntry(snap.activeEntry);
+      setFileText(snap.fileText);
+      setFileError(snap.fileError);
+      setIsBinary(snap.isBinary);
+      setActiveGitKey(snap.activeGitKey);
+      setGitDiff(snap.gitDiff);
+      setViewKind(snap.viewKind);
+    },
+    [],
+  );
 
-      void loadDirectory(workspaceId, ".");
+  const fetchWorkspaceContext = useCallback(
+    (workspaceId: string, seq: number, silent = false) => {
+      void loadDirectory(workspaceId, ".", seq);
 
-      setGitLoading(true);
+      if (!silent) setGitLoading(true);
       workspacesApi
         .gitStatus(workspaceId)
-        .then((snap) => setGitStatus(snap))
-        .catch(() => setGitStatus(null))
-        .finally(() => setGitLoading(false));
+        .then((snap) => seq === contextSeqRef.current && setGitStatus(snap))
+        .catch(
+          () => seq === contextSeqRef.current && !silent && setGitStatus(null),
+        )
+        .finally(
+          () =>
+            seq === contextSeqRef.current && !silent && setGitLoading(false),
+        );
 
-      setMemoriesLoading(true);
+      if (!silent) setMemoriesLoading(true);
       workspacesApi
         .listMemories(workspaceId)
-        .then((res) => setMemories(res.items ?? []))
-        .catch(() => setMemories([]))
-        .finally(() => setMemoriesLoading(false));
+        .then(
+          (res) =>
+            seq === contextSeqRef.current && setMemories(res.items ?? []),
+        )
+        .catch(
+          () => seq === contextSeqRef.current && !silent && setMemories([]),
+        )
+        .finally(
+          () =>
+            seq === contextSeqRef.current &&
+            !silent &&
+            setMemoriesLoading(false),
+        );
     },
     [loadDirectory],
   );
 
   useEffect(() => {
-    if (!activeWorkspace) return;
-    void loadWorkspaceContext(activeWorkspace.id);
-  }, [activeWorkspace?.id, loadWorkspaceContext]);
+    if (!effectiveWorkspaceId) return;
+    const prevId = currentContextIdRef.current;
+    if (prevId && prevId !== effectiveWorkspaceId) {
+      cacheByWorkspaceRef.current.set(prevId, {
+        ...latestStateRef.current,
+        expandedDirs: new Set(latestStateRef.current.expandedDirs),
+        cachedAt: Date.now(),
+      });
+    }
+    currentContextIdRef.current = effectiveWorkspaceId;
+    const seq = ++contextSeqRef.current;
+
+    const cached = cacheByWorkspaceRef.current.get(effectiveWorkspaceId);
+    if (cached) {
+      applyWorkspaceSnapshot(cached);
+      setGitLoading(false);
+      setMemoriesLoading(false);
+      if (Date.now() - cached.cachedAt > 15_000) {
+        fetchWorkspaceContext(effectiveWorkspaceId, seq, true);
+      }
+      return;
+    }
+
+    applyWorkspaceSnapshot(createEmptyWorkspaceSnapshot());
+    fetchWorkspaceContext(effectiveWorkspaceId, seq, false);
+  }, [effectiveWorkspaceId, applyWorkspaceSnapshot, fetchWorkspaceContext]);
 
   useEffect(() => {
     const wsId = activeWorkspace?.id;
@@ -272,21 +347,10 @@ export default function WorkspacesPage() {
           true,
         );
         if (seq !== loadSeqRef.current) return;
-        if (blob.size > MAX_PROBED_TEXT_BYTES) {
-          setIsBinary(true);
-          setFileText("");
-          return;
-        }
-        const bytes = await readBlobBytes(blob);
+        const probed = await probeWorkspaceTextBlob(blob);
         if (seq !== loadSeqRef.current) return;
-        const decoded = decodeUtf8IfText(bytes);
-        if (decoded === null) {
-          setIsBinary(true);
-          setFileText("");
-        } else {
-          setIsBinary(false);
-          setFileText(decoded);
-        }
+        setIsBinary(probed.isBinary);
+        setFileText(probed.text);
       } catch (err) {
         if (seq === loadSeqRef.current) {
           setFileError(apiErrorMessage(err, "读取文件内容失败"));
@@ -359,6 +423,7 @@ export default function WorkspacesPage() {
     async (workspaceId: string) => {
       try {
         await workspacesApi.remove(workspaceId);
+        cacheByWorkspaceRef.current.delete(workspaceId);
         message.success("已从工作区列表移除");
         await loadWorkspaces();
       } catch (err) {

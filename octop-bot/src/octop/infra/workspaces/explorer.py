@@ -161,21 +161,31 @@ def resolve_workspace_root(
     return _apply_subdir(resolved, subdir)
 
 
-async def _probe_git_summary(
-    root: Path,
-    configured_git: str | None,
-) -> tuple[bool, str | None, int]:
-    if not root.is_dir() or not (root / ".git").exists():
-        return False, None, 0
-    try:
-        binary = await asyncio.to_thread(resolve_git_binary, configured_git)
-        if binary is None:
-            return True, None, 0
-        target = HostGitTarget(root, binary)
-        snap = await get_status(target)
-        return snap.is_repo, snap.branch, len(snap.files)
-    except Exception:
-        return True, None, 0
+def _read_git_branch(root: Path) -> tuple[bool, str | None]:
+    """Read `.git/HEAD` directly so workspace listing never spawns `git status`."""
+    git_entry = root / ".git"
+    if not git_entry.exists():
+        return False, None
+    head_path = git_entry / "HEAD"
+    if git_entry.is_file():
+        with contextlib.suppress(OSError):
+            line = git_entry.read_text(encoding="utf-8", errors="replace").splitlines()[0].strip()
+            if line.startswith("gitdir:"):
+                target = Path(line[7:].strip())
+                if not target.is_absolute():
+                    target = (root / target).resolve()
+                head_path = target / "HEAD"
+    with contextlib.suppress(OSError, IndexError):
+        head = head_path.read_text(encoding="utf-8", errors="replace").strip()
+        prefix = "ref: refs/heads/"
+        if head.startswith(prefix):
+            return True, head[len(prefix) :] or None
+    return True, None
+
+
+def _probe_git_summary(root: Path) -> tuple[bool, str | None, int]:
+    is_repo, branch = _read_git_branch(root)
+    return is_repo, branch, 0
 
 
 async def list_workspaces_async(
@@ -196,13 +206,15 @@ async def list_workspaces_async(
         is_admin=is_admin,
     )
     dir_sources = [
-        item for item in raw_sources if str(item.get("source_type") or "") in {"local_dir", "server_dir"}
+        item
+        for item in raw_sources
+        if str(item.get("source_type") or "") in {"local_dir", "server_dir"}
     ]
 
     git_bin = await asyncio.to_thread(resolve_git_binary, configured_git)
     items: list[dict[str, Any]] = []
 
-    def_is_repo, def_branch, def_changed = await _probe_git_summary(default_root, configured_git)
+    def_is_repo, def_branch, def_changed = await asyncio.to_thread(_probe_git_summary, default_root)
     items.append(
         {
             "id": DEFAULT_WORKSPACE_ID,
@@ -238,7 +250,7 @@ async def list_workspaces_async(
                 continue
             seen_paths.add(norm_key)
         is_repo, branch, changed = (
-            await _probe_git_summary(resolved_dir, configured_git)
+            await asyncio.to_thread(_probe_git_summary, resolved_dir)
             if resolved_dir is not None
             else (False, None, 0)
         )

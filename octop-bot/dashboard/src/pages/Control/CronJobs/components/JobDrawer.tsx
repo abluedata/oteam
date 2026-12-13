@@ -471,7 +471,7 @@ export function JobDrawer({
             >
               <Input
                 placeholder="0 9 * * *"
-                style={{ fontFamily: "monospace" }}
+                style={{ fontFamily: "var(--fn-font-mono)" }}
               />
             </Form.Item>
           </>

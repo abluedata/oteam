@@ -39,3 +39,34 @@ class RemoteDevices(BaseModel):
 
 class RemoteOk(BaseModel):
     ok: Literal[True] = True
+
+
+class RemoteSpace(BaseModel):
+    space_id: str
+    name: str
+    hostname: str
+    platform: str
+    kind: Literal["desktop", "server"] = "desktop"
+    online: bool = True
+    remote_ws_enabled: bool = False
+    target_count: int = 0
+    pending_count: int = 0
+    ws_path: str = "/api/remote/connect"
+
+
+class RemoteSpaces(BaseModel):
+    spaces: list[RemoteSpace]
+
+
+class RemoteSelfRegisterRequest(Input):
+    name: str = Field(min_length=1, max_length=64)
+    public_key: str = Field(min_length=32, max_length=512)
+    targets: list[RemoteScope] | None = Field(default=None, max_length=64)
+
+
+class RemoteSelfRegisterResponse(BaseModel):
+    device_id: str
+    name: str
+    status: Literal["approved"] = "approved"
+    space_id: str
+    targets: list[RemoteScope]

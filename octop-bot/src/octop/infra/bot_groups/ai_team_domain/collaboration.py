@@ -55,6 +55,19 @@ def _put_collaborator(
     )
 
 
+def format_collaborator_row(row: Any) -> dict[str, Any]:
+    name = str(row["display_name"] or row["username"])
+    return {
+        "user_id": int(row["user_id"]),
+        "user_name": name,
+        "role_title": str(row["role_title"] or _job_title(str(row["username"]), str(row["role"]))),
+        "initial": _initial(name),
+        "focus": str(row["focus"]),
+        "status": str(row["status"]),
+        "last_comment": str(row["last_comment"]),
+    }
+
+
 def list_task_collaborators(conn: Any, group_id: str, team_id: str | None) -> list[dict[str, Any]]:
     rows = conn.execute(
         """
@@ -65,20 +78,7 @@ def list_task_collaborators(conn: Any, group_id: str, team_id: str | None) -> li
         """,
         (team_id, group_id),
     ).fetchall()
-    return [
-        {
-            "user_id": int(row["user_id"]),
-            "user_name": str(row["display_name"] or row["username"]),
-            "role_title": str(
-                row["role_title"] or _job_title(str(row["username"]), str(row["role"]))
-            ),
-            "initial": _initial(str(row["display_name"] or row["username"])),
-            "focus": str(row["focus"]),
-            "status": str(row["status"]),
-            "last_comment": str(row["last_comment"]),
-        }
-        for row in rows
-    ]
+    return [format_collaborator_row(row) for row in rows]
 
 
 def _assert_task_manager(group: Any, caller_user_id: int) -> None:

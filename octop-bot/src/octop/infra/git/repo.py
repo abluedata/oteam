@@ -10,6 +10,7 @@ without that override.
 
 from __future__ import annotations
 
+import asyncio
 import os
 from dataclasses import dataclass, field
 
@@ -223,28 +224,20 @@ async def get_status(target: GitTarget) -> GitStatusSnapshot:
         return GitStatusSnapshot(is_repo=False, git_available=available)
     if not available:
         return GitStatusSnapshot(is_repo=True, git_available=False)
-    _, status_out, _ = await _run_git(
-        target,
-        # -uall lists untracked files individually (not collapsed dirs) so
-        # per-file line counts and file-level focus both work.
+    # -uall lists untracked files individually (not collapsed dirs) so
+    # per-file line counts and file-level focus both work.
+    queries = (
         ["status", "--porcelain=v2", "--branch", "-z", "-uall"],
-        timeout=_STATUS_TIMEOUT_S,
-        max_bytes=_STATUS_MAX_BYTES,
-        read_query=True,
-    )
-    _, unstaged_out, _ = await _run_git(
-        target,
         ["diff", "--numstat", "-z"],
-        timeout=_STATUS_TIMEOUT_S,
-        max_bytes=_STATUS_MAX_BYTES,
-        read_query=True,
-    )
-    _, staged_out, _ = await _run_git(
-        target,
         ["diff", "--cached", "--numstat", "-z"],
-        timeout=_STATUS_TIMEOUT_S,
-        max_bytes=_STATUS_MAX_BYTES,
-        read_query=True,
+    )
+    (_, status_out, _), (_, unstaged_out, _), (_, staged_out, _) = await asyncio.gather(
+        *(
+            _run_git(
+                target, q, timeout=_STATUS_TIMEOUT_S, max_bytes=_STATUS_MAX_BYTES, read_query=True
+            )
+            for q in queries
+        )
     )
     info = _parse_status_porcelain(status_out)
     unstaged_stats = _parse_numstat(unstaged_out)

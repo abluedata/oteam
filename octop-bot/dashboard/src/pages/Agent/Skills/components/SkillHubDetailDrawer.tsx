@@ -292,7 +292,7 @@ export function SkillHubDetailDrawer({
           <div
             style={{
               fontSize: 13,
-              fontFamily: "var(--fn-font-mono, monospace)",
+              fontFamily: "var(--fn-font-mono)",
               padding: "10px 14px",
               background: "var(--fn-bg-tertiary)",
               borderRadius: 8,

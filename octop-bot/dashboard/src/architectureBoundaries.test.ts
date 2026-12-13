@@ -6,6 +6,7 @@ import {
   resolvePreferredTeamId,
   writeStoredActiveTeamId,
 } from "./pages/OctopBot/aiTeamUtils";
+import { FONT_STACK_MONO, FONT_STACK_SANS } from "./styles/fontStacks";
 
 const SRC_ROOT = path.resolve(__dirname);
 
@@ -269,6 +270,96 @@ describe("Frontend Architecture & Governance Boundaries", () => {
       }
     }
 
+    expect(violations).toEqual([]);
+  });
+
+  it("enforces unified font tokens (--fn-font-sans / --fn-font-mono) across dashboard and desktop shell", () => {
+    const collapse = (s: string) => s.replace(/\s+/g, " ").trim();
+
+    const themeVars = fs.readFileSync(
+      path.join(SRC_ROOT, "styles", "theme-vars.css"),
+      "utf8",
+    );
+    const sansMatches = [
+      ...themeVars.matchAll(/--fn-font-sans\s*:\s*([^;]+);/g),
+    ].map((m) => collapse(m[1]));
+    const monoMatches = [
+      ...themeVars.matchAll(/--fn-font-mono\s*:\s*([^;]+);/g),
+    ].map((m) => collapse(m[1]));
+    expect(sansMatches.length).toBeGreaterThanOrEqual(2);
+    expect(monoMatches.length).toBeGreaterThanOrEqual(2);
+    for (const v of sansMatches) expect(v).toBe(FONT_STACK_SANS);
+    for (const v of monoMatches) expect(v).toBe(FONT_STACK_MONO);
+
+    const indexHtml = fs.readFileSync(
+      path.resolve(SRC_ROOT, "..", "index.html"),
+      "utf8",
+    );
+    const bootFont = indexHtml.match(
+      /#octop-boot[\s\S]*?font-family\s*:\s*([^;]+);/,
+    );
+    expect(bootFont ? collapse(bootFont[1]) : null).toBe(FONT_STACK_SANS);
+
+    const desktopBasePath = path.resolve(
+      SRC_ROOT,
+      "..",
+      "..",
+      "desktop",
+      "src",
+      "renderer",
+      "src",
+      "base.less",
+    );
+    if (fs.existsSync(desktopBasePath)) {
+      const desktopBase = fs.readFileSync(desktopBasePath, "utf8");
+      const dSans = desktopBase.match(/--font-sans\s*:\s*([^;]+);/);
+      const dMono = desktopBase.match(/--font-mono\s*:\s*([^;]+);/);
+      expect(dSans ? collapse(dSans[1]) : null).toBe(FONT_STACK_SANS);
+      expect(dMono ? collapse(dMono[1]) : null).toBe(FONT_STACK_MONO);
+    }
+
+    const allowedCssValues = new Set([
+      "var(--fn-font-sans)",
+      "var(--fn-font-mono)",
+      "var(--fn-font-mono) !important",
+      "inherit",
+    ]);
+    const allowedTsValues = new Set([
+      '"var(--fn-font-sans)"',
+      '"var(--fn-font-mono)"',
+      '"inherit"',
+      "FONT_STACK_SANS",
+      "FONT_STACK_MONO",
+    ]);
+
+    const violations: string[] = [];
+    for (const file of walkSourceFiles(
+      SRC_ROOT,
+      new Set([".css", ".less", ".ts", ".tsx"]),
+    )) {
+      const rel = path.relative(SRC_ROOT, file).replace(/\\/g, "/");
+      if (rel === "styles/fontStacks.ts") continue;
+      const content = fs.readFileSync(file, "utf8");
+      if (file.endsWith(".css") || file.endsWith(".less")) {
+        for (const m of content.matchAll(/font-family\s*:\s*([^;{}]+);/g)) {
+          const val = collapse(m[1]);
+          if (!allowedCssValues.has(val)) {
+            violations.push(
+              `${rel}: hardcoded font-family "${val}" — use var(--fn-font-sans), var(--fn-font-mono), or inherit`,
+            );
+          }
+        }
+      } else {
+        for (const m of content.matchAll(/fontFamily\s*:\s*([^,\n}]+)/g)) {
+          const val = collapse(m[1]);
+          if (!allowedTsValues.has(val)) {
+            violations.push(
+              `${rel}: hardcoded fontFamily ${val} — use "var(--fn-font-sans)", "var(--fn-font-mono)", or FONT_STACK_SANS/FONT_STACK_MONO from src/styles/fontStacks.ts`,
+            );
+          }
+        }
+      }
+    }
     expect(violations).toEqual([]);
   });
 });

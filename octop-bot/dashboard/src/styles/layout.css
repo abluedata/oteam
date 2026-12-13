@@ -8,8 +8,7 @@ body {
   overflow: hidden;
   margin: 0;
   padding: 0;
-  font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "Inter",
-    "Noto Sans SC", sans-serif;
+  font-family: var(--fn-font-sans);
   -webkit-font-smoothing: antialiased;
   -moz-osx-font-smoothing: grayscale;
   -webkit-tap-highlight-color: transparent;
@@ -17,6 +16,21 @@ body {
   /* Override the boot ground (#f5f6f8) so iOS PWA letterboxing
      below 100dvh follows the theme instead of staying that gray. */
   background: var(--fn-bg-layout, #f5f6f8);
+}
+
+button,
+input,
+optgroup,
+select,
+textarea {
+  font-family: inherit;
+}
+
+code,
+kbd,
+pre,
+samp {
+  font-family: var(--fn-font-mono);
 }
 
 html {

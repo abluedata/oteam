@@ -140,3 +140,62 @@ def _bound_citations(bound: list[Any], cited_req_ids: set[str]) -> list[dict[str
         for r in bound
         if r["req_id"] not in cited_req_ids
     ]
+
+
+def batch_legacy_task_refs(conn: Any, group_ids: list[str]) -> dict[str, list[Any]]:
+    if not group_ids:
+        return {}
+    ph = ",".join("?" for _ in group_ids)
+    rows = conn.execute(
+        f"""
+        SELECT b.group_id, r.req_id, r.confirmed_by
+        FROM group_requirement_bindings b
+        JOIN project_requirements r ON r.req_id = b.req_id
+        WHERE b.group_id IN ({ph}) AND r.status = 'active'
+        UNION
+        SELECT c.group_id, r.req_id, r.confirmed_by
+        FROM bot_group_citations c
+        JOIN project_requirements r ON r.req_id = c.requirement_id
+        WHERE c.group_id IN ({ph}) AND r.status = 'active'
+        """,
+        (*group_ids, *group_ids),
+    ).fetchall()
+    out: dict[str, list[Any]] = {gid: [] for gid in group_ids}
+    for row in rows:
+        out.setdefault(str(row["group_id"]), []).append(row)
+    return out
+
+
+def batch_exp_authors(conn: Any, exp_ids: set[str]) -> dict[str, int]:
+    if not exp_ids:
+        return {}
+    ph = ",".join("?" for _ in exp_ids)
+    rows = conn.execute(
+        f"SELECT exp_id, COALESCE(author_user_id, reviewed_by, 1) AS author "
+        f"FROM team_experiences WHERE exp_id IN ({ph})",
+        tuple(sorted(exp_ids)),
+    ).fetchall()
+    return {str(row["exp_id"]): int(row["author"]) for row in rows}
+
+
+def batch_collaborator_rows(conn: Any, group_ids: list[str]) -> dict[str, list[Any]]:
+    if not group_ids:
+        return {}
+    ph = ",".join("?" for _ in group_ids)
+    rows = conn.execute(
+        f"""
+        SELECT c.*, u.username, u.display_name, u.role, m.role_title
+        FROM task_collaborators c
+        JOIN bot_groups g ON g.group_id = c.group_id
+        JOIN users u ON u.id = c.user_id
+        LEFT JOIN user_group_member m
+          ON m.user_id = c.user_id AND m.user_group_id = g.user_group_id
+        WHERE c.group_id IN ({ph})
+        ORDER BY c.group_id, c.created_at, c.user_id
+        """,
+        tuple(group_ids),
+    ).fetchall()
+    out: dict[str, list[Any]] = {gid: [] for gid in group_ids}
+    for row in rows:
+        out.setdefault(str(row["group_id"]), []).append(row)
+    return out

@@ -57,9 +57,13 @@ oteam/
 ├── README.md                                 # 本项目说明文档
 ├── LICENSE                                   # 根仓库 Apache-2.0 开源协议
 ├── design/                                   # 设计资产与向量角色头像资源
-├── docs/                                     # 架构治理记录与设计方案文档
+├── docs/                                     # 顶层架构规划、验收账本与历史归档
+│   ├── README.md                             # 文档总索引（现行文档 / 实测证据 / archive 归档）
+│   ├── Oteam顶层架构与分阶段实施规划.md       # 顶层四入口架构与阶段 1–4 实施总纲
+│   ├── oteam双线验收矩阵.md                  # J/V/Q 逐项验收矩阵与缺口追踪
+│   ├── oteam双端联调与代码审查.md            # 首轮联调验证账本与审查记录
 │   ├── architecture-governance.md            # 系统架构地图、依赖规范、状态所有权与 ADR 记录
-│   └── 组织看板改造方案-让用户跑通AI组织.md
+│   └── archive/                              # 历史设计稿、阶段计划与排查记录归档
 └── octop-bot/                                # 全栈应用主体（FastAPI + React + Electron）
     ├── Makefile                              # 构建、开发、质量检查与发布脚本
     ├── pyproject.toml                        # Python 3.12+ 依赖与严格 Mypy/Ruff 配置
@@ -180,8 +184,10 @@ npx tsc -b && npm run lint && npm run test
 
 ## 相关文档
 
+- [文档总索引](docs/README.md)
+- [Oteam 顶层架构与分阶段实施规划](docs/Oteam顶层架构与分阶段实施规划.md)
+- [双线验收矩阵](docs/oteam双线验收矩阵.md)｜[双端联调与代码审查](docs/oteam双端联调与代码审查.md)
 - [架构降熵与复杂度治理档案](docs/architecture-governance.md)
-- [组织看板改造方案](docs/组织看板改造方案-让用户跑通AI组织.md)
 - [Octop Bot 原生说明文档](octop-bot/README.md)
 - [部署指南（Docker / Helm）](octop-bot/deploy/README_CN.md)｜[桌面客户端说明](octop-bot/desktop/README.md)
 

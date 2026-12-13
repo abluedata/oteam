@@ -132,7 +132,10 @@ export function JobDetailDrawer({
         labelStyle={{ color: "var(--fn-text-tertiary)", width: 120 }}
       >
         <Descriptions.Item label={t("cronJobs.col.id")}>
-          <Text copyable style={{ fontSize: 12, fontFamily: "monospace" }}>
+          <Text
+            copyable
+            style={{ fontSize: 12, fontFamily: "var(--fn-font-mono)" }}
+          >
             {job.id}
           </Text>
         </Descriptions.Item>
@@ -286,7 +289,10 @@ export function JobDetailDrawer({
             {pinned ? (
               `${t("cronJobs.form.sessionKeyHistory")} · ${pinned.slice(-6)}`
             ) : (
-              <Text copyable style={{ fontSize: 12, fontFamily: "monospace" }}>
+              <Text
+                copyable
+                style={{ fontSize: 12, fontFamily: "var(--fn-font-mono)" }}
+              >
                 {sessionKey}
               </Text>
             )}

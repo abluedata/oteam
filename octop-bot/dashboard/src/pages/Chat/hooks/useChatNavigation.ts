@@ -28,6 +28,8 @@ interface UseChatNavigationParams {
   refreshAgents: (opts?: { silent?: boolean }) => Promise<void>;
   /** True while viewing an AI free group (`/chat/groups/:groupId`) so auto-redirect to 1:1 chat stays paused. */
   skipAutoNav?: boolean;
+  /** False when Chat is kept mounted in the background while another route is shown. */
+  isVisible?: boolean;
 }
 
 export function useChatNavigation({
@@ -44,6 +46,7 @@ export function useChatNavigation({
   fetchSessions,
   refreshAgents,
   skipAutoNav = false,
+  isVisible = true,
 }: UseChatNavigationParams) {
   const navigate = useChatNavigate();
   const location = useLocation();
@@ -57,7 +60,7 @@ export function useChatNavigation({
   }, [location.state, navigate, location.pathname]);
 
   useEffect(() => {
-    if (!resolvedAgentId) return;
+    if (!isVisible || !resolvedAgentId) return;
     if (activeThreadId) {
       if (isPendingThread(activeThreadId)) return;
       void loadHistory(activeThreadId);
@@ -67,7 +70,7 @@ export function useChatNavigation({
         clearMessages();
       }
     }
-  }, [activeThreadId, resolvedAgentId, loadHistory, clearMessages]);
+  }, [isVisible, activeThreadId, resolvedAgentId, loadHistory, clearMessages]);
 
   const markedAgentReadRef = useRef<string | null>(null);
   useEffect(() => {
@@ -81,6 +84,7 @@ export function useChatNavigation({
   }, [resolvedAgentId, refreshAgents]);
 
   useEffect(() => {
+    if (!isVisible) return;
     const refreshBadges = () => void refreshAgents({ silent: true });
     refreshBadges();
     const intervalId = window.setInterval(refreshBadges, 10_000);
@@ -92,7 +96,7 @@ export function useChatNavigation({
       window.clearInterval(intervalId);
       document.removeEventListener("visibilitychange", onVisibility);
     };
-  }, [refreshAgents]);
+  }, [isVisible, refreshAgents]);
 
   useEffect(() => {
     return chatStore.onStreamEvent((event) => {
@@ -139,7 +143,8 @@ export function useChatNavigation({
   }, [routeAgentId, threadId, navigate, clearMessages]);
 
   useEffect(() => {
-    if (skipAutoNav || sessionsLoading || prefillInputRef.current) return;
+    if (!isVisible || skipAutoNav || sessionsLoading || prefillInputRef.current)
+      return;
     const agent = resolvedAgentId;
     if (!agent) return;
     if (threadId) {
@@ -162,6 +167,7 @@ export function useChatNavigation({
       navigate(`/chat/${agent}`, { replace: true });
     }
   }, [
+    isVisible,
     skipAutoNav,
     sessions,
     sessionsLoading,
@@ -178,7 +184,7 @@ export function useChatNavigation({
   }, [resolvedAgentId]);
 
   useEffect(() => {
-    if (!resolvedAgentId || !threadId || sessionsLoading) return;
+    if (!isVisible || !resolvedAgentId || !threadId || sessionsLoading) return;
     if (isPendingThread(threadId)) {
       if (sessions.some((s) => s.id === threadId)) {
         clearPendingThread(threadId);

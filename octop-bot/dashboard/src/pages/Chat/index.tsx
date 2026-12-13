@@ -7,6 +7,8 @@ import {
   QuoteMessageContext,
   useChatNavigate,
   useEmbeddedChat,
+  type ChatPageProps,
+  type ChatRouteParams,
 } from "./ChatRouteContext";
 import {
   PanelLeftOpen,
@@ -148,24 +150,17 @@ import { useChatTeamBridge } from "./hooks/useChatTeamBridge";
 import teamBridgeStyles from "./components/ChatTeamBridge.module.less";
 import styles from "./index.module.less";
 
-export default function ChatPage() {
-  return <ChatPageInner />;
+export default function ChatPage(props: ChatPageProps = {}) {
+  return <ChatPageInner {...props} />;
 }
 
-function ChatPageInner() {
+function ChatPageInner({ isVisible = true, routeParams }: ChatPageProps) {
   const { t } = useTranslation();
   const navigate = useChatNavigate();
   const location = useLocation();
   prefetchVoiceConfig();
-  const {
-    agentId: routeAgentId,
-    threadId,
-    groupId,
-  } = useParams<{
-    agentId?: string;
-    threadId?: string;
-    groupId?: string;
-  }>();
+  const urlParams = useParams<ChatRouteParams>();
+  const { agentId: routeAgentId, threadId, groupId } = routeParams ?? urlParams;
   usePluginToolUis({
     agentId: routeAgentId ?? null,
     threadId: threadId ?? null,
@@ -326,10 +321,6 @@ function ChatPageInner() {
     resolvedAgentId,
     agentChatReady && !noAgents && !sharedExpertViewer,
   );
-
-  useEffect(() => {
-    void refreshAgents({ silent: true });
-  }, [refreshAgents]);
 
   const { quickCards: rawExpertQuickCards, welcomeSuffix } =
     useExpertChatWelcome(activeAgent);
@@ -764,7 +755,8 @@ function ChatPageInner() {
     ensureThreadInList,
     fetchSessions,
     refreshAgents,
-    skipAutoNav: inFreeGroup,
+    skipAutoNav: inFreeGroup || !isVisible,
+    isVisible,
   });
 
   const teamBridge = useChatTeamBridge({

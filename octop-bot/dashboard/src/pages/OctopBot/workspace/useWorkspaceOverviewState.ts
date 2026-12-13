@@ -99,6 +99,8 @@ export function useWorkspaceOverviewState({
 
   const loadSeqRef = useRef(0);
   const lastUrlLoadedRef = useRef<string | undefined>(undefined);
+  const bundleRef = useRef<AiTeamOverview | null>(bundle);
+  bundleRef.current = bundle;
   const queryDefaultsRef = useRef({
     selectedGroupId,
     activeTeamId,
@@ -130,7 +132,24 @@ export function useWorkspaceOverviewState({
 
       try {
         if (strictUrlTarget && gid) {
+          const initialTid = tid !== undefined ? tid : curActiveTeamId;
+          const reusableBundle =
+            bundleRef.current &&
+            tid === undefined &&
+            incArch === curShowArchived
+              ? bundleRef.current
+              : null;
+
           let detail: AiTeamTaskDetail;
+          let parallelOv: AiTeamOverview | null = null;
+          let parallelOvPromise: Promise<AiTeamOverview | null> | null = null;
+
+          if (!reusableBundle) {
+            parallelOvPromise = aiTeamApi
+              .overview(undefined, initialTid, false, incArch || undefined)
+              .catch(() => null);
+          }
+
           try {
             detail = await aiTeamApi.taskDetail(gid);
           } catch (err) {
@@ -143,12 +162,15 @@ export function useWorkspaceOverviewState({
             queryDefaultsRef.current.selectedGroupId = null;
             setSelectedGroupId(null);
             try {
-              const fallbackOv = await aiTeamApi.overview(
-                undefined,
-                tid !== undefined ? tid : curActiveTeamId,
-                false,
-                incArch || undefined,
-              );
+              const fallbackOv =
+                reusableBundle ??
+                (parallelOvPromise ? await parallelOvPromise : null) ??
+                (await aiTeamApi.overview(
+                  undefined,
+                  initialTid,
+                  false,
+                  incArch || undefined,
+                ));
               if (seq === loadSeqRef.current) {
                 setBundle({ ...fallbackOv, group: null });
               }
@@ -164,20 +186,26 @@ export function useWorkspaceOverviewState({
           if (seq !== loadSeqRef.current) return null;
           setUrlTaskError(null);
           const taskTeamId =
-            detail.group.user_group_id ||
-            (tid !== undefined ? tid : curActiveTeamId) ||
-            null;
+            detail.group.user_group_id || initialTid || null;
+          const teamChanged = Boolean(taskTeamId && taskTeamId !== initialTid);
           if (taskTeamId && taskTeamId !== curActiveTeamId) {
             queryDefaultsRef.current.activeTeamId = taskTeamId;
             setActiveTeamId(taskTeamId);
             writeStoredActiveTeamId(curAuthUserId, taskTeamId);
           }
-          const ov = await aiTeamApi.overview(
-            undefined,
-            taskTeamId,
-            false,
-            incArch || undefined,
-          );
+          if (reusableBundle && !teamChanged) {
+            parallelOv = reusableBundle;
+          } else if (parallelOvPromise && !teamChanged) {
+            parallelOv = await parallelOvPromise;
+          }
+          const ov =
+            parallelOv ??
+            (await aiTeamApi.overview(
+              undefined,
+              taskTeamId,
+              false,
+              incArch || undefined,
+            ));
           if (seq !== loadSeqRef.current) return null;
           const merged = mergeStrictTaskDetailIntoOverview(ov, detail, gid);
           setBundle(merged);
@@ -391,7 +419,7 @@ export function useWorkspaceOverviewState({
       }
     };
 
-    void pollOnce();
+    scheduleNext();
     document.addEventListener("visibilitychange", onVisibleOrFocus);
     window.addEventListener("focus", onVisibleOrFocus);
 

@@ -505,7 +505,7 @@ export default function PwaDebugPage() {
         width: "100%",
         margin: "0 auto",
         boxSizing: "border-box",
-        fontFamily: "system-ui, sans-serif",
+        fontFamily: "var(--fn-font-sans)",
       }}
     >
       <h2

@@ -1,5 +1,6 @@
 import { HighlightStyle } from "@codemirror/language";
 import { EditorView } from "@codemirror/view";
+import { FONT_STACK_MONO } from "../styles/fontStacks";
 import { tags } from "@lezer/highlight";
 
 export type CodeThemePreference =
@@ -353,8 +354,7 @@ export function buildCodeEditorTheme(
       },
       ".cm-scroller": {
         overflow: "auto",
-        fontFamily:
-          'ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", monospace',
+        fontFamily: FONT_STACK_MONO,
       },
       ".cm-content": {
         padding: "10px 0",

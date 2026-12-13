@@ -1,5 +1,6 @@
 import { createGlobalStyle } from "antd-style";
 import { ConfigProvider, theme as antdTheme } from "antd";
+import { FONT_STACK_MONO, FONT_STACK_SANS } from "./styles/fontStacks";
 import zhCN from "antd/locale/zh_CN";
 import enUS from "antd/locale/en_US";
 import dayjs from "dayjs";
@@ -75,6 +76,8 @@ function ThemedApp() {
     algorithm: isDark ? antdTheme.darkAlgorithm : antdTheme.defaultAlgorithm,
     token: {
       borderRadius: 10,
+      fontFamily: FONT_STACK_SANS,
+      fontFamilyCode: FONT_STACK_MONO,
       ...(isMobile
         ? {
             fontSize: 15,

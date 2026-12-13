@@ -58,8 +58,8 @@ export default function WorkspaceMoreMenu({
           }
         }}
       >
-        <Ellipsis size={18} />
-        <span>{t("common.more")}</span>
+        <Ellipsis size={22} strokeWidth={1.8} />
+        {!compact && <span>{t("common.more")}</span>}
       </button>
       {open && ref.current && (
         <WorkspaceMenuSurface

@@ -113,7 +113,7 @@ export const createColumns = (
                   whiteSpace: "nowrap",
                   color: "var(--fn-text-secondary)",
                   fontSize: 13,
-                  fontFamily: "monospace",
+                  fontFamily: "var(--fn-font-mono)",
                 }}
               >
                 {id}

@@ -143,6 +143,41 @@ class DeviceAccess:
         if not self.repo.revoke(user_id, device_id):
             raise denied()
 
+    def register_self(
+        self,
+        user_id: int,
+        name: str,
+        public_key: str,
+        targets: list[dict[str, str]],
+    ) -> dict[str, Any]:
+        """Bind a device key directly for an already JWT-authenticated user."""
+        try:
+            key = serialization.load_der_public_key(base64.b64decode(public_key, validate=True))
+            if not isinstance(key, ec.EllipticCurvePublicKey) or not isinstance(
+                key.curve, ec.SECP256R1
+            ):
+                raise ValueError("unsupported_key")
+        except (ValueError, UnsupportedAlgorithm) as exc:
+            raise OctopError(ErrorCode.SLASH_BAD_ARGS, "invalid_public_key", status=400) from exc
+        now = now_ts()
+        row = self.repo.register_approved(
+            user_id=user_id,
+            device_id=secrets.token_urlsafe(24),
+            pairing_id=secrets.token_urlsafe(24),
+            name=name.strip()[:64] or "Mobile Device",
+            public_key=public_key,
+            targets=targets,
+            now=now,
+        )
+        if row is None:
+            raise denied()
+        return {
+            "device_id": row.id,
+            "name": row.name,
+            "status": "approved",
+            "targets": row.targets,
+        }
+
     def authenticate(self, device_id: str, challenge: str, signature: str) -> DeviceRow | None:
         row = self.repo.get(device_id, now_ts())
         if not enabled() or row is None or not _valid_proof(row.public_key, challenge, signature):

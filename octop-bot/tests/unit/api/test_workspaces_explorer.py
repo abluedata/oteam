@@ -8,6 +8,7 @@ import pytest
 
 from octop.infra.errors import OctopError
 from octop.infra.workspaces.explorer import (
+    _read_git_branch,
     create_workspace_subfolder,
     list_workspace_files,
     list_workspace_memories,
@@ -60,3 +61,22 @@ def test_blocks_path_traversal_and_git_dir(tmp_path: Path) -> None:
 
     with pytest.raises(OctopError):
         create_workspace_subfolder(tmp_path, parent_path=".", name="../evil")
+
+
+def test_read_git_branch_from_dir_and_worktree_file(tmp_path: Path) -> None:
+    plain = tmp_path / "plain"
+    plain.mkdir()
+    assert _read_git_branch(plain) == (False, None)
+
+    repo = tmp_path / "repo"
+    (repo / ".git").mkdir(parents=True)
+    (repo / ".git" / "HEAD").write_text("ref: refs/heads/feature/fast-switch\n", encoding="utf-8")
+    assert _read_git_branch(repo) == (True, "feature/fast-switch")
+
+    gitdir = tmp_path / "gitdir"
+    gitdir.mkdir()
+    (gitdir / "HEAD").write_text("ref: refs/heads/wt-branch\n", encoding="utf-8")
+    wt = tmp_path / "wt"
+    wt.mkdir()
+    (wt / ".git").write_text(f"gitdir: {gitdir}\n", encoding="utf-8")
+    assert _read_git_branch(wt) == (True, "wt-branch")

@@ -1,5 +1,12 @@
 import { Layout } from "antd";
-import { lazy, Suspense, useEffect, useState, useCallback } from "react";
+import {
+  lazy,
+  Suspense,
+  useEffect,
+  useState,
+  useCallback,
+  useRef,
+} from "react";
 import { Routes, Route, useLocation, useNavigate } from "react-router-dom";
 import Sidebar from "../Sidebar";
 import WorkspacePopupBoundary from "../WorkspacePopupBoundary";
@@ -39,21 +46,37 @@ import { useRailShortcuts } from "../../hooks/useRailShortcuts";
 import { DESKTOP_CHROME_HEIGHT } from "../../utils/desktopChrome";
 
 const Chat = lazy(() => import("../../pages/Chat"));
+const WorkspacesPage = lazy(() => import("../../pages/Workspaces"));
 const WorkbenchPage = lazy(() => import("../../pages/Control/Workbench"));
+
+function parseChatRouteParams(pathname: string): {
+  agentId?: string;
+  threadId?: string;
+  groupId?: string;
+} {
+  const norm = pathname.replace(/\/+$/, "") || "/";
+  const groupMatch = /^\/chat\/groups\/([^/]+)$/.exec(norm);
+  if (groupMatch) {
+    return { groupId: decodeURIComponent(groupMatch[1]) };
+  }
+  const threadMatch = /^\/chat\/([^/]+)\/([^/]+)$/.exec(norm);
+  if (threadMatch) {
+    return {
+      agentId: decodeURIComponent(threadMatch[1]),
+      threadId: decodeURIComponent(threadMatch[2]),
+    };
+  }
+  const agentMatch = /^\/chat\/([^/]+)$/.exec(norm);
+  if (agentMatch) {
+    return { agentId: decodeURIComponent(agentMatch[1]) };
+  }
+  return {};
+}
 
 const { Content } = Layout;
 
 function getSavedCollapsed(): boolean {
   return readNavCollapsed();
-}
-
-/**
- * Chat route wrapper. Intentionally does NOT key on threadId — switching
- * conversations updates URL params only; chatStore + useChat load history
- * per thread without remounting the whole page.
- */
-function ChatWithKey() {
-  return <Chat />;
 }
 
 export default function MainLayout() {
@@ -76,6 +99,17 @@ export default function MainLayout() {
     [...FULLSCREEN_PATHS].some((p) => currentPath.startsWith(p + "/")) ||
     (isMobile && MOBILE_FULLSCREEN_PATHS.has(currentPath));
   const onWorkbench = isWorkbenchPath(currentPath);
+  const isChatRoute = isChatPath(currentPath);
+  const onWorkspaces =
+    currentPath === "/workspaces" || currentPath.startsWith("/workspaces/");
+  const lastChatParamsRef = useRef<{
+    agentId?: string;
+    threadId?: string;
+    groupId?: string;
+  }>({});
+  if (isChatRoute) {
+    lastChatParamsRef.current = parseChatRouteParams(currentPath);
+  }
   // Web and desktop share one top row, not a native spacer + a page header.
   // Fullscreen keeps that layout but disables window dragging.
   const shellTopBand = isMobile ? 0 : DESKTOP_CHROME_HEIGHT;
@@ -83,12 +117,16 @@ export default function MainLayout() {
   const [collapsed, setCollapsed] = useState(() => getSavedCollapsed());
   const [chatSidebarOpen, setChatSidebarOpen] = useChatSidebarOpen();
   const [workbenchMounted, setWorkbenchMounted] = useState(() => onWorkbench);
+  const [chatMounted, setChatMounted] = useState(() => isChatRoute);
+  const [workspacesMounted, setWorkspacesMounted] = useState(
+    () => onWorkspaces,
+  );
 
   useEffect(() => {
-    if (onWorkbench) {
-      setWorkbenchMounted(true);
-    }
-  }, [onWorkbench]);
+    if (onWorkbench) setWorkbenchMounted(true);
+    if (isChatRoute) setChatMounted(true);
+    if (onWorkspaces) setWorkspacesMounted(true);
+  }, [onWorkbench, isChatRoute, onWorkspaces]);
 
   const persistNavCollapsed = useCallback((next: boolean) => {
     setCollapsed(next);
@@ -231,7 +269,14 @@ export default function MainLayout() {
     <Suspense fallback={<PageLoading />}>
       <Routes>
         {routeConfigs.map((rc) => {
-          let el = rc.useWrapper ? <ChatWithKey /> : rc.element;
+          if (
+            rc.useWrapper ||
+            rc.path === "/workspaces" ||
+            rc.path === "/workspaces/:workspaceId"
+          ) {
+            return <Route key={rc.path} path={rc.path} element={null} />;
+          }
+          let el = rc.element;
           if (routeNeedsPermission(rc.path)) {
             el = <RequirePermission>{el}</RequirePermission>;
           }
@@ -241,7 +286,7 @@ export default function MainLayout() {
     </Suspense>
   );
 
-  const isChatRoute = isChatPath(currentPath);
+  const onKeepAliveRoute = onWorkbench || isChatRoute || onWorkspaces;
 
   useEffect(() => {
     document.documentElement.classList.toggle("octop-chat-open", isChatRoute);
@@ -278,11 +323,11 @@ export default function MainLayout() {
               "--octop-shell-top-band": `${shellTopBand}px`,
               "--oteam-rail-edge": isMobile
                 ? collapsed
-                  ? "44px"
-                  : "48px"
+                  ? "48px"
+                  : "64px"
                 : collapsed
-                ? "46px"
-                : "54px",
+                ? "56px"
+                : "76px",
             } as React.CSSProperties
           }
         >
@@ -421,6 +466,45 @@ export default function MainLayout() {
                 >
                   <PwaAutoPrompt />
 
+                  {chatMounted && (
+                    <div
+                      style={{
+                        flex: 1,
+                        minHeight: 0,
+                        overflow: "hidden",
+                        display: isChatRoute ? "flex" : "none",
+                        flexDirection: "column",
+                      }}
+                    >
+                      <RequirePermission path="/chat">
+                        <Suspense fallback={<PageLoading />}>
+                          <Chat
+                            isVisible={isChatRoute}
+                            routeParams={lastChatParamsRef.current}
+                          />
+                        </Suspense>
+                      </RequirePermission>
+                    </div>
+                  )}
+
+                  {workspacesMounted && (
+                    <div
+                      style={{
+                        flex: 1,
+                        minHeight: 0,
+                        overflow: "hidden",
+                        display: onWorkspaces ? "flex" : "none",
+                        flexDirection: "column",
+                      }}
+                    >
+                      <RequirePermission path="/workspaces">
+                        <Suspense fallback={<PageLoading />}>
+                          <WorkspacesPage />
+                        </Suspense>
+                      </RequirePermission>
+                    </div>
+                  )}
+
                   {workbenchMounted && (
                     <div
                       style={{
@@ -431,7 +515,7 @@ export default function MainLayout() {
                         flexDirection: "column",
                       }}
                     >
-                      <RequirePermission>
+                      <RequirePermission path="/workbench">
                         <Suspense fallback={<PageLoading />}>
                           <WorkbenchPage isVisible={onWorkbench} />
                         </Suspense>
@@ -439,14 +523,14 @@ export default function MainLayout() {
                     </div>
                   )}
 
-                  {/* Keep Routes mounted when visiting Workbench so leaving/re-entering
-                  does not remount every lazy page (lag + lost UI state). */}
+                  {/* Keep Routes mounted when visiting keep-alive surfaces so
+                  leaving/re-entering does not remount pages (lag + lost UI state). */}
                   <div
                     style={{
                       flex: 1,
                       minHeight: 0,
                       overflow: "hidden",
-                      display: onWorkbench ? "none" : "flex",
+                      display: onKeepAliveRoute ? "none" : "flex",
                       flexDirection: "column",
                     }}
                   >

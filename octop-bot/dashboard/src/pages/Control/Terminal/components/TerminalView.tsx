@@ -1,5 +1,6 @@
 import { useEffect, useRef, useCallback } from "react";
 import { Terminal } from "@xterm/xterm";
+import { FONT_STACK_MONO } from "../../../../styles/fontStacks";
 import { FitAddon } from "@xterm/addon-fit";
 import { WebLinksAddon } from "@xterm/addon-web-links";
 import "@xterm/xterm/css/xterm.css";
@@ -88,8 +89,7 @@ export default function TerminalView({
     if (!containerRef.current) return;
 
     const term = new Terminal({
-      fontFamily:
-        '"JetBrains Mono", "Fira Code", "Cascadia Code", "Consolas", "Courier New", monospace',
+      fontFamily: FONT_STACK_MONO,
       fontSize: 14,
       lineHeight: 1.4,
       cursorBlink: true,

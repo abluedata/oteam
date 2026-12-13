@@ -3,13 +3,6 @@
   --sc-accent-soft: rgba(234, 88, 12, 0.06);
   --sc-muted: #71717a;
   --sc-danger: #ef4444;
-  --sc-mono: var(
-    --fn-font-mono,
-    ui-monospace,
-    "SFMono-Regular",
-    Consolas,
-    monospace
-  );
 
   display: flex;
   flex-direction: column;
@@ -40,12 +33,12 @@
 }
 
 .headerLeft :global(.octop-segmented) {
-  font-family: var(--sc-mono);
+  font-family: var(--fn-font-mono);
   font-size: 11px;
 }
 
 .title {
-  font-family: var(--sc-mono);
+  font-family: var(--fn-font-mono);
   font-size: 10px;
   letter-spacing: 0.14em;
   text-transform: uppercase;
@@ -66,7 +59,7 @@
   gap: 6px;
   align-items: center;
   padding: 2px 8px;
-  font-family: var(--sc-mono);
+  font-family: var(--fn-font-mono);
   font-size: 11px;
   color: inherit;
   cursor: pointer;
@@ -109,7 +102,7 @@
   align-items: center;
   max-width: 190px;
   padding: 2px 8px;
-  font-family: var(--sc-mono);
+  font-family: var(--fn-font-mono);
   font-size: 11px;
   color: var(--sc-accent);
   cursor: pointer;
@@ -136,7 +129,7 @@
 .tooltip {
   min-width: 130px;
   padding: 8px 10px;
-  font-family: var(--sc-mono);
+  font-family: var(--fn-font-mono);
   font-size: 11px;
   background: var(--fn-bg-elevated);
   border: 1px solid var(--fn-border-primary);
@@ -180,7 +173,7 @@
   align-items: center;
   justify-content: center;
   min-height: 120px;
-  font-family: var(--sc-mono);
+  font-family: var(--fn-font-mono);
   font-size: 11px;
   letter-spacing: 0.04em;
   opacity: 0.5;

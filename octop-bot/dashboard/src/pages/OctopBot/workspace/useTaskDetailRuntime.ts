@@ -142,6 +142,16 @@ export function useTaskDetailRuntime({
 
   const selectedVersionRef = useRef<number | null>(selectedVersion);
   selectedVersionRef.current = selectedVersion;
+  const activeGroupMetaRef = useRef({
+    groupId: activeGroup?.group_id ?? null,
+    stage: activeGroup?.pipeline_stage ?? null,
+    version: activeGroup?.current_version ?? null,
+  });
+  activeGroupMetaRef.current = {
+    groupId: activeGroup?.group_id ?? null,
+    stage: activeGroup?.pipeline_stage ?? null,
+    version: activeGroup?.current_version ?? null,
+  };
 
   // Stage transition notifications & remember-experience prompt
   const prevStageRef = useRef<{
@@ -304,6 +314,7 @@ export function useTaskDetailRuntime({
     };
 
     let unsub: (() => void) | null = null;
+    let hasReceivedSnapshot = false;
     const connectSse = () => {
       if (disposed || typeof aiTeamApi.subscribeTaskEvents !== "function") {
         return;
@@ -336,7 +347,16 @@ export function useTaskDetailRuntime({
                   complete: isDone,
                 });
               }
-              void refreshTask();
+              const meta = activeGroupMetaRef.current;
+              const matchesLoaded =
+                !hasReceivedSnapshot &&
+                meta.groupId === gid &&
+                meta.stage === evt.pipeline_stage &&
+                meta.version === evt.current_version;
+              hasReceivedSnapshot = true;
+              if (!matchesLoaded) {
+                void refreshTask();
+              }
               return;
             }
             if (evt.type === "draft_snapshot") {
