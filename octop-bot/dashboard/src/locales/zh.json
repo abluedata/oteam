@@ -1257,7 +1257,10 @@
     "newOteamPlaceholder": "输入第一句话开始新会话，或直接点右侧按钮先创建空白对话",
     "createEmptySession": "创建会话",
     "emptyFiltered": "当前筛选下没有会话",
-    "clearFilter": "清除筛选"
+    "clearFilter": "清除筛选",
+    "openInSplit": "在右侧分屏中打开",
+    "splitNewPane": "在右侧分屏新建会话",
+    "closePane": "关闭分屏"
   },
   "nav": {
     "mainNavigation": "主导航",

@@ -1,7 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { Alert, Button, Empty, Space, Spin, Tag, Typography } from "antd";
-import { ArrowLeft, FolderOpen, OctagonX } from "lucide-react";
+import { Alert, Button, Empty, Spin } from "antd";
 import {
   localSessionsApi,
   type LocalSessionEngineInfo,
@@ -12,11 +11,9 @@ import {
 } from "../../api/modules/localSessions";
 import { apiErrorMessage } from "../../utils/apiError";
 import { message } from "../../utils/antdMessage";
-import {
-  cleanModelName,
-  LOCAL_SESSION_STATUS_COLOR,
-} from "./SessionProviderBadge";
+import { cleanModelName } from "./SessionProviderBadge";
 import { ExternalSessionComposer } from "./ExternalSessionComposer";
+import { ExternalSessionHeader } from "./ExternalSessionHeader";
 import { ExternalSessionMessages } from "./ExternalSessionMessages";
 
 interface Props {
@@ -26,8 +23,14 @@ interface Props {
   engines: LocalSessionEngineInfo[];
   initialWorkspaceId?: string | null;
   narrow: boolean;
+  paneCount?: number;
+  isActivePane?: boolean;
+  isLastPane?: boolean;
+  canSplit?: boolean;
   onBack: () => void;
   onOpenWorkspace: (workspaceId: string) => void;
+  onSplitNew?: () => void;
+  onClosePane?: () => void;
   onSessionOpened: (session: LocalSessionSummary) => void | Promise<void>;
   onSessionUpdated: (session: LocalSessionSummary) => void;
 }
@@ -39,8 +42,14 @@ export function ExternalSessionConversation({
   engines,
   initialWorkspaceId,
   narrow,
+  paneCount = 1,
+  isActivePane = true,
+  isLastPane = true,
+  canSplit = false,
   onBack,
   onOpenWorkspace,
+  onSplitNew,
+  onClosePane,
   onSessionOpened,
   onSessionUpdated,
 }: Props) {
@@ -335,12 +344,6 @@ export function ExternalSessionConversation({
     }
   };
 
-  const statusText = (s: LocalSessionSummary["status"]) => {
-    if (s === "running") return t("workspaceSessions.statusRunning", "运行中");
-    if (s === "idle") return t("workspaceSessions.statusIdle", "待命中");
-    return t("workspaceSessions.statusStopped", "已停止");
-  };
-
   const headerWorkspaceName =
     session?.workspace_name || activeWorkspace?.workspace_name || "";
   const headerWorkspaceId =
@@ -352,6 +355,7 @@ export function ExternalSessionConversation({
   const showCancel = Boolean(
     mode === "session" && session && (turnActive || session.is_turn_active),
   );
+  const isSplit = paneCount > 1;
 
   return (
     <div
@@ -364,74 +368,26 @@ export function ExternalSessionConversation({
         height: "100%",
       }}
     >
-      <header
-        style={{
-          padding: "10px 18px",
-          paddingInlineEnd: "max(18px, var(--window-controls-inset-end, 0px))",
-          borderBottom: "1px solid var(--fn-border-primary)",
-          display: "flex",
-          alignItems: "center",
-          justifyContent: "space-between",
-          gap: 12,
-          flexWrap: "wrap",
-          flexShrink: 0,
-        }}
-      >
-        <div style={{ minWidth: 0, flex: 1 }}>
-          <Space size={8} wrap>
-            {narrow && (
-              <Button
-                size="small"
-                type="text"
-                icon={<ArrowLeft size={14} />}
-                onClick={onBack}
-              >
-                {t("workspaceSessions.backToList", "返回会话")}
-              </Button>
-            )}
-            {headerWorkspaceName && (
-              <Typography.Text type="secondary" style={{ fontSize: 13 }}>
-                {headerWorkspaceName} /
-              </Typography.Text>
-            )}
-            <Typography.Text strong style={{ fontSize: 15 }}>
-              {mode === "new"
-                ? t("workspaceSessions.newSession", "新建会话")
-                : session?.title ||
-                  t("workspaceSessions.untitledSession", "未命名会话")}
-            </Typography.Text>
-            {mode === "session" && session && session.status === "running" && (
-              <Tag color={LOCAL_SESSION_STATUS_COLOR[session.status]}>
-                {statusText(session.status)}
-              </Tag>
-            )}
-          </Space>
-        </div>
-
-        <Space size={6} wrap>
-          {showCancel && (
-            <Button
-              size="small"
-              icon={<OctagonX size={14} />}
-              loading={cancelling}
-              onClick={() => void handleCancel()}
-            >
-              {t("workspaceSessions.cancelTurn", "中断本次输出")}
-            </Button>
-          )}
-          {headerWorkspaceId && (
-            <Button
-              size="small"
-              icon={<FolderOpen size={14} />}
-              onClick={() => onOpenWorkspace(headerWorkspaceId)}
-            >
-              {directWorkspace
-                ? t("workspaceSessions.openWorkspace", "打开工作区")
-                : t("workspaceSessions.openWorkspaceList", "查看工作区列表")}
-            </Button>
-          )}
-        </Space>
-      </header>
+      <ExternalSessionHeader
+        mode={mode}
+        title={session?.title ?? ""}
+        workspaceId={headerWorkspaceId}
+        workspaceName={headerWorkspaceName}
+        directWorkspace={directWorkspace}
+        isRunning={Boolean(mode === "session" && session?.status === "running")}
+        showCancel={showCancel}
+        cancelling={cancelling}
+        narrow={narrow}
+        paneCount={paneCount}
+        isActivePane={isActivePane}
+        isLastPane={isLastPane}
+        canSplit={canSplit}
+        onBack={onBack}
+        onCancel={() => void handleCancel()}
+        onOpenWorkspace={onOpenWorkspace}
+        onSplitNew={onSplitNew}
+        onClosePane={onClosePane}
+      />
 
       <div
         ref={scrollRef}
@@ -506,6 +462,7 @@ export function ExternalSessionConversation({
 
       <ExternalSessionComposer
         mode={mode}
+        compact={isSplit}
         draft={draft}
         sending={sending}
         turnActive={turnActive}

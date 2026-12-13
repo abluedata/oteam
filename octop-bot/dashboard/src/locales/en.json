@@ -1257,7 +1257,10 @@
     "newOteamPlaceholder": "Type a first message to start, or click create to open an empty session",
     "createEmptySession": "Create session",
     "emptyFiltered": "No sessions match the current filter",
-    "clearFilter": "Clear filter"
+    "clearFilter": "Clear filter",
+    "openInSplit": "Open in split pane",
+    "splitNewPane": "New session in split pane",
+    "closePane": "Close pane"
   },
   "nav": {
     "mainNavigation": "Main navigation",

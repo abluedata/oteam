@@ -14,6 +14,7 @@ import {
 import {
   ChevronDown,
   ChevronRight,
+  Columns2,
   Folder,
   GitBranch,
   Plus,
@@ -35,11 +36,19 @@ interface Props {
   query: string;
   statusFilter: "all" | "running";
   selectedSessionKey: string | null;
+  openSessionKeys: string[];
+  canSplit: boolean;
   onQueryChange: (next: string) => void;
   onStatusFilterChange: (next: "all" | "running") => void;
   onRefresh: () => void;
-  onSelectSession: (session: LocalSessionSummary) => void;
-  onCreateSession: (workspaceId?: string | null) => void;
+  onSelectSession: (
+    session: LocalSessionSummary,
+    options?: { split?: boolean },
+  ) => void;
+  onCreateSession: (
+    workspaceId?: string | null,
+    options?: { split?: boolean },
+  ) => void;
 }
 
 function matchesSession(item: LocalSessionSummary, query: string): boolean {
@@ -56,54 +65,95 @@ function matchesSession(item: LocalSessionSummary, query: string): boolean {
 function SessionRow({
   session,
   selected,
+  opened,
+  canSplit,
   onClick,
+  onSplit,
 }: {
   session: LocalSessionSummary;
   selected: boolean;
-  onClick: () => void;
+  opened: boolean;
+  canSplit: boolean;
+  onClick: (split: boolean) => void;
+  onSplit: () => void;
 }) {
+  const { t } = useTranslation();
+  const [hovered, setHovered] = useState(false);
   const age = formatRelativeAge(session.updated_at);
+  const showSplitAction = canSplit && hovered && !opened;
+
   return (
-    <Button
-      type={selected ? "primary" : "text"}
-      ghost={selected}
-      block
-      data-testid={`local-session-row-${session.session_key}`}
-      onClick={onClick}
+    <div
+      onMouseEnter={() => setHovered(true)}
+      onMouseLeave={() => setHovered(false)}
       style={{
-        height: "auto",
-        padding: "6px 8px",
-        textAlign: "left",
-        justifyContent: "flex-start",
+        display: "flex",
+        alignItems: "center",
+        gap: 2,
+        width: "100%",
+        minWidth: 0,
       }}
     >
-      <div
+      <Button
+        type={selected ? "primary" : "text"}
+        ghost={selected}
+        block
+        data-testid={`local-session-row-${session.session_key}`}
+        onClick={(e) => onClick(Boolean(e.ctrlKey || e.metaKey))}
         style={{
-          width: "100%",
+          flex: 1,
           minWidth: 0,
-          display: "flex",
-          alignItems: "center",
-          gap: 6,
+          height: "auto",
+          padding: "5px 7px",
+          textAlign: "left",
+          justifyContent: "flex-start",
+          background:
+            !selected && opened
+              ? "var(--fn-bg-hover, rgba(127,127,127,0.08))"
+              : undefined,
         }}
       >
-        <Typography.Text
-          strong={selected}
-          ellipsis
-          style={{ flex: 1, minWidth: 0, fontSize: 13 }}
+        <div
+          style={{
+            width: "100%",
+            minWidth: 0,
+            display: "flex",
+            alignItems: "center",
+            gap: 5,
+          }}
         >
-          {session.title}
-        </Typography.Text>
-        {session.is_turn_active && <Badge status="processing" />}
-        {age && (
           <Typography.Text
-            type="secondary"
-            style={{ fontSize: 11, flexShrink: 0 }}
+            strong={selected}
+            ellipsis
+            style={{ flex: 1, minWidth: 0, fontSize: 12.5 }}
           >
-            {age}
+            {session.title}
           </Typography.Text>
-        )}
-      </div>
-    </Button>
+          {session.is_turn_active && <Badge status="processing" />}
+          {age && (
+            <Typography.Text
+              type="secondary"
+              style={{ fontSize: 11, flexShrink: 0 }}
+            >
+              {age}
+            </Typography.Text>
+          )}
+        </div>
+      </Button>
+      {showSplitAction && (
+        <Tooltip title={t("workspaceSessions.openInSplit", "在右侧分屏中打开")}>
+          <Button
+            size="small"
+            type="text"
+            icon={<Columns2 size={12} />}
+            data-testid={`split-session-btn-${session.session_key}`}
+            aria-label={t("workspaceSessions.openInSplit", "在右侧分屏中打开")}
+            style={{ flexShrink: 0, width: 22, height: 22, padding: 0 }}
+            onClick={onSplit}
+          />
+        </Tooltip>
+      )}
+    </div>
   );
 }
 
@@ -113,6 +163,8 @@ export function LocalSessionsRail({
   query,
   statusFilter,
   selectedSessionKey,
+  openSessionKeys,
+  canSplit,
   onQueryChange,
   onStatusFilterChange,
   onRefresh,
@@ -128,6 +180,7 @@ export function LocalSessionsRail({
     Record<string, boolean>
   >({});
 
+  const openSet = useMemo(() => new Set(openSessionKeys), [openSessionKeys]);
   const q = query.trim().toLowerCase();
 
   const filteredRecent = useMemo(
@@ -174,37 +227,39 @@ export function LocalSessionsRail({
           display: "flex",
           alignItems: "center",
           justifyContent: "space-between",
-          gap: 8,
+          gap: 6,
+          paddingInline: 2,
         }}
       >
-        <Space size={6}>
-          <Typography.Title level={5} style={{ margin: 0 }}>
+        <div style={{ minWidth: 0 }}>
+          <Typography.Text strong style={{ fontSize: 15, display: "block" }}>
             {t("nav.sessions", "会话")}
-          </Typography.Title>
-          <Typography.Text type="secondary" style={{ fontSize: 12 }}>
-            {t("workspaceSessions.hostLocal", "本机")}
           </Typography.Text>
-        </Space>
+          <Typography.Text type="secondary" style={{ fontSize: 11 }}>
+            ● {t("workspaceSessions.hostLocal", "本机")}
+          </Typography.Text>
+        </div>
         <Space size={2}>
           <Tooltip title={t("workspaceSessions.newSession", "新建会话")}>
             <Button
               size="small"
-              type="primary"
+              type="text"
               icon={<Plus size={14} />}
               data-testid="sessions-new-session-btn"
+              aria-label={t("workspaceSessions.newSession", "新建会话")}
               onClick={() => onCreateSession(null)}
-            >
-              {t("workspaceSessions.newSession", "新建会话")}
-            </Button>
+            />
           </Tooltip>
-          <Button
-            size="small"
-            type="text"
-            icon={<RefreshCw size={14} />}
-            loading={loading}
-            onClick={onRefresh}
-            aria-label={t("common.refresh", "刷新")}
-          />
+          <Tooltip title={t("common.refresh", "刷新")}>
+            <Button
+              size="small"
+              type="text"
+              icon={<RefreshCw size={13} />}
+              loading={loading}
+              onClick={onRefresh}
+              aria-label={t("common.refresh", "刷新")}
+            />
+          </Tooltip>
         </Space>
       </div>
 
@@ -278,33 +333,42 @@ export function LocalSessionsRail({
         ) : (
           <>
             {filteredRecent.length > 0 && (
-              <div style={{ marginBottom: 14 }}>
+              <div style={{ marginBottom: 12 }}>
                 <Typography.Text
                   type="secondary"
                   style={{
-                    fontSize: 12,
+                    fontSize: 11.5,
                     display: "block",
-                    padding: "4px 6px",
+                    padding: "2px 6px 4px",
                     fontWeight: 600,
                   }}
                 >
                   {t("workspaceSessions.recentSection", "最近")}
                 </Typography.Text>
-                <Space direction="vertical" size={2} style={{ width: "100%" }}>
+                <div
+                  style={{
+                    display: "flex",
+                    flexDirection: "column",
+                    gap: 1,
+                  }}
+                >
                   {visibleRecent.map((session) => (
                     <SessionRow
                       key={`recent-${session.session_key}`}
                       session={session}
                       selected={selectedSessionKey === session.session_key}
-                      onClick={() => onSelectSession(session)}
+                      opened={openSet.has(session.session_key)}
+                      canSplit={canSplit}
+                      onClick={(split) => onSelectSession(session, { split })}
+                      onSplit={() => onSelectSession(session, { split: true })}
                     />
                   ))}
-                </Space>
+                </div>
                 {filteredRecent.length > DEFAULT_VISIBLE_RECENT && (
                   <Button
                     type="link"
                     size="small"
-                    style={{ paddingInline: 8, fontSize: 12 }}
+                    style={{ paddingInline: 8, fontSize: 11.5 }}
                     onClick={() => setRecentExpanded((v) => !v)}
                   >
                     {recentExpanded
@@ -325,9 +389,9 @@ export function LocalSessionsRail({
                 <Typography.Text
                   type="secondary"
                   style={{
-                    fontSize: 12,
+                    fontSize: 11.5,
                     display: "block",
-                    padding: "4px 6px",
+                    padding: "2px 6px 4px",
                     fontWeight: 600,
                   }}
                 >
@@ -346,14 +410,14 @@ export function LocalSessionsRail({
                   const remaining =
                     group.sessions.length - DEFAULT_VISIBLE_PER_WORKSPACE;
                   return (
-                    <div key={group.workspace_id} style={{ marginBottom: 10 }}>
+                    <div key={group.workspace_id} style={{ marginBottom: 8 }}>
                       <div
                         style={{
                           display: "flex",
                           alignItems: "center",
                           justifyContent: "space-between",
                           gap: 4,
-                          padding: "4px 4px",
+                          padding: "3px 4px",
                         }}
                       >
                         <button
@@ -370,7 +434,7 @@ export function LocalSessionsRail({
                             padding: 0,
                             display: "inline-flex",
                             alignItems: "center",
-                            gap: 5,
+                            gap: 4,
                             minWidth: 0,
                             flex: 1,
                             cursor: "pointer",
@@ -379,14 +443,14 @@ export function LocalSessionsRail({
                           }}
                         >
                           {collapsed ? (
-                            <ChevronRight size={13} />
+                            <ChevronRight size={12} />
                           ) : (
-                            <ChevronDown size={13} />
+                            <ChevronDown size={12} />
                           )}
                           {group.is_worktree ? (
-                            <GitBranch size={13} />
+                            <GitBranch size={12} />
                           ) : (
-                            <Folder size={13} />
+                            <Folder size={12} />
                           )}
                           <Typography.Text
                             strong
@@ -413,7 +477,7 @@ export function LocalSessionsRail({
                           <Button
                             size="small"
                             type="text"
-                            icon={<Plus size={13} />}
+                            icon={<Plus size={12} />}
                             data-testid={`new-session-ws-${group.workspace_id}`}
                             aria-label={t(
                               "workspaceSessions.newSessionInWorkspace",
@@ -422,6 +486,7 @@ export function LocalSessionsRail({
                                 defaultValue: `在 ${group.workspace_name} 新建会话`,
                               },
                             )}
+                            style={{ width: 22, height: 22, padding: 0 }}
                             onClick={() => onCreateSession(group.workspace_id)}
                           />
                         </Tooltip>
@@ -432,19 +497,22 @@ export function LocalSessionsRail({
                           <Typography.Text
                             type="secondary"
                             style={{
-                              fontSize: 12,
+                              fontSize: 11.5,
                               display: "block",
-                              padding: "4px 24px",
+                              padding: "3px 20px",
                             }}
                           >
                             {t("workspaceSessions.noSessionsInWs", "无会话")}
                           </Typography.Text>
                         ) : (
                           <>
-                            <Space
-                              direction="vertical"
-                              size={2}
-                              style={{ width: "100%", paddingInlineStart: 8 }}
+                            <div
+                              style={{
+                                display: "flex",
+                                flexDirection: "column",
+                                gap: 1,
+                                paddingInlineStart: 6,
+                              }}
                             >
                               {visibleSessions.map((session) => (
                                 <SessionRow
@@ -453,15 +521,22 @@ export function LocalSessionsRail({
                                   selected={
                                     selectedSessionKey === session.session_key
                                   }
-                                  onClick={() => onSelectSession(session)}
+                                  opened={openSet.has(session.session_key)}
+                                  canSplit={canSplit}
+                                  onClick={(split) =>
+                                    onSelectSession(session, { split })
+                                  }
+                                  onSplit={() =>
+                                    onSelectSession(session, { split: true })
+                                  }
                                 />
                               ))}
-                            </Space>
+                            </div>
                             {remaining > 0 && (
                               <Button
                                 type="link"
                                 size="small"
-                                style={{ paddingInline: 16, fontSize: 12 }}
+                                style={{ paddingInline: 14, fontSize: 11.5 }}
                                 onClick={() =>
                                   setExpandedWorkspaces((prev) => ({
                                     ...prev,

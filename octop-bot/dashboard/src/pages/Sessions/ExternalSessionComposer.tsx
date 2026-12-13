@@ -15,6 +15,7 @@ import {
 
 interface Props {
   mode: "new" | "session";
+  compact?: boolean;
   draft: string;
   sending: boolean;
   turnActive: boolean;
@@ -42,6 +43,7 @@ interface Props {
 
 export function ExternalSessionComposer({
   mode,
+  compact = false,
   draft,
   sending,
   turnActive,
@@ -100,7 +102,7 @@ export function ExternalSessionComposer({
   return (
     <div
       style={{
-        padding: "12px 18px",
+        padding: compact ? "10px 12px" : "12px 18px",
         borderTop: "1px solid var(--fn-border-primary)",
         display: "flex",
         flexDirection: "column",
@@ -142,15 +144,14 @@ export function ExternalSessionComposer({
           alignItems: "center",
           justifyContent: "space-between",
           gap: 8,
-          flexWrap: "wrap",
         }}
       >
-        <Space size={6} wrap align="center">
+        <Space size={6} wrap align="center" style={{ flex: 1, minWidth: 0 }}>
           {mode === "new" ? (
             <>
               <Select
                 size="small"
-                style={{ minWidth: 148 }}
+                style={{ minWidth: compact ? 112 : 140 }}
                 aria-label={t("workspaceSessions.createEngineLabel", "智能体")}
                 value={selectedProvider}
                 onChange={(val) =>
@@ -184,7 +185,10 @@ export function ExternalSessionComposer({
                 <Select
                   size="small"
                   allowClear
-                  style={{ minWidth: 150, maxWidth: 230 }}
+                  style={{
+                    minWidth: compact ? 106 : 140,
+                    maxWidth: compact ? 168 : 220,
+                  }}
                   aria-label={t("workspaceSessions.modelDefault", "默认模型")}
                   placeholder={t("workspaceSessions.modelDefault", "默认模型")}
                   value={cleanSelectedModel || undefined}
@@ -203,17 +207,23 @@ export function ExternalSessionComposer({
                 display: "inline-flex",
                 alignItems: "center",
                 gap: 6,
+                minWidth: 0,
               }}
             >
               <ProviderIcon provider={activeProvider} size={13} />
-              <Typography.Text style={{ fontSize: 12, fontWeight: 500 }}>
+              <Typography.Text
+                style={{ fontSize: 12, fontWeight: 500, flexShrink: 0 }}
+              >
                 {resolvedProviderLabel}
               </Typography.Text>
               {modelOptions.length > 0 ? (
                 <Select
                   size="small"
                   allowClear
-                  style={{ minWidth: 148, maxWidth: 230 }}
+                  style={{
+                    minWidth: compact ? 104 : 140,
+                    maxWidth: compact ? 164 : 220,
+                  }}
                   aria-label={t("workspaceSessions.modelDefault", "默认模型")}
                   placeholder={t("workspaceSessions.modelDefault", "默认模型")}
                   value={cleanSelectedModel || undefined}
@@ -236,7 +246,7 @@ export function ExternalSessionComposer({
               size="small"
               allowClear
               prefix={<Gauge size={12} />}
-              style={{ minWidth: 102 }}
+              style={{ minWidth: compact ? 76 : 96 }}
               aria-label={t("workspaceSessions.effortDefault", "默认强度")}
               placeholder={t("workspaceSessions.effortDefault", "默认强度")}
               value={selectedEffort || undefined}
@@ -248,10 +258,13 @@ export function ExternalSessionComposer({
             />
           )}
 
-          {mode === "new" ? (
+          {mode === "new" && (
             <Select
               size="small"
-              style={{ minWidth: 160, maxWidth: 260 }}
+              style={{
+                minWidth: compact ? 120 : 156,
+                maxWidth: compact ? 180 : 240,
+              }}
               aria-label={t("workspaceSessions.createWorkspaceLabel", "工作区")}
               value={selectedWorkspaceId}
               onChange={onWorkspaceChange}
@@ -262,25 +275,6 @@ export function ExternalSessionComposer({
                   : ws.workspace_name,
               }))}
             />
-          ) : (
-            headerWorkspaceName && (
-              <Button
-                size="small"
-                type="text"
-                icon={
-                  headerBranch ? (
-                    <GitBranch size={13} />
-                  ) : (
-                    <FolderOpen size={13} />
-                  )
-                }
-                onClick={() => onOpenWorkspace(headerWorkspaceId)}
-              >
-                {headerBranch
-                  ? `${headerWorkspaceName} · ${headerBranch}`
-                  : headerWorkspaceName}
-              </Button>
-            )
           )}
         </Space>
 
@@ -295,15 +289,47 @@ export function ExternalSessionComposer({
             (!draft.trim() && !(mode === "new" && selectedProvider === "oteam"))
           }
           data-testid="local-session-send-btn"
+          aria-label={t("common.send", "发送")}
+          style={{ flexShrink: 0 }}
           onClick={onSubmit}
         >
           {mode === "new"
             ? draft.trim()
               ? t("workspaceSessions.startSession", "发送并开始")
               : t("workspaceSessions.createEmptySession", "创建会话")
-            : t("common.send", "发送")}
+            : !compact && t("common.send", "发送")}
         </Button>
       </div>
+
+      {mode === "session" && headerWorkspaceName && (
+        <div
+          style={{
+            display: "flex",
+            alignItems: "center",
+            gap: 4,
+            marginTop: -2,
+          }}
+        >
+          <Button
+            size="small"
+            type="text"
+            style={{
+              paddingInline: 4,
+              height: 22,
+              fontSize: 12,
+              color: "var(--fn-text-secondary)",
+            }}
+            icon={
+              headerBranch ? <GitBranch size={12} /> : <FolderOpen size={12} />
+            }
+            onClick={() => onOpenWorkspace(headerWorkspaceId)}
+          >
+            {headerBranch
+              ? `${headerWorkspaceName} · ${headerBranch}`
+              : headerWorkspaceName}
+          </Button>
+        </div>
+      )}
     </div>
   );
 }

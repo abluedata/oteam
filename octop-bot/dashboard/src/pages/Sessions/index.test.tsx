@@ -211,7 +211,10 @@ describe("SessionsPage (Multi-Agent Session Hub)", () => {
     expect(
       await screen.findByText("接口已核对完成，返回结构正常。"),
     ).toBeInTheDocument();
-    // Guard: left rail does not differentiate sessions by provider filter buttons or row icons
+    // Guard: left rail keeps fixed Mira proportion (not flex: 1) and does not differentiate providers
+    const leftRail = screen.getByTestId("sessions-left-rail");
+    expect(leftRail.style.width).toBe("236px");
+    expect(leftRail.style.flex).toContain("0 0 236px");
     expect(
       screen.queryByRole("button", {
         name: /^(Antigravity|Codex|Claude|Oteam)$/,
@@ -227,6 +230,29 @@ describe("SessionsPage (Multi-Agent Session Hub)", () => {
       "Codex",
     );
     expect(screen.queryByRole("button", { name: /批准|驳回|审批/ })).toBeNull();
+  });
+
+  it("supports opening multiple sessions side-by-side in split panes and closing a pane", async () => {
+    renderPage();
+    await screen.findByText("接口已核对完成，返回结构正常。");
+    expect(screen.getAllByTestId("session-pane-header")).toHaveLength(1);
+
+    // Ctrl+Click second session opens it side-by-side in a second split pane
+    const secondRow = screen.getAllByTestId(
+      "local-session-row-antigravity:ag-1",
+    )[0];
+    fireEvent.click(secondRow, { ctrlKey: true });
+
+    await waitFor(() =>
+      expect(screen.getAllByTestId("session-pane-header")).toHaveLength(2),
+    );
+    expect(screen.getAllByTestId("pane-close-btn")).toHaveLength(2);
+
+    // Closing one split pane returns cleanly to single-pane layout
+    fireEvent.click(screen.getAllByTestId("pane-close-btn")[1]);
+    await waitFor(() =>
+      expect(screen.getAllByTestId("session-pane-header")).toHaveLength(1),
+    );
   });
 
   it("supports cancelling active output on an external CLI session", async () => {
