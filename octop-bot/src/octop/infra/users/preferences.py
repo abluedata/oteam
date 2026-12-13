@@ -23,8 +23,8 @@ PREFERENCES_KEY_ONBOARDING_COMPLETED = "onboarding_completed"
 SIDEBAR_NAV_KEYS = frozenset(
     {
         "chat",
+        "sessions",
         "workspaces",
-        "team-tasks",
         "octop-bot",
         "octop-bot-exp",
         "experts",
@@ -47,7 +47,7 @@ SIDEBAR_NAV_KEYS = frozenset(
     }
 )
 # Retired sidebar keys dropped quietly when reading legacy saved layouts.
-_RETIRED_SIDEBAR_NAV_KEYS = frozenset({"octop-bot-myai"})
+_RETIRED_SIDEBAR_NAV_KEYS = frozenset({"octop-bot-myai", "team-tasks"})
 _BUILTIN_SIDEBAR_GROUP_IDS = frozenset({"settings", "control", "admin"})
 _CUSTOM_SIDEBAR_GROUP_ID = re.compile(r"^c_[a-z0-9]{8,32}$")
 _MAX_SIDEBAR_GROUPS = 24

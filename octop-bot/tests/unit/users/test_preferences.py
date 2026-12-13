@@ -115,6 +115,7 @@ def test_sidebar_nav_roundtrip_preserves_other_keys() -> None:
         ],
         "items": [
             {"key": "chat"},
+            {"key": "sessions", "group": "c_aabbccdd11223344"},
             {"key": "personalization", "group": "settings"},
             {"key": "tasks", "hidden": True, "group": "settings"},
         ],
@@ -124,6 +125,7 @@ def test_sidebar_nav_roundtrip_preserves_other_keys() -> None:
     assert saved is not None
     assert saved["groups"][0] == {"id": "settings", "name": "配置"}
     assert saved["groups"][1]["id"] == "c_aabbccdd11223344"
+    assert saved["items"][1] == {"key": "sessions", "group": "c_aabbccdd11223344"}
     hidden = next(item for item in saved["items"] if item["key"] == "tasks")
     assert hidden == {"key": "tasks", "hidden": True}
     assert '"foo": 1' in merged or '"foo":1' in merged
@@ -133,6 +135,9 @@ def test_sidebar_nav_rejects_unknown_item_and_dangling_group() -> None:
     with pytest.raises(OctopError) as ei:
         validate_sidebar_nav({"groups": [], "items": [{"key": "not-a-nav"}]})
     assert ei.value.code is ErrorCode.SLASH_BAD_ARGS
+    with pytest.raises(OctopError) as retired:
+        validate_sidebar_nav({"groups": [], "items": [{"key": "team-tasks"}]})
+    assert retired.value.code is ErrorCode.SLASH_BAD_ARGS
     with pytest.raises(OctopError):
         validate_sidebar_nav({"groups": [], "items": [{"key": "chat", "group": "settings"}]})
     with pytest.raises(OctopError):
@@ -147,15 +152,16 @@ def test_sidebar_nav_clear_and_invalid_payload() -> None:
     assert get_sidebar_nav_from_json("{}") is None
 
 
-def test_sidebar_nav_silently_strips_retired_myai_key_on_read() -> None:
+def test_sidebar_nav_silently_strips_retired_keys_on_read() -> None:
     raw = (
         '{"sidebar_nav": {"groups": [], "items": ['
-        '{"key": "chat"}, {"key": "octop-bot-myai"}, {"key": "octop-bot"}'
+        '{"key": "chat"}, {"key": "octop-bot-myai"}, {"key": "team-tasks"}, '
+        '{"key": "sessions"}, {"key": "octop-bot"}'
         "]}}"
     )
     saved = get_sidebar_nav_from_json(raw)
     assert saved is not None
-    assert [item["key"] for item in saved["items"]] == ["chat", "octop-bot"]
+    assert [item["key"] for item in saved["items"]] == ["chat", "sessions", "octop-bot"]
 
 
 def test_clear_preferred_model_keeps_reasoning_defaults() -> None:

@@ -1,0 +1,59 @@
+"""Authenticated conversation links for controlled organization goals."""
+
+from __future__ import annotations
+
+import asyncio
+
+from fastapi import APIRouter
+from pydantic import BaseModel, ConfigDict
+
+from octop.infra.organization.message_links import (
+    LinkedTaskMessage,
+    LinkedTaskMessageList,
+    MessageLinks,
+    MessageSourceKind,
+)
+
+from .organization import Owner, Runs
+
+router = APIRouter()
+
+
+class LinkGoalMessageRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    group_id: str
+    source_kind: MessageSourceKind
+    source_id: str
+    agent_id: str | None = None
+
+
+@router.post(
+    "/message-links",
+    summary="Link a controlled goal to its source conversation",
+    response_model=LinkedTaskMessage,
+)
+async def link_goal_message(
+    body: LinkGoalMessageRequest, user: Owner, runs: Runs
+) -> LinkedTaskMessage:
+    return await asyncio.to_thread(
+        MessageLinks(runs).link,
+        user.id,
+        body.group_id,
+        body.source_kind,
+        body.source_id,
+        body.agent_id,
+    )
+
+
+@router.get(
+    "/message-links",
+    summary="List published task messages and their current approval state",
+    response_model=LinkedTaskMessageList,
+)
+async def list_goal_messages(
+    source_kind: MessageSourceKind, source_id: str, user: Owner, runs: Runs
+) -> LinkedTaskMessageList:
+    return await asyncio.to_thread(
+        MessageLinks(runs).list_for_source, user.id, source_kind, source_id
+    )
