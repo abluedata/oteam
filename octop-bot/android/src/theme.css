@@ -1,0 +1,96 @@
+/* Oteam Mobile — Orbit Synergy Indigo Theme */
+:root,
+html[data-theme="light"] {
+  --ot-brand: #4f46e5;
+  --ot-brand-hover: #4338ca;
+  --ot-brand-strong: #3730a3;
+  --ot-brand-soft: #eef2ff;
+  --ot-brand-pill: #e6e9ff;
+  --ot-brand-edge: #c7d2fe;
+  --ot-brand-gradient: linear-gradient(
+    135deg,
+    #0ea5e9 0%,
+    #2563eb 38%,
+    #4f46e5 72%,
+    #7c3aed 100%
+  );
+  --ot-active-gradient: linear-gradient(145deg, #4562f5, #4f46e5 65%, #6642ee);
+
+  --ot-bg: #ffffff;
+  --ot-surface: #ffffff;
+  --ot-wash: #f5f6fa;
+  --ot-card: #f8f9fc;
+  --ot-hover: rgba(79, 70, 229, 0.06);
+  --ot-ink: #0f172a;
+  --ot-text: #414b63;
+  --ot-muted: #64748b;
+  --ot-faint: #94a3b8;
+  --ot-line: #e9ecf3;
+  --ot-edge: #dce1ec;
+
+  --ot-online: #10b981;
+  --ot-warning: #f59e0b;
+  --ot-danger: #ef4444;
+  --ot-danger-soft: #fef2f2;
+
+  --safe-area-top: env(safe-area-inset-top, 0px);
+  --safe-area-bottom: env(safe-area-inset-bottom, 0px);
+  --safe-area-left: env(safe-area-inset-left, 0px);
+  --safe-area-right: env(safe-area-inset-right, 0px);
+}
+
+html[data-theme="dark"] {
+  --ot-brand: #6366f1;
+  --ot-brand-hover: #818cf8;
+  --ot-brand-strong: #a5b4fc;
+  --ot-brand-soft: #272b52;
+  --ot-brand-pill: #2f3363;
+  --ot-brand-edge: #43488a;
+
+  --ot-bg: #121420;
+  --ot-surface: #171926;
+  --ot-wash: #1e2132;
+  --ot-card: #1b1e2e;
+  --ot-hover: rgba(129, 140, 248, 0.12);
+  --ot-ink: #f4f5ff;
+  --ot-text: #d2d7ed;
+  --ot-muted: #9aa3be;
+  --ot-faint: #6f7894;
+  --ot-line: rgba(255, 255, 255, 0.09);
+  --ot-edge: rgba(255, 255, 255, 0.14);
+
+  --ot-danger-soft: rgba(239, 68, 68, 0.14);
+}
+
+* {
+  box-sizing: border-box;
+  -webkit-tap-highlight-color: transparent;
+}
+
+html,
+body,
+#root {
+  margin: 0;
+  padding: 0;
+  width: 100%;
+  height: 100%;
+  height: 100dvh;
+  overflow: hidden;
+  background: var(--ot-bg);
+  color: var(--ot-ink);
+  font-family:
+    -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC",
+    "Microsoft YaHei", sans-serif;
+  -webkit-font-smoothing: antialiased;
+}
+
+button,
+input,
+textarea {
+  font: inherit;
+  color: inherit;
+}
+
+button {
+  touch-action: manipulation;
+}

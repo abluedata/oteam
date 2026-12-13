@@ -1,0 +1,31 @@
+# Oteam Android App (`v1.0`)
+
+基于 **Capacitor 7 + React 18 + Vite + TypeScript** 的 Oteam 手机协同 Android 客户端，已与 `1.0` 桌面端四层架构完全对齐：
+
+- **消息**：协调层，同步个人助手小 O、协作群聊与带审批态的发布任务消息；支持快捷发布受控任务。
+- **会话**：执行层，按「最近」和「工作区（含 Git worktree）」汇总 Codex、Claude Code、Antigravity 与 Oteam 本地会话，对话内标注每轮模型与思考强度，支持原地续聊、中断输出、新建会话与跳转对应工作区（严格零审批态）。
+- **工作区**：资源层，直接浏览电脑已登记工作区的目录文件、代码预览、Git 变更列表与逐行差异，并可一键跳回该工作区会话。
+- **看板**：审批与管理层，集中处理待审批受控任务、原型决策与叫停；任务详情内嵌**代码仓按仓授权与写入清单**，支持手机审批被拦截的只读仓写入申请以及按单仓撤回写权限并查看已写清单回执。
+- **更多**：收纳发布任务、电脑空间切换、深浅色主题、配对码与本机设备状态。
+
+## 本地开发与浏览器预览
+
+```bash
+cd octop-bot/android
+npm install
+npm run dev
+```
+
+打开浏览器切换手机视口即可直接预览（登录页提供「进入本地界面预览」按钮，无需连后端即可体验四层导航、会话、工作区差异以及多仓审批与撤权回执）。
+
+## 同步原生工程与打包 APK
+
+本地需安装 **JDK 17+** 与 **Android SDK**：
+
+```bash
+cd octop-bot/android
+npm run cap:sync
+cd android && .\gradlew.bat assembleDebug
+```
+
+编译后的测试安装包输出至 `octop-bot/android/android/app/build/outputs/apk/debug/app-debug.apk`。
