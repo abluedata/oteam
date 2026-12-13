@@ -15,6 +15,7 @@ from acp.client.connection import ClientSideConnection
 from acp.schema import DeniedOutcome, RequestPermissionResponse
 
 from octop.infra.agents.settings.antigravity_launch import apply_antigravity_launch_env
+from octop.infra.agents.settings.execution_engine_catalog import extract_session_catalog
 from octop.infra.bot_groups.ai_team_domain.external_stage_policy import apply_stage_session_options
 from octop.infra.errors import ErrorCode, OctopError
 from octop.infra.workspaces.local_sessions_history import ExternalSession, timestamp
@@ -131,9 +132,19 @@ async def antigravity_history(
 
     try:
         async with asyncio.timeout(8), connection(SessionClient(collect), cwd) as conn:
-            await conn.load_session(cwd=cwd, session_id=session_id)
+            loaded = await conn.load_session(cwd=cwd, session_id=session_id)
     except Exception as exc:
         raise OctopError.localized(ErrorCode.EXTERNAL_AGENT_UNAVAILABLE) from exc
+    catalog = extract_session_catalog(loaded) if loaded is not None else {}
+    loaded_model = str(catalog.get("default_model") or "")
+    loaded_effort = str(catalog.get("default_thought_level") or "")
+    if loaded_model or loaded_effort:
+        for msg in messages:
+            if msg.role == "assistant":
+                if loaded_model and not msg.model:
+                    msg.model = loaded_model
+                if loaded_effort and not msg.effort:
+                    msg.effort = loaded_effort
     if len(_history) >= 128:
         _history.pop(next(iter(_history)))
     _history[key] = messages

@@ -41,6 +41,7 @@ class LocalSessionSummary(BaseModel):
     title: str
     preview: str = ""
     model: str = ""
+    effort: str = ""
     status: LocalSessionStatus = "idle"
     is_turn_active: bool = False
     live_draft_preview: str = ""
@@ -77,6 +78,7 @@ class LocalSessionMessage(BaseModel):
     thinking: str = ""
     tool_summary: str = ""
     model: str = ""
+    effort: str = ""
     created_at: int | None = None
 
 

@@ -80,6 +80,7 @@ const sampleOverview: LocalSessionsOverview = {
       title: "重构工作区会话汇总接口",
       preview: "已完成后端接口联调",
       model: "gpt-6.2-astra",
+      effort: "high",
       status: "running",
       is_turn_active: true,
       live_draft_preview: "正在输出测试结果",
@@ -193,6 +194,7 @@ describe("SessionsPage (Multi-Agent Session Hub)", () => {
           thinking: "",
           tool_summary: "调用了 2 次工具",
           model: "gpt-6.2-astra",
+          effort: "high",
           created_at: 1765580010,
         },
       ],
@@ -209,6 +211,21 @@ describe("SessionsPage (Multi-Agent Session Hub)", () => {
     expect(
       await screen.findByText("接口已核对完成，返回结构正常。"),
     ).toBeInTheDocument();
+    // Guard: left rail does not differentiate sessions by provider filter buttons or row icons
+    expect(
+      screen.queryByRole("button", {
+        name: /^(Antigravity|Codex|Claude|Oteam)$/,
+      }),
+    ).toBeNull();
+    const row = screen.getAllByTestId("local-session-row-codex:cx-1")[0];
+    expect(row.querySelector("svg")).toBeNull();
+    // Guard: agent / model / effort identity is shown inside the conversation (reply header + composer)
+    expect(
+      screen.getAllByTestId("assistant-turn-identity")[0],
+    ).toHaveTextContent("Codex · gpt-6.2-astra · high");
+    expect(screen.getByTestId("composer-provider-identity")).toHaveTextContent(
+      "Codex",
+    );
     expect(screen.queryByRole("button", { name: /批准|驳回|审批/ })).toBeNull();
   });
 

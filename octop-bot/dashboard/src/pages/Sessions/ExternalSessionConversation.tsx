@@ -13,8 +13,8 @@ import {
 import { apiErrorMessage } from "../../utils/apiError";
 import { message } from "../../utils/antdMessage";
 import {
+  cleanModelName,
   LOCAL_SESSION_STATUS_COLOR,
-  ProviderTag,
 } from "./SessionProviderBadge";
 import { ExternalSessionComposer } from "./ExternalSessionComposer";
 import { ExternalSessionMessages } from "./ExternalSessionMessages";
@@ -114,14 +114,15 @@ export function ExternalSessionConversation({
 
   useEffect(() => {
     setSelectedModel(
-      (mode === "session" ? session?.model : "") ||
-        activeEngineInfo?.default_model ||
+      cleanModelName(mode === "session" ? session?.model : "") ||
+        cleanModelName(activeEngineInfo?.default_model) ||
         "",
     );
-    setSelectedEffort("");
+    setSelectedEffort((mode === "session" ? session?.effort : "") || "");
   }, [
     activeEngineInfo?.default_model,
     mode,
+    session?.effort,
     session?.model,
     session?.session_key,
   ]);
@@ -157,6 +158,11 @@ export function ExternalSessionConversation({
       setTurnActive(Boolean(detail.session.is_turn_active));
       if (detail.session.live_draft_preview) {
         setLiveDelta((prev) => prev || detail.session.live_draft_preview);
+      }
+      const nextModel = cleanModelName(detail.session.model);
+      if (nextModel) setSelectedModel((prev) => prev || nextModel);
+      if (detail.session.effort) {
+        setSelectedEffort((prev) => prev || detail.session.effort || "");
       }
       onSessionUpdated(detail.session);
     } catch (err) {
@@ -394,11 +400,7 @@ export function ExternalSessionConversation({
                 : session?.title ||
                   t("workspaceSessions.untitledSession", "未命名会话")}
             </Typography.Text>
-            <ProviderTag
-              provider={activeProvider}
-              label={session?.provider_label || activeEngineInfo?.label}
-            />
-            {mode === "session" && session && (
+            {mode === "session" && session && session.status === "running" && (
               <Tag color={LOCAL_SESSION_STATUS_COLOR[session.status]}>
                 {statusText(session.status)}
               </Tag>
@@ -487,6 +489,12 @@ export function ExternalSessionConversation({
           />
         ) : (
           <ExternalSessionMessages
+            provider={activeProvider}
+            providerLabel={session?.provider_label || activeEngineInfo?.label}
+            sessionModel={session?.model}
+            sessionEffort={session?.effort}
+            activeModel={selectedModel}
+            activeEffort={selectedEffort}
             messages={messages}
             turnActive={turnActive}
             liveDelta={liveDelta}
@@ -504,6 +512,8 @@ export function ExternalSessionConversation({
         canCreate={canCreateSelected}
         engines={engines}
         workspaces={workspaces}
+        activeProvider={activeProvider}
+        activeProviderLabel={session?.provider_label || activeEngineInfo?.label}
         activeEngineInfo={activeEngineInfo}
         selectedProvider={selectedProvider}
         selectedWorkspaceId={selectedWorkspaceId}

@@ -1,4 +1,3 @@
-import { Tag } from "antd";
 import { Bot, Cpu, Sparkles, TerminalSquare } from "lucide-react";
 import type {
   LocalSessionProvider,
@@ -11,15 +10,54 @@ export const LOCAL_SESSION_STATUS_COLOR: Record<LocalSessionStatus, string> = {
   stopped: "default",
 };
 
-const PROVIDER_META: Record<
-  LocalSessionProvider,
-  { label: string; color: string }
-> = {
-  antigravity: { label: "Antigravity", color: "blue" },
-  codex: { label: "Codex", color: "purple" },
-  claude_code: { label: "Claude Code", color: "orange" },
-  oteam: { label: "Oteam", color: "cyan" },
+const PROVIDER_LABELS: Record<LocalSessionProvider, string> = {
+  antigravity: "Antigravity",
+  codex: "Codex",
+  claude_code: "Claude Code",
+  oteam: "Oteam",
 };
+
+const GENERIC_MODEL_PLACEHOLDERS = new Set([
+  "openai",
+  "anthropic",
+  "google",
+  "oteam",
+]);
+
+export function providerDisplayLabel(
+  provider: LocalSessionProvider,
+  explicit?: string | null,
+): string {
+  return (explicit || "").trim() || PROVIDER_LABELS[provider] || "Oteam";
+}
+
+export function cleanModelName(model?: string | null): string {
+  const trimmed = (model || "").trim();
+  if (!trimmed || GENERIC_MODEL_PLACEHOLDERS.has(trimmed.toLowerCase())) {
+    return "";
+  }
+  return trimmed;
+}
+
+export function formatTurnIdentity(
+  provider: LocalSessionProvider,
+  providerLabel?: string | null,
+  model?: string | null,
+  effort?: string | null,
+): string {
+  const parts: string[] = [];
+  const label = providerDisplayLabel(provider, providerLabel);
+  const cleanModel = cleanModelName(model);
+  const cleanEffort = (effort || "").trim();
+  parts.push(label);
+  if (cleanModel && cleanModel.toLowerCase() !== label.toLowerCase()) {
+    parts.push(cleanModel);
+  }
+  if (cleanEffort) {
+    parts.push(cleanEffort);
+  }
+  return parts.join(" · ");
+}
 
 export function ProviderIcon({
   provider,
@@ -32,30 +70,6 @@ export function ProviderIcon({
   if (provider === "codex") return <TerminalSquare size={size} />;
   if (provider === "claude_code") return <Cpu size={size} />;
   return <Bot size={size} />;
-}
-
-export function ProviderTag({
-  provider,
-  label,
-}: {
-  provider: LocalSessionProvider;
-  label?: string;
-}) {
-  const meta = PROVIDER_META[provider] ?? PROVIDER_META.oteam;
-  return (
-    <Tag
-      color={meta.color}
-      style={{
-        display: "inline-flex",
-        alignItems: "center",
-        gap: 4,
-        marginInlineEnd: 0,
-      }}
-    >
-      <ProviderIcon provider={provider} size={11} />
-      <span>{label || meta.label}</span>
-    </Tag>
-  );
 }
 
 export function formatRelativeAge(updatedAt: number | null): string {

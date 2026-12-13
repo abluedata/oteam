@@ -34,6 +34,7 @@ export interface LocalSessionSummary {
   title: string;
   preview: string;
   model: string;
+  effort?: string;
   status: LocalSessionStatus;
   is_turn_active: boolean;
   live_draft_preview: string;
@@ -70,6 +71,7 @@ export interface LocalSessionMessage {
   thinking: string;
   tool_summary: string;
   model: string;
+  effort?: string;
   created_at: number | null;
 }
 

@@ -1,11 +1,17 @@
+import { useMemo } from "react";
 import { useTranslation } from "react-i18next";
-import { Button, Input, Select, Space } from "antd";
-import { FolderOpen, GitBranch, Send } from "lucide-react";
+import { Button, Input, Select, Space, Typography } from "antd";
+import { FolderOpen, Gauge, GitBranch, Send } from "lucide-react";
 import type {
   LocalSessionEngineInfo,
   LocalSessionProvider,
   LocalSessionWorkspaceGroup,
 } from "../../api/modules/localSessions";
+import {
+  cleanModelName,
+  providerDisplayLabel,
+  ProviderIcon,
+} from "./SessionProviderBadge";
 
 interface Props {
   mode: "new" | "session";
@@ -15,6 +21,8 @@ interface Props {
   canCreate: boolean;
   engines: LocalSessionEngineInfo[];
   workspaces: LocalSessionWorkspaceGroup[];
+  activeProvider: LocalSessionProvider;
+  activeProviderLabel?: string;
   activeEngineInfo: LocalSessionEngineInfo | null;
   selectedProvider: LocalSessionProvider;
   selectedWorkspaceId: string;
@@ -40,6 +48,8 @@ export function ExternalSessionComposer({
   canCreate,
   engines,
   workspaces,
+  activeProvider,
+  activeProviderLabel,
   activeEngineInfo,
   selectedProvider,
   selectedWorkspaceId,
@@ -57,6 +67,35 @@ export function ExternalSessionComposer({
   onSubmit,
 }: Props) {
   const { t } = useTranslation();
+
+  const resolvedProviderLabel = providerDisplayLabel(
+    activeProvider,
+    activeProviderLabel || activeEngineInfo?.label,
+  );
+
+  const modelOptions = useMemo(() => {
+    const items: string[] = [];
+    for (const raw of activeEngineInfo?.models ?? []) {
+      const clean = cleanModelName(raw);
+      if (clean && !items.includes(clean)) items.push(clean);
+    }
+    const current = cleanModelName(selectedModel);
+    if (current && !items.includes(current)) {
+      items.unshift(current);
+    }
+    return items;
+  }, [activeEngineInfo?.models, selectedModel]);
+
+  const effortOptions = useMemo(() => {
+    const items = [...(activeEngineInfo?.efforts ?? [])];
+    const current = selectedEffort.trim();
+    if (current && !items.includes(current)) {
+      items.unshift(current);
+    }
+    return items;
+  }, [activeEngineInfo?.efforts, selectedEffort]);
+
+  const cleanSelectedModel = cleanModelName(selectedModel);
 
   return (
     <div
@@ -106,12 +145,12 @@ export function ExternalSessionComposer({
           flexWrap: "wrap",
         }}
       >
-        <Space size={6} wrap>
-          {mode === "new" && (
+        <Space size={6} wrap align="center">
+          {mode === "new" ? (
             <>
               <Select
                 size="small"
-                style={{ minWidth: 136 }}
+                style={{ minWidth: 148 }}
                 aria-label={t("workspaceSessions.createEngineLabel", "智能体")}
                 value={selectedProvider}
                 onChange={(val) =>
@@ -120,80 +159,128 @@ export function ExternalSessionComposer({
                 options={engines.map((eng) => ({
                   value: eng.provider,
                   disabled: !eng.available || !eng.can_create,
-                  label: eng.available
-                    ? eng.label
-                    : `${eng.label}（${t(
-                        "workspaceSessions.engineUnavailable",
-                        "未检测到",
-                      )}）`,
+                  label: (
+                    <span
+                      style={{
+                        display: "inline-flex",
+                        alignItems: "center",
+                        gap: 6,
+                      }}
+                    >
+                      <ProviderIcon provider={eng.provider} size={13} />
+                      <span>
+                        {eng.available
+                          ? eng.label
+                          : `${eng.label}（${t(
+                              "workspaceSessions.engineUnavailable",
+                              "未检测到",
+                            )}）`}
+                      </span>
+                    </span>
+                  ),
                 }))}
               />
-              <Select
-                size="small"
-                style={{ minWidth: 160, maxWidth: 260 }}
-                aria-label={t(
-                  "workspaceSessions.createWorkspaceLabel",
-                  "工作区",
-                )}
-                value={selectedWorkspaceId}
-                onChange={onWorkspaceChange}
-                options={workspaces.map((ws) => ({
-                  value: ws.workspace_id,
-                  label: ws.branch
-                    ? `${ws.workspace_name} · ${ws.branch}`
-                    : ws.workspace_name,
-                }))}
-              />
+              {modelOptions.length > 0 && (
+                <Select
+                  size="small"
+                  allowClear
+                  style={{ minWidth: 150, maxWidth: 230 }}
+                  aria-label={t("workspaceSessions.modelDefault", "默认模型")}
+                  placeholder={t("workspaceSessions.modelDefault", "默认模型")}
+                  value={cleanSelectedModel || undefined}
+                  onChange={(val) => onModelChange(val ?? "")}
+                  options={modelOptions.map((m) => ({
+                    value: m,
+                    label: m,
+                  }))}
+                />
+              )}
             </>
+          ) : (
+            <span
+              data-testid="composer-provider-identity"
+              style={{
+                display: "inline-flex",
+                alignItems: "center",
+                gap: 6,
+              }}
+            >
+              <ProviderIcon provider={activeProvider} size={13} />
+              <Typography.Text style={{ fontSize: 12, fontWeight: 500 }}>
+                {resolvedProviderLabel}
+              </Typography.Text>
+              {modelOptions.length > 0 ? (
+                <Select
+                  size="small"
+                  allowClear
+                  style={{ minWidth: 148, maxWidth: 230 }}
+                  aria-label={t("workspaceSessions.modelDefault", "默认模型")}
+                  placeholder={t("workspaceSessions.modelDefault", "默认模型")}
+                  value={cleanSelectedModel || undefined}
+                  onChange={(val) => onModelChange(val ?? "")}
+                  options={modelOptions.map((m) => ({
+                    value: m,
+                    label: m,
+                  }))}
+                />
+              ) : cleanSelectedModel ? (
+                <Typography.Text type="secondary" style={{ fontSize: 12 }}>
+                  · {cleanSelectedModel}
+                </Typography.Text>
+              ) : null}
+            </span>
           )}
 
-          {activeEngineInfo && activeEngineInfo.models.length > 0 && (
+          {effortOptions.length > 0 && (
             <Select
               size="small"
               allowClear
-              style={{ minWidth: 140, maxWidth: 220 }}
-              placeholder={t("workspaceSessions.modelDefault", "默认模型")}
-              value={selectedModel || undefined}
-              onChange={(val) => onModelChange(val ?? "")}
-              options={activeEngineInfo.models.map((m) => ({
-                value: m,
-                label: m,
-              }))}
-            />
-          )}
-
-          {activeEngineInfo && activeEngineInfo.efforts.length > 0 && (
-            <Select
-              size="small"
-              allowClear
-              style={{ minWidth: 92 }}
+              prefix={<Gauge size={12} />}
+              style={{ minWidth: 102 }}
+              aria-label={t("workspaceSessions.effortDefault", "默认强度")}
               placeholder={t("workspaceSessions.effortDefault", "默认强度")}
               value={selectedEffort || undefined}
               onChange={(val) => onEffortChange(val ?? "")}
-              options={activeEngineInfo.efforts.map((ef) => ({
+              options={effortOptions.map((ef) => ({
                 value: ef,
                 label: ef,
               }))}
             />
           )}
 
-          {mode === "session" && headerWorkspaceName && (
-            <Button
+          {mode === "new" ? (
+            <Select
               size="small"
-              type="text"
-              icon={
-                headerBranch ? (
-                  <GitBranch size={13} />
-                ) : (
-                  <FolderOpen size={13} />
-                )
-              }
-              onClick={() => onOpenWorkspace(headerWorkspaceId)}
-            >
-              {headerBranch
-                ? `${headerWorkspaceName} · ${headerBranch}`
-                : headerWorkspaceName}
-            </Button>
+              style={{ minWidth: 160, maxWidth: 260 }}
+              aria-label={t("workspaceSessions.createWorkspaceLabel", "工作区")}
+              value={selectedWorkspaceId}
+              onChange={onWorkspaceChange}
+              options={workspaces.map((ws) => ({
+                value: ws.workspace_id,
+                label: ws.branch
+                  ? `${ws.workspace_name} · ${ws.branch}`
+                  : ws.workspace_name,
+              }))}
+            />
+          ) : (
+            headerWorkspaceName && (
+              <Button
+                size="small"
+                type="text"
+                icon={
+                  headerBranch ? (
+                    <GitBranch size={13} />
+                  ) : (
+                    <FolderOpen size={13} />
+                  )
+                }
+                onClick={() => onOpenWorkspace(headerWorkspaceId)}
+              >
+                {headerBranch
+                  ? `${headerWorkspaceName} · ${headerBranch}`
+                  : headerWorkspaceName}
+              </Button>
+            )
           )}
         </Space>
 

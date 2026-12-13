@@ -192,7 +192,7 @@ def test_claude_history_and_allowed_root(hub, tmp_path):
                     {"type": "tool_use", "name": "Read"},
                     {"type": "text", "text": "Description"},
                 ],
-                {},
+                {"effort": "high"},
             ),
         ]
     ]
@@ -201,6 +201,7 @@ def test_claude_history_and_allowed_root(hub, tmp_path):
     params = {"session_key": "claude_code:cc"}
     data = hub.client.get(f"{PATH}/detail", params=params).json()
     assert data["session"]["title"] == "Describe the project"
+    assert data["session"]["effort"] == "high"
     assert len(data["messages"]) == 2
     assert data["messages"][1] == {
         "message_id": "4",
@@ -209,6 +210,7 @@ def test_claude_history_and_allowed_root(hub, tmp_path):
         "thinking": "Inspect",
         "tool_summary": "Read",
         "model": "sonnet",
+        "effort": "high",
         "created_at": 1735689600,
     }
     outside = tmp_path / "other"
@@ -630,3 +632,33 @@ async def test_acp_creates_configures_streams_and_cancels(tmp_path, monkeypatch)
     identify.assert_called_once_with("acp-one")
     emit.assert_called_once_with("delta", "reply")
     conn.cancel.assert_awaited_once_with(session_id="acp-one")
+
+
+def test_codex_turn_context_effort_and_observed_models(hub, tmp_path):
+    project = tmp_path / "proj"
+    register(hub, project, "Proj")
+    codex_log(
+        tmp_path,
+        "eff",
+        project,
+        [
+            {"type": "turn_context", "payload": {"model": "gpt-6.2-astra", "effort": "high"}},
+            codex_message("user", "Check effort"),
+            codex_message("assistant", "Done with high"),
+            {"type": "turn_context", "payload": {"model": "gpt-6.2-sol", "effort": "medium"}},
+            codex_message("user", "Follow up"),
+            codex_message("assistant", "Done with medium"),
+        ],
+    )
+    overview = hub.client.get(PATH).json()
+    summary = overview["recent"][0]
+    assert summary["model"] == "gpt-6.2-sol"
+    assert summary["effort"] == "medium"
+    codex_engine = next(e for e in overview["engines"] if e["provider"] == "codex")
+    assert "gpt-6.2-sol" in codex_engine["models"]
+
+    detail = hub.client.get(f"{PATH}/detail", params={"session_key": "codex:eff"}).json()
+    assistant_meta = [
+        (m["model"], m["effort"]) for m in detail["messages"] if m["role"] == "assistant"
+    ]
+    assert assistant_meta == [("gpt-6.2-astra", "high"), ("gpt-6.2-sol", "medium")]

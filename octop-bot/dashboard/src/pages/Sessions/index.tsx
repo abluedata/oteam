@@ -3,10 +3,7 @@ import { useNavigate, useParams, useSearchParams } from "react-router-dom";
 import { useTranslation } from "react-i18next";
 import { Alert, Button, Empty, Space } from "antd";
 import { FolderOpen, Plus } from "lucide-react";
-import {
-  type LocalSessionProvider,
-  type LocalSessionSummary,
-} from "../../api/modules/localSessions";
+import type { LocalSessionSummary } from "../../api/modules/localSessions";
 import {
   workspaceSessionsApi,
   type WorkspaceAgentSession,
@@ -47,9 +44,6 @@ export default function SessionsPage() {
   const narrow = useIsMobile();
 
   const [statusFilter, setStatusFilter] = useState<"all" | "running">("all");
-  const [providerFilter, setProviderFilter] = useState<
-    "all" | LocalSessionProvider
-  >("all");
   const [query, setQuery] = useState("");
   const [selectedSessionKey, setSelectedSessionKey] = useState<string | null>(
     routeSessionKey ? decodeURIComponent(routeSessionKey) : null,
@@ -347,7 +341,10 @@ export default function SessionsPage() {
             borderInlineEnd: narrow
               ? undefined
               : "1px solid var(--fn-border-primary)",
-            padding: 12,
+            padding: narrow
+              ? 12
+              : "calc(12px + var(--octop-caption-top, 0px)) 12px 12px",
+            boxSizing: "border-box",
             display: "flex",
             flexDirection: "column",
             gap: 10,
@@ -358,13 +355,11 @@ export default function SessionsPage() {
             loading={loading}
             query={query}
             statusFilter={statusFilter}
-            providerFilter={providerFilter}
             selectedSessionKey={
               inNewMode ? null : resolvedSession?.session_key ?? null
             }
             onQueryChange={setQuery}
             onStatusFilterChange={setStatusFilter}
-            onProviderFilterChange={setProviderFilter}
             onRefresh={() => void load()}
             onSelectSession={handleSelectSession}
             onCreateSession={handleOpenNewSession}
@@ -380,6 +375,8 @@ export default function SessionsPage() {
             display: "flex",
             flexDirection: "column",
             height: "100%",
+            paddingTop: narrow ? 0 : "var(--octop-caption-top, 0px)",
+            boxSizing: "border-box",
           }}
         >
           {error ? (
@@ -453,13 +450,16 @@ export default function SessionsPage() {
               />
               <div
                 data-testid="session-live-stream-host"
-                style={{
-                  flex: 1,
-                  minHeight: 0,
-                  display: "flex",
-                  flexDirection: "column",
-                  overflow: "hidden",
-                }}
+                style={
+                  {
+                    flex: 1,
+                    minHeight: 0,
+                    display: "flex",
+                    flexDirection: "column",
+                    overflow: "hidden",
+                    "--octop-caption-top": "0px",
+                  } as React.CSSProperties
+                }
               >
                 <ChatRouteContext.Provider value={sessionChatHost}>
                   <ChatPage

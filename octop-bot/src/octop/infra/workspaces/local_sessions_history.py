@@ -34,6 +34,7 @@ class ExternalSession:
     title: str = ""
     preview: str = ""
     model: str = ""
+    effort: str = ""
     branch: str | None = None
     updated_at: int | None = None
     file: Path | None = None
@@ -63,7 +64,7 @@ def _user_content(text: str) -> str:
 
 
 def _message(
-    role: object, blocks: object, entry: dict[str, Any], seq: int, model: str
+    role: object, blocks: object, entry: dict[str, Any], seq: int, model: str, effort: str = ""
 ) -> LocalSessionMessage | None:
     if role not in ("user", "assistant"):
         return None
@@ -95,6 +96,7 @@ def _message(
         thinking="\n".join(thoughts),
         tool_summary=", ".join(tools),
         model=model,
+        effort=effort,
         created_at=timestamp(entry.get("timestamp")),
     )
 
@@ -124,8 +126,12 @@ def _read(
                     if isinstance(git, dict) and isinstance(git.get("branch"), str):
                         meta.branch = git["branch"]
                     meta.model = str(data.get("model") or data.get("model_provider") or "")
-                if kind == "turn_context" and data.get("model"):
-                    meta.model = str(data["model"])
+                if kind == "turn_context":
+                    if data.get("model"):
+                        meta.model = str(data["model"])
+                    turn_effort = data.get("effort") or data.get("reasoning_effort")
+                    if isinstance(turn_effort, str) and turn_effort.strip():
+                        meta.effort = turn_effort.strip()
                 if kind != "response_item" or data.get("type") != "message":
                     continue
                 role = data.get("role")
@@ -144,8 +150,11 @@ def _read(
                 if isinstance(entry.get("gitBranch"), str) and entry["gitBranch"]:
                     meta.branch = entry["gitBranch"]
                 meta.model = str(data.get("model") or meta.model)
+                entry_effort = entry.get("effort")
+                if isinstance(entry_effort, str) and entry_effort.strip():
+                    meta.effort = entry_effort.strip()
                 role = kind
-            message = _message(role, data.get("content"), entry, index, meta.model)
+            message = _message(role, data.get("content"), entry, index, meta.model, meta.effort)
             if message is None:
                 continue
             if message.role == "user" and not meta.title:

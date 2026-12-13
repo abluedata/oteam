@@ -20,12 +20,11 @@ import {
   RefreshCw,
 } from "lucide-react";
 import type {
-  LocalSessionProvider,
   LocalSessionSummary,
   LocalSessionWorkspaceGroup,
   LocalSessionsOverview,
 } from "../../api/modules/localSessions";
-import { formatRelativeAge, ProviderIcon } from "./SessionProviderBadge";
+import { formatRelativeAge } from "./SessionProviderBadge";
 
 const DEFAULT_VISIBLE_RECENT = 5;
 const DEFAULT_VISIBLE_PER_WORKSPACE = 5;
@@ -35,24 +34,15 @@ interface Props {
   loading: boolean;
   query: string;
   statusFilter: "all" | "running";
-  providerFilter: "all" | LocalSessionProvider;
   selectedSessionKey: string | null;
   onQueryChange: (next: string) => void;
   onStatusFilterChange: (next: "all" | "running") => void;
-  onProviderFilterChange: (next: "all" | LocalSessionProvider) => void;
   onRefresh: () => void;
   onSelectSession: (session: LocalSessionSummary) => void;
   onCreateSession: (workspaceId?: string | null) => void;
 }
 
-function matchesSession(
-  item: LocalSessionSummary,
-  query: string,
-  providerFilter: "all" | LocalSessionProvider,
-): boolean {
-  if (providerFilter !== "all" && item.provider !== providerFilter) {
-    return false;
-  }
+function matchesSession(item: LocalSessionSummary, query: string): boolean {
   if (!query) return true;
   return (
     item.title.toLowerCase().includes(query) ||
@@ -96,17 +86,6 @@ function SessionRow({
           gap: 6,
         }}
       >
-        <span
-          style={{
-            display: "inline-flex",
-            alignItems: "center",
-            flexShrink: 0,
-            opacity: 0.8,
-          }}
-          title={session.provider_label}
-        >
-          <ProviderIcon provider={session.provider} size={13} />
-        </span>
         <Typography.Text
           strong={selected}
           ellipsis
@@ -133,11 +112,9 @@ export function LocalSessionsRail({
   loading,
   query,
   statusFilter,
-  providerFilter,
   selectedSessionKey,
   onQueryChange,
   onStatusFilterChange,
-  onProviderFilterChange,
   onRefresh,
   onSelectSession,
   onCreateSession,
@@ -154,11 +131,8 @@ export function LocalSessionsRail({
   const q = query.trim().toLowerCase();
 
   const filteredRecent = useMemo(
-    () =>
-      (overview?.recent ?? []).filter((item) =>
-        matchesSession(item, q, providerFilter),
-      ),
-    [overview?.recent, providerFilter, q],
+    () => (overview?.recent ?? []).filter((item) => matchesSession(item, q)),
+    [overview?.recent, q],
   );
 
   const filteredGroups = useMemo<LocalSessionWorkspaceGroup[]>(() => {
@@ -170,20 +144,16 @@ export function LocalSessionsRail({
           group.workspace_name.toLowerCase().includes(q) ||
           group.workspace_path.toLowerCase().includes(q) ||
           (group.branch ?? "").toLowerCase().includes(q);
-        const sessions = group.sessions.filter((item) => {
-          if (providerFilter !== "all" && item.provider !== providerFilter) {
-            return false;
-          }
-          return wsHit || matchesSession(item, q, providerFilter);
-        });
+        const sessions = group.sessions.filter(
+          (item) => wsHit || matchesSession(item, q),
+        );
         return { ...group, sessions };
       })
       .filter((group) => {
-        if (q || statusFilter === "running" || providerFilter !== "all") {
+        if (q || statusFilter === "running") {
           return (
             group.sessions.length > 0 ||
-            (!statusFilter.startsWith("run") &&
-              providerFilter === "all" &&
+            (statusFilter !== "running" &&
               Boolean(q) &&
               (group.workspace_name.toLowerCase().includes(q) ||
                 group.workspace_path.toLowerCase().includes(q)))
@@ -191,32 +161,7 @@ export function LocalSessionsRail({
         }
         return true;
       });
-  }, [overview?.workspaces, providerFilter, q, statusFilter]);
-
-  const providerTabs = useMemo(() => {
-    const available = new Set<LocalSessionProvider>();
-    for (const s of overview?.recent ?? []) available.add(s.provider);
-    for (const g of overview?.workspaces ?? []) {
-      for (const s of g.sessions) available.add(s.provider);
-    }
-    const ordered: { value: "all" | LocalSessionProvider; label: string }[] = [
-      { value: "all", label: t("common.all", "全部") },
-    ];
-    const labels: Record<LocalSessionProvider, string> = {
-      antigravity: "Antigravity",
-      codex: "Codex",
-      claude_code: "Claude",
-      oteam: "Oteam",
-    };
-    (["antigravity", "codex", "claude_code", "oteam"] as const).forEach(
-      (key) => {
-        if (available.has(key)) {
-          ordered.push({ value: key, label: labels[key] });
-        }
-      },
-    );
-    return ordered;
-  }, [overview, t]);
+  }, [overview?.workspaces, q, statusFilter]);
 
   const visibleRecent = recentExpanded
     ? filteredRecent
@@ -295,23 +240,6 @@ export function LocalSessionsRail({
         ]}
       />
 
-      {providerTabs.length > 2 && (
-        <Space size={4} wrap>
-          {providerTabs.map((tab) => (
-            <Button
-              key={tab.value}
-              size="small"
-              type={providerFilter === tab.value ? "primary" : "text"}
-              ghost={providerFilter === tab.value}
-              style={{ fontSize: 12, paddingInline: 8, height: 24 }}
-              onClick={() => onProviderFilterChange(tab.value)}
-            >
-              {tab.label}
-            </Button>
-          ))}
-        </Space>
-      )}
-
       <div style={{ flex: 1, minHeight: 0, overflowY: "auto" }}>
         {loading && !overview ? (
           <div style={{ padding: 24, textAlign: "center" }}>
@@ -323,8 +251,6 @@ export function LocalSessionsRail({
             description={
               q
                 ? t("workspaceSessions.emptySearch", "未找到匹配的工作区或会话")
-                : providerFilter !== "all"
-                ? t("workspaceSessions.emptyFiltered", "当前筛选下没有会话")
                 : statusFilter === "running"
                 ? t("workspaceSessions.emptyRunning", "没有正在运行的会话")
                 : t("workspaceSessions.empty", "暂无本地会话")
@@ -333,13 +259,6 @@ export function LocalSessionsRail({
             {q ? (
               <Button size="small" onClick={() => onQueryChange("")}>
                 {t("workspaceSessions.clearSearch", "清除搜索")}
-              </Button>
-            ) : providerFilter !== "all" ? (
-              <Button
-                size="small"
-                onClick={() => onProviderFilterChange("all")}
-              >
-                {t("workspaceSessions.clearFilter", "清除筛选")}
               </Button>
             ) : statusFilter === "running" ? (
               <Button size="small" onClick={() => onStatusFilterChange("all")}>

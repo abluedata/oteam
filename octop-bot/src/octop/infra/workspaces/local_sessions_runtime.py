@@ -119,7 +119,11 @@ class LocalSessionRuntime:
         original = session.session_key
         turn = Turn(
             session.model_copy(
-                update={"updated_at": int(time.time()), "model": model or session.model}
+                update={
+                    "updated_at": int(time.time()),
+                    "model": model or session.model,
+                    "effort": effort or session.effort,
+                }
             )
         )
         self.turns[original] = turn

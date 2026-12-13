@@ -290,6 +290,7 @@ def _collect(
                 title=item.title or item.native_id,
                 preview=item.preview,
                 model=item.model,
+                effort=item.effort,
                 updated_at=item.updated_at,
                 branch=item.branch or group.branch,
             ),
@@ -323,7 +324,34 @@ def _collect(
             }
         )
         index.add(space, refreshed)
+    _seed_observed_engine_models(index)
     return index
+
+
+_GENERIC_MODEL_PLACEHOLDERS = frozenset({"openai", "anthropic", "google", "oteam"})
+
+
+def _seed_observed_engine_models(index: SessionIndex) -> None:
+    observed: dict[str, list[str]] = {}
+    ordered = sorted(
+        index.sessions.values(), key=lambda s: (s.updated_at or 0, s.session_key), reverse=True
+    )
+    for item in ordered:
+        model = item.model.strip()
+        if not model or model.lower() in _GENERIC_MODEL_PLACEHOLDERS:
+            continue
+        bucket = observed.setdefault(item.provider, [])
+        if model not in bucket:
+            bucket.append(model)
+    for engine in index.engines:
+        if engine.provider == "oteam" or engine.models:
+            continue
+        seen = observed.get(engine.provider)
+        if not seen:
+            continue
+        engine.models = seen[:12]
+        if not engine.default_model:
+            engine.default_model = seen[0]
 
 
 async def discover_sessions(
@@ -359,6 +387,16 @@ async def session_detail(
             raise OctopError.localized(ErrorCode.NOT_FOUND) from exc
     elif session.provider == "antigravity" and not session.native_id.startswith("pending-"):
         messages = await antigravity_history(session.cwd, session.native_id, session.updated_at)
+        last_ai = next((m for m in reversed(messages) if m.role == "assistant"), None)
+        if last_ai and (
+            (last_ai.model and not session.model) or (last_ai.effort and not session.effort)
+        ):
+            session = session.model_copy(
+                update={
+                    "model": session.model or last_ai.model,
+                    "effort": session.effort or last_ai.effort,
+                }
+            )
     else:
         messages = []
     return LocalSessionDetail(session=session, messages=messages, has_more=more)
