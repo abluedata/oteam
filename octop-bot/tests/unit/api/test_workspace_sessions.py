@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import json
 import shutil
 import subprocess
@@ -9,15 +10,17 @@ from collections.abc import Iterator
 from dataclasses import dataclass, field
 from pathlib import Path
 from types import SimpleNamespace
-from unittest.mock import Mock
+from unittest.mock import AsyncMock, Mock
 
 import pytest
 from fastapi import FastAPI, Request
 from fastapi.responses import JSONResponse
 from fastapi.testclient import TestClient
 from langchain_core.messages import AIMessage, HumanMessage, ToolMessage
+from starlette.types import Message
 
 from octop.api.deps import current_user
+from octop.api.routers import workspace_sessions
 from octop.api.routers.workspace_sessions import router
 from octop.config import OctopConfig
 from octop.infra.agents.bot_workspace import chief_key
@@ -28,11 +31,13 @@ from octop.infra.db.migrate import run_migrations
 from octop.infra.db.pool import SqlitePool
 from octop.infra.db.services import SharedServices, build_shared_services
 from octop.infra.errors import ErrorCode, OctopError
+from octop.infra.gateway.steer import DiscardBundle, SteerCoordinator
 from octop.infra.gateway.ws.ws_hub import WebSocketHub
 from octop.infra.history.projection import message_inputs
 from octop.infra.users import resource_policy
 from octop.infra.users.identity import User
 from octop.infra.utils.paths import PathLayout
+from octop.infra.workspaces.sessions import WorkspaceAgentSession
 
 _PATH = "/api/workspace-sessions"
 
@@ -44,6 +49,7 @@ class _TestServer:
     services: SharedServices
     manager: Mock
     hub: WebSocketHub
+    steer: Mock
     owner: User
     other: User
     admin: User
@@ -81,7 +87,15 @@ class _TestServer:
         if shared:
             self.services.agent_repo.set_shared(agent_id, True)
 
-    def thread(self, agent_id: str, thread_id: str, user: User, *, last_active: int) -> None:
+    def thread(
+        self,
+        agent_id: str,
+        thread_id: str,
+        user: User,
+        *,
+        last_active: int,
+        title: str | None = None,
+    ) -> None:
         self.services.thread_repo.insert(
             agent_id=agent_id,
             thread_id=thread_id,
@@ -89,6 +103,7 @@ class _TestServer:
             channel_type="dashboard",
             session_key=f"dashboard:{agent_id}:{user.id}",
             last_active=last_active,
+            title=title,
         )
 
     def sign_in(self, user: User) -> None:
@@ -110,12 +125,14 @@ def server(tmp_path: Path) -> Iterator[_TestServer]:
 
         manager = Mock(spec=AgentManager)
         hub = WebSocketHub()
+        steer = Mock(spec=SteerCoordinator)
+        steer.discard.return_value = None
         app = FastAPI()
         app.state.octop_server = SimpleNamespace(
             _started=True,
             services=services,
             app_runtime=SimpleNamespace(
-                agent_registry=manager, gateway=SimpleNamespace(ws_hub=hub)
+                agent_registry=manager, gateway=SimpleNamespace(ws_hub=hub, steer=steer)
             ),
         )
 
@@ -131,6 +148,7 @@ def server(tmp_path: Path) -> Iterator[_TestServer]:
                 services,
                 manager,
                 hub,
+                steer,
                 create_user("owner"),
                 create_user("other"),
                 create_user("admin", "admin"),
@@ -183,11 +201,15 @@ def test_lists_grouped_sessions_and_filters_running_without_personal_assistants(
     server.agent("personal-chief", project, kind="managed", runner="claude_code")
     server.agent(SETUP_DEFAULT_AGENT_ID, project)
     server.services.settings_repo.set(chief_key(server.owner.id), "personal-chief")
-    server.thread("Chief", "active-thread", server.owner, last_active=100)
+    server.thread("Chief", "active-thread", server.owner, last_active=100, title="Implementation")
     server.thread("Chief", "newer-idle-thread", server.owner, last_active=300)
     server.thread("Chief", "private-thread", server.other, last_active=400)
     server.hub.mark_turn_active("active-thread")
     server.hub.mark_turn_active("private-thread")
+    asyncio.run(
+        server.hub.push_to_thread("active-thread", {"type": "turn.started", "turn_id": "t"})
+    )
+    asyncio.run(server.hub.push_to_thread("active-thread", {"type": "token", "content": "x" * 250}))
     server.services.thread_message_repo.append_if_ready(
         "active-thread",
         message_inputs(
@@ -218,6 +240,25 @@ def test_lists_grouped_sessions_and_filters_running_without_personal_assistants(
         "source": "acp",
         "status": "running",
         "active_thread_id": "active-thread",
+        "active_thread_title": "Implementation",
+        "is_turn_active": True,
+        "live_draft_preview": "x" * 199 + "…",
+        "recent_threads": [
+            {
+                "thread_id": "active-thread",
+                "title": "Implementation",
+                "is_active": True,
+                "is_turn_active": True,
+                "updated_at": 100,
+            },
+            {
+                "thread_id": "newer-idle-thread",
+                "title": "",
+                "is_active": False,
+                "is_turn_active": False,
+                "updated_at": 300,
+            },
+        ],
         "last_message_preview": "Implemented the change",
         "updated_at": server.services.agent_repo.get("Chief").updated_at,
     }
@@ -261,6 +302,8 @@ def test_list_checks_agent_visibility_workspace_visibility_and_local_backend(
     assert session["agent_id"] == "shared-in-common"
     assert session["active_thread_id"] is None
     assert session["last_message_preview"] == ""
+    assert session["recent_threads"] == []
+    assert session["live_draft_preview"] == ""
     assert str(private) not in json.dumps(overview)
 
     server.sign_in(server.admin)
@@ -287,6 +330,7 @@ def test_applies_workspace_root_policy_to_listing_and_controls(
     assert [session["agent_id"] for group in groups for session in group["sessions"]] == ["inside"]
     assert server.client.post(f"{_PATH}/outside/start").status_code == 400
     assert server.client.post(f"{_PATH}/outside/stop").status_code == 400
+    assert server.client.post(f"{_PATH}/outside/cancel").status_code == 400
     server.manager.start.assert_not_awaited()
     server.manager.stop.assert_not_awaited()
 
@@ -323,15 +367,18 @@ def test_reports_global_acp_runner_for_a_local_model_agent(
     assert session["agent_id"] == "execute"
     assert session["engine"] == "antigravity"
     assert session["source"] == "acp"
+    assert session["is_turn_active"]
+    assert session["active_thread_title"] == session["live_draft_preview"] == ""
 
 
-@pytest.mark.parametrize("operation", ["start", "stop"])
+@pytest.mark.parametrize("operation", ["start", "stop", "cancel"])
 def test_controls_reject_assistants_nonowners_and_missing_agents(
     server: _TestServer, tmp_path: Path, operation: str
 ) -> None:
     server.agent("assistant", tmp_path)
     server.agent(SETUP_DEFAULT_AGENT_ID, tmp_path)
     server.agent("shared", tmp_path, user=server.other, shared=True)
+    server.agent("remote", tmp_path, backend="docker")
     server.services.settings_repo.set(chief_key(server.owner.id), "assistant")
 
     assert server.client.get(_PATH).status_code == 401
@@ -345,7 +392,12 @@ def test_controls_reject_assistants_nonowners_and_missing_agents(
             server.client.post(f"{_PATH}/{SETUP_DEFAULT_AGENT_ID}/{operation}").status_code == 403
         )
         assert server.client.post(f"{_PATH}/missing/{operation}").status_code == 404
-    getattr(server.manager, operation).assert_not_awaited()
+        assert server.client.post(f"{_PATH}/remote/{operation}").status_code == 400
+    server.manager.cancel_stream.assert_not_called()
+    server.steer.mark_cancelling.assert_not_called()
+    server.steer.discard.assert_not_called()
+    server.manager.start.assert_not_awaited()
+    server.manager.stop.assert_not_awaited()
 
 
 def test_unregistered_owned_workspace_uses_stable_id_and_current_branch(
@@ -368,3 +420,172 @@ def test_unregistered_owned_workspace_uses_stable_id_and_current_branch(
     assert Path(group["workspace_path"]) == project.resolve()
     assert {session["agent_id"] for session in group["sessions"]} == {"first", "second"}
     assert server.client.get(_PATH).json()["workspaces"][0]["workspace_id"] == group["workspace_id"]
+
+
+def test_recent_threads_prioritize_live_turn_even_outside_default_page(
+    server: _TestServer, tmp_path: Path
+) -> None:
+    server.agent("execute", tmp_path)
+    for index in range(1, 53):
+        server.thread("execute", f"t{index}", server.owner, last_active=index)
+    server.hub.mark_turn_active("t1")
+    server.sign_in(server.owner)
+    (session,) = server.client.get(_PATH).json()["workspaces"][0]["sessions"]
+    assert [item["thread_id"] for item in session["recent_threads"]] == [
+        "t1",
+        "t52",
+        "t51",
+        "t50",
+        "t49",
+        "t48",
+        "t47",
+        "t46",
+    ]
+    assert session["active_thread_id"] == "t1"
+    assert server.client.post(f"{_PATH}/execute/cancel").status_code == 200
+    server.manager.cancel_stream.assert_called_once_with("execute", "t1")
+
+
+def test_legacy_session_payload_defaults_and_openapi_contract(server: _TestServer) -> None:
+    session = WorkspaceAgentSession.model_validate(
+        {
+            "agent_id": "execute",
+            "name": "Execute",
+            "source": "managed",
+            "engine": "octop",
+            "status": "idle",
+            "active_thread_id": None,
+            "last_message_preview": "",
+            "updated_at": None,
+        }
+    )
+    assert session.active_thread_title == session.live_draft_preview == ""
+    assert session.recent_threads == []
+    assert session.is_turn_active is False
+    paths = server.app.openapi()["paths"]
+    stream = paths[f"{_PATH}/stream"]["get"]
+    cancel = paths[f"{_PATH}/{{agent_id}}/cancel"]["post"]
+    assert stream["summary"] == "Stream live workspace execution session snapshots"
+    assert stream["tags"] == cancel["tags"] == ["workspace"]
+    assert set(stream["responses"]["200"]["content"]) == {"text/event-stream"}
+    assert cancel["summary"] == "Cancel the active turn of a local execution agent"
+    assert not cancel["requestBody"].get("required")
+    assert cancel["responses"]["200"]["content"]["application/json"]["schema"]["$ref"].endswith(
+        "/WorkspaceAgentSession"
+    )
+
+
+def test_cancel_active_turn_discards_queue_and_returns_fresh_snapshot(
+    server: _TestServer, tmp_path: Path
+) -> None:
+    server.sign_in(server.owner)
+    server.agent("execute", tmp_path)
+    server.thread("execute", "active", server.owner, last_active=10)
+    server.thread("execute", "latest", server.owner, last_active=20)
+    server.hub.mark_turn_active("active")
+    send = AsyncMock()
+    server.hub.register("chat", send)
+    server.hub.subscribe("active", "chat")
+    server.steer.discard.return_value = DiscardBundle("turn", ["c1"], ["p1"], "turn_cancelled", 2)
+    server.manager.cancel_stream.side_effect = lambda _, tid: server.hub.mark_turn_idle(tid)
+
+    response = server.client.post(f"{_PATH}/execute/cancel")
+    assert response.status_code == 200
+    assert response.json()["status"] == "idle"
+    assert response.json()["is_turn_active"] is False
+    assert response.json()["active_thread_id"] == "latest"
+    server.steer.mark_cancelling.assert_called_once_with("active")
+    server.steer.discard.assert_called_once_with("active", reason="turn_cancelled")
+    server.manager.cancel_stream.assert_called_once_with("execute", "active")
+    send.assert_awaited_once_with(
+        {
+            "type": "steer.discarded",
+            "seq": 2,
+            "client_pending_ids": ["c1"],
+            "pending_ids": ["p1"],
+            "turn_id": "turn",
+            "reason": "turn_cancelled",
+            "thread_id": "active",
+        }
+    )
+    server.manager.stop.assert_not_awaited()
+
+
+def test_cancel_explicit_thread_checks_agent_and_visibility_before_side_effects(
+    server: _TestServer, tmp_path: Path
+) -> None:
+    server.sign_in(server.owner)
+    server.agent("execute", tmp_path, shared=True)
+    server.agent("another", tmp_path)
+    url = f"{_PATH}/execute/cancel"
+    assert server.client.post(url, json={}).json()["active_thread_id"] is None
+    server.thread("execute", "private", server.other, last_active=30)
+    server.thread("another", "wrong-agent", server.owner, last_active=20)
+    server.thread("execute", "contributed", server.other, last_active=10)
+    server.services.thread_repo.set_contributed("contributed", True)
+    server.thread("execute", "active", server.owner, last_active=5)
+    server.hub.mark_turn_active("active")
+    for thread_id in ("missing", "private", "wrong-agent", ""):
+        assert server.client.post(url, json={"thread_id": thread_id}).status_code == 404
+    server.steer.mark_cancelling.assert_not_called()
+    server.steer.discard.assert_not_called()
+    server.manager.cancel_stream.assert_not_called()
+    response = server.client.post(url, json={"thread_id": "contributed"})
+    assert response.status_code == 200
+    assert response.json()["active_thread_id"] == "active"
+    server.manager.cancel_stream.assert_called_once_with("execute", "contributed")
+
+
+@pytest.mark.parametrize("asgi_version", ["2.3", "2.4"])
+async def test_stream_sends_snapshot_keepalive_and_changed_snapshot_then_disconnects(
+    server: _TestServer, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, asgi_version: str
+) -> None:
+    assert server.client.get(f"{_PATH}/stream").status_code == 401
+    server.sign_in(server.owner)
+    assert server.client.get(f"{_PATH}/stream?status=invalid").status_code == 422
+    server.agent("execute", tmp_path)
+    server.thread("execute", "work", server.owner, last_active=10)
+    monkeypatch.setattr(workspace_sessions, "_POLL_SECONDS", 0.001)
+    monkeypatch.setattr(workspace_sessions, "_KEEPALIVE_SECONDS", 0.0)
+    incoming: asyncio.Queue[Message] = asyncio.Queue()
+    incoming.put_nowait({"type": "http.request", "body": b""})
+    frames: list[str] = []
+
+    async def send(message: Message) -> None:
+        if message["type"] == "http.response.start":
+            assert message["status"] == 200
+            headers = dict(message["headers"])
+            assert headers[b"content-type"].startswith(b"text/event-stream")
+            assert headers[b"cache-control"] == b"no-cache"
+            assert headers[b"x-accel-buffering"] == b"no"
+        elif message.get("body"):
+            frames.append(message["body"].decode())
+            if len(frames) == 2:
+                server.hub.mark_turn_active("work")
+            elif len(frames) == 3:
+                incoming.put_nowait({"type": "http.disconnect"})
+            assert len(frames) <= 3
+
+    scope = {
+        "type": "http",
+        "asgi": {"spec_version": asgi_version},
+        "http_version": "1.1",
+        "method": "GET",
+        "path": f"{_PATH}/stream",
+        "query_string": b"status=running",
+        "headers": [],
+    }
+    await asyncio.wait_for(server.app(scope, incoming.get, send), timeout=5)
+    initial, keepalive, updated = frames
+    prefix = "event: snapshot\ndata: "
+    assert initial.startswith(prefix) and initial.endswith("\n\n")
+    assert json.loads(initial[len(prefix) :]) == {
+        "workspaces": [],
+        "total_sessions": 0,
+        "running_sessions": 0,
+    }
+    assert keepalive == ": keepalive\n\n"
+    assert updated.startswith(prefix) and updated.endswith("\n\n")
+    overview = json.loads(updated[len(prefix) :])
+    assert overview["running_sessions"] == 1
+    assert overview["workspaces"][0]["sessions"][0]["active_thread_id"] == "work"

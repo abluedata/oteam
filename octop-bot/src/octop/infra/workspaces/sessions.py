@@ -5,13 +5,15 @@ from __future__ import annotations
 import asyncio
 import json
 import os
+import sys
 from dataclasses import dataclass
 from hashlib import sha256
+from heapq import nlargest
 from pathlib import Path
 from typing import TYPE_CHECKING, Literal
 
 from langchain_core.messages import messages_from_dict
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
 from octop.infra.agents.bot_workspace import chief_key
 from octop.infra.agents.experts.default_agent import SETUP_DEFAULT_AGENT_ID
@@ -21,6 +23,7 @@ from octop.infra.backend.resolver import resolve_agent_backend_spec
 from octop.infra.bot_groups.ai_team_domain.code_sources import list_code_sources
 from octop.infra.errors import ErrorCode, OctopError
 from octop.infra.gateway.steer.types import preview_text
+from octop.infra.gateway.threads import ThreadRegistry, thread_visible_to
 from octop.infra.git import HostGitTarget, resolve_git_binary
 from octop.infra.users.resource_policy import (
     POLICY_WORKSPACE_ROOT_DIR,
@@ -34,12 +37,21 @@ if TYPE_CHECKING:
     from octop.infra.db.repos.agents import AgentRow
     from octop.infra.db.repos.threads import ThreadRow
     from octop.infra.db.services import SharedServices
+    from octop.infra.gateway.gateway import Gateway
     from octop.infra.gateway.ws.ws_hub import WebSocketHub
     from octop.infra.git.binary import GitBinary
     from octop.infra.users.identity import User
 
 SessionFilter = Literal["all", "running"]
 SessionStatus = Literal["running", "idle", "stopped"]
+
+
+class WorkspaceSessionThread(BaseModel):
+    thread_id: str
+    title: str
+    is_active: bool
+    is_turn_active: bool
+    updated_at: int | None
 
 
 class WorkspaceAgentSession(BaseModel):
@@ -51,6 +63,10 @@ class WorkspaceAgentSession(BaseModel):
     active_thread_id: str | None
     last_message_preview: str
     updated_at: int | None
+    active_thread_title: str = ""
+    is_turn_active: bool = False
+    live_draft_preview: str = ""
+    recent_threads: list[WorkspaceSessionThread] = Field(default_factory=list)
 
 
 class WorkspaceSessionGroup(BaseModel):
@@ -201,6 +217,20 @@ def _last_message_preview(services: SharedServices, thread_id: str) -> str:
         offset += len(messages)
 
 
+def _recent_threads(
+    services: SharedServices, hub: WebSocketHub, agent_id: str, user: User
+) -> list[tuple[ThreadRow, bool]]:
+    # The repository orders pinned threads first. A live turn can be outside its default page.
+    visible = services.thread_repo.list_visible(
+        agent_id=agent_id, user_id=user.id, limit=sys.maxsize
+    )
+    return nlargest(
+        8,
+        ((thread, hub.is_turn_active(thread.thread_id)) for thread in visible),
+        key=lambda item: (item[1], item[0].last_active or item[0].created_at, item[0].thread_id),
+    )
+
+
 def _session(
     services: SharedServices,
     manager: AgentManager,
@@ -209,12 +239,10 @@ def _session(
     user: User,
 ) -> WorkspaceAgentSession:
     agent_id = row.agent_id
-    threads = services.thread_repo.list_visible(agent_id=agent_id, user_id=user.id)
-
-    def thread_priority(thread: ThreadRow) -> tuple[bool, int]:
-        return hub.is_turn_active(thread.thread_id), thread.last_active or thread.created_at
-
-    thread = max(threads, key=thread_priority, default=None)
+    recent = _recent_threads(services, hub, agent_id, user)
+    thread, active = recent[0] if recent else (None, False)
+    executing = active or manager.is_agent_active(agent_id)
+    draft = hub.public_draft(thread.thread_id) if thread and executing else None
     status: SessionStatus
     try:
         manager.get_agent(agent_id)
@@ -227,9 +255,6 @@ def _session(
             raise
         status = "stopped"
     else:
-        executing = manager.is_agent_active(agent_id) or (
-            thread is not None and hub.is_turn_active(thread.thread_id)
-        )
         status = "running" if executing else "idle"
 
     runner = manager.effective_managed_runner(row)
@@ -248,6 +273,19 @@ def _session(
         source="acp" if runner else "managed",
         status=status,
         active_thread_id=thread_id,
+        active_thread_title=(thread.title or "") if thread else "",
+        is_turn_active=executing,
+        live_draft_preview=preview_text(draft[2]) if draft else "",
+        recent_threads=[
+            WorkspaceSessionThread(
+                thread_id=item.thread_id,
+                title=item.title or "",
+                is_active=item.thread_id == thread_id,
+                is_turn_active=is_turn_active,
+                updated_at=item.last_active or item.created_at,
+            )
+            for item, is_turn_active in recent
+        ],
         last_message_preview=_last_message_preview(services, thread_id) if thread_id else "",
         updated_at=max(row.updated_at, (thread.last_active or thread.created_at) if thread else 0)
         or None,
@@ -335,6 +373,15 @@ def _assert_local_execution_agent(services: SharedServices, row: AgentRow, user:
         raise OctopError.localized(ErrorCode.WORKSPACE_OP_UNSUPPORTED)
 
 
+def _refresh_session(
+    services: SharedServices, manager: AgentManager, hub: WebSocketHub, agent_id: str, user: User
+) -> WorkspaceAgentSession:
+    row = services.agent_repo.get(agent_id)
+    if row is None:
+        raise OctopError.localized(ErrorCode.AGENT_NOT_FOUND)
+    return _session(services, manager, hub, row, user)
+
+
 async def change_workspace_session_state(
     services: SharedServices,
     manager: AgentManager,
@@ -349,7 +396,51 @@ async def change_workspace_session_state(
         await manager.start(row.agent_id)
     else:
         await manager.stop(row.agent_id)
-    updated = await asyncio.to_thread(services.agent_repo.get, row.agent_id)
-    if updated is None:
-        raise OctopError.localized(ErrorCode.AGENT_NOT_FOUND)
-    return await asyncio.to_thread(_session, services, manager, hub, updated, user)
+    return await asyncio.to_thread(_refresh_session, services, manager, hub, row.agent_id, user)
+
+
+async def cancel_workspace_session_turn(
+    services: SharedServices,
+    manager: AgentManager,
+    gateway: Gateway,
+    row: AgentRow,
+    user: User,
+    thread_id: str | None,
+) -> WorkspaceAgentSession:
+    hub = gateway.ws_hub
+    agent_id = row.agent_id
+
+    def resolve_target() -> str | None:
+        _assert_local_execution_agent(services, row, user)
+        if thread_id is None:
+            recent = _recent_threads(services, hub, agent_id, user)
+            return recent[0][0].thread_id if recent else None
+        thread = services.thread_repo.get(thread_id.strip())
+        if (
+            thread is None
+            or thread.agent_id != agent_id
+            or thread.channel_type == ThreadRegistry.CHANNEL_BOT_GROUP
+            or not thread_visible_to(thread, user.id)
+        ):
+            raise OctopError.localized(ErrorCode.NOT_FOUND)
+        return thread.thread_id
+
+    target = await asyncio.to_thread(resolve_target)
+    if target is not None:
+        gateway.steer.mark_cancelling(target)
+        discarded = gateway.steer.discard(target, reason="turn_cancelled")
+        manager.cancel_stream(agent_id, target)
+        if discarded is not None:
+            await hub.push_to_thread(
+                target,
+                {
+                    "type": "steer.discarded",
+                    "seq": discarded.seq,
+                    "client_pending_ids": discarded.client_pending_ids,
+                    "pending_ids": discarded.pending_ids,
+                    "turn_id": discarded.turn_id,
+                    "reason": discarded.reason,
+                    "thread_id": target,
+                },
+            )
+    return await asyncio.to_thread(_refresh_session, services, manager, hub, agent_id, user)
