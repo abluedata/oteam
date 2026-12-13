@@ -227,7 +227,7 @@ describe("PublishedTaskMessagesBar", () => {
     );
 
     fireEvent.click(screen.getByTestId("task-dispatch-btn-goal-42"));
-    fireEvent.click(await screen.findByText(/去新建智能体|goCreateAgent/i));
+    fireEvent.click(await screen.findByText(/去会话页新建会话|goCreateAgent/i));
     expect(await screen.findByTestId("loc-probe")).toHaveTextContent(
       "/sessions?create=1",
     );

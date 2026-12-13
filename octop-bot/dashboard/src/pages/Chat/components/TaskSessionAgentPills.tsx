@@ -161,7 +161,7 @@ export function TaskSessionAgentPills({
         },
         {
           key: "__create_agent__",
-          label: t("chat.publishTask.goCreateAgent", "去新建智能体"),
+          label: t("chat.publishTask.goCreateAgent", "去会话页新建会话"),
           onClick: () => navigate("/sessions?create=1"),
         },
       ]

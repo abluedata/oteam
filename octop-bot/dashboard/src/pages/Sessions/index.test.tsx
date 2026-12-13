@@ -1,14 +1,10 @@
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { MemoryRouter, Route, Routes } from "react-router-dom";
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { acpApi } from "../../api/modules/acp";
-import { executionEngineApi } from "../../api/modules/executionEngine";
-import { octopAgentsApi } from "../../api/modules/octopAgents";
-import { workspacesApi } from "../../api/modules/workspaces";
 import {
-  workspaceSessionsApi,
-  type WorkspaceSessionsOverview,
-} from "../../api/modules/workspaceSessions";
+  localSessionsApi,
+  type LocalSessionsOverview,
+} from "../../api/modules/localSessions";
 import { useEmbeddedChat, type ChatPageProps } from "../Chat/ChatRouteContext";
 import SessionsPage from "./index";
 
@@ -23,68 +19,142 @@ vi.mock("../Chat", () => ({
   },
 }));
 
-const sampleOverview: WorkspaceSessionsOverview = {
-  total_sessions: 2,
+const sampleOverview: LocalSessionsOverview = {
+  total_sessions: 3,
   running_sessions: 1,
+  engines: [
+    {
+      provider: "antigravity",
+      label: "Antigravity",
+      available: true,
+      can_create: true,
+      can_resume: true,
+      default_model: "gemini-4-carbon",
+      models: ["gemini-4-carbon", "gemini-4-neon"],
+      efforts: ["low", "medium", "high"],
+    },
+    {
+      provider: "codex",
+      label: "Codex",
+      available: true,
+      can_create: true,
+      can_resume: true,
+      default_model: "gpt-6.2-astra",
+      models: ["gpt-6.2-astra", "gpt-6.2-sol"],
+      efforts: ["low", "medium", "high"],
+    },
+    {
+      provider: "claude_code",
+      label: "Claude Code",
+      available: true,
+      can_create: true,
+      can_resume: true,
+      default_model: "",
+      models: [],
+      efforts: ["low", "medium", "high"],
+    },
+    {
+      provider: "oteam",
+      label: "Oteam",
+      available: true,
+      can_create: true,
+      can_resume: true,
+      default_model: "",
+      models: [],
+      efforts: [],
+    },
+  ],
+  recent: [
+    {
+      session_key: "codex:cx-1",
+      provider: "codex",
+      provider_label: "Codex",
+      native_id: "cx-1",
+      agent_id: null,
+      thread_id: null,
+      workspace_id: "ws-ai-team",
+      workspace_name: "ai-team",
+      workspace_path: "D:/workspace/agent/ai-team",
+      cwd: "D:/workspace/agent/ai-team",
+      branch: "1.0",
+      title: "重构工作区会话汇总接口",
+      preview: "已完成后端接口联调",
+      model: "gpt-6.2-astra",
+      status: "running",
+      is_turn_active: true,
+      live_draft_preview: "正在输出测试结果",
+      updated_at: Math.floor(Date.now() / 1000) - 60,
+      can_resume: true,
+      can_cancel: true,
+    },
+    {
+      session_key: "antigravity:ag-1",
+      provider: "antigravity",
+      provider_label: "Antigravity",
+      native_id: "ag-1",
+      agent_id: null,
+      thread_id: null,
+      workspace_id: "ws-ai-team",
+      workspace_name: "ai-team",
+      workspace_path: "D:/workspace/agent/ai-team",
+      cwd: "D:/workspace/agent/ai-team",
+      branch: "1.0",
+      title: "排查前端导航高亮",
+      preview: "已确认路由匹配规则",
+      model: "gemini-4-carbon",
+      status: "idle",
+      is_turn_active: false,
+      live_draft_preview: "",
+      updated_at: Math.floor(Date.now() / 1000) - 600,
+      can_resume: true,
+      can_cancel: false,
+    },
+    {
+      session_key: "oteam:agent-worker:th-1",
+      provider: "oteam",
+      provider_label: "Oteam",
+      native_id: "th-1",
+      agent_id: "agent-worker",
+      thread_id: "th-1",
+      workspace_id: "ws-ai-team",
+      workspace_name: "ai-team",
+      workspace_path: "D:/workspace/agent/ai-team",
+      cwd: "D:/workspace/agent/ai-team",
+      branch: "1.0",
+      title: "执行登录回调重构任务",
+      preview: "正在运行回归测试",
+      model: "oteam",
+      status: "idle",
+      is_turn_active: false,
+      live_draft_preview: "",
+      updated_at: Math.floor(Date.now() / 1000) - 1200,
+      can_resume: true,
+      can_cancel: false,
+    },
+  ],
   workspaces: [
     {
-      workspace_id: "ws-1",
-      workspace_name: "Oteam 核心仓",
+      workspace_id: "ws-ai-team",
+      workspace_name: "ai-team",
       workspace_path: "D:/workspace/agent/ai-team",
       branch: "1.0",
+      is_registered: true,
+      is_worktree: false,
+      parent_workspace_id: null,
       running_count: 1,
-      sessions: [
-        {
-          agent_id: "agent-codex",
-          name: "Codex 执行助手",
-          engine: "codex",
-          source: "acp",
-          status: "running",
-          active_thread_id: "th-1",
-          is_turn_active: true,
-          live_draft_preview: "正在生成 workspace_sessions 流式推送",
-          recent_threads: [
-            {
-              thread_id: "th-1",
-              title: "阶段 2 实时流",
-              is_active: true,
-              is_turn_active: true,
-              updated_at: 1765580000,
-            },
-            {
-              thread_id: "th-2",
-              title: "历史排障",
-              is_active: false,
-              is_turn_active: false,
-              updated_at: 1765578000,
-            },
-          ],
-          last_message_preview: "正在生成 workspace_sessions API",
-          updated_at: 1765580000,
-        },
-        {
-          agent_id: "agent-planner",
-          name: "代码评审助手",
-          engine: "claude",
-          source: "managed",
-          status: "stopped",
-          active_thread_id: null,
-          is_turn_active: false,
-          live_draft_preview: "",
-          recent_threads: [],
-          last_message_preview: "",
-          updated_at: 1765579000,
-        },
-      ],
+      session_count: 3,
+      sessions: [],
     },
   ],
 };
+sampleOverview.workspaces[0].sessions = [...sampleOverview.recent];
 
 function renderPage(initialPath = "/sessions") {
   return render(
     <MemoryRouter initialEntries={[initialPath]}>
       <Routes>
         <Route path="/sessions" element={<SessionsPage />} />
+        <Route path="/sessions/s/:sessionKey" element={<SessionsPage />} />
         <Route path="/sessions/:agentId" element={<SessionsPage />} />
         <Route path="/sessions/:agentId/:threadId" element={<SessionsPage />} />
         <Route
@@ -96,160 +166,105 @@ function renderPage(initialPath = "/sessions") {
   );
 }
 
-describe("SessionsPage", () => {
+describe("SessionsPage (Multi-Agent Session Hub)", () => {
   beforeEach(() => {
     vi.restoreAllMocks();
-    vi.spyOn(workspaceSessionsApi, "list").mockResolvedValue(sampleOverview);
-    vi.spyOn(workspaceSessionsApi, "subscribe").mockImplementation(() =>
+    vi.spyOn(localSessionsApi, "list").mockResolvedValue(sampleOverview);
+    vi.spyOn(localSessionsApi, "subscribe").mockImplementation(() => vi.fn());
+    vi.spyOn(localSessionsApi, "subscribeTurn").mockImplementation(() =>
       vi.fn(),
     );
-    vi.spyOn(workspacesApi, "list").mockResolvedValue({
-      items: [
+    vi.spyOn(localSessionsApi, "detail").mockResolvedValue({
+      session: sampleOverview.recent[0],
+      messages: [
         {
-          id: "ws-1",
-          name: "Oteam 核心仓",
-          display_path: "D:/workspace/agent/ai-team",
-          root_path: "D:/workspace/agent/ai-team",
-          kind: "local_dir",
-          is_git_repo: true,
-          branch: "1.0",
-          changed_count: 0,
-          exists: true,
-          can_remove: true,
+          message_id: "m-1",
+          role: "user",
+          content: "帮我检查会话接口",
+          thinking: "",
+          tool_summary: "",
+          model: "",
+          created_at: 1765580000,
+        },
+        {
+          message_id: "m-2",
+          role: "assistant",
+          content: "接口已核对完成，返回结构正常。",
+          thinking: "",
+          tool_summary: "调用了 2 次工具",
+          model: "gpt-6.2-astra",
+          created_at: 1765580010,
         },
       ],
-      capabilities: {
-        is_admin: true,
-        in_container: false,
-        git_available: true,
-        workspace_root_dir: null,
-      },
+      has_more: false,
     });
-    vi.spyOn(executionEngineApi, "get").mockResolvedValue({
-      engine: {
-        kind: "external_agent",
-        runner: "antigravity",
-        provider_name: "",
-        model: "",
-        activated_at: 0,
-        activated_by: 1,
-      },
-      label: "Antigravity",
-      ready: true,
-      regular_model_available: false,
-      background_assist_mode: "degraded",
-      multi_user_server: false,
-      multi_user_allowed: false,
-      policy_allowed: true,
-      can_manage: true,
-      is_admin: true,
-      external_agents: [],
-    });
-    vi.spyOn(acpApi, "getGlobalRunners").mockResolvedValue({ runners: {} });
   });
 
-  it("embeds live agent chat in execution layer without exposing approval controls", async () => {
+  it("aggregates sessions across Codex, Antigravity, and Oteam under workspaces with zero approval controls", async () => {
     renderPage();
-    expect(await screen.findByText(/Oteam 核心仓/)).toBeInTheDocument();
-    expect(screen.getAllByText("Codex 执行助手").length).toBeGreaterThan(0);
     expect(
-      screen.getByText("正在生成 workspace_sessions 流式推送"),
+      (await screen.findAllByText("重构工作区会话汇总接口")).length,
+    ).toBeGreaterThan(0);
+    expect(screen.getAllByText("排查前端导航高亮").length).toBeGreaterThan(0);
+    expect(
+      await screen.findByText("接口已核对完成，返回结构正常。"),
     ).toBeInTheDocument();
-    expect(screen.getByTestId("embedded-session-chat")).toHaveTextContent(
-      "/sessions:agent-codex:th-1",
-    );
     expect(screen.queryByRole("button", { name: /批准|驳回|审批/ })).toBeNull();
   });
 
-  it("cancels an active turn without stopping the agent", async () => {
-    const cancelSpy = vi
-      .spyOn(workspaceSessionsApi, "cancel")
-      .mockResolvedValue({
-        ...sampleOverview.workspaces[0].sessions[0],
-        status: "idle",
-        is_turn_active: false,
-        live_draft_preview: "",
-      });
-    renderPage("/sessions/agent-codex/th-1");
-    await screen.findByText(/Oteam 核心仓/);
+  it("supports cancelling active output on an external CLI session", async () => {
+    const cancelSpy = vi.spyOn(localSessionsApi, "cancel").mockResolvedValue({
+      ...sampleOverview.recent[0],
+      status: "idle",
+      is_turn_active: false,
+      can_cancel: false,
+    });
+    renderPage("/sessions/s/codex%3Acx-1");
+    await screen.findByText("接口已核对完成，返回结构正常。");
     fireEvent.click(
       screen.getByRole("button", { name: /中断本次输出|cancelTurn/i }),
     );
-    await waitFor(() =>
-      expect(cancelSpy).toHaveBeenCalledWith("agent-codex", "th-1"),
-    );
+    await waitFor(() => expect(cancelSpy).toHaveBeenCalledWith("codex:cx-1"));
   });
 
-  it("hides turn cancel button when viewing an inactive historical thread", async () => {
-    renderPage("/sessions/agent-codex/th-2");
-    await screen.findByText(/Oteam 核心仓/);
-    expect(
-      screen.queryByRole("button", { name: /中断本次输出|cancelTurn/i }),
-    ).toBeNull();
-  });
-
-  it("confirms before stopping a running workspace session agent", async () => {
-    const stopSpy = vi.spyOn(workspaceSessionsApi, "stop").mockResolvedValue({
-      ...sampleOverview.workspaces[0].sessions[0],
-      status: "stopped",
-      is_turn_active: false,
+  it("creates a new session directly inside a workspace from the workspace + button", async () => {
+    const createdSession = {
+      ...sampleOverview.recent[1],
+      session_key: "antigravity:ag-new",
+      native_id: "ag-new",
+      title: "检查架构边界",
+      status: "running" as const,
+      is_turn_active: true,
+    };
+    const createSpy = vi.spyOn(localSessionsApi, "create").mockResolvedValue({
+      session_key: createdSession.session_key,
+      turn_id: "turn-1",
+      session: createdSession,
     });
-    renderPage("/sessions/agent-codex");
-    await screen.findByText(/Oteam 核心仓/);
-    fireEvent.click(screen.getByRole("button", { name: /停止智能体|stop/i }));
-    expect(stopSpy).not.toHaveBeenCalled();
-    await screen.findByText(/confirmStop|停止 Codex 执行助手/i);
-    const confirmBtns = screen.getAllByRole("button", {
-      name: /停止智能体|stop/i,
-    });
-    fireEvent.click(confirmBtns[confirmBtns.length - 1]);
-    await waitFor(() => expect(stopSpy).toHaveBeenCalledWith("agent-codex"));
-  });
-
-  it("starts a stopped workspace session agent via API", async () => {
-    const startSpy = vi.spyOn(workspaceSessionsApi, "start").mockResolvedValue({
-      ...sampleOverview.workspaces[0].sessions[1],
-      status: "idle",
-    });
-    renderPage("/sessions/agent-planner");
-    await screen.findByText(/Oteam 核心仓/);
-    fireEvent.click(screen.getByRole("button", { name: /启动|start/i }));
-    await waitFor(() => expect(startSpy).toHaveBeenCalledWith("agent-planner"));
-  });
-
-  it("shows registered workspaces when no local agents exist and creates one directly", async () => {
-    vi.spyOn(workspaceSessionsApi, "list")
-      .mockResolvedValueOnce({
-        workspaces: [],
-        total_sessions: 0,
-        running_sessions: 0,
-      })
-      .mockResolvedValue(sampleOverview);
-    const createSpy = vi
-      .spyOn(octopAgentsApi, "createWorkspaceAgent")
-      .mockResolvedValue({
-        agent_id: "agent-codex",
-        name: "Oteam 核心仓 执行智能体",
-      });
 
     renderPage("/sessions");
-    const startBtn = await screen.findByTestId("start-workspace-agent-ws-1");
-    fireEvent.click(startBtn);
+    fireEvent.click(await screen.findByTestId("new-session-ws-ws-ai-team"));
 
-    const confirmBtn = await screen.findByRole("button", {
-      name: /新建并启动|createConfirm/i,
-    });
-    fireEvent.click(confirmBtn);
+    const input = await screen.findByRole("textbox");
+    fireEvent.change(input, { target: { value: "检查架构边界" } });
+    fireEvent.click(screen.getByTestId("local-session-send-btn"));
 
     await waitFor(() =>
       expect(createSpy).toHaveBeenCalledWith(
         expect.objectContaining({
-          workspace_dir: "D:/workspace/agent/ai-team",
+          provider: "antigravity",
+          workspace_id: "ws-ai-team",
+          prompt: "检查架构边界",
         }),
       ),
     );
+  });
+
+  it("keeps backward-compatible /sessions/:agentId/:threadId penetration for Messages task pills", async () => {
+    renderPage("/sessions/agent-worker/th-1");
     expect(
       await screen.findByTestId("embedded-session-chat"),
-    ).toHaveTextContent("/sessions:agent-codex:th-1");
+    ).toHaveTextContent("/sessions:agent-worker:th-1");
+    expect(screen.queryByRole("button", { name: /批准|驳回|审批/ })).toBeNull();
   });
 });

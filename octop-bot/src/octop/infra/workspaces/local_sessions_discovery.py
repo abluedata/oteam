@@ -1,0 +1,364 @@
+"""Build a caller-scoped workspace session index and resolve history through that index."""
+
+from __future__ import annotations
+
+import asyncio
+import json
+import shutil
+import sys
+from dataclasses import dataclass, field
+from pathlib import Path
+
+from langchain_core.messages import messages_from_dict
+
+from octop.infra.agents.manager import AgentManager
+from octop.infra.agents.providers.model_flags import is_chat_eligible_model
+from octop.infra.agents.settings.execution_engine_catalog import (
+    external_agent_label,
+    load_external_agent_catalog,
+)
+from octop.infra.db.services import SharedServices
+from octop.infra.errors import ErrorCode, OctopError
+from octop.infra.gateway.ws.ws_hub import WebSocketHub
+from octop.infra.users.identity import User
+from octop.infra.workspaces.local_sessions_acp import antigravity_history, list_antigravity_sessions
+from octop.infra.workspaces.local_sessions_history import (
+    ExternalSession,
+    file_sessions,
+    read_claude_messages,
+    read_codex_messages,
+)
+from octop.infra.workspaces.local_sessions_types import (
+    BINARIES,
+    PROVIDER_LABELS,
+    LocalSessionDetail,
+    LocalSessionEngineInfo,
+    LocalSessionMessage,
+    LocalSessionsOverview,
+    LocalSessionSummary,
+    LocalSessionWorkspaceGroup,
+)
+from octop.infra.workspaces.local_sessions_workspaces import (
+    Workspace,
+    allowed_root,
+    ephemeral,
+    local_workspace,
+    match_workspace,
+    registered_workspaces,
+    safe_path,
+    workspace_agents,
+)
+
+
+def require_provider_access(provider: str, user: User) -> None:
+    if provider not in PROVIDER_LABELS:
+        raise OctopError.localized(ErrorCode.NOT_FOUND)
+    if provider != "oteam" and not user.is_admin:
+        raise OctopError.localized(ErrorCode.FORBIDDEN)
+
+
+def engine_catalog(
+    services: SharedServices, manager: AgentManager, user: User
+) -> list[LocalSessionEngineInfo]:
+    result = []
+    for provider, label in PROVIDER_LABELS.items():
+        if provider == "oteam":
+            models = [
+                f"{row.name}/{model['id']}"
+                for row in services.provider_repo.list_all()
+                if row.enabled
+                for model in row.get_models()
+                if model.get("id")
+                and is_chat_eligible_model(
+                    model, provider_name=row.name, provider_api_key=row.api_key
+                )
+            ]
+            fallback = manager.active_external_runner()
+            if not models and fallback:
+                models = [external_agent_label(fallback)]
+            result.append(
+                LocalSessionEngineInfo(
+                    provider=provider,
+                    label=label,
+                    available=True,
+                    can_create=True,
+                    can_resume=True,
+                    models=models,
+                    default_model=next(iter(models), ""),
+                )
+            )
+            continue
+        available = user.is_admin and bool(shutil.which(BINARIES[provider]))
+        catalog = load_external_agent_catalog(
+            services.settings_repo if user.is_admin else None, provider
+        )
+        result.append(
+            LocalSessionEngineInfo(
+                provider=provider,
+                label=label,
+                available=available,
+                can_create=available,
+                can_resume=available,
+                models=catalog["available_models"],
+                default_model=catalog["default_model"],
+                efforts=[o["id"] for o in catalog["thought_level_options"]]
+                or ["low", "medium", "high"],
+            )
+        )
+    return result
+
+
+def oteam_history(
+    services: SharedServices, thread_id: str, limit: int
+) -> tuple[list[LocalSessionMessage], bool]:
+    rows, more = services.thread_message_repo.page(thread_id, limit=limit, offset=0)
+    result = []
+    for row in rows:
+        if row.role not in ("ai", "assistant", "human", "user", "system"):
+            continue
+        try:
+            content = messages_from_dict([json.loads(row.message_json)])[0].text
+        except (TypeError, KeyError, ValueError):
+            continue
+        result.append(
+            LocalSessionMessage(
+                message_id=row.message_id or str(row.seq),
+                role="assistant"
+                if row.role in ("ai", "assistant")
+                else "system"
+                if row.role == "system"
+                else "user",
+                content=content,
+                created_at=row.created_at,
+            )
+        )
+    return result, more
+
+
+@dataclass
+class SessionIndex:
+    groups: dict[str, LocalSessionWorkspaceGroup]
+    engines: list[LocalSessionEngineInfo]
+    sessions: dict[str, LocalSessionSummary] = field(default_factory=dict)
+    files: dict[str, Path] = field(default_factory=dict)
+
+    def add(self, space: Workspace, summary: LocalSessionSummary) -> None:
+        self.groups.setdefault(space.group.workspace_id, space.group)
+        self.sessions[summary.session_key] = summary
+
+    def get(self, session_key: str) -> LocalSessionSummary:
+        if session_key not in self.sessions:
+            raise OctopError.localized(ErrorCode.NOT_FOUND)
+        return self.sessions[session_key]
+
+    def overview(self) -> LocalSessionsOverview:
+        sessions = sorted(
+            self.sessions.values(), key=lambda s: (s.updated_at or 0, s.session_key), reverse=True
+        )
+        groups = {
+            key: group.model_copy(update={"sessions": []}) for key, group in self.groups.items()
+        }
+        for s in sessions:
+            group = groups[s.workspace_id]
+            group.sessions.append(s)
+            group.session_count += 1
+            group.running_count += int(s.is_turn_active)
+        return LocalSessionsOverview(
+            recent=sessions[:20],
+            engines=self.engines,
+            total_sessions=len(sessions),
+            running_sessions=sum(g.running_count for g in groups.values()),
+            workspaces=sorted(
+                groups.values(),
+                key=lambda g: (
+                    g.workspace_id == "default",
+                    g.workspace_name.casefold(),
+                    g.workspace_id,
+                ),
+            ),
+        )
+
+
+def _add_oteam(
+    index: SessionIndex,
+    spaces: list[Workspace],
+    services: SharedServices,
+    hub: WebSocketHub,
+    user: User,
+    policy: str | None,
+    key: str | None,
+) -> None:
+    for row, cwd in workspace_agents(services, user, policy):
+        if key and not key.startswith(f"oteam:{row.agent_id}:"):
+            continue
+        space = match_workspace(spaces, cwd)
+        owned = user.is_admin or row.user_id == user.id
+        if not space or (space.group.workspace_id == "default" and cwd != space.root):
+            if not owned:
+                continue
+            space = local_workspace(cwd)
+        group = space.group
+        threads = services.thread_repo.list_visible(
+            agent_id=row.agent_id, user_id=user.id, limit=sys.maxsize
+        )
+        for thread in threads:
+            sid = f"oteam:{row.agent_id}:{thread.thread_id}"
+            if key and key != sid:
+                continue
+            active = hub.is_turn_active(thread.thread_id)
+            draft = hub.public_draft(thread.thread_id) if active else None
+            messages, _ = oteam_history(services, thread.thread_id, 10)
+            preview = next(
+                (m.content[:200] for m in reversed(messages) if m.content and m.role != "system"),
+                "",
+            )
+            index.add(
+                space,
+                LocalSessionSummary(
+                    session_key=sid,
+                    provider="oteam",
+                    provider_label="Oteam",
+                    native_id=thread.thread_id,
+                    agent_id=row.agent_id,
+                    thread_id=thread.thread_id,
+                    workspace_id=group.workspace_id,
+                    workspace_name=group.workspace_name,
+                    workspace_path=group.workspace_path,
+                    cwd=cwd.as_posix() if space.reveal_path else group.workspace_path,
+                    branch=group.branch,
+                    title=thread.title or row.name,
+                    preview=preview,
+                    model=thread.model_ref or row.default_model or "",
+                    status="running"
+                    if active
+                    else "stopped"
+                    if row.last_state in {"stopped", "failed"}
+                    else "idle",
+                    is_turn_active=active,
+                    live_draft_preview=draft[2][:200] if draft else "",
+                    updated_at=thread.last_active or thread.created_at,
+                    can_cancel=owned and active,
+                ),
+            )
+
+
+def _collect(
+    services: SharedServices,
+    manager: AgentManager,
+    hub: WebSocketHub,
+    user: User,
+    acp: list[ExternalSession],
+    live: list[LocalSessionSummary],
+    key: str | None,
+) -> SessionIndex:
+    policy = allowed_root(services, user)
+    spaces = registered_workspaces(services, user, policy)
+    engines = engine_catalog(services, manager, user) if not key else []
+    index = SessionIndex({s.group.workspace_id: s.group for s in spaces}, engines)
+    if not key or key.startswith("oteam:"):
+        _add_oteam(index, spaces, services, hub, user, policy, key)
+    if not user.is_admin or (key and key.startswith("oteam:")):
+        return index
+    files = [] if key and key.startswith("antigravity:") else file_sessions()
+    for item in [*files, *acp]:
+        sid = f"{item.provider}:{item.native_id}"
+        if key and key != sid:
+            continue
+        try:
+            cwd = safe_path(item.cwd, policy)
+        except (ValueError, OSError):
+            continue
+        matched = match_workspace(spaces, cwd)
+        if matched is None and ephemeral(cwd):
+            continue
+        space = matched or local_workspace(cwd)
+        group = space.group
+        previous = index.sessions.get(sid)
+        if previous and (previous.updated_at or 0) > (item.updated_at or 0):
+            continue
+        index.add(
+            space,
+            LocalSessionSummary(
+                session_key=sid,
+                provider=item.provider,
+                provider_label=PROVIDER_LABELS[item.provider],
+                native_id=item.native_id,
+                workspace_id=group.workspace_id,
+                workspace_name=group.workspace_name,
+                workspace_path=group.workspace_path,
+                cwd=cwd.as_posix(),
+                title=item.title or item.native_id,
+                preview=item.preview,
+                model=item.model,
+                updated_at=item.updated_at,
+                branch=item.branch or group.branch,
+            ),
+        )
+        if item.file:
+            index.files[sid] = item.file
+    for s in live:
+        if key and s.session_key != key:
+            continue
+        try:
+            cwd = safe_path(s.cwd, policy)
+        except (OSError, ValueError):
+            continue
+        matched = match_workspace(spaces, cwd)
+        if not key and matched is None and ephemeral(cwd):
+            continue
+        source = index.sessions.get(s.session_key)
+        if source and not s.is_turn_active:
+            continue
+        space = matched or local_workspace(cwd)
+        refreshed = (source or s).model_copy(
+            update={
+                "workspace_id": space.group.workspace_id,
+                "workspace_name": space.group.workspace_name,
+                "workspace_path": space.group.workspace_path,
+                "status": s.status,
+                "can_cancel": s.can_cancel,
+                "is_turn_active": s.is_turn_active,
+                "live_draft_preview": s.live_draft_preview,
+                "updated_at": max(s.updated_at or 0, source.updated_at or 0 if source else 0),
+            }
+        )
+        index.add(space, refreshed)
+    return index
+
+
+async def discover_sessions(
+    services: SharedServices,
+    manager: AgentManager,
+    hub: WebSocketHub,
+    user: User,
+    live: list[LocalSessionSummary],
+    key: str | None = None,
+) -> SessionIndex:
+    if key is not None:
+        require_provider_access(key.partition(":")[0], user)
+    acp = (
+        await list_antigravity_sessions(wait=bool(key and key.startswith("antigravity:")))
+        if user.is_admin and (key is None or key.startswith("antigravity:"))
+        else []
+    )
+    return await asyncio.to_thread(_collect, services, manager, hub, user, acp, live, key)
+
+
+async def session_detail(
+    services: SharedServices, index: SessionIndex, key: str
+) -> LocalSessionDetail:
+    session = index.get(key)
+    more = False
+    if session.provider == "oteam":
+        messages, more = await asyncio.to_thread(oteam_history, services, session.native_id, 100)
+    elif key in index.files:
+        reader = read_codex_messages if session.provider == "codex" else read_claude_messages
+        try:
+            messages = await asyncio.to_thread(reader, index.files[key])
+        except OSError as exc:
+            raise OctopError.localized(ErrorCode.NOT_FOUND) from exc
+    elif session.provider == "antigravity" and not session.native_id.startswith("pending-"):
+        messages = await antigravity_history(session.cwd, session.native_id, session.updated_at)
+    else:
+        messages = []
+    return LocalSessionDetail(session=session, messages=messages, has_more=more)

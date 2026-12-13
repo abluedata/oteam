@@ -6,19 +6,6 @@ export const octopAgentsApi = {
       method: "POST",
       body: JSON.stringify({ name, description: role, system_prompt: role }),
     }),
-  createWorkspaceAgent: (payload: {
-    name: string;
-    workspace_dir: string;
-    description?: string;
-  }) =>
-    request<{ agent_id: string; name: string }>("/agents", {
-      method: "POST",
-      body: JSON.stringify({
-        name: payload.name,
-        description: payload.description,
-        config: { workspace_dir: payload.workspace_dir },
-      }),
-    }),
   setDefaultModel: (agentId: string, model: string | null) =>
     request<void>(`/agents/${encodeURIComponent(agentId)}`, {
       method: "PATCH",

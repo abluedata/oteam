@@ -1,218 +1,277 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { useNavigate, useParams, useSearchParams } from "react-router-dom";
 import { useTranslation } from "react-i18next";
+import { Alert, Button, Empty, Space } from "antd";
+import { FolderOpen, Plus } from "lucide-react";
 import {
-  Alert,
-  Button,
-  Empty,
-  Input,
-  Segmented,
-  Space,
-  Typography,
-} from "antd";
-import { FolderOpen, Plus, RefreshCw } from "lucide-react";
-import {
-  workspacesApi,
-  type StandaloneWorkspaceItem,
-} from "../../api/modules/workspaces";
+  type LocalSessionProvider,
+  type LocalSessionSummary,
+} from "../../api/modules/localSessions";
 import {
   workspaceSessionsApi,
   type WorkspaceAgentSession,
   type WorkspaceSessionGroup,
 } from "../../api/modules/workspaceSessions";
 import { useAgent } from "../../context/AgentContext";
-import { apiErrorMessage } from "../../utils/apiError";
 import { useIsMobile } from "../../hooks/useIsMobile";
+import { apiErrorMessage } from "../../utils/apiError";
 import { message } from "../../utils/antdMessage";
 import ChatPage from "../Chat";
 import { ChatRouteContext } from "../Chat/ChatRouteContext";
 import chatStyles from "../Chat/index.module.less";
-import { CreateWorkspaceAgentModal } from "./CreateWorkspaceAgentModal";
+import { ExternalSessionConversation } from "./ExternalSessionConversation";
+import { LocalSessionsRail } from "./LocalSessionsRail";
 import { SessionDetailHeader } from "./SessionDetailHeader";
-import { SessionRailList } from "./SessionRailList";
-import { useWorkspaceSessionsStream } from "./useWorkspaceSessionsStream";
+import { useLocalSessionsStream } from "./useLocalSessionsStream";
 
 /**
- * Execution-layer Sessions view: groups local workspace agents (excluding the
- * personal assistant) on the left and embeds their live execution stream for
- * direct observation and intervention on the right — zero approval controls.
+ * Multi-agent local Workspace Sessions hub: aggregates Codex, Claude Code,
+ * Antigravity CLI, and Oteam sessions by project workspace (including Git
+ * worktrees), supports viewing history, resuming, interrupting output, and
+ * creating new sessions directly — strictly zero approval controls.
  */
 export default function SessionsPage() {
   const { t } = useTranslation();
-  const tRef = useRef(t);
-  tRef.current = t;
   const navigate = useNavigate();
   const { refresh: refreshAgents } = useAgent();
   const [searchParams, setSearchParams] = useSearchParams();
-  const { agentId: routeAgentId, threadId: routeThreadId } = useParams<{
+  const {
+    sessionKey: routeSessionKey,
+    agentId: routeAgentId,
+    threadId: routeThreadId,
+  } = useParams<{
+    sessionKey?: string;
     agentId?: string;
     threadId?: string;
   }>();
   const narrow = useIsMobile();
 
   const [statusFilter, setStatusFilter] = useState<"all" | "running">("all");
+  const [providerFilter, setProviderFilter] = useState<
+    "all" | LocalSessionProvider
+  >("all");
   const [query, setQuery] = useState("");
-  const [selectedAgentId, setSelectedAgentId] = useState<string | null>(
-    routeAgentId ?? null,
+  const [selectedSessionKey, setSelectedSessionKey] = useState<string | null>(
+    routeSessionKey ? decodeURIComponent(routeSessionKey) : null,
   );
+  const [newModeWorkspaceId, setNewModeWorkspaceId] = useState<string | null>(
+    null,
+  );
+  const [inNewMode, setInNewMode] = useState(false);
   const [mobileDetailOpen, setMobileDetailOpen] = useState(
-    Boolean(routeAgentId),
+    Boolean(routeSessionKey || routeAgentId),
   );
   const [busyAgentId, setBusyAgentId] = useState<string | null>(null);
   const [cancellingAgentId, setCancellingAgentId] = useState<string | null>(
     null,
   );
-  const [registeredWorkspaces, setRegisteredWorkspaces] = useState<
-    StandaloneWorkspaceItem[]
-  >([]);
-  const [workspacesLoading, setWorkspacesLoading] = useState(true);
-  const [workspacesError, setWorkspacesError] = useState("");
-  const [createOpen, setCreateOpen] = useState(false);
-  const [createWorkspaceId, setCreateWorkspaceId] = useState<string | null>(
-    null,
-  );
 
   const { overview, loading, error, load, applyUpdatedSession } =
-    useWorkspaceSessionsStream(statusFilter);
-
-  const loadWorkspaces = useCallback(async () => {
-    setWorkspacesLoading(true);
-    setWorkspacesError("");
-    try {
-      const res = await workspacesApi.list();
-      setRegisteredWorkspaces(res.items ?? []);
-    } catch (err) {
-      setWorkspacesError(
-        apiErrorMessage(
-          err,
-          tRef.current(
-            "workspaceSessions.loadWorkspacesFailed",
-            "工作区加载失败",
-          ),
-          tRef.current,
-        ),
-      );
-    } finally {
-      setWorkspacesLoading(false);
-    }
-  }, []);
+    useLocalSessionsStream(statusFilter);
 
   useEffect(() => {
-    void loadWorkspaces();
-  }, [loadWorkspaces]);
+    if (routeSessionKey) {
+      setSelectedSessionKey(decodeURIComponent(routeSessionKey));
+      setInNewMode(false);
+      setMobileDetailOpen(true);
+    } else if (routeAgentId) {
+      setInNewMode(false);
+      setMobileDetailOpen(true);
+    }
+  }, [routeAgentId, routeSessionKey]);
 
   useEffect(() => {
     if (searchParams.get("create") !== "1") return;
-    setCreateWorkspaceId(null);
-    setCreateOpen(true);
+    setNewModeWorkspaceId(searchParams.get("workspace"));
+    setInNewMode(true);
+    setMobileDetailOpen(true);
     const next = new URLSearchParams(searchParams);
     next.delete("create");
+    next.delete("workspace");
     setSearchParams(next, { replace: true });
   }, [searchParams, setSearchParams]);
 
-  useEffect(() => {
-    if (routeAgentId) {
-      setSelectedAgentId(routeAgentId);
-      setMobileDetailOpen(true);
+  const allSessions = useMemo(() => {
+    const map = new Map<string, LocalSessionSummary>();
+    for (const s of overview?.recent ?? []) map.set(s.session_key, s);
+    for (const g of overview?.workspaces ?? []) {
+      for (const s of g.sessions) map.set(s.session_key, s);
     }
-  }, [routeAgentId]);
+    return [...map.values()];
+  }, [overview]);
 
-  const filteredGroups = useMemo<WorkspaceSessionGroup[]>(() => {
-    if (!overview) return [];
-    const q = query.trim().toLowerCase();
-    if (!q) return overview.workspaces;
-    return overview.workspaces
-      .map((group) => {
-        const wsHit =
-          group.workspace_name.toLowerCase().includes(q) ||
-          group.workspace_path.toLowerCase().includes(q);
-        const sessions = wsHit
-          ? group.sessions
-          : group.sessions.filter(
-              (item) =>
-                item.name.toLowerCase().includes(q) ||
-                item.engine.toLowerCase().includes(q) ||
-                (item.live_draft_preview ?? "").toLowerCase().includes(q) ||
-                item.last_message_preview.toLowerCase().includes(q),
-            );
-        return { ...group, sessions };
-      })
-      .filter((group) => group.sessions.length > 0);
-  }, [overview, query]);
-
-  const allEntries = useMemo(
-    () =>
-      (overview?.workspaces ?? []).flatMap((group) =>
-        group.sessions.map((session) => ({ group, session })),
-      ),
-    [overview],
-  );
-
-  const flatEntries = useMemo(
-    () =>
-      filteredGroups.flatMap((group) =>
-        group.sessions.map((session) => ({ group, session })),
-      ),
-    [filteredGroups],
-  );
-
-  const targetAgentId = routeAgentId ?? selectedAgentId;
-  const missingRouteTarget = Boolean(
-    routeAgentId &&
-      !loading &&
-      overview &&
-      !allEntries.some((entry) => entry.session.agent_id === routeAgentId),
-  );
-
-  const activeEntry = useMemo(() => {
-    if (missingRouteTarget) return null;
-    if (targetAgentId) {
-      const hit = allEntries.find(
-        (entry) => entry.session.agent_id === targetAgentId,
+  const resolvedSession = useMemo<LocalSessionSummary | null>(() => {
+    if (inNewMode) return null;
+    if (routeSessionKey) {
+      const decoded = decodeURIComponent(routeSessionKey);
+      return allSessions.find((s) => s.session_key === decoded) ?? null;
+    }
+    if (routeAgentId) {
+      if (routeThreadId) {
+        return (
+          allSessions.find(
+            (s) =>
+              s.provider === "oteam" &&
+              s.agent_id === routeAgentId &&
+              s.thread_id === routeThreadId,
+          ) ?? null
+        );
+      }
+      return (
+        allSessions.find(
+          (s) => s.provider === "oteam" && s.agent_id === routeAgentId,
+        ) ?? null
       );
+    }
+    if (selectedSessionKey) {
+      const hit = allSessions.find((s) => s.session_key === selectedSessionKey);
       if (hit) return hit;
     }
-    return flatEntries[0] ?? allEntries[0] ?? null;
-  }, [allEntries, flatEntries, missingRouteTarget, targetAgentId]);
+    return overview?.recent?.[0] ?? allSessions[0] ?? null;
+  }, [
+    allSessions,
+    inNewMode,
+    overview?.recent,
+    routeAgentId,
+    routeSessionKey,
+    routeThreadId,
+    selectedSessionKey,
+  ]);
 
-  const activeThreadId =
-    routeAgentId === activeEntry?.session.agent_id && routeThreadId
+  const missingRouteTarget = Boolean(
+    !inNewMode && !loading && overview && routeSessionKey && !resolvedSession,
+  );
+
+  // Backward-compatible direct Oteam Chat host (for both discovered Oteam sessions and direct /sessions/:agentId/:threadId links from Messages)
+  const oteamTargetAgentId =
+    !inNewMode && resolvedSession?.provider === "oteam"
+      ? resolvedSession.agent_id
+      : !inNewMode && routeAgentId && !routeSessionKey
+      ? routeAgentId
+      : null;
+
+  const oteamTargetThreadId =
+    !inNewMode && resolvedSession?.provider === "oteam"
+      ? resolvedSession.thread_id ?? undefined
+      : !inNewMode && routeAgentId && !routeSessionKey
       ? routeThreadId
-      : activeEntry?.session.active_thread_id ?? undefined;
+      : undefined;
+
+  const oteamHeaderPayload = useMemo<{
+    group: WorkspaceSessionGroup;
+    session: WorkspaceAgentSession;
+  } | null>(() => {
+    if (!oteamTargetAgentId) return null;
+    const primary = resolvedSession;
+    const siblingSessions = allSessions.filter(
+      (s) => s.provider === "oteam" && s.agent_id === oteamTargetAgentId,
+    );
+    const wsGroup = overview?.workspaces.find(
+      (g) => g.workspace_id === primary?.workspace_id,
+    );
+    const agentSession: WorkspaceAgentSession = {
+      agent_id: oteamTargetAgentId,
+      name: primary?.title || primary?.provider_label || "Oteam",
+      engine: primary?.model || "oteam",
+      source: "managed",
+      status: primary?.status ?? "idle",
+      active_thread_id: oteamTargetThreadId ?? primary?.thread_id ?? null,
+      active_thread_title: primary?.title ?? "",
+      is_turn_active: Boolean(primary?.is_turn_active),
+      live_draft_preview: primary?.live_draft_preview ?? "",
+      recent_threads: siblingSessions
+        .filter((s) => Boolean(s.thread_id))
+        .map((s) => ({
+          thread_id: s.thread_id as string,
+          title: s.title,
+          is_active:
+            s.thread_id === (oteamTargetThreadId ?? primary?.thread_id),
+          is_turn_active: s.is_turn_active,
+          updated_at: s.updated_at,
+        })),
+      last_message_preview: primary?.preview ?? "",
+      updated_at: primary?.updated_at ?? null,
+    };
+    const group: WorkspaceSessionGroup = {
+      workspace_id: primary?.workspace_id ?? wsGroup?.workspace_id ?? "default",
+      workspace_name:
+        primary?.workspace_name ?? wsGroup?.workspace_name ?? "Workspace",
+      workspace_path: primary?.workspace_path ?? wsGroup?.workspace_path ?? "",
+      branch: primary?.branch ?? wsGroup?.branch ?? null,
+      running_count: wsGroup?.running_count ?? 0,
+      sessions: [agentSession],
+    };
+    return { group, session: agentSession };
+  }, [
+    allSessions,
+    oteamTargetAgentId,
+    oteamTargetThreadId,
+    overview?.workspaces,
+    resolvedSession,
+  ]);
 
   const sessionChatHost = useMemo(
     () =>
-      activeEntry
+      oteamTargetAgentId
         ? {
             basePath: "/sessions",
             recipient: {
-              id: activeEntry.session.agent_id,
-              name: activeEntry.session.name,
+              id: oteamTargetAgentId,
+              name:
+                resolvedSession?.workspace_name ||
+                resolvedSession?.title ||
+                "Oteam",
             },
           }
         : null,
-    [activeEntry],
+    [oteamTargetAgentId, resolvedSession],
   );
 
-  const handleSelect = (session: WorkspaceAgentSession) => {
-    setSelectedAgentId(session.agent_id);
+  const handleSelectSession = (session: LocalSessionSummary) => {
+    setInNewMode(false);
+    setSelectedSessionKey(session.session_key);
     setMobileDetailOpen(true);
-    const nextPath = session.active_thread_id
-      ? `/sessions/${encodeURIComponent(session.agent_id)}/${encodeURIComponent(
-          session.active_thread_id,
-        )}`
-      : `/sessions/${encodeURIComponent(session.agent_id)}`;
-    navigate(nextPath, { replace: true });
+    navigate(`/sessions/s/${encodeURIComponent(session.session_key)}`, {
+      replace: true,
+    });
   };
 
-  const handleToggleRun = async (session: WorkspaceAgentSession) => {
-    setBusyAgentId(session.agent_id);
+  const handleOpenNewSession = (workspaceId: string | null = null) => {
+    setNewModeWorkspaceId(workspaceId);
+    setInNewMode(true);
+    setMobileDetailOpen(true);
+  };
+
+  const handleSessionCreated = async (created: LocalSessionSummary) => {
+    setInNewMode(false);
+    setSelectedSessionKey(created.session_key);
+    setMobileDetailOpen(true);
+    if (created.provider === "oteam") {
+      await Promise.all([refreshAgents({ force: true }), load()]);
+    } else {
+      void load();
+    }
+    navigate(`/sessions/s/${encodeURIComponent(created.session_key)}`, {
+      replace: true,
+    });
+  };
+
+  const handleOpenWorkspace = (workspaceId: string) => {
+    if (!workspaceId || workspaceId.startsWith("local-")) {
+      navigate("/workspaces");
+      return;
+    }
+    navigate(`/workspaces/${encodeURIComponent(workspaceId)}`);
+  };
+
+  const handleToggleOteamRun = async (agentSession: WorkspaceAgentSession) => {
+    setBusyAgentId(agentSession.agent_id);
     try {
       const updated =
-        session.status === "stopped"
-          ? await workspaceSessionsApi.start(session.agent_id)
-          : await workspaceSessionsApi.stop(session.agent_id);
-      applyUpdatedSession(updated);
+        agentSession.status === "stopped"
+          ? await workspaceSessionsApi.start(agentSession.agent_id)
+          : await workspaceSessionsApi.stop(agentSession.agent_id);
+      void load();
       message.success(
         updated.status === "stopped"
           ? t("workspaceSessions.stoppedToast", {
@@ -228,7 +287,7 @@ export default function SessionsPage() {
       message.error(
         apiErrorMessage(
           err,
-          t("workspaceSessions.actionFailed", "操作智能体失败"),
+          t("workspaceSessions.actionFailed", "操作失败"),
           t,
         ),
       );
@@ -237,18 +296,18 @@ export default function SessionsPage() {
     }
   };
 
-  const handleCancelTurn = async (session: WorkspaceAgentSession) => {
-    setCancellingAgentId(session.agent_id);
+  const handleCancelOteamTurn = async (agentSession: WorkspaceAgentSession) => {
+    setCancellingAgentId(agentSession.agent_id);
     try {
-      const updated = await workspaceSessionsApi.cancel(
-        session.agent_id,
-        activeThreadId ?? session.active_thread_id,
+      await workspaceSessionsApi.cancel(
+        agentSession.agent_id,
+        oteamTargetThreadId ?? agentSession.active_thread_id,
       );
-      applyUpdatedSession(updated);
+      void load();
       message.success(
         t("workspaceSessions.cancelledToast", {
-          name: updated.name,
-          defaultValue: `已中断 ${updated.name} 当前输出`,
+          name: agentSession.name,
+          defaultValue: "已中断本次输出",
         }),
       );
     } catch (err) {
@@ -264,14 +323,6 @@ export default function SessionsPage() {
     }
   };
 
-  const handleOpenWorkspace = (workspaceId: string) => {
-    if (!workspaceId || workspaceId.startsWith("local-")) {
-      navigate("/workspaces");
-      return;
-    }
-    navigate(`/workspaces/${encodeURIComponent(workspaceId)}`);
-  };
-
   const statusLabel = (status: WorkspaceAgentSession["status"]) => {
     if (status === "running")
       return t("workspaceSessions.statusRunning", "运行中");
@@ -279,39 +330,8 @@ export default function SessionsPage() {
     return t("workspaceSessions.statusStopped", "已停止");
   };
 
-  const unassignedWorkspaces = useMemo(() => {
-    if (statusFilter !== "all") return [];
-    const activeIds = new Set(
-      (overview?.workspaces ?? []).map((g) => g.workspace_id),
-    );
-    const q = query.trim().toLowerCase();
-    return registeredWorkspaces
-      .filter((ws) => ws.exists && !activeIds.has(ws.id))
-      .filter(
-        (ws) =>
-          !q ||
-          ws.name.toLowerCase().includes(q) ||
-          ws.display_path.toLowerCase().includes(q),
-      )
-      .sort((a, b) => Number(a.id === "default") - Number(b.id === "default"));
-  }, [overview?.workspaces, query, registeredWorkspaces, statusFilter]);
-
-  const openCreateModal = (workspaceId: string | null = null) => {
-    setCreateWorkspaceId(workspaceId);
-    setCreateOpen(true);
-  };
-
-  const handleAgentCreated = async (agentId: string) => {
-    setStatusFilter("all");
-    setSelectedAgentId(agentId);
-    setMobileDetailOpen(true);
-    await Promise.all([refreshAgents({ force: true }), load()]);
-    navigate(`/sessions/${encodeURIComponent(agentId)}`, { replace: true });
-  };
-
   const showList = !narrow || !mobileDetailOpen;
   const showDetail = !narrow || mobileDetailOpen;
-  const hasQuery = Boolean(query.trim());
 
   return (
     <div
@@ -322,7 +342,7 @@ export default function SessionsPage() {
         <aside
           className={chatStyles.sessionList}
           style={{
-            width: narrow ? "100%" : 288,
+            width: narrow ? "100%" : 296,
             flexShrink: 0,
             borderInlineEnd: narrow
               ? undefined
@@ -333,89 +353,22 @@ export default function SessionsPage() {
             gap: 10,
           }}
         >
-          <div
-            style={{
-              display: "flex",
-              alignItems: "center",
-              justifyContent: "space-between",
-              gap: 8,
-            }}
-          >
-            <Typography.Title level={5} style={{ margin: 0 }}>
-              {t("nav.sessions", "会话")}
-            </Typography.Title>
-            <Space size={4}>
-              <Button
-                size="small"
-                type="primary"
-                icon={<Plus size={14} />}
-                data-testid="sessions-create-agent-btn"
-                onClick={() => openCreateModal(null)}
-              >
-                {t("workspaceSessions.createAgent", "新建智能体")}
-              </Button>
-              <Button
-                size="small"
-                type="text"
-                icon={<RefreshCw size={14} />}
-                loading={loading}
-                onClick={() => {
-                  void load();
-                  void loadWorkspaces();
-                }}
-                aria-label={t("common.refresh", "刷新")}
-              />
-            </Space>
-          </div>
-
-          <Input.Search
-            size="small"
-            allowClear
-            value={query}
-            onChange={(e) => setQuery(e.target.value)}
-            placeholder={t(
-              "workspaceSessions.searchPlaceholder",
-              "搜索工作区或智能体",
-            )}
+          <LocalSessionsRail
+            overview={overview}
+            loading={loading}
+            query={query}
+            statusFilter={statusFilter}
+            providerFilter={providerFilter}
+            selectedSessionKey={
+              inNewMode ? null : resolvedSession?.session_key ?? null
+            }
+            onQueryChange={setQuery}
+            onStatusFilterChange={setStatusFilter}
+            onProviderFilterChange={setProviderFilter}
+            onRefresh={() => void load()}
+            onSelectSession={handleSelectSession}
+            onCreateSession={handleOpenNewSession}
           />
-
-          <Segmented
-            block
-            size="small"
-            value={statusFilter}
-            onChange={(val) => setStatusFilter(val as "all" | "running")}
-            options={[
-              {
-                value: "all",
-                label: `${t("common.all", "全部")} (${
-                  overview?.total_sessions ?? 0
-                })`,
-              },
-              {
-                value: "running",
-                label: `${t("workspaceSessions.statusRunning", "运行中")} (${
-                  overview?.running_sessions ?? 0
-                })`,
-              },
-            ]}
-          />
-
-          <div style={{ flex: 1, minHeight: 0, overflowY: "auto" }}>
-            <SessionRailList
-              loading={loading}
-              hasOverview={Boolean(overview)}
-              hasQuery={hasQuery}
-              statusFilter={statusFilter}
-              filteredGroups={filteredGroups}
-              unassignedWorkspaces={unassignedWorkspaces}
-              activeAgentId={activeEntry?.session.agent_id}
-              statusLabel={statusLabel}
-              onSelectSession={handleSelect}
-              onClearSearch={() => setQuery("")}
-              onShowAll={() => setStatusFilter("all")}
-              onOpenCreate={openCreateModal}
-            />
-          </div>
         </aside>
       )}
 
@@ -442,7 +395,20 @@ export default function SessionsPage() {
                 }
               />
             </div>
-          ) : !activeEntry || !sessionChatHost ? (
+          ) : inNewMode ? (
+            <ExternalSessionConversation
+              mode="new"
+              session={null}
+              workspaces={overview?.workspaces ?? []}
+              engines={overview?.engines ?? []}
+              initialWorkspaceId={newModeWorkspaceId}
+              narrow={narrow}
+              onBack={() => setMobileDetailOpen(false)}
+              onOpenWorkspace={handleOpenWorkspace}
+              onSessionOpened={handleSessionCreated}
+              onSessionUpdated={applyUpdatedSession}
+            />
+          ) : missingRouteTarget ? (
             <div
               style={{
                 flex: 1,
@@ -453,80 +419,38 @@ export default function SessionsPage() {
               }}
             >
               <Empty
-                description={
-                  missingRouteTarget
-                    ? t("workspaceSessions.unavailable", "此会话暂时无法打开")
-                    : allEntries.length === 0
-                    ? t(
-                        "workspaceSessions.emptyDetailHint",
-                        "选择一个工作区，新建智能体后即可开始对话。",
-                      )
-                    : t(
-                        "workspaceSessions.selectHint",
-                        "从左侧选择一个本地智能体查看最近消息",
-                      )
-                }
+                description={t(
+                  "workspaceSessions.unavailable",
+                  "此会话暂时无法打开",
+                )}
               >
-                {missingRouteTarget ? (
-                  <Button size="small" onClick={() => void load()}>
-                    {t("common.retry", "重试")}
-                  </Button>
-                ) : allEntries.length === 0 ? (
-                  registeredWorkspaces.some((ws) => ws.exists) ? (
-                    <Space wrap>
-                      <Button
-                        type="primary"
-                        icon={<Plus size={14} />}
-                        onClick={() => openCreateModal(null)}
-                      >
-                        {t(
-                          "workspaceSessions.createModalTitle",
-                          "新建工作区智能体",
-                        )}
-                      </Button>
-                      <Button
-                        icon={<FolderOpen size={14} />}
-                        onClick={() => navigate("/workspaces")}
-                      >
-                        {t("workspaceSessions.manageWorkspaces", "管理工作区")}
-                      </Button>
-                    </Space>
-                  ) : (
-                    <Button
-                      type="primary"
-                      icon={<FolderOpen size={14} />}
-                      onClick={() => navigate("/workspaces")}
-                    >
-                      {t("workspaceSessions.addWorkspace", "添加工作区")}
-                    </Button>
-                  )
-                ) : null}
+                <Button size="small" onClick={() => void load()}>
+                  {t("common.retry", "重试")}
+                </Button>
               </Empty>
             </div>
-          ) : (
+          ) : oteamTargetAgentId && oteamHeaderPayload && sessionChatHost ? (
             <>
               <SessionDetailHeader
-                group={activeEntry.group}
-                session={activeEntry.session}
-                activeThreadId={activeThreadId}
+                group={oteamHeaderPayload.group}
+                session={oteamHeaderPayload.session}
+                activeThreadId={oteamTargetThreadId}
                 narrow={narrow}
-                busy={busyAgentId === activeEntry.session.agent_id}
-                cancelling={cancellingAgentId === activeEntry.session.agent_id}
+                busy={busyAgentId === oteamTargetAgentId}
+                cancelling={cancellingAgentId === oteamTargetAgentId}
                 statusLabel={statusLabel}
                 onBack={() => setMobileDetailOpen(false)}
                 onOpenWorkspace={handleOpenWorkspace}
-                onSelectThread={(tid) =>
-                  navigate(
-                    `/sessions/${encodeURIComponent(
-                      activeEntry.session.agent_id,
-                    )}/${encodeURIComponent(tid)}`,
-                    { replace: true },
-                  )
-                }
-                onCancelTurn={(session) => void handleCancelTurn(session)}
-                onToggleRun={(session) => void handleToggleRun(session)}
+                onSelectThread={(tid) => {
+                  const key = `oteam:${oteamTargetAgentId}:${tid}`;
+                  setSelectedSessionKey(key);
+                  navigate(`/sessions/s/${encodeURIComponent(key)}`, {
+                    replace: true,
+                  });
+                }}
+                onCancelTurn={(s) => void handleCancelOteamTurn(s)}
+                onToggleRun={(s) => void handleToggleOteamRun(s)}
               />
-
               <div
                 data-testid="session-live-stream-host"
                 style={{
@@ -539,29 +463,63 @@ export default function SessionsPage() {
               >
                 <ChatRouteContext.Provider value={sessionChatHost}>
                   <ChatPage
-                    key={activeEntry.session.agent_id}
+                    key={oteamTargetAgentId}
                     routeParams={{
-                      agentId: activeEntry.session.agent_id,
-                      threadId: activeThreadId,
+                      agentId: oteamTargetAgentId,
+                      threadId: oteamTargetThreadId,
                     }}
                   />
                 </ChatRouteContext.Provider>
               </div>
             </>
+          ) : resolvedSession ? (
+            <ExternalSessionConversation
+              mode="session"
+              session={resolvedSession}
+              workspaces={overview?.workspaces ?? []}
+              engines={overview?.engines ?? []}
+              narrow={narrow}
+              onBack={() => setMobileDetailOpen(false)}
+              onOpenWorkspace={handleOpenWorkspace}
+              onSessionOpened={handleSessionCreated}
+              onSessionUpdated={applyUpdatedSession}
+            />
+          ) : (
+            <div
+              style={{
+                flex: 1,
+                display: "flex",
+                alignItems: "center",
+                justifyContent: "center",
+                padding: 24,
+              }}
+            >
+              <Empty
+                description={t(
+                  "workspaceSessions.emptyDetailHint",
+                  "选择一个已有会话继续对话，或直接新建一条工作区会话。",
+                )}
+              >
+                <Space wrap>
+                  <Button
+                    type="primary"
+                    icon={<Plus size={14} />}
+                    onClick={() => handleOpenNewSession(null)}
+                  >
+                    {t("workspaceSessions.newSession", "新建会话")}
+                  </Button>
+                  <Button
+                    icon={<FolderOpen size={14} />}
+                    onClick={() => navigate("/workspaces")}
+                  >
+                    {t("workspaceSessions.manageWorkspaces", "管理工作区")}
+                  </Button>
+                </Space>
+              </Empty>
+            </div>
           )}
         </section>
       )}
-      <CreateWorkspaceAgentModal
-        open={createOpen}
-        workspaces={registeredWorkspaces}
-        workspacesLoading={workspacesLoading}
-        workspacesError={workspacesError}
-        initialWorkspaceId={createWorkspaceId}
-        onRetryWorkspaces={() => void loadWorkspaces()}
-        onClose={() => setCreateOpen(false)}
-        onOpenWorkspaces={() => navigate("/workspaces")}
-        onCreated={handleAgentCreated}
-      />
     </div>
   );
 }

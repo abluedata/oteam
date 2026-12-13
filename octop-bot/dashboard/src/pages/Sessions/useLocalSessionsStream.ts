@@ -1,29 +1,26 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import {
-  workspaceSessionsApi,
-  type WorkspaceAgentSession,
-  type WorkspaceSessionsOverview,
-} from "../../api/modules/workspaceSessions";
+  localSessionsApi,
+  type LocalSessionSummary,
+  type LocalSessionsOverview,
+} from "../../api/modules/localSessions";
 import { apiErrorMessage } from "../../utils/apiError";
 
-export function useWorkspaceSessionsStream(statusFilter: "all" | "running") {
+export function useLocalSessionsStream(statusFilter: "all" | "running") {
   const { t } = useTranslation();
   const tRef = useRef(t);
   tRef.current = t;
 
-  const [overview, setOverview] = useState<WorkspaceSessionsOverview | null>(
-    null,
-  );
+  const [overview, setOverview] = useState<LocalSessionsOverview | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
-  const [liveConnected, setLiveConnected] = useState(false);
 
   const load = useCallback(async () => {
     setLoading(true);
     setError("");
     try {
-      const data = await workspaceSessionsApi.list(statusFilter);
+      const data = await localSessionsApi.list({ status: statusFilter });
       setOverview(data);
     } catch (err) {
       setError(
@@ -31,7 +28,7 @@ export function useWorkspaceSessionsStream(statusFilter: "all" | "running") {
           err,
           tRef.current(
             "workspaceSessions.loadFailed",
-            "未能加载工作区智能体会话",
+            "未能加载本地工作区会话",
           ),
           tRef.current,
         ),
@@ -46,7 +43,7 @@ export function useWorkspaceSessionsStream(statusFilter: "all" | "running") {
   }, [load]);
 
   useEffect(() => {
-    if (typeof workspaceSessionsApi.subscribe !== "function") return;
+    if (typeof localSessionsApi.subscribe !== "function") return;
     let disposed = false;
     let unsubscribe: (() => void) | null = null;
     let reconnectTimer: number | null = null;
@@ -55,18 +52,16 @@ export function useWorkspaceSessionsStream(statusFilter: "all" | "running") {
     const connect = () => {
       if (disposed) return;
       unsubscribe?.();
-      unsubscribe = workspaceSessionsApi.subscribe(statusFilter, {
+      unsubscribe = localSessionsApi.subscribe(statusFilter, {
         onSnapshot: (snapshot) => {
           if (disposed) return;
           attempt = 0;
-          setLiveConnected(true);
           setError("");
           setLoading(false);
           setOverview(snapshot);
         },
         onError: () => {
           if (disposed) return;
-          setLiveConnected(false);
           const delay = Math.min(12_000, 3_000 * 2 ** attempt);
           attempt = Math.min(attempt + 1, 3);
           reconnectTimer = window.setTimeout(connect, delay);
@@ -77,27 +72,33 @@ export function useWorkspaceSessionsStream(statusFilter: "all" | "running") {
     connect();
     return () => {
       disposed = true;
-      setLiveConnected(false);
       if (reconnectTimer !== null) window.clearTimeout(reconnectTimer);
       unsubscribe?.();
     };
   }, [statusFilter]);
 
-  const applyUpdatedSession = useCallback((updated: WorkspaceAgentSession) => {
+  const applyUpdatedSession = useCallback((updated: LocalSessionSummary) => {
     setOverview((prev) => {
       if (!prev) return prev;
+      const replaceInList = (list: LocalSessionSummary[]) =>
+        list.map((item) =>
+          item.session_key === updated.session_key ? updated : item,
+        );
       let runningTotal = 0;
       const workspaces = prev.workspaces.map((group) => {
-        const sessions = group.sessions.map((item) =>
-          item.agent_id === updated.agent_id ? updated : item,
-        );
+        const sessions = replaceInList(group.sessions);
         const runningCount = sessions.filter(
           (item) => item.status === "running",
         ).length;
         runningTotal += runningCount;
         return { ...group, sessions, running_count: runningCount };
       });
-      return { ...prev, workspaces, running_sessions: runningTotal };
+      return {
+        ...prev,
+        recent: replaceInList(prev.recent),
+        workspaces,
+        running_sessions: runningTotal,
+      };
     });
   }, []);
 
@@ -105,7 +106,6 @@ export function useWorkspaceSessionsStream(statusFilter: "all" | "running") {
     overview,
     loading,
     error,
-    liveConnected,
     load,
     applyUpdatedSession,
   };
