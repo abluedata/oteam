@@ -7,7 +7,7 @@ import {
   sameStreamingSpeaker,
   speakerTurnWasInterrupted,
 } from "./messageGrouping";
-import { splitAssistantTurn } from "./messageContent";
+import { splitAssistantTurn, stripHeartbeatTags } from "./messageContent";
 
 function msg(
   role: ChatMessage["role"],
@@ -418,5 +418,48 @@ describe("groupConsecutiveAssistantMessages", () => {
     ]);
     expect(groups).toHaveLength(3);
     expect(groups[1].messages[0].id).toBe("u1");
+  });
+});
+
+describe("stripHeartbeatTags", () => {
+  it("strips trailing automation heartbeat blocks while keeping report content", () => {
+    const raw =
+      "GitHub 周报正文。\n\n<heartbeat> <automation_id>github</automation_id> <decision>NOTIFY</decision> <message>已整理</message>\n</heartbeat>";
+    expect(stripHeartbeatTags(raw)).toBe("GitHub 周报正文。");
+  });
+
+  it("hides incomplete streaming heartbeat blocks outside code fences", () => {
+    const streaming =
+      "GitHub 周报正文。\n<heartbeat> <automation_id>github</automation_id>";
+    expect(stripHeartbeatTags(streaming)).toBe("GitHub 周报正文。");
+  });
+
+  it("preserves heartbeat examples inside fenced code blocks", () => {
+    const codeSample =
+      "示例：\n```xml\n<heartbeat><automation_id>demo</automation_id></heartbeat>\n```";
+    expect(stripHeartbeatTags(codeSample)).toBe(codeSample);
+  });
+
+  it("extracts NOTIFY message when heartbeat is the only content and drops SILENT", () => {
+    expect(
+      stripHeartbeatTags(
+        "<heartbeat><decision>NOTIFY</decision><message>通知摘要</message></heartbeat>",
+      ),
+    ).toBe("通知摘要");
+    expect(
+      stripHeartbeatTags(
+        "<heartbeat><decision>SILENT</decision></heartbeat>",
+      ),
+    ).toBe("");
+  });
+
+  it("strips oai-mem-citation, orphan closing tags, and ::directive lines", () => {
+    const raw = [
+      "</rollout_ids> </oai-mem-citation>",
+      "::browser-complete{title=\"Checked browser access availability\"}",
+      "正常回复内容。",
+      "<oai-mem-citation> <citation_entries> MEMORY.md:42-45 </citation_entries> <rollout_ids> abc </rollout_ids> </oai-mem-citation>",
+    ].join("\n");
+    expect(stripHeartbeatTags(raw)).toBe("正常回复内容。");
   });
 });

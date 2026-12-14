@@ -11,11 +11,15 @@ import {
   type TableHTMLAttributes,
   type ImgHTMLAttributes,
 } from "react";
-import ReactMarkdown, { defaultUrlTransform } from "react-markdown";
+import ReactMarkdown from "react-markdown";
+import { markdownUrlTransform, resolveImageSrc } from "./mediaUrls";
 import remarkGfm from "remark-gfm";
+import { remarkCodexFileCitation } from "./remarkCodexFileCitation";
 import type { PluggableList } from "unified";
 import { useTranslation } from "react-i18next";
 import cx from "classnames";
+import { localSessionsApi } from "../../api/modules/localSessions";
+import { workspacesApi } from "../../api/modules/workspaces";
 import {
   AuthFileDownloadLink,
   isAuthDownloadHref,
@@ -114,66 +118,129 @@ function MermaidBlock({ code }: { code: string }) {
   );
 }
 
-/**
- * Convert a file:// URI or absolute path that lives inside the agent workspace
- * to a browser-accessible URL via the /api/workspace/media endpoint.
- *
- * Examples:
- *   file:///home/wally/.octop/workspace/foo.png  → /api/workspace/media?path=foo.png
- *   /home/wally/.octop/workspace/sub/bar.jpg     → /api/workspace/media?path=sub/bar.jpg
- *
- * Paths that are already HTTP(S) or data URIs are returned unchanged.
- * Paths outside the workspace are returned unchanged (will fail to load,
- * which is the correct behaviour — we don't want to expose arbitrary files).
- */
-function resolveImageSrc(src: string): string {
-  if (!src) return src;
-  // Already a web URL or data URI – keep as-is
+function resolveWorkspaceRelativePath(
+  src: string,
+  workspacePath?: string,
+): string | null {
+  if (!src) return null;
   if (
     /^https?:\/\//i.test(src) ||
     src.startsWith("data:") ||
+    src.startsWith("blob:") ||
     src.startsWith("/api/")
   ) {
-    return src;
+    return null;
   }
-
-  let filePath = src;
-  // Decode file:// URI → absolute path
-  if (src.startsWith("file://")) {
+  let filePath = src.trim();
+  if (filePath.startsWith("file://")) {
     try {
-      filePath = decodeURIComponent(new URL(src).pathname);
+      filePath = decodeURIComponent(new URL(filePath).pathname);
     } catch {
-      filePath = src.replace(/^file:\/\//, "");
+      filePath = filePath.replace(/^file:\/\//, "");
+    }
+  } else {
+    try {
+      filePath = decodeURIComponent(filePath);
+    } catch {
+      // Keep raw string if it contains an incomplete percent escape.
     }
   }
-
-  // Match workspace path: ends in /.octop/workspace/<rest>
-  const workspaceMatch = filePath.match(/[/\\]\.octop[/\\]workspace[/\\](.*)/);
-  if (workspaceMatch) {
-    const relPath = workspaceMatch[1].replace(/\\/g, "/");
-    return `/api/workspace/media?path=${encodeURIComponent(relPath)}`;
+  if (/[/\\]\.octop[/\\]workspace[/\\]/.test(filePath)) {
+    return null;
   }
-
-  return src;
+  const normalizedFile = filePath.replace(/\\/g, "/");
+  const normalizedRoot = (workspacePath || "")
+    .replace(/\\/g, "/")
+    .replace(/\/+$/, "");
+  if (normalizedRoot && normalizedFile.startsWith(`${normalizedRoot}/`)) {
+    return normalizedFile.slice(normalizedRoot.length + 1);
+  }
+  if (!normalizedFile.startsWith("/") && !/^[a-zA-Z]:\//.test(normalizedFile)) {
+    return normalizedFile.replace(/^\.\//, "");
+  }
+  return null;
 }
 
-function markdownUrlTransform(url: string): string {
-  const trimmed = url.trim();
-  if (/^file:\/\//i.test(trimmed)) {
-    return trimmed;
-  }
-  return defaultUrlTransform(url);
-}
-
-/** Markdown image with automatic file:// → /api/workspace/media conversion and error fallback. */
+/** Markdown image with automatic file:// and workspace-relative path resolution. */
 function MarkdownImage({
   src,
   alt,
+  workspaceId,
+  workspacePath,
+  sessionKey,
+  node: _node,
   ...props
-}: { src?: string; alt?: string } & ImgHTMLAttributes<HTMLImageElement>) {
-  const resolved = resolveImageSrc(src || "");
-  const [imgSrc, setImgSrc] = useState(resolved);
+}: {
+  src?: string;
+  alt?: string;
+  workspaceId?: string;
+  workspacePath?: string;
+  sessionKey?: string;
+  node?: unknown;
+} & ImgHTMLAttributes<HTMLImageElement>) {
+  const rawSrc = src || "";
+  const resolved = resolveImageSrc(rawSrc);
+  const canResolveWorkspace = Boolean(workspaceId || sessionKey);
+  const workspaceRelPath = useMemo(
+    () =>
+      canResolveWorkspace
+        ? resolveWorkspaceRelativePath(rawSrc, workspacePath)
+        : null,
+    [canResolveWorkspace, rawSrc, workspacePath],
+  );
+  const [imgSrc, setImgSrc] = useState(workspaceRelPath ? "" : resolved);
   const failed = useRef(false);
+
+  useEffect(() => {
+    failed.current = false;
+    if (!workspaceRelPath || !canResolveWorkspace) {
+      setImgSrc(resolved);
+      return;
+    }
+    let cancelled = false;
+    let objectUrl: string | null = null;
+    const fetchBlob = async (): Promise<Blob> => {
+      if (workspaceId && !workspaceId.startsWith("local-")) {
+        try {
+          return await workspacesApi.fetchFileBlob(
+            workspaceId,
+            workspaceRelPath,
+            true,
+          );
+        } catch (err) {
+          if (!sessionKey) throw err;
+        }
+      }
+      if (sessionKey) {
+        return localSessionsApi.fetchMediaBlob(sessionKey, workspaceRelPath);
+      }
+      throw new Error("No workspace or session key for image");
+    };
+    fetchBlob()
+      .then((blob) => {
+        if (cancelled) return;
+        objectUrl = URL.createObjectURL(blob);
+        setImgSrc(objectUrl);
+      })
+      .catch(() => {
+        if (!cancelled) {
+          failed.current = true;
+          setImgSrc("");
+        }
+      });
+    return () => {
+      cancelled = true;
+      if (objectUrl) {
+        URL.revokeObjectURL(objectUrl);
+      }
+    };
+  }, [
+    canResolveWorkspace,
+    resolved,
+    sessionKey,
+    workspaceId,
+    workspaceRelPath,
+  ]);
 
   const handleError = useCallback(() => {
     if (failed.current) return;
@@ -277,6 +344,10 @@ export interface MarkdownProps {
   extraRemarkPlugins?: PluggableList;
   /** Optional custom link renderer; return null to fall back to default <a> behavior. */
   renderCustomLink?: (href: string, children: ReactNode) => ReactNode | null;
+  /** Optional workspace id/path/sessionKey for rendering workspace-relative images via authenticated blob fetch. */
+  workspaceId?: string;
+  workspacePath?: string;
+  sessionKey?: string;
 }
 
 const Markdown = memo(function Markdown({
@@ -290,6 +361,9 @@ const Markdown = memo(function Markdown({
   shellCommandLabel,
   extraRemarkPlugins,
   renderCustomLink,
+  workspaceId,
+  workspacePath,
+  sessionKey,
 }: MarkdownProps) {
   const isDark = useIsDark();
   const { t } = useTranslation();
@@ -303,11 +377,189 @@ const Markdown = memo(function Markdown({
   const remarkPlugins = useMemo(
     () =>
       extraRemarkPlugins?.length
-        ? [remarkGfm, ...mathRemark, ...extraRemarkPlugins]
-        : [remarkGfm, ...mathRemark],
+        ? [
+            remarkGfm,
+            remarkCodexFileCitation,
+            ...mathRemark,
+            ...extraRemarkPlugins,
+          ]
+        : [remarkGfm, remarkCodexFileCitation, ...mathRemark],
     [mathRemark, extraRemarkPlugins],
   );
   const rehypePlugins = useMemo(() => [...mathRehype], [mathRehype]);
+  const components = useMemo(
+    () => ({
+      code(
+        codeProps: React.ComponentPropsWithoutRef<"code"> & {
+          className?: string;
+        },
+      ) {
+        const { className: codeClassName, children, ...props } = codeProps;
+        const match = /language-(\w+)/.exec(codeClassName || "");
+        const codeString = String(children).replace(/\n$/, "");
+
+        // Mermaid blocks — show source code while streaming to avoid parse errors
+        if (match && match[1] === "mermaid") {
+          if (isStreaming) {
+            return (
+              <div className={styles.codeBlockWrapper}>
+                <div className={styles.codeBlockHeader}>
+                  <span className={styles.codeBlockLang}>mermaid</span>
+                  <CodeCopyButton code={codeString} />
+                </div>
+                <HighlightedCode
+                  language="text"
+                  code={codeString}
+                  isDark={isDark}
+                  plain
+                />
+              </div>
+            );
+          }
+          return <MermaidBlock code={codeString} />;
+        }
+
+        // Fenced code blocks with language
+        if (match) {
+          const shellLang = isShellLanguage(match[1]);
+          return (
+            <div className={styles.codeBlockWrapper}>
+              <div className={styles.codeBlockHeader}>
+                <span className={styles.codeBlockLang}>{match[1]}</span>
+                <div className={styles.codeBlockActions}>
+                  {shellLang && (
+                    <ShellRunButton
+                      code={codeString}
+                      onRun={onRunShellCommand}
+                      disabled={shellCommandDisabled}
+                      disabledTitle={shellCommandDisabledTitle}
+                      label={runLabel}
+                    />
+                  )}
+                  <CodeCopyButton code={codeString} />
+                </div>
+              </div>
+              <HighlightedCode
+                language={match[1]}
+                code={codeString}
+                isDark={isDark}
+                plain={!!isStreaming}
+              />
+            </div>
+          );
+        }
+
+        // Fenced code blocks without language
+        if (
+          "node" in props &&
+          (props as Record<string, unknown>).node &&
+          codeString.includes("\n")
+        ) {
+          return (
+            <div className={styles.codeBlockWrapper}>
+              <div className={styles.codeBlockHeader}>
+                <span className={styles.codeBlockLang}>text</span>
+                <CodeCopyButton code={codeString} />
+              </div>
+              <HighlightedCode
+                language="text"
+                code={codeString}
+                isDark={isDark}
+                plain={!!isStreaming}
+              />
+            </div>
+          );
+        }
+
+        // Inline code
+        return (
+          <code className={styles.inlineCode} {...props}>
+            {children}
+          </code>
+        );
+      },
+
+      // Table styling
+      table({
+        children,
+        ...props
+      }: {
+        children?: ReactNode;
+      } & TableHTMLAttributes<HTMLTableElement>) {
+        return (
+          <div className={styles.tableWrapper}>
+            <table {...props}>{children}</table>
+          </div>
+        );
+      },
+
+      // Auth-required workspace downloads use blob fetch; other links open
+      // in a new tab (JWT lives in Authorization, not the browser navigation).
+      a({
+        children,
+        href,
+        node: _node,
+        ...props
+      }: {
+        children?: ReactNode;
+        href?: string;
+        node?: unknown;
+      } & AnchorHTMLAttributes<HTMLAnchorElement>) {
+        if (href && renderCustomLink) {
+          const custom = renderCustomLink(href, children);
+          if (custom !== null) {
+            return custom;
+          }
+        }
+        if (isAuthDownloadHref(href)) {
+          return (
+            <AuthFileDownloadLink url={href!} style={{ color: "inherit" }}>
+              {children}
+            </AuthFileDownloadLink>
+          );
+        }
+        return (
+          <a href={href} target="_blank" rel="noreferrer" {...props}>
+            {children}
+          </a>
+        );
+      },
+
+      // Images: convert file:// and workspace-relative paths to accessible URLs
+      img({
+        src,
+        alt,
+        ...props
+      }: {
+        src?: string;
+        alt?: string;
+        node?: unknown;
+      } & ImgHTMLAttributes<HTMLImageElement>) {
+        return (
+          <MarkdownImage
+            src={src}
+            alt={alt}
+            workspaceId={workspaceId}
+            workspacePath={workspacePath}
+            sessionKey={sessionKey}
+            {...props}
+          />
+        );
+      },
+    }),
+    [
+      isDark,
+      isStreaming,
+      onRunShellCommand,
+      renderCustomLink,
+      runLabel,
+      sessionKey,
+      shellCommandDisabled,
+      shellCommandDisabledTitle,
+      workspaceId,
+      workspacePath,
+    ],
+  );
 
   return (
     <div
@@ -322,153 +574,7 @@ const Markdown = memo(function Markdown({
         remarkPlugins={remarkPlugins}
         rehypePlugins={rehypePlugins}
         urlTransform={markdownUrlTransform}
-        components={{
-          code(
-            codeProps: React.ComponentPropsWithoutRef<"code"> & {
-              className?: string;
-            },
-          ) {
-            const { className: codeClassName, children, ...props } = codeProps;
-            const match = /language-(\w+)/.exec(codeClassName || "");
-            const codeString = String(children).replace(/\n$/, "");
-
-            // Mermaid blocks — show source code while streaming to avoid parse errors
-            if (match && match[1] === "mermaid") {
-              if (isStreaming) {
-                return (
-                  <div className={styles.codeBlockWrapper}>
-                    <div className={styles.codeBlockHeader}>
-                      <span className={styles.codeBlockLang}>mermaid</span>
-                      <CodeCopyButton code={codeString} />
-                    </div>
-                    <HighlightedCode
-                      language="text"
-                      code={codeString}
-                      isDark={isDark}
-                      plain
-                    />
-                  </div>
-                );
-              }
-              return <MermaidBlock code={codeString} />;
-            }
-
-            // Fenced code blocks with language
-            if (match) {
-              const shellLang = isShellLanguage(match[1]);
-              return (
-                <div className={styles.codeBlockWrapper}>
-                  <div className={styles.codeBlockHeader}>
-                    <span className={styles.codeBlockLang}>{match[1]}</span>
-                    <div className={styles.codeBlockActions}>
-                      {shellLang && (
-                        <ShellRunButton
-                          code={codeString}
-                          onRun={onRunShellCommand}
-                          disabled={shellCommandDisabled}
-                          disabledTitle={shellCommandDisabledTitle}
-                          label={runLabel}
-                        />
-                      )}
-                      <CodeCopyButton code={codeString} />
-                    </div>
-                  </div>
-                  <HighlightedCode
-                    language={match[1]}
-                    code={codeString}
-                    isDark={isDark}
-                    plain={!!isStreaming}
-                  />
-                </div>
-              );
-            }
-
-            // Fenced code blocks without language
-            if (
-              "node" in props &&
-              (props as Record<string, unknown>).node &&
-              codeString.includes("\n")
-            ) {
-              return (
-                <div className={styles.codeBlockWrapper}>
-                  <div className={styles.codeBlockHeader}>
-                    <span className={styles.codeBlockLang}>text</span>
-                    <CodeCopyButton code={codeString} />
-                  </div>
-                  <HighlightedCode
-                    language="text"
-                    code={codeString}
-                    isDark={isDark}
-                    plain={!!isStreaming}
-                  />
-                </div>
-              );
-            }
-
-            // Inline code
-            return (
-              <code className={styles.inlineCode} {...props}>
-                {children}
-              </code>
-            );
-          },
-
-          // Table styling
-          table({
-            children,
-            ...props
-          }: {
-            children?: ReactNode;
-          } & TableHTMLAttributes<HTMLTableElement>) {
-            return (
-              <div className={styles.tableWrapper}>
-                <table {...props}>{children}</table>
-              </div>
-            );
-          },
-
-          // Auth-required workspace downloads use blob fetch; other links open
-          // in a new tab (JWT lives in Authorization, not the browser navigation).
-          a({
-            children,
-            href,
-            ...props
-          }: {
-            children?: ReactNode;
-            href?: string;
-          } & AnchorHTMLAttributes<HTMLAnchorElement>) {
-            if (href && renderCustomLink) {
-              const custom = renderCustomLink(href, children);
-              if (custom !== null) {
-                return custom;
-              }
-            }
-            if (isAuthDownloadHref(href)) {
-              return (
-                <AuthFileDownloadLink url={href!} style={{ color: "inherit" }}>
-                  {children}
-                </AuthFileDownloadLink>
-              );
-            }
-            return (
-              <a href={href} target="_blank" rel="noreferrer" {...props}>
-                {children}
-              </a>
-            );
-          },
-
-          // Images: convert file:// paths to accessible HTTP URLs
-          img({
-            src,
-            alt,
-            ...props
-          }: {
-            src?: string;
-            alt?: string;
-          } & ImgHTMLAttributes<HTMLImageElement>) {
-            return <MarkdownImage src={src} alt={alt} {...props} />;
-          },
-        }}
+        components={components}
       >
         {renderContent}
       </ReactMarkdown>

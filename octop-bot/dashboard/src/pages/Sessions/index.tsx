@@ -1,15 +1,17 @@
 import { useEffect, useMemo, useState } from "react";
 import { useNavigate, useParams, useSearchParams } from "react-router-dom";
 import { useTranslation } from "react-i18next";
-import { Alert, Button } from "antd";
+import { Alert, Button, Modal } from "antd";
 import type { LocalSessionSummary } from "../../api/modules/localSessions";
 import { useAgent } from "../../context/AgentContext";
 import { useIsMobile } from "../../hooks/useIsMobile";
 import { message } from "../../utils/antdMessage";
 import chatStyles from "../Chat/index.module.less";
 import { LocalSessionsRail } from "./LocalSessionsRail";
+import { SessionInitPanel } from "./SessionInitPanel";
 import { SessionPaneContent } from "./SessionPaneContent";
 import { SessionTabStrip, type SessionTabDescriptor } from "./SessionTabStrip";
+import { revealSessionInRail } from "./SessionMoreActionsPopover";
 import { SessionsWorkbenchOverlays } from "./SessionsWorkbenchOverlays";
 import { useLocalSessionsStream } from "./useLocalSessionsStream";
 import {
@@ -60,6 +62,11 @@ export default function SessionsPage() {
   const [drawerOpen, setDrawerOpen] = useState(false);
   const [drawerTab, setDrawerTab] = useState<CompanionDrawerTab>("files");
   const [quickOpen, setQuickOpen] = useState(false);
+  const [initModalOpen, setInitModalOpen] = useState(false);
+  const [terminalMode, setTerminalMode] = useState(false);
+  const [splitDirection, setSplitDirection] = useState<
+    "horizontal" | "vertical"
+  >("horizontal");
 
   const { overview, loading, error, load, applyUpdatedSession } =
     useLocalSessionsStream("all");
@@ -287,11 +294,60 @@ export default function SessionsPage() {
 
   const handleToggleViewMode = () => {
     if (narrow) return;
+    setSplitDirection("horizontal");
     setViewMode(
       isSplitView ? "single" : "split",
       defaultSession?.session_key ?? null,
     );
   };
+
+  const handleSplitWithDirection = (
+    direction: "horizontal" | "vertical",
+    wsId: string | null,
+  ) => {
+    if (narrow) return;
+    setSplitDirection(direction);
+    if (!isSplitView && panes.length >= 2) {
+      setViewMode("split", defaultSession?.session_key ?? null);
+      return;
+    }
+    handleOpenNewSession(wsId, { split: true });
+  };
+
+  useEffect(() => {
+    const onKeyDown = (event: KeyboardEvent) => {
+      const mod = event.metaKey || event.ctrlKey;
+      if (event.ctrlKey && !event.metaKey && event.key === "`") {
+        event.preventDefault();
+        setTerminalMode((prev) => !prev);
+        return;
+      }
+      if (!mod) return;
+      const key = event.key.toLowerCase();
+      if (event.shiftKey && key === "t") {
+        event.preventDefault();
+        handleOpenNewSession(activeWorkspaceId || null, { newTab: true });
+      } else if (event.shiftKey && key === "l") {
+        event.preventDefault();
+        revealSessionInRail(activeResolved?.session_key ?? null);
+      } else if (key === "d" && !narrow) {
+        event.preventDefault();
+        handleSplitWithDirection(
+          event.shiftKey ? "vertical" : "horizontal",
+          activeWorkspaceId || null,
+        );
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [
+    activeResolved?.session_key,
+    activeWorkspaceId,
+    isSplitView,
+    narrow,
+    panes.length,
+  ]);
 
   const handleSelectTab = (paneId: string) => {
     focusPane(paneId);
@@ -362,6 +418,7 @@ export default function SessionsPage() {
         routeThreadId={routeThreadId}
         narrow={narrow}
         canSplit={canSplit}
+        terminalMode={terminalMode}
         activeWorkspaceId={activeWorkspaceId}
         changedCount={drawerWorkspace.changedCount}
         drawerOpen={drawerOpen}
@@ -371,7 +428,12 @@ export default function SessionsPage() {
         onManageWorkspaces={() => navigate("/workspaces")}
         onToggleDrawer={handleToggleDrawer}
         onMaximizePane={maximizePane}
-        onSplitNew={(wsId) => handleOpenNewSession(wsId, { split: true })}
+        onSplitNew={(wsId) => handleSplitWithDirection("horizontal", wsId)}
+        onSplitDown={(wsId) => handleSplitWithDirection("vertical", wsId)}
+        onNewTab={() =>
+          handleOpenNewSession(activeWorkspaceId || null, { newTab: true })
+        }
+        onToggleTerminalMode={() => setTerminalMode((prev) => !prev)}
         onNewSession={() => handleOpenNewSession(null)}
         onClosePane={closePane}
         onSelectOteamThread={(paneId, agentId, tid) => {
@@ -415,6 +477,7 @@ export default function SessionsPage() {
             onQueryChange={setQuery}
             onStatusFilterChange={setStatusFilter}
             onOpenQuickSwitcher={() => setQuickOpen(true)}
+            onOpenInitModal={() => setInitModalOpen(true)}
             onToggleViewMode={handleToggleViewMode}
             onRefresh={() => void load()}
             onSelectSession={handleSelectSession}
@@ -448,8 +511,19 @@ export default function SessionsPage() {
                   }
                 />
               </div>
+            ) : overview?.initialized === false &&
+              !routeSessionKey &&
+              !routeAgentId ? (
+              <div style={{ padding: 20, width: "100%", overflowY: "auto" }}>
+                <SessionInitPanel onCompleted={() => void load()} />
+              </div>
             ) : isSplitView ? (
-              <div className={styles.splitRow} data-testid="sessions-split-row">
+              <div
+                className={`${styles.splitRow} ${
+                  splitDirection === "vertical" ? styles.splitRowVertical : ""
+                }`}
+                data-testid="sessions-split-row"
+              >
                 {visiblePanes.map((pane, idx) => (
                   <div
                     key={pane.id}
@@ -471,6 +545,11 @@ export default function SessionsPage() {
                     canSplit={canSplit}
                     activeWorkspaceId={activeWorkspaceId}
                     activeDirectWorkspace={activeDirectWorkspace}
+                    activeSession={
+                      activePane.mode === "new" ? null : activeResolved
+                    }
+                    workspaces={overview?.workspaces ?? []}
+                    terminalMode={terminalMode}
                     changedCount={drawerWorkspace.changedCount}
                     drawerOpen={drawerOpen}
                     onBack={() => setMobileDetailOpen(false)}
@@ -481,7 +560,21 @@ export default function SessionsPage() {
                         newTab: true,
                       })
                     }
-                    onSwitchToSplit={handleToggleViewMode}
+                    onSwitchToSplit={() =>
+                      handleSplitWithDirection(
+                        "horizontal",
+                        activeWorkspaceId || null,
+                      )
+                    }
+                    onSplitDown={() =>
+                      handleSplitWithDirection(
+                        "vertical",
+                        activeWorkspaceId || null,
+                      )
+                    }
+                    onToggleTerminalMode={() =>
+                      setTerminalMode((prev) => !prev)
+                    }
                     onToggleDrawer={(tab) =>
                       handleToggleDrawer(activePane.id, tab)
                     }
@@ -522,6 +615,29 @@ export default function SessionsPage() {
         onCreateInWorkspace={(wsId, opts) => handleOpenNewSession(wsId, opts)}
         onOpenFullWorkspace={() => handleOpenWorkspace(activeWorkspaceId)}
       />
+
+      <Modal
+        open={initModalOpen}
+        onCancel={() => setInitModalOpen(false)}
+        footer={null}
+        width={680}
+        destroyOnHidden
+        title={t(
+          "workspaceSessions.initModalTitle",
+          "初始化 / 调整工作区会话范围",
+        )}
+      >
+        {initModalOpen ? (
+          <SessionInitPanel
+            isModal
+            onCompleted={() => {
+              setInitModalOpen(false);
+              void load();
+            }}
+            onCancel={() => setInitModalOpen(false)}
+          />
+        ) : null}
+      </Modal>
     </div>
   );
 }

@@ -10,6 +10,7 @@ import {
   Plus,
   RefreshCw,
   Search,
+  SlidersHorizontal,
   X,
 } from "lucide-react";
 import type {
@@ -21,6 +22,7 @@ import {
   SessionRailWorkspaceGroup,
   type WorkspaceTreeNode,
 } from "./SessionRailWorkspaceGroup";
+import { SessionRailActivitySections } from "./SessionRailActivitySections";
 import type { SessionViewMode } from "./useSessionPanes";
 import styles from "./SessionsRail.module.less";
 
@@ -37,6 +39,7 @@ interface Props {
   onQueryChange: (next: string) => void;
   onStatusFilterChange: (next: "all" | "running") => void;
   onOpenQuickSwitcher?: () => void;
+  onOpenInitModal?: () => void;
   onToggleViewMode: () => void;
   onRefresh: () => void;
   onSelectSession: (
@@ -54,6 +57,8 @@ function matchesSession(item: LocalSessionSummary, query: string): boolean {
   return (
     item.title.toLowerCase().includes(query) ||
     item.workspace_name.toLowerCase().includes(query) ||
+    item.workspace_path.toLowerCase().includes(query) ||
+    (item.branch ?? "").toLowerCase().includes(query) ||
     item.provider_label.toLowerCase().includes(query) ||
     item.preview.toLowerCase().includes(query) ||
     item.model.toLowerCase().includes(query)
@@ -73,6 +78,7 @@ export function LocalSessionsRail({
   onQueryChange,
   onStatusFilterChange,
   onOpenQuickSwitcher,
+  onOpenInitModal,
   onToggleViewMode,
   onRefresh,
   onSelectSession,
@@ -160,6 +166,24 @@ export function LocalSessionsRail({
 
     return nodes;
   }, [overview?.workspaces, q, statusFilter]);
+
+  const activitySessions = useMemo(() => {
+    const sessions = new Map<string, LocalSessionSummary>();
+    for (const session of [
+      ...(overview?.recent ?? []),
+      ...(overview?.workspaces.flatMap((group) => group.sessions) ?? []),
+    ]) {
+      if (
+        matchesSession(session, q) &&
+        (statusFilter === "all" || session.is_turn_active)
+      ) {
+        sessions.set(session.session_key, session);
+      }
+    }
+    return [...sessions.values()].sort(
+      (a, b) => (b.updated_at ?? 0) - (a.updated_at ?? 0),
+    );
+  }, [overview, q, statusFilter]);
 
   const allCollapsed =
     workspaceTree.length > 0 &&
@@ -251,6 +275,27 @@ export function LocalSessionsRail({
               <Plus size={15} />
             </button>
           </Tooltip>
+          {onOpenInitModal && (
+            <Tooltip
+              title={t(
+                "workspaceSessions.initConfigure",
+                "选择工作区 / 初始化设置",
+              )}
+            >
+              <button
+                type="button"
+                className={styles.iconBtn}
+                data-testid="sessions-init-btn"
+                aria-label={t(
+                  "workspaceSessions.initConfigure",
+                  "选择工作区 / 初始化设置",
+                )}
+                onClick={onOpenInitModal}
+              >
+                <SlidersHorizontal size={14} />
+              </button>
+            </Tooltip>
+          )}
           <Tooltip title={splitTooltip}>
             <button
               type="button"
@@ -351,7 +396,26 @@ export function LocalSessionsRail({
           <div style={{ padding: 24, textAlign: "center" }}>
             <Spin size="small" />
           </div>
-        ) : workspaceTree.length === 0 ? (
+        ) : overview?.initialized === false ? (
+          <Empty
+            image={Empty.PRESENTED_IMAGE_SIMPLE}
+            description={t(
+              "workspaceSessions.notInitializedRail",
+              "尚未选择要加载的工作区",
+            )}
+          >
+            {onOpenInitModal && (
+              <Button
+                size="small"
+                type="primary"
+                icon={<SlidersHorizontal size={12} />}
+                onClick={onOpenInitModal}
+              >
+                {t("workspaceSessions.initSelectWorkspaces", "初始化选择")}
+              </Button>
+            )}
+          </Empty>
+        ) : workspaceTree.length === 0 && activitySessions.length === 0 ? (
           <Empty
             image={Empty.PRESENTED_IMAGE_SIMPLE}
             description={
@@ -399,6 +463,14 @@ export function LocalSessionsRail({
           </Empty>
         ) : (
           <>
+            <SessionRailActivitySections
+              sessions={activitySessions}
+              statusFilter={statusFilter}
+              selectedSessionKey={selectedSessionKey}
+              openSet={openSet}
+              canSplit={canSplit}
+              onSelectSession={onSelectSession}
+            />
             <div className={styles.sectionHeader}>
               <span className={styles.sectionLabel}>
                 {t("workspaceSessions.workspacesSection", "工作区")}

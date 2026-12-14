@@ -30,6 +30,7 @@ interface Props {
   routeThreadId?: string;
   narrow: boolean;
   canSplit: boolean;
+  terminalMode?: boolean;
   activeWorkspaceId: string;
   changedCount: number;
   drawerOpen: boolean;
@@ -40,6 +41,9 @@ interface Props {
   onToggleDrawer: (paneId: string, tab?: CompanionDrawerTab) => void;
   onMaximizePane: (paneId: string) => void;
   onSplitNew: (workspaceId: string | null) => void;
+  onSplitDown?: (workspaceId: string | null) => void;
+  onNewTab?: () => void;
+  onToggleTerminalMode?: () => void;
   onNewSession: () => void;
   onClosePane: (paneId: string) => void;
   onSelectOteamThread: (paneId: string, agentId: string, tid: string) => void;
@@ -68,6 +72,7 @@ export function SessionPaneContent({
   routeThreadId,
   narrow,
   canSplit,
+  terminalMode = false,
   activeWorkspaceId,
   changedCount,
   drawerOpen,
@@ -78,6 +83,9 @@ export function SessionPaneContent({
   onToggleDrawer,
   onMaximizePane,
   onSplitNew,
+  onSplitDown,
+  onNewTab,
+  onToggleTerminalMode,
   onNewSession,
   onClosePane,
   onSelectOteamThread,
@@ -124,6 +132,7 @@ export function SessionPaneContent({
         isActivePane={isActive}
         isLastPane={isLastPane && !drawerOpen}
         canSplit={canSplit}
+        terminalMode={terminalMode}
         changedCount={isActive ? changedCount : 0}
         drawerOpen={drawerOpen}
         onBack={onBack}
@@ -131,6 +140,9 @@ export function SessionPaneContent({
         onToggleDrawer={(tab) => onToggleDrawer(pane.id, tab)}
         onMaximizePane={() => onMaximizePane(pane.id)}
         onSplitNew={() => onSplitNew(null)}
+        onSplitDown={onSplitDown ? () => onSplitDown(null) : undefined}
+        onNewTab={onNewTab}
+        onToggleTerminalMode={onToggleTerminalMode}
         onClosePane={() => onClosePane(pane.id)}
         onSessionOpened={(created) => onSessionOpened(pane.id, created)}
         onSessionUpdated={onSessionUpdated}
@@ -194,6 +206,7 @@ export function SessionPaneContent({
         isActivePane={isActive}
         isLastPane={isLastPane && !drawerOpen}
         canSplit={canSplit}
+        terminalMode={terminalMode}
         changedCount={
           resolved.workspace_id === activeWorkspaceId ? changedCount : 0
         }
@@ -203,6 +216,11 @@ export function SessionPaneContent({
         onToggleDrawer={(tab) => onToggleDrawer(pane.id, tab)}
         onMaximizePane={() => onMaximizePane(pane.id)}
         onSplitNew={() => onSplitNew(resolved.workspace_id)}
+        onSplitDown={
+          onSplitDown ? () => onSplitDown(resolved.workspace_id) : undefined
+        }
+        onNewTab={onNewTab}
+        onToggleTerminalMode={onToggleTerminalMode}
         onClosePane={() => onClosePane(pane.id)}
         onSessionOpened={(created) => onSessionOpened(pane.id, created)}
         onSessionUpdated={onSessionUpdated}

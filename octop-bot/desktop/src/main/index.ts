@@ -18,6 +18,7 @@ import { constants as fsConstants, existsSync, promises as fs } from "node:fs";
 import { type as osType, release as osRelease } from "node:os";
 import { dirname, join } from "node:path";
 import { pathToFileURL } from "node:url";
+import { isAppNavigation } from "./windows/chrome";
 
 import {
   IPC_CHANNELS,
@@ -581,7 +582,15 @@ async function startBackend(): Promise<boolean> {
 }
 
 function openExternal(url: string): void {
-  if (isExternalLink(url)) void shell.openExternal(url);
+  if (!/^https?:\/\//i.test(url)) return;
+  if (dashboardOrigin && isAppNavigation(url, dashboardOrigin)) return;
+  if (backendPort > 0 && isAppNavigation(url, `http://127.0.0.1:${backendPort}`)) {
+    return;
+  }
+  if (!isExternalLink(url) && !/^https?:\/\/(?:127\.0\.0\.1|localhost):\d+/i.test(url)) {
+    return;
+  }
+  void shell.openExternal(url);
 }
 
 /** Close-to-tray and the "backend ready" signal. Shared by the first window and a later one. */

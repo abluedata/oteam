@@ -31,7 +31,11 @@ from octop.infra.users.resource_policy import (
     effective_workspace_root_dir,
 )
 from octop.infra.utils.host_dirs import assert_safe_host_path
-from octop.infra.workspaces.explorer import DEFAULT_WORKSPACE_ID, resolve_workspace_root
+from octop.infra.workspaces.explorer import (
+    DEFAULT_WORKSPACE_ID,
+    add_local_workspace,
+    resolve_workspace_root,
+)
 from octop.infra.workspaces.local_sessions_types import LocalSessionWorkspaceGroup
 
 
@@ -287,3 +291,55 @@ def creation_workspace(
         if path.is_dir():
             return local_workspace(path)
     raise OctopError.localized(ErrorCode.NOT_FOUND)
+
+
+def register_selected_workspaces(
+    services: SharedServices,
+    user: User,
+    workspace_ids: list[str],
+    groups: list[LocalSessionWorkspaceGroup],
+    *,
+    preserve_missing: bool = False,
+) -> list[str]:
+    """Attach selected discovered directories and return their browsable IDs."""
+    policy = allowed_root(services, user)
+    registered = {
+        space.root: space.group.workspace_id
+        for space in registered_workspaces(services, user, policy)
+        if space.group.is_registered
+    }
+    aliases = {local_workspace(root).group.workspace_id: key for root, key in registered.items()}
+    available = {group.workspace_id: group for group in groups}
+    selected: list[tuple[str, Workspace | None]] = []
+    # Validate the entire selection before creating registrations.
+    for key in dict.fromkeys(workspace_ids):
+        if key in aliases:
+            selected.append((aliases[key], None))
+            continue
+        group = available.get(key)
+        if group is None:
+            if preserve_missing:
+                selected.append((key, None))
+                continue
+            raise OctopError.localized(ErrorCode.NOT_FOUND)
+        if group.is_registered:
+            selected.append((key, None))
+        else:
+            selected.append((key, creation_workspace(services, user, key, group.workspace_path)))
+    result = []
+    for key, space in selected:
+        if space is not None:
+            if space.root not in registered:
+                item = add_local_workspace(
+                    services.db,
+                    user.id,
+                    location=str(space.root),
+                    name=space.group.workspace_name,
+                    is_admin=user.is_admin,
+                    allowed_root=policy,
+                )
+                registered[space.root] = str(item["id"])
+            key = registered[space.root]
+        if key not in result:
+            result.append(key)
+    return result

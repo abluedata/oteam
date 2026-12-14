@@ -570,6 +570,7 @@
     "SKILL_PACKAGE_BACKEND_UNSUPPORTED": "技能包目前仅支持「本地完整环境（文件系统+指令执行）」或「本地文件系统（不能执行指令）」，且存储根目录须为 /（POSIX）或专家的工作区根目录（Windows 默认）。",
     "ACP_BACKEND_UNSUPPORTED": "当前专家已启用沙箱环境，不可启用或编辑外部智能体。在当前专家中启用外部智能体协作不受影响；通过 IDE / octop acp 接入也不受影响。",
     "EXTERNAL_AGENT_UNAVAILABLE": "本机外部智能体当前不可用，请先在「模型配置 → 对话模型 → 本地」检测安装与连接状态。",
+    "EXTERNAL_AGENT_EXECUTION_FAILED": "{provider} 执行失败：{reason}",
     "EXTERNAL_AGENT_AUTH_REQUIRED": "外部智能体尚未完成本机登录，请先按页面指引在本机登录后重试。",
     "EXTERNAL_AGENT_POLICY_BLOCKED": "当前为多人共享服务器环境，默认未开放全局外部智能体接管；请由管理员确认安全边界后手动开启。",
     "TEXT_ASSIST_UNAVAILABLE_EXTERNAL_ONLY": "未配置常规模型，文本润色已暂停以节省外部智能体额度。配置任一常规模型后即可使用。",

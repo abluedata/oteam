@@ -1,12 +1,25 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import {
+  useCallback,
+  useEffect,
+  useRef,
+  useState,
+  type SetStateAction,
+} from "react";
 import { useTranslation } from "react-i18next";
 import {
   localSessionsApi,
+  type LocalSessionActivity,
   type LocalSessionMessage,
   type LocalSessionSummary,
 } from "../../api/modules/localSessions";
 import { apiErrorMessage } from "../../utils/apiError";
 import { message } from "../../utils/antdMessage";
+import {
+  appendActivityText,
+  historyBeforeLiveTurn,
+  historyContainsActivities,
+  upsertActivity,
+} from "./sessionActivities";
 import { cleanModelName } from "./SessionProviderBadge";
 import {
   getCachedSessionDetail,
@@ -30,13 +43,44 @@ export function useExternalSessionDetail({
 }: Options) {
   const { t } = useTranslation();
   const loadSeqRef = useRef(0);
+  const invalidateDetail = useCallback(() => {
+    loadSeqRef.current++;
+  }, []);
+  const liveBoundaryRef = useRef<{
+    startedAt?: number;
+    prompt?: string;
+  } | null>(null);
   const [messages, setMessages] = useState<LocalSessionMessage[]>([]);
   const [detailLoading, setDetailLoading] = useState(false);
   const [detailError, setDetailError] = useState("");
   const [turnActive, setTurnActive] = useState(false);
+  const [retryCount, setRetryCount] = useState(0);
   const [liveDelta, setLiveDelta] = useState("");
   const [liveThinking, setLiveThinking] = useState("");
   const [liveTool, setLiveTool] = useState("");
+  const [liveActivities, renderLiveActivities] = useState<
+    LocalSessionActivity[]
+  >([]);
+  const liveActivitiesRef = useRef<LocalSessionActivity[]>([]);
+  const [awaitingHistory, setAwaitingHistory] = useState(false);
+  const setLiveActivities = useCallback(
+    (value: SetStateAction<LocalSessionActivity[]>) => {
+      const next =
+        typeof value === "function" ? value(liveActivitiesRef.current) : value;
+      liveActivitiesRef.current = next;
+      renderLiveActivities(next);
+    },
+    [],
+  );
+  const resetLive = useCallback(() => {
+    invalidateDetail();
+    liveBoundaryRef.current = null;
+    setAwaitingHistory(false);
+    setLiveDelta("");
+    setLiveThinking("");
+    setLiveTool("");
+    setLiveActivities([]);
+  }, [setLiveActivities, invalidateDetail]);
 
   const reloadDetail = useCallback(
     async (key: string, silent = false) => {
@@ -47,7 +91,30 @@ export function useExternalSessionDetail({
         const detail = await localSessionsApi.detail(key);
         if (seq !== loadSeqRef.current) return;
         setCachedSessionDetail(key, detail);
-        setMessages(detail.messages ?? []);
+        const waiting =
+          !detail.session.is_turn_active &&
+          !historyContainsActivities(
+            detail.messages ?? [],
+            liveActivitiesRef.current,
+            liveBoundaryRef.current,
+          );
+        setAwaitingHistory(waiting);
+        setMessages(
+          (detail.session.is_turn_active || waiting) && liveBoundaryRef.current
+            ? historyBeforeLiveTurn(
+                detail.messages ?? [],
+                liveBoundaryRef.current.startedAt,
+                liveBoundaryRef.current.prompt,
+              )
+            : detail.messages ?? [],
+        );
+        if (!detail.session.is_turn_active && !waiting) {
+          liveBoundaryRef.current = null;
+          setLiveDelta("");
+          setLiveThinking("");
+          setLiveTool("");
+          setLiveActivities([]);
+        }
         setTurnActive(Boolean(detail.session.is_turn_active));
         if (detail.session.live_draft_preview) {
           setLiveDelta((prev) => prev || detail.session.live_draft_preview);
@@ -56,6 +123,7 @@ export function useExternalSessionDetail({
         if (nextModel) onModelDetected(nextModel);
         if (detail.session.effort) onEffortDetected(detail.session.effort);
         onSessionUpdated(detail.session);
+        return true;
       } catch (err) {
         if (seq !== loadSeqRef.current) return;
         if (!silent) {
@@ -71,14 +139,11 @@ export function useExternalSessionDetail({
         if (seq === loadSeqRef.current) setDetailLoading(false);
       }
     },
-    [onEffortDetected, onModelDetected, onSessionUpdated, t],
+    [onEffortDetected, onModelDetected, onSessionUpdated, t, setLiveActivities],
   );
 
   useEffect(() => {
-    loadSeqRef.current += 1;
-    setLiveDelta("");
-    setLiveThinking("");
-    setLiveTool("");
+    resetLive();
     setDetailError("");
     if (!sessionKey) {
       setMessages([]);
@@ -95,37 +160,122 @@ export function useExternalSessionDetail({
       setMessages([]);
       void reloadDetail(sessionKey, false);
     }
+    return invalidateDetail;
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [sessionKey]);
 
   useEffect(() => {
-    if (!sessionKey || (!turnActive && !sessionTurnActive)) return;
+    if (!sessionKey || !awaitingHistory) return;
+    let active = true;
+    let timer: ReturnType<typeof setTimeout>;
+    const poll = async () => {
+      await reloadDetail(sessionKey, true);
+      if (active)
+        timer = setTimeout(() => {
+          void poll();
+        }, 1500);
+    };
+    timer = setTimeout(() => {
+      void poll();
+    }, 1500);
+    return () => {
+      active = false;
+      clearTimeout(timer);
+    };
+  }, [sessionKey, awaitingHistory, reloadDetail]);
+
+  const shouldSubscribe = turnActive || sessionTurnActive;
+  useEffect(() => {
+    if (!sessionKey || !shouldSubscribe) return;
+    let receiving = true;
+    let terminal = false;
+    let retryTimer: ReturnType<typeof setTimeout> | undefined;
+    const retry = () => {
+      if (!receiving || retryTimer) return;
+      retryTimer = setTimeout(() => setRetryCount((count) => count + 1), 1500);
+    };
     const unsubscribe = localSessionsApi.subscribeTurn(sessionKey, {
       onEvent: (event) => {
-        if (event.type === "delta" && event.text) {
+        if (!receiving) return;
+        if (event.type === "snapshot") {
+          liveBoundaryRef.current = {
+            startedAt: event.started_at,
+            prompt: event.prompt,
+          };
+          setMessages((prev) =>
+            historyBeforeLiveTurn(prev, event.started_at, event.prompt),
+          );
+          setLiveActivities(event.activities || []);
+          setLiveDelta(
+            (event.activities || [])
+              .filter((a) => a.kind === "text")
+              .map((a) => a.text || "")
+              .join(""),
+          );
+          setLiveThinking(
+            (event.activities || [])
+              .filter((a) => a.kind === "thinking")
+              .map((a) => a.text || "")
+              .join(""),
+          );
+        } else if (event.type === "activity" && event.activity) {
+          setLiveActivities((prev) => upsertActivity(prev, event.activity!));
+        } else if (event.type === "delta" && event.text) {
           setTurnActive(true);
           setLiveDelta((prev) => prev + event.text);
+          setLiveActivities((prev) =>
+            appendActivityText(prev, "text", event.text!),
+          );
         } else if (event.type === "thinking" && event.text) {
           setTurnActive(true);
           setLiveThinking((prev) => prev + event.text);
+          setLiveActivities((prev) =>
+            appendActivityText(prev, "thinking", event.text!),
+          );
         } else if (event.type === "tool" && event.summary) {
           setTurnActive(true);
           setLiveTool(event.summary);
+          setLiveActivities((prev) => [
+            ...prev,
+            { id: `legacy-${prev.length}`, kind: "tool", title: event.summary },
+          ]);
         } else if (event.type === "done") {
+          terminal = true;
           setTurnActive(false);
-          setLiveDelta("");
-          setLiveThinking("");
-          setLiveTool("");
-          void reloadDetail(sessionKey);
+          setLiveActivities((prev) =>
+            prev.map((a) =>
+              a.status === "running" ? { ...a, status: "unknown" } : a,
+            ),
+          );
+          setAwaitingHistory(true);
+          void reloadDetail(sessionKey, true).then((loaded) => {
+            if (!loaded) retry();
+          });
         } else if (event.type === "error") {
+          terminal = true;
+          setLiveActivities((prev) =>
+            prev.map((a) =>
+              a.status === "running"
+                ? { ...a, status: "failed", output: a.output || event.message }
+                : a,
+            ),
+          );
           setTurnActive(false);
           if (event.message) message.error(event.message);
         }
       },
+      onError: retry,
+      onClose: () => {
+        if (!terminal) retry();
+      },
     });
-    return unsubscribe;
+    return () => {
+      receiving = false;
+      clearTimeout(retryTimer);
+      unsubscribe();
+    };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [sessionKey, turnActive, sessionTurnActive]);
+  }, [sessionKey, shouldSubscribe, retryCount]);
 
   return {
     messages,
@@ -138,8 +288,11 @@ export function useExternalSessionDetail({
     setLiveDelta,
     liveThinking,
     setLiveThinking,
+    liveActivities,
+    setLiveActivities,
     liveTool,
     setLiveTool,
     reloadDetail,
+    resetLive,
   };
 }

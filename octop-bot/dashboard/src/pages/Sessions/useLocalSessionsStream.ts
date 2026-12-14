@@ -23,6 +23,10 @@ export function useLocalSessionsStream(statusFilter: "all" | "running") {
   const overviewRef = useRef<LocalSessionsOverview | null>(overview);
   overviewRef.current = overview;
 
+  useEffect(() => {
+    if (overview) setCachedOverview(statusFilter, overview);
+  }, [overview, statusFilter]);
+
   const load = useCallback(async () => {
     if (!overviewRef.current) setLoading(true);
     setError("");
@@ -99,9 +103,24 @@ export function useLocalSessionsStream(statusFilter: "all" | "running") {
     setOverview((prev) => {
       if (!prev) return prev;
       const replaceInList = (list: LocalSessionSummary[]) =>
-        list.map((item) =>
-          item.session_key === updated.session_key ? updated : item,
-        );
+        list.map((item) => {
+          if (item.session_key !== updated.session_key) return item;
+          // A detail request started before registration may still return the
+          // discovery ID. Keep the workspace association from the new snapshot.
+          if (
+            updated.workspace_id.startsWith("local-") &&
+            !item.workspace_id.startsWith("local-") &&
+            item.cwd === updated.cwd
+          ) {
+            return {
+              ...updated,
+              workspace_id: item.workspace_id,
+              workspace_name: item.workspace_name,
+              workspace_path: item.workspace_path,
+            };
+          }
+          return updated;
+        });
       let runningTotal = 0;
       const workspaces = prev.workspaces.map((group) => {
         const sessions = replaceInList(group.sessions);

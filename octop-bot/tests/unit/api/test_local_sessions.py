@@ -103,6 +103,14 @@ def register(hub, path, name):
     )["source_id"]
 
 
+def init_all_workspaces(hub):
+    options = hub.client.get(f"{PATH}/init-options").json()
+    workspace_ids = [w["workspace_id"] for w in options["workspaces"]]
+    res = hub.client.post(f"{PATH}/init", json={"workspace_ids": workspace_ids})
+    assert res.status_code == 200
+    return res.json()
+
+
 def test_codex_cleanup_empty_workspaces_cache_and_detail(hub, tmp_path):
     project = tmp_path / "project"
     project_id = register(hub, project, "Project")
@@ -134,6 +142,7 @@ def test_codex_cleanup_empty_workspaces_cache_and_detail(hub, tmp_path):
     )
     codex_log(tmp_path, "probe", tmp_path / "probe")
     assert spaces.ephemeral(tmp_path)
+    init_all_workspaces(hub)
     data = hub.client.get(PATH).json()
     assert data["total_sessions"] == 1
     assert data["running_sessions"] == 0
@@ -203,6 +212,11 @@ def test_claude_history_and_allowed_root(hub, tmp_path):
     assert data["session"]["title"] == "Describe the project"
     assert data["session"]["effort"] == "high"
     assert len(data["messages"]) == 2
+    assert [a["kind"] for a in data["messages"][1].pop("activities")] == [
+        "thinking",
+        "tool",
+        "text",
+    ]
     assert data["messages"][1] == {
         "message_id": "4",
         "role": "assistant",
@@ -212,6 +226,13 @@ def test_claude_history_and_allowed_root(hub, tmp_path):
         "model": "sonnet",
         "effort": "high",
         "created_at": 1735689600,
+        "duration_ms": None,
+        "context_tokens": None,
+        "context_window": None,
+        "cumulative_tokens": None,
+        "step_count": 2,
+        "command_count": 0,
+        "tool_count": 1,
     }
     outside = tmp_path / "other"
     outside.mkdir()
@@ -250,6 +271,7 @@ def test_git_worktree_group_and_creation(hub, tmp_path):
     (link / "commondir").write_text("../..\n", encoding="utf8")
     (link / "HEAD").write_text("ref: refs/heads/architecture\n", encoding="utf8")
     codex_log(tmp_path, "child", tree / "src")
+    init_all_workspaces(hub)
     data = hub.client.get(PATH).json()
     (child,) = [g for g in data["workspaces"] if g["is_worktree"]]
     assert child["parent_workspace_id"] == parent
@@ -281,6 +303,7 @@ def test_external_authorization_precedes_all_host_access(hub, tmp_path, monkeypa
         channel_type="octop_bot_group",
         session_key="group",
     )
+    init_all_workspaces(hub)
     data = hub.client.get(PATH).json()
     assert [s["session_key"] for s in data["recent"]] == ["oteam:execute:thread-execute"]
     for route in ["detail", "turn-stream"]:
@@ -370,11 +393,20 @@ if prompt=="wait": time.sleep(30)
     frames = hub.client.get(f"{PATH}/turn-stream", params=params)
     assert frames.headers["content-type"].startswith("text/event-stream")
     events = [json.loads(line.removeprefix("data: ")) for line in frames.text.splitlines() if line]
-    assert {"type": "delta", "text": "reply"} in events
+    replayed = [a for event in events if event["type"] == "snapshot" for a in event["activities"]]
+    assert (
+        any(a["kind"] == "text" and a["text"] == "reply" for a in replayed)
+        or {"type": "delta", "text": "reply"} in events
+    )
     assert events[-1] == {"type": "done", "session_key": sid}
     if provider == "claude_code":
-        assert {"type": "thinking", "text": "plan"} in events
-        assert {"type": "tool", "summary": "Read"} in events
+        assert (
+            any(a["kind"] == "thinking" and a["text"] == "plan" for a in replayed)
+            or {"type": "thinking", "text": "plan"} in events
+        )
+        assert any(a["kind"] == "tool" and a["title"] == "Read" for a in replayed) or any(
+            e["type"] == "activity" and e["activity"]["title"] == "Read" for e in events
+        )
     assert hub.client.post(f"{PATH}/send", json={**params, "prompt": "wait"}).json()["session"][
         "is_turn_active"
     ]
@@ -405,7 +437,7 @@ async def test_concurrent_subscribers_replay_live_draft_and_terminal(monkeypatch
     )
     release = asyncio.Event()
 
-    async def run(provider, cwd, native_id, prompt, model, effort, identify, emit):
+    async def run(provider, cwd, native_id, prompt, model, effort, identify, emit, **kwargs):
         identify("test")
         emit("delta", "first")
         await release.wait()
@@ -415,7 +447,10 @@ async def test_concurrent_subscribers_replay_live_draft_and_terminal(monkeypatch
     await state.start(session, "prompt", None, None, resume=True)
     assert state.live_preview(session.session_key) == "first"
     a, b = state.events(session.session_key), state.events(session.session_key)
-    assert await anext(a) == await anext(b) == {"type": "delta", "text": "first"}
+    snapshot = await anext(a)
+    assert snapshot == await anext(b)
+    assert snapshot["type"] == "snapshot"
+    assert snapshot["activities"][0]["text"] == "first"
     release.set()
     assert (
         [item async for item in a]
@@ -500,7 +535,7 @@ async def test_delayed_cli_id_keeps_original_stream_and_cancel_key(hub, tmp_path
     release = asyncio.Event()
     identified = asyncio.Event()
 
-    async def delayed(provider, cwd, native_id, prompt, model, effort, identify, emit):
+    async def delayed(provider, cwd, native_id, prompt, model, effort, identify, emit, **kwargs):
         await release.wait()
         identify("real")
         emit("delta", "hello")
@@ -520,7 +555,12 @@ async def test_delayed_cli_id_keeps_original_stream_and_cancel_key(hub, tmp_path
     first = asyncio.create_task(anext(stream))
     release.set()
     await identified.wait()
-    assert await first == {"type": "delta", "text": "hello"}
+    snapshot = await first
+    assert snapshot["type"] == "snapshot"
+    if snapshot["activities"]:
+        assert snapshot["activities"][0]["text"] == "hello"
+    else:
+        assert await anext(stream) == {"type": "delta", "text": "hello"}
     detail = await local_sessions.detail(result.session_key, hub.admin, server)
     assert detail.session.session_key == "codex:real"
     assert detail.session.live_draft_preview == "hello"
@@ -578,6 +618,7 @@ def test_overview_keeps_all_threads_recent_limit_and_offline_registration(hub, t
     for i in range(24):
         hub.thread("worker", f"t{i}", hub.admin, last_active=100 + i)
     hub.hub.mark_turn_active("t1")
+    init_all_workspaces(hub)
     data = hub.client.get(PATH).json()
     assert data["total_sessions"] == 24 and data["running_sessions"] == 1
     groups = {g["workspace_id"]: g for g in data["workspaces"]}
@@ -650,6 +691,7 @@ def test_codex_turn_context_effort_and_observed_models(hub, tmp_path):
             codex_message("assistant", "Done with medium"),
         ],
     )
+    init_all_workspaces(hub)
     overview = hub.client.get(PATH).json()
     summary = overview["recent"][0]
     assert summary["model"] == "gpt-6.2-sol"
@@ -662,3 +704,187 @@ def test_codex_turn_context_effort_and_observed_models(hub, tmp_path):
         (m["model"], m["effort"]) for m in detail["messages"] if m["role"] == "assistant"
     ]
     assert assistant_meta == [("gpt-6.2-astra", "high"), ("gpt-6.2-sol", "medium")]
+
+
+@pytest.mark.parametrize("resume", [False, True])
+def test_selected_non_git_workspace_authorizes_codex_and_reset_revokes(
+    hub, tmp_path, monkeypatch, resume
+):
+    cwd = tmp_path / "non git project"
+    key = register(hub, cwd, "Project")
+    codex_log(tmp_path, "native", cwd)
+    # Reproduce Codex's directory gate with a real offline subprocess.
+    child = """
+import json, sys
+if "--skip-git-repo-check" not in sys.argv:
+    sys.stderr.write("Not inside a trusted directory and --skip-git-repo-check was not specified.")
+    sys.exit(1)
+assert "--dangerously-bypass-approvals-and-sandbox" not in sys.argv
+print(json.dumps({"type": "thread.started", "thread_id": "native"}), flush=True)
+sys.stdin.read()
+"""
+    monkeypatch.setattr(cli, "executable", lambda _: [sys.executable, "-u", "-c", child])
+    route = "send" if resume else "create"
+    body = (
+        {"session_key": "codex:native", "prompt": "hello"}
+        if resume
+        else {"workspace_id": key, "provider": "codex", "prompt": "hello"}
+    )
+
+    def request_turn():
+        response = hub.client.post(f"{PATH}/{route}", json=body)
+        if response.status_code == 200:
+            hub.client.get(f"{PATH}/turn-stream", params={"session_key": "codex:native"})
+        return response
+
+    assert request_turn().status_code == 503
+    assert hub.client.post(f"{PATH}/init", json={"workspace_ids": [key]}).status_code == 200
+    response = request_turn()
+    assert response.status_code == 200, response.text
+    assert response.json()["session"]["cwd"] == cwd.as_posix()
+    # Deselecting or resetting must stop authorizing subsequent invocations.
+    hub.client.post(f"{PATH}/init", json={"workspace_ids": []})
+    assert request_turn().status_code == 503
+    hub.client.post(f"{PATH}/init", json={"workspace_ids": [key]})
+    hub.client.post(f"{PATH}/init", json={"reset": True})
+    assert request_turn().status_code == 503
+
+
+def test_session_initialization_flow_and_reset(hub, tmp_path):
+    ws_a_path = tmp_path / "alpha"
+    ws_b_path = tmp_path / "beta"
+    ws_a = register(hub, ws_a_path, "Alpha")
+    ws_b = register(hub, ws_b_path, "Beta")
+    codex_log(tmp_path, "sa", ws_a_path, [codex_message("user", "Alpha task")])
+    codex_log(tmp_path, "sb", ws_b_path, [codex_message("user", "Beta task")])
+
+    # 1. Uninitialized by default: returns empty without loading all sessions
+    initial = hub.client.get(PATH).json()
+    assert initial["initialized"] is False
+    assert initial["total_sessions"] == 0
+    assert initial["workspaces"] == []
+    assert initial["recent"] == []
+
+    # 2. Init options lists both workspaces with their session counts
+    options = hub.client.get(f"{PATH}/init-options").json()
+    assert options["initialized"] is False
+    by_id = {w["workspace_id"]: w for w in options["workspaces"]}
+    assert by_id[ws_a]["session_count"] == 1
+    assert by_id[ws_b]["session_count"] == 1
+
+    # 3. Initialize with only ws_a selected
+    saved = hub.client.post(f"{PATH}/init", json={"workspace_ids": [ws_a]}).json()
+    assert saved["initialized"] is True
+    assert saved["selected_workspace_ids"] == [ws_a]
+
+    filtered = hub.client.get(PATH).json()
+    assert filtered["initialized"] is True
+    assert filtered["total_sessions"] == 1
+    assert [w["workspace_id"] for w in filtered["workspaces"]] == [ws_a]
+    assert [s["native_id"] for s in filtered["recent"]] == ["sa"]
+
+    # 4. Reset back to uninitialized
+    reset = hub.client.post(f"{PATH}/init", json={"reset": True}).json()
+    assert reset["initialized"] is False
+    after_reset = hub.client.get(PATH).json()
+    assert after_reset["initialized"] is False
+    assert after_reset["total_sessions"] == 0
+
+
+def test_strip_heartbeat_and_parse_turn_metrics_in_codex_sessions(hub, tmp_path):
+    ws_path = tmp_path / "hb_ws"
+    ws_id = register(hub, ws_path, "HB")
+    codex_log(
+        tmp_path,
+        "hb-session",
+        ws_path,
+        [
+            {
+                "type": "session_meta",
+                "timestamp": "2025-04-01T00:00:00Z",
+                "payload": {"id": "hb-session", "cwd": str(ws_path), "model": "gpt-6.3-astra"},
+            },
+            {
+                "type": "event_msg",
+                "timestamp": "2025-04-01T00:00:01Z",
+                "payload": {
+                    "type": "task_started",
+                    "started_at": 1000,
+                    "model_context_window": 258400,
+                },
+            },
+            codex_message("user", "整理周报"),
+            {
+                "type": "response_item",
+                "timestamp": "2025-04-01T00:00:02Z",
+                "payload": {"type": "custom_tool_call", "name": "exec", "call_id": "c1"},
+            },
+            {
+                "type": "response_item",
+                "timestamp": "2025-04-01T00:00:03Z",
+                "payload": {"type": "function_call", "name": "read_file", "call_id": "c2"},
+            },
+            {
+                "type": "event_msg",
+                "timestamp": "2025-04-01T00:00:04Z",
+                "payload": {
+                    "type": "token_count",
+                    "info": {
+                        "total_token_usage": {"total_tokens": 69800000},
+                        "last_token_usage": {"total_tokens": 208800, "input_tokens": 206000},
+                        "model_context_window": 258400,
+                    },
+                },
+            },
+            codex_message(
+                "assistant",
+                "</rollout_ids> </oai-mem-citation>\n"
+                '::browser-complete{title="Checked"}\n'
+                "周报内容\n"
+                "<oai-mem-citation><rollout_ids>r1</rollout_ids></oai-mem-citation>\n"
+                "<heartbeat> <automation_id>github</automation_id> "
+                "<decision>NOTIFY</decision> <message>摘要</message>\n</heartbeat>",
+            ),
+            codex_message(
+                "assistant",
+                "<heartbeat><automation_id>github</automation_id><decision>SILENT</decision></heartbeat>",
+            ),
+            {
+                "type": "event_msg",
+                "timestamp": "2025-04-01T00:01:34Z",
+                "payload": {"type": "task_complete", "duration_ms": 93000},
+            },
+        ],
+    )
+    hub.client.post(f"{PATH}/init", json={"workspace_ids": [ws_id]})
+    detail = hub.client.get(f"{PATH}/detail", params={"session_key": "codex:hb-session"}).json()
+    assert [m["content"] for m in detail["messages"]] == ["整理周报", "周报内容"]
+    reply = detail["messages"][1]
+    assert reply["duration_ms"] == 93000
+    assert reply["context_tokens"] == 208800
+    assert reply["context_window"] == 258400
+    assert reply["cumulative_tokens"] == 69800000
+    assert reply["step_count"] == 2
+    assert reply["command_count"] == 1
+    assert reply["tool_count"] == 1
+
+    img_path = ws_path / "output" / "playwright" / "11-报告版本列表.png"
+    img_path.parent.mkdir(parents=True)
+    img_path.write_bytes(b"\x89PNG\r\n\x1a\n")
+    media_resp = hub.client.get(
+        f"{PATH}/media",
+        params={
+            "session_key": "codex:hb-session",
+            "path": "output/playwright/11-报告版本列表.png",
+        },
+    )
+    assert media_resp.status_code == 200
+    assert media_resp.headers["content-type"] == "image/png"
+    assert media_resp.content == b"\x89PNG\r\n\x1a\n"
+    assert (
+        hub.client.get(
+            f"{PATH}/media",
+            params={"session_key": "codex:hb-session", "path": "../secret.txt"},
+        ).status_code
+        == 403
+    )

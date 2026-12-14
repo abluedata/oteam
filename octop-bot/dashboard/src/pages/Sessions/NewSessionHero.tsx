@@ -1,12 +1,16 @@
 import { useTranslation } from "react-i18next";
 import { Button } from "antd";
 import { FolderOpen } from "lucide-react";
-import type { LocalSessionProvider } from "../../api/modules/localSessions";
+import type {
+  LocalSessionImage,
+  LocalSessionProvider,
+} from "../../api/modules/localSessions";
 import { publicUrl } from "../../utils/publicUrl";
 import styles from "./Sessions.module.less";
 
 export interface SessionDraftSnapshot {
   draft: string;
+  images?: LocalSessionImage[];
   provider?: LocalSessionProvider;
   workspaceId?: string;
   model?: string;

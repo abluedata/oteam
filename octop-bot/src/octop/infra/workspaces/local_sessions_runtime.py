@@ -4,9 +4,11 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import json
 import time
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Collection
 from dataclasses import dataclass, field
+from typing import Any, Literal
 
 from octop.infra.agents.manager import AgentCreateSpec, AgentManager
 from octop.infra.db.services import SharedServices
@@ -21,9 +23,11 @@ from octop.infra.workspaces.local_sessions_discovery import (
     discover_sessions,
     require_provider_access,
 )
+from octop.infra.workspaces.local_sessions_images import LocalSessionImage
 from octop.infra.workspaces.local_sessions_types import (
     PROVIDER_LABELS,
     CreateLocalSessionRequest,
+    LocalSessionActivity,
     LocalSessionSummary,
     LocalSessionTurnAccepted,
     SendLocalSessionRequest,
@@ -35,7 +39,7 @@ from octop.infra.workspaces.local_sessions_workspaces import (
 )
 from octop.infra.workspaces.sessions import cancel_workspace_session_turn
 
-Event = dict[str, str | bool]
+Event = dict[str, Any]
 _IDENTITY_WAIT_SECONDS = 4.0
 
 
@@ -43,12 +47,15 @@ _IDENTITY_WAIT_SECONDS = 4.0
 class Turn:
     session: LocalSessionSummary
     turn_id: str = field(default_factory=new_ulid)
+    started_at: int = field(default_factory=lambda: int(time.time()))
+    prompt: str = ""
     ready: asyncio.Event = field(default_factory=asyncio.Event)
     subscribers: set[asyncio.Queue[Event]] = field(default_factory=set)
     task: asyncio.Task[None] | None = None
     draft: str = ""
     thought: str = ""
     tool: str = ""
+    activities: list[LocalSessionActivity] = field(default_factory=list)
     terminal: Event | None = None
     error: Exception | None = None
 
@@ -57,7 +64,23 @@ class Turn:
             queue.put_nowait(event)
 
     def emit(self, kind: str, value: str) -> None:
-        if not value or kind not in {"delta", "thinking", "tool"}:
+        if not value or kind not in {"delta", "thinking", "tool", "activity"}:
+            return
+        if kind == "activity":
+            activity = LocalSessionActivity.model_validate(json.loads(value))
+            existing = next((a for a in self.activities if a.id == activity.id), None)
+            if existing is not None:
+                # Result-only updates must preserve the original command and file metadata.
+                for key in ("title", "input", "output", "files", "additions", "deletions"):
+                    val = getattr(activity, key)
+                    if val and not (key == "title" and val == "tool_result"):
+                        setattr(existing, key, val)
+                existing.status = activity.status
+                activity = existing
+            else:
+                self.activities.append(activity)
+            self.tool = activity.title
+            self.publish({"type": "activity", "activity": activity.model_dump()})
             return
         if kind == "delta":
             self.draft += value
@@ -65,6 +88,24 @@ class Turn:
             self.thought += value
         else:
             self.tool = value
+        activity_kind: Literal["text", "thinking", "tool"] = (
+            "text" if kind == "delta" else "thinking" if kind == "thinking" else "tool"
+        )
+        if (
+            activity_kind != "tool"
+            and self.activities
+            and self.activities[-1].kind == activity_kind
+        ):
+            self.activities[-1].text += value
+        else:
+            self.activities.append(
+                LocalSessionActivity(
+                    id=f"{self.turn_id}-{len(self.activities)}",
+                    kind=activity_kind,
+                    text=value if activity_kind != "tool" else "",
+                    title=value if kind == "tool" else "",
+                )
+            )
         self.publish({"type": kind, "summary" if kind == "tool" else "text": value})
 
     def snapshot(self) -> LocalSessionSummary:
@@ -111,10 +152,14 @@ class LocalSessionRuntime:
         effort: str | None,
         *,
         resume: bool,
+        workspace_authorized: bool = False,
+        images: list[LocalSessionImage] | None = None,
     ) -> LocalSessionTurnAccepted:
         if self.is_active(session.session_key):
             raise OctopError.localized(ErrorCode.THREAD_TURN_ACTIVE)
-        if not prompt.strip() or (resume and session.native_id.startswith("pending-")):
+        if (not prompt.strip() and not images) or (
+            resume and session.native_id.startswith("pending-")
+        ):
             raise OctopError.localized(ErrorCode.SLASH_BAD_ARGS)
         original = session.session_key
         turn = Turn(
@@ -126,6 +171,7 @@ class LocalSessionRuntime:
                 }
             )
         )
+        turn.prompt = prompt
         self.turns[original] = turn
 
         def identify(native_id: str) -> None:
@@ -147,7 +193,14 @@ class LocalSessionRuntime:
                 native_id = session.native_id if resume else None
                 if session.provider == "antigravity":
                     await prompt_antigravity(
-                        session.cwd, native_id, prompt, model, effort, identify, turn.emit
+                        session.cwd,
+                        native_id,
+                        prompt,
+                        model,
+                        effort,
+                        identify,
+                        turn.emit,
+                        **({"images": images} if images else {}),
                     )
                 else:
                     await prompt_cli(
@@ -159,6 +212,8 @@ class LocalSessionRuntime:
                         effort,
                         identify,
                         turn.emit,
+                        workspace_authorized=workspace_authorized,
+                        **({"images": images} if images else {}),
                     )
                 if not resume and not turn.ready.is_set():
                     raise OctopError.localized(ErrorCode.EXTERNAL_AGENT_UNAVAILABLE)
@@ -207,9 +262,14 @@ class LocalSessionRuntime:
         queue: asyncio.Queue[Event] = asyncio.Queue()
         turn.subscribers.add(queue)
         replay: list[Event] = []
-        for kind, value in (("thinking", turn.thought), ("tool", turn.tool), ("delta", turn.draft)):
-            if value:
-                replay.append({"type": kind, "summary" if kind == "tool" else "text": value})
+        replay.append(
+            {
+                "type": "snapshot",
+                "started_at": turn.started_at,
+                "prompt": turn.prompt,
+                "activities": [a.model_dump() for a in turn.activities],
+            }
+        )
         if turn.terminal:
             replay.append(turn.terminal)
         try:
@@ -233,6 +293,8 @@ async def create_local_session(
     runtime: LocalSessionRuntime,
     user: User,
     body: CreateLocalSessionRequest,
+    *,
+    authorized_workspace_ids: Collection[str] = (),
 ) -> LocalSessionTurnAccepted:
     require_provider_access(body.provider, user)
     space = await asyncio.to_thread(
@@ -240,6 +302,10 @@ async def create_local_session(
     )
     group = space.group
     if body.provider == "oteam":
+        if body.images:
+            raise OctopError.localized(
+                ErrorCode.WORKSPACE_OP_UNSUPPORTED, details={"transport": "chat_websocket"}
+            )
 
         def find_agent() -> str | None:
             agents = workspace_agents(services, user, allowed_root(services, user))
@@ -295,7 +361,15 @@ async def create_local_session(
         branch=group.branch,
         title=body.prompt.strip()[:80],
     )
-    return await runtime.start(session, body.prompt, body.model, body.effort, resume=False)
+    return await runtime.start(
+        session,
+        body.prompt,
+        body.model,
+        body.effort,
+        resume=False,
+        workspace_authorized=group.workspace_id in authorized_workspace_ids,
+        images=body.images,
+    )
 
 
 async def send_local_session_message(
@@ -303,13 +377,23 @@ async def send_local_session_message(
     user: User,
     session: LocalSessionSummary,
     body: SendLocalSessionRequest,
+    *,
+    workspace_authorized: bool = False,
 ) -> LocalSessionTurnAccepted:
     require_provider_access(session.provider, user)
     if session.provider == "oteam":
         raise OctopError.localized(
             ErrorCode.WORKSPACE_OP_UNSUPPORTED, details={"transport": "chat_websocket"}
         )
-    return await runtime.start(session, body.prompt, body.model, body.effort, resume=True)
+    return await runtime.start(
+        session,
+        body.prompt,
+        body.model,
+        body.effort,
+        resume=True,
+        workspace_authorized=workspace_authorized,
+        images=body.images,
+    )
 
 
 async def cancel_local_session_turn(

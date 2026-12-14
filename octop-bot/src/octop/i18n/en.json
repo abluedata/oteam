@@ -570,6 +570,7 @@
     "SKILL_PACKAGE_BACKEND_UNSUPPORTED": "Skill packages currently support only “Full local environment (filesystem + shell)” or “Local filesystem (no shell commands)”, with storage root / (POSIX) or the agent workspace root (Windows default).",
     "ACP_BACKEND_UNSUPPORTED": "This agent has a sandbox enabled, so external agents can’t be enabled or edited here. External agent collaboration for this expert is unaffected; connecting via IDE / octop acp is also unaffected.",
     "EXTERNAL_AGENT_UNAVAILABLE": "The local external agent is currently unavailable. Check its installation and connection status under Model settings → Chat models → Local.",
+    "EXTERNAL_AGENT_EXECUTION_FAILED": "{provider} execution failed: {reason}",
     "EXTERNAL_AGENT_AUTH_REQUIRED": "The external agent is not signed in on this machine. Follow the official local sign-in guide and retry.",
     "EXTERNAL_AGENT_POLICY_BLOCKED": "Global external agent takeover is disabled by default on multi-user servers. An administrator must explicitly allow it first.",
     "TEXT_ASSIST_UNAVAILABLE_EXTERNAL_ONLY": "Only an external agent is active without a standard chat model. Text polish and assist are paused to save subscription quota; configure any standard chat model to enable them.",

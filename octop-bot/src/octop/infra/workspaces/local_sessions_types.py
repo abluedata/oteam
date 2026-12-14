@@ -4,6 +4,8 @@ from typing import Literal
 
 from pydantic import BaseModel, Field
 
+from octop.infra.workspaces.local_sessions_images import MAX_IMAGES, LocalSessionImage
+
 LocalSessionProvider = Literal["oteam", "codex", "claude_code", "antigravity"]
 LocalSessionStatus = Literal["running", "idle", "stopped"]
 PROVIDER_LABELS: dict[LocalSessionProvider, str] = {
@@ -64,6 +66,9 @@ class LocalSessionWorkspaceGroup(BaseModel):
 
 
 class LocalSessionsOverview(BaseModel):
+    initialized: bool = True
+    selected_providers: list[LocalSessionProvider] = Field(default_factory=list)
+    selected_workspace_ids: list[str] = Field(default_factory=list)
     recent: list[LocalSessionSummary]
     workspaces: list[LocalSessionWorkspaceGroup]
     engines: list[LocalSessionEngineInfo]
@@ -71,15 +76,77 @@ class LocalSessionsOverview(BaseModel):
     running_sessions: int
 
 
+class LocalSessionInitProviderOption(BaseModel):
+    provider: LocalSessionProvider
+    label: str
+    available: bool
+    session_count: int = 0
+
+
+class LocalSessionInitWorkspaceOption(BaseModel):
+    workspace_id: str
+    workspace_name: str
+    workspace_path: str
+    branch: str | None = None
+    is_registered: bool = True
+    is_worktree: bool = False
+    parent_workspace_id: str | None = None
+    session_count: int = 0
+    providers: list[LocalSessionProvider] = Field(default_factory=list)
+
+
+class LocalSessionInitOptions(BaseModel):
+    initialized: bool = False
+    selected_providers: list[LocalSessionProvider] = Field(default_factory=list)
+    selected_workspace_ids: list[str] = Field(default_factory=list)
+    providers: list[LocalSessionInitProviderOption] = Field(default_factory=list)
+    workspaces: list[LocalSessionInitWorkspaceOption] = Field(default_factory=list)
+
+
+class SaveLocalSessionInitRequest(BaseModel):
+    providers: list[LocalSessionProvider] = Field(default_factory=list)
+    workspace_ids: list[str] = Field(default_factory=list)
+    reset: bool = False
+
+
+class LocalSessionInitState(BaseModel):
+    initialized: bool = False
+    selected_providers: list[LocalSessionProvider] = Field(default_factory=list)
+    selected_workspace_ids: list[str] = Field(default_factory=list)
+
+
+class LocalSessionActivity(BaseModel):
+    tool_name: str = ""
+    id: str
+    kind: Literal["text", "thinking", "tool"]
+    text: str = ""
+    title: str = ""
+    category: Literal["command", "file", "web", "tool"] = "tool"
+    status: Literal["running", "completed", "failed", "unknown"] = "unknown"
+    input: str = ""
+    output: str = ""
+    files: list[str] = Field(default_factory=list)
+    additions: int = 0
+    deletions: int = 0
+
+
 class LocalSessionMessage(BaseModel):
     message_id: str
     role: Literal["user", "assistant", "system"]
     content: str
+    activities: list[LocalSessionActivity] = Field(default_factory=list)
     thinking: str = ""
     tool_summary: str = ""
     model: str = ""
     effort: str = ""
     created_at: int | None = None
+    duration_ms: int | None = None
+    context_tokens: int | None = None
+    context_window: int | None = None
+    cumulative_tokens: int | None = None
+    step_count: int = 0
+    command_count: int = 0
+    tool_count: int = 0
 
 
 class LocalSessionDetail(BaseModel):
@@ -93,6 +160,7 @@ class CreateLocalSessionRequest(BaseModel):
     workspace_id: str
     workspace_path: str | None = None
     prompt: str
+    images: list[LocalSessionImage] = Field(default_factory=list, max_length=MAX_IMAGES)
     model: str | None = None
     effort: str | None = None
 
@@ -100,6 +168,7 @@ class CreateLocalSessionRequest(BaseModel):
 class SendLocalSessionRequest(BaseModel):
     session_key: str
     prompt: str
+    images: list[LocalSessionImage] = Field(default_factory=list, max_length=MAX_IMAGES)
     model: str | None = None
     effort: str | None = None
 

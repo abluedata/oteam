@@ -4,8 +4,52 @@ import { isBrowserToolName } from "../constants";
 const THINKING_TAG_RE = /<(?:think|thinking)>[\s\S]*?<\/(?:think|thinking)>/gi;
 const THINKING_OPEN_RE = /<(?:think|thinking)>/i;
 const THINKING_CLOSE_RE = /<\/(?:think|thinking)>/i;
+const INTERNAL_TAG_NAMES =
+  "heartbeat|oai-mem-citation|environment_context|INSTRUCTIONS|" +
+  "permissions\\s+instructions|collaboration_mode|system-reminder|" +
+  "local-command-stdout|local-command-caveat|command-name|command-message|command-args";
+const INTERNAL_FENCE_OR_TAG_RE = new RegExp(
+  `\`\`\`[\\s\\S]*?\`\`\`|` +
+    `<(?:${INTERNAL_TAG_NAMES})\\b[^>]*>[\\s\\S]*?<\\/(?:${INTERNAL_TAG_NAMES})>\\s*|` +
+    `<\\/(?:heartbeat|oai-mem-citation|citation_entries|rollout_ids)>\\s*|` +
+    `^[ \\t]*::[a-z][a-z0-9_-]*\\{[^\\n]*\\}[ \\t]*(?:\\r?\\n|$)`,
+  "gim",
+);
+const INTERNAL_OPEN_RE =
+  /<(?:heartbeat|oai-mem-citation|environment_context|system-reminder)\b[^>]*>/i;
+const HEARTBEAT_NOTIFY_RE =
+  /<decision>\s*NOTIFY\s*<\/decision>[\s\S]*?<message>([\s\S]*?)<\/message>/i;
 
-/** Strip `<think>` / `<thinking>` blocks from visible assistant text. */
+/** Strip internal automation/citation XML blocks and directive lines from assistant text. */
+export function stripHeartbeatTags(raw: string): string {
+  if (!raw) {
+    return raw;
+  }
+  let stripped = raw.replace(INTERNAL_FENCE_OR_TAG_RE, (match) =>
+    match.startsWith("```") ? match : "",
+  );
+  // Hide an incomplete trailing internal block while streaming (outside code fences).
+  const openIdx = stripped.search(INTERNAL_OPEN_RE);
+  if (openIdx >= 0) {
+    const prefix = stripped.slice(0, openIdx);
+    const fenceCount = (prefix.match(/```/g) || []).length;
+    if (fenceCount % 2 === 0) {
+      stripped = prefix;
+    }
+  }
+  const trimmed = stripped.trim();
+  if (trimmed) {
+    return trimmed;
+  }
+  // If the entire turn was only a NOTIFY heartbeat, surface its `<message>` body.
+  if (/<heartbeat\b/i.test(raw)) {
+    const notifyMatch = raw.match(HEARTBEAT_NOTIFY_RE);
+    return notifyMatch?.[1]?.trim() ?? "";
+  }
+  return "";
+}
+
+/** Strip `<think>` / `<thinking>` and `<heartbeat>` blocks from visible assistant text. */
 export function stripThinkTags(raw: string): string {
   let result = raw.replace(THINKING_TAG_RE, "");
   // Orphan closing tag: drop the hidden prefix before it.
@@ -20,7 +64,7 @@ export function stripThinkTags(raw: string): string {
   if (unclosed >= 0) {
     result = result.slice(0, unclosed);
   }
-  return result.trim();
+  return stripHeartbeatTags(result.trim());
 }
 
 export function deriveMessageContent(message: ChatMessage): {

@@ -11,6 +11,8 @@ import {
 } from "../../api/modules/localSessions";
 import { apiErrorMessage } from "../../utils/apiError";
 import { message } from "../../utils/antdMessage";
+import { useSessionImages } from "./useSessionImages";
+import { useCreateSessionWithImages } from "./prepareOteamImageDraft";
 import { cleanModelName } from "./SessionProviderBadge";
 import { ExternalSessionComposer } from "./ExternalSessionComposer";
 import { ExternalSessionHeader } from "./ExternalSessionHeader";
@@ -36,6 +38,7 @@ interface Props {
   isActivePane?: boolean;
   isLastPane?: boolean;
   canSplit?: boolean;
+  terminalMode?: boolean;
   changedCount?: number;
   drawerOpen?: boolean;
   onBack: () => void;
@@ -43,6 +46,9 @@ interface Props {
   onToggleDrawer?: (tab?: "files" | "git") => void;
   onMaximizePane?: () => void;
   onSplitNew?: () => void;
+  onSplitDown?: () => void;
+  onNewTab?: () => void;
+  onToggleTerminalMode?: () => void;
   onClosePane?: () => void;
   onSessionOpened: (session: LocalSessionSummary) => void | Promise<void>;
   onSessionUpdated: (session: LocalSessionSummary) => void;
@@ -61,6 +67,7 @@ export function ExternalSessionConversation({
   isActivePane = true,
   isLastPane = true,
   canSplit = false,
+  terminalMode = false,
   changedCount = 0,
   drawerOpen = false,
   onBack,
@@ -68,6 +75,9 @@ export function ExternalSessionConversation({
   onToggleDrawer,
   onMaximizePane,
   onSplitNew,
+  onSplitDown,
+  onNewTab,
+  onToggleTerminalMode,
   onClosePane,
   onSessionOpened,
   onSessionUpdated,
@@ -75,11 +85,13 @@ export function ExternalSessionConversation({
   const { t } = useTranslation();
   const scrollRef = useRef<HTMLDivElement | null>(null);
   const pinnedToBottomRef = useRef(true);
+  const createSession = useCreateSessionWithImages();
 
   const sessionKey = mode === "session" ? session?.session_key ?? null : null;
   const draftBucketKey =
     mode === "new" ? `new:${paneId}` : sessionKey ?? `empty:${paneId}`;
   const saved = sessionDraftStore.get(draftBucketKey);
+  const imageDraft = useSessionImages(draftBucketKey);
 
   const [showScrollBottom, setShowScrollBottom] = useState(false);
 
@@ -221,12 +233,11 @@ export function ExternalSessionConversation({
     turnActive,
     setTurnActive,
     liveDelta,
-    setLiveDelta,
     liveThinking,
-    setLiveThinking,
+    liveActivities,
     liveTool,
-    setLiveTool,
     reloadDetail,
+    resetLive,
   } = useExternalSessionDetail({
     sessionKey,
     sessionTurnActive: Boolean(session?.is_turn_active),
@@ -255,7 +266,7 @@ export function ExternalSessionConversation({
 
   useEffect(() => {
     if (pinnedToBottomRef.current) scrollToBottom();
-  }, [messages.length, liveDelta, liveThinking]);
+  }, [messages.length, liveDelta, liveThinking, liveActivities]);
 
   const handleScroll = () => {
     const el = scrollRef.current;
@@ -274,7 +285,13 @@ export function ExternalSessionConversation({
 
   const handleSubmit = async () => {
     const prompt = draft.trim();
-    if (!prompt && !(mode === "new" && selectedProvider === "oteam")) return;
+    if (sending || imageDraft.reading || showCancel) return;
+    if (
+      !prompt &&
+      !imageDraft.images.length &&
+      !(mode === "new" && selectedProvider === "oteam")
+    )
+      return;
 
     setSending(true);
     let optimisticId: string | null = null;
@@ -287,15 +304,17 @@ export function ExternalSessionConversation({
           );
           return;
         }
-        const accepted = await localSessionsApi.create({
+        const accepted = await createSession({
           provider: selectedProvider,
           workspace_id: targetWs.workspace_id,
           workspace_path: targetWs.workspace_path,
           prompt,
+          images: imageDraft.images.length ? imageDraft.images : undefined,
           model: selectedModel || null,
           effort: selectedEffort || null,
         });
         handleDraftChange("");
+        imageDraft.clear();
         setTurnActive(Boolean(accepted.session.is_turn_active));
         await onSessionOpened(accepted.session);
       } else if (session) {
@@ -306,6 +325,7 @@ export function ExternalSessionConversation({
             message_id: optimisticId as string,
             role: "user",
             content: prompt,
+            images: imageDraft.images,
             thinking: "",
             tool_summary: "",
             model: selectedModel,
@@ -313,15 +333,15 @@ export function ExternalSessionConversation({
           },
         ]);
         handleDraftChange("");
-        setLiveDelta("");
-        setLiveThinking("");
-        setLiveTool("");
+        resetLive();
         const accepted = await localSessionsApi.send({
           session_key: session.session_key,
           prompt,
+          images: imageDraft.images.length ? imageDraft.images : undefined,
           model: selectedModel || null,
           effort: selectedEffort || null,
         });
+        imageDraft.clear();
         setTurnActive(true);
         onSessionUpdated(accepted.session);
       }
@@ -395,6 +415,9 @@ export function ExternalSessionConversation({
       {showHeader && (
         <ExternalSessionHeader
           mode={mode}
+          session={session}
+          messages={messages}
+          workspaces={workspaces}
           title={session?.title ?? ""}
           workspaceId={headerWorkspaceId}
           workspaceName={headerWorkspaceName}
@@ -409,6 +432,7 @@ export function ExternalSessionConversation({
           isActivePane={isActivePane}
           isLastPane={isLastPane}
           canSplit={canSplit}
+          terminalMode={terminalMode}
           changedCount={changedCount}
           drawerOpen={drawerOpen}
           onBack={onBack}
@@ -417,6 +441,9 @@ export function ExternalSessionConversation({
           onToggleDrawer={onToggleDrawer}
           onMaximizePane={onMaximizePane}
           onSplitNew={onSplitNew}
+          onSplitDown={onSplitDown}
+          onNewTab={onNewTab}
+          onToggleTerminalMode={onToggleTerminalMode}
           onClosePane={onClosePane}
         />
       )}
@@ -472,8 +499,12 @@ export function ExternalSessionConversation({
             />
           ) : (
             <ExternalSessionMessages
+              sessionKey={sessionKey}
               provider={activeProvider}
               providerLabel={session?.provider_label || activeEngineInfo?.label}
+              workspaceId={headerWorkspaceId}
+              workspacePath={session?.cwd || session?.workspace_path}
+              terminalMode={terminalMode}
               sessionModel={session?.model}
               sessionEffort={session?.effort}
               activeModel={selectedModel}
@@ -483,6 +514,7 @@ export function ExternalSessionConversation({
               liveDelta={liveDelta}
               liveThinking={liveThinking}
               liveTool={liveTool}
+              liveActivities={liveActivities}
             />
           )}
         </div>
@@ -505,6 +537,10 @@ export function ExternalSessionConversation({
         mode={mode}
         compact={isSplit}
         draft={draft}
+        images={imageDraft.images}
+        readingImages={imageDraft.reading}
+        onImageFiles={(files) => void imageDraft.addFiles(files)}
+        onRemoveImage={imageDraft.remove}
         sending={sending}
         cancelling={cancelling}
         turnActive={showCancel}

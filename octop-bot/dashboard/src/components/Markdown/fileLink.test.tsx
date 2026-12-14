@@ -1,6 +1,7 @@
-import { fireEvent, render, screen } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 import Markdown from "./index";
+import { workspacesApi } from "../../api/modules/workspaces";
 import { decodeFileUriHref } from "../../utils/workspaceIoPath";
 
 describe("Markdown file:// workspace links", () => {
@@ -56,5 +57,40 @@ describe("Markdown file:// workspace links", () => {
 
     const xssLink = screen.getByText("xss").closest("a");
     expect(xssLink?.getAttribute("href") || "").toBe("");
+  });
+
+  it("loads workspace-relative CJK image paths via workspacesApi.fetchFileBlob", async () => {
+    const fetchSpy = vi
+      .spyOn(workspacesApi, "fetchFileBlob")
+      .mockResolvedValue(new Blob(["png"], { type: "image/png" }));
+    const prevCreate = URL.createObjectURL;
+    const prevRevoke = URL.revokeObjectURL;
+    const createUrlSpy = vi.fn(() => "blob:mock-png");
+    const revokeSpy = vi.fn();
+    URL.createObjectURL = createUrlSpy;
+    URL.revokeObjectURL = revokeSpy;
+
+    const { unmount } = render(
+      <Markdown
+        content="![审查报告列表](output/playwright/ce-review-ui.S3VXsEdWAJ/11-报告版本列表.png)"
+        workspaceId="code_01m9a7zq564evwt0ebvc2r81x1"
+        workspacePath="/Users/ablue/dev/project/ce/check"
+      />,
+    );
+
+    await waitFor(() => {
+      expect(fetchSpy).toHaveBeenCalledWith(
+        "code_01m9a7zq564evwt0ebvc2r81x1",
+        "output/playwright/ce-review-ui.S3VXsEdWAJ/11-报告版本列表.png",
+        true,
+      );
+    });
+    const img = await screen.findByAltText("审查报告列表");
+    expect(img.getAttribute("src")).toBe("blob:mock-png");
+
+    unmount();
+    fetchSpy.mockRestore();
+    URL.createObjectURL = prevCreate;
+    URL.revokeObjectURL = prevRevoke;
   });
 });

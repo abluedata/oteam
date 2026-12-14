@@ -203,6 +203,20 @@
   overflow: hidden;
 }
 
+.splitRowVertical {
+  flex-direction: column;
+
+  .splitPane {
+    height: auto;
+    min-height: 0;
+
+    & + .splitPane {
+      border-inline-start: 0;
+      border-top: 1px solid var(--fn-border-primary);
+    }
+  }
+}
+
 .splitPane {
   flex: 1;
   min-width: 0;

@@ -1,0 +1,340 @@
+.menuWrap {
+  width: 248px;
+  padding: 4px;
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  user-select: none;
+}
+
+.menuDivider {
+  height: 1px;
+  margin: 5px 6px;
+  background: var(--fn-border-subtle, rgba(0, 0, 0, 0.06));
+}
+
+.menuItem {
+  width: 100%;
+  border: 0;
+  background: transparent;
+  border-radius: 8px;
+  padding: 7px 10px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  font-size: 13px;
+  line-height: 1.35;
+  color: var(--fn-text-primary);
+  cursor: pointer;
+  text-align: left;
+  transition: background-color 120ms ease;
+
+  &:hover:not(:disabled):not(.menuItemDisabled) {
+    background: var(--fn-fill-hover, rgba(0, 0, 0, 0.045));
+  }
+
+  &:disabled,
+  &.menuItemDisabled {
+    opacity: 0.42;
+    cursor: not-allowed;
+  }
+}
+
+.menuItemDisabled {
+  pointer-events: none;
+}
+
+.menuItemDanger {
+  color: var(--ant-color-error, #dc2626);
+}
+
+.menuItemLeft {
+  display: inline-flex;
+  align-items: center;
+  gap: 9px;
+  min-width: 0;
+  flex: 1;
+}
+
+.menuItemIcon {
+  color: var(--fn-text-secondary);
+  flex-shrink: 0;
+  display: inline-flex;
+  align-items: center;
+}
+
+.menuItemShortcut {
+  font-size: 11.5px;
+  color: var(--fn-text-tertiary);
+  flex-shrink: 0;
+  font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", sans-serif;
+  letter-spacing: 0.02em;
+}
+
+.menuBadge {
+  font-size: 12px;
+  color: var(--fn-text-tertiary);
+  font-variant-numeric: tabular-nums;
+}
+
+.usageMenuBlock {
+  width: 100%;
+  border: 0;
+  background: transparent;
+  border-radius: 8px;
+  padding: 7px 10px;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  text-align: left;
+  cursor: pointer;
+  transition: background-color 120ms ease;
+
+  &:hover {
+    background: var(--fn-fill-hover, rgba(0, 0, 0, 0.045));
+  }
+}
+
+.usageSubline {
+  padding-left: 24px;
+  font-size: 12px;
+  color: var(--fn-text-tertiary);
+  font-variant-numeric: tabular-nums;
+}
+
+/* ---- Conversation Overview (Image 2) ---- */
+.overviewWrap {
+  width: 344px;
+  max-width: calc(100vw - 32px);
+  display: flex;
+  flex-direction: column;
+}
+
+.overviewHeader {
+  padding: 8px 10px;
+  border-bottom: 1px solid var(--fn-border-subtle, rgba(0, 0, 0, 0.06));
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.segmented {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px;
+  border-radius: 8px;
+  background: var(--fn-bg-subtle, rgba(0, 0, 0, 0.05));
+  gap: 2px;
+}
+
+.segBtn {
+  border: 0;
+  background: transparent;
+  border-radius: 6px;
+  padding: 3px 10px;
+  font-size: 12.5px;
+  line-height: 18px;
+  color: var(--fn-text-secondary);
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-variant-numeric: tabular-nums;
+
+  &:hover {
+    color: var(--fn-text-primary);
+  }
+}
+
+.segBtnActive {
+  background: var(--fn-bg-elevated, #ffffff);
+  color: var(--fn-text-primary);
+  font-weight: 600;
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.07);
+}
+
+.segCount {
+  font-weight: 400;
+  color: var(--fn-text-tertiary);
+}
+
+.overviewList {
+  max-height: 360px;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+}
+
+.turnRow {
+  width: 100%;
+  border: 0;
+  border-bottom: 1px solid var(--fn-border-subtle, rgba(0, 0, 0, 0.05));
+  background: transparent;
+  padding: 10px 12px;
+  display: grid;
+  grid-template-columns: 18px minmax(0, 1fr) auto;
+  align-items: start;
+  gap: 8px;
+  text-align: left;
+  cursor: pointer;
+  transition: background-color 120ms ease;
+
+  &:hover {
+    background: var(--fn-fill-hover, rgba(0, 0, 0, 0.035));
+  }
+
+  &:last-child {
+    border-bottom: 0;
+  }
+}
+
+.turnIndex {
+  font-size: 12.5px;
+  color: var(--fn-text-tertiary);
+  font-variant-numeric: tabular-nums;
+  line-height: 1.45;
+}
+
+.turnBody {
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+
+.turnPrompt {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--fn-text-primary);
+  line-height: 1.4;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+  word-break: break-word;
+}
+
+.turnPreview {
+  font-size: 12px;
+  color: var(--fn-text-tertiary);
+  line-height: 1.35;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.turnMeta {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 4px;
+  font-size: 11.5px;
+  color: var(--fn-text-tertiary);
+  font-variant-numeric: tabular-nums;
+  font-family: var(
+    --fn-font-mono,
+    ui-monospace,
+    SFMono-Regular,
+    Menlo,
+    monospace
+  );
+}
+
+.docRow {
+  width: 100%;
+  border: 0;
+  border-bottom: 1px solid var(--fn-border-subtle, rgba(0, 0, 0, 0.05));
+  background: transparent;
+  padding: 9px 12px;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  text-align: left;
+  cursor: pointer;
+
+  &:hover {
+    background: var(--fn-fill-hover, rgba(0, 0, 0, 0.035));
+  }
+
+  &:last-child {
+    border-bottom: 0;
+  }
+}
+
+.docPath {
+  min-width: 0;
+  flex: 1;
+  font-size: 12.5px;
+  color: var(--fn-text-primary);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-family: var(
+    --fn-font-mono,
+    ui-monospace,
+    SFMono-Regular,
+    Menlo,
+    monospace
+  );
+}
+
+.overviewEmpty {
+  padding: 24px 12px;
+  text-align: center;
+  font-size: 12.5px;
+  color: var(--fn-text-tertiary);
+}
+
+.overviewFooterRow {
+  padding: 8px 12px;
+  border-top: 1px solid var(--fn-border-subtle, rgba(0, 0, 0, 0.06));
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 12px;
+  color: var(--fn-text-secondary);
+}
+
+.usageValue {
+  color: #15803d;
+  font-family: var(
+    --fn-font-mono,
+    ui-monospace,
+    SFMono-Regular,
+    Menlo,
+    monospace
+  );
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+}
+
+.sessionIdLabel {
+  font-size: 11.5px;
+  letter-spacing: 0.08em;
+  color: var(--fn-text-tertiary);
+  font-family: var(
+    --fn-font-mono,
+    ui-monospace,
+    SFMono-Regular,
+    Menlo,
+    monospace
+  );
+}
+
+.sessionIdRight {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-family: var(
+    --fn-font-mono,
+    ui-monospace,
+    SFMono-Regular,
+    Menlo,
+    monospace
+  );
+  font-size: 12px;
+  color: var(--fn-text-primary);
+}

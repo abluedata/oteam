@@ -24,7 +24,7 @@ export interface WorkspaceTreeNode {
   emptyWorktrees: LocalSessionWorkspaceGroup[];
 }
 
-function SessionRow({
+export function SessionRow({
   session,
   selected,
   opened,

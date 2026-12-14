@@ -5,12 +5,19 @@ from __future__ import annotations
 import json
 import math
 import os
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import datetime
 from functools import lru_cache
 from pathlib import Path
 from typing import Any, Literal
 
+from octop.infra.utils.llm_text import strip_internal_tags
+from octop.infra.workspaces.local_sessions_activity import HistoryActivities
+from octop.infra.workspaces.local_sessions_images import (
+    image_block_markdown,
+    image_text_preview,
+    strip_image_labels,
+)
 from octop.infra.workspaces.local_sessions_types import LocalSessionMessage, LocalSessionProvider
 
 FileProvider = Literal["codex", "claude_code"]
@@ -24,6 +31,35 @@ _NOISE = (
     "<local-command-",
     "<command-message>",
 )
+
+
+_COMMAND_TOOL_NAMES = frozenset({"exec", "exec_command", "shell", "bash", "write_stdin"})
+
+
+@dataclass
+class _TurnStats:
+    started_at: float | None = None
+    context_tokens: int | None = None
+    context_window: int | None = None
+    cumulative_tokens: int | None = None
+    step_count: int = 0
+    command_count: int = 0
+    tool_count: int = 0
+    tools: list[str] = field(default_factory=list)
+    thoughts: list[str] = field(default_factory=list)
+    last_assistant_idx: int | None = None
+    activity: HistoryActivities = field(default_factory=HistoryActivities)
+
+    def reset(self) -> None:
+        self.started_at = None
+        self.context_tokens = None
+        self.context_window = None
+        self.step_count = 0
+        self.command_count = 0
+        self.tool_count = 0
+        self.tools.clear()
+        self.thoughts.clear()
+        self.last_assistant_idx = None
 
 
 @dataclass
@@ -59,8 +95,8 @@ def _user_content(text: str) -> str:
         header, marker, task = text.partition("[Task]")
         if not marker:
             _, _, task = header.partition("\n\n")
-        return task.strip()
-    return text
+        return strip_image_labels(task)
+    return strip_image_labels(text)
 
 
 def _message(
@@ -69,6 +105,10 @@ def _message(
     if role not in ("user", "assistant"):
         return None
     content, thoughts, tools = [], [], []
+    images: list[str] = []
+    step_count = 0
+    command_count = 0
+    tool_count = 0
     if isinstance(blocks, str):
         content.append(blocks)
     elif isinstance(blocks, list):
@@ -78,17 +118,42 @@ def _message(
             kind = block.get("type")
             if kind in ("input_text", "output_text", "text") and isinstance(block.get("text"), str):
                 content.append(block["text"])
+            elif kind in ("input_image", "image"):
+                if markup := image_block_markdown(block):
+                    images.append(markup)
             elif kind == "thinking":
                 thoughts.append(str(block.get("thinking") or ""))
+                step_count += 1
             elif kind == "tool_use":
-                tools.append(str(block.get("name") or "tool")[:120])
+                name = str(block.get("name") or "tool")[:120]
+                tools.append(name)
+                step_count += 1
+                if name.lower() in _COMMAND_TOOL_NAMES:
+                    command_count += 1
+                else:
+                    tool_count += 1
     text = "\n".join(content)
     if role == "user":
         text = _user_content(text)
-        if not text:
+        if not text and not images:
             return None
+    elif role == "assistant":
+        text = strip_internal_tags(text)
+    text = "\n\n".join(part for part in [text, *images] if part)
     if not (text.strip() or thoughts or tools):
         return None
+    context_tokens: int | None = None
+    usage = (
+        entry.get("message", {}).get("usage") if isinstance(entry.get("message"), dict) else None
+    )
+    if isinstance(usage, dict):
+        inp = int(usage.get("input_tokens") or 0)
+        cache_read = int(usage.get("cache_read_input_tokens") or 0)
+        cache_create = int(usage.get("cache_creation_input_tokens") or 0)
+        out = int(usage.get("output_tokens") or 0)
+        total = inp + cache_read + cache_create + out
+        if total > 0:
+            context_tokens = total
     return LocalSessionMessage(
         message_id=str(entry.get("uuid") or seq),
         role="user" if role == "user" else "assistant",
@@ -98,12 +163,35 @@ def _message(
         model=model,
         effort=effort,
         created_at=timestamp(entry.get("timestamp")),
+        context_tokens=context_tokens,
+        step_count=step_count,
+        command_count=command_count,
+        tool_count=tool_count,
     )
 
 
 _FAST_SUMMARY_THRESHOLD = 512 * 1024
 _FAST_HEAD_MAX_BYTES = 512 * 1024
 _FAST_TAIL_BYTES = 256 * 1024
+
+
+def _apply_turn_stats(msg: LocalSessionMessage, turn: _TurnStats) -> None:
+    if turn.context_tokens is not None:
+        msg.context_tokens = turn.context_tokens
+    if turn.context_window is not None:
+        msg.context_window = turn.context_window
+    if turn.cumulative_tokens is not None:
+        msg.cumulative_tokens = turn.cumulative_tokens
+    if turn.step_count:
+        msg.step_count = turn.step_count
+    if turn.command_count:
+        msg.command_count = turn.command_count
+    if turn.tool_count:
+        msg.tool_count = turn.tool_count
+    if turn.tools and not msg.tool_summary:
+        msg.tool_summary = ", ".join(turn.tools)
+    if turn.thoughts and not msg.thinking:
+        msg.thinking = "\n".join(turn.thoughts)
 
 
 def _consume_line(
@@ -114,12 +202,21 @@ def _consume_line(
     messages: list[LocalSessionMessage],
     *,
     history: bool,
+    turn: _TurnStats | None = None,
 ) -> None:
     if provider == "codex":
-        if (
+        if not history:
+            if (
+                b'"session_meta"' not in line
+                and b'"turn_context"' not in line
+                and (b'"response_item"' not in line or b'"message"' not in line)
+            ):
+                return
+        elif (
             b'"session_meta"' not in line
             and b'"turn_context"' not in line
-            and (b'"response_item"' not in line or b'"message"' not in line)
+            and b'"response_item"' not in line
+            and b'"event_msg"' not in line
         ):
             return
     elif b'"user"' not in line and b'"assistant"' not in line:
@@ -135,6 +232,8 @@ def _consume_line(
         data = entry.get("payload")
         if not isinstance(data, dict):
             return
+        if history and turn is not None and kind == "response_item":
+            turn.activity.observe_codex(data, index)
         if kind == "session_meta":
             meta.native_id = str(data.get("id") or "")
             meta.cwd = str(data.get("cwd") or "")
@@ -142,12 +241,75 @@ def _consume_line(
             if isinstance(git, dict) and isinstance(git.get("branch"), str):
                 meta.branch = git["branch"]
             meta.model = str(data.get("model") or data.get("model_provider") or "")
+            if turn is not None and isinstance(data.get("context_window"), int):
+                turn.context_window = data["context_window"]
         if kind == "turn_context":
             if data.get("model"):
                 meta.model = str(data["model"])
             turn_effort = data.get("effort") or data.get("reasoning_effort")
             if isinstance(turn_effort, str) and turn_effort.strip():
                 meta.effort = turn_effort.strip()
+        if history and turn is not None:
+            sub = data.get("type")
+            if kind == "event_msg" and sub == "task_started":
+                turn.reset()
+                if isinstance(data.get("started_at"), (int, float)):
+                    turn.started_at = float(data["started_at"])
+                if isinstance(data.get("model_context_window"), int):
+                    turn.context_window = data["model_context_window"]
+                return
+            if kind == "event_msg" and sub == "token_count":
+                info = data.get("info")
+                if isinstance(info, dict):
+                    if isinstance(info.get("model_context_window"), int):
+                        turn.context_window = info["model_context_window"]
+                    last_usage = info.get("last_token_usage")
+                    if isinstance(last_usage, dict):
+                        tokens = last_usage.get("total_tokens") or last_usage.get("input_tokens")
+                        if isinstance(tokens, int) and tokens > 0:
+                            turn.context_tokens = tokens
+                    total_usage = info.get("total_token_usage")
+                    if isinstance(total_usage, dict):
+                        cum = total_usage.get("total_tokens")
+                        if isinstance(cum, int) and cum > 0:
+                            turn.cumulative_tokens = cum
+                return
+            if kind == "response_item" and sub in ("function_call", "custom_tool_call"):
+                name = str(data.get("name") or "tool")[:120]
+                turn.step_count += 1
+                if name.lower() in _COMMAND_TOOL_NAMES:
+                    turn.command_count += 1
+                else:
+                    turn.tool_count += 1
+                turn.tools.append(name)
+                return
+            if kind == "response_item" and sub == "reasoning":
+                turn.step_count += 1
+                summary = data.get("summary")
+                if isinstance(summary, list):
+                    for part in summary:
+                        if (
+                            isinstance(part, dict)
+                            and isinstance(part.get("text"), str)
+                            and part["text"].strip()
+                        ):
+                            turn.thoughts.append(part["text"].strip())
+                return
+            if kind == "event_msg" and sub == "task_complete":
+                if turn.last_assistant_idx is not None and turn.last_assistant_idx < len(messages):
+                    target = messages[turn.last_assistant_idx]
+                    _apply_turn_stats(target, turn)
+                    dur = data.get("duration_ms")
+                    if isinstance(dur, (int, float)) and dur >= 0:
+                        target.duration_ms = int(dur)
+                    elif isinstance(data.get("completed_at"), (int, float)) and isinstance(
+                        data.get("started_at"), (int, float)
+                    ):
+                        target.duration_ms = max(
+                            0, int((data["completed_at"] - data["started_at"]) * 1000)
+                        )
+                turn.reset()
+                return
         if kind != "response_item" or data.get("type") != "message":
             return
         role = data.get("role")
@@ -166,14 +328,25 @@ def _consume_line(
         if isinstance(entry_effort, str) and entry_effort.strip():
             meta.effort = entry_effort.strip()
         role = kind
+    if history and turn is not None and provider == "claude_code":
+        turn.activity.observe_claude(data.get("content"), index)
     message = _message(role, data.get("content"), entry, index, meta.model, meta.effort)
     if message is None:
         return
     if message.role == "user" and not meta.title:
-        meta.title = message.content.strip().splitlines()[0][:80]
-    meta.preview = (message.content or message.tool_summary or message.thinking).strip()[:200]
+        meta.title = image_text_preview(message.content).splitlines()[0][:80]
+    meta.preview = image_text_preview(message.content or message.tool_summary or message.thinking)[
+        :200
+    ]
     meta.updated_at = message.created_at or meta.updated_at
     if history:
+        if turn is not None:
+            turn.activity.attach(message, data.get("content"), index, provider)
+        if message.role == "user" and turn is not None:
+            turn.reset()
+        elif message.role == "assistant" and turn is not None and provider == "codex":
+            _apply_turn_stats(message, turn)
+            turn.last_assistant_idx = len(messages)
         messages.append(message)
 
 
@@ -205,9 +378,14 @@ def _read(
 ) -> tuple[ExternalSession, list[LocalSessionMessage]]:
     meta = ExternalSession(provider, file=file)
     messages: list[LocalSessionMessage] = []
+    turn = _TurnStats() if history else None
+    if turn is not None:
+        turn.activity.messages = messages
     with file.open("rb") as stream:
         for index, line in enumerate(stream):
-            _consume_line(line, index, provider, meta, messages, history=history)
+            _consume_line(line, index, provider, meta, messages, history=history, turn=turn)
+    if turn is not None:
+        turn.activity.flush()
     return meta, messages
 
 

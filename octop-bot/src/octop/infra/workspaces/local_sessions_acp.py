@@ -4,13 +4,14 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import json
 import os
 import shutil
 import time
 from collections.abc import AsyncIterator, Callable
 from typing import Any, Literal, cast
 
-from acp import PROTOCOL_VERSION, Client, RequestError, spawn_agent_process, text_block
+from acp import PROTOCOL_VERSION, Client, RequestError, image_block, spawn_agent_process, text_block
 from acp.client.connection import ClientSideConnection
 from acp.schema import DeniedOutcome, RequestPermissionResponse
 
@@ -18,8 +19,11 @@ from octop.infra.agents.settings.antigravity_launch import apply_antigravity_lau
 from octop.infra.agents.settings.execution_engine_catalog import extract_session_catalog
 from octop.infra.bot_groups.ai_team_domain.external_stage_policy import apply_stage_session_options
 from octop.infra.errors import ErrorCode, OctopError
+from octop.infra.utils.llm_text import strip_internal_tags
+from octop.infra.workspaces.local_sessions_activity import tool_activity
 from octop.infra.workspaces.local_sessions_history import ExternalSession, timestamp
-from octop.infra.workspaces.local_sessions_types import LocalSessionMessage
+from octop.infra.workspaces.local_sessions_images import LocalSessionImage, image_block_markdown
+from octop.infra.workspaces.local_sessions_types import LocalSessionActivity, LocalSessionMessage
 
 Emit = Callable[[str, str], None]
 _list_cache: tuple[float, list[ExternalSession]] = (0, [])
@@ -30,10 +34,24 @@ _history: dict[tuple[str, int | None], list[LocalSessionMessage]] = {}
 class SessionClient:
     def __init__(self, emit: Emit) -> None:
         self.emit = emit
+        self.tools: dict[str, LocalSessionActivity] = {}
 
     async def session_update(self, session_id: str, update: Any, **kwargs: Any) -> None:
         kind = getattr(update, "session_update", "")
-        text = getattr(getattr(update, "content", None), "text", "")
+        content = getattr(update, "content", None)
+        text = getattr(content, "text", "")
+        if kind == "user_message_chunk" and getattr(content, "type", "") == "image":
+            markup = image_block_markdown(
+                {
+                    "type": "image",
+                    "source": {
+                        "type": "base64",
+                        "data": getattr(content, "data", ""),
+                        "media_type": getattr(content, "mime_type", ""),
+                    },
+                }
+            )
+            text = f"\n\n{markup}\n\n" if markup else ""
         event = {
             "user_message_chunk": "user",
             "agent_message_chunk": "delta",
@@ -41,8 +59,48 @@ class SessionClient:
         }.get(kind)
         if event and text:
             self.emit(event, text)
-        elif kind == "tool_call" and getattr(update, "title", ""):
-            self.emit("tool", update.title)
+        elif kind in ("tool_call", "tool_call_update"):
+            key = str(getattr(update, "tool_call_id", ""))
+            values = (
+                update.model_dump(exclude_none=True)
+                if hasattr(update, "model_dump")
+                else vars(update)
+            )
+            record = dict(values)
+            record["id"] = key
+            record["name"] = str(
+                getattr(update, "kind", None) or getattr(update, "title", None) or "tool"
+            )
+            record["input"] = values.get("raw_input")
+            record["output"] = values.get("raw_output") or values.get("content")
+            activity = tool_activity(record, status="running")
+            previous = self.tools.get(key)
+            if previous:
+                if not values.get("title") and values.get("raw_input") is None:
+                    activity.title = previous.title
+                if not values.get("kind"):
+                    activity.category = previous.category
+                    activity.tool_name = previous.tool_name
+                if values.get("raw_input") is None:
+                    activity.input = previous.input
+                if record["output"] is None:
+                    activity.output = previous.output
+                if not values.get("status"):
+                    activity.status = previous.status
+                if not activity.files:
+                    activity.files = previous.files
+                if not activity.additions and not activity.deletions:
+                    activity.additions = previous.additions
+                    activity.deletions = previous.deletions
+            locations = values.get("locations") or []
+            if locations:
+                activity.files = [
+                    str(loc["path"])
+                    for loc in locations
+                    if isinstance(loc, dict) and loc.get("path")
+                ]
+            self.tools[key] = activity
+            self.emit("activity", activity.model_dump_json())
 
     async def request_permission(self, **kwargs: Any) -> RequestPermissionResponse:
         return RequestPermissionResponse(outcome=DeniedOutcome(outcome="cancelled"))
@@ -127,6 +185,29 @@ async def antigravity_history(
             messages.append(
                 LocalSessionMessage(role=role, content="", message_id=str(len(messages)))
             )
+        if kind == "activity":
+            activity = LocalSessionActivity.model_validate(json.loads(text))
+            for message in messages:
+                existing = next((a for a in message.activities if a.id == activity.id), None)
+                if existing:
+                    message.activities[message.activities.index(existing)] = activity
+                    break
+            else:
+                messages[-1].activities.append(activity)
+            return
+        activity_kind: Literal["text", "thinking", "tool"] = (
+            "thinking" if kind == "thinking" else "tool" if kind == "tool" else "text"
+        )
+        if role == "assistant":
+            activities = messages[-1].activities
+            if activity_kind != "tool" and activities and activities[-1].kind == activity_kind:
+                activities[-1].text += text
+            else:
+                activities.append(
+                    LocalSessionActivity(
+                        id=f"{len(messages)}-{len(activities)}", kind=activity_kind, text=text
+                    )
+                )
         if kind == "thinking":
             messages[-1].thinking += text
         elif kind == "tool":
@@ -149,6 +230,18 @@ async def antigravity_history(
                     msg.model = loaded_model
                 if loaded_effort and not msg.effort:
                     msg.effort = loaded_effort
+    for msg in messages:
+        if msg.role == "assistant" and msg.content:
+            msg.content = strip_internal_tags(msg.content)
+    messages = [
+        msg
+        for msg in messages
+        if msg.role == "user"
+        or msg.content.strip()
+        or msg.thinking
+        or msg.tool_summary
+        or msg.activities
+    ]
     if len(_history) >= 128:
         _history.pop(next(iter(_history)))
     _history[key] = messages
@@ -163,6 +256,8 @@ async def prompt_antigravity(
     effort: str | None,
     identify: Callable[[str], None],
     emit: Emit,
+    *,
+    images: list[LocalSessionImage] | None = None,
 ) -> None:
     client = SessionClient(lambda *_: None)
     async with connection(client, cwd) as conn:
@@ -193,7 +288,13 @@ async def prompt_antigravity(
             raise ValueError(detail)
         client.emit = emit
         try:
-            await conn.prompt(session_id=native_id, prompt=[text_block(prompt)])
+            await conn.prompt(
+                session_id=native_id,
+                prompt=[
+                    *([text_block(prompt)] if prompt.strip() else []),
+                    *[image_block(image.data, image.mime_type) for image in images or []],
+                ],
+            )
         except asyncio.CancelledError:
             with contextlib.suppress(Exception):
                 async with asyncio.timeout(1):

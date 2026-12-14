@@ -1,20 +1,19 @@
 import { useTranslation } from "react-i18next";
-import { Dropdown, Tooltip, type MenuProps } from "antd";
-import {
-  ArrowLeft,
-  Columns2,
-  Folder,
-  FolderOpen,
-  Maximize2,
-  MoreHorizontal,
-  OctagonX,
-  PanelRight,
-  X,
-} from "lucide-react";
+import { Tooltip } from "antd";
+import { ArrowLeft, Folder, Maximize2, PanelRight, X } from "lucide-react";
+import type {
+  LocalSessionMessage,
+  LocalSessionSummary,
+  LocalSessionWorkspaceGroup,
+} from "../../api/modules/localSessions";
+import { SessionMoreActionsPopover } from "./SessionMoreActionsPopover";
 import styles from "./Sessions.module.less";
 
 interface Props {
   mode: "new" | "session";
+  session?: LocalSessionSummary | null;
+  messages?: LocalSessionMessage[];
+  workspaces?: LocalSessionWorkspaceGroup[];
   title: string;
   workspaceId: string;
   workspaceName: string;
@@ -27,6 +26,7 @@ interface Props {
   isActivePane: boolean;
   isLastPane: boolean;
   canSplit: boolean;
+  terminalMode?: boolean;
   changedCount?: number;
   drawerOpen?: boolean;
   onBack: () => void;
@@ -35,6 +35,9 @@ interface Props {
   onToggleDrawer?: (tab?: "files" | "git") => void;
   onMaximizePane?: () => void;
   onSplitNew?: () => void;
+  onSplitDown?: () => void;
+  onNewTab?: () => void;
+  onToggleTerminalMode?: () => void;
   onClosePane?: () => void;
 }
 
@@ -45,6 +48,9 @@ interface Props {
  */
 export function ExternalSessionHeader({
   mode,
+  session = null,
+  messages,
+  workspaces,
   title,
   workspaceId,
   workspaceName,
@@ -56,6 +62,7 @@ export function ExternalSessionHeader({
   paneCount,
   isActivePane,
   canSplit,
+  terminalMode = false,
   changedCount = 0,
   drawerOpen = false,
   onBack,
@@ -64,48 +71,18 @@ export function ExternalSessionHeader({
   onToggleDrawer,
   onMaximizePane,
   onSplitNew,
+  onSplitDown,
+  onNewTab,
+  onToggleTerminalMode,
   onClosePane,
 }: Props) {
   const { t } = useTranslation();
   const isSplit = paneCount > 1;
-  const openWsLabel = directWorkspace
-    ? t("workspaceSessions.openWorkspace", "打开工作区")
-    : t("workspaceSessions.openWorkspaceList", "查看工作区列表");
 
   const resolvedTitle =
     mode === "new"
       ? t("workspaceSessions.newSession", "新建会话")
       : title || t("workspaceSessions.untitledSession", "未命名会话");
-
-  const moreItems: MenuProps["items"] = [];
-  if (workspaceId) {
-    moreItems.push({
-      key: "open-ws",
-      icon: <FolderOpen size={13} />,
-      label: openWsLabel,
-      onClick: () => onOpenWorkspace(workspaceId),
-    });
-  }
-  if (!narrow && canSplit && onSplitNew) {
-    moreItems.push({
-      key: "split-new",
-      icon: <Columns2 size={13} />,
-      label: t("workspaceSessions.splitNewPane", "在右侧新建会话"),
-      onClick: onSplitNew,
-    });
-  }
-  if (showCancel) {
-    moreItems.push({
-      key: "cancel",
-      icon: <OctagonX size={13} />,
-      danger: true,
-      disabled: cancelling,
-      label: cancelling
-        ? t("workspaceSessions.cancellingTurn", "正在中断…")
-        : t("workspaceSessions.cancelTurn", "中断本次输出"),
-      onClick: onCancel,
-    });
-  }
 
   return (
     <header
@@ -198,21 +175,26 @@ export function ExternalSessionHeader({
             </button>
           </Tooltip>
         )}
-        {moreItems.length > 0 && (
-          <Dropdown
-            menu={{ items: moreItems }}
-            trigger={["click"]}
-            placement="bottomRight"
-          >
-            <button
-              type="button"
-              className={styles.iconBtn}
-              aria-label={t("common.more", "更多")}
-            >
-              <MoreHorizontal size={13} />
-            </button>
-          </Dropdown>
-        )}
+        <SessionMoreActionsPopover
+          session={mode === "session" ? session : null}
+          messages={messages}
+          workspaceId={workspaceId}
+          directWorkspace={directWorkspace}
+          workspaces={workspaces}
+          narrow={narrow}
+          canSplit={canSplit}
+          terminalMode={terminalMode}
+          showCancel={showCancel}
+          cancelling={cancelling}
+          iconSize={13}
+          onNewTab={onNewTab}
+          onToggleTerminalMode={onToggleTerminalMode}
+          onSplitRight={onSplitNew}
+          onSplitDown={onSplitDown}
+          onToggleDrawer={onToggleDrawer}
+          onOpenWorkspace={onOpenWorkspace}
+          onCancel={onCancel}
+        />
         {isSplit && onClosePane && (
           <Tooltip title={t("workspaceSessions.closePane", "关闭此栏")}>
             <button

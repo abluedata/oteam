@@ -1,9 +1,10 @@
-import { useMemo } from "react";
+import { useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Input, Select, Tooltip } from "antd";
 import { ArrowUp, Folder, Gauge, GitBranch, Square } from "lucide-react";
 import type {
   LocalSessionEngineInfo,
+  LocalSessionImage,
   LocalSessionProvider,
   LocalSessionWorkspaceGroup,
 } from "../../api/modules/localSessions";
@@ -12,12 +13,21 @@ import {
   providerDisplayLabel,
   ProviderIcon,
 } from "./SessionProviderBadge";
+import {
+  SessionImagePicker,
+  SessionImagePreviews,
+} from "./SessionImageAttachments";
+import { SessionSpeedOptions } from "./SessionSpeedOptions";
 import styles from "./SessionsComposer.module.less";
 
 interface Props {
   mode: "new" | "session";
   compact?: boolean;
   draft: string;
+  images?: LocalSessionImage[];
+  readingImages?: boolean;
+  onImageFiles?: (files: File[]) => void;
+  onRemoveImage?: (index: number) => void;
   sending: boolean;
   cancelling?: boolean;
   turnActive: boolean;
@@ -55,6 +65,10 @@ export function ExternalSessionComposer({
   mode,
   compact = false,
   draft,
+  images = [],
+  readingImages = false,
+  onImageFiles,
+  onRemoveImage,
   sending,
   cancelling = false,
   turnActive,
@@ -83,6 +97,7 @@ export function ExternalSessionComposer({
   onSubmit,
 }: Props) {
   const { t } = useTranslation();
+  const [speedMode, setSpeedMode] = useState<"standard" | "fast">("standard");
 
   const resolvedProviderLabel = providerDisplayLabel(
     activeProvider,
@@ -114,13 +129,16 @@ export function ExternalSessionComposer({
   const cleanSelectedModel = cleanModelName(selectedModel);
   const canSend =
     !sending &&
+    !readingImages &&
     !turnActive &&
     (mode !== "new" || canCreate) &&
-    (Boolean(draft.trim()) || (mode === "new" && selectedProvider === "oteam"));
+    (Boolean(draft.trim()) ||
+      images.length > 0 ||
+      (mode === "new" && selectedProvider === "oteam"));
 
   const sendLabel =
     mode === "new"
-      ? draft.trim()
+      ? draft.trim() || images.length
         ? t("workspaceSessions.startSession", "发送并开始")
         : t("workspaceSessions.createEmptySession", "创建空白会话")
       : t("common.send", "发送");
@@ -140,11 +158,30 @@ export function ExternalSessionComposer({
           className={styles.composerCard}
           data-testid="session-composer-card"
         >
+          <SessionImagePreviews
+            images={images}
+            disabled={sending || readingImages}
+            onRemove={onRemoveImage}
+          />
           <Input.TextArea
             variant="borderless"
             className={styles.composerTextarea}
             value={draft}
             onChange={(e) => onDraftChange(e.target.value)}
+            onPaste={(event) => {
+              if (sending || readingImages || turnActive) return;
+              const files = Array.from(event.clipboardData.items)
+                .filter(
+                  (item) =>
+                    item.kind === "file" && item.type.startsWith("image/"),
+                )
+                .map((item) => item.getAsFile())
+                .filter((file): file is File => file !== null);
+              if (files.length && onImageFiles) {
+                event.preventDefault();
+                onImageFiles(files);
+              }
+            }}
             autoSize={{ minRows: compact ? 1 : 2, maxRows: 6 }}
             placeholder={
               mode === "new"
@@ -312,12 +349,82 @@ export function ExternalSessionComposer({
                   variant="borderless"
                   popupMatchSelectWidth={false}
                   allowClear
-                  prefix={<Gauge size={12} />}
+                  prefix={
+                    <Gauge
+                      size={12}
+                      style={
+                        selectedEffort.toLowerCase() === "ultra"
+                          ? { color: "#8b5cf6" }
+                          : undefined
+                      }
+                    />
+                  }
                   style={{ minWidth: compact ? 64 : 88, flexShrink: 0 }}
                   aria-label={t("workspaceSessions.effortLabel", "思考强度")}
                   placeholder={t("workspaceSessions.effortDefault", "默认强度")}
                   value={selectedEffort || undefined}
                   onChange={(val) => onEffortChange(val ?? "")}
+                  labelRender={({ value }) => {
+                    const text = String(value ?? "");
+                    const isUltra = text.toLowerCase() === "ultra";
+                    return (
+                      <span
+                        style={
+                          isUltra
+                            ? {
+                                fontWeight: 600,
+                                background:
+                                  "linear-gradient(90deg, #6366f1 0%, #ec4899 100%)",
+                                WebkitBackgroundClip: "text",
+                                WebkitTextFillColor: "transparent",
+                              }
+                            : undefined
+                        }
+                      >
+                        {text}
+                      </span>
+                    );
+                  }}
+                  optionRender={(option) => {
+                    const text = String(option.value ?? "");
+                    const isUltra = text.toLowerCase() === "ultra";
+                    return (
+                      <span
+                        style={{
+                          display: "inline-flex",
+                          alignItems: "center",
+                          gap: 8,
+                        }}
+                      >
+                        <Gauge
+                          size={13}
+                          style={isUltra ? { color: "#8b5cf6" } : undefined}
+                        />
+                        <span
+                          style={
+                            isUltra
+                              ? {
+                                  fontWeight: 600,
+                                  background:
+                                    "linear-gradient(90deg, #6366f1 0%, #ec4899 100%)",
+                                  WebkitBackgroundClip: "text",
+                                  WebkitTextFillColor: "transparent",
+                                }
+                              : undefined
+                          }
+                        >
+                          {text}
+                        </span>
+                      </span>
+                    );
+                  }}
+                  popupRender={(menu) => (
+                    <SessionSpeedOptions
+                      menu={menu}
+                      speedMode={speedMode}
+                      onChange={setSpeedMode}
+                    />
+                  )}
                   options={effortOptions.map((ef) => ({
                     value: ef,
                     label: ef,
@@ -327,6 +434,12 @@ export function ExternalSessionComposer({
             </div>
 
             <div className={styles.composerActions}>
+              {onImageFiles && (
+                <SessionImagePicker
+                  disabled={sending || readingImages || turnActive}
+                  onFiles={onImageFiles}
+                />
+              )}
               {mode === "session" && turnActive && onCancel ? (
                 <Tooltip
                   title={

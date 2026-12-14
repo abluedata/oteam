@@ -20,8 +20,45 @@ _THINKING_CAPTURE_RE = re.compile(
 )
 _THINKING_OPEN_RE = re.compile(r"<(?:think|thinking)>", re.IGNORECASE)
 _THINKING_CLOSE_RE = re.compile(r"</(?:think|thinking)>", re.IGNORECASE)
+_INTERNAL_TAG_RE = re.compile(
+    r"```[\s\S]*?```"
+    r"|<(?:heartbeat|oai-mem-citation|environment_context|INSTRUCTIONS|"
+    r"permissions\s+instructions|collaboration_mode|system-reminder|"
+    r"local-command-stdout|local-command-caveat|command-name|command-message|command-args)"
+    r"\b[^>]*>[\s\S]*?</(?:heartbeat|oai-mem-citation|environment_context|INSTRUCTIONS|"
+    r"permissions\s+instructions|collaboration_mode|system-reminder|"
+    r"local-command-stdout|local-command-caveat|command-name|command-message|command-args)>\s*"
+    r"|</(?:heartbeat|oai-mem-citation|citation_entries|rollout_ids)>\s*"
+    r"|^[ \t]*::[a-z][a-z0-9_-]*\{[^\n]*\}[ \t]*(?:\r?\n|$)",
+    re.IGNORECASE | re.MULTILINE,
+)
+_HEARTBEAT_NOTIFY_RE = re.compile(
+    r"<decision>\s*NOTIFY\s*</decision>[\s\S]*?<message>([\s\S]*?)</message>",
+    re.IGNORECASE,
+)
 
 DEFAULT_THINKING_TEMPLATE = "💭 Thinking: {content}"
+
+
+def strip_internal_tags(text: str) -> str:
+    """Remove internal protocol XML blocks and directive lines from assistant output."""
+    if not text:
+        return text
+    cleaned = _INTERNAL_TAG_RE.sub(
+        lambda m: m.group(0) if m.group(0).startswith("```") else "",
+        text,
+    ).strip()
+    if cleaned:
+        return cleaned
+    if "<heartbeat" in text.lower():
+        notify = _HEARTBEAT_NOTIFY_RE.search(text)
+        return notify.group(1).strip() if notify else ""
+    return ""
+
+
+def strip_heartbeat(text: str) -> str:
+    """Backward-compatible alias for :func:`strip_internal_tags`."""
+    return strip_internal_tags(text)
 
 
 def strip_thinking(text: str) -> str:

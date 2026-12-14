@@ -1,4 +1,5 @@
-import { request, requestRawResponse } from "../request";
+import { request, requestBlob, requestRawResponse } from "../request";
+import i18n from "../../i18n";
 
 export type LocalSessionProvider =
   | "oteam"
@@ -57,6 +58,9 @@ export interface LocalSessionWorkspaceGroup {
 }
 
 export interface LocalSessionsOverview {
+  initialized?: boolean;
+  selected_providers?: LocalSessionProvider[];
+  selected_workspace_ids?: string[];
   recent: LocalSessionSummary[];
   workspaces: LocalSessionWorkspaceGroup[];
   engines: LocalSessionEngineInfo[];
@@ -64,15 +68,78 @@ export interface LocalSessionsOverview {
   running_sessions: number;
 }
 
+export interface LocalSessionInitProviderOption {
+  provider: LocalSessionProvider;
+  label: string;
+  available: boolean;
+  session_count: number;
+}
+
+export interface LocalSessionInitWorkspaceOption {
+  workspace_id: string;
+  workspace_name: string;
+  workspace_path: string;
+  branch: string | null;
+  is_registered: boolean;
+  is_worktree: boolean;
+  parent_workspace_id: string | null;
+  session_count: number;
+  providers: LocalSessionProvider[];
+}
+
+export interface LocalSessionInitOptions {
+  initialized: boolean;
+  selected_providers: LocalSessionProvider[];
+  selected_workspace_ids: string[];
+  providers: LocalSessionInitProviderOption[];
+  workspaces: LocalSessionInitWorkspaceOption[];
+}
+
+export interface LocalSessionInitState {
+  initialized: boolean;
+  selected_providers: LocalSessionProvider[];
+  selected_workspace_ids: string[];
+}
+
+export interface SaveLocalSessionInitRequest {
+  providers?: LocalSessionProvider[];
+  workspace_ids?: string[];
+  reset?: boolean;
+}
+
+export interface LocalSessionActivity {
+  tool_name?: string;
+  id: string;
+  kind: "text" | "thinking" | "tool";
+  text?: string;
+  title?: string;
+  category?: "command" | "file" | "web" | "tool";
+  status?: "running" | "completed" | "failed" | "unknown";
+  input?: string;
+  output?: string;
+  files?: string[];
+  additions?: number;
+  deletions?: number;
+}
+
 export interface LocalSessionMessage {
   message_id: string;
   role: "user" | "assistant" | "system";
   content: string;
+  images?: LocalSessionImage[];
+  activities?: LocalSessionActivity[];
   thinking: string;
   tool_summary: string;
   model: string;
   effort?: string;
   created_at: number | null;
+  duration_ms?: number | null;
+  context_tokens?: number | null;
+  context_window?: number | null;
+  cumulative_tokens?: number | null;
+  step_count?: number;
+  command_count?: number;
+  tool_count?: number;
 }
 
 export interface LocalSessionDetail {
@@ -81,11 +148,18 @@ export interface LocalSessionDetail {
   has_more: boolean;
 }
 
+export interface LocalSessionImage {
+  name: string;
+  mime_type: string;
+  data: string;
+}
+
 export interface CreateLocalSessionRequest {
   provider: LocalSessionProvider;
   workspace_id: string;
   workspace_path?: string | null;
   prompt: string;
+  images?: LocalSessionImage[];
   model?: string | null;
   effort?: string | null;
 }
@@ -93,6 +167,7 @@ export interface CreateLocalSessionRequest {
 export interface SendLocalSessionRequest {
   session_key: string;
   prompt: string;
+  images?: LocalSessionImage[];
   model?: string | null;
   effort?: string | null;
 }
@@ -104,7 +179,19 @@ export interface LocalSessionTurnAccepted {
 }
 
 export interface LocalSessionTurnEvent {
-  type: "delta" | "thinking" | "tool" | "status" | "done" | "error";
+  type:
+    | "delta"
+    | "thinking"
+    | "tool"
+    | "activity"
+    | "snapshot"
+    | "status"
+    | "done"
+    | "error";
+  started_at?: number;
+  prompt?: string;
+  activity?: LocalSessionActivity;
+  activities?: LocalSessionActivity[];
   text?: string;
   summary?: string;
   message?: string;
@@ -162,6 +249,27 @@ function subscribeSse<T>(
   return () => controller.abort();
 }
 
+// Check on every image send: a development backend may outlive frontend HMR.
+async function requireImageSupport(
+  images?: LocalSessionImage[],
+): Promise<void> {
+  if (!images?.length) return;
+  try {
+    const support = await request<{ supported: boolean }>(
+      "/local-sessions/image-support",
+    );
+    if (support.supported === true) return;
+  } catch {
+    // Old backends silently ignore unknown images fields. Never send text alone.
+  }
+  throw new Error(
+    i18n.t(
+      "workspaceSessions.imageBackendUnavailable",
+      "Cannot confirm backend image support. Check your connection and restart Oteam before retrying. Your image draft has been kept.",
+    ),
+  );
+}
+
 export const localSessionsApi = {
   list: (params?: {
     status?: "all" | "running";
@@ -211,17 +319,28 @@ export const localSessionsApi = {
       `/local-sessions/detail?session_key=${encodeURIComponent(sessionKey)}`,
     ),
 
-  create: (body: CreateLocalSessionRequest) =>
-    request<LocalSessionTurnAccepted>("/local-sessions/create", {
-      method: "POST",
-      body: JSON.stringify(body),
-    }),
+  fetchMediaBlob: (sessionKey: string, filePath: string) =>
+    requestBlob(
+      `/local-sessions/media?session_key=${encodeURIComponent(
+        sessionKey,
+      )}&path=${encodeURIComponent(filePath)}`,
+    ),
 
-  send: (body: SendLocalSessionRequest) =>
-    request<LocalSessionTurnAccepted>("/local-sessions/send", {
+  create: async (body: CreateLocalSessionRequest) => {
+    await requireImageSupport(body.images);
+    return request<LocalSessionTurnAccepted>("/local-sessions/create", {
       method: "POST",
       body: JSON.stringify(body),
-    }),
+    });
+  },
+
+  send: async (body: SendLocalSessionRequest) => {
+    await requireImageSupport(body.images);
+    return request<LocalSessionTurnAccepted>("/local-sessions/send", {
+      method: "POST",
+      body: JSON.stringify(body),
+    });
+  },
 
   subscribeTurn: (
     sessionKey: string,
@@ -246,5 +365,14 @@ export const localSessionsApi = {
     request<LocalSessionSummary>("/local-sessions/cancel", {
       method: "POST",
       body: JSON.stringify({ session_key: sessionKey }),
+    }),
+
+  getInitOptions: () =>
+    request<LocalSessionInitOptions>("/local-sessions/init-options"),
+
+  saveInit: (body: SaveLocalSessionInitRequest) =>
+    request<LocalSessionInitState>("/local-sessions/init", {
+      method: "POST",
+      body: JSON.stringify(body),
     }),
 };

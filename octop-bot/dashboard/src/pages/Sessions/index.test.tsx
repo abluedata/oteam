@@ -1,4 +1,10 @@
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import {
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+  within,
+} from "@testing-library/react";
 import { MemoryRouter, Route, Routes } from "react-router-dom";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import {
@@ -277,6 +283,75 @@ describe("SessionsPage (Multi-Agent Session Hub)", () => {
     expect(screen.queryByRole("button", { name: /批准|驳回|审批/ })).toBeNull();
   });
 
+  it("shows active and recent sessions above workspaces and respects the running filter", async () => {
+    renderPage();
+    const running = await screen.findByTestId("sessions-running-section");
+    const recent = screen.getByTestId("sessions-recent-section");
+    expect(
+      within(running).getByText(sampleOverview.recent[0].title),
+    ).toBeInTheDocument();
+    expect(
+      within(recent).queryByText(sampleOverview.recent[0].title),
+    ).toBeNull();
+    expect(
+      within(recent).getByText(sampleOverview.recent[1].title),
+    ).toBeInTheDocument();
+    expect(
+      running.compareDocumentPosition(recent) &
+        Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy();
+    expect(
+      recent.compareDocumentPosition(
+        screen.getByTestId("workspace-group-ws-ai-team"),
+      ) & Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy();
+
+    fireEvent.click(screen.getByTestId("sessions-filter-running-btn"));
+    expect(screen.queryByTestId("sessions-recent-section")).toBeNull();
+    expect(screen.getByTestId("sessions-running-section")).toBeInTheDocument();
+  });
+
+  it("expands recent sessions and filters both shortcut groups by search", async () => {
+    const sessions = Array.from({ length: 6 }, (_, index) => ({
+      ...sampleOverview.recent[1],
+      session_key: `codex:recent-${index}`,
+      title: `历史会话 ${index}`,
+      updated_at: 1000 - index,
+    }));
+    vi.spyOn(localSessionsApi, "list").mockResolvedValue({
+      ...sampleOverview,
+      recent: [sampleOverview.recent[0], ...sessions],
+      workspaces: [
+        {
+          ...sampleOverview.workspaces[0],
+          sessions: [sampleOverview.recent[0], ...sessions],
+        },
+      ],
+    });
+    renderPage();
+    const recent = await screen.findByTestId("sessions-recent-section");
+    expect(within(recent).getAllByTestId(/^local-session-row-/)).toHaveLength(
+      3,
+    );
+    fireEvent.click(within(recent).getByRole("button", { name: /还有 3 个/ }));
+    expect(within(recent).getAllByTestId(/^local-session-row-/)).toHaveLength(
+      6,
+    );
+    fireEvent.click(within(recent).getByRole("button", { name: "收起" }));
+    expect(within(recent).getAllByTestId(/^local-session-row-/)).toHaveLength(
+      3,
+    );
+
+    fireEvent.change(screen.getByRole("searchbox"), {
+      target: { value: "历史会话 5" },
+    });
+    expect(screen.queryByTestId("sessions-running-section")).toBeNull();
+    expect(within(recent).getAllByTestId(/^local-session-row-/)).toHaveLength(
+      1,
+    );
+    expect(within(recent).getByText("历史会话 5")).toBeInTheDocument();
+  });
+
   it("supports opening multiple sessions side-by-side in split panes and closing a pane", async () => {
     renderPage();
     await screen.findByText("接口已核对完成，返回结构正常。");
@@ -442,7 +517,11 @@ describe("SessionsPage (Multi-Agent Session Hub)", () => {
     renderPage("/sessions");
     expect(await screen.findByText("runtime-agent")).toBeInTheDocument();
     expect(screen.getByText("refactor/arch-governance")).toBeInTheDocument();
-    expect(screen.getByText("治理架构边界检查")).toBeInTheDocument();
+    expect(
+      within(screen.getByTestId("workspace-group-ws-ai-team")).getByText(
+        "治理架构边界检查",
+      ),
+    ).toBeInTheDocument();
     expect(screen.getByText("1 个 worktree 没有对话")).toBeInTheDocument();
 
     // Open a new session tab and verify Oteam product logo is shown
@@ -487,5 +566,98 @@ describe("SessionsPage (Multi-Agent Session Hub)", () => {
     await waitFor(() =>
       expect(screen.queryByTestId("sessions-quick-switcher")).toBeNull(),
     );
+  });
+
+  it("renders workspace initialization selector when uninitialized and saves selection", async () => {
+    vi.spyOn(localSessionsApi, "list").mockResolvedValueOnce({
+      initialized: false,
+      selected_providers: [],
+      selected_workspace_ids: [],
+      total_sessions: 0,
+      running_sessions: 0,
+      engines: sampleOverview.engines,
+      recent: [],
+      workspaces: [],
+    });
+    const getInitSpy = vi
+      .spyOn(localSessionsApi, "getInitOptions")
+      .mockResolvedValueOnce({
+        initialized: false,
+        selected_providers: [],
+        selected_workspace_ids: [],
+        providers: [],
+        workspaces: [
+          {
+            workspace_id: "ws-ai-team",
+            workspace_name: "ai-team",
+            workspace_path: "D:/workspace/agent/ai-team",
+            branch: "1.0",
+            is_registered: true,
+            is_worktree: false,
+            parent_workspace_id: null,
+            session_count: 3,
+            providers: ["codex"],
+          },
+        ],
+      });
+    const saveInitSpy = vi
+      .spyOn(localSessionsApi, "saveInit")
+      .mockResolvedValueOnce({
+        initialized: true,
+        selected_providers: [],
+        selected_workspace_ids: ["ws-ai-team"],
+      });
+
+    renderPage("/sessions");
+
+    expect(await screen.findByTestId("session-init-panel")).toBeInTheDocument();
+    await screen.findByTestId("init-workspace-item-ws-ai-team");
+    expect(getInitSpy).toHaveBeenCalledTimes(1);
+
+    fireEvent.click(screen.getByTestId("init-workspace-item-ws-ai-team"));
+    fireEvent.click(screen.getByTestId("session-init-confirm-btn"));
+
+    await waitFor(() =>
+      expect(saveInitSpy).toHaveBeenCalledWith({
+        providers: [],
+        workspace_ids: ["ws-ai-team"],
+      }),
+    );
+  });
+
+  it("opens more actions menu and switches into conversation overview with turns, docs, usage, and session id", async () => {
+    renderPage("/sessions");
+    await screen.findAllByText("重构工作区会话汇总接口");
+
+    const moreBtns = screen.getAllByTestId("session-more-actions-btn");
+    fireEvent.click(moreBtns[0]);
+
+    const menu = await screen.findByTestId("session-more-menu");
+    expect(menu).toHaveTextContent("对话概览");
+    expect(menu).toHaveTextContent("分享与导出");
+    expect(menu).toHaveTextContent("新建标签页");
+    expect(menu).toHaveTextContent("终端形态");
+    expect(menu).toHaveTextContent("在侧栏中定位");
+    expect(menu).toHaveTextContent("看这个会话做出的文档");
+    expect(menu).toHaveTextContent("共享给成员");
+    expect(menu).toHaveTextContent("本会话用量");
+    expect(menu).toHaveTextContent("分享到聊天");
+    expect(menu).toHaveTextContent("向右分割");
+    expect(menu).toHaveTextContent("向下分割");
+    expect(menu).toHaveTextContent("移到分组");
+    expect(menu).toHaveTextContent("打开终端");
+    expect(screen.getByTestId("session-action-share-members")).toHaveAttribute(
+      "aria-disabled",
+      "true",
+    );
+    expect(screen.getByTestId("session-action-move-group")).toBeDisabled();
+    expect(screen.getByTestId("session-action-open-terminal")).toBeDisabled();
+
+    fireEvent.click(screen.getByTestId("session-action-overview"));
+
+    const overview = await screen.findByTestId("session-overview-panel");
+    expect(overview).toHaveTextContent("轮次");
+    expect(overview).toHaveTextContent("文档");
+    expect(overview).toHaveTextContent("SESSION ID");
   });
 });

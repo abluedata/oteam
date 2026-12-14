@@ -1,15 +1,18 @@
 import { useTranslation } from "react-i18next";
-import { Dropdown, Tooltip, type MenuProps } from "antd";
+import { Tooltip } from "antd";
 import {
   ArrowLeft,
   Columns2,
-  FolderOpen,
-  MoreHorizontal,
   OctagonX,
   PanelRight,
   Plus,
   X,
 } from "lucide-react";
+import type {
+  LocalSessionSummary,
+  LocalSessionWorkspaceGroup,
+} from "../../api/modules/localSessions";
+import { SessionMoreActionsPopover } from "./SessionMoreActionsPopover";
 import styles from "./Sessions.module.less";
 
 export interface SessionTabDescriptor {
@@ -26,6 +29,9 @@ interface Props {
   canSplit: boolean;
   activeWorkspaceId: string;
   activeDirectWorkspace: boolean;
+  activeSession?: LocalSessionSummary | null;
+  workspaces?: LocalSessionWorkspaceGroup[];
+  terminalMode?: boolean;
   activeCanCancel?: boolean;
   changedCount?: number;
   drawerOpen?: boolean;
@@ -34,6 +40,8 @@ interface Props {
   onCloseTab: (paneId: string) => void;
   onNewTab: () => void;
   onSwitchToSplit: () => void;
+  onSplitDown?: () => void;
+  onToggleTerminalMode?: () => void;
   onToggleDrawer?: (tab?: "files" | "git") => void;
   onOpenWorkspace: (workspaceId: string) => void;
   onCancelActive?: () => void;
@@ -52,6 +60,9 @@ export function SessionTabStrip({
   canSplit,
   activeWorkspaceId,
   activeDirectWorkspace,
+  activeSession = null,
+  workspaces = [],
+  terminalMode = false,
   activeCanCancel = false,
   changedCount = 0,
   drawerOpen = false,
@@ -60,46 +71,18 @@ export function SessionTabStrip({
   onCloseTab,
   onNewTab,
   onSwitchToSplit,
+  onSplitDown,
+  onToggleTerminalMode,
   onToggleDrawer,
   onOpenWorkspace,
   onCancelActive,
 }: Props) {
   const { t } = useTranslation();
-  const openWsLabel = activeDirectWorkspace
-    ? t("workspaceSessions.openWorkspace", "打开工作区")
-    : t("workspaceSessions.openWorkspaceList", "查看工作区列表");
 
   const splitTitle =
     tabs.length >= 2
       ? t("workspaceSessions.switchToSplit", "并排查看")
       : t("workspaceSessions.splitNewPane", "在右侧新建会话");
-
-  const moreItems: MenuProps["items"] = [];
-  if (activeWorkspaceId) {
-    moreItems.push({
-      key: "open-ws",
-      icon: <FolderOpen size={13} />,
-      label: openWsLabel,
-      onClick: () => onOpenWorkspace(activeWorkspaceId),
-    });
-  }
-  if (!narrow && (tabs.length >= 2 || canSplit)) {
-    moreItems.push({
-      key: "split",
-      icon: <Columns2 size={13} />,
-      label: splitTitle,
-      onClick: onSwitchToSplit,
-    });
-  }
-  if (activeCanCancel && onCancelActive) {
-    moreItems.push({
-      key: "cancel",
-      icon: <OctagonX size={13} />,
-      danger: true,
-      label: t("workspaceSessions.cancelTurn", "中断本次输出"),
-      onClick: onCancelActive,
-    });
-  }
 
   return (
     <div
@@ -254,21 +237,24 @@ export function SessionTabStrip({
             </button>
           </Tooltip>
         )}
-        {moreItems.length > 0 && (
-          <Dropdown
-            menu={{ items: moreItems }}
-            trigger={["click"]}
-            placement="bottomRight"
-          >
-            <button
-              type="button"
-              className={styles.iconBtn}
-              aria-label={t("common.more", "更多")}
-            >
-              <MoreHorizontal size={14} />
-            </button>
-          </Dropdown>
-        )}
+        <SessionMoreActionsPopover
+          session={activeSession}
+          workspaceId={activeWorkspaceId}
+          directWorkspace={activeDirectWorkspace}
+          workspaces={workspaces}
+          narrow={narrow}
+          canSplit={tabs.length >= 2 || canSplit}
+          terminalMode={terminalMode}
+          showCancel={activeCanCancel}
+          iconSize={14}
+          onNewTab={onNewTab}
+          onToggleTerminalMode={onToggleTerminalMode}
+          onSplitRight={onSwitchToSplit}
+          onSplitDown={onSplitDown}
+          onToggleDrawer={onToggleDrawer}
+          onOpenWorkspace={onOpenWorkspace}
+          onCancel={onCancelActive}
+        />
       </div>
     </div>
   );

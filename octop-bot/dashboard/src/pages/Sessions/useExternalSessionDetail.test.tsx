@@ -1,0 +1,217 @@
+import { act, renderHook, waitFor } from "@testing-library/react";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import {
+  localSessionsApi,
+  type LocalSessionDetail,
+  type LocalSessionTurnEvent,
+} from "../../api/modules/localSessions";
+import { useExternalSessionDetail } from "./useExternalSessionDetail";
+
+vi.mock("./sessionCaches", () => ({
+  getCachedSessionDetail: () => null,
+  setCachedSessionDetail: vi.fn(),
+}));
+const noop = () => {};
+let callbacks: {
+  onEvent: (event: LocalSessionTurnEvent) => void;
+  onError?: () => void;
+  onClose?: () => void;
+};
+const detail = (active: boolean): LocalSessionDetail => ({
+  session: {
+    session_key: "codex:trace",
+    provider: "codex",
+    provider_label: "Codex",
+    native_id: "trace",
+    title: "Trace",
+    cwd: "/repo",
+    workspace_id: "repo",
+    workspace_name: "Repo",
+    workspace_path: "/repo",
+    is_turn_active: active,
+  } as LocalSessionDetail["session"],
+  messages: [],
+  has_more: false,
+});
+function mount() {
+  return renderHook(() =>
+    useExternalSessionDetail({
+      sessionKey: "codex:trace",
+      sessionTurnActive: true,
+      onModelDetected: noop,
+      onEffortDetected: noop,
+      onSessionUpdated: noop,
+    }),
+  );
+}
+
+beforeEach(() => {
+  vi.spyOn(localSessionsApi, "detail").mockResolvedValue(detail(true));
+  vi.spyOn(localSessionsApi, "subscribeTurn").mockImplementation(
+    (_key, handlers) => {
+      callbacks = handlers;
+      return vi.fn();
+    },
+  );
+});
+afterEach(() => {
+  vi.restoreAllMocks();
+  vi.useRealTimers();
+});
+
+describe("live session execution recovery", () => {
+  it("replaces replayed snapshots and updates tools without repeating steps", async () => {
+    const { result } = mount();
+    await waitFor(() => expect(result.current.detailLoading).toBe(false));
+    const snapshot: LocalSessionTurnEvent = {
+      type: "snapshot",
+      activities: [
+        { id: "t", kind: "text", text: "Check" },
+        { id: "c", kind: "tool", title: "npm test", status: "running" },
+      ],
+    };
+    act(() => {
+      callbacks.onEvent(snapshot);
+      callbacks.onEvent(snapshot);
+      callbacks.onEvent({
+        type: "activity",
+        activity: {
+          id: "c",
+          kind: "tool",
+          title: "npm test",
+          status: "completed",
+          output: "passed",
+        },
+      });
+      callbacks.onEvent({ type: "delta", text: "Done" });
+    });
+    expect(result.current.liveActivities).toHaveLength(3);
+    expect(result.current.liveActivities[1].output).toBe("passed");
+    expect(result.current.liveDelta).toBe("CheckDone");
+  });
+
+  it("retains live process until completed history has loaded", async () => {
+    const { result } = mount();
+    await waitFor(() => expect(result.current.detailLoading).toBe(false));
+    act(() => callbacks.onEvent({ type: "delta", text: "working" }));
+    let finish!: (value: LocalSessionDetail) => void;
+    vi.mocked(localSessionsApi.detail).mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          finish = resolve;
+        }),
+    );
+    act(() => callbacks.onEvent({ type: "done" }));
+    expect(result.current.liveActivities[0].text).toBe("working");
+    await act(async () => {
+      finish({
+        ...detail(false),
+        messages: [
+          {
+            message_id: "answer",
+            role: "assistant",
+            content: "working",
+            model: "",
+            thinking: "",
+            tool_summary: "",
+            created_at: null,
+          },
+        ],
+      });
+    });
+    expect(result.current.liveActivities).toEqual([]);
+    expect(result.current.turnActive).toBe(false);
+  });
+
+  it("reconnects after a broken stream and cancels retry after unmount", async () => {
+    const { unmount } = mount();
+    await waitFor(() =>
+      expect(localSessionsApi.subscribeTurn).toHaveBeenCalledTimes(1),
+    );
+    vi.useFakeTimers();
+    act(() => callbacks.onError?.());
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(1500);
+    });
+    expect(localSessionsApi.subscribeTurn).toHaveBeenCalledTimes(2);
+    act(() => callbacks.onClose?.());
+    unmount();
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(1500);
+    });
+    expect(localSessionsApi.subscribeTurn).toHaveBeenCalledTimes(2);
+  });
+});
+
+it("keeps a finished trace while successful history responses are still empty", async () => {
+  const { result } = mount();
+  await waitFor(() => expect(result.current.detailLoading).toBe(false));
+  act(() => callbacks.onEvent({ type: "delta", text: "new answer" }));
+  vi.mocked(localSessionsApi.detail).mockResolvedValue(detail(false));
+  await act(async () => callbacks.onEvent({ type: "done" }));
+  expect(result.current.turnActive).toBe(false);
+  expect(result.current.liveActivities[0]?.text).toBe("new answer");
+});
+
+it("retries incomplete history and stops polling after the current answer is saved", async () => {
+  const { result, unmount } = mount();
+  await waitFor(() => expect(result.current.detailLoading).toBe(false));
+  vi.useFakeTimers();
+  act(() => {
+    callbacks.onEvent({
+      type: "snapshot",
+      started_at: 100,
+      prompt: "fix",
+      activities: [{ id: "t", kind: "text", text: "final answer" }],
+    });
+  });
+  const user = {
+    message_id: "u",
+    role: "user" as const,
+    content: "fix",
+    created_at: 100,
+    thinking: "",
+    tool_summary: "",
+    model: "",
+  };
+  vi.mocked(localSessionsApi.detail).mockResolvedValue({
+    ...detail(false),
+    messages: [user],
+  });
+  await act(async () => callbacks.onEvent({ type: "done" }));
+  expect(result.current.liveActivities).toHaveLength(1);
+  vi.mocked(localSessionsApi.detail).mockResolvedValue({
+    ...detail(false),
+    messages: [
+      user,
+      { ...user, message_id: "a", role: "assistant", content: "final answer" },
+    ],
+  });
+  await act(async () => {
+    await vi.advanceTimersByTimeAsync(1500);
+  });
+  expect(result.current.liveActivities).toEqual([]);
+  const calls = vi.mocked(localSessionsApi.detail).mock.calls.length;
+  await act(async () => {
+    await vi.advanceTimersByTimeAsync(5000);
+  });
+  expect(localSessionsApi.detail).toHaveBeenCalledTimes(calls);
+  unmount();
+});
+
+it("cancels pending history retries when the pane unmounts", async () => {
+  const { unmount } = mount();
+  await waitFor(() =>
+    expect(localSessionsApi.subscribeTurn).toHaveBeenCalled(),
+  );
+  vi.useFakeTimers();
+  act(() => callbacks.onEvent({ type: "delta", text: "answer" }));
+  vi.mocked(localSessionsApi.detail).mockResolvedValue(detail(false));
+  await act(async () => callbacks.onEvent({ type: "done" }));
+  const calls = vi.mocked(localSessionsApi.detail).mock.calls.length;
+  unmount();
+  await act(async () => {
+    await vi.advanceTimersByTimeAsync(5000);
+  });
+  expect(localSessionsApi.detail).toHaveBeenCalledTimes(calls);
+});
