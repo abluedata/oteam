@@ -30,6 +30,10 @@ from octop.infra.workspaces.local_sessions_runtime import (
     create_local_session,
     send_local_session_message,
 )
+from octop.infra.workspaces.local_sessions_titles import (
+    cached_session_title,
+    compact_overview_titles,
+)
 from octop.infra.workspaces.local_sessions_types import (
     PROVIDER_LABELS,
     CancelLocalSessionRequest,
@@ -237,7 +241,8 @@ async def overview(
             total_sessions=0,
             running_sessions=0,
         )
-    raw = (await _index(server, user)).overview()
+    index = await _index(server, user)
+    raw = index.overview()
     if any(key.startswith("local-") for key in state.selected_workspace_ids):
         workspace_ids = await asyncio.to_thread(
             register_selected_workspaces,
@@ -254,8 +259,10 @@ async def overview(
                 providers=state.selected_providers,
                 workspace_ids=workspace_ids,
             )
-            raw = (await _index(server, user)).overview()
-    return _apply_status_filter(_apply_init_filter(raw, state), status)
+            index = await _index(server, user)
+            raw = index.overview()
+    data = _apply_status_filter(_apply_init_filter(raw, state), status)
+    return await compact_overview_titles(services, app.agent_registry, user, index, data)
 
 
 @router.get(
@@ -395,7 +402,10 @@ async def detail(
 ) -> LocalSessionDetail:
     key = _runtime.canonical(session_key)
     index = await _index(server, user, key)
-    return await session_detail(_services(server)[0], index, key)
+    services, _ = _services(server)
+    result = await session_detail(services, index, key)
+    result.session = await cached_session_title(services, user, result.session)
+    return result
 
 
 @router.get(
