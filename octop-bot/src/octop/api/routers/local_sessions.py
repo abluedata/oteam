@@ -25,6 +25,10 @@ from octop.infra.workspaces.local_sessions_runtime import (
     create_local_session,
     send_local_session_message,
 )
+from octop.infra.workspaces.local_sessions_titles import (
+    cached_session_title,
+    compact_overview_titles,
+)
 from octop.infra.workspaces.local_sessions_types import (
     CancelLocalSessionRequest,
     CreateLocalSessionRequest,
@@ -97,7 +101,10 @@ async def overview(
     user: User = Depends(_WORKSPACE_PERM),
     server: OctopServer = Depends(get_server),
 ) -> LocalSessionsOverview:
-    return _apply_status_filter((await _index(server, user)).overview(), status)
+    services, app = _services(server)
+    index = await _index(server, user)
+    data = _apply_status_filter(index.overview(), status)
+    return await compact_overview_titles(services, app.agent_registry, user, index, data)
 
 
 @router.get(
@@ -151,7 +158,10 @@ async def detail(
 ) -> LocalSessionDetail:
     key = _runtime.canonical(session_key)
     index = await _index(server, user, key)
-    return await session_detail(_services(server)[0], index, key)
+    services, _ = _services(server)
+    result = await session_detail(services, index, key)
+    result.session = await cached_session_title(services, user, result.session)
+    return result
 
 
 @router.post(
