@@ -80,8 +80,8 @@ flowchart LR
 - [文档总索引](docs/README.md)：产品架构、验收和历史设计。
 - [工程架构](docs/architecture-governance.md) · [验收矩阵](docs/oteam双线验收矩阵.md)。
 - [部署指南](octop-bot/deploy/README_CN.md) · [环境变量](octop-bot/.env.example)。
-- 应用主体在 [`octop-bot/`](octop-bot/)，前端在 [`octop-bot/dashboard/`](octop-bot/dashboard/)，后端使用 FastAPI，支持 SQLite 和 PostgreSQL。构建和测试入口见 [Makefile](octop-bot/Makefile)。
+- [应用源码](octop-bot/) · [网页端源码](octop-bot/dashboard/) · [构建与测试命令](octop-bot/Makefile)。后端使用 FastAPI，支持 SQLite 和 PostgreSQL。
 
 ## 开源协议
 
-本仓库采用 [Apache License 2.0](LICENSE)。基于 [TencentCloud/Octop](https://github.com/TencentCloud/Octop) 的 `octop-bot/` 子目录保留原 [MIT License](octop-bot/LICENSE)。
+Oteam 仓库根目录采用 [Apache License 2.0](LICENSE)。随项目分发的上游代码保留其 [MIT 许可证与版权声明](octop-bot/LICENSE)。
