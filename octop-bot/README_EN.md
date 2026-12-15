@@ -1,6 +1,6 @@
 # Octop Bot
 
-[简体中文](README.md) · [English](README_EN.md) · [Product website](https://octop-bot.lynxce.cn/)
+[简体中文](../README.md) · [English](README_EN.md) · [Product website](https://octop-bot.lynxce.cn/)
 
 Octop Bot is a desktop app for Windows and Apple Silicon Macs for working with a team of AI assistants. Tell Chief, your octopus assistant, what you want to make. Chief can create Bots with different jobs and bring them into a group chat. You can also keep a one-to-one conversation with any member, or send a job to Lynxce Cloud when it needs to run while your PC is off.
 

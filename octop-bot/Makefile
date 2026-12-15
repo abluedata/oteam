@@ -104,9 +104,9 @@ build-frontend:
 .PHONY: build-wheel
 build-wheel:
 	@echo "[build-wheel] Generating README.pypi.md (CHANGELOG + README)..."
-	@{ cat $(REPO_ROOT)/CHANGELOG.md; echo; cat $(REPO_ROOT)/README.md; } > $(REPO_ROOT)/README.pypi.md
+	@{ cat $(REPO_ROOT)/CHANGELOG.md; echo; cat $(REPO_ROOT)/PACKAGE.md; } > $(REPO_ROOT)/README.pypi.md
 	@cp $(REPO_ROOT)/pyproject.toml $(REPO_ROOT)/pyproject.toml.bak
-	@$(PYTHON) -c "from pathlib import Path; p=Path('$(REPO_ROOT)/pyproject.toml'); p.write_text(p.read_text().replace('readme = \"README.md\"', 'readme = \"README.pypi.md\"', 1))"
+	@$(PYTHON) -c "from pathlib import Path; p=Path('$(REPO_ROOT)/pyproject.toml'); p.write_text(p.read_text().replace('readme = \"PACKAGE.md\"', 'readme = \"README.pypi.md\"', 1))"
 	@echo "[build-wheel] Cleaning previous build artifacts..."
 	rm -rf $(DIST_DIR)/*
 	rm -rf $(REPO_ROOT)/build

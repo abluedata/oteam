@@ -6,7 +6,7 @@ build-backend = "hatchling.build"
 name = "octop"
 version = "1.0.3b7"
 description = "Smarter self-hosted AI assistant for multiple users and agents, built on octop-harness"
-readme = "README.md"
+readme = "PACKAGE.md"
 license = { text = "MIT" }
 requires-python = ">=3.12"
 authors = [{name = "octop contributors"}]
