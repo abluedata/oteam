@@ -3,6 +3,7 @@ import { Dropdown, type MenuProps } from "antd";
 import {
   ChevronRight,
   ListTree,
+  MessageCircle,
   MoreHorizontal,
   Pin,
   Plus,
@@ -47,7 +48,7 @@ interface DirectoryProps {
   renderSession: (agent: OctopAgent, session: Session) => ReactNode;
 }
 
-/** Conversations are listed by thread, independently of team tasks and of which expert is open. */
+/** Keep one row per direct expert and group their conversations under it. */
 export default function ConversationDirectory({
   agents,
   availableAgents,
@@ -121,39 +122,69 @@ export default function ConversationDirectory({
   ];
   const mainId =
     personalAssistantId ?? bots.find((bot) => bot.is_main)?.agent_id ?? "main";
-  const agentsById = new Map(agents.map((agent) => [agent.agent_id, agent]));
   const readyExpertIds = new Set(soloAgents.map((agent) => agent.agent_id));
-  const fixedContactIds = onOpenExpert
-    ? [...new Set([mainId, ...pinnedExpertIds])]
-    : [];
-  const fixedExperts = fixedContactIds
-    .filter((id) => id === mainId || readyExpertIds.has(id))
-    .map((id) => agentsById.get(id))
-    .filter((agent): agent is OctopAgent => Boolean(agent));
-  const fixedIds = new Set(fixedExperts.map((agent) => agent.agent_id));
-  const threadRows = agents
-    .filter(
-      (agent) =>
-        (searching || !fixedIds.has(agent.agent_id)) &&
-        (filter === "all" || isTeamAgent(agent) === (filter === "group")),
-    )
-    .flatMap((agent) =>
-      sessionsFor(agent.agent_id)
-        .filter(
-          (session) =>
-            matchesNavQuery(session.name, query) ||
-            matchesNavQuery(agent.name, query),
-        )
-        .map((session) => ({ agent, session })),
-    )
-    .sort((a, b) => {
-      const aMain = a.agent.agent_id === mainId ? 1 : 0;
-      const bMain = b.agent.agent_id === mainId ? 1 : 0;
-      if (aMain !== bMain) return bMain - aMain;
-      return (b.session.updatedAt ?? "").localeCompare(
-        a.session.updatedAt ?? "",
-      );
-    });
+  const directAgents = new Map(
+    [...agents, ...soloAgents]
+      .filter((agent) => !isTeamAgent(agent))
+      .map((agent) => [agent.agent_id, agent]),
+  );
+  const fixedContactIds = [...new Set([mainId, ...pinnedExpertIds])];
+  const fixedRanks = new Map(fixedContactIds.map((id, rank) => [id, rank]));
+  const matches = (agent: OctopAgent, session: Session) =>
+    matchesNavQuery(session.name, query) || matchesNavQuery(agent.name, query);
+
+  const expertRows =
+    filter === "group"
+      ? []
+      : [...directAgents.values()].flatMap((agent) => {
+          const id = agent.agent_id;
+          const history = sessionsFor(id).filter((session) =>
+            matches(agent, session),
+          );
+          const canOpen = readyExpertIds.has(id) || id === mainId;
+          if (
+            !history.length &&
+            !(canOpen && matchesNavQuery(agent.name, query))
+          ) {
+            return [];
+          }
+          return [
+            {
+              agent,
+              canOpen,
+              history: [...history].sort(
+                (a, b) => Number(Boolean(b.pinned)) - Number(Boolean(a.pinned)),
+              ),
+              fixedRank: canOpen ? fixedRanks.get(id) : undefined,
+            },
+          ];
+        });
+  const fixedExperts = expertRows
+    .filter((row) => row.fixedRank !== undefined)
+    .sort((a, b) => (a.fixedRank ?? 0) - (b.fixedRank ?? 0));
+  const otherExperts = expertRows
+    .filter((row) => row.fixedRank === undefined)
+    .sort(
+      (a, b) =>
+        a.agent.name.localeCompare(b.agent.name) ||
+        a.agent.agent_id.localeCompare(b.agent.agent_id),
+    );
+
+  const threadRows =
+    filter === "direct"
+      ? []
+      : agents
+          .filter(isTeamAgent)
+          .flatMap((agent) =>
+            sessionsFor(agent.agent_id)
+              .filter((session) => matches(agent, session))
+              .map((session) => ({ agent, session })),
+          )
+          .sort((a, b) =>
+            (b.session.updatedAt ?? "").localeCompare(
+              a.session.updatedAt ?? "",
+            ),
+          );
 
   const botNames = new Map(bots.map((b) => [b.agent_id, b.name]));
   const groupRows =
@@ -168,6 +199,79 @@ export default function ConversationDirectory({
               )),
         );
   const pinnedGroups = new Set(pinnedGroupIds);
+
+  const renderExpertSection = (label: string, rows: typeof expertRows) =>
+    rows.length > 0 && (
+      <section aria-label={label}>
+        <h3>{label}</h3>
+        {rows.map(({ agent, canOpen, history, fixedRank }) => {
+          const id = agent.agent_id;
+          const isMain = id === mainId;
+          const expanded = searching || openHistories.has(id);
+          const historyLabel = t(
+            expanded
+              ? "chat.workspace.hideExpertHistory"
+              : "chat.workspace.showExpertHistory",
+            {
+              name: agent.name,
+              defaultValue: expanded
+                ? "收起 {{name}} 的对话历史"
+                : "展开 {{name}} 的对话历史",
+            },
+          );
+          return (
+            <div key={id}>
+              <div className={styles.fixedExpertRow}>
+                <button
+                  type="button"
+                  className={styles.fixedExpertOpen}
+                  aria-current={id === activeAgentId ? "true" : undefined}
+                  disabled={!canOpen || !onOpenExpert}
+                  onClick={() => onOpenExpert?.(id)}
+                >
+                  {fixedRank !== undefined ? (
+                    <Pin size={13} aria-hidden="true" />
+                  ) : (
+                    <MessageCircle size={13} aria-hidden="true" />
+                  )}
+                  <span>{agent.name}</span>
+                  {isMain && (
+                    <small>
+                      {t("chat.workspace.personalAssistant", "个人助手")}
+                    </small>
+                  )}
+                </button>
+                {!searching && history.length > 0 && (
+                  <button
+                    type="button"
+                    className={styles.fixedExpertHistoryButton}
+                    aria-label={historyLabel}
+                    title={historyLabel}
+                    aria-expanded={expanded}
+                    onClick={() =>
+                      setOpenHistories((previous) => {
+                        const next = new Set(previous);
+                        if (next.has(id)) next.delete(id);
+                        else next.add(id);
+                        return next;
+                      })
+                    }
+                  >
+                    <ChevronRight size={14} aria-hidden="true" />
+                  </button>
+                )}
+              </div>
+              {expanded && history.length > 0 && (
+                <div className={styles.fixedExpertHistory}>
+                  {history.map((session) => renderSession(agent, session))}
+                </div>
+              )}
+            </div>
+          );
+        })}
+      </section>
+    );
+
   return (
     <section
       className={styles.directory}
@@ -239,72 +343,11 @@ export default function ConversationDirectory({
         ))}
       </div>
       <div className={styles.list}>
-        {!searching && filter !== "group" && fixedExperts.length > 0 && (
-          <section aria-label={t("chat.workspace.fixedExperts", "固定对话")}>
-            <h3>{t("chat.workspace.fixedExperts", "固定对话")}</h3>
-            {fixedExperts.map((agent) => {
-              const id = agent.agent_id;
-              const isMain = id === mainId;
-              const history = sessionsFor(id);
-              const expanded = openHistories.has(id);
-              const historyLabel = t(
-                expanded
-                  ? "chat.workspace.hideExpertHistory"
-                  : "chat.workspace.showExpertHistory",
-                {
-                  name: agent.name,
-                  defaultValue: expanded
-                    ? "收起 {{name}} 的对话历史"
-                    : "展开 {{name}} 的对话历史",
-                },
-              );
-              return (
-                <div key={id}>
-                  <div className={styles.fixedExpertRow}>
-                    <button
-                      type="button"
-                      className={styles.fixedExpertOpen}
-                      aria-current={id === activeAgentId ? "true" : undefined}
-                      onClick={() => onOpenExpert?.(id)}
-                    >
-                      <Pin size={13} aria-hidden="true" />
-                      <span>{agent.name}</span>
-                      {isMain && (
-                        <small>
-                          {t("chat.workspace.personalAssistant", "个人助手")}
-                        </small>
-                      )}
-                    </button>
-                    {history.length > 0 && (
-                      <button
-                        type="button"
-                        className={styles.fixedExpertHistoryButton}
-                        aria-label={historyLabel}
-                        title={historyLabel}
-                        aria-expanded={expanded}
-                        onClick={() =>
-                          setOpenHistories((previous) => {
-                            const next = new Set(previous);
-                            if (next.has(id)) next.delete(id);
-                            else next.add(id);
-                            return next;
-                          })
-                        }
-                      >
-                        <ChevronRight size={14} aria-hidden="true" />
-                      </button>
-                    )}
-                  </div>
-                  {expanded && history.length > 0 && (
-                    <div className={styles.fixedExpertHistory}>
-                      {history.map((session) => renderSession(agent, session))}
-                    </div>
-                  )}
-                </div>
-              );
-            })}
-          </section>
+        {renderExpertSection(
+          t("chat.workspace.fixedExperts", "固定对话"),
+          fixedExperts,
         )}
+        {renderExpertSection(t("nav.experts", "专家"), otherExperts)}
         {[true, false].map((pinned) => {
           const threads = threadRows.filter(
             (r) => Boolean(r.session.pinned) === pinned,
@@ -354,17 +397,15 @@ export default function ConversationDirectory({
               : t("chat.workspace.loadMore", "加载更多消息")}
           </button>
         )}
-        {!threadRows.length &&
-          !groupRows.length &&
-          (searching || filter === "group" || !fixedExperts.length) && (
-            <p className={styles.empty} role="status">
-              {loading
-                ? t("common.loading", "加载中…")
-                : query.trim()
-                ? t("chat.noSearchResults", "没有匹配的消息")
-                : t("chat.workspace.empty", "暂无消息")}
-            </p>
-          )}
+        {!threadRows.length && !groupRows.length && !expertRows.length && (
+          <p className={styles.empty} role="status">
+            {loading
+              ? t("common.loading", "加载中…")
+              : query.trim()
+              ? t("chat.noSearchResults", "没有匹配的消息")
+              : t("chat.workspace.empty", "暂无消息")}
+          </p>
+        )}
       </div>
     </section>
   );

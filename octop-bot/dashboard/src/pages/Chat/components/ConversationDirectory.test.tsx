@@ -161,10 +161,17 @@ describe("the conversation workspace", () => {
     const user = userEvent.setup();
     const { onSelect, onSelectGroup } = setupDirectory();
     expect(screen.getByRole("heading", { name: "消息" })).toBeInTheDocument();
-    expect(
-      within(screen.getByText("已置顶").parentElement!).getByText("发版交接"),
-    ).toBeInTheDocument();
-    await user.click(await screen.findByText("合规复核"));
+    expect(screen.queryByText("发版交接")).not.toBeInTheDocument();
+    expect(screen.queryByText("合规复核")).not.toBeInTheDocument();
+    const experts = within(screen.getByRole("region", { name: "专家" }));
+    await user.click(
+      experts.getByRole("button", { name: "展开 规划专家 的对话历史" }),
+    );
+    expect(experts.getByText("发版交接")).toBeVisible();
+    await user.click(
+      await experts.findByRole("button", { name: "展开 审核专家 的对话历史" }),
+    );
+    await user.click(experts.getByText("合规复核"));
     expect(onSelect).toHaveBeenCalledWith("remote", "expert-1");
     expect(screen.queryByText("团队交付任务")).not.toBeInTheDocument();
     await user.click(screen.getByRole("button", { name: "群聊", exact: true }));

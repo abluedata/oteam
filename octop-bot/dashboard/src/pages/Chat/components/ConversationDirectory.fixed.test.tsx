@@ -40,9 +40,13 @@ const agents = [
   agent(1, "other", "其他专家"),
   agent(2, "code", "代码专家"),
   agent(3, "personal-chief", "小 O"),
+  agent(4, "new", "新专家"),
 ];
 const histories: Record<string, Session[]> = {
-  other: [session("other-old", "其他历史")],
+  other: [
+    session("other-old", "其他历史"),
+    session("other-pinned", "置顶的其他历史", true),
+  ],
   code: [session("code-old", "代码历史", true)],
   "personal-chief": [session("chief-old", "登录问题历史")],
 };
@@ -93,7 +97,35 @@ describe("ConversationDirectory fixed chats", () => {
     fireEvent.click(buttons[0]);
     fireEvent.click(fixed.getByRole("button", { name: "代码专家" }));
     expect(open.mock.calls).toEqual([["personal-chief"], ["code"]]);
-    expect(screen.getByRole("button", { name: "其他历史" })).toBeVisible();
+    expect(screen.getByRole("button", { name: "新专家" })).toBeVisible();
+    expect(
+      screen.queryByRole("button", { name: "其他历史" }),
+    ).not.toBeInTheDocument();
+  });
+
+  it("keeps every ordinary expert on one row and expands only that expert's history", () => {
+    const open = vi.fn();
+    render(<Fixture onOpenExpert={open} />);
+    const experts = within(screen.getByRole("region", { name: "专家" }));
+    expect(experts.getAllByRole("button", { name: "其他专家" })).toHaveLength(
+      1,
+    );
+    expect(screen.queryByText("置顶的其他历史")).not.toBeInTheDocument();
+
+    fireEvent.click(experts.getByRole("button", { name: "其他专家" }));
+    expect(open).toHaveBeenCalledWith("other");
+    fireEvent.click(
+      experts.getByRole("button", { name: "展开 其他专家 的对话历史" }),
+    );
+    expect(experts.getByText("其他历史")).toBeVisible();
+    expect(experts.getByText("置顶的其他历史")).toBeVisible();
+    expect(screen.queryByText("代码历史")).not.toBeInTheDocument();
+
+    fireEvent.click(
+      experts.getByRole("button", { name: "收起 其他专家 的对话历史" }),
+    );
+    expect(screen.queryByText("其他历史")).not.toBeInTheDocument();
+    expect(experts.getByRole("button", { name: "其他专家" })).toBeVisible();
   });
 
   it("keeps pinned history under its expert and still searches collapsed history", () => {
@@ -111,9 +143,16 @@ describe("ConversationDirectory fixed chats", () => {
     expect(
       screen.queryByRole("button", { name: "代码历史" }),
     ).not.toBeInTheDocument();
-    fireEvent.change(screen.getByRole("searchbox", { name: "搜索消息" }), {
-      target: { value: "登录问题" },
-    });
+    const search = screen.getByRole("searchbox", { name: "搜索消息" });
+    fireEvent.change(search, { target: { value: "其他历史" } });
+    const experts = within(screen.getByRole("region", { name: "专家" }));
+    expect(experts.getByRole("button", { name: "其他历史" })).toBeVisible();
+    expect(experts.getByRole("button", { name: "其他专家" })).toBeVisible();
+    fireEvent.change(search, { target: { value: "" } });
+    expect(
+      screen.queryByRole("button", { name: "其他历史" }),
+    ).not.toBeInTheDocument();
+    fireEvent.change(search, { target: { value: "登录问题" } });
     expect(screen.getByRole("button", { name: "登录问题历史" })).toBeVisible();
     expect(
       screen.queryByRole("button", { name: "其他历史" }),
