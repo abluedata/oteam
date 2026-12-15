@@ -126,8 +126,16 @@ class Organization:
             return False
         return self.goals.allows(actor.user_id, gid, action)
 
-    async def create(self, uid: int, request: NewGoal) -> Snapshot:
-        snap = await asyncio.to_thread(self.goals.intake, self.principal(uid), request)
+    async def create(
+        self,
+        uid: int,
+        request: NewGoal,
+        *,
+        bind_source: Callable[[DatabasePool, Goal], None] | None = None,
+    ) -> Snapshot:
+        snap = await asyncio.to_thread(
+            self.goals.intake, self.principal(uid), request, bind_source=bind_source
+        )
         self._notify(snap)
         return snap
 

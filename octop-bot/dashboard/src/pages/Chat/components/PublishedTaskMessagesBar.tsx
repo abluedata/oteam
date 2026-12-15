@@ -255,6 +255,29 @@ export function PublishedTaskMessagesBar({
                       <Tag>{item.project_id}</Tag>
                     )}
                   </Space>
+                  {item.result_excerpt && !item.revoked && (
+                    <div
+                      aria-label={t("chat.publishTask.resultLabel", "交付结果")}
+                    >
+                      <Typography.Paragraph
+                        style={{ whiteSpace: "pre-wrap", marginBottom: 4 }}
+                      >
+                        {item.result_excerpt}
+                      </Typography.Paragraph>
+                      <Typography.Text type="secondary">
+                        {item.status === "completed"
+                          ? t(
+                              "chat.publishTask.resultDelivered",
+                              "执行概要：已生成文本交付并完成验收。",
+                            )
+                          : t(
+                              "chat.publishTask.resultToReview",
+                              "执行概要：已生成文本交付，待验收。",
+                            )}
+                      </Typography.Text>
+                    </div>
+                  )}
+
                   <Space size={4} wrap>
                     {canStop && (
                       <Popconfirm

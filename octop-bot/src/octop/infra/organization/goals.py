@@ -5,7 +5,7 @@ from __future__ import annotations
 import hashlib
 import json
 import time
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from typing import Any
 
@@ -172,7 +172,13 @@ class Goals:
             "contract",
         }
 
-    def intake(self, actor: Principal, request: NewGoal) -> Snapshot:
+    def intake(
+        self,
+        actor: Principal,
+        request: NewGoal,
+        *,
+        bind_source: Callable[[DatabasePool, Goal], None] | None = None,
+    ) -> Snapshot:
         """Desktop-only intake. A receipt conflict must also roll back the new goal."""
         if actor.device_id or actor.computer_id != "local":
             raise _forbidden()
@@ -189,7 +195,7 @@ class Goals:
                     and goals.allows(caller.user_id, gid, action)
                 )
 
-            return RunControl(pool, allows).create(
+            snap = RunControl(pool, allows).create(
                 actor,
                 "team_task",
                 goal.group_id,
@@ -197,6 +203,9 @@ class Goals:
                 text=request.intent.goal,
                 conn=conn,
             )
+            if bind_source is not None:
+                bind_source(pool, goal)
+            return snap
 
     def create(self, user_id: int, request: NewGoal) -> Goal:
         if not module_allowed(self.db, user_id):

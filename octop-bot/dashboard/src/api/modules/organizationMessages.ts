@@ -34,6 +34,7 @@ export interface LinkedTaskMessage {
   decider_id: number;
   revoked: boolean;
   run_id?: string;
+  result_excerpt?: string | null;
   strategy?: "single" | "explicit" | "partition";
   dispatched_agents?: DispatchedSessionAgent[];
   pending: LinkedTaskPending[];
@@ -59,6 +60,15 @@ export interface DispatchGoalSessionInput {
 }
 
 export const organizationMessagesApi = {
+  coordinate: (body: {
+    source_id: string;
+    instruction: string;
+    command_id: string;
+  }) =>
+    request<LinkedTaskMessage>("/organization/chat-coordination", {
+      method: "POST",
+      body: JSON.stringify(body),
+    }),
   link: (body: LinkGoalMessageInput) =>
     request<LinkedTaskMessage>("/organization/message-links", {
       method: "POST",

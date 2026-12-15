@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { useNavigate } from "react-router-dom";
 import { Button } from "antd";
@@ -90,19 +90,45 @@ export function useChatPublishTask({
     else antMessage.info(text);
   }, []);
 
+  const requestVersion = useRef(0);
+  const source = useRef({ kind: sourceKind, id: sourceId });
+  source.current = { kind: sourceKind, id: sourceId };
+
+  const rememberLinkedTask = useCallback((linked: LinkedTaskMessage) => {
+    if (
+      source.current.kind !== linked.source_kind ||
+      source.current.id !== linked.source_id
+    )
+      return;
+    requestVersion.current += 1;
+    setLoading(false);
+    setItems((prev) => [
+      ...prev.filter((item) => item.group_id !== linked.group_id),
+      linked,
+    ]);
+  }, []);
+
   const refreshLinks = useCallback(async () => {
+    const request = ++requestVersion.current;
     if (!canPublish || !sourceId) {
       setItems([]);
+      setLoading(false);
       return;
     }
     setLoading(true);
     try {
       const res = await organizationMessagesApi.list(sourceKind, sourceId);
-      setItems(res.items ?? []);
+      if (
+        request === requestVersion.current &&
+        source.current.kind === sourceKind &&
+        source.current.id === sourceId
+      ) {
+        setItems(res.items ?? []);
+      }
     } catch {
       // Do not disturb regular messaging if message-links endpoint is unavailable
     } finally {
-      setLoading(false);
+      if (request === requestVersion.current) setLoading(false);
     }
   }, [canPublish, sourceKind, sourceId]);
 
@@ -290,6 +316,7 @@ export function useChatPublishTask({
 
   return {
     canPublish,
+    rememberLinkedTask,
     modalOpen,
     openFromComposer: canPublish ? openFromComposer : undefined,
     headerButton,

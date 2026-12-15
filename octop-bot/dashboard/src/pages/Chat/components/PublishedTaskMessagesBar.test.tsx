@@ -77,6 +77,29 @@ describe("PublishedTaskMessagesBar", () => {
     expect(container.firstChild).toBeNull();
   });
 
+  it("shows the returned result before execution options and labels review as pending", () => {
+    render(
+      <MemoryRouter>
+        <PublishedTaskMessagesBar
+          items={[{ ...sampleTask, result_excerpt: "草稿已整理出三项要点。" }]}
+          loading={false}
+          onRefresh={vi.fn()}
+          onOpenDetail={vi.fn()}
+        />
+      </MemoryRouter>,
+    );
+    const result = screen.getByText("草稿已整理出三项要点。");
+    expect(result).toBeVisible();
+    expect(
+      screen.getByText("执行概要：已生成文本交付，待验收。"),
+    ).toBeVisible();
+    const controls = screen.getByRole("button", { name: "查看详情" });
+    expect(
+      result.compareDocumentPosition(controls) &
+        Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy();
+  });
+
   it("renders approval controls on published tasks and submits confirm_prototype", async () => {
     const commandSpy = vi.spyOn(desktopApi, "command").mockResolvedValue({
       target_type: "team_task",

@@ -2618,6 +2618,13 @@
       "loadMore": "Load more messages"
     },
     "publishTask": {
+      "resultLabel": "Task result",
+      "resultDelivered": "Execution summary: text delivered and reviewed.",
+      "resultToReview": "Execution summary: text delivered; review pending.",
+      "coordinationNeedsChat": "Open an Oteam assistant conversation before sending /delegate.",
+      "coordinationTextOnly": "Use /delegate followed by 1–4000 characters, without attachments.",
+      "coordinationAccepted": "Handed off to controlled execution. The result will return to this chat.",
+      "coordinationUnconfirmed": "Handoff is unconfirmed. Resending the same request will reuse its request ID.",
       "shortcut": "Publish task",
       "tooltip": "Publish a task from this conversation",
       "sectionTitle": "Published tasks",

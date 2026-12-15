@@ -5,7 +5,7 @@ from __future__ import annotations
 import asyncio
 
 from fastapi import APIRouter, Depends
-from pydantic import BaseModel, ConfigDict
+from pydantic import BaseModel, ConfigDict, Field
 
 from octop.api.deps import get_server
 from octop.infra.errors import ErrorCode, OctopError
@@ -16,6 +16,7 @@ from octop.infra.organization.message_links import (
     MessageSourceKind,
 )
 from octop.infra.organization.session_dispatch import dispatch_task_to_session_agent
+from octop.infra.remote_access.adapter import control_errors
 from octop.infra.server import OctopServer
 
 from .organization import Owner, Runs
@@ -30,6 +31,28 @@ class LinkGoalMessageRequest(BaseModel):
     source_kind: MessageSourceKind
     source_id: str
     agent_id: str | None = None
+
+
+class CoordinateChatRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
+
+    source_id: str = Field(min_length=1, max_length=256)
+    instruction: str = Field(min_length=1, max_length=4000)
+    command_id: str = Field(min_length=1, max_length=128)
+
+
+@router.post(
+    "/chat-coordination",
+    summary="Start a private text task from the personal assistant chat",
+    response_model=LinkedTaskMessage,
+)
+async def coordinate_chat(
+    body: CoordinateChatRequest, user: Owner, runs: Runs, server: OctopServer = Depends(get_server)
+) -> LinkedTaskMessage:
+    with control_errors():
+        return await MessageLinks(
+            runs, services=server.services, runtime=server.app_runtime
+        ).coordinate(user.id, body.source_id, body.instruction, body.command_id)
 
 
 class DispatchGoalSessionRequest(BaseModel):

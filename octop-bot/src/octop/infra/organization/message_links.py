@@ -2,20 +2,28 @@
 
 from __future__ import annotations
 
+import asyncio
+import hashlib
 import time
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Literal
 
 from pydantic import BaseModel, Field
 
+from octop.infra.agents.bot_workspace import chief_key
+from octop.infra.db.pool import DatabasePool
 from octop.infra.db.repos._base import DbRow
+from octop.infra.db.repos.settings import SettingsRepo
+from octop.infra.db.repos.threads import ThreadRepo
 from octop.infra.errors import ErrorCode, OctopError
+from octop.infra.gateway.threads import ThreadRegistry
 from octop.infra.remote_access.adapter import ControlAdapter
 from octop.infra.remote_access.views import RemotePending, RemoteSnapshot
 from octop.infra.run_control.commands import APPROVAL
 from octop.infra.run_control.journal import State
 
-from .goals import Goal
+from .goals import Goal, NewGoal
+from .routing import Intent
 from .session_dispatch import DispatchedSessionAgent, resolve_dispatched_agents
 
 if TYPE_CHECKING:
@@ -46,6 +54,7 @@ class LinkedTaskMessage(BaseModel):
     run_id: str
     pending: list[LinkedTaskPending]
     created_at: int
+    result_excerpt: str | None = None
     strategy: Literal["single", "explicit", "partition"] = "single"
     dispatched_agents: list[DispatchedSessionAgent] = Field(default_factory=list)
 
@@ -61,6 +70,36 @@ class LinkedGoalSnapshot:
     view: RemoteSnapshot
 
 
+def result_excerpt(db: DatabasePool, view: RemoteSnapshot) -> str | None:
+    """Only expose the present revision's finished draft, not chat or tool logs."""
+    delivery_ready = any(
+        p.kind == "delivery" and p.requirements_version == view.requirements_version
+        for p in view.pending
+    )
+    if view.status != "completed" and not (view.status == "waiting" and delivery_ready):
+        return None
+    ready = {
+        step.step_id
+        for step in view.steps
+        if step.status == "completed"
+        and step.generation == view.generation
+        and step.requirements_version == view.requirements_version
+        and (step.node_id.startswith("draft-") or step.node_id == "synthesis")
+    }
+    if not ready:
+        return None
+    placeholders = ", ".join("?" for _ in ready)
+    with db.connect() as conn:
+        row = conn.execute(
+            f"""SELECT SUBSTR(content, 1, 601) AS excerpt FROM control_messages
+                WHERE run_id=? AND message_id IN ({placeholders})
+                ORDER BY id DESC LIMIT 1""",
+            (view.run_id, *sorted(ready)),
+        ).fetchone()
+    text = row["excerpt"].strip() if row is not None else ""
+    return (text[:597].rstrip() + "…" if len(text) > 600 else text) or None
+
+
 class MessageLinks:
     def __init__(
         self,
@@ -73,6 +112,32 @@ class MessageLinks:
         self.db = runs.org.db
         self.services = services
         self.runtime = runtime
+
+    async def coordinate(
+        self, user_id: int, source_id: str, instruction: str, command_id: str
+    ) -> LinkedTaskMessage:
+        def bind(db: DatabasePool, goal: Goal) -> None:
+            thread = ThreadRepo(db).get(source_id)
+            chief_id = SettingsRepo(db).get(chief_key(user_id))
+            if (
+                thread is None
+                or thread.user_id != user_id
+                or thread.contributed
+                or thread.channel_type != ThreadRegistry.CHANNEL_DASHBOARD
+                or thread.agent_id != chief_id
+            ):
+                raise OctopError.localized(ErrorCode.FORBIDDEN)
+            self._insert(user_id, goal.group_id, "chat_thread", source_id, None, db=db)
+
+        goal = NewGoal(
+            command_id="chat:" + hashlib.sha256(f"{source_id}\0{command_id}".encode()).hexdigest(),
+            intent=Intent(goal=instruction, visibility="private"),
+            criteria="先写结论或交付内容，再简要说明做了什么、哪些未核实。不要声称执行过外部操作。",
+        )
+        snap = await self.runs.org.create(user_id, goal, bind_source=bind)
+        return await asyncio.to_thread(
+            self.link, user_id, snap.target_id, "chat_thread", source_id, None
+        )
 
     def link(
         self,
@@ -103,8 +168,10 @@ class MessageLinks:
         kind: MessageSourceKind,
         source_id: str,
         agent_id: str | None,
+        *,
+        db: DatabasePool | None = None,
     ) -> None:
-        with self.db.connect() as conn:
+        with (db or self.db).connect() as conn:
             conn.execute(
                 """INSERT INTO organization_message_links
                    (group_id, source_kind, source_id, agent_id, created_by, created_at)
@@ -231,6 +298,7 @@ class MessageLinks:
                 for ticket in view.pending
             ],
             created_at=link["created_at"],
+            result_excerpt=None if goal.revoked else result_excerpt(self.db, view),
             strategy=goal.plan.strategy,
             dispatched_agents=resolve_dispatched_agents(
                 self.services or self.db,

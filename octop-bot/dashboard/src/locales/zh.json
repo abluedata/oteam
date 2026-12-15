@@ -2618,6 +2618,13 @@
       "loadMore": "加载更多消息"
     },
     "publishTask": {
+      "resultLabel": "交付结果",
+      "resultDelivered": "执行概要：已生成文本交付并完成验收。",
+      "resultToReview": "执行概要：已生成文本交付，待验收。",
+      "coordinationNeedsChat": "请先打开一条小 O 对话，再用「派活：…」。",
+      "coordinationTextOnly": "请用「派活：…」发送 1–4000 字的任务说明，不附加文件。",
+      "coordinationAccepted": "已交办给受控执行，结果会回到这条对话。",
+      "coordinationUnconfirmed": "未确认任务是否已交办。重发同一句时会复用原请求编号。",
       "shortcut": "发布任务",
       "tooltip": "在此对话中发布任务",
       "sectionTitle": "已发布任务",

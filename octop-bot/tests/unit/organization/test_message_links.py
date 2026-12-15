@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import time
 from types import SimpleNamespace
 from uuid import uuid4
 
@@ -14,15 +15,17 @@ from fastapi.testclient import TestClient
 from octop.api.deps import current_user
 from octop.api.routers.organization_messages import router
 from octop.config import OctopConfig
+from octop.infra.agents.bot_workspace import chief_key
 from octop.infra.bot_groups import ai_team_domain as team
 from octop.infra.db.migrate import run_migrations
 from octop.infra.db.pool import SqlitePool
 from octop.infra.db.services import build_shared_services
 from octop.infra.errors import OctopError
 from octop.infra.organization.goals import NewGoal
-from octop.infra.organization.message_links import MessageLinks
+from octop.infra.organization.message_links import MessageLinks, result_excerpt
 from octop.infra.organization.routing import Intent
 from octop.infra.remote_access.adapter import ControlAdapter
+from octop.infra.remote_access.views import RemoteSnapshot
 from octop.infra.run_control import Command
 from octop.infra.users.identity import User
 from octop.infra.utils.paths import PathLayout
@@ -106,6 +109,7 @@ def test_link_is_persisted_once_and_scoped_to_source(env, kind, agent_id):
         "run_id": snap.run_id,
         "pending": [],
         "strategy": "single",
+        "result_excerpt": None,
         "dispatched_agents": [],
         "created_at": link["created_at"],
     }
@@ -288,3 +292,66 @@ def test_validation_and_goal_without_run_leave_no_link(env):
     assert client.post(URL, json=body).status_code == 403
     with db.connect() as conn:
         assert conn.execute("SELECT COUNT(*) FROM organization_message_links").fetchone()[0] == 0
+
+
+def test_coordinate_personal_chat_queues_distinct_private_goals_and_returns_results(env):
+    client, runs, db, users = env
+    uid = users["xiaoli"]
+    services = client.app.state.octop_server.services
+    services.agent_repo.create(agent_id="my-chief", name="Personal assistant", user_id=uid)
+    services.settings_repo.set(chief_key(uid), "my-chief")
+    services.thread_repo.insert(
+        thread_id="chief-thread",
+        agent_id="my-chief",
+        user_id=uid,
+        channel_type="dashboard",
+        session_key="local",
+    )
+
+    async def fake_executor(goal, _node, _prompt, write, _cancel):
+        await asyncio.sleep(0.01)
+        text = f"Result: {goal.plan.intent.goal}"
+        write(text)
+        return text
+
+    runs.org.executor = fake_executor
+    endpoint = "/api/organization/chat-coordination"
+    first = {"source_id": "chief-thread", "instruction": "Summarize notes", "command_id": "one"}
+    second = {"source_id": "chief-thread", "instruction": "Draft a checklist", "command_id": "two"}
+    a = client.post(endpoint, json=first)
+    b = client.post(endpoint, json=second)
+    assert a.status_code == b.status_code == 200, (a.text, b.text)
+    assert a.json()["group_id"] != b.json()["group_id"]
+    retry = client.post(endpoint, json=first)
+    assert retry.status_code == 200, retry.text
+    assert retry.json()["group_id"] == a.json()["group_id"]
+    assert runs.org.goals.read(uid, a.json()["group_id"]).plan.visibility == "private"
+    assert runs.org.goals.read(uid, a.json()["group_id"]).plan.intent.source_ids == []
+
+    denied = client.post(endpoint, json=first, headers={"x-test-user": "xiaozhang_demo"})
+    assert client.post(endpoint, json={**first, "source_id": "missing"}).status_code == 403
+    assert denied.status_code == 403, denied.text
+    with db.connect() as conn:
+        assert conn.execute("SELECT count(*) FROM organization_goals").fetchone()[0] == 2
+
+    query = {"source_kind": "chat_thread", "source_id": "chief-thread"}
+    for _ in range(100):
+        cards = client.get(URL, params=query).json()["items"]
+        if len(cards) == 2 and all(card["result_excerpt"] for card in cards):
+            break
+        time.sleep(0.02)
+    else:
+        pytest.fail(f"No results returned to the origin chat: {cards}")
+    assert {card["result_excerpt"] for card in cards} == {
+        "Result: Summarize notes",
+        "Result: Draft a checklist",
+    }
+    assert {card["status"] for card in cards} == {"waiting"}
+    snap = runs.org.control.snapshot(runs.org.principal(uid), a.json()["run_id"])
+    view = RemoteSnapshot.model_validate(runs.view(uid, snap))
+    assert result_excerpt(db, view) == "Result: Summarize notes"
+    assert result_excerpt(db, view.model_copy(update={"generation": view.generation + 1})) is None
+    assert result_excerpt(db, view.model_copy(update={"status": "failed"})) is None
+    assert client.get(URL, params=query, headers={"x-test-user": "xiaozhang_demo"}).json() == {
+        "items": []
+    }

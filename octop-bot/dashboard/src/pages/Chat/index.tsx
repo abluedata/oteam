@@ -146,6 +146,7 @@ import GroupRoom from "../OctopBot/GroupRoom";
 import { GroupForm } from "../OctopBot/GroupForms";
 import { GroupCharacter } from "../OctopBot/BotCharacter";
 import { useChatFreeGroups } from "./hooks/useChatFreeGroups";
+import { useChatCoordination } from "./hooks/useChatCoordination";
 import { useChatTeamBridge } from "./hooks/useChatTeamBridge";
 import {
   appendCreateTaskQuickCard,
@@ -765,6 +766,16 @@ function ChatPageInner({ isVisible = true, routeParams }: ChatPageProps) {
     taskModalOpen: publishTask.modalOpen,
   });
 
+  const tryCoordinate = useChatCoordination({
+    enabled:
+      publishTask.canPublish &&
+      !inFreeGroup &&
+      Boolean(freeGroups.chiefId) &&
+      resolvedAgentId === freeGroups.chiefId,
+    sourceId: activeThreadId,
+    onAccepted: publishTask.rememberLinkedTask,
+  });
+
   // Full projection — used by surfaces that render an *existing* agent chip
   // (the preview bar above the composer and historical message chips). They
   // must still find an expert that was running when the user picked it but
@@ -936,10 +947,16 @@ function ChatPageInner({ isVisible = true, routeParams }: ChatPageProps) {
         antMessage.warning(t("chat.hitl.finishPendingFirst"));
         return;
       }
+      if (
+        !overrides?.threadId &&
+        tryCoordinate(text, Boolean(attachments?.length))
+      )
+        return;
       handleSend(text, attachments, overrides);
     },
     [
       interceptUserMessage,
+      tryCoordinate,
       handleSend,
       pendingAsk,
       hasPendingHitlPause,
