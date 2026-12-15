@@ -745,6 +745,14 @@ function ChatPageInner({ isVisible = true, routeParams }: ChatPageProps) {
     isVisible,
   });
 
+  const publishTask = useChatPublishTask({
+    enabled: !embedded,
+    sourceKind: inFreeGroup ? "bot_group" : "chat_thread",
+    sourceId: inFreeGroup ? activeGroup?.group_id ?? null : activeThreadId,
+    activeAgentId: resolvedAgentId,
+    createSession,
+    onClearComposer: () => chatInputRef.current?.setPrefillText(""),
+  });
   const teamBridge = useChatTeamBridge({
     enabled: !embedded && !inFreeGroup,
     activeAgentId: resolvedAgentId,
@@ -753,14 +761,8 @@ function ChatPageInner({ isVisible = true, routeParams }: ChatPageProps) {
     hasMessages: messages.length > 0,
     onFocusComposer: () => chatInputRef.current?.focusComposer(),
     hostRef: chatContentRef,
-  });
-  const publishTask = useChatPublishTask({
-    enabled: !embedded,
-    sourceKind: inFreeGroup ? "bot_group" : "chat_thread",
-    sourceId: inFreeGroup ? activeGroup?.group_id ?? null : activeThreadId,
-    activeAgentId: resolvedAgentId,
-    createSession,
-    onClearComposer: () => chatInputRef.current?.setPrefillText(""),
+    onOpenTask: publishTask.openFromComposer,
+    taskModalOpen: publishTask.modalOpen,
   });
 
   // Full projection — used by surfaces that render an *existing* agent chip
@@ -2563,7 +2565,6 @@ function ChatPageInner({ isVisible = true, routeParams }: ChatPageProps) {
               }}
             />
           ) : null}
-          {teamBridge.modal}
           {publishTask.overlays}
           {teamBridge.tourDock}
         </div>

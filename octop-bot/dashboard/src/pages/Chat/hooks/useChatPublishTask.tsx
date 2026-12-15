@@ -23,6 +23,11 @@ import {
   PublishedTaskMessagesBar,
 } from "../components/PublishedTaskMessagesBar";
 
+export interface ChatTaskPublishOptions {
+  preserveComposer?: boolean;
+  onCreated?: () => void;
+}
+
 interface UseChatPublishTaskParams {
   enabled: boolean;
   sourceKind: TaskMessageSourceKind;
@@ -67,7 +72,10 @@ export function useChatPublishTask({
   const [items, setItems] = useState<LinkedTaskMessage[]>([]);
   const [loading, setLoading] = useState(false);
   const [modalOpen, setModalOpen] = useState(false);
-  const [prefillGoal, setPrefillGoal] = useState("");
+  const [draft, setDraft] = useState<{
+    goal: string;
+    options?: ChatTaskPublishOptions;
+  }>({ goal: "" });
   const [detailGroupId, setDetailGroupId] = useState<string | null>(null);
   const [overview, setOverview] = useState<AiTeamOverview | null>(null);
   const [overviewLoading, setOverviewLoading] = useState(false);
@@ -150,13 +158,18 @@ export function useChatPublishTask({
   }, [modalOpen, detailGroupId, ensureOverview]);
 
   const openFromComposer = useCallback(
-    (draftText = "") => {
+    (draftText = "", options?: ChatTaskPublishOptions) => {
       if (!canPublish) return;
-      setPrefillGoal(draftText.trim());
+      setDraft({ goal: draftText.trim(), options });
       setModalOpen(true);
     },
     [canPublish],
   );
+
+  const finishPublish = useCallback(() => {
+    if (!draft.options?.preserveComposer) onClearComposer?.();
+    draft.options?.onCreated?.();
+  }, [draft.options, onClearComposer]);
 
   const handleControlledCreated = useCallback(
     async ({ target_id }: { target_id: string; goal: string }) => {
@@ -189,7 +202,7 @@ export function useChatPublishTask({
           // Goal still exists on Board even if conversation link fails
         }
       }
-      onClearComposer?.();
+      finishPublish();
       toast(
         t("chat.publishTask.publishedToast", "已发布任务并同步到看板"),
         "success",
@@ -199,7 +212,7 @@ export function useChatPublishTask({
       activeAgentId,
       createSession,
       navigate,
-      onClearComposer,
+      finishPublish,
       sourceId,
       sourceKind,
       t,
@@ -252,11 +265,11 @@ export function useChatPublishTask({
         codeSources={overview?.code_sources ?? []}
         activeTeamId={activeTeamId}
         projects={projects}
-        prefill={prefillGoal ? { goal: prefillGoal } : null}
+        prefill={draft.goal ? { goal: draft.goal } : null}
         defaultControlled
         onControlledCreated={handleControlledCreated}
         onCreated={(res) => {
-          onClearComposer?.();
+          finishPublish();
           if (res.group?.group_id) {
             navigate("/team-tasks/" + encodeURIComponent(res.group.group_id));
           }
@@ -277,6 +290,7 @@ export function useChatPublishTask({
 
   return {
     canPublish,
+    modalOpen,
     openFromComposer: canPublish ? openFromComposer : undefined,
     headerButton,
     cards,

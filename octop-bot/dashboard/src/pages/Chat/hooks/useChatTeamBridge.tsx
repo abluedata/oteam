@@ -24,9 +24,7 @@ import { useNavigate } from "react-router-dom";
 import { message as antMessage } from "@/utils/antdMessage";
 import {
   aiTeamApi,
-  type AiTeamAvailableRole,
   type AiTeamRequirement,
-  type AiTeamUser,
 } from "../../../api/modules/octopBot";
 import { useCurrentUser } from "../../../hooks/useCurrentUser";
 import { isChatStreamError } from "../../../utils/chatStreamError";
@@ -42,7 +40,7 @@ import {
 } from "../../OctopBot/aiTeamUtils";
 import { useAiTeamTourState } from "../../OctopBot/useAiTeamTourState";
 import { GuidedTourDock } from "../../OctopBot/aiTeam/GuidedTourDock";
-import { NewTaskModal, type ToastFn } from "../../OctopBot/TeamAndRoleModals";
+import type { ChatTaskPublishOptions } from "./useChatPublishTask";
 import type { EmbeddedMessageSlotMeta } from "../ChatRouteContext";
 import { accountDisplayName } from "../utils/accountDisplayName";
 import styles from "../components/ChatTeamBridge.module.less";
@@ -70,6 +68,8 @@ export function useChatTeamBridge({
   activeThreadId,
   hasMessages = true,
   onFocusComposer,
+  onOpenTask,
+  taskModalOpen = false,
   hostRef,
 }: {
   enabled: boolean;
@@ -78,6 +78,8 @@ export function useChatTeamBridge({
   activeThreadId?: string | null;
   hasMessages?: boolean;
   onFocusComposer?: () => void;
+  onOpenTask?: (text: string, options: ChatTaskPublishOptions) => void;
+  taskModalOpen?: boolean;
   hostRef: RefObject<HTMLDivElement>;
 }) {
   const user = useCurrentUser();
@@ -96,10 +98,6 @@ export function useChatTeamBridge({
     [],
   );
   const [requirements, setRequirements] = useState<AiTeamRequirement[]>([]);
-  const [taskMeta, setTaskMeta] = useState<{
-    users: AiTeamUser[];
-    roles: AiTeamAvailableRole[];
-  }>({ users: [], roles: [] });
 
   const [promotingKey, setPromotingKey] = useState<string | null>(null);
   const [localSavedKeys, setLocalSavedKeys] = useState<Set<string>>(new Set());
@@ -108,22 +106,8 @@ export function useChatTeamBridge({
   const [selectionPopover, setSelectionPopover] =
     useState<FloatingSelectionState | null>(null);
 
-  const [newTaskOpen, setNewTaskOpen] = useState(false);
-  const [newTaskPrefill, setNewTaskPrefill] = useState<{
-    name?: string;
-    goal?: string;
-    input_content?: string;
-  } | null>(null);
-
   const isSelecting = multiSelectMode || selectedItems.length > 0;
   const currentUserName = useMemo(() => accountDisplayName(user), [user]);
-
-  const toast: ToastFn = useCallback((text, tone = "info") => {
-    if (tone === "error") antMessage.error(text);
-    else if (tone === "warn") antMessage.warning(text);
-    else if (tone === "success") antMessage.success(text);
-    else antMessage.info(text);
-  }, []);
 
   // Load active team & existing team requirements silently only when team permissions exist
   useEffect(() => {
@@ -174,21 +158,6 @@ export function useChatTeamBridge({
       });
     });
   }, [active, canTeamRules, teamsCatalog, user?.id]);
-
-  // Lazily load users & roles when opening the NewTaskModal
-  useEffect(() => {
-    if (!newTaskOpen || !canTeamTasks) return;
-    let cancelled = false;
-    void Promise.all([
-      aiTeamApi.users(activeTeamId).catch(() => [] as AiTeamUser[]),
-      aiTeamApi.roles(activeTeamId).catch(() => [] as AiTeamAvailableRole[]),
-    ]).then(([users, roles]) => {
-      if (!cancelled) setTaskMeta({ users, roles });
-    });
-    return () => {
-      cancelled = true;
-    };
-  }, [newTaskOpen, canTeamTasks, activeTeamId]);
 
   // Reset transient selection state when switching agent or thread
   useEffect(() => {
@@ -348,13 +317,45 @@ export function useChatTeamBridge({
     [activeTeamId, canTeamRules, promotingKey, user?.id],
   );
 
+  const tourUserId = user?.id ?? null;
+  const availableTourSteps = useMemo(
+    () =>
+      filterTourSteps({
+        canChat: true,
+        canTeamTasks,
+        canTeamExp: canTeamRules,
+      }),
+    [canTeamTasks, canTeamRules],
+  );
+  const {
+    tourState,
+    setMinimized: setTourMinimized,
+    setActive: setTourActive,
+    updateTour,
+  } = useAiTeamTourState(tourUserId, active);
+  const [tourFinishOpen, setTourFinishOpen] = useState(false);
+  const tourTimerRef = useRef<number | null>(null);
+
+  const safeTourIdx =
+    availableTourSteps.length > 0
+      ? Math.min(tourState.stepIdx, availableTourSteps.length - 1)
+      : 0;
+  const currentTourStep = availableTourSteps[safeTourIdx];
+
   const openTaskFromText = useCallback(
     (promptText: string) => {
       if (!canTeamTasks) return;
-      setNewTaskPrefill(promptText ? { goal: promptText } : null);
-      setNewTaskOpen(true);
+      onOpenTask?.(promptText, {
+        preserveComposer: true,
+        onCreated: () => {
+          markTourStepDoneInStore(tourUserId, "create_task", {
+            advanceToStepId: "revise_diff",
+            steps: availableTourSteps,
+          });
+        },
+      });
     },
-    [canTeamTasks],
+    [availableTourSteps, canTeamTasks, onOpenTask, tourUserId],
   );
 
   const handleBatchPromote = useCallback(async () => {
@@ -688,38 +689,13 @@ export function useChatTeamBridge({
       </button>
     ) : null;
 
-  const tourUserId = user?.id ?? null;
-  const availableTourSteps = useMemo(
-    () =>
-      filterTourSteps({
-        canChat: true,
-        canTeamTasks,
-        canTeamExp: canTeamRules,
-      }),
-    [canTeamTasks, canTeamRules],
-  );
-  const {
-    tourState,
-    setMinimized: setTourMinimized,
-    setActive: setTourActive,
-    updateTour,
-  } = useAiTeamTourState(tourUserId, active);
-  const [tourFinishOpen, setTourFinishOpen] = useState(false);
-  const tourTimerRef = useRef<number | null>(null);
-
-  const safeTourIdx =
-    availableTourSteps.length > 0
-      ? Math.min(tourState.stepIdx, availableTourSteps.length - 1)
-      : 0;
-  const currentTourStep = availableTourSteps[safeTourIdx];
-
   useEffect(() => {
     const timerRef = tourTimerRef;
     if (
       !active ||
       !tourState.active ||
       tourState.minimized ||
-      newTaskOpen ||
+      taskModalOpen ||
       currentTourStep?.targetNav !== "chat"
     ) {
       if (timerRef.current !== null) {
@@ -744,7 +720,7 @@ export function useChatTeamBridge({
     active,
     tourState.active,
     tourState.minimized,
-    newTaskOpen,
+    taskModalOpen,
     currentTourStep?.targetNav,
     hasMessages,
     activeAgentId,
@@ -801,30 +777,6 @@ export function useChatTeamBridge({
     [availableTourSteps, navigate, updateTour],
   );
 
-  const modal = canTeamTasks ? (
-    <NewTaskModal
-      open={newTaskOpen}
-      onClose={() => setNewTaskOpen(false)}
-      currentUserId={user?.id}
-      users={taskMeta.users}
-      availableRoles={taskMeta.roles}
-      activeTeamId={activeTeamId}
-      prefill={newTaskPrefill}
-      onCreated={(res) => {
-        markTourStepDoneInStore(tourUserId, "create_task", {
-          advanceToStepId: "revise_diff",
-          steps: availableTourSteps,
-        });
-        if (res.group?.group_id) {
-          navigate("/team-tasks/" + encodeURIComponent(res.group.group_id));
-        } else {
-          navigate("/octop-bot");
-        }
-      }}
-      toast={toast}
-    />
-  ) : null;
-
   const tourDock =
     active &&
     availableTourSteps.length > 0 &&
@@ -841,7 +793,7 @@ export function useChatTeamBridge({
         tourCompletedIds={tourState.completed}
         tourWelcomeOpen={false}
         tourFinishOpen={tourFinishOpen}
-        occluded={newTaskOpen}
+        occluded={taskModalOpen}
         needsChatFirst={currentTourStep?.id === "define_rule" && !hasMessages}
         onSetMinimized={setTourMinimized}
         onSetActive={setTourActive}
@@ -893,7 +845,6 @@ export function useChatTeamBridge({
     selectionBanner,
     selectionFloatingBar,
     titleBarAction,
-    modal,
     tourDock,
   };
 }

@@ -9,7 +9,10 @@ import {
 import { ConfigProvider } from "antd";
 import { MemoryRouter, Route, Routes } from "react-router-dom";
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import { organizationMessagesApi } from "../../../api/modules/organizationMessages";
+import { useChatPublishTask } from "./useChatPublishTask";
 import { aiTeamApi } from "../../../api/modules/octopBot";
+import { controlledGoalsApi } from "../../../api/modules/octopBot/controlledGoals";
 import { tourStorageKey } from "../../OctopBot/aiTeamUtils";
 import { useChatTeamBridge } from "./useChatTeamBridge";
 
@@ -28,11 +31,20 @@ vi.mock("../../../hooks/useCurrentUser", () => ({
 function BridgeHarness({
   hasMessages = true,
   onFocusComposer,
+  onClearComposer,
 }: {
   hasMessages?: boolean;
   onFocusComposer?: () => void;
+  onClearComposer?: () => void;
 }) {
   const hostRef = useRef<HTMLDivElement>(null);
+  const publishTask = useChatPublishTask({
+    enabled: true,
+    sourceKind: "chat_thread",
+    sourceId: "th-chat-1",
+    activeAgentId: "chief",
+    onClearComposer,
+  });
   const bridge = useChatTeamBridge({
     enabled: true,
     activeAgentId: "chief",
@@ -41,6 +53,8 @@ function BridgeHarness({
     hasMessages,
     onFocusComposer,
     hostRef,
+    onOpenTask: publishTask.openFromComposer,
+    taskModalOpen: publishTask.modalOpen,
   });
 
   return (
@@ -79,7 +93,8 @@ function BridgeHarness({
         )}
         {bridge.selectionFloatingBar}
       </div>
-      {bridge.modal}
+      {publishTask.headerButton}
+      {publishTask.overlays}
       {bridge.tourDock}
     </div>
   );
@@ -88,6 +103,7 @@ function BridgeHarness({
 function renderHarness(props?: {
   hasMessages?: boolean;
   onFocusComposer?: () => void;
+  onClearComposer?: () => void;
 }) {
   return render(
     <ConfigProvider>
@@ -128,8 +144,10 @@ describe("useChatTeamBridge", () => {
       },
     ]);
     vi.spyOn(aiTeamApi, "requirements").mockResolvedValue([]);
-    vi.spyOn(aiTeamApi, "users").mockResolvedValue([]);
-    vi.spyOn(aiTeamApi, "roles").mockResolvedValue([]);
+    vi.spyOn(organizationMessagesApi, "list").mockResolvedValue({ items: [] });
+    vi.spyOn(aiTeamApi, "overview").mockRejectedValue(
+      new Error("offline fixture"),
+    );
   });
 
   it("hides all team UI and makes zero team API calls for chat-only users", () => {
@@ -201,13 +219,85 @@ describe("useChatTeamBridge", () => {
     expect(await screen.findByText("已选 2 段内容")).toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: /合并交给团队做任务/ }));
 
-    expect(await screen.findByRole("dialog")).toHaveTextContent("发布任务");
+    const dialog = await screen.findByRole("dialog");
+    expect(dialog).toHaveTextContent("发布任务");
+    expect(
+      within(dialog).getByRole("switch", { name: "关键步骤需审批" }),
+    ).toBeChecked();
     const goalTextarea = screen
       .getByTestId("new-task-composer-box")
       .querySelector("textarea") as HTMLTextAreaElement;
     expect(goalTextarea.value).toContain("商城需要接入企业微信回调通知");
     expect(goalTextarea.value).toContain("采用异步重试队列并记录幂等日志");
   });
+
+  it.each(["composer", "selection"] as const)(
+    "publishes through the same controlled flow and links back from %s",
+    async (entry) => {
+      const clearComposer = vi.fn();
+      const create = vi.spyOn(controlledGoalsApi, "create").mockResolvedValue({
+        target_id: "controlled-task",
+      });
+      const link = vi.spyOn(organizationMessagesApi, "link").mockResolvedValue({
+        link_id: 1,
+        group_id: "controlled-task",
+        source_kind: "chat_thread",
+        source_id: "th-chat-1",
+        agent_id: "chief",
+        title: "核对登录流程",
+        workspace_id: "",
+        project_id: "default",
+        status: "draft",
+        generation: 1,
+        requirements_version: 1,
+        decider_id: 1,
+        revoked: false,
+        pending: [],
+        created_at: 0,
+      });
+      const goal =
+        entry === "composer"
+          ? "核对登录流程"
+          : "背景：商城需要接入企业微信回调通知";
+      renderHarness({ onClearComposer: clearComposer });
+      if (entry === "composer") {
+        fireEvent.click(screen.getByRole("button", { name: "发布任务" }));
+      } else {
+        fireEvent.click(
+          screen.getAllByRole("button", { name: "流转到团队" })[0],
+        );
+        fireEvent.click(await screen.findByText("交给团队做成任务"));
+      }
+
+      const dialog = within(await screen.findByRole("dialog"));
+      expect(
+        dialog.getByRole("switch", { name: "关键步骤需审批" }),
+      ).toBeChecked();
+      const input = dialog.getByPlaceholderText(/说说要做什么/);
+      if (entry === "composer") {
+        fireEvent.change(input, { target: { value: goal } });
+      } else {
+        expect(input).toHaveValue(goal);
+      }
+      fireEvent.click(dialog.getByRole("button", { name: "发布任务" }));
+
+      await waitFor(() =>
+        expect(link).toHaveBeenCalledExactlyOnceWith({
+          group_id: "controlled-task",
+          source_kind: "chat_thread",
+          source_id: "th-chat-1",
+          agent_id: "chief",
+        }),
+      );
+      expect(create).toHaveBeenCalledExactlyOnceWith(
+        expect.objectContaining({ intent: expect.objectContaining({ goal }) }),
+      );
+      await waitFor(() =>
+        expect(screen.queryByRole("dialog")).not.toBeInTheDocument(),
+      );
+      expect(clearComposer).toHaveBeenCalledTimes(entry === "composer" ? 1 : 0);
+    },
+  );
 
   it("keeps the 5-step guided tour alive inside Chat, guides empty vs populated threads, and navigates to Step 2", async () => {
     localStorage.setItem(
