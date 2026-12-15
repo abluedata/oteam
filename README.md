@@ -39,10 +39,6 @@ npm --prefix dashboard run dev -- --host 127.0.0.1
 
 ## 当前界面
 
-<img src="docs/images/readme-android-messages.jpg" width="340" alt="Oteam Android 消息页，底部是消息、会话、工作区、看板和更多">
-
-*Android v1.0 当前源码的本地预览截图，使用项目自带的演示数据。*
-
 网页版和桌面版把这几个入口放在侧边栏。「会话」右侧可以打开工作区抽屉，「工作区」一级菜单则是完整的文件管理页。
 
 ### 第一次打开后，去哪儿？
@@ -71,13 +67,13 @@ npm --prefix dashboard run dev -- --host 127.0.0.1
 
 ```mermaid
 flowchart LR
-  UI["网页 / 桌面 / Android"] --> API["Oteam 服务<br/>消息 · 会话 · 工作区 · 看板"]
+  UI["网页 / 桌面"] --> API["Oteam 服务<br/>消息 · 会话 · 工作区 · 看板"]
   API --> WORK["执行<br/>小o、专家或外部执行器"]
   API --> DATA["保存<br/>聊天、任务与配置"]
   WORK --> MODEL["模型<br/>本机或云端"]
 ```
 
-手机和网页是操作入口。任务由服务端调度，结果和记录也保存在服务端；需要人工确认的操作在看板处理。
+网页和桌面客户端是操作入口。任务由服务端调度，结果和记录也保存在服务端；需要人工确认的操作在看板处理。
 
 ## 开发与部署资料
 
