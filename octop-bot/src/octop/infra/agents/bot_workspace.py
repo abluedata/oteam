@@ -20,6 +20,9 @@ if TYPE_CHECKING:
     from octop.infra.db.services import RepoBundle, SharedServices
 
 
+CHIEF_DISPLAY_NAME = "小o"
+
+
 def chief_key(user_id: int) -> str:
     return f"octop_bot:chief:{user_id}"
 
@@ -101,11 +104,11 @@ async def ensure_chief(services: SharedServices, registry: AgentManager, user_id
     if existing is None:
         rows = await asyncio.to_thread(services.agent_repo.list_by_user, user_id)
         names = {row.name for row in rows}
-        name = "Chief"
+        name = CHIEF_DISPLAY_NAME
         index = 1
         while name in names:
             index += 1
-            name = f"Chief ({index})"
+            name = f"{CHIEF_DISPLAY_NAME} ({index})"
         locale = resolve_user_locale(user_repo=services.user_repo, user_id=user_id)
         try:
             existing = await registry.create(

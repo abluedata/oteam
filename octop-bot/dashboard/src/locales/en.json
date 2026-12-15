@@ -340,7 +340,7 @@
     "historyTab": "Past chats",
     "people": "Members",
     "addFirst": "Add your first teammate",
-    "chiefRole": "Chief",
+    "chiefRole": "Team coordinator",
     "coordinator": "Coordinates your bot team",
     "teammate": "Team bot",
     "search": "Search team",
@@ -356,7 +356,7 @@
     "resume": "Continue guide",
     "next": "Next",
     "previous": "Back",
-    "openDraft": "Edit in Chief’s chat",
+    "openDraft": "Edit in 小o’s chat",
     "model": {
       "label": "Connect a model",
       "title": "Choose a chat model",
@@ -364,10 +364,10 @@
     },
     "team": {
       "label": "Meet your team",
-      "title": "Work with Chief",
-      "description": "Chief coordinates your team. Give Chief a concrete task and ask who can help.",
+      "title": "Work with 小o",
+      "description": "小o coordinates your team. Give 小o a concrete task and ask who can help.",
       "chat": "Talk one-on-one or as a team",
-      "chatHint": "Select a contact for a private chat. Ask Chief to bring people into a group, then post a question or @mention a member.",
+      "chatHint": "Select a contact for a private chat. Ask 小o to bring people into a group, then post a question or @mention a member.",
       "groups": "Organize your contacts",
       "groupsHint": "Right-click an empty area to create a section, or right-click a contact to move it into one. Open a group chat to read the team’s messages.",
       "cloud": "Pick up on another computer",
@@ -376,7 +376,7 @@
     "draft": {
       "label": "Your first message",
       "title": "What would you like to try?",
-      "description": "Choose a starting point to bring a draft into Chief’s chat. Edit it to fit your task and send it when you’re ready."
+      "description": "Choose a starting point to bring a draft into 小o’s chat. Edit it to fit your task and send it when you’re ready."
     }
   },
   "botClient": {
@@ -413,7 +413,7 @@
     "createRole": "What is this bot's job?",
     "createRoleHint": "For example: summarize meeting notes and identify decisions and action items.",
     "chooseAppearance": "Choose an avatar",
-    "meet": "Meet Chief",
+    "meet": "Meet 小o",
     "connectStep": "Connect a model",
     "chooseProvider": "Choose a provider",
     "profile": {
@@ -469,13 +469,13 @@
     "customAction": "Add endpoint",
     "localUnavailable": "Ollama is unavailable on this instance.",
     "startChat": "Start chatting",
-    "backChief": "Return to Chief",
+    "backChief": "Return to 小o",
     "manage": "Manage models",
     "welcome": "Welcome to Oteam Bot",
-    "welcomeBody": "Start a conversation with Chief, your octopus assistant. Create more bots and invite them to work together whenever you need them.",
+    "welcomeBody": "Start a conversation with 小o, your octopus assistant. Create more bots and invite them to work together whenever you need them.",
     "begin": "Get started",
     "nextTitle": "Connect your chat model",
-    "nextBody": "Sign in to Lynxce, connect another provider, or use a local model. You can also explore Chief first and set this up later.",
+    "nextBody": "Sign in to Lynxce, connect another provider, or use a local model. You can also explore 小o first and set this up later.",
     "connectModel": "Connect a model",
     "later": "Set up later",
     "settings": "Account and models",
@@ -503,7 +503,7 @@
       "characters": "Characters",
       "photos": "Photo library",
       "auto": "Automatic character",
-      "chief": "Chief",
+      "chief": "Main bot",
       "working": "Working",
       "waiting": "Waiting for your answer",
       "customColor": "Custom color",

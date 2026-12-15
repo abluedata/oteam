@@ -356,7 +356,7 @@
     "resume": "继续新手引导",
     "next": "下一步",
     "previous": "上一步",
-    "openDraft": "在 Chief 对话中编辑",
+    "openDraft": "在 小o 对话中编辑",
     "model": {
       "label": "连接模型",
       "title": "选一个聊天模型",
@@ -364,10 +364,10 @@
     },
     "team": {
       "label": "认识团队",
-      "title": "和 Chief 一起工作",
-      "description": "Chief 是你的团队协调员。从一个具体任务开始，它可以帮你找到合适的成员。",
+      "title": "和 小o 一起工作",
+      "description": "小o 是你的团队协调员。从一个具体任务开始，它可以帮你找到合适的成员。",
       "chat": "私聊或一起讨论",
-      "chatHint": "在通讯录中点头像与成员私聊。让 Chief 把成员拉进群后，可以在群里直接提问，也可以用 @ 指定成员。",
+      "chatHint": "在通讯录中点头像与成员私聊。让 小o 把成员拉进群后，可以在群里直接提问，也可以用 @ 指定成员。",
       "groups": "右键整理通讯录",
       "groupsHint": "右键空白处新建分组，或右键成员将它移入分组。打开群聊就能看到团队的消息。",
       "cloud": "在另一台电脑接着聊",
@@ -376,7 +376,7 @@
     "draft": {
       "label": "第一条消息",
       "title": "你想先做哪件事？",
-      "description": "选一个起点，把草稿带到 Chief 的输入框。可以按自己的需求改写，准备好后再发送。"
+      "description": "选一个起点，把草稿带到 小o 的输入框。可以按自己的需求改写，准备好后再发送。"
     }
   },
   "botClient": {
@@ -413,7 +413,7 @@
     "createRole": "这个 Bot 负责什么？",
     "createRoleHint": "例如：整理会议记录，提取决定和待办事项。",
     "chooseAppearance": "选择头像",
-    "meet": "认识 Chief",
+    "meet": "认识 小o",
     "connectStep": "连接模型",
     "chooseProvider": "请选择服务商",
     "profile": {
@@ -469,13 +469,13 @@
     "customAction": "添加服务地址",
     "localUnavailable": "当前实例未提供 Ollama 本机模型服务。",
     "startChat": "开始对话",
-    "backChief": "返回 Chief",
+    "backChief": "返回 小o",
     "manage": "管理模型",
     "welcome": "欢迎使用 Oteam Bot",
-    "welcomeBody": "Chief 是你的八爪鱼助手。先从一次对话开始，也可以创建其他 Bot，邀请它们一起协作。",
+    "welcomeBody": "小o 是你的八爪鱼助手。先从一次对话开始，也可以创建其他 Bot，邀请它们一起协作。",
     "begin": "开始使用",
     "nextTitle": "连接你的聊天模型",
-    "nextBody": "登录灵策智算账号，或连接其他云服务商和本机模型。也可以先进入 Chief，稍后再设置。",
+    "nextBody": "登录灵策智算账号，或连接其他云服务商和本机模型。也可以先进入 小o，稍后再设置。",
     "connectModel": "连接聊天模型",
     "later": "稍后配置",
     "settings": "账号与模型",

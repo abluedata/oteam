@@ -888,11 +888,60 @@ def test_034_upgrade_preserves_prior_database(tmp_path, monkeypatch):
         run_migrations(db)
         run_migrations(db)
         with db.connect() as conn:
-            assert conn.execute("SELECT version FROM _schema_version").fetchone()[0] == 36
+            assert conn.execute("SELECT version FROM _schema_version").fetchone()[0] == 37
             assert conn.execute("SELECT COUNT(*) FROM control_runs").fetchone()[0] == 0
             assert conn.execute("PRAGMA foreign_key_check").fetchall() == []
         assert UserRepo(db).get(user_id).username == "existing"
         assert any(v == 34 for v, _ in _discover_migrations("postgresql"))
-        assert max(v for v, _ in _discover_migrations("postgresql")) == 36
+        assert max(v for v, _ in _discover_migrations("postgresql")) == 37
+    finally:
+        db.close()
+
+
+def test_037_renames_only_legacy_personal_assistants(tmp_path, monkeypatch):
+    from octop.infra.db import migrate
+    from octop.infra.db.repos.agents import AgentRepo
+    from octop.infra.db.repos.settings import SettingsRepo
+    from octop.infra.db.repos.users import UserRepo
+
+    db = SqlitePool(tmp_path / "chief-rename.db")
+    try:
+        with monkeypatch.context() as patch:
+            patch.setattr(
+                migrate,
+                "_discover",
+                lambda dialect="sqlite": [
+                    (v, path) for v, path in _discover_migrations(dialect) if v < 37
+                ],
+            )
+            run_migrations(db)
+
+        agents, settings, users = AgentRepo(db), SettingsRepo(db), UserRepo(db)
+        owner = users.create(username="legacy", password_hash="h", role="user")
+        second = users.create(username="collision", password_hash="h", role="user")
+        third = users.create(username="custom", password_hash="h", role="user")
+        agents.create(
+            agent_id="old-main",
+            name="Chief",
+            user_id=owner,
+            system_prompt="You are Chief, the owner’s Octop Bot team coordinator. Keep working.",
+        )
+        agents.create(agent_id="other-chief", name="Chief", user_id=second)
+        agents.create(agent_id="conflicting", name="小o", user_id=second)
+        agents.create(agent_id="old-numbered", name="Chief (2)", user_id=second)
+        agents.create(agent_id="renamed", name="自定义助手", user_id=third)
+        for uid, aid in ((owner, "old-main"), (second, "old-numbered"), (third, "renamed")):
+            settings.set(f"octop_bot:chief:{uid}", aid)
+
+        run_migrations(db)
+        run_migrations(db)
+
+        assert settings.get(f"octop_bot:chief:{owner}") == "old-main"
+        assert agents.get("old-main").name == "小o"
+        assert agents.get("old-main").system_prompt.startswith("You are 小o,")
+        assert agents.get("old-numbered").name == "小o (old-numbered)"
+        assert agents.get("conflicting").name == "小o"
+        assert agents.get("other-chief").name == "Chief"
+        assert agents.get("renamed").name == "自定义助手"
     finally:
         db.close()

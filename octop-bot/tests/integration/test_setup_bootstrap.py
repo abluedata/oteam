@@ -50,7 +50,7 @@ async def test_bot_desktop_starts_with_only_chief(
     await bootstrap_admin(c, home)
     auth = await auth_header(c)
     agents = (await c.get("/api/agents", headers=auth)).json()
-    assert [agent["name"] for agent in agents] == ["Chief"]
+    assert [agent["name"] for agent in agents] == ["小o"]
     workspace = (await c.get("/api/octop-bot/workspace", headers=auth)).json()
     assert workspace["chief_id"] == agents[0]["agent_id"]
     assert workspace["groups"] == []

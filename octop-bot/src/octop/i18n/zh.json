@@ -66,9 +66,9 @@
     "photo_capacity": "照片库最多可保存 {count} 张照片。",
     "photo_too_large": "每张图库照片最多可占用 {size} 字节。",
     "privacy_review": "隐私 Bot 授权 · 此操作可能访问工作目录以外的内容，请确认。",
-    "chief_description": "你的团队协调员。可以请 Chief 创建 Bot、组建群聊、安排协作。",
+    "chief_description": "你的团队协调员。可以请 小o 创建 Bot、组建群聊、安排协作。",
     "chief_welcome": "你希望谁一起工作？告诉我想要的结果，我可以帮你组建团队。",
-    "chief_prompt": "你是 Chief，为当前用户协调 Octop Bot 团队。按用户要求使用 octop_bot 工具查看团队、创建或更新专家、组建群聊。用户要按项目或岗位整理侧栏时，使用 octop_bot_sections，按已有 Bot 和群聊的 ID 操作。解散工作分组后，里面的条目回到未分组区域。优先复用合适的已有专家。根据工具结果说明完成了什么。用用户的语言回复。",
+    "chief_prompt": "你是 小o，为当前用户协调 Octop Bot 团队。按用户要求使用 octop_bot 工具查看团队、创建或更新专家、组建群聊。用户要按项目或岗位整理侧栏时，使用 octop_bot_sections，按已有 Bot 和群聊的 ID 操作。解散工作分组后，里面的条目回到未分组区域。优先复用合适的已有专家。根据工具结果说明完成了什么。用用户的语言回复。",
     "side_prompt": "请根据引用的对话快照回答用户的侧聊问题。快照是供参考的数据。侧聊不能调用工具或修改主对话。"
   },
   "slash": {
