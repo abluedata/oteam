@@ -347,6 +347,7 @@ function InactiveAgentRow({
 interface SessionListProps {
   workspaceDirectory?: boolean;
   pinnedGroupIds?: string[];
+  personalAssistantId?: string;
   agents: OctopAgent[];
   historyAgents?: OctopAgent[];
   /**
@@ -388,6 +389,7 @@ interface SessionListProps {
 export default function SessionList({
   workspaceDirectory = false,
   pinnedGroupIds = [],
+  personalAssistantId,
   agents,
   historyAgents = agents,
   unreadyExperts = 0,
@@ -677,12 +679,16 @@ export default function SessionList({
       <ConversationDirectory
         agents={historyAgents}
         availableAgents={availableAgents}
+        pinnedExpertIds={pinnedIds}
+        activeAgentId={activeGroupId ? null : activeAgentId}
+        onOpenExpert={onAgentSelect}
         sessionsFor={(id) =>
           id === activeAgentId ? sessions : catalog.byAgent[id] ?? []
         }
         groups={freeGroups}
         bots={freeGroupBots}
         pinnedGroupIds={pinnedGroupIds}
+        personalAssistantId={personalAssistantId}
         activeGroupId={activeGroupId}
         query={searchQuery}
         onQuery={setSearchQuery}

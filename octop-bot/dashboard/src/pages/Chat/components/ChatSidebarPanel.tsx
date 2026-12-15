@@ -58,6 +58,7 @@ interface ChatSidebarPanelProps {
   navEmbedded?: boolean;
   workspaceDirectory?: boolean;
   pinnedGroupIds?: string[];
+  personalAssistantId?: string;
   freeGroups?: BotGroup[];
   freeGroupBots?: WorkspaceBot[];
   freeGroupsLoading?: boolean;
@@ -100,6 +101,7 @@ export default function ChatSidebarPanel({
   navEmbedded = false,
   workspaceDirectory = false,
   pinnedGroupIds,
+  personalAssistantId,
   freeGroups = [],
   freeGroupBots = [],
   freeGroupsLoading = false,
@@ -160,6 +162,7 @@ export default function ChatSidebarPanel({
       <SessionList
         workspaceDirectory={workspaceDirectory}
         pinnedGroupIds={pinnedGroupIds}
+        personalAssistantId={personalAssistantId}
         agents={agents}
         historyAgents={historyAgents}
         unreadyExperts={unreadyExperts}

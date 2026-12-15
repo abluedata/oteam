@@ -1553,6 +1553,7 @@ function ChatPageInner({ isVisible = true, routeParams }: ChatPageProps) {
     <ChatSidebarPanel
       workspaceDirectory
       pinnedGroupIds={freeGroups.pinnedGroupIds}
+      personalAssistantId={freeGroups.chiefId || undefined}
       isMobile={isMobile}
       sidebarOpen={sidebarOpen}
       sidebarWidth={sidebarWidth}
