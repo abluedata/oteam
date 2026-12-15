@@ -6,6 +6,8 @@ import {
   type StandaloneWorkspaceGitFile,
   type StandaloneWorkspaceGitStatus,
 } from "../../api/modules/workspaces";
+import { getDocKind } from "../Agent/Workspace/utils/docKind";
+import { getMediaKind } from "../Agent/Workspace/utils/mediaKind";
 import { probeWorkspaceTextBlob } from "../Workspaces/workspaceCache";
 import { getCachedGitStatus, setCachedGitStatus } from "./sessionCaches";
 
@@ -22,6 +24,7 @@ export function useSessionWorkspaceState(
   const registered = isRegisteredWorkspaceId(workspaceId);
   const seqRef = useRef(0);
   const fileSeqRef = useRef(0);
+  const diffSeqRef = useRef(0);
 
   const [gitStatusByWs, setGitStatusByWs] = useState<
     Record<string, StandaloneWorkspaceGitStatus | null>
@@ -121,6 +124,7 @@ export function useSessionWorkspaceState(
   useEffect(() => {
     const seq = ++seqRef.current;
     fileSeqRef.current += 1;
+    diffSeqRef.current += 1;
     setDirCache({});
     setExpandedDirs(new Set());
     setSearchQuery("");
@@ -129,7 +133,10 @@ export function useSessionWorkspaceState(
     setFileText("");
     setFileBinary(false);
     setFileError("");
+    setFileLoading(false);
     setActiveGitFile(null);
+    setGitDiffError("");
+    setGitDiffLoading(false);
     setGitDiff(null);
 
     if (!open || !workspaceId || !registered) return;
@@ -196,6 +203,10 @@ export function useSessionWorkspaceState(
       setFileError("");
       setFileText("");
       setFileBinary(false);
+      if (getDocKind(entry.path) || getMediaKind(entry.path)) {
+        setFileLoading(false);
+        return;
+      }
       try {
         const blob = await workspacesApi.fetchFileBlob(
           workspaceId,
@@ -220,7 +231,7 @@ export function useSessionWorkspaceState(
   const selectGitFile = useCallback(
     async (file: StandaloneWorkspaceGitFile) => {
       if (!workspaceId || !registered) return;
-      const seq = ++fileSeqRef.current;
+      const seq = ++diffSeqRef.current;
       setActiveGitFile(file);
       setGitDiffLoading(true);
       setGitDiffError("");
@@ -231,15 +242,15 @@ export function useSessionWorkspaceState(
           file.path,
           file.staged,
         );
-        if (seq !== fileSeqRef.current) return;
+        if (seq !== diffSeqRef.current) return;
         setGitDiff(res);
       } catch {
-        if (seq === fileSeqRef.current) {
+        if (seq === diffSeqRef.current) {
           setGitDiff(null);
           setGitDiffError("加载文件差异失败");
         }
       } finally {
-        if (seq === fileSeqRef.current) setGitDiffLoading(false);
+        if (seq === diffSeqRef.current) setGitDiffLoading(false);
       }
     },
     [registered, workspaceId],

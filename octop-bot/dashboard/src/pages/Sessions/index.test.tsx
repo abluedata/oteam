@@ -548,6 +548,25 @@ describe("SessionsPage (Multi-Agent Session Hub)", () => {
       await screen.findByText(/export const ok = true/),
     ).toBeInTheDocument();
 
+    const drawer = within(screen.getByTestId("session-workspace-drawer"));
+    expect(drawer.getByTestId("workspaces-stage-pane")).toBeInTheDocument();
+    fireEvent.click(drawer.getByRole("button", { name: "变更列表" }));
+    expect(drawer.getByTestId("companion-git-file-src/app.tsx")).toBeVisible();
+
+    vi.spyOn(workspacesApi, "fetchFileBlob").mockResolvedValue(
+      new Blob(["# 项目说明"], { type: "text/markdown" }),
+    );
+    fireEvent.click(drawer.getByRole("tab", { name: "文件" }));
+    const file = await drawer.findByTestId("companion-tree-README.md");
+    fireEvent.click(file);
+    expect(
+      await drawer.findByRole("heading", { name: "项目说明" }),
+    ).toBeVisible();
+    expect(drawer.getByTestId("workspaces-stage-pane")).toBeInTheDocument();
+    fireEvent.click(drawer.getByRole("button", { name: "文件树" }));
+    expect(drawer.getByTestId("companion-tree-README.md")).toBeVisible();
+    expect(drawer.queryByRole("tab", { name: "记忆" })).not.toBeInTheDocument();
+
     fireEvent.click(screen.getByTestId("close-workspace-drawer-btn"));
     await waitFor(() =>
       expect(screen.queryByTestId("session-workspace-drawer")).toBeNull(),

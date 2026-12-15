@@ -1,5 +1,5 @@
 import { useState, type ReactNode } from "react";
-import { Input, Modal, Spin, Tooltip, message } from "antd";
+import { Alert, Button, Input, Modal, Spin, Tooltip, message } from "antd";
 import {
   BookOpen,
   Check,
@@ -24,13 +24,19 @@ import type {
   StandaloneWorkspaceItem,
   StandaloneWorkspaceMemoryEntry,
 } from "../../api/modules/workspaces";
+import { useTranslation } from "react-i18next";
 import styles from "./index.module.less";
 
 export type ExplorerTabKey = "files" | "git" | "memory";
 
 interface WorkspaceExplorerPaneProps {
-  width: number;
-  workspace: StandaloneWorkspaceItem | null;
+  width?: number;
+  compact?: boolean;
+  preview?: ReactNode;
+  workspace: Pick<
+    StandaloneWorkspaceItem,
+    "name" | "branch" | "is_git_repo" | "changed_count"
+  > | null;
   activeTab: ExplorerTabKey;
   onTabChange: (tab: ExplorerTabKey) => void;
   filterQuery: string;
@@ -44,13 +50,15 @@ interface WorkspaceExplorerPaneProps {
   activeGitPath: string | null;
   gitStatus: StandaloneWorkspaceGitStatus | null;
   gitLoading: boolean;
-  memories: StandaloneWorkspaceMemoryEntry[];
-  memoriesLoading: boolean;
+  gitError?: string;
+  dirError?: string;
+  memories?: StandaloneWorkspaceMemoryEntry[];
+  memoriesLoading?: boolean;
   onToggleDir: (dirPath: string) => void;
   onSelectFile: (entry: StandaloneWorkspaceFileEntry) => void;
   onSelectGitFile: (file: StandaloneWorkspaceGitFile) => void;
   onRefresh: () => void;
-  onCreateFolder: (parentPath: string, name: string) => Promise<void>;
+  onCreateFolder?: (parentPath: string, name: string) => Promise<void>;
 }
 
 function fileIcon(name: string, isDir: boolean, expanded = false): ReactNode {
@@ -86,6 +94,8 @@ function gitStatusLetter(status: string): string {
 
 export default function WorkspaceExplorerPane({
   width,
+  compact = false,
+  preview,
   workspace,
   activeTab,
   onTabChange,
@@ -100,14 +110,17 @@ export default function WorkspaceExplorerPane({
   activeGitPath,
   gitStatus,
   gitLoading,
-  memories,
-  memoriesLoading,
+  gitError,
+  dirError,
+  memories = [],
+  memoriesLoading = false,
   onToggleDir,
   onSelectFile,
   onSelectGitFile,
   onRefresh,
   onCreateFolder,
 }: WorkspaceExplorerPaneProps) {
+  const { t } = useTranslation();
   const [mkdirOpen, setMkdirOpen] = useState(false);
   const [folderName, setFolderName] = useState("");
   const [creating, setCreating] = useState(false);
@@ -119,6 +132,7 @@ export default function WorkspaceExplorerPane({
   const isGitRepo = gitStatus?.is_repo ?? workspace?.is_git_repo ?? false;
 
   const handleConfirmMkdir = async () => {
+    if (!onCreateFolder) return;
     const clean = folderName.trim();
     if (!clean) {
       message.warning("请输入文件夹名称");
@@ -134,6 +148,21 @@ export default function WorkspaceExplorerPane({
     }
   };
 
+  const retryAlert = (error: string) => (
+    <div className={styles.explorerError}>
+      <Alert
+        type="error"
+        showIcon
+        message={error}
+        action={
+          <Button size="small" onClick={onRefresh}>
+            {t("common.retry", "重试")}
+          </Button>
+        }
+      />
+    </div>
+  );
+
   const renderTreeNodes = (
     entries: StandaloneWorkspaceFileEntry[],
     depth: number,
@@ -142,14 +171,17 @@ export default function WorkspaceExplorerPane({
       const isExpanded = entry.is_dir && expandedDirs.has(entry.path);
       const isLoadingDir = entry.is_dir && loadingDirs.has(entry.path);
       const isSelected = !entry.is_dir && activeFilePath === entry.path;
-      const children = entry.is_dir ? (dirCache[entry.path] ?? []) : [];
+      const children = entry.is_dir ? dirCache[entry.path] ?? [] : [];
 
       return (
         <div key={entry.path}>
           <button
             type="button"
-            className={`${styles.treeRow} ${isSelected ? styles.treeRowActive : ""}`}
+            className={`${styles.treeRow} ${
+              isSelected ? styles.treeRowActive : ""
+            }`}
             style={{ paddingLeft: 8 + depth * 14 }}
+            data-testid={compact ? `companion-tree-${entry.path}` : undefined}
             title={entry.path}
             onClick={() =>
               entry.is_dir ? onToggleDir(entry.path) : onSelectFile(entry)
@@ -206,58 +238,62 @@ export default function WorkspaceExplorerPane({
 
   return (
     <section
-      className={styles.explorerPane}
+      className={`${styles.explorerPane} ${
+        compact ? styles.compactExplorer : ""
+      }`}
       style={{ width }}
       aria-label="工作区文件浏览器"
       data-testid="workspaces-explorer-pane"
     >
-      <div className={styles.explorerHeader}>
-        <div className={styles.explorerTitleBox}>
-          <span
-            className={styles.explorerName}
-            title={workspace?.name || "工作区"}
-          >
-            {workspace?.name || "工作区"}
-          </span>
-          {isGitRepo && (
-            <div className={styles.explorerBranchRow}>
-              <span className={styles.branchBadge}>
-                <GitBranch size={11} />
-                <span>{branchName || "HEAD"}</span>
-              </span>
-              {gitCount === 0 ? (
-                <Check size={11} style={{ color: "var(--ws-ok)" }} />
-              ) : (
-                <span>{gitCount} 变更</span>
-              )}
-            </div>
-          )}
-        </div>
-        <div className={styles.headerActions}>
-          <Tooltip title="新建文件夹">
-            <button
-              type="button"
-              className={styles.iconBtn}
-              aria-label="新建文件夹"
-              onClick={() => setMkdirOpen(true)}
-              disabled={!workspace}
+      {!compact && (
+        <div className={styles.explorerHeader}>
+          <div className={styles.explorerTitleBox}>
+            <span
+              className={styles.explorerName}
+              title={workspace?.name || "工作区"}
             >
-              <Plus size={14} />
-            </button>
-          </Tooltip>
-          <Tooltip title="刷新当前工作区">
-            <button
-              type="button"
-              className={styles.iconBtn}
-              aria-label="刷新文件树"
-              onClick={onRefresh}
-              disabled={!workspace}
-            >
-              <RefreshCw size={13} />
-            </button>
-          </Tooltip>
+              {workspace?.name || "工作区"}
+            </span>
+            {isGitRepo && (
+              <div className={styles.explorerBranchRow}>
+                <span className={styles.branchBadge}>
+                  <GitBranch size={11} />
+                  <span>{branchName || "HEAD"}</span>
+                </span>
+                {gitCount === 0 ? (
+                  <Check size={11} style={{ color: "var(--ws-ok)" }} />
+                ) : (
+                  <span>{gitCount} 变更</span>
+                )}
+              </div>
+            )}
+          </div>
+          <div className={styles.headerActions}>
+            <Tooltip title="新建文件夹">
+              <button
+                type="button"
+                className={styles.iconBtn}
+                aria-label="新建文件夹"
+                onClick={() => setMkdirOpen(true)}
+                disabled={!workspace}
+              >
+                <Plus size={14} />
+              </button>
+            </Tooltip>
+            <Tooltip title="刷新当前工作区">
+              <button
+                type="button"
+                className={styles.iconBtn}
+                aria-label="刷新文件树"
+                onClick={onRefresh}
+                disabled={!workspace}
+              >
+                <RefreshCw size={13} />
+              </button>
+            </Tooltip>
+          </div>
         </div>
-      </div>
+      )}
 
       <div className={styles.explorerTabs} role="tablist">
         <button
@@ -270,7 +306,7 @@ export default function WorkspaceExplorerPane({
           onClick={() => onTabChange("files")}
         >
           <Files size={13} />
-          <span>文件</span>
+          <span>{t("workspaceSessions.drawerFilesTab", "文件")}</span>
         </button>
         <button
           type="button"
@@ -282,27 +318,30 @@ export default function WorkspaceExplorerPane({
           onClick={() => onTabChange("git")}
         >
           <GitBranch size={13} />
-          <span>Git</span>
+          <span>{t("workspaceSessions.drawerGitTab", "Git 变更")}</span>
           {gitCount > 0 && <span className={styles.tabBadge}>{gitCount}</span>}
         </button>
-        <button
-          type="button"
-          role="tab"
-          aria-selected={activeTab === "memory"}
-          className={`${styles.explorerTab} ${
-            activeTab === "memory" ? styles.explorerTabActive : ""
-          }`}
-          onClick={() => onTabChange("memory")}
-        >
-          <BookOpen size={13} />
-          <span>记忆</span>
-          {memories.length > 0 && (
-            <span className={styles.tabBadge}>{memories.length}</span>
-          )}
-        </button>
+        {!compact && (
+          <button
+            type="button"
+            role="tab"
+            aria-selected={activeTab === "memory"}
+            className={`${styles.explorerTab} ${
+              activeTab === "memory" ? styles.explorerTabActive : ""
+            }`}
+            onClick={() => onTabChange("memory")}
+          >
+            <BookOpen size={13} />
+            <span>记忆</span>
+            {memories.length > 0 && (
+              <span className={styles.tabBadge}>{memories.length}</span>
+            )}
+          </button>
+        )}
       </div>
 
-      {activeTab === "files" && (
+      {preview}
+      {!preview && activeTab === "files" && (
         <>
           <div className={styles.searchWrap} style={{ paddingTop: 8 }}>
             <label className={styles.searchInput}>
@@ -311,8 +350,14 @@ export default function WorkspaceExplorerPane({
                 type="text"
                 value={filterQuery}
                 onChange={(e) => onFilterQueryChange(e.target.value)}
-                placeholder="按名称筛选文件…"
-                aria-label="按名称筛选文件"
+                placeholder={t(
+                  "workspaceSessions.drawerSearchFiles",
+                  "搜索工作区文件",
+                )}
+                aria-label={t(
+                  "workspaceSessions.drawerSearchFiles",
+                  "搜索工作区文件",
+                )}
               />
             </label>
           </div>
@@ -367,6 +412,8 @@ export default function WorkspaceExplorerPane({
                   </button>
                 ))
               )
+            ) : dirError && rootEntries.length === 0 ? (
+              retryAlert(dirError)
             ) : rootLoading && rootEntries.length === 0 ? (
               <div style={{ padding: 28, textAlign: "center" }}>
                 <Spin size="small" />
@@ -386,26 +433,30 @@ export default function WorkspaceExplorerPane({
               renderTreeNodes(rootEntries, 0)
             )}
           </div>
-          <div className={styles.explorerFooter}>
-            <button
-              type="button"
-              className={styles.footerActionBtn}
-              onClick={() => setMkdirOpen(true)}
-              disabled={!workspace}
-            >
-              <FolderPlus size={14} />
-              <span>添加文件夹</span>
-            </button>
-          </div>
+          {onCreateFolder && (
+            <div className={styles.explorerFooter}>
+              <button
+                type="button"
+                className={styles.footerActionBtn}
+                onClick={() => setMkdirOpen(true)}
+                disabled={!workspace}
+              >
+                <FolderPlus size={14} />
+                <span>添加文件夹</span>
+              </button>
+            </div>
+          )}
         </>
       )}
 
-      {activeTab === "git" && (
+      {!preview && activeTab === "git" && (
         <div className={styles.explorerScroll}>
           {gitLoading ? (
             <div style={{ padding: 28, textAlign: "center" }}>
               <Spin size="small" />
             </div>
+          ) : gitError && !gitStatus ? (
+            retryAlert(gitError)
           ) : !gitStatus?.is_repo ? (
             <div
               style={{
@@ -439,6 +490,9 @@ export default function WorkspaceExplorerPane({
                   className={`${styles.treeRow} ${
                     selected ? styles.treeRowActive : ""
                   }`}
+                  data-testid={
+                    compact ? `companion-git-file-${item.path}` : undefined
+                  }
                   title={item.path}
                   onClick={() => onSelectGitFile(item)}
                 >
@@ -457,7 +511,7 @@ export default function WorkspaceExplorerPane({
         </div>
       )}
 
-      {activeTab === "memory" && (
+      {!compact && activeTab === "memory" && (
         <div className={styles.explorerScroll}>
           {memoriesLoading ? (
             <div style={{ padding: 28, textAlign: "center" }}>
@@ -495,24 +549,26 @@ export default function WorkspaceExplorerPane({
         </div>
       )}
 
-      <Modal
-        title="新建文件夹"
-        open={mkdirOpen}
-        onCancel={() => setMkdirOpen(false)}
-        onOk={() => void handleConfirmMkdir()}
-        confirmLoading={creating}
-        okText="创建"
-        cancelText="取消"
-        destroyOnClose
-      >
-        <Input
-          value={folderName}
-          onChange={(e) => setFolderName(e.target.value)}
-          placeholder="输入新文件夹名称"
-          onPressEnter={() => void handleConfirmMkdir()}
-          autoFocus
-        />
-      </Modal>
+      {onCreateFolder && (
+        <Modal
+          title="新建文件夹"
+          open={mkdirOpen}
+          onCancel={() => setMkdirOpen(false)}
+          onOk={() => void handleConfirmMkdir()}
+          confirmLoading={creating}
+          okText="创建"
+          cancelText="取消"
+          destroyOnClose
+        >
+          <Input
+            value={folderName}
+            onChange={(e) => setFolderName(e.target.value)}
+            placeholder="输入新文件夹名称"
+            onPressEnter={() => void handleConfirmMkdir()}
+            autoFocus
+          />
+        </Modal>
+      )}
     </section>
   );
 }

@@ -1,25 +1,8 @@
-import type { ReactNode } from "react";
 import { useTranslation } from "react-i18next";
-import {
-  Alert,
-  Button,
-  Drawer,
-  Empty,
-  Input,
-  Segmented,
-  Spin,
-  Tag,
-  Tooltip,
-  Typography,
-} from "antd";
+import { Button, Drawer, Empty, Tag, Tooltip, Typography, message } from "antd";
 import {
   ArrowLeft,
-  ChevronDown,
-  ChevronRight,
   ExternalLink,
-  FileCode2,
-  FileText,
-  Folder,
   FolderOpen,
   GitBranch,
   RefreshCw,
@@ -31,9 +14,13 @@ import type {
   StandaloneWorkspaceGitFile,
   StandaloneWorkspaceGitStatus,
 } from "../../api/modules/workspaces";
-import CodePreview from "../../components/CodePreview";
-import LazyMarkdown from "../../components/Markdown/LazyMarkdown";
-import { SessionWorkspaceGitTab } from "./SessionWorkspaceGitTab";
+import { workspacesApi } from "../../api/modules/workspaces";
+import { apiErrorMessage } from "../../utils/apiError";
+import { copyText } from "../../utils/copyText";
+import { saveBlobAsFile } from "../../utils/saveBlobAsFile";
+import { fileBasename } from "../OctopBot/aiTeam/taskFileProbe";
+import WorkspaceExplorerPane from "../Workspaces/WorkspaceExplorerPane";
+import WorkspaceFileStage from "../Workspaces/WorkspaceFileStage";
 import type { CompanionDrawerTab } from "./useSessionWorkspaceState";
 
 interface Props {
@@ -120,79 +107,71 @@ export function SessionWorkspaceDrawer({
 
   const resolvedBranch = gitStatus?.branch || branch;
 
-  const renderTree = (
-    entries: StandaloneWorkspaceFileEntry[],
-    depth: number,
-  ): ReactNode =>
-    entries.map((entry) => {
-      const expanded = entry.is_dir && expandedDirs.has(entry.path);
-      const loading = entry.is_dir && loadingDirs.has(entry.path);
-      const children = entry.is_dir ? dirCache[entry.path] ?? [] : [];
-      const isMd = /\.(md|markdown)$/i.test(entry.name);
-      return (
-        <div key={entry.path}>
-          <button
-            type="button"
-            data-testid={`companion-tree-${entry.path}`}
-            onClick={() =>
-              entry.is_dir ? onToggleDir(entry.path) : onSelectFile(entry)
-            }
-            style={{
-              width: "100%",
-              border: "none",
-              background: "transparent",
-              padding: "5px 8px",
-              paddingInlineStart: 8 + depth * 14,
-              display: "flex",
-              alignItems: "center",
-              gap: 6,
-              cursor: "pointer",
-              color: "inherit",
-              textAlign: "left",
-              fontSize: 12.5,
-              borderRadius: 6,
-            }}
-          >
-            <span
-              style={{
-                width: 12,
-                display: "inline-flex",
-                justifyContent: "center",
-                flexShrink: 0,
-              }}
-            >
-              {entry.is_dir ? (
-                expanded ? (
-                  <ChevronDown size={12} />
-                ) : (
-                  <ChevronRight size={12} />
-                )
-              ) : null}
-            </span>
-            <span
-              style={{ display: "inline-flex", flexShrink: 0, opacity: 0.7 }}
-            >
-              {entry.is_dir ? (
-                expanded ? (
-                  <FolderOpen size={13} />
-                ) : (
-                  <Folder size={13} />
-                )
-              ) : isMd ? (
-                <FileText size={13} />
-              ) : (
-                <FileCode2 size={13} />
-              )}
-            </span>
-            <Typography.Text ellipsis style={{ flex: 1, fontSize: 12.5 }}>
-              {entry.name}
-            </Typography.Text>
-            {loading && <Spin size="small" />}
-          </button>
-          {expanded && children.length > 0 && renderTree(children, depth + 1)}
-        </div>
-      );
-    });
+  const workspace = workspaceId
+    ? {
+        id: workspaceId,
+        name: workspaceName,
+        branch: resolvedBranch,
+        is_git_repo: gitStatus?.is_repo ?? Boolean(resolvedBranch),
+        changed_count: changedCount,
+        display_path: "",
+        root_path: "",
+      }
+    : null;
+  const diffFile = tab === "git" ? activeGitFile : null;
+  const selectedFile = tab === "files" ? activeFile : null;
+  const closePreview = diffFile ? onClearActiveGitFile : onClearActiveFile;
+  const downloadFile = async (path: string) => {
+    if (!workspaceId) return;
+    try {
+      const blob = await workspacesApi.fetchFileBlob(workspaceId, path, false);
+      saveBlobAsFile(blob, fileBasename(path));
+    } catch (error) {
+      message.error(apiErrorMessage(error, "下载文件失败"));
+    }
+  };
+  const preview = (diffFile || selectedFile) && (
+    <>
+      <div style={{ padding: "3px 8px", flexShrink: 0 }}>
+        <Button
+          size="small"
+          type="text"
+          icon={<ArrowLeft size={13} />}
+          onClick={closePreview}
+        >
+          {diffFile
+            ? t("workspaceSessions.backToChanges", "变更列表")
+            : t("workspaceSessions.backToFiles", "文件树")}
+        </Button>
+      </div>
+      <WorkspaceFileStage
+        compact
+        workspace={workspace}
+        activeEntry={selectedFile}
+        fileText={fileText}
+        fileLoading={fileLoading}
+        fileError={fileError}
+        isBinary={fileBinary}
+        gitDiff={diffFile ? gitDiff : null}
+        diffPath={diffFile?.path}
+        gitDiffLoading={gitDiffLoading}
+        gitDiffError={gitDiffError}
+        onRetryDiff={diffFile ? () => onSelectGitFile(diffFile) : undefined}
+        viewKind={diffFile ? "diff" : "file"}
+        onViewKindChange={() => {}}
+        fullscreen={false}
+        onCloseFile={closePreview}
+        onCopyPath={(path) => {
+          void copyText(path);
+        }}
+        onDownload={(path) => {
+          void downloadFile(path);
+        }}
+        quickEntries={[]}
+        onSelectFile={onSelectFile}
+      />
+    </>
+  );
 
   const panelContent = (
     <div
@@ -309,196 +288,36 @@ export function SessionWorkspaceDrawer({
           </Empty>
         </div>
       ) : (
-        <>
-          <div style={{ padding: "8px 12px 6px", flexShrink: 0 }}>
-            <Segmented
-              block
-              size="small"
-              value={tab}
-              onChange={(val) => onTabChange(val as CompanionDrawerTab)}
-              options={[
-                {
-                  value: "files",
-                  label: t("workspaceSessions.drawerFilesTab", "文件"),
-                },
-                {
-                  value: "git",
-                  label: `${t(
-                    "workspaceSessions.drawerGitTab",
-                    "Git 变更",
-                  )} (${changedCount})`,
-                },
-              ]}
-            />
-          </div>
-
-          {tab === "files" ? (
-            activeFile ? (
-              <div
-                style={{
-                  flex: 1,
-                  minHeight: 0,
-                  display: "flex",
-                  flexDirection: "column",
-                }}
-              >
-                <div
-                  style={{
-                    padding: "4px 10px",
-                    borderBottom: "1px solid var(--fn-border-primary)",
-                    display: "flex",
-                    alignItems: "center",
-                    gap: 6,
-                    flexShrink: 0,
-                  }}
-                >
-                  <Button
-                    size="small"
-                    type="text"
-                    icon={<ArrowLeft size={13} />}
-                    onClick={onClearActiveFile}
-                  >
-                    {t("workspaceSessions.backToFiles", "文件树")}
-                  </Button>
-                  <Typography.Text
-                    ellipsis
-                    type="secondary"
-                    style={{ fontSize: 12, flex: 1 }}
-                  >
-                    {activeFile.path}
-                  </Typography.Text>
-                </div>
-                <div
-                  style={{
-                    flex: 1,
-                    minHeight: 0,
-                    overflow: "auto",
-                    padding: /\.(md|markdown)$/i.test(activeFile.name)
-                      ? "10px 14px"
-                      : 0,
-                  }}
-                >
-                  {fileLoading ? (
-                    <div style={{ padding: 24, textAlign: "center" }}>
-                      <Spin size="small" />
-                    </div>
-                  ) : fileError ? (
-                    <div style={{ padding: 12 }}>
-                      <Alert type="error" showIcon message={fileError} />
-                    </div>
-                  ) : fileBinary ? (
-                    <div style={{ padding: 16 }}>
-                      <Empty
-                        image={Empty.PRESENTED_IMAGE_SIMPLE}
-                        description={t(
-                          "workspaceSessions.drawerBinaryHint",
-                          "二进制文件请在完整工作区页查看",
-                        )}
-                      />
-                    </div>
-                  ) : /\.(md|markdown)$/i.test(activeFile.name) ? (
-                    <LazyMarkdown content={fileText} />
-                  ) : (
-                    <CodePreview
-                      path={activeFile.path}
-                      value={fileText}
-                      height="100%"
-                      borderless
-                    />
-                  )}
-                </div>
-              </div>
-            ) : (
-              <div
-                style={{
-                  flex: 1,
-                  minHeight: 0,
-                  display: "flex",
-                  flexDirection: "column",
-                }}
-              >
-                <div style={{ padding: "0 12px 8px", flexShrink: 0 }}>
-                  <Input.Search
-                    size="small"
-                    allowClear
-                    value={searchQuery}
-                    onChange={(e) => onSearchChange(e.target.value)}
-                    placeholder={t(
-                      "workspaceSessions.drawerSearchFiles",
-                      "搜索工作区文件",
-                    )}
-                  />
-                </div>
-                <div
-                  style={{
-                    flex: 1,
-                    minHeight: 0,
-                    overflowY: "auto",
-                    padding: "0 6px 12px",
-                  }}
-                >
-                  {searchQuery.trim() ? (
-                    searchLoading ? (
-                      <div style={{ padding: 20, textAlign: "center" }}>
-                        <Spin size="small" />
-                      </div>
-                    ) : searchResults.length === 0 ? (
-                      <Empty
-                        image={Empty.PRESENTED_IMAGE_SIMPLE}
-                        description={t(
-                          "workspaceSessions.drawerNoFiles",
-                          "没有匹配的文件",
-                        )}
-                      />
-                    ) : (
-                      renderTree(searchResults, 0)
-                    )
-                  ) : dirError && !(dirCache["."]?.length > 0) ? (
-                    <div style={{ padding: 8 }}>
-                      <Alert
-                        type="error"
-                        showIcon
-                        message={dirError}
-                        action={
-                          <Button size="small" onClick={onRefresh}>
-                            {t("common.retry", "重试")}
-                          </Button>
-                        }
-                      />
-                    </div>
-                  ) : loadingDirs.has(".") && !(dirCache["."]?.length > 0) ? (
-                    <div style={{ padding: 20, textAlign: "center" }}>
-                      <Spin size="small" />
-                    </div>
-                  ) : (dirCache["."] ?? []).length === 0 ? (
-                    <Empty
-                      image={Empty.PRESENTED_IMAGE_SIMPLE}
-                      description={t(
-                        "workspaceSessions.drawerEmptyDir",
-                        "目录为空",
-                      )}
-                    />
-                  ) : (
-                    renderTree(dirCache["."] ?? [], 0)
-                  )}
-                </div>
-              </div>
-            )
-          ) : (
-            <SessionWorkspaceGitTab
-              gitStatus={gitStatus}
-              gitLoading={gitLoading}
-              gitError={gitError}
-              activeGitFile={activeGitFile}
-              gitDiff={gitDiff}
-              gitDiffLoading={gitDiffLoading}
-              gitDiffError={gitDiffError}
-              onSelectGitFile={onSelectGitFile}
-              onClearActiveGitFile={onClearActiveGitFile}
-              onRefresh={onRefresh}
-            />
-          )}
-        </>
+        <WorkspaceExplorerPane
+          compact
+          workspace={workspace}
+          preview={preview}
+          activeTab={tab}
+          onTabChange={(value) => {
+            if (value !== "memory") onTabChange(value);
+          }}
+          filterQuery={searchQuery}
+          onFilterQueryChange={onSearchChange}
+          searchResults={searchResults}
+          searchLoading={searchLoading}
+          dirCache={dirCache}
+          expandedDirs={expandedDirs}
+          loadingDirs={loadingDirs}
+          activeFilePath={activeFile?.path ?? null}
+          activeGitPath={
+            activeGitFile
+              ? `${activeGitFile.staged ? "s" : "w"}:${activeGitFile.path}`
+              : null
+          }
+          gitStatus={gitStatus}
+          gitLoading={gitLoading}
+          gitError={gitError}
+          dirError={dirError}
+          onToggleDir={onToggleDir}
+          onSelectFile={onSelectFile}
+          onSelectGitFile={onSelectGitFile}
+          onRefresh={onRefresh}
+        />
       )}
     </div>
   );

@@ -38,7 +38,14 @@ import { extractMarkdownHeadings } from "./markdownOutline";
 import styles from "./stage.module.less";
 
 interface WorkspaceFileStageProps {
-  workspace: StandaloneWorkspaceItem | null;
+  workspace: Pick<
+    StandaloneWorkspaceItem,
+    "id" | "name" | "root_path" | "display_path"
+  > | null;
+  compact?: boolean;
+  diffPath?: string;
+  gitDiffError?: string;
+  onRetryDiff?: () => void;
   activeEntry: StandaloneWorkspaceFileEntry | null;
   fileText: string;
   fileLoading: boolean;
@@ -49,17 +56,21 @@ interface WorkspaceFileStageProps {
   viewKind: "file" | "diff";
   onViewKindChange: (kind: "file" | "diff") => void;
   fullscreen: boolean;
-  onToggleFullscreen: () => void;
+  onToggleFullscreen?: () => void;
   onCloseFile: () => void;
   onCopyPath: (path: string) => void;
   onDownload: (path: string) => void;
-  onRevealFolder: (dirPath: string) => void;
+  onRevealFolder?: (dirPath: string) => void;
   quickEntries: StandaloneWorkspaceFileEntry[];
   onSelectFile: (entry: StandaloneWorkspaceFileEntry) => void;
 }
 
 export default function WorkspaceFileStage({
   workspace,
+  compact = false,
+  diffPath,
+  gitDiffError,
+  onRetryDiff,
   activeEntry,
   fileText,
   fileLoading,
@@ -86,7 +97,12 @@ export default function WorkspaceFileStage({
   const readerRef = useRef<HTMLDivElement | null>(null);
 
   const activePath =
-    viewKind === "diff" && gitDiff ? gitDiff.path : (activeEntry?.path ?? null);
+    viewKind === "diff" && (gitDiff || diffPath)
+      ? gitDiff?.path ?? diffPath
+      : activeEntry?.path ?? null;
+  const stageClass = `${styles.stagePane} ${
+    compact ? styles.compactStage : ""
+  }`;
 
   useEffect(() => {
     setPreviewMode(true);
@@ -129,10 +145,7 @@ export default function WorkspaceFileStage({
   );
 
   const minHeadingLevel = useMemo(
-    () =>
-      headings.length > 0
-        ? Math.min(...headings.map((h) => h.level))
-        : 1,
+    () => (headings.length > 0 ? Math.min(...headings.map((h) => h.level)) : 1),
     [headings],
   );
 
@@ -180,7 +193,7 @@ export default function WorkspaceFileStage({
     const fileShortcuts = quickEntries.filter((e) => !e.is_dir).slice(0, 8);
     return (
       <main
-        className={styles.stagePane}
+        className={stageClass}
         aria-label="文件全景阅读区"
         data-testid="workspaces-stage-pane"
       >
@@ -237,7 +250,7 @@ export default function WorkspaceFileStage({
 
   return (
     <main
-      className={styles.stagePane}
+      className={stageClass}
       aria-label="文件全景阅读区"
       data-testid="workspaces-stage-pane"
     >
@@ -263,7 +276,7 @@ export default function WorkspaceFileStage({
         </div>
 
         <div className={styles.stageToolbar}>
-          {gitDiff && (
+          {!compact && gitDiff && (
             <Segmented
               size="small"
               value={viewKind}
@@ -285,7 +298,7 @@ export default function WorkspaceFileStage({
               onChange={(v) => setPreviewMode(v === "preview")}
             />
           )}
-          {headings.length > 0 && !outlineOpen && (
+          {!compact && headings.length > 0 && !outlineOpen && (
             <Tooltip title="展开文档目录">
               <button
                 type="button"
@@ -329,59 +342,65 @@ export default function WorkspaceFileStage({
               <ArrowDownToLine size={14} />
             </button>
           </Tooltip>
-          <Tooltip title={fullscreen ? "退出全景全屏" : "全景全屏查看"}>
-            <button
-              type="button"
-              className={`${styles.iconBtn} ${
-                fullscreen ? styles.iconBtnActive : ""
-              }`}
-              aria-label={fullscreen ? "退出全屏" : "全屏查看"}
-              onClick={onToggleFullscreen}
-            >
-              {fullscreen ? <Minimize2 size={14} /> : <Maximize2 size={14} />}
-            </button>
-          </Tooltip>
-          <Tooltip title="关闭文件">
-            <button
-              type="button"
-              className={styles.iconBtn}
-              aria-label="关闭文件"
-              onClick={onCloseFile}
-            >
-              <X size={15} />
-            </button>
-          </Tooltip>
+          {onToggleFullscreen && (
+            <Tooltip title={fullscreen ? "退出全景全屏" : "全景全屏查看"}>
+              <button
+                type="button"
+                className={`${styles.iconBtn} ${
+                  fullscreen ? styles.iconBtnActive : ""
+                }`}
+                aria-label={fullscreen ? "退出全屏" : "全屏查看"}
+                onClick={onToggleFullscreen}
+              >
+                {fullscreen ? <Minimize2 size={14} /> : <Maximize2 size={14} />}
+              </button>
+            </Tooltip>
+          )}
+          {!compact && (
+            <Tooltip title="关闭文件">
+              <button
+                type="button"
+                className={styles.iconBtn}
+                aria-label="关闭文件"
+                onClick={onCloseFile}
+              >
+                <X size={15} />
+              </button>
+            </Tooltip>
+          )}
         </div>
       </header>
 
-      <nav className={styles.breadcrumbBar} aria-label="文件路径">
-        <Folder size={13} style={{ flexShrink: 0 }} />
-        <button
-          type="button"
-          className={styles.crumbBtn}
-          onClick={() => onRevealFolder(".")}
-        >
-          {workspace?.name || "根目录"}
-        </button>
-        {folderSegments.map((seg) => (
-          <span
-            key={seg.dirPath}
-            style={{ display: "inline-flex", alignItems: "center", gap: 6 }}
+      {onRevealFolder && (
+        <nav className={styles.breadcrumbBar} aria-label="文件路径">
+          <Folder size={13} style={{ flexShrink: 0 }} />
+          <button
+            type="button"
+            className={styles.crumbBtn}
+            onClick={() => onRevealFolder?.(".")}
           >
-            <span>/</span>
-            <button
-              type="button"
-              className={styles.crumbBtn}
-              onClick={() => onRevealFolder(seg.dirPath)}
+            {workspace?.name || "根目录"}
+          </button>
+          {folderSegments.map((seg) => (
+            <span
+              key={seg.dirPath}
+              style={{ display: "inline-flex", alignItems: "center", gap: 6 }}
             >
-              {seg.label}
-            </button>
-          </span>
-        ))}
-      </nav>
+              <span>/</span>
+              <button
+                type="button"
+                className={styles.crumbBtn}
+                onClick={() => onRevealFolder?.(seg.dirPath)}
+              >
+                {seg.label}
+              </button>
+            </span>
+          ))}
+        </nav>
+      )}
 
       <div className={styles.stageBody}>
-        {headings.length > 0 && outlineOpen && (
+        {!compact && headings.length > 0 && outlineOpen && (
           <aside
             className={styles.outlinePane}
             aria-label="文档目录大纲"
@@ -427,6 +446,19 @@ export default function WorkspaceFileStage({
               <div style={{ padding: 48, textAlign: "center" }}>
                 <Spin tip="正在加载差异…" />
               </div>
+            ) : gitDiffError ? (
+              <Alert
+                type="error"
+                showIcon
+                message={gitDiffError}
+                action={
+                  onRetryDiff && (
+                    <Button size="small" onClick={onRetryDiff}>
+                      重试
+                    </Button>
+                  )
+                }
+              />
             ) : gitDiff?.binary ? (
               <Alert
                 type="info"
@@ -492,9 +524,7 @@ export default function WorkspaceFileStage({
             </article>
           </div>
         ) : (
-          <div
-            className={needsFill ? styles.readerFill : styles.readerScroll}
-          >
+          <div className={needsFill ? styles.readerFill : styles.readerScroll}>
             <FileViewer
               path={activePath}
               fetchUrl={fetchUrl}
