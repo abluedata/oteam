@@ -23,8 +23,7 @@ import { useCurrentUser } from "../../hooks/useCurrentUser";
 import { useServerTimezone } from "../../hooks/useServerTimezone";
 import { formatServerDateTime } from "../../utils/formatMessageTime";
 import { ProfileAvatar } from "../Admin/Users/ProfileAvatar";
-import ExpertAgentAvatar from "../Chat/components/ExpertAgentAvatar";
-import { BotCharacter } from "../OctopBot/BotCharacter";
+import { SharedAgentAvatar } from "../Chat/components/SharedAgentAvatar";
 import {
   chatPanoramaRow,
   filterPanoramaRows,
@@ -65,26 +64,20 @@ function Identity({
   const user = useCurrentUser();
   return (
     <span className={styles.identityContent}>
-      {bot?.avatar || bot?.is_main ? (
-        <BotCharacter
+      {agent || bot ? (
+        <SharedAgentAvatar
           bot={bot}
+          iconUrl={agent?.icon_url}
+          iconName={agent?.icon_name}
+          color={agent?.color}
           size={34}
-          animatedPortrait={false}
-          badges={false}
-          state={
+          motion={
             active === "waiting"
               ? "waiting"
               : active === "running"
               ? "working"
               : "idle"
           }
-        />
-      ) : agent || bot ? (
-        <ExpertAgentAvatar
-          iconUrl={agent?.icon_url ?? bot?.icon_url}
-          iconName={agent?.icon_name ?? bot?.icon_name}
-          color={agent?.color ?? bot?.color}
-          size={34}
         />
       ) : me && (user?.avatar_url || user?.avatar_icon) ? (
         <ProfileAvatar

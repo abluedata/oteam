@@ -2076,18 +2076,17 @@ function ChatPageInner({ isVisible = true, routeParams }: ChatPageProps) {
                   ) : (
                     <QuoteMessageContext.Provider value={null}>
                       <ChatAgentProfileProvider
-                        canOpen={
-                          Boolean(resolvedAgentId) && !sharedExpertViewer
-                        }
+                        canOpen={!!resolvedAgentId && !sharedExpertViewer}
                         onOpen={(agentId) => {
                           setProfileAgentId(
-                            agentId && agentId !== resolvedAgentId
-                              ? agentId
-                              : null,
+                            agentId === resolvedAgentId
+                              ? null
+                              : agentId ?? null,
                           );
                           setAgentProfileOpen(true);
                         }}
                         isTeam={isTeamChat}
+                        appearanceAgentId={resolvedAgentId}
                       >
                         <ChatMessageActionsContext.Provider
                           value={
