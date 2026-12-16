@@ -6,6 +6,7 @@ from dataclasses import dataclass
 from typing import Any
 
 from octop.config import OctopConfig
+from octop.infra.control.browser.policy import BrowserAccess
 from octop.infra.crypto.sealed_repos import (
     SealedBackendRepo,
     SealedProviderRepo,
@@ -96,6 +97,10 @@ class RepoBundle:
     profile_avatar_repo: ProfileAvatarRepo
     control_file_repo: ControlFileRepo
 
+    @property
+    def browser_access(self) -> BrowserAccess:
+        return BrowserAccess(self)
+
     @classmethod
     def from_pool(cls, db: DatabasePool) -> RepoBundle:
         secret_repo = SecretRepo(db)
@@ -147,6 +152,10 @@ class SharedServices:
     paths: PathLayout
     config: OctopConfig
     repos: RepoBundle
+
+    @property
+    def browser_access(self) -> BrowserAccess:
+        return self.repos.browser_access
 
     @property
     def db(self) -> DatabasePool:

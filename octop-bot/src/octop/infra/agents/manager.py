@@ -5040,10 +5040,10 @@ class AgentManager:
         else:
             for plugin in PluginRegistry().list_plugins():
                 effective_plugins[plugin.manifest.id] = False
-        # Plugin authors may register tools with non-ASCII (e.g. Chinese) names,
-        # which strict LLM tool-name APIs reject. Rewrite them to legal names
-        # before binding, keeping the original in the description. Config keys
-        # and the plugin-side closures still use the original names.
+        from octop.infra.control.browser.observation import scoped_tools
+
+        plugin_tools = scoped_tools(plugin_tools, self, row.agent_id, native=True)
+        # Only model-facing names change. Original plugin keys still resolve configuration.
         from octop.infra.agents.plugins.plugin_tool_names import (  # noqa: PLC0415
             extract_original_plugin_label,
             sanitize_plugin_tool_names,
