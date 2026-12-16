@@ -2490,12 +2490,17 @@ def _apply_sqlite_migration(db: DatabasePool, version: int, path: Path) -> None:
     repair = {
         28: _ensure_ai_team_fusion_schema,
         29: _ensure_ai_team_isolation_schema,
+        30: lambda db: _ensure_ai_team_lifecycle_schema(db, historical=True),
         31: _ensure_ai_team_collab_org_schema,
         32: _ensure_bot_group_calls_schema,
         33: _ensure_ai_team_code_sources_schema,
     }.get(version)
-    if repair is not None:
-        repair(db)
+    # The v37 rename has no work on partial legacy databases without these tables.
+    if repair is not None or (
+        version == 37 and not all(_table_exists(db, name) for name in ("agents", "settings"))
+    ):
+        if repair is not None:
+            repair(db)
         with db.connect() as conn:
             conn.execute("UPDATE _schema_version SET version = ?", (version,))
         return
@@ -2509,11 +2514,6 @@ def _apply_sqlite_migration(db: DatabasePool, version: int, path: Path) -> None:
                 ):
                     continue
                 conn.execute(sql)
-        return
-    if version == 30:
-        _ensure_ai_team_lifecycle_schema(db, historical=True)
-        with db.connect() as conn:
-            conn.execute("UPDATE _schema_version SET version = ?", (version,))
         return
     sql = path.read_text(encoding="utf-8")
     with db.connect() as conn:
