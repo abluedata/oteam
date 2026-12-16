@@ -35,7 +35,7 @@ interface Props {
   changedCount: number;
   drawerOpen: boolean;
   onBack: () => void;
-  onReload: () => void;
+  onReload: () => Promise<boolean>;
   onOpenWorkspace: (workspaceId: string) => void;
   onManageWorkspaces: () => void;
   onToggleDrawer: (paneId: string, tab?: CompanionDrawerTab) => void;
@@ -125,6 +125,7 @@ export function SessionPaneContent({
         session={null}
         workspaces={workspaces}
         engines={engines}
+        onRefreshAgents={onReload}
         initialWorkspaceId={pane.newWorkspaceId}
         narrow={narrow}
         paneCount={splitMode ? visiblePaneCount : 1}
@@ -200,6 +201,7 @@ export function SessionPaneContent({
         session={resolved}
         workspaces={workspaces}
         engines={engines}
+        onRefreshAgents={onReload}
         narrow={narrow}
         paneCount={splitMode ? visiblePaneCount : 1}
         showHeader={splitMode}

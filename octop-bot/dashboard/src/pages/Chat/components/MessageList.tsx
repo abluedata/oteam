@@ -93,6 +93,8 @@ const virtuosoComponents: Components<MessageGroup, VirtuosoListContext> = {
 
 interface MessageListProps {
   introduction?: ReactNode;
+  taskResults?: ReactNode;
+  taskResultsRevision?: string;
   messages: ChatMessage[];
   agentId?: string | null;
   composerLookups?: ComposerTagLookups;
@@ -297,6 +299,7 @@ export default function MessageList(props: MessageListProps) {
   const {
     messages,
     introduction,
+    taskResults,
     agentId,
     composerLookups,
     loading,
@@ -580,7 +583,7 @@ export default function MessageList(props: MessageListProps) {
     // this so scrollTop near 0 still counts.
     ...(useVirtual ? { isAtTop: () => atTopRef.current } : {}),
     onOverscrollBottom: requestRefreshMessages,
-    deps: [scrollFollowToken],
+    deps: [scrollFollowToken, props.taskResultsRevision],
     skipNextDepsScrollRef,
   });
 
@@ -890,25 +893,31 @@ export default function MessageList(props: MessageListProps) {
     ],
   );
 
-  const footer = useMemo(
-    () => (
-      <>
-        {showGenerating && (
-          <div className={styles.generatingSlot}>
-            <GeneratingIndicator
-              startedAt={thinkingStartedAt}
-              showElapsed={isAwaitingAssistantReply}
-              membersOnly={generatingMembersOnly}
-              speakerNames={liveSpeakerNames}
-              showAvatar={isAwaitingAssistantReply}
-              agentId={agentId}
-            />
-          </div>
-        )}
-        {refreshFooter}
-      </>
-    ),
+  const virtuosoContext = useMemo<VirtuosoListContext>(
+    () => ({
+      historyHeader,
+      footer:
+        showGenerating || refreshFooter || taskResults ? (
+          <>
+            {showGenerating && (
+              <div className={styles.generatingSlot}>
+                <GeneratingIndicator
+                  startedAt={thinkingStartedAt}
+                  showElapsed={isAwaitingAssistantReply}
+                  membersOnly={generatingMembersOnly}
+                  speakerNames={liveSpeakerNames}
+                  showAvatar={isAwaitingAssistantReply}
+                  agentId={agentId}
+                />
+              </div>
+            )}
+            {refreshFooter}
+            {taskResults}
+          </>
+        ) : null,
+    }),
     [
+      historyHeader,
       showGenerating,
       thinkingStartedAt,
       isAwaitingAssistantReply,
@@ -916,17 +925,8 @@ export default function MessageList(props: MessageListProps) {
       liveSpeakerNames,
       agentId,
       refreshFooter,
+      taskResults,
     ],
-  );
-
-  const hasFooter = showGenerating || Boolean(refreshFooter);
-
-  const virtuosoContext = useMemo<VirtuosoListContext>(
-    () => ({
-      historyHeader,
-      footer: hasFooter ? footer : null,
-    }),
-    [historyHeader, hasFooter, footer],
   );
 
   // History first paint uses a loading spinner with no scroll node. When messages
@@ -939,7 +939,7 @@ export default function MessageList(props: MessageListProps) {
     }
   }, []);
 
-  if (loading && messages.length === 0) {
+  if (loading && messages.length === 0 && !taskResults) {
     return (
       <div className={styles.messageListLoading}>
         <Spin />
@@ -1007,7 +1007,7 @@ export default function MessageList(props: MessageListProps) {
                 {renderMessageGroup(group, groupIndex, groupContext)}
               </div>
             ))}
-            {footer}
+            {virtuosoContext.footer}
             <div ref={endRef} style={{ height: 1 }} aria-hidden="true" />
           </div>
         </div>

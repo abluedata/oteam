@@ -40,7 +40,8 @@ flowchart TD
 | 数据目录布局 | `octop.infra.utils.paths.PathLayout` | `SharedServices.paths` | 所有 `OCTOP_HOME` 子目录统一由 `PathLayout` 派生，禁止手写 `os.environ.get("OCTOP_HOME")` |
 | 数据库持久化与仓库实例 | `RepoBundle` / `SharedServices`（`infra/db/services.py`） | 无模块级 Repo 单例 | `api/` 严禁在运行时直接导入或实例化 `infra/db/repos/*` |
 | 用户角色模板与权限授予规则 | `octop.infra.users.roles` + `octop.infra.users.permissions` | JWT Claims 快照 | 角色模板解析与权限越权校验收敛于 `infra/users/roles.py`，消除跨路由私有导入 |
-| 智能组织任务与协同生命周期 | `bot_groups`（`group_kind='task'`）+ `deliverable_versions` + `bot_group_turns`（DB 租约） | `TaskEventHub`（进程内 SSE 广播）+ `PipelineRunHandle`（取消句柄） | 租约与状态落库为准，内存句柄仅用于实时推送与中断信号 |
+| 普通团队任务 | `bot_groups` + `deliverable_versions` + `bot_group_turns`（DB 租约） | `TaskEventHub`（进程内 SSE 广播）+ `PipelineRunHandle`（取消句柄） | 租约与状态落库为准，内存句柄仅用于实时推送与中断信号 |
+| [小 O 派活与受控任务](./xiao-o-dual-execution.md) | `organization_goals` 保存计划，`RunControl` 维护运行、命令回执与版本 | `organization_message_links` 关联来源，消息卡片和看板展示同一任务 | 只有受控运行时调度执行。禁止从任务卡另启普通会话，禁止用最近活跃会话推断执行状态 |
 | 团队经验与已确认要求 | `team_experiences` + `project_requirements` + `group_requirement_bindings` | `deliverable_versions.experiences_json` / `citations_json`（版本审计快照） | 跨团队访问统一经 `isolation._team_scope` 与 `_assert_group_team_access` 强制隔离 |
 | 前端会话与智能组织视图状态 | URL 路由参数（`:groupId` / `:agentId` / `:threadId`）+ 后端概览/详情响应 | 组件局部 UI 折叠/草稿状态 | 禁止在 `api/` 之外裸调后端 `fetch()` |
 

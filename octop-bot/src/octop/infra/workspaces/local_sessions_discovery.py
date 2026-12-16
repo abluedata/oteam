@@ -22,6 +22,7 @@ from octop.infra.agents.settings.execution_engine_catalog import (
 from octop.infra.db.services import SharedServices
 from octop.infra.errors import ErrorCode, OctopError
 from octop.infra.gateway.ws.ws_hub import WebSocketHub
+from octop.infra.users.groups import RESOURCE_MODEL, GroupAccess
 from octop.infra.users.identity import User
 from octop.infra.workspaces.local_sessions_acp import (
     antigravity_history,
@@ -62,6 +63,10 @@ def _which_cached(binary_name: str, period: int) -> bool:
     return bool(shutil.which(binary_name))
 
 
+def clear_engine_availability_cache() -> None:
+    _which_cached.cache_clear()
+
+
 def require_provider_access(provider: str, user: User) -> None:
     if provider not in PROVIDER_LABELS:
         raise OctopError.localized(ErrorCode.NOT_FOUND)
@@ -78,16 +83,28 @@ def engine_catalog(
             models = [
                 f"{row.name}/{model['id']}"
                 for row in services.provider_repo.list_all()
-                if row.enabled
+                if row.enabled and row.api_key and row.base_url
                 for model in row.get_models()
                 if model.get("id")
                 and is_chat_eligible_model(
                     model, provider_name=row.name, provider_api_key=row.api_key
                 )
             ]
+            if models and not user.is_admin:
+                models = GroupAccess(services.repos).filter_rows(
+                    models,
+                    user_id=user.id,
+                    is_admin=user.is_admin,
+                    resource_type=RESOURCE_MODEL,
+                    key_of=str,
+                    is_owner=lambda _: False,
+                )
             fallback = manager.active_external_runner()
+            # A workspace agent's default cannot be inferred from provider sort order.
+            default_model = ""
             if not models and fallback:
-                models = [external_agent_label(fallback)]
+                default_model = external_agent_label(fallback)
+                models = [default_model]
             result.append(
                 LocalSessionEngineInfo(
                     provider=provider,
@@ -96,7 +113,7 @@ def engine_catalog(
                     can_create=True,
                     can_resume=True,
                     models=models,
-                    default_model=next(iter(models), ""),
+                    default_model=default_model,
                 )
             )
             continue

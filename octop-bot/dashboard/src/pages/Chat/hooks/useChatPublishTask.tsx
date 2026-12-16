@@ -1,15 +1,21 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { useNavigate } from "react-router-dom";
-import { Button } from "antd";
+import { Button, Input, Modal, Typography } from "antd";
 import { Target } from "lucide-react";
 import { message as antMessage } from "@/utils/antdMessage";
 import { aiTeamApi, type AiTeamOverview } from "../../../api/modules/octopBot";
 import {
   organizationMessagesApi,
   type LinkedTaskMessage,
+  type PersonalExecution,
   type TaskMessageSourceKind,
 } from "../../../api/modules/organizationMessages";
+import {
+  PersonalExecutionOptions,
+  defaultExecution,
+  authorizedRunners,
+} from "../components/PersonalExecutionOptions";
 import { useCurrentUser } from "../../../hooks/useCurrentUser";
 import { navAllowed } from "../../../utils/permissions";
 import {
@@ -18,6 +24,10 @@ import {
 } from "../../OctopBot/aiTeamUtils";
 import { NewTaskModal } from "../../OctopBot/modals/NewTaskModal";
 import type { ToastFn } from "../../OctopBot/modals/modalHelpers";
+import {
+  coordinationInstruction,
+  useChatCoordination,
+} from "./useChatCoordination";
 import {
   PublishedTaskDetailDrawer,
   PublishedTaskMessagesBar,
@@ -33,6 +43,7 @@ interface UseChatPublishTaskParams {
   sourceKind: TaskMessageSourceKind;
   sourceId: string | null;
   activeAgentId?: string | null;
+  personalAssistantId?: string | null;
   createSession?: () => { resolvedId: Promise<string> };
   onClearComposer?: () => void;
 }
@@ -61,6 +72,7 @@ export function useChatPublishTask({
   sourceKind,
   sourceId,
   activeAgentId,
+  personalAssistantId,
   createSession,
   onClearComposer,
 }: UseChatPublishTaskParams) {
@@ -68,10 +80,26 @@ export function useChatPublishTask({
   const user = useCurrentUser();
   const navigate = useNavigate();
   const canPublish = enabled && Boolean(user && navAllowed(user, "octop-bot"));
+  const isCoordinationChat =
+    canPublish &&
+    sourceKind === "chat_thread" &&
+    Boolean(personalAssistantId) &&
+    activeAgentId === personalAssistantId;
 
   const [items, setItems] = useState<LinkedTaskMessage[]>([]);
   const [loading, setLoading] = useState(false);
   const [modalOpen, setModalOpen] = useState(false);
+  const [personalDraft, setPersonalDraft] = useState<string | null>(null);
+  const [execution, setExecution] =
+    useState<PersonalExecution>(defaultExecution);
+  const [authorized, setAuthorized] = useState(false);
+  const canSubmit =
+    Boolean(personalDraft?.trim()) &&
+    (!authorizedRunners(execution).length || authorized);
+  const [submitting, setSubmitting] = useState(false);
+  useEffect(() => {
+    setPersonalDraft(null);
+  }, [sourceId, activeAgentId, sourceKind]);
   const [draft, setDraft] = useState<{
     goal: string;
     options?: ChatTaskPublishOptions;
@@ -107,6 +135,12 @@ export function useChatPublishTask({
       linked,
     ]);
   }, []);
+
+  const { tryCoordinate, submit } = useChatCoordination({
+    enabled: isCoordinationChat,
+    sourceId,
+    onAccepted: rememberLinkedTask,
+  });
 
   const refreshLinks = useCallback(async () => {
     const request = ++requestVersion.current;
@@ -145,12 +179,33 @@ export function useChatPublishTask({
     return () => document.removeEventListener("visibilitychange", onVisible);
   }, [canPublish, sourceId, refreshLinks]);
 
-  const hasActiveTasks = items.some(
-    (item) =>
-      !item.revoked &&
-      ["claimed", "accepted", "running", "waiting", "paused"].includes(
-        item.status,
+  // A failed/slow refresh must never leave another thread’s cards visible.
+  const visibleItems = useMemo(
+    () =>
+      items.filter(
+        (item) =>
+          item.source_kind === sourceKind && item.source_id === sourceId,
       ),
+    [items, sourceKind, sourceId],
+  );
+  const taskResultsRevision = useMemo(
+    () =>
+      JSON.stringify(
+        visibleItems.map(({ group_id, status, revoked, result_excerpt }) => [
+          group_id,
+          status,
+          revoked,
+          result_excerpt,
+        ]),
+      ),
+    [visibleItems],
+  );
+  const hasActiveTasks = visibleItems.some(
+    (item) =>
+      item.status === "stopping" ||
+      item.status === "stop_unconfirmed" ||
+      (!item.revoked &&
+        ["accepted", "running", "waiting", "paused"].includes(item.status)),
   );
 
   useEffect(() => {
@@ -186,10 +241,18 @@ export function useChatPublishTask({
   const openFromComposer = useCallback(
     (draftText = "", options?: ChatTaskPublishOptions) => {
       if (!canPublish) return;
+      if (isCoordinationChat && !options) {
+        setExecution(defaultExecution);
+        setAuthorized(false);
+        setPersonalDraft(
+          coordinationInstruction(draftText) ?? draftText.trim(),
+        );
+        return;
+      }
       setDraft({ goal: draftText.trim(), options });
       setModalOpen(true);
     },
-    [canPublish],
+    [canPublish, isCoordinationChat],
   );
 
   const finishPublish = useCallback(() => {
@@ -197,21 +260,41 @@ export function useChatPublishTask({
     draft.options?.onCreated?.();
   }, [draft.options, onClearComposer]);
 
+  const resolveSource = useCallback(async () => {
+    if (
+      sourceId ||
+      sourceKind !== "chat_thread" ||
+      !createSession ||
+      !activeAgentId
+    )
+      return sourceId;
+    const id = await createSession().resolvedId;
+    if (id)
+      navigate(
+        `/chat/${encodeURIComponent(activeAgentId)}/${encodeURIComponent(id)}`,
+        { replace: true },
+      );
+    return id;
+  }, [sourceId, sourceKind, createSession, activeAgentId, navigate]);
+
+  const publishPersonal = async () => {
+    if (!canSubmit || !personalDraft || submitting) return;
+    setSubmitting(true);
+    try {
+      const target = await resolveSource();
+      if (await submit(target, personalDraft.trim(), false, execution)) {
+        setPersonalDraft(null);
+        if (source.current.id === target || !source.current.id)
+          onClearComposer?.();
+      }
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
   const handleControlledCreated = useCallback(
     async ({ target_id }: { target_id: string; goal: string }) => {
-      let targetSourceId = sourceId;
-      if (!targetSourceId && sourceKind === "chat_thread" && createSession) {
-        const createdId = await createSession().resolvedId;
-        if (createdId && activeAgentId) {
-          targetSourceId = createdId;
-          navigate(
-            `/chat/${encodeURIComponent(activeAgentId)}/${encodeURIComponent(
-              createdId,
-            )}`,
-            { replace: true },
-          );
-        }
-      }
+      const targetSourceId = await resolveSource();
       if (targetSourceId) {
         try {
           const linked = await organizationMessagesApi.link({
@@ -220,10 +303,7 @@ export function useChatPublishTask({
             source_id: targetSourceId,
             agent_id: activeAgentId ?? null,
           });
-          setItems((prev) => [
-            ...prev.filter((item) => item.group_id !== linked.group_id),
-            linked,
-          ]);
+          rememberLinkedTask(linked);
         } catch {
           // Goal still exists on Board even if conversation link fails
         }
@@ -236,29 +316,22 @@ export function useChatPublishTask({
     },
     [
       activeAgentId,
-      createSession,
-      navigate,
+      resolveSource,
+      rememberLinkedTask,
       finishPublish,
-      sourceId,
       sourceKind,
       t,
       toast,
     ],
   );
 
-  const handleTaskUpdated = useCallback((updated: LinkedTaskMessage) => {
-    setItems((prev) =>
-      prev.map((item) => (item.group_id === updated.group_id ? updated : item)),
-    );
-  }, []);
-
-  const cards = canPublish ? (
+  const hasLinkedTasks = canPublish && visibleItems.length > 0;
+  const cards = hasLinkedTasks ? (
     <PublishedTaskMessagesBar
-      items={items}
+      items={visibleItems}
       loading={loading}
       onRefresh={() => void refreshLinks()}
       onOpenDetail={setDetailGroupId}
-      onTaskUpdated={handleTaskUpdated}
     />
   ) : null;
 
@@ -282,6 +355,68 @@ export function useChatPublishTask({
 
   const overlays = canPublish ? (
     <>
+      <Modal
+        title={t("chat.publishTask.space", "小 O 任务空间")}
+        open={isCoordinationChat && personalDraft !== null}
+        onCancel={() => setPersonalDraft(null)}
+        closable={!submitting}
+        maskClosable={!submitting}
+        keyboard={!submitting}
+        destroyOnHidden
+        footer={[
+          <Button
+            key="project"
+            disabled={submitting}
+            onClick={() => {
+              setDraft({ goal: personalDraft?.trim() ?? "" });
+              setPersonalDraft(null);
+              setModalOpen(true);
+            }}
+          >
+            {t("chat.publishTask.asProject", "发布项目任务")}
+          </Button>,
+          <Button
+            key="publish"
+            type="primary"
+            loading={submitting}
+            disabled={!canSubmit}
+            onClick={() => void publishPersonal()}
+          >
+            {t("chat.publishTask.confirmPublish", "确认发布")}
+          </Button>,
+        ]}
+      >
+        <Typography.Paragraph type="secondary">
+          {t(
+            "chat.publishTask.personalHint",
+            "仅使用下方文字。执行中可补充要求，完成后直接在这里和看板显示结果。",
+          )}
+        </Typography.Paragraph>
+        <Input.TextArea
+          value={personalDraft ?? ""}
+          autoFocus
+          allowClear
+          disabled={submitting}
+          placeholder={t("chat.publishTask.taskPrompt", "希望小 O 完成什么？")}
+          onChange={(event) => {
+            setAuthorized(false);
+            setPersonalDraft(event.target.value);
+          }}
+          rows={5}
+          maxLength={4000}
+          showCount
+        />
+        <PersonalExecutionOptions
+          value={execution}
+          disabled={submitting}
+          authorized={authorized}
+          onAuthorize={setAuthorized}
+          onChange={(next) => {
+            setAuthorized(false);
+            setExecution(next);
+          }}
+        />
+      </Modal>
       <NewTaskModal
         open={modalOpen}
         onClose={() => setModalOpen(false)}
@@ -316,11 +451,16 @@ export function useChatPublishTask({
 
   return {
     canPublish,
-    rememberLinkedTask,
-    modalOpen,
+    tryCoordinate,
+    modalOpen: modalOpen || personalDraft !== null,
     openFromComposer: canPublish ? openFromComposer : undefined,
     headerButton,
-    cards,
+    cards: isCoordinationChat ? null : cards,
+    hasInlineTasks: isCoordinationChat && hasLinkedTasks,
+    inlineResults: isCoordinationChat
+      ? { taskResults: cards, taskResultsRevision }
+      : {},
+    taskResultsRevision,
     overlays,
   };
 }

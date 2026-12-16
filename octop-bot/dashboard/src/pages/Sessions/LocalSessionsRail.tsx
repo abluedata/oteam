@@ -1,11 +1,13 @@
 import { useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { Button, Empty, Spin, Tooltip } from "antd";
+import { Button, Dropdown, Empty, Spin, Tooltip } from "antd";
 import {
   ChevronsDownUp,
   ChevronsUpDown,
   Columns2,
+  GitFork,
   ListFilter,
+  MoreHorizontal,
   Maximize2,
   Plus,
   RefreshCw,
@@ -25,6 +27,7 @@ import {
 import { SessionRailActivitySections } from "./SessionRailActivitySections";
 import type { SessionViewMode } from "./useSessionPanes";
 import styles from "./SessionsRail.module.less";
+import { SessionAgentSettings } from "./SessionAgentSettings";
 
 interface Props {
   overview: LocalSessionsOverview | null;
@@ -38,10 +41,11 @@ interface Props {
   paneCount: number;
   onQueryChange: (next: string) => void;
   onStatusFilterChange: (next: "all" | "running") => void;
+  onOpenPanorama?: () => void;
   onOpenQuickSwitcher?: () => void;
   onOpenInitModal?: () => void;
   onToggleViewMode: () => void;
-  onRefresh: () => void;
+  onRefresh: () => Promise<boolean>;
   onSelectSession: (
     session: LocalSessionSummary,
     options?: { split?: boolean },
@@ -77,6 +81,7 @@ export function LocalSessionsRail({
   paneCount,
   onQueryChange,
   onStatusFilterChange,
+  onOpenPanorama,
   onOpenQuickSwitcher,
   onOpenInitModal,
   onToggleViewMode,
@@ -85,6 +90,7 @@ export function LocalSessionsRail({
   onCreateSession,
 }: Props) {
   const { t } = useTranslation();
+  const [agentSettings, setAgentSettings] = useState(false);
   const [collapsedWorkspaces, setCollapsedWorkspaces] = useState<
     Record<string, boolean>
   >({});
@@ -221,6 +227,13 @@ export function LocalSessionsRail({
 
   return (
     <>
+      {agentSettings && (
+        <SessionAgentSettings
+          engines={overview?.engines ?? []}
+          onClose={() => setAgentSettings(false)}
+          onRefresh={onRefresh}
+        />
+      )}
       <div className={styles.railHeader}>
         <div className={styles.railTitleBlock}>
           <span className={styles.railTitle}>{t("nav.sessions", "会话")}</span>
@@ -230,40 +243,18 @@ export function LocalSessionsRail({
           </span>
         </div>
         <div className={styles.railHeaderActions}>
-          <Tooltip
-            title={
-              statusFilter === "running"
-                ? t("workspaceSessions.showAllSessions", "显示全部会话")
-                : t("workspaceSessions.filterRunningOnly", {
-                    count: runningCount,
-                    defaultValue: `仅显示运行中的会话 (${runningCount})`,
-                  })
-            }
-          >
-            <button
-              type="button"
-              className={`${styles.iconBtn} ${
-                statusFilter === "running" ? styles.iconBtnActive : ""
-              }`}
-              data-testid="sessions-filter-running-btn"
-              aria-label={
-                statusFilter === "running"
-                  ? t("workspaceSessions.showAllSessions", "显示全部会话")
-                  : t("workspaceSessions.filterRunningOnly", {
-                      count: runningCount,
-                      defaultValue: `仅显示运行中的会话 (${runningCount})`,
-                    })
-              }
-              aria-pressed={statusFilter === "running"}
-              onClick={() =>
-                onStatusFilterChange(
-                  statusFilter === "running" ? "all" : "running",
-                )
-              }
-            >
-              <ListFilter size={14} />
-            </button>
-          </Tooltip>
+          {onOpenPanorama && (
+            <Tooltip title={t("workspaceSessions.panorama", "会话全景")}>
+              <button
+                type="button"
+                className={styles.iconBtn}
+                aria-label={t("workspaceSessions.panorama", "会话全景")}
+                onClick={onOpenPanorama}
+              >
+                <GitFork size={15} />
+              </button>
+            </Tooltip>
+          )}
           <Tooltip title={t("workspaceSessions.newSession", "新建会话")}>
             <button
               type="button"
@@ -275,44 +266,75 @@ export function LocalSessionsRail({
               <Plus size={15} />
             </button>
           </Tooltip>
-          {onOpenInitModal && (
-            <Tooltip
-              title={t(
-                "workspaceSessions.initConfigure",
-                "选择工作区 / 初始化设置",
-              )}
-            >
-              <button
-                type="button"
-                className={styles.iconBtn}
-                data-testid="sessions-init-btn"
-                aria-label={t(
-                  "workspaceSessions.initConfigure",
-                  "选择工作区 / 初始化设置",
-                )}
-                onClick={onOpenInitModal}
-              >
-                <SlidersHorizontal size={14} />
-              </button>
-            </Tooltip>
-          )}
-          <Tooltip title={splitTooltip}>
+          <Dropdown
+            trigger={["click"]}
+            menu={{
+              items: [
+                {
+                  key: "running",
+                  icon: <ListFilter size={14} />,
+                  label: (
+                    <span data-testid="sessions-filter-running-btn">
+                      {statusFilter === "running"
+                        ? t("workspaceSessions.showAllSessions", "显示全部会话")
+                        : t("workspaceSessions.filterRunningOnly", {
+                            count: runningCount,
+                            defaultValue: `仅显示运行中的会话 (${runningCount})`,
+                          })}
+                    </span>
+                  ),
+                  onClick: () =>
+                    onStatusFilterChange(
+                      statusFilter === "running" ? "all" : "running",
+                    ),
+                },
+                {
+                  key: "agents",
+                  icon: <SlidersHorizontal size={14} />,
+                  label: t("workspaceSessions.agentSettings"),
+                  onClick: () => setAgentSettings(true),
+                  disabled: !overview?.engines.length,
+                },
+                ...(onOpenInitModal
+                  ? [
+                      {
+                        key: "configure",
+                        icon: <SlidersHorizontal size={14} />,
+                        label: t(
+                          "workspaceSessions.initConfigure",
+                          "选择工作区 / 初始化设置",
+                        ),
+                        onClick: onOpenInitModal,
+                      },
+                    ]
+                  : []),
+                {
+                  key: "layout",
+                  icon:
+                    viewMode === "split" ? (
+                      <Maximize2 size={13} />
+                    ) : (
+                      <Columns2 size={14} />
+                    ),
+                  label: splitTooltip,
+                  onClick: onToggleViewMode,
+                },
+              ],
+            }}
+          >
             <button
               type="button"
               className={`${styles.iconBtn} ${
-                viewMode === "split" ? styles.iconBtnActive : ""
+                statusFilter === "running" ? styles.iconBtnActive : ""
               }`}
-              data-testid="rail-toggle-split-btn"
-              aria-label={splitTooltip}
-              onClick={onToggleViewMode}
+              data-testid="sessions-rail-more"
+              aria-label={t("common.more", "更多")}
+              aria-haspopup="menu"
+              title={t("common.more", "更多")}
             >
-              {viewMode === "split" ? (
-                <Maximize2 size={13} />
-              ) : (
-                <Columns2 size={14} />
-              )}
+              <MoreHorizontal size={16} />
             </button>
-          </Tooltip>
+          </Dropdown>
         </div>
       </div>
 

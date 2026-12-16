@@ -43,6 +43,7 @@ import {
   type GroupMessage,
   type WorkspaceBot,
 } from "../../api/modules/octopBot";
+import { ComposerTypingEffect } from "../../components/ComposerTypingEffect";
 import LazyMarkdown from "../../components/Markdown/LazyMarkdown";
 import { useServerTimezone } from "../../hooks/useServerTimezone";
 import { apiErrorMessage } from "../../utils/apiError";
@@ -1194,7 +1195,7 @@ function GroupRoomView({
           className={[
             standalone
               ? [directory.compose, conversation.composerShell].join(" ")
-              : styles.compose,
+              : [styles.compose, groupStyles.composer].join(" "),
             dragOver ? groupStyles.dropActive : "",
           ].join(" ")}
           onDragEnter={handleFileDrag}
@@ -1254,11 +1255,7 @@ function GroupRoomView({
             </Dropdown>
           )}
           {attachments.length > 0 && (
-            <div
-              className={[styles.attachments, groupStyles.attachments].join(
-                " ",
-              )}
-            >
+            <div className={`${styles.attachments} ${groupStyles.attachments}`}>
               {attachments.map((path) => (
                 <Tag
                   key={path}
@@ -1384,6 +1381,7 @@ function GroupRoomView({
               }
             }}
           />
+          {!standalone && <ComposerTypingEffect />}
           {!standalone && (
             <Button
               type="text"

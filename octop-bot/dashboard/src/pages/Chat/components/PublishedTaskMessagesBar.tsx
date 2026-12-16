@@ -1,3 +1,4 @@
+import { PersonalExecutionProgress } from "./PersonalExecutionProgress";
 import { useState } from "react";
 import { useTranslation } from "react-i18next";
 import { useNavigate } from "react-router-dom";
@@ -26,25 +27,16 @@ import type {
   LinkedTaskMessage,
   LinkedTaskPending,
 } from "../../../api/modules/organizationMessages";
-import { desktopApi, devicesApi } from "../../../api/modules/remote/desktop";
+import { desktopApi } from "../../../api/modules/remote/desktop";
 import { newId } from "../../../api/modules/remote/types";
 import { decisionActions } from "../../Remote/decisionAccess";
 import { ControlledGoalDetail } from "../../OctopBot/workspace/ControlledGoalDetail";
 import { useIsMobile } from "../../../hooks/useIsMobile";
 import { apiErrorMessage } from "../../../utils/apiError";
-import { TaskSessionAgentPills } from "./TaskSessionAgentPills";
+import { TaskGuidanceInput } from "./TaskGuidanceInput";
 import styles from "../index.module.less";
 
-const ACTIVE_TASK_STATUSES = new Set([
-  "claimed",
-  "accepted",
-  "running",
-  "waiting",
-  "paused",
-]);
-
-function statusColor(status: string, revoked: boolean): string {
-  if (revoked) return "default";
+function statusColor(status: string): string {
   if (status === "waiting") return "warning";
   if (status === "running" || status === "accepted") return "processing";
   if (status === "completed") return "success";
@@ -98,27 +90,18 @@ export function PublishTaskShortcutBtn({
   );
 }
 
-async function resolveTargetRunId(item: LinkedTaskMessage): Promise<string> {
-  if (item.run_id) return item.run_id;
-  const { items } = await devicesApi.targets();
-  const hit = items.find(
-    (row) => row.target_type === "team_task" && row.target_id === item.group_id,
-  );
-  return hit?.run_id ?? "";
-}
-
 export function PublishedTaskMessagesBar({
   items,
   loading,
   onRefresh,
   onOpenDetail,
-  onTaskUpdated,
+  personalSpace = false,
 }: {
   items: LinkedTaskMessage[];
   loading: boolean;
   onRefresh: () => void;
   onOpenDetail: (groupId: string) => void;
-  onTaskUpdated?: (updated: LinkedTaskMessage) => void;
+  personalSpace?: boolean;
 }) {
   const { t } = useTranslation();
   const navigate = useNavigate();
@@ -134,11 +117,10 @@ export function PublishedTaskMessagesBar({
     const key = `${item.group_id}:${kind}:${ticket?.pending_id ?? ""}`;
     setBusyKey(key);
     try {
-      const runId = await resolveTargetRunId(item);
       await desktopApi.command({
         target_type: "team_task",
         target_id: item.group_id,
-        run_id: runId || undefined,
+        run_id: item.run_id,
         command_id: newId(),
         kind,
         generation: item.generation,
@@ -208,12 +190,19 @@ export function PublishedTaskMessagesBar({
         </div>
 
         {items.map((item) => {
-          const canStop =
-            !item.revoked && ACTIVE_TASK_STATUSES.has(item.status);
-          const hasMyPending =
-            !item.revoked && item.pending.some((p) => p.can_act);
-          const hasOtherPending =
-            !item.revoked && !hasMyPending && item.pending.length > 0;
+          const actionable = Boolean(item.run_id) && !item.revoked;
+          const pending =
+            actionable && item.status === "waiting"
+              ? item.pending.filter(
+                  (ticket) => !item.personal_chat || ticket.kind !== "delivery",
+                )
+              : [];
+          const groupId = encodeURIComponent(item.group_id);
+          const boardPath = item.personal_chat
+            ? `/octop-bot?space=xiao-o&task=${groupId}`
+            : `/team-tasks/${groupId}`;
+          const hasMyPending = pending.some((p) => p.can_act);
+          const hasOtherPending = !hasMyPending && pending.length > 0;
           return (
             <Card
               key={item.link_id}
@@ -233,14 +222,12 @@ export function PublishedTaskMessagesBar({
                 >
                   <Space size={6} wrap>
                     <Typography.Text strong>{item.title}</Typography.Text>
-                    <Tag color={statusColor(item.status, item.revoked)}>
-                      {item.revoked
-                        ? t("controlledGoal.revoked", "任务授权已撤销")
-                        : t(
-                            `remote.status.${item.status}`,
-                            t("chat.publishTask.statusUnknown", "状态待更新"),
-                          )}
+                    <Tag color={statusColor(item.status)}>
+                      {t(`remote.status.${item.status}`)}
                     </Tag>
+                    {item.revoked && (
+                      <Tag>{t("controlledGoal.revoked", "任务授权已撤销")}</Tag>
+                    )}
                     {hasMyPending && (
                       <Tag color="gold">
                         {t("chat.publishTask.waitingForYou", "待你审批")}
@@ -251,12 +238,23 @@ export function PublishedTaskMessagesBar({
                         {t("chat.publishTask.waitingApproval", "待审批")}
                       </Tag>
                     )}
-                    {item.project_id && item.project_id !== "default" && (
-                      <Tag>{item.project_id}</Tag>
-                    )}
+                    {item.personal_chat
+                      ? !personalSpace && (
+                          <Tag>
+                            {t("chat.publishTask.personal", "小 O 任务")}
+                          </Tag>
+                        )
+                      : item.project_id &&
+                        item.project_id !== "default" && (
+                          <Tag>{item.project_id}</Tag>
+                        )}
                   </Space>
+                  {item.personal_chat && !item.revoked && (
+                    <PersonalExecutionProgress item={item} />
+                  )}
                   {item.result_excerpt && !item.revoked && (
                     <div
+                      style={{ width: "100%", overflowWrap: "anywhere" }}
                       aria-label={t("chat.publishTask.resultLabel", "交付结果")}
                     >
                       <Typography.Paragraph
@@ -264,22 +262,24 @@ export function PublishedTaskMessagesBar({
                       >
                         {item.result_excerpt}
                       </Typography.Paragraph>
-                      <Typography.Text type="secondary">
-                        {item.status === "completed"
-                          ? t(
-                              "chat.publishTask.resultDelivered",
-                              "执行概要：已生成文本交付并完成验收。",
-                            )
-                          : t(
-                              "chat.publishTask.resultToReview",
-                              "执行概要：已生成文本交付，待验收。",
-                            )}
-                      </Typography.Text>
+                      {!item.personal_chat && (
+                        <Typography.Text type="secondary">
+                          {item.status === "completed"
+                            ? t(
+                                "chat.publishTask.resultDelivered",
+                                "执行概要：已生成文本交付并完成验收。",
+                              )
+                            : t(
+                                "chat.publishTask.resultToReview",
+                                "执行概要：已生成文本交付，待验收。",
+                              )}
+                        </Typography.Text>
+                      )}
                     </div>
                   )}
 
                   <Space size={4} wrap>
-                    {canStop && (
+                    {actionable && item.can_stop && (
                       <Popconfirm
                         title={t("chat.publishTask.stopConfirmTitle", {
                           title: item.title,
@@ -309,28 +309,55 @@ export function PublishedTaskMessagesBar({
                     >
                       {t("chat.publishTask.openDetail", "查看详情")}
                     </Button>
-                    <Button
-                      type="link"
-                      size="small"
-                      icon={<ArrowUpRight size={13} />}
-                      onClick={() =>
-                        navigate(
-                          `/team-tasks/${encodeURIComponent(item.group_id)}`,
-                        )
-                      }
-                    >
-                      {t("chat.publishTask.openBoard", "去看板")}
-                    </Button>
+                    {personalSpace ? (
+                      item.agent_id && (
+                        <Button
+                          type="link"
+                          size="small"
+                          onClick={() =>
+                            navigate(
+                              `/chat/${encodeURIComponent(
+                                item.agent_id ?? "",
+                              )}/${encodeURIComponent(item.source_id)}`,
+                            )
+                          }
+                        >
+                          {t("chat.publishTask.origin", "回原对话")}
+                        </Button>
+                      )
+                    ) : (
+                      <Button
+                        type="link"
+                        size="small"
+                        icon={<ArrowUpRight size={13} />}
+                        onClick={() => navigate(boardPath)}
+                      >
+                        {t("chat.publishTask.openBoard", "去看板")}
+                      </Button>
+                    )}
                   </Space>
                 </div>
 
-                <TaskSessionAgentPills
-                  item={item}
-                  canDispatch={canStop}
-                  onTaskUpdated={onTaskUpdated}
-                />
-
-                {item.pending.map((ticket) => {
+                {item.personal_chat && item.guidance && !item.revoked && (
+                  <Typography.Text
+                    type="secondary"
+                    style={{ overflowWrap: "anywhere" }}
+                  >
+                    {t("chat.publishTask.latestGuide", "最新引导")} ·{" "}
+                    {item.guidance}
+                  </Typography.Text>
+                )}
+                {actionable &&
+                  item.personal_chat &&
+                  item.can_guide &&
+                  ["accepted", "running"].includes(item.status) && (
+                    <TaskGuidanceInput
+                      key={`${item.run_id}:${item.generation}`}
+                      item={item}
+                      onRefresh={onRefresh}
+                    />
+                  )}
+                {pending.map((ticket) => {
                   const approveAction = decisionActions[ticket.kind];
                   const actionLabel = approveAction
                     ? t(
@@ -363,7 +390,7 @@ export function PublishedTaskMessagesBar({
                         </Tag>
                         {ticket.summary}
                       </Typography.Text>
-                      {ticket.can_act && !item.revoked && approveAction && (
+                      {ticket.can_act && approveAction && (
                         <Space size={6} wrap>
                           <Popconfirm
                             title={t("chat.publishTask.approveConfirmTitle", {

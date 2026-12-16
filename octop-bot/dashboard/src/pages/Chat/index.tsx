@@ -146,7 +146,6 @@ import GroupRoom from "../OctopBot/GroupRoom";
 import { GroupForm } from "../OctopBot/GroupForms";
 import { GroupCharacter } from "../OctopBot/BotCharacter";
 import { useChatFreeGroups } from "./hooks/useChatFreeGroups";
-import { useChatCoordination } from "./hooks/useChatCoordination";
 import { useChatTeamBridge } from "./hooks/useChatTeamBridge";
 import {
   appendCreateTaskQuickCard,
@@ -748,6 +747,7 @@ function ChatPageInner({ isVisible = true, routeParams }: ChatPageProps) {
 
   const publishTask = useChatPublishTask({
     enabled: !embedded,
+    personalAssistantId: freeGroups.chiefId,
     sourceKind: inFreeGroup ? "bot_group" : "chat_thread",
     sourceId: inFreeGroup ? activeGroup?.group_id ?? null : activeThreadId,
     activeAgentId: resolvedAgentId,
@@ -766,15 +766,7 @@ function ChatPageInner({ isVisible = true, routeParams }: ChatPageProps) {
     taskModalOpen: publishTask.modalOpen,
   });
 
-  const tryCoordinate = useChatCoordination({
-    enabled:
-      publishTask.canPublish &&
-      !inFreeGroup &&
-      Boolean(freeGroups.chiefId) &&
-      resolvedAgentId === freeGroups.chiefId,
-    sourceId: activeThreadId,
-    onAccepted: publishTask.rememberLinkedTask,
-  });
+  const { hasInlineTasks, tryCoordinate } = publishTask;
 
   // Full projection — used by surfaces that render an *existing* agent chip
   // (the preview bar above the composer and historical message chips). They
@@ -1498,7 +1490,7 @@ function ChatPageInner({ isVisible = true, routeParams }: ChatPageProps) {
       !historyError &&
       (historyLoading || !historyHydrated),
   );
-  const showWelcome = !hasMessages && !awaitingThreadHistory;
+  const showWelcome = !hasMessages && !hasInlineTasks && !awaitingThreadHistory;
 
   useEffect(() => {
     if (showWelcome || !agentChatReady || noAgents) {
@@ -2060,7 +2052,7 @@ function ChatPageInner({ isVisible = true, routeParams }: ChatPageProps) {
                   className={styles.chatContent}
                 >
                   {(!agentChatReady || noAgents) &&
-                  !(activeThreadId && hasMessages) ? (
+                  !(activeThreadId && (hasMessages || hasInlineTasks)) ? (
                     <AgentNotReadyScreen
                       agent={activeAgent}
                       noAgents={noAgents}
@@ -2111,6 +2103,7 @@ function ChatPageInner({ isVisible = true, routeParams }: ChatPageProps) {
                             messages={messages}
                             agentId={resolvedAgentId}
                             composerLookups={composerLookups}
+                            {...publishTask.inlineResults}
                             loading={awaitingThreadHistory}
                             historyHasMore={historyHasMore}
                             historyLoadingMore={historyLoadingMore}
@@ -2458,10 +2451,8 @@ function ChatPageInner({ isVisible = true, routeParams }: ChatPageProps) {
                     activeExternalEngine
                       ? {
                           name: activeExternalEngine.label,
-                          title: `${t(
-                            "models.externalAgents.title",
-                            "外部智能体",
-                          )} · ${activeExternalEngine.label}`,
+                          model: activeExternalEngine.engine.model,
+                          effort: activeExternalEngine.engine.thought_level,
                           onOpen: () =>
                             navigate("/admin/models?presetTab=local"),
                         }

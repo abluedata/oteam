@@ -7,14 +7,11 @@ import type {
   LocalSessionMessage,
   LocalSessionProvider,
 } from "../../api/modules/localSessions";
+import { ModelIcon } from "../../components/ModelIcon";
 import LazyMarkdown from "../../components/Markdown/LazyMarkdown";
 import { useServerTimezone } from "../../hooks/useServerTimezone";
 import { formatMessageTime } from "../../utils/formatMessageTime";
-import {
-  cleanModelName,
-  providerDisplayLabel,
-  ProviderIcon,
-} from "./SessionProviderBadge";
+import { cleanModelName, providerDisplayLabel } from "./SessionProviderBadge";
 import {
   SESSION_SCROLL_EVENT,
   type SessionScrollDetail,
@@ -127,9 +124,24 @@ function TurnIdentityRow({
         fontSize: 12.5,
       }}
     >
-      <ProviderIcon provider={provider} size={13} />
-      <span style={{ fontWeight: 500, color: "var(--fn-text-primary)" }}>
-        {hasDistinctModel ? `${label} · ${cleanModel}` : label}
+      <ModelIcon model={provider} size={15} />
+      <span
+        style={{
+          display: "inline-flex",
+          alignItems: "center",
+          gap: 4,
+          fontWeight: 500,
+          color: "var(--fn-text-primary)",
+        }}
+      >
+        {label}
+        {hasDistinctModel && (
+          <>
+            {" · "}
+            <ModelIcon model={cleanModel} beside={provider} size={14} />
+            {cleanModel}
+          </>
+        )}
       </span>
       {cleanEffort && (
         <>
@@ -310,9 +322,7 @@ export function ExternalSessionMessages({
               flexDirection: "column",
               alignItems: isUser && !terminalMode ? "flex-end" : "flex-start",
               gap: 4,
-              fontFamily: terminalMode
-                ? "var(--fn-font-mono, ui-monospace, SFMono-Regular, Menlo, monospace)"
-                : undefined,
+              ...(terminalMode ? { fontFamily: "var(--fn-font-mono)" } : {}),
             }}
           >
             {msg.messageIds.slice(1).map((id) => (

@@ -257,16 +257,6 @@ def _is_private_agent_config(config_json: Any) -> bool:
         return False
 
 
-def _load_preset_role_overrides(
-    db: DatabasePool,
-    caller_user_id: int,
-    *,
-    team_id: str | None = None,
-) -> dict[str, dict[str, str]]:
-    resolved_team = _resolve_active_team_id(db, caller_user_id, team_id=team_id)
-    return load_preset_role_overrides(db, team_id=resolved_team, owner_user_id=caller_user_id)
-
-
 def update_preset_role(
     db: DatabasePool,
     *,
@@ -301,13 +291,13 @@ def list_available_roles(
 ) -> list[dict[str, Any]]:
     """Return all enabled custom AI roles eligible for task orchestration."""
     team_users = sorted(same_team_user_ids(db, caller_user_id, team_id=team_id))
-    preset_overrides = _load_preset_role_overrides(db, caller_user_id, team_id=team_id)
     scope_team = (
         (team_id or "").strip() or None
         if exact_scope_owner_id is not None
         else _resolve_active_team_id(db, caller_user_id, team_id=team_id)
     )
     scope_owner = exact_scope_owner_id if exact_scope_owner_id is not None else caller_user_id
+    preset_overrides = load_preset_role_overrides(db, team_id=scope_team, owner_user_id=scope_owner)
     role_engines = load_scope_role_engines(db, team_id=scope_team, owner_user_id=scope_owner)
     with db.connect() as conn:
         if team_id:
@@ -513,9 +503,16 @@ def _resolve_pipeline_roles(
     member_agent_ids: list[str] | None,
     *,
     team_id: str | None = None,
+    personal_scope: bool = False,
 ) -> list[dict[str, Any]]:
     available = {
-        r["agent_id"]: r for r in list_available_roles(db, caller_user_id, team_id=team_id)
+        r["agent_id"]: r
+        for r in list_available_roles(
+            db,
+            caller_user_id,
+            team_id=team_id,
+            exact_scope_owner_id=caller_user_id if personal_scope else None,
+        )
     }
     if not member_agent_ids:
         return [
@@ -532,7 +529,9 @@ def _resolve_pipeline_roles(
         ]
     deduped = list(dict.fromkeys(aid.strip() for aid in member_agent_ids if aid and aid.strip()))
     if not deduped:
-        return _resolve_pipeline_roles(db, caller_user_id, None, team_id=team_id)
+        return _resolve_pipeline_roles(
+            db, caller_user_id, None, team_id=team_id, personal_scope=personal_scope
+        )
     resolved: list[dict[str, Any]] = []
     for idx, aid in enumerate(deduped):
         info = available.get(aid)

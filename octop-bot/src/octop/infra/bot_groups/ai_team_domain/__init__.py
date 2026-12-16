@@ -102,6 +102,7 @@ from .pipeline_launch import (
     preflight_roles_plan_async,
     preflight_task_group_async,
 )
+from .requirement_projection import list_team_requirements
 from .role_engine_store import (
     RoleEngineMode,
     RoleEngineSpec,
@@ -126,7 +127,6 @@ from .workspace import (
     get_task_detail,
     get_workspace_bundle,
     has_task_access,
-    list_team_requirements,
     list_team_tasks,
 )
 

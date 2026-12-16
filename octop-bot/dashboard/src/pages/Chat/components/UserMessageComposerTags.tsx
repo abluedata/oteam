@@ -1,5 +1,5 @@
 import { useMemo, type ReactNode } from "react";
-import { Cpu } from "lucide-react";
+import { ModelIcon } from "../../../components/ModelIcon";
 import { useTranslation } from "react-i18next";
 import type { UserComposerContext } from "../hooks/useChat";
 import type { SkillSpec } from "../../Agent/Skills/useSkills";
@@ -126,7 +126,7 @@ export default function UserMessageComposerTags({
       items.push({
         key: `model-${context.model}`,
         variant: "model",
-        icon: <Cpu size={11} strokeWidth={2.2} aria-hidden />,
+        icon: <ModelIcon model={context.model} size={13} />,
         label: modelRefLabel(context.model, lookups?.models),
       });
     }

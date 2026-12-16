@@ -1,7 +1,9 @@
 import { useRef } from "react";
 import {
+  act,
   fireEvent,
   render,
+  renderHook,
   screen,
   waitFor,
   within,
@@ -10,6 +12,7 @@ import { ConfigProvider } from "antd";
 import { MemoryRouter, Route, Routes } from "react-router-dom";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { organizationMessagesApi } from "../../../api/modules/organizationMessages";
+import type { LinkedTaskMessage } from "../../../api/modules/organizationMessages";
 import { useChatPublishTask } from "./useChatPublishTask";
 import { aiTeamApi } from "../../../api/modules/octopBot";
 import { controlledGoalsApi } from "../../../api/modules/octopBot/controlledGoals";
@@ -150,6 +153,87 @@ describe("useChatTeamBridge", () => {
     );
   });
 
+  it.each([false, true])(
+    "publishes a Xiao O text task with explicit external permission %s",
+    async (external) => {
+      const create = vi.spyOn(controlledGoalsApi, "create");
+      const coordinate = vi
+        .spyOn(organizationMessagesApi, "coordinate")
+        .mockResolvedValue({
+          group_id: "private-1",
+          source_kind: "chat_thread",
+          source_id: "th-chat-1",
+          status: "running",
+          personal_chat: true,
+          pending: [],
+        } as LinkedTaskMessage);
+      const onClearComposer = vi.fn();
+      function Chat() {
+        const task = useChatPublishTask({
+          enabled: true,
+          sourceKind: "chat_thread",
+          sourceId: "th-chat-1",
+          activeAgentId: "chief",
+          personalAssistantId: "chief",
+          onClearComposer,
+        });
+        return (
+          <>
+            <button
+              onClick={() => task.openFromComposer?.("派活：整理晨会记录")}
+            >
+              派活
+            </button>
+            {task.overlays}
+          </>
+        );
+      }
+      render(
+        <MemoryRouter>
+          <Chat />
+        </MemoryRouter>,
+      );
+      fireEvent.click(screen.getByText("派活"));
+      const modal = within(await screen.findByRole("dialog"));
+      expect(modal.getByRole("textbox")).toHaveValue("整理晨会记录");
+      await waitFor(() =>
+        expect(modal.getByText("发布项目任务")).toBeVisible(),
+      );
+      expect(
+        modal.getByRole("checkbox", { name: "Antigravity" }),
+      ).not.toBeChecked();
+      const publish = modal.getByText("确认发布").closest("button");
+      if (external) {
+        fireEvent.click(modal.getByRole("checkbox", { name: "Antigravity" }));
+        fireEvent.click(modal.getByRole("checkbox", { name: "Codex" }));
+        fireEvent.click(modal.getByText("多智能体协作"));
+        expect(publish).toBeDisabled();
+        fireEvent.click(modal.getByRole("checkbox", { name: /允许本次任务/ }));
+        expect(publish).toBeEnabled();
+        fireEvent.change(modal.getByRole("textbox"), {
+          target: { value: "整理晨会记录和行动项" },
+        });
+        expect(publish).toBeDisabled();
+        fireEvent.click(modal.getByRole("checkbox", { name: /允许本次任务/ }));
+      }
+      fireEvent.click(modal.getByText("确认发布"));
+      await waitFor(() => expect(onClearComposer).toHaveBeenCalledOnce());
+      expect(coordinate).toHaveBeenCalledExactlyOnceWith(
+        expect.objectContaining({
+          source_id: "th-chat-1",
+          instruction: external ? "整理晨会记录和行动项" : "整理晨会记录",
+          execution: {
+            mode: "auto",
+            collaboration: external ? "team" : "auto",
+            allowed_runners: external ? ["antigravity", "codex"] : [],
+          },
+        }),
+      );
+      expect(create).not.toHaveBeenCalled();
+      expect(aiTeamApi.overview).not.toHaveBeenCalled();
+    },
+  );
+
   it("hides all team UI and makes zero team API calls for chat-only users", () => {
     mockUser = {
       id: 2,
@@ -165,6 +249,63 @@ describe("useChatTeamBridge", () => {
     expect(screen.getByTestId("msg-1")).toBeEmptyDOMElement();
     expect(screen.getByTestId("msg-2")).toBeEmptyDOMElement();
     expect(teamsSpy).not.toHaveBeenCalled();
+  });
+
+  it("refreshes the last stopping run until its exit is reported", async () => {
+    const task = {
+      link_id: 1,
+      group_id: "controlled-task",
+      source_kind: "chat_thread" as const,
+      source_id: "th-chat-1",
+      agent_id: null,
+      title: "核对登录流程",
+      workspace_id: "",
+      project_id: "default",
+      generation: 2,
+      requirements_version: 1,
+      decider_id: 1,
+      revoked: true,
+      can_stop: false,
+      run_id: "run-1",
+      pending: [],
+      created_at: 0,
+    };
+    const list = vi
+      .spyOn(organizationMessagesApi, "list")
+      .mockResolvedValueOnce({ items: [{ ...task, status: "stopping" }] })
+      .mockResolvedValueOnce({
+        items: [{ ...task, status: "stop_unconfirmed" }],
+      })
+      .mockResolvedValue({ items: [{ ...task, status: "stopped" }] });
+    vi.useFakeTimers();
+    try {
+      const { result, unmount } = renderHook(
+        () =>
+          useChatPublishTask({
+            enabled: true,
+            sourceKind: "chat_thread",
+            sourceId: "th-chat-1",
+          }),
+        { wrapper: MemoryRouter },
+      );
+      await act(async () => {});
+      expect(result.current.taskResultsRevision).toContain("stopping");
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(4000);
+      });
+      expect(result.current.taskResultsRevision).toContain("stop_unconfirmed");
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(4000);
+      });
+      expect(result.current.taskResultsRevision).toContain("stopped");
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(4000);
+      });
+      expect(list).toHaveBeenCalledTimes(3);
+      unmount();
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it("suppresses actions on errors, promotes a rule, and merges multi-selected messages into NewTaskModal", async () => {
@@ -248,6 +389,8 @@ describe("useChatTeamBridge", () => {
         workspace_id: "",
         project_id: "default",
         status: "draft",
+        run_id: "run-1",
+        can_stop: true,
         generation: 1,
         requirements_version: 1,
         decider_id: 1,

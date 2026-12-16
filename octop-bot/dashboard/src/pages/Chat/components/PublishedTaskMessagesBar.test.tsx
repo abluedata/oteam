@@ -1,18 +1,9 @@
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
-import { MemoryRouter, Route, Routes, useLocation } from "react-router-dom";
+import { MemoryRouter, useLocation } from "react-router-dom";
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import {
-  organizationMessagesApi,
-  type LinkedTaskMessage,
-} from "../../../api/modules/organizationMessages";
+import type { LinkedTaskMessage } from "../../../api/modules/organizationMessages";
 import { desktopApi } from "../../../api/modules/remote/desktop";
-import { workspaceSessionsApi } from "../../../api/modules/workspaceSessions";
 import { PublishedTaskMessagesBar } from "./PublishedTaskMessagesBar";
-
-function LocationProbe() {
-  const { pathname, search } = useLocation();
-  return <output data-testid="loc-probe">{`${pathname}${search}`}</output>;
-}
 
 const sampleTask: LinkedTaskMessage = {
   link_id: 1,
@@ -30,19 +21,7 @@ const sampleTask: LinkedTaskMessage = {
   revoked: false,
   run_id: "run-99",
   strategy: "single",
-  dispatched_agents: [
-    {
-      agent_id: "agent-codex",
-      name: "Codex 执行助手",
-      engine: "codex",
-      workspace_id: "ws-default",
-      workspace_name: "Oteam 核心仓",
-      status: "running",
-      active_thread_id: "th-7",
-      live_preview: "正在修改登录回调",
-      reused_session: true,
-    },
-  ],
+  can_stop: true,
   pending: [
     {
       pending_id: "p-1",
@@ -61,6 +40,141 @@ const sampleTask: LinkedTaskMessage = {
 describe("PublishedTaskMessagesBar", () => {
   beforeEach(() => {
     vi.restoreAllMocks();
+  });
+
+  it("shows actual private agent assignments and sanitized failures on the task", () => {
+    const item: LinkedTaskMessage = {
+      ...sampleTask,
+      personal_chat: true,
+      status: "failed",
+      pending: [],
+      execution_steps: [
+        {
+          node: "decompose",
+          agent: "ai-planner",
+          runner: "antigravity",
+          model: "gemini-test",
+          status: "completed",
+        },
+        {
+          node: "draft-1",
+          agent: "ai-checker",
+          runner: "codex",
+          model: "review-model",
+          status: "failed",
+          error: "external_quota_limited",
+          assignment: "检查风险",
+        },
+      ],
+    };
+    const view = (task: LinkedTaskMessage) => (
+      <MemoryRouter>
+        <PublishedTaskMessagesBar
+          items={[task]}
+          loading={false}
+          onRefresh={vi.fn()}
+          onOpenDetail={vi.fn()}
+        />
+      </MemoryRouter>
+    );
+    const { rerender } = render(view(item));
+    expect(screen.getByText(/gemini-test/)).toBeInTheDocument();
+    expect(screen.getByText(/检查风险/)).toBeInTheDocument();
+    expect(screen.getByText(/额度/)).toBeVisible();
+    rerender(view({ ...item, revoked: true }));
+    expect(screen.queryByText(/检查风险/)).toBeNull();
+  });
+
+  it("sends typed guidance only to the selected active task, preserving IME input", async () => {
+    const command = vi.spyOn(desktopApi, "command").mockResolvedValue({
+      target_type: "team_task",
+      target_id: "goal-42",
+      run_id: "run-99",
+      generation: 2,
+      requirements_version: 2,
+      status: "running",
+      command_id: "guide",
+      kind: "append",
+      received_at: 1765580010,
+    });
+    const refresh = vi.fn();
+    const active = {
+      ...sampleTask,
+      personal_chat: true,
+      can_guide: true,
+      status: "running",
+      pending: [],
+    };
+    const ui = () => (
+      <MemoryRouter>
+        <PublishedTaskMessagesBar
+          items={[
+            { ...active, link_id: 2, group_id: "other", run_id: "other-run" },
+            active,
+          ]}
+          loading={false}
+          onRefresh={refresh}
+          onOpenDetail={vi.fn()}
+        />
+      </MemoryRouter>
+    );
+    const { rerender } = render(ui());
+    const input = screen.getAllByRole("textbox", { name: /引导任务方向/ })[1];
+    fireEvent.change(input, { target: { value: "  只列今天的事项  " } });
+    rerender(ui());
+    fireEvent.keyDown(input, { key: "Enter", keyCode: 229, isComposing: true });
+    expect(command).not.toHaveBeenCalled();
+    fireEvent.keyDown(input, { key: "Enter", keyCode: 13 });
+    await waitFor(() => expect(refresh).toHaveBeenCalledOnce());
+    expect(command).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({
+        text: "只列今天的事项",
+        kind: "append",
+        target_type: "team_task",
+        target_id: "goal-42",
+        run_id: "run-99",
+        generation: 2,
+        requirements_version: 1,
+      }),
+    );
+    expect(input).toHaveValue("");
+  });
+
+  it("shows completed personal work without review and opens its own space", () => {
+    function Path() {
+      const { pathname, search } = useLocation();
+      return <output>{pathname + search}</output>;
+    }
+    render(
+      <MemoryRouter>
+        <Path />
+        <PublishedTaskMessagesBar
+          items={[
+            {
+              ...sampleTask,
+              personal_chat: true,
+              project_id: "xiao-o",
+              status: "completed",
+              pending: [],
+              can_stop: false,
+              guidance: "只列今天的事项",
+              result_excerpt: "整理周报",
+            },
+          ]}
+          loading={false}
+          onRefresh={vi.fn()}
+          onOpenDetail={vi.fn()}
+        />
+      </MemoryRouter>,
+    );
+    expect(screen.getByText("整理周报")).toBeVisible();
+    expect(screen.getByText(/只列今天的事项/)).toBeVisible();
+    expect(screen.queryByText(/验收|驳回|审批/)).toBeNull();
+    expect(screen.queryByRole("textbox")).toBeNull();
+    fireEvent.click(screen.getByText("去看板"));
+    expect(
+      screen.getByText("/octop-bot?space=xiao-o&task=goal-42"),
+    ).toBeVisible();
   });
 
   it("renders nothing for ordinary conversations with no published tasks", () => {
@@ -162,97 +276,122 @@ describe("PublishedTaskMessagesBar", () => {
     expect(onOpenDetail).toHaveBeenCalledWith("goal-42");
   });
 
-  it("navigates directly to the dispatched workspace session stream when clicking a session capsule", async () => {
-    render(
-      <MemoryRouter initialEntries={["/chat"]}>
-        <Routes>
-          <Route
-            path="/chat"
-            element={
-              <PublishedTaskMessagesBar
-                items={[sampleTask]}
-                loading={false}
-                onRefresh={vi.fn()}
-                onOpenDetail={vi.fn()}
-              />
-            }
-          />
-          <Route
-            path="/sessions/:agentId/:threadId?"
-            element={<LocationProbe />}
-          />
-        </Routes>
-      </MemoryRouter>,
-    );
-
-    const pill = screen.getByTestId("task-session-pill-agent-codex");
-    expect(pill).toHaveTextContent("Codex 执行助手");
-    fireEvent.click(pill);
-    expect(await screen.findByTestId("loc-probe")).toHaveTextContent(
-      "/sessions/agent-codex/th-7",
-    );
-  });
-
-  it("dispatches a linked task to an auto-matched workspace session agent", async () => {
-    const dispatchSpy = vi
-      .spyOn(organizationMessagesApi, "dispatch")
-      .mockResolvedValue(sampleTask);
-    const onTaskUpdated = vi.fn();
-
+  it("keeps the board and detail actions without starting another chat turn", () => {
+    const onOpenDetail = vi.fn();
     render(
       <MemoryRouter>
         <PublishedTaskMessagesBar
-          items={[{ ...sampleTask, dispatched_agents: [] }]}
+          items={[sampleTask]}
           loading={false}
           onRefresh={vi.fn()}
-          onOpenDetail={vi.fn()}
-          onTaskUpdated={onTaskUpdated}
+          onOpenDetail={onOpenDetail}
         />
       </MemoryRouter>,
     );
-
-    fireEvent.click(screen.getByTestId("task-dispatch-btn-goal-42"));
-    fireEvent.click(await screen.findByText(/自动选一个智能体|dispatchAuto/i));
-    await waitFor(() =>
-      expect(dispatchSpy).toHaveBeenCalledWith("goal-42", {
-        agent_id: null,
-        source_kind: "chat_thread",
-        source_id: "thread-1",
-      }),
-    );
-    expect(onTaskUpdated).toHaveBeenCalledWith(sampleTask);
+    expect(screen.queryByTestId("task-dispatch-btn-goal-42")).toBeNull();
+    expect(screen.queryByText("查看会话")).toBeNull();
+    expect(screen.getByText("去看板")).toBeVisible();
+    expect(screen.getByText("叫停")).toBeVisible();
+    fireEvent.click(screen.getByText("查看详情"));
+    expect(onOpenDetail).toHaveBeenCalledWith("goal-42");
   });
 
-  it("offers a shortcut to create a workspace agent in Sessions when none exist", async () => {
-    vi.spyOn(workspaceSessionsApi, "list").mockResolvedValue({
-      workspaces: [],
-      total_sessions: 0,
-      running_sessions: 0,
-    });
+  it("only offers commands authorized for this specific run", () => {
+    const card = (task: LinkedTaskMessage) => (
+      <MemoryRouter>
+        <PublishedTaskMessagesBar
+          items={[task]}
+          loading={false}
+          onRefresh={vi.fn()}
+          onOpenDetail={vi.fn()}
+        />
+      </MemoryRouter>
+    );
+    const { rerender } = render(card({ ...sampleTask, can_stop: false }));
+    expect(screen.queryByText("叫停")).toBeNull();
+    expect(screen.getByText("待你审批")).toBeVisible();
 
-    render(
-      <MemoryRouter initialEntries={["/chat"]}>
-        <Routes>
-          <Route
-            path="/chat"
-            element={
-              <PublishedTaskMessagesBar
-                items={[{ ...sampleTask, dispatched_agents: [] }]}
-                loading={false}
-                onRefresh={vi.fn()}
-                onOpenDetail={vi.fn()}
-              />
-            }
+    rerender(card({ ...sampleTask, run_id: "" }));
+    expect(screen.queryByText("叫停")).toBeNull();
+    expect(screen.queryByText("待你审批")).toBeNull();
+    expect(
+      screen.queryByRole("button", { name: /确认原型|批\s*准/ }),
+    ).toBeNull();
+    expect(screen.getByText("查看详情")).toBeVisible();
+  });
+
+  it.each(["stopping", "stop_unconfirmed", "stopped"])(
+    "keeps the run state %s visible after revocation",
+    (status) => {
+      render(
+        <MemoryRouter>
+          <PublishedTaskMessagesBar
+            items={[
+              {
+                ...sampleTask,
+                status,
+                revoked: true,
+                result_excerpt: "旧结果",
+              },
+            ]}
+            loading={false}
+            onRefresh={vi.fn()}
+            onOpenDetail={vi.fn()}
           />
-          <Route path="/sessions" element={<LocationProbe />} />
-        </Routes>
+        </MemoryRouter>,
+      );
+      expect(screen.getByText("任务授权已撤销")).toBeVisible();
+      expect(screen.getByText(`remote.status.${status}`)).toBeVisible();
+      expect(screen.queryByText("叫停")).toBeNull();
+      expect(screen.queryByText("待你审批")).toBeNull();
+      expect(screen.queryByText("旧结果")).toBeNull();
+      expect(screen.queryByText("确认登录回调改造方案原型")).toBeNull();
+    },
+  );
+
+  it("sends stop for the selected run, preserving the version shown on the card", async () => {
+    const command = vi.spyOn(desktopApi, "command").mockResolvedValue({
+      target_type: "team_task",
+      target_id: "goal-42",
+      run_id: "run-99",
+      generation: 3,
+      requirements_version: 1,
+      status: "stopping",
+      command_id: "cmd-1",
+      kind: "stop",
+      received_at: 1765580010,
+    });
+    const refresh = vi.fn();
+    render(
+      <MemoryRouter>
+        <PublishedTaskMessagesBar
+          items={[
+            {
+              ...sampleTask,
+              link_id: 2,
+              group_id: "other",
+              run_id: "other-run",
+              pending: [],
+            },
+            sampleTask,
+          ]}
+          loading={false}
+          onRefresh={refresh}
+          onOpenDetail={vi.fn()}
+        />
       </MemoryRouter>,
     );
-
-    fireEvent.click(screen.getByTestId("task-dispatch-btn-goal-42"));
-    fireEvent.click(await screen.findByText(/去会话页新建会话|goCreateAgent/i));
-    expect(await screen.findByTestId("loc-probe")).toHaveTextContent(
-      "/sessions?create=1",
+    fireEvent.click(screen.getAllByText("叫停")[1]);
+    fireEvent.click(await screen.findByText("确认叫停"));
+    await waitFor(() => expect(refresh).toHaveBeenCalledOnce());
+    expect(command).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({
+        kind: "stop",
+        target_id: sampleTask.group_id,
+        run_id: sampleTask.run_id,
+        generation: sampleTask.generation,
+        requirements_version: sampleTask.requirements_version,
+      }),
     );
   });
 });

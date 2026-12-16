@@ -1,3 +1,5 @@
+@import "../../styles/composerEffects.mixin.less";
+
 /* Chat input shell */
 /* ---------- Chat input ---------- */
 .runUsageBar {
@@ -92,7 +94,8 @@
 }
 
 .inputWrapper {
-  position: relative;
+  .composer-surface(var(--fn-bg-primary));
+  container: chat-actions / inline-size;
   max-width: var(--chat-column-max, 960px);
   min-width: 280px;
   margin: 0 auto;
@@ -102,20 +105,6 @@
   border: 1px solid var(--fn-border-primary);
   border-radius: 20px;
   padding: 8px 10px 8px 16px;
-  transition:
-    border-color var(--fn-transition-fast),
-    box-shadow var(--fn-transition-fast);
-
-  &:focus-within {
-    border-color: color-mix(
-      in srgb,
-      var(--fn-color-brand) 55%,
-      var(--fn-border-primary)
-    );
-    box-shadow:
-      0 0 0 3px var(--fn-color-brand-glow, rgba(99, 102, 241, 0.12)),
-      0 4px 20px -2px var(--fn-color-brand-glow, rgba(99, 102, 241, 0.12));
-  }
 
   @media (max-width: 767px) {
     padding: 8px 8px 6px 14px;
@@ -145,7 +134,6 @@
   min-width: 0;
   flex: 0 0 auto;
   order: 1;
-  padding-top: 4px;
   padding-right: 2px;
 }
 
@@ -176,8 +164,13 @@
   }
 }
 
+@container chat-actions (max-width: 715px) {
+  .actionsRow {
+    flex-wrap: wrap;
+  }
+}
+
 .actionsRowCompact {
-  flex-wrap: wrap;
   gap: 4px;
 
   .modeHint {
@@ -191,7 +184,6 @@
 
 @media (max-width: 767px) {
   .actionsRow {
-    flex-wrap: wrap;
     gap: 4px;
   }
 
@@ -590,22 +582,30 @@
   background: var(--fn-gradient-brand, var(--fn-color-brand));
   color: #fff;
   cursor: pointer;
-  transition: all 0.2s ease;
+  @media (prefers-reduced-motion: no-preference) {
+    transition:
+      transform 160ms ease-out,
+      opacity 140ms ease;
+  }
 
   &:not(:disabled) {
     box-shadow: 0 2px 8px var(--fn-color-brand-shadow, rgba(79, 70, 229, 0.24));
   }
 
   &:hover:not(:disabled) {
-    transform: scale(1.05);
+    @media (prefers-reduced-motion: no-preference) {
+      transform: scale(1.05);
+    }
     box-shadow: var(
       --fn-shadow-brand-lg,
       0 4px 14px var(--fn-color-brand-shadow, rgba(79, 70, 229, 0.32))
     );
   }
 
-  &:active:not(:disabled) {
-    transform: scale(0.97);
+  @media (prefers-reduced-motion: no-preference) {
+    &:active:not(:disabled) {
+      transform: scale(0.97);
+    }
   }
 
   &:disabled {
@@ -938,7 +938,6 @@
   }
 
   .actionsRow {
-    flex-wrap: wrap;
     gap: 4px;
   }
 

@@ -16,6 +16,7 @@ from octop.infra.utils.ulid import new_ulid
 from .decisions import hold_for_rules, project, publish, record, validate_decision
 from .execution import Cancellation, DraftExecutor, Executor, context, digest, draft, finished
 from .goals import Goal, Goals, NewGoal
+from .personal_routing import assignments, final_limit
 from .prototype import generate, parse
 from .recovery import Recovery, Resolution
 from .routing import Node, flatten
@@ -131,10 +132,10 @@ class Organization:
         uid: int,
         request: NewGoal,
         *,
-        bind_source: Callable[[DatabasePool, Goal], None] | None = None,
+        bind_personal_chat: Callable[[DatabasePool, Goal], None] | None = None,
     ) -> Snapshot:
         snap = await asyncio.to_thread(
-            self.goals.intake, self.principal(uid), request, bind_source=bind_source
+            self.goals.intake, self.principal(uid), request, bind_personal_chat=bind_personal_chat
         )
         self._notify(snap)
         return snap
@@ -172,6 +173,16 @@ class Organization:
         if new:
             if cmd.kind in ("stop", "pause"):
                 await self._cancel(snap.run_id)
+            elif cmd.kind == "append":
+                # Interrupt only the outgoing revision. A new worker may already hold the run.
+                active = self._cancellations.get(snap.run_id)
+                if (
+                    active
+                    and active.external_revision is not None
+                    and active.external_revision < snap.requirements_version
+                ):
+                    active.set()
+                    await asyncio.to_thread(active.abort)
             self._notify(snap)
         return receipt
 
@@ -324,7 +335,7 @@ class Organization:
                     return
             if await asyncio.to_thread(hold_for_rules, self.db, self.control, actor, goal, snap):
                 return
-            done = finished(snap)
+            done = finished(snap, current_generation=goal.plan.personal_chat)
             approved = {p.pending_id for p in snap.confirmations}
             node = next(
                 (
@@ -351,7 +362,11 @@ class Organization:
     async def _execute(self, actor: Principal, goal: Goal, snap: Snapshot, node: Node) -> bool:
         rid = snap.run_id
         step_id = f"{node.node_id}-{snap.generation}-{snap.requirements_version}"
-        signal = Cancellation()
+        signal = Cancellation(
+            lambda binding: self.control.bind_execution(actor, rid, step_id, binding)
+        )
+        if node.kind == "Agent" and goal.plan.execution and goal.plan.execution.external:
+            signal.external_revision = snap.requirements_version
         self._cancellations[rid] = signal
         heartbeat: asyncio.Task[None] | None = None
         try:
@@ -390,6 +405,14 @@ class Organization:
                     if signal.is_set():
                         raise ControlError("stale")
                     text = await self.executor(goal, node, prompt, emit, signal)
+                    if node.node_id == "decompose":
+                        assignments(text)
+                    if goal.plan.execution and (
+                        node.node_id == "synthesis" or goal.plan.strategy == "single"
+                    ):
+                        limit = final_limit(goal.plan.intent.goal, [a.text for a in snap.appends])
+                        if limit and len(text.strip()) > limit:
+                            raise ControlError("result_too_long")
                     if not chunks:
                         await asyncio.to_thread(emit, text)
                     body = "".join(chunks)
@@ -422,8 +445,14 @@ class Organization:
             def report() -> Snapshot:
                 with self.db.transaction() as conn:
                     current = self.control.snapshot(actor, rid, conn=conn)
-                    stopped = current.generation != snap.generation
-                    uncertain = cancelled and (self._closing or not stopped)
+                    superseded = (
+                        signal.external_revision is not None
+                        and current.requirements_version != snap.requirements_version
+                    )
+                    stopped = current.generation != snap.generation or superseded
+                    uncertain = problem == "external_exit_unconfirmed" or (
+                        cancelled and (self._closing or not stopped)
+                    )
                     result = self.control.finish(
                         actor,
                         rid,

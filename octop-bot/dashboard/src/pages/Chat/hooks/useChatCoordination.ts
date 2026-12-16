@@ -4,6 +4,7 @@ import { message as antMessage } from "@/utils/antdMessage";
 import {
   organizationMessagesApi,
   type LinkedTaskMessage,
+  type PersonalExecution,
 } from "../../../api/modules/organizationMessages";
 import { newId } from "../../../api/modules/remote/types";
 
@@ -27,14 +28,17 @@ export function useChatCoordination({ enabled, sourceId, onAccepted }: Props) {
   const retries = useRef(new Map<string, string>());
   const pending = useRef(new Set<string>());
 
-  return useCallback(
-    (text: string, hasAttachments: boolean) => {
+  const submit = useCallback(
+    async (
+      source: string | null,
+      instruction: string,
+      hasAttachments = false,
+      execution?: PersonalExecution,
+    ) => {
       if (!enabled) return false;
-      const instruction = coordinationInstruction(text);
-      if (instruction === null) return false;
-      if (!sourceId) {
+      if (!source) {
         antMessage.warning(t("chat.publishTask.coordinationNeedsChat"));
-        return true;
+        return false;
       }
       if (
         !instruction ||
@@ -42,30 +46,52 @@ export function useChatCoordination({ enabled, sourceId, onAccepted }: Props) {
         hasAttachments
       ) {
         antMessage.warning(t("chat.publishTask.coordinationTextOnly"));
-        return true;
+        return false;
       }
-      const key = JSON.stringify([sourceId, instruction]);
-      if (pending.current.has(key)) return true;
+      const key = JSON.stringify([source, instruction, execution]);
+      if (pending.current.has(key)) return false;
       const commandId = retries.current.get(key) ?? newId();
       retries.current.set(key, commandId);
       pending.current.add(key);
-      void organizationMessagesApi
-        .coordinate({
-          source_id: sourceId,
+      try {
+        const task = await organizationMessagesApi.coordinate({
+          source_id: source,
           instruction,
           command_id: commandId,
-        })
-        .then((task) => {
-          retries.current.delete(key);
-          onAccepted(task);
-          antMessage.success(t("chat.publishTask.coordinationAccepted"));
-        })
-        .catch(() => {
-          antMessage.error(t("chat.publishTask.coordinationUnconfirmed"));
-        })
-        .finally(() => pending.current.delete(key));
+          ...(execution && { execution }),
+        });
+        retries.current.delete(key);
+        onAccepted(task);
+        antMessage.success(t("chat.publishTask.coordinationAccepted"));
+        return true;
+      } catch (error) {
+        const forbidden =
+          (error as { status?: number } | undefined)?.status === 403;
+        antMessage.error(
+          forbidden
+            ? t(
+                "chat.publishTask.execution.denied",
+                "请检查当前私聊的权限和外接智能体授权。",
+              )
+            : t("chat.publishTask.coordinationUnconfirmed"),
+        );
+        return false;
+      } finally {
+        pending.current.delete(key);
+      }
+    },
+    [enabled, onAccepted, t],
+  );
+
+  const tryCoordinate = useCallback(
+    (text: string, hasAttachments: boolean) => {
+      if (!enabled) return false;
+      const instruction = coordinationInstruction(text);
+      if (instruction === null) return false;
+      void submit(sourceId, instruction, hasAttachments);
       return true;
     },
-    [enabled, onAccepted, sourceId, t],
+    [enabled, sourceId, submit],
   );
+  return { tryCoordinate, submit };
 }

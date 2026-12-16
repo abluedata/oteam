@@ -1,0 +1,101 @@
+@import "../../../styles/composerEffects.mixin.less";
+
+.controls {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  min-width: 0;
+  padding-right: 8px;
+}
+
+.model {
+  display: flex;
+  position: relative;
+  min-width: 0;
+  max-width: 220px;
+}
+
+.workspace,
+.trigger,
+.clear {
+  .composer-control-label();
+  border: none;
+  background: transparent;
+  color: var(--fn-text-primary);
+  padding: 4px 6px;
+  border-radius: 7px;
+  cursor: pointer;
+
+  &:hover:not(:disabled),
+  &[aria-expanded="true"] {
+    background: var(--fn-fill-hover);
+  }
+
+  &:disabled {
+    color: var(--fn-text-secondary);
+    cursor: default;
+  }
+}
+
+.workspace {
+  padding-left: 0;
+  > span:not(.modelName) {
+    flex: none;
+  }
+
+  > span:first-of-type {
+    font-weight: 500;
+    margin-right: 6px;
+  }
+
+  .modelName {
+    margin-right: 8px;
+    max-width: 220px;
+  }
+}
+
+.trigger > svg:last-child {
+  color: var(--fn-text-tertiary);
+}
+
+.controls > .trigger {
+  flex: none;
+}
+
+.clear {
+  position: absolute;
+  right: 3px;
+  top: 50%;
+  transform: translateY(-50%);
+  padding: 3px;
+  color: var(--fn-text-tertiary);
+  opacity: 0;
+  pointer-events: none;
+}
+
+@media (hover: hover) {
+  .model:has(.clear):hover {
+    .trigger > svg:last-child {
+      opacity: 0;
+    }
+    .clear {
+      opacity: 1;
+      pointer-events: auto;
+    }
+  }
+}
+
+.model:has(.clear:focus-visible) {
+  .trigger > svg:last-child {
+    opacity: 0;
+  }
+  .clear {
+    opacity: 1;
+  }
+}
+
+@container chat-actions (max-width: 715px) {
+  .controls {
+    flex-basis: 100%;
+  }
+}

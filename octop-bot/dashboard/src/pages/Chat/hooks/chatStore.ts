@@ -27,7 +27,7 @@ import {
   type ToolCallChunk,
   type UsageChunk,
 } from "../../../utils/parseHarnessChunk";
-import { isChatStreamError } from "../../../utils/chatStreamError";
+import { chatStreamErrorInfo } from "../../../utils/chatStreamError";
 import { parseToolExecutionFeedback } from "../../../utils/toolMediaBlocks";
 import { buildUserMessageContent } from "../utils/chatAttachments";
 import { localDirectoryForTurn } from "../localExecution";
@@ -2640,20 +2640,12 @@ function finalizeStreamingMessages(
       )
     )
       return m;
-    // ModelRetryMiddleware may surface failures as assistant text instead of
-    // type=error — promote those to an error bubble so users get guidance + retry.
-    if (
-      m.role === "assistant" &&
-      !m.toolData &&
-      typeof m.content === "string" &&
-      isChatStreamError(m.content)
-    ) {
-      return {
-        ...m,
-        status: "error" as const,
-        errorInfo: { code: "stream_error", source: "model_retry" },
-      };
-    }
+    // Model retries and external CLIs can deliver failures as assistant text.
+    const errorInfo =
+      m.role === "assistant" && !m.toolData
+        ? chatStreamErrorInfo(m.content)
+        : null;
+    if (errorInfo) return { ...m, status: "error" as const, errorInfo };
     return { ...m, status: "done" as const };
   });
   if (state.runUsage && isRoomHostSpeaker(speaker, hostId)) {

@@ -7,19 +7,28 @@ export interface LinkedTaskPending extends Pending {
   can_act: boolean;
 }
 
-export interface DispatchedSessionAgent {
-  agent_id: string;
-  name: string;
-  engine: string;
-  workspace_id: string;
-  workspace_name: string;
-  status: "running" | "idle" | "stopped";
-  active_thread_id: string | null;
-  live_preview: string;
-  reused_session: boolean;
+export type PersonalRunner = "antigravity" | "codex";
+export interface PersonalExecution {
+  mode: "auto" | "direct" | PersonalRunner;
+  allowed_runners: PersonalRunner[];
+  collaboration: "auto" | "single" | "team";
+}
+
+export interface PersonalStep {
+  node: string;
+  agent: string;
+  status: string;
+  runner: "" | "direct" | PersonalRunner;
+  model: string;
+  session_id?: string;
+  effort?: string;
+  assignment?: string;
+  error?: string;
 }
 
 export interface LinkedTaskMessage {
+  execution_steps?: PersonalStep[];
+  external_runners?: PersonalRunner[];
   link_id: number;
   group_id: string;
   source_kind: TaskMessageSourceKind;
@@ -33,10 +42,13 @@ export interface LinkedTaskMessage {
   requirements_version: number;
   decider_id: number;
   revoked: boolean;
-  run_id?: string;
+  run_id: string;
+  can_stop: boolean;
+  personal_chat?: boolean;
+  can_guide?: boolean;
+  guidance?: string | null;
   result_excerpt?: string | null;
   strategy?: "single" | "explicit" | "partition";
-  dispatched_agents?: DispatchedSessionAgent[];
   pending: LinkedTaskPending[];
   created_at: number;
 }
@@ -52,18 +64,16 @@ export interface LinkGoalMessageInput {
   agent_id?: string | null;
 }
 
-export interface DispatchGoalSessionInput {
-  agent_id?: string | null;
-  instruction?: string | null;
-  source_kind?: TaskMessageSourceKind | null;
-  source_id?: string | null;
-}
-
 export const organizationMessagesApi = {
+  personalTasks: () =>
+    request<LinkedTaskMessageList>("/organization/personal-tasks", {
+      cache: "no-store",
+    }),
   coordinate: (body: {
     source_id: string;
     instruction: string;
     command_id: string;
+    execution?: PersonalExecution;
   }) =>
     request<LinkedTaskMessage>("/organization/chat-coordination", {
       method: "POST",
@@ -83,12 +93,4 @@ export const organizationMessagesApi = {
       `/organization/message-links?${query.toString()}`,
     );
   },
-  dispatch: (groupId: string, body: DispatchGoalSessionInput = {}) =>
-    request<LinkedTaskMessage>(
-      `/organization/message-links/${encodeURIComponent(groupId)}/dispatch`,
-      {
-        method: "POST",
-        body: JSON.stringify(body),
-      },
-    ),
 };

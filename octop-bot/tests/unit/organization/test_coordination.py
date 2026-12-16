@@ -1,11 +1,13 @@
 """Router projections share the real scheduler and persisted run journal."""
 
+import io
 import json
 import time
 from uuid import uuid4
 
 import pytest
 
+from octop.infra.agents.settings import execution_engine
 from octop.infra.bot_groups import ai_team_domain as team
 from octop.infra.bot_groups.ai_team_domain.threads import (
     promote_my_ai_rule,
@@ -13,6 +15,7 @@ from octop.infra.bot_groups.ai_team_domain.threads import (
 )
 from octop.infra.db.migrate import run_migrations
 from octop.infra.db.pool import SqlitePool
+from octop.infra.db.repos.settings import SettingsRepo
 from octop.infra.organization.coordination import Coordination, RouterInbox
 from octop.infra.organization.goals import NewGoal
 from octop.infra.organization.routing import Intent
@@ -77,6 +80,31 @@ def cmd(snap, kind, text=""):
 async def apply(org, snap, kind, text="", user=1):
     await org.submit(org.principal(user), cmd(snap, kind, text))
     return await org.drain(org.principal(1), snap.run_id)
+
+
+@pytest.mark.parametrize("reported", [False, True])
+async def test_draft_only_records_provider_reported_usage(db, monkeypatch, reported):
+    team.save_llm_config(db, base_url="https://model.invalid", model="text", api_key="test")
+    stream = b'data: {"choices":[{"delta":{"content":"draft"}}]}\n'
+    if reported:
+        stream += b'data: {"choices":[],"usage":{"prompt_tokens":47,"completion_tokens":6}}\n'
+    monkeypatch.setattr("urllib.request.urlopen", lambda *a, **kw: io.BytesIO(stream))
+    snap = await start(Organization(db), visibility="private")
+    assert snap.status == "waiting"
+    with db.connect() as conn:
+        rows = conn.execute(
+            "SELECT input_tokens, output_tokens FROM usage_log WHERE thread_id=?",
+            (f"ai_team:{snap.target_id}",),
+        ).fetchall()
+    assert [tuple(row) for row in rows] == ([(47, 6)] if reported else [])
+
+
+async def test_external_global_default_does_not_authorize_a_controlled_draft(db, monkeypatch):
+    execution_engine.set_external_execution_engine(SettingsRepo(db), "antigravity")
+    monkeypatch.setattr(execution_engine, "external_agent_policy_allowed_strict", lambda *_: True)
+    snap = await start(Organization(db), visibility="private")
+    assert snap.status == "failed"
+    assert snap.steps[-1].evidence == "uncontrolled_engine"
 
 
 async def test_distinct_routers_consultation_and_approval_cycle(db):

@@ -307,6 +307,16 @@ async def create_local_session(
                 ErrorCode.WORKSPACE_OP_UNSUPPORTED, details={"transport": "chat_websocket"}
             )
 
+        # An external runner label in the catalog isn't a provider/model reference.
+        model_ref = (body.model or "").strip()
+        if "/" not in model_ref:
+            model_ref = ""
+        if model_ref:
+            if not await asyncio.to_thread(manager.providers.is_model_ref_usable, model_ref):
+                raise OctopError.localized(ErrorCode.SLASH_BAD_ARGS)
+            if not await asyncio.to_thread(manager.model_ref_allowed_for_user, user.id, model_ref):
+                raise OctopError.localized(ErrorCode.RESOURCE_NOT_ALLOWED)
+
         def find_agent() -> str | None:
             agents = workspace_agents(services, user, allowed_root(services, user))
             candidates = [row for row, cwd in agents if cwd == space.root]
@@ -343,6 +353,7 @@ async def create_local_session(
             session_key=ThreadRegistry.dashboard_key(agent_id=agent_id, user_id=user.id),
             title=body.prompt.strip()[:80] or None,
             last_active=0,
+            model_ref=model_ref or None,
         )
         key = f"oteam:{agent_id}:{thread_id}"
         index = await discover_sessions(services, manager, gateway.ws_hub, user, [], key)

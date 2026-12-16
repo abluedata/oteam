@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo } from "react";
 import { useSearchParams } from "react-router-dom";
 import { ControlledGoalDetail } from "./workspace/ControlledGoalDetail";
+import { XiaoOTaskSpace } from "./workspace/XiaoOTaskSpace";
 import { useListPanelCollapsed } from "../../hooks/useListPanelCollapsed";
 import { TeamTaskDirectory } from "./workspace/TeamTaskDirectory";
 import { MotionConfig } from "motion/react";
@@ -77,13 +78,19 @@ export default function AiTeamWorkspace({
   const [params, setParams] = useSearchParams();
   const canCreateGoal = activeNav === "tasks" && permissions.canTeamTasks;
   const creatingGoal = canCreateGoal && params.get("new") === "controlled";
+  const personalSpace =
+    canCreateGoal &&
+    !creatingGoal &&
+    !urlGroupId &&
+    params.get("space") === "xiao-o";
 
   const overview = useWorkspaceOverviewState({
     authUserId: authUser?.id ?? null,
     activeNav,
     urlGroupId,
-    selectFirstTask: taskDirectory && !mobile && !creatingGoal,
-    refreshDirectory: taskDirectory && !creatingGoal,
+    selectFirstTask:
+      taskDirectory && !mobile && !creatingGoal && !personalSpace,
+    refreshDirectory: taskDirectory && !creatingGoal && !personalSpace,
     onChangeNav,
     onSelectTaskUrl,
     onSyncSearchItems,
@@ -322,6 +329,28 @@ export default function AiTeamWorkspace({
     directoryAvailable &&
     (mobile ? dialogs.mobileSidebarOpen : !directoryCollapse.collapsed);
 
+  if (personalSpace) {
+    return (
+      <XiaoOTaskSpace
+        key={authUser?.id}
+        assistantId={
+          permissions.canChat
+            ? bots.find((bot) => bot.is_main)?.agent_id
+            : undefined
+        }
+        overview={bundle ?? null}
+        loadingOverview={loading}
+        focusId={params.get("task")}
+        onBack={() => {
+          const next = new URLSearchParams(params);
+          next.delete("space");
+          next.delete("task");
+          setParams(next);
+        }}
+      />
+    );
+  }
+
   return (
     <MotionConfig reducedMotion="user">
       <div
@@ -385,6 +414,11 @@ export default function AiTeamWorkspace({
           demoMode={bundle?.demo_mode}
           onOpenCreateRequirement={dialogs.openCreateRequirement}
           onOpenNewTask={() => openBlankNewTask()}
+          onOpenPersonalSpace={() => {
+            const next = new URLSearchParams(params);
+            next.set("space", "xiao-o");
+            setParams(next);
+          }}
           onResetDemo={collabRules.handleResetDemo}
         />
 

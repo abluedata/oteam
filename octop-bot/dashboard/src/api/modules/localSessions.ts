@@ -273,10 +273,12 @@ async function requireImageSupport(
 export const localSessionsApi = {
   list: (params?: {
     status?: "all" | "running";
+    refreshEngines?: boolean;
     provider?: string;
     q?: string;
   }) => {
     const sp = new URLSearchParams();
+    if (params?.refreshEngines) sp.set("refresh_engines", "true");
     if (params?.status && params.status !== "all") {
       sp.set("status", params.status);
     }

@@ -322,6 +322,50 @@ def test_external_authorization_precedes_all_host_access(hub, tmp_path, monkeypa
     scan.assert_not_called()
 
 
+def test_manual_agent_refresh_detects_a_new_cli(hub, monkeypatch):
+    which = Mock(return_value=None)
+    monkeypatch.setattr(discovery.shutil, "which", which)
+    discovery.clear_engine_availability_cache()
+    try:
+        assert not hub.client.get(PATH).json()["engines"][1]["available"]
+        which.return_value = "codex"
+        refreshed = hub.client.get(PATH, params={"refresh_engines": True}).json()
+        assert refreshed["engines"][1]["available"]
+    finally:
+        discovery.clear_engine_availability_cache()
+
+
+def test_oteam_catalog_does_not_override_workspace_default_with_first_model(hub):
+    hub.services.provider_repo.create(
+        name="Example",
+        kind="openai",
+        base_url="https://example.invalid",
+        api_key="test",
+        models_json=json.dumps([{"id": "first"}, {"id": "inactive", "enabled": False}]),
+    )
+    engines = hub.client.get(PATH).json()["engines"]
+    engine = next(e for e in engines if e["provider"] == "oteam")
+    assert engine["models"] == ["Example/first"]
+    assert engine["default_model"] == ""
+
+
+def test_oteam_creation_persists_only_an_enabled_authorized_model(hub, tmp_path):
+    cwd = tmp_path / "repo"
+    key = register(hub, cwd, "Repo")
+    hub.agent("worker", cwd, user=hub.admin)
+    model = "Provider/selected"
+    body = {"workspace_id": key, "provider": "oteam", "prompt": "", "model": model}
+    hub.manager.providers.is_model_ref_usable.return_value = False
+    assert hub.client.post(f"{PATH}/create", json=body).status_code == 400
+    hub.manager.providers.is_model_ref_usable.return_value = True
+    hub.manager.model_ref_allowed_for_user.return_value = False
+    assert hub.client.post(f"{PATH}/create", json=body).status_code == 403
+    hub.manager.model_ref_allowed_for_user.return_value = True
+    session = hub.client.post(f"{PATH}/create", json=body).json()["session"]
+    assert session["model"] == model
+    assert hub.services.thread_repo.get(session["thread_id"]).model_ref == model
+
+
 def test_oteam_create_reuse_and_cancel(hub, tmp_path):
     cwd = tmp_path / "repo"
     key = register(hub, cwd, "Repo")

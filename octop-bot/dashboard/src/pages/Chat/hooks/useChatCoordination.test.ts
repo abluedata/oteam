@@ -43,9 +43,9 @@ describe("personal assistant coordination", () => {
       }),
     );
     act(() => {
-      expect(result.current("派活：整理笔记", false)).toBe(true);
-      expect(result.current("派活：整理笔记", false)).toBe(true);
-      expect(result.current("派活：起草清单", false)).toBe(true);
+      expect(result.current.tryCoordinate("派活：整理笔记", false)).toBe(true);
+      expect(result.current.tryCoordinate("派活：整理笔记", false)).toBe(true);
+      expect(result.current.tryCoordinate("派活：起草清单", false)).toBe(true);
     });
     expect(submit).toHaveBeenCalledTimes(2);
     expect(submit.mock.calls[0][0].command_id).not.toBe(
@@ -72,10 +72,10 @@ describe("personal assistant coordination", () => {
       }),
     );
     await act(async () => {
-      result.current("/delegate summarize notes", false);
+      result.current.tryCoordinate("/delegate summarize notes", false);
     });
     await act(async () => {
-      result.current("/delegate summarize notes", false);
+      result.current.tryCoordinate("/delegate summarize notes", false);
     });
     expect(submit).toHaveBeenCalledTimes(2);
     expect(submit.mock.calls[0][0]).toEqual(submit.mock.calls[1][0]);

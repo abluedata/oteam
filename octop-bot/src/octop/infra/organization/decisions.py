@@ -91,13 +91,22 @@ def hold_for_rules(
 
 def publish(conn: Any, goal: Goal, snapshot: Snapshot) -> None:
     body = draft(snapshot)
-    ticket = next((x for x in snapshot.confirmations if x.kind == "delivery"), None)
-    if not body or not ticket or digest(body) not in ticket.summary:
+    if not body.strip():
         raise ControlError("stale")
-    # Acceptance records the version. It never installs a countdown or authorizes a new operation.
     resource_refs(conn, goal)
     rules = rules_for(conn, goal, snapshot)
     rules.ensure_current()
+    if goal.plan.personal_chat:
+        # The checked text stays in the run. No human decision or approved version is fabricated.
+        required = {"draft-0", "evidence", "verify"}
+        if goal.plan.strategy == "partition":
+            required.update({"decompose", "draft-1", "synthesis"})
+        if not required <= finished(snapshot, current_generation=True).keys():
+            raise ControlError("stale")
+        return
+    ticket = next((x for x in snapshot.confirmations if x.kind == "delivery"), None)
+    if not ticket or digest(body) not in ticket.summary:
+        raise ControlError("stale")
     drafts = {step for key, step in finished(snapshot).items() if key != "review"}
     author = next(
         m.speaker_id
@@ -132,7 +141,9 @@ def project(conn: Any, snapshot: Snapshot, reason: str = "") -> None:
         "stopped": "paused",
         "stop_unconfirmed": "paused",
         "waiting": "awaiting_human",
-        "completed": "approved",
+        "completed": "approved"
+        if any(t.kind == "delivery" for t in snapshot.confirmations)
+        else "completed",
         "failed": "error",
     }.get(snapshot.status, "executing")
     conn.execute(

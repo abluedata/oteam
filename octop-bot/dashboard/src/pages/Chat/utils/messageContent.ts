@@ -1,5 +1,6 @@
 import type { ChatMessage, DecisionNotice } from "../hooks/useChat";
 import { isBrowserToolName } from "../constants";
+import { isChatStreamError } from "../../../utils/chatStreamError";
 
 const THINKING_TAG_RE = /<(?:think|thinking)>[\s\S]*?<\/(?:think|thinking)>/gi;
 const THINKING_OPEN_RE = /<(?:think|thinking)>/i;
@@ -193,11 +194,15 @@ export function splitAssistantTurn(
       processSteps.push({ kind: "tool", message: msg });
       continue;
     }
-    if (msg.status === "error") {
+    if (
+      msg.status === "error" ||
+      (msg.role === "assistant" && isChatStreamError(textContent))
+    ) {
       const errorText =
         textContent.trim() || msg.errorInfo?.message?.trim() || "";
       errorMessages.push({
         ...msg,
+        status: "error",
         content: errorText,
         contentBlocks: undefined,
       });

@@ -2,19 +2,33 @@
 
 from __future__ import annotations
 
+import asyncio
 import hashlib
 import json
 import threading
 from collections.abc import Callable
 from typing import Any, Protocol
 
+from octop.infra.agents.providers.resolved import list_resolved_models
 from octop.infra.bot_groups.ai_team_domain.isolation import resolve_pipeline_roles
-from octop.infra.bot_groups.ai_team_domain.llm import call_llm_chat_async
+from octop.infra.bot_groups.ai_team_domain.llm import call_llm_chat_async, resolve_strict_api_model
 from octop.infra.bot_groups.ai_team_domain.pipeline_launch import preflight_roles_plan_async
 from octop.infra.db.pool import DatabasePool
+from octop.infra.db.repos.providers import ProviderRepo
 from octop.infra.run_control import ControlError, Event, Snapshot
+from octop.infra.run_control.contracts import ExecutionBinding
 
 from .goals import Goal
+from .personal_acp import run_external
+from .personal_routing import (
+    TaskOptions,
+    assignments,
+    final_limit,
+    final_text,
+    instructions,
+    select_model,
+    select_runner,
+)
 from .policy import resource_refs, rules_for
 from .prototype import PROMPT
 from .routing import Node, split_materials
@@ -23,8 +37,10 @@ from .routing import Node, split_materials
 class Cancellation(threading.Event):
     """Signal transport shutdown but do not report exit until the worker returns."""
 
-    def __init__(self) -> None:
+    def __init__(self, record: Callable[[ExecutionBinding], None] | None = None) -> None:
         super().__init__()
+        self.record = record
+        self.external_revision: int | None = None
         self._hooks: set[Callable[[], None]] = set()
         self._mutex = threading.Lock()
 
@@ -65,12 +81,14 @@ def digest(text: str) -> str:
     return hashlib.sha256(text.encode()).hexdigest()
 
 
-def finished(snap: Snapshot) -> dict[str, str]:
+def finished(snap: Snapshot, *, current_generation: bool = False) -> dict[str, str]:
     """Only finished actions from the current instructions can be reused."""
     return {
         s.node_id: s.step_id
         for s in snap.steps
-        if s.status == "completed" and s.requirements_version == snap.requirements_version
+        if s.status == "completed"
+        and s.requirements_version == snap.requirements_version
+        and (not current_generation or s.generation == snap.generation)
     }
 
 
@@ -106,7 +124,7 @@ def context(db: DatabasePool, goal: Goal, snap: Snapshot, node: Node) -> str:
         raise ControlError("forbidden")
     if goal.plan.missing_tools:
         raise ControlError("missing_tool")
-    prior = finished(snap)
+    prior = finished(snap, current_generation=goal.plan.personal_chat)
     with db.transaction() as c:
         row = c.execute(
             "SELECT goal, memory FROM bot_groups WHERE group_id=?", (goal.group_id,)
@@ -120,7 +138,17 @@ def context(db: DatabasePool, goal: Goal, snap: Snapshot, node: Node) -> str:
             rules.bind(c, goal.group_id)
         refs = resource_refs(c, goal)
     scope = ""
-    if goal.plan.strategy == "partition":
+    if goal.plan.personal_chat and goal.plan.strategy == "partition":
+        by_step = {m.message_id: m.text for m in snap.messages}
+        if node.node_id.startswith("draft-"):
+            scope = assignments(by_step.get(prior.get("decompose", ""), ""))[node.agent]
+        if node.node_id == "synthesis":
+            prior = {k: prior[k] for k in ("draft-0", "draft-1") if prior.get(k) in by_step}
+            if len(prior) != 2:
+                raise ControlError("incomplete_output")
+        else:
+            prior = {}
+    elif goal.plan.strategy == "partition":
         if node.node_id in {"draft-0", "draft-1"}:
             index = int(node.node_id[-1])
             if goal.plan.estimate > goal.plan.context_limit:
@@ -158,6 +186,35 @@ def context(db: DatabasePool, goal: Goal, snap: Snapshot, node: Node) -> str:
     return text
 
 
+def direct_model(db: DatabasePool, simple: bool, size: int) -> tuple[str, str]:
+    try:
+        default = resolve_strict_api_model(db)
+        models = [
+            m
+            for m in list_resolved_models(ProviderRepo(db).list_all())
+            if m["provider_name"] == default.provider_name
+        ]
+        choices = (
+            [
+                str(m["model"])
+                for m in models
+                if (
+                    (not m.get("max_input_tokens") or int(m["max_input_tokens"]) >= size)
+                    and (not m.get("context_window") or int(m["context_window"]) >= size + 2800)
+                )
+            ]
+            if models
+            else [default.model_name]
+        )
+        model = select_model(choices, default.model_name, simple=simple)
+        selected = resolve_strict_api_model(
+            db, preferred_model=model, pinned_provider=default.provider_name, explicit_model=True
+        )
+        return selected.provider_name, selected.model_name
+    except Exception as exc:
+        raise ControlError("model_unavailable") from exc
+
+
 class DraftExecutor:
     def __init__(self, db: DatabasePool):
         self.db = db
@@ -170,7 +227,15 @@ class DraftExecutor:
         write: Callable[[str], None],
         cancel: Cancellation,
     ) -> str:
-        roles = resolve_pipeline_roles(self.db, goal.owner_id, [node.agent], team_id=goal.team_id)
+        roles = resolve_pipeline_roles(
+            self.db,
+            goal.owner_id,
+            [node.agent],
+            team_id=goal.team_id,
+            personal_scope=goal.plan.personal_chat,
+        )
+        if goal.plan.personal_chat and node.action == "draft" and goal.plan.execution is not None:
+            return await self.personal(goal, node, prompt, write, cancel, goal.plan.execution)
         frozen = await preflight_roles_plan_async(
             self.db,
             roles=roles,
@@ -191,6 +256,8 @@ class DraftExecutor:
             "review": "独立复核交付物，指出具体遗漏、验证方法和仍缺的证据。",
             "draft": "按已经确认的范围生成完整交付草稿。涉及研发时提供接口契约、变更建议与验收用例。",
         }[node.action]
+        if goal.plan.personal_chat:
+            instruction = instructions(node.node_id, False)
         if node.action == "prototype_draft" and goal.plan.intent.build_contract:
             instruction = PROMPT
         if node.node_id == "synthesis":
@@ -223,3 +290,72 @@ class DraftExecutor:
         if not result.text:
             raise ControlError("model_failed")
         return result.text
+
+    async def personal(
+        self,
+        goal: Goal,
+        node: Node,
+        prompt: str,
+        write: Callable[[str], None],
+        cancel: Cancellation,
+        options: TaskOptions,
+    ) -> str:
+        data = json.loads(prompt)
+        # Never forward role prompts, workspace rules, source paths or conversation history.
+        material = {k: data[k] for k in ("goal", "changes", "assigned_deliverable", "previous")}
+        text = json.dumps(material, ensure_ascii=False)
+        team = goal.plan.strategy == "partition"
+        limit = final_limit(data["goal"], data["changes"])
+        simple = (
+            node.node_id.startswith("draft-")
+            and len(text.encode()) < 1800
+            and (
+                (not team and node.agent == "ai-executor")
+                or (team and limit is not None and limit <= 500)
+            )
+        )
+        system = instructions(node.node_id, team)
+        if team and node.node_id != "synthesis":
+            if limit:
+                system += "用户要求短篇交付。子任务只需写关键事实与建议，各用一小段，省去重复背景和过程说明。"
+            limit = None
+        if limit:
+            system += (
+                f"最终交付总长上限为 {limit} 个字符（包括标点），请控制在约 {max(1, limit * 4 // 5)} 字。"
+                '仅输出一个 JSON 对象 {"final":"最终正文"}。省略标题、分析过程和未合并的分项草稿。'
+            )
+        assignment = data["assigned_deliverable"]
+        runner = await asyncio.to_thread(
+            select_runner, options, node.agent, data["goal"] + " " + assignment
+        )
+        if cancel.is_set():
+            raise ControlError("stale")
+        if runner != "direct":
+            answer = await run_external(
+                self.db, runner, system + "\n" + text, simple, assignment, cancel
+            )
+            return final_text(answer, limit)
+        provider, model = await asyncio.to_thread(
+            direct_model, self.db, simple, len((system + text).encode())
+        )
+        if cancel.record:
+            await asyncio.to_thread(
+                cancel.record, ExecutionBinding(runner=runner, model=model, assignment=assignment)
+            )
+        result = await call_llm_chat_async(
+            self.db,
+            [{"role": "system", "content": system}, {"role": "user", "content": text}],
+            caller_user_id=goal.owner_id,
+            group_id=goal.group_id,
+            agent_id=node.agent,
+            preferred_model=model,
+            pinned_provider=provider,
+            bypass_gateway=True,
+            max_tokens=2800,
+            on_delta=None if limit or node.node_id == "decompose" else write,
+            cancel_event=cancel,
+            register_cancel_hook=cancel.bind,
+        )
+        if not result.text:
+            raise ControlError("model_failed")
+        return final_text(result.text, limit)

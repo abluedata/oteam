@@ -1,0 +1,152 @@
+.dock {
+  // Reserve the existing 236px session rail and at least 370px for chat.
+  --tree-width: clamp(276px, 24vw, 400px);
+  display: flex;
+  flex: 0 0 var(--tree-width);
+  min-width: 0;
+  gap: 7px;
+  padding: 6px 8px 6px 0;
+  box-sizing: border-box;
+  &[data-preview="true"] {
+    flex-basis: min(calc(100% - 606px), calc(38vw + var(--tree-width)));
+  }
+}
+
+.explorer,
+.preview {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  min-width: 0;
+  background: var(--fn-bg-primary);
+  border: 1px solid var(--fn-border-primary);
+  border-radius: 10px;
+  overflow: hidden;
+  box-sizing: border-box;
+}
+
+.explorer {
+  flex: 1 1 var(--tree-width);
+  > div {
+    min-width: 0;
+  }
+}
+
+.preview {
+  flex: 1 0 calc(100% - var(--tree-width) - 7px);
+}
+
+.identity {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+  > span:last-child:not(:first-child) {
+    font-size: 11px;
+    color: var(--fn-text-secondary);
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    svg {
+      vertical-align: -1px;
+    }
+  }
+}
+
+.tabs {
+  display: flex;
+  flex: none;
+  overflow-x: auto;
+  background: var(--fn-fill-tertiary);
+  padding: 3px 4px 0;
+  scrollbar-width: thin;
+  border-bottom: 1px solid var(--fn-border-primary);
+}
+
+.tab {
+  display: flex;
+  align-items: center;
+  flex: none;
+  gap: 3px;
+  padding: 0 4px 0 9px;
+  height: 32px;
+  border-radius: 7px 7px 0 0;
+  color: var(--fn-text-secondary);
+  &[data-active="true"] {
+    background: var(--fn-bg-primary);
+    color: var(--fn-text-primary);
+  }
+  button {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    height: 100%;
+    padding: 0;
+    border: 0;
+    background: transparent;
+    color: inherit;
+    font-size: 12px;
+    cursor: pointer;
+    span {
+      max-width: 145px;
+      overflow: hidden;
+      white-space: nowrap;
+      text-overflow: ellipsis;
+    }
+    &:last-child {
+      padding: 4px;
+      height: auto;
+      border-radius: 4px;
+    }
+    &:hover {
+      background: var(--fn-fill-hover);
+    }
+  }
+}
+
+@media (max-width: 1260px) {
+  .dock[data-preview="true"] {
+    flex-direction: column;
+    flex-basis: clamp(290px, 36vw, 440px);
+    .preview {
+      flex: 3 1 0;
+    }
+    .explorer {
+      flex: 2 1 0;
+    }
+  }
+}
+@media (min-width: 768px) and (max-width: 1000px) {
+  .dock,
+  .dock[data-preview="true"] {
+    position: absolute;
+    inset: 0 0 0 auto;
+    z-index: 10;
+    width: min(420px, 65%);
+    background: var(--fn-bg-toolbar);
+    box-shadow: -4px 0 14px #0001;
+  }
+}
+
+.preview[data-fullscreen="true"] {
+  position: fixed;
+  inset: var(--octop-caption-top, 0px) 0 0;
+  padding-inline: var(--window-controls-inset-start, 0px)
+    var(--window-controls-inset-end, 0px);
+  z-index: 100;
+  border-radius: 0;
+}
+
+.explorer [role="tablist"] {
+  padding: 4px 8px 0;
+  gap: 6px;
+  [role="tab"] {
+    height: 32px;
+    border-radius: 0;
+    border-bottom: 2px solid transparent;
+    &[aria-selected="true"] {
+      border-color: var(--fn-color-brand);
+      background: transparent;
+    }
+  }
+}
