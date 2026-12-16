@@ -23,6 +23,7 @@ const LEGACY_BROWSER_SIZE_KEY = "octop:browser-panel:size";
 export type DockTab =
   | { id: "files"; kind: "files" }
   | { id: "workspace"; kind: "workspace" }
+  | { id: "ego"; kind: "ego" }
   | { id: "browser"; kind: "browser" }
   | { id: "terminal"; kind: "terminal" }
   | { id: string; kind: "file"; path: string; agentId?: string }
@@ -232,6 +233,17 @@ export function useChatDockPanel(isMobile: boolean, agentId?: string | null) {
     setActiveTabId("browser");
     openDock();
   }, [openDock]);
+
+  const openEgoTab = useCallback(() => {
+    setOpenTabs((prev) =>
+      prev.some((t) => t.kind === "ego")
+        ? prev
+        : [...prev, { id: "ego", kind: "ego" }],
+    );
+    setActiveTabId("ego");
+    openDock();
+    setDockMode(isMobile ? "popup" : "right");
+  }, [openDock, isMobile]);
 
   const openTerminalTab = useCallback(() => {
     setOpenTabs((prev) => {
@@ -471,6 +483,7 @@ export function useChatDockPanel(isMobile: boolean, agentId?: string | null) {
     toggleWorkspacePanel,
     toggleSidePanel,
     openBrowserTab,
+    openEgoTab,
     toggleBrowserPanel,
     openTerminalTab,
     toggleTerminalPanel,

@@ -61,3 +61,31 @@ export function clearCanvas(canvas: HTMLCanvasElement | null): void {
   const ctx = canvas.getContext("2d");
   if (ctx) ctx.clearRect(0, 0, canvas.width, canvas.height);
 }
+
+/** Invert object-fit: contain. The optional source rectangle is already in CSS pixels. */
+export function containedPoint(
+  rect: Pick<DOMRect, "left" | "top" | "width" | "height">,
+  pointer: { clientX: number; clientY: number },
+  frame: { width: number; height: number },
+  source = { x: 0, y: 0, width: frame.width, height: frame.height },
+): CanvasPoint | null {
+  const scale = Math.min(rect.width / frame.width, rect.height / frame.height);
+  if (
+    !Number.isFinite(scale) ||
+    scale <= 0 ||
+    frame.width <= 0 ||
+    frame.height <= 0
+  )
+    return null;
+  const u =
+    (pointer.clientX - rect.left - (rect.width - frame.width * scale) / 2) /
+    (frame.width * scale);
+  const v =
+    (pointer.clientY - rect.top - (rect.height - frame.height * scale) / 2) /
+    (frame.height * scale);
+  if (!(u >= 0 && u < 1 && v >= 0 && v < 1)) return null;
+  return {
+    x: source.x + Math.floor(u * source.width),
+    y: source.y + Math.floor(v * source.height),
+  };
+}

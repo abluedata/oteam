@@ -8,16 +8,14 @@ import React, {
   useState,
   type ReactNode,
 } from "react";
-import { Dropdown, Spin, Tooltip } from "antd";
-import type { MenuProps } from "antd";
+import { Spin, Tooltip } from "antd";
+import DockAddTabButton from "./DockAddTabButton";
 import {
   BookOpen,
-  Check,
   FilePen,
   FolderOpen,
   GitBranch,
   Globe,
-  Plus,
   Puzzle,
   RefreshCw,
   Terminal,
@@ -28,9 +26,7 @@ import cx from "classnames";
 import BrowserWorkspace, {
   type PanelMode,
 } from "../../../components/BrowserWorkspace";
-import ChatDockPanelShell, {
-  CHAT_DOCK_POPUP_MENU_Z,
-} from "../../../components/BrowserWorkspace/ChatDockPanelShell";
+import ChatDockPanelShell from "../../../components/BrowserWorkspace/ChatDockPanelShell";
 import type { DisplayEnvironment } from "../../../api/types/browser";
 import { useCurrentUser } from "../../../hooks/useCurrentUser";
 import { resolveBrowserProfile } from "../../../utils/browserProfile";
@@ -46,10 +42,14 @@ import TurnDiffPanelContent from "./TurnDiffPanelContent";
 import KnowledgeCitationPanelContent from "./KnowledgeCitationPanelContent";
 import ChatDockToolUiContent from "./ChatDockToolUiContent";
 
+const EgoViewport = lazy(
+  () => import("../../../components/BrowserWorkspace/EgoViewport"),
+);
 const TerminalPage = lazy(() => import("../../Control/Terminal"));
 
 export type ChatDockAddTabHandlers = {
   onOpenWorkspace?: () => void;
+  onOpenEgo?: () => void;
   onOpenBrowser?: () => void;
   onOpenTerminal?: () => void;
   onOpenFiles?: () => void;
@@ -57,8 +57,6 @@ export type ChatDockAddTabHandlers = {
   workspaceDisabled?: boolean;
   workspaceDisabledHint?: string;
 };
-
-type AddTabKey = "workspace" | "files" | "browser" | "terminal" | "git";
 
 interface ChatDockPanelProps {
   mode: PanelMode;
@@ -75,6 +73,7 @@ interface ChatDockPanelProps {
   onOpenFile: (path: string, agentId?: string | null) => void;
   /** Open the commit graph tab from the git panel tools card. */
   onOpenGitHistory?: () => void;
+  ego?: import("../../../hooks/useEgoBrowser").EgoBrowser;
   browserEnvironment?: DisplayEnvironment;
   /** When set, Chat dock browser talks to the peer harness via Bridge. */
   bridgeConnectionId?: string | null;
@@ -89,117 +88,6 @@ interface ChatDockPanelProps {
   /** Open workspace / browser / terminal / file-list tabs from the title-bar +. */
   addTab?: ChatDockAddTabHandlers;
 }
-
-function hasOpenKind(tabs: readonly DockTab[], kind: DockTab["kind"]): boolean {
-  return tabs.some((tab) => tab.kind === kind);
-}
-
-/** Title-bar + control: open dock tabs that the float rail normally exposes. */
-const DockAddTabButton: React.FC<{
-  mode: PanelMode;
-  addTab: ChatDockAddTabHandlers;
-  openTabs: readonly DockTab[];
-  menuOpen: boolean;
-  onMenuOpenChange: (open: boolean) => void;
-}> = ({ mode, addTab, openTabs, menuOpen, onMenuOpenChange }) => {
-  const { t } = useTranslation();
-
-  const items: MenuProps["items"] = useMemo(() => {
-    const check = (kind: DockTab["kind"]) =>
-      hasOpenKind(openTabs, kind) ? <Check size={14} /> : undefined;
-    const next: NonNullable<MenuProps["items"]> = [];
-    if (addTab.onOpenWorkspace) {
-      next.push({
-        key: "workspace",
-        label: t("chat.openWorkspace", "工作区"),
-        icon: <FolderOpen size={14} />,
-        disabled: addTab.workspaceDisabled,
-        title: addTab.workspaceDisabled
-          ? addTab.workspaceDisabledHint
-          : undefined,
-        extra: check("workspace"),
-      });
-    }
-    if (addTab.onOpenFiles) {
-      next.push({
-        key: "files",
-        label: t("chat.dockFileList", "文件变更"),
-        icon: <FilePen size={14} />,
-        extra: check("files"),
-      });
-    }
-    if (addTab.onOpenBrowser) {
-      next.push({
-        key: "browser",
-        label: t("chat.remoteBrowserTitle", "远程浏览器"),
-        icon: <Globe size={14} />,
-        extra: check("browser"),
-      });
-    }
-    if (addTab.onOpenTerminal) {
-      next.push({
-        key: "terminal",
-        label: t("chat.dockTerminalTitle", "终端"),
-        icon: <Terminal size={14} />,
-        extra: check("terminal"),
-      });
-    }
-    if (addTab.onOpenGit) {
-      next.push({
-        key: "git",
-        label: t("git.title", "Git 变更"),
-        icon: <GitBranch size={14} />,
-        extra: check("git"),
-      });
-    }
-    return next;
-  }, [addTab, openTabs, t]);
-
-  const onClick = useCallback<NonNullable<MenuProps["onClick"]>>(
-    ({ key }) => {
-      const openers: Record<AddTabKey, (() => void) | undefined> = {
-        workspace: addTab.onOpenWorkspace,
-        files: addTab.onOpenFiles,
-        browser: addTab.onOpenBrowser,
-        terminal: addTab.onOpenTerminal,
-        git: addTab.onOpenGit,
-      };
-      openers[key as AddTabKey]?.();
-    },
-    [addTab],
-  );
-
-  if (!items?.length) return null;
-
-  const label = t("chat.dockAddTab", "添加面板");
-
-  return (
-    <Dropdown
-      menu={{ items, onClick }}
-      trigger={["click"]}
-      placement="bottomLeft"
-      getPopupContainer={() => document.body}
-      open={menuOpen}
-      onOpenChange={onMenuOpenChange}
-      overlayStyle={
-        mode === "popup" ? { zIndex: CHAT_DOCK_POPUP_MENU_Z } : undefined
-      }
-    >
-      <Tooltip title={label}>
-        <button
-          type="button"
-          className={styles.dockTabAdd}
-          onPointerDown={(e) => e.stopPropagation()}
-          aria-label={label}
-          aria-haspopup="menu"
-          aria-expanded={menuOpen}
-        >
-          <Plus size={14} strokeWidth={2} />
-        </button>
-      </Tooltip>
-    </Dropdown>
-  );
-};
 
 /**
  * Tabbed dock shell: workspace / file list / file viewers / browser / terminal.
@@ -222,6 +110,7 @@ const ChatDockPanel: React.FC<ChatDockPanelProps> = ({
   browserEnvironment = "desktop",
   bridgeConnectionId = null,
   threadId = null,
+  ego,
   isStreamingTurn = false,
   surfaceVisible = true,
   addTab,
@@ -419,6 +308,11 @@ const ChatDockPanel: React.FC<ChatDockPanelProps> = ({
               <>
                 <FolderOpen size={16} strokeWidth={2} aria-hidden />
                 <span>{t("chat.openWorkspace", "工作区")}</span>
+              </>
+            ) : tab.kind === "ego" ? (
+              <>
+                <Globe size={16} />
+                <span>ego-lite</span>
               </>
             ) : tab.kind === "browser" ? (
               <>
@@ -691,6 +585,11 @@ const ChatDockPanel: React.FC<ChatDockPanelProps> = ({
           </div>
         )}
 
+        {activeTab?.kind === "ego" && surfaceVisible && ego?.scope && (
+          <Suspense fallback={<Spin />}>
+            <EgoViewport key={ego.scope} browser={ego} />
+          </Suspense>
+        )}
         {browserMounted && (
           <div
             className={styles.dockTabBody}
