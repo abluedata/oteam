@@ -843,11 +843,6 @@ class GlobalProcessor:
         """
         if self._is_managed_agent(agent_id):
             return _ResolvedModelRoute(None, automatic=True)
-        personal_route = getattr(self._agent_manager, "bot_account_model_ref", None)
-        if callable(personal_route):
-            personal_ref = personal_route(agent_id, thread_id, user_id)
-            if isinstance(personal_ref, str) and personal_ref:
-                return _ResolvedModelRoute(personal_ref, automatic=False)
         providers = self._agent_manager.providers
         thread_model = self._agent_manager.get_thread_model(agent_id, thread_id)
         thread_row = self._thread_registry.get_thread(thread_id)

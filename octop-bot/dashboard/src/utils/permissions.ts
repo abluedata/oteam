@@ -377,8 +377,6 @@ export function pathPermissionKeys(rawPathname: string): PermissionKeys | null {
     return PERM.octopBotGroups;
   }
   if (
-    pathname === "/octop-bot/cloud" ||
-    pathname.startsWith("/octop-bot/cloud/") ||
     pathname === "/octop-bot/guide" ||
     pathname.startsWith("/octop-bot/guide/")
   ) {

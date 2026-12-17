@@ -1,12 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { Button, Radio } from "antd";
-import {
-  ArrowLeft,
-  ArrowRight,
-  Cloud,
-  Folder,
-  MessageCircle,
-} from "lucide-react";
+import { ArrowLeft, ArrowRight, Folder, MessageCircle } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { useLocation, useNavigate } from "react-router-dom";
 import {
@@ -22,7 +16,6 @@ import {
   firstAccessibleBotSpacePath,
 } from "../../utils/permissions";
 import { BotCharacter, octopCharacter } from "./BotCharacter";
-import LynxceRegistration from "./LynxceRegistration";
 import styles from "./BotGettingStarted.module.less";
 
 const steps = ["model", "team", "draft"] as const;
@@ -38,7 +31,9 @@ export default function BotGettingStarted() {
   );
   const [prompt, setPrompt] = useState<(typeof prompts)[number]>("team");
   const title = useRef<HTMLHeadingElement>(null);
-  const rawReturnTo = botClientDestination(location.state?.returnTo ?? BOT_HOME);
+  const rawReturnTo = botClientDestination(
+    location.state?.returnTo ?? BOT_HOME,
+  );
   const hasPermissionShape = Boolean(
     user && (user.role || Array.isArray(user.permissions)),
   );
@@ -50,7 +45,7 @@ export default function BotGettingStarted() {
   useEffect(() => title.current?.focus(), [step]);
   const configure = () =>
     navigate(BOT_SETTINGS, {
-      state: { source: "lynxce", from: BOT_GUIDE, guideReturnTo: returnTo },
+      state: { from: BOT_GUIDE, guideReturnTo: returnTo },
     });
   const finish = (withDraft: boolean) => {
     if (user) localStorage.setItem(botGuideSeenKey(user.id), "1");
@@ -109,7 +104,6 @@ export default function BotGettingStarted() {
               <Button size="large" onClick={configure}>
                 {t("botClient.connectModel")}
               </Button>
-              <LynxceRegistration />
             </div>
           )}
           {step === "team" && (
@@ -118,7 +112,6 @@ export default function BotGettingStarted() {
                 [
                   ["chat", MessageCircle],
                   ["groups", Folder],
-                  ["cloud", Cloud],
                 ] as const
               ).map(([key, Icon]) => (
                 <li key={key}>

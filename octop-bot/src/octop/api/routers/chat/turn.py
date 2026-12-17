@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import asyncio
 import re
 from dataclasses import dataclass
 from pathlib import Path
@@ -310,13 +309,6 @@ async def prepare_dashboard_turn(
         session_key=turn.session_key,
     )
     model_ref = (turn.default_model or "").strip() or None
-    if model_ref:
-        from octop.infra.agents.providers.lynxce import account_selection
-
-        if await asyncio.to_thread(account_selection, server.services, user.id):
-            # Old composer state can contain a saved shared provider. The workspace
-            # billing source owns routing while personal mode is selected.
-            model_ref = None
     if (
         model_ref is not None
         and not server.app_runtime.agent_registry.providers.is_model_ref_usable(model_ref)

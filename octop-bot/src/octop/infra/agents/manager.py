@@ -37,7 +37,6 @@ from octop.infra.agents.memory.backend import memory_backend_from_agent_config
 from octop.infra.agents.memory.slim import MemorySlimCoordinator
 from octop.infra.agents.providers import HostModelFactory, ProviderStore, sync_providers_to_harness
 from octop.infra.agents.providers.health import ModelHealthRegistry
-from octop.infra.agents.providers.lynxce import AccountModel, account_selection
 from octop.infra.agents.security import SecuritySettingsStore, ToolGuardRulesStore
 from octop.infra.agents.security.hitl_session import (
     HitlSessionPolicyStore,
@@ -113,7 +112,7 @@ if TYPE_CHECKING:
     from octop.infra.agents.plugins.manager import PluginManager
     from octop.infra.cron.manager import CronManager
     from octop.infra.db.repos.agents import AgentRow
-    from octop.infra.db.services import RepoBundle, SharedServices
+    from octop.infra.db.services import RepoBundle
     from octop.infra.proactive.scheduler import ProactiveCareScheduler
     from octop.infra.utils.paths import PathLayout
 
@@ -596,7 +595,6 @@ class AgentManager:
         self._thread_execution_locks: dict[tuple[str, str], asyncio.Lock] = {}
         self._active_invocations: dict[str, int] = {}
         self._room_agents: dict[tuple[str, str], HarnessAgent] = {}
-        self._pending_account_models: dict[tuple[str, str], AccountModel] = {}
         self._invocation_waiters: dict[str, int] = {}
         self._history_backfills: dict[str, asyncio.Event] = {}
         # Agents whose SQLite file should be rebuilt once they are idle.
@@ -2171,7 +2169,6 @@ class AgentManager:
             self._apply_pending_bootstrap_graph_refresh(agent_id)
             req = self._prepare_stream_request(agent_id, request)
             room = await asyncio.to_thread(self._bot_room_for_thread, agent_id, thread_id, req)
-            account = await asyncio.to_thread(self._account_for_bot_turn, agent_id, thread_id, req)
             await attach_managed_turn(self, agent_id, req)
             from octop.infra.agents.teams.file_target import (  # noqa: PLC0415
                 bind_turn_file_target,
@@ -2185,8 +2182,8 @@ class AgentManager:
                 bind_turn_file_target(req),
             ):
                 chunk_stream = (
-                    self._run_in_bot_room(agent_id, room, req, account=account)
-                    if room or account
+                    self._run_in_bot_room(agent_id, room, req)
+                    if room
                     else self._harness_manager.stream(agent_id, cast(Any, req))
                 )
                 try:
@@ -2271,63 +2268,14 @@ class AgentManager:
             SharedServices(self._paths, self._config, self._repos), thread.user_id, group_id
         )
 
-    def _account_services(self) -> SharedServices:
-        from octop.infra.db.services import SharedServices
-
-        return SharedServices(self._paths, self._config, self._repos)
-
-    async def on_account_model_selected(self, user_id: int) -> None:
-        """Make native Bots usable on installations without a shared model provider."""
-        if self._harness_manager is None:
-            return
-        rows = await asyncio.to_thread(
-            self._repos.agent_repo.list_by_user, user_id, include_disabled=False
-        )
-        for row in rows:
-            if (
-                row.kind == "expert"
-                and row.last_state != "stopped"
-                and self._octop_harness_or_none(row.agent_id) is None
-            ):
-                await self._start_agent(row)
-
-    def _account_for_bot_turn(
-        self, agent_id: str, thread_id: str, request: dict[str, Any] | None = None
-    ) -> AccountModel | None:
-        repo = getattr(getattr(self, "_repos", None), "settings_repo", None)
-        if repo is None:
-            return None
-        thread = self._repos.thread_repo.get(thread_id) if thread_id else None
-        if thread is None or thread.channel_type not in {"dashboard", "octop_bot_group"}:
-            return None
-        selected = account_selection(self._account_services(), thread.user_id)
-        if selected is not None:
-            row = self.get_row(agent_id)
-            if (
-                row is None
-                or row.user_id != selected.user_id
-                or thread.agent_id != agent_id
-                or (request is not None and str(request.get("user")) != str(selected.user_id))
-            ):
-                raise OctopError.localized(ErrorCode.FORBIDDEN)
-            if row.kind == "managed":
-                # ACP runners own their model and cannot inherit the personal billing session.
-                raise OctopError.localized(ErrorCode.FORBIDDEN)
-        return selected
-
-    def bot_account_model_ref(self, agent_id: str, thread_id: str, user_id: int) -> str | None:
-        selected = self._account_for_bot_turn(agent_id, thread_id, {"user": user_id})
-        return selected.ref if selected else None
-
     async def _run_in_bot_room(
         self,
         agent_id: str,
-        room: Path | None,
+        room: Path,
         request: dict[str, Any],
         decisions: list[dict[str, Any]] | None = None,
         *,
         one_shot: bool = False,
-        account: AccountModel | None = None,
     ) -> AsyncIterator[Any]:
         """Use the member's model and permissions with the room's workspace/checkpoint."""
         row = self.get_row(agent_id)
@@ -2336,13 +2284,6 @@ class AgentManager:
         thread_id = str(request["thread_id"])
         cache_key = (agent_id, thread_id)
         agent = self._room_agents.get(cache_key)
-        pending = getattr(self, "_pending_account_models", {})
-        previous = pending.pop(cache_key, None)
-        if decisions is not None and previous != account:
-            if agent is not None:
-                self._room_agents.pop(cache_key)
-                await agent.aclose()
-            raise OctopError.localized(ErrorCode.FORBIDDEN)
         if decisions is not None and agent is None:
             # Restoring a checkpoint in a fresh process does not restore the paused request's
             # authorization or MCP scope. Require a fresh turn rather than resuming as the host.
@@ -2354,10 +2295,6 @@ class AgentManager:
             config = await asyncio.to_thread(self._build_harness_config, row, room_workspace=room)
             assert self._harness_manager is not None
             factory = self._harness_manager.shared_factory
-            if account is not None:
-                config = account.harness_config(config, self._account_services())
-                request = account.request(request)
-                factory = None
             agent = await asyncio.to_thread(
                 HarnessAgent,
                 config,
@@ -2384,8 +2321,6 @@ class AgentManager:
                 async for chunk in stream:
                     if isinstance(chunk, dict) and chunk.get("type") == "hitl_required":
                         paused = True
-                        if account:
-                            pending[cache_key] = account
                     yield chunk
             finally:
                 await close_event_stream(stream)
@@ -2426,7 +2361,6 @@ class AgentManager:
             req = self._prepare_stream_request(agent_id, request)
             thread_id = str(req.get("thread_id") or thread_id_from_request(req) or "")
             room = await asyncio.to_thread(self._bot_room_for_thread, agent_id, thread_id, req)
-            account = await asyncio.to_thread(self._account_for_bot_turn, agent_id, thread_id, req)
             await attach_managed_turn(self, agent_id, req)
             from octop.infra.agents.teams.file_target import (  # noqa: PLC0415
                 bind_turn_file_target,
@@ -2439,13 +2373,11 @@ class AgentManager:
                 self._turn_acp_options_scope(),
                 bind_turn_file_target(req),
             ):
-                if room is None and account is None:
+                if room is None:
                     result = await self._harness_manager.call(agent_id, cast(Any, req))
                 else:
                     async with self._thread_execution_lock(agent_id, thread_id):
-                        chunks = self._run_in_bot_room(
-                            agent_id, room, req, one_shot=True, account=account
-                        )
+                        chunks = self._run_in_bot_room(agent_id, room, req, one_shot=True)
                         try:
                             result = await anext(chunks)
                         finally:
@@ -2475,14 +2407,9 @@ class AgentManager:
                 self._turn_model_access_for_thread(thread_id),
             ):
                 room = await asyncio.to_thread(self._bot_room_for_thread, agent_id, thread_id)
-                account = await asyncio.to_thread(self._account_for_bot_turn, agent_id, thread_id)
                 chunk_stream = (
-                    self._run_in_bot_room(
-                        agent_id, room, {"thread_id": thread_id}, decisions, account=account
-                    )
+                    self._run_in_bot_room(agent_id, room, {"thread_id": thread_id}, decisions)
                     if room
-                    or account
-                    or (agent_id, thread_id) in getattr(self, "_pending_account_models", {})
                     else self._harness_manager.resume_hitl(agent_id, thread_id, decisions)
                 )
                 try:
@@ -4182,17 +4109,8 @@ class AgentManager:
         self, row: AgentRow, *, init_workspace: bool = True
     ) -> HarnessAgent | None:
         assert self._harness_manager is not None, "_start_agent called before boot()"
-        bootstrap_model = None
-        if self._harness_manager.shared_factory is None and row.user_id and row.kind == "expert":
-            bootstrap_model = await asyncio.to_thread(
-                account_selection, self._account_services(), row.user_id
-            )
         effective_runner = self.effective_managed_runner(row)
-        if (
-            self._harness_manager.shared_factory is None
-            and not bootstrap_model
-            and not effective_runner
-        ):
+        if self._harness_manager.shared_factory is None and not effective_runner:
             self._repos.agent_repo.set_state(row.agent_id, "failed", error=NO_MODELS_CONFIGURED)
             return None
         async with self._lifecycle_lock_for(row.agent_id):
@@ -4212,10 +4130,6 @@ class AgentManager:
 
                 cfg, metadata, tags, user_display = self._agent_runtime_bundle(row)
                 # Team hosts already have AGENTS/SOUL/MEMORY from seed_team_template.
-                if bootstrap_model:
-                    # This handle serves workspace/lifecycle requests; only authenticated
-                    # owner-scoped turns below get a factory capable of acquiring a token.
-                    cfg = bootstrap_model.harness_config(cfg, None)
                 # Managed agents only keep AGENTS.md; the ACP runner owns skills
                 # and subagents under its own project directory.
                 seed_workspace = (
@@ -4554,17 +4468,9 @@ class AgentManager:
             if self._harness_manager.shared_factory is None:
                 effective_runner = self.effective_managed_runner(row)
                 if not effective_runner:
-                    bootstrap_model = None
-                    if row.user_id and row.kind == "expert":
-                        bootstrap_model = await asyncio.to_thread(
-                            account_selection, self._account_services(), row.user_id
-                        )
-                    if not bootstrap_model:
-                        await self._harness_manager.aremove_agent(agent_id)
-                        self._repos.agent_repo.set_state(
-                            agent_id, "failed", error=NO_MODELS_CONFIGURED
-                        )
-                        return
+                    await self._harness_manager.aremove_agent(agent_id)
+                    self._repos.agent_repo.set_state(agent_id, "failed", error=NO_MODELS_CONFIGURED)
+                    return
             try:
                 cfg, metadata, tags, user_display = self._agent_runtime_bundle(row)
                 entry = await self._harness_manager.arebuild_agent(

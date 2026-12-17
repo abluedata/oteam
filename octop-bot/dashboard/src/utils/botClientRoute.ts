@@ -1,6 +1,5 @@
 export const BOT_HOME = "/octop-bot";
 export const BOT_SETTINGS = BOT_HOME + "/settings";
-export const BOT_CLOUD = BOT_HOME + "/cloud";
 export const BOT_GUIDE = BOT_HOME + "/guide";
 
 export function botGuideSeenKey(userId: number) {
@@ -9,7 +8,7 @@ export function botGuideSeenKey(userId: number) {
 
 export function botClientDestination(path: string): string {
   if (
-    /^\/octop-bot(?:\/my-ai|\/experiences|\/settings|\/cloud|\/guide|\/bots(?:\/[^/?#\\]+(?:\/[^/?#\\]+)?)?|\/groups\/[^/?#\\]+)?\/?$/i.test(
+    /^\/octop-bot(?:\/my-ai|\/experiences|\/settings|\/guide|\/bots(?:\/[^/?#\\]+(?:\/[^/?#\\]+)?)?|\/groups\/[^/?#\\]+)?\/?$/i.test(
       path,
     )
   ) {

@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { Alert, Button, Empty, Input, Modal, Select, Spin } from "antd";
-import { Cloud, Plus, RefreshCw } from "lucide-react";
+import { Plus, RefreshCw } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import type { TFunction } from "i18next";
 import { octopCronApi } from "../../api/modules/cronjob";
@@ -26,7 +26,6 @@ import {
   oneShotPhaseLabelKey,
 } from "../Control/CronJobs/onceSchedule";
 import styles from "./BotActivity.module.less";
-import { cloudDraftFromTimer } from "./cloudScheduleDraft";
 
 type Frequency = "daily" | "weekdays" | "weekly" | "once";
 const weekdays = ["mon", "tue", "wed", "thu", "fri", "sat", "sun"] as const;
@@ -237,13 +236,11 @@ export default function BotSchedulesDialog({
   name,
   threadId,
   onClose,
-  onOpenCloud,
 }: {
   agentId: string;
   name: string;
   threadId?: string;
   onClose: () => void;
-  onOpenCloud?: (job?: OctopCronRow) => void;
 }) {
   const { t, i18n } = useTranslation();
   const [data, setData] = useState<{
@@ -344,14 +341,6 @@ export default function BotSchedulesDialog({
                 {t("cronJobs.scheduleTimezone")} · {data.timezone}
               </span>
               <div className={styles.actions}>
-                {onOpenCloud && (
-                  <Button
-                    icon={<Cloud size={15} />}
-                    onClick={() => onOpenCloud()}
-                  >
-                    {t("botCloud.schedules")}
-                  </Button>
-                )}
                 <Button
                   aria-label={t("common.refresh")}
                   title={t("common.refresh")}
@@ -434,14 +423,6 @@ export default function BotSchedulesDialog({
                           <small>{job.last_error}</small>
                         )}
                       </div>
-                      {onOpenCloud &&
-                        !job.enabled &&
-                        !pastOnce &&
-                        cloudDraftFromTimer(job) && (
-                          <Button size="small" onClick={() => onOpenCloud(job)}>
-                            {t("botCloud.copyTimer")}
-                          </Button>
-                        )}
                       {!pastOnce && job.task_type !== "script" && (
                         <Button
                           size="small"
