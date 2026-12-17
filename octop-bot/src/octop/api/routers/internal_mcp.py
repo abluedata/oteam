@@ -434,7 +434,6 @@ async def plugins_mcp_post(
         handle_plugins_mcp,
         plugin_scope,
         plugin_tool_configs,
-        plugin_tools,
     )
 
     scope = plugin_scope(token)
@@ -447,7 +446,7 @@ async def plugins_mcp_post(
     config = registry.get_config(scope.agent_id)
     resp = await handle_plugins_mcp(
         body,
-        tools=plugin_tools(registry, config),
+        tools=scope.tools(registry, config),
         tool_configs=plugin_tool_configs(config),
     )
     return _mcp_json(request, body, resp, session_id=_mcp_session(request, body))

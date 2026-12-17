@@ -888,12 +888,14 @@ def test_034_upgrade_preserves_prior_database(tmp_path, monkeypatch):
         run_migrations(db)
         run_migrations(db)
         with db.connect() as conn:
-            assert conn.execute("SELECT version FROM _schema_version").fetchone()[0] == 37
+            assert conn.execute("SELECT version FROM _schema_version").fetchone()[0] == 38
+            assert conn.execute("SELECT COUNT(*) FROM browser_grants").fetchone()[0] == 0
+            assert conn.execute("SELECT COUNT(*) FROM browser_pages").fetchone()[0] == 0
             assert conn.execute("SELECT COUNT(*) FROM control_runs").fetchone()[0] == 0
             assert conn.execute("PRAGMA foreign_key_check").fetchall() == []
         assert UserRepo(db).get(user_id).username == "existing"
         assert any(v == 34 for v, _ in _discover_migrations("postgresql"))
-        assert max(v for v, _ in _discover_migrations("postgresql")) == 37
+        assert max(v for v, _ in _discover_migrations("postgresql")) == 38
     finally:
         db.close()
 

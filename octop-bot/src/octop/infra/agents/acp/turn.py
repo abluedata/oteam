@@ -527,7 +527,9 @@ async def managed_mcp_specs(
             ),
         )
     try:
-        enabled_plugins = plugin_tools(manager, stored)
+        enabled_plugins = plugin_tools(
+            manager, stored, agent_id=agent_id, user_id=user_id, thread_id=_thread_id(request, cfg)
+        )
     except Exception:
         logger.warning("managed ACP plugin tools failed for %s", agent_id, exc_info=True)
         enabled_plugins = []
@@ -540,7 +542,9 @@ async def managed_mcp_specs(
             _PLUGINS_NAME,
             plugins_mcp_url(
                 config=manager._config,
-                token=retain_plugin_scope(agent_id, plugin_tool_names),
+                token=retain_plugin_scope(
+                    agent_id, plugin_tool_names, user_id=user_id, thread_id=_thread_id(request, cfg)
+                ),
             ),
         )
     if send_enabled and workspace_note is None:

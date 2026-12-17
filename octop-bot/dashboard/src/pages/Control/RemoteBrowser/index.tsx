@@ -35,7 +35,6 @@ import {
   Sparkles,
   Terminal,
   Trash2,
-  X,
 } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import cx from "classnames";
@@ -72,7 +71,7 @@ import {
   deriveActiveTabUrl,
 } from "../../../hooks/useBrowserViewController";
 import { useRemoteBrowserBookmarks } from "../../../hooks/useRemoteBrowserBookmarks";
-import type { RemoteBrowserBookmark } from "../../../api/modules/preferences";
+import BookmarkBar from "./BookmarkBar";
 import { copyText } from "../../../utils/copyText";
 import { showApiError } from "../../../utils/showApiToast";
 import {
@@ -191,92 +190,6 @@ function viewFromProfile(profileId: string, tabs: BrowserTab[]): ViewSession {
   };
 }
 
-// ---------- BookmarkBar ----------
-
-function BookmarkBar({
-  bookmarks,
-  onOpen,
-  onRemove,
-}: {
-  bookmarks: RemoteBrowserBookmark[];
-  onOpen: (url: string) => void;
-  onRemove: (url: string) => void;
-}) {
-  const { t } = useTranslation();
-
-  return (
-    <div
-      role="navigation"
-      aria-label={t("remoteBrowser.bookmarkBarTitle", "书签栏")}
-      style={{
-        display: "flex",
-        alignItems: "center",
-        gap: 4,
-        overflowX: "auto",
-        padding: "2px 8px",
-        scrollbarWidth: "none",
-        background: "var(--fn-bg-secondary)",
-        borderBottom: "1px solid var(--fn-border-secondary)",
-        minHeight: 28,
-      }}
-    >
-      {bookmarks.map((bm) => (
-        <Tooltip key={bm.url} title={bm.url} mouseEnterDelay={0.5}>
-          <div
-            onClick={() => onOpen(bm.url)}
-            style={{
-              display: "flex",
-              alignItems: "center",
-              gap: 4,
-              padding: "2px 8px",
-              borderRadius: 4,
-              cursor: "pointer",
-              whiteSpace: "nowrap",
-              maxWidth: 160,
-              fontSize: 12,
-              background: "var(--fn-bg-primary)",
-              border: "1px solid var(--fn-border-secondary)",
-              color: "var(--fn-text-secondary)",
-              userSelect: "none",
-            }}
-            onMouseEnter={(e) => {
-              e.currentTarget.style.color = "var(--fn-text-primary)";
-            }}
-            onMouseLeave={(e) => {
-              e.currentTarget.style.color = "var(--fn-text-secondary)";
-            }}
-          >
-            <span style={{ overflow: "hidden", textOverflow: "ellipsis" }}>
-              {bm.title}
-            </span>
-            <button
-              type="button"
-              aria-label={t("remoteBrowser.bookmarkRemove", "移除书签")}
-              onClick={(e) => {
-                e.stopPropagation();
-                onRemove(bm.url);
-              }}
-              style={{
-                display: "flex",
-                alignItems: "center",
-                padding: 0,
-                border: "none",
-                background: "transparent",
-                cursor: "pointer",
-                color: "inherit",
-                opacity: 0.7,
-                flexShrink: 0,
-              }}
-            >
-              <X size={12} />
-            </button>
-          </div>
-        </Tooltip>
-      ))}
-    </div>
-  );
-}
-
 // ---------- Main Page ----------
 
 interface RemoteBrowserPageProps {
@@ -289,7 +202,40 @@ interface RemoteBrowserPageProps {
   isVisible?: boolean;
 }
 
-export default function RemoteBrowserPage({
+import EgoWorkbench, {
+  EgoSettings,
+  EgoSettingsEntry,
+} from "../../../components/BrowserWorkspace/EgoWorkbench";
+export default function RemoteBrowserPage(props: RemoteBrowserPageProps) {
+  const [params, setParams] = useSearchParams();
+  const agent = params.get("agent");
+  const thread = params.get("thread");
+  const { t } = useTranslation();
+  const ego = params.get("engine") === "ego-lite";
+  const wasEgo = useRef(ego);
+  useEffect(() => {
+    if (props.isVisible !== false) wasEgo.current = ego;
+  }, [ego, props.isVisible]);
+  if (props.isVisible === false ? wasEgo.current : ego) {
+    if (props.isVisible === false) return null;
+    if (agent && thread)
+      return (
+        <EgoWorkbench
+          key={JSON.stringify([agent, thread])}
+          agent={agent}
+          thread={thread}
+        />
+      );
+    return (
+      <Space wrap>
+        <Button onClick={() => setParams({})}>{t("ego.builtin")}</Button>
+        <EgoSettings />
+      </Space>
+    );
+  }
+  return <BuiltinBrowser {...props} />;
+}
+function BuiltinBrowser({
   embedded = false,
   isVisible = true,
 }: RemoteBrowserPageProps) {
@@ -298,7 +244,7 @@ export default function RemoteBrowserPage({
   const isMobile = useIsMobile();
   const currentUser = useCurrentUser();
   const browserProfile = resolveBrowserProfile(currentUser?.id);
-  const [searchParams] = useSearchParams();
+  const [searchParams, setEngine] = useSearchParams();
   const threadFromUrl =
     searchParams.get("thread") ??
     searchParams.get("conversation_id") ??
@@ -1241,6 +1187,10 @@ export default function RemoteBrowserPage({
       </Drawer>
 
       <div className={styles.pageBody}>
+        <EgoSettingsEntry
+          visible={isVisible}
+          open={() => setEngine({ engine: "ego-lite" })}
+        />
         {!embedded ? (
           <PeerOnlyRemoteAlert
             hintKey="peerOnlyBrowser"
