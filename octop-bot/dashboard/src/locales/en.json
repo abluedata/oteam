@@ -1,5 +1,12 @@
 {
   "ego": {
+    "loginRedirect": "Page redirected. Check the address",
+    "loginPrivate": "Private sign-in",
+    "loginWarning": "Check the website in the ego-lite address bar before signing in. Your assistant cannot view or operate this page during sign-in.",
+    "dockLogin": "Dock sign-in window on the right",
+    "nativeLogin": "This native window can extend left on narrow screens. Return here after signing in and recheck the page.",
+    "localLogin": "Sign in on the computer running Oteam.",
+    "loginPlacementFailed": "Cannot dock this window. Exit full screen or sign in directly in ego-lite.",
     "saveConversation": "Save current actions",
     "saveHint": "Start with the verified page. Add menu names and checks confirmed during this conversation. Screenshots, coordinates and typed text are omitted.",
     "refresh": "Refresh",
@@ -17,13 +24,13 @@
       "confirm": "Awaiting confirmation",
       "manual": "Manual control",
       "paused": "Paused. End the session and reopen.",
-      "login": "Complete sign-in or verification in your local browser",
+      "login": "Sign in manually",
       "ended": "Session ended"
     },
     "view": "View only",
     "take": "Take control",
     "release": "Return to AI",
-    "logged": "Done, verify again",
+    "logged": "Done, return to target",
     "end": "End and close page",
     "keep": "End and keep page",
     "check": "Verify the environment and resource before opening it.",

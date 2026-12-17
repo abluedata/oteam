@@ -206,6 +206,27 @@ class Bindings:
         else:
             s.update("ready")
 
+    async def dock_login(self, s: Binding, epoch: int, bounds: dict[str, int]) -> None:
+        async with s.lock:
+            self.check(s, write=True)
+            if s.state != "login" or s.control_epoch != epoch:
+                raise Rejected()
+            # No model surface, no screenshots and no navigation. Failure keeps
+            # the original handoff usable even with a pre-docking adapter.
+            result = await s.engine(
+                "dock_login",
+                session_id=s.session_id,
+                allowed_urls=[s.popup or s.page["url"]],
+                bounds=bounds,
+            )
+            self.check(s, write=True)
+            if s.control_epoch != epoch:
+                raise Rejected()
+            self.repo.event(s.uid, s.agent_id, "dock_login", "ok" if result.get("ok") else "error")
+            if not result.get("ok"):
+                raise Rejected(409, "window_unavailable")
+            s.update("login", s.error)
+
     async def control(
         self, s: Binding, action: str, epoch: int, allow_vision: bool = False
     ) -> None:
@@ -242,7 +263,7 @@ class Bindings:
                         self.advance(s)
                 elif action == "release" and s.state == "login":
                     s.update("starting")
-                    if (await self.call(s, "resume"))["ok"]:
+                    if (await self.call(s, "resume", return_to_entry=not s.popup))["ok"]:
                         await self.prepare(s)
                 elif action in {"keep", "end", "cancel"}:
                     s.update("starting")

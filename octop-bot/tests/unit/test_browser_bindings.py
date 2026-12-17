@@ -166,3 +166,25 @@ async def test_manual_review_and_named_wait(setup):
     assert s.public()["next_step"] == "核对结果" and s.state == "manual"
     await hub.control(s, "release", s.control_epoch)
     assert not s.public()["next_step"] and s.state == "ready"
+
+
+async def test_login_dock_is_manual_and_keeps_screen_private(setup):
+    hub, access, calls = setup
+    s = await hub.open(7, "a", "t", "dm")
+    box = {"left": 308, "top": 140, "width": 972, "height": 610}
+    with pytest.raises(Rejected):
+        await hub.dock_login(s, s.control_epoch, box)
+    s.update("login", "untrusted_page")
+    epoch = s.control_epoch
+    await hub.dock_login(s, epoch, box)
+    assert calls[-1] == "dock_login" and s.state == "login" and not s.allow_vision
+    with pytest.raises(Rejected):
+        await hub.dock_login(s, epoch, box)
+    with pytest.raises(Rejected):
+        await hub.frame(s)
+    with pytest.raises(Rejected):
+        await hub.frame(s, model=True)
+    access.access = "deny"
+    with pytest.raises(Rejected):
+        await hub.dock_login(s, s.control_epoch, box)
+    assert calls.count("dock_login") == 1

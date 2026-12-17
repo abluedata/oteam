@@ -1,5 +1,12 @@
 {
   "ego": {
+    "loginRedirect": "页面已跳转，请核对地址",
+    "loginPrivate": "仅本人可操作",
+    "loginWarning": "请先核对 ego-lite 地址栏中的网站，再登录。登录期间助手不能查看或操作页面。",
+    "dockLogin": "将登录窗口停靠到右侧",
+    "nativeLogin": "使用原生窗口，较窄时会向左展开。完成后回到这里点击「已完成，返回目标页」。",
+    "localLogin": "请在运行 Oteam 的电脑上完成登录。",
+    "loginPlacementFailed": "无法停靠，请检查原窗口是否处于普通窗口模式，或直接在 ego-lite 中完成登录。",
     "saveConversation": "保存本次操作",
     "saveHint": "从当前已授权页面生成打开步骤。请补充对话中确认过的菜单名称和检查目标，不保存截图、坐标或输入内容。",
     "refresh": "刷新",
@@ -17,13 +24,13 @@
       "confirm": "等待确认",
       "manual": "人工接管中",
       "paused": "已暂停，请结束后重新打开",
-      "login": "请在本机浏览器完成登录或验证",
+      "login": "登录由你操作",
       "ended": "会话已结束"
     },
     "view": "仅查看",
     "take": "人工接管",
     "release": "交还 AI",
-    "logged": "已完成，重新核对",
+    "logged": "已完成，返回目标页",
     "end": "结束并关页",
     "keep": "结束并保留页面",
     "check": "请核对环境与资源。确认后将打开该资源。",

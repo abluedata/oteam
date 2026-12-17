@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import os
 from collections.abc import AsyncIterator
 from typing import Annotated, Any, Literal
 
@@ -30,6 +31,15 @@ class Control(BaseModel):
     action: Literal["advance", "take", "release", "end", "keep", "confirm", "cancel", "vision"]
     control_epoch: int
     allow_vision: bool = False
+
+
+class LoginPlacement(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True)
+    control_epoch: int
+    left: int = Field(ge=-32768, le=32768)
+    top: int = Field(ge=-32768, le=32768)
+    width: int = Field(ge=400, le=8192)
+    height: int = Field(ge=320, le=8192)
 
 
 class ManualInput(BaseModel):
@@ -78,6 +88,15 @@ async def start(body: Start, user: Actor, hub: Hub) -> dict[str, Any]:
 async def control(sid: str, body: Control, user: Actor, hub: Hub) -> dict[str, Any]:
     s = hub.get(user.id, sid)
     await hub.control(s, body.action, body.control_epoch, body.allow_vision)
+    return s.public()
+
+
+@router.post("/bindings/{sid}/login-window")
+async def place_login(sid: str, body: LoginPlacement, user: Actor, hub: Hub) -> dict[str, Any]:
+    if os.getenv("OCTOP_DESKTOP_SHELL") != "1":
+        raise HTTPException(403, "desktop_only")
+    s = hub.get(user.id, sid)
+    await hub.dock_login(s, body.control_epoch, body.model_dump(exclude={"control_epoch"}))
     return s.public()
 
 

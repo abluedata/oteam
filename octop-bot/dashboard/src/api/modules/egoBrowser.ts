@@ -104,6 +104,14 @@ export const egoApi = {
       page_id,
       shortcut_id,
     }),
+  dockLogin: (
+    s: EgoSession,
+    bounds: { left: number; top: number; width: number; height: number },
+  ) =>
+    write<EgoSession>(binding(s.session_id) + "/login-window", {
+      control_epoch: s.control_epoch,
+      ...bounds,
+    }),
   frame: (id: string, signal: AbortSignal) =>
     request<Frame>(binding(id) + "/frame", { signal, cache: "no-store" }),
   vision: (s: EgoSession, allow_vision: boolean) =>

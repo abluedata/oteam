@@ -10,6 +10,7 @@ import {
   type EgoSession,
 } from "../../api/modules/egoBrowser";
 import type { EgoBrowser } from "../../hooks/useEgoBrowser";
+import { LoginWindow } from "./LoginWindow";
 import EgoScreen from "./EgoScreen";
 import EgoManager from "./EgoManager";
 import { emptyShortcut } from "./ShortcutEditor";
@@ -87,7 +88,7 @@ export default function EgoViewport({
     setIssue("");
     try {
       const result = await fn();
-      if (result.error) setIssue(result.error);
+      if (result.error && result.state !== "login") setIssue(result.error);
       else if (result.state === "ended") drafts.delete(draftId);
       else if (recording && capture && result.session_id === s?.session_id) {
         const next = [...steps, { kind: capture, value: "" }];
@@ -162,7 +163,7 @@ export default function EgoViewport({
           </Button>
         ) : null}
       </div>
-      {(error || issue || s?.error) && (
+      {(error || issue || (s?.state !== "login" && s?.error)) && (
         <Alert type="warning" message={issue || error || s?.error} />
       )}
       {available === undefined ? (
@@ -239,6 +240,21 @@ export default function EgoViewport({
               </>
             )}
           </div>
+          {s.state === "login" && s.access === "control" && (
+            <LoginWindow
+              busy={busy}
+              redirected={s.error === "untrusted_page"}
+              move={(bounds) =>
+                void run(async () => {
+                  try {
+                    return await egoApi.dockLogin(s, bounds);
+                  } catch {
+                    throw new Error(t("ego.loginPlacementFailed"));
+                  }
+                })
+              }
+            />
+          )}
           {s.next_step && (
             <div className={styles.row}>
               <span>{s.next_step}</span>

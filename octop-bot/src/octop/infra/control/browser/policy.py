@@ -37,6 +37,7 @@ _ACTIONS = frozenset(
         "end",
         "keep",
         "handoff",
+        "dock_login",
         "resume",
         "menu",
         "wait",
