@@ -11,12 +11,7 @@ from pydantic import BaseModel, Field, StringConstraints
 from octop.api.deps import current_user, get_server
 from octop.api.routers.bot_ai_team import router as ai_team_router
 from octop.api.routers.bot_avatar_library import router as avatar_library_router
-from octop.api.routers.bot_cloud_account import router as cloud_account_router
-from octop.api.routers.bot_cloud_import import router as cloud_import_router
-from octop.api.routers.bot_cloud_work import router as cloud_work_router
 from octop.api.routers.bot_computer import router as computer_router
-from octop.api.routers.bot_lynxce import router as lynxce_router
-from octop.api.routers.bot_wallet import router as wallet_router
 from octop.infra.agents.bot_appearance import Appearance, Character, set_character
 from octop.infra.agents.bot_sections import (
     Layout,
@@ -40,12 +35,7 @@ from octop.infra.users.identity import User
 router = APIRouter(prefix="/octop-bot")
 router.include_router(ai_team_router)
 router.include_router(avatar_library_router)
-router.include_router(cloud_account_router)
-router.include_router(cloud_import_router)
-router.include_router(cloud_work_router)
 router.include_router(computer_router)
-router.include_router(lynxce_router)
-router.include_router(wallet_router)
 
 
 class Bot(BaseModel):

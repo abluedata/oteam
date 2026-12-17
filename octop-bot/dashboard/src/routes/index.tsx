@@ -10,9 +10,6 @@ const ReplayPage = lazy(() => import("../pages/Remote/ReplayPage"));
 const SessionsPage = lazy(() => import("../pages/Sessions"));
 const WorkspacesPage = lazy(() => import("../pages/Workspaces"));
 const OctopBotPage = lazy(() => import("../pages/OctopBot"));
-const CloudWorkspacePage = lazy(
-  () => import("../pages/OctopBot/CloudWorkspace"),
-);
 const BotGettingStartedPage = lazy(
   () => import("../pages/OctopBot/BotGettingStarted"),
 );
@@ -168,7 +165,6 @@ export const FULLSCREEN_PATHS = new Set([
   "/team-tasks",
   "/octop-bot",
   "/octop-bot/experiences",
-  "/octop-bot/cloud",
   "/octop-bot/guide",
   "/remote-desktop",
   "/remote-desktop/desktop",
@@ -247,7 +243,6 @@ export const routeConfigs: RouteConfig[] = [
     element: <RedirectPreserveSearch to="/octop-bot/experiences" />,
   },
   { path: "/octop-bot/experiences", element: <OctopBotPage /> },
-  { path: "/octop-bot/cloud", element: <CloudWorkspacePage /> },
   { path: "/octop-bot/guide", element: <BotGettingStartedPage /> },
   {
     path: "/octop-bot/settings",

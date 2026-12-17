@@ -50,18 +50,6 @@
     "goal_no_verdict": "审查人没有用 group_review 记录结论。"
   },
   "octop_bot": {
-    "lynxce": {
-      "callback_connected": "已连接灵策智算",
-      "callback_return": "返回 Octop Bot，选择聊天模型后开始对话。",
-      "callback_denied": "已取消授权",
-      "callback_failed": "未能连接灵策智算",
-      "callback_retry": "返回 Octop Bot，重新发起灵策智算登录后再试。",
-      "expired": "登录链接已过期，请重新登录。",
-      "cancelled": "已取消本次登录。",
-      "access_denied": "你已拒绝本次授权，可以随时重新登录。",
-      "missing_chat_scope": "本次授权缺少聊天权限，请重新登录并授权。",
-      "token_exchange_failed": "灵策智算未能完成本次登录，请重新登录。"
-    },
     "photo_import_failed": "服务器未能读取或保存这张照片。",
     "photo_capacity": "照片库最多可保存 {count} 张照片。",
     "photo_too_large": "每张图库照片最多可占用 {size} 字节。",
@@ -465,10 +453,6 @@
     }
   },
   "errors": {
-    "BOT_CLOUD_ACCOUNT_REQUIRED": "请登录灵策云账号。切换账号后，请重新打开此操作。",
-    "BOT_CLOUD_REQUEST_REJECTED": "灵策云未能执行此操作。",
-    "BOT_CLOUD_CREDITS_REQUIRED": "当前灵策云账号的可用积分不足。",
-    "BOT_LYNXCE_RECHARGE_AUTH_REQUIRED": "请补充授权灵策充值。当前聊天连接可继续使用。",
     "BOT_LAYOUT_CHANGED": "侧栏布局已更新，请刷新后再试。",
     "AUTH_FAILED": "认证失败。",
     "MISSING_CREDENTIALS": "需要登录。",

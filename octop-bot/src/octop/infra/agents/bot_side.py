@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import asyncio
 import json
-from contextlib import AsyncExitStack
 from typing import TYPE_CHECKING, Any, TypedDict
 
 from langchain_core.messages import HumanMessage, SystemMessage
@@ -13,7 +12,6 @@ from langgraph.config import get_config
 
 from octop.i18n import tr
 from octop.infra.agents.bot_workspace import is_private_bot
-from octop.infra.agents.providers.lynxce import account_selection
 from octop.infra.errors import ErrorCode, OctopError
 from octop.infra.gateway.process.usage_record import normalize_usage
 from octop.infra.users.resource_policy import assert_token_quota_available
@@ -210,44 +208,29 @@ async def answer_side(
     prompt = json.dumps(
         {"conversation": history, "side_chat": turns, "question": question}, ensure_ascii=False
     )
-    personal = await asyncio.to_thread(account_selection, services, user.id)
-    model: str | None
-    async with AsyncExitStack() as stack:
-        if personal:
-            from octop_harness.llm.factory import ChatModelFactory
-
-            factory = ChatModelFactory([personal.provider(services)])
-            stack.push_async_callback(factory.aclose)
-            model = personal.ref
-            chat = factory.get_chat_model(model)
-        else:
-            model = registry.get_thread_model(agent_id, thread_id) or row.default_model
-            if not model or model == "auto":
-                candidates = registry.providers.list_auto_route_candidates(needs_multimodal=False)
-                model = next(
-                    (
-                        c.ref
-                        for c in candidates
-                        if registry.model_ref_allowed_for_user(user.id, c.ref)
-                    ),
-                    None,
-                )
-            if not model:
-                raise OctopError(ErrorCode.AGENT_NOT_RUNNING, "no configured model")
-            if not registry.model_ref_allowed_for_user(user.id, model):
-                raise OctopError(ErrorCode.FORBIDDEN, "model not available")
-            access = registry.host_models.get(model)
-            chat = access.chat_model
-            model = access.model_ref
-        reply = await asyncio.wait_for(
-            chat.ainvoke(
-                [
-                    SystemMessage(content=tr("octop_bot.side_prompt", user.locale)),
-                    HumanMessage(content=prompt),
-                ]
-            ),
-            timeout=90,
+    model = registry.get_thread_model(agent_id, thread_id) or row.default_model
+    if not model or model == "auto":
+        candidates = registry.providers.list_auto_route_candidates(needs_multimodal=False)
+        model = next(
+            (c.ref for c in candidates if registry.model_ref_allowed_for_user(user.id, c.ref)),
+            None,
         )
+    if not model:
+        raise OctopError(ErrorCode.AGENT_NOT_RUNNING, "no configured model")
+    if not registry.model_ref_allowed_for_user(user.id, model):
+        raise OctopError(ErrorCode.FORBIDDEN, "model not available")
+    access = registry.host_models.get(model)
+    chat = access.chat_model
+    model = access.model_ref
+    reply = await asyncio.wait_for(
+        chat.ainvoke(
+            [
+                SystemMessage(content=tr("octop_bot.side_prompt", user.locale)),
+                HumanMessage(content=prompt),
+            ]
+        ),
+        timeout=90,
+    )
     usage = normalize_usage(getattr(reply, "usage_metadata", None) or {})
     usage.pop("model", None)
     usage.pop("total_tokens", None)

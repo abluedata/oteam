@@ -46,7 +46,6 @@ describe("Bot getting started", () => {
     expect(JSON.parse(screen.getByRole("status").textContent!)).toEqual({
       pathname: BOT_SETTINGS,
       state: {
-        source: "lynxce",
         from: BOT_GUIDE,
         guideReturnTo: "/octop-bot/bots/chief/t1",
       },

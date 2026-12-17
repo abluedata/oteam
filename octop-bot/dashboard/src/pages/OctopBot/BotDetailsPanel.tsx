@@ -3,8 +3,6 @@ import { Drawer, Grid, Select } from "antd";
 import {
   BarChart3,
   CalendarClock,
-  Cloud,
-  UploadCloud,
   ChevronRight,
   Cpu,
   History,
@@ -29,14 +27,13 @@ import { useAgent } from "../../context/AgentContext";
 import { useCurrentUser } from "../../hooks/useCurrentUser";
 import { userCan } from "../../utils/permissions";
 import { apiErrorMessage } from "../../utils/apiError";
-import { BOT_CLOUD, BOT_SETTINGS } from "../../utils/botClientRoute";
+import { BOT_SETTINGS } from "../../utils/botClientRoute";
 import {
   buildModelSelectOptions,
   defaultModelFromForm,
   defaultModelToForm,
 } from "../../utils/modelOptions";
 import { BotCharacter, type BotMotion } from "./BotCharacter";
-import { useLynxceStatus } from "../../hooks/useLynxceStatus";
 import styles from "./BotDetailsPanel.module.less";
 import BotSchedulesDialog from "./BotSchedulesDialog";
 import BotUsageDialog from "./BotUsageDialog";
@@ -82,9 +79,6 @@ export default function BotDetailsPanel({
   const [failedSelection, setFailedSelection] = useState<string | null>(null);
   const [saved, setSaved] = useState(false);
   const [retry, setRetry] = useState(0);
-  const { status } = useLynxceStatus(false);
-  const personalModel =
-    agent?.kind !== "managed" && status?.connected && status.selected_model;
   const activeExternalEngine =
     !agent?.bridge &&
     executionEngine?.engine?.kind === "external_agent" &&
@@ -146,42 +140,12 @@ export default function BotDetailsPanel({
     navigate(BOT_SETTINGS, {
       state: {
         from: location.pathname,
-        source: personalModel ? "lynxce" : undefined,
       },
     });
   const canManageSchedules =
     userCan(user, "tasks") && agent?.is_owner === true && !agent.bridge;
   const canViewUsage = userCan(user, "token_usage") && !!agent && !agent.bridge;
-  const canUseBotInCloud = false;
   const actions = [
-    ...(canUseBotInCloud
-      ? [
-          {
-            icon: Cloud,
-            label: t("botCloud.workWithBot"),
-            open: () =>
-              navigate(BOT_CLOUD, {
-                state: { from: location.pathname, botId: bot.agent_id },
-              }),
-          },
-        ]
-      : []),
-    ...(canUseBotInCloud && threadId
-      ? [
-          {
-            icon: UploadCloud,
-            label: t("botCloud.importChat"),
-            open: () =>
-              navigate(BOT_CLOUD, {
-                state: {
-                  from: location.pathname,
-                  botId: bot.agent_id,
-                  importThreadId: threadId,
-                },
-              }),
-          },
-        ]
-      : []),
     { icon: History, label: t("octopBot.history"), open: onHistory },
     ...(canManageSchedules
       ? [
@@ -268,14 +232,7 @@ export default function BotDetailsPanel({
             <Cpu size={14} />
             {t("botClient.profile.model")}
           </h4>
-          {personalModel ? (
-            <button type="button" className={styles.row} onClick={goToSettings}>
-              <span>
-                {t("botClient.lynxce.source")} · {personalModel}
-              </span>
-              <ChevronRight size={14} />
-            </button>
-          ) : activeExternalEngine ? (
+          {activeExternalEngine ? (
             <button
               type="button"
               className={styles.row}
@@ -363,19 +320,6 @@ export default function BotDetailsPanel({
         agentId={bot.agent_id}
         name={bot.name}
         threadId={threadId}
-        onOpenCloud={
-          canUseBotInCloud
-            ? (job) =>
-                navigate(BOT_CLOUD, {
-                  state: {
-                    from: location.pathname,
-                    botId: bot.agent_id,
-                    tab: "schedules",
-                    pausedTimerId: job?.id,
-                  },
-                })
-            : undefined
-        }
         onClose={() => setActivity(null)}
       />
     ) : activity === "usage" && canViewUsage ? (

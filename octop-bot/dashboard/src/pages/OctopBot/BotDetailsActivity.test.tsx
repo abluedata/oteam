@@ -49,9 +49,6 @@ vi.mock("../../context/AgentContext", () => ({
 vi.mock("../../hooks/useCurrentUser", () => ({
   useCurrentUser: () => ({ role: "member", permissions: mock.permissions }),
 }));
-vi.mock("../../hooks/useLynxceStatus", () => ({
-  useLynxceStatus: () => ({ status: null }),
-}));
 vi.mock("../../api/modules/provider", () => ({
   providerApi: { listResolvedModels: async () => [] },
 }));

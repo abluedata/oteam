@@ -50,18 +50,6 @@
     "goal_no_verdict": "The reviewer did not record a verdict with group_review."
   },
   "octop_bot": {
-    "lynxce": {
-      "callback_connected": "Connected to Lynxce",
-      "callback_return": "Return to Octop Bot and choose a chat model to start your conversation.",
-      "callback_denied": "Authorization cancelled",
-      "callback_failed": "Couldn’t connect to Lynxce",
-      "callback_retry": "Return to Octop Bot and start a new sign-in to try again.",
-      "expired": "The sign-in link expired. Start a new sign-in to continue.",
-      "cancelled": "Sign-in was cancelled.",
-      "access_denied": "You declined the authorization request. You can sign in again at any time.",
-      "missing_chat_scope": "This authorization does not include chat. Sign in again to grant access.",
-      "token_exchange_failed": "Lynxce could not complete this sign-in. Start a new sign-in to try again."
-    },
     "photo_import_failed": "The server could not read or save this photo.",
     "photo_capacity": "Your photo library holds up to {count} photos.",
     "photo_too_large": "Each library photo can be up to {size} bytes.",
@@ -465,10 +453,6 @@
     }
   },
   "errors": {
-    "BOT_CLOUD_ACCOUNT_REQUIRED": "Sign in to Lynxce Cloud. If you switched accounts, reopen this action.",
-    "BOT_CLOUD_REQUEST_REJECTED": "Lynxce Cloud could not complete this action.",
-    "BOT_CLOUD_CREDITS_REQUIRED": "This Lynxce Cloud account has insufficient credits.",
-    "BOT_LYNXCE_RECHARGE_AUTH_REQUIRED": "Authorize Lynxce checkout to recharge this account. Your existing chat connection stays active.",
     "BOT_LAYOUT_CHANGED": "The sidebar changed. Refresh it and try again.",
     "AUTH_FAILED": "Authentication failed.",
     "MISSING_CREDENTIALS": "Sign-in is required.",

@@ -4,7 +4,6 @@ import {
   Search,
   ArrowDown,
   Bot,
-  Cloud,
   Ellipsis,
   Menu,
   PanelLeftClose,
@@ -1077,18 +1076,6 @@ export default function OctopBotPage() {
           >
             {!compactDirectory && t("botClient.settings")}
           </Button>
-          <Button
-            type="text"
-            icon={<Cloud size={16} />}
-            aria-label={t("botCloud.title")}
-            title={t("botCloud.title")}
-            className={sectionStyles.cloud}
-            onClick={() =>
-              navigate("/octop-bot/cloud", {
-                state: { from: location.pathname },
-              })
-            }
-          />
         </div>
       ) : (
         <>
