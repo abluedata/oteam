@@ -1,4 +1,4 @@
-import { StrictMode } from "react";
+import { StrictMode, Suspense, lazy } from "react";
 import { createRoot } from "react-dom/client";
 import i18n from "i18next";
 import { initReactI18next } from "react-i18next";
@@ -7,6 +7,10 @@ import enLocale from "@dashboard/locales/en.json";
 import "@dashboard/styles/theme-vars.css";
 import "./theme.css";
 import App from "./App";
+
+const RemotePreview = lazy(() => import("./prototype/RemotePreview"));
+const showRemotePreview =
+  new URLSearchParams(window.location.search).get("preview") === "remote";
 
 const lng = navigator.language.toLowerCase().startsWith("zh") ? "zh" : "en";
 document.documentElement.lang = lng;
@@ -25,7 +29,13 @@ void i18n
   .then(() => {
     createRoot(document.getElementById("root")!).render(
       <StrictMode>
-        <App />
+        {showRemotePreview ? (
+          <Suspense fallback={null}>
+            <RemotePreview />
+          </Suspense>
+        ) : (
+          <App />
+        )}
       </StrictMode>,
     );
   });
