@@ -1,4 +1,13 @@
 {
+  "team_review": {
+    "invalid_assignment": "分工无效，请核对执行者和各自的任务后重试。",
+    "invalid": "未获得有效的代码审阅结论，已暂停交付。",
+    "diff_failed": "无法读取本次代码差异，已暂停交付。",
+    "unresolved": "复审仍有问题，未交付。{issue}",
+    "passed": "代码审阅通过",
+    "rework": "代码审阅要求返工。{issue}",
+    "checked": "复审通过。{summary}"
+  },
   "bot_rooms": {
     "attachments": "请根据用户要求，在本群的工作目录中使用 attachment_paths 给出的相对路径读取附件。",
     "im_text_only": "请通过此通道向 Bot 群发送文字。文件请在 Octop Bot 中处理。",

@@ -9,6 +9,7 @@ from typing import Any
 from octop.infra.db.pool import DatabasePool
 from octop.infra.run_control import ControlError, Pending, Principal, RunControl, Snapshot
 
+from .adaptive import resolve_nodes
 from .execution import digest, draft, finished
 from .goals import Goal
 from .policy import RULE_NODE, resource_refs, rules_for
@@ -98,9 +99,7 @@ def publish(conn: Any, goal: Goal, snapshot: Snapshot) -> None:
     rules.ensure_current()
     if goal.plan.personal_chat:
         # The checked text stays in the run. No human decision or approved version is fabricated.
-        required = {"draft-0", "evidence", "verify"}
-        if goal.plan.strategy == "partition":
-            required.update({"decompose", "draft-1", "synthesis"})
+        required = {n.node_id for n in resolve_nodes(goal.plan, snapshot) if n.kind != "Goal"}
         if not required <= finished(snapshot, current_generation=True).keys():
             raise ControlError("stale")
         return

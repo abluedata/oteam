@@ -133,6 +133,44 @@ export function MobileSessionsTab({
     }
   };
 
+  useEffect(() => {
+    if (!v1Api) return;
+    let disposed = false;
+    let pending = false;
+    const refresh = async () => {
+      if (pending || document.hidden) return;
+      pending = true;
+      try {
+        // A completed session disappears from the running filter.
+        const data = await v1Api.listLocalSessions(activeKey ? "all" : statusFilter);
+        if (disposed) return;
+        if (!activeKey || statusFilter === "all") {
+          setOverview(data);
+          setError("");
+        }
+        if (activeKey) {
+          const session = data.workspaces.flatMap((g) => g.sessions)
+            .find((item) => item.session_key === activeKey);
+          if (session) {
+            setDetail((prev) => prev?.session.session_key === activeKey
+              ? { ...prev, session } : prev);
+          }
+        }
+      } catch {
+        // Keep the last snapshot during transient disconnects.
+      } finally {
+        pending = false;
+      }
+    };
+    const timer = window.setInterval(refresh, 3000);
+    document.addEventListener("visibilitychange", refresh);
+    return () => {
+      disposed = true;
+      window.clearInterval(timer);
+      document.removeEventListener("visibilitychange", refresh);
+    };
+  }, [v1Api, activeKey, statusFilter]);
+
   const openSession = (session: LocalSessionSummary) => {
     tapHaptic();
     setActiveKey(session.session_key);
@@ -302,6 +340,7 @@ export function MobileSessionsTab({
             <strong>{sess.title || sess.native_id}</strong>
             <span className={shellStyles.connectionLine} data-online={sess.is_turn_active}>
               {sess.workspace_name}
+              {sess.is_turn_active ? " · 运行中" : ""}
               {sess.branch ? ` · ${sess.branch}` : ""}
             </span>
           </div>
@@ -427,7 +466,7 @@ export function MobileSessionsTab({
             <button
               type="button"
               className={extra.primarySmallBtn}
-              disabled={sending || !draft.trim()}
+              disabled={sending || sess.is_turn_active || !draft.trim()}
               onClick={() => void handleSend()}
               style={{ height: 40, paddingInline: 14 }}
             >

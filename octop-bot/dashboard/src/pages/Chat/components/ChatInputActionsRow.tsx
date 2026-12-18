@@ -147,6 +147,7 @@ interface ChatInputActionsRowProps {
   sessionModes?: AcpSessionMode[];
   sessionMode?: string;
   onSessionModeChange?: (modeId: string) => void;
+  smartAvailable?: boolean;
   hitlPolicy?: HitlSessionPolicy;
   onHitlPolicyChange?: (policy: HitlSessionPolicy) => void;
   lockThreadSettings?: boolean;
@@ -219,6 +220,7 @@ export default function ChatInputActionsRow({
   sessionModes,
   sessionMode = "",
   onSessionModeChange,
+  smartAvailable,
   hitlPolicy,
   onHitlPolicyChange,
   lockThreadSettings = false,
@@ -407,7 +409,10 @@ export default function ChatInputActionsRow({
   );
   const activeSkillSlugs = parseSkillSlugsInText(text, skillTokenRefs);
   const showManagedModes =
-    managed && (sessionModes?.length ?? 0) > 0 && Boolean(onSessionModeChange);
+    managed &&
+    !(smartAvailable && hitlPolicy?.mode === "smart") &&
+    (sessionModes?.length ?? 0) > 0 &&
+    Boolean(onSessionModeChange);
   const showModePicker =
     showManagedModes || (!managed && Boolean(onConversationModeChange));
   const activeSessionMode = sessionModes?.find(
@@ -843,8 +848,9 @@ export default function ChatInputActionsRow({
     <>
       {onHitlPolicyChange &&
       managed &&
-      !catalogOffersUnattendedMode(sessionModes ?? []) ? (
+      (smartAvailable || !catalogOffersUnattendedMode(sessionModes ?? [])) ? (
         <ManagedApprovalPicker
+          smartAvailable={smartAvailable}
           policy={hitlPolicy ?? { mode: "ask" }}
           onChange={hitlChange ?? onHitlPolicyChange}
           disabled={lockThreadSettings}

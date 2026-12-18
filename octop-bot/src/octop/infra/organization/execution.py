@@ -18,6 +18,7 @@ from octop.infra.db.repos.providers import ProviderRepo
 from octop.infra.run_control import ControlError, Event, Snapshot
 from octop.infra.run_control.contracts import ExecutionBinding
 
+from .adaptive import REVIEWS, Assignment, preferred_runner
 from .goals import Goal
 from .personal_acp import run_external
 from .personal_routing import (
@@ -93,7 +94,11 @@ def finished(snap: Snapshot, *, current_generation: bool = False) -> dict[str, s
 
 
 def draft(snap: Snapshot, *, include_review: bool = False) -> str:
-    eligible = {x for node, x in finished(snap).items() if include_review or node != "review"}
+    eligible = {
+        x
+        for node, x in finished(snap).items()
+        if include_review or node not in {"review", *REVIEWS}
+    }
     return next((m.text for m in reversed(snap.messages) if m.message_id in eligible), "")
 
 
@@ -138,7 +143,13 @@ def context(db: DatabasePool, goal: Goal, snap: Snapshot, node: Node) -> str:
             rules.bind(c, goal.group_id)
         refs = resource_refs(c, goal)
     scope = ""
-    if goal.plan.personal_chat and goal.plan.strategy == "partition":
+    if isinstance(node, Assignment):
+        scope = node.job.task if node.job else ""
+        by_id = {m.message_id: m.text for m in snap.messages}
+        if any(prior.get(key) not in by_id for key in node.inputs):
+            raise ControlError("incomplete_output")
+        prior = {key: prior[key] for key in node.inputs}
+    elif goal.plan.personal_chat and goal.plan.strategy == "partition":
         by_step = {m.message_id: m.text for m in snap.messages}
         if node.node_id.startswith("draft-"):
             scope = assignments(by_step.get(prior.get("decompose", ""), ""))[node.agent]
@@ -177,7 +188,9 @@ def context(db: DatabasePool, goal: Goal, snap: Snapshot, node: Node) -> str:
         "sources": refs,
         "confirmed": [p.summary for p in snap.confirmations if p.kind in ("decision", "prototype")],
         "changes": [a.text for a in snap.appends],
-        "previous": [m.text for m in snap.messages if m.message_id in prior.values()],
+        "previous": [by_id[step_id] for step_id in prior.values()]
+        if isinstance(node, Assignment)
+        else [m.text for m in snap.messages if m.message_id in prior.values()],
         "consultation": [e.delta for e in replies],
     }
     text = json.dumps(values, ensure_ascii=False)
@@ -314,9 +327,11 @@ class DraftExecutor:
                 or (team and limit is not None and limit <= 500)
             )
         )
-        system = instructions(node.node_id, team)
-        if team and node.node_id != "synthesis":
-            if limit:
+        system = instructions(
+            node.node_id, team, options if "adaptive_decomposition" in goal.plan.reasons else None
+        )
+        if team and node.node_id not in {"synthesis", "revision"}:
+            if limit and node.node_id.startswith("draft-"):
                 system += "用户要求短篇交付。子任务只需写关键事实与建议，各用一小段，省去重复背景和过程说明。"
             limit = None
         if limit:
@@ -326,7 +341,7 @@ class DraftExecutor:
             )
         assignment = data["assigned_deliverable"]
         runner = await asyncio.to_thread(
-            select_runner, options, node.agent, data["goal"] + " " + assignment
+            select_runner, options, node.agent, assignment or data["goal"], preferred_runner(node)
         )
         if cancel.is_set():
             raise ControlError("stale")
@@ -352,7 +367,7 @@ class DraftExecutor:
             pinned_provider=provider,
             bypass_gateway=True,
             max_tokens=2800,
-            on_delta=None if limit or node.node_id == "decompose" else write,
+            on_delta=None if limit or node.node_id in {"decompose", *REVIEWS} else write,
             cancel_event=cancel,
             register_cancel_hook=cancel.bind,
         )

@@ -2935,3 +2935,48 @@ def test_stamp_stream_speaker_sets_agent_alias() -> None:
     )
     assert member["agent_id"] == "doctor"
     assert member["agent"] == "doctor"
+
+
+def test_is_async_room_invoke_includes_ask_agent_with_thread() -> None:
+    from octop.infra.agents.teams.team_manager import _is_async_room_invoke
+
+    assert _is_async_room_invoke(source="ask_agent", job_id=None, source_thread_id="thr_1") is True
+    assert _is_async_room_invoke(source="inbox", job_id=None, source_thread_id="thr_1") is True
+    assert _is_async_room_invoke(source="ask_agent", job_id=None, source_thread_id="") is False
+
+
+@pytest.mark.asyncio
+async def test_stream_peer_to_room_emits_error_on_exception(processor_env: dict) -> None:
+    from types import SimpleNamespace
+
+    processor = processor_env["processor"]
+    pushed: list[dict[str, Any]] = []
+
+    async def fake_push(thread_id: str, frame: dict[str, Any]) -> None:
+        pushed.append({"thread_id": thread_id, **frame})
+
+    processor.teams._gateway = SimpleNamespace(
+        ws_hub=SimpleNamespace(push_to_thread=fake_push, is_turn_active=lambda _tid: True),
+        steer=None,
+    )
+
+    async def boom_stream(*_args: Any, **_kwargs: Any) -> Any:
+        raise RuntimeError("Operation not permitted")
+        yield  # pragma: no cover
+
+    processor._agent_manager.stream = boom_stream
+    processor._agent_manager.get_row = MagicMock(return_value=SimpleNamespace(kind="expert"))
+    request = SimpleNamespace(thread_id="thr_child", messages=[], configurable={})
+
+    with pytest.raises(RuntimeError, match="Operation not permitted"):
+        await processor.teams.stream_peer_to_room(
+            request,
+            room_thread_id="thr_room",
+            speaker_id="doctor",
+            defer_wall=False,
+        )
+
+    errors = [item for item in pushed if item.get("type") == "error"]
+    assert errors
+    assert errors[0]["message"] == "Operation not permitted"
+    assert errors[0]["agent_id"] == "doctor"

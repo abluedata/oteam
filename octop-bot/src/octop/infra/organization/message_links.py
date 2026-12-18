@@ -23,6 +23,7 @@ from octop.infra.run_control.commands import APPROVAL
 from octop.infra.run_control.contracts import Snapshot
 from octop.infra.run_control.journal import State
 
+from .adaptive import REVIEWS, Assignment, control_outputs, resolve_nodes, review
 from .goals import Goal, PersonalChatGoal
 from .personal_routing import TaskOptions
 from .routing import Intent
@@ -44,25 +45,40 @@ class ExecutionStep(BaseModel):
     effort: str = ""
     assignment: str = ""
     error: str = ""
+    after: list[int] = Field(default_factory=list, exclude_if=lambda x: not x)
+    feedback: str = Field(default="", exclude_if=lambda x: not x)
 
 
-def execution_steps(goal: Goal, snap: Snapshot) -> list[ExecutionStep]:
+def execution_steps(goal: Goal, snap: Snapshot, db: DatabasePool) -> list[ExecutionStep]:
     if goal.revoked or not goal.plan.personal_chat:
         return []
-    roles = {n.node_id: n.agent for n in goal.plan.nodes if n.kind == "Agent"}
-    return [
-        ExecutionStep(
-            node=s.node_id,
-            agent=roles[s.node_id],
-            status=s.status,
-            error=s.evidence if s.status == "failed" and s.evidence.isidentifier() else "",
-            **(s.execution.model_dump() if s.execution else {}),
+    with db.connect() as conn:
+        outputs = control_outputs(snap, conn)
+    nodes = {n.node_id: n for n in resolve_nodes(goal.plan, snap, outputs) if n.kind == "Agent"}
+    result = []
+    for step in snap.steps:
+        node = nodes.get(step.node_id)
+        if (
+            not node
+            or step.generation != snap.generation
+            or step.requirements_version != snap.requirements_version
+        ):
+            continue
+        info = ExecutionStep(
+            node=step.node_id,
+            agent=node.agent,
+            status=step.status,
+            error=step.evidence if step.status == "failed" and step.evidence.isidentifier() else "",
+            **(step.execution.model_dump() if step.execution else {}),
         )
-        for s in snap.steps
-        if s.node_id in roles
-        and s.generation == snap.generation
-        and s.requirements_version == snap.requirements_version
-    ]
+        if isinstance(node, Assignment) and node.job:
+            info.after = node.job.after
+            info.assignment = node.job.task
+        if step.node_id in REVIEWS and step.node_id in outputs:
+            verdict = review(outputs[step.node_id])
+            info.feedback = verdict.fixed_gap or verdict.summary
+        result.append(info)
+    return result
 
 
 class LinkedTaskMessage(BaseModel):
@@ -112,7 +128,10 @@ def result_excerpt(db: DatabasePool, view: RemoteSnapshot, *, merged: bool = Fal
         if step.status == "completed"
         and step.generation == view.generation
         and step.requirements_version == view.requirements_version
-        and (step.node_id == "synthesis" or (not merged and step.node_id.startswith("draft-")))
+        and (
+            step.node_id in {"synthesis", "revision"}
+            or (not merged and step.node_id.startswith("draft-"))
+        )
     }
     if not ready:
         return None
@@ -316,7 +335,7 @@ class MessageLinks:
                 and ticket.requirements_version == view.requirements_version
             ],
             created_at=link["created_at"],
-            execution_steps=execution_steps(goal, snap),
+            execution_steps=execution_steps(goal, snap, self.db),
             external_runners=list(goal.plan.execution.external)
             if goal.plan.execution and not goal.revoked
             else [],

@@ -92,6 +92,21 @@ export function WorkspaceTaskDetailPane({
     }, 50);
   };
 
+  const current = taskCtx.activeGroup;
+  const reviewVersion = deliverable.curVer?.version;
+  const codeReview =
+    current?.pipeline_stage === "awaiting_human" &&
+    current.code_source &&
+    !current.archived_at &&
+    !current.conflict &&
+    reviewVersion &&
+    reviewVersion === current.current_version &&
+    deliverable.isLatestVersion &&
+    taskCtx.isTaskApprover &&
+    !lifecycle.approvingTask
+      ? { version: reviewVersion, submit: lifecycle.handleSubmitRevision }
+      : undefined;
+
   return (
     <>
       <TaskDetailMiddle
@@ -182,6 +197,7 @@ export function WorkspaceTaskDetailPane({
       </AnimatePresence>
 
       <DeliverableRightPanel
+        codeReview={codeReview}
         currentUserId={taskCtx.currentUserId}
         currentUserDisplayName={taskCtx.currentUserName}
         activeTeamId={effectiveTeamId}

@@ -119,6 +119,14 @@ export function PersonalExecutionOptions({
         ]}
         onChange={(e) => onChange({ ...value, collaboration: e.target.value })}
       />
+      {value.collaboration !== "single" && (
+        <Typography.Text type="secondary">
+          {t(
+            "chat.publishTask.execution.breakdownHint",
+            "小 O 可按依赖分配子任务。代码文本会在汇总后审阅，必要时返工并复审。修改仓库请发布项目任务。",
+          )}
+        </Typography.Text>
+      )}
       {runners.length > 0 && (
         <Checkbox
           checked={authorized}

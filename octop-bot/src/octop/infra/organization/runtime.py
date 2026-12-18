@@ -13,13 +13,14 @@ from octop.infra.db.pool import DatabasePool
 from octop.infra.run_control import Command, ControlError, Principal, Receipt, RunControl, Snapshot
 from octop.infra.utils.ulid import new_ulid
 
+from .adaptive import REVIEWS, resolve_nodes, validate_output
 from .decisions import hold_for_rules, project, publish, record, validate_decision
 from .execution import Cancellation, DraftExecutor, Executor, context, digest, draft, finished
 from .goals import Goal, Goals, NewGoal
-from .personal_routing import assignments, final_limit
+from .personal_routing import final_limit
 from .prototype import generate, parse
 from .recovery import Recovery, Resolution
-from .routing import Node, flatten
+from .routing import Node
 
 logger = logging.getLogger(__name__)
 type DeviceCheck = Callable[[str, int, str, str], bool]
@@ -337,10 +338,15 @@ class Organization:
                 return
             done = finished(snap, current_generation=goal.plan.personal_chat)
             approved = {p.pending_id for p in snap.confirmations}
+            try:
+                nodes = resolve_nodes(goal.plan, snap)
+            except ControlError as exc:
+                await asyncio.to_thread(self._finish, actor, goal, snap, exc.code)
+                return
             node = next(
                 (
                     n
-                    for n in flatten(goal.plan)
+                    for n in nodes
                     if n.kind != "Goal"
                     and n.node_id not in done
                     and f"{rid}:{n.node_id}" not in approved
@@ -404,22 +410,32 @@ class Organization:
 
                     if signal.is_set():
                         raise ControlError("stale")
-                    text = await self.executor(goal, node, prompt, emit, signal)
-                    if node.node_id == "decompose":
-                        assignments(text)
+                    # Keep partial or invalid decisions out of the transcript.
+                    decision = node.node_id in {"decompose", *REVIEWS}
+                    writer = chunks.append if decision else emit
+                    text = await self.executor(goal, node, prompt, writer, signal)
                     if goal.plan.execution and (
-                        node.node_id == "synthesis" or goal.plan.strategy == "single"
+                        node.node_id in {"synthesis", "revision"} or goal.plan.strategy == "single"
                     ):
                         limit = final_limit(goal.plan.intent.goal, [a.text for a in snap.appends])
                         if limit and len(text.strip()) > limit:
                             raise ControlError("result_too_long")
-                    if not chunks:
-                        await asyncio.to_thread(emit, text)
-                    body = "".join(chunks)
+                    body = "".join(chunks) if chunks else text
                     if not body.strip() or body.strip() != text.strip():
                         raise ControlError("incomplete_output")
                     if node.action == "prototype_draft" and goal.plan.intent.build_contract:
                         parse(body)
+                    try:
+                        validate_output(goal.plan, node.node_id, body)
+                    except ControlError as exc:
+                        if exc.code == "review_unresolved":
+                            # A valid blocking verdict is still useful feedback.
+                            await asyncio.to_thread(emit, body)
+                        raise
+                    if decision or not chunks:
+                        await asyncio.to_thread(emit, body)
+                    if signal.is_set():
+                        raise ControlError("stale")
                     evidence = "sha256:" + digest(body)
                 elif node.action == "contract":
                     evidence = "contract:" + generate(snap).sha256

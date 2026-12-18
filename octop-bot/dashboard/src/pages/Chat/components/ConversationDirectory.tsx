@@ -3,9 +3,7 @@ import { Dropdown, type MenuProps } from "antd";
 import {
   ChevronRight,
   ListTree,
-  MessageCircle,
   MoreHorizontal,
-  Pin,
   Plus,
   Search,
 } from "lucide-react";
@@ -16,6 +14,7 @@ import type { Session } from "../hooks/useSessions";
 import { isAgentChatReady } from "../../../utils/agentError";
 import { isTeamAgent } from "../../../utils/teamAgent";
 import { matchesNavQuery } from "../utils/navSessionSearch";
+import { SharedAgentAvatar } from "./SharedAgentAvatar";
 import ChatFreeGroupList from "./ChatFreeGroupList";
 import styles from "./ConversationWorkspace.module.less";
 
@@ -186,7 +185,7 @@ export default function ConversationDirectory({
             ),
           );
 
-  const botNames = new Map(bots.map((b) => [b.agent_id, b.name]));
+  const botsById = new Map(bots.map((b) => [b.agent_id, b]));
   const groupRows =
     filter === "direct" || !onSelectGroup || !onEditGroup || !onDeleteGroup
       ? []
@@ -195,7 +194,7 @@ export default function ConversationDirectory({
             group.group_kind !== "task" &&
             (matchesNavQuery(group.name, query) ||
               group.member_ids.some((id) =>
-                matchesNavQuery(botNames.get(id) ?? id, query),
+                matchesNavQuery(botsById.get(id)?.name ?? id, query),
               )),
         );
   const pinnedGroups = new Set(pinnedGroupIds);
@@ -204,7 +203,7 @@ export default function ConversationDirectory({
     rows.length > 0 && (
       <section aria-label={label}>
         <h3>{label}</h3>
-        {rows.map(({ agent, canOpen, history, fixedRank }) => {
+        {rows.map(({ agent, canOpen, history }) => {
           const id = agent.agent_id;
           const isMain = id === mainId;
           const expanded = searching || openHistories.has(id);
@@ -229,12 +228,17 @@ export default function ConversationDirectory({
                   disabled={!canOpen || !onOpenExpert}
                   onClick={() => onOpenExpert?.(id)}
                 >
-                  {fixedRank !== undefined ? (
-                    <Pin size={13} aria-hidden="true" />
-                  ) : (
-                    <MessageCircle size={13} aria-hidden="true" />
-                  )}
-                  <span>{agent.name}</span>
+                  <span className={styles.directoryAvatar} aria-hidden="true">
+                    <SharedAgentAvatar
+                      bot={botsById.get(id)}
+                      iconName={agent.icon_name}
+                      iconUrl={agent.icon_url}
+                      color={agent.color}
+                      size={22}
+                      iconSize={14}
+                    />
+                  </span>
+                  <span className={styles.directoryName}>{agent.name}</span>
                   {isMain && (
                     <small>
                       {t("chat.workspace.personalAssistant", "个人助手")}

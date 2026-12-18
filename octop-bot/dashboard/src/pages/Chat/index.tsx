@@ -615,6 +615,7 @@ function ChatPageInner({ isVisible = true, routeParams }: ChatPageProps) {
     handleReasoningChange,
     conversationMode,
     handleConversationModeChange,
+    smartAvailable,
     hitlPolicy,
     handleHitlPolicyChange,
     sessionModes,
@@ -632,6 +633,7 @@ function ChatPageInner({ isVisible = true, routeParams }: ChatPageProps) {
     composerSession?.hitlPolicy,
     composerSession?.sessionMode,
     composerSession?.owned !== false,
+    Boolean(resolvedAgentId && resolvedAgentId === freeGroups.chiefId),
   );
 
   const isEffectiveManagedChat = isManagedChat || Boolean(activeExternalEngine);
@@ -2430,6 +2432,7 @@ function ChatPageInner({ isVisible = true, routeParams }: ChatPageProps) {
                   sessionModes={sessionModes}
                   sessionMode={sessionMode}
                   onSessionModeChange={handleSessionModeChange}
+                  smartAvailable={smartAvailable}
                   hitlPolicy={hitlPolicy}
                   onHitlPolicyChange={
                     hitlEnabled || isEffectiveManagedChat

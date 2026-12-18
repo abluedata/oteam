@@ -146,7 +146,7 @@ export function useTaskLifecycleActions(params: UseTaskLifecycleActionsParams) {
 
   const handleSubmitRevision = async (comment: string) => {
     const latestVersion = versions[0]?.version ?? curVer?.version;
-    if (!activeGroup || !latestVersion) return;
+    if (!activeGroup || !latestVersion) return false;
     try {
       const res = await aiTeamApi.rejectDeliverable(
         activeGroup.group_id,
@@ -154,14 +154,20 @@ export function useTaskLifecycleActions(params: UseTaskLifecycleActionsParams) {
         comment,
       );
       await loadBundle(activeGroup.group_id);
+      if (res.llm_error) {
+        toast(res.llm_error, "error");
+        return false;
+      }
       if (res.conflict) {
         toast("发现意见不一致，请先在左侧卡片选定统一方案", "warn");
       } else {
         markTourStepDone("revise_diff");
         toast("已提交修改意见，AI 正在按意见生成新版…", "info");
       }
+      return true;
     } catch (err) {
       toast(err instanceof Error ? err.message : "提交修改意见失败", "error");
+      return false;
     }
   };
 

@@ -32,6 +32,7 @@ from octop.infra.workspaces.local_sessions_acp import (
 from octop.infra.workspaces.local_sessions_history import (
     ExternalSession,
     file_sessions,
+    native_codex_running,
     read_claude_messages,
     read_codex_messages,
 )
@@ -305,10 +306,13 @@ def _collect(
         previous = index.sessions.get(sid)
         if previous and (previous.updated_at or 0) > (item.updated_at or 0):
             continue
+        active = native_codex_running(item)
         index.add(
             space,
             LocalSessionSummary(
                 session_key=sid,
+                status="running" if active else "idle",
+                is_turn_active=active,
                 provider=item.provider,
                 provider_label=PROVIDER_LABELS[item.provider],
                 native_id=item.native_id,

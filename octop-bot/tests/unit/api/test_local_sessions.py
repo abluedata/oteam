@@ -932,3 +932,24 @@ def test_strip_heartbeat_and_parse_turn_metrics_in_codex_sessions(hub, tmp_path)
         ).status_code
         == 403
     )
+
+
+def test_native_codex_running_lifecycle(hub, tmp_path):
+    project = tmp_path / "project"
+    register(hub, project, "Project")
+    file = codex_log(tmp_path, "native", project, [codex_message("user", "hello")])
+    init_all_workspaces(hub)
+    for event, active in [
+        ("task_started", True),
+        ("task_complete", False),
+        ("task_started", True),
+        ("turn_aborted", False),
+    ]:
+        with file.open("a") as stream:
+            stream.write(json.dumps({"type": "event_msg", "payload": {"type": event}}) + "\n")
+            stream.write(json.dumps({"type": "response_item", "text": "x" * 300000}) + "\n")
+        data = hub.client.get(PATH).json()
+        assert data["running_sessions"] == int(active)
+        assert data["recent"][0]["is_turn_active"] is active
+        assert not data["recent"][0]["can_cancel"]
+        assert bool(hub.client.get(PATH + "?status=running").json()["recent"]) is active

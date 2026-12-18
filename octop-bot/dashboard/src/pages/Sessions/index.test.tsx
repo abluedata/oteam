@@ -335,13 +335,17 @@ describe("SessionsPage (Multi-Agent Session Hub)", () => {
       3,
     );
     fireEvent.click(within(recent).getByRole("button", { name: /还有 3 个/ }));
-    expect(within(recent).getAllByTestId(/^local-session-row-/)).toHaveLength(
-      6,
-    );
-    fireEvent.click(within(recent).getByRole("button", { name: "收起" }));
-    expect(within(recent).getAllByTestId(/^local-session-row-/)).toHaveLength(
-      3,
-    );
+    expect(recent).not.toBeVisible();
+    const detailRows = () =>
+      within(screen.getByTestId("session-detail-list")).getAllByTestId(
+        /^local-session-row-/,
+      );
+    expect(detailRows()).toHaveLength(6);
+    fireEvent.click(screen.getByRole("button", { name: /返回.*最近/ }));
+    expect(recent).toBeVisible();
+    fireEvent.click(screen.getByRole("button", { name: /还有 2 个/ }));
+    expect(detailRows()).toHaveLength(7);
+    expect(recent).not.toBeVisible();
 
     fireEvent.change(screen.getByRole("searchbox"), {
       target: { value: "历史会话 5" },

@@ -13,6 +13,7 @@ export function parseHitlSessionPolicy(value: unknown): HitlSessionPolicy {
     return DEFAULT_HITL_SESSION_POLICY;
   }
   const raw = value as { mode?: unknown; tools?: unknown };
+  if (raw.mode === "smart") return { mode: "smart" };
   if (raw.mode === "allow_all") {
     return { mode: "allow_all" };
   }

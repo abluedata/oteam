@@ -23,6 +23,8 @@ export interface PersonalStep {
   session_id?: string;
   effort?: string;
   assignment?: string;
+  after?: number[];
+  feedback?: string;
   error?: string;
 }
 

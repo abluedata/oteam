@@ -1614,6 +1614,7 @@ function handleHarnessChunk(
         chunk.message,
         chunk.error_code,
         chunk.error_details,
+        speaker,
       );
       break;
     case "hitl_required":
@@ -2755,7 +2756,10 @@ function handleHitlRequired(
   request: Record<string, unknown>,
   speaker?: string,
 ): void {
-  const memberPause = Boolean(state.isTeamRoom) && Boolean(speaker?.trim());
+  const hostId = sessionHostAgentId(state);
+  const memberPause =
+    Boolean(speaker?.trim()) &&
+    (Boolean(state.isTeamRoom) || !isRoomHostSpeaker(speaker, hostId));
   if (memberPause) {
     finalizeStreamingMessages(state, speaker);
     clearSpeakerLive(state, speaker);
@@ -2837,6 +2841,7 @@ function appendErrorBubble(
   message: string,
   errorCode?: string,
   details?: Record<string, unknown>,
+  speaker?: string,
 ): void {
   state.messages = [
     ...state.messages,
@@ -2851,6 +2856,7 @@ function appendErrorBubble(
       },
       status: "error",
       timestamp: Date.now(),
+      ...(speaker ? { speakerAgentId: speaker } : {}),
     },
   ];
 }

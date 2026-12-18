@@ -27,6 +27,7 @@ import {
 } from "./DeliverableMarkdown";
 import { RightDockHeaderBar, type RightDockTabId } from "./RightDockHeaderBar";
 import { HumanAvatar } from "./TaskBoardView";
+import type { CodeReviewAction } from "./CodeReviewNotes";
 import { TaskWorkspacePanel } from "./TaskWorkspacePanel";
 import { useRightPanelMaximize } from "./useRightPanelMaximize";
 import styles from "../AiTeamWorkspace.module.less";
@@ -34,6 +35,7 @@ import styles from "../AiTeamWorkspace.module.less";
 export type { LiveExecutionActivity, LiveToolActivityItem };
 
 export interface DeliverableRightPanelProps {
+  codeReview?: CodeReviewAction;
   currentUserId: number;
   currentUserDisplayName: string;
   activeTeamId?: string | null;
@@ -86,6 +88,7 @@ export interface DeliverableRightPanelProps {
 }
 
 export function DeliverableRightPanel({
+  codeReview,
   currentUserId,
   currentUserDisplayName,
   activeTeamId,
@@ -242,6 +245,7 @@ export function DeliverableRightPanel({
 
         {workspaceTabOpen && activeGroup && (
           <TaskWorkspacePanel
+            codeReview={codeReview}
             groupId={activeGroup.group_id}
             teamId={activeTeamId}
             visible={showingWorkspace}

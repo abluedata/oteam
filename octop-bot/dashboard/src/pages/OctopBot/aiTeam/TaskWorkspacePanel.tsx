@@ -1,4 +1,4 @@
-import { useCallback } from "react";
+import { useCallback, useState } from "react";
 import {
   Alert,
   Button,
@@ -36,7 +36,10 @@ import type { ToastFn } from "../TeamAndRoleModals";
 import { fileBasename, formatFileSize, parseWsTreeKey } from "./taskFileProbe";
 import { useTaskWorkspaceState } from "./useTaskWorkspaceState";
 
+import { CodeReviewNotes, type CodeReviewAction } from "./CodeReviewNotes";
+
 export interface TaskWorkspacePanelProps {
+  codeReview?: CodeReviewAction;
   groupId: string;
   teamId?: string | null;
   visible: boolean;
@@ -56,6 +59,7 @@ function entryIcon(name: string, isDir: boolean) {
 }
 
 export function TaskWorkspacePanel({
+  codeReview,
   groupId,
   teamId,
   visible,
@@ -64,6 +68,7 @@ export function TaskWorkspacePanel({
   refreshSeq = 0,
   toast,
 }: TaskWorkspacePanelProps) {
+  const [location, setLocation] = useState<string | null>(null);
   const { collapsed: treeCollapsed, toggle: toggleTreeCollapsed } =
     useListPanelCollapsed(TREE_COLLAPSED_STORAGE_KEY, {
       defaultCollapsed: true,
@@ -246,6 +251,17 @@ export function TaskWorkspacePanel({
             </div>
           </div>
 
+          {codeReview && (
+            <CodeReviewNotes
+              key={JSON.stringify([groupId, codeReview.version])}
+              location={
+                ws.useCodePreview && location?.startsWith(ws.activePath + "#L")
+                  ? location
+                  : null
+              }
+              onSubmit={codeReview.submit}
+            />
+          )}
           <div
             className={
               ws.needsFillBody ? styles.wsViewerBodyFill : styles.wsViewerBody
@@ -319,6 +335,7 @@ export function TaskWorkspacePanel({
                     />
                   )}
                   <CodePreview
+                    onSelectLines={codeReview ? setLocation : undefined}
                     path={ws.activePath}
                     value={ws.fileText}
                     highlightRange={ws.highlightRange}

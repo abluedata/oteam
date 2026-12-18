@@ -15,7 +15,7 @@ from typing import TYPE_CHECKING, Any, Literal
 if TYPE_CHECKING:
     from octop.infra.db.repos.threads import ThreadRepo
 
-HitlSessionMode = Literal["ask", "allow_all", "allow_tools"]
+HitlSessionMode = Literal["ask", "smart", "allow_all", "allow_tools"]
 
 _ASK_USER_TOOL_NAME = "ask_user_question"
 _MAX_TOOLS = 64
@@ -79,6 +79,8 @@ class HitlSessionPolicy:
         return HitlSessionPolicy(mode="allow_tools", tools=kept)
 
     def to_dict(self) -> dict[str, Any]:
+        if self.mode == "smart":
+            return {"mode": "smart"}
         if self.mode == "allow_all":
             return {"mode": "allow_all"}
         if self.mode == "allow_tools" and self.tools:
@@ -109,6 +111,8 @@ def parse_hitl_session_policy(raw: object) -> HitlSessionPolicy:
     if not isinstance(parsed, dict):
         return HitlSessionPolicy()
     mode = parsed.get("mode")
+    if mode == "smart":
+        return HitlSessionPolicy(mode="smart")
     if mode == "allow_all":
         return HitlSessionPolicy(mode="allow_all")
     if mode == "allow_tools":

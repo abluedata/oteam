@@ -399,6 +399,7 @@ class TeamManager:
         room_thread_id: str,
         speaker_id: str,
         extra_stamp: dict[str, Any] | None = None,
+        defer_wall: bool = True,
     ) -> dict[str, Any]:
         """Run one peer turn and fan tokens to the member page and, once the host is idle, the room.
 
@@ -424,7 +425,7 @@ class TeamManager:
         live_tool_call_ids: set[str] = set()
         emitted_media_ids: set[str] = set()
         deliveries: list[dict[str, Any]] = []
-        hold_room = self._defer_member_wall(speaker_id, member_tid, room_thread_id)
+        hold_room = defer_wall and self._defer_member_wall(speaker_id, member_tid, room_thread_id)
         host_id = self._room_agent_id(room_thread_id) if hold_room else ""
         room_open = True
         room_turn_id = ""
@@ -467,7 +468,13 @@ class TeamManager:
             room_open = True
 
         async def emit(chunk: dict[str, Any]) -> None:
-            if hold_room and not room_open and self._host_turn_busy(host_id, room_thread_id):
+            kind = str(chunk.get("type") or "")
+            if (
+                hold_room
+                and not room_open
+                and kind not in {"hitl_required", "error"}
+                and self._host_turn_busy(host_id, room_thread_id)
+            ):
                 await self._relay_chunk(
                     chunk,
                     room_thread_id=room_thread_id,
@@ -579,7 +586,7 @@ class TeamManager:
                 resume_pending = pending_id
                 agen = self._agent_manager.resume_hitl(speaker_id, member_tid, decisions)
             completed = True
-        except Exception:
+        except Exception as exc:
             if resume_pending:
                 self._expire_hitl(resume_pending)
             logger.warning(
@@ -587,6 +594,14 @@ class TeamManager:
                 speaker_id,
                 room_thread_id,
                 exc_info=True,
+            )
+            err_msg = str(exc).strip() or type(exc).__name__
+            await self._relay_chunk(
+                {"type": "error", "message": err_msg},
+                room_thread_id=room_thread_id,
+                member_thread_id=member_tid,
+                speaker_id=speaker_id,
+                turn_id=room_turn_id,
             )
             raise
         finally:
@@ -2670,10 +2685,10 @@ def _is_async_room_invoke(
     job_id: str | None,
     source_thread_id: str | None,
 ) -> bool:
-    """Live-stream a peer when this is an inbox/async room dispatch."""
+    """Live-stream a peer when this is a room inbox or ask_agent dispatch."""
     if not str(source_thread_id or "").strip():
         return False
-    return str(source or "") == "inbox" or bool(job_id)
+    return str(source or "") in {"inbox", "ask_agent"} or bool(job_id)
 
 
 def _supported_kwargs(fn: Any, kwargs: dict[str, Any]) -> dict[str, Any]:
@@ -3055,11 +3070,16 @@ def wire_host_dispatch(
             enrich = getattr(harness_team, "_enrich_request", None)
             if enrich is not None:
                 request = await enrich(to_agent_id, request)
-            result = await stream_peer(
-                request,
-                room_thread_id=source_thread_id,
-                speaker_id=to_agent_id,
+            defer_wall = str(source or "") == "inbox" or bool(job_id)
+            stream_kwargs = _supported_kwargs(
+                stream_peer,
+                {
+                    "room_thread_id": source_thread_id,
+                    "speaker_id": to_agent_id,
+                    "defer_wall": defer_wall,
+                },
             )
+            result = await stream_peer(request, **stream_kwargs)
             payload = result if isinstance(result, dict) else {}
             after = getattr(harness_team, "_after_peer", None)
             if after is not None:

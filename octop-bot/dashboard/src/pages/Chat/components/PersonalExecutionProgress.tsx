@@ -13,6 +13,7 @@ export function PersonalExecutionProgress({
 }) {
   const { t } = useTranslation();
   const steps = item.execution_steps ?? [];
+  const running = steps.filter((step) => step.status === "running");
   const latest = steps.at(-1);
   const runners = item.external_runners ?? [];
   const share = item.can_guide && runners.length > 0;
@@ -65,7 +66,15 @@ export function PersonalExecutionProgress({
       ),
       invalid_decomposition: t(
         "chat.publishTask.execution.invalid_decomposition",
-        "拆解结果无法分工，请明确两项独立产出后重试。",
+        "分工无效，请明确交付要求后重试。",
+      ),
+      review_unresolved: t(
+        "chat.publishTask.execution.review_unresolved",
+        "复审仍有问题，未交付。请查看审阅意见。",
+      ),
+      invalid_review: t(
+        "chat.publishTask.execution.invalid_review",
+        "未获得有效的审阅结论，未交付。",
       ),
       result_too_long: t(
         "chat.publishTask.execution.result_too_long",
@@ -88,21 +97,34 @@ export function PersonalExecutionProgress({
         );
   }
   function describe(step: PersonalStep) {
+    const stages: Record<string, string> = {
+      decompose: t("chat.publishTask.execution.decompose", "拆解任务"),
+      synthesis: t("chat.publishTask.execution.synthesis", "汇总结果"),
+      "code-review": t("chat.publishTask.execution.codeReview", "代码审阅"),
+      revision: t("chat.publishTask.execution.revision", "返工修订"),
+      recheck: t("chat.publishTask.execution.recheck", "复审"),
+    };
     const role =
-      step.node === "decompose"
-        ? t("chat.publishTask.execution.decompose", "拆解任务")
-        : step.node === "synthesis"
-        ? t("chat.publishTask.execution.synthesis", "汇总结果")
-        : step.agent === "ai-checker"
+      stages[step.node] ??
+      (step.agent === "ai-checker"
         ? t("chat.publishTask.execution.check", "独立核查")
         : step.agent === "ai-planner"
         ? t("chat.publishTask.execution.plan", "规划")
-        : t("chat.publishTask.execution.execute", "执行");
+        : t("chat.publishTask.execution.execute", "执行"));
+    const index = /^draft-(\d+)$/.exec(step.node);
+    const label =
+      index && item.strategy === "partition"
+        ? t("chat.publishTask.execution.subtask", "子任务 {{n}}", {
+            n: Number(index[1]) + 1,
+          })
+        : "";
     const runner =
       step.runner === "direct"
         ? t("chat.publishTask.execution.direct", "直连模型")
         : step.runner && runnerNames[step.runner];
-    return [role, runner, step.model, step.effort].filter(Boolean).join(" · ");
+    return [label, role, runner, step.model, step.effort]
+      .filter(Boolean)
+      .join(" · ");
   }
   return (
     <Flex
@@ -110,11 +132,29 @@ export function PersonalExecutionProgress({
       gap={4}
       style={{ width: "100%", fontSize: 12, overflowWrap: "anywhere" }}
     >
-      {latest && (
-        <Typography.Text type="secondary" style={{ fontSize: "inherit" }}>
-          {describe(latest)}
-        </Typography.Text>
-      )}
+      {running.length > 0
+        ? running.map((step) => (
+            <div key={step.node}>
+              <Typography.Text type="secondary" style={{ fontSize: "inherit" }}>
+                {describe(step)} · {t("remote.status.running", "正在执行")}
+              </Typography.Text>
+              {step.assignment && (
+                <div>
+                  <Typography.Text
+                    type="secondary"
+                    style={{ fontSize: "inherit" }}
+                  >
+                    {step.assignment}
+                  </Typography.Text>
+                </div>
+              )}
+            </div>
+          ))
+        : latest && (
+            <Typography.Text type="secondary" style={{ fontSize: "inherit" }}>
+              {describe(latest)}
+            </Typography.Text>
+          )}
       {latest?.status === "failed" && (
         <Typography.Text type="danger">{explain(latest.error)}</Typography.Text>
       )}
@@ -123,13 +163,31 @@ export function PersonalExecutionProgress({
           <summary style={{ cursor: "pointer" }}>
             {t("chat.publishTask.execution.more", "查看分工和模型")}
           </summary>
-          <ol style={{ paddingInlineStart: 18, margin: "6px 0" }}>
+          <ol
+            style={{
+              listStyle: "none",
+              paddingInlineStart: 0,
+              margin: "6px 0",
+            }}
+          >
             {steps.map((step) => (
               <li key={step.node} style={{ marginBottom: 6 }}>
                 <div>
                   {describe(step)} ·{" "}
                   {t(`remote.status.${step.status}`, step.status)}
                 </div>
+                {!!step.after?.length && (
+                  <div>
+                    {t(
+                      "chat.publishTask.execution.after",
+                      "依赖子任务 {{ids}}",
+                      { ids: step.after.join(", ") },
+                    )}
+                  </div>
+                )}
+                {step.feedback && (
+                  <div style={{ whiteSpace: "pre-wrap" }}>{step.feedback}</div>
+                )}
                 {step.assignment && (
                   <Typography.Text
                     type="secondary"

@@ -162,6 +162,7 @@ def route(
         split = len(agents) > 1
         reasons["delegation_disabled"] = execution.collaboration == "single"
         reasons["personal_decomposition"] = split
+        reasons["adaptive_decomposition"] = split
     reasons["synthesis"] = split
     reasons["single_agent"] = not split and not intent.agents and not intent.independent_review
     lead = agents[0] if personal_chat else agents[-1]
@@ -202,10 +203,11 @@ def route(
         )
     if personal_chat and split:
         nodes.append(Node(node_id="decompose", kind="Agent", action="draft", agent=lead))
-        agents = agents[1:]
+        # Jobs and synthesis are compiled from the validated, revision-bound reply.
+        agents = []
     for idx, agent in enumerate(agents):
         nodes.append(Node(node_id=f"draft-{idx}", kind="Agent", action="draft", agent=agent))
-    if split:
+    if split and not personal_chat:
         nodes.append(Node(node_id="synthesis", kind="Agent", action="draft", agent=lead))
     if intent.independent_review:
         nodes.append(Node(node_id="review", kind="Agent", action="review", agent="ai-checker"))

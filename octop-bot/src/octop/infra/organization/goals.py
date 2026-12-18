@@ -21,13 +21,16 @@ from octop.infra.bot_groups.ai_team_domain.isolation import (
     task_scope_visible,
 )
 from octop.infra.db.pool import DatabasePool
+from octop.infra.db.repos.run_control import ControlRepo
 from octop.infra.db.repos.users import UserRepo
 from octop.infra.errors import ErrorCode, OctopError
 from octop.infra.run_control import Principal, RunControl, Snapshot
+from octop.infra.run_control.journal import State
 from octop.infra.users.identity import User
 from octop.infra.users.permissions import user_has_permission
 from octop.infra.utils.ulid import new_ulid
 
+from .adaptive import control_outputs, resolve_nodes
 from .personal_routing import TaskOptions, external_allowed
 from .routing import Intent, Plan, route
 
@@ -144,6 +147,24 @@ class Goals:
             raise _forbidden()
         assert_group_team_access(self.db, user_id, row)
         return _goal(row)
+
+    def inspect(self, user_id: int, group_id: str) -> Goal:
+        """Expose the current plan without rewriting the original intake or replay state."""
+        goal = self.read(user_id, group_id)
+        if (
+            goal.revoked
+            or not goal.plan.personal_chat
+            or "adaptive_decomposition" not in goal.plan.reasons
+        ):
+            return goal
+        with self.db.connect() as conn:
+            raw = ControlRepo(conn, self.db.dialect).current("local", "team_task", group_id)
+            if raw:
+                snap = State.model_validate_json(raw).view
+                if snap.target_id != group_id or snap.target_type != "team_task":
+                    raise _forbidden()
+                goal.plan.nodes = resolve_nodes(goal.plan, snap, control_outputs(snap, conn))
+        return goal
 
     def allows(self, user_id: int, group_id: str, action: str) -> bool:
         try:

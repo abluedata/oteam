@@ -60,6 +60,7 @@ export interface ChatInputProps {
   sessionModes?: AcpSessionMode[];
   sessionMode?: string;
   onSessionModeChange?: (modeId: string) => void;
+  smartAvailable?: boolean;
   hitlPolicy?: HitlSessionPolicy;
   onHitlPolicyChange?: (policy: HitlSessionPolicy) => void;
   lockThreadSettings?: boolean;

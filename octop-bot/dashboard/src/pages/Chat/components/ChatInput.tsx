@@ -99,6 +99,7 @@ const ChatInput = forwardRef<ChatInputHandle, ChatInputProps>(
       sessionModes,
       sessionMode,
       onSessionModeChange,
+      smartAvailable,
       hitlPolicy,
       onHitlPolicyChange,
       lockThreadSettings = false,
@@ -996,6 +997,7 @@ const ChatInput = forwardRef<ChatInputHandle, ChatInputProps>(
             sessionModes={sessionModes}
             sessionMode={sessionMode}
             onSessionModeChange={onSessionModeChange}
+            smartAvailable={smartAvailable}
             hitlPolicy={hitlPolicy}
             onHitlPolicyChange={onHitlPolicyChange}
             lockThreadSettings={lockThreadSettings}

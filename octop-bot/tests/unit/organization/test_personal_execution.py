@@ -120,7 +120,13 @@ def test_live_external_collaboration(personal_chat, monkeypatch, tmp_path):
     # Only the private sqlite fixture is changed.
     ee.set_multi_user_external_agents_allowed(SettingsRepo(db), True)
     start = time.monotonic()
-    snap, card = collect(personal_chat)
+    request = {
+        **CASE,
+        "instruction": CASE["instruction"]
+        + "请让 Codex 独立核查风险，让 Antigravity 制定复测计划。",
+        "execution": {**CASE["execution"], "collaboration": "team"},
+    }
+    snap, card = collect(personal_chat, request)
     print("elapsed", round(time.monotonic() - start, 1), "status", snap.status, flush=True)
     for step in snap.steps:
         print(step.node_id, step.status, step.evidence, flush=True)
@@ -132,7 +138,9 @@ def test_live_external_collaboration(personal_chat, monkeypatch, tmp_path):
     print("result", card["result_excerpt"], flush=True)
     assert snap.status == "completed" and not snap.confirmations
     steps = card["execution_steps"]
-    assert len({s["session_id"] for s in steps}) == 4
+    assert 4 <= len(steps) <= 10
+    assert len({s["session_id"] for s in steps}) == len(steps)
+    assert steps[0]["node"] == "decompose" and any(s["node"] == "synthesis" for s in steps)
     assert {s["runner"] for s in steps} == {"antigravity", "codex"}
     assert all(s["model"] for s in steps) and "登录" in card["result_excerpt"]
     assert len(card["result_excerpt"]) <= 180 and "导出" in card["result_excerpt"]

@@ -37,6 +37,7 @@ export interface CodePreviewProps {
   /** Optional explicit code theme override; defaults to "auto" (One Light / One Dark). */
   codeTheme?: CodeThemePreference;
   borderless?: boolean;
+  onSelectLines?: (location: string | null) => void;
 }
 
 interface SfcStreamState {
@@ -297,8 +298,15 @@ export default function CodePreview({
   searchTrigger = 0,
   codeTheme = "auto",
   borderless = false,
+  onSelectLines,
 }: CodePreviewProps) {
   const { isDark } = useTheme();
+  const selection = useRef({ path, onSelectLines });
+  useEffect(() => {
+    selection.current = { path, onSelectLines };
+    onSelectLines?.(null);
+    return () => onSelectLines?.(null);
+  }, [path, value, onSelectLines]);
   const resolvedTheme = resolveCodeTheme(codeTheme, isDark);
   const hostRef = useRef<HTMLDivElement | null>(null);
   const viewRef = useRef<EditorView | null>(null);
@@ -321,6 +329,17 @@ export default function CodePreview({
         lineNumbers(),
         highlightSpecialChars(),
         drawSelection(),
+        EditorView.updateListener.of((update) => {
+          const { path, onSelectLines } = selection.current;
+          if (!update.selectionSet || !onSelectLines) return;
+          const { from, to, empty } = update.state.selection.main;
+          if (empty) return onSelectLines(null);
+          const first = update.state.doc.lineAt(from).number;
+          const last = update.state.doc.lineAt(to - 1).number;
+          onSelectLines(
+            path + "#L" + first + (last === first ? "" : "-L" + last),
+          );
+        }),
         search({ top: true }),
         keymap.of(searchKeymap),
         langComp.of([]),

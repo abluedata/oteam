@@ -206,6 +206,22 @@ describe("ChatInputActionsRow plus menu", () => {
     expect(screen.getByTestId("context-window-ring")).toBeInTheDocument();
   });
 
+  it("shows smart approval for a supported personal chat", () => {
+    render(
+      <MemoryRouter>
+        <ChatInputActionsRow
+          {...baseProps}
+          managed
+          smartAvailable
+          hitlPolicy={{ mode: "smart" }}
+        />
+      </MemoryRouter>,
+    );
+    expect(screen.getByTestId("managed-approval-picker")).toHaveAccessibleName(
+      /chat.managedApproval.smart/,
+    );
+  });
+
   it("hides context usage for a managed expert", () => {
     render(
       <MemoryRouter>

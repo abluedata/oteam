@@ -177,6 +177,9 @@ export function ExternalSessionConversation({
     setSelectedWorkspaceId(w);
     persistSnapshot({ workspaceId: w });
   };
+  const nativeRunning = Boolean(
+    session?.provider === "codex" && session.is_turn_active && !session.can_cancel,
+  );
   const {
     messages,
     setMessages,
@@ -192,6 +195,7 @@ export function ExternalSessionConversation({
     resetLive,
   } = useExternalSessionDetail({
     sessionKey,
+    nativeRunning,
     sessionTurnActive: Boolean(session?.is_turn_active),
     onModelDetected: handleDetectedModel,
     onEffortDetected: handleDetectedEffort,
@@ -378,7 +382,7 @@ export function ExternalSessionConversation({
           isRunning={Boolean(
             mode === "session" && session?.status === "running",
           )}
-          showCancel={showCancel}
+          showCancel={showCancel && !nativeRunning}
           cancelling={cancelling}
           narrow={narrow}
           paneCount={paneCount}
@@ -522,7 +526,7 @@ export function ExternalSessionConversation({
         onOpenChangesDrawer={
           onToggleDrawer ? () => onToggleDrawer("git") : undefined
         }
-        onCancel={showCancel ? () => void handleCancel() : undefined}
+        onCancel={showCancel && !nativeRunning ? () => void handleCancel() : undefined}
         onSubmit={() => void handleSubmit()}
       />
     </div>

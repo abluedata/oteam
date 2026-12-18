@@ -1,4 +1,4 @@
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Button, Dropdown, Empty, Spin, Tooltip } from "antd";
 import {
@@ -24,7 +24,10 @@ import {
   SessionRailWorkspaceGroup,
   type WorkspaceTreeNode,
 } from "./SessionRailWorkspaceGroup";
-import { SessionRailActivitySections } from "./SessionRailActivitySections";
+import {
+  SessionRailDetail,
+  SessionRailActivitySections,
+} from "./SessionRailActivitySections";
 import type { SessionViewMode } from "./useSessionPanes";
 import styles from "./SessionsRail.module.less";
 import { SessionAgentSettings } from "./SessionAgentSettings";
@@ -190,6 +193,19 @@ export function LocalSessionsRail({
       (a, b) => (b.updated_at ?? 0) - (a.updated_at ?? 0),
     );
   }, [overview, q, statusFilter]);
+
+  const [detail, setDetail] = useState<{ workspaceId?: string } | null>(null);
+  useEffect(() => setDetail(null), [q, statusFilter]);
+  const workspace = detail?.workspaceId
+    ? workspaceTree
+        .flatMap((node) => [node.group, ...node.activeWorktrees])
+        .find((group) => group.workspace_id === detail.workspaceId)
+    : undefined;
+  const detailSessions = detail?.workspaceId
+    ? workspace?.sessions
+    : detail
+    ? activitySessions.filter((session) => !session.is_turn_active)
+    : undefined;
 
   const allCollapsed =
     workspaceTree.length > 0 &&
@@ -413,7 +429,18 @@ export function LocalSessionsRail({
         </div>
       )}
 
-      <div className={styles.railScroll}>
+      {detailSessions && (
+        <SessionRailDetail
+          workspace={workspace}
+          sessions={detailSessions}
+          onBack={() => setDetail(null)}
+          selectedSessionKey={selectedSessionKey}
+          openSet={openSet}
+          canSplit={canSplit}
+          onSelectSession={onSelectSession}
+        />
+      )}
+      <div className={styles.railScroll} hidden={Boolean(detailSessions)}>
         {loading && !overview ? (
           <div style={{ padding: 24, textAlign: "center" }}>
             <Spin size="small" />
@@ -486,6 +513,7 @@ export function LocalSessionsRail({
         ) : (
           <>
             <SessionRailActivitySections
+              onMore={() => setDetail({})}
               sessions={activitySessions}
               statusFilter={statusFilter}
               selectedSessionKey={selectedSessionKey}
@@ -552,6 +580,7 @@ export function LocalSessionsRail({
             {workspaceTree.map((node) => (
               <SessionRailWorkspaceGroup
                 key={node.group.workspace_id}
+                onMore={(workspaceId) => setDetail({ workspaceId })}
                 node={node}
                 collapsedMap={collapsedWorkspaces}
                 forceExpand={Boolean(q)}

@@ -78,6 +78,7 @@ export function useChatComposerResources(
   stickyHitlPolicy?: HitlSessionPolicy | null,
   stickySessionMode?: string | null,
   persistThreadSettings = true,
+  personalChief = false,
 ) {
   const user = useCurrentUser();
   const currentUserId = user?.id ?? null;
@@ -107,6 +108,10 @@ export function useChatComposerResources(
     typeof expert.config?.managed_runner === "string"
       ? expert.config.managed_runner
       : activeExternalEngine?.engine.runner ?? "";
+  const smartAvailable =
+    personalChief &&
+    user?.role === "admin" &&
+    ["antigravity", "codex"].includes(managedRunner);
   const sessionModes = useAcpSessionModes(managedRunner);
   const pinnedSessionMode =
     typeof expert?.config?.managed_session_mode === "string"
@@ -260,12 +265,20 @@ export function useChatComposerResources(
   useEffect(() => {
     setHitlPolicy(
       isNewSession
-        ? expertYolo
+        ? smartAvailable
+          ? { mode: "smart" }
+          : expertYolo
           ? { mode: "allow_all" }
           : DEFAULT_HITL_SESSION_POLICY
         : parseHitlSessionPolicy(stickyHitlPolicy),
     );
-  }, [isNewSession, stickyHitlPolicy, activeThreadId, expertYolo]);
+  }, [
+    isNewSession,
+    stickyHitlPolicy,
+    activeThreadId,
+    expertYolo,
+    smartAvailable,
+  ]);
 
   const expertSessionMode =
     pinnedSessionMode ||
@@ -764,6 +777,7 @@ export function useChatComposerResources(
     handleReasoningChange,
     conversationMode,
     handleConversationModeChange,
+    smartAvailable,
     hitlPolicy,
     handleHitlPolicyChange,
     sessionModes,

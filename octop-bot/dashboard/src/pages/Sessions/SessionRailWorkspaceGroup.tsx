@@ -103,6 +103,7 @@ interface GroupProps {
   openSet: Set<string>;
   canSplit: boolean;
   onToggleCollapse: (workspaceId: string) => void;
+  onMore: (id: string) => void;
   onSelectSession: (
     session: LocalSessionSummary,
     options?: { split?: boolean },
@@ -121,13 +122,11 @@ export function SessionRailWorkspaceGroup({
   openSet,
   canSplit,
   onToggleCollapse,
+  onMore,
   onSelectSession,
   onCreateSession,
 }: GroupProps) {
   const { t } = useTranslation();
-  const [expandedLists, setExpandedLists] = useState<Record<string, boolean>>(
-    {},
-  );
   const [emptyWtOpen, setEmptyWtOpen] = useState(false);
 
   const { group, activeWorktrees, emptyWorktrees } = node;
@@ -141,10 +140,7 @@ export function SessionRailWorkspaceGroup({
     target: LocalSessionWorkspaceGroup,
     showEmptyNotice: boolean,
   ) => {
-    const expanded = Boolean(expandedLists[target.workspace_id]);
-    const visible = expanded
-      ? target.sessions
-      : target.sessions.slice(0, DEFAULT_VISIBLE_PER_WORKSPACE);
+    const visible = target.sessions.slice(0, DEFAULT_VISIBLE_PER_WORKSPACE);
     const remaining = target.sessions.length - DEFAULT_VISIBLE_PER_WORKSPACE;
 
     if (target.sessions.length === 0) {
@@ -174,19 +170,13 @@ export function SessionRailWorkspaceGroup({
           <button
             type="button"
             className={styles.moreToggle}
-            onClick={() =>
-              setExpandedLists((prev) => ({
-                ...prev,
-                [target.workspace_id]: !prev[target.workspace_id],
-              }))
-            }
+            onClick={() => onMore(target.workspace_id)}
           >
-            {expanded
-              ? t("workspaceSessions.collapseList", "收起")
-              : t("workspaceSessions.moreCount", {
-                  count: remaining,
-                  defaultValue: `+ 还有 ${remaining} 个`,
-                })}
+            {t("workspaceSessions.moreCount", {
+              count: remaining,
+              defaultValue: `+ 还有 ${remaining} 个`,
+            })}
+            <ChevronRight size={12} aria-hidden />
           </button>
         )}
       </>

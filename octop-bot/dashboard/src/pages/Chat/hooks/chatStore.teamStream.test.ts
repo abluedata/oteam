@@ -998,4 +998,35 @@ describe("team member live stream", () => {
         ?.speakerAgentId,
     ).toBe("bridge:cid:doctor");
   });
+
+  it("keeps solo ask_agent streaming during delegated peer hitl and attributes peer errors", () => {
+    ingestHarnessChunk(SESSION, {
+      type: "tool_call_chunk",
+      id: "solo-ask",
+      name: "ask_agent",
+      args: '{"expert":"doctor"}',
+    });
+    ingestHarnessChunk(SESSION, {
+      type: "hitl_required",
+      agent_id: "doctor",
+      request: {
+        pending_id: "p-doc",
+        action_requests: [{ name: "read_file", args: { path: "a.py" } }],
+      },
+    });
+    ingestHarnessChunk(SESSION, {
+      type: "error",
+      agent_id: "doctor",
+      message: "Operation not permitted",
+    });
+
+    const { messages } = getSnapshot(SESSION);
+    const askTool = messages.find((m) => m.toolData?.name === "ask_agent");
+    expect(askTool?.status).toBe("streaming");
+    const hitl = messages.find((m) => m.hitlData?.pending_id === "p-doc");
+    expect(hitl?.speakerAgentId).toBe("doctor");
+    const err = messages.find((m) => m.status === "error");
+    expect(err?.speakerAgentId).toBe("doctor");
+    expect(err?.content).toBe("Operation not permitted");
+  });
 });
