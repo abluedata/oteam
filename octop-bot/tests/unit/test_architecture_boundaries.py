@@ -9,6 +9,8 @@ from collections import defaultdict
 from pathlib import Path
 from types import ModuleType
 
+import pytest
+
 REPO_ROOT = Path(__file__).resolve().parents[2]
 SRC_OCTOP = REPO_ROOT / "src" / "octop"
 PYPROJECT = REPO_ROOT / "pyproject.toml"
@@ -40,10 +42,13 @@ def _iter_python_modules() -> list[tuple[str, Path]]:
     return out
 
 
-def _collect_imports(
-    modules: list[tuple[str, Path]],
-) -> tuple[dict[str, set[str]], list[tuple[str, str, int, str, bool, bool]]]:
+_Imports = tuple[dict[str, set[str]], list[tuple[str, str, int, str, bool, bool]]]
+
+
+@pytest.fixture(scope="module")
+def runtime_imports() -> _Imports:
     """Return ``(top_level_graph, detailed_edges)`` across ``src/octop``."""
+    modules = _iter_python_modules()
     known = {mod for mod, _ in modules}
 
     def resolve_target(raw: str) -> str | None:
@@ -56,7 +61,7 @@ def _collect_imports(
                 return cand
         return None
 
-    top_graph: dict[str, set[str]] = defaultdict(set)
+    top_graph: dict[str, set[str]] = {mod: set() for mod in known}
     edges: list[tuple[str, str, int, str, bool, bool]] = []
 
     def walk(
@@ -107,10 +112,9 @@ def _collect_imports(
     return top_graph, edges
 
 
-def test_module_layer_boundaries_and_hard_bans() -> None:
+def test_module_layer_boundaries_and_hard_bans(runtime_imports: _Imports) -> None:
     """Enforce AGENTS.md §5 & §8 module dependency directions across all runtime imports."""
-    modules = _iter_python_modules()
-    _, edges = _collect_imports(modules)
+    _, edges = runtime_imports
     violations: list[str] = []
 
     for mod, rel_str, lineno, target, in_tc, _in_fn in edges:
@@ -167,11 +171,9 @@ def test_module_layer_boundaries_and_hard_bans() -> None:
     assert not violations, "Architecture layer violations detected:\n" + "\n".join(violations)
 
 
-def test_no_runtime_circular_dependencies() -> None:
+def test_no_runtime_circular_dependencies(runtime_imports: _Imports) -> None:
     """Ensure top-level module imports across src/octop form a strict DAG (zero SCC cycles)."""
-    modules = _iter_python_modules()
-    top_graph, _ = _collect_imports(modules)
-    known = sorted(mod for mod, _ in modules)
+    top_graph, _ = runtime_imports
 
     idx_counter = 0
     stack: list[str] = []
@@ -204,17 +206,16 @@ def test_no_runtime_circular_dependencies() -> None:
             if len(scc) > 1:
                 cycles.append(sorted(scc))
 
-    for mod in known:
+    for mod in sorted(top_graph):
         if mod not in index:
             strongconnect(mod)
 
     assert not cycles, f"Top-level circular dependencies detected in src/octop: {cycles}"
 
 
-def test_launch_is_sole_infra_server_and_api_app_composer() -> None:
+def test_launch_is_sole_infra_server_and_api_app_composer(runtime_imports: _Imports) -> None:
     """AGENTS.md §5: Only launch.py may import both infra.server and api.app in the same module."""
-    modules = _iter_python_modules()
-    _, edges = _collect_imports(modules)
+    _, edges = runtime_imports
     by_mod: dict[str, set[str]] = defaultdict(set)
     for mod, _rel, _line, target, in_tc, _in_fn in edges:
         if not in_tc:

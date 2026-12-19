@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import os
 import subprocess
 import sys
 from pathlib import Path
@@ -24,6 +25,28 @@ def test_staged_paths_ignore_unstaged_and_sibling_changes(
     subprocess.run(["git", "add", "."], cwd=tmp_path, check=True)
     (app / "conftest.py").touch()
     assert verify.staged_paths() == {"带 空格.py"}
+
+
+def test_hook_index_and_identity_do_not_leak_into_test_repositories(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    def read_index() -> set[str]:
+        assert os.environ["GIT_INDEX_FILE"] == "commit.index"
+        return {"tests/test_example.py"}
+
+    monkeypatch.setenv("GIT_INDEX_FILE", "commit.index")
+    monkeypatch.setenv("GIT_AUTHOR_NAME", "Hook Author")
+    monkeypatch.setenv("GIT_COMMITTER_EMAIL", "hook@example.invalid")
+    monkeypatch.setattr(verify, "staged_paths", read_index)
+    probe = (
+        "import os\n"
+        "assert not {'GIT_INDEX_FILE', 'GIT_AUTHOR_NAME', 'GIT_COMMITTER_EMAIL'} & os.environ.keys()"
+    )
+    monkeypatch.setattr(
+        verify, "checks", lambda paths, full: [(verify.ROOT, [sys.executable, "-c", probe])]
+    )
+    monkeypatch.setattr(sys, "argv", ["verify.py", "--staged"])
+    assert verify.main() == 0
 
 
 def test_styles_and_translations_do_not_start_application_suites() -> None:
@@ -86,7 +109,10 @@ def test_full_run_reports_failure_and_still_runs_both_suites(
 ) -> None:
     calls = []
 
-    def run(command: list[str], *, cwd: Path) -> subprocess.CompletedProcess[str]:
+    def run(
+        command: list[str], *, cwd: Path, env: dict[str, str] | None
+    ) -> subprocess.CompletedProcess[str]:
+        assert env is None
         calls.append(cwd)
         return subprocess.CompletedProcess(command, int(cwd == verify.ROOT))
 

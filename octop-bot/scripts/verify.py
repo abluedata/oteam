@@ -169,6 +169,18 @@ def main() -> int:
     if bool(args.files) == (args.staged or args.full):
         parser.error("specify files, --staged or --full")
     paths = staged_paths() if args.staged else set()
+    env = None
+    if args.staged:
+        # Read the hook's index above, then let test repositories use their own index and authors.
+        local = subprocess.check_output(
+            ["git", "rev-parse", "--local-env-vars"], cwd=ROOT, text=True
+        )
+        excluded = set(local.splitlines())
+        env = {
+            key: value
+            for key, value in os.environ.items()
+            if key not in excluded and not key.startswith(("GIT_AUTHOR_", "GIT_COMMITTER_"))
+        }
     for path in args.files:
         file = path.resolve()
         if not file.is_file() or not file.is_relative_to(ROOT):
@@ -181,7 +193,7 @@ def main() -> int:
     failed = False
     for cwd, command in commands:
         print(f"[{cwd.name}] {subprocess.list2cmdline(command)}", flush=True)
-        if subprocess.run(command, cwd=cwd).returncode:
+        if subprocess.run(command, cwd=cwd, env=env).returncode:
             failed = True
     return int(failed)
 
