@@ -33,14 +33,9 @@ import {
   peekPendingAttachKnowledgeBaseId,
 } from "../utils/pendingAttachKnowledgeBase";
 import { withDefaultOpenKnowledgeBases } from "../utils/withDefaultOpenKnowledgeBases";
-import {
-  isPendingThread,
-  syncSessionConversationMode,
-  syncSessionHitlPolicy,
-  syncSessionMode,
-} from "./useSessions";
+import { useComposerSessionPatchers } from "./useComposerSessionPatchers";
+import { isPendingThread } from "./useSessions";
 import { isTeamAgent } from "../../../utils/teamAgent";
-import * as chatStore from "./chatStore";
 import {
   DEFAULT_CONVERSATION_MODE,
   parseConversationMode,
@@ -700,74 +695,18 @@ export function useChatComposerResources(
     [activeThreadId, persistThreadSettings, resolvedAgentId, selectedModel],
   );
 
-  const handleConversationModeChange = useCallback(
-    (mode: ConversationMode, options?: { persist?: boolean }) => {
-      setConversationMode(mode);
-      if (activeThreadId) {
-        syncSessionConversationMode(
-          activeThreadId,
-          mode,
-          chatStore.getSnapshot(activeThreadId).pendingPlanPath,
-        );
-      }
-      if (
-        persistThreadSettings &&
-        (options?.persist ?? true) &&
-        resolvedAgentId &&
-        activeThreadId &&
-        !isPendingThread(activeThreadId)
-      ) {
-        void octopThreadsApi.patch(resolvedAgentId, activeThreadId, {
-          conversation_mode: mode,
-        });
-      }
-    },
-    [activeThreadId, persistThreadSettings, resolvedAgentId],
-  );
-
-  const handleHitlPolicyChange = useCallback(
-    (policy: HitlSessionPolicy, options?: { persist?: boolean }) => {
-      const next = parseHitlSessionPolicy(policy);
-      setHitlPolicy(next);
-      if (activeThreadId) {
-        syncSessionHitlPolicy(activeThreadId, next);
-      }
-      if (
-        persistThreadSettings &&
-        (options?.persist ?? true) &&
-        resolvedAgentId &&
-        activeThreadId &&
-        !isPendingThread(activeThreadId)
-      ) {
-        void octopThreadsApi.patch(resolvedAgentId, activeThreadId, {
-          hitl_policy: next,
-        });
-      }
-    },
-    [activeThreadId, persistThreadSettings, resolvedAgentId],
-  );
-
-  const handleSessionModeChange = useCallback(
-    (modeId: string) => {
-      const next = modeId.trim();
-      if (!next) return;
-      setSessionMode(next);
-      if (activeThreadId) {
-        syncSessionMode(activeThreadId, next);
-      }
-      if (
-        persistThreadSettings &&
-        resolvedAgentId &&
-        activeThreadId &&
-        !isPendingThread(activeThreadId)
-      ) {
-        void octopThreadsApi.patch(resolvedAgentId, activeThreadId, {
-          session_mode: next,
-        });
-      }
-    },
-    [activeThreadId, persistThreadSettings, resolvedAgentId],
-  );
+  const {
+    handleConversationModeChange,
+    handleHitlPolicyChange,
+    handleSessionModeChange,
+  } = useComposerSessionPatchers({
+    resolvedAgentId,
+    activeThreadId,
+    persistThreadSettings,
+    setConversationMode,
+    setHitlPolicy,
+    setSessionMode,
+  });
 
   return {
     selectedModel,

@@ -224,7 +224,7 @@ def test_task_files_browse_open_virtual_deliverables_and_block_escapes(
         ws_dir = tmp_path / "ws" / "documents"
         (ws_dir / "deliverables").mkdir(parents=True, exist_ok=True)
         (ws_dir / "deliverables" / "deliverable.md").write_text(
-            "# 正式文档\n正文内容", encoding="utf-8"
+            "# 正式文档\n正文内容", encoding="utf-8", newline="\n"
         )
         (ws_dir / ".env").write_text("SECRET=1", encoding="utf-8")
         outside_file = tmp_path / "secret.txt"

@@ -15,6 +15,16 @@ import secrets
 from dataclasses import dataclass
 from typing import Any
 
+from octop.infra.agents.acp.turn_smart_approval import (
+    apply_smart_approval,
+)
+from octop.infra.agents.acp.turn_smart_approval import (
+    normalize_catalog as _catalog,
+)
+from octop.infra.agents.acp.turn_smart_approval import (
+    unique_ids as _ids,
+)
+
 logger = logging.getLogger(__name__)
 
 _KNOWLEDGE_NAME = "octop-knowledge"
@@ -66,34 +76,6 @@ def retain_knowledge_scope(scope: KnowledgeScope) -> str:
         _TOKENS[key] = token
     _SCOPES[token] = scope
     return token
-
-
-def _catalog(raw: Any) -> tuple[tuple[str, str, str], ...]:
-    if not isinstance(raw, list):
-        return ()
-    rows: list[tuple[str, str, str]] = []
-    for item in raw:
-        if not isinstance(item, dict):
-            continue
-        kb_id = str(item.get("id") or "").strip()
-        name = str(item.get("name") or kb_id).strip()
-        if not kb_id and not name:
-            continue
-        rows.append((kb_id or name, name or kb_id, str(item.get("description") or "").strip()))
-    return tuple(rows)
-
-
-def _ids(raw: Any) -> list[str]:
-    if not isinstance(raw, list):
-        return []
-    seen: set[str] = set()
-    out: list[str] = []
-    for item in raw:
-        text = str(item).strip()
-        if text and text not in seen:
-            seen.add(text)
-            out.append(text)
-    return out
 
 
 def _user_id(request: dict[str, Any]) -> int | None:
@@ -564,31 +546,6 @@ async def managed_mcp_specs(
     return specs, note
 
 
-def _smart_private_turn(manager: Any, agent_id: str, request: dict[str, Any], tid: str) -> bool:
-    from octop.infra.agents.bot_workspace import chief_key
-    from octop.infra.agents.security.hitl_session import parse_hitl_session_policy
-
-    repo = getattr(getattr(manager, "_hitl_session_store", None), "_repo", None)
-    if not tid or not callable(getattr(repo, "get", None)):
-        return False
-    thread = repo.get(tid)
-    owner = getattr(thread, "user_id", None)
-    if (
-        not owner
-        or getattr(thread, "channel_type", None) != "dashboard"
-        or getattr(thread, "agent_id", None) != agent_id
-        or _user_id(request) != owner
-        or request.get("source") == "octop_bot_group/octop-bot"
-    ):
-        return False
-    raw = getattr(thread, "hitl_policy", None)
-    return bool(
-        (not raw or parse_hitl_session_policy(raw).mode == "smart")
-        and manager._repos.settings_repo.get(chief_key(owner)) == agent_id
-        and manager._user_is_admin(owner)
-    )
-
-
 async def attach_managed_turn(manager: Any, agent_id: str, request: dict[str, Any]) -> None:
     """Put this turn's MCP specs and @ note on ``request`` for the harness."""
     from octop.infra.agents.teams.file_target_guard import install_file_target_guards
@@ -619,16 +576,15 @@ async def attach_managed_turn(manager: Any, agent_id: str, request: dict[str, An
         acp_permission_mode(manager, request, agent_id),
         runner=runner if isinstance(runner, str) else "",
     )
-    from octop.infra.agents.acp import smart_approval
-
-    tid = _thread_id(request, configurable)
-    smart = runner in {"antigravity", "codex"} and _smart_private_turn(
-        manager, agent_id, request, tid
+    note = apply_smart_approval(
+        manager,
+        agent_id,
+        request,
+        configurable,
+        note,
+        runner=runner,
+        tid=_thread_id(request, configurable),
+        user_id=_user_id(request),
     )
-    extra_note = smart_approval.prepare(tid, smart)
-    if extra_note:
-        configurable["acp_permission_mode"] = "ask"
-        configurable["acp_session_mode"] = "default" if runner == "antigravity" else "read-only"
-        note = f"{note}\n{extra_note}"
     if note:
         configurable["acp_prompt_note"] = note

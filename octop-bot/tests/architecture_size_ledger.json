@@ -65,7 +65,6 @@
     "dashboard/src/pages/Chat/components/SessionList.tsx": 1008,
     "dashboard/src/pages/Chat/components/TrajectoryTimeline.tsx": 697,
     "dashboard/src/pages/Chat/components/TurnFileChangeCard.tsx": 729,
-    "dashboard/src/pages/Chat/hooks/chatStore.teamStream.test.ts": 1001,
     "dashboard/src/pages/Chat/hooks/chatStore.ts": 4469,
     "dashboard/src/pages/Chat/hooks/useChat.ts": 1513,
     "dashboard/src/pages/Chat/hooks/useChatComposerResources.ts": 784,
