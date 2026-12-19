@@ -100,6 +100,10 @@ export function LocalSessionsRail({
 
   const openSet = useMemo(() => new Set(openSessionKeys), [openSessionKeys]);
   const q = query.trim().toLowerCase();
+  const searchLabel = t(
+    "workspaceSessions.searchSessionsPlaceholder",
+    "搜索会话和工作区",
+  );
 
   const workspaceTree = useMemo<WorkspaceTreeNode[]>(() => {
     const rawGroups = overview?.workspaces ?? [];
@@ -361,14 +365,8 @@ export function LocalSessionsRail({
           className={styles.railSearchInput}
           value={query}
           onChange={(e) => onQueryChange(e.target.value)}
-          placeholder={t(
-            "workspaceSessions.searchSessionsShortcut",
-            "搜索会话和工作区 · Ctrl+K",
-          )}
-          aria-label={t(
-            "workspaceSessions.searchSessionsPlaceholder",
-            "搜索会话和工作区",
-          )}
+          placeholder={searchLabel}
+          aria-label={searchLabel}
         />
         {query ? (
           <button

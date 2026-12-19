@@ -1359,7 +1359,6 @@
     "cancellingTurn": "正在中断…",
     "splitLimitReached": "最多同时查看 3 个会话，请先关闭一栏",
     "tabLimitReached": "已达到标签页上限，请先关闭一个标签",
-    "searchSessionsShortcut": "搜索会话和工作区 · Ctrl+K",
     "openQuickSwitcher": "快捷跳转会话与工作区 (Ctrl+K)",
     "quickSwitcherPlaceholder": "搜索会话或工作区（Enter 打开，Ctrl+Enter 分屏）",
     "quickSwitcherPlaceholderNoSplit": "搜索会话或工作区（Enter 打开）",

@@ -125,6 +125,8 @@
 .railSearchInput {
   flex: 1;
   min-width: 0;
+  padding: 0;
+  text-overflow: ellipsis;
   border: 0;
   outline: none;
   background: transparent;
@@ -192,7 +194,8 @@
   display: flex;
   align-items: center;
   justify-content: space-between;
-  padding: 2px 4px 6px;
+  min-height: 22px;
+  padding: 2px 4px 4px;
 }
 
 .sectionLabel {
@@ -210,9 +213,10 @@
 .projectGroup {
   padding: 2px 0 6px;
 
-  & + & {
-    margin-top: 4px;
-    padding-top: 8px;
+  & + &,
+  & + .sectionHeader {
+    margin-top: 6px;
+    padding-top: 10px;
     border-top: 1px solid var(--fn-border-secondary);
   }
 }
@@ -276,10 +280,14 @@
 }
 
 .sessionList {
-  display: flex;
-  flex-direction: column;
-  gap: 1px;
   margin-top: 2px;
+}
+
+.wsRow ~ .sessionList,
+.wsRow ~ .moreToggle,
+.worktreeRow ~ .sessionList,
+.worktreeRow ~ .moreToggle {
+  margin-inline-start: 14px;
 }
 
 .sessionRowWrap {
@@ -288,6 +296,10 @@
   gap: 2px;
   width: 100%;
   min-width: 0;
+
+  & + & {
+    margin-top: 2px;
+  }
 }
 
 .sessionRowBtn {
@@ -295,8 +307,8 @@
   min-width: 0;
   display: flex;
   align-items: center;
-  gap: 6px;
-  height: 30px;
+  gap: 8px;
+  height: 32px;
   padding: 0 8px;
   border: 0;
   border-radius: 7px;
@@ -366,11 +378,13 @@
 }
 
 .moreToggle {
-  display: inline-flex;
+  display: flex;
   align-items: center;
+  gap: 4px;
+  margin-top: 2px;
   border: 0;
   background: transparent;
-  padding: 4px 8px 2px;
+  padding: 6px 8px;
   font-size: 11.5px;
   color: var(--fn-text-tertiary);
   cursor: pointer;
@@ -381,8 +395,8 @@
 }
 
 .worktreeBlock {
-  margin-top: 4px;
-  padding-inline-start: 8px;
+  margin-top: 6px;
+  padding-inline-start: 18px;
 }
 
 .worktreeRow {

@@ -1359,7 +1359,6 @@
     "cancellingTurn": "Stopping…",
     "splitLimitReached": "Up to 3 sessions can be viewed side by side; close one first",
     "tabLimitReached": "Tab limit reached; close a tab first",
-    "searchSessionsShortcut": "Search sessions & workspaces · Ctrl+K",
     "openQuickSwitcher": "Quick jump to session or workspace (Ctrl+K)",
     "quickSwitcherPlaceholder": "Search sessions or workspaces (Enter to open, Ctrl+Enter to split)",
     "quickSwitcherPlaceholderNoSplit": "Search sessions or workspaces (Enter to open)",
