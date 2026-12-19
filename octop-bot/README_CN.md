@@ -1,6 +1,6 @@
 # Octop Bot 中文说明
 
-[打开简体中文 README](README.md) · [English README](README_EN.md)
+[打开简体中文 README](../README.md) · [English README](README_EN.md)
 
 中文首页包含 Windows 和 Apple Silicon Mac 的安装说明、首次设置、团队群聊与定时任务。[详细使用指南](docs/octop-bot.md)
 

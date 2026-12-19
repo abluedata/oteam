@@ -1,0 +1,17 @@
+.icon {
+  flex: none;
+  object-fit: contain;
+  vertical-align: middle;
+  border-radius: 22%;
+}
+
+.blossom {
+  composes: icon;
+  // The official SVG includes a clear margin of one quarter on all sides.
+  transform: scale(1.9);
+  pointer-events: none;
+}
+
+:global(html[data-theme="dark"]) .blossom {
+  content: url("../assets/providers/openai-blossom-white.svg");
+}

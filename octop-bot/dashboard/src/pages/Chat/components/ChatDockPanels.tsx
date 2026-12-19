@@ -21,6 +21,7 @@ interface ChatDockPanelsProps {
   onCloseTab: (id: DockTabId) => void;
   onOpenFile: (path: string, agentId?: string | null) => void;
   onOpenGitHistory?: () => void;
+  ego?: import("../../../hooks/useEgoBrowser").EgoBrowser;
   browserEnvironment: DisplayEnvironment;
   bridgeConnectionId?: string | null;
   threadId?: string | null;
@@ -62,6 +63,7 @@ export default function ChatDockPanels({
   browserEnvironment,
   bridgeConnectionId = null,
   threadId = null,
+  ego,
   isStreamingTurn = false,
   onModeChange,
   onClose,
@@ -80,6 +82,7 @@ export default function ChatDockPanels({
 
   const panel = (
     <ChatDockPanel
+      ego={ego}
       mode={effectiveMode}
       onModeChange={onModeChange}
       onClose={onClose}

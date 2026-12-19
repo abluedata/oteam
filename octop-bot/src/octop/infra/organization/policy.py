@@ -150,6 +150,8 @@ class RuleSet(BaseModel):
 
 
 def _scoped(conn: Any, goal: Goal) -> list[Rule]:
+    if goal.plan.personal_chat:
+        return []
     # Only confirmed statements enter the prompt. Never read a thread's message_json.
     rows = conn.execute(
         """SELECT r.req_id,r.title,r.version,r.statement,r.confirmed_by,r.source_thread_id,

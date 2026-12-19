@@ -1,3 +1,6 @@
+import { Modal } from "antd";
+import { useTranslation } from "react-i18next";
+import { SessionInitPanel } from "./SessionInitPanel";
 import { useEffect } from "react";
 import type {
   LocalSessionSummary,
@@ -90,13 +93,11 @@ export function SessionsWorkbenchOverlays({
         onSearchChange={drawerWorkspace.setSearchQuery}
         searchResults={drawerWorkspace.searchResults}
         searchLoading={drawerWorkspace.searchLoading}
-        activeFile={drawerWorkspace.activeFile}
         onClearActiveFile={drawerWorkspace.clearActiveFile}
         fileText={drawerWorkspace.fileText}
         fileBinary={drawerWorkspace.fileBinary}
         fileLoading={drawerWorkspace.fileLoading}
         fileError={drawerWorkspace.fileError}
-        activeGitFile={drawerWorkspace.activeGitFile}
         onClearActiveGitFile={drawerWorkspace.clearActiveGitFile}
         gitDiff={drawerWorkspace.gitDiff}
         gitDiffLoading={drawerWorkspace.gitDiffLoading}
@@ -118,5 +119,41 @@ export function SessionsWorkbenchOverlays({
         onCreateInWorkspace={onCreateInWorkspace}
       />
     </>
+  );
+}
+
+export function SessionScopeModal({
+  open,
+  onClose,
+  onReload,
+}: {
+  open: boolean;
+  onClose: () => void;
+  onReload: () => void;
+}) {
+  const { t } = useTranslation();
+  return (
+    <Modal
+      open={open}
+      onCancel={onClose}
+      footer={null}
+      width={680}
+      destroyOnHidden
+      title={t(
+        "workspaceSessions.initModalTitle",
+        "初始化 / 调整工作区会话范围",
+      )}
+    >
+      {open ? (
+        <SessionInitPanel
+          isModal
+          onCompleted={() => {
+            onClose();
+            onReload();
+          }}
+          onCancel={onClose}
+        />
+      ) : null}
+    </Modal>
   );
 }

@@ -9,7 +9,9 @@ import threading
 from collections.abc import Callable
 from typing import Any
 
+from octop.i18n import tr
 from octop.infra.db.pool import DatabasePool
+from octop.infra.utils.locale import locale_from_user_row
 
 from .common import _insert_group_message, _now, _task_row
 from .deliverables import create_deliverable_version
@@ -41,6 +43,14 @@ from .pipeline_launch import (
     ResolvedRoleEngine,
     build_node_workspace_prompt,
     preflight_task_group_async,
+)
+from .project_review import (
+    code_instructions,
+    distribute,
+    parse_review,
+    planning_prompt,
+    review_material,
+    roster,
 )
 from .task_workspace import (
     TaskWorkspace,
@@ -313,28 +323,45 @@ async def execute_pipeline_stages(
                 planner, checker = roles[0], roles[-1]
                 executors = [r for r in roles if r["role_slot"] == "executor"] or [roles[0]]
 
+                code_ws = task_ws if task_ws and task_ws.mode != "documents" else None
+                writable = {
+                    i
+                    for i, role in enumerate(executors, 1)
+                    if code_ws and active_plan.engine_for(role).kind == "external"
+                }
                 plan = ""
+                tasks: dict[int, str] = {}
                 if planner["role_slot"] == "planner":
                     plan, _ = await ask(
                         planner,
                         "你是规划 AI。输出交付大纲与验收要点。若必须找同事确认，可附 "
                         '<human_requests>[{"target_user_id":1,"question":"…","context":"…","options":["…"]}]</human_requests>，'
                         "成员编号从团队职责中选择，问题不应阻止初稿继续。",
-                        prompt,
+                        prompt + planning_prompt(executors, writable),
                         node_key="plan-0",
                         stage="planning",
                     )
+                    plan, tasks = distribute(
+                        plan, len(executors), locale_from_user_row(caller_user)
+                    )
                     plan = extract_planner_requests(db, gid, group, plan, run_ctx.members, lease)
-                    post(planner, "stage-1:planner", plan)
+                    dispatch = "\n".join(
+                        f"- {executors[k - 1]['name']} · {task}"
+                        for k, task in sorted(tasks.items())
+                    )
+                    post(planner, "stage-1:planner", (plan + "\n" + dispatch).strip())
 
                 set_stage("executing")
                 draft = plan
                 for idx, executor in enumerate(executors):
+                    assigned = tasks.get(idx + 1, "")
                     before_stat = await asyncio.to_thread(stat_deliverable_file, task_ws)
                     draft, exec_eng = await ask(
                         executor,
                         "输出完整 Markdown 交付物。遵循项目要求和验收标准，标注引用编号，保留并融合前序有效内容。",
-                        f"{prompt}\n\n前序方案：\n{draft}",
+                        f"{prompt}\n\n前序方案：\n{draft}\n\n本步分工：{assigned}"
+                        if assigned
+                        else f"{prompt}\n\n前序方案：\n{draft}",
                         node_key=f"exec-{idx}",
                         stream=True,
                         stage="executing",
@@ -367,73 +394,70 @@ async def execute_pipeline_stages(
                     )
 
                 summary = fixed_gap = attention = ""
-                auto_issues = inspect_team_deliverable(draft, plan)
-                if checker["role_slot"] == "checker":
-                    set_stage("checking")
-                    auto_note = (
-                        "\n\n程序自动体检发现以下硬性问题（必须要求补齐）：\n"
-                        + "\n".join(f"- {item}" for item in auto_issues)
-                        if auto_issues
-                        else ""
-                    )
-                    checked, _ = await ask(
-                        checker,
-                        '核对交付物，输出 JSON：{"verdict":"passed 或 needs_fix","fixed_gap":"待补齐项","attention":"请人工重点核对项"}。',
-                        f"{prompt}{auto_note}\n\n交付物：\n{draft}",
-                        node_key="check-0",
-                        stage="checking",
-                    )
-                    summary, fixed_gap, attention = parse_check_result(checked)
-                    if auto_issues:
-                        auto_gap = "；".join(auto_issues)
-                        if not fixed_gap:
-                            fixed_gap, summary = auto_gap, f"自动体检发现问题：{auto_gap}"[:200]
-                        elif not any(item in fixed_gap for item in auto_issues):
-                            fixed_gap = f"{fixed_gap}；{auto_gap}"
-                    if fixed_gap:
-                        before_fix = await asyncio.to_thread(stat_deliverable_file, task_ws)
-                        draft, fix_eng = await ask(
-                            executors[-1],
-                            "按检查意见补齐遗漏，保留已有有效内容，输出完整 Markdown。",
-                            f"{prompt}\n检查指出的遗漏：{fixed_gap}\n\n当前交付物：\n{draft}",
-                            node_key="autofix-0",
-                            stream=True,
-                            stage="executing",
+                author = executors[-1]
+                has_checker = checker["role_slot"] == "checker"
+                locale = locale_from_user_row(caller_user)
+                for attempt in range(2):
+                    issues = inspect_team_deliverable(draft, plan)
+                    gap = ""
+                    if has_checker or code_ws:
+                        set_stage("checking")
+                        note_for_check = (
+                            "程序自动体检发现以下硬性问题（必须要求补齐）：\n" + "\n".join(issues)
+                            if issues
+                            else ""
                         )
-                        draft = await asyncio.to_thread(
-                            sync_workspace_deliverable_draft,
-                            task_ws,
-                            stage_text=draft,
-                            engine_kind=fix_eng.kind,
-                            before_stat=before_fix,
+                        instruction = '核对交付物，输出 JSON：{"verdict":"passed 或 needs_fix","fixed_gap":"待补齐项","attention":"请人工重点核对项"}。'
+                        if code_ws:
+                            instruction = code_instructions()
+                            note_for_check += (
+                                f"\n执行者名单与分工：\n{roster(executors, writable, tasks)}"
+                            )
+                            patch = await review_material(code_ws, locale)
+                            note_for_check += f"\n上一轮问题：{fixed_gap}\n本轮实际差异：\n{patch}"
+                        checked, _ = await ask(
+                            checker,
+                            instruction,
+                            f"{prompt}\n\n交付物：\n{draft}\n\n程序检查与变更依据：\n{note_for_check}",
+                            node_key=f"check-{attempt}",
+                            stage="checking",
                         )
-                        task_event_hub.publish(
-                            gid,
-                            "draft_snapshot",
-                            {
-                                "request_id": lease[0],
-                                "node_key": "autofix-0",
-                                "agent_id": executors[-1]["agent_id"],
-                                "role_name": executors[-1]["name"],
-                                "engine_label": fix_eng.engine_label,
-                                "stage": "checking",
-                                "draft_text": draft,
-                                "complete": True,
-                            },
+                        if code_ws:
+                            verdict = parse_review(checked, len(executors), locale)
+                            gap = verdict.fixed_gap
+                            summary = verdict.summary or gap or tr("team_review.passed", locale)
+                            attention = verdict.attention
+                            if verdict.executor:
+                                author = executors[verdict.executor - 1]
+                            elif gap and writable:
+                                author = executors[max(writable) - 1]
+                        else:
+                            summary, gap, attention = parse_check_result(checked)
+                    gap = "；".join(dict.fromkeys(filter(None, [gap, *issues])))
+                    if not gap:
+                        if attempt:
+                            summary = tr("team_review.checked", locale, summary=summary)
+                        if has_checker or code_ws:
+                            post(checker, "stage-3:checker", summary)
+                        break
+                    if attempt:
+                        raise ModelExecutionError(
+                            tr("team_review.unresolved", locale, issue=gap[:1000]),
+                            error_code="review_unresolved",
                         )
-                        remaining = inspect_team_deliverable(draft, plan)
-                        if remaining:
-                            rem_text = f"自动体检仍有待人工核对项：{'；'.join(remaining)}"
-                            attention = f"{attention}；{rem_text}" if attention else rem_text
-                    post(checker, "stage-3:checker", summary)
-                elif auto_issues:
-                    fixed_gap = "；".join(auto_issues)
-                    summary = f"自动体检发现问题并已触发补齐：{fixed_gap}"[:200]
+                    fixed_gap = gap
+                    if code_ws:
+                        post(
+                            checker, "stage-3:checker", tr("team_review.rework", locale, issue=gap)
+                        )
+                        set_stage("executing")
                     before_fix = await asyncio.to_thread(stat_deliverable_file, task_ws)
                     draft, fix_eng = await ask(
-                        executors[-1],
-                        "按自动体检意见补齐遗漏，保留已有有效内容，输出完整 Markdown。",
-                        f"{prompt}\n自动体检指出的问题：{fixed_gap}\n\n当前交付物：\n{draft}",
+                        author,
+                        "按检查意见修复并复核相关测试，保留已有有效内容，输出完整 Markdown。仅在授权的可写代码工作区修改代码，不能只修改说明。"
+                        if code_ws
+                        else "按检查意见补齐遗漏，保留已有有效内容，输出完整 Markdown。",
+                        f"{prompt}\n检查指出的遗漏：{fixed_gap}\n\n当前交付物：\n{draft}",
                         node_key="autofix-0",
                         stream=True,
                         stage="executing",
@@ -445,9 +469,33 @@ async def execute_pipeline_stages(
                         engine_kind=fix_eng.kind,
                         before_stat=before_fix,
                     )
-                    remaining = inspect_team_deliverable(draft, plan)
-                    if remaining:
-                        attention = f"自动体检仍有待人工核对项：{'；'.join(remaining)}"
+                    task_event_hub.publish(
+                        gid,
+                        "draft_snapshot",
+                        {
+                            "request_id": lease[0],
+                            "node_key": "autofix-0",
+                            "agent_id": author["agent_id"],
+                            "role_name": author["name"],
+                            "engine_label": fix_eng.engine_label,
+                            "draft_text": draft,
+                        },
+                    )
+                    if not code_ws:
+                        remaining = inspect_team_deliverable(draft, plan)
+                        if remaining:
+                            attention = "；".join(
+                                filter(
+                                    None,
+                                    [
+                                        attention,
+                                        "自动体检仍有待人工核对项：" + "；".join(remaining),
+                                    ],
+                                )
+                            )
+                        if has_checker:
+                            post(checker, "stage-3:checker", summary)
+                        break
 
                 if task_ws is not None:
                     outcome = await collect_workspace_outcome(task_ws, fallback_text=draft)
@@ -460,8 +508,8 @@ async def execute_pipeline_stages(
                 group_id=gid,
                 title=str(group["name"]),
                 content_md=draft,
-                author_agent_id=executors[-1]["agent_id"],
-                author_label=executors[-1]["name"],
+                author_agent_id=author["agent_id"],
+                author_label=author["name"],
                 checker_agent_id=checker["agent_id"],
                 checker_verdict="self_fixed" if fixed_gap else "passed",
                 checker_summary=summary,

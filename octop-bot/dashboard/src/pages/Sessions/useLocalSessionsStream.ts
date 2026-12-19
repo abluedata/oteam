@@ -27,30 +27,38 @@ export function useLocalSessionsStream(statusFilter: "all" | "running") {
     if (overview) setCachedOverview(statusFilter, overview);
   }, [overview, statusFilter]);
 
-  const load = useCallback(async () => {
-    if (!overviewRef.current) setLoading(true);
-    setError("");
-    try {
-      const data = await localSessionsApi.list({ status: statusFilter });
-      setCachedOverview(statusFilter, data);
-      setOverview(data);
-    } catch (err) {
-      if (!overviewRef.current) {
-        setError(
-          apiErrorMessage(
-            err,
-            tRef.current(
-              "workspaceSessions.loadFailed",
-              "未能加载本地工作区会话",
+  const load = useCallback(
+    async (refreshEngines = false) => {
+      if (!overviewRef.current) setLoading(true);
+      setError("");
+      try {
+        const data = await localSessionsApi.list({
+          status: statusFilter,
+          refreshEngines,
+        });
+        setCachedOverview(statusFilter, data);
+        setOverview(data);
+        return true;
+      } catch (err) {
+        if (!overviewRef.current) {
+          setError(
+            apiErrorMessage(
+              err,
+              tRef.current(
+                "workspaceSessions.loadFailed",
+                "未能加载本地工作区会话",
+              ),
+              tRef.current,
             ),
-            tRef.current,
-          ),
-        );
+          );
+        }
+        return false;
+      } finally {
+        setLoading(false);
       }
-    } finally {
-      setLoading(false);
-    }
-  }, [statusFilter]);
+    },
+    [statusFilter],
+  );
 
   useEffect(() => {
     const cached = getCachedOverview(statusFilter);

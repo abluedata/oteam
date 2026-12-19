@@ -1,18 +1,24 @@
 import { useEffect, useMemo, useState } from "react";
 import { useNavigate, useParams, useSearchParams } from "react-router-dom";
 import { useTranslation } from "react-i18next";
-import { Alert, Button, Modal } from "antd";
+import { Alert, Button } from "antd";
 import type { LocalSessionSummary } from "../../api/modules/localSessions";
 import { useAgent } from "../../context/AgentContext";
 import { useIsMobile } from "../../hooks/useIsMobile";
 import { message } from "../../utils/antdMessage";
 import chatStyles from "../Chat/index.module.less";
 import { LocalSessionsRail } from "./LocalSessionsRail";
+import { ResizableSessionPanes } from "./ResizableSessionPanes";
 import { SessionInitPanel } from "./SessionInitPanel";
 import { SessionPaneContent } from "./SessionPaneContent";
-import { SessionTabStrip, type SessionTabDescriptor } from "./SessionTabStrip";
+import { SessionTabStrip } from "./SessionTabStrip";
 import { revealSessionInRail } from "./SessionMoreActionsPopover";
-import { SessionsWorkbenchOverlays } from "./SessionsWorkbenchOverlays";
+import { SessionPanorama } from "./SessionPanorama";
+import { describeSessionTabs } from "./describeSessionTabs";
+import {
+  SessionScopeModal,
+  SessionsWorkbenchOverlays,
+} from "./SessionsWorkbenchOverlays";
 import { useLocalSessionsStream } from "./useLocalSessionsStream";
 import {
   MAX_OPEN_TABS,
@@ -61,6 +67,7 @@ export default function SessionsPage() {
   );
   const [drawerOpen, setDrawerOpen] = useState(false);
   const [drawerTab, setDrawerTab] = useState<CompanionDrawerTab>("files");
+  const [panoramaOpen, setPanoramaOpen] = useState(false);
   const [quickOpen, setQuickOpen] = useState(false);
   const [initModalOpen, setInitModalOpen] = useState(false);
   const [terminalMode, setTerminalMode] = useState(false);
@@ -164,53 +171,12 @@ export default function SessionsPage() {
     drawerOpen,
   );
 
-  const openSessionKeys = useMemo(() => {
-    const keys: string[] = [];
-    panes.forEach((pane, idx) => {
-      const resolved = resolveSessionForPane(pane, idx === 0);
-      if (resolved) keys.push(resolved.session_key);
-    });
-    return keys;
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [
-    allSessions,
-    defaultSession,
+  const { openSessionKeys, tabDescriptors } = describeSessionTabs(
     panes,
-    routeAgentId,
-    routeSessionKey,
-    routeThreadId,
-  ]);
-
-  const tabDescriptors = useMemo<SessionTabDescriptor[]>(() => {
-    return panes.map((pane, idx) => {
-      if (pane.mode === "new") {
-        return {
-          paneId: pane.id,
-          title: t("workspaceSessions.newSession", "新建会话"),
-          isNew: true,
-          isRunning: false,
-        };
-      }
-      const resolved = resolveSessionForPane(pane, idx === 0);
-      return {
-        paneId: pane.id,
-        title:
-          resolved?.title ||
-          t("workspaceSessions.untitledSession", "未命名会话"),
-        isNew: false,
-        isRunning: Boolean(resolved?.is_turn_active),
-      };
-    });
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [
-    allSessions,
-    defaultSession,
-    panes,
-    routeAgentId,
-    routeSessionKey,
-    routeThreadId,
-    t,
-  ]);
+    resolveSessionForPane,
+    t("workspaceSessions.newSession", "新建会话"),
+    t("workspaceSessions.untitledSession", "未命名会话"),
+  );
 
   const handleToggleDrawer = (
     paneId: string,
@@ -423,7 +389,7 @@ export default function SessionsPage() {
         changedCount={drawerWorkspace.changedCount}
         drawerOpen={drawerOpen}
         onBack={() => setMobileDetailOpen(false)}
-        onReload={() => void load()}
+        onReload={() => load(true)}
         onOpenWorkspace={handleOpenWorkspace}
         onManageWorkspaces={() => navigate("/workspaces")}
         onToggleDrawer={handleToggleDrawer}
@@ -476,10 +442,11 @@ export default function SessionsPage() {
             paneCount={panes.length}
             onQueryChange={setQuery}
             onStatusFilterChange={setStatusFilter}
+            onOpenPanorama={() => setPanoramaOpen(true)}
             onOpenQuickSwitcher={() => setQuickOpen(true)}
             onOpenInitModal={() => setInitModalOpen(true)}
             onToggleViewMode={handleToggleViewMode}
-            onRefresh={() => void load()}
+            onRefresh={() => load(true)}
             onSelectSession={handleSelectSession}
             onCreateSession={handleOpenNewSession}
           />
@@ -518,23 +485,21 @@ export default function SessionsPage() {
                 <SessionInitPanel onCompleted={() => void load()} />
               </div>
             ) : isSplitView ? (
-              <div
-                className={`${styles.splitRow} ${
-                  splitDirection === "vertical" ? styles.splitRowVertical : ""
-                }`}
-                data-testid="sessions-split-row"
-              >
-                {visiblePanes.map((pane, idx) => (
-                  <div
-                    key={pane.id}
-                    data-testid={`session-pane-${pane.id}`}
-                    className={styles.splitPane}
-                    onMouseDown={() => focusPane(pane.id)}
-                  >
-                    {renderPaneNode(pane, idx, true)}
-                  </div>
-                ))}
-              </div>
+              <ResizableSessionPanes
+                direction={splitDirection}
+                panes={visiblePanes.map((pane, idx) => ({
+                  id: pane.id,
+                  content: (
+                    <div
+                      data-testid={`session-pane-${pane.id}`}
+                      className={styles.splitPane}
+                      onMouseDown={() => focusPane(pane.id)}
+                    >
+                      {renderPaneNode(pane, idx, true)}
+                    </div>
+                  ),
+                }))}
+              />
             ) : (
               <>
                 <div data-testid="session-pane-header">
@@ -594,6 +559,12 @@ export default function SessionsPage() {
         </section>
       )}
 
+      {panoramaOpen && (
+        <SessionPanorama
+          sessions={allSessions}
+          onClose={() => setPanoramaOpen(false)}
+        />
+      )}
       <SessionsWorkbenchOverlays
         narrow={narrow}
         canSplit={canSplit}
@@ -616,28 +587,11 @@ export default function SessionsPage() {
         onOpenFullWorkspace={() => handleOpenWorkspace(activeWorkspaceId)}
       />
 
-      <Modal
+      <SessionScopeModal
         open={initModalOpen}
-        onCancel={() => setInitModalOpen(false)}
-        footer={null}
-        width={680}
-        destroyOnHidden
-        title={t(
-          "workspaceSessions.initModalTitle",
-          "初始化 / 调整工作区会话范围",
-        )}
-      >
-        {initModalOpen ? (
-          <SessionInitPanel
-            isModal
-            onCompleted={() => {
-              setInitModalOpen(false);
-              void load();
-            }}
-            onCancel={() => setInitModalOpen(false)}
-          />
-        ) : null}
-      </Modal>
+        onClose={() => setInitModalOpen(false)}
+        onReload={() => void load()}
+      />
     </div>
   );
 }

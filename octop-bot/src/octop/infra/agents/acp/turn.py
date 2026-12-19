@@ -527,7 +527,9 @@ async def managed_mcp_specs(
             ),
         )
     try:
-        enabled_plugins = plugin_tools(manager, stored)
+        enabled_plugins = plugin_tools(
+            manager, stored, agent_id=agent_id, user_id=user_id, thread_id=_thread_id(request, cfg)
+        )
     except Exception:
         logger.warning("managed ACP plugin tools failed for %s", agent_id, exc_info=True)
         enabled_plugins = []
@@ -540,7 +542,9 @@ async def managed_mcp_specs(
             _PLUGINS_NAME,
             plugins_mcp_url(
                 config=manager._config,
-                token=retain_plugin_scope(agent_id, plugin_tool_names),
+                token=retain_plugin_scope(
+                    agent_id, plugin_tool_names, user_id=user_id, thread_id=_thread_id(request, cfg)
+                ),
             ),
         )
     if send_enabled and workspace_note is None:
@@ -558,6 +562,31 @@ async def managed_mcp_specs(
     if specs:
         logger.info("managed ACP MCP agent=%s servers=%s", agent_id, sorted(specs))
     return specs, note
+
+
+def _smart_private_turn(manager: Any, agent_id: str, request: dict[str, Any], tid: str) -> bool:
+    from octop.infra.agents.bot_workspace import chief_key
+    from octop.infra.agents.security.hitl_session import parse_hitl_session_policy
+
+    repo = getattr(getattr(manager, "_hitl_session_store", None), "_repo", None)
+    if not tid or not callable(getattr(repo, "get", None)):
+        return False
+    thread = repo.get(tid)
+    owner = getattr(thread, "user_id", None)
+    if (
+        not owner
+        or getattr(thread, "channel_type", None) != "dashboard"
+        or getattr(thread, "agent_id", None) != agent_id
+        or _user_id(request) != owner
+        or request.get("source") == "octop_bot_group/octop-bot"
+    ):
+        return False
+    raw = getattr(thread, "hitl_policy", None)
+    return bool(
+        (not raw or parse_hitl_session_policy(raw).mode == "smart")
+        and manager._repos.settings_repo.get(chief_key(owner)) == agent_id
+        and manager._user_is_admin(owner)
+    )
 
 
 async def attach_managed_turn(manager: Any, agent_id: str, request: dict[str, Any]) -> None:
@@ -590,5 +619,16 @@ async def attach_managed_turn(manager: Any, agent_id: str, request: dict[str, An
         acp_permission_mode(manager, request, agent_id),
         runner=runner if isinstance(runner, str) else "",
     )
+    from octop.infra.agents.acp import smart_approval
+
+    tid = _thread_id(request, configurable)
+    smart = runner in {"antigravity", "codex"} and _smart_private_turn(
+        manager, agent_id, request, tid
+    )
+    extra_note = smart_approval.prepare(tid, smart)
+    if extra_note:
+        configurable["acp_permission_mode"] = "ask"
+        configurable["acp_session_mode"] = "default" if runner == "antigravity" else "read-only"
+        note = f"{note}\n{extra_note}"
     if note:
         configurable["acp_prompt_note"] = note

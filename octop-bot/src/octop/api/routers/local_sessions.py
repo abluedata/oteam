@@ -20,6 +20,7 @@ from octop.infra.users.identity import User
 from octop.infra.workspaces.explorer import read_workspace_file
 from octop.infra.workspaces.local_sessions_discovery import (
     SessionIndex,
+    clear_engine_availability_cache,
     discover_sessions,
     engine_catalog,
     session_detail,
@@ -227,8 +228,11 @@ async def overview(
     status: Literal["all", "running"] = "all",
     user: User = Depends(_WORKSPACE_PERM),
     server: OctopServer = Depends(get_server),
+    refresh_engines: bool = False,
 ) -> LocalSessionsOverview:
     services, app = _services(server)
+    if refresh_engines and user.is_admin:
+        clear_engine_availability_cache()
     state = _load_init_state(services, user)
     if not state.initialized:
         return LocalSessionsOverview(

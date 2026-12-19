@@ -1,6 +1,9 @@
-import { useState } from "react";
+import { ChevronLeft, ChevronRight } from "lucide-react";
 import { useTranslation } from "react-i18next";
-import type { LocalSessionSummary } from "../../api/modules/localSessions";
+import type {
+  LocalSessionWorkspaceGroup,
+  LocalSessionSummary,
+} from "../../api/modules/localSessions";
 import { SessionRow } from "./SessionRailWorkspaceGroup";
 import styles from "./SessionsRail.module.less";
 
@@ -10,6 +13,7 @@ interface Props {
   selectedSessionKey: string | null;
   openSet: Set<string>;
   canSplit: boolean;
+  onMore: () => void;
   onSelectSession: (
     session: LocalSessionSummary,
     options?: { split?: boolean },
@@ -22,10 +26,10 @@ export function SessionRailActivitySections({
   selectedSessionKey,
   openSet,
   canSplit,
+  onMore,
   onSelectSession,
 }: Props) {
   const { t } = useTranslation();
-  const [expanded, setExpanded] = useState(false);
   const running = sessions.filter((session) => session.is_turn_active);
   const recent = sessions.filter((session) => !session.is_turn_active);
   const sections = [
@@ -47,7 +51,7 @@ export function SessionRailActivitySections({
 
   return sections.map((section) => {
     if (section.sessions.length === 0) return null;
-    const limited = section.id === "recent" && !expanded;
+    const limited = section.id === "recent";
     const visible = limited ? section.sessions.slice(0, 3) : section.sessions;
     const remaining = section.sessions.length - 3;
     return (
@@ -74,21 +78,67 @@ export function SessionRailActivitySections({
           ))}
         </div>
         {section.id === "recent" && remaining > 0 && (
-          <button
-            type="button"
-            className={styles.moreToggle}
-            aria-expanded={expanded}
-            onClick={() => setExpanded((prev) => !prev)}
-          >
-            {expanded
-              ? t("workspaceSessions.collapseList", "收起")
-              : t("workspaceSessions.moreCount", {
-                  count: remaining,
-                  defaultValue: `+ 还有 ${remaining} 个`,
-                })}
+          <button type="button" className={styles.moreToggle} onClick={onMore}>
+            {t("workspaceSessions.moreCount", {
+              count: remaining,
+              defaultValue: `+ 还有 ${remaining} 个`,
+            })}
+            <ChevronRight size={12} aria-hidden />
           </button>
         )}
       </section>
     );
   });
+}
+
+export function SessionRailDetail({
+  workspace,
+  sessions,
+  onBack,
+  selectedSessionKey,
+  openSet,
+  canSplit,
+  onSelectSession,
+}: Omit<Props, "statusFilter" | "onMore"> & {
+  workspace?: LocalSessionWorkspaceGroup;
+  onBack: () => void;
+}) {
+  const { t } = useTranslation();
+  return (
+    <>
+      <button
+        type="button"
+        autoFocus
+        className={styles.detailBack}
+        onClick={onBack}
+      >
+        <ChevronLeft size={15} aria-label={t("common.back", "返回")} />
+        <span className={styles.wsName}>
+          {workspace
+            ? (workspace.is_worktree && workspace.branch) ||
+              workspace.workspace_name
+            : t("workspaceSessions.recentSection", "最近")}
+        </span>
+        <span className={styles.wsCount}>
+          {t("workspaceSessions.sessionTotal", {
+            count: sessions.length,
+            defaultValue: "{{count}} 个会话",
+          })}
+        </span>
+      </button>
+      <div className={styles.railScroll} data-testid="session-detail-list">
+        {sessions.map((session) => (
+          <SessionRow
+            key={session.session_key}
+            session={session}
+            selected={selectedSessionKey === session.session_key}
+            opened={openSet.has(session.session_key)}
+            canSplit={canSplit}
+            onClick={(split) => onSelectSession(session, { split })}
+            onSplit={() => onSelectSession(session, { split: true })}
+          />
+        ))}
+      </div>
+    </>
+  );
 }

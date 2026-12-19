@@ -1,5 +1,6 @@
 import { Image } from "antd";
-import { X, FileText, Cpu } from "lucide-react";
+import { ModelIcon } from "../../../components/ModelIcon";
+import { X, FileText } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { useAuthImageSrc } from "../../../hooks/useAuthImageSrc";
 import type { ChatAttachment } from "../hooks/useChat";
@@ -264,7 +265,7 @@ export default function ChatInputPreviewBar({
       {showModelChip && (
         <ContextChip
           variant="model"
-          icon={<Cpu size={12} strokeWidth={2.2} aria-hidden />}
+          icon={<ModelIcon model={selectedModelValue} size={14} />}
           label={modelNameLabel(selectedModelValue, availableModels)}
           onRemove={() => onModelChange?.(null)}
         />

@@ -32,6 +32,7 @@ export type ExplorerTabKey = "files" | "git" | "memory";
 interface WorkspaceExplorerPaneProps {
   width?: number;
   compact?: boolean;
+  embedded?: boolean;
   preview?: ReactNode;
   workspace: Pick<
     StandaloneWorkspaceItem,
@@ -95,6 +96,7 @@ function gitStatusLetter(status: string): string {
 export default function WorkspaceExplorerPane({
   width,
   compact = false,
+  embedded = false,
   preview,
   workspace,
   activeTab,
@@ -143,6 +145,11 @@ export default function WorkspaceExplorerPane({
       await onCreateFolder(".", clean);
       setMkdirOpen(false);
       setFolderName("");
+    } catch (error) {
+      if (embedded)
+        message.error(
+          error instanceof Error ? error.message : "创建文件夹失败",
+        );
     } finally {
       setCreating(false);
     }
@@ -318,10 +325,12 @@ export default function WorkspaceExplorerPane({
           onClick={() => onTabChange("git")}
         >
           <GitBranch size={13} />
-          <span>{t("workspaceSessions.drawerGitTab", "Git 变更")}</span>
+          <span>
+            {embedded ? "Git" : t("workspaceSessions.drawerGitTab", "Git 变更")}
+          </span>
           {gitCount > 0 && <span className={styles.tabBadge}>{gitCount}</span>}
         </button>
-        {!compact && (
+        {(!compact || embedded) && (
           <button
             type="button"
             role="tab"
@@ -511,7 +520,7 @@ export default function WorkspaceExplorerPane({
         </div>
       )}
 
-      {!compact && activeTab === "memory" && (
+      {!preview && (!compact || embedded) && activeTab === "memory" && (
         <div className={styles.explorerScroll}>
           {memoriesLoading ? (
             <div style={{ padding: 28, textAlign: "center" }}>

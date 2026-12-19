@@ -7,6 +7,8 @@ from typing import Literal, Self
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
+from .personal_routing import TaskOptions, personal_agents
+
 
 class Intent(BaseModel):
     model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
@@ -76,6 +78,8 @@ class Node(BaseModel):
 
 class Plan(BaseModel):
     version: Literal[1] = 1
+    personal_chat: bool = Field(default=False, exclude_if=lambda value: not value)
+    execution: TaskOptions | None = Field(default=None, exclude_if=lambda v: v is None)
     intent: Intent
     agents: list[str]
     decider: int
@@ -97,7 +101,17 @@ def route(
     context_bytes: int,
     decider: int | None = None,
     context_limit: int = 32768,
+    personal_chat: bool = False,
+    execution: TaskOptions | None = None,
 ) -> Plan:
+    if execution is not None and not personal_chat:
+        raise ValueError("personal routing requires an assistant chat")
+    if personal_chat and (
+        team is not None
+        or decider not in (None, owner)
+        or intent != Intent(goal=intent.goal, visibility="private")
+    ):
+        raise ValueError("personal chat only supports private text tasks")
     # Deliberately conservative capacity estimate, not a billable token count.
     estimate = (len(intent.goal.encode()) + context_bytes + 1) // 2 + 4096
     tools = {"draft", "verify", "evidence"}
@@ -141,10 +155,17 @@ def route(
             and not pressure
         )
     )
+    agents = intent.agents or (["ai-planner", "ai-executor"] if split else ["ai-executor"])
+    if personal_chat:
+        execution = execution or TaskOptions()
+        agents = personal_agents(intent.goal, execution)
+        split = len(agents) > 1
+        reasons["delegation_disabled"] = execution.collaboration == "single"
+        reasons["personal_decomposition"] = split
+        reasons["adaptive_decomposition"] = split
     reasons["synthesis"] = split
     reasons["single_agent"] = not split and not intent.agents and not intent.independent_review
-    agents = intent.agents or (["ai-planner", "ai-executor"] if split else ["ai-executor"])
-    lead = agents[-1]
+    lead = agents[0] if personal_chat else agents[-1]
     if intent.independent_review and "ai-checker" in agents:
         raise ValueError("independent reviewer unavailable")
     members = list(dict.fromkeys([*agents, *(["ai-checker"] if intent.independent_review else [])]))
@@ -180,25 +201,26 @@ def route(
                 Node(node_id="contract", kind="Tool", action="contract"),
             ]
         )
+    if personal_chat and split:
+        nodes.append(Node(node_id="decompose", kind="Agent", action="draft", agent=lead))
+        # Jobs and synthesis are compiled from the validated, revision-bound reply.
+        agents = []
     for idx, agent in enumerate(agents):
         nodes.append(Node(node_id=f"draft-{idx}", kind="Agent", action="draft", agent=agent))
-    if split:
+    if split and not personal_chat:
         nodes.append(Node(node_id="synthesis", kind="Agent", action="draft", agent=lead))
     if intent.independent_review:
         nodes.append(Node(node_id="review", kind="Agent", action="review", agent="ai-checker"))
-    nodes.append(
-        Node(
-            node_id="handover",
-            kind="Workflow",
-            action="handover",
-            children=[
-                Node(node_id="evidence", kind="Tool", action="evidence"),
-                Node(node_id="verify", kind="Condition", action="verify"),
-                Node(node_id="delivery", kind="Human", action="delivery"),
-            ],
-        )
-    )
+    handover = [
+        Node(node_id="evidence", kind="Tool", action="evidence"),
+        Node(node_id="verify", kind="Condition", action="verify"),
+    ]
+    if not personal_chat:
+        handover.append(Node(node_id="delivery", kind="Human", action="delivery"))
+    nodes.append(Node(node_id="handover", kind="Workflow", action="handover", children=handover))
     return Plan(
+        personal_chat=personal_chat,
+        execution=execution,
         intent=intent,
         agents=members,
         decider=decider or owner,

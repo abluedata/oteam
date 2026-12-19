@@ -13,12 +13,14 @@ from octop.infra.db.pool import DatabasePool
 from octop.infra.run_control import Command, ControlError, Principal, Receipt, RunControl, Snapshot
 from octop.infra.utils.ulid import new_ulid
 
+from .adaptive import REVIEWS, resolve_nodes, validate_output
 from .decisions import hold_for_rules, project, publish, record, validate_decision
 from .execution import Cancellation, DraftExecutor, Executor, context, digest, draft, finished
 from .goals import Goal, Goals, NewGoal
+from .personal_routing import final_limit
 from .prototype import generate, parse
 from .recovery import Recovery, Resolution
-from .routing import Node, flatten
+from .routing import Node
 
 logger = logging.getLogger(__name__)
 type DeviceCheck = Callable[[str, int, str, str], bool]
@@ -126,8 +128,16 @@ class Organization:
             return False
         return self.goals.allows(actor.user_id, gid, action)
 
-    async def create(self, uid: int, request: NewGoal) -> Snapshot:
-        snap = await asyncio.to_thread(self.goals.intake, self.principal(uid), request)
+    async def create(
+        self,
+        uid: int,
+        request: NewGoal,
+        *,
+        bind_personal_chat: Callable[[DatabasePool, Goal], None] | None = None,
+    ) -> Snapshot:
+        snap = await asyncio.to_thread(
+            self.goals.intake, self.principal(uid), request, bind_personal_chat=bind_personal_chat
+        )
         self._notify(snap)
         return snap
 
@@ -164,6 +174,16 @@ class Organization:
         if new:
             if cmd.kind in ("stop", "pause"):
                 await self._cancel(snap.run_id)
+            elif cmd.kind == "append":
+                # Interrupt only the outgoing revision. A new worker may already hold the run.
+                active = self._cancellations.get(snap.run_id)
+                if (
+                    active
+                    and active.external_revision is not None
+                    and active.external_revision < snap.requirements_version
+                ):
+                    active.set()
+                    await asyncio.to_thread(active.abort)
             self._notify(snap)
         return receipt
 
@@ -316,12 +336,17 @@ class Organization:
                     return
             if await asyncio.to_thread(hold_for_rules, self.db, self.control, actor, goal, snap):
                 return
-            done = finished(snap)
+            done = finished(snap, current_generation=goal.plan.personal_chat)
             approved = {p.pending_id for p in snap.confirmations}
+            try:
+                nodes = resolve_nodes(goal.plan, snap)
+            except ControlError as exc:
+                await asyncio.to_thread(self._finish, actor, goal, snap, exc.code)
+                return
             node = next(
                 (
                     n
-                    for n in flatten(goal.plan)
+                    for n in nodes
                     if n.kind != "Goal"
                     and n.node_id not in done
                     and f"{rid}:{n.node_id}" not in approved
@@ -343,7 +368,11 @@ class Organization:
     async def _execute(self, actor: Principal, goal: Goal, snap: Snapshot, node: Node) -> bool:
         rid = snap.run_id
         step_id = f"{node.node_id}-{snap.generation}-{snap.requirements_version}"
-        signal = Cancellation()
+        signal = Cancellation(
+            lambda binding: self.control.bind_execution(actor, rid, step_id, binding)
+        )
+        if node.kind == "Agent" and goal.plan.execution and goal.plan.execution.external:
+            signal.external_revision = snap.requirements_version
         self._cancellations[rid] = signal
         heartbeat: asyncio.Task[None] | None = None
         try:
@@ -381,14 +410,32 @@ class Organization:
 
                     if signal.is_set():
                         raise ControlError("stale")
-                    text = await self.executor(goal, node, prompt, emit, signal)
-                    if not chunks:
-                        await asyncio.to_thread(emit, text)
-                    body = "".join(chunks)
+                    # Keep partial or invalid decisions out of the transcript.
+                    decision = node.node_id in {"decompose", *REVIEWS}
+                    writer = chunks.append if decision else emit
+                    text = await self.executor(goal, node, prompt, writer, signal)
+                    if goal.plan.execution and (
+                        node.node_id in {"synthesis", "revision"} or goal.plan.strategy == "single"
+                    ):
+                        limit = final_limit(goal.plan.intent.goal, [a.text for a in snap.appends])
+                        if limit and len(text.strip()) > limit:
+                            raise ControlError("result_too_long")
+                    body = "".join(chunks) if chunks else text
                     if not body.strip() or body.strip() != text.strip():
                         raise ControlError("incomplete_output")
                     if node.action == "prototype_draft" and goal.plan.intent.build_contract:
                         parse(body)
+                    try:
+                        validate_output(goal.plan, node.node_id, body)
+                    except ControlError as exc:
+                        if exc.code == "review_unresolved":
+                            # A valid blocking verdict is still useful feedback.
+                            await asyncio.to_thread(emit, body)
+                        raise
+                    if decision or not chunks:
+                        await asyncio.to_thread(emit, body)
+                    if signal.is_set():
+                        raise ControlError("stale")
                     evidence = "sha256:" + digest(body)
                 elif node.action == "contract":
                     evidence = "contract:" + generate(snap).sha256
@@ -414,8 +461,14 @@ class Organization:
             def report() -> Snapshot:
                 with self.db.transaction() as conn:
                     current = self.control.snapshot(actor, rid, conn=conn)
-                    stopped = current.generation != snap.generation
-                    uncertain = cancelled and (self._closing or not stopped)
+                    superseded = (
+                        signal.external_revision is not None
+                        and current.requirements_version != snap.requirements_version
+                    )
+                    stopped = current.generation != snap.generation or superseded
+                    uncertain = problem == "external_exit_unconfirmed" or (
+                        cancelled and (self._closing or not stopped)
+                    )
                     result = self.control.finish(
                         actor,
                         rid,

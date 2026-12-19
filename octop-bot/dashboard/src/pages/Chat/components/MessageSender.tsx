@@ -1,7 +1,7 @@
 import type { ReactNode } from "react";
 import { Tooltip } from "antd";
 import { useTranslation } from "react-i18next";
-import ExpertAgentAvatar from "./ExpertAgentAvatar";
+import { SharedAgentAvatar } from "./SharedAgentAvatar";
 import { useChatAgentProfile } from "../ChatAgentProfileContext";
 import { useEmbeddedChat } from "../ChatRouteContext";
 import styles from "../index.module.less";
@@ -66,7 +66,11 @@ export function ExpertMessageAvatar({
     MESSAGE_AVATAR_SIZE,
     working,
   ) ?? (
-    <ExpertAgentAvatar
+    <SharedAgentAvatar
+      bot={
+        profileAgentId ? profile?.appearanceBots.get(profileAgentId) : undefined
+      }
+      motion={working ? "working" : "idle"}
       iconName={iconName}
       iconUrl={iconUrl}
       color={color}

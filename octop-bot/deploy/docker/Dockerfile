@@ -126,7 +126,7 @@ WORKDIR /app
 # 先安装锁定依赖，仅改源码时可复用此层缓存。
 # full：桌面、本地向量、OCR。lite：只留运行所需的 browser extra。
 ARG OCTOP_IMAGE_VARIANT=full
-COPY pyproject.toml uv.lock README.md LICENSE ./
+COPY pyproject.toml uv.lock PACKAGE.md LICENSE ./
 RUN --mount=type=cache,target=/root/.cache/uv \
     if [ -n "$PIP_INDEX_URL" ]; then \
         export UV_INDEX_URL="$PIP_INDEX_URL"; \

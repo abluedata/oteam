@@ -13,10 +13,10 @@ from octop.infra.run_control import ControlError, Event, Snapshot
 from octop.infra.run_control.commands import APPROVAL
 from octop.infra.run_control.journal import State
 
+from .adaptive import control_outputs, resolve_nodes
 from .execution import consultations, finished
 from .goals import Goal, Goals, IntakeTransaction
 from .policy import RULE_NODE, resource_refs, rules_for
-from .routing import flatten
 
 RouterKind = Literal["personal", "organization", "agent"]
 RouterEvent = Literal[
@@ -198,8 +198,9 @@ class Coordination:
                 updated_at=max(updated, rules.updated_at),
             )
         if agent:
-            done = finished(snap)
-            for node in flatten(goal.plan):
+            done = finished(snap, current_generation=goal.plan.personal_chat)
+            outputs = control_outputs(snap, conn) if goal.plan.personal_chat else {}
+            for node in resolve_nodes(goal.plan, snap, outputs):
                 if node.kind != "Agent":
                     continue
                 state = snap.status

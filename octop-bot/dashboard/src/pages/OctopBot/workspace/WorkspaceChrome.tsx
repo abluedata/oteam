@@ -1,6 +1,7 @@
 import { useTranslation } from "react-i18next";
 import { Button, Drawer, Popconfirm } from "antd";
 import {
+  Bot,
   ChevronDown,
   Compass,
   Menu,
@@ -97,6 +98,7 @@ interface WorkspaceStageHeaderProps {
   demoMode?: boolean;
   onOpenCreateRequirement: () => void;
   onOpenNewTask: () => void;
+  onOpenPersonalSpace?: () => void;
   onResetDemo: () => void;
 }
 
@@ -123,6 +125,7 @@ export function WorkspaceStageHeader({
   demoMode,
   onOpenCreateRequirement,
   onOpenNewTask,
+  onOpenPersonalSpace,
   onResetDemo,
 }: WorkspaceStageHeaderProps) {
   const { t } = useTranslation();
@@ -156,6 +159,21 @@ export function WorkspaceStageHeader({
             ? t("teamTaskDirectory.title", "团队任务")
             : t("teamTaskDirectory.board", "组织看板")}
         </span>
+        {canTeamTasks &&
+          activeNav === "tasks" &&
+          taskSubView === "board" &&
+          onOpenPersonalSpace && (
+            <button
+              type="button"
+              className={styles.stageBtn}
+              onClick={onOpenPersonalSpace}
+              aria-label={t("chat.publishTask.personal", "小 O 任务")}
+              style={{ flexShrink: 0 }}
+            >
+              <Bot size={15} />
+              {!mobile && t("chat.publishTask.personal", "小 O 任务")}
+            </button>
+          )}
 
         <button
           type="button"

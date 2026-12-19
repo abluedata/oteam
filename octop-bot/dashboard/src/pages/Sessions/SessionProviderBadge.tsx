@@ -1,4 +1,3 @@
-import { Bot, Cpu, Sparkles, TerminalSquare } from "lucide-react";
 import type {
   LocalSessionProvider,
   LocalSessionStatus,
@@ -57,19 +56,6 @@ export function formatTurnIdentity(
     parts.push(cleanEffort);
   }
   return parts.join(" · ");
-}
-
-export function ProviderIcon({
-  provider,
-  size = 13,
-}: {
-  provider: LocalSessionProvider;
-  size?: number;
-}) {
-  if (provider === "antigravity") return <Sparkles size={size} />;
-  if (provider === "codex") return <TerminalSquare size={size} />;
-  if (provider === "claude_code") return <Cpu size={size} />;
-  return <Bot size={size} />;
 }
 
 export function formatRelativeAge(updatedAt: number | null): string {

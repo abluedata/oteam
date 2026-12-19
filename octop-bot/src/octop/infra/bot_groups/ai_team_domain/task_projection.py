@@ -9,14 +9,18 @@ from octop.infra.run_control.journal import State
 from .common import _now, task_module_allowed
 
 
-def task_visibility(conn: Any, caller: int) -> tuple[str, tuple[int, ...]]:
-    """SQL equivalent of task_scope_visible, applied alongside the enabled-team scope."""
+def task_visibility(conn: Any, caller: int) -> tuple[str, tuple[int | str, ...]]:
+    """Project boards exclude the owner's separate personal assistant space."""
     if not task_module_allowed(conn, caller):
         return "g.control_scope=''", ()
     return (
-        """(g.control_scope='' OR g.creator_user_id=? OR (g.user_group_id IS NOT NULL
+        """(g.control_scope='' OR (g.creator_user_id=? AND NOT EXISTS (
+             SELECT 1 FROM organization_goals og
+             JOIN organization_workspaces ow ON ow.workspace_id=og.workspace_id
+             WHERE og.group_id=g.group_id AND ow.scope_key=?
+           )) OR (g.user_group_id IS NOT NULL
              AND (g.control_scope='workspace' OR (g.control_scope='task' AND g.approver_user_id=?))))""",
-        (caller, caller),
+        (caller, f"xiao-o:{caller}", caller),
     )
 
 

@@ -18,6 +18,33 @@ const t = ((
 ) => string;
 
 describe("classifyChatStreamError", () => {
+  it.each([
+    "⚠ failed to construct executor: unknown model key MODEL_PLACEHOLDER_M532: model not found",
+    "failed to construct executor: unknown model key MODEL_PLACEHOLDER_M532: model not found",
+    "Agent error: ⚠️ failed to construct executor: unknown model key MODEL_PLACEHOLDER_M532: model not found\nError ID: abc-123",
+  ])("recognizes an external model lookup failure: %s", (message) => {
+    expect(isChatStreamError(message)).toBe(true);
+    expect(classifyChatStreamError(message)).toBe(
+      "stream_errors.external_model_unavailable",
+    );
+    expect(formatChatStreamError(message, t)).toBe(
+      "translated:stream_errors.external_model_unavailable",
+    );
+    expect(chatStreamErrorAction(message)).toBeNull();
+  });
+
+  it.each([
+    "This error means: failed to construct executor: unknown model key MODEL_PLACEHOLDER_M532: model not found",
+    "```\n⚠ failed to construct executor: unknown model key MODEL_PLACEHOLDER_M532: model not found\n```",
+    "⚠ failed to construct executor: unknown model key MODEL_PLACEHOLDER_M532: model not found\n\nHere is how to fix it.",
+  ])(
+    "keeps explanations of external failures as normal answers: %s",
+    (message) => {
+      expect(isChatStreamError(message)).toBe(false);
+      expect(classifyChatStreamError(message)).toBeNull();
+    },
+  );
+
   it("classifies StreamChunkTimeoutError retry text as stream_stall", () => {
     const msg =
       "Model call failed after 3 attempts with StreamChunkTimeoutError: " +

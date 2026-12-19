@@ -5,7 +5,7 @@ from __future__ import annotations
 import hashlib
 import json
 import time
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from typing import Any
 
@@ -21,13 +21,17 @@ from octop.infra.bot_groups.ai_team_domain.isolation import (
     task_scope_visible,
 )
 from octop.infra.db.pool import DatabasePool
+from octop.infra.db.repos.run_control import ControlRepo
 from octop.infra.db.repos.users import UserRepo
 from octop.infra.errors import ErrorCode, OctopError
 from octop.infra.run_control import Principal, RunControl, Snapshot
+from octop.infra.run_control.journal import State
 from octop.infra.users.identity import User
 from octop.infra.users.permissions import user_has_permission
 from octop.infra.utils.ulid import new_ulid
 
+from .adaptive import control_outputs, resolve_nodes
+from .personal_routing import TaskOptions, external_allowed
 from .routing import Intent, Plan, route
 
 
@@ -40,6 +44,12 @@ class NewGoal(BaseModel):
     materials: str = Field(default="", max_length=60000)
     criteria: str = Field(default="", max_length=4000)
     decider_id: int | None = Field(default=None, gt=0)
+
+
+class PersonalChatGoal(NewGoal):
+    execution: TaskOptions = Field(
+        default_factory=TaskOptions, exclude_if=lambda v: v == TaskOptions()
+    )
 
 
 class Goal(BaseModel):
@@ -138,6 +148,24 @@ class Goals:
         assert_group_team_access(self.db, user_id, row)
         return _goal(row)
 
+    def inspect(self, user_id: int, group_id: str) -> Goal:
+        """Expose the current plan without rewriting the original intake or replay state."""
+        goal = self.read(user_id, group_id)
+        if (
+            goal.revoked
+            or not goal.plan.personal_chat
+            or "adaptive_decomposition" not in goal.plan.reasons
+        ):
+            return goal
+        with self.db.connect() as conn:
+            raw = ControlRepo(conn, self.db.dialect).current("local", "team_task", group_id)
+            if raw:
+                snap = State.model_validate_json(raw).view
+                if snap.target_id != group_id or snap.target_type != "team_task":
+                    raise _forbidden()
+                goal.plan.nodes = resolve_nodes(goal.plan, snap, control_outputs(snap, conn))
+        return goal
+
     def allows(self, user_id: int, group_id: str, action: str) -> bool:
         try:
             goal = self.read(user_id, group_id)
@@ -172,14 +200,23 @@ class Goals:
             "contract",
         }
 
-    def intake(self, actor: Principal, request: NewGoal) -> Snapshot:
+    def intake(
+        self,
+        actor: Principal,
+        request: NewGoal,
+        *,
+        bind_personal_chat: Callable[[DatabasePool, Goal], None] | None = None,
+    ) -> Snapshot:
         """Desktop-only intake. A receipt conflict must also roll back the new goal."""
         if actor.device_id or actor.computer_id != "local":
             raise _forbidden()
         with self.db.transaction() as conn:
             pool = IntakeTransaction(self.db.dialect, conn)
             goals = Goals(pool)
-            goal = goals.create(actor.user_id, request)
+            # Only a server-validated assistant thread can opt into personal delivery.
+            goal = goals.create(
+                actor.user_id, request, personal_chat=bind_personal_chat is not None
+            )
 
             def allows(caller: Principal, typ: str, gid: str, action: str) -> bool:
                 return (
@@ -189,7 +226,7 @@ class Goals:
                     and goals.allows(caller.user_id, gid, action)
                 )
 
-            return RunControl(pool, allows).create(
+            snap = RunControl(pool, allows).create(
                 actor,
                 "team_task",
                 goal.group_id,
@@ -197,12 +234,18 @@ class Goals:
                 text=request.intent.goal,
                 conn=conn,
             )
+            if bind_personal_chat is not None:
+                bind_personal_chat(pool, goal)
+            return snap
 
-    def create(self, user_id: int, request: NewGoal) -> Goal:
+    def create(self, user_id: int, request: NewGoal, *, personal_chat: bool = False) -> Goal:
         if not module_allowed(self.db, user_id):
             raise _forbidden()
         db = self.db
-        team = resolve_active_team_id(db, user_id, request.team_id)
+        execution = request.execution if isinstance(request, PersonalChatGoal) else None
+        if execution and (not personal_chat or (execution.external and not external_allowed(db))):
+            raise _forbidden()
+        team = None if personal_chat else resolve_active_team_id(db, user_id, request.team_id)
         decider = request.decider_id or user_id
         if decider != user_id and (
             not team
@@ -230,13 +273,21 @@ class Goals:
                 owner=user_id,
                 team=team,
                 decider=decider,
+                personal_chat=personal_chat,
+                execution=execution,
                 context_bytes=len((request.materials + request.criteria).encode()),
             )
         except ValueError as exc:
             raise OctopError(ErrorCode.SLASH_BAD_ARGS, str(exc), status=400) from exc
-        roles = resolve_pipeline_roles(db, user_id, plan.agents, team_id=team)
+        roles = resolve_pipeline_roles(
+            db, user_id, plan.agents, team_id=team, personal_scope=personal_chat
+        )
         digest = hashlib.sha256(request.model_dump_json().encode()).hexdigest()
         scope_key = f"team:{team}" if team else f"user:{user_id}"
+        project_id = request.project_id
+        if personal_chat:
+            scope_key = f"xiao-o:{user_id}"
+            project_id = "xiao-o"
         gid = "group_" + new_ulid().lower()
         now = int(time.time())
         with db.transaction() as conn:
@@ -253,11 +304,11 @@ class Goals:
             conn.execute(
                 """INSERT INTO organization_workspaces(workspace_id,scope_key,project_id,created_at)
                          VALUES(?,?,?,?) ON CONFLICT(scope_key,project_id) DO NOTHING""",
-                (new_ulid(), scope_key, request.project_id, now),
+                (new_ulid(), scope_key, project_id, now),
             )
             wid = conn.execute(
                 "SELECT workspace_id FROM organization_workspaces WHERE scope_key=? AND project_id=?",
-                (scope_key, request.project_id),
+                (scope_key, project_id),
             ).fetchone()["workspace_id"]
             title = request.intent.goal.splitlines()[0][:80]
             conn.execute(
@@ -279,7 +330,7 @@ class Goals:
                     ),
                     request.materials,
                     now,
-                    request.project_id,
+                    project_id,
                     team,
                     json.dumps(roles, ensure_ascii=False),
                     plan.visibility,

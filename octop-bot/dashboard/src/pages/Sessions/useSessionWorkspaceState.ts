@@ -11,7 +11,7 @@ import { getMediaKind } from "../Agent/Workspace/utils/mediaKind";
 import { probeWorkspaceTextBlob } from "../Workspaces/workspaceCache";
 import { getCachedGitStatus, setCachedGitStatus } from "./sessionCaches";
 
-export type CompanionDrawerTab = "files" | "git";
+export type CompanionDrawerTab = "files" | "git" | "memory";
 
 export function isRegisteredWorkspaceId(workspaceId: string | null): boolean {
   return Boolean(workspaceId && !workspaceId.startsWith("local-"));

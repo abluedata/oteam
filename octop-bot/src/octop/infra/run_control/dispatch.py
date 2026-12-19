@@ -10,7 +10,7 @@ from octop.infra.db.repos.run_control import ControlRepo
 from octop.infra.utils.ulid import new_ulid
 
 from .commands import FROZEN, TERMINAL, Commands, cancel_claims, refresh_status
-from .contracts import ControlError, Event, Outcome, Principal, Snapshot, Step
+from .contracts import ControlError, Event, ExecutionBinding, Outcome, Principal, Snapshot, Step
 from .journal import State
 
 
@@ -189,6 +189,24 @@ class RunControl(Commands):
             refresh_status(snap)
             state.emit(db, "started", step_id=step_id)
             return step
+
+    def bind_execution(
+        self, actor: Principal, run_id: str, step_id: str, binding: ExecutionBinding
+    ) -> None:
+        """Fence a single transport binding before sending this revision's prompt."""
+        with self.transaction() as db:
+            state = self.load(db, actor, run_id, "write_output")
+            step = _find(state.view, step_id)
+            self._check(state, step.node_id, step.generation, step.requirements_version)
+            if (
+                step.status != "running"
+                or step.execution
+                or (step.lease_until and step.lease_until <= self.lease_time(db))
+            ):
+                raise ControlError("stale")
+            self.require(actor, state.view.target_type, state.view.target_id, step.action)
+            step.execution = binding
+            state.emit(db, "evidence", step_id=step_id)
 
     def write(
         self,

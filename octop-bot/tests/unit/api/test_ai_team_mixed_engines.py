@@ -179,6 +179,11 @@ async def test_four_role_mixed_agy_codex_pipeline_and_autofix_routing(
                 ok=True,
                 text="# 完整系统文档\n\n## 核心流程图\n流程图详情。\n\n## 接口说明\n基础接口定义。",
             )
+        if "上一轮问题：补充异常码表" in prompt_text:
+            assert "v1_fixed" in prompt_text
+            return ExternalStageResult(
+                ok=True, text='{"verdict":"passed","summary":"异常码表已补齐"}'
+            )
         return ExternalStageResult(
             ok=True,
             text='{"verdict":"needs_fix","fixed_gap":"补充异常码表","attention":"请核对鉴权头"}',
@@ -204,6 +209,7 @@ async def test_four_role_mixed_agy_codex_pipeline_and_autofix_routing(
         ("codex", "executing"),
         ("antigravity", "checking"),
         ("codex", "executing"),
+        ("antigravity", "checking"),
     ]
     detail = ai_team.get_task_detail(pool, li, gid, team_id=team_id)
     assert detail["group"]["pipeline_stage"] == "awaiting_human"

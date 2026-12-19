@@ -1,4 +1,13 @@
 {
+  "team_review": {
+    "invalid_assignment": "Invalid task assignments. Check the selected workers and retry.",
+    "invalid": "Delivery blocked because the code review returned an invalid verdict.",
+    "diff_failed": "Delivery blocked because the current changes could not be read.",
+    "unresolved": "Delivery blocked after the second review. {issue}",
+    "passed": "Code review passed",
+    "rework": "Changes requested. {issue}",
+    "checked": "Second review passed. {summary}"
+  },
   "bot_rooms": {
     "attachments": "Read the requested attachments at their attachment_paths in this group's workspace.",
     "im_text_only": "Send text to this Bot group. Open Octop Bot to attach or view files.",

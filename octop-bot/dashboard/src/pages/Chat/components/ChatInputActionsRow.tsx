@@ -45,9 +45,16 @@ import type { SkillSpec } from "../../Agent/Skills/useSkills";
 import type { ChatAgentOption } from "./ExpertAgentAvatar";
 import type { AgentSubagentSummary } from "../../../api/modules/subagents";
 import {
+  modelNameLabel,
   modelOptionLabel,
   modelOptionValue,
+  modelRefLabel,
 } from "../../../utils/modelOptions";
+import { ModelIcon } from "../../../components/ModelIcon";
+import ChatModelControls, {
+  WorkspaceModelButton,
+  type WorkspaceModelAction,
+} from "./ChatModelControls";
 import ContextWindowRing from "./ContextWindowRing";
 import SkillPickerPopover from "./SkillPickerPopover";
 import ExpertPickerPopover from "./ExpertPickerPopover";
@@ -73,11 +80,7 @@ import {
   mentionedExpertIds,
   mentionedSubagentSlugs,
 } from "../utils/expertMention";
-import {
-  capPickerPanelHeight,
-  PlusMenuCount,
-  resolveModelLogo,
-} from "./chatInputActionsHelpers";
+import { capPickerPanelHeight, PlusMenuCount } from "./chatInputActionsHelpers";
 import { PublishTaskShortcutBtn } from "./PublishedTaskMessagesBar";
 import styles from "../index.module.less";
 
@@ -98,11 +101,7 @@ type ToolbarPickerKey = Exclude<CompactPickerKey, "shortcut" | "upload">;
 // These browser APIs never change at runtime — compute once.
 const _sttAvailable = isSttAvailable();
 
-export type WorkspaceModelAction = {
-  name: string;
-  title?: string;
-  onOpen: () => void;
-};
+export type { WorkspaceModelAction } from "./ChatModelControls";
 
 interface ChatInputActionsRowProps {
   workspaceModel?: WorkspaceModelAction;
@@ -148,6 +147,7 @@ interface ChatInputActionsRowProps {
   sessionModes?: AcpSessionMode[];
   sessionMode?: string;
   onSessionModeChange?: (modeId: string) => void;
+  smartAvailable?: boolean;
   hitlPolicy?: HitlSessionPolicy;
   onHitlPolicyChange?: (policy: HitlSessionPolicy) => void;
   lockThreadSettings?: boolean;
@@ -220,6 +220,7 @@ export default function ChatInputActionsRow({
   sessionModes,
   sessionMode = "",
   onSessionModeChange,
+  smartAvailable,
   hitlPolicy,
   onHitlPolicyChange,
   lockThreadSettings = false,
@@ -298,10 +299,9 @@ export default function ChatInputActionsRow({
   const [compactPicker, setCompactPicker] = useState<CompactPickerKey | null>(
     null,
   );
-  /** Picker opened from a toolbar button when the plus menu has fewer than 3 items. */
-  const [inlinePicker, setInlinePicker] = useState<CompactPickerKey | null>(
-    null,
-  );
+  const [inlinePicker, setInlinePicker] = useState<
+    CompactPickerKey | "effort" | null
+  >(null);
 
   const useCompactControls = isMobile || isCompact;
 
@@ -409,7 +409,10 @@ export default function ChatInputActionsRow({
   );
   const activeSkillSlugs = parseSkillSlugsInText(text, skillTokenRefs);
   const showManagedModes =
-    managed && (sessionModes?.length ?? 0) > 0 && Boolean(onSessionModeChange);
+    managed &&
+    !(smartAvailable && hitlPolicy?.mode === "smart") &&
+    (sessionModes?.length ?? 0) > 0 &&
+    Boolean(onSessionModeChange);
   const showModePicker =
     showManagedModes || (!managed && Boolean(onConversationModeChange));
   const activeSessionMode = sessionModes?.find(
@@ -498,13 +501,16 @@ export default function ChatInputActionsRow({
       ? t("chat.reasoningEnabled", "开启")
       : t("chat.reasoningDisabled", "关闭");
 
+  const modelPickerIcon = selectedModel ? (
+    <ModelIcon model={selectedModel} />
+  ) : (
+    <Cpu size={16} />
+  );
+  const activeModel = availableModels?.find(
+    (m) => modelOptionValue(m) === selectedModel,
+  );
   const selectedModelTriggerLabel = selectedModel
-    ? modelOptionLabel(
-        availableModels?.find((m) => modelOptionValue(m) === selectedModel) ?? {
-          provider_name: selectedModel.split("/")[0] || "",
-          model: selectedModel.split("/").slice(1).join("/") || selectedModel,
-        },
-      )
+    ? modelRefLabel(selectedModel, availableModels)
     : t("chat.modelAuto", "Auto");
 
   const modelQueryNormalized = modelQuery.trim().toLowerCase();
@@ -555,7 +561,9 @@ export default function ChatInputActionsRow({
       return t("chat.reasoningAlways", "始终推理");
     }
     if (active) {
-      return reasoningEffort || reasoningModeLabel(reasoningMode);
+      return reasoningMode === "disabled"
+        ? reasoningModeLabel(reasoningMode)
+        : reasoningEffort || reasoningModeLabel(reasoningMode);
     }
     return (
       capability.default_effort ||
@@ -706,11 +714,7 @@ export default function ChatInputActionsRow({
                       closePlusMenu();
                     }}
                   >
-                    <img
-                      src={resolveModelLogo(model)}
-                      alt=""
-                      className={styles.modelMenuIcon}
-                    />
+                    <ModelIcon model={value} />
                     <Tooltip
                       title={modelOptionLabel(model)}
                       mouseEnterDelay={0.4}
@@ -844,8 +848,9 @@ export default function ChatInputActionsRow({
     <>
       {onHitlPolicyChange &&
       managed &&
-      !catalogOffersUnattendedMode(sessionModes ?? []) ? (
+      (smartAvailable || !catalogOffersUnattendedMode(sessionModes ?? [])) ? (
         <ManagedApprovalPicker
+          smartAvailable={smartAvailable}
           policy={hitlPolicy ?? { mode: "ask" }}
           onChange={hitlChange ?? onHitlPolicyChange}
           disabled={lockThreadSettings}
@@ -922,7 +927,7 @@ export default function ChatInputActionsRow({
           }}
         >
           <span className={styles.mobileOverflowItemMain}>
-            <Cpu size={16} />
+            {modelPickerIcon}
             <span>{t("chat.selectModel", "Model")}</span>
           </span>
           <span className={styles.mobileOverflowItemMeta}>
@@ -1295,8 +1300,6 @@ export default function ChatInputActionsRow({
       switch (key) {
         case "mode":
           return <ModeIcon size={16} />;
-        case "model":
-          return <Cpu size={16} />;
         case "connector":
           return <Link2 size={16} />;
         case "knowledge":
@@ -1381,28 +1384,30 @@ export default function ChatInputActionsRow({
           </Popover>
         )}
         {flattenOverflow &&
-          overflowKeys.map((key) => (
-            <Popover
-              key={key}
-              trigger="click"
-              placement="topLeft"
-              arrow={false}
-              open={inlinePicker === key}
-              onOpenChange={(open) => setInlinePicker(open ? key : null)}
-              overlayClassName={styles.skillPickerPopover}
-              content={renderPickerBody(key)}
-            >
-              <Tooltip title={compactPickerTitle[key]} mouseEnterDelay={0.4}>
-                <button
-                  className={styles.secondaryBtn}
-                  type="button"
-                  aria-label={compactPickerTitle[key]}
-                >
-                  {overflowIcon(key)}
-                </button>
-              </Tooltip>
-            </Popover>
-          ))}
+          overflowKeys
+            .filter((key) => key !== "model")
+            .map((key) => (
+              <Popover
+                key={key}
+                trigger="click"
+                placement="topLeft"
+                arrow={false}
+                open={inlinePicker === key}
+                onOpenChange={(open) => setInlinePicker(open ? key : null)}
+                overlayClassName={styles.skillPickerPopover}
+                content={renderPickerBody(key)}
+              >
+                <Tooltip title={compactPickerTitle[key]} mouseEnterDelay={0.4}>
+                  <button
+                    className={styles.secondaryBtn}
+                    type="button"
+                    aria-label={compactPickerTitle[key]}
+                  >
+                    {overflowIcon(key)}
+                  </button>
+                </Tooltip>
+              </Popover>
+            ))}
         {showOverflowMenu && (
           <Popover
             trigger="click"
@@ -1530,6 +1535,42 @@ export default function ChatInputActionsRow({
         useCompactControls && styles.actionsRowCompact,
       )}
     >
+      {showModelPicker && (
+        <ChatModelControls
+          icon={modelPickerIcon}
+          label={
+            selectedModel
+              ? modelNameLabel(selectedModel, availableModels)
+              : autoLabel
+          }
+          title={selectedModelTriggerLabel}
+          lockedHint={settingsLockedHint}
+          effort={
+            activeModel?.reasoning_config?.supported && onReasoningChange
+              ? reasoningSummary(activeModel, true)
+              : null
+          }
+          menu={modelMenu}
+          open={
+            inlinePicker === "model" || inlinePicker === "effort"
+              ? inlinePicker
+              : null
+          }
+          onOpen={(key) => {
+            setInlinePicker(key);
+            setModelQuery("");
+            setReasoningModelRef(
+              key === "effort" ? selectedModel ?? null : null,
+            );
+          }}
+          onClear={
+            selectedModel && modelChange ? () => modelChange(null) : undefined
+          }
+        />
+      )}
+      {managed && workspaceModel && (
+        <WorkspaceModelButton {...workspaceModel} />
+      )}
       <div className={styles.secondaryActions}>{renderSecondaryActions()}</div>
       {conversationMode !== "craft" && !isCompact ? (
         <p className={styles.modeHint} data-testid="conversation-mode-hint">
@@ -1538,31 +1579,6 @@ export default function ChatInputActionsRow({
         </p>
       ) : null}
       <div className={styles.inputActions}>
-        {managed && workspaceModel && (
-          <Tooltip
-            title={
-              workspaceModel.title ||
-              `${t("models.externalAgents.title", "外部智能体")} · ${
-                workspaceModel.name
-              }`
-            }
-          >
-            <button
-              type="button"
-              className={styles.secondaryBtn}
-              style={{
-                width: "auto",
-                padding: "0 10px",
-                gap: 4,
-                fontSize: 12,
-                fontWeight: 500,
-              }}
-              onClick={workspaceModel.onOpen}
-            >
-              <span>{workspaceModel.name}</span>
-            </button>
-          </Tooltip>
-        )}
         {!managed && (
           <ContextWindowRing
             usedTokens={contextUsedTokens}

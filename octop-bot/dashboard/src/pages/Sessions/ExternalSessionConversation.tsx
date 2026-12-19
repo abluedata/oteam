@@ -5,7 +5,6 @@ import { ArrowDown } from "lucide-react";
 import {
   localSessionsApi,
   type LocalSessionEngineInfo,
-  type LocalSessionProvider,
   type LocalSessionSummary,
   type LocalSessionWorkspaceGroup,
 } from "../../api/modules/localSessions";
@@ -13,7 +12,7 @@ import { apiErrorMessage } from "../../utils/apiError";
 import { message } from "../../utils/antdMessage";
 import { useSessionImages } from "./useSessionImages";
 import { useCreateSessionWithImages } from "./prepareOteamImageDraft";
-import { cleanModelName } from "./SessionProviderBadge";
+import { useSessionAgent } from "./useSessionAgent";
 import { ExternalSessionComposer } from "./ExternalSessionComposer";
 import { ExternalSessionHeader } from "./ExternalSessionHeader";
 import { ExternalSessionMessages } from "./ExternalSessionMessages";
@@ -31,6 +30,7 @@ interface Props {
   session: LocalSessionSummary | null;
   workspaces: LocalSessionWorkspaceGroup[];
   engines: LocalSessionEngineInfo[];
+  onRefreshAgents?: () => Promise<boolean>;
   initialWorkspaceId?: string | null;
   narrow: boolean;
   paneCount?: number;
@@ -60,6 +60,7 @@ export function ExternalSessionConversation({
   session,
   workspaces,
   engines,
+  onRefreshAgents,
   initialWorkspaceId,
   narrow,
   paneCount = 1,
@@ -99,10 +100,6 @@ export function ExternalSessionConversation({
   const [sending, setSending] = useState(false);
   const [cancelling, setCancelling] = useState(false);
 
-  const availableEngines = useMemo(
-    () => engines.filter((e) => e.available && e.can_create),
-    [engines],
-  );
   const preferredWorkspace = useMemo(() => {
     if (initialWorkspaceId) {
       const hit = workspaces.find((w) => w.workspace_id === initialWorkspaceId);
@@ -118,74 +115,51 @@ export function ExternalSessionConversation({
   const [selectedWorkspaceId, setSelectedWorkspaceId] = useState<string>(
     () => saved?.workspaceId ?? preferredWorkspace?.workspace_id ?? "",
   );
-  const [selectedProvider, setSelectedProvider] =
-    useState<LocalSessionProvider>(
-      () =>
-        saved?.provider ??
-        availableEngines[0]?.provider ??
-        engines[0]?.provider ??
-        "oteam",
-    );
-  const [selectedModel, setSelectedModel] = useState<string>(
-    () => saved?.model ?? "",
-  );
-  const [selectedEffort, setSelectedEffort] = useState<string>(
-    () => saved?.effort ?? "",
+  const persistSnapshot = useCallback(
+    (patch: Partial<SessionDraftSnapshot>) => {
+      const prev = sessionDraftStore.get(draftBucketKey) ?? { draft: "" };
+      sessionDraftStore.set(draftBucketKey, { ...prev, ...patch });
+    },
+    [draftBucketKey],
   );
 
-  const persistSnapshot = (patch: Partial<SessionDraftSnapshot>) => {
-    const prev = sessionDraftStore.get(draftBucketKey) ?? { draft };
-    sessionDraftStore.set(draftBucketKey, { ...prev, ...patch });
-  };
+  const {
+    activeProvider,
+    activeEngineInfo,
+    visible,
+    selectedModel,
+    selectedEffort,
+    handleProviderChange,
+    handleModelChange,
+    handleEffortChange,
+    handleDetectedModel,
+    handleDetectedEffort,
+  } = useSessionAgent(
+    engines,
+    mode === "session" ? session : null,
+    draftBucketKey,
+    persistSnapshot,
+  );
+  const selectedProvider = activeProvider;
 
   useEffect(() => {
     if (mode !== "new") return;
     if (initialWorkspaceId) {
       setSelectedWorkspaceId(initialWorkspaceId);
       persistSnapshot({ workspaceId: initialWorkspaceId });
-    } else if (!selectedWorkspaceId && preferredWorkspace?.workspace_id) {
-      setSelectedWorkspaceId(preferredWorkspace.workspace_id);
+    } else if (preferredWorkspace?.workspace_id) {
+      setSelectedWorkspaceId((prev) => prev || preferredWorkspace.workspace_id);
     }
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [initialWorkspaceId, mode, preferredWorkspace?.workspace_id]);
-
-  useEffect(() => {
-    if (mode !== "new") return;
-    if (
-      !availableEngines.some((e) => e.provider === selectedProvider) &&
-      availableEngines[0]
-    ) {
-      setSelectedProvider(availableEngines[0].provider);
-    }
-  }, [availableEngines, mode, selectedProvider]);
-
-  const activeProvider: LocalSessionProvider =
-    mode === "session" && session ? session.provider : selectedProvider;
-  const activeEngineInfo = useMemo(
-    () => engines.find((e) => e.provider === activeProvider) ?? null,
-    [activeProvider, engines],
-  );
-
-  useEffect(() => {
-    const stored = sessionDraftStore.get(draftBucketKey);
-    setDraft(stored?.draft ?? "");
-    setSelectedModel(
-      stored?.model ??
-        (cleanModelName(mode === "session" ? session?.model : "") ||
-          cleanModelName(activeEngineInfo?.default_model) ||
-          ""),
-    );
-    setSelectedEffort(
-      stored?.effort ?? ((mode === "session" ? session?.effort : "") || ""),
-    );
   }, [
-    activeEngineInfo?.default_model,
-    draftBucketKey,
+    initialWorkspaceId,
     mode,
-    session?.effort,
-    session?.model,
-    session?.session_key,
+    preferredWorkspace?.workspace_id,
+    persistSnapshot,
   ]);
+
+  useEffect(() => {
+    setDraft(sessionDraftStore.get(draftBucketKey)?.draft ?? "");
+  }, [draftBucketKey]);
 
   const activeWorkspace = useMemo(() => {
     const targetId =
@@ -199,32 +173,13 @@ export function ExternalSessionConversation({
     setDraft(v);
     persistSnapshot({ draft: v });
   };
-  const handleProviderChange = (p: LocalSessionProvider) => {
-    setSelectedProvider(p);
-    persistSnapshot({ provider: p });
-  };
   const handleWorkspaceChange = (w: string) => {
     setSelectedWorkspaceId(w);
     persistSnapshot({ workspaceId: w });
   };
-  const handleModelChange = (m: string) => {
-    setSelectedModel(m);
-    persistSnapshot({ model: m });
-  };
-  const handleEffortChange = (e: string) => {
-    setSelectedEffort(e);
-    persistSnapshot({ effort: e });
-  };
-
-  const handleDetectedModel = useCallback(
-    (nextModel: string) => setSelectedModel((prev) => prev || nextModel),
-    [],
+  const nativeRunning = Boolean(
+    session?.provider === "codex" && session.is_turn_active && !session.can_cancel,
   );
-  const handleDetectedEffort = useCallback(
-    (nextEffort: string) => setSelectedEffort((prev) => prev || nextEffort),
-    [],
-  );
-
   const {
     messages,
     setMessages,
@@ -240,6 +195,7 @@ export function ExternalSessionConversation({
     resetLive,
   } = useExternalSessionDetail({
     sessionKey,
+    nativeRunning,
     sessionTurnActive: Boolean(session?.is_turn_active),
     onModelDetected: handleDetectedModel,
     onEffortDetected: handleDetectedEffort,
@@ -315,6 +271,7 @@ export function ExternalSessionConversation({
         });
         handleDraftChange("");
         imageDraft.clear();
+        sessionDraftStore.delete(draftBucketKey);
         setTurnActive(Boolean(accepted.session.is_turn_active));
         await onSessionOpened(accepted.session);
       } else if (session) {
@@ -425,7 +382,7 @@ export function ExternalSessionConversation({
           isRunning={Boolean(
             mode === "session" && session?.status === "running",
           )}
-          showCancel={showCancel}
+          showCancel={showCancel && !nativeRunning}
           cancelling={cancelling}
           narrow={narrow}
           paneCount={paneCount}
@@ -546,6 +503,8 @@ export function ExternalSessionConversation({
         turnActive={showCancel}
         canCreate={canCreateSelected}
         engines={engines}
+        visibleEngines={visible}
+        onRefreshAgents={onRefreshAgents}
         workspaces={workspaces}
         activeProvider={activeProvider}
         activeProviderLabel={session?.provider_label || activeEngineInfo?.label}
@@ -567,7 +526,7 @@ export function ExternalSessionConversation({
         onOpenChangesDrawer={
           onToggleDrawer ? () => onToggleDrawer("git") : undefined
         }
-        onCancel={showCancel ? () => void handleCancel() : undefined}
+        onCancel={showCancel && !nativeRunning ? () => void handleCancel() : undefined}
         onSubmit={() => void handleSubmit()}
       />
     </div>

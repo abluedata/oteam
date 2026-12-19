@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import math
 import os
+import time
 from dataclasses import dataclass, field
 from datetime import datetime
 from functools import lru_cache
@@ -440,6 +441,51 @@ def _walk_jsonl(directory: Path) -> list[tuple[Path, int, int]]:
         except OSError:
             continue
     return found
+
+
+@lru_cache(maxsize=8192)
+def _codex_open_turn(path: Path, mtime_ns: int, size: int) -> bool:
+    # A tool result can push the start marker outside the fast summary tail.
+    # Scan backwards, retaining only small split lifecycle records.
+    with path.open("rb") as stream:
+        suffix = b""
+        while size:
+            length = min(size, 65536)
+            size -= length
+            stream.seek(size)
+            lines = (stream.read(length) + suffix).split(b"\n")
+            suffix = lines.pop(0)[:65536] if size else b""
+            for line in reversed(lines):
+                if b'"event_msg"' not in line or not (b'"task_' in line or b'"turn_' in line):
+                    continue
+                try:
+                    event = json.loads(line)
+                except (ValueError, UnicodeError):
+                    continue
+                if not isinstance(event, dict) or event.get("type") != "event_msg":
+                    continue
+                payload = event.get("payload")
+                if not isinstance(payload, dict):
+                    continue
+                kind = payload.get("type")
+                if kind == "task_started":
+                    return True
+                if kind in ("task_complete", "turn_aborted", "task_failed", "turn_failed"):
+                    return False
+    return False
+
+
+def native_codex_running(item: ExternalSession) -> bool:
+    if item.provider != "codex" or not item.file:
+        return False
+    try:
+        stat = item.file.stat()
+        # Evaluate freshness outside the cache so crashed clients age out.
+        return time.time() - stat.st_mtime < 1800 and _codex_open_turn(
+            item.file, stat.st_mtime_ns, stat.st_size
+        )
+    except OSError:
+        return False
 
 
 def file_sessions() -> list[ExternalSession]:

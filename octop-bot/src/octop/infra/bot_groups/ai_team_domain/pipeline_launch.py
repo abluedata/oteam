@@ -459,6 +459,10 @@ def build_node_workspace_prompt(
 ) -> str:
     """Return stage- and engine-accurate workspace & file-permission instructions for one node."""
     if engine_kind == "model" or task_ws is None:
+        if stage == "checking":
+            return (
+                "【纯文本核验】无法读取磁盘或运行命令。依据提供的资料检查，仅按审阅格式输出 JSON。"
+            )
         return (
             "【当前节点执行方式】当前节点使用纯文本对话模型，无法直接修改本地磁盘文件或运行命令；"
             "请基于上方提供的任务资料、代码结构摘要与前序节点内容，直接输出完整、清晰的 Markdown 结果。"

@@ -2,6 +2,7 @@ import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { MemoryRouter } from "react-router-dom";
 import { describe, expect, it, vi } from "vitest";
 import type { ResolvedModel } from "../../../api/types";
+import openai from "../../../assets/providers/openai-blossom.svg";
 import ChatInputActionsRow from "./ChatInputActionsRow";
 
 // `isSttAvailable()` runs at module load, so the browser APIs it probes must
@@ -70,6 +71,89 @@ const baseProps = {
 };
 
 describe("ChatInputActionsRow plus menu", () => {
+  it("keeps the active model and effort accessible beside the full tools menu", async () => {
+    const onReasoningChange = vi.fn();
+    const onModelChange = vi.fn();
+    render(
+      <MemoryRouter>
+        <ChatInputActionsRow
+          {...baseProps}
+          availableConnectors={[]}
+          onConnectorsChange={vi.fn()}
+          availableModels={[
+            {
+              ...models[0],
+              model: "gpt-6.2-astra",
+              name: "GPT Astra",
+              reasoning_config: {
+                supported: true,
+                toggle: true,
+                default_mode: "auto",
+                adapter: "openai_reasoning_effort",
+                effort_type: "enum",
+                efforts: ["medium", "high"],
+              },
+            },
+          ]}
+          selectedModel="Provider/gpt-6.2-astra"
+          onModelChange={onModelChange}
+          reasoningEffort="high"
+          onReasoningChange={onReasoningChange}
+        />
+      </MemoryRouter>,
+    );
+    expect(screen.getByTestId("composer-plus")).toBeInTheDocument();
+    const model = screen.getByLabelText("Model");
+    expect(model).toHaveTextContent("GPT Astra");
+    expect(model.querySelector("img")).toHaveAttribute("src", openai);
+    fireEvent.click(screen.getByText("high"));
+    fireEvent.click(await screen.findByText("medium"));
+    expect(onReasoningChange).toHaveBeenCalledWith("auto", "medium");
+    expect(onModelChange).not.toHaveBeenCalled();
+    fireEvent.click(model);
+    fireEvent.click(await screen.findByText("Auto"));
+    expect(onModelChange).toHaveBeenCalledWith(null);
+  });
+
+  it("shows a shared thread's selected model without enabling changes", () => {
+    render(
+      <MemoryRouter>
+        <ChatInputActionsRow
+          {...baseProps}
+          lockThreadSettings
+          selectedModel="Provider/compact-model"
+        />
+      </MemoryRouter>,
+    );
+    expect(screen.getByLabelText("Model")).toHaveTextContent("Compact Model");
+    expect(screen.getByLabelText("Model")).toBeDisabled();
+  });
+
+  it("shows the workspace engine's own model and effort with one settings action", () => {
+    const onOpen = vi.fn();
+    render(
+      <MemoryRouter>
+        <ChatInputActionsRow
+          {...baseProps}
+          managed
+          workspaceModel={{
+            name: "Codex",
+            model: "gpt-6.2-astra",
+            effort: "high",
+            onOpen,
+          }}
+        />
+      </MemoryRouter>,
+    );
+    const engine = screen.getByRole("button", {
+      name: /Codex.*gpt-6\.2-astra.*high/,
+    });
+    expect(engine.querySelectorAll("img")).toHaveLength(1);
+    fireEvent.click(engine);
+    expect(onOpen).toHaveBeenCalledTimes(1);
+    expect(screen.queryByLabelText("Model")).not.toBeInTheDocument();
+  });
+
   it("saves an auto priority model from the model menu", async () => {
     preferenceMocks.get.mockResolvedValue({
       preferred_model: null,
@@ -120,6 +204,22 @@ describe("ChatInputActionsRow plus menu", () => {
       screen.queryByTestId("conversation-mode-hint"),
     ).not.toBeInTheDocument();
     expect(screen.getByTestId("context-window-ring")).toBeInTheDocument();
+  });
+
+  it("shows smart approval for a supported personal chat", () => {
+    render(
+      <MemoryRouter>
+        <ChatInputActionsRow
+          {...baseProps}
+          managed
+          smartAvailable
+          hitlPolicy={{ mode: "smart" }}
+        />
+      </MemoryRouter>,
+    );
+    expect(screen.getByTestId("managed-approval-picker")).toHaveAccessibleName(
+      /chat.managedApproval.smart/,
+    );
   });
 
   it("hides context usage for a managed expert", () => {

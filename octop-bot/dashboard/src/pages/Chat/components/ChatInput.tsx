@@ -25,6 +25,7 @@ import type { ChatAttachment } from "../hooks/useChat";
 import type { ChatAgentOption } from "./ExpertAgentAvatar";
 import type { AgentSubagentSummary } from "../../../api/modules/subagents";
 import MentionPickerMenu from "./MentionPickerMenu";
+import { ComposerTypingEffect } from "../../../components/ComposerTypingEffect";
 import ChatInputPreviewBar from "./ChatInputPreviewBar";
 import ChatInputActionsRow from "./ChatInputActionsRow";
 import ChatQueuedMessages from "./ChatQueuedMessages";
@@ -98,6 +99,7 @@ const ChatInput = forwardRef<ChatInputHandle, ChatInputProps>(
       sessionModes,
       sessionMode,
       onSessionModeChange,
+      smartAvailable,
       hitlPolicy,
       onHitlPolicyChange,
       lockThreadSettings = false,
@@ -834,7 +836,11 @@ const ChatInput = forwardRef<ChatInputHandle, ChatInputProps>(
             attachments={attachments}
             uploading={uploading}
             selectedConnectors={selectedConnectors}
-            selectedModel={selectedModel}
+            selectedModel={
+              !workspaceModel && (managed || !availableModels?.length)
+                ? selectedModel
+                : null
+            }
             availableModels={availableModels}
             availableConnectors={availableConnectors}
             availableKnowledgeBases={availableKnowledgeBases}
@@ -842,7 +848,7 @@ const ChatInput = forwardRef<ChatInputHandle, ChatInputProps>(
             onConnectorsChange={onConnectorsChange}
             selectedKnowledgeBaseIds={selectedKnowledgeBaseIds}
             onKnowledgeBaseIdsChange={onKnowledgeBaseIdsChange}
-            onModelChange={onModelChange}
+            onModelChange={lockThreadSettings ? undefined : onModelChange}
           />
 
           <div className={styles.inputRow} style={{ position: "relative" }}>
@@ -875,6 +881,7 @@ const ChatInput = forwardRef<ChatInputHandle, ChatInputProps>(
               disabled={disabled}
               enterKeyHint={isMobile ? "enter" : undefined}
             />
+            <ComposerTypingEffect />
             {/*
             Slash badge (plan §14.5): octop's HarnessProcessor handles slash
             commands server-side. The composer doesn't intercept them — it
@@ -990,6 +997,7 @@ const ChatInput = forwardRef<ChatInputHandle, ChatInputProps>(
             sessionModes={sessionModes}
             sessionMode={sessionMode}
             onSessionModeChange={onSessionModeChange}
+            smartAvailable={smartAvailable}
             hitlPolicy={hitlPolicy}
             onHitlPolicyChange={onHitlPolicyChange}
             lockThreadSettings={lockThreadSettings}

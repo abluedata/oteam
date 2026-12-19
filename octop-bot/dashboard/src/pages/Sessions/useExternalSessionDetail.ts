@@ -29,6 +29,7 @@ import {
 interface Options {
   sessionKey: string | null;
   sessionTurnActive: boolean;
+  nativeRunning?: boolean;
   onModelDetected: (model: string) => void;
   onEffortDetected: (effort: string) => void;
   onSessionUpdated: (session: LocalSessionSummary) => void;
@@ -37,6 +38,7 @@ interface Options {
 export function useExternalSessionDetail({
   sessionKey,
   sessionTurnActive,
+  nativeRunning = false,
   onModelDetected,
   onEffortDetected,
   onSessionUpdated,
@@ -184,7 +186,18 @@ export function useExternalSessionDetail({
     };
   }, [sessionKey, awaitingHistory, reloadDetail]);
 
-  const shouldSubscribe = turnActive || sessionTurnActive;
+  // Native Codex writes to disk and has no Oteam turn stream.
+  const nativeKey = useRef<string | null>(null);
+  useEffect(() => {
+    const previous = nativeKey.current;
+    nativeKey.current = nativeRunning ? sessionKey : null;
+    if (sessionKey && previous === sessionKey && !nativeRunning) {
+      setTurnActive(false);
+      void reloadDetail(sessionKey, true);
+    }
+  }, [nativeRunning, sessionKey, reloadDetail]);
+
+  const shouldSubscribe = !nativeRunning && (turnActive || sessionTurnActive);
   useEffect(() => {
     if (!sessionKey || !shouldSubscribe) return;
     let receiving = true;

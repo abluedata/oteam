@@ -33,7 +33,7 @@ import {
 import { Alert, Button, Empty, Spin, Tooltip } from "antd";
 import cx from "classnames";
 import { message as antMessage } from "@/utils/antdMessage";
-import { showConfirmModal } from "../../utils/confirmModal";
+import { useBrowserOpeners } from "./hooks/useBrowserOpeners";
 import PlanReadyCard from "./components/PlanReadyCard";
 import { useIsMobile } from "../../hooks/useIsMobile";
 import { useHitlEnabled } from "../../hooks/useHitlEnabled";
@@ -67,10 +67,6 @@ import { providerApi } from "../../api/modules/provider";
 import { useBrowserToolDetection } from "./hooks/useBrowserToolDetection";
 import { useSkillRecordingWorkflow } from "./hooks/useSkillRecordingWorkflow";
 import { listDockFilePathsForTree } from "./utils/dockFilePath";
-import {
-  shouldJumpToChromeInstall,
-  WORKBENCH_BROWSER_PATH,
-} from "./utils/chromeInstallGate";
 import { isFileToolName } from "./constants";
 import { browserApi } from "../../api/modules/browser";
 import { octopThreadsApi } from "../../api/modules/octopThreads";
@@ -93,6 +89,7 @@ import {
   projectChatAgentOption,
 } from "../../context/AgentContext";
 import { useLayoutMode } from "../../context/LayoutModeContext";
+import { useEgoBrowser } from "../../hooks/useEgoBrowser";
 import { useBrowserSessionState } from "../../hooks/useBrowserSessionState";
 import { prefetchVoiceConfig } from "../../hooks/useVoiceConfig";
 import {
@@ -444,12 +441,14 @@ function ChatPageInner({ isVisible = true, routeParams }: ChatPageProps) {
   const pendingAsk = useMemo(() => findPendingAsk(messages), [messages]);
   const autoResumedApprovalRef = useRef<string | null>(null);
 
+  const egoRefreshRef = useRef(() => {});
   const refreshBrowserRef = useRef<() => void>(() => {});
 
   const { hasBrowserTool, setHasBrowserTool } = useBrowserToolDetection(
     activeThreadId,
     messages,
     () => refreshBrowserRef.current(),
+    () => egoRefreshRef.current(),
   );
 
   const {
@@ -481,6 +480,7 @@ function ChatPageInner({ isVisible = true, routeParams }: ChatPageProps) {
     openKnowledgeCitation,
     openWorkspaceTab,
     openBrowserTab,
+    openEgoTab,
     openTerminalTab,
     openGitTab,
     openGitHistoryTab,
@@ -495,76 +495,38 @@ function ChatPageInner({ isVisible = true, routeParams }: ChatPageProps) {
     setActiveTab: setDockActiveTab,
   } = useChatDockPanel(isMobile, resolvedAgentId);
 
-  const chromeCheckInFlightRef = useRef(false);
+  const ego = useEgoBrowser(
+    !inFreeGroup &&
+      !isTeamChat &&
+      !sharedExpertViewer &&
+      !activeAgent?.bridge &&
+      userCan(user, "browser")
+      ? resolvedAgentId
+      : null,
+    activeThreadId,
+    isVisible,
+    openEgoTab,
+  );
+  egoRefreshRef.current = ego.refresh;
   const bridgeConnectionId =
     activeAgent?.bridge && activeAgent.bridge_connection_id
       ? activeAgent.bridge_connection_id
       : null;
-  const ensureChromeThen = useCallback(
-    async (then: () => void) => {
-      // A live session means Chrome is already running — skip the probe.
-      if (!browserSessionId) {
-        if (chromeCheckInFlightRef.current) return;
-        chromeCheckInFlightRef.current = true;
-        try {
-          const env = await browserApi.checkEnvStatus(resolvedAgentId);
-          if (shouldJumpToChromeInstall(env)) {
-            // Peer Chromium install is not tunneled — only nudge local install UX.
-            if (bridgeConnectionId) {
-              showConfirmModal(
-                {
-                  title: t("browserWorkspace.chromeMissingTitle"),
-                  content: t("chat.remoteExpert.manageToast"),
-                  okText: t("common.confirm"),
-                  cancelText: t("common.cancel"),
-                },
-                { isMobile },
-              );
-              return;
-            }
-            showConfirmModal(
-              {
-                title: t("browserWorkspace.chromeMissingTitle"),
-                content: t("browserWorkspace.chromeMissingJumpToInstall"),
-                okText: t("common.confirm"),
-                cancelText: t("common.cancel"),
-                onOk: () => {
-                  navigate(WORKBENCH_BROWSER_PATH);
-                },
-              },
-              { isMobile },
-            );
-            return;
-          }
-        } catch {
-          // Probe failed — keep the existing open-panel behavior.
-        } finally {
-          chromeCheckInFlightRef.current = false;
-        }
-      }
-      then();
-    },
-    [
+  const { handleToggleBrowserPanel, handleOpenBrowserTab, enginePicker } =
+    useBrowserOpeners({
       browserSessionId,
       bridgeConnectionId,
       isMobile,
-      navigate,
       resolvedAgentId,
-      t,
-    ],
-  );
-
-  const handleToggleBrowserPanel = useCallback(() => {
-    void ensureChromeThen(toggleBrowserPanel);
-  }, [ensureChromeThen, toggleBrowserPanel]);
-
-  const handleOpenBrowserTab = useCallback(() => {
-    void ensureChromeThen(openBrowserTab);
-  }, [ensureChromeThen, openBrowserTab]);
-
+      ego,
+      toggleBrowserPanel,
+      openBrowserTab,
+      openEgoTab,
+    });
   const dockAddTab = useMemo((): ChatDockAddTabHandlers => {
     const handlers: ChatDockAddTabHandlers = {
       onOpenBrowser: handleOpenBrowserTab,
+      onOpenEgo: ego.available ? openEgoTab : undefined,
     };
     if (!sharedExpertViewer) {
       handlers.onOpenWorkspace = openWorkspaceTab;
@@ -581,6 +543,8 @@ function ChatPageInner({ isVisible = true, routeParams }: ChatPageProps) {
     agentChatReady,
     canTerminal,
     handleOpenBrowserTab,
+    ego.available,
+    openEgoTab,
     openFileList,
     openGitTab,
     openTerminalTab,
@@ -651,6 +615,7 @@ function ChatPageInner({ isVisible = true, routeParams }: ChatPageProps) {
     handleReasoningChange,
     conversationMode,
     handleConversationModeChange,
+    smartAvailable,
     hitlPolicy,
     handleHitlPolicyChange,
     sessionModes,
@@ -668,6 +633,7 @@ function ChatPageInner({ isVisible = true, routeParams }: ChatPageProps) {
     composerSession?.hitlPolicy,
     composerSession?.sessionMode,
     composerSession?.owned !== false,
+    Boolean(resolvedAgentId && resolvedAgentId === freeGroups.chiefId),
   );
 
   const isEffectiveManagedChat = isManagedChat || Boolean(activeExternalEngine);
@@ -747,6 +713,7 @@ function ChatPageInner({ isVisible = true, routeParams }: ChatPageProps) {
 
   const publishTask = useChatPublishTask({
     enabled: !embedded,
+    personalAssistantId: freeGroups.chiefId,
     sourceKind: inFreeGroup ? "bot_group" : "chat_thread",
     sourceId: inFreeGroup ? activeGroup?.group_id ?? null : activeThreadId,
     activeAgentId: resolvedAgentId,
@@ -764,6 +731,8 @@ function ChatPageInner({ isVisible = true, routeParams }: ChatPageProps) {
     onOpenTask: publishTask.openFromComposer,
     taskModalOpen: publishTask.modalOpen,
   });
+
+  const { hasInlineTasks, tryCoordinate } = publishTask;
 
   // Full projection — used by surfaces that render an *existing* agent chip
   // (the preview bar above the composer and historical message chips). They
@@ -936,10 +905,16 @@ function ChatPageInner({ isVisible = true, routeParams }: ChatPageProps) {
         antMessage.warning(t("chat.hitl.finishPendingFirst"));
         return;
       }
+      if (
+        !overrides?.threadId &&
+        tryCoordinate(text, Boolean(attachments?.length))
+      )
+        return;
       handleSend(text, attachments, overrides);
     },
     [
       interceptUserMessage,
+      tryCoordinate,
       handleSend,
       pendingAsk,
       hasPendingHitlPause,
@@ -1481,7 +1456,7 @@ function ChatPageInner({ isVisible = true, routeParams }: ChatPageProps) {
       !historyError &&
       (historyLoading || !historyHydrated),
   );
-  const showWelcome = !hasMessages && !awaitingThreadHistory;
+  const showWelcome = !hasMessages && !hasInlineTasks && !awaitingThreadHistory;
 
   useEffect(() => {
     if (showWelcome || !agentChatReady || noAgents) {
@@ -1651,6 +1626,7 @@ function ChatPageInner({ isVisible = true, routeParams }: ChatPageProps) {
         closeToolUiPanel={closeToolUiPanel}
         focusToolUiPanel={focusToolUiTab}
       >
+        {isVisible && enginePicker}
         {!embedded && chatHistoryRail
           ? createPortal(chatSidebarPanel, chatHistoryRail)
           : null}
@@ -2043,7 +2019,7 @@ function ChatPageInner({ isVisible = true, routeParams }: ChatPageProps) {
                   className={styles.chatContent}
                 >
                   {(!agentChatReady || noAgents) &&
-                  !(activeThreadId && hasMessages) ? (
+                  !(activeThreadId && (hasMessages || hasInlineTasks)) ? (
                     <AgentNotReadyScreen
                       agent={activeAgent}
                       noAgents={noAgents}
@@ -2067,18 +2043,17 @@ function ChatPageInner({ isVisible = true, routeParams }: ChatPageProps) {
                   ) : (
                     <QuoteMessageContext.Provider value={null}>
                       <ChatAgentProfileProvider
-                        canOpen={
-                          Boolean(resolvedAgentId) && !sharedExpertViewer
-                        }
+                        canOpen={!!resolvedAgentId && !sharedExpertViewer}
                         onOpen={(agentId) => {
                           setProfileAgentId(
-                            agentId && agentId !== resolvedAgentId
-                              ? agentId
-                              : null,
+                            agentId === resolvedAgentId
+                              ? null
+                              : agentId ?? null,
                           );
                           setAgentProfileOpen(true);
                         }}
                         isTeam={isTeamChat}
+                        appearanceAgentId={resolvedAgentId}
                       >
                         <ChatMessageActionsContext.Provider
                           value={
@@ -2094,6 +2069,7 @@ function ChatPageInner({ isVisible = true, routeParams }: ChatPageProps) {
                             messages={messages}
                             agentId={resolvedAgentId}
                             composerLookups={composerLookups}
+                            {...publishTask.inlineResults}
                             loading={awaitingThreadHistory}
                             historyHasMore={historyHasMore}
                             historyLoadingMore={historyLoadingMore}
@@ -2441,10 +2417,8 @@ function ChatPageInner({ isVisible = true, routeParams }: ChatPageProps) {
                     activeExternalEngine
                       ? {
                           name: activeExternalEngine.label,
-                          title: `${t(
-                            "models.externalAgents.title",
-                            "外部智能体",
-                          )} · ${activeExternalEngine.label}`,
+                          model: activeExternalEngine.engine.model,
+                          effort: activeExternalEngine.engine.thought_level,
                           onOpen: () =>
                             navigate("/admin/models?presetTab=local"),
                         }
@@ -2458,6 +2432,7 @@ function ChatPageInner({ isVisible = true, routeParams }: ChatPageProps) {
                   sessionModes={sessionModes}
                   sessionMode={sessionMode}
                   onSessionModeChange={handleSessionModeChange}
+                  smartAvailable={smartAvailable}
                   hitlPolicy={hitlPolicy}
                   onHitlPolicyChange={
                     hitlEnabled || isEffectiveManagedChat
@@ -2499,6 +2474,7 @@ function ChatPageInner({ isVisible = true, routeParams }: ChatPageProps) {
 
           {!inFreeGroup ? (
             <ChatDockPanels
+              ego={isVisible ? ego : undefined}
               isMobile={isMobile}
               dockOpen={dockOpen}
               dockMode={dockMode}

@@ -1,15 +1,13 @@
+import { useState, useEffect } from "react";
+import { PreviewTabs, type PreviewTab } from "./SessionWorkspacePreview";
+import styles from "./SessionWorkspaceDrawer.module.less";
+import workspaceStyles from "../Workspaces/index.module.less";
 import { useTranslation } from "react-i18next";
-import { Button, Drawer, Empty, Tag, Tooltip, Typography, message } from "antd";
-import {
-  ArrowLeft,
-  ExternalLink,
-  FolderOpen,
-  GitBranch,
-  RefreshCw,
-  X,
-} from "lucide-react";
+import { Button, Drawer, Empty, Tooltip, Typography, message } from "antd";
+import { ArrowLeft, ExternalLink, GitBranch, RefreshCw, X } from "lucide-react";
 import type {
   StandaloneWorkspaceFileEntry,
+  StandaloneWorkspaceMemoryEntry,
   StandaloneWorkspaceGitDiff,
   StandaloneWorkspaceGitFile,
   StandaloneWorkspaceGitStatus,
@@ -45,13 +43,11 @@ interface Props {
   onSearchChange: (q: string) => void;
   searchResults: StandaloneWorkspaceFileEntry[];
   searchLoading: boolean;
-  activeFile: StandaloneWorkspaceFileEntry | null;
   onClearActiveFile: () => void;
   fileText: string;
   fileBinary: boolean;
   fileLoading: boolean;
   fileError: string;
-  activeGitFile: StandaloneWorkspaceGitFile | null;
   onClearActiveGitFile: () => void;
   gitDiff: StandaloneWorkspaceGitDiff | null;
   gitDiffLoading: boolean;
@@ -63,7 +59,12 @@ interface Props {
   onClose: () => void;
 }
 
-export function SessionWorkspaceDrawer({
+export function SessionWorkspaceDrawer(props: Props) {
+  if (!props.open) return null;
+  return <WorkspaceDock key={props.workspaceId} {...props} />;
+}
+
+function WorkspaceDock({
   open,
   narrow,
   tab,
@@ -85,13 +86,11 @@ export function SessionWorkspaceDrawer({
   onSearchChange,
   searchResults,
   searchLoading,
-  activeFile,
   onClearActiveFile,
   fileText,
   fileBinary,
   fileLoading,
   fileError,
-  activeGitFile,
   onClearActiveGitFile,
   gitDiff,
   gitDiffLoading,
@@ -103,7 +102,68 @@ export function SessionWorkspaceDrawer({
   onClose,
 }: Props) {
   const { t } = useTranslation();
-  if (!open) return null;
+  const [tabs, setTabs] = useState<PreviewTab[]>([]);
+  const [active, setActive] = useState<PreviewTab | null>(null);
+  const [memories, setMemories] = useState<StandaloneWorkspaceMemoryEntry[]>(
+    [],
+  );
+  const [loadingMemory, setLoadingMemory] = useState(false);
+  const [fullscreen, setFullscreen] = useState(false);
+  const [revision, setRevision] = useState(0);
+  useEffect(() => {
+    if (!workspaceId || !registered || tab !== "memory") return;
+    let cancelled = false;
+    setLoadingMemory(true);
+    workspacesApi
+      .listMemories(workspaceId)
+      .then(
+        (result) => {
+          if (!cancelled) setMemories(result.items);
+        },
+        (error) => {
+          if (!cancelled) message.error(apiErrorMessage(error, "加载记忆失败"));
+        },
+      )
+      .finally(() => {
+        if (!cancelled) setLoadingMemory(false);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [workspaceId, registered, tab, revision]);
+
+  useEffect(() => {
+    if (!fullscreen) return;
+    const escape = (event: KeyboardEvent) => {
+      if (event.key === "Escape") setFullscreen(false);
+    };
+    window.addEventListener("keydown", escape);
+    return () => window.removeEventListener("keydown", escape);
+  }, [fullscreen]);
+
+  const select = (item: PreviewTab) => {
+    setTabs((prev) =>
+      prev.some((t) => t.key === item.key)
+        ? prev.map((t) => (t.key === item.key ? item : t))
+        : [...prev, item],
+    );
+    setActive(item);
+    if (item.kind === "diff") onSelectGitFile(item.entry);
+    else onSelectFile(item.entry);
+  };
+  const close = (item: PreviewTab) => {
+    const remaining = narrow ? [] : tabs.filter((t) => t.key !== item.key);
+    setTabs(remaining);
+    if (item.key !== active?.key) return;
+    const next = remaining[Math.min(tabs.indexOf(item), remaining.length - 1)];
+    if (next) select(next);
+    else {
+      setActive(null);
+      setFullscreen(false);
+      onClearActiveFile();
+      onClearActiveGitFile();
+    }
+  };
 
   const resolvedBranch = gitStatus?.branch || branch;
 
@@ -118,9 +178,11 @@ export function SessionWorkspaceDrawer({
         root_path: "",
       }
     : null;
-  const diffFile = tab === "git" ? activeGitFile : null;
-  const selectedFile = tab === "files" ? activeFile : null;
-  const closePreview = diffFile ? onClearActiveGitFile : onClearActiveFile;
+  const diffFile = active?.kind === "diff" ? active.entry : null;
+  const selectedFile = active?.kind === "file" ? active.entry : null;
+  const closePreview = () => {
+    if (active) close(active);
+  };
   const downloadFile = async (path: string) => {
     if (!workspaceId) return;
     try {
@@ -130,20 +192,29 @@ export function SessionWorkspaceDrawer({
       message.error(apiErrorMessage(error, "下载文件失败"));
     }
   };
-  const preview = (diffFile || selectedFile) && (
+  const preview = active && (
     <>
-      <div style={{ padding: "3px 8px", flexShrink: 0 }}>
-        <Button
-          size="small"
-          type="text"
-          icon={<ArrowLeft size={13} />}
-          onClick={closePreview}
-        >
-          {diffFile
-            ? t("workspaceSessions.backToChanges", "变更列表")
-            : t("workspaceSessions.backToFiles", "文件树")}
-        </Button>
-      </div>
+      {narrow ? (
+        <div style={{ padding: "3px 8px", flexShrink: 0 }}>
+          <Button
+            size="small"
+            type="text"
+            icon={<ArrowLeft size={13} />}
+            onClick={closePreview}
+          >
+            {diffFile
+              ? t("workspaceSessions.backToChanges", "变更列表")
+              : t("workspaceSessions.backToFiles", "文件树")}
+          </Button>
+        </div>
+      ) : (
+        <PreviewTabs
+          tabs={tabs}
+          active={active}
+          onSelect={select}
+          onClose={close}
+        />
+      )}
       <WorkspaceFileStage
         compact
         workspace={workspace}
@@ -159,7 +230,10 @@ export function SessionWorkspaceDrawer({
         onRetryDiff={diffFile ? () => onSelectGitFile(diffFile) : undefined}
         viewKind={diffFile ? "diff" : "file"}
         onViewKindChange={() => {}}
-        fullscreen={false}
+        fullscreen={fullscreen}
+        onToggleFullscreen={
+          narrow ? undefined : () => setFullscreen((value) => !value)
+        }
         onCloseFile={closePreview}
         onCopyPath={(path) => {
           void copyText(path);
@@ -186,7 +260,8 @@ export function SessionWorkspaceDrawer({
     >
       <div
         style={{
-          padding: "7px 12px",
+          padding: "10px 12px",
+          paddingTop: "calc(10px + var(--octop-caption-top, 0px))",
           borderBottom: "1px solid var(--fn-border-primary)",
           display: "flex",
           alignItems: "center",
@@ -207,24 +282,16 @@ export function SessionWorkspaceDrawer({
             overflow: "hidden",
           }}
         >
-          <FolderOpen size={14} style={{ flexShrink: 0, opacity: 0.75 }} />
-          <Typography.Text strong ellipsis style={{ fontSize: 13 }}>
-            {workspaceName || t("nav.workspaces", "工作区")}
-          </Typography.Text>
-          {resolvedBranch && (
-            <Tag
-              style={{
-                marginInlineEnd: 0,
-                fontSize: 11,
-                display: "inline-flex",
-                alignItems: "center",
-                gap: 3,
-              }}
-            >
-              <GitBranch size={10} />
-              <span>{resolvedBranch}</span>
-            </Tag>
-          )}
+          <div className={styles.identity}>
+            <Typography.Text strong ellipsis style={{ fontSize: 14 }}>
+              {workspaceName || t("nav.workspaces", "工作区")}
+            </Typography.Text>
+            {resolvedBranch && (
+              <span title={resolvedBranch}>
+                <GitBranch size={11} /> {resolvedBranch}
+              </span>
+            )}
+          </div>
         </div>
         <div style={{ display: "flex", alignItems: "center", gap: 2 }}>
           {registered && (
@@ -233,7 +300,10 @@ export function SessionWorkspaceDrawer({
                 size="small"
                 type="text"
                 icon={<RefreshCw size={13} />}
-                onClick={onRefresh}
+                onClick={() => {
+                  onRefresh();
+                  setRevision((v) => v + 1);
+                }}
                 aria-label={t("common.refresh", "刷新")}
               />
             </Tooltip>
@@ -291,10 +361,25 @@ export function SessionWorkspaceDrawer({
         <WorkspaceExplorerPane
           compact
           workspace={workspace}
-          preview={preview}
+          embedded={!narrow || tab === "memory"}
+          preview={narrow ? preview : null}
+          memories={memories}
+          memoriesLoading={loadingMemory}
+          onCreateFolder={
+            narrow
+              ? undefined
+              : async (parent, name) => {
+                  await workspacesApi.createFolder(workspaceId, parent, name);
+                  onRefresh();
+                }
+          }
           activeTab={tab}
           onTabChange={(value) => {
-            if (value !== "memory") onTabChange(value);
+            if (narrow) {
+              setActive(null);
+              setTabs([]);
+            }
+            onTabChange(value);
           }}
           filterQuery={searchQuery}
           onFilterQueryChange={onSearchChange}
@@ -303,19 +388,25 @@ export function SessionWorkspaceDrawer({
           dirCache={dirCache}
           expandedDirs={expandedDirs}
           loadingDirs={loadingDirs}
-          activeFilePath={activeFile?.path ?? null}
+          activeFilePath={selectedFile?.path ?? null}
           activeGitPath={
-            activeGitFile
-              ? `${activeGitFile.staged ? "s" : "w"}:${activeGitFile.path}`
-              : null
+            diffFile ? `${diffFile.staged ? "s" : "w"}:${diffFile.path}` : null
           }
           gitStatus={gitStatus}
           gitLoading={gitLoading}
           gitError={gitError}
           dirError={dirError}
           onToggleDir={onToggleDir}
-          onSelectFile={onSelectFile}
-          onSelectGitFile={onSelectGitFile}
+          onSelectFile={(entry) =>
+            select({ key: "file:" + entry.path, kind: "file", entry })
+          }
+          onSelectGitFile={(entry) =>
+            select({
+              key: (entry.staged ? "staged:" : "diff:") + entry.path,
+              kind: "diff",
+              entry,
+            })
+          }
           onRefresh={onRefresh}
         />
       )}
@@ -338,20 +429,17 @@ export function SessionWorkspaceDrawer({
   }
 
   return (
-    <aside
-      style={{
-        flex: "0 0 388px",
-        width: 388,
-        minWidth: 340,
-        maxWidth: 420,
-        height: "100%",
-        borderInlineStart: "1px solid var(--fn-border-primary)",
-        overflow: "hidden",
-        display: "flex",
-        flexDirection: "column",
-      }}
-    >
-      {panelContent}
+    <aside className={styles.dock} data-preview={Boolean(preview)}>
+      {preview && (
+        <section
+          data-testid="session-workspace-preview"
+          data-fullscreen={fullscreen}
+          className={styles.preview + " " + workspaceStyles.compactExplorer}
+        >
+          {preview}
+        </section>
+      )}
+      <div className={styles.explorer}>{panelContent}</div>
     </aside>
   );
 }

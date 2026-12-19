@@ -1,0 +1,44 @@
+.layer {
+  position: absolute;
+  inset: 0;
+  overflow: clip;
+  border-radius: inherit;
+  pointer-events: none;
+  user-select: none;
+}
+
+.trail,
+.dust {
+  position: absolute;
+  left: 0;
+  top: 0;
+  opacity: 0;
+  transform-origin: top left;
+}
+
+.trail {
+  width: 2px;
+  height: 16px;
+  border-radius: 2px;
+  background: var(--fn-gradient-brand);
+  box-shadow:
+    0 0 5px var(--fn-border-focus),
+    0 0 10px 2px var(--fn-color-brand-shadow);
+}
+
+.dust {
+  width: 3px;
+  height: 3px;
+  border-radius: 50%;
+  background: var(--fn-border-focus);
+  box-shadow:
+    5px 4px 0 -0.5px var(--fn-text-link),
+    2px -3px 0 -0.5px var(--fn-border-focus),
+    10px -1px 0 -0.5px var(--fn-text-brand);
+}
+
+@media (prefers-reduced-motion: reduce), (forced-colors: active) {
+  .layer {
+    display: none;
+  }
+}

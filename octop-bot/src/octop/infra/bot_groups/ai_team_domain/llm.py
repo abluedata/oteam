@@ -343,14 +343,8 @@ def call_llm_chat_detailed(
         if not content:
             logger.warning("ai_team LLM empty content from %s", url)
             return LLMCallResult(None, False, "error", f"模型 {model_name} 返回内容为空")
-        if not usage:
-            prompt_chars = sum(len(str(m.get("content") or "")) for m in messages)
-            usage = {
-                "prompt_tokens": max(1, prompt_chars // 3),
-                "completion_tokens": max(1, len(content) // 3),
-                "total_tokens": max(2, (prompt_chars + len(content)) // 3),
-            }
-        if record_usage is not None:
+        # Missing provider counts are unknown. Never bill a character estimate as usage.
+        if record_usage is not None and isinstance(usage, dict) and usage:
             _record_ai_team_usage(
                 db,
                 agent_id=str(record_usage.get("agent_id") or "ai-team"),

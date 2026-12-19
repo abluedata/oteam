@@ -27,7 +27,7 @@ import {
   type ToolCallChunk,
   type UsageChunk,
 } from "../../../utils/parseHarnessChunk";
-import { isChatStreamError } from "../../../utils/chatStreamError";
+import { chatStreamErrorInfo } from "../../../utils/chatStreamError";
 import { parseToolExecutionFeedback } from "../../../utils/toolMediaBlocks";
 import { buildUserMessageContent } from "../utils/chatAttachments";
 import { localDirectoryForTurn } from "../localExecution";
@@ -1614,6 +1614,7 @@ function handleHarnessChunk(
         chunk.message,
         chunk.error_code,
         chunk.error_details,
+        speaker,
       );
       break;
     case "hitl_required":
@@ -2640,20 +2641,12 @@ function finalizeStreamingMessages(
       )
     )
       return m;
-    // ModelRetryMiddleware may surface failures as assistant text instead of
-    // type=error — promote those to an error bubble so users get guidance + retry.
-    if (
-      m.role === "assistant" &&
-      !m.toolData &&
-      typeof m.content === "string" &&
-      isChatStreamError(m.content)
-    ) {
-      return {
-        ...m,
-        status: "error" as const,
-        errorInfo: { code: "stream_error", source: "model_retry" },
-      };
-    }
+    // Model retries and external CLIs can deliver failures as assistant text.
+    const errorInfo =
+      m.role === "assistant" && !m.toolData
+        ? chatStreamErrorInfo(m.content)
+        : null;
+    if (errorInfo) return { ...m, status: "error" as const, errorInfo };
     return { ...m, status: "done" as const };
   });
   if (state.runUsage && isRoomHostSpeaker(speaker, hostId)) {
@@ -2763,7 +2756,10 @@ function handleHitlRequired(
   request: Record<string, unknown>,
   speaker?: string,
 ): void {
-  const memberPause = Boolean(state.isTeamRoom) && Boolean(speaker?.trim());
+  const hostId = sessionHostAgentId(state);
+  const memberPause =
+    Boolean(speaker?.trim()) &&
+    (Boolean(state.isTeamRoom) || !isRoomHostSpeaker(speaker, hostId));
   if (memberPause) {
     finalizeStreamingMessages(state, speaker);
     clearSpeakerLive(state, speaker);
@@ -2845,6 +2841,7 @@ function appendErrorBubble(
   message: string,
   errorCode?: string,
   details?: Record<string, unknown>,
+  speaker?: string,
 ): void {
   state.messages = [
     ...state.messages,
@@ -2859,6 +2856,7 @@ function appendErrorBubble(
       },
       status: "error",
       timestamp: Date.now(),
+      ...(speaker ? { speakerAgentId: speaker } : {}),
     },
   ];
 }

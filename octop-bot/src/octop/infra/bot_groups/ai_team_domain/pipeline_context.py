@@ -60,7 +60,7 @@ def match_initial_task_context(
     approver_user_id: int,
 ) -> InitialTaskMatches:
     """Select active requirements, published experiences, public citations, and collaborators."""
-    from .workspace import list_team_requirements
+    from .requirement_projection import list_team_requirements
 
     words = extract_topic_keywords(topic_text)
     requirements = [

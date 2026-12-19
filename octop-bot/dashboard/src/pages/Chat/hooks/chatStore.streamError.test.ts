@@ -40,6 +40,33 @@ describe("finalizeStreamingMessages stream-error promotion", () => {
     });
   });
 
+  it("marks an external executor failure as an error and retains its details", () => {
+    const raw =
+      "⚠ failed to construct executor: unknown model key MODEL_PLACEHOLDER_M532: model not found";
+    ingestHarnessChunk(SESSION, {
+      type: "token",
+      node: "agent",
+      content: raw.slice(0, 40),
+    });
+    ingestHarnessChunk(SESSION, {
+      type: "token",
+      node: "agent",
+      content: raw.slice(40),
+    });
+    ingestHarnessChunk(SESSION, { type: "done" });
+    const state = getSnapshot(SESSION);
+    const assistant = state.messages.filter(
+      (message) => message.role === "assistant",
+    );
+    expect(assistant).toHaveLength(1);
+    expect(assistant[0]).toMatchObject({
+      content: raw,
+      status: "error",
+      errorInfo: { code: "stream_error", source: "external_agent" },
+    });
+    expect(state.isStreaming).toBe(false);
+  });
+
   it("renders an explicit authentication error and stops loading", () => {
     ingestHarnessChunk(SESSION, {
       type: "error",

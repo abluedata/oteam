@@ -1,6 +1,6 @@
 # Octop Bot
 
-[简体中文](README.md) · [English](README_EN.md)
+[简体中文](../README.md) · [English](README_EN.md)
 
 Octop Bot is a desktop app for Windows and Apple Silicon Macs for working with a team of AI assistants. Tell Chief, your octopus assistant, what you want to make. Chief can create Bots with different jobs and bring them into a group chat, or keep a one-to-one conversation with any member.
 

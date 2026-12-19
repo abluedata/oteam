@@ -22,12 +22,10 @@ import {
   Pencil,
   Undo2,
   Volume2,
-  Settings,
   GitFork,
   PanelRight,
 } from "lucide-react";
 import { useTranslation } from "react-i18next";
-import { useNavigate } from "react-router-dom";
 import cx from "classnames";
 import type { ChatAttachment, ChatMessage } from "../hooks/useChat";
 import UserMessageComposerTags, {
@@ -48,19 +46,12 @@ import { formatMessageTime } from "../../../utils/formatMessageTime";
 import { useServerTimezone } from "../../../hooks/useServerTimezone";
 import { useVoiceOutputContext } from "../../../context/VoiceOutputContext";
 import { prepareSpeechText } from "../../../utils/plainTextForSpeech";
-import {
-  chatStreamErrorAction,
-  formatChatStreamError,
-  isChatStreamError,
-} from "../../../utils/chatStreamError";
+import { isChatStreamError } from "../../../utils/chatStreamError";
 import { MessageFileCard } from "./MessageFileCard";
 import { useChatFilePreview } from "../ChatFilePreviewContext";
 import { decodeFileUriHref } from "../../../utils/workspaceIoPath";
 import AskQuestionCard from "./AskQuestionCard";
-import {
-  ConnectorAuthAction,
-  isConnectorAuthError,
-} from "./ConnectorAuthAction";
+import ChatStreamErrorBox from "./ChatStreamErrorBox";
 import HitlApprovalCard from "./HitlApprovalCard";
 import { managedRunnerId } from "../../Experts/components/ManagedAvatarMark";
 import { incomingShareProps } from "../../../components/SharedResourceBadge";
@@ -181,25 +172,6 @@ function formatTokenUsage(
   }
   if (typeof usage.decision_saved === "number" && usage.decision_saved > 0) {
     parts.push(`${usage.decision_saved} ${labels.decisionSaved}`);
-  }
-  return parts;
-}
-
-function formatErrorDebugTags(errorInfo: ChatMessage["errorInfo"]): string[] {
-  if (!errorInfo) return [];
-
-  const parts: string[] = [];
-  if (errorInfo.code) {
-    parts.push(`code: ${errorInfo.code}`);
-  }
-  if (errorInfo.source) {
-    parts.push(`source: ${errorInfo.source}`);
-  }
-  if (typeof errorInfo.status_code === "number") {
-    parts.push(`HTTP ${errorInfo.status_code}`);
-  }
-  if (errorInfo.retryable) {
-    parts.push("retryable");
   }
   return parts;
 }
@@ -588,7 +560,6 @@ function MessageBubble({
   isLatestAssistant = false,
 }: MessageBubbleProps) {
   const { t } = useTranslation();
-  const navigate = useNavigate();
   const serverTimezone = useServerTimezone();
   const quoteMessage = useContext(QuoteMessageContext);
   const embeddedChat = useEmbeddedChat();
@@ -716,11 +687,6 @@ function MessageBubble({
     elapsedText ? t("chatUsage.elapsed", { seconds: elapsedText }) : "",
     ...usageParts,
   ].filter(Boolean);
-  const errorDebugTags = useMemo(
-    () => formatErrorDebugTags(message.errorInfo),
-    [message.errorInfo],
-  );
-
   const { textContent } = useMemo(
     () => deriveMessageContent(message),
     [message],
@@ -787,12 +753,6 @@ function MessageBubble({
   const errorSource = isError
     ? message.errorInfo?.message?.trim() || textContent
     : textContent;
-  const errorBodyText = isError
-    ? formatChatStreamError(errorSource, t)
-    : textContent;
-  const errorAction = isError ? chatStreamErrorAction(errorSource) : null;
-  const connectorAuthError =
-    isError && isConnectorAuthError(message.errorInfo?.code, errorSource);
   const attachments = message.attachments || [];
   const imageAttachments = attachments.filter(
     (attachment) =>
@@ -959,10 +919,7 @@ function MessageBubble({
                   </div>
                 </div>
               ) : (
-                <div
-                  className={styles.userText}
-                  data-quote-body=""
-                >
+                <div className={styles.userText} data-quote-body="">
                   {imageAttachments.length > 0 && (
                     <ImageGallery images={imageAttachments} agentId={agentId} />
                   )}
@@ -1010,80 +967,17 @@ function MessageBubble({
         ) : (
           <>
             {isError ? (
-              <div className={styles.errorMessageBox}>
-                <div className={styles.errorMessageHeader}>
-                  <span className={styles.errorMessageIcon}>⚠</span>
-                  <span className={styles.errorMessageTitle}>
-                    {t("chat.errorOccurred", "出现错误")}
-                  </span>
-                </div>
-                {errorBodyText && (
-                  <div className={styles.errorMessageBody}>{errorBodyText}</div>
-                )}
-                {errorDebugTags.length > 0 && (
-                  <div className={styles.errorDebugRow}>
-                    {errorDebugTags.map((tag) => (
-                      <span key={tag} className={styles.errorDebugTag}>
-                        {tag}
-                      </span>
-                    ))}
-                  </div>
-                )}
-                {(errorAction || onRegenerate || connectorAuthError) && (
-                  <div className={styles.errorActionRow}>
-                    {connectorAuthError ? (
-                      <ConnectorAuthAction
-                        details={message.errorInfo?.details}
-                        onAuthorized={
-                          onRegenerate
-                            ? () => onRegenerate(message.id)
-                            : undefined
-                        }
-                      />
-                    ) : null}
-                    {errorAction?.fix === "disable_stream_usage" &&
-                    onDisableStreamUsage ? (
-                      <button
-                        className={styles.errorRetryBtn}
-                        onClick={() => {
-                          void onDisableStreamUsage().then((ok) => {
-                            if (ok) onRegenerate?.(message.id);
-                          });
-                        }}
-                        type="button"
-                      >
-                        <RotateCcw size={13} />
-                        {t(errorAction.labelKey)}
-                      </button>
-                    ) : errorAction ? (
-                      <button
-                        className={styles.errorConfigBtn}
-                        onClick={() => navigate(errorAction.path)}
-                        type="button"
-                      >
-                        <Settings size={13} />
-                        {t(errorAction.labelKey)}
-                      </button>
-                    ) : null}
-                    {onRegenerate && (
-                      <button
-                        className={styles.errorRetryBtn}
-                        onClick={() => onRegenerate(message.id)}
-                        type="button"
-                      >
-                        <RotateCcw size={13} />
-                        {t("chat.retry", "重试")}
-                      </button>
-                    )}
-                  </div>
-                )}
-              </div>
+              <ChatStreamErrorBox
+                source={errorSource}
+                errorInfo={message.errorInfo}
+                onRetry={
+                  onRegenerate ? () => onRegenerate(message.id) : undefined
+                }
+                onDisableStreamUsage={onDisableStreamUsage}
+              />
             ) : (
               <div
-                className={cx(
-                  styles.assistantText,
-                  groupCls,
-                )}
+                className={cx(styles.assistantText, groupCls)}
                 data-quote-body=""
               >
                 {imageAttachments.length > 0 && (
@@ -1276,7 +1170,9 @@ function MessageBubble({
                         title={
                           forkDisabled && forkDisabledHint
                             ? forkDisabledHint
-                            : `${t("chat.forkFromHere")}（原对话保留在历史记录中）`
+                            : `${t(
+                                "chat.forkFromHere",
+                              )}（原对话保留在历史记录中）`
                         }
                         type="button"
                         aria-label={t("chat.forkFromHere")}
@@ -1288,9 +1184,7 @@ function MessageBubble({
               )}
               {!isUser && inlineTeamActions}
               {usageLine.length > 0 && (
-                <div className={styles.msgUsage}>
-                  {usageLine.join(" / ")}
-                </div>
+                <div className={styles.msgUsage}>{usageLine.join(" / ")}</div>
               )}
             </div>
           );

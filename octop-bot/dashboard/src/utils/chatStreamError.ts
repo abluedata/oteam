@@ -12,6 +12,7 @@ const _STREAM_ERROR_KEYS = [
   "stream_errors.tool_call_repeat",
   "stream_errors.timeout_network",
   "stream_errors.provider_unavailable",
+  "stream_errors.external_model_unavailable",
   "stream_errors.invalid_request",
   "stream_errors.model_call_failed",
   "stream_errors.path_outside_root",
@@ -37,6 +38,9 @@ const NESTED_CALL_RE =
   /^(?:llm call failed:\s*)?(?:chat model '[^']*' failed for tier='[^']*':\s*)+/i;
 const EXCEPTION_WRAPPER_RE =
   /^[A-Za-z_][\w.]*(?:Error|Exception)\((['"])([\s\S]*)\1\)\s*$/;
+// Match only a complete CLI failure, never a quoted error or an explanation.
+const EXTERNAL_MODEL_UNAVAILABLE_RE =
+  /^(?:⚠\uFE0F?\s*)?failed to construct executor:\s*unknown model key [^\r\n]+:\s*model not found\.?\s*(?:\nError ID:\s*[\w-]+\s*)?$/i;
 
 const STREAM_ERROR_ACTIONS: Partial<Record<StreamErrorKey, StreamErrorAction>> =
   {
@@ -173,6 +177,10 @@ export function classifyChatStreamError(
   const lower = msg.toLowerCase();
   const compact = lower.replace(/[_\s]/g, "");
 
+  if (EXTERNAL_MODEL_UNAVAILABLE_RE.test(msg)) {
+    return "stream_errors.external_model_unavailable";
+  }
+
   if (
     lower.includes("outside root directory") ||
     lower.includes("path traversal not allowed")
@@ -304,11 +312,29 @@ function isModelRetryEnvelope(message: string | null | undefined): boolean {
   );
 }
 
-/** True only for ModelRetryMiddleware envelopes, not ordinary answers. */
+/** True only for failure envelopes or complete CLI errors, not ordinary answers. */
 export function isChatStreamError(message: string | null | undefined): boolean {
   if (!message) return false;
   if (message.includes(TOOL_CALL_REPEAT_MARK)) return true;
+  if (EXTERNAL_MODEL_UNAVAILABLE_RE.test(normalizeMessage(message)))
+    return true;
   return isModelRetryEnvelope(message);
+}
+
+/** Metadata for failures delivered as assistant text rather than error events. */
+export function chatStreamErrorInfo(message: string): {
+  code: string;
+  source: string;
+} | null {
+  if (!isChatStreamError(message)) return null;
+  return {
+    code: "stream_error",
+    source:
+      classifyChatStreamError(message) ===
+      "stream_errors.external_model_unavailable"
+        ? "external_agent"
+        : "model_retry",
+  };
 }
 
 /** Localized guidance for known failures; otherwise the original text. */

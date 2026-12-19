@@ -63,7 +63,21 @@ function Fixture({ onOpenExpert }: { onOpenExpert: (id: string) => void }) {
       onOpenExpert={onOpenExpert}
       sessionsFor={(id) => histories[id] ?? []}
       groups={[]}
-      bots={[]}
+      bots={[
+        {
+          agent_id: "personal-chief",
+          name: "小 O",
+          is_main: true,
+          is_private: true,
+        },
+        {
+          agent_id: "other",
+          name: "其他专家",
+          is_main: false,
+          is_private: true,
+          avatar: { shape: "gumdrop", color: "blue", source: "character" },
+        },
+      ]}
       pinnedGroupIds={[]}
       activeGroupId={null}
       query={query}
@@ -84,6 +98,22 @@ function Fixture({ onOpenExpert }: { onOpenExpert: (id: string) => void }) {
 }
 
 describe("ConversationDirectory fixed chats", () => {
+  it("matches assistant and expert avatars by id", () => {
+    render(<Fixture onOpenExpert={vi.fn()} />);
+    expect(
+      screen
+        .getByText("小 O")
+        .closest("button")
+        ?.querySelector('[data-bot-avatar="personal-chief"]'),
+    ).toHaveAttribute("data-chief", "true");
+    expect(
+      screen
+        .getByText("其他专家")
+        .closest("button")
+        ?.querySelector('[data-bot-avatar="other"]'),
+    ).toHaveAttribute("data-shape", "gumdrop");
+  });
+
   it("puts the personal assistant first and opens each recipient by its stable id", () => {
     const open = vi.fn();
     render(<Fixture onOpenExpert={open} />);

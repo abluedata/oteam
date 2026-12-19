@@ -863,17 +863,6 @@
   }
 }
 
-.inputWrapper:focus-within {
-  border-color: color-mix(
-    in srgb,
-    var(--fn-color-brand) 55%,
-    var(--fn-border-primary)
-  );
-  box-shadow:
-    0 0 0 3px var(--fn-color-brand-glow, rgba(99, 102, 241, 0.12)),
-    0 4px 20px -2px var(--fn-color-brand-glow, rgba(99, 102, 241, 0.12));
-}
-
 .textarea {
   min-height: 64px;
   font-size: 14px;
@@ -902,6 +891,11 @@
   border: 1px solid var(--fn-border-primary);
   background: var(--fn-bg-secondary);
   color: var(--fn-text-secondary);
+
+  @container chat-actions (max-width: 300px) {
+    width: 32px;
+    height: 32px;
+  }
 }
 
 .secondaryBtn:hover,

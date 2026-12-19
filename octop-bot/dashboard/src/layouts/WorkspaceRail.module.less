@@ -31,6 +31,8 @@
   transition: width 0.2s cubic-bezier(0.4, 0, 0.2, 1);
 
   &[data-mac-chrome="true"] {
+    // Keep the next panel clear of the traffic lights at every breakpoint.
+    min-width: var(--window-controls-inset-start, 0px);
     padding-top: calc(var(--window-controls-height, 28px) + 8px);
   }
 

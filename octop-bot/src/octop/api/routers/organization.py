@@ -107,7 +107,8 @@ async def create(body: NewGoal, user: Owner, runs: Runs) -> RemoteSnapshot:
 
 @router.get("/goals/{group_id}", summary="Inspect the workflow and accountable person")
 async def read(group_id: str, user: Owner, runs: Runs) -> Goal:
-    return await asyncio.to_thread(runs.org.goals.read, user.id, group_id)
+    with control_errors():
+        return await asyncio.to_thread(runs.org.goals.inspect, user.id, group_id)
 
 
 @router.post("/goals/{group_id}/revoke", summary="Stop a goal and withdraw its resource grants")

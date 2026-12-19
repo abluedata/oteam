@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import asyncio
+import json
+import time
 from types import SimpleNamespace
 from uuid import uuid4
 
@@ -14,20 +16,23 @@ from fastapi.testclient import TestClient
 from octop.api.deps import current_user
 from octop.api.routers.organization_messages import router
 from octop.config import OctopConfig
+from octop.infra.agents.bot_workspace import chief_key
 from octop.infra.bot_groups import ai_team_domain as team
 from octop.infra.db.migrate import run_migrations
 from octop.infra.db.pool import SqlitePool
 from octop.infra.db.services import build_shared_services
 from octop.infra.errors import OctopError
 from octop.infra.organization.goals import NewGoal
-from octop.infra.organization.message_links import MessageLinks
+from octop.infra.organization.message_links import result_excerpt
 from octop.infra.organization.routing import Intent
 from octop.infra.remote_access.adapter import ControlAdapter
+from octop.infra.remote_access.views import RemoteSnapshot
 from octop.infra.run_control import Command
 from octop.infra.users.identity import User
 from octop.infra.utils.paths import PathLayout
 
 URL = "/api/organization/message-links"
+PERSONAL = "/api/organization/personal-tasks"
 
 
 @pytest.fixture
@@ -104,9 +109,13 @@ def test_link_is_persisted_once_and_scoped_to_source(env, kind, agent_id):
         "decider_id": uid,
         "revoked": False,
         "run_id": snap.run_id,
+        "can_stop": True,
+        "personal_chat": False,
+        "can_guide": False,
+        "guidance": None,
         "pending": [],
         "strategy": "single",
-        "dispatched_agents": [],
+        "result_excerpt": None,
         "created_at": link["created_at"],
     }
     assert link["link_id"] > 0 and link["created_at"] > 0
@@ -114,7 +123,8 @@ def test_link_is_persisted_once_and_scoped_to_source(env, kind, agent_id):
         URL, json={**body, "agent_id": "replacement"}, headers={"x-test-user": "xiaozhang_demo"}
     )
     assert retry.status_code == 200, retry.text
-    assert retry.json() == link
+    # The same link has different permissions for another team member.
+    assert retry.json() == {**link, "can_stop": False}
     with db.connect() as conn:
         rows = conn.execute("SELECT id, created_by FROM organization_message_links").fetchall()
     assert [tuple(row) for row in rows] == [(link["link_id"], uid)]
@@ -128,25 +138,37 @@ def test_link_is_persisted_once_and_scoped_to_source(env, kind, agent_id):
     assert client.get(URL, params={**query, "source_id": "ordinary-chat"}).json() == {"items": []}
 
 
-def test_db_only_link_projects_explicit_agent(env):
+def test_link_never_guesses_execution_from_an_agents_other_conversation(env):
     client, runs, _, users = env
     uid = users["xiaoli"]
     aid = "ai-executor"
     services = client.app.state.octop_server.services
     services.agent_repo.create(agent_id=aid, name="Executor", user_id=uid)
+    services.thread_repo.insert(
+        thread_id="unrelated-chat",
+        agent_id=aid,
+        user_id=uid,
+        channel_type="dashboard",
+        session_key="elsewhere",
+    )
     snap = start_goal(runs, uid, "Review", agents=[aid])
-    links = MessageLinks(runs)
-    card = links.link(uid, snap.target_id, "chat_thread", "source-1", None)
-    assert card.strategy == "explicit"
-    (capsule,) = card.dispatched_agents
-    assert capsule.agent_id == aid and capsule.status == "stopped"
-    assert capsule.active_thread_id is None and capsule.live_preview == ""
-    assert links.list_for_source(uid, "chat_thread", "source-1").items == [card]
-    services.agent_repo.create(agent_id="linked-worker", name="Linked", user_id=uid)
-    linked = links.link(uid, snap.target_id, "bot_group", "room", "linked-worker")
-    assert [a.agent_id for a in linked.dispatched_agents] == ["linked-worker", aid]
-    duplicate = links.link(uid, snap.target_id, "chat_thread", "source-2", aid)
-    assert [a.agent_id for a in duplicate.dispatched_agents] == [aid]
+    query = {"source_kind": "chat_thread", "source_id": "source-1"}
+    response = client.post(URL, json={**query, "group_id": snap.target_id, "agent_id": aid})
+    assert response.status_code == 200
+    card = response.json()
+    assert card["strategy"] == "explicit" and card["run_id"] == snap.run_id
+    assert "unrelated-chat" not in response.text
+    assert "dispatched_agents" not in card
+    assert client.get(URL, params=query).json()["items"] == [card]
+
+
+def test_a_controlled_goal_cannot_be_dispatched_again_through_chat(env):
+    client, runs, _, users = env
+    snap = start_goal(runs, users["xiaoli"], "One run only")
+    path = f"{URL}/{snap.target_id}/dispatch"
+    assert client.post(path, json={}).status_code == 404
+    assert client.post(path, json={"agent_id": "worker"}).status_code == 404
+    assert not any(p.endswith("/dispatch") for p in client.app.openapi()["paths"])
 
 
 def test_list_orders_ties_and_filters_hidden_goals(env):
@@ -223,12 +245,14 @@ def test_pending_permissions_and_state_follow_current_run(env):
         seat_id="reviewer",
     )
     (waiting,) = client.get(URL, params=query, headers=decider_headers).json()["items"]
+    assert waiting["can_stop"] is False
     assert waiting["link_id"] == linked.json()["link_id"]
     assert waiting["status"] == "waiting" and waiting["decider_id"] == decider.user_id
     pending = {ticket["pending_id"]: ticket for ticket in waiting["pending"]}
     assert pending[expired.pending_id]["can_act"] is False
     assert pending[active.pending_id] == {**active.model_dump(), "can_act": True}
     (owner_view,) = client.get(URL, params=query).json()["items"]
+    assert owner_view["can_stop"] is True
     assert not any(ticket["can_act"] for ticket in owner_view["pending"])
 
     control.submit(
@@ -271,9 +295,10 @@ def test_pending_permissions_and_state_follow_current_run(env):
     revoked = asyncio.run(runs.org.revoke(owner.user_id, snap.target_id))
     (stopped,) = client.get(URL, params=query, headers=decider_headers).json()["items"]
     assert stopped["revoked"] is True
+    assert stopped["can_stop"] is False
     assert stopped["status"] == revoked.status == "stopped"
     assert stopped["generation"] == revoked.generation > waiting["generation"]
-    assert not any(ticket["can_act"] for ticket in stopped["pending"])
+    assert stopped["pending"] == []
 
 
 def test_validation_and_goal_without_run_leave_no_link(env):
@@ -288,3 +313,269 @@ def test_validation_and_goal_without_run_leave_no_link(env):
     assert client.post(URL, json=body).status_code == 403
     with db.connect() as conn:
         assert conn.execute("SELECT COUNT(*) FROM organization_message_links").fetchone()[0] == 0
+
+
+@pytest.fixture
+def personal_chat(env):
+    client, _, _, users = env
+    uid = users["xiaoli"]
+    services = client.app.state.octop_server.services
+    services.agent_repo.create(agent_id="my-chief", name="Personal assistant", user_id=uid)
+    services.settings_repo.set(chief_key(uid), "my-chief")
+    services.thread_repo.insert(
+        thread_id="chief-thread",
+        agent_id="my-chief",
+        user_id=uid,
+        channel_type="dashboard",
+        session_key="local",
+    )
+    return env
+
+
+def test_coordinate_personal_chat_queues_distinct_private_goals_and_returns_results(personal_chat):
+    client, runs, db, users = personal_chat
+    uid = users["xiaoli"]
+
+    async def fake_executor(goal, _node, _prompt, write, _cancel):
+        await asyncio.sleep(0.01)
+        text = f"Result: {goal.plan.intent.goal}"
+        write(text)
+        return text
+
+    runs.org.executor = fake_executor
+    endpoint = "/api/organization/chat-coordination"
+    first = {"source_id": "chief-thread", "instruction": "Summarize notes", "command_id": "one"}
+    second = {"source_id": "chief-thread", "instruction": "Draft a checklist", "command_id": "two"}
+    a = client.post(endpoint, json=first)
+    b = client.post(endpoint, json=second)
+    assert a.status_code == b.status_code == 200, (a.text, b.text)
+    assert a.json()["group_id"] != b.json()["group_id"]
+    retry = client.post(endpoint, json=first)
+    assert retry.status_code == 200, retry.text
+    assert retry.json()["group_id"] == a.json()["group_id"]
+    assert retry.json()["run_id"] == a.json()["run_id"]
+    assert retry.json()["link_id"] == a.json()["link_id"]
+    assert runs.org.goals.read(uid, a.json()["group_id"]).plan.visibility == "private"
+    assert runs.org.goals.read(uid, a.json()["group_id"]).plan.intent.source_ids == []
+
+    denied = client.post(endpoint, json=first, headers={"x-test-user": "xiaozhang_demo"})
+    assert client.post(endpoint, json={**first, "source_id": "missing"}).status_code == 403
+    assert denied.status_code == 403, denied.text
+    with db.connect() as conn:
+        assert conn.execute("SELECT count(*) FROM organization_goals").fetchone()[0] == 2
+
+    query = {"source_kind": "chat_thread", "source_id": "chief-thread"}
+    for _ in range(100):
+        cards = client.get(URL, params=query).json()["items"]
+        if len(cards) == 2 and all(card["result_excerpt"] for card in cards):
+            break
+        time.sleep(0.02)
+    else:
+        pytest.fail(f"No results returned to the origin chat: {cards}")
+    assert {card["result_excerpt"] for card in cards} == {
+        "Result: Summarize notes",
+        "Result: Draft a checklist",
+    }
+    assert {card["status"] for card in cards} == {"completed"}
+    assert all(card["personal_chat"] and not card["pending"] for card in cards)
+    assert all(card["agent_id"] == "my-chief" and not card["can_guide"] for card in cards)
+    assert len({card["workspace_id"] for card in cards}) == 1
+    assert client.get(PERSONAL).json()["items"] == cards[::-1]
+    assert client.get(PERSONAL, headers={"x-test-user": "xiaozhang_demo"}).json() == {"items": []}
+    assert not {card["group_id"] for card in cards}.intersection(
+        task["group_id"] for task in team.list_team_tasks(db, uid)["tasks"]
+    )
+    with db.connect() as conn:
+        assert not conn.execute("SELECT 1 FROM organization_decisions").fetchone()
+        assert not conn.execute(
+            "SELECT 1 FROM deliverable_versions WHERE group_id=?", (a.json()["group_id"],)
+        ).fetchone()
+    snap = runs.org.control.snapshot(runs.org.principal(uid), a.json()["run_id"])
+    view = RemoteSnapshot.model_validate(runs.view(uid, snap))
+    assert result_excerpt(db, view) == "Result: Summarize notes"
+    assert result_excerpt(db, view.model_copy(update={"generation": view.generation + 1})) is None
+    assert result_excerpt(db, view.model_copy(update={"requirements_version": 2})) is None
+    assert result_excerpt(db, view.model_copy(update={"status": "failed"})) is None
+    assert client.get(URL, params=query, headers={"x-test-user": "xiaozhang_demo"}).json() == {
+        "items": []
+    }
+
+
+def test_personal_task_stays_in_its_original_chat(personal_chat):
+    client, runs, db, users = personal_chat
+
+    async def draft(*args):
+        return "Private result"
+
+    runs.org.executor = draft
+    body = {"source_id": "chief-thread", "instruction": "Private", "command_id": "one"}
+    card = client.post("/api/organization/chat-coordination", json=body).json()
+    client.portal.call(runs.org.drain, runs.org.principal(users["xiaoli"]), card["run_id"])
+    for kind in ("bot_group", "chat_thread"):
+        query = {"source_kind": kind, "source_id": "another"}
+        response = client.post(URL, json={**query, "group_id": card["group_id"]})
+        assert response.status_code == 403
+        assert client.get(URL, params=query).json()["items"] == []
+    with db.transaction() as conn:
+        assert conn.execute("SELECT COUNT(*) FROM organization_message_links").fetchone()[0] == 1
+        # A pre-existing duplicate must not expose the original, even with an older timestamp.
+        conn.execute(
+            """INSERT INTO organization_message_links
+               (group_id, source_kind, source_id, created_by, created_at)
+               VALUES (?, 'chat_thread', 'another', ?, 0)""",
+            (card["group_id"], users["xiaoli"]),
+        )
+    original = {"source_kind": "chat_thread", "source_id": "chief-thread"}
+    assert client.get(URL, params={**original, "source_id": "another"}).json()["items"] == []
+    (done,) = client.get(URL, params=original).json()["items"]
+    assert done["result_excerpt"] == "Private result"
+    assert done["status"] == "completed" and done["pending"] == []
+    assert client.get(PERSONAL).json()["items"] == [done]
+
+    client.portal.call(runs.org.revoke, users["xiaoli"], card["group_id"])
+    (revoked,) = client.get(URL, params=original).json()["items"]
+    assert revoked["revoked"] and revoked["result_excerpt"] is None
+    assert revoked["pending"] == []
+
+
+def test_stop_one_handoff_leaves_the_other_running_and_ignores_late_output(personal_chat):
+    client, runs, _, users = personal_chat
+    org = runs.org
+    actor = org.principal(users["xiaoli"])
+    started = {name: asyncio.Event() for name in ("one", "two")}
+    release = asyncio.Event()
+
+    async def executor(goal, node, prompt, write, cancel):
+        name = goal.name
+        started[name].set()
+        await release.wait()
+        write(name)
+        return name
+
+    org.executor = executor
+    cards = {}
+    try:
+        for name in started:
+            body = {"source_id": "chief-thread", "instruction": name, "command_id": name}
+            card = client.post("/api/organization/chat-coordination", json=body).json()
+            cards[name] = card
+            client.portal.call(asyncio.wait_for, started[name].wait(), 5)
+        stop = cards["two"]
+        receipt = client.portal.call(
+            org.submit,
+            actor,
+            Command(
+                command_id="stop-two",
+                kind="stop",
+                target_type="team_task",
+                target_id=stop["group_id"],
+                run_id=stop["run_id"],
+                generation=stop["generation"],
+                requirements_version=stop["requirements_version"],
+            ),
+        )
+        assert receipt.status == "stopping"
+        query = {"source_kind": "chat_thread", "source_id": "chief-thread"}
+        one, two = client.get(URL, params=query).json()["items"]
+        assert one["status"] == "running" and one["can_stop"]
+        assert two["status"] == "stopping" and not two["can_stop"]
+    finally:
+        client.portal.call(release.set)
+        for card in cards.values():
+            client.portal.call(org.drain, actor, card["run_id"])
+    one, two = client.get(URL, params=query).json()["items"]
+    assert one["status"] == "completed" and one["result_excerpt"] == "one"
+    assert two["status"] == "stopped" and two["result_excerpt"] is None
+
+
+def test_same_named_private_project_keeps_its_own_delivery_review(personal_chat):
+    client, runs, db, users = personal_chat
+    uid = users["xiaoli"]
+    client.app.state.octop_server.services.settings_repo.set(
+        f"ai_team:preset_roles:user:{uid}",
+        json.dumps({"ai-executor": {"system_prompt": "Personal only"}}),
+    )
+
+    async def draft(*args):
+        return "Text"
+
+    runs.org.executor = draft
+    body = {"source_id": "chief-thread", "instruction": "Personal", "command_id": "personal"}
+    card = client.post("/api/organization/chat-coordination", json=body).json()
+    actor = runs.org.principal(uid)
+    client.portal.call(runs.org.drain, actor, card["run_id"])
+    goal = runs.org.goals.read(uid, card["group_id"])
+    assert goal.team_id is None and goal.project_id == "xiao-o"
+    with db.connect() as conn:
+        row = conn.execute(
+            "SELECT pipeline_roles_json, pipeline_stage FROM bot_groups WHERE group_id=?",
+            (goal.group_id,),
+        ).fetchone()
+    assert row["pipeline_stage"] == "completed"
+    assert json.loads(row["pipeline_roles_json"])[0]["system_prompt"] == "Personal only"
+    request = NewGoal(
+        command_id="chat:project",
+        project_id=goal.project_id,
+        intent=Intent(goal="Project", visibility="private"),
+    )
+    project = client.portal.call(runs.org.create, uid, request)
+    client.portal.call(runs.org.drain, actor, project.run_id)
+    link = client.post(
+        URL,
+        json={
+            "source_kind": "chat_thread",
+            "source_id": "chief-thread",
+            "group_id": project.target_id,
+        },
+    ).json()
+    assert not link["personal_chat"] and link["workspace_id"] != goal.workspace_id
+    assert link["status"] == "waiting" and link["pending"][0]["kind"] == "delivery"
+    assert [item["group_id"] for item in client.get(PERSONAL).json()["items"]] == [goal.group_id]
+    ids = {task["group_id"] for task in team.list_team_tasks(db, uid)["tasks"]}
+    assert project.target_id in ids and goal.group_id not in ids
+
+
+def test_guidance_during_drafting_replaces_stale_result_on_same_run(personal_chat):
+    client, runs, _, users = personal_chat
+    actor = runs.org.principal(users["xiaoli"])
+    started, release = asyncio.Event(), asyncio.Event()
+    prompts = []
+
+    async def draft(goal, node, prompt, write, cancel):
+        prompts.append(json.loads(prompt))
+        if len(prompts) == 1:
+            started.set()
+            await release.wait()
+            return "Discard me"
+        return "Today's tasks"
+
+    runs.org.executor = draft
+    body = {"source_id": "chief-thread", "instruction": "All tasks", "command_id": "one"}
+    card = client.post("/api/organization/chat-coordination", json=body).json()
+    try:
+        client.portal.call(asyncio.wait_for, started.wait(), 5)
+        (running,) = client.get(PERSONAL).json()["items"]
+        assert running["can_guide"] and running["status"] == "running"
+        cmd = Command(
+            command_id="guide-one",
+            kind="append",
+            text="Only today",
+            target_type="team_task",
+            target_id=card["group_id"],
+            run_id=card["run_id"],
+            generation=card["generation"],
+            requirements_version=card["requirements_version"],
+        )
+        client.portal.call(runs.org.submit, actor, cmd)
+        client.portal.call(runs.org.submit, actor, cmd)
+        (updated,) = client.get(PERSONAL).json()["items"]
+        assert updated["guidance"] == "Only today" and updated["result_excerpt"] is None
+    finally:
+        client.portal.call(release.set)
+        client.portal.call(runs.org.drain, actor, card["run_id"])
+    (done,) = client.get(PERSONAL).json()["items"]
+    assert done["status"] == "completed" and not done["can_guide"] and not done["pending"]
+    assert done["run_id"] == card["run_id"] and done["requirements_version"] == 2
+    assert done["result_excerpt"] == "Today's tasks"
+    assert [p["changes"] for p in prompts] == [[], ["Only today"]]
+    assert prompts[1]["previous"] == []

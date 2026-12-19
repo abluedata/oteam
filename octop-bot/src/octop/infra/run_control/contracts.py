@@ -119,7 +119,16 @@ class Rejection(Pending):
     command_id: Identifier
 
 
+class ExecutionBinding(BaseModel):
+    runner: Identifier
+    model: Identifier
+    session_id: str = Field(default="", max_length=256)
+    effort: str = Field(default="", max_length=64)
+    assignment: str = Field(default="", max_length=800)
+
+
 class Step(BaseModel):
+    execution: ExecutionBinding | None = Field(default=None, exclude_if=lambda v: v is None)
     step_id: Identifier
     node_id: Identifier
     status: Literal["claimed", "running", "completed", "failed", "cancelled", "unknown"]

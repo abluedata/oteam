@@ -1,6 +1,7 @@
 import { fireEvent, render, screen } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 import MessageSender, { ExpertMessageAvatar } from "./MessageSender";
+import { octopBotApi } from "../../../api/modules/octopBot/botWorkspace";
 import { ChatAgentProfileProvider } from "../ChatAgentProfileContext";
 
 vi.mock("react-i18next", () => ({
@@ -10,6 +11,49 @@ vi.mock("react-i18next", () => ({
 }));
 
 describe("MessageSender", () => {
+  it("uses the workspace appearance only for the matching chat expert", async () => {
+    const workspace = vi.spyOn(octopBotApi, "workspace").mockResolvedValue({
+      bots: [
+        {
+          agent_id: "doctor",
+          name: "临床助手",
+          is_main: false,
+          is_private: true,
+          avatar: { shape: "gumdrop", color: "blue", source: "character" },
+        },
+      ],
+    } as Awaited<ReturnType<typeof octopBotApi.workspace>>);
+    try {
+      render(
+        <ChatAgentProfileProvider
+          canOpen
+          onOpen={vi.fn()}
+          appearanceAgentId="doctor"
+        >
+          <ExpertMessageAvatar name="临床助手" profileAgentId="doctor" />
+          <ExpertMessageAvatar
+            name="其它助手"
+            profileAgentId="other"
+            iconName="sparkles"
+          />
+        </ChatAgentProfileProvider>,
+      );
+      await vi.waitFor(() => {
+        expect(
+          screen
+            .getByLabelText("临床助手")
+            .querySelector("[data-bot-avatar='doctor']"),
+        ).toBeInTheDocument();
+      });
+      expect(
+        screen.getByLabelText("其它助手").querySelector("[data-bot-avatar]"),
+      ).toBeNull();
+      expect(workspace).toHaveBeenCalledTimes(1);
+    } finally {
+      workspace.mockRestore();
+    }
+  });
+
   it("renders a plain avatar without a visible name", () => {
     render(<MessageSender name="Ada" avatar={<span>A</span>} />);
     expect(screen.queryByText("Ada")).not.toBeInTheDocument();

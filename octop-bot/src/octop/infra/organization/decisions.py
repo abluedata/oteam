@@ -9,6 +9,7 @@ from typing import Any
 from octop.infra.db.pool import DatabasePool
 from octop.infra.run_control import ControlError, Pending, Principal, RunControl, Snapshot
 
+from .adaptive import resolve_nodes
 from .execution import digest, draft, finished
 from .goals import Goal
 from .policy import RULE_NODE, resource_refs, rules_for
@@ -91,13 +92,20 @@ def hold_for_rules(
 
 def publish(conn: Any, goal: Goal, snapshot: Snapshot) -> None:
     body = draft(snapshot)
-    ticket = next((x for x in snapshot.confirmations if x.kind == "delivery"), None)
-    if not body or not ticket or digest(body) not in ticket.summary:
+    if not body.strip():
         raise ControlError("stale")
-    # Acceptance records the version. It never installs a countdown or authorizes a new operation.
     resource_refs(conn, goal)
     rules = rules_for(conn, goal, snapshot)
     rules.ensure_current()
+    if goal.plan.personal_chat:
+        # The checked text stays in the run. No human decision or approved version is fabricated.
+        required = {n.node_id for n in resolve_nodes(goal.plan, snapshot) if n.kind != "Goal"}
+        if not required <= finished(snapshot, current_generation=True).keys():
+            raise ControlError("stale")
+        return
+    ticket = next((x for x in snapshot.confirmations if x.kind == "delivery"), None)
+    if not ticket or digest(body) not in ticket.summary:
+        raise ControlError("stale")
     drafts = {step for key, step in finished(snapshot).items() if key != "review"}
     author = next(
         m.speaker_id
@@ -132,7 +140,9 @@ def project(conn: Any, snapshot: Snapshot, reason: str = "") -> None:
         "stopped": "paused",
         "stop_unconfirmed": "paused",
         "waiting": "awaiting_human",
-        "completed": "approved",
+        "completed": "approved"
+        if any(t.kind == "delivery" for t in snapshot.confirmations)
+        else "completed",
         "failed": "error",
     }.get(snapshot.status, "executing")
     conn.execute(

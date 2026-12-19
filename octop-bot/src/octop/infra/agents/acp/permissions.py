@@ -16,6 +16,7 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+from contextvars import ContextVar
 from typing import Any
 
 _INSTALLED = False
@@ -116,6 +117,35 @@ def install_acp_permission_queue() -> None:
     from octop_harness.acp.client import ACPHostedClient
     from octop_harness.acp.service import ACPService
 
+    from octop.infra.agents.acp import smart_approval
+
+    smart_turn = ContextVar("smart_turn", default=False)
+    open_session = ACPService._open_conversation
+    apply_mode = ACPService._apply_permission_mode
+
+    async def open_scoped(self: Any, **kwargs: Any) -> Any:
+        guarded = smart_turn.get() and kwargs["runner"] == "antigravity"
+        if guarded:
+            kwargs["runner_config"] = smart_approval.guarded_runner(kwargs["runner_config"])
+        session = await open_session(self, **kwargs)
+        session.client._octop_guarded = guarded
+        return session
+
+    async def apply_smart_mode(self: Any, conversation: Any, mode: str, **kwargs: Any) -> None:
+        client = conversation.client
+        client._octop_smart = False
+        await apply_mode(self, conversation, mode, **kwargs)
+        if smart_turn.get():
+            expected = "default" if conversation.runner == "antigravity" else "read-only"
+            if mode != "ask" or conversation.current_mode_id != expected:
+                raise RuntimeError("Cannot enforce smart approval mode")
+            if conversation.runner == "antigravity":
+                if not getattr(client, "_octop_guarded", False):
+                    raise RuntimeError("Missing smart approval profile")
+                client._octop_smart = True
+
+    ACPService._open_conversation = open_scoped  # type: ignore[method-assign]
+    ACPService._apply_permission_mode = apply_smart_mode  # type: ignore[method-assign]
     original = ACPHostedClient.request_permission
     original_run_turn = ACPService.run_turn
 
@@ -131,6 +161,17 @@ def install_acp_permission_queue() -> None:
             lock = asyncio.Lock()
             setattr(self, _LOCK_ATTR, lock)
         async with lock:
+            if getattr(self, "_octop_smart", False):
+                adapter = self._permission_adapter
+                if smart_approval.safe_read(tool_call, adapter.cwd) and not adapter.is_hard_blocked(
+                    tool_call
+                ):
+                    suspended = adapter.build_suspended_permission(
+                        runner=self.runner_name, tool_call=tool_call, options=options
+                    )
+                    for option in suspended.options:
+                        if option.get("kind") == "allow_once":
+                            return adapter.selected_response(option)
             return await original(self, options, session_id, tool_call, **kwargs)
 
     async def run_turn(
@@ -147,13 +188,22 @@ def install_acp_permission_queue() -> None:
                 await pending_cleanup
         if not restart:
             await _reset_busy_session(self, thread_id, runner)
-        return await original_run_turn(
-            self,
-            thread_id=thread_id,
-            runner=runner,
-            restart=restart,
-            **kwargs,
-        )
+        enabled = smart_approval.consume(thread_id)
+        if runner == "antigravity":
+            previous = await self.get_session(thread_id, runner)
+            if previous and getattr(previous.client, "_octop_guarded", False) != enabled:
+                await self.close_thread_session(thread_id=thread_id, runner=runner)
+        token = smart_turn.set(enabled)
+        try:
+            return await original_run_turn(
+                self,
+                thread_id=thread_id,
+                runner=runner,
+                restart=restart,
+                **kwargs,
+            )
+        finally:
+            smart_turn.reset(token)
 
     ACPHostedClient.request_permission = request_permission  # type: ignore[method-assign]
     ACPService.run_turn = run_turn  # type: ignore[method-assign]

@@ -550,6 +550,33 @@ describe("Octop Bot group timeline", () => {
     expect(box).toHaveFocus();
     await waitFor(() => expect(octopBotApi.send).toHaveBeenCalled());
   });
+  it("animates typing in Messages without intercepting mentions or Ctrl+Enter", async () => {
+    vi.mocked(octopBotApi.send).mockResolvedValue([]);
+    const { container } = room("typing");
+    await screen.findByText("Working draft");
+    const box = screen.getByRole("textbox");
+    const animate = vi.fn(() => ({ cancel: vi.fn() }));
+    for (const span of container.querySelectorAll("span"))
+      Object.assign(span, { animate });
+    act(() => box.focus());
+    fireEvent.input(box, {
+      target: { value: "@Writer hello" },
+      inputType: "insertText",
+    });
+    await waitFor(() => expect(animate).toHaveBeenCalled());
+    fireEvent.keyDown(box, { key: "Enter" });
+    expect(octopBotApi.send).not.toHaveBeenCalled();
+    fireEvent.keyDown(box, { key: "Enter", ctrlKey: true });
+    await waitFor(() =>
+      expect(octopBotApi.send).toHaveBeenCalledWith(
+        "typing",
+        "@Writer hello",
+        ["writer"],
+        expect.any(String),
+        [],
+      ),
+    );
+  });
   it("addresses members whose names contain spaces", async () => {
     vi.mocked(octopBotApi.send).mockResolvedValue([]);
     render(

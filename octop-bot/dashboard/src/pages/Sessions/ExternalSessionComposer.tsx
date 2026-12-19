@@ -8,15 +8,13 @@ import type {
   LocalSessionProvider,
   LocalSessionWorkspaceGroup,
 } from "../../api/modules/localSessions";
-import {
-  cleanModelName,
-  providerDisplayLabel,
-  ProviderIcon,
-} from "./SessionProviderBadge";
+import { cleanModelName, providerDisplayLabel } from "./SessionProviderBadge";
 import {
   SessionImagePicker,
   SessionImagePreviews,
 } from "./SessionImageAttachments";
+import { ComposerTypingEffect } from "../../components/ComposerTypingEffect";
+import { SessionAgentPicker } from "./SessionAgentPicker";
 import { SessionSpeedOptions } from "./SessionSpeedOptions";
 import styles from "./SessionsComposer.module.less";
 
@@ -33,6 +31,8 @@ interface Props {
   turnActive: boolean;
   canCreate: boolean;
   engines: LocalSessionEngineInfo[];
+  visibleEngines: LocalSessionEngineInfo[];
+  onRefreshAgents?: () => Promise<boolean>;
   workspaces: LocalSessionWorkspaceGroup[];
   activeProvider: LocalSessionProvider;
   activeProviderLabel?: string;
@@ -74,6 +74,8 @@ export function ExternalSessionComposer({
   turnActive,
   canCreate,
   engines,
+  visibleEngines,
+  onRefreshAgents,
   workspaces,
   activeProvider,
   activeProviderLabel,
@@ -103,19 +105,6 @@ export function ExternalSessionComposer({
     activeProvider,
     activeProviderLabel || activeEngineInfo?.label,
   );
-
-  const modelOptions = useMemo(() => {
-    const items: string[] = [];
-    for (const raw of activeEngineInfo?.models ?? []) {
-      const clean = cleanModelName(raw);
-      if (clean && !items.includes(clean)) items.push(clean);
-    }
-    const current = cleanModelName(selectedModel);
-    if (current && !items.includes(current)) {
-      items.unshift(current);
-    }
-    return items;
-  }, [activeEngineInfo?.models, selectedModel]);
 
   const effortOptions = useMemo(() => {
     const items = [...(activeEngineInfo?.efforts ?? [])];
@@ -202,6 +191,7 @@ export function ExternalSessionComposer({
             }}
           />
 
+          <ComposerTypingEffect />
           <div
             className={`${styles.composerToolbar} ${
               compact ? styles.composerToolbarCompact : ""
@@ -212,137 +202,17 @@ export function ExternalSessionComposer({
                 compact ? styles.composerControlsCompact : ""
               }`}
             >
-              {mode === "new" ? (
-                <>
-                  <Select
-                    size="small"
-                    variant="borderless"
-                    popupMatchSelectWidth={false}
-                    style={
-                      compact
-                        ? { minWidth: 88, maxWidth: 112, flexShrink: 0 }
-                        : { minWidth: 124 }
-                    }
-                    aria-label={t(
-                      "workspaceSessions.createEngineLabel",
-                      "智能体",
-                    )}
-                    value={selectedProvider}
-                    onChange={(val) =>
-                      onProviderChange(val as LocalSessionProvider)
-                    }
-                    options={engines.map((eng) => ({
-                      value: eng.provider,
-                      disabled: !eng.available || !eng.can_create,
-                      label: (
-                        <span
-                          style={{
-                            display: "inline-flex",
-                            alignItems: "center",
-                            gap: 5,
-                            fontSize: 12.5,
-                          }}
-                        >
-                          <ProviderIcon provider={eng.provider} size={13} />
-                          <span>
-                            {eng.available && eng.can_create
-                              ? eng.label
-                              : eng.available
-                              ? `${eng.label}（${t(
-                                  "workspaceSessions.engineCannotCreate",
-                                  "无法新建会话",
-                                )}）`
-                              : `${eng.label}（${t(
-                                  "workspaceSessions.engineUnavailable",
-                                  "当前不可用",
-                                )}）`}
-                          </span>
-                        </span>
-                      ),
-                    }))}
-                  />
-                  {modelOptions.length > 0 && (
-                    <Select
-                      size="small"
-                      variant="borderless"
-                      popupMatchSelectWidth={false}
-                      allowClear
-                      style={
-                        compact
-                          ? {
-                              minWidth: 56,
-                              maxWidth: 110,
-                              flex: "0 1 110px",
-                              overflow: "hidden",
-                            }
-                          : { minWidth: 126, maxWidth: 210 }
-                      }
-                      aria-label={t("workspaceSessions.modelLabel", "模型")}
-                      placeholder={t(
-                        "workspaceSessions.modelDefault",
-                        "默认模型",
-                      )}
-                      value={cleanSelectedModel || undefined}
-                      onChange={(val) => onModelChange(val ?? "")}
-                      options={modelOptions.map((m) => ({
-                        value: m,
-                        label: m,
-                      }))}
-                    />
-                  )}
-                </>
-              ) : (
-                <span
-                  data-testid="composer-provider-identity"
-                  className={styles.composerIdentity}
-                >
-                  <ProviderIcon provider={activeProvider} size={13} />
-                  <span style={{ fontWeight: 500, flexShrink: 0 }}>
-                    {resolvedProviderLabel}
-                  </span>
-                  {modelOptions.length > 0 ? (
-                    <Select
-                      size="small"
-                      variant="borderless"
-                      popupMatchSelectWidth={false}
-                      allowClear
-                      style={
-                        compact
-                          ? {
-                              minWidth: 56,
-                              maxWidth: 124,
-                              flex: "0 1 124px",
-                              overflow: "hidden",
-                            }
-                          : { minWidth: 122, maxWidth: 204 }
-                      }
-                      aria-label={t("workspaceSessions.modelLabel", "模型")}
-                      placeholder={t(
-                        "workspaceSessions.modelDefault",
-                        "默认模型",
-                      )}
-                      value={cleanSelectedModel || undefined}
-                      onChange={(val) => onModelChange(val ?? "")}
-                      options={modelOptions.map((m) => ({
-                        value: m,
-                        label: m,
-                      }))}
-                    />
-                  ) : cleanSelectedModel ? (
-                    <span
-                      style={{
-                        color: "var(--fn-text-tertiary)",
-                        overflow: "hidden",
-                        textOverflow: "ellipsis",
-                        whiteSpace: "nowrap",
-                      }}
-                    >
-                      · {cleanSelectedModel}
-                    </span>
-                  ) : null}
-                </span>
-              )}
-
+              <SessionAgentPicker
+                engines={engines}
+                visible={visibleEngines}
+                label={resolvedProviderLabel}
+                provider={activeProvider}
+                locked={mode === "session"}
+                model={cleanSelectedModel}
+                onProvider={onProviderChange}
+                onModel={onModelChange}
+                onRefresh={onRefreshAgents}
+              />
               {effortOptions.length > 0 && (
                 <Select
                   size="small"
@@ -351,7 +221,7 @@ export function ExternalSessionComposer({
                   allowClear
                   prefix={
                     <Gauge
-                      size={12}
+                      size={14}
                       style={
                         selectedEffort.toLowerCase() === "ultra"
                           ? { color: "#8b5cf6" }
@@ -369,6 +239,7 @@ export function ExternalSessionComposer({
                     const isUltra = text.toLowerCase() === "ultra";
                     return (
                       <span
+                        className={styles.pickerLabel}
                         style={
                           isUltra
                             ? {
@@ -389,15 +260,9 @@ export function ExternalSessionComposer({
                     const text = String(option.value ?? "");
                     const isUltra = text.toLowerCase() === "ultra";
                     return (
-                      <span
-                        style={{
-                          display: "inline-flex",
-                          alignItems: "center",
-                          gap: 8,
-                        }}
-                      >
+                      <span className={styles.pickerLabel}>
                         <Gauge
-                          size={13}
+                          size={14}
                           style={isUltra ? { color: "#8b5cf6" } : undefined}
                         />
                         <span

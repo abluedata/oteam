@@ -1,3 +1,4 @@
+import { EditorView } from "@codemirror/view";
 import fs from "node:fs";
 import path from "node:path";
 import { act, fireEvent, screen, waitFor } from "@testing-library/react";
@@ -269,6 +270,21 @@ describe("AiTeamWorkspace collaborative drafting preview & task file opening", (
   it("renders code files with CodeMirror 6, highlights #L2-L3 anchor lines, and opens search bar", async () => {
     const codeTask = buildTaskSummary({
       group_id: "g_code_preview",
+      code_source: {
+        source_id: "src",
+        name: "code",
+        source_type: "local_dir",
+        location: "repo",
+        location_display: "repo",
+        branch: "main",
+        subdirectory: "",
+        task_branch: "test",
+        access_mode: "",
+        sync_status: "",
+        sync_message: "",
+        head_commit: "",
+        file_count_preview: 1,
+      },
       name: "后端代码审查",
       pipeline_stage: "awaiting_human",
       current_version: 1,
@@ -347,6 +363,30 @@ describe("AiTeamWorkspace collaborative drafting preview & task file opening", (
       expect(cmHost.querySelectorAll(".cm-highlighted-line").length).toBe(2);
     });
 
+    const submit = vi.spyOn(aiTeamApi, "rejectDeliverable").mockResolvedValue({
+      group_id: "g_code_preview",
+      pipeline_stage: "planning",
+    });
+    const editor = EditorView.findFromDOM(
+      cmHost.querySelector(".cm-content")!,
+    )!;
+    act(() => {
+      editor.dispatch({
+        selection: {
+          anchor: editor.state.doc.line(1).from,
+          head: editor.state.doc.line(3).from,
+        },
+      });
+    });
+    fireEvent.click(await screen.findByRole("button", { name: /批注 L1-L2/ }));
+    const feedback = screen.getByLabelText("代码修改意见");
+    expect(feedback).toHaveValue("src/app.py#L1-L2 ");
+    const comment = "src/app.py#L1-L2 处理空姓名";
+    fireEvent.change(feedback, { target: { value: comment } });
+    fireEvent.click(screen.getByRole("button", { name: /提交并返工/ }));
+    await waitFor(() =>
+      expect(submit).toHaveBeenCalledWith("g_code_preview", 1, comment),
+    );
     // Switch code theme to One Dark and verify live reconfiguration
     fireEvent.change(screen.getByLabelText("选择代码主题"), {
       target: { value: "one-dark" },

@@ -7,6 +7,7 @@ import type { HitlSessionPolicy } from "../utils/hitlSessionPolicy";
 import styles from "../index.module.less";
 
 interface ManagedApprovalPickerProps {
+  smartAvailable?: boolean;
   policy: HitlSessionPolicy;
   onChange: (policy: HitlSessionPolicy) => void;
   disabled?: boolean;
@@ -15,6 +16,7 @@ interface ManagedApprovalPickerProps {
 
 /** Approval switch for a chat whose replies come from an external agent. */
 export default function ManagedApprovalPicker({
+  smartAvailable,
   policy,
   onChange,
   disabled = false,
@@ -23,7 +25,10 @@ export default function ManagedApprovalPicker({
   const { t } = useTranslation();
   const [open, setOpen] = useState(false);
   const yolo = policy.mode === "allow_all";
-  const triggerLabel = yolo
+  const smart = smartAvailable && policy.mode === "smart";
+  const triggerLabel = smart
+    ? t("chat.managedApproval.smart")
+    : yolo
     ? t("chat.managedApproval.yolo")
     : t("chat.managedApproval.ask");
 
@@ -41,11 +46,29 @@ export default function ManagedApprovalPicker({
       overlayClassName={styles.modelPopover}
       content={
         <div className={styles.modeMenu}>
+          {smartAvailable && (
+            <button
+              type="button"
+              className={cx(
+                styles.modeMenuItem,
+                smart && styles.modeMenuItemActive,
+              )}
+              onClick={() => choose({ mode: "smart" })}
+            >
+              <span className={styles.modeMenuTitle}>
+                <ShieldAlert size={16} />
+                {t("chat.managedApproval.smart")}
+              </span>
+              <span className={styles.modeMenuHint}>
+                {t("chat.managedApproval.smartHint")}
+              </span>
+            </button>
+          )}
           <button
             type="button"
             className={cx(
               styles.modeMenuItem,
-              !yolo && styles.modeMenuItemActive,
+              !yolo && !smart && styles.modeMenuItemActive,
             )}
             onClick={() => choose({ mode: "ask" })}
           >
