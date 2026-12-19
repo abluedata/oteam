@@ -10,8 +10,8 @@ Thank you for your interest in contributing! Octop is the control-plane applicat
 git clone https://github.com/TencentCloud/Octop.git octop
 cd octop
 make install          # backend dev dependencies
-make install-hooks    # once per clone: pre-commit runs make all + dashboard build
-make all              # format-all + backend lint + typecheck + test (ship bar)
+make install-hooks    # once per clone, for checks selected by staged paths
+uv run --no-sync python scripts/verify.py tests/unit/test_paths.py
 ```
 
 For frontend work (separate terminal):
@@ -28,7 +28,9 @@ make check-all        # full stack quality gate
 | Command | Description |
 |---------|-------------|
 | `make install` | Install Python dev dependencies |
-| `make install-hooks` | Point git at `.githooks` (pre-commit: `make all` + dashboard build) |
+| `make install-hooks` | Enable the staged checks in `.githooks/pre-commit` |
+| `make precommit` | Check staged paths without rewriting or re-staging files |
+| `make test-full` | Run the complete non-live backend and dashboard suites in sequence |
 | `make all` | `format-all` + backend lint + typecheck + test |
 | `make check-all` | Full stack quality gate |
 | `make dev` | Start frontend + backend dev servers |
@@ -60,7 +62,7 @@ hotfix/* ──PR──► main (+ tag) and ──PR──► develop
 1. Fork (if needed) and create a feature branch from **`develop`**
 2. Open the PR with base **`develop`** (not `main`, unless it is a release or hotfix)
 3. Add or update tests for behavior changes — CI runs on **Linux and Windows**; follow the cross-platform rules in [AGENTS.md](../AGENTS.md) §7 (prefer `tmp_path` / `pathlib`, `fake_bin_path` for mocked binaries, `posix_only` for Unix-only cases)
-4. Ensure `make install-hooks` is enabled locally; run `make all` (backend) or `make check-all` (full stack) before submitting — pre-commit enforces the same gate
+4. Follow [AGENTS.md §6](../AGENTS.md#6-run-commands) for module, impact or full verification. The hook selects checks by staged path and runs them against the working tree. Cover indirect use separately. PR CI runs both suites.
 5. Update `CHANGELOG.md` when user-facing behavior changes
 6. Open a PR with a clear description and test plan
 
@@ -92,7 +94,7 @@ Always attach screenshots, whether in the PR description or a comment.
 - ✅ Adequate coverage → core logic is well covered.
 - ✅ **All CI workflows must pass** → don't expect reviewers to fix failing CI for you.
 
-> ⚠️ Run `npm test` / `pytest` / `go test` locally before pushing to remote.
+> Verify the affected scope before pushing. Run both full suites before release.
 
 #### 3. 🔄 Collaborating with AI: confirm shared understanding
 
@@ -174,8 +176,8 @@ Branch from `main` → PR into `main` (tag if shipping a patch) → PR into `dev
 git clone https://github.com/TencentCloud/Octop.git octop
 cd octop
 make install
-make install-hooks    # 每个 clone 执行一次：提交前跑 make all + 前端 build
-make all              # format-all + 后端 lint / typecheck / test
+make install-hooks    # 每个克隆执行一次，提交前按暂存路径选择检查
+uv run --no-sync python scripts/verify.py tests/unit/test_paths.py
 ```
 
 前端开发（另开终端）：
@@ -206,7 +208,7 @@ make check-all        # 全栈质量门禁
 1. 从 **`develop`** 创建特性分支
 2. PR 的 base 选 **`develop`**（release / hotfix 除外）
 3. 补充测试（CI 同时跑 **Linux / Windows**，路径与假二进制遵循 [AGENTS.md](../AGENTS.md) §7）
-4. 本地执行过 `make install-hooks`；提交前 `make all` 或 `make check-all` 必须绿（hooks 会强制执行）
+4. 按 [AGENTS.md 第 6 节](../AGENTS.md#6-run-commands) 选择模块、影响范围或全量验证。提交钩子按暂存路径检查当前工作树，不改写文件或索引。间接调用另补场景测试。PR 由 CI 执行两端全量。
 5. 用户可见变更时更新 `CHANGELOG.md`
 6. 提交 Pull Request
 
@@ -240,7 +242,7 @@ make check-all        # 全栈质量门禁
 - ✅ 覆盖率达标 → 核心逻辑测试覆盖充分
 - ✅ **所有 CI Workflow 必须通过** → 不要期望 reviewer 去帮你 fix 失败的 CI
 
-> ⚠️ 提交前先在本地运行 `npm test` / `pytest` / `go test` 等，确认无误后再推送到远程。
+> 推送前验证受影响范围。发布前用 `make test-full` 或 `uv run --no-sync python scripts/verify.py --full` 执行两端全量测试。
 
 #### 3. 🔄 与 AI 协作：确认理解一致
 
