@@ -36,9 +36,20 @@ FRONTEND = {
 
 
 def staged_paths() -> set[str]:
+    # Linked-worktree hooks set GIT_DIR, so Git can treat cwd as the worktree root.
     output = subprocess.check_output(
-        ["git", "diff", "--cached", "--relative", "--name-only", "--no-renames", "-z", "--", "."],
-        cwd=ROOT,
+        [
+            "git",
+            "diff",
+            "--cached",
+            f"--relative={ROOT.name}/",
+            "--name-only",
+            "--no-renames",
+            "-z",
+            "--",
+            ROOT.name,
+        ],
+        cwd=ROOT.parent,
     )
     return {os.fsdecode(name) for name in output.split(b"\0") if name}
 

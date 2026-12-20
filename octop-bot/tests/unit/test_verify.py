@@ -25,6 +25,9 @@ def test_staged_paths_ignore_unstaged_and_sibling_changes(
     subprocess.run(["git", "add", "."], cwd=tmp_path, check=True)
     (app / "conftest.py").touch()
     assert verify.staged_paths() == {"带 空格.py"}
+    # Git exports GIT_DIR without GIT_WORK_TREE for linked worktree hooks.
+    monkeypatch.setenv("GIT_DIR", str(tmp_path / ".git"))
+    assert verify.staged_paths() == {"带 空格.py"}
 
 
 def test_hook_index_and_identity_do_not_leak_into_test_repositories(
