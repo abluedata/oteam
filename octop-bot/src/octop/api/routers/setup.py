@@ -327,6 +327,9 @@ async def status(server: Any = Depends(get_server)) -> dict[str, Any]:
     )
     return {
         "setup_required": setup_required,
+        "wizard_in_progress": bool(
+            um is not None and um.count() == 1 and not _setup_already_finished(server)
+        ),
         "local_account": local_account,
         "wizard_password_required": password_required,
         "wizard_password_exists": (

@@ -53,6 +53,7 @@ _STABLE_ONLY_KEY = "update.stable_only"
 _CACHE_INTERNAL = frozenset({"latest_any", "latest_stable", "notes"})
 
 _SHELL_UPDATE_FORBIDDEN = "updates are managed by the desktop shell"
+_bg_update_task: asyncio.Task[dict[str, Any]] | None = None
 
 
 class UpdateSettingsBody(BaseModel):
@@ -153,12 +154,23 @@ async def update_status(
     server: Any = Depends(get_server),
 ) -> dict[str, Any]:
     """Return the last result, checking Oteam Releases when the cache expires."""
+    global _bg_update_task
     if desktop_shell_enabled():
         return _desktop_shell_status()
     stable_only = _read_stable_only(server)
     cached = get_cached_status()
     if cached is not None:
         return await asyncio.to_thread(_auto_status, cached, stable_only=stable_only)
+    if not os.environ.get("PYTEST_CURRENT_TEST"):
+        if _bg_update_task is None or _bg_update_task.done():
+            _bg_update_task = asyncio.create_task(
+                asyncio.to_thread(
+                    _build_status,
+                    stable_only=stable_only,
+                    include_prerelease=not stable_only,
+                )
+            )
+        return _auto_status({"current_version": get_local_version()}, stable_only=stable_only)
     return await asyncio.to_thread(
         _build_status,
         stable_only=stable_only,

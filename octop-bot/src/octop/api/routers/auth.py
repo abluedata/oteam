@@ -212,6 +212,35 @@ async def login(
     mfa = MfaService(server.services)
     if mfa.has_verified_factor(user.id):
         return mfa.issue_mfa_challenge(user, amr=amr)
+    if user.is_admin and server.user_manager.count() == 1 and server.app_runtime is not None:
+        from octop.infra.setup.completion import (  # noqa: PLC0415
+            mark_setup_wizard_completed,
+            setup_wizard_completed,
+        )
+
+        if not setup_wizard_completed(server.services.settings_repo):
+            try:
+                from octop.infra.utils.desktop_shell import bot_desktop_enabled  # noqa: PLC0415
+
+                if bot_desktop_enabled():
+                    from octop.infra.agents.bot_workspace import ensure_chief  # noqa: PLC0415
+
+                    await ensure_chief(server.services, server.app_runtime.agent_registry, user.id)
+                else:
+                    from octop.infra.agents.experts.default_agent import (  # noqa: PLC0415
+                        SETUP_DEFAULT_AGENT_ID,
+                        bootstrap_first_expert,
+                    )
+
+                    await bootstrap_first_expert(
+                        server,
+                        user_id=user.id,
+                        locale=user.locale,
+                        agent_id=SETUP_DEFAULT_AGENT_ID,
+                    )
+                mark_setup_wizard_completed(server.services.settings_repo, server.wizard_tokens)
+            except Exception:
+                pass
     token, ttl = mfa.mint_access_token(user)
     return {
         "access_token": token,
@@ -233,6 +262,18 @@ async def me(
     user: Any = Depends(current_user), server: Any = Depends(get_server)
 ) -> dict[str, Any]:
     """Return the authenticated user's id, username, role, display name, and locale."""
+    import os  # noqa: PLC0415
+
+    if (
+        user.is_admin
+        and not os.environ.get("PYTEST_CURRENT_TEST")
+        and os.environ.get("OCTOP_DISABLE_EXTERNAL_ACP_PROBE") != "1"
+    ):
+        from octop.infra.workspaces.local_sessions_acp import (  # noqa: PLC0415
+            list_antigravity_sessions,
+        )
+
+        await list_antigravity_sessions(wait=False)
     return me_payload(user, server)
 
 

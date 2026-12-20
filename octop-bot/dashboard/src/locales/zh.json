@@ -7570,6 +7570,10 @@
   },
   "wizard": {
     "title": "初始化设置",
+    "localAgentsFoundTitle": "检测到本机已安装的智能体，无需填写密钥即可直接使用",
+    "useLocalAgentBtn": "使用 {{name}} 并继续",
+    "localAgentActivated": "已启用本机智能体 {{name}}",
+    "localAgentActivateFailed": "启用失败，请稍后在模型页重试",
     "back": "上一步",
     "sessionExpired": "向导会话已过期，请重新验证启动密码。",
     "stepDatabase": "选择数据库",

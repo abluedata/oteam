@@ -7570,6 +7570,10 @@
   },
   "wizard": {
     "title": "Initial setup",
+    "localAgentsFoundTitle": "Ready-to-use local coding agents detected — activate without an API key",
+    "useLocalAgentBtn": "Use {{name}} & continue",
+    "localAgentActivated": "Activated local agent {{name}}",
+    "localAgentActivateFailed": "Failed to activate local agent. You can configure it later under Models.",
     "back": "Back",
     "sessionExpired": "Wizard session expired. Please verify the bootstrap password again.",
     "stepDatabase": "Choose database",

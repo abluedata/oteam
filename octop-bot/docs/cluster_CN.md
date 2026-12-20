@@ -227,7 +227,7 @@ curl -fsS http://127.0.0.1:8089/api/health
 Chart 不保存口令，也不会根据 values 生成 Secret。线上包的默认值用下面这条命令查看：
 
 ```bash
-helm show values oci://ghcr.io/tencentcloud/octop/charts/octop --version 1.0.3-b7
+helm show values oci://ghcr.io/tencentcloud/octop/charts/octop --version 1.0.0
 ```
 
 仓库里的 `deploy/helm/octop/values.example.yaml` 是带注释的同一批参数，`secrets.example.yaml` 是口令样例。复制后改域名，占位符换成真实口令。填好的口令文件不要提交进仓库。
@@ -265,7 +265,7 @@ kubectl -n octop create secret tls octop-tls \
   --cert=fullchain.pem --key=privkey.pem
 
 helm upgrade --install octop oci://ghcr.io/tencentcloud/octop/charts/octop \
-  --version 1.0.3-b7 \
+  --version 1.0.0 \
   -n octop \
   --set ingress.host=octop.example.com
 ```
@@ -278,7 +278,7 @@ helm upgrade --install octop oci://ghcr.io/tencentcloud/octop/charts/octop \
 
 ```bash
 helm upgrade octop oci://ghcr.io/tencentcloud/octop/charts/octop \
-  --version 1.0.3-b7 \
+  --version 1.0.0 \
   -n octop \
   --reuse-values \
   --set ingress.host=octop.example.com
@@ -307,7 +307,7 @@ curl -fsS http://127.0.0.1:8088/api/health
 
 ```bash
 helm upgrade --install octop oci://ghcr.io/tencentcloud/octop/charts/octop \
-  --version 1.0.3-b7 \
+  --version 1.0.0 \
   -n octop \
   --set postgresql.enabled=false \
   --set database.host=pg.example.com \
@@ -318,7 +318,7 @@ helm upgrade --install octop oci://ghcr.io/tencentcloud/octop/charts/octop \
 
 ```bash
 helm upgrade octop oci://ghcr.io/tencentcloud/octop/charts/octop \
-  --version 1.0.3-b7 \
+  --version 1.0.0 \
   -n octop \
   --reuse-values \
   --set replicaCount=3

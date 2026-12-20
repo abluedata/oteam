@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import ast
 import importlib.util
+import json
+import re
 import tomllib
 from collections import defaultdict
 from pathlib import Path
@@ -507,4 +509,87 @@ def test_all_api_router_modules_are_mounted() -> None:
     report = audit_mod.run_audit()
     assert report["unmounted_routers"] == [], (
         f"Unmounted FastAPI router modules detected: {report['unmounted_routers']}"
+    )
+
+
+def _pep440_to_semver(version: str) -> str:
+    """Convert PEP 440 pre-release tags (e.g. ``1.0.3b7``) to SemVer (``1.0.3-beta.7``)."""
+    stage_map = {"a": "alpha", "b": "beta", "rc": "rc"}
+    match = re.fullmatch(r"(\d+\.\d+\.\d+)(a|b|rc)(\d+)", version)
+    if match:
+        return f"{match.group(1)}-{stage_map[match.group(2)]}.{match.group(3)}"
+    if re.fullmatch(r"\d+\.\d+\.\d+", version):
+        return version
+    raise AssertionError(f"Unsupported product version format in pyproject.toml: {version!r}")
+
+
+def test_product_versions_stay_in_sync() -> None:
+    """Keep Python, JS/Electron, Android, Helm appVersion, and FastAPI version aligned."""
+    import octop
+
+    py_version: str = tomllib.loads(PYPROJECT.read_text(encoding="utf-8"))["project"]["version"]
+    semver = _pep440_to_semver(py_version)
+    mismatches: list[str] = []
+
+    if octop.__version__ != py_version:
+        mismatches.append(f"src/octop/__init__.py: {octop.__version__!r} != {py_version!r}")
+
+    for rel_path in (
+        "dashboard/package.json",
+        "desktop/src/package.json",
+        "android/package.json",
+    ):
+        data = json.loads((REPO_ROOT / rel_path).read_text(encoding="utf-8"))
+        got = data.get("version")
+        if got != semver:
+            mismatches.append(f"{rel_path}: {got!r} != {semver!r}")
+
+    for rel_path in ("dashboard/package-lock.json", "android/package-lock.json"):
+        data = json.loads((REPO_ROOT / rel_path).read_text(encoding="utf-8"))
+        root_ver = data.get("version")
+        pkg_ver = data.get("packages", {}).get("", {}).get("version")
+        if root_ver != semver or pkg_ver != semver:
+            mismatches.append(
+                f"{rel_path}: root={root_ver!r}, packages['']={pkg_ver!r} (expected {semver!r})"
+            )
+
+    gradle_path = REPO_ROOT / "android" / "android" / "app" / "build.gradle"
+    gradle_match = re.search(
+        r'^\s*versionName\s+"([^"]+)"', gradle_path.read_text(encoding="utf-8"), re.M
+    )
+    gradle_ver = gradle_match.group(1) if gradle_match else None
+    if gradle_ver != semver:
+        mismatches.append(
+            f"android/android/app/build.gradle versionName: {gradle_ver!r} != {semver!r}"
+        )
+
+    chart_path = REPO_ROOT / "deploy" / "helm" / "octop" / "Chart.yaml"
+    chart_match = re.search(
+        r'^appVersion:\s*"([^"]+)"', chart_path.read_text(encoding="utf-8"), re.M
+    )
+    chart_ver = chart_match.group(1) if chart_match else None
+    if chart_ver != py_version:
+        mismatches.append(
+            f"deploy/helm/octop/Chart.yaml appVersion: {chart_ver!r} != {py_version!r}"
+        )
+
+    app_py = (REPO_ROOT / "src" / "octop" / "api" / "app.py").read_text(encoding="utf-8")
+    tree = ast.parse(app_py)
+    fastapi_versions = [
+        kw.value
+        for node in ast.walk(tree)
+        if isinstance(node, ast.Call)
+        and isinstance(node.func, ast.Name)
+        and node.func.id == "FastAPI"
+        for kw in node.keywords
+        if kw.arg == "version"
+    ]
+    if not fastapi_versions or not all(
+        isinstance(expr, ast.Name) and expr.id == "__version__" for expr in fastapi_versions
+    ):
+        mismatches.append("src/octop/api/app.py: FastAPI(version=...) must reference __version__")
+
+    assert not mismatches, (
+        "Product versions are out of sync with pyproject.toml "
+        f"({py_version} / SemVer {semver}):\n- " + "\n- ".join(mismatches)
     )
