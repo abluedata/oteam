@@ -9,6 +9,7 @@ export interface LinkedTaskPending extends Pending {
 
 export type PersonalRunner = "antigravity" | "codex";
 export interface PersonalExecution {
+  workspace_id?: string;
   mode: "auto" | "direct" | PersonalRunner;
   allowed_runners: PersonalRunner[];
   collaboration: "auto" | "single" | "team";
@@ -17,6 +18,8 @@ export interface PersonalExecution {
 export interface PersonalStep {
   node: string;
   agent: string;
+  expert_name?: string;
+  role?: "executor" | "checker";
   status: string;
   runner: "" | "direct" | PersonalRunner;
   model: string;
@@ -28,8 +31,17 @@ export interface PersonalStep {
   error?: string;
 }
 
+export function hasExpertThread(
+  step: PersonalStep,
+): step is PersonalStep & { expert_name: string; session_id: string } {
+  // Only named expert steps carry an Oteam thread. Never navigate to a raw ACP session.
+  return Boolean(step.expert_name && step.session_id?.startsWith("thr_"));
+}
+
 export interface LinkedTaskMessage {
   execution_steps?: PersonalStep[];
+  workspace_name?: string;
+  workspace_conflicts?: string[];
   external_runners?: PersonalRunner[];
   link_id: number;
   group_id: string;

@@ -6,6 +6,7 @@ import asyncio
 import inspect
 import logging
 import time
+from collections import deque
 from collections.abc import AsyncIterator, Mapping
 from dataclasses import dataclass
 from types import SimpleNamespace
@@ -63,6 +64,7 @@ from octop.infra.gateway.process.agent_resolve import (
 from octop.infra.gateway.process.harness_request import (
     build_content_from_message,
     build_harness_request,
+    stamp_dashboard_tools,
 )
 from octop.infra.gateway.process.message_keys import (
     INBOUND_ATTACHMENTS_KEY,
@@ -379,13 +381,9 @@ class GlobalProcessor:
         request: dict[str, Any],
         meta: dict[str, Any],
         phase: Literal["system", "context"] = "context",
-        trajectory_enabled: bool | None = None,
+        captures_model_system: bool = False,
     ) -> None:
         """Emit SYSTEM / CONTEXT from harness injection sources of truth."""
-        if trajectory_enabled is False:
-            return
-        if trajectory_enabled is None and not self._agent_trajectory_enabled(agent_id):
-            return
         service = self._trajectory_service
         if service is None:
             return
@@ -403,7 +401,6 @@ class GlobalProcessor:
             skills_filter_present = False
             mcp_names: list[str] | None = None
             workspace_files: list[tuple[str, str]] = []
-            captures_model_system = False
             if phase == "context":
                 skills_filter_present = "skills" in request or "skills" in meta
                 turn_skills: list[str] | None = None
@@ -411,7 +408,11 @@ class GlobalProcessor:
                     turn_skills = [str(x) for x in request["skills"]]
                 elif "skills" in meta and isinstance(meta.get("skills"), list):
                     turn_skills = [str(x) for x in meta["skills"]]
-                enabled = await self._trajectory_enabled_skill_names(agent_id)
+                enabled = (
+                    []
+                    if turn_skills == []
+                    else await self._trajectory_enabled_skill_names(agent_id)
+                )
                 if enabled is not None:
                     skills = filter_turn_skill_names(
                         enabled,
@@ -419,7 +420,6 @@ class GlobalProcessor:
                         skills_filter_present=skills_filter_present,
                     )
                 mcp_names = _mcp_server_names(request.get("mcp_servers"))
-                captures_model_system = self._captures_model_system_prompt(agent_id)
                 if not captures_model_system:
                     workspace_files = [
                         (name, "") for name in await self._trajectory_workspace_files(agent_id)
@@ -439,7 +439,6 @@ class GlobalProcessor:
                     enabled=True,
                 )
             if phase == "context" and captures_model_system:
-                self._clear_captured_system_prompt(agent_id, thread_id)
                 self._pending_system_prompt.add(thread_id)
         except Exception:
             logger.exception(
@@ -478,21 +477,7 @@ class GlobalProcessor:
                 exc_info=True,
             )
             return None
-        rows: list[dict[str, str]] = []
-        seen: set[str] = set()
-        for row in summaries:
-            if not isinstance(row, dict) or not row.get("enabled", True):
-                continue
-            name = str(row.get("name") or row.get("slug") or "").strip()
-            slug = str(row.get("slug") or "").strip()
-            if not name or name in seen:
-                continue
-            seen.add(name)
-            item = {"name": name}
-            if slug:
-                item["slug"] = slug
-            rows.append(item)
-        return rows
+        return [row for row in summaries if isinstance(row, dict) and row.get("enabled", True)]
 
     def _captures_model_system_prompt(self, agent_id: str) -> bool:
         """True when this harness build records the system message it sent."""
@@ -1474,15 +1459,6 @@ class GlobalProcessor:
             chunk={"type": "user", "content": msg.text or "", "source": channel_type},
             enabled=traj_on,
         )
-        await self._observe_turn_start_context(
-            agent_id=agent_id,
-            thread_id=thread_id,
-            request=request,
-            meta=meta,
-            phase="context",
-            trajectory_enabled=traj_on,
-        )
-
         stream_ok = False
         failure_saved = False
         harness_workspace = harness_workspace_for_agent(self._agent_manager, agent_id)
@@ -1495,6 +1471,33 @@ class GlobalProcessor:
         emitted_attachment_keys: set[str] = set()
         emitted_tool_error_ids: set[str] = set()
 
+        # Let the model start during the skill scan. Only trajectory writes wait
+        # for context, preserving user → context → assistant/tool order.
+        context_task = None
+        early_chunks: deque[dict[str, Any]] = deque()
+        if traj_on and self._trajectory_service is not None:
+            captures = self._captures_model_system_prompt(agent_id)
+            if captures:
+                self._clear_captured_system_prompt(agent_id, thread_id)
+            context_task = asyncio.create_task(
+                self._observe_turn_start_context(
+                    agent_id=agent_id,
+                    thread_id=thread_id,
+                    request=request,
+                    meta=meta,
+                    captures_model_system=captures,
+                )
+            )
+
+        async def flush_early_chunks() -> None:
+            while early_chunks:
+                await self._aobserve_trajectory(
+                    agent_id=agent_id,
+                    thread_id=thread_id,
+                    chunk=early_chunks.popleft(),
+                    enabled=True,
+                )
+
         try:
             async for chunk in iter_with_session_auto_approve(
                 self._agent_manager.stream(agent_id, request),
@@ -1506,12 +1509,10 @@ class GlobalProcessor:
             ):
                 usage_tracker.observe(chunk)
                 history_tracker.observe(chunk)
-                await self._aobserve_trajectory(
-                    agent_id=agent_id,
-                    thread_id=thread_id,
-                    chunk=chunk,
-                    enabled=traj_on,
-                )
+                if context_task is not None:
+                    early_chunks.append(dict(chunk))
+                    if context_task.done():
+                        await flush_early_chunks()
                 if chunk.get("type") == "hitl_required":
                     request_payload = chunk.get("request")
                     if isinstance(request_payload, dict):
@@ -1590,6 +1591,9 @@ class GlobalProcessor:
             failure_saved = True
             yield _maybe_stamp_team_host(payload, agent_id, team_host)
         finally:
+            if context_task is not None:
+                await context_task
+                await flush_early_chunks()
             await self._afinish_trajectory(
                 thread_id=thread_id, usage=usage_tracker.usage, enabled=traj_on
             )
@@ -1757,8 +1761,7 @@ class GlobalProcessor:
             message_kwargs[INBOUND_ATTACHMENTS_KEY] = attachments
 
         explicit_mcp = meta.get("mcp_servers")
-        # Dashboard always sends mcp_servers (possibly []); trust that list so
-        # users can opt out of default_open for a turn. Missing key → IM-style defaults.
+        # [] opts out of default_open, a missing key uses IM defaults.
         if isinstance(explicit_mcp, list):
             apply_defaults = False
         else:
@@ -1773,8 +1776,7 @@ class GlobalProcessor:
         mcp_servers = resolved_mcp.harness if resolved_mcp is not None else None
         shown_mcp = resolved_mcp.shown if resolved_mcp is not None else None
         if mcp_servers:
-            # History chips use the viewer's catalog names. The harness request
-            # below keeps the names registered on the shared expert.
+            # History uses the viewer's names, the harness uses the shared expert's names.
             shown = shown_mcp if shown_mcp is not None else mcp_servers
             if isinstance(composer, dict) and composer:
                 stamped = dict(composer)
@@ -1811,6 +1813,7 @@ class GlobalProcessor:
             reasoning_overrides=reasoning_overrides,
             message_id=client_message_id if isinstance(client_message_id, str) else None,
         )
+        stamp_dashboard_tools(request, msg, has_attachments=bool(attachments))
         self.teams.stamp_host_runtime(request, agent_id)
         knowledge_ids = self._attach_turn_knowledge_config(
             request,

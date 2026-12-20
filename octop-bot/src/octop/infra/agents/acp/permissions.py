@@ -162,6 +162,9 @@ def install_acp_permission_queue() -> None:
         tool_call: Any,
         **kwargs: Any,
     ) -> Any:
+        from octop.infra.agents.acp.tool_names import permission_with_title
+
+        named_call = permission_with_title(self, tool_call)
         lock = getattr(self, _LOCK_ATTR, None)
         if lock is None:
             lock = asyncio.Lock()
@@ -178,7 +181,7 @@ def install_acp_permission_queue() -> None:
                     for option in suspended.options:
                         if option.get("kind") == "allow_once":
                             return adapter.selected_response(option)
-            return await original(self, options, session_id, tool_call, **kwargs)
+            return await original(self, options, session_id, named_call, **kwargs)
 
     async def run_turn(
         self: Any,

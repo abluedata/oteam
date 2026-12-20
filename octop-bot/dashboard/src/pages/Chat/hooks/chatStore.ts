@@ -1,4 +1,4 @@
-import { currentBrowserBotId } from "../../../utils/browserProfile";
+import { isBotBrowserTurn } from "../../../utils/browserProfile";
 /**
  * Module-level chat store that survives React component unmount/remount cycles.
  *
@@ -53,11 +53,11 @@ import {
 } from "../utils/pendingHitl";
 import { frameBelongsToThread } from "./frameThread";
 import { inFlightTail, preferLocalTranscript } from "../utils/mergeHistoryTail";
+import { joinHistoryPages } from "../utils/historyTools";
 import { clipThreadTitle } from "../utils/threadTitle";
 import {
   clearInflightTail,
   flushInflightTail,
-  moveInflightTail,
   scheduleInflightTail,
 } from "../utils/inflightTranscriptCache";
 import {
@@ -199,24 +199,6 @@ export function consumePendingPrefillText(): string {
   const val = _pendingPrefillText;
   _pendingPrefillText = "";
   return val;
-}
-
-let _pendingPrefillAttachments: ChatAttachment[] = [];
-
-/** Enqueue attachments to restore in the composer on the next Chat mount / thread switch. */
-export function setPendingPrefillAttachments(
-  attachments: ChatAttachment[],
-): void {
-  _pendingPrefillAttachments = attachments.map((attachment) => ({
-    ...attachment,
-  }));
-}
-
-/** Consume pending prefill attachments (clears after reading). */
-export function consumePendingPrefillAttachments(): ChatAttachment[] {
-  const val = _pendingPrefillAttachments;
-  _pendingPrefillAttachments = [];
-  return val.map((attachment) => ({ ...attachment }));
 }
 
 // ── Composer draft (sessionStorage) ───────────────────────────────────────
@@ -896,15 +878,18 @@ export function restoreInflightTail(
 
 /**
  * Mark history as stale so the next `loadHistory` refetches from the server.
- * A live turn owns the message list, so leave a streaming session untouched.
- * An idle listen socket (team follow-ups) must not block a stale refetch.
+ * A new chat can already contain a local turn before its first history read.
+ * A live turn keeps the list until streamEnd, then the push can be fetched.
  * Messages and the hydration flag stay put: the reload replaces them once it
  * lands, which keeps the view from flashing an empty loading state.
  */
 export function invalidateHistory(sessionId: string) {
   const state = sessionStates.get(sessionId);
-  if (!state || !state.historyHydrated) return;
-  if (state.isStreaming) return;
+  if (
+    !state ||
+    (!state.historyHydrated && !state.messages.length && !state.isStreaming)
+  )
+    return;
   state.historyStale = true;
 }
 
@@ -931,7 +916,7 @@ export function prependHistoryMessages(
   const state = getOrCreate(sessionId);
   const uniqueOlder = dedupePrependMessages(older, state.messages);
   if (uniqueOlder.length > 0) {
-    state.messages = [...uniqueOlder, ...state.messages];
+    state.messages = joinHistoryPages(uniqueOlder, state.messages);
   }
   state.historyHasMore = opts.hasMore;
   state.historyNextOffset = opts.nextOffset;
@@ -1004,11 +989,7 @@ export function appendPushMessage(text: string) {
     content: text,
     timestamp: Date.now(),
   };
-  // renameSessionKey may briefly alias two keys to one state — dedupe.
-  const seen = new Set<SessionStreamState>();
   for (const state of sessionStates.values()) {
-    if (seen.has(state)) continue;
-    seen.add(state);
     state.messages = [...state.messages, msg];
     notify(state);
   }
@@ -1056,7 +1037,11 @@ function clearLiveSocket(sessionId: string, ws?: WebSocket): void {
   liveSockets.delete(sessionId);
 }
 
-function sendCancelFrame(ws: WebSocket, threadId: string): void {
+function cancelLiveTurn(live: LiveSocket): void {
+  if (live.userCancelled) return;
+  live.intentionalClose = true;
+  live.userCancelled = true;
+  const { ws, threadId } = live;
   if (ws.readyState !== WebSocket.OPEN) return;
   try {
     ws.send(JSON.stringify({ type: "cancel", thread_id: threadId }));
@@ -1105,32 +1090,32 @@ export function cancelStream(
 ) {
   const state = sessionStates.get(sessionId);
   const live = liveSockets.get(sessionId);
-  if (live) {
-    live.intentionalClose = true;
-    live.userCancelled = true;
-    sendCancelFrame(live.ws, live.threadId || sessionId);
-  }
+  if (live) cancelLiveTurn(live);
   // Always mirror Stop over HTTP: a parked/closed socket would otherwise leave
   // the server turn running (and a stale HITL park behind it).
   postCancelTurn(
     live?.agentId || target?.agentId || "",
     live?.threadId || target?.threadId || sessionId,
   );
+  // The active socket's abort handler finishes synchronously and emits streamEnd.
+  const controller = state?.abortController;
+  controller?.abort();
+  const ended = controller && state?.abortController === null;
   const settled = new Set<string>();
   if (sessionId) settled.add(sessionId);
   if (live?.threadId) settled.add(live.threadId);
   if (target?.threadId) settled.add(target.threadId);
   for (const id of settled) {
     if (!id || id === "__empty__") continue;
-    emitStreamEvent({ kind: "streamEnd", sessionId: id });
+    if (!ended || id !== sessionId)
+      emitStreamEvent({ kind: "streamEnd", sessionId: id });
     emitSessionEvent({ kind: "turnSettled", sessionId: id });
   }
   if (!state) return;
-  const hadAbort = Boolean(state.abortController);
+  const hadAbort = Boolean(controller);
   const hadStreaming = state.isStreaming;
   const hadStreamingMsgs = state.messages.some((m) => m.status === "streaming");
   const hadLive = state.liveSpeakers.size > 0;
-  state.abortController?.abort();
   state.abortController = null;
   clearStreamingFlags(state);
   clearAllLiveSpeakers(state);
@@ -1161,82 +1146,6 @@ export function removeSession(sessionId: string) {
   clearStreamWatchdog(sessionId);
   clearInflightTail(sessionId);
   closeLiveSocket(sessionId, { intentional: true, userCancelled: true });
-}
-
-/** Drop a session map key without destroying the underlying state object.
- *
- * Used to break ``__pending__`` → real-thread aliases left by
- * :func:`renameSessionKey`. Without this, the next "New Chat" reuses
- * ``__pending__`` and mutates the previous thread's message bucket
- * (cross-thread stream bleed).
- */
-export function detachSessionKey(sessionId: string): void {
-  sessionStates.delete(sessionId);
-}
-
-/** Rename a cached session's key (e.g. temp id → real UUID).
- *
- * Migrates live sockets / resume bookkeeping to *newId*. The old key is
- * detached on a microtask so the current render can still read it, but a
- * later reuse of ``__pending__`` cannot share the same state object.
- */
-export function renameSessionKey(oldId: string, newId: string) {
-  const state = sessionStates.get(oldId);
-  if (state && oldId !== newId) {
-    sessionStates.set(newId, state);
-    // Move live socket + resume bookkeeping to the canonical thread id so
-    // loadHistory / attachThread for *newId* still see the open stream.
-    const live = liveSockets.get(oldId);
-    if (live) {
-      liveSockets.delete(oldId);
-      liveSockets.set(newId, live);
-    }
-    const pending = pendingResumeBySession.get(oldId);
-    if (pending) {
-      pendingResumeBySession.delete(oldId);
-      pendingResumeBySession.set(newId, pending);
-    }
-    const activity = streamActivityAt.get(oldId);
-    if (activity != null) {
-      streamActivityAt.delete(oldId);
-      streamActivityAt.set(newId, activity);
-    }
-    const wd = streamWatchdogs.get(oldId);
-    if (wd != null) {
-      streamWatchdogs.delete(oldId);
-      streamWatchdogs.set(newId, wd);
-    }
-    if (focusedChatSessionId === oldId) {
-      focusedChatSessionId = newId;
-    }
-    state.sessionKey = newId;
-    moveInflightTail(oldId, newId);
-    // Notify listeners so that components subscribed under the new key
-    // (after a navigate) immediately see the existing messages.
-    notify(state);
-    // Detach the temporary key after the current turn so React can finish
-    // reading the pending snapshot, but before the next New Chat reuses it.
-    queueMicrotask(() => {
-      if (
-        sessionStates.get(oldId) === state &&
-        sessionStates.get(newId) === state
-      ) {
-        sessionStates.delete(oldId);
-      }
-    });
-  }
-}
-
-/**
- * Look up the store key that holds data for a given session ID.
- * Temporary ids are renamed to real thread ids via renameSessionKey; the
- * old key is detached shortly after, so callers should prefer the canonical
- * thread id from the URL.
- */
-export function resolveSessionKey(sessionId: string): string {
-  // Direct match — most common path
-  if (sessionStates.has(sessionId)) return sessionId;
-  return sessionId;
 }
 
 /** Debug: dump all session keys and their message counts (noop in production). */
@@ -1509,8 +1418,10 @@ function handleHarnessChunk(
   ) {
     releaseHostWorkBadge(sessionId);
   }
+  let paintNow = chunkPaintsImmediately(chunk.type);
   switch (chunk.type) {
     case "token": {
+      const previous = state.messages;
       const snapshot = Boolean(chunk.team_snapshot);
       const liveCatchup = snapshot && Boolean(chunk.team_live);
       // A finished snapshot is a complete wall copy. A live catchup is the
@@ -1526,6 +1437,15 @@ function handleHarnessChunk(
         chunkTurnId(chunk),
       );
       if (snapshot && !liveCatchup) clearSpeakerLive(state, speaker);
+      // Show the first text immediately, including after a reasoning-only bubble.
+      // Subsequent fragments still share a paint during a burst.
+      if (
+        !snapshot &&
+        chunk.content &&
+        (state.messages.length > previous.length ||
+          (!previous.at(-1)?.content && state.messages.at(-1)?.content))
+      )
+        paintNow = true;
       break;
     }
     case "reasoning":
@@ -1696,7 +1616,7 @@ function handleHarnessChunk(
       );
       break;
   }
-  if (chunkPaintsImmediately(chunk.type)) notify(state);
+  if (paintNow) notify(state);
   else notifyStreamingPaint(state);
 }
 
@@ -2960,9 +2880,7 @@ export async function attachThread(
     };
 
     const onAbort = () => {
-      live.intentionalClose = true;
-      live.userCancelled = true;
-      sendCancelFrame(ws, threadId);
+      cancelLiveTurn(live);
       try {
         ws.close();
       } catch {
@@ -3200,8 +3118,8 @@ async function sendTurnWebSocket(
   hitlPolicy?: { mode: string; tools?: string[] } | null,
   clientMessageId?: string | null,
   sessionMode?: string | null,
+  botBrowser = false,
 ): Promise<boolean> {
-  const botBrowser = currentBrowserBotId() === agentId;
   const state = getOrCreate(sessionId);
   const resolvedThreadId = (threadId || sessionId).trim();
 
@@ -3237,9 +3155,7 @@ async function sendTurnWebSocket(
 
     let openedForTurn = false;
     const onAbort = () => {
-      live.intentionalClose = true;
-      live.userCancelled = true;
-      sendCancelFrame(ws, resolvedThreadId);
+      cancelLiveTurn(live);
       try {
         ws.close();
       } catch {
@@ -3521,6 +3437,7 @@ export async function sendTurn(
   hitlPolicy?: { mode: string; tools?: string[] } | null,
   clientMessageId?: string | null,
   sessionMode?: string | null,
+  botBrowser = isBotBrowserTurn(agentId, threadId ?? sessionId),
 ): Promise<void> {
   const state = getOrCreate(sessionId);
   rememberRoomAgent(state, agentId);
@@ -3628,6 +3545,7 @@ export async function sendTurn(
     hitlPolicy,
     clientMessageId,
     sessionMode,
+    botBrowser,
   );
   if (!wsOk) {
     state.messages = [

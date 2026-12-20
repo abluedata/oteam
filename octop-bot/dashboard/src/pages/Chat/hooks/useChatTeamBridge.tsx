@@ -8,6 +8,7 @@ import {
   type SyntheticEvent,
 } from "react";
 import { Dropdown } from "antd";
+import { useTranslation } from "react-i18next";
 import type { MenuProps } from "antd";
 import {
   Check,
@@ -83,6 +84,7 @@ export function useChatTeamBridge({
   hostRef: RefObject<HTMLDivElement>;
 }) {
   const user = useCurrentUser();
+  const { t } = useTranslation();
   const navigate = useNavigate();
 
   const canTeamTasks =
@@ -270,7 +272,7 @@ export function useChatTeamBridge({
           ...prev,
           {
             key: `snip:${Date.now()}:${prev.length}`,
-            label: "划词摘录",
+            label: t("chat.teamBridge.excerpt", "划词摘录"),
             text: clean,
             threadId: activeThreadId ?? undefined,
           },
@@ -278,7 +280,7 @@ export function useChatTeamBridge({
       });
       clearBrowserSelection();
     },
-    [activeThreadId, clearBrowserSelection],
+    [activeThreadId, clearBrowserSelection, t],
   );
 
   const promoteStatement = useCallback(
@@ -305,16 +307,20 @@ export function useChatTeamBridge({
         ]);
         setLocalSavedKeys((prev) => new Set(prev).add(key));
         markTourStepDoneInStore(user?.id ?? null, "define_rule");
-        antMessage.success("已记为团队要求，新任务会自动按此执行");
+        antMessage.success(
+          t("chat.teamBridge.saved", "已记为团队要求，新任务会自动按此执行"),
+        );
       } catch (err) {
         antMessage.error(
-          err instanceof Error ? err.message : "保存团队要求失败",
+          err instanceof Error
+            ? err.message
+            : t("chat.teamBridge.saveFailed", "保存团队要求失败"),
         );
       } finally {
         setPromotingKey(null);
       }
     },
-    [activeTeamId, canTeamRules, promotingKey, user?.id],
+    [activeTeamId, canTeamRules, promotingKey, user?.id, t],
   );
 
   const tourUserId = user?.id ?? null;
@@ -417,7 +423,7 @@ export function useChatTeamBridge({
       const isUser = msg.role === "user";
       const speakerLabel = isUser
         ? currentUserName
-        : activeAgentName || "AI 助手";
+        : activeAgentName || t("chat.teamBridge.assistant", "AI 助手");
 
       if (isSelecting) {
         return (
@@ -425,7 +431,11 @@ export function useChatTeamBridge({
             <button
               type="button"
               aria-pressed={isPicked}
-              aria-label={isPicked ? "取消勾选此条消息" : "勾选此条消息"}
+              aria-label={
+                isPicked
+                  ? t("chat.teamBridge.unpick", "取消勾选此条消息")
+                  : t("chat.teamBridge.pick", "勾选此条消息")
+              }
               className={`${styles.msgCaptureIconBtn} ${
                 isPicked ? styles.msgCaptureIconBtnPicked : ""
               }`}
@@ -441,7 +451,7 @@ export function useChatTeamBridge({
               }
             >
               {isPicked ? <CheckSquare size={13} /> : <Square size={13} />}
-              {isPicked && <span>已选</span>}
+              {isPicked && <span>{t("chat.teamBridge.picked", "已选")}</span>}
             </button>
           </div>
         );
@@ -452,7 +462,7 @@ export function useChatTeamBridge({
         menuItems.push({
           key: "task",
           icon: <Sparkles size={14} />,
-          label: "交给团队做成任务",
+          label: t("chat.teamBridge.toTask", "交给团队做成任务"),
           onClick: () => openTaskFromText(cleanText),
         });
       }
@@ -460,7 +470,7 @@ export function useChatTeamBridge({
         menuItems.push({
           key: "rule",
           icon: <Shield size={14} />,
-          label: "记为团队要求",
+          label: t("chat.teamBridge.toRule", "记为团队要求"),
           disabled: promotingKey === key,
           onClick: () =>
             void promoteStatement(key, cleanText, {
@@ -476,7 +486,7 @@ export function useChatTeamBridge({
       menuItems.push({
         key: "multiselect",
         icon: <ListChecks size={14} />,
-        label: "多选组合流转…",
+        label: t("chat.teamBridge.combine", "多选组合流转…"),
         onClick: () => {
           setMultiSelectMode(true);
           togglePickItem({
@@ -495,7 +505,7 @@ export function useChatTeamBridge({
           {isSaved && (
             <span className={styles.msgSavedMicroBadge}>
               <Check size={11} />
-              <span>已记为团队要求</span>
+              <span>{t("chat.teamBridge.ruleSaved", "已记为团队要求")}</span>
             </span>
           )}
           <Dropdown
@@ -506,8 +516,11 @@ export function useChatTeamBridge({
             <button
               type="button"
               data-tour-target="chat-promote-btn"
-              aria-label="流转到团队"
-              title="流转到团队（转为任务 / 记为要求 / 多选组合）"
+              aria-label={t("chat.teamBridge.label", "流转到团队")}
+              title={t(
+                "chat.teamBridge.hint",
+                "流转到团队（转为任务 / 记为要求 / 多选组合）",
+              )}
               className={styles.msgCaptureIconBtn}
             >
               <Sparkles size={13} />
@@ -531,6 +544,7 @@ export function useChatTeamBridge({
       requirements,
       selectedItems,
       togglePickItem,
+      t,
     ],
   );
 
@@ -538,7 +552,7 @@ export function useChatTeamBridge({
     active && isSelecting ? (
       <div
         role="region"
-        aria-label="已选取上下文工作台"
+        aria-label={t("chat.teamBridge.basket", "已选取上下文工作台")}
         data-smart-capture-ui="true"
         className={styles.smartCaptureTopBar}
       >
@@ -548,8 +562,14 @@ export function useChatTeamBridge({
           </span>
           <strong>
             {selectedItems.length > 0
-              ? `已选 ${selectedItems.length} 段内容`
-              : "多选模式：点击消息旁勾选框即可加入"}
+              ? t("chat.teamBridge.total", {
+                  count: selectedItems.length,
+                  defaultValue: "已选 {{count}} 段内容",
+                })
+              : t(
+                  "chat.teamBridge.empty",
+                  "多选模式：点击消息旁勾选框即可加入",
+                )}
           </strong>
         </div>
 
@@ -563,7 +583,10 @@ export function useChatTeamBridge({
                 </span>
                 <button
                   type="button"
-                  aria-label={`移除第 ${idx + 1} 条选取`}
+                  aria-label={t("chat.teamBridge.remove", {
+                    index: idx + 1,
+                    defaultValue: "移除第 {{index}} 条选取",
+                  })}
                   className={styles.smartCaptureChipRemove}
                   onClick={() =>
                     setSelectedItems((prev) =>
@@ -584,7 +607,7 @@ export function useChatTeamBridge({
             className={styles.smartCaptureClearBtn}
             onClick={exitMultiSelect}
           >
-            退出多选
+            {t("chat.teamBridge.leave", "退出多选")}
           </button>
           {canTeamRules && (
             <button
@@ -595,7 +618,9 @@ export function useChatTeamBridge({
             >
               <Shield size={13} />
               <span>
-                {selectedItems.length > 1 ? "合并记为团队要求" : "记为团队要求"}
+                {selectedItems.length > 1
+                  ? t("chat.teamBridge.mergeRule", "合并记为团队要求")
+                  : t("chat.teamBridge.toRule", "记为团队要求")}
               </span>
             </button>
           )}
@@ -609,8 +634,8 @@ export function useChatTeamBridge({
               <Sparkles size={13} />
               <span>
                 {selectedItems.length > 1
-                  ? "合并交给团队做任务"
-                  : "交给团队做成任务"}
+                  ? t("chat.teamBridge.mergeTask", "合并交给团队做任务")
+                  : t("chat.teamBridge.toTask", "交给团队做成任务")}
               </span>
             </button>
           )}
@@ -622,7 +647,7 @@ export function useChatTeamBridge({
     active && selectionPopover ? (
       <div
         role="toolbar"
-        aria-label="划词快捷采纳"
+        aria-label={t("chat.teamBridge.selection", "划词快捷采纳")}
         data-smart-capture-ui="true"
         data-smart-capture-popover="true"
         className={styles.selectionFloatingBar}
@@ -631,7 +656,12 @@ export function useChatTeamBridge({
       >
         <span className={styles.selectionCharBadge}>
           <Sparkles size={11} />
-          <span>已选 {selectionPopover.text.length} 字</span>
+          <span>
+            {t("chat.teamBridge.letters", {
+              count: selectionPopover.text.length,
+              defaultValue: "已选 {{count}} 字",
+            })}
+          </span>
         </span>
         <span className={styles.selectionBarDivider} aria-hidden="true" />
         <button
@@ -640,7 +670,7 @@ export function useChatTeamBridge({
           onClick={() => addSnippetToBasket(selectionPopover.text)}
         >
           <Plus size={12} />
-          <span>加入选取</span>
+          <span>{t("chat.teamBridge.add", "加入选取")}</span>
         </button>
         {canTeamRules && (
           <button
@@ -656,7 +686,7 @@ export function useChatTeamBridge({
             }}
           >
             <Shield size={12} />
-            <span>记为团队要求</span>
+            <span>{t("chat.teamBridge.toRule", "记为团队要求")}</span>
           </button>
         )}
         {canTeamTasks && (
@@ -670,7 +700,7 @@ export function useChatTeamBridge({
             }}
           >
             <Sparkles size={12} />
-            <span>交给团队做成任务</span>
+            <span>{t("chat.teamBridge.toTask", "交给团队做成任务")}</span>
           </button>
         )}
       </div>
@@ -682,10 +712,13 @@ export function useChatTeamBridge({
         type="button"
         className={styles.titleMultiSelectBtn}
         onClick={() => setMultiSelectMode(true)}
-        title="勾选多条对话内容，合并记为团队要求或发起团队任务"
+        title={t(
+          "chat.teamBridge.multiHint",
+          "勾选多条对话内容，合并记为团队要求或发起团队任务",
+        )}
       >
         <ListChecks size={13} />
-        <span>多选流转</span>
+        <span>{t("chat.teamBridge.multi", "多选流转")}</span>
       </button>
     ) : null;
 

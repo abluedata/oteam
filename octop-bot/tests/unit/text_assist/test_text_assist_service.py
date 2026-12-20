@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import threading
 from typing import Any
 from unittest.mock import AsyncMock, MagicMock
 
@@ -50,6 +51,20 @@ async def test_unknown_kind_rejected() -> None:
         await run_text_assist(models=models, kind="nope.kind", text="x")  # type: ignore[arg-type]
     assert exc.value.code == ErrorCode.SLASH_BAD_ARGS
     models.get.assert_not_called()
+
+
+@pytest.mark.asyncio
+async def test_thread_title_model_setup_runs_off_the_event_loop() -> None:
+    models = _models("Short title")
+    loop_thread = threading.get_ident()
+
+    def build_model(_ref: str | None) -> Any:
+        assert threading.get_ident() != loop_thread
+        return models.get.return_value
+
+    models.get.side_effect = build_model
+    result = await run_text_assist(models=models, kind="chat.thread_title", text="First message")
+    assert result == "Short title"
 
 
 @pytest.mark.asyncio

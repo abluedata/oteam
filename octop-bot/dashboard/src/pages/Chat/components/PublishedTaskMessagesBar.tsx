@@ -1,3 +1,4 @@
+import styles from "./TaskMessages.module.less";
 import { PersonalExecutionProgress } from "./PersonalExecutionProgress";
 import { useState } from "react";
 import { useTranslation } from "react-i18next";
@@ -17,15 +18,22 @@ import {
   ArrowUpRight,
   Check,
   CircleX,
+  CircleCheck,
+  FileText,
+  FolderClosed,
+  ListChecks,
+  MessageSquare,
+  TriangleAlert,
   RefreshCw,
   Square,
   Target,
 } from "lucide-react";
 import { message as antMessage } from "@/utils/antdMessage";
 import type { AiTeamOverview } from "../../../api/modules/octopBot";
-import type {
-  LinkedTaskMessage,
-  LinkedTaskPending,
+import {
+  hasExpertThread,
+  type LinkedTaskMessage,
+  type LinkedTaskPending,
 } from "../../../api/modules/organizationMessages";
 import { desktopApi } from "../../../api/modules/remote/desktop";
 import { newId } from "../../../api/modules/remote/types";
@@ -34,7 +42,7 @@ import { ControlledGoalDetail } from "../../OctopBot/workspace/ControlledGoalDet
 import { useIsMobile } from "../../../hooks/useIsMobile";
 import { apiErrorMessage } from "../../../utils/apiError";
 import { TaskGuidanceInput } from "./TaskGuidanceInput";
-import styles from "../index.module.less";
+import chatStyles from "../index.module.less";
 
 function statusColor(status: string): string {
   if (status === "waiting") return "warning";
@@ -61,12 +69,12 @@ export function PublishTaskShortcutBtn({
   const label = t("chat.publishTask.shortcut", "发布任务");
   return (
     <Tooltip
-      title={t("chat.publishTask.tooltip", "在此对话中发布任务")}
+      title={t("chat.publishTask.tooltip", "发布团队协作任务")}
       mouseEnterDelay={0.4}
     >
       <button
         type="button"
-        className={styles.secondaryBtn}
+        className={chatStyles.secondaryBtn}
         disabled={disabled}
         aria-label={label}
         data-testid="chat-publish-task-btn"
@@ -155,40 +163,26 @@ export function PublishedTaskMessagesBar({
   };
 
   return (
-    <div
-      data-testid="published-task-messages-bar"
-      style={{
-        width: "100%",
-        maxWidth: 820,
-        margin: "8px auto 0",
-        padding: "0 16px",
-      }}
-    >
-      <Space direction="vertical" size={8} style={{ width: "100%" }}>
-        <div
-          style={{
-            display: "flex",
-            alignItems: "center",
-            justifyContent: "space-between",
-          }}
+    <section data-testid="published-task-messages-bar" className={styles.bar}>
+      <header className={styles.barHeading}>
+        <ListChecks size={16} aria-hidden />
+        <span>
+          {personalSpace
+            ? t("chat.publishTask.personal", "小 O 任务")
+            : t("chat.publishTask.sectionTitle", "本对话的任务")}
+        </span>
+        <span className={styles.count}>{items.length}</span>
+        <Button
+          type="text"
+          size="small"
+          loading={loading}
+          icon={<RefreshCw size={13} />}
+          onClick={onRefresh}
         >
-          <Space size={6}>
-            <Target size={14} />
-            <Typography.Text type="secondary" style={{ fontSize: 12 }}>
-              {t("chat.publishTask.sectionTitle", "已发布任务")}
-            </Typography.Text>
-          </Space>
-          <Button
-            type="text"
-            size="small"
-            loading={loading}
-            icon={<RefreshCw size={12} />}
-            onClick={onRefresh}
-          >
-            {t("chat.publishTask.refresh", "刷新状态")}
-          </Button>
-        </div>
-
+          {t("chat.publishTask.refresh", "刷新状态")}
+        </Button>
+      </header>
+      <div className={styles.tasks}>
         {items.map((item) => {
           const actionable = Boolean(item.run_id) && !item.revoked;
           const pending =
@@ -200,31 +194,135 @@ export function PublishedTaskMessagesBar({
           const groupId = encodeURIComponent(item.group_id);
           const boardPath = item.personal_chat
             ? `/octop-bot?space=xiao-o&task=${groupId}`
-            : `/team-tasks/${groupId}`;
+            : `/octop-bot/groups/${groupId}`;
           const hasMyPending = pending.some((p) => p.can_act);
           const hasOtherPending = !hasMyPending && pending.length > 0;
+          const conflicts = !!item.workspace_conflicts?.length && !item.revoked;
+          const foldReport =
+            item.personal_chat &&
+            (!personalSpace || !!item.workspace_name) &&
+            item.execution_steps?.some(hasExpertThread);
+          const state = conflicts ? "warning" : statusColor(item.status);
+          const detailLabel = t("chat.publishTask.openDetail", "查看详情");
+          const originLabel = t("chat.publishTask.origin", "回原对话");
+          const boardLabel = t("chat.publishTask.openBoard", "去看板");
+          const actions = (
+            <div className={styles.actions}>
+              {actionable && item.can_stop && (
+                <Popconfirm
+                  title={t("chat.publishTask.stopConfirmTitle", {
+                    title: item.title,
+                    defaultValue: `叫停「${item.title}」？`,
+                  })}
+                  description={t(
+                    "chat.publishTask.stopConfirmDesc",
+                    "已完成的操作会保留。",
+                  )}
+                  okText={t("chat.publishTask.confirmStop", "确认叫停")}
+                  okButtonProps={{ danger: true }}
+                  onConfirm={() => void sendDecision(item, "stop")}
+                >
+                  <Button
+                    size="small"
+                    danger
+                    type={item.personal_chat ? "text" : "default"}
+                    icon={<Square size={12} />}
+                    loading={busyKey === `${item.group_id}:stop:`}
+                  >
+                    {t("chat.publishTask.stop", "叫停")}
+                  </Button>
+                </Popconfirm>
+              )}
+              <Button
+                size="small"
+                type={item.personal_chat ? "text" : "default"}
+                title={detailLabel}
+                aria-label={detailLabel}
+                icon={item.personal_chat && <FileText size={15} aria-hidden />}
+                onClick={() => onOpenDetail(item.group_id)}
+              >
+                <span className={styles.actionLabel}>{detailLabel}</span>
+              </Button>
+              {personalSpace ? (
+                item.agent_id && (
+                  <Button
+                    type={item.personal_chat ? "text" : "link"}
+                    size="small"
+                    title={originLabel}
+                    aria-label={originLabel}
+                    icon={<MessageSquare size={15} aria-hidden />}
+                    onClick={() =>
+                      navigate(
+                        `/chat/${encodeURIComponent(
+                          item.agent_id ?? "",
+                        )}/${encodeURIComponent(item.source_id)}`,
+                      )
+                    }
+                  >
+                    <span className={styles.actionLabel}>{originLabel}</span>
+                  </Button>
+                )
+              ) : (
+                <Button
+                  type={item.personal_chat ? "text" : "link"}
+                  size="small"
+                  title={boardLabel}
+                  aria-label={boardLabel}
+                  icon={<ArrowUpRight size={15} aria-hidden />}
+                  onClick={() => navigate(boardPath)}
+                >
+                  <span className={styles.actionLabel}>{boardLabel}</span>
+                </Button>
+              )}
+            </div>
+          );
           return (
             <Card
               key={item.link_id}
               size="small"
               data-testid={`published-task-card-${item.group_id}`}
-              styles={{ body: { padding: "10px 12px" } }}
+              className={item.personal_chat ? styles.personalCard : undefined}
+              styles={{
+                body: {
+                  padding: item.personal_chat ? "12px 14px" : "10px 12px",
+                },
+              }}
             >
-              <Space direction="vertical" size={8} style={{ width: "100%" }}>
-                <div
-                  style={{
-                    display: "flex",
-                    alignItems: "center",
-                    justifyContent: "space-between",
-                    gap: 8,
-                    flexWrap: "wrap",
-                  }}
-                >
-                  <Space size={6} wrap>
-                    <Typography.Text strong>{item.title}</Typography.Text>
-                    <Tag color={statusColor(item.status)}>
-                      {t(`remote.status.${item.status}`)}
-                    </Tag>
+              <div className={styles.content}>
+                <div className={styles.heading}>
+                  <div className={styles.subject}>
+                    <strong title={item.title}>{item.title}</strong>
+                    {item.personal_chat ? (
+                      <span className={styles.state} data-state={state}>
+                        {conflicts ? (
+                          <TriangleAlert size={14} />
+                        ) : item.status === "completed" ? (
+                          <CircleCheck size={14} />
+                        ) : (
+                          <i />
+                        )}
+                        {conflicts
+                          ? t("workspaceDelegation.conflicts", "合并有冲突")
+                          : t(`remote.status.${item.status}`)}
+                      </span>
+                    ) : (
+                      <Tag color={state}>
+                        {t(`remote.status.${item.status}`)}
+                      </Tag>
+                    )}
+                    {item.workspace_name && !item.revoked && (
+                      <span
+                        className={styles.folder}
+                        title={t(
+                          "workspaceDelegation.copy",
+                          "任务副本 · {{name}}",
+                          { name: item.workspace_name },
+                        )}
+                      >
+                        <FolderClosed size={14} />
+                        {item.workspace_name}
+                      </span>
+                    )}
                     {item.revoked && (
                       <Tag>{t("controlledGoal.revoked", "任务授权已撤销")}</Tag>
                     )}
@@ -238,106 +336,49 @@ export function PublishedTaskMessagesBar({
                         {t("chat.publishTask.waitingApproval", "待审批")}
                       </Tag>
                     )}
-                    {item.personal_chat
-                      ? !personalSpace && (
-                          <Tag>
-                            {t("chat.publishTask.personal", "小 O 任务")}
-                          </Tag>
-                        )
-                      : item.project_id &&
-                        item.project_id !== "default" && (
-                          <Tag>{item.project_id}</Tag>
-                        )}
-                  </Space>
-                  {item.personal_chat && !item.revoked && (
-                    <PersonalExecutionProgress item={item} />
-                  )}
-                  {item.result_excerpt && !item.revoked && (
-                    <div
-                      style={{ width: "100%", overflowWrap: "anywhere" }}
-                      aria-label={t("chat.publishTask.resultLabel", "交付结果")}
-                    >
-                      <Typography.Paragraph
-                        style={{ whiteSpace: "pre-wrap", marginBottom: 4 }}
-                      >
-                        {item.result_excerpt}
-                      </Typography.Paragraph>
-                      {!item.personal_chat && (
-                        <Typography.Text type="secondary">
-                          {item.status === "completed"
-                            ? t(
-                                "chat.publishTask.resultDelivered",
-                                "执行概要：已生成文本交付并完成验收。",
-                              )
-                            : t(
-                                "chat.publishTask.resultToReview",
-                                "执行概要：已生成文本交付，待验收。",
-                              )}
-                        </Typography.Text>
+                    {!personalSpace && !item.personal_chat && (
+                      <Tag>{t("chat.publishTask.projects", "项目任务")}</Tag>
+                    )}
+                    {!item.personal_chat &&
+                      item.project_id &&
+                      item.project_id !== "default" && (
+                        <Tag>{item.project_id}</Tag>
                       )}
-                    </div>
-                  )}
-
-                  <Space size={4} wrap>
-                    {actionable && item.can_stop && (
-                      <Popconfirm
-                        title={t("chat.publishTask.stopConfirmTitle", {
-                          title: item.title,
-                          defaultValue: `叫停「${item.title}」？`,
-                        })}
-                        description={t(
-                          "chat.publishTask.stopConfirmDesc",
-                          "已完成的操作会保留。",
-                        )}
-                        okText={t("chat.publishTask.confirmStop", "确认叫停")}
-                        okButtonProps={{ danger: true }}
-                        onConfirm={() => void sendDecision(item, "stop")}
-                      >
-                        <Button
-                          size="small"
-                          danger
-                          icon={<Square size={12} />}
-                          loading={busyKey === `${item.group_id}:stop:`}
-                        >
-                          {t("chat.publishTask.stop", "叫停")}
-                        </Button>
-                      </Popconfirm>
-                    )}
-                    <Button
-                      size="small"
-                      onClick={() => onOpenDetail(item.group_id)}
-                    >
-                      {t("chat.publishTask.openDetail", "查看详情")}
-                    </Button>
-                    {personalSpace ? (
-                      item.agent_id && (
-                        <Button
-                          type="link"
-                          size="small"
-                          onClick={() =>
-                            navigate(
-                              `/chat/${encodeURIComponent(
-                                item.agent_id ?? "",
-                              )}/${encodeURIComponent(item.source_id)}`,
-                            )
-                          }
-                        >
-                          {t("chat.publishTask.origin", "回原对话")}
-                        </Button>
-                      )
-                    ) : (
-                      <Button
-                        type="link"
-                        size="small"
-                        icon={<ArrowUpRight size={13} />}
-                        onClick={() => navigate(boardPath)}
-                      >
-                        {t("chat.publishTask.openBoard", "去看板")}
-                      </Button>
-                    )}
-                  </Space>
+                  </div>
+                  {item.personal_chat && actions}
                 </div>
-
+                {item.personal_chat && !item.revoked && (
+                  <PersonalExecutionProgress
+                    item={item}
+                    report={foldReport ? item.result_excerpt : undefined}
+                  />
+                )}
+                {item.result_excerpt && !item.revoked && !foldReport && (
+                  <div
+                    className={styles.report}
+                    aria-label={t("chat.publishTask.resultLabel", "交付结果")}
+                  >
+                    <Typography.Paragraph
+                      style={{ whiteSpace: "pre-wrap", marginBottom: 4 }}
+                    >
+                      {item.result_excerpt}
+                    </Typography.Paragraph>
+                    {!item.personal_chat && (
+                      <Typography.Text type="secondary">
+                        {item.status === "completed"
+                          ? t(
+                              "chat.publishTask.resultDelivered",
+                              "执行概要：已生成文本交付并完成验收。",
+                            )
+                          : t(
+                              "chat.publishTask.resultToReview",
+                              "执行概要：已生成文本交付，待验收。",
+                            )}
+                      </Typography.Text>
+                    )}
+                  </div>
+                )}
+                {!item.personal_chat && actions}
                 {item.personal_chat && item.guidance && !item.revoked && (
                   <Typography.Text
                     type="secondary"
@@ -462,12 +503,12 @@ export function PublishedTaskMessagesBar({
                     </div>
                   );
                 })}
-              </Space>
+              </div>
             </Card>
           );
         })}
-      </Space>
-    </div>
+      </div>
+    </section>
   );
 }
 
@@ -497,7 +538,6 @@ export function PublishedTaskDetailDrawer({
           key={groupId}
           groupId={groupId}
           overview={overview}
-          onBack={onClose}
         />
       ) : loading ? (
         <div style={{ textAlign: "center", padding: 32 }}>

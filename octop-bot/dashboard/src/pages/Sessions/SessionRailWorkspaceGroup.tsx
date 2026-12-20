@@ -97,6 +97,7 @@ export function SessionRow({
 
 interface GroupProps {
   node: WorkspaceTreeNode;
+  disambiguateName?: boolean;
   collapsedMap: Record<string, boolean>;
   forceExpand?: boolean;
   selectedSessionKey: string | null;
@@ -114,8 +115,18 @@ interface GroupProps {
   ) => void;
 }
 
+function parentFolderHint(rawPath: string): string {
+  const parts = rawPath
+    .replace(/\\/g, "/")
+    .replace(/\/+$/, "")
+    .split("/")
+    .filter(Boolean);
+  return parts.length >= 2 ? parts[parts.length - 2] : "";
+}
+
 export function SessionRailWorkspaceGroup({
   node,
+  disambiguateName = false,
   collapsedMap,
   forceExpand = false,
   selectedSessionKey,
@@ -130,6 +141,12 @@ export function SessionRailWorkspaceGroup({
   const [emptyWtOpen, setEmptyWtOpen] = useState(false);
 
   const { group, activeWorktrees, emptyWorktrees } = node;
+  const parentHint = disambiguateName
+    ? parentFolderHint(group.workspace_path)
+    : "";
+  const displayWorkspaceName = parentHint
+    ? `${group.workspace_name} · ${parentHint}`
+    : group.workspace_name;
   const collapsed = !forceExpand && Boolean(collapsedMap[group.workspace_id]);
   const totalProjectSessions =
     group.sessions.length +
@@ -193,6 +210,7 @@ export function SessionRailWorkspaceGroup({
           type="button"
           className={styles.wsToggle}
           aria-expanded={!collapsed}
+          title={group.workspace_path || displayWorkspaceName}
           onClick={() => onToggleCollapse(group.workspace_id)}
         >
           {group.is_worktree ? (
@@ -200,7 +218,7 @@ export function SessionRailWorkspaceGroup({
           ) : (
             <Folder size={13} className={styles.wsIcon} />
           )}
-          <span className={styles.wsName}>{group.workspace_name}</span>
+          <span className={styles.wsName}>{displayWorkspaceName}</span>
           {headerCount > 0 && (
             <span className={styles.wsCount}>{headerCount}</span>
           )}

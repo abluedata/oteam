@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from "react";
-import { useNavigate, useParams, useSearchParams } from "react-router-dom";
+import { useNavigate, useSearchParams } from "react-router-dom";
 import { useTranslation } from "react-i18next";
 import { Alert, Button } from "antd";
 import type { LocalSessionSummary } from "../../api/modules/localSessions";
@@ -11,7 +11,7 @@ import { LocalSessionsRail } from "./LocalSessionsRail";
 import { ResizableSessionPanes } from "./ResizableSessionPanes";
 import { SessionInitPanel } from "./SessionInitPanel";
 import { SessionPaneContent } from "./SessionPaneContent";
-import { SessionTabStrip } from "./SessionTabStrip";
+import { SessionSinglePaneView } from "./SessionSinglePaneView";
 import { revealSessionInRail } from "./SessionMoreActionsPopover";
 import { SessionPanorama } from "./SessionPanorama";
 import { describeSessionTabs } from "./describeSessionTabs";
@@ -21,12 +21,12 @@ import {
 } from "./SessionsWorkbenchOverlays";
 import { useSessionWorkspaceLinkNavigation } from "./sessionWorkspaceLinkNavigation";
 import { useLocalSessionsStream } from "./useLocalSessionsStream";
+import { useSessionNavigation } from "./useSessionNavigation";
 import {
   MAX_OPEN_TABS,
   MAX_SESSION_PANES,
   resolvePaneSession,
   selectSplitVisiblePanes,
-  useSessionPanes,
   type SessionPane,
 } from "./useSessionPanes";
 import {
@@ -43,22 +43,9 @@ export default function SessionsPage() {
   const navigate = useNavigate();
   const { refresh: refreshAgents } = useAgent();
   const [searchParams, setSearchParams] = useSearchParams();
-  const {
-    sessionKey: routeSessionKey,
-    agentId: routeAgentId,
-    threadId: routeThreadId,
-  } = useParams<{
-    sessionKey?: string;
-    agentId?: string;
-    threadId?: string;
-  }>();
   const narrow = useIsMobile();
-
   const [statusFilter, setStatusFilter] = useState<"all" | "running">("all");
   const [query, setQuery] = useState("");
-  const [mobileDetailOpen, setMobileDetailOpen] = useState(
-    Boolean(routeSessionKey || routeAgentId),
-  );
   const [drawerOpen, setDrawerOpen] = useState(false);
   const [drawerTab, setDrawerTab] = useState<CompanionDrawerTab>("files");
   const [panoramaOpen, setPanoramaOpen] = useState(false);
@@ -72,7 +59,22 @@ export default function SessionsPage() {
   const { overview, loading, error, load, applyUpdatedSession } =
     useLocalSessionsStream("all");
 
+  const allSessions = useMemo(() => {
+    const map = new Map<string, LocalSessionSummary>();
+    for (const s of overview?.recent ?? []) map.set(s.session_key, s);
+    for (const g of overview?.workspaces ?? []) {
+      for (const s of g.sessions) map.set(s.session_key, s);
+    }
+    return [...map.values()];
+  }, [overview]);
+  const defaultSession = overview?.recent?.[0] ?? allSessions[0] ?? null;
   const {
+    routeSessionKey,
+    routeAgentId,
+    routeThreadId,
+    mobileDetailOpen,
+    setMobileDetailOpen,
+    backToList,
     panes,
     activePane,
     activePaneId,
@@ -84,30 +86,13 @@ export default function SessionsPage() {
     openSessionInSplit,
     openNewInPane,
     assignPaneSession,
+    updatePaneWorkspace,
     closePane,
-  } = useSessionPanes(
-    routeSessionKey ? decodeURIComponent(routeSessionKey) : null,
+  } = useSessionNavigation(
+    allSessions,
+    defaultSession?.session_key ?? null,
+    narrow,
   );
-
-  useEffect(() => {
-    if (routeSessionKey) {
-      openSessionInActivePane(decodeURIComponent(routeSessionKey));
-      setMobileDetailOpen(true);
-    } else if (routeAgentId) {
-      setMobileDetailOpen(true);
-    }
-  }, [openSessionInActivePane, routeAgentId, routeSessionKey]);
-
-  const allSessions = useMemo(() => {
-    const map = new Map<string, LocalSessionSummary>();
-    for (const s of overview?.recent ?? []) map.set(s.session_key, s);
-    for (const g of overview?.workspaces ?? []) {
-      for (const s of g.sessions) map.set(s.session_key, s);
-    }
-    return [...map.values()];
-  }, [overview]);
-
-  const defaultSession = overview?.recent?.[0] ?? allSessions[0] ?? null;
 
   useEffect(() => {
     if (searchParams.get("create") !== "1") return;
@@ -140,17 +125,30 @@ export default function SessionsPage() {
       routeAgentId,
       routeThreadId,
     });
-  const isSplitView = !narrow && viewMode === "split" && panes.length > 1;
-  const visiblePanes = isSplitView
-    ? selectSplitVisiblePanes(panes, activePaneId)
-    : [activePane];
+  const visiblePanes =
+    !narrow && viewMode === "split"
+      ? selectSplitVisiblePanes(panes, activePaneId)
+      : [activePane];
+  const isSplitView = visiblePanes.length > 1;
+
+  const preferredWorkspaceId = useMemo(
+    () =>
+      (overview?.workspaces ?? []).find(
+        (w) => w.is_registered && w.workspace_id !== "default",
+      )?.workspace_id ??
+      overview?.workspaces?.[0]?.workspace_id ??
+      "",
+    [overview?.workspaces],
+  );
   const activeResolved = resolveSessionForPane(
     activePane,
     activePane.id === panes[0]?.id,
   );
   const activeWorkspaceId =
     activePane.mode === "new"
-      ? activePane.newWorkspaceId || ""
+      ? activePane.newWorkspaceId ||
+        activeResolved?.workspace_id ||
+        preferredWorkspaceId
       : activeResolved?.workspace_id || "";
   const activeWsGroup = (overview?.workspaces ?? []).find(
     (w) => w.workspace_id === activeWorkspaceId,
@@ -219,9 +217,6 @@ export default function SessionsPage() {
         session.session_key,
         defaultSession?.session_key ?? null,
       );
-      navigate(`/sessions/s/${encodeURIComponent(session.session_key)}`, {
-        replace: true,
-      });
     }
   };
 
@@ -254,7 +249,9 @@ export default function SessionsPage() {
       return;
     }
     setMobileDetailOpen(true);
-    openNewInPane(workspaceId, {
+    const effectiveWorkspaceId =
+      workspaceId ?? (activeWorkspaceId || preferredWorkspaceId || null);
+    openNewInPane(effectiveWorkspaceId, {
       split: wantSplit,
       newTab: wantNewTab,
       fallbackPrimaryKey: defaultSession?.session_key ?? null,
@@ -267,6 +264,7 @@ export default function SessionsPage() {
     setViewMode(
       isSplitView ? "single" : "split",
       defaultSession?.session_key ?? null,
+      activeWorkspaceId || preferredWorkspaceId || null,
     );
   };
 
@@ -318,35 +316,16 @@ export default function SessionsPage() {
     panes.length,
   ]);
 
-  const handleSelectTab = (paneId: string) => {
-    focusPane(paneId);
-    const targetIdx = panes.findIndex((p) => p.id === paneId);
-    if (targetIdx >= 0) {
-      const resolved = resolveSessionForPane(panes[targetIdx], targetIdx === 0);
-      if (resolved) {
-        navigate(`/sessions/s/${encodeURIComponent(resolved.session_key)}`, {
-          replace: true,
-        });
-      }
-    }
-  };
-
-  const handleSessionCreated = async (
+  const handleSessionCreated = (
     paneId: string,
     created: LocalSessionSummary,
   ) => {
-    assignPaneSession(paneId, created.session_key);
-    setMobileDetailOpen(true);
+    applyUpdatedSession(created, true);
+    assignPaneSession(paneId, created.session_key, true);
     if (created.provider === "oteam") {
-      await Promise.all([refreshAgents({ force: true }), load()]);
-    } else {
-      void load();
+      void refreshAgents({ force: true });
     }
-    if (panes.length <= 1 || paneId === activePaneId) {
-      navigate(`/sessions/s/${encodeURIComponent(created.session_key)}`, {
-        replace: true,
-      });
-    }
+    void load();
   };
 
   const handleOpenWorkspace = (workspaceId: string) => {
@@ -370,7 +349,6 @@ export default function SessionsPage() {
       <SessionPaneContent
         key={pane.id}
         pane={pane}
-        isPrimary={isPrimary}
         isLastPane={index === visiblePanes.length - 1}
         isActive={pane.id === activePane.id}
         splitMode={splitMode}
@@ -390,7 +368,7 @@ export default function SessionsPage() {
         activeWorkspaceId={activeWorkspaceId}
         changedCount={drawerWorkspace.changedCount}
         drawerOpen={drawerOpen}
-        onBack={() => setMobileDetailOpen(false)}
+        onBack={backToList}
         onReload={() => load(true)}
         onOpenWorkspace={handleOpenWorkspace}
         onManageWorkspaces={() => navigate("/workspaces")}
@@ -404,10 +382,10 @@ export default function SessionsPage() {
         onToggleTerminalMode={() => setTerminalMode((prev) => !prev)}
         onNewSession={() => handleOpenNewSession(null)}
         onClosePane={closePane}
+        onUpdatePaneWorkspace={updatePaneWorkspace}
         onSelectOteamThread={(paneId, agentId, tid) => {
           const key = `oteam:${agentId}:${tid}`;
           assignPaneSession(paneId, key);
-          navigate(`/sessions/s/${encodeURIComponent(key)}`, { replace: true });
         }}
         onSessionOpened={handleSessionCreated}
         onSessionUpdated={applyUpdatedSession}
@@ -503,59 +481,43 @@ export default function SessionsPage() {
                 }))}
               />
             ) : (
-              <>
-                <div data-testid="session-pane-header">
-                  <SessionTabStrip
-                    tabs={tabDescriptors}
-                    activePaneId={activePane.id}
-                    narrow={narrow}
-                    canSplit={canSplit}
-                    activeWorkspaceId={activeWorkspaceId}
-                    activeDirectWorkspace={drawerWorkspace.registered}
-                    activeSession={
-                      activePane.mode === "new" ? null : activeResolved
-                    }
-                    workspaces={overview?.workspaces ?? []}
-                    terminalMode={terminalMode}
-                    changedCount={drawerWorkspace.changedCount}
-                    drawerOpen={drawerOpen}
-                    onBack={() => setMobileDetailOpen(false)}
-                    onSelectTab={handleSelectTab}
-                    onCloseTab={closePane}
-                    onNewTab={() =>
-                      handleOpenNewSession(activeWorkspaceId || null, {
-                        newTab: true,
-                      })
-                    }
-                    onSwitchToSplit={() =>
-                      handleSplitWithDirection(
-                        "horizontal",
-                        activeWorkspaceId || null,
-                      )
-                    }
-                    onSplitDown={() =>
-                      handleSplitWithDirection(
-                        "vertical",
-                        activeWorkspaceId || null,
-                      )
-                    }
-                    onToggleTerminalMode={() =>
-                      setTerminalMode((prev) => !prev)
-                    }
-                    onToggleDrawer={(tab) =>
-                      handleToggleDrawer(activePane.id, tab)
-                    }
-                    onOpenWorkspace={handleOpenWorkspace}
-                  />
-                </div>
-                <div
-                  key={activePane.id}
-                  data-testid={`session-pane-${activePane.id}`}
-                  className={styles.singlePaneHost}
-                >
-                  {renderPaneNode(activePane, 0, false)}
-                </div>
-              </>
+              <SessionSinglePaneView
+                tabs={tabDescriptors}
+                activePane={activePane}
+                narrow={narrow}
+                canSplit={canSplit}
+                activeWorkspaceId={activeWorkspaceId}
+                activeDirectWorkspace={drawerWorkspace.registered}
+                activeResolved={activeResolved}
+                workspaces={overview?.workspaces ?? []}
+                terminalMode={terminalMode}
+                changedCount={drawerWorkspace.changedCount}
+                drawerOpen={drawerOpen}
+                onBack={backToList}
+                onSelectTab={focusPane}
+                onCloseTab={closePane}
+                onNewTab={() =>
+                  handleOpenNewSession(activeWorkspaceId || null, {
+                    newTab: true,
+                  })
+                }
+                onSwitchToSplit={() =>
+                  handleSplitWithDirection(
+                    "horizontal",
+                    activeWorkspaceId || null,
+                  )
+                }
+                onSplitDown={() =>
+                  handleSplitWithDirection(
+                    "vertical",
+                    activeWorkspaceId || null,
+                  )
+                }
+                onToggleTerminalMode={() => setTerminalMode((prev) => !prev)}
+                onToggleDrawer={(tab) => handleToggleDrawer(activePane.id, tab)}
+                onOpenWorkspace={handleOpenWorkspace}
+                paneContent={renderPaneNode(activePane, 0, false)}
+              />
             )}
           </div>
         </section>

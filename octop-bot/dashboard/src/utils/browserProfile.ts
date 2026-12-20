@@ -1,7 +1,51 @@
-/** Select the isolated browser only on a Bot chat or its browser workbench. */
+import { useSyncExternalStore } from "react";
+
+type ChatBrowser = {
+  agentId: string;
+  threadId: string | null;
+  pathname: string;
+};
+let privateChat: ChatBrowser | null = null;
+const listeners = new Set<() => void>();
+
+function subscribe(callback: () => void) {
+  listeners.add(callback);
+  return () => {
+    listeners.delete(callback);
+  };
+}
+
+/** Only the mounted private conversation can bind the unified /chat route. */
+export function bindPrivateChatBrowser(
+  agentId: string,
+  threadId: string | null,
+) {
+  const scope = { agentId, threadId, pathname: window.location.pathname };
+  privateChat = scope;
+  listeners.forEach((notify) => notify());
+  return () => {
+    if (privateChat !== scope) return;
+    privateChat = null;
+    listeners.forEach((notify) => notify());
+  };
+}
+
+export function useBrowserProfile(userId?: number | null) {
+  const botId = useSyncExternalStore(subscribe, currentBrowserBotId);
+  return resolveBrowserProfile(userId, botId);
+}
+
+export function isBotBrowserTurn(agentId: string, threadId: string | null) {
+  return (
+    currentBrowserBotId() === agentId &&
+    (!privateChat || privateChat.threadId === threadId)
+  );
+}
+
 export function currentBrowserBotId(): string | null {
   if (typeof window === "undefined") return null;
   const { pathname, search } = window.location;
+  if (privateChat?.pathname === pathname) return privateChat.agentId;
   const match = /\/octop-bot\/bots\/([^/]+)(?:\/|$)/.exec(pathname);
   if (match) {
     try {

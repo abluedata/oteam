@@ -4,6 +4,7 @@ import {
   type BotGroup,
   type WorkspaceBot,
 } from "../../../api/modules/octopBot";
+import { onToolEvent } from "./chatStore";
 
 export interface ChatFreeGroupsState {
   loading: boolean;
@@ -22,7 +23,10 @@ export interface ChatFreeGroupsState {
  * Loads personal AI free groups (`bot_groups` with `group_kind = 'chat'`)
  * and their eligible bot roster for the unified `/chat` workspace.
  */
-export function useChatFreeGroups(enabled: boolean): ChatFreeGroupsState {
+export function useChatFreeGroups(
+  enabled: boolean,
+  refreshAgents: (options: { silent: boolean }) => Promise<void>,
+): ChatFreeGroupsState {
   const [loading, setLoading] = useState(false);
   const [loaded, setLoaded] = useState(false);
   const [error, setError] = useState("");
@@ -72,6 +76,29 @@ export function useChatFreeGroups(enabled: boolean): ChatFreeGroupsState {
       mountedRef.current = false;
     };
   }, [enabled, refresh]);
+
+  useEffect(() => {
+    if (!enabled) return;
+    return onToolEvent(({ kind, toolName }) => {
+      if (kind !== "toolDone") return;
+      switch (toolName) {
+        case "octop_bot_create":
+        case "octop_bot_update":
+        case "octop_bot_set_photo":
+          // The roster refreshes when the agent list changes.
+          void refreshAgents({ silent: true });
+          break;
+        case "octop_bot_delete":
+          void refreshAgents({ silent: true });
+          void refresh();
+          break;
+        case "octop_bot_create_group":
+        case "octop_bot_update_group":
+        case "octop_bot_sections":
+          void refresh();
+      }
+    });
+  }, [enabled, refresh, refreshAgents]);
 
   const upsertGroup = useCallback((group: BotGroup) => {
     setGroups((prev) => [

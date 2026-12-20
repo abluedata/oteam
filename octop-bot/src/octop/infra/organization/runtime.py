@@ -11,12 +11,17 @@ from typing import Literal, cast
 from octop.infra.db.lease import RECONCILE_SECONDS
 from octop.infra.db.pool import DatabasePool
 from octop.infra.run_control import Command, ControlError, Principal, Receipt, RunControl, Snapshot
+from octop.infra.run_control.contracts import ExecutionBinding
 from octop.infra.utils.ulid import new_ulid
+from octop.infra.workspaces.assignment_copy import AssignmentCopy
+from octop.infra.workspaces.delegation import set_delegation
 
-from .adaptive import REVIEWS, resolve_nodes, validate_output
+from .adaptive import REVIEWS, ready_batch, resolve_nodes, validate_output
 from .decisions import hold_for_rules, project, publish, record, validate_decision
 from .execution import Cancellation, DraftExecutor, Executor, context, digest, draft, finished
+from .expert_sessions import ExpertSessions
 from .goals import Goal, Goals, NewGoal
+from .personal_experts import verify_bound_runner
 from .personal_routing import final_limit
 from .prototype import generate, parse
 from .recovery import Recovery, Resolution
@@ -34,15 +39,17 @@ class Organization:
         *,
         executor: Executor | None = None,
         device_check: DeviceCheck | None = None,
+        sessions: ExpertSessions | None = None,
     ):
         self.db = db
         self.goals = Goals(db)
-        self.executor = executor or DraftExecutor(db)
+        self.sessions = sessions
+        self.executor = executor or DraftExecutor(db, sessions)
         self.device_check = device_check
         self.control = RunControl(db, self._allows)
         self._running: dict[str, asyncio.Task[None]] = {}
         self._wake: set[str] = set()
-        self._cancellations: dict[str, Cancellation] = {}
+        self._cancellations: dict[str, list[Cancellation]] = {}
         self._recovery = Recovery(db, self.control)
         self._monitor: asyncio.Task[None] | None = None
         self._lifecycle = asyncio.Lock()
@@ -82,7 +89,7 @@ class Organization:
             jobs = list(self._running.values())
             if not jobs:
                 return
-            signals = list(self._cancellations.values())
+            signals = [signal for batch in self._cancellations.values() for signal in batch]
             for signal in signals:
                 signal.set()
             aborts = [asyncio.create_task(asyncio.to_thread(signal.abort)) for signal in signals]
@@ -176,22 +183,37 @@ class Organization:
                 await self._cancel(snap.run_id)
             elif cmd.kind == "append":
                 # Interrupt only the outgoing revision. A new worker may already hold the run.
-                active = self._cancellations.get(snap.run_id)
-                if (
-                    active
-                    and active.external_revision is not None
-                    and active.external_revision < snap.requirements_version
-                ):
-                    active.set()
-                    await asyncio.to_thread(active.abort)
+                await self._cancel(snap.run_id, before_revision=snap.requirements_version)
             self._notify(snap)
         return receipt
 
-    async def _cancel(self, rid: str) -> None:
-        cancel = self._cancellations.get(rid)
-        if cancel:
-            cancel.set()
-            await asyncio.to_thread(cancel.abort)
+    async def _cancel(self, rid: str, *, before_revision: int | None = None) -> None:
+        active = [
+            signal
+            for signal in self._cancellations.get(rid, [])
+            if before_revision is None
+            or (signal.external_revision is not None and signal.external_revision < before_revision)
+        ]
+        for signal in active:
+            signal.set()
+        await asyncio.gather(*(asyncio.to_thread(signal.abort) for signal in active))
+
+    async def set_workspace_delegation(self, uid: int, wid: str, enabled: bool) -> bool:
+        active = [
+            signal
+            for batch in self._cancellations.values()
+            for signal in batch
+            if not enabled
+            and signal.workspace
+            and signal.workspace.owner == uid
+            and signal.workspace.grant.workspace_id == wid
+        ]
+        result = await asyncio.to_thread(set_delegation, self.db, uid, wid, enabled)
+        for signal in active:
+            signal.workspace_revoked = True
+            signal.set()
+        await asyncio.gather(*(asyncio.to_thread(signal.abort) for signal in active))
+        return result
 
     async def revoke(self, uid: int, gid: str) -> Snapshot:
         actor = self.principal(uid)
@@ -276,7 +298,34 @@ class Organization:
             raise ControlError("not_found")
         return self.goals.read(int(row["owner_id"]), gid)
 
-    def _finish(self, actor: Principal, goal: Goal, snap: Snapshot, reason: str = "") -> None:
+    async def _finish(self, actor: Principal, goal: Goal, snap: Snapshot, reason: str = "") -> None:
+        grant = goal.plan.workspace_grant
+        report = ""
+        if grant and not reason:
+            copy = AssignmentCopy.for_run(self.db, goal.owner_id, grant, snap)
+            async with copy.scope():
+                try:
+                    report = await asyncio.to_thread(self._complete, actor, goal, snap, "", copy)
+                except ControlError as exc:
+                    if exc.code != "workspace_revoked":
+                        raise
+                    reason = exc.code
+        if not grant or reason:
+            await asyncio.to_thread(self._complete, actor, goal, snap, reason)
+        if self.sessions and goal.plan.personal_chat:
+            text = "\n\n".join(filter(None, [report, draft(snap)]))
+            await self.sessions.report(self.db, goal, snap, None if reason else text)
+        if grant and not reason:
+            await asyncio.to_thread(copy.release_merged_copy)
+
+    def _complete(
+        self,
+        actor: Principal,
+        goal: Goal,
+        snap: Snapshot,
+        reason: str,
+        copy: AssignmentCopy | None = None,
+    ) -> str:
         with self.db.transaction() as conn:
             end = self.control.complete(
                 actor,
@@ -289,6 +338,7 @@ class Organization:
             if not reason:
                 publish(conn, goal, end)
             project(conn, end, reason)
+            return copy.merge() if copy else ""
 
     def _ask(self, actor: Principal, goal: Goal, snap: Snapshot, node: Node) -> None:
         kind = cast(Literal["prototype", "delivery", "decision", "execution"], node.action)
@@ -323,76 +373,126 @@ class Organization:
             snap = await asyncio.to_thread(self._recovery.checkpoint, actor, rid)
             if self._closing or snap.status != "accepted":
                 return
-            if snap.steps:
-                last = snap.steps[-1]
-                if (
-                    last.status == "failed"
-                    and last.generation == snap.generation
-                    and last.requirements_version == snap.requirements_version
-                ):
-                    await asyncio.to_thread(
-                        self._finish, actor, goal, snap, last.evidence or "execution_failed"
-                    )
-                    return
+            failed = next(
+                (
+                    step
+                    for step in snap.steps
+                    if step.status == "failed"
+                    and step.generation == snap.generation
+                    and step.requirements_version == snap.requirements_version
+                ),
+                None,
+            )
+            if failed:
+                await self._finish(actor, goal, snap, failed.evidence or "execution_failed")
+                return
             if await asyncio.to_thread(hold_for_rules, self.db, self.control, actor, goal, snap):
                 return
             done = finished(snap, current_generation=goal.plan.personal_chat)
             approved = {p.pending_id for p in snap.confirmations}
             try:
-                nodes = resolve_nodes(goal.plan, snap)
-            except ControlError as exc:
-                await asyncio.to_thread(self._finish, actor, goal, snap, exc.code)
-                return
-            node = next(
-                (
+                pending = [
                     n
-                    for n in nodes
+                    for n in resolve_nodes(goal.plan, snap)
                     if n.kind != "Goal"
                     and n.node_id not in done
                     and f"{rid}:{n.node_id}" not in approved
-                ),
-                None,
-            )
-            if not node:
-                await asyncio.to_thread(self._finish, actor, goal, snap)
+                ]
+                batch = ready_batch(pending, done)
+            except ControlError as exc:
+                await self._finish(actor, goal, snap, exc.code)
                 return
-            if node.kind == "Human":
-                await asyncio.to_thread(self._ask, actor, goal, snap, node)
+            if not batch:
+                await self._finish(actor, goal, snap)
                 return
-            if len(snap.steps) >= goal.plan.intent.action_budget:
-                await asyncio.to_thread(self._finish, actor, goal, snap, "action_budget")
+            if batch[0].kind == "Human":
+                await asyncio.to_thread(self._ask, actor, goal, snap, batch[0])
                 return
-            if not await self._execute(actor, goal, snap, node):
+            if len(snap.steps) + len(batch) > goal.plan.intent.action_budget:
+                await self._finish(actor, goal, snap, "action_budget")
                 return
+            await self._dispatch(actor, goal, snap, batch)
 
-    async def _execute(self, actor: Principal, goal: Goal, snap: Snapshot, node: Node) -> bool:
+    async def _dispatch(
+        self, actor: Principal, goal: Goal, snap: Snapshot, batch: list[Node]
+    ) -> None:
         rid = snap.run_id
-        step_id = f"{node.node_id}-{snap.generation}-{snap.requirements_version}"
-        signal = Cancellation(
-            lambda binding: self.control.bind_execution(actor, rid, step_id, binding)
-        )
-        if node.kind == "Agent" and goal.plan.execution and goal.plan.execution.external:
-            signal.external_revision = snap.requirements_version
-        self._cancellations[rid] = signal
-        heartbeat: asyncio.Task[None] | None = None
+        jobs = [
+            (node, f"{node.node_id}-{snap.generation}-{snap.requirements_version}")
+            for node in batch
+        ]
+
+        def start() -> None:
+            # Reserve the whole ready set atomically before any model receives work.
+            with self.db.transaction() as conn:
+                for node, step_id in jobs:
+                    self.control.start(
+                        actor,
+                        rid,
+                        step_id=step_id,
+                        node_id=node.node_id,
+                        requirements_version=snap.requirements_version,
+                        generation=snap.generation,
+                        action=node.action,
+                        worker_id=self._recovery.worker_id,
+                        conn=conn,
+                    )
+
+        def cancellation(node: Node, step_id: str) -> Cancellation:
+            def bind(binding: ExecutionBinding) -> None:
+                verify_bound_runner(self.db, goal, node.agent, binding.runner)
+                self.control.bind_execution(actor, rid, step_id, binding)
+
+            signal = Cancellation(bind)
+            if grant := goal.plan.workspace_grant:
+                signal.workspace = AssignmentCopy.for_run(self.db, goal.owner_id, grant, snap)
+            if (
+                node.kind == "Agent"
+                and goal.plan.execution
+                and (goal.plan.external_runners or signal.workspace)
+            ):
+                signal.external_revision = snap.requirements_version
+            return signal
+
+        signals = self._cancellations[rid] = [cancellation(*job) for job in jobs]
         try:
-            await asyncio.to_thread(
-                self.control.start,
-                actor,
-                rid,
-                step_id=step_id,
-                node_id=node.node_id,
-                requirements_version=snap.requirements_version,
-                generation=snap.generation,
-                action=node.action,
-                worker_id=self._recovery.worker_id,
+            await asyncio.to_thread(start)
+            results = await asyncio.gather(
+                *(
+                    self._execute(actor, goal, snap, node, step_id, signal)
+                    for (node, step_id), signal in zip(jobs, signals, strict=True)
+                ),
+                return_exceptions=True,
             )
-            heartbeat = asyncio.create_task(self._recovery.heartbeat(actor, rid, step_id, signal))
+            for result in results:
+                if isinstance(result, BaseException):
+                    raise result
+        finally:
+            self._cancellations.pop(rid, None)
+
+    async def _execute(
+        self,
+        actor: Principal,
+        goal: Goal,
+        snap: Snapshot,
+        node: Node,
+        step_id: str,
+        signal: Cancellation,
+    ) -> None:
+        rid = snap.run_id
+        heartbeat = asyncio.create_task(self._recovery.heartbeat(actor, rid, step_id, signal))
+        try:
             problem = ""
             evidence = ""
             interrupted = False
             try:
                 if node.kind == "Agent":
+                    if signal.workspace:
+                        if node.node_id == "decompose":
+                            async with signal.workspace.scope():
+                                await asyncio.to_thread(signal.workspace.prepare)
+                        else:
+                            await asyncio.to_thread(signal.workspace.root)
                     prompt = await asyncio.to_thread(context, self.db, goal, snap, node)
                     chunks: list[str] = []
 
@@ -456,7 +556,9 @@ class Organization:
                 problem = exc.code if isinstance(exc, ControlError) else "execution_failed"
                 if not isinstance(exc, ControlError):
                     logger.exception("Goal execution failed for %s", step_id)
-            cancelled = signal.is_set() or interrupted
+            if signal.workspace_revoked:
+                problem = "workspace_revoked"
+            cancelled = (signal.is_set() or interrupted) and not signal.workspace_revoked
 
             def report() -> Snapshot:
                 with self.db.transaction() as conn:
@@ -484,15 +586,7 @@ class Organization:
                     project(conn, result)
                     return result
 
-            after = await asyncio.to_thread(report)
-            if after.status != "accepted":
-                return False
-            if problem and after.requirements_version == snap.requirements_version:
-                await asyncio.to_thread(self._finish, actor, goal, after, problem)
-                return False
-            return True
+            await asyncio.to_thread(report)
         finally:
-            if heartbeat:
-                heartbeat.cancel()
-                await asyncio.gather(heartbeat, return_exceptions=True)
-            self._cancellations.pop(rid, None)
+            heartbeat.cancel()
+            await asyncio.gather(heartbeat, return_exceptions=True)

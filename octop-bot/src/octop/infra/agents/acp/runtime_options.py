@@ -1,14 +1,4 @@
-"""Runtime ACP hooks for isolated Antigravity process cwd, resume-first, and model/thought options.
-
-Installed once alongside ``install_acp_permission_queue`` so octop-harness
-remains untouched while gaining:
-1. Empty process cwd when launching ``agy acp --process-per-session`` (prevents
-   parent workspace ``AGENTS.md`` leakage while keeping each session's own cwd).
-2. ``session/resume`` preference over ``session/load`` when the runner supports
-   resuming without replaying full conversation history.
-3. Dynamic per-turn ``set_config_option`` delivery for external-agent ``model``
-   and ``thought_level`` without restarting the running ACP process.
-"""
+"""ACP launch isolation, session resume and per-turn model/thought options."""
 
 from __future__ import annotations
 
@@ -19,11 +9,12 @@ import contextvars
 import io
 import logging
 import mimetypes
-from collections.abc import Iterator, Sequence
+from collections.abc import AsyncIterator, Iterator, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
+from octop.infra.agents.settings.acp import adapter_launch_dir
 from octop.infra.agents.settings.antigravity_launch import (
     antigravity_isolated_dirs,
     apply_antigravity_launch_env,
@@ -457,14 +448,15 @@ def install_acp_runtime_options() -> None:
     original_close_acp_sessions = HarnessAgent._close_acp_sessions
     original_aclose_acp_sessions = HarnessAgent._aclose_acp_sessions
 
-    def wrapped_spawn_agent_process(
+    @contextlib.asynccontextmanager
+    async def wrapped_spawn_agent_process(
         client: Any,
         command: str,
         *args: str,
         cwd: Any = None,
         env: Any = None,
         **kwargs: Any,
-    ) -> Any:
+    ) -> AsyncIterator[Any]:
         effective_cwd = cwd
         effective_env = env
         if is_antigravity_command(command, args):
@@ -475,14 +467,13 @@ def install_acp_runtime_options() -> None:
                 effective_env = apply_antigravity_launch_env(effective_env)
         elif is_codex_acp_command(command, args) and isinstance(effective_env, dict):
             effective_env = apply_codex_launch_env(effective_env)
-        return original_spawn(
-            client,
-            command,
-            *args,
-            cwd=effective_cwd,
-            env=effective_env,
-            **kwargs,
-        )
+        async with (
+            adapter_launch_dir(command, args, effective_cwd) as launch_dir,
+            original_spawn(
+                client, command, *args, cwd=launch_dir, env=effective_env, **kwargs
+            ) as process,
+        ):
+            yield process
 
     async def wrapped_resume_or_create_session(
         conn: Any,

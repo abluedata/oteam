@@ -245,7 +245,7 @@ async def agents_mcp_post(
     token: str = Query(...),
     server: Any = Depends(get_server),
 ) -> Response:
-    """Let a managed runner call another expert with ``ask_agent``."""
+    """Expose the authenticated turn's expert tools."""
     from octop.infra.agents.acp.agents_mcp import handle_agents_mcp
     from octop.infra.agents.acp.delegation import agent_scope
 
@@ -254,8 +254,6 @@ async def agents_mcp_post(
         raise OctopError(ErrorCode.AUTH_FAILED, "invalid internal token")
     registry = server.app_runtime.agent_registry
     team = getattr(getattr(registry, "_harness_manager", None), "team", None)
-    if team is None:
-        raise OctopError(ErrorCode.NOT_FOUND, "expert calls are not available")
     try:
         body = await request.json()
     except json.JSONDecodeError as exc:
@@ -269,7 +267,9 @@ async def agents_mcp_post(
     session_id = request.headers.get(MCP_SESSION_HEADER)
     if method == "initialize":
         session_id = secrets.token_urlsafe(16)
-    resp = await handle_agents_mcp(body, scope=scope, team=team)
+    resp = await handle_agents_mcp(
+        body, scope=scope, team=team, manager=registry, services=server.services
+    )
     return _mcp_json(request, body, resp, session_id=session_id)
 
 

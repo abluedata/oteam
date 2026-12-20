@@ -17,7 +17,6 @@ import {
 } from "lucide-react";
 import type {
   LocalSessionSummary,
-  LocalSessionWorkspaceGroup,
   LocalSessionsOverview,
 } from "../../api/modules/localSessions";
 import {
@@ -25,10 +24,16 @@ import {
   type WorkspaceTreeNode,
 } from "./SessionRailWorkspaceGroup";
 import {
+  buildSessionWorkspaceTree,
+  computeDuplicateWorkspaceNames,
+  matchesSession,
+} from "./sessionRailTree";
+import {
   SessionRailDetail,
   SessionRailActivitySections,
 } from "./SessionRailActivitySections";
 import type { SessionViewMode } from "./useSessionPanes";
+import { isMacPlatform } from "../../utils/railShortcuts";
 import styles from "./SessionsRail.module.less";
 import { SessionAgentSettings } from "./SessionAgentSettings";
 
@@ -59,19 +64,6 @@ interface Props {
   ) => void;
 }
 
-function matchesSession(item: LocalSessionSummary, query: string): boolean {
-  if (!query) return true;
-  return (
-    item.title.toLowerCase().includes(query) ||
-    item.workspace_name.toLowerCase().includes(query) ||
-    item.workspace_path.toLowerCase().includes(query) ||
-    (item.branch ?? "").toLowerCase().includes(query) ||
-    item.provider_label.toLowerCase().includes(query) ||
-    item.preview.toLowerCase().includes(query) ||
-    item.model.toLowerCase().includes(query)
-  );
-}
-
 export function LocalSessionsRail({
   overview,
   loading,
@@ -100,85 +92,17 @@ export function LocalSessionsRail({
 
   const openSet = useMemo(() => new Set(openSessionKeys), [openSessionKeys]);
   const q = query.trim().toLowerCase();
+  const kbdLabel = isMacPlatform() ? "⌘K" : "Ctrl+K";
   const searchLabel = t(
     "workspaceSessions.searchSessionsPlaceholder",
     "搜索会话和工作区",
   );
 
-  const workspaceTree = useMemo<WorkspaceTreeNode[]>(() => {
-    const rawGroups = overview?.workspaces ?? [];
-    const filteredById = new Map<string, LocalSessionWorkspaceGroup>();
-
-    for (const group of rawGroups) {
-      const wsHit =
-        !q ||
-        group.workspace_name.toLowerCase().includes(q) ||
-        group.workspace_path.toLowerCase().includes(q) ||
-        (group.branch ?? "").toLowerCase().includes(q);
-      const sessions = group.sessions.filter((item) => {
-        if (statusFilter === "running" && !item.is_turn_active) {
-          return false;
-        }
-        return wsHit || matchesSession(item, q);
-      });
-      filteredById.set(group.workspace_id, { ...group, sessions });
-    }
-
-    const childrenByParent = new Map<string, LocalSessionWorkspaceGroup[]>();
-    const roots: LocalSessionWorkspaceGroup[] = [];
-
-    for (const group of filteredById.values()) {
-      if (
-        group.is_worktree &&
-        group.parent_workspace_id &&
-        filteredById.has(group.parent_workspace_id)
-      ) {
-        const list = childrenByParent.get(group.parent_workspace_id) ?? [];
-        list.push(group);
-        childrenByParent.set(group.parent_workspace_id, list);
-      } else {
-        roots.push(group);
-      }
-    }
-
-    const nodes: WorkspaceTreeNode[] = [];
-    for (const root of roots) {
-      const children = childrenByParent.get(root.workspace_id) ?? [];
-      const activeWorktrees = children.filter((wt) => wt.sessions.length > 0);
-      const emptyWorktrees =
-        !q && statusFilter === "all"
-          ? children.filter((wt) => wt.sessions.length === 0)
-          : [];
-
-      if (statusFilter === "running") {
-        if (root.sessions.length === 0 && activeWorktrees.length === 0) {
-          continue;
-        }
-      } else if (q) {
-        const rootNameMatch =
-          root.workspace_name.toLowerCase().includes(q) ||
-          root.workspace_path.toLowerCase().includes(q) ||
-          (root.branch ?? "").toLowerCase().includes(q);
-        const childNameMatch = children.some(
-          (wt) =>
-            wt.workspace_name.toLowerCase().includes(q) ||
-            (wt.branch ?? "").toLowerCase().includes(q),
-        );
-        if (
-          root.sessions.length === 0 &&
-          activeWorktrees.length === 0 &&
-          !rootNameMatch &&
-          !childNameMatch
-        ) {
-          continue;
-        }
-      }
-
-      nodes.push({ group: root, activeWorktrees, emptyWorktrees });
-    }
-
-    return nodes;
-  }, [overview?.workspaces, q, statusFilter]);
+  const workspaceTree = useMemo<WorkspaceTreeNode[]>(
+    () =>
+      buildSessionWorkspaceTree(overview?.workspaces ?? [], q, statusFilter),
+    [overview?.workspaces, q, statusFilter],
+  );
 
   const activitySessions = useMemo(() => {
     const sessions = new Map<string, LocalSessionSummary>();
@@ -210,6 +134,11 @@ export function LocalSessionsRail({
     : detail
     ? activitySessions.filter((session) => !session.is_turn_active)
     : undefined;
+
+  const duplicateNames = useMemo(
+    () => computeDuplicateWorkspaceNames(workspaceTree),
+    [workspaceTree],
+  );
 
   const allCollapsed =
     workspaceTree.length > 0 &&
@@ -380,18 +309,18 @@ export function LocalSessionsRail({
         ) : (
           onOpenQuickSwitcher && (
             <Tooltip
-              title={t(
-                "workspaceSessions.openQuickSwitcher",
-                "快捷跳转会话与工作区 (Ctrl+K)",
-              )}
+              title={t("workspaceSessions.openQuickSwitcher", {
+                shortcut: kbdLabel,
+                defaultValue: `快捷跳转会话与工作区 (${kbdLabel})`,
+              })}
             >
               <button
                 type="button"
                 data-testid="sessions-quick-switcher-btn"
-                aria-label={t(
-                  "workspaceSessions.openQuickSwitcher",
-                  "快捷跳转会话与工作区 (Ctrl+K)",
-                )}
+                aria-label={t("workspaceSessions.openQuickSwitcher", {
+                  shortcut: kbdLabel,
+                  defaultValue: `快捷跳转会话与工作区 (${kbdLabel})`,
+                })}
                 onClick={onOpenQuickSwitcher}
                 style={{
                   border: "1px solid var(--fn-border-primary)",
@@ -405,7 +334,7 @@ export function LocalSessionsRail({
                   flexShrink: 0,
                 }}
               >
-                ⌘K
+                {kbdLabel}
               </button>
             </Tooltip>
           )
@@ -580,6 +509,9 @@ export function LocalSessionsRail({
                 key={node.group.workspace_id}
                 onMore={(workspaceId) => setDetail({ workspaceId })}
                 node={node}
+                disambiguateName={duplicateNames.has(
+                  node.group.workspace_name.trim().toLowerCase(),
+                )}
                 collapsedMap={collapsedWorkspaces}
                 forceExpand={Boolean(q)}
                 selectedSessionKey={selectedSessionKey}

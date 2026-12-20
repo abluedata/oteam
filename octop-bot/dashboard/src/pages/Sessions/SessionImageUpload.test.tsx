@@ -1,4 +1,6 @@
+import { Profiler } from "react";
 import {
+  act,
   cleanup,
   fireEvent,
   render,
@@ -12,10 +14,7 @@ import {
   type LocalSessionSummary,
 } from "../../api/modules/localSessions";
 import * as upload from "../../api/modules/upload";
-import {
-  consumePendingPrefillAttachments,
-  consumePendingPrefillText,
-} from "../Chat/hooks/chatStore";
+import * as chatStore from "../Chat/hooks/chatStore";
 import { ExternalSessionConversation } from "./ExternalSessionConversation";
 import { sessionDraftStore } from "./NewSessionHero";
 import { clearSessionCaches } from "./sessionCaches";
@@ -43,15 +42,16 @@ const session: LocalSessionSummary = {
   can_cancel: false,
 };
 
-function open(
+function conversation(
   mode: "new" | "session" = "new",
-  provider: "codex" | "oteam" = "codex",
+  provider: "codex" | "oteam" | "antigravity" = "codex",
+  current = session,
 ) {
-  return render(
+  return (
     <MemoryRouter>
       <ExternalSessionConversation
         mode={mode}
-        session={mode === "session" ? session : null}
+        session={mode === "session" ? current : null}
         workspaces={[
           {
             workspace_id: "repo",
@@ -84,12 +84,17 @@ function open(
         onSessionOpened={vi.fn()}
         onSessionUpdated={vi.fn()}
       />
-    </MemoryRouter>,
+    </MemoryRouter>
   );
+}
+
+function open(...args: Parameters<typeof conversation>) {
+  return render(conversation(...args));
 }
 
 beforeEach(() => {
   vi.restoreAllMocks();
+  clearSessionCaches();
   sessionDraftStore.clear();
   vi.spyOn(localSessionsApi, "detail").mockResolvedValue({
     session,
@@ -97,6 +102,41 @@ beforeEach(() => {
     has_more: false,
   });
   vi.spyOn(localSessionsApi, "subscribeTurn").mockImplementation(() => vi.fn());
+});
+
+it("never commits the previous text or images under a newly selected session", async () => {
+  const next = { ...session, session_key: "codex:next", native_id: "next" };
+  const commits: [string, boolean][] = [];
+  const view = (current: LocalSessionSummary) => (
+    <Profiler
+      id="composer"
+      onRender={() => {
+        const card = document.querySelector(
+          '[data-testid="session-composer-card"]',
+        );
+        const input = card?.querySelector("textarea");
+        if (input)
+          commits.push([
+            input.value,
+            Boolean(card?.querySelector('img[alt="one.png"]')),
+          ]);
+      }}
+    >
+      {conversation("session", "codex", current)}
+    </Profiler>
+  );
+  sessionDraftStore.set(session.session_key, {
+    draft: "first",
+    images: [{ name: "one.png", mime_type: "image/png", data: "YQ==" }],
+  });
+  sessionDraftStore.set(next.session_key, { draft: "second" });
+  const { rerender } = render(view(session));
+  await screen.findByAltText("one.png");
+  expect(commits).toContainEqual(["first", true]);
+  commits.length = 0;
+  await act(async () => rerender(view(next)));
+  expect(commits.length).toBeGreaterThan(0);
+  for (const commit of commits) expect(commit).toEqual(["second", false]);
 });
 
 it("selects and sends an image without requiring text when creating a session", async () => {
@@ -121,6 +161,113 @@ it("selects and sends an image without requiring text when creating a session", 
   await waitFor(() =>
     expect(screen.queryByAltText("shot.png")).not.toBeInTheDocument(),
   );
+});
+
+it("previews pasted screenshots during a native turn without sending them", async () => {
+  const running = { ...session, is_turn_active: true };
+  vi.mocked(localSessionsApi.detail).mockResolvedValue({
+    session: running,
+    messages: [],
+    has_more: false,
+  });
+  const send = vi.spyOn(localSessionsApi, "send");
+  open("session", "codex", running);
+  const image = new File(["png"], "next.png", { type: "image/png" });
+  const input = screen.getByRole("textbox");
+  fireEvent.paste(input, {
+    clipboardData: {
+      files: [image],
+      items: [{ kind: "file", type: image.type, getAsFile: () => image }],
+    },
+  });
+  await screen.findByAltText("next.png");
+  expect(screen.getByTestId("session-image-input")).toBeEnabled();
+  expect(screen.getByTestId("local-session-send-btn")).toBeDisabled();
+  fireEvent.keyDown(input, { key: "Enter", keyCode: 13 });
+  expect(send).not.toHaveBeenCalled();
+});
+
+it("previews clipboard files without item metadata and leaves text paste alone", async () => {
+  open();
+  const input = screen.getByRole("textbox");
+  expect(
+    fireEvent.paste(input, {
+      clipboardData: {
+        files: [],
+        items: [{ kind: "string", type: "text/plain" }],
+      },
+    }),
+  ).toBe(true);
+  const image = new File(["png"], "clip.png", { type: "image/png" });
+  fireEvent.paste(input, { clipboardData: { files: [image], items: [] } });
+  await screen.findByAltText("clip.png");
+});
+
+it("keeps screenshots in the same Antigravity session across text-only history refreshes", async () => {
+  const current = {
+    ...session,
+    provider: "antigravity" as const,
+    session_key: "antigravity:images",
+  };
+  const detail = vi.mocked(localSessionsApi.detail);
+  detail.mockResolvedValue({ session: current, messages: [], has_more: false });
+  const create = vi.spyOn(localSessionsApi, "create");
+  const send = vi.spyOn(localSessionsApi, "send").mockResolvedValue({
+    session: current,
+    session_key: current.session_key,
+    turn_id: "2",
+  });
+  open("session", "antigravity", current);
+  const file = new File(["png"], "clip.png", { type: "image/png" });
+  fireEvent.paste(screen.getByRole("textbox"), {
+    clipboardData: { files: [file] },
+  });
+  await screen.findByAltText("clip.png");
+  fireEvent.click(screen.getByTestId("local-session-send-btn"));
+  await waitFor(() =>
+    expect(localSessionsApi.subscribeTurn).toHaveBeenCalled(),
+  );
+  expect(create).not.toHaveBeenCalled();
+  expect(send).toHaveBeenCalledWith(
+    expect.objectContaining({ session_key: current.session_key, prompt: "" }),
+  );
+  cleanup();
+  open("session", "antigravity", current);
+  await waitFor(() => expect(detail).toHaveBeenCalledTimes(2));
+  expect(screen.getByAltText("clip.png")).toBeVisible();
+  cleanup();
+  const message = {
+    role: "user" as const,
+    message_id: "0",
+    content: "[image]",
+    thinking: "",
+    tool_summary: "",
+    model: "",
+    created_at: null,
+  };
+  detail.mockResolvedValue({
+    session: current,
+    messages: [
+      message,
+      { ...message, role: "assistant", message_id: "1", content: "received" },
+    ],
+    has_more: false,
+  });
+  open("session", "antigravity", current);
+  await screen.findByText("received");
+  expect(screen.getAllByAltText("clip.png")).toHaveLength(1);
+  const next = new File(["png"], "next.png", { type: "image/png" });
+  fireEvent.paste(screen.getByRole("textbox"), {
+    clipboardData: { files: [next] },
+  });
+  await screen.findByAltText("next.png");
+  fireEvent.click(screen.getByTestId("local-session-send-btn"));
+  await waitFor(() => expect(send).toHaveBeenCalledTimes(2));
+  cleanup();
+  open("session", "antigravity", current);
+  await screen.findByText("received");
+  expect(screen.getAllByAltText("clip.png")).toHaveLength(1);
+  expect(screen.getAllByAltText("next.png")).toHaveLength(1);
 });
 
 it("pastes images into an existing session and preserves them after a failed send", async () => {
@@ -150,7 +297,11 @@ it("pastes images into an existing session and preserves them after a failed sen
   expect(screen.getByRole("textbox")).toHaveValue("Read this image");
 });
 
-it("restores uploaded images and text in a new Oteam conversation, reusing creation after upload failure", async () => {
+it("sends uploaded images and text once to the new Oteam thread, reusing creation after upload failure", async () => {
+  const send = vi.spyOn(chatStore, "sendTurn").mockResolvedValue(undefined);
+  const append = vi
+    .spyOn(chatStore, "appendUserMessage")
+    .mockImplementation(() => {});
   const created = {
     ...session,
     provider: "oteam" as const,
@@ -188,20 +339,67 @@ it("restores uploaded images and text in a new Oteam conversation, reusing creat
     expect(screen.getByTestId("local-session-send-btn")).not.toBeDisabled(),
   );
   expect(screen.getByAltText("shot.png")).toBeInTheDocument();
+  expect(send).not.toHaveBeenCalled();
   fireEvent.click(screen.getByTestId("local-session-send-btn"));
   await waitFor(() => expect(uploadFile).toHaveBeenCalledTimes(2));
   await waitFor(() =>
     expect(screen.queryByAltText("shot.png")).not.toBeInTheDocument(),
   );
   expect(create).toHaveBeenCalledTimes(1);
-  expect(consumePendingPrefillText()).toBe("Check screenshot");
-  expect(consumePendingPrefillAttachments()).toEqual([
+  expect(send).toHaveBeenCalledOnce();
+  const args = send.mock.calls[0];
+  expect(args.slice(0, 3)).toEqual(["thread", "Check screenshot", "worker"]);
+  expect(args[7]).toBe("thread");
+  expect(append).toHaveBeenCalledExactlyOnceWith(
+    "thread",
+    expect.objectContaining({
+      id: args[15],
+      content: "Check screenshot",
+      attachments: args[4],
+    }),
+  );
+  expect(args[4]).toEqual([
     expect.objectContaining({
       filename: "shot.png",
       workspacePath: "inbound/shot.png",
     }),
   ]);
 });
+
+it.each(["第一条消息", ""])(
+  "starts an Oteam session with prompt %j and sends only nonempty turns",
+  async (prompt) => {
+    const send = vi.spyOn(chatStore, "sendTurn").mockResolvedValue(undefined);
+    const append = vi
+      .spyOn(chatStore, "appendUserMessage")
+      .mockImplementation(() => {});
+    const key = "oteam:agent:tid";
+    const create = vi.spyOn(localSessionsApi, "create").mockResolvedValue({
+      session: {
+        ...session,
+        provider: "oteam",
+        agent_id: "agent",
+        thread_id: "tid",
+        session_key: key,
+      },
+      session_key: key,
+      turn_id: "",
+    });
+    open("new", "oteam");
+    fireEvent.change(screen.getByRole("textbox"), {
+      target: { value: prompt },
+    });
+    fireEvent.click(screen.getByTestId("local-session-send-btn"));
+    await waitFor(() => expect(create).toHaveBeenCalledOnce());
+    await waitFor(() =>
+      expect(screen.getByTestId("local-session-send-btn")).not.toBeDisabled(),
+    );
+    expect(append).toHaveBeenCalledTimes(prompt ? 1 : 0);
+    expect(send).toHaveBeenCalledTimes(prompt ? 1 : 0);
+    if (prompt)
+      expect(send.mock.calls[0].slice(0, 3)).toEqual(["tid", prompt, "agent"]);
+  },
+);
 
 it("removes a selected image and rejects non-image files", async () => {
   open();

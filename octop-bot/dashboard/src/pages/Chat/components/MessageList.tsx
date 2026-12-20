@@ -1,18 +1,15 @@
 import {
-  forwardRef,
   useEffect,
   useRef,
   useCallback,
   useMemo,
   useState,
   useLayoutEffect,
-  type HTMLAttributes,
   type ReactNode,
 } from "react";
 import { Spin, Button } from "antd";
-import { Virtuoso, type Components, type VirtuosoHandle } from "react-virtuoso";
+import { Virtuoso, type VirtuosoHandle } from "react-virtuoso";
 import { useTranslation } from "react-i18next";
-import cx from "classnames";
 import type { HitlDecisionHandler } from "../../../api/types/hitl";
 import type { ChatMessage } from "../hooks/useChat";
 import type { ComposerTagLookups } from "./UserMessageComposerTags";
@@ -46,6 +43,10 @@ import {
 import { prependAnchorShift } from "../utils/prependAnchor";
 import * as chatStore from "../hooks/chatStore";
 import { shouldBlockHistoryRefresh } from "../hooks/wsResumeGate";
+import {
+  virtuosoComponents,
+  type VirtuosoListContext,
+} from "./MessageListVirtuosoParts";
 import styles from "../index.module.less";
 
 /** Virtualize long threads; short chats keep the simpler DOM path. */
@@ -53,43 +54,6 @@ const VIRTUALIZE_THRESHOLD = 30;
 
 /** Virtuoso prepend anchor — count down when older pages are prepended. */
 const VIRTUOSO_START_INDEX = 1_000_000;
-
-interface VirtuosoListContext {
-  historyHeader: ReactNode;
-  footer: ReactNode;
-}
-
-type VirtuosoListProps = HTMLAttributes<HTMLDivElement> & {
-  context?: VirtuosoListContext;
-};
-
-const VirtuosoList = forwardRef<HTMLDivElement, VirtuosoListProps>(
-  function VirtuosoList(
-    { style, children, className, context: _context, ...props },
-    ref,
-  ) {
-    return (
-      <div
-        ref={ref}
-        {...props}
-        style={style}
-        className={cx(styles.messageListInner, className)}
-        data-message-list-inner=""
-      >
-        {children}
-      </div>
-    );
-  },
-);
-
-/** Stable identity — avoid remounting Header/Footer on every parent render. */
-const virtuosoComponents: Components<MessageGroup, VirtuosoListContext> = {
-  List: VirtuosoList as Components<MessageGroup, VirtuosoListContext>["List"],
-  Header: ({ context }) =>
-    context?.historyHeader ? <div>{context.historyHeader}</div> : null,
-  Footer: ({ context }) =>
-    context?.footer ? <div>{context.footer}</div> : null,
-};
 
 interface MessageListProps {
   introduction?: ReactNode;
@@ -125,6 +89,7 @@ interface MessageListProps {
   shellCommandDisabled?: boolean;
   shellCommandDisabledTitle?: string;
   compactProcess?: boolean;
+  appendFooter?: ReactNode;
   /** Notify chat chrome when the in-thread turn rail is shown (for gutter align). */
   onTurnRailVisibilityChange?: (visible: boolean) => void;
 }
@@ -327,6 +292,7 @@ export default function MessageList(props: MessageListProps) {
     shellCommandDisabled,
     shellCommandDisabledTitle,
     compactProcess,
+    appendFooter,
     onTurnRailVisibilityChange,
   } = props;
 
@@ -534,8 +500,6 @@ export default function MessageList(props: MessageListProps) {
 
   const virtualItemCountRef = useRef(messageGroups.length);
   virtualItemCountRef.current = messageGroups.length;
-  const firstItemIndexRef = useRef(firstItemIndex);
-  firstItemIndexRef.current = firstItemIndex;
 
   const virtualScrollConfig = useMemo(
     () =>
@@ -544,7 +508,6 @@ export default function MessageList(props: MessageListProps) {
             virtuosoRef,
             scrollerRef,
             itemCountRef: virtualItemCountRef,
-            firstItemIndexRef,
           }
         : null,
     [useVirtual],
@@ -571,6 +534,7 @@ export default function MessageList(props: MessageListProps) {
   const {
     showScrollBtn,
     scrollToBottom,
+    pauseAutoScroll,
     armProgrammaticGuard,
     handleAtBottomChange,
   } = useAutoScroll({
@@ -893,31 +857,27 @@ export default function MessageList(props: MessageListProps) {
     ],
   );
 
-  const virtuosoContext = useMemo<VirtuosoListContext>(
-    () => ({
-      historyHeader,
-      footer:
-        showGenerating || refreshFooter || taskResults ? (
-          <>
-            {showGenerating && (
-              <div className={styles.generatingSlot}>
-                <GeneratingIndicator
-                  startedAt={thinkingStartedAt}
-                  showElapsed={isAwaitingAssistantReply}
-                  membersOnly={generatingMembersOnly}
-                  speakerNames={liveSpeakerNames}
-                  showAvatar={isAwaitingAssistantReply}
-                  agentId={agentId}
-                />
-              </div>
-            )}
-            {refreshFooter}
-            {taskResults}
-          </>
-        ) : null,
-    }),
+  const footer = useMemo(
+    () => (
+      <>
+        {showGenerating && (
+          <div className={styles.generatingSlot}>
+            <GeneratingIndicator
+              startedAt={thinkingStartedAt}
+              showElapsed={isAwaitingAssistantReply}
+              membersOnly={generatingMembersOnly}
+              speakerNames={liveSpeakerNames}
+              showAvatar={isAwaitingAssistantReply}
+              agentId={agentId}
+            />
+          </div>
+        )}
+        {refreshFooter}
+        {taskResults}
+        {appendFooter}
+      </>
+    ),
     [
-      historyHeader,
       showGenerating,
       thinkingStartedAt,
       isAwaitingAssistantReply,
@@ -926,7 +886,18 @@ export default function MessageList(props: MessageListProps) {
       agentId,
       refreshFooter,
       taskResults,
+      appendFooter,
     ],
+  );
+
+  const hasFooter =
+    showGenerating ||
+    Boolean(refreshFooter) ||
+    Boolean(taskResults) ||
+    Boolean(appendFooter);
+  const virtuosoContext = useMemo<VirtuosoListContext>(
+    () => ({ historyHeader, footer: hasFooter ? footer : null }),
+    [historyHeader, hasFooter, footer],
   );
 
   // History first paint uses a loading spinner with no scroll node. When messages
@@ -934,9 +905,14 @@ export default function MessageList(props: MessageListProps) {
   // wheel/scroll listeners (deps would otherwise stay stale after a null bind).
   const bindNonVirtualScroller = useCallback((el: HTMLDivElement | null) => {
     containerRef.current = el;
-    if (el) {
-      setScrollerMountKey((k) => k + 1);
-    }
+    if (el) setScrollerMountKey((k) => k + 1);
+  }, []);
+  // Virtuoso detaches and reattaches its scroller whenever this callback changes.
+  const bindVirtualScroller = useCallback((el: HTMLElement | Window | null) => {
+    const next = el instanceof HTMLElement ? el : null;
+    if (next === scrollerRef.current) return;
+    scrollerRef.current = next;
+    if (next) setScrollerMountKey((k) => k + 1);
   }, []);
 
   if (loading && messages.length === 0 && !taskResults) {
@@ -950,12 +926,17 @@ export default function MessageList(props: MessageListProps) {
   return (
     <div ref={wrapperRef} className={styles.messageListWrapper}>
       <TurnTimelineRail
+        subscribeTurnJump={embeddedChat?.subscribeTurnJump}
+        threadId={stableSessionKey}
+        historyHasMore={historyHasMore}
+        historyLoadingMore={historyLoadingMore}
+        onLoadMoreHistory={onLoadMoreHistory}
         messages={messages}
         messageGroups={messageGroups}
         isStreaming={isStreaming}
         following={!showScrollBtn}
         useVirtual={useVirtual}
-        firstItemIndex={firstItemIndex}
+        pauseAutoScroll={pauseAutoScroll}
         scrollerRef={scrollerRef}
         containerRef={containerRef}
         virtuosoRef={virtuosoRef}
@@ -973,24 +954,14 @@ export default function MessageList(props: MessageListProps) {
           data={messageGroups}
           context={virtuosoContext}
           firstItemIndex={firstItemIndex}
-          initialTopMostItemIndex={
-            messageGroups.length === 0
-              ? firstItemIndex
-              : firstItemIndex + messageGroups.length - 1
-          }
+          initialTopMostItemIndex={Math.max(0, messageGroups.length - 1)}
           increaseViewportBy={{ top: 600, bottom: 800 }}
           followOutput={false}
           atBottomStateChange={handleAtBottomChange}
           atTopStateChange={handleAtTopStateChange}
           atTopThreshold={200}
           startReached={requestOlderMessages}
-          scrollerRef={(el) => {
-            const next = el instanceof HTMLElement ? el : null;
-            if (next !== scrollerRef.current) {
-              scrollerRef.current = next;
-              if (next) setScrollerMountKey((k) => k + 1);
-            }
-          }}
+          scrollerRef={bindVirtualScroller}
           components={virtuosoComponents}
           itemContent={(index, group) =>
             renderMessageGroup(group, index - firstItemIndex, groupContext)

@@ -34,6 +34,33 @@ function tFrom(bundle: unknown): HitlTranslate {
 const tZh = tFrom(zh);
 
 describe("summarizeHitlAction", () => {
+  it.each([
+    ["octop_bot_create", "新增一位专家"],
+    ["octop_bot_create_group", "新建群聊"],
+    ["octop_bot_roster", "已授权的工作区"],
+    ["octop_bot_delegate", "任务所需的文字"],
+    ["octop_bot_progress", "派活进度"],
+  ])("explains %s without repeating a raw ACP tool title", (name, expected) => {
+    const view = summarizeHitlAction(
+      name,
+      { summary: name, name: "研发" },
+      tZh,
+      "小o",
+      name,
+    );
+    expect(view.summary).toContain(expected);
+    expect(view.rows.map((row) => row.value)).toEqual(["研发"]);
+    expect(
+      summarizeHitlAction(
+        name,
+        { summary: "具体操作" },
+        tZh,
+        "小o",
+        "补充说明",
+      ),
+    ).toMatchObject({ summary: "补充说明", rows: [{ value: "具体操作" }] });
+  });
+
   it("explains browser_use dom_tree in Chinese instead of dumping JSON", () => {
     const view = summarizeHitlAction(
       "browser_use",

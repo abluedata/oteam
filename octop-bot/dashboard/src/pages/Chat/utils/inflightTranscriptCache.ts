@@ -248,32 +248,3 @@ export function clearInflightTail(threadId: string): void {
     // ignore
   }
 }
-
-export function moveInflightTail(fromId: string, toId: string): void {
-  if (!fromId || !toId || fromId === toId) return;
-  const pending = writeTimers.get(fromId);
-  if (pending !== undefined) {
-    clearTimeout(pending);
-    writeTimers.delete(fromId);
-  }
-  const latest = latestByThread.get(fromId);
-  latestByThread.delete(fromId);
-  if (latest && !toId.startsWith("__")) {
-    if (!writeNow(toId, latest)) return;
-    try {
-      sessionStorage.removeItem(storageKey(fromId));
-    } catch {
-      // ignore
-    }
-    return;
-  }
-  try {
-    const raw = sessionStorage.getItem(storageKey(fromId));
-    if (raw && !toId.startsWith("__")) {
-      sessionStorage.setItem(storageKey(toId), raw);
-    }
-    sessionStorage.removeItem(storageKey(fromId));
-  } catch {
-    // ignore
-  }
-}

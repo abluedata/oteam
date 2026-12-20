@@ -219,7 +219,7 @@ async def answer_side(
         raise OctopError(ErrorCode.AGENT_NOT_RUNNING, "no configured model")
     if not registry.model_ref_allowed_for_user(user.id, model):
         raise OctopError(ErrorCode.FORBIDDEN, "model not available")
-    access = registry.host_models.get(model)
+    access = await asyncio.to_thread(registry.host_models.get, model)
     chat = access.chat_model
     model = access.model_ref
     reply = await asyncio.wait_for(

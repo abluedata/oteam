@@ -1,27 +1,11 @@
-/**
- * Experts page — redesigned as Agents Management Centre.
- *
- * Tab A: user's experts, shown as a card grid with start/stop/edit/delete.
- * Tab B: octop.cloud expert market, plus templates published by users on this instance.
- *
- * API (all via request() which already prefixes /api):
- *   GET  /experts/default                 → blank expert seed
- *   GET  /experts/published               → templates published on this instance
- *   GET  /experts/hub                     → octop.cloud market cards (+ scenes)
- *   GET  /experts/hub/{slug}              → market detail + quick prompts
- *   POST /experts/hub/{slug}/install      → create agent from market
- *   GET  /agents                          → via AgentContext
- *   POST /agents/from-expert/{id}         → create agent (via CreateFromExpertDrawer)
- *   POST /agents/{id}/start|stop          → lifecycle (via AgentCard)
- *   PATCH /agents/{id}                    → edit (via EditAgentDrawer)
- *   DELETE /agents/{id}                   → delete (via AgentCard)
- */
+/** Experts management centre (user agents + market templates). */
 
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { useNavigate, useSearchParams } from "react-router-dom";
 import { Input, Tabs, Segmented, Tooltip } from "antd";
 import { message } from "@/utils/antdMessage";
+import { normalizeDefaultMainAgent } from "../../utils/agentRuntimeConfig";
 
 import {
   Cable,
@@ -150,7 +134,7 @@ export default function ExpertsPage() {
         request<OctopAgent[]>("/agents"),
         fetchPublishedExperts(),
       ]);
-      setLocalAgents(agentList);
+      setLocalAgents(agentList.map(normalizeDefaultMainAgent));
       setPublishedExperts(publishedList);
       await refreshAgents({ silent: true, force: true });
     } catch (err: unknown) {

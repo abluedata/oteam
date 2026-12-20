@@ -608,6 +608,8 @@ async def test_delayed_cli_id_keeps_original_stream_and_cancel_key(hub, tmp_path
     detail = await local_sessions.detail(result.session_key, hub.admin, server)
     assert detail.session.session_key == "codex:real"
     assert detail.session.live_draft_preview == "hello"
+    assert detail.session.pending_session_key == result.session_key
+    assert detail.session.session_key == "codex:real"
     hub.services.user_policy_repo.set(
         hub.admin.id, POLICY_WORKSPACE_ROOT_DIR, str(tmp_path / "private")
     )
@@ -669,6 +671,8 @@ def test_overview_keeps_all_threads_recent_limit_and_offline_registration(hub, t
     assert groups[offline_id]["sessions"] == []
     assert groups[project]["session_count"] == 24
     assert [s["native_id"] for s in data["recent"]] == [f"t{i}" for i in range(23, 3, -1)]
+    running = hub.client.get(PATH + "?status=running").json()
+    assert [s["native_id"] for s in running["recent"]] == ["t1"]
     assert (
         hub.client.post(
             f"{PATH}/create", json={"workspace_id": offline_id, "provider": "oteam", "prompt": ""}
@@ -953,3 +957,40 @@ def test_native_codex_running_lifecycle(hub, tmp_path):
         assert data["recent"][0]["is_turn_active"] is active
         assert not data["recent"][0]["can_cancel"]
         assert bool(hub.client.get(PATH + "?status=running").json()["recent"]) is active
+
+
+def test_overview_resolves_each_cwd_once_per_scan_and_keeps_nested_path(hub, tmp_path, monkeypatch):
+    project = tmp_path / "project"
+    key = register(hub, project, "Project")
+    nested = project / "src"
+    nested.mkdir()
+    for i in range(6):
+        codex_log(tmp_path, f"session-{i}", nested, [codex_message("user", str(i))])
+    init_all_workspaces(hub)
+    resolve = Mock(wraps=discovery.safe_path)
+    monkeypatch.setattr(discovery, "safe_path", resolve)
+    for scan in (1, 2):
+        data = hub.client.get(PATH).json()
+        assert len(data["recent"]) == 6
+        assert all(s["workspace_id"] == key and Path(s["cwd"]) == nested for s in data["recent"])
+        assert resolve.call_count == scan
+
+
+def test_overview_decodes_only_latest_visible_text_for_oteam(hub, tmp_path, monkeypatch):
+    from langchain_core.messages import AIMessage, HumanMessage, SystemMessage
+
+    from octop.infra.history.projection import message_inputs
+
+    path = tmp_path / "project"
+    register(hub, path, "Project")
+    hub.agent("worker", path, user=hub.admin)
+    hub.thread("worker", "thread", hub.admin, last_active=20)
+    history = [HumanMessage(content="earlier"), AIMessage(content="answer" * 50)]
+    history.append(SystemMessage(content="hidden"))
+    hub.services.thread_message_repo.append_if_ready("thread", message_inputs(history))
+    init_all_workspaces(hub)
+    decode = Mock(wraps=discovery.messages_from_dict)
+    monkeypatch.setattr(discovery, "messages_from_dict", decode)
+    session = hub.client.get(PATH).json()["recent"][0]
+    assert session["preview"] == ("answer" * 50)[:200]
+    assert decode.call_count == 1

@@ -1,6 +1,7 @@
 import { describe, expect, it, vi, beforeEach } from "vitest";
 import { render, screen, fireEvent, act } from "@testing-library/react";
 import { createRef } from "react";
+import { writeInputDraft } from "../hooks/chatStore";
 
 vi.mock("../../../hooks/useIsMobile", () => ({
   useIsMobile: () => false,
@@ -56,7 +57,6 @@ vi.mock("../hooks/useChatAttachments", () => ({
 
 vi.mock("../hooks/chatStore", () => ({
   onSteerRestore: () => () => undefined,
-  consumePendingPrefillAttachments: () => [],
   readInputDraft: (agentId: string) =>
     agentId === "agent-2" ? "target expert draft" : "",
   writeInputDraft: vi.fn(),
@@ -268,6 +268,63 @@ describe("ChatInput prefill clear-on-send", () => {
 
     expect(textarea.value).toBe("target expert draft");
   });
+
+  it("persists edits when switching before the draft debounce fires", () => {
+    const props = {
+      agentId: "a",
+      onSend: vi.fn(),
+      onNewChat: vi.fn(),
+      onCancel: vi.fn(),
+      isStreaming: false,
+    };
+    const page = render(<ChatInput {...props} threadId="one" />);
+    fireEvent.change(screen.getByRole("textbox"), {
+      target: { value: "最新草稿" },
+    });
+    page.rerender(<ChatInput {...props} threadId="two" />);
+    expect(writeInputDraft).toHaveBeenCalledWith("a", "one", "最新草稿");
+    expect(screen.getByRole("textbox")).toHaveValue("");
+  });
+
+  it.each([false, true])(
+    "preserves an unaccepted handoff and later edits while streaming=%s",
+    async (isStreaming) => {
+      let finish!: (accepted: boolean) => void;
+      const send = vi.fn(
+        () =>
+          new Promise<boolean>((resolve) => {
+            finish = resolve;
+          }),
+      );
+      render(
+        <ChatInput
+          onSend={send}
+          onQueue={send}
+          onCancel={vi.fn()}
+          onNewChat={vi.fn()}
+          isStreaming={isStreaming}
+          agentId="chief"
+          threadId="t"
+        />,
+      );
+      const input = screen.getByRole("textbox");
+      const enter = () =>
+        fireEvent.click(screen.getByRole("button", { name: "send" }));
+      fireEvent.change(input, { target: { value: "派活：整理笔记" } });
+      enter();
+      enter();
+      expect(send).toHaveBeenCalledTimes(1);
+      await act(async () => finish(false));
+      expect(input).toHaveValue("派活：整理笔记");
+      enter();
+      fireEvent.change(input, { target: { value: "新草稿" } });
+      await act(async () => finish(true));
+      expect(input).toHaveValue("新草稿");
+      enter();
+      await act(async () => finish(true));
+      expect(input).toHaveValue("");
+    },
+  );
 
   it("sends immediately in a team room while a turn is still streaming", () => {
     const onSend = vi.fn();

@@ -1,5 +1,7 @@
 import { useRef, useState } from "react";
-import { Button, Input, Space } from "antd";
+import { Button, Input } from "antd";
+import { Send } from "lucide-react";
+import styles from "./TaskMessages.module.less";
 import { useTranslation } from "react-i18next";
 import type { LinkedTaskMessage } from "../../../api/modules/organizationMessages";
 import { desktopApi } from "../../../api/modules/remote/desktop";
@@ -60,8 +62,9 @@ export function TaskGuidanceInput({
   }
 
   return (
-    <Space.Compact block>
+    <div className={styles.guidance}>
       <Input
+        variant="borderless"
         aria-label={t("chat.publishTask.guide", "引导任务方向")}
         placeholder={t(
           "chat.publishTask.guideHint",
@@ -84,13 +87,18 @@ export function TaskGuidanceInput({
         }}
       />
       <Button
-        type="primary"
+        type="text"
+        icon={<Send size={14} aria-hidden />}
+        aria-label={t("chat.publishTask.sendGuide", "发送引导")}
+        title={t("chat.publishTask.sendGuide", "发送引导")}
         loading={sending}
         disabled={!draft.trim()}
         onClick={() => void send()}
       >
-        {t("chat.publishTask.sendGuide", "发送引导")}
+        <span className={styles.actionLabel}>
+          {t("chat.publishTask.sendGuide", "发送引导")}
+        </span>
       </Button>
-    </Space.Compact>
+    </div>
   );
 }

@@ -43,6 +43,9 @@ export interface ControlledGoal {
   name: string;
   revoked: boolean;
   plan: {
+    personal_chat?: boolean;
+    workspace_grant?: { name: string };
+    experts?: { agent_id: string; name: string }[];
     intent: Omit<GoalIntent, "visibility"> & {
       visibility: GoalIntent["visibility"] | null;
     };

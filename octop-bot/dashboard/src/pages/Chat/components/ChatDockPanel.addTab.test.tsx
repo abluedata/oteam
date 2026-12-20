@@ -8,7 +8,7 @@ vi.mock("../../../hooks/useCurrentUser", () => ({
 }));
 
 vi.mock("../../../utils/browserProfile", () => ({
-  resolveBrowserProfile: () => "profile-1",
+  useBrowserProfile: () => "profile-1",
 }));
 
 vi.mock("../../../components/BrowserWorkspace", () => ({

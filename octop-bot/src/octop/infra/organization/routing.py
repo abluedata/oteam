@@ -7,7 +7,10 @@ from typing import Literal, Self
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
-from .personal_routing import TaskOptions, personal_agents
+from octop.infra.workspaces.delegation import WorkspaceGrant
+
+from .personal_experts import ExpertRef
+from .personal_routing import External, TaskOptions, personal_agents
 
 
 class Intent(BaseModel):
@@ -79,7 +82,10 @@ class Node(BaseModel):
 class Plan(BaseModel):
     version: Literal[1] = 1
     personal_chat: bool = Field(default=False, exclude_if=lambda value: not value)
+    experts: list[ExpertRef] = Field(default_factory=list, exclude_if=lambda refs: not refs)
+    chief_runner: External | None = Field(default=None, exclude_if=lambda v: v is None)
     execution: TaskOptions | None = Field(default=None, exclude_if=lambda v: v is None)
+    workspace_grant: WorkspaceGrant | None = Field(default=None, exclude_if=lambda v: v is None)
     intent: Intent
     agents: list[str]
     decider: int
@@ -92,6 +98,14 @@ class Plan(BaseModel):
     reasons: list[str] = Field(default_factory=list)
     missing_tools: list[str] = Field(default_factory=list)
 
+    @property
+    def external_runners(self) -> list[str]:
+        """Accounts that may receive this plan's text, including later instructions."""
+        if not self.execution:
+            return []
+        runners = [*self.execution.external, self.chief_runner, *(r.runner for r in self.experts)]
+        return list(dict.fromkeys(r for r in runners if r))
+
 
 def route(
     intent: Intent,
@@ -103,7 +117,13 @@ def route(
     context_limit: int = 32768,
     personal_chat: bool = False,
     execution: TaskOptions | None = None,
+    experts: list[ExpertRef] | None = None,
 ) -> Plan:
+    if experts and (
+        not personal_chat
+        or (execution and (execution.external or execution.collaboration == "single"))
+    ):
+        raise ValueError("expert selection requires private direct collaboration")
     if execution is not None and not personal_chat:
         raise ValueError("personal routing requires an assistant chat")
     if personal_chat and (
@@ -158,7 +178,7 @@ def route(
     agents = intent.agents or (["ai-planner", "ai-executor"] if split else ["ai-executor"])
     if personal_chat:
         execution = execution or TaskOptions()
-        agents = personal_agents(intent.goal, execution)
+        agents = personal_agents(intent.goal, execution, expert_count=len(experts or []))
         split = len(agents) > 1
         reasons["delegation_disabled"] = execution.collaboration == "single"
         reasons["personal_decomposition"] = split
@@ -205,6 +225,8 @@ def route(
         nodes.append(Node(node_id="decompose", kind="Agent", action="draft", agent=lead))
         # Jobs and synthesis are compiled from the validated, revision-bound reply.
         agents = []
+    elif experts:
+        agents = [experts[0].agent_id]
     for idx, agent in enumerate(agents):
         nodes.append(Node(node_id=f"draft-{idx}", kind="Agent", action="draft", agent=agent))
     if split and not personal_chat:
@@ -221,6 +243,7 @@ def route(
     return Plan(
         personal_chat=personal_chat,
         execution=execution,
+        experts=experts or [],
         intent=intent,
         agents=members,
         decider=decider or owner,

@@ -4,6 +4,7 @@ export type DashboardPushEvent = {
   thread_id: string;
   text: string;
   agent_name?: string;
+  message_id?: string;
 };
 
 export function parseDashboardPushFrame(
@@ -24,7 +25,21 @@ export function parseDashboardPushFrame(
     thread_id: threadId,
     text,
     ...(name ? { agent_name: name } : {}),
+    ...(typeof obj.message_id === "string"
+      ? { message_id: obj.message_id }
+      : {}),
   };
+}
+
+export function handoffInOpenChat(
+  event: DashboardPushEvent,
+  path: string,
+): boolean {
+  if (!event.message_id?.startsWith("handoff:")) return false;
+  const chat = `/${encodeURIComponent(event.agent_id)}/${encodeURIComponent(
+    event.thread_id,
+  )}`;
+  return path === "/chat" + chat || path === "/octop-bot/bots" + chat;
 }
 
 export function truncatePushText(text: string, max = 240): string {
@@ -45,7 +60,7 @@ export type SystemNotifyPermission =
   | "unsupported";
 
 export type PushDelivery = {
-  /** Also raise an OS notification. The in-page toast is always shown. */
+  /** Also raise an OS notification when the page is in the background. */
   system: boolean;
   offerEnable: boolean;
 };

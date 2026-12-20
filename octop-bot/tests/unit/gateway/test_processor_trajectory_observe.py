@@ -143,6 +143,56 @@ async def test_iter_turn_chunks_noop_when_service_absent() -> None:
 
 
 @pytest.mark.asyncio
+async def test_slow_skill_catalog_does_not_block_reply_or_reorder_trajectory() -> None:
+    service = _RecordingService()
+    processor = _processor(trajectory_service=service)
+    manager = processor._agent_manager  # noqa: SLF001
+    agent = manager.get_agent.return_value
+    agent.model_system_prompt = None
+    release = asyncio.Event()
+
+    async def catalog() -> list[dict[str, Any]]:
+        await release.wait()
+        return [{"name": "read"}, {"name": "disabled", "enabled": False}]
+
+    async def stream(*_args: object, **_kwargs: object):
+        yield {"type": "token", "content": "first"}
+        yield dict(_TOOL_CHUNK)
+
+    agent.list_skill_summaries = catalog
+    manager.stream = stream
+    chunks = processor.iter_turn_chunks(_dashboard_msg())
+    try:
+        async with asyncio.timeout(3):
+            assert (await anext(chunks))["content"] == "first"
+            assert (await anext(chunks))["type"] == "tool_call_chunk"
+        assert [chunk["type"] for _, _, chunk in service.calls] == ["user"]
+    finally:
+        release.set()
+    assert [item["type"] async for item in chunks] == ["done"]
+    records = [chunk for _, _, chunk in service.calls]
+    assert [r["type"] for r in records] == ["user", "context", "token", "tool_call_chunk"]
+    assert records[1]["content"] == "- read"
+    assert service.finished == [("thread-1", None)]
+
+
+@pytest.mark.asyncio
+async def test_explicit_empty_skill_selection_skips_catalog_and_records_none() -> None:
+    service = _RecordingService()
+    processor = _processor(trajectory_service=service)
+    agent = processor._agent_manager.get_agent.return_value  # noqa: SLF001
+    agent.list_skill_summaries = AsyncMock()
+    message = _dashboard_msg()
+    message.metadata["skills"] = []
+    _ = [chunk async for chunk in processor.iter_turn_chunks(message)]
+    agent.list_skill_summaries.assert_not_awaited()
+    assert any(
+        chunk.get("source") == "skills" and chunk.get("content") == "(none)"
+        for _, _, chunk in service.calls
+    )
+
+
+@pytest.mark.asyncio
 async def test_iter_turn_chunks_finishes_trajectory_when_cancelled() -> None:
     service = _RecordingService()
     processor = _processor(trajectory_service=service)
@@ -156,6 +206,7 @@ async def test_iter_turn_chunks_finishes_trajectory_when_cancelled() -> None:
     with pytest.raises(asyncio.CancelledError):
         _ = [chunk async for chunk in processor.iter_turn_chunks(_dashboard_msg())]
 
+    assert [c["content"] for _, _, c in service.calls if c["type"] == "token"] == ["partial"]
     assert service.finished == [("thread-1", None)]
 
 

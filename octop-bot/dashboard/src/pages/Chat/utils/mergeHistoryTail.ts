@@ -1,4 +1,5 @@
 import type { ChatMessage } from "../hooks/sseHelpers";
+import { joinHistoryPages } from "./historyTools";
 
 function lastUserIndex(messages: ChatMessage[]): number {
   for (let i = messages.length - 1; i >= 0; i--) {
@@ -265,7 +266,7 @@ export function mergeHistoryWithLocalTail(
 
   const olderPrefix = retainedHistoryPrefix(loaded, current);
   const localTail = current.slice(lastOverlap + 1);
-  const base = [...olderPrefix, ...loaded];
+  const base = joinHistoryPages(olderPrefix, loaded);
   if (localTail.length === 0) return base;
 
   const freshSend = newSendIndex(localTail, loadedIds);

@@ -28,21 +28,16 @@ def test_personal_planner_selects_workers_scopes_dependencies_and_rechecks(
     ee.set_multi_user_external_agents_allowed(SettingsRepo(personal_chat[2]), True)
     monkeypatch.setattr("octop.infra.organization.personal_routing.available", lambda runner: True)
     seen = []
-    answers = [
-        json.dumps({"tasks": JOBS}),
-        "契约内容",
-        "后端实现",
-        "测试建议",
-        "初稿代码",
-        FIX,
-        "修订代码",
-        PASS,
-    ]
+    replies = {
+        job["task"]: text
+        for job, text in zip(JOBS, ["契约内容", "后端实现", "测试建议"], strict=True)
+    }
+    answers = iter([json.dumps({"tasks": JOBS}), "初稿代码", FIX, "修订代码", PASS])
 
     async def run(db, runner, prompt, simple, assignment, cancel):
         cancel.record(ExecutionBinding(runner=runner, model="test", assignment=assignment))
         seen.append((runner, json.loads(prompt.split("\n")[-1])))
-        return answers[len(seen) - 1]
+        return replies[assignment] if assignment else next(answers)
 
     monkeypatch.setattr(execution, "run_external", run)
     snap, card = personal.collect(
@@ -52,8 +47,8 @@ def test_personal_planner_selects_workers_scopes_dependencies_and_rechecks(
     assert [s.node_id for s in snap.steps] == [
         "decompose",
         "draft-0",
-        "draft-1",
         "draft-2",
+        "draft-1",
         "synthesis",
         "code-review",
         "revision",
@@ -61,9 +56,10 @@ def test_personal_planner_selects_workers_scopes_dependencies_and_rechecks(
         "evidence",
         "verify",
     ]
-    assert [r for r, _ in seen[1:4]] == ["antigravity", "codex", "codex"]
-    assert seen[2][1]["previous"] == ["契约内容"]
-    assert seen[3][1]["previous"] == []
+    assert sorted(r for r, _ in seen[1:4]) == ["antigravity", "codex", "codex"]
+    assert seen[3][1]["previous"] == ["契约内容"]
+    assert {s["assigned_deliverable"] for _, s in seen[1:3]} == {JOBS[0]["task"], JOBS[2]["task"]}
+    assert all(not s["previous"] for _, s in seen[1:3])
     assert seen[4][1]["previous"] == ["契约内容", "后端实现", "测试建议"]
     assert seen[5][1]["previous"] == ["初稿代码"]
     assert seen[6][1]["previous"] == ["初稿代码", FIX]
@@ -71,8 +67,8 @@ def test_personal_planner_selects_workers_scopes_dependencies_and_rechecks(
     assert snap.steps[-2].evidence == "text_only:" + execution.digest("修订代码")
     assert card["result_excerpt"] == "修订代码"
     steps = card["execution_steps"]
-    assert len(steps) == 8 and steps[2]["agent"] == "ai-executor"
-    assert steps[2]["after"] == [1]
+    assert len(steps) == 8 and steps[3]["agent"] == "ai-executor"
+    assert steps[3]["after"] == [1]
     assert steps[5]["feedback"] == "withdraw.py:8 拒绝重复撤回"
     assert steps[-1]["feedback"] == "已核对重复撤回"
 

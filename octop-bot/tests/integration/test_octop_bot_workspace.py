@@ -58,6 +58,7 @@ async def test_chief_creates_group_and_workspace_is_user_scoped(env_admin_alice)
     copywriter = await tools["octop_bot_create"].ainvoke(
         {"name": "文案", "instructions": "撰写自媒体文案"}, config=config
     )
+    assert registry.get_row(copywriter).last_state == "running"
     group = await tools["octop_bot_create_group"].ainvoke(
         {"name": "自媒体群组", "admin_id": chief, "member_ids": [copywriter]}, config=config
     )
@@ -67,6 +68,12 @@ async def test_chief_creates_group_and_workspace_is_user_scoped(env_admin_alice)
     other = (await client.get(route, headers=alice)).json()
     assert other["chief_id"] != chief
     assert other["groups"] == []
+    for headers, expected in [(admin, chief), (alice, other["chief_id"])]:
+        agents = await client.get("/api/agents", headers=headers)
+        agents.raise_for_status()
+        assert [a["agent_id"] for a in agents.json() if a["is_main"]] == [expected]
+    all_agents = await client.get("/api/agents?scope=all", headers=admin)
+    assert [a["agent_id"] for a in all_agents.json() if a["is_main"]] == [chief]
     with pytest.raises(OctopError):
         await tools["octop_bot_roster"].ainvoke(
             {}, config={"configurable": {"agent_id": other["chief_id"], "user": str(owner)}}

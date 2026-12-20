@@ -13,6 +13,7 @@ from pydantic import ValidationError
 from octop.infra.db.pool import DatabasePool
 from octop.infra.errors import ErrorCode, OctopError
 from octop.infra.organization.conversations import Conversations
+from octop.infra.organization.expert_sessions import ExpertSessions
 from octop.infra.organization.goals import Goal, module_allowed
 from octop.infra.organization.policy import RULE_NODE, rules_for
 from octop.infra.organization.runtime import Organization
@@ -75,10 +76,21 @@ def _capabilities(goal: Goal, uid: int, snap: Snapshot) -> list[str]:
 
 
 class ControlAdapter:
-    def __init__(self, db: DatabasePool, gateway: Any = None, *, timezone: str = "UTC"):
+    def __init__(
+        self,
+        db: DatabasePool,
+        gateway: Any = None,
+        *,
+        timezone: str = "UTC",
+        sessions: ExpertSessions | None = None,
+    ):
         self.timezone = timezone
         scoped = RunPool(db)
-        self.org = Organization(scoped, device_check=DeviceAccess(scoped).authorized)
+        self.org = Organization(
+            scoped,
+            sessions=sessions,
+            device_check=DeviceAccess(scoped).authorized,
+        )
         self.conversations = Conversations(db, gateway=gateway)
 
     def _targets(self, uid: int) -> Payload:

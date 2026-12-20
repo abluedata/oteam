@@ -37,6 +37,7 @@ export interface NewTaskComposerSectionProps {
   onDismissCodeHint: () => void;
   codePickerOpenSignal: number;
   onRequestOpenCodePicker: () => void;
+  hideCodePicker?: boolean;
   toast: ToastFn;
 }
 
@@ -60,6 +61,7 @@ export function NewTaskComposerSection({
   onDismissCodeHint,
   codePickerOpenSignal,
   onRequestOpenCodePicker,
+  hideCodePicker = false,
   toast,
 }: NewTaskComposerSectionProps) {
   const { t } = useTranslation();
@@ -245,17 +247,19 @@ export function NewTaskComposerSection({
               />
             </label>
 
-            <CodeSourcePicker
-              activeTeamId={activeTeamId}
-              value={codeSelection}
-              sources={codeSources}
-              onSourcesChanged={onCodeSourcesChanged}
-              onChange={onCodeSelectionChange}
-              allowQuickClear
-              disabled={submitting}
-              openSignal={codePickerOpenSignal}
-              toast={toast}
-            />
+            {!hideCodePicker && (
+              <CodeSourcePicker
+                activeTeamId={activeTeamId}
+                value={codeSelection}
+                sources={codeSources}
+                onSourcesChanged={onCodeSourcesChanged}
+                onChange={onCodeSelectionChange}
+                allowQuickClear
+                disabled={submitting}
+                openSignal={codePickerOpenSignal}
+                toast={toast}
+              />
+            )}
           </div>
 
           <span
@@ -273,7 +277,8 @@ export function NewTaskComposerSection({
         </div>
       </div>
 
-      {!codeSelection &&
+      {!hideCodePicker &&
+        !codeSelection &&
         !codeHintDismissed &&
         looksLikeCodeTask(promptText) && (
           <div

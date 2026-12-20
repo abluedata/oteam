@@ -7,6 +7,11 @@ import type {
 export type { HitlDecisionHandler, HitlSessionMode, HitlSessionPolicy };
 
 export const DEFAULT_HITL_SESSION_POLICY: HitlSessionPolicy = { mode: "ask" };
+export const CHIEF_DELETE_TOOL = "octop_bot_delete";
+
+export function requiresExplicitApproval(actions: readonly { name: string }[]) {
+  return actions.some(({ name }) => name === CHIEF_DELETE_TOOL);
+}
 
 export function parseHitlSessionPolicy(value: unknown): HitlSessionPolicy {
   if (!value || typeof value !== "object" || Array.isArray(value)) {

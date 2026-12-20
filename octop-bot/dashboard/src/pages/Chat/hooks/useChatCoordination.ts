@@ -9,7 +9,8 @@ import {
 import { newId } from "../../../api/modules/remote/types";
 
 const HANDOFF =
-  /^(?:(?:小\s*[OoＯｏ][，,：:\s]+)?(?:派活|交给团队)[：:]\s*|\/delegate(?:\s+|$))/i;
+  /^(?:(?:小\s*[OoＯｏ][，,：:\s]+)?派活(?:[：:]\s*|$)|\/delegate(?:\s+|$))/i;
+const TEAM_REQUEST = /^(?:小\s*[OoＯｏ][，,：:\s]+)?交给团队[：:]/i;
 
 export function coordinationInstruction(text: string): string | null {
   const normalized = text.trim();
@@ -20,32 +21,40 @@ export function coordinationInstruction(text: string): string | null {
 type Props = {
   enabled: boolean;
   sourceId: string | null;
+  resolveSource?: () => Promise<string | null>;
+  onConfigure: () => void;
   onAccepted: (task: LinkedTaskMessage) => void;
 };
 
-export function useChatCoordination({ enabled, sourceId, onAccepted }: Props) {
+export function useChatCoordination({
+  enabled,
+  sourceId,
+  resolveSource,
+  onConfigure,
+  onAccepted,
+}: Props) {
   const { t } = useTranslation();
   const retries = useRef(new Map<string, string>());
   const pending = useRef(new Set<string>());
 
   const submit = useCallback(
     async (
-      source: string | null,
       instruction: string,
       hasAttachments = false,
       execution?: PersonalExecution,
     ) => {
       if (!enabled) return false;
-      if (!source) {
-        antMessage.warning(t("chat.publishTask.coordinationNeedsChat"));
-        return false;
-      }
       if (
         !instruction ||
         Array.from(instruction).length > 4000 ||
         hasAttachments
       ) {
         antMessage.warning(t("chat.publishTask.coordinationTextOnly"));
+        return false;
+      }
+      const source = sourceId || (await resolveSource?.());
+      if (!source) {
+        antMessage.warning(t("chat.publishTask.coordinationNeedsChat"));
         return false;
       }
       const key = JSON.stringify([source, instruction, execution]);
@@ -80,18 +89,25 @@ export function useChatCoordination({ enabled, sourceId, onAccepted }: Props) {
         pending.current.delete(key);
       }
     },
-    [enabled, onAccepted, t],
+    [enabled, sourceId, resolveSource, onAccepted, t],
   );
 
   const tryCoordinate = useCallback(
     (text: string, hasAttachments: boolean) => {
-      if (!enabled) return false;
+      if (!enabled) return null;
+      if (TEAM_REQUEST.test(text.trim())) {
+        antMessage.info(t("chat.publishTask.useTeamButton"));
+        return Promise.resolve(false);
+      }
       const instruction = coordinationInstruction(text);
-      if (instruction === null) return false;
-      void submit(sourceId, instruction, hasAttachments);
-      return true;
+      if (instruction === null) return null;
+      if (!instruction && !hasAttachments) {
+        onConfigure();
+        return Promise.resolve(false);
+      }
+      return submit(instruction, hasAttachments);
     },
-    [enabled, sourceId, submit],
+    [enabled, onConfigure, submit, t],
   );
   return { tryCoordinate, submit };
 }

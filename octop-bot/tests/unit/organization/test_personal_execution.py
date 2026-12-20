@@ -57,13 +57,12 @@ def test_auto_split_verifies_separate_worker_inputs_and_merged_delivery(personal
     runs.org.executor = executor
     data = {**CASE, "execution": {"mode": "direct"}}
     snap, card = collect(personal_chat, data)
-    assert list(seen) == ["decompose", "draft-0", "draft-1", "synthesis"]
-    assert [v[0] for v in seen.values()] == [
-        "ai-planner",
-        "ai-executor",
-        "ai-checker",
-        "ai-planner",
-    ]
+    assert {k: v[0] for k, v in seen.items()} == {
+        "decompose": "ai-planner",
+        "draft-0": "ai-executor",
+        "draft-1": "ai-checker",
+        "synthesis": "ai-planner",
+    }
     assert seen["draft-0"][1]["assigned_deliverable"] == "制定复测计划"
     assert seen["draft-1"][1]["assigned_deliverable"] == "判断风险"
     assert seen["draft-1"][1]["previous"] == []
@@ -339,7 +338,9 @@ def test_auto_routing_uses_fresh_sessions_and_validated_assignments(personal_cha
                 runner=runner, assignment=assignment, model="unit", session_id=f"s{len(calls)}"
             )
         )
-        return [SPLIT, "复测", "延期", '{"final":"暂缓发布"}'][len(calls) - 1]
+        if assignment:
+            return {"制定复测计划": "复测", "判断风险": "延期"}[assignment]
+        return SPLIT if len(calls) == 1 else '{"final":"暂缓发布"}'
 
     monkeypatch.setattr(execution, "run_external", complete)
     snap, card = collect(personal_chat)
@@ -351,7 +352,7 @@ def test_auto_routing_uses_fresh_sessions_and_validated_assignments(personal_cha
         "codex",
         "antigravity",
     ]
-    assert calls[1][1] == "制定复测计划" and calls[2][1] == "判断风险"
+    assert {c[1] for c in calls[1:3]} == {"制定复测计划", "判断风险"}
     assert all(
         set(m) == {"goal", "changes", "assigned_deliverable", "previous"} for _, _, m in calls
     )
@@ -359,6 +360,43 @@ def test_auto_routing_uses_fresh_sessions_and_validated_assignments(personal_cha
     assert calls[3][2]["previous"] == ["复测", "延期"]
     assert card["external_runners"] == ["antigravity", "codex"]
     assert len({s.execution.session_id for s in snap.steps if s.execution}) == 4
+
+
+@pytest.mark.skipif(os.name != "nt", reason="requires Windows job objects")
+async def test_private_worker_owns_and_stops_its_child_process():
+    import asyncio
+    import sys
+    from contextlib import closing
+
+    import psutil
+
+    from octop.infra.organization.windows_job import WindowsJob
+
+    script = (
+        "import subprocess,sys,time;"
+        "child=subprocess.Popen([sys.executable,'-I','-c','import time;time.sleep(20)']);"
+        "print(child.pid,flush=True);time.sleep(20)"
+    )
+    with closing(WindowsJob()) as job:
+        proc = await asyncio.create_subprocess_exec(
+            sys.executable,
+            "-I",
+            "-c",
+            script,
+            creationflags=job.flags,
+            stdout=asyncio.subprocess.PIPE,
+        )
+        try:
+            job.attach(proc.pid)
+            assert proc.stdout is not None
+            pid = int(await asyncio.wait_for(proc.stdout.readline(), 10))
+            assert job.active() and psutil.pid_exists(pid)
+        finally:
+            if not job.active() and proc.returncode is None:
+                proc.kill()
+            await job.finish(proc)
+        assert not job.active()
+        assert not psutil.pid_exists(pid)
 
 
 async def test_client_denies_permissions_and_ignores_thoughts():
@@ -396,7 +434,6 @@ def test_final_contract_is_scoped_and_respects_new_requirements():
         assignments('{"ai-executor":"x","ai-checker":"x"}')
 
 
-@pytest.mark.skipif(os.name != "posix", reason="requires a dedicated process group")
 @pytest.mark.parametrize(
     ("failure", "expected"),
     [
@@ -407,6 +444,7 @@ def test_final_contract_is_scoped_and_respects_new_requirements():
         ("lost", "external_protocol_error"),
         ("quota", "external_quota_limited"),
         ("login", "external_auth_required"),
+        ("region", "external_region_unsupported"),
         ("timeout", "external_timeout"),
     ],
 )
@@ -465,6 +503,7 @@ def test_adapter_rejects_failed_turns_and_never_publishes_transport_errors(
                 await self.client.request_permission()
             text = {
                 "login": "⚠ login required internal-detail",
+                "region": "⚠ FAILED_PRECONDITION (code 400): User location is not supported for the API use.",
                 "quota": "⚠ quota limited internal-detail",
             }.get(failure, "unconfirmed partial response")
             await self.client.session_update(

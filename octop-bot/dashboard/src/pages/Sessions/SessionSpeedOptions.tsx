@@ -38,8 +38,8 @@ export function SessionSpeedOptions({
           <span>{t("workspaceSessions.speedLabel", "速度")}</span>
           <span>
             {speedMode === "fast"
-              ? t("workspaceSessions.speedFastDesc", "更快响应速度")
-              : t("workspaceSessions.speedStandardDesc", "正常速度和用量")}
+              ? t("workspaceSessions.speedFastDesc", "使用低思考强度")
+              : t("workspaceSessions.speedStandardDesc", "使用所选或默认强度")}
           </span>
         </div>
         <div
@@ -54,6 +54,7 @@ export function SessionSpeedOptions({
         >
           <button
             type="button"
+            aria-pressed={speedMode === "standard"}
             onClick={() => onChange("standard")}
             style={{
               border: "none",
@@ -80,6 +81,7 @@ export function SessionSpeedOptions({
           </button>
           <button
             type="button"
+            aria-pressed={speedMode === "fast"}
             onClick={() => onChange("fast")}
             style={{
               border: "none",

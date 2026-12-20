@@ -33,6 +33,7 @@ from octop.infra.agents.acp import (
     install_acp_runtime_options,
     install_acp_tool_titles,
 )
+from octop.infra.agents.acp.chief_mcp import bind_chief_turn, discard_paused_turn
 from octop.infra.agents.memory.backend import memory_backend_from_agent_config
 from octop.infra.agents.memory.slim import MemorySlimCoordinator
 from octop.infra.agents.providers import HostModelFactory, ProviderStore, sync_providers_to_harness
@@ -113,6 +114,7 @@ if TYPE_CHECKING:
     from octop.infra.cron.manager import CronManager
     from octop.infra.db.repos.agents import AgentRow
     from octop.infra.db.services import RepoBundle
+    from octop.infra.organization.message_links import MessageLinks
     from octop.infra.proactive.scheduler import ProactiveCareScheduler
     from octop.infra.utils.paths import PathLayout
 
@@ -571,6 +573,7 @@ class AgentManager:
         self._expert_catalog = expert_catalog
         self._plugin_manager = plugin_manager
         self._cron_manager: CronManager | None = None
+        self.personal_tasks: MessageLinks | None = None
         self._proactive_scheduler: ProactiveCareScheduler | None = None
         self._team_processor: Any | None = None
         self._hitl_session_store: HitlSessionPolicyStore | None = None
@@ -2156,6 +2159,37 @@ class AgentManager:
         finally:
             self._end_invocation(agent_id)
 
+    async def append_background_message(
+        self,
+        agent_id: str,
+        thread_id: str,
+        message_id: str,
+        text: str,
+        check: Callable[[], None],
+        *,
+        assignment: bool = False,
+    ) -> None:
+        """Order background messages after any turn still writing this conversation."""
+        from langchain_core.messages import AIMessage, HumanMessage
+
+        from octop.infra.history.projection import message_inputs
+
+        async with (
+            self._thread_execution_lock(agent_id, thread_id),
+            self._track_invocation(agent_id),
+        ):
+            await asyncio.to_thread(check)
+            kind = HumanMessage if assignment else AIMessage
+            appended = await self.get_agent(agent_id).aappend_messages(
+                thread_id, [kind(content=text, id=message_id)]
+            )
+            await asyncio.to_thread(
+                self._repos.thread_message_repo.append_if_ready,
+                thread_id,
+                message_inputs(appended, dedupe_missing_ids=True),
+            )
+            await asyncio.to_thread(self._repos.thread_repo.touch_last_active, thread_id)
+
     async def stream(self, agent_id: str, request: dict[str, Any]) -> AsyncIterator[Any]:
         """Stream harness chunks (Langfuse tracing handled inside octop-harness)."""
         if self._harness_manager is None:
@@ -2170,15 +2204,14 @@ class AgentManager:
             req = self._prepare_stream_request(agent_id, request)
             room = await asyncio.to_thread(self._bot_room_for_thread, agent_id, thread_id, req)
             await attach_managed_turn(self, agent_id, req)
-            from octop.infra.agents.teams.file_target import (  # noqa: PLC0415
-                bind_turn_file_target,
-            )
+            from octop.infra.agents.teams.file_target import bind_turn_file_target
 
             with (
+                bind_chief_turn(agent_id, thread_id, req) as observe,
                 hitl_thread_scope(thread_id_from_request(req)),
                 turn_model_scope(self._stream_model_label(agent_id, req, thread_id)),
                 self._turn_model_access_from_request(req),
-                self._turn_acp_options_scope(),
+                self._turn_acp_options_scope(agent_id),
                 bind_turn_file_target(req),
             ):
                 chunk_stream = (
@@ -2188,6 +2221,7 @@ class AgentManager:
                 )
                 try:
                     async for chunk in chunk_stream:
+                        observe(chunk)
                         yield chunk
                 finally:
                     await close_event_stream(chunk_stream)
@@ -2203,15 +2237,13 @@ class AgentManager:
             return nullcontext()
         return self._turn_model_access_for_user(user_id)
 
-    def _turn_acp_options_scope(self) -> Any:
-        from octop.infra.agents.settings.execution_engine import (  # noqa: PLC0415
-            get_execution_engine,
-        )
+    def _turn_acp_options_scope(self, agent_id: str) -> Any:
+        from octop.infra.agents.settings.execution_engine import get_execution_engine
 
         engine = get_execution_engine(self._repos.settings_repo)
-        if not engine.is_external:
+        if not engine.is_external or not (engine.model or engine.thought_level):
             return nullcontext()
-        if not engine.model and not engine.thought_level:
+        if self.effective_managed_runner(self.get_row(agent_id)) != engine.runner:
             return nullcontext()
         return acp_turn_options_scope(
             model=engine.model,
@@ -2362,15 +2394,14 @@ class AgentManager:
             thread_id = str(req.get("thread_id") or thread_id_from_request(req) or "")
             room = await asyncio.to_thread(self._bot_room_for_thread, agent_id, thread_id, req)
             await attach_managed_turn(self, agent_id, req)
-            from octop.infra.agents.teams.file_target import (  # noqa: PLC0415
-                bind_turn_file_target,
-            )
+            from octop.infra.agents.teams.file_target import bind_turn_file_target
 
             with (
+                bind_chief_turn(agent_id, thread_id, req),
                 hitl_thread_scope(thread_id_from_request(req)),
                 turn_model_scope(self._stream_model_label(agent_id, req, thread_id)),
                 self._turn_model_access_from_request(req),
-                self._turn_acp_options_scope(),
+                self._turn_acp_options_scope(agent_id),
                 bind_turn_file_target(req),
             ):
                 if room is None:
@@ -2402,6 +2433,7 @@ class AgentManager:
         ):
             self._apply_pending_bootstrap_graph_refresh(agent_id)
             with (
+                bind_chief_turn(agent_id, thread_id) as observe,
                 hitl_thread_scope(thread_id),
                 turn_model_scope(self._stream_model_label(agent_id, {}, thread_id)),
                 self._turn_model_access_for_thread(thread_id),
@@ -2414,6 +2446,7 @@ class AgentManager:
                 )
                 try:
                     async for chunk in chunk_stream:
+                        observe(chunk)
                         yield chunk
                 finally:
                     await close_event_stream(chunk_stream)
@@ -2426,6 +2459,7 @@ class AgentManager:
             room_agent.cancel(thread_id)
         elif self._harness_manager is not None:
             self._harness_manager.cancel(agent_id, thread_id)
+        discard_paused_turn(agent_id, thread_id)
         cancel_acp_thread(thread_id)
 
     def get_thread_model(self, agent_id: str, thread_id: str) -> str | None:
@@ -4645,16 +4679,25 @@ class AgentManager:
             req["agent_id"] = agent_id
         configurable = dict(req.get("configurable") or {})
         if configurable.get("octop_bot_browser") is True:
+            from octop.i18n import tr
+            from octop.infra.agents.bot_workspace import chief_key
             from octop.infra.agents.middleware.team_dispatch import CONFIG_KEY
 
             uid = str(req.get("user") or "")
             if uid.isdecimal():
-                notes = self._repos.settings_repo.get(f"octop_bot:memory:{int(uid)}")
+                settings = self._repos.settings_repo
+                notes = settings.get(f"octop_bot:memory:{int(uid)}")
+                briefing = configurable.get(CONFIG_KEY) or ""
+                if (
+                    configurable.get("personal_request")
+                    and settings.get(chief_key(int(uid))) == agent_id
+                ):
+                    locale = resolve_user_locale(user_repo=self._repos.user_repo, user_id=int(uid))
+                    briefing += "\n\n" + tr("octop_bot.handoff_prompt", locale)
                 if notes:
-                    briefing = configurable.get(CONFIG_KEY) or ""
-                    configurable[CONFIG_KEY] = (
-                        f"{briefing}\n\nTeam notes (reference):\n{notes}".strip()
-                    )
+                    briefing += f"\n\nTeam notes (reference):\n{notes}"
+                if briefing:
+                    configurable[CONFIG_KEY] = briefing.strip()
                     req["configurable"] = configurable
         agent_cfg = self.get_config(agent_id)
         plugins_cfg = agent_cfg.get("plugins")

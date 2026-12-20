@@ -45,18 +45,49 @@ function UnappliedDraft({
   );
 }
 
+function formatRemoteSpeaker(
+  speakerId: string,
+  speakerNames: Record<string, string> | undefined,
+  t: (key: string, options?: { defaultValue?: string }) => string,
+): string {
+  const mapped = speakerNames?.[speakerId]?.trim();
+  if (mapped) return mapped;
+  if (speakerId === "main") {
+    return t("chat.generalAssistantName", { defaultValue: "通用助手" });
+  }
+  if (speakerId.startsWith("user:")) {
+    const parts = speakerId.split(":");
+    if (parts.length >= 3 && parts.slice(2).join(":").trim()) {
+      return parts.slice(2).join(":").trim();
+    }
+    return t("remote.speakerUser", { defaultValue: "发起人" });
+  }
+  if (speakerId === "ai-planner") {
+    return t("remote.rolePlanner", { defaultValue: "方案规划" });
+  }
+  if (speakerId === "ai-executor") {
+    return t("remote.roleExecutor", { defaultValue: "交付执行" });
+  }
+  if (speakerId === "ai-checker") {
+    return t("remote.roleChecker", { defaultValue: "质量复核" });
+  }
+  return speakerId;
+}
+
 export function RunDetail({
   target,
   identity,
   api,
   onDenied,
   taskPicker,
+  speakerNames,
 }: {
   target: Target;
   identity: string;
   api?: RemoteApi;
   onDenied: (target: Target) => void;
   taskPicker: ReactNode;
+  speakerNames?: Record<string, string>;
 }) {
   const { t } = useTranslation();
   const [draft, setDraft] = useState("");
@@ -227,7 +258,7 @@ export function RunDetail({
           )}
           {snapshot?.messages.map((m) => (
             <article key={JSON.stringify([m.message_id, m.speaker_id])}>
-              <h3>{m.speaker_id}</h3>
+              <h3>{formatRemoteSpeaker(m.speaker_id, speakerNames, t)}</h3>
               {snapshot.steps.some(
                 (step) =>
                   step.node_id === "prototype-draft" &&

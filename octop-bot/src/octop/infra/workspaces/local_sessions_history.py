@@ -475,11 +475,14 @@ def _codex_open_turn(path: Path, mtime_ns: int, size: int) -> bool:
     return False
 
 
-def native_codex_running(item: ExternalSession) -> bool:
+def native_codex_running(item: ExternalSession, finished_at: int | None = None) -> bool:
     if item.provider != "codex" or not item.file:
         return False
     try:
         stat = item.file.stat()
+        # A failed or cancelled exec can exit without writing a terminal event.
+        if finished_at is not None and int(stat.st_mtime) <= finished_at:
+            return False
         # Evaluate freshness outside the cache so crashed clients age out.
         return time.time() - stat.st_mtime < 1800 and _codex_open_turn(
             item.file, stat.st_mtime_ns, stat.st_size

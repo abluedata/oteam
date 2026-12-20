@@ -389,6 +389,7 @@ async def managed_mcp_specs(
     manager: Any, agent_id: str, request: dict[str, Any]
 ) -> tuple[dict[str, Any], str | None] | None:
     """Specs and @ note for a managed turn. ``None`` when the agent is native."""
+    from octop.infra.agents.acp.chief_mcp import CHIEF_TOOLS
     from octop.infra.agents.acp.cron_mcp import CronScope, retain_cron_scope
     from octop.infra.agents.acp.delegation import prepare_managed_delegation
     from octop.infra.agents.acp.files_mcp import retain_file_scope
@@ -462,7 +463,7 @@ async def managed_mcp_specs(
             _KNOWLEDGE_NAME,
             knowledge_mcp_url(config=manager._config, token=retain_knowledge_scope(scope)),
         )
-    agent_tools = _enabled(disabled, MANAGED_AGENT_TOOLS)
+    agent_tools = _enabled(disabled, MANAGED_AGENT_TOOLS + CHIEF_TOOLS)
     try:
         note, agents = await prepare_managed_delegation(
             manager,

@@ -66,7 +66,9 @@ export function BuiltinOctopUiFallback({
       </div>
       <div style={{ fontSize: 12, opacity: 0.7, marginBottom: 8 }}>
         {toolName || "tool"}
-        {running
+        {status === "error"
+          ? ` · ${t("chat.toolFailed", "Failed")}`
+          : running
           ? ` · ${t("common.running", "Running")}`
           : stopped
           ? ` · ${t("chat.toolStopped", "Stopped")}`

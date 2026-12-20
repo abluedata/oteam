@@ -4,10 +4,7 @@ import { bridgeApi } from "../api/modules/bridge";
 import { getWsUrl } from "../api/config";
 import { getAuthToken } from "../api/request";
 import type { BrowserSession, DisplayEnvironment } from "../api/types/browser";
-import {
-  resolveBrowserProfile,
-  scopedBrowserUrl,
-} from "../utils/browserProfile";
+import { useBrowserProfile, scopedBrowserUrl } from "../utils/browserProfile";
 import { useCurrentUser } from "./useCurrentUser";
 
 /**
@@ -64,7 +61,7 @@ export function useBrowserSessionState(
   bridgeConnectionId?: string | null,
 ): BrowserSessionState {
   const currentUser = useCurrentUser();
-  const localProfile = resolveBrowserProfile(currentUser?.id);
+  const localProfile = useBrowserProfile(currentUser?.id);
   // Peer harness uses the connection-owner profile on the remote instance;
   // local user-{id} must not filter peer session_update events.
   const browserProfile = bridgeConnectionId ? null : localProfile;

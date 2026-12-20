@@ -28,7 +28,24 @@ from octop.infra.workspaces.local_sessions_types import LocalSessionActivity, Lo
 Emit = Callable[[str, str], None]
 _list_cache: tuple[float, list[ExternalSession]] = (0, [])
 _list_task: asyncio.Task[list[ExternalSession]] | None = None
+_update_event: asyncio.Event | None = None
 _history: dict[tuple[str, int | None], list[LocalSessionMessage]] = {}
+
+
+def _signal_list_updated() -> None:
+    global _update_event
+    if _update_event is not None:
+        _update_event.set()
+        _update_event = asyncio.Event()
+
+
+async def wait_antigravity_update(timeout: float) -> None:
+    global _update_event
+    if _update_event is None:
+        _update_event = asyncio.Event()
+    ev = _update_event
+    with contextlib.suppress(TimeoutError):
+        await asyncio.wait_for(ev.wait(), timeout=timeout)
 
 
 class SessionClient:
@@ -150,7 +167,11 @@ async def _fetch_antigravity_sessions() -> list[ExternalSession]:
             ok = True
     except Exception:
         result = list(_list_cache[1])
+    prev_keys = [(s.native_id, s.updated_at) for s in _list_cache[1]]
+    next_keys = [(s.native_id, s.updated_at) for s in result]
     _list_cache = (time.monotonic() + (180 if ok else 20), result)
+    if next_keys != prev_keys:
+        _signal_list_updated()
     return result
 
 
@@ -288,10 +309,11 @@ async def prompt_antigravity(
             raise ValueError(detail)
         client.emit = emit
         try:
-            await conn.prompt(
+            response = await conn.prompt(
                 session_id=native_id,
                 prompt=[
-                    *([text_block(prompt)] if prompt.strip() else []),
+                    # Media alone has no user chunk in Antigravity history.
+                    text_block(prompt if prompt.strip() else "[image]"),
                     *[image_block(image.data, image.mime_type) for image in images or []],
                 ],
             )
@@ -300,6 +322,9 @@ async def prompt_antigravity(
                 async with asyncio.timeout(1):
                     await conn.cancel(session_id=native_id)
             raise
+        else:
+            if response and response.stop_reason == "cancelled":
+                raise asyncio.CancelledError
         finally:
             for key in list(_history):
                 if key[0] == native_id:

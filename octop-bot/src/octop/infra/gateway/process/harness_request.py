@@ -28,6 +28,28 @@ from octop.infra.utils.anydoc_convert import (
     truncate_for_chat,
 )
 from octop.infra.utils.locale import Locale, normalize_locale
+from octop.infra.utils.ulid import new_ulid
+from octop.infra.workspaces.assignment_copy import ASSIGNMENT_KEY, current_target
+
+
+def stamp_dashboard_tools(
+    request: dict[str, Any], msg: InboundMessage, *, has_attachments: bool
+) -> None:
+    if msg.allowed_tools is not None:
+        request["allowed_tools"] = msg.allowed_tools
+    target = current_target()
+    if target and target.thread_id == request["thread_id"]:
+        request.setdefault("configurable", {})[ASSIGNMENT_KEY] = target.thread_id
+    meta = msg.metadata
+    if (
+        meta.get("octop_bot_browser") is True
+        and not has_attachments
+        and not meta.get("target_agent_ids")
+    ):
+        request.setdefault("configurable", {})["personal_request"] = {
+            "text": msg.text,
+            "message_id": meta.get("client_message_id") or new_ulid(),
+        }
 
 
 def _workspace_from_media_backend(media_backend: MediaBackend | None) -> Any:

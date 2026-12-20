@@ -10,6 +10,7 @@ import { beforeEach, expect, it, vi } from "vitest";
 import * as transport from "../../api/request";
 import { aiTeamApi } from "../../api/modules/octopBot";
 import AiTeamWorkspace from "./AiTeamWorkspace";
+import { ControlledGoalDetail } from "./workspace/ControlledGoalDetail";
 import {
   buildOverview,
   buildTaskSummary,
@@ -222,6 +223,44 @@ function controlledTask(owner: number) {
   });
   show("/team-tasks/goal-1", "goal-1");
 }
+
+it("describes the actual workspace copy and expert stages in a private task drawer", async () => {
+  vi.mocked(transport.request).mockResolvedValueOnce({
+    group_id: "private-task",
+    project_id: "xiao-o",
+    owner_id: 1,
+    plan: {
+      personal_chat: true,
+      workspace_grant: { name: "项目目录" },
+      experts: [{ agent_id: "qa", name: "质量专家" }],
+      decider: 1,
+      visibility: "private",
+      intent: { goal: "复核说明", mode: "auto", source_ids: [] },
+      nodes: ["decompose", "draft-0", "synthesis"].map((node_id) => ({
+        node_id,
+        kind: "Agent",
+        action: "draft",
+        agent: node_id === "draft-0" ? "qa" : "ai-planner",
+        children: [],
+      })),
+    },
+  });
+  render(
+    <MemoryRouter>
+      <ControlledGoalDetail groupId="private-task" overview={buildOverview()} />
+    </MemoryRouter>,
+  );
+  await screen.findByText("复核说明");
+  expect(
+    screen.getByText("chat.publishTask.execution.breakdownHint"),
+  ).toBeVisible();
+  expect(screen.queryByText("controlledGoal.textOnly")).toBeNull();
+  expect(screen.queryByText("teamTaskDirectory.board")).toBeNull();
+  expect(screen.queryByText("xiao-o")).toBeNull();
+  expect(screen.getByText("拆解任务")).toBeVisible();
+  expect(screen.getByText("质量专家")).toBeVisible();
+  expect(screen.getByText("汇总结果")).toBeVisible();
+});
 
 it("shows the plan instead of the legacy composer and confirms owner revocation", async () => {
   controlledTask(1);

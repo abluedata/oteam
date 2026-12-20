@@ -18,12 +18,19 @@ from octop.infra.errors import ErrorCode, OctopError
 from octop.infra.server import AppRuntime, OctopServer
 from octop.infra.users.identity import User
 from octop.infra.workspaces.explorer import read_workspace_file
+from octop.infra.workspaces.local_sessions_acp import wait_antigravity_update
 from octop.infra.workspaces.local_sessions_discovery import (
     SessionIndex,
     clear_engine_availability_cache,
     discover_sessions,
     engine_catalog,
     session_detail,
+)
+from octop.infra.workspaces.local_sessions_init import (
+    init_key,
+    load_init_state,
+    save_init_state,
+    select_created_session_workspace,
 )
 from octop.infra.workspaces.local_sessions_runtime import (
     LocalSessionRuntime,
@@ -36,7 +43,6 @@ from octop.infra.workspaces.local_sessions_titles import (
     compact_overview_titles,
 )
 from octop.infra.workspaces.local_sessions_types import (
-    PROVIDER_LABELS,
     CancelLocalSessionRequest,
     CreateLocalSessionRequest,
     LocalSessionDetail,
@@ -90,137 +96,6 @@ def _sse(frames: AsyncIterator[str]) -> StreamingResponse:
     )
 
 
-_INIT_SETTINGS_PREFIX = "local_sessions_init:"
-
-
-def _init_key(user: User) -> str:
-    return f"{_INIT_SETTINGS_PREFIX}{user.id}"
-
-
-def _load_init_state(services: SharedServices, user: User) -> LocalSessionInitState:
-    raw = services.settings_repo.get(_init_key(user))
-    if not raw:
-        return LocalSessionInitState(initialized=False)
-    try:
-        data = json.loads(raw)
-        if not isinstance(data, dict) or not data.get("initialized"):
-            return LocalSessionInitState(initialized=False)
-        providers = [p for p in data.get("providers", []) if p in PROVIDER_LABELS]
-        workspace_ids = [str(w) for w in data.get("workspace_ids", []) if w]
-        return LocalSessionInitState(
-            initialized=True,
-            selected_providers=providers,
-            selected_workspace_ids=workspace_ids,
-        )
-    except (ValueError, TypeError):
-        return LocalSessionInitState(initialized=False)
-
-
-def _save_init_state(
-    services: SharedServices,
-    user: User,
-    *,
-    providers: list[LocalSessionProvider],
-    workspace_ids: list[str],
-) -> LocalSessionInitState:
-    dedup_providers = list(dict.fromkeys(p for p in providers if p in PROVIDER_LABELS))
-    dedup_workspaces = list(dict.fromkeys(w for w in workspace_ids if w))
-    payload = {
-        "initialized": True,
-        "providers": dedup_providers,
-        "workspace_ids": dedup_workspaces,
-    }
-    services.settings_repo.set(_init_key(user), json.dumps(payload, ensure_ascii=False))
-    return LocalSessionInitState(
-        initialized=True,
-        selected_providers=dedup_providers,
-        selected_workspace_ids=dedup_workspaces,
-    )
-
-
-def _ensure_workspace_selected(
-    services: SharedServices, user: User, workspace_id: str | None
-) -> None:
-    if not workspace_id:
-        return
-    state = _load_init_state(services, user)
-    if state.initialized and workspace_id in state.selected_workspace_ids:
-        return
-    next_workspaces = [*state.selected_workspace_ids, workspace_id]
-    _save_init_state(
-        services,
-        user,
-        providers=state.selected_providers,
-        workspace_ids=next_workspaces,
-    )
-
-
-def _apply_init_filter(
-    data: LocalSessionsOverview, state: LocalSessionInitState
-) -> LocalSessionsOverview:
-    allowed_ws = set(state.selected_workspace_ids)
-    allowed_providers = set(state.selected_providers)
-    workspaces = []
-    for group in data.workspaces:
-        if group.workspace_id not in allowed_ws:
-            continue
-        sessions = (
-            [s for s in group.sessions if s.provider in allowed_providers]
-            if allowed_providers
-            else list(group.sessions)
-        )
-        running_count = sum(1 for s in sessions if s.status == "running")
-        workspaces.append(
-            group.model_copy(
-                update={
-                    "sessions": sessions,
-                    "session_count": len(sessions),
-                    "running_count": running_count,
-                }
-            )
-        )
-    recent = [
-        s
-        for s in data.recent
-        if s.workspace_id in allowed_ws
-        and (not allowed_providers or s.provider in allowed_providers)
-    ]
-    total_sessions = sum(g.session_count for g in workspaces)
-    running_sessions = sum(g.running_count for g in workspaces)
-    return data.model_copy(
-        update={
-            "initialized": True,
-            "selected_providers": state.selected_providers,
-            "selected_workspace_ids": state.selected_workspace_ids,
-            "recent": recent,
-            "workspaces": workspaces,
-            "total_sessions": total_sessions,
-            "running_sessions": running_sessions,
-        }
-    )
-
-
-def _apply_status_filter(
-    data: LocalSessionsOverview, status: Literal["all", "running"]
-) -> LocalSessionsOverview:
-    if status != "running":
-        return data
-    workspaces = [
-        group.model_copy(
-            update={
-                "sessions": [s for s in group.sessions if s.status == "running"],
-            }
-        )
-        for group in data.workspaces
-    ]
-    return data.model_copy(
-        update={
-            "recent": [s for s in data.recent if s.status == "running"],
-            "workspaces": [g for g in workspaces if g.sessions],
-        }
-    )
-
-
 @router.get(
     "", summary="List local sessions and workspace engines", response_model=LocalSessionsOverview
 )
@@ -233,7 +108,7 @@ async def overview(
     services, app = _services(server)
     if refresh_engines and user.is_admin:
         clear_engine_availability_cache()
-    state = _load_init_state(services, user)
+    state = await asyncio.to_thread(load_init_state, services, user)
     if not state.initialized:
         return LocalSessionsOverview(
             initialized=False,
@@ -241,31 +116,31 @@ async def overview(
             selected_workspace_ids=[],
             recent=[],
             workspaces=[],
-            engines=engine_catalog(services, app.agent_registry, user),
+            engines=await asyncio.to_thread(engine_catalog, services, app.agent_registry, user),
             total_sessions=0,
             running_sessions=0,
         )
     index = await _index(server, user)
-    raw = index.overview()
     if any(key.startswith("local-") for key in state.selected_workspace_ids):
         workspace_ids = await asyncio.to_thread(
             register_selected_workspaces,
             services,
             user,
             state.selected_workspace_ids,
-            raw.workspaces,
+            list(index.groups.values()),
             preserve_missing=True,
         )
         if workspace_ids != state.selected_workspace_ids:
-            state = _save_init_state(
+            state = await asyncio.to_thread(
+                save_init_state,
                 services,
                 user,
                 providers=state.selected_providers,
                 workspace_ids=workspace_ids,
+                visible_only_ids=state.visible_only_ids,
             )
             index = await _index(server, user)
-            raw = index.overview()
-    data = _apply_status_filter(_apply_init_filter(raw, state), status)
+    data = index.overview(state, running_only=status == "running")
     return await compact_overview_titles(services, app.agent_registry, user, index, data)
 
 
@@ -279,7 +154,7 @@ async def init_options(
     server: OctopServer = Depends(get_server),
 ) -> LocalSessionInitOptions:
     services, _ = _services(server)
-    state = _load_init_state(services, user)
+    state = await asyncio.to_thread(load_init_state, services, user)
     raw = (await _index(server, user)).overview()
     provider_counts: dict[LocalSessionProvider, int] = {}
     workspaces: list[LocalSessionInitWorkspaceOption] = []
@@ -332,7 +207,7 @@ async def save_init(
 ) -> LocalSessionInitState:
     services, _ = _services(server)
     if body.reset:
-        services.settings_repo.delete(_init_key(user))
+        await asyncio.to_thread(services.settings_repo.delete, init_key(user))
         return LocalSessionInitState(initialized=False)
     index = await _index(server, user)
     workspace_ids = await asyncio.to_thread(
@@ -342,7 +217,8 @@ async def save_init(
         body.workspace_ids,
         list(index.groups.values()),
     )
-    return _save_init_state(
+    return await asyncio.to_thread(
+        save_init_state,
         services,
         user,
         providers=body.providers,
@@ -375,7 +251,7 @@ async def stream(
             yield f"event: snapshot\ndata: {previous}\n\n"
         ticks = 0
         while True:
-            await asyncio.sleep(1.5 if running > 0 else 4.0)
+            await wait_antigravity_update(1.5 if running > 0 else 4.0)
             if await request.is_disconnected():
                 return
             current_model = await overview(status, user, server)
@@ -460,6 +336,7 @@ async def create(
     server: OctopServer = Depends(get_server),
 ) -> LocalSessionTurnAccepted:
     services, app = _services(server)
+    state = await asyncio.to_thread(load_init_state, services, user)
     accepted = await create_local_session(
         services,
         app.agent_registry,
@@ -467,9 +344,11 @@ async def create(
         _runtime,
         user,
         body,
-        authorized_workspace_ids=_load_init_state(services, user).selected_workspace_ids,
+        authorized_workspace_ids=state.selected_workspace_ids,
     )
-    _ensure_workspace_selected(services, user, accepted.session.workspace_id)
+    await asyncio.to_thread(
+        select_created_session_workspace, services, user, accepted.session.workspace_id
+    )
     return accepted
 
 
@@ -485,7 +364,7 @@ async def send(
 ) -> LocalSessionTurnAccepted:
     key = _runtime.canonical(body.session_key)
     session = (await _index(server, user, key)).get(key)
-    state = _load_init_state(_services(server)[0], user)
+    state = await asyncio.to_thread(load_init_state, _services(server)[0], user)
     return await send_local_session_message(
         _runtime,
         user,

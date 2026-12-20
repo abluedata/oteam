@@ -162,6 +162,14 @@ export function groupConsecutiveAssistantMessages(
 
   for (const msg of messages) {
     if (isAssistantTurnRole(msg.role)) {
+      // A background report is its own reply even when the user hasn't spoken again.
+      if (msg.role === "assistant" && msg.id.startsWith("handoff:")) {
+        if (currentGroup.length)
+          groups.push({ isGroup: true, messages: currentGroup });
+        currentGroup = [];
+        groups.push({ isGroup: true, messages: [msg] });
+        continue;
+      }
       if (
         currentGroup.length > 0 &&
         !sameGroupedSpeaker(

@@ -1,6 +1,5 @@
 import { fireEvent, render, screen } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
-import { MemoryRouter } from "react-router-dom";
 import type { ChatMessage } from "../hooks/useChat";
 import { COLLAPSE_THINKING_TEAM_KEY } from "../hooks/useCollapseThinking";
 import AssistantTurnView from "./AssistantTurnView";
@@ -65,6 +64,43 @@ function message(
 }
 
 describe("AssistantTurnView approval", () => {
+  it("reports a denied file read without presenting internal notes as an answer", () => {
+    const denied = message({
+      id: "read",
+      status: "error",
+      toolData: {
+        name: "read_file",
+        errorCode: "tool_error",
+        output: "permission check failed",
+      },
+    });
+    const notes = message({
+      id: "reason",
+      type: "reasoning",
+      content: "Inspecting roles.",
+    });
+    const { rerender } = render(
+      <AssistantTurnView messages={[denied, notes]} isTurnInProgress />,
+    );
+    expect(screen.queryByText(/工具请求未获授权/)).toBeNull();
+    rerender(<AssistantTurnView messages={[denied, notes]} />);
+    expect(screen.getByText(/工具请求未获授权/)).toBeVisible();
+    expect(screen.queryByText("Inspecting roles.")).toBeNull();
+    rerender(<AssistantTurnView messages={[notes]} />);
+    expect(screen.getByText(/本轮已结束/)).toBeVisible();
+    rerender(
+      <AssistantTurnView
+        messages={[
+          denied,
+          notes,
+          message({ id: "answer", content: "已有回复" }),
+        ]}
+      />,
+    );
+    expect(screen.getByText("已有回复")).toBeVisible();
+    expect(screen.queryByText(/未收到最终回复/)).toBeNull();
+  });
+
   it("keeps the answer that arrived before the approval card", () => {
     render(
       <AssistantTurnView

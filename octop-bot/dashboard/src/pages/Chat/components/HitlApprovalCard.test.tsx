@@ -3,6 +3,29 @@ import { describe, expect, it, vi } from "vitest";
 import HitlApprovalCard from "./HitlApprovalCard";
 
 describe("HitlApprovalCard", () => {
+  it.each([
+    ["bot", "Delete expert"],
+    ["group", "Delete group"],
+  ])("requires a one-time decision for a %s deletion", (kind, label) => {
+    const decision = vi.fn();
+    render(
+      <HitlApprovalCard
+        actions={[
+          { name: "octop_bot_delete", args: { kind, resource_id: "test-id" } },
+        ]}
+        status="pending"
+        onDecision={decision}
+      />,
+    );
+    expect(screen.getByText(label)).toBeVisible();
+    expect(screen.getByText("test-id")).toBeVisible();
+    expect(screen.getAllByRole("button")).toHaveLength(2);
+    fireEvent.click(screen.getByRole("button", { name: "Reject" }));
+    expect(decision).toHaveBeenCalledWith([
+      expect.objectContaining({ type: "reject" }),
+    ]);
+  });
+
   it("does not dump raw JSON arguments", () => {
     render(
       <HitlApprovalCard

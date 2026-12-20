@@ -44,6 +44,56 @@ function snapshot(session: LocalSessionSummary): LocalSessionsOverview {
 beforeEach(() => clearSessionCaches());
 afterEach(() => vi.restoreAllMocks());
 
+it("requests an initial stream snapshot when the first list request failed", async () => {
+  vi.spyOn(localSessionsApi, "list").mockRejectedValue(new Error("offline"));
+  const subscribe = vi
+    .spyOn(localSessionsApi, "subscribe")
+    .mockImplementation(() => vi.fn());
+  const { result } = renderHook(() => useLocalSessionsStream("all"));
+  await waitFor(() => expect(subscribe).toHaveBeenCalledOnce());
+  expect(subscribe.mock.calls[0][2]).toEqual({ skipInitial: false });
+  act(() => subscribe.mock.calls[0][1].onSnapshot(snapshot(oldSession)));
+  expect(result.current.error).toBe("");
+  expect(result.current.overview?.recent[0]).toEqual(oldSession);
+});
+
+it("renders a created session immediately and replaces its pending key without duplication", async () => {
+  vi.spyOn(localSessionsApi, "list").mockResolvedValue(snapshot(oldSession));
+  vi.spyOn(localSessionsApi, "subscribe").mockImplementation(() => vi.fn());
+  const { result } = renderHook(() => useLocalSessionsStream("all"));
+  await waitFor(() => expect(result.current.overview).not.toBeNull());
+  const pending = { ...oldSession, session_key: "codex:pending-1" };
+  const real = {
+    ...oldSession,
+    session_key: "codex:real",
+    pending_session_key: pending.session_key,
+  };
+  act(() => result.current.applyUpdatedSession(pending, true));
+  expect(result.current.overview?.recent[0]).toEqual(pending);
+  act(() => result.current.applyUpdatedSession(real));
+  expect(result.current.overview?.recent).toEqual([real, oldSession]);
+  expect(result.current.overview?.total_sessions).toBe(2);
+  expect(result.current.overview?.workspaces[0].sessions).toEqual([
+    real,
+    oldSession,
+  ]);
+});
+
+it("isolates cached data for session-only logins", async () => {
+  const key = "auth_token";
+  try {
+    sessionStorage.setItem(key, "first QA session");
+    vi.spyOn(localSessionsApi, "list").mockResolvedValue(snapshot(oldSession));
+    vi.spyOn(localSessionsApi, "subscribe").mockImplementation(() => vi.fn());
+    renderHook(() => useLocalSessionsStream("all"));
+    await waitFor(() => expect(getCachedOverview("all")).not.toBeNull());
+    sessionStorage.setItem(key, "second QA session");
+    expect(getCachedOverview("all")).toBeNull();
+  } finally {
+    sessionStorage.removeItem(key);
+  }
+});
+
 it("keeps an open session's repaired workspace when an older detail request finishes", async () => {
   let onSnapshot!: (value: LocalSessionsOverview) => void;
   vi.spyOn(localSessionsApi, "list").mockResolvedValue(snapshot(oldSession));

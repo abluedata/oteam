@@ -588,9 +588,9 @@ html[data-theme="dark"] .octop-ant-switch-checked {
     min-width: 0;
   }
 
-  /* Modal responsive — max width on mobile */
+  /* Limit the dialog itself. The mask, scroll wrapper and footer need their own spacing. */
   .ant-modal,
-  [class*="-modal"] {
+  .octop-modal {
     max-width: calc(100vw - 24px) !important;
     margin: max(12px, env(safe-area-inset-top, 0px)) auto
       max(12px, env(safe-area-inset-bottom, 0px)) !important;
@@ -616,7 +616,7 @@ html[data-theme="dark"] .octop-ant-switch-checked {
   }
 
   .ant-modal-content,
-  [class*="-modal-content"] {
+  .octop-modal-content {
     padding: 16px !important;
   }
 
@@ -627,8 +627,8 @@ html[data-theme="dark"] .octop-ant-switch-checked {
   }
 
   /* Confirm dialogs — full-width stacked action buttons */
-  .octop-confirm-modal--mobile.octop-modal-root .octop-modal,
-  .octop-confirm-modal--mobile [class*="-modal"] {
+  .octop-confirm-modal--mobile .octop-modal,
+  .octop-confirm-modal--mobile .ant-modal {
     max-width: calc(100vw - 32px) !important;
     margin: 0 auto !important;
     padding-bottom: 0;

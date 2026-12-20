@@ -120,14 +120,16 @@ export default function ConversationDirectory({
       : []),
   ];
   const mainId =
-    personalAssistantId ?? bots.find((bot) => bot.is_main)?.agent_id ?? "main";
+    personalAssistantId ?? bots.find((bot) => bot.is_main)?.agent_id;
   const readyExpertIds = new Set(soloAgents.map((agent) => agent.agent_id));
   const directAgents = new Map(
     [...agents, ...soloAgents]
       .filter((agent) => !isTeamAgent(agent))
       .map((agent) => [agent.agent_id, agent]),
   );
-  const fixedContactIds = [...new Set([mainId, ...pinnedExpertIds])];
+  const fixedContactIds = [
+    ...new Set(mainId ? [mainId, ...pinnedExpertIds] : pinnedExpertIds),
+  ];
   const fixedRanks = new Map(fixedContactIds.map((id, rank) => [id, rank]));
   const matches = (agent: OctopAgent, session: Session) =>
     matchesNavQuery(session.name, query) || matchesNavQuery(agent.name, query);

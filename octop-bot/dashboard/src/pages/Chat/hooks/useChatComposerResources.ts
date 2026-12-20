@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
+import { useTranslation } from "react-i18next";
 import { connectorsApi } from "../../../api/modules/connectors";
 import { providerApi } from "../../../api/modules/provider";
 import { preferencesApi } from "../../../api/modules/preferences";
@@ -28,6 +29,7 @@ import {
   saveKnowledgeBaseIds,
 } from "../utils/chatStorage";
 import { resolveInitialConnectors } from "../utils/resolveInitialConnectors";
+import { chatExternalEngine } from "../utils/chatExternalEngine";
 import {
   consumePendingAttachKnowledgeBaseId,
   peekPendingAttachKnowledgeBaseId,
@@ -92,17 +94,9 @@ export function useChatComposerResources(
   const remoteBridge = Boolean(bridgeConnectionId);
   const [executionEngine, setExecutionEngine] =
     useState<ExecutionEnginePayload | null>(null);
-  const activeExternalEngine =
-    !remoteBridge &&
-    executionEngine?.engine.kind === "external_agent" &&
-    executionEngine.ready
-      ? executionEngine
-      : null;
-  const managedRunner =
-    expert?.kind === "managed" &&
-    typeof expert.config?.managed_runner === "string"
-      ? expert.config.managed_runner
-      : activeExternalEngine?.engine.runner ?? "";
+  const { t } = useTranslation();
+  const activeExternalEngine = chatExternalEngine(expert, executionEngine, t);
+  const managedRunner = activeExternalEngine?.runner ?? "";
   const smartAvailable =
     personalChief &&
     user?.role === "admin" &&

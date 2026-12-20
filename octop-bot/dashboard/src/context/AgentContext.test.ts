@@ -314,6 +314,13 @@ describe("mapBridgeAgent", () => {
 });
 
 describe("agentsSnapshotEqual", () => {
+  it("updates the private assistant as soon as the agent list identifies it", () => {
+    const expert = agent("A", "running");
+    expect(agentsSnapshotEqual([expert], [{ ...expert, is_main: true }])).toBe(
+      false,
+    );
+  });
+
   it("notices expert default model, knowledge bases, and connectors", () => {
     const base = [
       agent("A", "running", {

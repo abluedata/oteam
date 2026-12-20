@@ -65,14 +65,26 @@ async def resolve_thread_id(
     thread_registry: Any,
     thread_id: str | None,
     session_key: str | None,
+    bot_browser: bool = False,
 ) -> tuple[str, str]:
     sk = session_key or ThreadRegistry.dashboard_key(agent_id=agent_id, user_id=user_id)
-    if thread_id:
-        row = thread_registry.get_thread(thread_id)
+    target = thread_id or thread_registry.get_bound_thread_id(sk)
+    if target:
+        if not thread_id and not bot_browser:
+            return target, sk
+        row = thread_registry.get_thread(target)
         if row is None or row.agent_id != agent_id:
-            raise OctopError(ErrorCode.AGENT_NOT_FOUND, f"thread {thread_id!r} not found")
+            raise OctopError(ErrorCode.AGENT_NOT_FOUND, f"thread {target!r} not found")
         if not thread_visible_to(row, user_id):
             raise OctopError(ErrorCode.FORBIDDEN, "thread not owned by user")
+        if bot_browser and (
+            row.user_id != user_id
+            or row.contributed
+            or row.channel_type != ThreadRegistry.CHANNEL_DASHBOARD
+        ):
+            raise OctopError(ErrorCode.FORBIDDEN, "Bot browser requires a private chat")
+        if not thread_id:
+            return target, sk
         if getattr(row, "channel_type", None) == ThreadRegistry.CHANNEL_BOT_GROUP:
             return thread_id, row.session_key
         await thread_registry.rebind(
@@ -82,9 +94,6 @@ async def resolve_thread_id(
             acting_user_id=user_id,
         )
         return thread_id, sk
-    bound = thread_registry.get_bound_thread_id(sk)
-    if bound:
-        return bound, sk
     tid = await thread_registry.get_or_create_by_key(
         session_key=sk,
         agent_id=agent_id,
@@ -307,6 +316,7 @@ async def prepare_dashboard_turn(
         thread_registry=thread_registry,
         thread_id=turn.thread_id,
         session_key=turn.session_key,
+        bot_browser=turn.bot_browser,
     )
     model_ref = (turn.default_model or "").strip() or None
     if (

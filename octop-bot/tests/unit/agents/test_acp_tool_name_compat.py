@@ -7,7 +7,7 @@ from types import SimpleNamespace
 from octop_harness.acp.client import ACPHostedClient
 from octop_harness.acp.models import ACPRunnerConfig
 
-from octop.infra.agents.acp.tool_names import install_acp_tool_titles
+from octop.infra.agents.acp.tool_names import install_acp_tool_titles, permission_with_title
 
 _CALL = "call-0\nfc_0"
 
@@ -45,6 +45,21 @@ def test_titleless_update_keeps_the_first_tool_name() -> None:
     assert finished is not None
     assert finished["name"] == "Web Search"
     assert finished["title"] == "Web Search"
+
+
+def test_chief_tool_keeps_its_identity_during_approval_and_completion() -> None:
+    from acp.schema import ToolCallUpdate
+
+    client = _client()
+    opened = client._tool_event_from_state(_update("octop-agents: octop_bot_create"))
+    assert opened and opened["name"] == "octop_bot_create"
+    call = ToolCallUpdate(tool_call_id=_CALL)
+    assert permission_with_title(client, call).title == "octop_bot_create"
+    assert call.title is None
+    other = ToolCallUpdate(tool_call_id="unrelated")
+    assert permission_with_title(client, other).title is None
+    finished = client._tool_event_from_state(_update(None))
+    assert finished and finished["name"] == opened["name"]
 
 
 def test_new_prompt_does_not_reuse_the_previous_title() -> None:

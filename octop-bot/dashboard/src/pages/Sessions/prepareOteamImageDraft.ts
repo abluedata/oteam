@@ -7,17 +7,10 @@ import {
 } from "../../api/modules/localSessions";
 import { uploadFile } from "../../api/modules/upload";
 import { agentAttachmentAccessUrl } from "../../utils/toolMediaBlocks";
-import {
-  setPendingPrefillAttachments,
-  setPendingPrefillText,
-} from "../Chat/hooks/chatStore";
+import { useSendMessage } from "../Chat/hooks/useSendMessage";
 
-export async function prepareOteamImageDraft(
-  agentId: string,
-  text: string,
-  images: LocalSessionImage[],
-) {
-  const attachments = await Promise.all(
+async function uploadImages(agentId: string, images: LocalSessionImage[]) {
+  return Promise.all(
     images.map(async (image) => {
       const bytes = Uint8Array.from(atob(image.data), (char) =>
         char.charCodeAt(0),
@@ -39,11 +32,10 @@ export async function prepareOteamImageDraft(
       };
     }),
   );
-  setPendingPrefillText(text);
-  setPendingPrefillAttachments(attachments);
 }
 
 export function useCreateSessionWithImages() {
+  const sendMessage = useSendMessage();
   const pending = useRef<{
     workspace: string;
     accepted: LocalSessionTurnAccepted;
@@ -57,13 +49,20 @@ export function useCreateSessionWithImages() {
     const accepted =
       previous ??
       (await localSessionsApi.create({ ...body, images: undefined }));
-    if (accepted.session.agent_id) {
+    const { agent_id: agent, thread_id: thread } = accepted.session;
+    if (agent && thread) {
       pending.current = { workspace: body.workspace_id, accepted };
-      await prepareOteamImageDraft(
-        accepted.session.agent_id,
-        body.prompt,
-        body.images ?? [],
-      );
+      const attachments = await uploadImages(agent, body.images ?? []);
+      if (body.prompt.trim() || attachments.length) {
+        sendMessage(
+          body.prompt.trim(),
+          "",
+          agent,
+          attachments.length ? attachments : undefined,
+          thread,
+          body.model?.includes("/") ? body.model : null,
+        );
+      }
       pending.current = null;
     }
     return accepted;

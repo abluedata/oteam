@@ -135,13 +135,16 @@ export function DefaultToolRenderer({
         : null,
     [toolData.arguments, toolName, toolData.output],
   );
-  const statusLabel = stopped
-    ? t("chat.toolStopped", "Stopped")
-    : completed
-    ? t("common.done", "Done")
-    : running
-    ? t("common.running", "Running")
-    : t("common.pending", "Pending");
+  const statusLabel =
+    status === "error"
+      ? t("chat.toolFailed", "Failed")
+      : stopped
+      ? t("chat.toolStopped", "Stopped")
+      : completed
+      ? t("common.done", "Done")
+      : running
+      ? t("common.running", "Running")
+      : t("common.pending", "Pending");
   const deferredLabel = resolveDeferredToolLabel(toolName, args, displayName);
   const deferredTarget = deferredCallTargetName(args);
   const ToolIcon = builtinToolIcon(
@@ -177,7 +180,11 @@ export function DefaultToolRenderer({
             <span className={styles.thinkingDot} />
           </span>
         ) : null}
-        <span className={styles.inlineToolStatus} aria-live="polite">
+        <span
+          className={styles.inlineToolStatus}
+          data-status={status}
+          aria-live="polite"
+        >
           {statusLabel}
         </span>
         <ChevronRight

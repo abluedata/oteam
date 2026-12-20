@@ -46,11 +46,7 @@ import {
   type SkillTokenRef,
 } from "../utils/skillSlash";
 import { useSkillDisplayName } from "../../Agent/Skills/skillDisplayNames";
-import {
-  consumePendingPrefillAttachments,
-  readInputDraft,
-  writeInputDraft,
-} from "../hooks/chatStore";
+import { readInputDraft, writeInputDraft } from "../hooks/chatStore";
 import {
   buildComposerContext,
   resolveTurnModelRef,
@@ -64,6 +60,7 @@ const ChatInput = forwardRef<ChatInputHandle, ChatInputProps>(
   function ChatInput(
     {
       botName,
+      isCoordinationChat,
       workspaceModel,
       onSend,
       onQueue,
@@ -222,6 +219,8 @@ const ChatInput = forwardRef<ChatInputHandle, ChatInputProps>(
       handleDragOver,
       handleDrop,
     } = useChatAttachments(agentId);
+    const attachmentsRef = useRef(attachments);
+    attachmentsRef.current = attachments;
 
     // Expose an imperative handle so the parent can push a new prefill without
     // triggering a prop change that would cause a re-render cascade.
@@ -288,7 +287,9 @@ const ChatInput = forwardRef<ChatInputHandle, ChatInputProps>(
     // Only fires when initialText actually changes AND the user hasn't started
     // editing yet (prevents overwriting mid-edit content).
     const prevInitialTextRef = useRef(initialText);
-    const prevComposerKeyRef = useRef(`${agentId ?? ""}:${threadId ?? ""}`);
+    const composerKey = `${agentId ?? ""}:${threadId ?? ""}`;
+    const prevComposerKeyRef = useRef(composerKey);
+    const [submittingKey, setSubmittingKey] = useState<string | null>(null);
     useEffect(() => {
       if (
         ignoreInitialTextRef.current !== null &&
@@ -323,20 +324,14 @@ const ChatInput = forwardRef<ChatInputHandle, ChatInputProps>(
 
     // Restore per-thread draft when switching conversations or remounting.
     useEffect(() => {
-      const composerKey = `${agentId ?? ""}:${threadId ?? ""}`;
       if (composerKey === prevComposerKeyRef.current) return;
       prevComposerKeyRef.current = composerKey;
       userHasEditedRef.current = false;
       ignoreInitialTextRef.current = null;
       prevInitialTextRef.current = "";
       setText(readInputDraft(agentId, threadId));
-      const pendingAttachments = consumePendingPrefillAttachments();
-      if (pendingAttachments.length > 0) {
-        restoreAttachments(pendingAttachments);
-      } else {
-        clearAttachments();
-      }
-    }, [agentId, threadId, initialText, clearAttachments, restoreAttachments]);
+      clearAttachments();
+    }, [agentId, threadId, composerKey, clearAttachments]);
 
     useEffect(() => {
       return onSteerRestore((event) => {
@@ -394,6 +389,10 @@ const ChatInput = forwardRef<ChatInputHandle, ChatInputProps>(
     }, [threadId, text, attachments, t, antMessage, modal, restoreAttachments]);
 
     // Persist draft while typing so leaving /chat and returning keeps content.
+    useEffect(() => {
+      return () => writeInputDraft(agentId, threadId, textRef.current);
+    }, [agentId, threadId]);
+
     useEffect(() => {
       if (!agentId) return;
       const timer = window.setTimeout(() => {
@@ -517,6 +516,7 @@ const ChatInput = forwardRef<ChatInputHandle, ChatInputProps>(
 
     const resetComposerAfterSubmit = useCallback(
       (prevHeight: number, submittedText: string) => {
+        textRef.current = "";
         setText("");
         writeInputDraft(agentId, threadId, "");
         clearAttachments();
@@ -548,7 +548,8 @@ const ChatInput = forwardRef<ChatInputHandle, ChatInputProps>(
       ],
     );
 
-    const submitMessage = useCallback(() => {
+    const submitMessage = useCallback(async () => {
+      if (submittingKey === composerKey) return;
       const trimmed = text.trim();
       if ((!trimmed && attachments.length === 0) || disabled) return;
       const wireText = materializeSkillSlashes(trimmed, skillTokenRefs).trim();
@@ -571,6 +572,8 @@ const ChatInput = forwardRef<ChatInputHandle, ChatInputProps>(
       const ta = textareaRef.current;
       const prevHeight = ta ? ta.getBoundingClientRect().height : 0;
 
+      const key = prevComposerKeyRef.current;
+      let accepted;
       if ((isStreaming && !isTeam) || holdSend) {
         if (!onQueue) return;
         const result = onQueue({
@@ -591,13 +594,40 @@ const ChatInput = forwardRef<ChatInputHandle, ChatInputProps>(
           return;
         }
         if (result === "empty") return;
-        resetComposerAfterSubmit(prevHeight, trimmed);
-        return;
+        accepted = result;
+      } else {
+        accepted = onSend(
+          wireText,
+          attachments.length > 0 ? attachments : undefined,
+        );
       }
-
-      onSend(wireText, attachments.length > 0 ? attachments : undefined);
+      if (accepted === false) return;
+      if (accepted instanceof Promise) {
+        setSubmittingKey(key);
+        try {
+          if (!(await accepted)) return;
+        } finally {
+          setSubmittingKey((current) => (current === key ? null : current));
+        }
+        if (prevComposerKeyRef.current !== key) {
+          if (readInputDraft(agentId, threadId) === text)
+            writeInputDraft(agentId, threadId, "");
+          return;
+        }
+        const current = attachmentsRef.current;
+        if (
+          textRef.current !== text ||
+          current.length !== attachments.length ||
+          current.some((item, index) => item !== attachments[index])
+        )
+          return;
+      }
       resetComposerAfterSubmit(prevHeight, trimmed);
     }, [
+      agentId,
+      threadId,
+      submittingKey,
+      composerKey,
       text,
       attachments,
       onSend,
@@ -799,7 +829,9 @@ const ChatInput = forwardRef<ChatInputHandle, ChatInputProps>(
     ]);
 
     const canSend = Boolean(
-      (text.trim() || attachments.length > 0) && !disabled,
+      (text.trim() || attachments.length > 0) &&
+        !disabled &&
+        submittingKey !== composerKey,
     );
     const showDrop = dragOver || nativeDropActive;
 
@@ -875,6 +907,8 @@ const ChatInput = forwardRef<ChatInputHandle, ChatInputProps>(
                     )
                   : botName
                   ? t("botClient.messageTo", { name: botName })
+                  : isCoordinationChat
+                  ? t("chat.publishTask.handoffPlaceholder")
                   : t("chatWelcome.inputPlaceholder", "Message Octop...")
               }
               rows={1}

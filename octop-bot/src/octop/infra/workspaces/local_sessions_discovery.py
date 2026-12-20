@@ -8,7 +8,7 @@ import shutil
 import sys
 import time
 from dataclasses import dataclass, field
-from functools import lru_cache
+from functools import cache, lru_cache
 from pathlib import Path
 
 from langchain_core.messages import messages_from_dict
@@ -41,6 +41,7 @@ from octop.infra.workspaces.local_sessions_types import (
     PROVIDER_LABELS,
     LocalSessionDetail,
     LocalSessionEngineInfo,
+    LocalSessionInitState,
     LocalSessionMessage,
     LocalSessionsOverview,
     LocalSessionSummary,
@@ -138,6 +139,23 @@ def engine_catalog(
     return result
 
 
+def _message_text(raw: str) -> str | None:
+    try:
+        return messages_from_dict([json.loads(raw)])[0].text
+    except (TypeError, KeyError, ValueError):
+        return None
+
+
+def _oteam_preview(services: SharedServices, thread_id: str) -> str:
+    rows, _ = services.thread_message_repo.page(thread_id, limit=10)
+    for row in reversed(rows):
+        if row.role not in ("ai", "assistant", "human", "user"):
+            continue
+        if text := _message_text(row.message_json):
+            return text[:200]
+    return ""
+
+
 def oteam_history(
     services: SharedServices, thread_id: str, limit: int
 ) -> tuple[list[LocalSessionMessage], bool]:
@@ -146,9 +164,8 @@ def oteam_history(
     for row in rows:
         if row.role not in ("ai", "assistant", "human", "user", "system"):
             continue
-        try:
-            content = messages_from_dict([json.loads(row.message_json)])[0].text
-        except (TypeError, KeyError, ValueError):
+        content = _message_text(row.message_json)
+        if content is None:
             continue
         result.append(
             LocalSessionMessage(
@@ -181,25 +198,44 @@ class SessionIndex:
             raise OctopError.localized(ErrorCode.NOT_FOUND)
         return self.sessions[session_key]
 
-    def overview(self) -> LocalSessionsOverview:
-        sessions = sorted(
-            self.sessions.values(), key=lambda s: (s.updated_at or 0, s.session_key), reverse=True
-        )
+    def overview(
+        self, state: LocalSessionInitState | None = None, *, running_only: bool = False
+    ) -> LocalSessionsOverview:
+        allowed = set(state.selected_workspace_ids).union(state.visible_only_ids) if state else None
+        providers = set(state.selected_providers) if state else set()
         groups = {
-            key: group.model_copy(update={"sessions": []}) for key, group in self.groups.items()
+            key: group.model_copy(update={"sessions": [], "session_count": 0, "running_count": 0})
+            for key, group in self.groups.items()
+            if allowed is None or key in allowed
         }
+        sessions = sorted(
+            (
+                s
+                for s in self.sessions.values()
+                if s.workspace_id in groups and (not providers or s.provider in providers)
+            ),
+            key=lambda s: (s.updated_at or 0, s.session_key),
+            reverse=True,
+        )
+        recent: list[LocalSessionSummary] = []
         for s in sessions:
             group = groups[s.workspace_id]
-            group.sessions.append(s)
             group.session_count += 1
             group.running_count += int(s.is_turn_active)
+            if running_only and not s.is_turn_active:
+                continue
+            group.sessions.append(s)
+            if len(recent) < 20:
+                recent.append(s)
         return LocalSessionsOverview(
-            recent=sessions[:20],
+            selected_providers=state.selected_providers if state else [],
+            selected_workspace_ids=state.selected_workspace_ids if state else [],
+            recent=recent,
             engines=self.engines,
             total_sessions=len(sessions),
             running_sessions=sum(g.running_count for g in groups.values()),
             workspaces=sorted(
-                groups.values(),
+                (g for g in groups.values() if not running_only or g.sessions),
                 key=lambda g: (
                     g.workspace_id == "default",
                     g.workspace_name.casefold(),
@@ -237,11 +273,6 @@ def _add_oteam(
                 continue
             active = hub.is_turn_active(thread.thread_id)
             draft = hub.public_draft(thread.thread_id) if active else None
-            messages, _ = oteam_history(services, thread.thread_id, 10)
-            preview = next(
-                (m.content[:200] for m in reversed(messages) if m.content and m.role != "system"),
-                "",
-            )
             index.add(
                 space,
                 LocalSessionSummary(
@@ -257,7 +288,7 @@ def _add_oteam(
                     cwd=cwd.as_posix() if space.reveal_path else group.workspace_path,
                     branch=group.branch,
                     title=thread.title or row.name,
-                    preview=preview,
+                    preview=_oteam_preview(services, thread.thread_id),
                     model=thread.model_ref or row.default_model or "",
                     status="running"
                     if active
@@ -289,24 +320,37 @@ def _collect(
         _add_oteam(index, spaces, services, hub, user, policy, key)
     if not user.is_admin or (key and key.startswith("oteam:")):
         return index
+
+    # Many native logs share the same cwd. Resolve it once per scan so root
+    # restrictions, symlinks and registered worktrees are rechecked next time.
+    @cache
+    def discover_workspace(raw: str, allow_temporary: bool) -> tuple[Path, Workspace] | None:
+        try:
+            cwd = safe_path(raw, policy)
+        except (ValueError, OSError):
+            return None
+        matched = match_workspace(spaces, cwd)
+        if matched is None and not allow_temporary and ephemeral(cwd):
+            return None
+        return cwd, matched or local_workspace(cwd)
+
     files = [] if key and key.startswith("antigravity:") else file_sessions()
+    finished = {
+        s.session_key: s.updated_at for s in live if s.provider == "codex" and not s.is_turn_active
+    }
     for item in [*files, *acp]:
         sid = f"{item.provider}:{item.native_id}"
         if key and key != sid:
             continue
-        try:
-            cwd = safe_path(item.cwd, policy)
-        except (ValueError, OSError):
+        resolved = discover_workspace(item.cwd, False)
+        if resolved is None:
             continue
-        matched = match_workspace(spaces, cwd)
-        if matched is None and ephemeral(cwd):
-            continue
-        space = matched or local_workspace(cwd)
+        cwd, space = resolved
         group = space.group
         previous = index.sessions.get(sid)
         if previous and (previous.updated_at or 0) > (item.updated_at or 0):
             continue
-        active = native_codex_running(item)
+        active = native_codex_running(item, finished.get(sid))
         index.add(
             space,
             LocalSessionSummary(
@@ -333,17 +377,15 @@ def _collect(
     for s in live:
         if key and s.session_key != key:
             continue
-        try:
-            cwd = safe_path(s.cwd, policy)
-        except (OSError, ValueError):
+        resolved = discover_workspace(s.cwd, bool(key))
+        if resolved is None:
             continue
-        matched = match_workspace(spaces, cwd)
-        if not key and matched is None and ephemeral(cwd):
-            continue
+        _, space = resolved
         source = index.sessions.get(s.session_key)
         if source and not s.is_turn_active:
+            if s.pending_session_key:
+                source.pending_session_key = s.pending_session_key
             continue
-        space = matched or local_workspace(cwd)
         refreshed = (source or s).model_copy(
             update={
                 "workspace_id": space.group.workspace_id,
@@ -352,6 +394,7 @@ def _collect(
                 "status": s.status,
                 "can_cancel": s.can_cancel,
                 "is_turn_active": s.is_turn_active,
+                "pending_session_key": s.pending_session_key,
                 "live_draft_preview": s.live_draft_preview,
                 "updated_at": max(s.updated_at or 0, source.updated_at or 0 if source else 0),
             }

@@ -32,6 +32,7 @@ export function RemoteWorkspace({
   onManage,
   initialTargetId,
   notice,
+  speakerNames,
 }: {
   api?: RemoteApi;
   identity: string;
@@ -40,6 +41,7 @@ export function RemoteWorkspace({
   onManage?: (target?: Target) => void;
   initialTargetId?: string;
   notice?: string;
+  speakerNames?: Record<string, string>;
 }) {
   const { t } = useTranslation();
   const [pick, setPick] = useState<Scope | undefined>(() =>
@@ -190,6 +192,7 @@ export function RemoteWorkspace({
               api={api}
               identity={identity}
               onDenied={onDenied}
+              speakerNames={speakerNames}
               taskPicker={
                 targets.length > 1 ? (
                   <button

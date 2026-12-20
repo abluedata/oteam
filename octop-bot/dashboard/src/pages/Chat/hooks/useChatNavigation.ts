@@ -15,6 +15,7 @@ import { EMPTY_CHAT_SESSION_KEY } from "../constants";
 
 interface UseChatNavigationParams {
   routeAgentId: string | undefined;
+  unreadCount?: number;
   threadId: string | undefined;
   resolvedAgentId: string | null | undefined;
   activeThreadId: string | null;
@@ -34,6 +35,7 @@ interface UseChatNavigationParams {
 
 export function useChatNavigation({
   routeAgentId,
+  unreadCount,
   threadId,
   resolvedAgentId,
   activeThreadId,
@@ -54,10 +56,11 @@ export function useChatNavigation({
   const preferEmptyChatRef = useRef(false);
 
   useLayoutEffect(() => {
+    if (!isVisible) return;
     if (!(location.state as { newChat?: boolean } | null)?.newChat) return;
     preferEmptyChatRef.current = true;
     navigate(location.pathname, { replace: true, state: null });
-  }, [location.state, navigate, location.pathname]);
+  }, [isVisible, location.state, navigate, location.pathname]);
 
   useEffect(() => {
     if (!isVisible || !resolvedAgentId) return;
@@ -74,20 +77,24 @@ export function useChatNavigation({
 
   const markedAgentReadRef = useRef<string | null>(null);
   useEffect(() => {
-    if (!resolvedAgentId) return;
+    if (!isVisible || !resolvedAgentId || unreadCount === 0) {
+      markedAgentReadRef.current = null;
+      return;
+    }
     if (markedAgentReadRef.current === resolvedAgentId) return;
     markedAgentReadRef.current = resolvedAgentId;
     void octopAgentsApi
       .markRead(resolvedAgentId)
       .then(() => refreshAgents({ silent: true }))
       .catch(() => {});
-  }, [resolvedAgentId, refreshAgents]);
+  }, [isVisible, resolvedAgentId, unreadCount, refreshAgents]);
 
   useEffect(() => {
     if (!isVisible) return;
     const refreshBadges = () => void refreshAgents({ silent: true });
-    refreshBadges();
-    const intervalId = window.setInterval(refreshBadges, 10_000);
+    const intervalId = window.setInterval(() => {
+      if (document.visibilityState === "visible") refreshBadges();
+    }, 10_000);
     const onVisibility = () => {
       if (document.visibilityState === "visible") refreshBadges();
     };
@@ -99,15 +106,19 @@ export function useChatNavigation({
   }, [isVisible, refreshAgents]);
 
   useEffect(() => {
+    if (!isVisible) return;
     return chatStore.onStreamEvent((event) => {
       if (
         event.kind === "streamEnd" &&
         event.sessionId === (activeThreadId ?? "")
       ) {
         void fetchSessions(activeThreadId ?? undefined);
+        if (activeThreadId && chatStore.isHistoryStale(activeThreadId)) {
+          void loadHistory(activeThreadId);
+        }
       }
     });
-  }, [activeThreadId, fetchSessions]);
+  }, [isVisible, activeThreadId, fetchSessions, loadHistory]);
 
   // A proactive run (cron) created or wrote to a thread outside the chat socket:
   // refresh the list — and the open thread's history — without a page reload.
@@ -116,17 +127,20 @@ export function useChatNavigation({
       if (event.kind !== "sessionsChanged") return;
       if (event.agentId && resolvedAgentId && event.agentId !== resolvedAgentId)
         return;
-      void fetchSessions(activeThreadId ?? undefined);
+      if (isVisible) void fetchSessions(activeThreadId ?? undefined);
       if (!activeThreadId || event.sessionId !== activeThreadId) return;
       chatStore.invalidateHistory(activeThreadId);
-      void loadHistory(activeThreadId);
+      if (isVisible && !chatStore.getSnapshot(activeThreadId).isStreaming) {
+        void loadHistory(activeThreadId);
+      }
     });
-  }, [activeThreadId, resolvedAgentId, fetchSessions, loadHistory]);
+  }, [isVisible, activeThreadId, resolvedAgentId, fetchSessions, loadHistory]);
 
   const initialNavDone = useRef<string | null>(null);
   const chatUrlStateRef = useRef<{ agentId?: string; threadId?: string }>({});
 
   useEffect(() => {
+    if (!isVisible) return;
     const prev = chatUrlStateRef.current;
     if (
       routeAgentId &&
@@ -140,7 +154,7 @@ export function useChatNavigation({
       clearMessages();
     }
     chatUrlStateRef.current = { agentId: routeAgentId, threadId };
-  }, [routeAgentId, threadId, navigate, clearMessages]);
+  }, [isVisible, routeAgentId, threadId, navigate, clearMessages]);
 
   useEffect(() => {
     if (!isVisible || skipAutoNav || sessionsLoading || prefillInputRef.current)
@@ -181,7 +195,7 @@ export function useChatNavigation({
   const ensureThreadAttemptRef = useRef<string | null>(null);
   useEffect(() => {
     ensureThreadAttemptRef.current = null;
-  }, [resolvedAgentId]);
+  }, [resolvedAgentId, threadId, isVisible]);
 
   useEffect(() => {
     if (!isVisible || !resolvedAgentId || !threadId || sessionsLoading) return;
@@ -218,6 +232,7 @@ export function useChatNavigation({
       }
     });
   }, [
+    isVisible,
     resolvedAgentId,
     threadId,
     sessions,

@@ -14,7 +14,7 @@ afterEach(() => {
 });
 
 describe("stream paint coalescing", () => {
-  it("keeps the snapshot current and paints token bursts once", () => {
+  it("paints the first text immediately and coalesces the rest of a burst", () => {
     vi.useFakeTimers();
     const paints: string[] = [];
     const unsubscribe = subscribe(SESSION, () => {
@@ -22,13 +22,15 @@ describe("stream paint coalescing", () => {
       paints.push(last?.content ?? "");
     });
 
-    ingestHarnessChunk(SESSION, { type: "token", content: "Hel" });
+    ingestHarnessChunk(SESSION, { type: "token", content: "H" });
+    expect(paints).toEqual(["H"]);
+    ingestHarnessChunk(SESSION, { type: "token", content: "el" });
     ingestHarnessChunk(SESSION, { type: "token", content: "lo" });
     expect(getSnapshot(SESSION).messages.at(-1)?.content).toBe("Hello");
-    expect(paints).toEqual([]);
+    expect(paints).toEqual(["H"]);
 
     vi.advanceTimersByTime(50);
-    expect(paints).toEqual(["Hello"]);
+    expect(paints).toEqual(["H", "Hello"]);
 
     unsubscribe();
   });
@@ -40,14 +42,17 @@ describe("stream paint coalescing", () => {
       paints += 1;
     });
 
-    ingestHarnessChunk(SESSION, { type: "token", content: "Hi" });
+    ingestHarnessChunk(SESSION, { type: "reasoning", content: "thinking" });
     expect(paints).toBe(0);
-    ingestHarnessChunk(SESSION, { type: "done" });
+    ingestHarnessChunk(SESSION, { type: "token", content: "Hi" });
     expect(paints).toBe(1);
+    ingestHarnessChunk(SESSION, { type: "token", content: "!" });
+    ingestHarnessChunk(SESSION, { type: "done" });
+    expect(paints).toBe(2);
     expect(getSnapshot(SESSION).messages.at(-1)?.status).toBe("done");
 
     vi.advanceTimersByTime(50);
-    expect(paints).toBe(1);
+    expect(paints).toBe(2);
 
     unsubscribe();
   });

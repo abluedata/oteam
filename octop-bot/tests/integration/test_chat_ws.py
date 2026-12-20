@@ -62,6 +62,27 @@ async def test_ws_preserves_bot_workspace_scope(env: Any, bot_turn: bool) -> Non
     assert fake.last_request.get("configurable", {}).get("octop_bot_browser", False) is bot_turn
 
 
+async def test_bot_browser_does_not_follow_a_private_thread_into_shared_chat(env: Any) -> None:
+    client, server, fake, alice, _bob, agent_id = env
+    created = await client.post(f"/api/agents/{agent_id}/threads", headers=alice)
+    thread_id = created.json()["thread_id"]
+    server.app_runtime.gateway.thread_registry.set_contributed(thread_id, True)
+    server.app_runtime.agent_registry.get_agent(agent_id).stream = fake.stream
+    async with _chat_ws(client, agent_id, alice) as ws:
+        payload = {"type": "user_turn", "text": "hello", "thread_id": thread_id}
+        await ws.send_json({**payload, "bot_browser": True})
+        error = await ws.receive_json()
+        assert error["type"] == "error"
+        assert error["error_code"] == "FORBIDDEN"
+        assert (await ws.receive_json())["type"] == "done"
+        assert fake.last_request is None
+        await ws.send_json(payload)
+        assert (await ws.drain_turn())[-1]["type"] == "done"
+    request = fake.last_request
+    assert request is not None
+    assert "octop_bot_browser" not in request.get("configurable", {})
+
+
 async def _turn_then_rebind(
     c: httpx.AsyncClient,
     aid: str,

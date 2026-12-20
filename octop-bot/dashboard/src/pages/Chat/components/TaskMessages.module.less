@@ -1,0 +1,380 @@
+.bar,
+.filters {
+  box-sizing: border-box;
+  width: 100%;
+  max-width: 992px;
+  margin-inline: auto;
+  padding-inline: 16px;
+  color: var(--fn-text-primary);
+}
+
+.bar {
+  container: assignments / inline-size;
+  margin-block: 12px 8px;
+}
+
+.filters {
+  margin-bottom: 16px;
+  overflow-x: auto;
+  p {
+    margin: 0 0 12px;
+    font-size: 13px;
+    color: var(--fn-text-secondary);
+    line-height: 1.65;
+  }
+}
+
+.barHeading,
+.heading,
+.actions,
+.subject,
+.folder,
+.state,
+.expertName,
+.tools,
+.expertsCompact {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+.barHeading {
+  margin-bottom: 6px;
+  color: var(--fn-text-secondary);
+  font-size: 13px;
+  font-weight: 500;
+  button {
+    margin-inline-start: auto;
+    color: var(--fn-text-tertiary);
+    font-size: 12px;
+  }
+}
+
+.count {
+  color: var(--fn-text-tertiary);
+  font-variant-numeric: tabular-nums;
+}
+
+.tasks,
+.content,
+.progress {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 8px;
+}
+
+.tasks .personalCard {
+  border-color: var(--fn-border-primary);
+  border-radius: var(--fn-radius-lg);
+  background: var(--fn-bg-primary);
+  box-shadow: none;
+}
+
+.heading {
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: 4px 12px;
+}
+
+.subject,
+.actions,
+.tools,
+.expertsCompact {
+  flex-wrap: wrap;
+}
+
+.subject {
+  flex: 1 1 260px;
+  gap: 4px 12px;
+  overflow-wrap: anywhere;
+  strong {
+    color: var(--fn-text-primary);
+    font-size: 14px;
+    line-height: 1.5;
+    font-weight: 600;
+    display: -webkit-box;
+    -webkit-box-orient: vertical;
+    -webkit-line-clamp: 2;
+    overflow: hidden;
+  }
+}
+
+.state,
+.folder {
+  font-size: 12px;
+  gap: 5px;
+  color: var(--fn-text-tertiary);
+  svg {
+    flex: none;
+  }
+}
+
+.state {
+  font-weight: 500;
+  i {
+    width: 6px;
+    height: 6px;
+    border-radius: 50%;
+    background: currentColor;
+  }
+  &[data-state="processing"] {
+    color: var(--fn-text-brand);
+  }
+  &[data-state="success"] {
+    color: color-mix(
+      in srgb,
+      var(--fn-color-success) 55%,
+      var(--fn-text-primary)
+    );
+  }
+  &[data-state="warning"] {
+    color: color-mix(
+      in srgb,
+      var(--fn-color-warning-text) 65%,
+      var(--fn-text-primary)
+    );
+  }
+  &[data-state="error"] {
+    color: color-mix(in srgb, var(--fn-danger) 70%, var(--fn-text-primary));
+  }
+}
+
+.actions {
+  gap: 2px;
+  button {
+    gap: 4px;
+    font-size: 12px;
+    min-height: 28px;
+  }
+  button:not(:first-child),
+  button:only-child {
+    color: var(--fn-text-secondary);
+  }
+}
+
+.progress {
+  gap: 6px;
+  overflow-wrap: anywhere;
+  font-size: 13px;
+  color: var(--fn-text-secondary);
+}
+
+@container assignments (min-width: 561px) {
+  .progress[data-compact="true"]:not(:has(details[open])) {
+    grid-template-columns: minmax(0, 1fr) auto;
+    align-items: center;
+    > :not(.expertsCompact, .tools) {
+      grid-column: 1 / -1;
+    }
+  }
+}
+
+.experts {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(238px, 100%), 1fr));
+  gap: 6px 16px;
+}
+
+.expert,
+.expertLink,
+.tools summary {
+  font: inherit;
+  color: inherit;
+  background: transparent;
+  text-align: start;
+  cursor: pointer;
+  border: 0;
+  border-radius: var(--fn-radius-md);
+  min-width: 0;
+  overflow-wrap: anywhere;
+  transition:
+    background-color 150ms,
+    color 150ms;
+  &:hover,
+  &:focus-visible {
+    background: var(--fn-bg-hover);
+    color: var(--fn-text-brand);
+  }
+  &:focus-visible {
+    outline: 2px solid var(--fn-border-focus);
+    outline-offset: 1px;
+  }
+}
+
+.expert {
+  display: grid;
+  gap: 2px;
+  padding: 8px 12px;
+  background: var(--fn-bg-secondary);
+}
+
+.expertName {
+  font-weight: 500;
+  color: var(--fn-text-primary);
+  svg {
+    flex: none;
+  }
+  .state {
+    margin-inline-start: auto;
+    font-weight: 400;
+  }
+}
+
+.assignment {
+  color: var(--fn-text-tertiary);
+  font-size: 12px;
+  line-height: 1.6;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.expertsCompact {
+  gap: 4px 14px;
+}
+.expertLink {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  padding: 2px 0;
+  color: var(--fn-text-secondary);
+  svg {
+    flex: none;
+  }
+}
+
+.conflict {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  padding: 7px 10px;
+  border-radius: var(--fn-radius-md);
+  color: var(--fn-text-primary);
+  background: var(--fn-bg-warning-light);
+  svg {
+    flex: none;
+    margin-top: 3px;
+    color: var(--fn-color-warning-text);
+  }
+}
+
+.tools {
+  gap: 4px 16px;
+  color: var(--fn-text-tertiary);
+  font-size: 12px;
+  details {
+    min-width: 0;
+    &[open] {
+      flex-basis: 100%;
+      > summary svg {
+        transform: rotate(90deg);
+      }
+    }
+  }
+  summary {
+    display: flex;
+    align-items: center;
+    gap: 3px;
+    padding-block: 3px;
+    list-style: none;
+    &::-webkit-details-marker {
+      display: none;
+    }
+    svg {
+      transition: transform 150ms;
+    }
+  }
+  ol {
+    list-style: none;
+    margin: 6px 0;
+    padding: 0;
+    display: grid;
+    gap: 8px;
+  }
+}
+
+.guidance {
+  display: flex;
+  align-items: center;
+  border: 1px solid var(--fn-border-primary);
+  border-radius: var(--fn-radius-md);
+  padding: 2px;
+  &:focus-within {
+    border-color: var(--fn-border-focus);
+  }
+  input {
+    min-width: 0;
+    padding-inline: 8px;
+    font-size: 13px;
+    &::placeholder {
+      color: var(--fn-text-tertiary);
+    }
+  }
+  button {
+    padding-inline: 10px;
+    gap: 6px;
+    font-size: 13px;
+    &:not(:disabled) {
+      color: var(--fn-text-brand);
+    }
+  }
+}
+
+.report {
+  font-size: 14px;
+  color: var(--fn-text-primary);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  line-height: 1.65;
+}
+
+@container assignments (max-width: 560px) {
+  .subject {
+    flex-basis: 100%;
+  }
+  .actions {
+    gap: 6px;
+    margin-inline-start: -6px;
+  }
+  .personalCard {
+    .heading {
+      align-items: flex-start;
+      gap: 4px;
+    }
+    .subject {
+      flex-basis: 124px;
+      min-height: 34px;
+      gap: 3px 8px;
+    }
+    .actions {
+      gap: 0;
+      margin-inline-start: auto;
+      button {
+        min-width: 34px;
+      }
+    }
+    .actionLabel {
+      display: none;
+    }
+    .content {
+      gap: 4px;
+    }
+  }
+  .actions button,
+  .barHeading button,
+  .tools summary,
+  .expertLink {
+    min-height: 34px;
+    font-size: 13px;
+  }
+  .experts {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .assignment {
+    font-size: 13px;
+  }
+  .expertName {
+    font-size: 14px;
+  }
+}

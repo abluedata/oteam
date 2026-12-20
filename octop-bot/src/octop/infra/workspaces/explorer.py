@@ -34,7 +34,7 @@ _MAX_FILE_BYTES = 20 * 1024 * 1024
 _MAX_LIST_ENTRIES = 500
 _MAX_SEARCH_ENTRIES = 200
 _MAX_SEARCH_DEPTH = 7
-_SKIP_SEARCH_DIRS = frozenset(
+SKIP_SEARCH_DIRS = frozenset(
     {
         ".git",
         ".hg",
@@ -198,6 +198,10 @@ async def list_workspaces_async(
     configured_git: str | None = None,
 ) -> dict[str, Any]:
     """List Default Workspace plus all user-accessible local/server workspaces."""
+    from .delegation import authorized_workspaces
+
+    grants = await asyncio.to_thread(authorized_workspaces, db, caller_user_id)
+    delegated = {g.workspace_id for g in grants}
     default_root = _default_workspace_root(octop_home=octop_home, allowed_root=allowed_root)
     raw_sources = await asyncio.to_thread(
         list_code_sources,
@@ -266,6 +270,9 @@ async def list_workspaces_async(
                 "changed_count": changed,
                 "exists": resolved_dir is not None,
                 "can_remove": bool(src.get("can_manage")),
+                "can_delegate": src["source_type"] == "local_dir"
+                and src["created_by"] == caller_user_id,
+                "delegated": str(src["source_id"]) in delegated,
             }
         )
 
@@ -310,6 +317,7 @@ def add_local_workspace(
         "changed_count": 0,
         "exists": True,
         "can_remove": True,
+        "can_delegate": True,
     }
 
 
@@ -394,7 +402,7 @@ def list_workspace_files(
         except OSError:
             continue
         for child in children:
-            if child.name in _SKIP_SEARCH_DIRS:
+            if child.name in SKIP_SEARCH_DIRS:
                 continue
             item = _entry_dict(root_resolved, child)
             if item is None:

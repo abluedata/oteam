@@ -1,10 +1,12 @@
 import {
+  act,
   cleanup,
   fireEvent,
   render,
   screen,
   waitFor,
 } from "@testing-library/react";
+import type { VirtuosoHandle } from "react-virtuoso";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { ChatMessage } from "../hooks/useChat";
 import { groupConsecutiveAssistantMessages } from "../utils/messageGrouping";
@@ -136,6 +138,54 @@ describe("TurnTimelineRail", () => {
     vi.unstubAllGlobals();
   });
 
+  it("loads the requested overview turn before scrolling the virtual list", async () => {
+    const { scroller, bubbleRefsMap } = mountScrollerWithAnchors(["recent"]);
+    const scrollToIndex = vi.fn();
+    const pauseAutoScroll = vi.fn();
+    const load = vi.fn(async () => true);
+    const release = vi.fn();
+    const subscribe = vi.fn(
+      (_thread: string, _jump: (id: string) => void) => release,
+    );
+    const recent = msg("user", "recent", "current question");
+    const show = (messages: ChatMessage[], loading = false) => (
+      <TurnTimelineRail
+        messages={messages}
+        messageGroups={groupConsecutiveAssistantMessages(messages)}
+        useVirtual
+        threadId="thread"
+        historyHasMore
+        historyLoadingMore={loading}
+        onLoadMoreHistory={load}
+        subscribeTurnJump={subscribe}
+        pauseAutoScroll={pauseAutoScroll}
+        scrollerRef={{ current: scroller }}
+        containerRef={{ current: null }}
+        virtuosoRef={{
+          current: { scrollToIndex } as unknown as VirtuosoHandle,
+        }}
+        bubbleRefsMap={{ current: bubbleRefsMap }}
+        wrapperRef={{ current: scroller }}
+        armProgrammaticGuard={vi.fn()}
+      />
+    );
+    const view = render(show([recent]));
+    expect(subscribe.mock.calls[0][0]).toBe("thread");
+    await act(async () => subscribe.mock.calls[0][1]("older"));
+    view.rerender(show([recent], true));
+    expect(load).toHaveBeenCalledTimes(1);
+    expect(scrollToIndex).not.toHaveBeenCalled();
+    view.rerender(show([msg("user", "older", "older question"), recent]));
+    expect(pauseAutoScroll).toHaveBeenCalledTimes(1);
+    expect(scrollToIndex).toHaveBeenCalledWith({
+      index: 0,
+      align: "start",
+      behavior: "auto",
+    });
+    view.unmount();
+    expect(release).toHaveBeenCalledTimes(1);
+  });
+
   it("renders ticks for two user turns and jumps on click", async () => {
     const messages = [
       msg("user", "u1", "first question"),
@@ -165,7 +215,6 @@ describe("TurnTimelineRail", () => {
         messageGroups={messageGroups}
         following={false}
         useVirtual={false}
-        firstItemIndex={0}
         scrollerRef={scrollerRef}
         containerRef={containerRef}
         virtuosoRef={virtuosoRef}
@@ -209,7 +258,6 @@ describe("TurnTimelineRail", () => {
         messages={messages}
         messageGroups={messageGroups}
         useVirtual={false}
-        firstItemIndex={0}
         scrollerRef={{ current: null }}
         containerRef={{ current: scroller }}
         virtuosoRef={{ current: null }}
@@ -243,7 +291,6 @@ describe("TurnTimelineRail", () => {
         messages={messages}
         messageGroups={messageGroups}
         useVirtual={false}
-        firstItemIndex={0}
         scrollerRef={{ current: null }}
         containerRef={{ current: scroller }}
         virtuosoRef={{ current: null }}

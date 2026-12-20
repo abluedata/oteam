@@ -37,7 +37,11 @@ import styles from "./index.module.less";
 
 const LAST_WORKSPACE_KEY = "octop:standalone-workspace-id";
 
-export default function WorkspacesPage() {
+export default function WorkspacesPage({
+  active = true,
+}: {
+  active?: boolean;
+}) {
   const { size: listWidth, onResizeStart: onListResizeStart } =
     useHorizontalResize({
       min: 180,
@@ -153,8 +157,8 @@ export default function WorkspacesPage() {
   }, []);
 
   useEffect(() => {
-    void loadWorkspaces();
-  }, [loadWorkspaces]);
+    if (active) void loadWorkspaces();
+  }, [active, loadWorkspaces]);
 
   useEffect(() => {
     if (!selectedId) return;

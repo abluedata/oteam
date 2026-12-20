@@ -40,6 +40,7 @@ vi.mock("react-i18next", () => ({
 
 const checkpoints = vi.hoisted(() => ({
   turnSummary: vi.fn(),
+  latestMessage: vi.fn(),
   turnDiff: vi.fn(),
   rewindPreview: vi.fn(),
   rewindApply: vi.fn(),
@@ -312,6 +313,72 @@ describe("TurnFileChangeCard", () => {
     expect(
       second.container.querySelector('[data-testid="turn-change-card"]'),
     ).not.toBeNull();
+  });
+
+  it("does not refetch a settled text reply on each parent render", async () => {
+    const turn = (content: string) => (
+      <ChatFilePreviewProvider
+        threadId="th-1"
+        openFilePreview={vi.fn()}
+        openGitChange={vi.fn()}
+        openTurnDiff={vi.fn()}
+        openKnowledgeCitation={vi.fn()}
+      >
+        <TurnFileChangeCard
+          agentId="ag-1"
+          isLatestTurn
+          messages={[{ ...writeMessage(), content, toolData: undefined }]}
+        />
+      </ChatFilePreviewProvider>
+    );
+    const view = render(turn("ok"));
+    await waitFor(() =>
+      expect(checkpoints.turnSummary).toHaveBeenCalledTimes(1),
+    );
+    for (let i = 0; i < 5; i++) view.rerender(turn("ok"));
+    expect(checkpoints.turnSummary).toHaveBeenCalledTimes(1);
+    expect(checkpoints.latestMessage).not.toHaveBeenCalled();
+  });
+
+  it("resolves a matching live write only after the original summary misses", async () => {
+    checkpoints.latestMessage.mockResolvedValue({ message_id: "persisted" });
+    checkpoints.turnSummary
+      .mockResolvedValueOnce({ files: [] })
+      .mockResolvedValue({
+        files: [
+          {
+            path: "src/app.py",
+            added: 13,
+            removed: 0,
+            write_count: 1,
+            tool_names: [],
+          },
+        ],
+        additions: 13,
+        deletions: 0,
+        reverted: false,
+      });
+    render(
+      <ChatFilePreviewProvider
+        threadId="th-1"
+        openFilePreview={vi.fn()}
+        openGitChange={vi.fn()}
+        openTurnDiff={vi.fn()}
+        openKnowledgeCitation={vi.fn()}
+      >
+        <TurnFileChangeCard
+          agentId="ag-1"
+          isLatestTurn
+          messages={[writeMessage()]}
+        />
+      </ChatFilePreviewProvider>,
+    );
+    await screen.findByText("+13");
+    expect(checkpoints.latestMessage).toHaveBeenCalledTimes(1);
+    expect(checkpoints.turnSummary.mock.calls.map((call) => call[2])).toEqual([
+      "assistant-1",
+      "persisted",
+    ]);
   });
 
   it("does not cache a failed summary and retries on remount", async () => {

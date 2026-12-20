@@ -20,6 +20,31 @@ const base = {
 };
 
 describe("DefaultToolRenderer streaming chrome", () => {
+  it("keeps failed file tools distinct from finished and cancelled calls", () => {
+    const { rerender } = render(
+      <DefaultToolRenderer
+        {...base}
+        status="error"
+        output="permission check failed"
+      />,
+    );
+    expect(screen.getByText("Failed")).toHaveAttribute("data-status", "error");
+    expect(screen.queryByText("Done")).toBeNull();
+    rerender(
+      <DefaultToolRenderer {...base} status="cancelled" isStreaming={false} />,
+    );
+    expect(screen.getByText("Stopped")).toBeVisible();
+    rerender(
+      <DefaultToolRenderer
+        {...base}
+        status="done"
+        output=""
+        isStreaming={false}
+      />,
+    );
+    expect(screen.getByText("Done")).toBeVisible();
+  });
+
   it("places the breathing dots to the right of the tool name and keeps status on the right", () => {
     render(<DefaultToolRenderer {...base} />);
 

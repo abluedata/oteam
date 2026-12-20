@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import * as store from "./chatStore";
 import { clearInflightTail } from "../utils/inflightTranscriptCache";
+import { octopThreadsApi } from "../../../api/modules/octopThreads";
 
 const session = "reconnect-ordering";
 class Socket {
@@ -40,6 +41,44 @@ afterEach(() => {
   clearInflightTail(session);
   vi.unstubAllGlobals();
   vi.useRealTimers();
+});
+
+it("sends one socket cancellation and publishes a single end before queued turns run", async () => {
+  const cancel = vi
+    .spyOn(octopThreadsApi, "cancel")
+    .mockResolvedValue(undefined);
+  const ended = vi.fn();
+  const unsubscribe = store.onStreamEvent((event) => {
+    if (event.sessionId === session && event.kind === "streamEnd") ended();
+  });
+  try {
+    const pending = store.sendTurn(
+      session,
+      "slow",
+      "agent",
+      "",
+      undefined,
+      undefined,
+      null,
+      session,
+    );
+    await Promise.resolve();
+    const socket = Socket.instances[0];
+    socket.frame({ type: "turn.started", turn_id: "first" });
+    socket.frame({ type: "token", content: "partial" });
+    store.cancelStream(session);
+    await pending;
+    expect(socket.sent.map((row) => JSON.parse(row).type)).toEqual([
+      "user_turn",
+      "cancel",
+    ]);
+    expect(ended).toHaveBeenCalledTimes(1);
+    expect(cancel).toHaveBeenCalledTimes(1);
+    expect(store.getSnapshot(session).isStreaming).toBe(false);
+  } finally {
+    unsubscribe();
+    cancel.mockRestore();
+  }
 });
 
 it("ignores late frames and close events from a replaced socket", async () => {

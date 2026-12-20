@@ -1,4 +1,4 @@
-import { useMemo, useState } from "react";
+import { useMemo } from "react";
 import { useTranslation } from "react-i18next";
 import { Input, Select, Tooltip } from "antd";
 import { ArrowUp, Folder, Gauge, GitBranch, Square } from "lucide-react";
@@ -99,7 +99,6 @@ export function ExternalSessionComposer({
   onSubmit,
 }: Props) {
   const { t } = useTranslation();
-  const [speedMode, setSpeedMode] = useState<"standard" | "fast">("standard");
 
   const resolvedProviderLabel = providerDisplayLabel(
     activeProvider,
@@ -116,9 +115,9 @@ export function ExternalSessionComposer({
   }, [activeEngineInfo?.efforts, selectedEffort]);
 
   const cleanSelectedModel = cleanModelName(selectedModel);
+  const imagesDisabled = sending || readingImages;
   const canSend =
-    !sending &&
-    !readingImages &&
+    !imagesDisabled &&
     !turnActive &&
     (mode !== "new" || canCreate) &&
     (Boolean(draft.trim()) ||
@@ -149,26 +148,29 @@ export function ExternalSessionComposer({
         >
           <SessionImagePreviews
             images={images}
-            disabled={sending || readingImages}
+            disabled={imagesDisabled}
             onRemove={onRemoveImage}
           />
           <Input.TextArea
             variant="borderless"
             className={styles.composerTextarea}
             value={draft}
+            readOnly={sending}
             onChange={(e) => onDraftChange(e.target.value)}
             onPaste={(event) => {
-              if (sending || readingImages || turnActive) return;
-              const files = Array.from(event.clipboardData.items)
-                .filter(
-                  (item) =>
-                    item.kind === "file" && item.type.startsWith("image/"),
-                )
-                .map((item) => item.getAsFile())
-                .filter((file): file is File => file !== null);
-              if (files.length && onImageFiles) {
+              if (imagesDisabled || !onImageFiles) return;
+              const { files, items } = event.clipboardData;
+              const pasted = files?.length
+                ? Array.from(files)
+                : Array.from(items)
+                    .filter((item) => item.kind === "file")
+                    .map((item) => item.getAsFile());
+              const screenshots = pasted.filter(
+                (file): file is File => !!file?.type.startsWith("image/"),
+              );
+              if (screenshots.length) {
                 event.preventDefault();
-                onImageFiles(files);
+                onImageFiles(screenshots);
               }
             }}
             autoSize={{ minRows: compact ? 1 : 2, maxRows: 6 }}
@@ -283,13 +285,22 @@ export function ExternalSessionComposer({
                       </span>
                     );
                   }}
-                  popupRender={(menu) => (
-                    <SessionSpeedOptions
-                      menu={menu}
-                      speedMode={speedMode}
-                      onChange={setSpeedMode}
-                    />
-                  )}
+                  popupRender={(menu) =>
+                    activeEngineInfo?.efforts.includes("low") ? (
+                      <SessionSpeedOptions
+                        menu={menu}
+                        speedMode={
+                          selectedEffort === "low" ? "fast" : "standard"
+                        }
+                        onChange={(mode) => {
+                          if (mode === "fast") onEffortChange("low");
+                          else if (selectedEffort === "low") onEffortChange("");
+                        }}
+                      />
+                    ) : (
+                      menu
+                    )
+                  }
                   options={effortOptions.map((ef) => ({
                     value: ef,
                     label: ef,
@@ -301,7 +312,7 @@ export function ExternalSessionComposer({
             <div className={styles.composerActions}>
               {onImageFiles && (
                 <SessionImagePicker
-                  disabled={sending || readingImages || turnActive}
+                  disabled={imagesDisabled}
                   onFiles={onImageFiles}
                 />
               )}

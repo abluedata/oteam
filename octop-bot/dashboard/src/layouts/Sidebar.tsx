@@ -462,7 +462,7 @@ export default function Sidebar({
   const [customizerOpen, setCustomizerOpen] = useState(false);
   const customizableCatalog = useMemo(
     () =>
-      isMinimal
+      isMinimal || isMobile
         ? catalog
         : catalog
             .map((section) => ({
@@ -470,7 +470,7 @@ export default function Sidebar({
               items: section.items.filter((item) => !isAccountNavKey(item.key)),
             }))
             .filter((section) => section.items.length > 0),
-    [catalog, isMinimal],
+    [catalog, isMinimal, isMobile],
   );
   const [onboardingOpen, setOnboardingOpen] = useState(false);
   const onboardingChecked = useRef(false);
@@ -689,7 +689,7 @@ export default function Sidebar({
       />
     ) : null;
 
-  if (!isMinimal) {
+  if (!isMinimal && !isMobile) {
     return (
       <>
         <WorkspaceRail
@@ -815,6 +815,7 @@ export default function Sidebar({
     return (
       <div
         className={styles.mobileDrawer}
+        data-oteam-navigation={!collapsed ? "" : undefined}
         style={{
           position: "fixed",
           top: 0,

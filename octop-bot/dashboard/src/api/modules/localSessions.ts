@@ -22,6 +22,7 @@ export interface LocalSessionEngineInfo {
 
 export interface LocalSessionSummary {
   session_key: string;
+  pending_session_key?: string | null;
   provider: LocalSessionProvider;
   provider_label: string;
   native_id: string;

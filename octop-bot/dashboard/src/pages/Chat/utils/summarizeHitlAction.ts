@@ -1,3 +1,5 @@
+import { CHIEF_DELETE_TOOL } from "./hitlSessionPolicy";
+
 /**
  * Turn a HITL tool-call into a short explanation plus labelled rows.
  * Approval cards should never dump raw JSON as the primary view.
@@ -50,6 +52,14 @@ const MAX_HARD = 2000;
 
 const MACHINE_HITL_DESC = /tool execution requires approval/i;
 const TOOL_ARGS_DUMP = /\bTool:\s+\S[\s\S]*\bArgs:\s*[{'"]/;
+
+const chiefSummaries = new Map([
+  ["octop_bot_roster", "chat.hitl.summaries.chiefRoster"],
+  ["octop_bot_create", "chat.hitl.summaries.chiefCreate"],
+  ["octop_bot_create_group", "chat.hitl.summaries.chiefGroup"],
+  ["octop_bot_delegate", "chat.hitl.summaries.chiefDelegate"],
+  ["octop_bot_progress", "chat.hitl.summaries.chiefProgress"],
+]);
 
 /** True when harness/langgraph stuffed a raw English args dump into ``description``. */
 export function isMachineHitlDescription(text: string): boolean {
@@ -216,7 +226,10 @@ function buildSummary(
   description?: string,
 ): string {
   const explained = description?.trim();
-  if (explained && !isMachineHitlDescription(explained)) return explained;
+  if (explained && explained !== name && !isMachineHitlDescription(explained))
+    return explained;
+  const chiefSummary = chiefSummaries.get(name);
+  if (chiefSummary) return resolve(t, chiefSummary, toolLabel);
   if (BROWSER_TOOLS.has(name)) return browserSummary(args, t, toolLabel);
   const command = stringArg(args, "command", "cmd");
   if (SHELL_TOOLS.has(name) && command) {
@@ -251,8 +264,35 @@ export function summarizeHitlAction(
   description?: string,
 ): HitlActionView {
   const safeArgs = args && typeof args === "object" ? args : {};
+  if (
+    name === CHIEF_DELETE_TOOL &&
+    (safeArgs.kind === "group" || safeArgs.kind === "bot") &&
+    typeof safeArgs.resource_id === "string"
+  ) {
+    const group = safeArgs.kind === "group";
+    return {
+      toolLabel: group
+        ? resolve(t, "chat.hitl.deleteGroup", "Delete group")
+        : resolve(t, "chat.hitl.deleteExpert", "Delete expert"),
+      summary: resolve(
+        t,
+        "chat.hitl.confirmEachDeletion",
+        "Each deletion needs your approval.",
+      ),
+      rows: [
+        {
+          label: group
+            ? resolve(t, "chat.hitl.groupId", "Group ID")
+            : resolve(t, "chat.hitl.expertId", "Expert ID"),
+          value: safeArgs.resource_id,
+          mono: true,
+        },
+      ],
+    };
+  }
   const rows: HitlArgRow[] = [];
   for (const [key, value] of Object.entries(safeArgs)) {
+    if (key === "summary" && value === name) continue;
     if (shouldHide(key, value)) continue;
     const formatted = formatArgValue(name, key, value, t);
     if (!formatted) continue;

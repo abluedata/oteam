@@ -1,3 +1,4 @@
+import { normalizeDefaultMainAgent } from "../../../utils/agentRuntimeConfig";
 import { request, requestBlob, requestUpload } from "../../request";
 
 export interface WorkspaceBot {
@@ -214,7 +215,11 @@ function body(method: string, value: unknown): RequestInit {
 }
 
 export const octopBotApi = {
-  workspace: () => request<BotWorkspace>(root + "/workspace"),
+  workspace: () =>
+    request<BotWorkspace>(root + "/workspace").then((ws) => ({
+      ...ws,
+      bots: (ws.bots ?? []).map(normalizeDefaultMainAgent),
+    })),
   saveLayout: (layout: BotLayout) =>
     request<BotLayout>(root + "/layout", body("PUT", layout)),
   createGroup: (group: Omit<BotGroup, "group_id">) =>

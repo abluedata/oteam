@@ -28,6 +28,9 @@ from octop.infra.workspaces import (
     resolve_workspace_write_root,
     save_workspace_text,
 )
+from octop.infra.workspaces.local_sessions_init import show_workspace
+
+from .organization import Owner, Runs
 
 router = APIRouter()
 _WORKSPACE_PERM = require_any_permission("octop_bot", "chat", "octop_bot_myai")
@@ -52,6 +55,10 @@ class WorkspaceTextSaveResult(BaseModel):
     saved: bool
 
 
+class WorkspaceDelegation(BaseModel):
+    enabled: bool = Field(strict=True)
+
+
 class WorkspaceCapabilitiesModel(BaseModel):
     is_admin: bool
     in_container: bool
@@ -70,6 +77,8 @@ class WorkspaceItemModel(BaseModel):
     changed_count: int = 0
     exists: bool = True
     can_remove: bool = False
+    can_delegate: bool = False
+    delegated: bool = False
 
 
 class WorkspaceListResponseModel(BaseModel):
@@ -173,7 +182,7 @@ async def post_workspace(
     user: User = Depends(_WORKSPACE_PERM),
     server: Any = Depends(get_server),
 ) -> dict[str, Any]:
-    return await asyncio.to_thread(
+    item = await asyncio.to_thread(
         add_local_workspace,
         server.services.db,
         user.id,
@@ -182,6 +191,23 @@ async def post_workspace(
         is_admin=user.is_admin,
         allowed_root=allowed_workspace_root(server, user),
     )
+    await asyncio.to_thread(show_workspace, server.services, user, item["id"])
+    return item
+
+
+@router.put(
+    "/{workspace_id}/delegation",
+    summary="Grant or revoke private expert access to an owned local workspace",
+    response_model=WorkspaceDelegation,
+)
+async def put_delegation(
+    workspace_id: str,
+    body: WorkspaceDelegation,
+    user: Owner,
+    runs: Runs,
+) -> WorkspaceDelegation:
+    enabled = await runs.org.set_workspace_delegation(user.id, workspace_id, body.enabled)
+    return WorkspaceDelegation(enabled=enabled)
 
 
 @router.delete(

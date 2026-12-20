@@ -69,7 +69,7 @@ export function SessionActionsMenu({
   handleShareToChat: () => Promise<void>;
   handleLocateInRail: () => void;
   messageCount: number;
-  turnCount: number;
+  turnCount: number | string;
 }) {
   const { t } = useTranslation();
   return (
@@ -97,7 +97,7 @@ export function SessionActionsMenu({
         type="button"
         className={styles.menuItem}
         data-testid="session-action-export"
-        disabled={!sessionKey && messageCount === 0}
+        disabled={messageCount === 0}
         onClick={() => void handleShareAndExport()}
       >
         <span className={styles.menuItemLeft}>
@@ -224,7 +224,7 @@ export function SessionActionsMenu({
           </span>
         </span>
         <span className={styles.usageSubline}>
-          ≈ {creditsText} 额度 · {tokensText} tokens
+          ≈ {creditsText} {t("workspaceSessions.credits")} · {tokensText} tokens
         </span>
       </button>
 

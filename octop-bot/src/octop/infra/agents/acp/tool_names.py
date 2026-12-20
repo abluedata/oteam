@@ -10,9 +10,30 @@ from __future__ import annotations
 
 from typing import Any
 
+from octop.infra.agents.acp.chief_mcp import CHIEF_TOOLS
+
 _INSTALLED = False
 _TITLES = "_octop_tool_titles"
 _PLACEHOLDER = "unknown"
+
+
+def _chief_name(title: str) -> str:
+    for prefix in ("octop-agents:", "mcp__octop-agents__", "octop-agents/"):
+        if title.startswith(prefix):
+            name = title[len(prefix) :].strip()
+            if name in CHIEF_TOOLS:
+                return name
+    return title
+
+
+def permission_with_title(client: Any, call: Any) -> Any:
+    """Codex can send just the tool call ID when it pauses for approval."""
+    previous = getattr(client, _TITLES, {}).get(getattr(call, "tool_call_id", None))
+    title = getattr(call, "title", None)
+    chosen = _chief_name(title.strip()) if isinstance(title, str) and title.strip() else previous
+    if chosen and chosen != title and callable(getattr(call, "model_copy", None)):
+        return call.model_copy(update={"title": chosen})
+    return call
 
 
 def _raw_tool_name(update: Any) -> str:
@@ -65,6 +86,7 @@ def install_acp_tool_titles() -> None:
             chosen = str(remembered[call_id])
         else:
             chosen = current
+        chosen = _chief_name(chosen)
         if call_id and chosen and chosen.lower() != _PLACEHOLDER:
             remembered[call_id] = chosen
             event["name"] = chosen
@@ -77,4 +99,4 @@ def install_acp_tool_titles() -> None:
     _INSTALLED = True
 
 
-__all__ = ["install_acp_tool_titles"]
+__all__ = ["install_acp_tool_titles", "permission_with_title"]

@@ -15,6 +15,10 @@ import ChatPage from "../Chat";
 import { ChatRouteContext } from "../Chat/ChatRouteContext";
 import { ExternalSessionHeader } from "./ExternalSessionHeader";
 import { SessionDetailHeader } from "./SessionDetailHeader";
+import {
+  SESSION_SCROLL_EVENT,
+  type SessionScrollDetail,
+} from "./SessionMoreActionsPopover";
 
 interface Props {
   agentId: string;
@@ -106,12 +110,29 @@ export function OteamSessionPane({
   const chatHost = useMemo(
     () => ({
       basePath: "/sessions",
+      subscribeTurnJump: (id: string, jump: (messageId: string) => void) => {
+        const handleJump = (event: Event) => {
+          const detail = (event as CustomEvent<SessionScrollDetail>).detail;
+          if (id === threadId && detail?.sessionKey === primary?.session_key) {
+            jump(detail.messageId);
+          }
+        };
+        window.addEventListener(SESSION_SCROLL_EVENT, handleJump);
+        return () =>
+          window.removeEventListener(SESSION_SCROLL_EVENT, handleJump);
+      },
       recipient: {
         id: agentId,
         name: primary?.workspace_name || primary?.title || "Oteam",
       },
     }),
-    [agentId, primary?.title, primary?.workspace_name],
+    [
+      agentId,
+      threadId,
+      primary?.session_key,
+      primary?.title,
+      primary?.workspace_name,
+    ],
   );
 
   const statusLabel = (status: WorkspaceAgentSession["status"]) => {
@@ -199,6 +220,8 @@ export function OteamSessionPane({
       {isSplit ? (
         <ExternalSessionHeader
           mode="session"
+          session={primary}
+          workspaces={workspaces}
           title={payload.session.name}
           workspaceId={payload.group.workspace_id}
           workspaceName={payload.group.workspace_name}
