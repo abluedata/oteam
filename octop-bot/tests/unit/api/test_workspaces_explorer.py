@@ -9,6 +9,7 @@ import pytest
 
 from octop.api.routers.workspaces import WorkspaceGitDiffResponseModel
 from octop.infra.errors import OctopError
+from octop.infra.workspaces import save_workspace_text
 from octop.infra.workspaces.explorer import (
     _read_git_branch,
     create_workspace_subfolder,
@@ -105,3 +106,38 @@ async def test_get_workspace_git_diff_matches_response_model(tmp_path: Path) -> 
     assert model.staged is False
     assert model.binary is False
     assert "+after" in model.diff
+
+
+def test_workspace_text_save_preserves_utf8_bom_and_detects_external_change(tmp_path: Path) -> None:
+    target = tmp_path / "index.html"
+    target.write_bytes(b"\xef\xbb\xbf<p>old</p>")
+    assert save_workspace_text(
+        tmp_path, path=target.name, content="\ufeff<p>new</p>", expected_content="\ufeff<p>old</p>"
+    )
+    assert target.read_bytes() == b"\xef\xbb\xbf<p>new</p>"
+    target.write_bytes(b"<p>new</p>")
+    assert not save_workspace_text(
+        tmp_path,
+        path=target.name,
+        content="\ufeff<p>stale</p>",
+        expected_content="\ufeff<p>new</p>",
+    )
+    assert target.read_bytes() == b"<p>new</p>"
+
+
+def test_workspace_text_save_preserves_different_version_and_missing_file(tmp_path: Path) -> None:
+    target = tmp_path / "preview.html"
+    target.write_bytes(b"<p>agent update</p>")
+    assert not save_workspace_text(
+        tmp_path, path=target.name, content="<p>draft</p>", expected_content="<p>old</p>"
+    )
+    assert target.read_bytes() == b"<p>agent update</p>"
+    target.unlink()
+    assert not save_workspace_text(tmp_path, path=target.name, content="new", expected_content="")
+    assert list(tmp_path.iterdir()) == []
+
+
+@pytest.mark.parametrize("path", [".git/HEAD", ".octop/model.json", "../sibling.html"])
+def test_workspace_text_save_denies_protected_path(tmp_path: Path, path: str) -> None:
+    with pytest.raises(OctopError):
+        save_workspace_text(tmp_path, path=path, content="new", expected_content="")

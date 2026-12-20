@@ -13,6 +13,7 @@ from .explorer import (
     remove_local_workspace,
     resolve_workspace_root,
 )
+from .text_edit import resolve_workspace_write_root, save_workspace_text
 
 __all__ = [
     "DEFAULT_WORKSPACE_ID",
@@ -26,4 +27,6 @@ __all__ = [
     "read_workspace_file",
     "remove_local_workspace",
     "resolve_workspace_root",
+    "resolve_workspace_write_root",
+    "save_workspace_text",
 ]

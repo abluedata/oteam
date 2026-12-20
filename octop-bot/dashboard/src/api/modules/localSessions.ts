@@ -50,6 +50,7 @@ export interface LocalSessionWorkspaceGroup {
   workspace_path: string;
   branch: string | null;
   is_registered: boolean;
+  can_write?: boolean;
   is_worktree: boolean;
   parent_workspace_id: string | null;
   running_count: number;
@@ -270,6 +271,15 @@ async function requireImageSupport(
   );
 }
 
+export function localSessionMediaEndpoint(
+  sessionKey: string,
+  filePath: string,
+) {
+  return `/local-sessions/media?session_key=${encodeURIComponent(
+    sessionKey,
+  )}&path=${encodeURIComponent(filePath)}`;
+}
+
 export const localSessionsApi = {
   list: (params?: {
     status?: "all" | "running";
@@ -322,11 +332,7 @@ export const localSessionsApi = {
     ),
 
   fetchMediaBlob: (sessionKey: string, filePath: string) =>
-    requestBlob(
-      `/local-sessions/media?session_key=${encodeURIComponent(
-        sessionKey,
-      )}&path=${encodeURIComponent(filePath)}`,
-    ),
+    requestBlob(localSessionMediaEndpoint(sessionKey, filePath)),
 
   create: async (body: CreateLocalSessionRequest) => {
     await requireImageSupport(body.images);

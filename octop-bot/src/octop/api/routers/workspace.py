@@ -22,6 +22,7 @@ from octop.api.common.workspace import (
     require_running_workspace,
     workspace_api_path,
 )
+from octop.api.common.workspace_text import WriteFileBody, write_workspace_text
 from octop.api.deps import current_user, get_server
 from octop.infra.backend.mention_index import collect_mention_paths
 from octop.infra.backend.tree_listing import dedupe_tree_rows
@@ -172,11 +173,6 @@ class MentionIndexBody(BaseModel):
     """True when the walk stopped at the path or directory cap."""
 
 
-class WriteFileBody(BaseModel):
-    content: str
-    """UTF-8 text content. Use ``/upload`` for binary."""
-
-
 class WriteDocBody(BaseModel):
     content: str
     """Markdown content to convert back into the document format."""
@@ -217,26 +213,7 @@ async def write_file(
     ws = await require_running_workspace(
         agent_id, user=user, as_user=as_user, server=server, owner_only=True
     )
-    converter = get_doc_converter(path)
-    if converter is not None:
-        # Editable-document paths are always stored as the binary document
-        # format. This matters for workspace "new file": an empty .docx created
-        # here must be a valid package so its preview (and edit round-trip)
-        # works immediately instead of showing a 0-byte file.
-        try:
-            data = converter.from_markdown(body.content)
-        except Exception as exc:
-            raise OctopError(
-                ErrorCode.SLASH_BAD_ARGS,
-                f"cannot build document for {path!r}: {exc}",
-            ) from exc
-    else:
-        data = body.content.encode("utf-8")
-    try:
-        await ws.aupload_bytes(io_path, data)
-    except Exception as exc:
-        raise OctopError(ErrorCode.NOT_FOUND, f"cannot write {path!r}: {exc}") from exc
-    return {"path": path, "size": len(data)}
+    return await write_workspace_text(agent_id, ws, io_path, path, body)
 
 
 class MoveFileBody(BaseModel):

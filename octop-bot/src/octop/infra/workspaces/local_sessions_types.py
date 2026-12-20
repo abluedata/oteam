@@ -58,6 +58,7 @@ class LocalSessionWorkspaceGroup(BaseModel):
     workspace_path: str
     branch: str | None = None
     is_registered: bool = True
+    can_write: bool = False
     is_worktree: bool = False
     parent_workspace_id: str | None = None
     running_count: int = 0

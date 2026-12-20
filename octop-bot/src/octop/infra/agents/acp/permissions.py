@@ -17,11 +17,15 @@ from __future__ import annotations
 import asyncio
 import contextlib
 from contextvars import ContextVar
-from typing import Any
+from typing import Any, Protocol, cast
 
 _INSTALLED = False
 _LOCK_ATTR = "_octop_permission_lock"
 _CLEANUP_TASKS: dict[tuple[int, str, str], asyncio.Task[Any]] = {}
+
+
+class _GuardedClient(Protocol):
+    _octop_guarded: bool
 
 
 def _is_conversation_busy(conversation: Any) -> bool:
@@ -128,7 +132,9 @@ def install_acp_permission_queue() -> None:
         if guarded:
             kwargs["runner_config"] = smart_approval.guarded_runner(kwargs["runner_config"])
         session = await open_session(self, **kwargs)
-        session.client._octop_guarded = guarded
+        # Octop adds this session flag to the upstream client at runtime.
+        client = cast(_GuardedClient, session.client)
+        client._octop_guarded = guarded
         return session
 
     async def apply_smart_mode(self: Any, conversation: Any, mode: str, **kwargs: Any) -> None:

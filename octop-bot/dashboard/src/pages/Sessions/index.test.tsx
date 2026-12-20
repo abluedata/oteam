@@ -536,6 +536,119 @@ describe("SessionsPage (Multi-Agent Session Hub)", () => {
     expect(logo.getAttribute("src")).toContain("logo_mark.svg");
   });
 
+  it("reveals a linked file in the registered workspace, including nested folders", async () => {
+    const session = {
+      ...sampleOverview.recent[0],
+      cwd: "D:/workspace/agent/ai-team/reports",
+    };
+    const detail = await localSessionsApi.detail(session.session_key);
+    vi.mocked(localSessionsApi.detail).mockResolvedValue({
+      ...detail,
+      session,
+      messages: [
+        {
+          ...detail.messages[1],
+          content: "[实施规划](summary.md) [官网](https://example.com)",
+        },
+      ],
+    });
+    vi.mocked(localSessionsApi.list).mockResolvedValue({
+      ...sampleOverview,
+      recent: [session],
+    });
+    vi.mocked(workspacesApi.listFiles).mockImplementation(
+      async (_id, path = ".") => ({
+        path,
+        query: "",
+        truncated: false,
+        entries:
+          path === "."
+            ? [
+                {
+                  name: "reports",
+                  path: "reports",
+                  is_dir: true,
+                  size: 0,
+                  modified_ms: 0,
+                },
+              ]
+            : [
+                {
+                  name: "summary.md",
+                  path: "reports/summary.md",
+                  is_dir: false,
+                  size: 1,
+                  modified_ms: 0,
+                },
+              ],
+      }),
+    );
+    const load = vi
+      .spyOn(workspacesApi, "fetchFileBlob")
+      .mockResolvedValue(new Blob(["# 工作区里的规划"]));
+    renderPage();
+    await waitFor(() =>
+      expect(screen.getByRole("link", { name: "实施规划" })).toHaveAttribute(
+        "title",
+        "summary.md",
+      ),
+    );
+    expect(screen.getByRole("link", { name: "官网" })).toHaveAttribute(
+      "target",
+      "_blank",
+    );
+    fireEvent.click(screen.getByRole("link", { name: "实施规划" }));
+    const selected = await screen.findByTestId(
+      "companion-tree-reports/summary.md",
+    );
+    expect(selected).toBeVisible();
+    expect(
+      within(screen.getByTestId("session-workspace-preview")).getByRole("tab", {
+        name: "summary.md",
+      }),
+    ).toHaveAttribute("aria-selected", "true");
+    expect(
+      await screen.findByRole("heading", { name: "工作区里的规划" }),
+    ).toBeVisible();
+    expect(load).toHaveBeenCalledWith("ws-ai-team", "reports/summary.md", true);
+    expect(screen.queryByText("workspace-view")).not.toBeInTheDocument();
+  });
+
+  it("shows a linked file from an unregistered local session read-only in the companion workspace", async () => {
+    const session = {
+      ...sampleOverview.recent[0],
+      workspace_id: "local-sample",
+    };
+    const detail = await localSessionsApi.detail(session.session_key);
+    vi.mocked(localSessionsApi.detail).mockResolvedValue({
+      ...detail,
+      session,
+      messages: [{ ...detail.messages[1], content: "[实施规划](summary.md)" }],
+    });
+    vi.mocked(localSessionsApi.list).mockResolvedValue({
+      ...sampleOverview,
+      recent: [session],
+      workspaces: [],
+    });
+    const load = vi
+      .spyOn(localSessionsApi, "fetchMediaBlob")
+      .mockResolvedValue(new Blob(["# 本地只读规划"]));
+    renderPage();
+    await waitFor(() =>
+      expect(screen.getByRole("link", { name: "实施规划" })).toHaveAttribute(
+        "title",
+        "summary.md",
+      ),
+    );
+    fireEvent.click(screen.getByRole("link", { name: "实施规划" }));
+    const preview = await screen.findByTestId("session-workspace-preview");
+    expect(
+      await within(preview).findByRole("heading", { name: "本地只读规划" }),
+    ).toBeVisible();
+    expect(within(preview).queryByRole("button", { name: "编辑" })).toBeNull();
+    expect(load).toHaveBeenCalledWith(session.session_key, "summary.md");
+  });
+
   it("opens companion workspace drawer beside the session for files and Git diff without leaving /sessions", async () => {
     renderPage("/sessions");
     await screen.findByText("接口已核对完成，返回结构正常。");

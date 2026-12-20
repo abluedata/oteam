@@ -161,7 +161,10 @@ export async function readBlobBytes(blob: Blob): Promise<Uint8Array> {
   });
 }
 
-export function decodeUtf8IfText(bytes: Uint8Array): string | null {
+export function decodeUtf8IfText(
+  bytes: Uint8Array,
+  preserveBom = false,
+): string | null {
   if (bytes.length === 0) return "";
   const sampleLen = Math.min(bytes.length, 8192);
   let controlCount = 0;
@@ -176,7 +179,10 @@ export function decodeUtf8IfText(bytes: Uint8Array): string | null {
     return null;
   }
   try {
-    return new TextDecoder("utf-8", { fatal: true }).decode(bytes);
+    return new TextDecoder("utf-8", {
+      fatal: true,
+      ignoreBOM: preserveBom,
+    }).decode(bytes);
   } catch {
     return null;
   }

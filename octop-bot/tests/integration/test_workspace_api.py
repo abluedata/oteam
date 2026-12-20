@@ -64,6 +64,32 @@ async def test_tree_lists_root_files(env: Any) -> None:
     assert r.json()["content"] == "hello"
 
 
+async def test_edit_workspace_text_rejects_stale_draft(env: Any) -> None:
+    c, srv, auth, aid = env
+    agent = srv.app_runtime.agent_registry.get_agent(aid)
+    await agent.workspace.aupload_bytes("preview.html", b"<p>agent update</p>")
+    endpoint = f"/api/agents/{aid}/workspace/file"
+    params = {**FROM_WORKSPACE, "path": "/preview.html"}
+    response = await c.put(
+        endpoint,
+        params=params,
+        headers=auth,
+        json={"content": "<p>my draft</p>", "expected_content": "<p>original</p>"},
+    )
+    assert response.status_code == 409, response.text
+    current = await c.get(endpoint, params=params, headers=auth)
+    assert current.json()["content"] == "<p>agent update</p>"
+    response = await c.put(
+        endpoint,
+        params=params,
+        headers=auth,
+        json={"content": "<p>saved</p>", "expected_content": "<p>agent update</p>"},
+    )
+    assert response.status_code == 200, response.text
+    current = await c.get(endpoint, params=params, headers=auth)
+    assert current.json()["content"] == "<p>saved</p>"
+
+
 async def test_tree_lists_subdirectory(env: Any) -> None:
     c, _srv, auth, aid = env
     await c.put(

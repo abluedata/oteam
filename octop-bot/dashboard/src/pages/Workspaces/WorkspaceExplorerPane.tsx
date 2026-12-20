@@ -48,6 +48,7 @@ interface WorkspaceExplorerPaneProps {
   expandedDirs: Set<string>;
   loadingDirs: Set<string>;
   activeFilePath: string | null;
+  revealFilePath?: string | null;
   activeGitPath: string | null;
   gitStatus: StandaloneWorkspaceGitStatus | null;
   gitLoading: boolean;
@@ -109,6 +110,7 @@ export default function WorkspaceExplorerPane({
   expandedDirs,
   loadingDirs,
   activeFilePath,
+  revealFilePath,
   activeGitPath,
   gitStatus,
   gitLoading,
@@ -189,6 +191,11 @@ export default function WorkspaceExplorerPane({
             }`}
             style={{ paddingLeft: 8 + depth * 14 }}
             data-testid={compact ? `companion-tree-${entry.path}` : undefined}
+            ref={
+              entry.path === revealFilePath
+                ? (node) => node?.scrollIntoView?.({ block: "nearest" })
+                : undefined
+            }
             title={entry.path}
             onClick={() =>
               entry.is_dir ? onToggleDir(entry.path) : onSelectFile(entry)

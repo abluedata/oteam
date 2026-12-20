@@ -13,6 +13,7 @@ import { useTranslation } from "react-i18next";
 import { localSessionsApi } from "../../api/modules/localSessions";
 import CodePreview from "../../components/CodePreview";
 import { probeWorkspaceTextBlob } from "../Workspaces/workspaceCache";
+import { openSessionWorkspaceLink } from "./sessionWorkspaceLinkNavigation";
 import { parseSessionFileLink } from "./sessionFileLink";
 import { fileTreeIcon } from "../../utils/fileTreeIcon";
 
@@ -117,7 +118,7 @@ export function useSessionFileLinks(
           style={{ display: "inline-flex", alignItems: "center", gap: 4 }}
           onClick={(event) => {
             event.preventDefault();
-            void open(file);
+            if (!openSessionWorkspaceLink(sessionKey, file)) void open(file);
           }}
         >
           <span style={{ display: "inline-flex", flexShrink: 0 }}>

@@ -1,4 +1,4 @@
-import { useState, useEffect } from "react";
+import { useCallback, useState, useEffect } from "react";
 import { PreviewTabs, type PreviewTab } from "./SessionWorkspacePreview";
 import styles from "./SessionWorkspaceDrawer.module.less";
 import workspaceStyles from "../Workspaces/index.module.less";
@@ -16,6 +16,11 @@ import { workspacesApi } from "../../api/modules/workspaces";
 import { apiErrorMessage } from "../../utils/apiError";
 import { copyText } from "../../utils/copyText";
 import { saveBlobAsFile } from "../../utils/saveBlobAsFile";
+import {
+  localSessionMediaEndpoint,
+  localSessionsApi,
+} from "../../api/modules/localSessions";
+import type { SessionWorkspaceLink } from "./sessionWorkspaceLinkNavigation";
 import { fileBasename } from "../OctopBot/aiTeam/taskFileProbe";
 import WorkspaceExplorerPane from "../Workspaces/WorkspaceExplorerPane";
 import WorkspaceFileStage from "../Workspaces/WorkspaceFileStage";
@@ -30,6 +35,9 @@ interface Props {
   workspaceName: string;
   branch: string | null;
   registered: boolean;
+  canWrite?: boolean;
+  fileLink?: SessionWorkspaceLink | null;
+  onRevealFile?: (path: string) => void;
   gitStatus: StandaloneWorkspaceGitStatus | null;
   changedCount: number;
   gitLoading: boolean;
@@ -52,7 +60,10 @@ interface Props {
   gitDiff: StandaloneWorkspaceGitDiff | null;
   gitDiffLoading: boolean;
   onToggleDir: (dirPath: string) => void;
-  onSelectFile: (entry: StandaloneWorkspaceFileEntry) => void;
+  onSelectFile: (
+    entry: StandaloneWorkspaceFileEntry,
+    localSessionKey?: string,
+  ) => void;
   onSelectGitFile: (file: StandaloneWorkspaceGitFile) => void;
   onRefresh: () => void;
   onOpenFullWorkspace: () => void;
@@ -61,7 +72,16 @@ interface Props {
 
 export function SessionWorkspaceDrawer(props: Props) {
   if (!props.open) return null;
-  return <WorkspaceDock key={props.workspaceId} {...props} />;
+  return (
+    <WorkspaceDock
+      key={
+        props.registered
+          ? props.workspaceId
+          : props.fileLink?.sessionKey || props.workspaceId
+      }
+      {...props}
+    />
+  );
 }
 
 function WorkspaceDock({
@@ -73,6 +93,9 @@ function WorkspaceDock({
   workspaceName,
   branch,
   registered,
+  canWrite,
+  fileLink,
+  onRevealFile,
   gitStatus,
   changedCount,
   gitLoading,
@@ -141,16 +164,42 @@ function WorkspaceDock({
     return () => window.removeEventListener("keydown", escape);
   }, [fullscreen]);
 
-  const select = (item: PreviewTab) => {
-    setTabs((prev) =>
-      prev.some((t) => t.key === item.key)
-        ? prev.map((t) => (t.key === item.key ? item : t))
-        : [...prev, item],
-    );
-    setActive(item);
-    if (item.kind === "diff") onSelectGitFile(item.entry);
-    else onSelectFile(item.entry);
-  };
+  const select = useCallback(
+    (item: PreviewTab, localSessionKey?: string) => {
+      setTabs((prev) =>
+        prev.some((t) => t.key === item.key)
+          ? prev.map((t) => (t.key === item.key ? item : t))
+          : [...prev, item],
+      );
+      setActive(item);
+      if (item.kind === "diff") onSelectGitFile(item.entry);
+      else if (localSessionKey) onSelectFile(item.entry, localSessionKey);
+      else onSelectFile(item.entry);
+    },
+    [onSelectFile, onSelectGitFile],
+  );
+  const [openedLink, setOpenedLink] = useState<SessionWorkspaceLink | null>(
+    null,
+  );
+  useEffect(() => {
+    if (!fileLink) return;
+    const frame = window.requestAnimationFrame(() => {
+      const entry = {
+        path: fileLink.path,
+        name: fileBasename(fileLink.path),
+        is_dir: false,
+        size: 0,
+        modified_ms: 0,
+      };
+      setOpenedLink(fileLink);
+      onRevealFile?.(fileLink.path);
+      select(
+        { key: "file:" + entry.path, kind: "file", entry },
+        registered ? undefined : fileLink.sessionKey,
+      );
+    });
+    return () => window.cancelAnimationFrame(frame);
+  }, [fileLink, onRevealFile, registered, select]);
   const close = (item: PreviewTab) => {
     const remaining = narrow ? [] : tabs.filter((t) => t.key !== item.key);
     setTabs(remaining);
@@ -180,13 +229,18 @@ function WorkspaceDock({
     : null;
   const diffFile = active?.kind === "diff" ? active.entry : null;
   const selectedFile = active?.kind === "file" ? active.entry : null;
+  const activeLink =
+    openedLink?.path === selectedFile?.path ? openedLink : null;
+  const localSessionKey = !registered ? activeLink?.sessionKey : undefined;
   const closePreview = () => {
     if (active) close(active);
   };
   const downloadFile = async (path: string) => {
     if (!workspaceId) return;
     try {
-      const blob = await workspacesApi.fetchFileBlob(workspaceId, path, false);
+      const blob = localSessionKey
+        ? await localSessionsApi.fetchMediaBlob(localSessionKey, path)
+        : await workspacesApi.fetchFileBlob(workspaceId, path, false);
       saveBlobAsFile(blob, fileBasename(path));
     } catch (error) {
       message.error(apiErrorMessage(error, "下载文件失败"));
@@ -217,6 +271,13 @@ function WorkspaceDock({
       )}
       <WorkspaceFileStage
         compact
+        canWrite={registered && canWrite}
+        highlightRange={activeLink?.highlightRange}
+        fetchUrlOverride={
+          localSessionKey && selectedFile
+            ? localSessionMediaEndpoint(localSessionKey, selectedFile.path)
+            : undefined
+        }
         workspace={workspace}
         activeEntry={selectedFile}
         fileText={fileText}
@@ -335,7 +396,9 @@ function WorkspaceDock({
         </div>
       </div>
 
-      {!registered || !workspaceId ? (
+      {!registered && narrow && preview ? (
+        preview
+      ) : !registered || !workspaceId ? (
         <div
           style={{
             flex: 1,
@@ -389,6 +452,7 @@ function WorkspaceDock({
           expandedDirs={expandedDirs}
           loadingDirs={loadingDirs}
           activeFilePath={selectedFile?.path ?? null}
+          revealFilePath={activeLink?.path ?? null}
           activeGitPath={
             diffFile ? `${diffFile.staged ? "s" : "w"}:${diffFile.path}` : null
           }

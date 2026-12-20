@@ -19,6 +19,7 @@
 import { useTranslation } from "react-i18next";
 import FilePreview, { getPreviewKind } from "./FilePreview";
 import MediaPreview from "./MediaPreview";
+import CodePreview from "../../../../components/CodePreview";
 import CodeEditor from "./CodeEditor";
 import DocumentPreview from "./DocumentPreview";
 import DocumentPreviewLoading from "../../../../components/DocumentPreviewLoading";
@@ -40,6 +41,7 @@ interface FileViewerProps {
   fetchUrl?: string;
   /** When true, text files render with the Monaco editor. */
   editMode: boolean;
+  saving?: boolean;
   /** Current text content (for text/preview modes). */
   value: string;
   onChange: (value: string) => void;
@@ -47,6 +49,7 @@ interface FileViewerProps {
   fileLoading?: boolean;
   /** Show rendered preview (markdown/code) vs raw source for text files. */
   previewMode?: boolean;
+  sourceViewer?: boolean;
   /** Bump to reload media/document previews without unmounting. */
   refreshToken?: number;
   /** Optional relative link navigation callback inside rendered HTML preview. */
@@ -61,10 +64,12 @@ export default function FileViewer({
   fromWorkspace = true,
   fetchUrl,
   editMode,
+  saving = false,
   value,
   onChange,
   fileLoading = false,
   previewMode = true,
+  sourceViewer = false,
   refreshToken = 0,
   onNavigateLink,
   onSwitchToSource,
@@ -121,6 +126,7 @@ export default function FileViewer({
   if (editMode) {
     return (
       <CodeEditor
+        readOnly={saving}
         path={path}
         value={value}
         onChange={onChange}
@@ -152,5 +158,8 @@ export default function FileViewer({
     );
   }
 
+  if (sourceViewer) {
+    return <CodePreview path={path} value={value} height="100%" borderless />;
+  }
   return <pre className={styles.viewerPre}>{value}</pre>;
 }

@@ -6,6 +6,7 @@ import {
   type StandaloneWorkspaceGitFile,
   type StandaloneWorkspaceGitStatus,
 } from "../../api/modules/workspaces";
+import { localSessionsApi } from "../../api/modules/localSessions";
 import { getDocKind } from "../Agent/Workspace/utils/docKind";
 import { getMediaKind } from "../Agent/Workspace/utils/mediaKind";
 import { probeWorkspaceTextBlob } from "../Workspaces/workspaceCache";
@@ -195,8 +196,9 @@ export function useSessionWorkspaceState(
   );
 
   const selectFile = useCallback(
-    async (entry: StandaloneWorkspaceFileEntry) => {
-      if (!workspaceId || !registered || entry.is_dir) return;
+    async (entry: StandaloneWorkspaceFileEntry, localSessionKey?: string) => {
+      if (!workspaceId || (!registered && !localSessionKey) || entry.is_dir)
+        return;
       const seq = ++fileSeqRef.current;
       setActiveFile(entry);
       setFileLoading(true);
@@ -208,12 +210,10 @@ export function useSessionWorkspaceState(
         return;
       }
       try {
-        const blob = await workspacesApi.fetchFileBlob(
-          workspaceId,
-          entry.path,
-          true,
-        );
-        const probed = await probeWorkspaceTextBlob(blob);
+        const blob = registered
+          ? await workspacesApi.fetchFileBlob(workspaceId, entry.path, true)
+          : await localSessionsApi.fetchMediaBlob(localSessionKey!, entry.path);
+        const probed = await probeWorkspaceTextBlob(blob, true);
         if (seq !== fileSeqRef.current) return;
         setFileBinary(probed.isBinary);
         setFileText(probed.text);
@@ -226,6 +226,19 @@ export function useSessionWorkspaceState(
       }
     },
     [registered, workspaceId],
+  );
+
+  const revealFile = useCallback(
+    (path: string) => {
+      if (!workspaceId || !registered) return;
+      const parents = path
+        .split("/")
+        .slice(0, -1)
+        .map((_, i, parts) => parts.slice(0, i + 1).join("/"));
+      setExpandedDirs((previous) => new Set([...previous, ...parents]));
+      for (const dir of parents) void loadDir(workspaceId, dir, seqRef.current);
+    },
+    [loadDir, registered, workspaceId],
   );
 
   const selectGitFile = useCallback(
@@ -296,6 +309,7 @@ export function useSessionWorkspaceState(
     gitDiff,
     gitDiffLoading,
     toggleDir,
+    revealFile,
     selectFile,
     selectGitFile,
     refresh,

@@ -7,6 +7,7 @@ import type {
   LocalSessionWorkspaceGroup,
 } from "../../api/modules/localSessions";
 import { SessionQuickSwitcherModal } from "./SessionQuickSwitcherModal";
+import type { SessionWorkspaceLink } from "./sessionWorkspaceLinkNavigation";
 import { SessionWorkspaceDrawer } from "./SessionWorkspaceDrawer";
 import type {
   CompanionDrawerTab,
@@ -26,6 +27,7 @@ interface Props {
   activeWorkspaceName: string;
   activeBranch: string | null;
   drawerWorkspace: ReturnType<typeof useSessionWorkspaceState>;
+  fileLink?: SessionWorkspaceLink | null;
   allSessions: LocalSessionSummary[];
   workspaces: LocalSessionWorkspaceGroup[];
   onSelectSession: (
@@ -52,6 +54,7 @@ export function SessionsWorkbenchOverlays({
   activeWorkspaceName,
   activeBranch,
   drawerWorkspace,
+  fileLink,
   allSessions,
   workspaces,
   onSelectSession,
@@ -80,6 +83,17 @@ export function SessionsWorkbenchOverlays({
         workspaceName={activeWorkspaceName}
         branch={activeBranch}
         registered={drawerWorkspace.registered}
+        fileLink={
+          drawerOpen && fileLink?.workspaceId === activeWorkspaceId
+            ? fileLink
+            : null
+        }
+        onRevealFile={drawerWorkspace.revealFile}
+        canWrite={
+          workspaces.find(
+            (workspace) => workspace.workspace_id === activeWorkspaceId,
+          )?.can_write === true
+        }
         gitStatus={drawerWorkspace.gitStatus}
         changedCount={drawerWorkspace.changedCount}
         gitLoading={drawerWorkspace.gitLoading}
@@ -102,8 +116,8 @@ export function SessionsWorkbenchOverlays({
         gitDiff={drawerWorkspace.gitDiff}
         gitDiffLoading={drawerWorkspace.gitDiffLoading}
         onToggleDir={drawerWorkspace.toggleDir}
-        onSelectFile={(entry) => void drawerWorkspace.selectFile(entry)}
-        onSelectGitFile={(file) => void drawerWorkspace.selectGitFile(file)}
+        onSelectFile={drawerWorkspace.selectFile}
+        onSelectGitFile={drawerWorkspace.selectGitFile}
         onRefresh={drawerWorkspace.refresh}
         onOpenFullWorkspace={onOpenFullWorkspace}
         onClose={onCloseDrawer}
