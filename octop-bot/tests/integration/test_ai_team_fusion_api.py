@@ -373,17 +373,14 @@ async def test_ai_team_fusion_full_http_lifecycle(env_with_provider, monkeypatch
     roles_a_after = await c.get(f"/api/octop-bot/ai-team/roles?team_id={team_a_id}", headers=b_auth)
     assert roles_a_after.status_code == 200
     assert any(
-        r["agent_id"] == "ai-planner" and r["name"] == "团队A规划专家"
-        for r in roles_a_after.json()
+        r["agent_id"] == "ai-planner" and r["name"] == "团队A规划专家" for r in roles_a_after.json()
     )
 
     roles_b = await c.get(f"/api/octop-bot/ai-team/roles?team_id={team_b_id}", headers=c_auth)
     assert roles_b.status_code == 200
     assert arch_id not in {r["agent_id"] for r in roles_b.json()}
     # Team B preset role must stay isolated from Team A customization
-    assert any(
-        r["agent_id"] == "ai-planner" and r["name"] == "规划 AI" for r in roles_b.json()
-    )
+    assert any(r["agent_id"] == "ai-planner" and r["name"] == "规划 AI" for r in roles_b.json())
 
     # Approved task must reject modifying member_agent_ids
     approved_role_edit = await c.patch(

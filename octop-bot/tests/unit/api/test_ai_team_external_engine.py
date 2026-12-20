@@ -166,19 +166,31 @@ def test_permission_guard_stage_policy(tmp_path: pathlib.Path) -> None:
     )
     assert (
         is_stage_tool_allowed(
-            "planning", "run_command", "execute", {"CommandLine": "ls -la && find . -maxdepth 3"}, cwd
+            "planning",
+            "run_command",
+            "execute",
+            {"CommandLine": "ls -la && find . -maxdepth 3"},
+            cwd,
         )[0]
         is True
     )
     assert (
         is_stage_tool_allowed(
-            "planning", "run_shell", "bash", {"command": "rg Controller src 2>/dev/null | head -n 30"}, cwd
+            "planning",
+            "run_shell",
+            "bash",
+            {"command": "rg Controller src 2>/dev/null | head -n 30"},
+            cwd,
         )[0]
         is True
     )
     assert (
         is_stage_tool_allowed(
-            "checking", "run_shell", "bash", {"command": "git status --short && git log -n 5 --oneline"}, cwd
+            "checking",
+            "run_shell",
+            "bash",
+            {"command": "git status --short && git log -n 5 --oneline"},
+            cwd,
         )[0]
         is True
     )
@@ -367,7 +379,9 @@ async def test_readonly_stage_selects_reject_option_and_recovers_empty_turn(
             if len(prompts_seen) == 1:
                 await current_client.request_permission(
                     "sess-rec",
-                    SimpleNamespace(title="run_shell", kind="execute", raw_input={"command": "pytest -q"}),
+                    SimpleNamespace(
+                        title="run_shell", kind="execute", raw_input={"command": "pytest -q"}
+                    ),
                     [{"optionId": "deny", "kind": "reject_once", "name": "Deny"}],
                 )
                 return
@@ -554,7 +568,9 @@ async def test_external_runner_rejects_error_text_reply_and_marks_task_error(
     from octop.infra.bot_groups.ai_team_domain.events import acquire_task_lease_in_conn
     from octop.infra.db.repos.users import UserRepo
 
-    raw_err = "⚠ failed to construct executor: plan model not specified; you must specify a valid model"
+    raw_err = (
+        "⚠ failed to construct executor: plan model not specified; you must specify a valid model"
+    )
     deltas_seen: list[str] = []
     current_client: Any = None
 
@@ -724,15 +740,21 @@ async def test_ask_task_question_is_readonly_preserves_report_and_supports_follo
 
         llm_calls: list[list[dict[str, str]]] = []
 
-        async def _fake_llm(_db: Any, messages: list[dict[str, str]], **kwargs: Any) -> LLMCallResult:
+        async def _fake_llm(
+            _db: Any, messages: list[dict[str, str]], **kwargs: Any
+        ) -> LLMCallResult:
             llm_calls.append(messages)
             on_delta = kwargs.get("on_delta")
             if len(llm_calls) == 1:
                 if on_delta:
                     on_delta("已有浏览器与远程桌面模块。")
-                return LLMCallResult(text="已有浏览器与远程桌面模块。", used_real_llm=True, mode="real")
+                return LLMCallResult(
+                    text="已有浏览器与远程桌面模块。", used_real_llm=True, mode="real"
+                )
             if len(llm_calls) == 2:
-                return LLMCallResult(text="主要还差视觉坐标点击闭环。", used_real_llm=True, mode="real")
+                return LLMCallResult(
+                    text="主要还差视觉坐标点击闭环。", used_real_llm=True, mode="real"
+                )
             return LLMCallResult(text=None, used_real_llm=False, mode="error", error="模拟网络抖动")
 
         monkeypatch.setattr(pipeline, "call_llm_chat_async", _fake_llm)
@@ -806,5 +828,3 @@ async def test_ask_task_question_is_readonly_preserves_report_and_supports_follo
         assert seen_ext_stages == ["checking"]
     finally:
         pool.close()
-
-
