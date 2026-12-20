@@ -6,7 +6,10 @@ import {
   type AskQuestion,
 } from "../../../api/types/hitl";
 import type { ChatMessage, HitlActionRequest } from "../hooks/sseHelpers";
-import type { HitlSessionPolicy } from "./hitlSessionPolicy";
+import {
+  requiresExplicitApproval,
+  type HitlSessionPolicy,
+} from "./hitlSessionPolicy";
 
 export type PendingAsk = {
   messageId: string;
@@ -76,6 +79,7 @@ export function findAutoResumableApproval(
 ): PendingApproval | null {
   const pending = findPendingApproval(messages);
   if (!pending) return null;
+  if (requiresExplicitApproval(pending.actions)) return null;
   if (policy.mode === "allow_all") return pending;
   if (policy.mode === "allow_tools") {
     const allowed = new Set(policy.tools ?? []);

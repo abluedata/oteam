@@ -1,0 +1,152 @@
+"""Owner-scoped expert identities for private assignments."""
+
+from __future__ import annotations
+
+from typing import TYPE_CHECKING
+
+from pydantic import BaseModel, ConfigDict, Field
+
+from octop.infra.agents.bot_workspace import can_join_bot_group, chief_key
+from octop.infra.agents.settings.acp import ACPSettingsStore
+from octop.infra.agents.settings.execution_engine import get_execution_engine
+from octop.infra.agents.settings.execution_engine_catalog import SUPPORTED_EXTERNAL_AGENTS
+from octop.infra.agents.settings.profile import parse_config_json
+from octop.infra.bot_groups.ai_team_domain.common import DEFAULT_PIPELINE_ROLES
+from octop.infra.db.pool import DatabasePool
+from octop.infra.db.repos.agents import AgentRepo, AgentRow
+from octop.infra.db.repos.settings import SettingsRepo
+from octop.infra.db.repos.threads import ThreadRepo, ThreadRow
+from octop.infra.errors import ErrorCode, OctopError
+from octop.infra.gateway.threads import ThreadRegistry
+from octop.infra.run_control import ControlError
+
+from .personal_routing import External, external_allowed
+
+if TYPE_CHECKING:
+    from .goals import Goal
+
+_PRESETS = frozenset(r["agent_id"] for r in DEFAULT_PIPELINE_ROLES)
+
+
+def private_chief_thread(db: DatabasePool, owner: int, thread_id: str) -> ThreadRow:
+    thread = ThreadRepo(db).get(thread_id)
+    if (
+        thread is None
+        or thread.user_id != owner
+        or thread.contributed
+        or thread.channel_type != ThreadRegistry.CHANNEL_DASHBOARD
+        or thread.agent_id != SettingsRepo(db).get(chief_key(owner))
+    ):
+        raise OctopError.localized(ErrorCode.FORBIDDEN)
+    return thread
+
+
+class ExpertRef(BaseModel):
+    """Stable slot in a private plan. Never persist role instructions in the plan."""
+
+    model_config = ConfigDict(frozen=True)
+    agent_id: str
+    name: str
+    runner: External | None = Field(default=None, exclude_if=lambda v: v is None)
+
+
+def chief_runner(db: DatabasePool) -> External | None:
+    engine = get_execution_engine(SettingsRepo(db))
+    return next(
+        (r for r in SUPPORTED_EXTERNAL_AGENTS if engine.is_external and engine.runner == r), None
+    )
+
+
+def text_runners(db: DatabasePool, owner: int) -> set[External]:
+    """Only use the built-in text adapters with the owner's normal host account."""
+    store = ACPSettingsStore(settings_repo=SettingsRepo(db), agents_repo=AgentRepo(db))
+    enabled = store.enabled_builtin_runners(owner)
+    return {runner for runner in SUPPORTED_EXTERNAL_AGENTS if runner in enabled}
+
+
+def _eligible(row: AgentRow, owner: int, chief: str) -> bool:
+    return (
+        row.user_id == owner
+        and bool(row.enabled)
+        and not row.agent_id.startswith("bridge:")
+        and row.agent_id != chief
+        and row.agent_id not in _PRESETS
+        and can_join_bot_group(row)
+    )
+
+
+def personal_experts(
+    db: DatabasePool, owner: int, *, bound: bool = False, default_runner: External | None = None
+) -> list[ExpertRef]:
+    chief = SettingsRepo(db).get(chief_key(owner))
+    if not chief:
+        return []
+    allowed = text_runners(db, owner) if bound and external_allowed(db) else set()
+    result: list[ExpertRef] = []
+    for row in AgentRepo(db).list_by_user(owner, include_disabled=False):
+        if not _eligible(row, owner, chief):
+            continue
+        configured = parse_config_json(row.config_json).get("managed_runner")
+        runner: External | None
+        if row.kind == "managed":
+            if not isinstance(configured, str) or configured not in allowed:
+                continue
+            runner = configured
+        elif configured:
+            continue
+        else:
+            runner = default_runner
+        result.append(ExpertRef(agent_id=row.agent_id, name=row.name, runner=runner))
+    return result
+
+
+def _assigned_rows(db: DatabasePool, owner: int, refs: list[ExpertRef]) -> list[AgentRow]:
+    repo = AgentRepo(db)
+    chief = SettingsRepo(db).get(chief_key(owner))
+    external = any(ref.runner for ref in refs)
+    if external and not external_allowed(db):
+        raise ControlError("external_forbidden")
+    available = {row.agent_id: row for row in repo.list_by_user(owner)} if len(refs) > 1 else {}
+    allowed: set[External] | None = None
+    default = chief_runner(db) if external else None
+    result: list[AgentRow] = []
+    for ref in refs:
+        row = available.get(ref.agent_id) if len(refs) > 1 else repo.get(ref.agent_id)
+        if not row or not chief or not _eligible(row, owner, chief):
+            raise ControlError("expert_unavailable")
+        configured = parse_config_json(row.config_json).get("managed_runner")
+        if row.kind == "managed":
+            if allowed is None:
+                allowed = text_runners(db, owner)
+            if not ref.runner or configured != ref.runner or ref.runner not in allowed:
+                raise ControlError("expert_unavailable")
+        elif configured or (ref.runner and ref.runner != default):
+            raise ControlError("expert_unavailable")
+        result.append(row)
+    return result
+
+
+def assigned_expert(db: DatabasePool, owner: int, ref: ExpertRef) -> AgentRow:
+    return _assigned_rows(db, owner, [ref])[0]
+
+
+def verify_bound_runner(db: DatabasePool, goal: Goal, agent: str, runner: str) -> None:
+    """Recheck the destination after adapter startup, immediately before sending text."""
+    ref = next((r for r in goal.plan.experts if r.agent_id == agent), None)
+    if ref and ref.runner:
+        assigned_expert(db, goal.owner_id, ref)
+        if runner != ref.runner:
+            raise ControlError("expert_unavailable")
+    elif not ref and goal.plan.chief_runner:
+        if runner != goal.plan.chief_runner or chief_runner(db) != runner:
+            raise ControlError("external_forbidden")
+
+
+def planner_roster(
+    db: DatabasePool, owner: int, refs: list[ExpertRef]
+) -> list[dict[str, int | str]]:
+    """The planner may select a slot, never an arbitrary agent ID or tool."""
+    return [
+        {"expert": i, "name": row.name, "description": (row.description or "")[:240]}
+        for i, row in enumerate(_assigned_rows(db, owner, refs), 1)
+    ]

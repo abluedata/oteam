@@ -273,6 +273,7 @@ async def test_bounded_independent_drafts_and_synthesis(db):
         ({"required_tools": ["publish"]}, "", "missing_tool"),
         ({"independent_inputs": True, "allow_delegate": True}, "不可拆分" * 6000, "context_budget"),
     ],
+    ids=["missing_tool", "context_budget"],
 )
 async def test_missing_tools_and_unsafe_boundaries_do_not_invoke_model(
     db, intent, materials, reason

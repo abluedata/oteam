@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from collections.abc import Iterator
 from pathlib import Path
+from tempfile import mkdtemp
 from typing import Any
 
 import pytest
@@ -69,9 +70,15 @@ def _suspend_proactive_care_loops(
     monkeypatch.setattr(ProactiveCareScheduler, "_schedule", lambda self, _id: None)
 
 
+@pytest.fixture(scope="session")
+def _user_homes(tmp_path_factory: pytest.TempPathFactory) -> Path:
+    # Keep per-test homes out of pytest's numbered tmp_path directory scans.
+    return tmp_path_factory.mktemp("homes", numbered=False)
+
+
 @pytest.fixture(autouse=True)
 def _isolated_user_home(
-    tmp_path_factory: pytest.TempPathFactory,
+    _user_homes: Path,
     monkeypatch: pytest.MonkeyPatch,
 ) -> Path:
     """Per-test HOME outside the test's ``tmp_path``.
@@ -80,7 +87,7 @@ def _isolated_user_home(
     colliding with tests that create ``tmp_path / \"home\"`` themselves.
     Required for xdist so workers never share ``~/.octop`` / CLI state.
     """
-    home = tmp_path_factory.mktemp("user-home")
+    home = Path(mkdtemp(dir=_user_homes, prefix=""))
     monkeypatch.setenv("HOME", str(home))
     monkeypatch.setenv("USERPROFILE", str(home))
     for key in (

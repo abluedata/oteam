@@ -1,3 +1,4 @@
+import { resolveInitialLocale } from "./localePrefs";
 import { readNumber } from "./readNumber";
 
 export const AGENT_RUNTIME_NUMBER_KEYS = [
@@ -180,4 +181,28 @@ export function omitAgentRuntimeConfig(
   }
   delete cleaned.compaction;
   return cleaned;
+}
+
+const LEGACY_MAIN_AGENT_NAMES = new Set(["小通 · 通用助手", "小通", "main"]);
+
+export function normalizeDefaultMainAgent<
+  T extends { agent_id: string; name: string; is_main?: boolean },
+>(agent: T): T {
+  if (
+    agent.agent_id === "main" &&
+    LEGACY_MAIN_AGENT_NAMES.has(agent.name.trim())
+  ) {
+    const isEn = resolveInitialLocale() === "en";
+    return {
+      ...agent,
+      name: agent.is_main
+        ? isEn
+          ? "Personal Assistant O"
+          : "个人助手小 O"
+        : isEn
+        ? "General Assistant"
+        : "通用助手",
+    };
+  }
+  return agent;
 }

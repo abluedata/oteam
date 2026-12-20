@@ -22,11 +22,17 @@ export interface ChatInputHandle {
 
 export interface ChatInputProps {
   botName?: string;
+  isCoordinationChat?: boolean;
   workspaceModel?: WorkspaceModelAction;
   onSideChat?: (question: string) => void;
   onPublishTask?: (draftText: string) => void;
-  onSend: (text: string, attachments?: ChatAttachment[]) => void;
-  onQueue?: (item: EnqueueChatItemInput) => "ok" | "empty" | "full";
+  onSend: (
+    text: string,
+    attachments?: ChatAttachment[],
+  ) => void | boolean | Promise<boolean>;
+  onQueue?: (
+    item: EnqueueChatItemInput,
+  ) => "ok" | "empty" | "full" | Promise<boolean>;
   queuedItems?: QueuedChatItem[];
   onRemoveQueued?: (id: string) => void;
   onReclaimQueued?: (id: string) => QueuedChatItem | null;

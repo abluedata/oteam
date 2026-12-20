@@ -1,10 +1,5 @@
 /**
- * Terminal session manager — process-scoped singleton.
- *
- * Workbench keep-alive and the chat dock both mount <TerminalPage>.
- * Sharing one Map of WebSocket sessions avoids dual PTYs and prevents
- * unmount of one surface from closing shells the other still needs.
- * Output is multi-cast to every registered UI listener.
+ * Terminal session manager — process-scoped singleton shared across Workbench and chat dock.
  */
 import { useCallback, useEffect, useSyncExternalStore } from "react";
 import { getAuthToken } from "../../../api/request";
@@ -21,9 +16,9 @@ export type TerminalConnState =
 
 export interface TerminalCallbacks {
   onOutput: (data: string) => void;
-  /** Scrollback replay from the server (on re-attach). Reset + write. */
   onHistory?: (data: string) => void;
   onExit?: (code: number) => void;
+  onServerError?: (message: string) => void;
   onStateChange?: (state: TerminalConnState) => void;
 }
 
@@ -35,14 +30,11 @@ export interface TerminalSession {
   connState: TerminalConnState;
   /** True once the shell exited — suppresses auto-reconnect. */
   exited: boolean;
+  serverError?: string;
   reconnectAttempts: number;
   reconnectTimer: ReturnType<typeof setTimeout> | null;
-  /** Live UI listeners (chat dock + workbench may both attach). */
   listeners: Set<TerminalCallbacks>;
-  /**
-   * Client-side scrollback for late joiners (second surface mounts while WS
-   * is already up). Capped — not a full xterm buffer.
-   */
+  /** Client-side scrollback for late joiners. */
   scrollback: string;
   /** Cached terminal dimensions, synced to the PTY on (re)connect. */
   pendingCols?: number;
@@ -266,6 +258,7 @@ function openWs(session: TerminalSession) {
   ws.onopen = () => {
     if (isStale()) return;
     session.reconnectAttempts = 0;
+    session.serverError = undefined;
     setConnState(session, "connected");
     if (session.pendingCols && session.pendingRows) {
       try {
@@ -307,10 +300,14 @@ function openWs(session: TerminalSession) {
         setConnState(session, "disconnected");
         fanOut(session, (cbs) => cbs.onExit?.(msg.code ?? 0));
       } else if (msg.type === "error") {
-        console.error("[Terminal] Server error:", msg.message);
+        session.serverError = msg.message || "";
         session.exited = true;
         clearReconnectTimer(session);
         setConnState(session, "error");
+        fanOut(
+          session,
+          (cbs) => cbs.onServerError?.(session.serverError || ""),
+        );
         fanOut(session, (cbs) => cbs.onExit?.(-1));
       }
     } catch {
@@ -455,6 +452,7 @@ function connect(id: string, agentId: string, cbs: TerminalCallbacks) {
   }
 
   cbs.onStateChange?.(session.connState);
+  if (session.serverError) cbs.onServerError?.(session.serverError);
 
   // Late joiner: replay client scrollback without tearing down the live WS.
   if (

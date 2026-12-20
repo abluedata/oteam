@@ -6,7 +6,7 @@ Navigation guide for AI coding agents working in the **Oteam** repository. The f
 
 - **Think before writing**: State assumptions up front; ask when unsure and list options when multiple interpretations exist. Suggest simpler approaches when available; stop and name what is unclear when blocked. Check [Runtime libraries](#runtime-libraries) before editing.
 - **Simplicity & surgical edits**: Write the minimum code needed — no unrequested features or abstractions. Touch only task-related lines; mention unrelated dead code instead of deleting it proactively, and remove any orphan files/symbols **you** introduced.
-- **Verifiable outcomes**: Define `step → verify: …` for multi-step work and provide verification evidence before saying "done" (default ship bar: **`make all` green** in `octop-bot/`, see [§6](#6-run-commands)).
+- **Verifiable outcomes**: Plan verification for each step. Choose the scope in [§6](#6-run-commands) and report what actually ran.
 
 ## 2. What this is
 
@@ -61,24 +61,40 @@ Dependencies flow **inward** (`dashboard/ ──HTTP──► api/ ──► inf
 
 ## 6. Run commands
 
+按本次任务的实际影响选级。日常只检查本次改动，验证通过即可结束，不因工作区有其他改动而扩大范围。
+
+| 级别 | 触发条件 | 完成标准 |
+|---|---|---|
+| L1 模块验证 | 单模块、样式、文案或局部修复 | 跑对应场景和相关静态检查。纯样式检查格式并实看受影响的尺寸、主题和状态。翻译对照语言键。 |
+| L2 影响范围验证 | 共享组件、跨模块调用、接口或数据契约变更 | 在 L1 上覆盖直接及间接调用方、相关集成场景和受影响端的类型检查及构建。 |
+| L3 全量回归 | PR 创建或更新、正式发布前、核心架构或运行框架、数据库、全局权限或状态、影响范围无法界定、用户明确要求全量 | 单端基础变更跑受影响端全量，如数据库跑后端、全局 UI 状态跑前端。跨端基础变更、范围不明、用户要求完整回归及发布前跑两端。PR 由根目录 CI 执行两端全量。保留所有非 live 测试，包括 slow，不用增量结果替代。 |
+
+- 多人或多个代理并行时，各自验证负责的模块，由主控汇总去重，统一跑一次所需集成或全量验证。提交钩子会执行的检查不在提交前另跑一遍。
+- `scripts/verify.py` 接收明确的文件列表。提交钩子按暂存路径选择检查，读取当前工作树，不改写文件或索引。自动选择覆盖直接导入的 Python 测试、Vitest 依赖图及指定测试文件。核心路径按脚本中的规则升级。动态加载、间接调用、删除和未匹配文件要按 §9 补测；没有选中用例不得算作测试通过。
+- 涉及桌面端时在 `desktop/src/` 补测对应 Node 用例，桌面端全量用 `pnpm test`。每次汇报验证范围、实测结果和未通过项。
+- `make test-affected` 仅供手动使用 testmon 时调用。没有基线或依赖变化时它可能执行整个后端，不能用作默认模块验证。
+
 Run inside `octop-bot/`:
 
 ```bash
-make install-hooks                      # once per clone: enable .githooks/pre-commit (runs make all + frontend build)
-make all                                # format-all + lint + typecheck + test (default ship bar)
+make install-hooks                      # once per clone, or git config --local core.hooksPath octop-bot/.githooks
+uv run --no-sync python scripts/verify.py dashboard/src/pages/Sessions/index.test.tsx   # L1
+uv run --no-sync python scripts/verify.py --staged   # same selection as pre-commit
+uv run --no-sync python scripts/verify.py --full     # L3 both suites, also make test-full
+make all                                # writes formatting, backend lint + typecheck + non-live tests only
 make format-all                         # backend Ruff + dashboard Prettier write
 make lint                               # ruff check + format check
 make typecheck                          # mypy --strict src/octop (0 exemptions)
-uv run pytest -m "not live"             # full backend test suite (no live LLM calls)
+uv run pytest -n auto -m "not live"     # full backend, up to 4 automatic workers
 uv run pytest tests/unit -x -q          # unit tests, stop on first fail
 uv run pytest tests/integration -x -q   # integration tests
 uv run python scripts/update_size_ledger.py --verify   # verify complexity guardrails (code<=600, style<=500, test<=1000; --ratchet when shrunk)
 uv run python scripts/audit_dead_code.py --strict-routers  # check unmounted routers & orphan modules
-cd dashboard && npx tsc -b && npm test  # frontend typecheck & Vitest (or npx vitest run <targeted.test.tsx>)
+cd dashboard && npx tsc -b && npm test  # full dashboard; pass paths after npm test -- for targeted tests
 make build-frontend                     # dashboard/ → src/octop/dashboard/
 ```
 
-Do **not** bypass pre-commit (`SKIP_PRECOMMIT=1` / `--no-verify`) to land red tests.
+Do **not** bypass pre-commit to land red tests.
 
 ## 7. Key patterns
 
@@ -129,7 +145,7 @@ Do **not** bypass pre-commit (`SKIP_PRECOMMIT=1` / `--no-verify`) to land red te
 1. **Clarify scope** — read relevant code/docs; confirm ambiguities (see [§1](#1-collaboration-principles)); keep upstream runtime-library behavior in its owning repo.
 2. **Hooks** — ensure `make install-hooks` is active (`octop-bot/.githooks/pre-commit`).
 3. **Minimal implementation** — edit only task-related files; edit UI in `octop-bot/dashboard/` (`make build-frontend` updates `src/octop/dashboard/`).
-4. **Verify** — run targeted unit/Vitest suites during iteration, then `make all` (`format-all` + `lint` + `typecheck` + `test`), `cd dashboard && npx tsc -b`, `uv run python scripts/update_size_ledger.py --verify`, i18n parity tests when strings change, and respect Windows CI rules ([§7](#7-key-patterns)).
+4. **Verify** — apply [§6](#6-run-commands), including relevant type, build, size and i18n checks. Respect cross-platform rules in [§7](#7-key-patterns).
 5. **Wrap up** — remove orphan symbols/files introduced in this change; do not commit or push unless asked.
 
 ### Branching & release

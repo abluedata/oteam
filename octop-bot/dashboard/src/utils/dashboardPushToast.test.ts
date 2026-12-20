@@ -4,6 +4,7 @@ import {
   claimSystemPush,
   markPushHandled,
   parseDashboardPushFrame,
+  handoffInOpenChat,
   PUSH_HANDLED_TTL_MS,
   readSystemNotifyPermission,
   resolvePushDelivery,
@@ -13,6 +14,21 @@ import {
 } from "./dashboardPushToast";
 
 describe("parseDashboardPushFrame", () => {
+  it("recognizes a private report only in its own open web or desktop chat", () => {
+    const report = parseDashboardPushFrame({
+      type: "dashboard_push",
+      message_id: "handoff:run:1:1",
+      agent_id: "chief",
+      thread_id: "t1",
+      text: "result",
+    })!;
+    expect(handoffInOpenChat(report, "/chat/chief/t1")).toBe(true);
+    expect(handoffInOpenChat(report, "/octop-bot/bots/chief/t1")).toBe(true);
+    expect(handoffInOpenChat(report, "/chat/chief/t2")).toBe(false);
+    expect(
+      handoffInOpenChat({ ...report, message_id: undefined }, "/chat/chief/t1"),
+    ).toBe(false);
+  });
   it("accepts a dashboard_push frame", () => {
     expect(
       parseDashboardPushFrame({

@@ -18,9 +18,10 @@
 
 ## Test plan
 
-<!-- How did you verify this? Include commands run (e.g. `make all`). -->
+<!-- Describe the affected modules, commands, results and any gaps. -->
 
-- [ ] `make all` passes locally
+- [ ] Local verification matches the scope in AGENTS.md §6
+- [ ] Full backend and dashboard CI results checked before merge
 - [ ] Added/updated tests
 
 ## Checklist

@@ -10,21 +10,20 @@ from typing import Literal
 
 from pydantic import BaseModel, Field
 
-from octop.infra.agents.bot_workspace import chief_key
 from octop.infra.db.pool import DatabasePool
 from octop.infra.db.repos._base import DbRow
-from octop.infra.db.repos.settings import SettingsRepo
-from octop.infra.db.repos.threads import ThreadRepo
 from octop.infra.errors import ErrorCode, OctopError
-from octop.infra.gateway.threads import ThreadRegistry
 from octop.infra.remote_access.adapter import ControlAdapter
 from octop.infra.remote_access.views import RemotePending, RemoteSnapshot
+from octop.infra.run_control import ControlError
 from octop.infra.run_control.commands import APPROVAL
 from octop.infra.run_control.contracts import Snapshot
 from octop.infra.run_control.journal import State
+from octop.infra.workspaces.assignment_copy import AssignmentCopy
 
 from .adaptive import REVIEWS, Assignment, control_outputs, resolve_nodes, review
 from .goals import Goal, PersonalChatGoal
+from .personal_experts import private_chief_thread
 from .personal_routing import TaskOptions
 from .routing import Intent
 
@@ -38,6 +37,8 @@ class LinkedTaskPending(RemotePending):
 class ExecutionStep(BaseModel):
     node: str
     agent: str
+    expert_name: str = Field(default="", exclude_if=lambda name: not name)
+    role: str = Field(default="", exclude_if=lambda role: not role)
     status: str
     runner: str = ""
     model: str = ""
@@ -55,6 +56,7 @@ def execution_steps(goal: Goal, snap: Snapshot, db: DatabasePool) -> list[Execut
     with db.connect() as conn:
         outputs = control_outputs(snap, conn)
     nodes = {n.node_id: n for n in resolve_nodes(goal.plan, snap, outputs) if n.kind == "Agent"}
+    experts = {r.agent_id: r.name for r in goal.plan.experts}
     result = []
     for step in snap.steps:
         node = nodes.get(step.node_id)
@@ -67,11 +69,13 @@ def execution_steps(goal: Goal, snap: Snapshot, db: DatabasePool) -> list[Execut
         info = ExecutionStep(
             node=step.node_id,
             agent=node.agent,
+            expert_name=experts.get(node.agent, ""),
             status=step.status,
             error=step.evidence if step.status == "failed" and step.evidence.isidentifier() else "",
             **(step.execution.model_dump() if step.execution else {}),
         )
         if isinstance(node, Assignment) and node.job:
+            info.role = node.job.role
             info.after = node.job.after
             info.assignment = node.job.task
         if step.node_id in REVIEWS and step.node_id in outputs:
@@ -82,6 +86,8 @@ def execution_steps(goal: Goal, snap: Snapshot, db: DatabasePool) -> list[Execut
 
 
 class LinkedTaskMessage(BaseModel):
+    workspace_name: str = Field(default="", exclude_if=lambda value: not value)
+    workspace_conflicts: list[str] = Field(default_factory=list, exclude_if=lambda value: not value)
     execution_steps: list[ExecutionStep] = Field(
         default_factory=list, exclude_if=lambda items: not items
     )
@@ -159,30 +165,36 @@ class MessageLinks:
         instruction: str,
         command_id: str,
         execution: TaskOptions | None = None,
+        *,
+        require_experts: bool = False,
     ) -> LinkedTaskMessage:
         def bind(db: DatabasePool, goal: Goal) -> None:
-            thread = ThreadRepo(db).get(source_id)
-            chief_id = SettingsRepo(db).get(chief_key(user_id))
-            if (
-                thread is None
-                or thread.user_id != user_id
-                or thread.contributed
-                or thread.channel_type != ThreadRegistry.CHANNEL_DASHBOARD
-                or thread.agent_id != chief_id
-            ):
-                raise OctopError.localized(ErrorCode.FORBIDDEN)
-            self._insert(db, user_id, goal.group_id, "chat_thread", source_id, thread.agent_id)
+            chief_id = private_chief_thread(db, user_id, source_id).agent_id
+            if (require_experts or goal.plan.workspace_grant) and len(goal.plan.experts) < 2:
+                raise ControlError("expert_unavailable")
+            self._insert(db, user_id, goal.group_id, "chat_thread", source_id, chief_id)
 
         goal = PersonalChatGoal(
             execution=execution or TaskOptions(),
+            require_experts=require_experts,
             command_id="chat:" + hashlib.sha256(f"{source_id}\0{command_id}".encode()).hexdigest(),
             intent=Intent(goal=instruction, visibility="private"),
-            criteria="先写结论或交付内容，再简要说明做了什么、哪些未核实。不要声称执行过外部操作。",
+            criteria="只报告有实际依据的变更和未核实的内容。"
+            if execution and execution.workspace_id
+            else "先写结论或交付内容，再简要说明做了什么、哪些未核实。不要声称执行过外部操作。",
         )
         snap = await self.runs.org.create(user_id, goal, bind_personal_chat=bind)
         return await asyncio.to_thread(
             self._read_link, user_id, snap.target_id, "chat_thread", source_id
         )
+
+    def personal_progress(self, owner: int, source_id: str) -> list[LinkedTaskMessage]:
+        chief = private_chief_thread(self.db, owner, source_id).agent_id
+        items = self.list_for_source(owner, "chat_thread", source_id).items
+        private = [
+            m for m in reversed(items) if m.personal_chat and not m.revoked and m.agent_id == chief
+        ]
+        return private
 
     def link(
         self,
@@ -295,7 +307,22 @@ class MessageLinks:
         view = RemoteSnapshot.model_validate(self.runs.view(user_id, snap))
         actions = view.capabilities or []
         now = int(time.time())
+        excerpt = None
+        conflicts = []
+        if not goal.revoked:
+            excerpt = result_excerpt(
+                self.db, view, merged=goal.plan.personal_chat and goal.plan.strategy == "partition"
+            )
+            if goal.plan.workspace_grant and view.status == "completed":
+                copy = AssignmentCopy.for_run(self.db, user_id, goal.plan.workspace_grant, snap)
+                receipt = copy.receipt()
+                conflicts = receipt.conflicts
+                excerpt = "\n\n".join(filter(None, [receipt.report, excerpt]))[:600]
         return LinkedTaskMessage(
+            workspace_conflicts=conflicts,
+            workspace_name=goal.plan.workspace_grant.name
+            if goal.plan.workspace_grant and not goal.revoked
+            else "",
             link_id=link["id"],
             group_id=goal.group_id,
             source_kind=link["source_kind"],
@@ -336,13 +363,7 @@ class MessageLinks:
             ],
             created_at=link["created_at"],
             execution_steps=execution_steps(goal, snap, self.db),
-            external_runners=list(goal.plan.execution.external)
-            if goal.plan.execution and not goal.revoked
-            else [],
-            result_excerpt=None
-            if goal.revoked
-            else result_excerpt(
-                self.db, view, merged=goal.plan.personal_chat and goal.plan.strategy == "partition"
-            ),
+            external_runners=goal.plan.external_runners if not goal.revoked else [],
+            result_excerpt=excerpt,
             strategy=goal.plan.strategy,
         )

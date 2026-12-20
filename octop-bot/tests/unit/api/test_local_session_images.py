@@ -1,5 +1,6 @@
 """Image uploads must reach the external transport, not disappear from the prompt."""
 
+import asyncio
 import base64
 import json
 import sys
@@ -205,6 +206,23 @@ async def test_antigravity_image_blocks(monkeypatch, tmp_path):
     assert blocks[1].type == "image"
     assert blocks[1].data == image.data
     assert blocks[1].mime_type == "image/png"
+
+    await acp.prompt_antigravity(
+        str(tmp_path), "image-session", "", None, None, Mock(), Mock(), images=[image]
+    )
+    conn.resume_session.assert_awaited_once_with(cwd=str(tmp_path), session_id="image-session")
+    conn.new_session.assert_awaited_once()
+    assert conn.prompt.call_args.kwargs["session_id"] == "image-session"
+    label, screenshot = conn.prompt.call_args.kwargs["prompt"]
+    assert label.text == "[image]"
+    assert screenshot.data == image.data
+
+    conn.prompt.return_value = SimpleNamespace(stop_reason="cancelled")
+    with pytest.raises(asyncio.CancelledError):
+        await acp.prompt_antigravity(
+            str(tmp_path), "image-session", "", None, None, Mock(), Mock(), images=[image]
+        )
+    conn.cancel.assert_not_awaited()
 
 
 async def test_acp_history_retains_image_chunks():

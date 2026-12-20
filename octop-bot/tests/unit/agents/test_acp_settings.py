@@ -46,6 +46,22 @@ def test_load_defaults_include_codebuddy(
     assert runners["qwen_code"]["args"] == ["--acp"]
 
 
+def test_only_enabled_builtin_launchers_can_use_the_host_account(acp_store):
+    store, _, owner = acp_store
+    runners = store.load_runners(owner)
+    assert runners["codex"]["args"] == ["-y", "@agentclientprotocol/codex-acp"]
+    assert "codex" not in store.enabled_builtin_runners(owner)
+    runners["codex"]["enabled"] = True
+    runners["antigravity"].update(enabled=True, env={"ACCOUNT": "another"})
+    store.save_runners(owner, runners)
+    assert "codex" in store.enabled_builtin_runners(owner)
+    assert "antigravity" not in store.enabled_builtin_runners(owner)
+    runners["codex"]["args"] = ["-y", "custom-codex-acp"]
+    store.save_runners(owner, runners)
+    assert store.load_runners(owner)["codex"]["args"] == runners["codex"]["args"]
+    assert "codex" not in store.enabled_builtin_runners(owner)
+
+
 def test_save_and_load_round_trip(acp_store: tuple[ACPSettingsStore, AgentRepo, int]) -> None:
     store, _, user_id = acp_store
     saved = store.save_runners(

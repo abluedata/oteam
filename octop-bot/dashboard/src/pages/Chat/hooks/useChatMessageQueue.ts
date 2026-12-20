@@ -7,6 +7,7 @@ export const CHAT_QUEUE_MAX_ITEMS = 10;
 
 export type QueuedChatItem = {
   id: string;
+  botBrowser?: boolean;
   text: string;
   attachments?: ChatAttachment[];
   composerContext?: UserComposerContext;
@@ -16,6 +17,7 @@ export type QueuedChatItem = {
 
 export type EnqueueChatItemInput = {
   text: string;
+  botBrowser?: boolean;
   attachments?: ChatAttachment[];
   composerContext?: UserComposerContext;
   modelRef?: string | null;
@@ -37,16 +39,15 @@ export function threadQueueKey(
   agentId: string | null | undefined,
   threadId: string | null | undefined,
 ): string {
-  return `${agentId ?? ""}:${threadId ?? ""}`;
+  return JSON.stringify([agentId ?? "", threadId ?? ""]);
 }
 
 export function parseThreadQueueKey(key: string): {
   agentId: string;
   threadId: string;
 } {
-  const idx = key.indexOf(":");
-  if (idx < 0) return { agentId: key, threadId: "" };
-  return { agentId: key.slice(0, idx), threadId: key.slice(idx + 1) };
+  const [agentId, threadId] = JSON.parse(key) as [string, string];
+  return { agentId, threadId };
 }
 
 function queueKeysForThread(
@@ -54,9 +55,10 @@ function queueKeysForThread(
   threadId: string,
 ): string[] {
   if (!threadId) return [];
-  const suffix = `:${threadId}`;
   return Object.keys(queues).filter(
-    (k) => k.endsWith(suffix) && (queues[k]?.length ?? 0) > 0,
+    (k) =>
+      parseThreadQueueKey(k).threadId === threadId &&
+      (queues[k]?.length ?? 0) > 0,
   );
 }
 
@@ -125,7 +127,7 @@ export function useChatMessageQueue({
   shouldDeferFlushRef.current = shouldDeferFlush;
   const isThreadStreamingRef = useRef(isThreadStreaming);
   isThreadStreamingRef.current = isThreadStreaming;
-  const flushTimerRef = useRef<number | null>(null);
+  const flushTimers = useRef(new Map<string, number>());
   /** Streaming edge is tracked per queue key so thread switches never mis-flush. */
   const streamStateRef = useRef<{ key: string; streaming: boolean }>({
     key,
@@ -148,6 +150,7 @@ export function useChatMessageQueue({
 
       const item: QueuedChatItem = {
         id: generateId(),
+        botBrowser: input.botBrowser,
         text: trimmed,
         attachments:
           input.attachments && input.attachments.length > 0
@@ -195,10 +198,6 @@ export function useChatMessageQueue({
     [key, writeQueues],
   );
 
-  const clear = useCallback(() => {
-    writeQueues(withoutQueueKey(queuesRef.current, key));
-  }, [key, writeQueues]);
-
   /** Atomically pop head by id for the given queue key. */
   const dequeueHead = useCallback(
     (queueKey: string): QueuedChatItem | null => {
@@ -230,19 +229,25 @@ export function useChatMessageQueue({
     [writeQueues],
   );
 
-  const cancelScheduledFlush = useCallback(() => {
-    if (flushTimerRef.current != null) {
-      window.clearTimeout(flushTimerRef.current);
-      flushTimerRef.current = null;
-    }
+  const cancelScheduledFlush = useCallback((queueKey: string) => {
+    window.clearTimeout(flushTimers.current.get(queueKey));
+    flushTimers.current.delete(queueKey);
+  }, []);
+
+  useEffect(() => {
+    const timers = flushTimers.current;
+    return () => {
+      timers.forEach((timer) => window.clearTimeout(timer));
+      timers.clear();
+    };
   }, []);
 
   const scheduleFlush = useCallback(
     (queueKey: string) => {
-      cancelScheduledFlush();
+      cancelScheduledFlush(queueKey);
       if ((queuesRef.current[queueKey] ?? []).length === 0) return;
-      flushTimerRef.current = window.setTimeout(() => {
-        flushTimerRef.current = null;
+      const timer = window.setTimeout(() => {
+        flushTimers.current.delete(queueKey);
         const { agentId: flushAgentId, threadId: flushThreadId } =
           parseThreadQueueKey(queueKey);
         // Another turn may have started between schedule and fire.
@@ -272,6 +277,7 @@ export function useChatMessageQueue({
           requeueFront(queueKey, head);
         }
       }, 0);
+      flushTimers.current.set(queueKey, timer);
     },
     [cancelScheduledFlush, dequeueHead, requeueFront],
   );
@@ -280,22 +286,11 @@ export function useChatMessageQueue({
     const prev = streamStateRef.current;
     streamStateRef.current = { key, streaming: isStreaming };
 
-    if (prev.key !== key) {
-      // Returning to an idle thread that still has a queue — resume sending.
-      if (!isStreaming) {
-        scheduleFlush(key);
-      } else {
-        cancelScheduledFlush();
-      }
-    } else if (prev.streaming && !isStreaming) {
-      // Same thread: only flush on true → false.
+    if (isStreaming) {
+      cancelScheduledFlush(key);
+    } else if (prev.key !== key || prev.streaming) {
       scheduleFlush(key);
-    } else if (isStreaming) {
-      // Stream resumed before the timer fired — keep the queue intact.
-      cancelScheduledFlush();
     }
-
-    return cancelScheduledFlush;
   }, [key, isStreaming, scheduleFlush, cancelScheduledFlush]);
 
   // Background (and active) threads: flush when chatStore reports streamEnd.
@@ -312,6 +307,5 @@ export function useChatMessageQueue({
     enqueue,
     remove,
     reclaim,
-    clear,
   };
 }

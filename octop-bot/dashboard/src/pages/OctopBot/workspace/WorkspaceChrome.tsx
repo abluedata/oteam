@@ -16,6 +16,7 @@ import type {
   AiTeamTaskSummary,
   AiTeamUser,
 } from "../../../api/modules/octopBot";
+import { isMacPlatform } from "../../../utils/railShortcuts";
 import styles from "../AiTeamWorkspace.module.less";
 import { HumanAvatar } from "../aiTeam/TaskBoardView";
 import { DEFAULT_ROLES, taskStatusMeta } from "../aiTeamUtils";
@@ -241,10 +242,10 @@ export function WorkspaceStageHeader({
               <button
                 type="button"
                 className={styles.stageKbdBtn}
-                title="打开全局搜索 (Ctrl/Cmd + K)"
+                title={`打开全局搜索 (${isMacPlatform() ? "⌘K" : "Ctrl+K"})`}
                 onClick={onOpenSearch}
               >
-                ⌘K
+                {isMacPlatform() ? "⌘K" : "Ctrl+K"}
               </button>
             )}
           </div>

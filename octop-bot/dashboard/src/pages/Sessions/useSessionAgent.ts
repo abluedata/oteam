@@ -1,4 +1,4 @@
-import { useCallback, useState, useEffect, useReducer, useMemo } from "react";
+import { useCallback, useState, useLayoutEffect, useMemo } from "react";
 import type {
   LocalSessionEngineInfo as Engine,
   LocalSessionProvider as Provider,
@@ -20,11 +20,10 @@ export function useSessionAgent(
 ) {
   const { prefs, preferred, visible } = useSessionAgentPreferences(engines);
   const choice = sessionDraftStore.get(bucket);
-  const [, invalidate] = useReducer((state: number) => state + 1, 0);
   const [detected, setDetected] = useState<{ model?: string; effort?: string }>(
     {},
   );
-  useEffect(() => {
+  useLayoutEffect(() => {
     setDetected({});
   }, [bucket]);
   const selected =
@@ -50,7 +49,6 @@ export function useSessionAgent(
     persist(
       applies ? patch : { model: undefined, effort: undefined, ...patch },
     );
-    invalidate();
   };
   return {
     activeProvider: provider,

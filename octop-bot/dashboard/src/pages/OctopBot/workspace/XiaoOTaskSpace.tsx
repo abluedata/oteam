@@ -2,7 +2,7 @@ import { useState } from "react";
 import { useTranslation } from "react-i18next";
 import { useInterval, useRequest } from "ahooks";
 import { Link } from "react-router-dom";
-import { Alert, Button, Empty, Segmented, Spin, Typography } from "antd";
+import { Alert, Button, Empty, Segmented, Spin } from "antd";
 import { ArrowLeft, Bot } from "lucide-react";
 import type { AiTeamOverview } from "../../../api/modules/octopBot";
 import { organizationMessagesApi } from "../../../api/modules/organizationMessages";
@@ -10,6 +10,7 @@ import {
   PublishedTaskDetailDrawer,
   PublishedTaskMessagesBar,
 } from "../../Chat/components/PublishedTaskMessagesBar";
+import taskStyles from "../../Chat/components/TaskMessages.module.less";
 import styles from "../AiTeamWorkspace.module.less";
 
 function bucket(status: string) {
@@ -88,20 +89,13 @@ export function XiaoOTaskSpace({
         )}
       </header>
       <section style={{ overflow: "auto", flex: 1, paddingBlock: 20 }}>
-        <div
-          style={{
-            width: "100%",
-            maxWidth: 820,
-            padding: "0 16px",
-            margin: "0 auto 16px",
-          }}
-        >
-          <Typography.Paragraph type="secondary">
+        <div className={taskStyles.filters}>
+          <p>
             {t(
               "chat.publishTask.spaceHint",
-              "仅自己可见。在小 O 私聊中发送「派活：…」，执行时可在任务卡中补充要求。",
+              "仅你可见。小o会在原私聊逐件汇报。要改文件，请说出已授权的工作区名称。单发「派活」可选执行方式。",
             )}
-          </Typography.Paragraph>
+          </p>
           <Segmented
             value={filter}
             onChange={setFilter}

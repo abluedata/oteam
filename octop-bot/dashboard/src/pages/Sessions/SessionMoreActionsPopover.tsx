@@ -1,10 +1,10 @@
-import { useEffect, useMemo, useState } from "react";
-import { useNavigate } from "react-router-dom";
+import { useMemo, useState } from "react";
+import { useHref, useNavigate } from "react-router-dom";
+import type { TFunction } from "i18next";
 import { useTranslation } from "react-i18next";
 import { Popover } from "antd";
 import { ArrowLeft, Copy, FileText, Link2, MoreHorizontal } from "lucide-react";
 import {
-  localSessionsApi,
   type LocalSessionMessage,
   type LocalSessionSummary,
   type LocalSessionWorkspaceGroup,
@@ -12,10 +12,9 @@ import {
 import { message } from "../../utils/antdMessage";
 import { copyText } from "../../utils/copyText";
 import { stripThinkTags } from "../Chat/utils/messageContent";
-import {
-  getCachedSessionDetail,
-  setCachedSessionDetail,
-} from "./sessionCaches";
+import { useSessionOverviewMessages } from "./useSessionOverviewMessages";
+import { parseSessionFileLink } from "./sessionFileLink";
+import { openSessionWorkspaceLink } from "./sessionWorkspaceLinkNavigation";
 import { formatRelativeAge } from "./SessionProviderBadge";
 import sharedStyles from "./Sessions.module.less";
 import { SessionActionsMenu } from "./SessionActionsMenu";
@@ -38,7 +37,7 @@ interface TurnEntry {
 }
 
 const DOC_PATH_RE =
-  /(?:^|[\s`"'(\[])((?:[\w.-]+\/)*[\w.\u4e00-\u9fa5-]+\.(?:md|mdx|txt|pdf|html|json|ya?ml|csv|png|jpe?g|webp|svg|docx|xlsx))(?=[\s`"')\].,;:!?]|$)/giu;
+  /(?:^|[\s`"'([])((?:[\w.-]+\/)*[\w.\u4e00-\u9fa5-]+\.(?:md|mdx|txt|pdf|html|json|ya?ml|csv|png|jpe?g|webp|svg|docx|xlsx))(?=[\s`"')\].,;:!?]|$)/giu;
 
 function formatCompactCount(n: number): string {
   if (!Number.isFinite(n) || n <= 0) return "0";
@@ -48,12 +47,18 @@ function formatCompactCount(n: number): string {
   return String(Math.round(n));
 }
 
-function buildTurns(messages: LocalSessionMessage[]): TurnEntry[] {
+function buildTurns(
+  messages: LocalSessionMessage[],
+  t: TFunction,
+): TurnEntry[] {
   const turns: TurnEntry[] = [];
   for (let i = 0; i < messages.length; i += 1) {
     const msg = messages[i];
     if (msg.role !== "user") continue;
-    const prompt = msg.content.trim() || "(空消息)";
+    const prompt =
+      msg.content.trim() ||
+      msg.images?.map((image) => image.name).join(", ") ||
+      t("workspaceSessions.emptyMessage");
     let preview = "";
     let metricCount = 0;
     let replyTs = msg.created_at;
@@ -76,7 +81,7 @@ function buildTurns(messages: LocalSessionMessage[]): TurnEntry[] {
       index: turns.length + 1,
       userMessageId: msg.message_id,
       prompt,
-      preview: preview || "（无文本回复）",
+      preview: preview || t("workspaceSessions.noTextReply"),
       createdAt: replyTs,
       metricCount,
     });
@@ -88,7 +93,9 @@ function extractSessionDocs(messages: LocalSessionMessage[]): string[] {
   const seen = new Set<string>();
   const docs: string[] = [];
   for (const msg of messages) {
-    const text = msg.content || "";
+    if (msg.role === "system") continue;
+    const text =
+      msg.role === "assistant" ? stripThinkTags(msg.content) : msg.content;
     DOC_PATH_RE.lastIndex = 0;
     let m: RegExpExecArray | null;
     while ((m = DOC_PATH_RE.exec(text)) !== null) {
@@ -190,47 +197,17 @@ export function SessionMoreActionsPopover({
   const [open, setOpen] = useState(false);
   const [view, setView] = useState<PanelView>("menu");
   const [overviewTab, setOverviewTab] = useState<"turns" | "docs">("turns");
-  const [fetchedMessages, setFetchedMessages] = useState<LocalSessionMessage[]>(
-    [],
-  );
-
   const sessionKey = session?.session_key ?? "";
-
-  useEffect(() => {
-    if (!open || propMessages || !sessionKey || session?.provider === "oteam") {
-      return;
-    }
-    const cached = getCachedSessionDetail(sessionKey);
-    if (cached?.messages) {
-      setFetchedMessages(cached.messages);
-      return;
-    }
-    let cancelled = false;
-    void localSessionsApi
-      .detail(sessionKey)
-      .then((res) => {
-        if (cancelled) return;
-        setCachedSessionDetail(sessionKey, res);
-        setFetchedMessages(res.messages);
-      })
-      .catch(() => {});
-    return () => {
-      cancelled = true;
-    };
-  }, [open, propMessages, session?.provider, sessionKey]);
-
-  const effectiveMessages = useMemo(() => {
-    if (propMessages) return propMessages;
-    if (sessionKey) {
-      const cached = getCachedSessionDetail(sessionKey);
-      if (cached?.messages?.length) return cached.messages;
-    }
-    return fetchedMessages;
-  }, [fetchedMessages, propMessages, sessionKey]);
+  const shareHref = useHref(`/sessions/s/${encodeURIComponent(sessionKey)}`);
+  const {
+    messages: effectiveMessages,
+    loading,
+    failed,
+  } = useSessionOverviewMessages(open, session, propMessages);
 
   const turns = useMemo(
-    () => buildTurns(effectiveMessages),
-    [effectiveMessages],
+    () => buildTurns(effectiveMessages, t),
+    [effectiveMessages, t],
   );
   const reversedTurns = useMemo(() => [...turns].reverse(), [turns]);
   const docs = useMemo(
@@ -252,65 +229,81 @@ export function SessionMoreActionsPopover({
     }
   };
 
-  const buildMarkdownExport = (): string => {
-    const title = session?.title || "会话导出";
-    const lines: string[] = [
-      `# ${title}`,
-      "",
-      ...(sessionKey ? [`- Session ID: \`${sessionKey}\``] : []),
-      ...(session?.cwd ? [`- 工作目录: \`${session.cwd}\``] : []),
-      "",
-    ];
-    for (const msg of effectiveMessages) {
-      const heading = msg.role === "user" ? "## 用户" : "## 助手";
-      const body =
-        msg.role === "user" ? msg.content : stripThinkTags(msg.content);
-      if (!body.trim()) continue;
-      lines.push(heading, "", body.trim(), "");
+  const copyWithFeedback = async (text: string, success: string) => {
+    if (await copyText(text)) {
+      message.success(success);
+      return true;
     }
-    return lines.join("\n");
+    message.error(t("common.copyFailed"));
+    return false;
   };
 
   const handleShareAndExport = async () => {
-    const md = buildMarkdownExport();
-    await copyText(md);
+    const title = session?.title || t("workspaceSessions.untitledSession");
+    const lines = [
+      `# ${title}`,
+      "",
+      ...(sessionKey ? [`- Session ID: \`${sessionKey}\``] : []),
+      ...(session?.cwd
+        ? [`- ${t("workspaceSessions.workingDirectory")}: \`${session.cwd}\``]
+        : []),
+      "",
+    ];
+    const headerLength = lines.length;
+    for (const msg of effectiveMessages) {
+      if (msg.role === "system") continue;
+      const user = msg.role === "user";
+      const body = [
+        user ? msg.content : stripThinkTags(msg.content),
+        ...(msg.images ?? []).map((image) => image.name),
+      ]
+        .filter(Boolean)
+        .join("\n")
+        .trim();
+      if (!body) continue;
+      const heading = t(
+        user
+          ? "workspaceSessions.exportUser"
+          : "workspaceSessions.exportAssistant",
+      );
+      lines.push(`## ${heading}`, "", body, "");
+    }
+    if (lines.length === headerLength) {
+      message.info(t("workspaceSessions.noTurnsYet"));
+      return;
+    }
+    const md = lines.join("\n");
+    const copied = await copyText(md);
+    const a = document.createElement("a");
     try {
       const blob = new Blob([md], { type: "text/markdown;charset=utf-8" });
-      const url = URL.createObjectURL(blob);
-      const a = document.createElement("a");
-      const safeName = (session?.title || "session")
-        .replace(/[\\/:*?"<>|]+/g, "-")
-        .slice(0, 48);
-      a.href = url;
-      a.download = `${safeName || "session"}.md`;
+      a.href = URL.createObjectURL(blob);
+      a.download = `${title.replace(/[\\/:*?"<>|]+/g, "-").slice(0, 48)}.md`;
       document.body.appendChild(a);
       a.click();
-      a.remove();
-      URL.revokeObjectURL(url);
+      if (copied) message.success(t("workspaceSessions.exportedMarkdown"));
+      else message.warning(t("workspaceSessions.exportedOnly"));
+      setOpen(false);
     } catch {
-      // Fallback in non-browser/jsdom test envs: clipboard copy already succeeded.
+      if (copied) message.warning(t("workspaceSessions.copiedOnly"));
+      else message.error(t("workspaceSessions.exportFailed"));
+    } finally {
+      a.remove();
+      if (a.href) URL.revokeObjectURL(a.href);
     }
-    message.success(
-      t(
-        "workspaceSessions.exportedMarkdown",
-        "已导出会话 Markdown 并复制到剪贴板",
-      ),
-    );
-    setOpen(false);
   };
 
   const handleShareToChat = async () => {
-    const shareUrl = sessionKey
-      ? `${window.location.origin}/sessions/s/${encodeURIComponent(sessionKey)}`
-      : window.location.href;
-    const summary = `【会话分享】${
-      session?.title || "未命名会话"
-    }\n${shareUrl}`;
-    await copyText(summary);
+    const title = session?.title || t("workspaceSessions.untitledSession");
+    const shareUrl = new URL(shareHref, window.location.href).href;
+    if (
+      !(await copyWithFeedback(
+        `${t("workspaceSessions.shareSummary", { title })}\n${shareUrl}`,
+        t("workspaceSessions.sharedToChatCopied"),
+      ))
+    )
+      return;
     setOpen(false);
-    message.success(
-      t("workspaceSessions.sharedToChatCopied", "已复制会话摘要，正在前往聊天"),
-    );
     navigate("/chat");
   };
 
@@ -387,7 +380,11 @@ export function SessionMoreActionsPopover({
       </div>
 
       <div className={styles.overviewList}>
-        {overviewTab === "turns" ? (
+        {loading || failed ? (
+          <div className={styles.overviewEmpty}>
+            {t(loading ? "common.loading" : "workspaceSessions.loadFailed")}
+          </div>
+        ) : overviewTab === "turns" ? (
           reversedTurns.length === 0 ? (
             <div className={styles.overviewEmpty}>
               {t("workspaceSessions.noTurnsYet", "当前会话暂无对话轮次")}
@@ -417,8 +414,8 @@ export function SessionMoreActionsPopover({
                       )}
                       onClick={(e) => {
                         e.stopPropagation();
-                        void copyText(`${turn.prompt}\n\n${turn.preview}`);
-                        message.success(
+                        void copyWithFeedback(
+                          `${turn.prompt}\n\n${turn.preview}`,
                           t("workspaceSessions.turnCopied", "已复制该轮摘要"),
                         );
                       }}
@@ -445,7 +442,13 @@ export function SessionMoreActionsPopover({
               className={styles.docRow}
               onClick={() => {
                 setOpen(false);
-                onToggleDrawer?.("files");
+                const file = parseSessionFileLink(
+                  docPath,
+                  session?.workspace_path,
+                );
+                if (!file || !openSessionWorkspaceLink(sessionKey, file)) {
+                  onToggleDrawer?.("files");
+                }
               }}
             >
               <FileText size={13} style={{ flexShrink: 0, opacity: 0.7 }} />
@@ -460,7 +463,7 @@ export function SessionMoreActionsPopover({
       <div className={styles.overviewFooterRow}>
         <span>{t("workspaceSessions.usageShort", "用量")}</span>
         <span className={styles.usageValue}>
-          {tokensText} tokens ≈ {creditsText} 额度
+          {tokensText} tokens ≈ {creditsText} {t("workspaceSessions.credits")}
         </span>
       </div>
 
@@ -478,8 +481,8 @@ export function SessionMoreActionsPopover({
                 "复制 Session ID",
               )}
               onClick={() => {
-                void copyText(sessionKey);
-                message.success(
+                void copyWithFeedback(
+                  sessionKey,
                   t("workspaceSessions.sessionIdCopied", "已复制 Session ID"),
                 );
               }}
@@ -530,7 +533,7 @@ export function SessionMoreActionsPopover({
               handleLocateInRail,
             }}
             messageCount={effectiveMessages.length}
-            turnCount={turns.length}
+            turnCount={loading ? "…" : failed ? "—" : turns.length}
           />
         )
       }

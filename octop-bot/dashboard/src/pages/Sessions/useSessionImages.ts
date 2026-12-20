@@ -1,8 +1,8 @@
-import { useEffect, useRef, useState } from "react";
+import { useReducer, useRef } from "react";
 import { useTranslation } from "react-i18next";
 import type { LocalSessionImage } from "../../api/modules/localSessions";
 import { message } from "../../utils/antdMessage";
-import { sessionDraftStore } from "./NewSessionHero";
+import { sessionDraftStore, type SessionDraftSnapshot } from "./NewSessionHero";
 
 const MAX_IMAGES = 4;
 const MAX_BYTES = 5 * 1024 * 1024;
@@ -22,26 +22,16 @@ function readImage(file: File): Promise<LocalSessionImage> {
   });
 }
 
-export function useSessionImages(bucket: string) {
+export function useSessionImages(
+  bucket: string,
+  persist: (patch: Partial<SessionDraftSnapshot>) => void,
+) {
   const { t } = useTranslation();
-  const [images, setImages] = useState<LocalSessionImage[]>(
-    () => sessionDraftStore.get(bucket)?.images ?? [],
-  );
-  const [reading, setReading] = useState(false);
-  const current = useRef(bucket);
-  current.current = bucket;
-  const busy = useRef(false);
-  useEffect(() => {
-    setImages(sessionDraftStore.get(bucket)?.images ?? []);
-  }, [bucket]);
-
-  const replace = (next: LocalSessionImage[]) => {
-    const previous = sessionDraftStore.get(bucket) ?? { draft: "" };
-    sessionDraftStore.set(bucket, { ...previous, images: next });
-    if (current.current === bucket) setImages(next);
-  };
+  const images = sessionDraftStore.get(bucket)?.images ?? [];
+  const busy = useRef(new Set<string>());
+  const [, refreshReading] = useReducer((n: number) => n + 1, 0);
   const addFiles = async (files: File[]) => {
-    if (busy.current || !files.length) return;
+    if (busy.current.has(bucket) || !files.length) return;
     const previous = sessionDraftStore.get(bucket)?.images ?? [];
     if (
       previous.length + files.length > MAX_IMAGES ||
@@ -58,22 +48,25 @@ export function useSessionImages(bucket: string) {
       );
       return;
     }
-    busy.current = true;
-    setReading(true);
+    busy.current.add(bucket);
+    refreshReading();
     try {
-      replace([...previous, ...(await Promise.all(files.map(readImage)))]);
+      persist({
+        images: [...previous, ...(await Promise.all(files.map(readImage)))],
+      });
     } catch {
       message.error(t("upload.failed", "上传失败"));
     } finally {
-      busy.current = false;
-      setReading(false);
+      busy.current.delete(bucket);
+      refreshReading();
     }
   };
   return {
     images,
-    reading,
+    reading: busy.current.has(bucket),
     addFiles,
-    clear: () => replace([]),
-    remove: (index: number) => replace(images.filter((_, i) => i !== index)),
+    clear: () => persist({ images: [] }),
+    remove: (index: number) =>
+      persist({ images: images.filter((_, i) => i !== index) }),
   };
 }

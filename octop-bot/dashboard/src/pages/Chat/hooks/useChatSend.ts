@@ -1,4 +1,5 @@
-import { useCallback, useEffect } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef } from "react";
+import { useLocation } from "react-router-dom";
 import type { TFunction } from "i18next";
 import { useChatNavigate } from "../ChatRouteContext";
 import type { ChatAttachment, UserComposerContext } from "./useChat";
@@ -8,19 +9,18 @@ import {
   type Session,
 } from "./useSessions";
 import type { HitlSessionPolicy } from "../utils/hitlSessionPolicy";
-import * as chatStore from "./chatStore";
-import { EMPTY_CHAT_SESSION_KEY, PENDING_THREAD_ID } from "../constants";
 import { localDirectoryMissing, pinLocalExecution } from "../localExecution";
 import { message } from "@/utils/antdMessage";
+import { isBotBrowserTurn } from "../../../utils/browserProfile";
 
 import {
   buildComposerContext,
-  buildUserMessage,
   resolveTurnModelRef,
 } from "../utils/chatMessages";
 import { parseSkillSlugsInText } from "../utils/skillSlash";
 
 interface UseChatSendParams {
+  acceptPending?: boolean;
   resolvedAgentId: string | null | undefined;
   activeThreadId: string | null;
   selectedModel: string | null;
@@ -50,6 +50,7 @@ interface UseChatSendParams {
     conversationMode?: "ask" | "plan" | "craft" | null,
     hitlPolicy?: HitlSessionPolicy | null,
     sessionMode?: string | null,
+    botBrowser?: boolean,
   ) => void;
   createSession: () => { session: Session; resolvedId: Promise<string> };
   /** Called when auto-recording starts successfully from a pending message. */
@@ -69,11 +70,13 @@ export type ChatSendOverrides = {
   threadId?: string | null;
   /** Send as this agent instead of the active one (queued flush). */
   agentId?: string | null;
+  botBrowser?: boolean;
   conversationMode?: "ask" | "plan" | "craft";
   hitlPolicy?: HitlSessionPolicy;
 };
 
 export function useChatSend({
+  acceptPending = true,
   resolvedAgentId,
   activeThreadId,
   selectedModel,
@@ -93,6 +96,14 @@ export function useChatSend({
   t,
 }: UseChatSendParams) {
   const navigate = useChatNavigate();
+  const location = useLocation();
+  const currentPage = useRef(0);
+  useLayoutEffect(
+    () => () => {
+      currentPage.current += 1;
+    },
+    [location.key, activeThreadId, resolvedAgentId, acceptPending],
+  );
 
   /** @returns false when the send was rejected before starting a turn. */
   const handleSend = useCallback(
@@ -100,7 +111,7 @@ export function useChatSend({
       text: string,
       attachments?: ChatAttachment[],
       overrides?: ChatSendOverrides,
-    ): boolean => {
+    ): boolean | Promise<boolean> => {
       const agent = overrides?.agentId ?? resolvedAgentId;
       if (!agent) {
         message.warning(t("chat.pickAgent", "请先选择一个 Agent"));
@@ -149,7 +160,7 @@ export function useChatSend({
         ? overrides.modelRef
         : resolveTurnModelRef(modelSelection, defaultModel);
 
-      const runSend = (tid: string) => {
+      const runSend = (tid: string, botBrowser = overrides?.botBrowser) => {
         sendMessage(
           trimmed,
           "",
@@ -166,6 +177,7 @@ export function useChatSend({
           mode,
           policy,
           sessionMode,
+          botBrowser,
         );
       };
 
@@ -185,52 +197,21 @@ export function useChatSend({
         return true;
       }
 
-      const userMsg = buildUserMessage(trimmed, attachments, composerContext);
-      chatStore.appendUserMessage(EMPTY_CHAT_SESSION_KEY, userMsg);
-
-      const { resolvedId } = createSession();
-      const snap = chatStore.getSnapshot(EMPTY_CHAT_SESSION_KEY);
-      // Break any leftover ``__pending__`` → previous thr_* alias so this new
-      // chat cannot mutate / stream into an older thread's bucket.
-      chatStore.detachSessionKey(PENDING_THREAD_ID);
-      chatStore.setMessages(PENDING_THREAD_ID, snap.messages);
-      chatStore.clearMessages(EMPTY_CHAT_SESSION_KEY);
-      navigate(`/chat/${agent}/${PENDING_THREAD_ID}`);
-
-      void resolvedId.then((tid) => {
+      const origin = currentPage.current;
+      const botBrowser = isBotBrowserTurn(agent, null);
+      return createSession().resolvedId.then((tid) => {
         if (!tid) {
-          chatStore.clearMessages(PENDING_THREAD_ID);
-          navigate(`/chat/${agent}`, { replace: true });
           message.error(t("chat.createSessionFailed", "创建会话失败，请重试"));
-          return;
+          return false;
         }
-        chatStore.renameSessionKey(PENDING_THREAD_ID, tid);
         pinLocalExecution(agent, tid);
-        // Title is filled by the server from an AI summary of this first
-        // message. Do not lock the raw question in as the thread name.
         if (policy) syncSessionHitlPolicy(tid, policy);
-        chatStore.sendTurn(
-          tid,
-          trimmed,
-          agent,
-          "",
-          attachments,
-          undefined,
-          modelOverride,
-          tid,
-          connectors,
-          knowledgeBaseIds,
-          targetAgents,
-          composerContext?.reasoningMode ?? reasoningMode,
-          composerContext?.reasoningEffort ?? reasoningEffort,
-          mode,
-          policy,
-          userMsg.id,
-          sessionMode,
-        );
-        navigate(`/chat/${agent}/${tid}`, { replace: true });
+        runSend(tid, botBrowser);
+        if (currentPage.current === origin) {
+          navigate(`/chat/${agent}/${tid}`, { replace: true });
+        }
+        return true;
       });
-      return true;
     },
     [
       activeThreadId,
@@ -254,10 +235,10 @@ export function useChatSend({
   );
 
   useEffect(() => {
+    if (!acceptPending || !resolvedAgentId) return;
     const consumePending = () => {
       const raw = localStorage.getItem("octop.pendingChatMessage");
       if (!raw) return;
-      localStorage.removeItem("octop.pendingChatMessage");
 
       let textToSend = raw;
       let autoRecord = false;
@@ -266,6 +247,7 @@ export function useChatSend({
       try {
         const parsed = JSON.parse(raw);
         if (typeof parsed === "object" && parsed.text) {
+          if (parsed.agentId && parsed.agentId !== resolvedAgentId) return;
           textToSend = parsed.text;
           autoRecord = Boolean(parsed.autoRecord);
         }
@@ -273,6 +255,7 @@ export function useChatSend({
         // Not JSON — treat as plain text (legacy format)
       }
 
+      localStorage.removeItem("octop.pendingChatMessage");
       setTimeout(() => handleSend(textToSend), 500);
 
       // If autoRecord flag is set, start browser recording after sending the message
@@ -318,7 +301,14 @@ export function useChatSend({
     window.addEventListener("octop:pending-chat-message", handler);
     return () =>
       window.removeEventListener("octop:pending-chat-message", handler);
-  }, [handleSend, activeThreadId, onAutoRecordingStarted, t]);
+  }, [
+    acceptPending,
+    resolvedAgentId,
+    handleSend,
+    activeThreadId,
+    onAutoRecordingStarted,
+    t,
+  ]);
 
   return { handleSend };
 }

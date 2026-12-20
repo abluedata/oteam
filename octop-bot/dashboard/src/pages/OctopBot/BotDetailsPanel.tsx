@@ -28,6 +28,7 @@ import { useCurrentUser } from "../../hooks/useCurrentUser";
 import { userCan } from "../../utils/permissions";
 import { apiErrorMessage } from "../../utils/apiError";
 import { BOT_SETTINGS } from "../../utils/botClientRoute";
+import { chatExternalEngine } from "../Chat/utils/chatExternalEngine";
 import {
   buildModelSelectOptions,
   defaultModelFromForm,
@@ -79,12 +80,7 @@ export default function BotDetailsPanel({
   const [failedSelection, setFailedSelection] = useState<string | null>(null);
   const [saved, setSaved] = useState(false);
   const [retry, setRetry] = useState(0);
-  const activeExternalEngine =
-    !agent?.bridge &&
-    executionEngine?.engine?.kind === "external_agent" &&
-    executionEngine.ready
-      ? executionEngine
-      : null;
+  const activeExternalEngine = chatExternalEngine(agent, executionEngine, t);
   const canConfigure =
     userCan(user, "providers") || userCan(user, "ollama_models");
   useEffect(() => {
@@ -236,6 +232,14 @@ export default function BotDetailsPanel({
             <button
               type="button"
               className={styles.row}
+              disabled={activeExternalEngine.bound}
+              title={
+                activeExternalEngine.bound
+                  ? t("chat.boundRunnerHint", {
+                      name: activeExternalEngine.label,
+                    })
+                  : undefined
+              }
               onClick={() =>
                 navigate(BOT_SETTINGS, {
                   state: { from: location.pathname, source: "local" },
@@ -246,7 +250,7 @@ export default function BotDetailsPanel({
                 {t("models.externalAgents.title", "外部智能体")} ·{" "}
                 {activeExternalEngine.label}
               </span>
-              <ChevronRight size={14} />
+              {!activeExternalEngine.bound && <ChevronRight size={14} />}
             </button>
           ) : models?.length === 0 && canConfigure && !modelValue ? (
             <button type="button" className={styles.row} onClick={goToSettings}>

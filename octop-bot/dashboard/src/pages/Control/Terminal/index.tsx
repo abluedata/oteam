@@ -81,13 +81,7 @@ function ConnBadge({ state }: { state: TerminalConnState }) {
   );
 }
 
-/**
- * TerminalTab renders a single terminal session.
- *
- * Key design: the `onOutput` callback is stored in a ref so it is always
- * up-to-date even after TerminalView mounts its xterm instance. This avoids
- * a race condition where connect() is called before xterm is ready.
- */
+/** TerminalTab renders a single terminal session with stable ref callbacks. */
 const TerminalTab = memo(function TerminalTab({
   sessionId,
   isActive,
@@ -122,16 +116,12 @@ const TerminalTab = memo(function TerminalTab({
   onOutputCapture?: (sessionId: string, data: string) => void;
 }) {
   const { t } = useTranslation();
-  // termRef is set by TerminalView once xterm is initialised
   const termRef = useRef<TerminalViewHandle | null>(null);
-
-  // Keep a stable ref to the latest termRef so closures always see current value
   const termRefStable = useRef(termRef);
   termRefStable.current = termRef;
-
-  // Track whether the WS has been connected already
   const connectedRef = useRef(false);
   const callbacksRef = useRef<TerminalCallbacks | null>(null);
+  const [serverError, setServerError] = useState("");
 
   const handleData = useCallback(
     (data: string) => {
@@ -159,16 +149,17 @@ const TerminalTab = memo(function TerminalTab({
         termRefStable.current.current?.write(data);
       },
       onHistory: (data) => {
-        // Authoritative scrollback replay: reset then rewrite so a fresh xterm
-        // (after refresh) and a reconnect (filling the drop gap) both converge.
         const term = termRefStable.current.current;
         term?.reset();
         term?.write(data);
       },
       onStateChange: (state) => {
+        if (state === "connected") setServerError("");
         onConnStateChange(sessionId, state);
       },
+      onServerError: (msg) => setServerError(msg),
       onExit: (code) => {
+        if (code === -1) return;
         termRefStable.current.current?.write(
           `\r\n\x1b[90m[${t("terminal.processExited")} (${code})]\x1b[0m\r\n`,
         );
@@ -186,10 +177,7 @@ const TerminalTab = memo(function TerminalTab({
     };
   }, [unbind, sessionId]);
 
-  // Auto-focus and re-fit when this tab becomes active or when the page
-  // becomes visible after being hidden (display:none → display:flex).
-  // Re-fitting corrects the stale row count xterm reports after the outer
-  // container transitions from display:none — manifests as one missing row.
+  // Re-fit and focus when this tab becomes active or visible.
   useEffect(() => {
     if (isActive && isPageVisible) {
       const t = setTimeout(() => {
@@ -201,6 +189,7 @@ const TerminalTab = memo(function TerminalTab({
   }, [isActive, isPageVisible]);
 
   const needsReconnect = connState === "disconnected" || connState === "error";
+  const unsupportedWin = /not supported on Windows/i.test(serverError);
 
   return (
     <div
@@ -217,18 +206,28 @@ const TerminalTab = memo(function TerminalTab({
       {needsReconnect && (
         <div className={styles.reconnectOverlay}>
           <div className={styles.reconnectCard}>
-            <RefreshCw size={22} />
+            <SquareTerminal size={22} />
             <span className={styles.reconnectTitle}>
-              {t("terminal.connectionLost")}
+              {unsupportedWin
+                ? t(
+                    "terminal.unsupportedWindows",
+                    "当前 Windows 系统暂不支持网页交互终端，请直接在「会话」或「消息」对话中执行命令。",
+                  )
+                : serverError || t("terminal.connectionLost")}
             </span>
-            <Button
-              size="small"
-              type="primary"
-              icon={<RefreshCw size={14} />}
-              onClick={() => onReconnect(sessionId)}
-            >
-              {t("terminal.reconnect")}
-            </Button>
+            {!unsupportedWin && (
+              <Button
+                size="small"
+                type="primary"
+                icon={<RefreshCw size={14} />}
+                onClick={() => {
+                  setServerError("");
+                  onReconnect(sessionId);
+                }}
+              >
+                {t("terminal.reconnect")}
+              </Button>
+            )}
           </div>
         </div>
       )}

@@ -1,5 +1,6 @@
+import { useState } from "react";
 import { useTranslation } from "react-i18next";
-import { Button, Empty, Space } from "antd";
+import { Button, Empty, Space, Spin } from "antd";
 import { FolderOpen, Plus } from "lucide-react";
 import type {
   LocalSessionEngineInfo,
@@ -14,7 +15,6 @@ import styles from "./Sessions.module.less";
 
 interface Props {
   pane: SessionPane;
-  isPrimary: boolean;
   isLastPane: boolean;
   isActive: boolean;
   splitMode: boolean;
@@ -46,6 +46,7 @@ interface Props {
   onToggleTerminalMode?: () => void;
   onNewSession: () => void;
   onClosePane: (paneId: string) => void;
+  onUpdatePaneWorkspace?: (paneId: string, workspaceId: string) => void;
   onSelectOteamThread: (paneId: string, agentId: string, tid: string) => void;
   onSessionOpened: (
     paneId: string,
@@ -56,12 +57,11 @@ interface Props {
 
 export function SessionPaneContent({
   pane,
-  isPrimary,
   isLastPane,
   isActive,
   splitMode,
   visiblePaneCount,
-  resolved,
+  resolved: listed,
   allSessions,
   workspaces,
   engines,
@@ -88,31 +88,45 @@ export function SessionPaneContent({
   onToggleTerminalMode,
   onNewSession,
   onClosePane,
+  onUpdatePaneWorkspace,
   onSelectOteamThread,
   onSessionOpened,
   onSessionUpdated,
 }: Props) {
   const { t } = useTranslation();
+  // A direct link already identifies the transcript. The workspace scan can
+  // finish later, without blocking the single-session request or repeating it.
+  const openingKey =
+    !hasOverview &&
+    isActive &&
+    routeSessionKey &&
+    routeSessionKey === pane.sessionKey &&
+    /^(codex|claude_code|antigravity):.+/.test(routeSessionKey)
+      ? routeSessionKey
+      : null;
+  const [opening, setOpening] = useState<LocalSessionSummary | null>(null);
+  const resolved =
+    listed ?? (opening?.session_key === openingKey ? opening : null);
 
   const missingRoute = Boolean(
     pane.mode === "session" &&
-      isPrimary &&
       !loading &&
       hasOverview &&
-      routeSessionKey &&
+      pane.sessionKey &&
+      !(isActive && routeAgentId && !routeSessionKey) &&
       !resolved,
   );
 
   const oteamAgentId =
     pane.mode === "session" && resolved?.provider === "oteam"
       ? resolved.agent_id
-      : pane.mode === "session" && isPrimary && routeAgentId && !routeSessionKey
+      : pane.mode === "session" && isActive && routeAgentId && !routeSessionKey
       ? routeAgentId
       : null;
   const oteamThreadId =
     pane.mode === "session" && resolved?.provider === "oteam"
       ? resolved.thread_id ?? undefined
-      : pane.mode === "session" && isPrimary && routeAgentId && !routeSessionKey
+      : pane.mode === "session" && isActive && routeAgentId && !routeSessionKey
       ? routeThreadId
       : undefined;
 
@@ -140,11 +154,14 @@ export function SessionPaneContent({
         onOpenWorkspace={onOpenWorkspace}
         onToggleDrawer={(tab) => onToggleDrawer(pane.id, tab)}
         onMaximizePane={() => onMaximizePane(pane.id)}
-        onSplitNew={() => onSplitNew(null)}
+        onSplitNew={() =>
+          onSplitNew(pane.newWorkspaceId || activeWorkspaceId || null)
+        }
         onSplitDown={onSplitDown ? () => onSplitDown(null) : undefined}
         onNewTab={onNewTab}
         onToggleTerminalMode={onToggleTerminalMode}
         onClosePane={() => onClosePane(pane.id)}
+        onWorkspaceChange={(wsId) => onUpdatePaneWorkspace?.(pane.id, wsId)}
         onSessionOpened={(created) => onSessionOpened(pane.id, created)}
         onSessionUpdated={onSessionUpdated}
       />
@@ -192,13 +209,14 @@ export function SessionPaneContent({
     );
   }
 
-  if (resolved) {
+  if (resolved || openingKey) {
     return (
       <ExternalSessionConversation
-        key={pane.id}
+        key={`session:${pane.id}`}
         paneId={pane.id}
         mode="session"
         session={resolved}
+        openingKey={openingKey}
         workspaces={workspaces}
         engines={engines}
         onRefreshAgents={onReload}
@@ -210,25 +228,34 @@ export function SessionPaneContent({
         canSplit={canSplit}
         terminalMode={terminalMode}
         changedCount={
-          resolved.workspace_id === activeWorkspaceId ? changedCount : 0
+          resolved?.workspace_id === activeWorkspaceId ? changedCount : 0
         }
         drawerOpen={drawerOpen}
         onBack={onBack}
         onOpenWorkspace={onOpenWorkspace}
         onToggleDrawer={(tab) => onToggleDrawer(pane.id, tab)}
         onMaximizePane={() => onMaximizePane(pane.id)}
-        onSplitNew={() => onSplitNew(resolved.workspace_id)}
+        onSplitNew={() => onSplitNew(resolved?.workspace_id ?? null)}
         onSplitDown={
-          onSplitDown ? () => onSplitDown(resolved.workspace_id) : undefined
+          onSplitDown
+            ? () => onSplitDown(resolved?.workspace_id ?? null)
+            : undefined
         }
         onNewTab={onNewTab}
         onToggleTerminalMode={onToggleTerminalMode}
         onClosePane={() => onClosePane(pane.id)}
         onSessionOpened={(created) => onSessionOpened(pane.id, created)}
-        onSessionUpdated={onSessionUpdated}
+        onSessionUpdated={openingKey ? setOpening : onSessionUpdated}
       />
     );
   }
+
+  if (loading)
+    return (
+      <div className={styles.paneFallback}>
+        <Spin />
+      </div>
+    );
 
   return (
     <div key={pane.id} className={styles.paneFallback}>

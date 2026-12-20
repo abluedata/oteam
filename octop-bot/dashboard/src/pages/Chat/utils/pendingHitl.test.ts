@@ -125,6 +125,34 @@ describe("pendingHitl", () => {
     expect(pending?.actions[0]?.name).toBe("execute");
   });
 
+  it("keeps a chief deletion pending even when the session allows all tools", () => {
+    const messages = [
+      msg({
+        id: "confirm",
+        role: "assistant",
+        hitlData: {
+          action_requests: [
+            {
+              name: "octop_bot_delete",
+              args: { kind: "group", resource_id: "g" },
+            },
+          ],
+          status: "pending",
+        },
+      }),
+    ];
+    expect(findPendingApproval(messages)?.messageId).toBe("confirm");
+    expect(
+      findAutoResumableApproval({ mode: "allow_all" }, messages),
+    ).toBeNull();
+    expect(
+      findAutoResumableApproval(
+        { mode: "allow_tools", tools: ["octop_bot_delete"] },
+        messages,
+      ),
+    ).toBeNull();
+  });
+
   it("auto-resumes tool approvals under allow-all but not questions", () => {
     const messages = [
       msg({

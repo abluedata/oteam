@@ -11,6 +11,8 @@ export interface StandaloneWorkspaceItem {
   changed_count: number;
   exists: boolean;
   can_remove: boolean;
+  can_delegate?: boolean;
+  delegated?: boolean;
 }
 
 export interface StandaloneWorkspaceCapabilities {
@@ -89,6 +91,12 @@ export function workspaceFileEndpoint(
 
 export const workspacesApi = {
   list: () => request<StandaloneWorkspaceListResponse>("/workspaces"),
+
+  setDelegation: (id: string, enabled: boolean) =>
+    request<{ enabled: boolean }>(
+      `/workspaces/${encodeURIComponent(id)}/delegation`,
+      { method: "PUT", body: JSON.stringify({ enabled }) },
+    ),
 
   create: (payload: { location: string; name?: string }) =>
     request<StandaloneWorkspaceItem>("/workspaces", {

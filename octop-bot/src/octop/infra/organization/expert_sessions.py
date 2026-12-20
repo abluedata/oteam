@@ -1,0 +1,300 @@
+"""Run private assignments as separate, owner-bound dashboard conversations."""
+
+from __future__ import annotations
+
+import asyncio
+from collections.abc import Callable
+from typing import TYPE_CHECKING, Any
+
+from octop_gateway.models import ChannelSubject, InboundMessage, TextContent
+
+from octop.i18n import tr
+from octop.infra.db.pool import DatabasePool
+from octop.infra.db.repos.threads import clip_thread_title
+from octop.infra.db.repos.users import UserRepo
+from octop.infra.gateway.threads import ThreadRegistry
+from octop.infra.run_control import ControlError, Snapshot
+from octop.infra.run_control.contracts import ExecutionBinding
+from octop.infra.utils.locale import resolve_user_locale
+from octop.infra.utils.ulid import new_ulid
+from octop.infra.workspaces.assignment_copy import FILE_TOOLS, bind_assignment
+
+from .goals import Goal, Goals
+from .personal_acp import run_external
+from .personal_experts import ExpertRef, assigned_expert, private_chief_thread
+
+if TYPE_CHECKING:
+    from octop.infra.agents.manager import AgentManager
+    from octop.infra.gateway.gateway import Gateway
+
+    from .execution import Cancellation
+
+
+class ExpertSessions:
+    def __init__(self, gateway: Gateway, registry: AgentManager):
+        self.gateway = gateway
+        self.registry = registry
+
+    async def report(
+        self, db: DatabasePool, goal: Goal, snap: Snapshot, result: str | None
+    ) -> None:
+        owner = goal.owner_id
+
+        def destination() -> tuple[str, str, str]:
+            # A later link or the user's currently selected chat is never a reply address.
+            with db.connect() as conn:
+                link = conn.execute(
+                    """SELECT source_id, agent_id, source_kind, created_by
+                       FROM organization_message_links WHERE group_id=? ORDER BY id LIMIT 1""",
+                    (goal.group_id,),
+                ).fetchone()
+            if not link or link["source_kind"] != "chat_thread" or link["created_by"] != owner:
+                raise ControlError("forbidden")
+            text = result or self._failure_report(db, goal, snap)
+            return link["agent_id"], link["source_id"], text
+
+        chief, tid, text = await asyncio.to_thread(destination)
+
+        def authorize() -> None:
+            if private_chief_thread(db, owner, tid).agent_id != chief or not Goals(db).allows(
+                owner, goal.group_id, "execute"
+            ):
+                raise ControlError("forbidden")
+
+        key = f"handoff:{snap.run_id}:{snap.generation}:{snap.requirements_version}"
+        await self.registry.append_background_message(chief, tid, key, text, authorize)
+        thread = await asyncio.to_thread(private_chief_thread, db, owner, tid)
+        await self.gateway.notify_dashboard_push(thread, chief, text, message_id=key)
+
+    @staticmethod
+    def _failure_report(db: DatabasePool, goal: Goal, snap: Snapshot) -> str:
+        locale = resolve_user_locale(user_repo=UserRepo(db), user_id=goal.owner_id)
+        parts = [tr("octop_bot.handoff_failed", locale)]
+        names = {ref.agent_id: ref.name for ref in goal.plan.experts}
+        steps = {
+            step.step_id: step
+            for step in snap.steps
+            if step.generation == snap.generation
+            and step.requirements_version == snap.requirements_version
+        }
+        if any(s.evidence == "external_region_unsupported" for s in steps.values()):
+            parts.append(tr("octop_bot.external_region", locale))
+        for message in snap.messages:
+            step = steps.get(message.message_id)
+            name = names.get(message.speaker_id)
+            if name and step and step.status == "completed" and step.node_id.startswith("draft-"):
+                parts.append(tr("octop_bot.partial_result", locale, name=name, result=message.text))
+        return "\n\n".join(parts)
+
+    def _prepare(
+        self,
+        db: DatabasePool,
+        owner: int,
+        expert: ExpertRef,
+        material: dict[str, Any],
+        cancel: Cancellation,
+    ) -> InboundMessage:
+        row = assigned_expert(db, owner, expert)
+        if self.registry.effective_managed_runner(row) != expert.runner or (
+            expert.runner and cancel.workspace
+        ):
+            raise ControlError("external_forbidden")
+        agent = row.agent_id
+        model = ""
+        if not expert.runner:
+            model = (
+                self.registry.providers.resolve_explicit_default_model(
+                    row, self.registry.get_config(agent)
+                )
+                or self.registry.resolve_fallback_model_ref()
+                or ""
+            )
+            if not model or not self.registry.model_ref_allowed_for_user(owner, model):
+                raise ControlError("model_unavailable")
+        locale = resolve_user_locale(user_repo=UserRepo(db), user_id=owner)
+        task = material["assigned_deliverable"] or material["goal"]
+        if cancel.workspace:
+            text = tr(
+                "octop_bot.workspace_assignment",
+                locale,
+                task=task,
+                goal=material["goal"],
+                name=cancel.workspace.grant.name,
+            )
+        else:
+            text = tr("octop_bot.assignment", locale, task=task, goal=material["goal"])
+        if material["changes"]:
+            text += tr("octop_bot.guidance", locale, changes="\n".join(material["changes"]))
+        if material["previous"]:
+            text += tr("octop_bot.inputs", locale, inputs="\n\n".join(material["previous"]))
+        tid = "thr_" + new_ulid()
+        key = ThreadRegistry.make_key(
+            agent_id=agent,
+            channel_type=ThreadRegistry.CHANNEL_DASHBOARD,
+            channel_subject_id=str(owner),
+            channel_chat_type=f"assignment-{tid}",
+        )
+        if cancel.is_set() or not cancel.record:
+            raise ControlError("stale")
+        if expert.runner:
+            cancel.expert_thread_id = tid
+        else:
+            cancel.record(
+                ExecutionBinding(
+                    runner="direct", model=model, session_id=tid, assignment=task[:800]
+                )
+            )
+        self.gateway.thread_registry.create_thread(
+            agent_id=agent,
+            user_id=owner,
+            thread_id=tid,
+            session_key=key,
+            channel_type=ThreadRegistry.CHANNEL_DASHBOARD,
+            title=clip_thread_title(f"{row.name} · {task}"),
+        )
+        return InboundMessage(
+            tenant_id=agent,
+            channel_id="personal-assignment",
+            channel_type=ThreadRegistry.CHANNEL_DASHBOARD,
+            channel_session_id=key,
+            channel_subject=ChannelSubject(subject_id=str(owner)),
+            content=[TextContent(text=text)],
+            allowed_tools=sorted(FILE_TOOLS) if cancel.workspace else [],
+            metadata={
+                "session_key": key,
+                "thread_id": tid,
+                "model": model,
+                "mcp_servers": [],
+                "knowledge_base_ids": [],
+                "skills": [],
+                "conversation_mode": "craft" if cancel.workspace else "ask",
+            },
+        )
+
+    async def _external(
+        self,
+        db: DatabasePool,
+        owner: int,
+        expert: ExpertRef,
+        msg: InboundMessage,
+        task: str,
+        turn: str,
+        cancel: Cancellation,
+    ) -> str:
+        tid = cancel.expert_thread_id
+        if not tid or not expert.runner or cancel.workspace:
+            raise ControlError("external_forbidden")
+
+        def authorize() -> None:
+            if cancel.is_set():
+                raise ControlError("stale")
+            assigned_expert(db, owner, expert)
+
+        await self.registry.append_background_message(
+            expert.agent_id, tid, f"{turn}:request", msg.text, authorize, assignment=True
+        )
+        locale = await asyncio.to_thread(resolve_user_locale, user_repo=UserRepo(db), user_id=owner)
+        role = tr("octop_bot.expert_role", locale, name=expert.name)
+        try:
+            reply = await run_external(
+                db, expert.runner, f"{role}\n{msg.text}", len(msg.text) < 600, task[:800], cancel
+            )
+        except ControlError as exc:
+            if not cancel.is_set():
+                key = (
+                    "external_region"
+                    if exc.code == "external_region_unsupported"
+                    else "expert_failed"
+                )
+                await self.registry.append_background_message(
+                    expert.agent_id,
+                    tid,
+                    f"{turn}:failed",
+                    tr("octop_bot." + key, locale),
+                    authorize,
+                )
+            raise
+        await self.registry.append_background_message(
+            expert.agent_id, tid, f"{turn}:reply", reply, authorize
+        )
+        return reply
+
+    async def run(
+        self,
+        db: DatabasePool,
+        owner: int,
+        expert: ExpertRef,
+        material: dict[str, Any],
+        write: Callable[[str], None],
+        cancel: Cancellation,
+    ) -> str:
+        msg = await asyncio.to_thread(self._prepare, db, owner, expert, material, cancel)
+        tid = str(msg.metadata["thread_id"])
+        processor, hub = self.gateway.processor, self.gateway.ws_hub
+        loop = asyncio.get_running_loop()
+
+        def interrupt() -> None:
+            loop.call_soon_threadsafe(processor.cancel_agent_stream, expert.agent_id, tid)
+
+        unbind = cancel.bind(interrupt)
+        answer: list[str] = []
+        completed = failed = False
+        turn = new_ulid()
+        hub.mark_turn_active(tid)
+        try:
+            await hub.push_to_thread(
+                tid, {"type": "turn.started", "turn_id": turn, "phase": "streaming_text"}
+            )
+            await hub.push_to_thread(tid, {"type": "user", "turn_id": turn, "content": msg.text})
+            if cancel.is_set():
+                raise ControlError("stale")
+            if expert.runner:
+                reply = await self._external(
+                    db,
+                    owner,
+                    expert,
+                    msg,
+                    material["assigned_deliverable"] or material["goal"],
+                    turn,
+                    cancel,
+                )
+                await hub.push_to_thread(tid, {"type": "token", "content": reply, "turn_id": turn})
+                await asyncio.to_thread(write, reply)
+                return reply
+            with bind_assignment(cancel.workspace, tid) as target:
+                async for chunk in processor.iter_turn_chunks(msg):
+                    kind = chunk.get("type")
+                    if kind == "done":
+                        completed = True
+                    if kind in {"error", "hitl_required"}:
+                        failed = True
+                    if kind in {"tool_call_chunk", "tool_result"}:
+                        if not cancel.workspace:
+                            failed = True
+                        else:
+                            answer.clear()
+                            await hub.push_to_thread(tid, {**chunk, "turn_id": turn})
+                    if kind in {"token", "delta"} and not failed and not cancel.is_set():
+                        piece = str(chunk.get("content") or chunk.get("text") or "")
+                        if piece:
+                            answer.append(piece)
+                            await hub.push_to_thread(
+                                tid, {"type": "token", "content": piece, "turn_id": turn}
+                            )
+            if cancel.workspace:
+                await asyncio.to_thread(cancel.workspace.root)
+            if target and target.write_failures:
+                raise ControlError(next(iter(target.write_failures.values())))
+            if cancel.is_set():
+                raise ControlError("stale")
+            if failed:
+                raise ControlError("model_failed")
+            reply = "".join(answer).strip()
+            if not completed or not reply:
+                raise ControlError("incomplete_output")
+            await asyncio.to_thread(write, reply)
+            return reply
+        finally:
+            unbind()
+            hub.mark_turn_idle(tid)
+            await hub.push_to_thread(tid, {"type": "done", "turn_id": turn})

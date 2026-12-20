@@ -135,6 +135,7 @@
   }
 }
 .detail {
+  container: goal-details / inline-size;
   grid-column: 1 / -1;
   min-width: 0;
   overflow: auto;
@@ -150,6 +151,7 @@
     }
   }
   .title {
+    flex-wrap: wrap;
     color: var(--accent-blue);
     font-size: 13px;
     font-weight: 600;
@@ -176,6 +178,26 @@
     margin: 20px 0;
     background: var(--bg-surface-2);
     border-radius: 10px;
+  }
+  @container goal-details (max-width: 470px) {
+    .inner {
+      width: 100%;
+      margin: 4px auto 24px;
+    }
+    .actions {
+      flex-wrap: wrap;
+      gap: 6px;
+    }
+    dl {
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      gap: 12px;
+      padding: 12px;
+      margin: 14px 0;
+    }
+    .notice {
+      align-items: flex-start;
+      font-size: 13px;
+    }
   }
   dt,
   li span,

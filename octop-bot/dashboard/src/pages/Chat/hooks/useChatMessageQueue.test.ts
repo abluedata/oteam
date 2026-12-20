@@ -193,6 +193,52 @@ describe("useChatMessageQueue", () => {
     expect(onFlush.mock.calls[0]?.[1]?.threadId).toBe("t1");
   });
 
+  it("flushes simultaneous background completions independently and preserves bridge IDs", () => {
+    const onFlush = vi.fn();
+    let end!: (thread: string) => void;
+    const { result, rerender } = renderHook(
+      ({ agentId, threadId }) =>
+        useChatMessageQueue({
+          agentId,
+          threadId,
+          isStreaming: true,
+          onFlush,
+          subscribeStreamEnd: (listener) => {
+            end = listener;
+            return () => undefined;
+          },
+          isThreadStreaming: idleStreaming,
+        }),
+      { initialProps: { agentId: "bridge:peer:worker", threadId: "t1" } },
+    );
+    act(() => {
+      result.current.enqueue({ text: "first" });
+    });
+    rerender({ agentId: "chief", threadId: "t2" });
+    act(() => {
+      result.current.enqueue({ text: "second", botBrowser: true });
+    });
+    rerender({ agentId: "chief", threadId: "t3" });
+    act(() => {
+      end("t1");
+      end("t2");
+      vi.runAllTimers();
+    });
+    expect(onFlush).toHaveBeenCalledTimes(2);
+    expect(onFlush.mock.calls[0][1]).toMatchObject({
+      agentId: "bridge:peer:worker",
+      threadId: "t1",
+    });
+    expect(onFlush.mock.calls[1][0]).toMatchObject({
+      text: "second",
+      botBrowser: true,
+    });
+    expect(onFlush.mock.calls[1][1]).toMatchObject({
+      agentId: "chief",
+      threadId: "t2",
+    });
+  });
+
   it("requeues the head when onFlush returns false", () => {
     const onFlush = vi.fn(() => false);
     const { result, rerender } = renderHook(

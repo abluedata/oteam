@@ -13,6 +13,8 @@ import secrets
 from dataclasses import dataclass
 from typing import Any
 
+from octop.infra.agents.acp.chief_mcp import chief_capabilities
+
 # Same rule as octop-harness ``has_agent_at_mention``: an @name, not @file.ext.
 _AGENT_AT_RE = re.compile(r"@([^\W\d_][\w\-]*)(?![\w./\-~]*\.\w)")
 
@@ -27,6 +29,7 @@ class AgentScope:
     thread_id: str
     session_key: str
     tools: tuple[str, ...] = ("agent_list", "ask_agent")
+    chief_context: dict[str, Any] | None = None
 
 
 def agent_scope(token: str) -> AgentScope | None:
@@ -185,13 +188,13 @@ async def prepare_managed_delegation(
     user_id: int | None,
     tools: tuple[str, ...] = ("agent_list", "ask_agent"),
 ) -> tuple[str | None, dict[str, Any] | None]:
-    """Return the @ note and, when this user has peers, an expert-call MCP spec."""
+    """Expose peer calls and private chief tools independently of the current roster."""
     from octop.infra.connectors.builder import agents_mcp_url
 
     configurable = request.get("configurable")
     cfg = configurable if isinstance(configurable, dict) else {}
     locale = str(cfg.get("locale") or "en")
-    thread_id = str(request.get("thread_id") or "").strip()
+    thread_id = str(request.get("thread_id") or cfg.get("thread_id") or "").strip()
     session_key = str(cfg.get("session_key") or "").strip()
     harness = getattr(manager, "_harness_manager", None)
     team = getattr(harness, "team", None)
@@ -200,22 +203,29 @@ async def prepare_managed_delegation(
         if team is not None and user_id is not None
         else []
     )
-    enabled = tuple(name for name in ("agent_list", "ask_agent") if name in tools)
-    subagents = await _subagent_rows(manager, agent_id)
+    enabled = tuple(name for name in ("agent_list", "ask_agent") if experts and name in tools)
+    text = user_text(request)
+    subagents = await _subagent_rows(manager, agent_id) if "@" in text else []
     note = delegation_note_for(
-        user_text(request),
+        text,
         experts=experts if "ask_agent" in enabled else [],
         subagents=subagents,
         locale=locale,
     )
-    if user_id is None or not experts or not enabled:
+    if user_id is None:
+        return note, None
+    chief, prompt = await chief_capabilities(manager, request, agent_id, user_id, thread_id, tools)
+    if not enabled and not chief:
         return note, None
     scope = AgentScope(
         user_id=user_id,
         from_agent_id=agent_id,
         thread_id=thread_id,
         session_key=session_key,
-        tools=enabled,
+        tools=enabled + chief,
     )
+    if chief:
+        request["_chief_mcp_scope"] = scope
+        note = f"{prompt}\n{note}" if note else prompt
     url = agents_mcp_url(config=manager._config, token=retain_agent_scope(scope))
     return note, {"transport": "http", "url": url}

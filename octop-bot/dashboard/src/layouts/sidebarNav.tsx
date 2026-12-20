@@ -195,7 +195,7 @@ export function buildNavSections(
       key: "knowledge-bases",
       path: "/knowledge-bases",
       icon: <LibraryBig size={iconSize} strokeWidth={iconStroke} />,
-      labelKey: "nav.library",
+      labelKey: "nav.knowledgeBases",
     });
   }
   if (navAllowed(user, "experts")) {
@@ -203,7 +203,7 @@ export function buildNavSections(
       key: "experts",
       path: "/experts",
       icon: <UsersIcon size={iconSize} strokeWidth={iconStroke} />,
-      labelKey: "nav.members",
+      labelKey: "nav.experts",
     });
   }
   const sections: NavSection[] =

@@ -58,8 +58,6 @@ export interface VirtualScrollConfig {
   scrollerRef: React.RefObject<HTMLElement | null>;
   /** Latest item count; prefer ref so listener effects need not rebind. */
   itemCountRef: React.RefObject<number>;
-  /** Virtuoso absolute-index base when using firstItemIndex prepend anchoring. */
-  firstItemIndexRef?: React.RefObject<number>;
 }
 
 export interface UseAutoScrollOptions {
@@ -96,6 +94,7 @@ export interface UseAutoScrollReturn {
    */
   scrollToBottom: (instant?: boolean, sync?: boolean) => void;
   resumeAutoScroll: () => void;
+  pauseAutoScroll: () => void;
   armProgrammaticGuard: (ms?: number) => void;
   handleAtBottomChange: (bottom: boolean) => void;
 }
@@ -229,9 +228,8 @@ export function useAutoScroll({
             armProgrammaticGuard(
               instant ? INSTANT_FOLLOW_GUARD_MS : PROGRAMMATIC_GUARD_MS,
             );
-            const firstIdx = v.firstItemIndexRef?.current ?? 0;
             v.virtuosoRef.current?.scrollToIndex({
-              index: firstIdx + itemCount - 1,
+              index: itemCount - 1,
               align: "end",
               behavior: instant ? "auto" : "smooth",
             });
@@ -561,6 +559,7 @@ export function useAutoScroll({
     isFollowMode,
     scrollToBottom,
     resumeAutoScroll,
+    pauseAutoScroll: enterFreeMode,
     armProgrammaticGuard,
     handleAtBottomChange,
   };

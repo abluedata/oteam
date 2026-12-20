@@ -8,10 +8,16 @@ import {
   waitFor,
   within,
 } from "@testing-library/react";
-import { ConfigProvider } from "antd";
+import { App, ConfigProvider } from "antd";
 import { MemoryRouter, Route, Routes } from "react-router-dom";
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { bindAntdMessage, unbindAntdMessage } from "@/utils/antdMessage";
+import { emitSessionEvent, emitToolEvent } from "./chatStore";
 import { organizationMessagesApi } from "../../../api/modules/organizationMessages";
+import {
+  workspacesApi,
+  type StandaloneWorkspaceListResponse,
+} from "../../../api/modules/workspaces";
 import type { LinkedTaskMessage } from "../../../api/modules/organizationMessages";
 import { useChatPublishTask } from "./useChatPublishTask";
 import { aiTeamApi } from "../../../api/modules/octopBot";
@@ -46,6 +52,7 @@ function BridgeHarness({
     sourceKind: "chat_thread",
     sourceId: "th-chat-1",
     activeAgentId: "chief",
+    personalAssistantId: "chief",
     onClearComposer,
   });
   const bridge = useChatTeamBridge({
@@ -130,6 +137,8 @@ function renderHarness(props?: {
 describe("useChatTeamBridge", () => {
   beforeEach(() => {
     vi.restoreAllMocks();
+    const { result } = renderHook(() => App.useApp(), { wrapper: App });
+    bindAntdMessage(result.current.message);
     localStorage.clear();
     mockUser = {
       id: 1,
@@ -153,9 +162,128 @@ describe("useChatTeamBridge", () => {
     );
   });
 
-  it.each([false, true])(
-    "publishes a Xiao O text task with explicit external permission %s",
-    async (external) => {
+  afterEach(unbindAntdMessage);
+
+  it("refreshes only the originating chat on a natural handoff and its final reply", async () => {
+    const coordinate = vi.spyOn(organizationMessagesApi, "coordinate");
+    const publish = vi.spyOn(controlledGoalsApi, "create");
+    const list = vi.mocked(organizationMessagesApi.list);
+    const { result } = renderHook(
+      () =>
+        useChatPublishTask({
+          enabled: true,
+          sourceKind: "chat_thread",
+          sourceId: "origin",
+          activeAgentId: "chief",
+          personalAssistantId: "chief",
+        }),
+      { wrapper: MemoryRouter },
+    );
+    await act(async () => {
+      expect(
+        result.current.tryCoordinate(
+          "请找两位专家一起把关，分工你定，最后汇总。",
+          false,
+        ),
+      ).toBeNull();
+      expect(
+        result.current.tryCoordinate("发布任务：安排上线", false),
+      ).toBeNull();
+    });
+    expect(result.current.modalOpen).toBe(false);
+    const event = {
+      sessionId: "origin",
+      kind: "toolDone" as const,
+      toolName: "octop_bot_delegate",
+      toolId: "a",
+    };
+    emitToolEvent({ ...event, sessionId: "other" });
+    emitToolEvent({ ...event, toolName: "octop_bot_roster" });
+    expect(list).toHaveBeenCalledTimes(1);
+    const task = {
+      source_kind: "chat_thread",
+      source_id: "origin",
+      group_id: "one",
+      status: "running",
+      personal_chat: true,
+      execution_steps: [{ node: "draft-0", status: "running" }],
+    } as LinkedTaskMessage;
+    list.mockResolvedValueOnce({ items: [task] });
+    await act(async () => emitToolEvent(event));
+    expect(result.current.hasInlineTasks).toBe(true);
+    const revision = result.current.taskResultsRevision;
+    list.mockResolvedValueOnce({ items: [{ ...task, execution_steps: [] }] });
+    await act(async () =>
+      emitSessionEvent({ kind: "sessionsChanged", sessionId: "origin" }),
+    );
+    expect(result.current.taskResultsRevision).not.toBe(revision);
+    expect(list).toHaveBeenCalledTimes(3);
+    expect(coordinate).not.toHaveBeenCalled();
+    expect(publish).not.toHaveBeenCalled();
+  });
+
+  it("creates one thread for a first handoff and reuses it after a lost receipt", async () => {
+    const createSession = vi.fn(() => ({
+      resolvedId: Promise.resolve("first-thread"),
+    }));
+    const coordinate = vi
+      .spyOn(organizationMessagesApi, "coordinate")
+      .mockRejectedValueOnce(new Error("offline"))
+      .mockResolvedValue({
+        source_kind: "chat_thread",
+        source_id: "first-thread",
+        group_id: "private-2",
+      } as LinkedTaskMessage);
+    const { result } = renderHook(
+      () =>
+        useChatPublishTask({
+          enabled: true,
+          sourceKind: "chat_thread",
+          sourceId: null,
+          activeAgentId: "chief",
+          personalAssistantId: "chief",
+          createSession,
+        }),
+      { wrapper: MemoryRouter },
+    );
+    await act(async () => {
+      expect(result.current.tryCoordinate("普通消息", false)).toBeNull();
+      await expect(result.current.tryCoordinate("派活：", false)).resolves.toBe(
+        false,
+      );
+      await expect(
+        result.current.tryCoordinate("派活：附件", true),
+      ).resolves.toBe(false);
+    });
+    expect(createSession).not.toHaveBeenCalled();
+    const send = () => result.current.tryCoordinate("派活：整理笔记", false);
+    await act(async () => {
+      const first = send();
+      const duplicate = send();
+      await expect(first).resolves.toBe(false);
+      await expect(duplicate).resolves.toBe(false);
+    });
+    expect(coordinate).toHaveBeenCalledOnce();
+    await act(async () => {
+      await expect(send()).resolves.toBe(true);
+    });
+    expect(createSession).toHaveBeenCalledOnce();
+    expect(coordinate).toHaveBeenCalledTimes(2);
+    expect(coordinate.mock.calls[1][0]).toEqual(coordinate.mock.calls[0][0]);
+    expect(coordinate.mock.calls[1][0].source_id).toBe("first-thread");
+  });
+
+  it.each(["default", "external", "workspace"])(
+    "configures a private handoff with %s access",
+    async (access) => {
+      const external = access === "external";
+      const workspace = access === "workspace";
+      const list = vi.spyOn(workspacesApi, "list").mockResolvedValue({
+        items: [
+          { id: "ws", name: "已授权目录", delegated: true },
+          { id: "other", name: "未授权目录", delegated: false },
+        ],
+      } as StandaloneWorkspaceListResponse);
       const create = vi.spyOn(controlledGoalsApi, "create");
       const coordinate = vi
         .spyOn(organizationMessagesApi, "coordinate")
@@ -179,10 +307,8 @@ describe("useChatTeamBridge", () => {
         });
         return (
           <>
-            <button
-              onClick={() => task.openFromComposer?.("派活：整理晨会记录")}
-            >
-              派活
+            <button onClick={() => task.tryCoordinate("派活", false)}>
+              发送派活指令
             </button>
             {task.overlays}
           </>
@@ -193,16 +319,33 @@ describe("useChatTeamBridge", () => {
           <Chat />
         </MemoryRouter>,
       );
-      fireEvent.click(screen.getByText("派活"));
+      fireEvent.click(screen.getByText("发送派活指令"));
       const modal = within(await screen.findByRole("dialog"));
-      expect(modal.getByRole("textbox")).toHaveValue("整理晨会记录");
-      await waitFor(() =>
-        expect(modal.getByText("发布项目任务")).toBeVisible(),
-      );
+      await waitFor(() => expect(modal.getByText("给小 O 派活")).toBeVisible());
+      expect(modal.queryByRole("button", { name: /发布/ })).toBeNull();
+      expect(coordinate).not.toHaveBeenCalled();
+      const publish = modal.getByText("确认派活").closest("button");
+      expect(publish).toBeDisabled();
+      fireEvent.change(modal.getByRole("textbox"), {
+        target: { value: "整理晨会记录" },
+      });
       expect(
         modal.getByRole("checkbox", { name: "Antigravity" }),
       ).not.toBeChecked();
-      const publish = modal.getByText("确认发布").closest("button");
+      expect(list).not.toHaveBeenCalled();
+      if (workspace) {
+        const picker = modal.getByRole("combobox", { name: "已授权的工作区" });
+        picker.focus();
+        fireEvent.mouseDown(picker);
+        fireEvent.click(await screen.findByText("已授权目录"));
+        expect(picker).toHaveFocus();
+        expect(screen.queryByText("未授权目录")).toBeNull();
+        expect(modal.getByText("直连模型")).toBeVisible();
+        expect(modal.getByText("多智能体协作")).toBeVisible();
+        expect(modal.getByText(/独立副本/)).toBeVisible();
+        expect(modal.queryByRole("combobox", { name: "执行方式" })).toBeNull();
+        expect(modal.queryByRole("radio", { name: "独立执行" })).toBeNull();
+      }
       if (external) {
         fireEvent.click(modal.getByRole("checkbox", { name: "Antigravity" }));
         fireEvent.click(modal.getByRole("checkbox", { name: "Codex" }));
@@ -216,15 +359,16 @@ describe("useChatTeamBridge", () => {
         expect(publish).toBeDisabled();
         fireEvent.click(modal.getByRole("checkbox", { name: /允许本次任务/ }));
       }
-      fireEvent.click(modal.getByText("确认发布"));
+      fireEvent.click(modal.getByText("确认派活"));
       await waitFor(() => expect(onClearComposer).toHaveBeenCalledOnce());
       expect(coordinate).toHaveBeenCalledExactlyOnceWith(
         expect.objectContaining({
           source_id: "th-chat-1",
           instruction: external ? "整理晨会记录和行动项" : "整理晨会记录",
           execution: {
-            mode: "auto",
-            collaboration: external ? "team" : "auto",
+            ...(workspace && { workspace_id: "ws" }),
+            mode: workspace ? "direct" : "auto",
+            collaboration: external || workspace ? "team" : "auto",
             allowed_runners: external ? ["antigravity", "codex"] : [],
           },
         }),
@@ -372,9 +516,44 @@ describe("useChatTeamBridge", () => {
     expect(goalTextarea.value).toContain("采用异步重试队列并记录幂等日志");
   });
 
+  it("keeps edits to a prefilled project when the team response arrives late", async () => {
+    let release!: () => void;
+    const pending = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    vi.mocked(aiTeamApi.myTeams).mockImplementationOnce(async () => {
+      await pending;
+      return [
+        {
+          team_id: "ug_1",
+          name: "产品研发团队",
+          description: "",
+          member_count: 2,
+        },
+      ];
+    });
+    renderHarness();
+    fireEvent.click(screen.getAllByRole("button", { name: "流转到团队" })[0]);
+    fireEvent.click(await screen.findByText("交给团队做成任务"));
+    const dialog = within(await screen.findByRole("dialog"));
+    const input = dialog.getByPlaceholderText(/说说要做什么/);
+    expect(input).toHaveValue("背景：商城需要接入企业微信回调通知");
+    fireEvent.change(input, { target: { value: "修改后的需求" } });
+    const workspace = dialog.getByRole("combobox", { name: "工作区" });
+    expect(workspace).toHaveAttribute("maxlength", "120");
+    fireEvent.change(workspace, { target: { value: "QA-team" } });
+    await act(async () => release());
+    await waitFor(() =>
+      expect(aiTeamApi.overview).toHaveBeenCalledWith(undefined, "ug_1"),
+    );
+    expect(input).toHaveValue("修改后的需求");
+    expect(workspace).toHaveValue("QA-team");
+  });
+
   it.each(["composer", "selection"] as const)(
     "publishes through the same controlled flow and links back from %s",
     async (entry) => {
+      const coordinate = vi.spyOn(organizationMessagesApi, "coordinate");
       const clearComposer = vi.fn();
       const create = vi.spyOn(controlledGoalsApi, "create").mockResolvedValue({
         target_id: "controlled-task",
@@ -413,6 +592,8 @@ describe("useChatTeamBridge", () => {
       }
 
       const dialog = within(await screen.findByRole("dialog"));
+      expect(dialog.queryByText("确认派活")).toBeNull();
+      expect(create).not.toHaveBeenCalled();
       expect(
         dialog.getByRole("switch", { name: "关键步骤需审批" }),
       ).toBeChecked();
@@ -423,6 +604,7 @@ describe("useChatTeamBridge", () => {
         expect(input).toHaveValue(goal);
       }
       fireEvent.click(dialog.getByRole("button", { name: "发布任务" }));
+      expect(coordinate).not.toHaveBeenCalled();
 
       await waitFor(() =>
         expect(link).toHaveBeenCalledExactlyOnceWith({

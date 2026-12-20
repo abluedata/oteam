@@ -40,7 +40,9 @@ from octop.infra.workspaces.local_sessions_workspaces import (
 from octop.infra.workspaces.sessions import cancel_workspace_session_turn
 
 Event = dict[str, Any]
-_IDENTITY_WAIT_SECONDS = 4.0
+# Keep immediate CLI launch errors on the POST. A slower launch can be
+# followed and cancelled over the existing pending-key stream.
+_IDENTITY_WAIT_SECONDS = 0.5
 
 
 @dataclass
@@ -66,6 +68,7 @@ class Turn:
     def emit(self, kind: str, value: str) -> None:
         if not value or kind not in {"delta", "thinking", "tool", "activity"}:
             return
+        self.ready.set()
         if kind == "activity":
             activity = LocalSessionActivity.model_validate(json.loads(value))
             existing = next((a for a in self.activities if a.id == activity.id), None)
@@ -215,7 +218,7 @@ class LocalSessionRuntime:
                         workspace_authorized=workspace_authorized,
                         **({"images": images} if images else {}),
                     )
-                if not resume and not turn.ready.is_set():
+                if not resume and turn.session.session_key == original:
                     raise OctopError.localized(ErrorCode.EXTERNAL_AGENT_UNAVAILABLE)
             except asyncio.CancelledError:
                 terminal["cancelled"] = True
@@ -243,6 +246,8 @@ class LocalSessionRuntime:
             if isinstance(turn.error, OctopError):
                 raise turn.error
             raise OctopError.localized(ErrorCode.EXTERNAL_AGENT_UNAVAILABLE) from turn.error
+        if not resume and turn.session.session_key == original:
+            turn.session.pending_session_key = original
         return LocalSessionTurnAccepted(
             session_key=turn.session.session_key, turn_id=turn.turn_id, session=turn.snapshot()
         )

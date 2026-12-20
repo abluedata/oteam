@@ -20,6 +20,11 @@ from pathlib import Path
 from typing import Any, cast
 
 from octop.infra.agents.settings.acp import host_runner_argv
+from octop.infra.agents.settings.codex_launch import (
+    CODEX_ACP_ARGS,
+    apply_codex_launch_env,
+    is_codex_acp_command,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -119,7 +124,7 @@ _CATALOG: dict[str, _RunnerSpec] = {
     ),
     "codex": _RunnerSpec(
         command="npx",
-        args=("-y", "@agentclientprotocol/codex-acp"),
+        args=CODEX_ACP_ARGS,
         requires=("codex",),
         docs_url="https://developers.openai.com/codex/cli",
         label_zh="Codex",
@@ -462,10 +467,6 @@ async def _handshake(command: str, args: list[str], env: dict[str, str]) -> tupl
         apply_antigravity_launch_env,
         is_antigravity_command,
     )
-    from octop.infra.agents.settings.codex_launch import (  # noqa: PLC0415
-        apply_codex_launch_env,
-        is_codex_acp_command,
-    )
 
     timeout = (
         _NPX_PROBE_TIMEOUT_SEC
@@ -516,11 +517,6 @@ async def _ask(command: str, args: list[str], env: dict[str, str]) -> tuple[bool
     """Open one ACP session, send a fixed prompt, and return the assistant text."""
     from acp import PROTOCOL_VERSION, spawn_agent_process
     from acp.schema import ClientCapabilities, Implementation, TextContentBlock
-
-    from octop.infra.agents.settings.codex_launch import (  # noqa: PLC0415
-        apply_codex_launch_env,
-        is_codex_acp_command,
-    )
 
     client = _ProbeClient()
     command, args = host_runner_argv(command, args, env)

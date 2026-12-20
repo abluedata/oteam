@@ -25,6 +25,7 @@ import type {
   StandaloneWorkspaceMemoryEntry,
 } from "../../api/modules/workspaces";
 import { useTranslation } from "react-i18next";
+import { useAgent } from "../../context/AgentContext";
 import styles from "./index.module.less";
 
 export type ExplorerTabKey = "files" | "git" | "memory";
@@ -36,7 +37,7 @@ interface WorkspaceExplorerPaneProps {
   preview?: ReactNode;
   workspace: Pick<
     StandaloneWorkspaceItem,
-    "name" | "branch" | "is_git_repo" | "changed_count"
+    "id" | "name" | "branch" | "is_git_repo" | "changed_count"
   > | null;
   activeTab: ExplorerTabKey;
   onTabChange: (tab: ExplorerTabKey) => void;
@@ -125,6 +126,7 @@ export default function WorkspaceExplorerPane({
   onCreateFolder,
 }: WorkspaceExplorerPaneProps) {
   const { t } = useTranslation();
+  const { agents } = useAgent();
   const [mkdirOpen, setMkdirOpen] = useState(false);
   const [folderName, setFolderName] = useState("");
   const [creating, setCreating] = useState(false);
@@ -182,6 +184,12 @@ export default function WorkspaceExplorerPane({
       const isSelected = !entry.is_dir && activeFilePath === entry.path;
       const children = entry.is_dir ? dirCache[entry.path] ?? [] : [];
 
+      const matchedAgent =
+        workspace?.id === "default" && depth === 0 && entry.is_dir
+          ? agents.find((a) => a.agent_id === entry.name)
+          : undefined;
+      const displayLabel = matchedAgent?.name?.trim() || entry.name;
+
       return (
         <div key={entry.path}>
           <button
@@ -196,7 +204,9 @@ export default function WorkspaceExplorerPane({
                 ? (node) => node?.scrollIntoView?.({ block: "nearest" })
                 : undefined
             }
-            title={entry.path}
+            title={
+              matchedAgent ? `${displayLabel} (${entry.path})` : entry.path
+            }
             onClick={() =>
               entry.is_dir ? onToggleDir(entry.path) : onSelectFile(entry)
             }
@@ -213,7 +223,7 @@ export default function WorkspaceExplorerPane({
             <span className={styles.treeIcon} aria-hidden>
               {fileIcon(entry.name, entry.is_dir, isExpanded)}
             </span>
-            <span className={styles.treeLabel}>{entry.name}</span>
+            <span className={styles.treeLabel}>{displayLabel}</span>
           </button>
           {entry.is_dir && isExpanded && (
             <div>

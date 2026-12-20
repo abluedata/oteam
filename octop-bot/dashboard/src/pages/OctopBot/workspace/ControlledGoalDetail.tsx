@@ -9,6 +9,7 @@ import {
   type ControlledGoal,
 } from "../../../api/modules/octopBot/controlledGoals";
 import { apiErrorMessage } from "../../../utils/apiError";
+import { personalExecutionStage } from "../../../utils/personalExecutionStage";
 import { GoalContract } from "./GoalContract";
 import { GoalInbox } from "./GoalInbox";
 import { GoalRepoGrantsPanel } from "./GoalRepoGrantsPanel";
@@ -21,7 +22,7 @@ export function ControlledGoalDetail({
 }: {
   groupId: string;
   overview: AiTeamOverview;
-  onBack: () => void;
+  onBack?: () => void;
 }) {
   const { t } = useTranslation();
   const navigate = useNavigate();
@@ -68,9 +69,11 @@ export function ControlledGoalDetail({
     const user = overview.users.find((u) => u.id === id);
     return user?.display_name || user?.username || "#" + id;
   };
-  const agentName = (id: string) =>
-    overview.available_roles.find((role) => role.agent_id === id)?.name || id;
   const plan = goal?.plan;
+  const agentName = (id: string) =>
+    plan?.experts?.find((expert) => expert.agent_id === id)?.name ||
+    overview.available_roles.find((role) => role.agent_id === id)?.name ||
+    id;
   const task =
     overview.tasks.find((item) => item.group_id === groupId) ?? overview.group;
   const onControl = () =>
@@ -79,9 +82,11 @@ export function ControlledGoalDetail({
   return (
     <section className={styles.detail}>
       <div className={styles.inner}>
-        <Button type="text" icon={<ArrowLeft size={15} />} onClick={onBack}>
-          {t("teamTaskDirectory.board")}
-        </Button>
+        {onBack && (
+          <Button type="text" icon={<ArrowLeft size={15} />} onClick={onBack}>
+            {t("teamTaskDirectory.board")}
+          </Button>
+        )}
         {error ? (
           <Alert
             type="error"
@@ -97,12 +102,25 @@ export function ControlledGoalDetail({
           <>
             <div className={styles.title}>
               <Target size={17} />
-              {t("controlledGoal.title")}
-              <span>
-                {goal.project_id === "default"
-                  ? t("teamTaskDirectory.defaultWorkspace")
-                  : goal.project_id}
-              </span>
+              {plan.personal_chat
+                ? t("chat.publishTask.personal")
+                : t("controlledGoal.title")}
+              {plan.personal_chat ? (
+                plan.workspace_grant &&
+                !goal.revoked && (
+                  <span>
+                    {t("workspaceDelegation.copy", {
+                      name: plan.workspace_grant.name,
+                    })}
+                  </span>
+                )
+              ) : (
+                <span>
+                  {goal.project_id === "default"
+                    ? t("teamTaskDirectory.defaultWorkspace")
+                    : goal.project_id}
+                </span>
+              )}
             </div>
             <h2>{plan.intent.goal}</h2>
             <div className={styles.actions}>
@@ -203,7 +221,11 @@ export function ControlledGoalDetail({
             <p className={styles.notice}>
               <ShieldCheck size={16} />
               {t(
-                plan.intent.build_contract
+                plan.workspace_grant
+                  ? goal.revoked
+                    ? "controlledGoal.revoked"
+                    : "chat.publishTask.execution.breakdownHint"
+                  : plan.intent.build_contract
                   ? "controlledGoal.buildContract"
                   : "controlledGoal.textOnly",
               )}
@@ -216,7 +238,13 @@ export function ControlledGoalDetail({
                 .map((node) => (
                   <li key={node.node_id}>
                     <strong>
-                      {t("controlledGoal.actions." + node.action, node.action)}
+                      {plan.personal_chat && node.action === "draft"
+                        ? personalExecutionStage(node.node_id, t) ??
+                          t("chat.publishTask.execution.execute")
+                        : t(
+                            "controlledGoal.actions." + node.action,
+                            node.action,
+                          )}
                     </strong>
                     {node.agent && <span>{agentName(node.agent)}</span>}
                     {node.kind === "Human" && (

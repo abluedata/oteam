@@ -734,10 +734,7 @@
   );
   animation: inlineToolRunningPulse 1.6s ease-in-out infinite;
 
-  .inlineToolIcon {
-    color: var(--fn-color-brand);
-  }
-
+  .inlineToolIcon,
   .inlineToolStatus {
     color: var(--fn-color-brand);
   }
@@ -790,6 +787,9 @@
   color: var(--fn-text-tertiary);
   font-size: 12px;
   flex-shrink: 0;
+  &[data-status="error"] {
+    color: var(--fn-color-danger);
+  }
 }
 
 .inlineToolChevron {

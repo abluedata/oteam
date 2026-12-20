@@ -187,6 +187,7 @@ _EXTERNAL_ERROR_ICON_SIGNALS = (
     "connection refused",
     "connection reset",
     "connection closed",
+    "user location is not supported for the api use",
     "broken pipe",
     "service unavailable",
     "status code 4",
@@ -208,6 +209,7 @@ _EXTERNAL_ERROR_ICON_SIGNALS = (
     "eof",
 )
 _BARE_EXTERNAL_ERROR_PREFIXES = (
+    "failed_precondition (code 400): user location is not supported",
     "failed to construct executor",
     "plan model not specified",
     "you must specify a valid model",
@@ -234,6 +236,8 @@ def detect_external_error_reply(text: str | None) -> str | None:
     cleaned = (text or "").strip()
     if not cleaned or len(cleaned) > 600:
         return None
+    if cleaned.lower().rstrip(".") == "connection closed":
+        return cleaned
     if _EXTERNAL_ERROR_MARKDOWN_HEADING_RE.search(cleaned):
         return None
     lines = [ln.strip() for ln in cleaned.splitlines() if ln.strip()]

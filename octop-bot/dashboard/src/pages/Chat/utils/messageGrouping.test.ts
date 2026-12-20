@@ -59,6 +59,19 @@ describe("isRoomHostSpeaker", () => {
 });
 
 describe("groupConsecutiveAssistantMessages", () => {
+  it("renders concurrent private reports separately from a progress reply and each other", () => {
+    const groups = groupConsecutiveAssistantMessages([
+      msg("assistant", "progress", { content: "还在执行" }),
+      msg("assistant", "handoff:first:1:1", { content: "第一件结果" }),
+      msg("assistant", "handoff:second:1:1", { content: "第二件结果" }),
+    ]);
+    expect(groups.map((g) => g.messages.map((m) => m.content))).toEqual([
+      ["还在执行"],
+      ["第一件结果"],
+      ["第二件结果"],
+    ]);
+  });
+
   it("keeps tool-role rows inside the assistant turn", () => {
     const groups = groupConsecutiveAssistantMessages([
       msg("user", "u1", { content: "hi" }),
@@ -447,16 +460,14 @@ describe("stripHeartbeatTags", () => {
       ),
     ).toBe("通知摘要");
     expect(
-      stripHeartbeatTags(
-        "<heartbeat><decision>SILENT</decision></heartbeat>",
-      ),
+      stripHeartbeatTags("<heartbeat><decision>SILENT</decision></heartbeat>"),
     ).toBe("");
   });
 
   it("strips oai-mem-citation, orphan closing tags, and ::directive lines", () => {
     const raw = [
       "</rollout_ids> </oai-mem-citation>",
-      "::browser-complete{title=\"Checked browser access availability\"}",
+      '::browser-complete{title="Checked browser access availability"}',
       "正常回复内容。",
       "<oai-mem-citation> <citation_entries> MEMORY.md:42-45 </citation_entries> <rollout_ids> abc </rollout_ids> </oai-mem-citation>",
     ].join("\n");

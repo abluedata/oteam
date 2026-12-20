@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
+  chatStreamErrorInfo,
   chatStreamErrorAction,
   classifyChatStreamError,
   formatChatStreamError,
@@ -18,6 +19,25 @@ const t = ((
 ) => string;
 
 describe("classifyChatStreamError", () => {
+  it.each([
+    [
+      "⚠ FAILED_PRECONDITION (code 400): User location is not supported for the API use.",
+      "external_region_unsupported",
+    ],
+    ["Connection closed", "external_disconnected"],
+  ])(
+    "localizes a complete external failure but preserves explanations about %s",
+    (text, id) => {
+      expect(isChatStreamError(text)).toBe(true);
+      expect(chatStreamErrorInfo(text)?.source).toBe("external_agent");
+      expect(formatChatStreamError(text, t)).toBe(
+        `translated:stream_errors.${id}`,
+      );
+      expect(isChatStreamError(`错误示例 ${text}`)).toBe(false);
+      expect(isChatStreamError(`${text} This is an explanation.`)).toBe(false);
+    },
+  );
+
   it.each([
     "⚠ failed to construct executor: unknown model key MODEL_PLACEHOLDER_M532: model not found",
     "failed to construct executor: unknown model key MODEL_PLACEHOLDER_M532: model not found",

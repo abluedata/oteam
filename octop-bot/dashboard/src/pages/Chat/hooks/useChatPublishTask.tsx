@@ -1,8 +1,9 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { useNavigate } from "react-router-dom";
-import { Button, Input, Modal, Typography } from "antd";
-import { Target } from "lucide-react";
+import { useChatNavigate } from "../ChatRouteContext";
+import { Button, Input, Modal } from "antd";
+import { LockKeyhole, Target } from "lucide-react";
+import styles from "../components/PersonalExecutionOptions.module.less";
 import { message as antMessage } from "@/utils/antdMessage";
 import { aiTeamApi, type AiTeamOverview } from "../../../api/modules/octopBot";
 import {
@@ -24,10 +25,8 @@ import {
 } from "../../OctopBot/aiTeamUtils";
 import { NewTaskModal } from "../../OctopBot/modals/NewTaskModal";
 import type { ToastFn } from "../../OctopBot/modals/modalHelpers";
-import {
-  coordinationInstruction,
-  useChatCoordination,
-} from "./useChatCoordination";
+import { useChatCoordination } from "./useChatCoordination";
+import { onSessionEvent, onToolEvent } from "./chatStore";
 import {
   PublishedTaskDetailDrawer,
   PublishedTaskMessagesBar,
@@ -78,7 +77,7 @@ export function useChatPublishTask({
 }: UseChatPublishTaskParams) {
   const { t } = useTranslation();
   const user = useCurrentUser();
-  const navigate = useNavigate();
+  const navigate = useChatNavigate();
   const canPublish = enabled && Boolean(user && navAllowed(user, "octop-bot"));
   const isCoordinationChat =
     canPublish &&
@@ -101,9 +100,9 @@ export function useChatPublishTask({
     setPersonalDraft(null);
   }, [sourceId, activeAgentId, sourceKind]);
   const [draft, setDraft] = useState<{
-    goal: string;
+    prefill?: { goal: string };
     options?: ChatTaskPublishOptions;
-  }>({ goal: "" });
+  }>({});
   const [detailGroupId, setDetailGroupId] = useState<string | null>(null);
   const [overview, setOverview] = useState<AiTeamOverview | null>(null);
   const [overviewLoading, setOverviewLoading] = useState(false);
@@ -119,8 +118,44 @@ export function useChatPublishTask({
   }, []);
 
   const requestVersion = useRef(0);
-  const source = useRef({ kind: sourceKind, id: sourceId });
-  source.current = { kind: sourceKind, id: sourceId };
+  const origin = useMemo(
+    () => ({ kind: sourceKind, id: sourceId, agentId: activeAgentId, enabled }),
+    [sourceKind, sourceId, activeAgentId, enabled],
+  );
+  const source = useRef(origin);
+  source.current = origin;
+
+  // Concurrent first handoffs and an unconfirmed retry belong to one thread.
+  const resolveSource = useMemo(() => {
+    let creating: Promise<string> | undefined;
+    return async () => {
+      if (
+        origin.id ||
+        origin.kind !== "chat_thread" ||
+        !createSession ||
+        !origin.agentId
+      )
+        return origin.id;
+      creating ??= createSession().resolvedId;
+      const id = await creating;
+      if (!id) creating = undefined;
+      return id;
+    };
+  }, [origin, createSession]);
+
+  const openNewSource = useCallback(
+    (id: string) => {
+      if (!origin.id && origin.agentId && origin === source.current) {
+        navigate(
+          `/chat/${encodeURIComponent(origin.agentId)}/${encodeURIComponent(
+            id,
+          )}`,
+          { replace: true },
+        );
+      }
+    },
+    [origin, navigate],
+  );
 
   const rememberLinkedTask = useCallback((linked: LinkedTaskMessage) => {
     if (
@@ -139,7 +174,16 @@ export function useChatPublishTask({
   const { tryCoordinate, submit } = useChatCoordination({
     enabled: isCoordinationChat,
     sourceId,
-    onAccepted: rememberLinkedTask,
+    resolveSource,
+    onConfigure: () => {
+      setExecution(defaultExecution);
+      setAuthorized(false);
+      setPersonalDraft("");
+    },
+    onAccepted: (task) => {
+      rememberLinkedTask(task);
+      openNewSource(task.source_id);
+    },
   });
 
   const refreshLinks = useCallback(async () => {
@@ -171,6 +215,27 @@ export function useChatPublishTask({
   }, [refreshLinks]);
 
   useEffect(() => {
+    if (!isCoordinationChat || !sourceId) return;
+    const offTool = onToolEvent(({ sessionId, toolName, kind }) => {
+      if (
+        sessionId === sourceId &&
+        kind === "toolDone" &&
+        toolName === "octop_bot_delegate"
+      ) {
+        void refreshLinks();
+      }
+    });
+    const offPush = onSessionEvent(({ sessionId, kind }) => {
+      if (sessionId === sourceId && kind === "sessionsChanged")
+        void refreshLinks();
+    });
+    return () => {
+      offTool();
+      offPush();
+    };
+  }, [isCoordinationChat, sourceId, refreshLinks]);
+
+  useEffect(() => {
     if (!canPublish || !sourceId) return;
     const onVisible = () => {
       if (document.visibilityState === "visible") void refreshLinks();
@@ -191,12 +256,15 @@ export function useChatPublishTask({
   const taskResultsRevision = useMemo(
     () =>
       JSON.stringify(
-        visibleItems.map(({ group_id, status, revoked, result_excerpt }) => [
-          group_id,
-          status,
-          revoked,
-          result_excerpt,
-        ]),
+        visibleItems.map(
+          ({ group_id, status, revoked, result_excerpt, execution_steps }) => [
+            group_id,
+            status,
+            revoked,
+            result_excerpt,
+            execution_steps,
+          ],
+        ),
       ),
     [visibleItems],
   );
@@ -210,11 +278,14 @@ export function useChatPublishTask({
 
   useEffect(() => {
     if (!canPublish || !sourceId || !hasActiveTasks) return;
-    const timer = window.setInterval(() => {
-      if (document.visibilityState === "visible") void refreshLinks();
-    }, 4000);
+    const timer = window.setInterval(
+      () => {
+        if (document.visibilityState === "visible") void refreshLinks();
+      },
+      isCoordinationChat ? 1500 : 4000,
+    );
     return () => window.clearInterval(timer);
-  }, [canPublish, sourceId, hasActiveTasks, refreshLinks]);
+  }, [canPublish, sourceId, hasActiveTasks, isCoordinationChat, refreshLinks]);
 
   const ensureOverview = useCallback(async () => {
     if (!canPublish) return;
@@ -241,18 +312,11 @@ export function useChatPublishTask({
   const openFromComposer = useCallback(
     (draftText = "", options?: ChatTaskPublishOptions) => {
       if (!canPublish) return;
-      if (isCoordinationChat && !options) {
-        setExecution(defaultExecution);
-        setAuthorized(false);
-        setPersonalDraft(
-          coordinationInstruction(draftText) ?? draftText.trim(),
-        );
-        return;
-      }
-      setDraft({ goal: draftText.trim(), options });
+      const goal = draftText.trim();
+      setDraft({ prefill: goal ? { goal } : undefined, options });
       setModalOpen(true);
     },
-    [canPublish, isCoordinationChat],
+    [canPublish],
   );
 
   const finishPublish = useCallback(() => {
@@ -260,32 +324,16 @@ export function useChatPublishTask({
     draft.options?.onCreated?.();
   }, [draft.options, onClearComposer]);
 
-  const resolveSource = useCallback(async () => {
-    if (
-      sourceId ||
-      sourceKind !== "chat_thread" ||
-      !createSession ||
-      !activeAgentId
-    )
-      return sourceId;
-    const id = await createSession().resolvedId;
-    if (id)
-      navigate(
-        `/chat/${encodeURIComponent(activeAgentId)}/${encodeURIComponent(id)}`,
-        { replace: true },
-      );
-    return id;
-  }, [sourceId, sourceKind, createSession, activeAgentId, navigate]);
-
   const publishPersonal = async () => {
     if (!canSubmit || !personalDraft || submitting) return;
     setSubmitting(true);
     try {
-      const target = await resolveSource();
-      if (await submit(target, personalDraft.trim(), false, execution)) {
+      if (
+        (await submit(personalDraft.trim(), false, execution)) &&
+        source.current === origin
+      ) {
         setPersonalDraft(null);
-        if (source.current.id === target || !source.current.id)
-          onClearComposer?.();
+        onClearComposer?.();
       }
     } finally {
       setSubmitting(false);
@@ -304,11 +352,17 @@ export function useChatPublishTask({
             agent_id: activeAgentId ?? null,
           });
           rememberLinkedTask(linked);
+          requestAnimationFrame(() => {
+            document
+              .querySelector('[data-testid="published-task-messages-bar"]')
+              ?.scrollIntoView({ behavior: "smooth", block: "end" });
+          });
         } catch {
           // Goal still exists on Board even if conversation link fails
         }
+        openNewSource(targetSourceId);
       }
-      finishPublish();
+      if (source.current === origin) finishPublish();
       toast(
         t("chat.publishTask.publishedToast", "已发布任务并同步到看板"),
         "success",
@@ -317,6 +371,8 @@ export function useChatPublishTask({
     [
       activeAgentId,
       resolveSource,
+      openNewSource,
+      origin,
       rememberLinkedTask,
       finishPublish,
       sourceKind,
@@ -356,7 +412,13 @@ export function useChatPublishTask({
   const overlays = canPublish ? (
     <>
       <Modal
-        title={t("chat.publishTask.space", "小 O 任务空间")}
+        title={t("chat.publishTask.handoff", "给小 O 派活")}
+        centered
+        classNames={{
+          content: styles.dialog,
+          body: styles.body,
+          footer: styles.footer,
+        }}
         open={isCoordinationChat && personalDraft !== null}
         onCancel={() => setPersonalDraft(null)}
         closable={!submitting}
@@ -365,33 +427,23 @@ export function useChatPublishTask({
         destroyOnHidden
         footer={[
           <Button
-            key="project"
-            disabled={submitting}
-            onClick={() => {
-              setDraft({ goal: personalDraft?.trim() ?? "" });
-              setPersonalDraft(null);
-              setModalOpen(true);
-            }}
-          >
-            {t("chat.publishTask.asProject", "发布项目任务")}
-          </Button>,
-          <Button
-            key="publish"
+            key="delegate"
             type="primary"
             loading={submitting}
             disabled={!canSubmit}
             onClick={() => void publishPersonal()}
           >
-            {t("chat.publishTask.confirmPublish", "确认发布")}
+            {t("chat.publishTask.confirmHandoff", "确认派活")}
           </Button>,
         ]}
       >
-        <Typography.Paragraph type="secondary">
+        <p className={styles.privacy}>
+          <LockKeyhole size={14} aria-hidden />
           {t(
             "chat.publishTask.personalHint",
-            "仅使用下方文字。执行中可补充要求，完成后直接在这里和看板显示结果。",
+            "仅自己可见。小o会在这里回报结果，也可在看板的「小 O 任务」中查看。",
           )}
-        </Typography.Paragraph>
+        </p>
         <Input.TextArea
           value={personalDraft ?? ""}
           autoFocus
@@ -402,7 +454,8 @@ export function useChatPublishTask({
             setAuthorized(false);
             setPersonalDraft(event.target.value);
           }}
-          rows={5}
+          aria-label={t("chat.publishTask.taskPrompt", "希望小 O 完成什么？")}
+          rows={4}
           maxLength={4000}
           showCount
         />
@@ -426,13 +479,15 @@ export function useChatPublishTask({
         codeSources={overview?.code_sources ?? []}
         activeTeamId={activeTeamId}
         projects={projects}
-        prefill={draft.goal ? { goal: draft.goal } : null}
+        prefill={draft.prefill}
         defaultControlled
         onControlledCreated={handleControlledCreated}
         onCreated={(res) => {
           finishPublish();
           if (res.group?.group_id) {
-            navigate("/team-tasks/" + encodeURIComponent(res.group.group_id));
+            navigate(
+              "/octop-bot/groups/" + encodeURIComponent(res.group.group_id),
+            );
           }
         }}
         toast={toast}
@@ -451,6 +506,7 @@ export function useChatPublishTask({
 
   return {
     canPublish,
+    isCoordinationChat,
     tryCoordinate,
     modalOpen: modalOpen || personalDraft !== null,
     openFromComposer: canPublish ? openFromComposer : undefined,

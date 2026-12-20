@@ -141,7 +141,7 @@ async def generate_commit_message(
     prompt = build_commit_message_prompt(
         branch=status.branch, files=files, diffs=diffs, locale=locale
     )
-    access = models.get(default_model)
+    access = await asyncio.to_thread(models.get, default_model)
     try:
         raw = await asyncio.wait_for(
             access.ainvoke_text(prompt, system=_SYSTEM_PROMPT, timeout_s=_TIMEOUT_SECONDS),

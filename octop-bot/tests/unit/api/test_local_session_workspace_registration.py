@@ -4,7 +4,8 @@ from tests.unit.api.test_local_sessions import PATH, codex_log
 from tests.unit.api.test_local_sessions import hub as hub
 from tests.unit.api.test_local_sessions import workspace_server as workspace_server
 
-from octop.api.routers import local_sessions, workspaces
+from octop.api.routers import workspaces
+from octop.infra.workspaces.local_sessions_init import save_init_state
 
 
 def test_initialization_registers_selected_directory_and_preserves_sessions(hub, tmp_path):
@@ -97,9 +98,7 @@ def test_existing_initialization_is_repaired_without_reinitializing(hub, tmp_pat
         if w["workspace_path"] == project.as_posix()
     )
     # Simulate a selection persisted before workspace registration was implemented.
-    local_sessions._save_init_state(
-        hub.services, hub.admin, providers=[], workspace_ids=[old_key, "local-offline"]
-    )
+    save_init_state(hub.services, hub.admin, providers=[], workspace_ids=[old_key, "local-offline"])
     before = hub.client.get(f"{PATH}/detail", params={"session_key": "codex:already-open"}).json()
     assert before["session"]["workspace_id"] == old_key
 
@@ -123,3 +122,26 @@ def test_existing_initialization_is_repaired_without_reinitializing(hub, tmp_pat
     saved = hub.client.get(f"{PATH}/init-options").json()
     assert saved["selected_workspace_ids"] == [new_key, "local-offline"]
     assert hub.client.get(PATH).json()["selected_workspace_ids"] == [new_key, "local-offline"]
+
+
+def test_workspace_addition_shows_sessions_without_granting_execution(hub, tmp_path):
+    hub.app.include_router(workspaces.router, prefix="/api/workspaces")
+    project = tmp_path / "from-workspaces"
+    project.mkdir()
+    codex_log(tmp_path, "attached", project)
+    response = hub.client.post("/api/workspaces", json={"location": str(project)})
+    assert response.status_code == 200
+    key = response.json()["id"]
+    overview = hub.client.get(PATH).json()
+    assert overview["initialized"]
+    assert [w["workspace_id"] for w in overview["workspaces"]] == [key]
+    assert overview["recent"][0]["session_key"] == "codex:attached"
+    assert hub.client.get(f"{PATH}/init-options").json()["selected_workspace_ids"] == []
+    hub.client.post(f"{PATH}/init", json={"workspace_ids": ["default"], "providers": ["codex"]})
+    other = tmp_path / "empty"
+    other.mkdir()
+    new_id = hub.client.post("/api/workspaces", json={"location": str(other)}).json()["id"]
+    overview = hub.client.get(PATH).json()
+    assert {w["workspace_id"] for w in overview["workspaces"]} == {"default", new_id}
+    assert overview["selected_workspace_ids"] == ["default"]
+    assert overview["selected_providers"] == ["codex"]

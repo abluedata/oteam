@@ -1,3 +1,4 @@
+import sys
 from types import SimpleNamespace as NS
 
 import pytest
@@ -35,13 +36,25 @@ def test_unknown_commands_wait(cmd, tmp_path):
 
 
 def test_read_scope(tmp_path):
-    file = tmp_path / "file.md"
+    docs = tmp_path / "docs"
+    docs.mkdir()
+    file = docs / "file.md"
     file.write_text("ok")
-    (tmp_path / "link.md").symlink_to(file)
+    link = tmp_path / "link.md"
+    try:
+        link.symlink_to(file)
+    except OSError as exc:
+        if sys.platform != "win32" or exc.winerror != 1314:
+            raise
+        import _winapi
+
+        _winapi.CreateJunction(str(docs), str(tmp_path / "alias"))
+        link = tmp_path / "alias" / file.name
+    assert link.samefile(file)
     for cmd, expected in [
         ("/bin/ls -la", True),
-        ("/usr/bin/head file.md", True),
-        ("/usr/bin/head link.md", False),
+        ("/usr/bin/head docs/file.md", True),
+        (f"/usr/bin/head {link.relative_to(tmp_path).as_posix()}", False),
     ]:
         call = NS(kind="execute", raw_input={"CommandLine": cmd})
         assert smart.safe_read(call, str(tmp_path)) is expected

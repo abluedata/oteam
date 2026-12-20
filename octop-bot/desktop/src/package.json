@@ -1,6 +1,6 @@
 {
   "name": "oteam-desktop",
-  "version": "0.1.0",
+  "version": "1.0.0",
   "private": true,
   "author": "Oteam contributors",
   "license": "MIT",
@@ -26,8 +26,8 @@
     "typecheck": "tsc --noEmit",
     "build": "electron-vite build",
     "test": "node --experimental-strip-types --import ./scripts/register-extensionless-ts.mjs --test \"{main,preload,shared,renderer}/**/*.test.ts\" \"scripts/*.test.mjs\"",
-    "package": "pnpm run build && electron-builder --config electron-builder.config.ts",
-    "package:dir": "pnpm run build && electron-builder --config electron-builder.config.ts --dir",
+    "package": "electron-vite build && electron-builder --config electron-builder.config.ts",
+    "package:dir": "electron-vite build && electron-builder --config electron-builder.config.ts --dir",
     "package:win": "uv run --no-project --managed-python --python 3.12.13 python scripts/package-windows.py"
   },
   "dependencies": {

@@ -2,6 +2,10 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import { render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 
+vi.mock("../../../utils/antdMessage", () => ({
+  message: { success: vi.fn(), error: vi.fn() },
+}));
+
 vi.mock("../../../api/modules/memoryDashboard", () => ({
   memoryDashboardApi: {
     storageMaintenanceStatus: vi
@@ -21,6 +25,7 @@ vi.mock("../../../api/modules/provider", () => ({
 
 import { memoryDashboardApi } from "../../../api/modules/memoryDashboard";
 import { providerApi } from "../../../api/modules/provider";
+import { message } from "../../../utils/antdMessage";
 import MemorySettings from "./MemorySettings";
 
 const api = vi.mocked(memoryDashboardApi, true);
@@ -87,6 +92,7 @@ describe("<MemorySettings />", () => {
         extract_retry_backoff_s: 1,
         extract_extra_body: {},
       });
+      expect(message.success).toHaveBeenCalledWith("已保存，agent 将自动重载");
     });
   });
 
@@ -233,6 +239,9 @@ describe("<MemorySettings />", () => {
     await user.type(input, "null");
     await user.click(screen.getByRole("button", { name: "保存设置" }));
     expect(api.putExtractConfig).not.toHaveBeenCalled();
+    expect(message.error).toHaveBeenCalledWith(
+      "模型扩展参数必须是有效的 JSON 对象",
+    );
     expect(
       screen.getAllByText("模型扩展参数必须是有效的 JSON 对象").length,
     ).toBeGreaterThan(0);

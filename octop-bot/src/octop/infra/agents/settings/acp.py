@@ -2,19 +2,45 @@
 
 from __future__ import annotations
 
+import asyncio
 import json
 import logging
+import re
 import shutil
 import sys
+import tempfile
+from collections.abc import AsyncIterator, Sequence
+from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import Any
 
 from octop_harness.acp.models import ACPConfig, default_acp_runners
 
+from octop.infra.agents.settings.codex_launch import CODEX_ACP_ARGS
 from octop.infra.db.repos.agents import AgentRepo, AgentRow
 from octop.infra.db.repos.settings import SettingsRepo
 
 logger = logging.getLogger(__name__)
+
+
+@asynccontextmanager
+async def adapter_launch_dir(
+    command: str, args: Sequence[str], cwd: str | None
+) -> AsyncIterator[str | None]:
+    """Keep npx adapters out of project package-manager policies. ACP session cwd is separate."""
+    npx = Path(command).name.lower() in {"npx", "npx.cmd"} or (
+        bool(args) and Path(args[0]).name.lower() == "npx-cli.js"
+    )
+    if not npx or not any(
+        re.fullmatch(r"(?:@[\w.-]+/)?[\w.-]+-acp(?:@[\w.~-]+)?", a) for a in args
+    ):
+        yield cwd
+        return
+    launch = await asyncio.to_thread(tempfile.TemporaryDirectory, prefix="oteam-acp-")
+    try:
+        yield launch.name
+    finally:
+        await asyncio.to_thread(launch.cleanup)
 
 
 def host_runner_argv(command: str, args: list[str], env: dict[str, str]) -> tuple[str, list[str]]:
@@ -122,6 +148,17 @@ class ACPSettingsStore:
 
         return _runners_response({})
 
+    def enabled_builtin_runners(self, user_id: int) -> set[str]:
+        """Only use host accounts when no custom command or credentials were configured."""
+        saved = self.load_runners(user_id)
+        return {
+            name
+            for name, default in _runners_response({}).items()
+            if (cfg := saved.get(name))
+            and cfg["enabled"]
+            and all(cfg[k] == default[k] for k in ("command", "args", "env"))
+        }
+
     def save_runners(self, user_id: int, runners: dict[str, Any]) -> dict[str, Any]:
         self._save_raw_runners(user_id, runners)
         return self.load_runners(user_id)
@@ -172,11 +209,15 @@ class ACPSettingsStore:
 
 def _runners_response(raw_runners: dict[str, Any]) -> dict[str, Any]:
     merged_raw = dict(raw_runners)
-    harness_names = set(default_acp_runners())
+    defaults = default_acp_runners()
     for name, spec in _OCTOP_BUILTIN_RUNNERS.items():
-        if name not in harness_names and name not in merged_raw:
+        if name not in defaults and name not in merged_raw:
             merged_raw[name] = spec
     merged = ACPConfig.from_dict({"runners": merged_raw})
+    # Use the same official package for managed experts and the global Codex selector.
+    codex = merged.runners.get("codex")
+    if codex and codex.command == "npx" and not codex.env and codex.args == defaults["codex"].args:
+        codex.args = list(CODEX_ACP_ARGS)
     return {name: runner.to_dict() for name, runner in merged.runners.items()}
 
 

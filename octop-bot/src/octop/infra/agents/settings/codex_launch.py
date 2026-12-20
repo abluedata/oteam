@@ -14,10 +14,9 @@ import sys
 from collections.abc import Mapping, Sequence
 from pathlib import Path
 
+CODEX_ACP_ARGS = ("-y", "@agentclientprotocol/codex-acp")
 _CODEX_PATH_KEY = "CODEX_PATH"
-_CODEX_ACP_BIN_NAMES = frozenset(
-    {"codex-acp", "codex-acp.exe", "codex-acp.cmd", "codex-acp.bat"}
-)
+_CODEX_ACP_BIN_NAMES = frozenset({"codex-acp", "codex-acp.exe", "codex-acp.cmd", "codex-acp.bat"})
 
 
 def is_codex_acp_command(command: str, args: Sequence[str] = ()) -> bool:
@@ -45,7 +44,11 @@ def resolve_host_codex_binary(env: Mapping[str, str] | None = None) -> str | Non
     """Locate the host ``codex`` executable from *env* PATH (or process PATH)."""
     if env:
         for key, value in env.items():
-            if (key.upper() == _CODEX_PATH_KEY if sys.platform == "win32" else key == _CODEX_PATH_KEY):
+            if (
+                key.upper() == _CODEX_PATH_KEY
+                if sys.platform == "win32"
+                else key == _CODEX_PATH_KEY
+            ):
                 clean = str(value).strip()
                 if clean:
                     return clean

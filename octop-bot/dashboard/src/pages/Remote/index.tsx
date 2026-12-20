@@ -1,7 +1,8 @@
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { Drawer } from "antd";
 import { useSearchParams } from "react-router-dom";
 import { useTranslation } from "react-i18next";
+import { useAgent } from "../../context/AgentContext";
 import { useCurrentUser } from "../../hooks/useCurrentUser";
 import { desktopApi, devicesApi } from "../../api/modules/remote/desktop";
 import {
@@ -14,6 +15,7 @@ import { RemoteWorkspace } from "./RemoteWorkspace";
 
 export default function RemotePage() {
   const user = useCurrentUser();
+  const { agents } = useAgent();
   const { t } = useTranslation();
   const [search] = useSearchParams();
   const [targets, setTargets] = useState<Target[]>([]);
@@ -22,6 +24,18 @@ export default function RemotePage() {
   const [manage, setManage] = useState<{ selected?: Target }>();
   const [reload, setReload] = useState(0);
   const identity = "desktop:" + user?.id;
+  const speakerNames = useMemo(() => {
+    const map: Record<string, string> = {};
+    if (user) {
+      map[`user:${user.id}`] = user.display_name?.trim() || user.username;
+    }
+    for (const a of agents) {
+      if (a.agent_id && a.name) {
+        map[a.agent_id] = a.name;
+      }
+    }
+    return map;
+  }, [agents, user]);
 
   function denied(target: Target) {
     setTargets((items) => items.filter((item) => !sameScope(item, target)));
@@ -76,6 +90,7 @@ export default function RemotePage() {
         onDenied={denied}
         initialTargetId={search.get("target_id") ?? undefined}
         onManage={(selected) => setManage({ selected })}
+        speakerNames={speakerNames}
       />
       <Drawer
         title={t("remote.devices")}

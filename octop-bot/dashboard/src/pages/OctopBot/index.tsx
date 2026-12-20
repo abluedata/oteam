@@ -1147,7 +1147,7 @@ export default function OctopBotPage() {
     null;
 
   const openTeamTask = (gid: string) => {
-    const path = "/team-tasks/" + encodeURIComponent(gid);
+    const path = "/octop-bot/groups/" + encodeURIComponent(gid);
     if (location.pathname !== path)
       navigate(path, { replace: taskDirectory && !groupId });
   };

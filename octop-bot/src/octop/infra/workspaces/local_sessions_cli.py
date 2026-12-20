@@ -84,6 +84,9 @@ class CliEvents:
         kind = event.get("type")
         if kind == "thread.started" and event.get("thread_id"):
             self.identify(str(event["thread_id"]))
+        elif kind == "error" and str(event.get("message", "")).startswith("Reconnecting..."):
+            # The CLI owns reconnection and reports turn.failed if it exhausts attempts.
+            return
         elif kind in ("turn.failed", "error"):
             error = event.get("error", event)
             raise _execution_error(

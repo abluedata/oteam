@@ -48,10 +48,14 @@ async def test_relay_process_registers_a_single_desktop_but_cannot_see_its_crede
     assets.mkdir()
     for name in ASSETS:
         (assets / name).write_text("ok")
+    relay_env = {"HOME": str(relay_home), "PATH": os.environ["PATH"], "OCTOP_REMOTE_ACCESS": "1"}
+    if os.name == "nt":
+        # Winsock needs SystemRoot even in an isolated relay subprocess.
+        relay_env["SYSTEMROOT"] = os.environ["SYSTEMROOT"]
     proc = await asyncio.create_subprocess_exec(
         *args,
         cwd=relay_home,
-        env={"HOME": str(relay_home), "PATH": os.environ["PATH"], "OCTOP_REMOTE_ACCESS": "1"},
+        env=relay_env,
         stdout=asyncio.subprocess.PIPE,
     )
     try:

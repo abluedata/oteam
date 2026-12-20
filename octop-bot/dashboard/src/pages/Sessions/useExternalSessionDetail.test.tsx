@@ -7,10 +7,8 @@ import {
 } from "../../api/modules/localSessions";
 import { useExternalSessionDetail } from "./useExternalSessionDetail";
 
-vi.mock("./sessionCaches", () => ({
-  getCachedSessionDetail: () => null,
-  setCachedSessionDetail: vi.fn(),
-}));
+import { clearSessionCaches } from "./sessionCaches";
+
 const noop = () => {};
 let callbacks: {
   onEvent: (event: LocalSessionTurnEvent) => void;
@@ -46,6 +44,7 @@ function mount() {
 }
 
 beforeEach(() => {
+  clearSessionCaches();
   vi.spyOn(localSessionsApi, "detail").mockResolvedValue(detail(true));
   vi.spyOn(localSessionsApi, "subscribeTurn").mockImplementation(
     (_key, handlers) => {

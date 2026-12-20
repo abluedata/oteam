@@ -2606,7 +2606,7 @@ wheels = [
 
 [[package]]
 name = "octop"
-version = "1.0.3b7"
+version = "1.0.0"
 source = { editable = "." }
 dependencies = [
     { name = "acme" },

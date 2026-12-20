@@ -2,7 +2,7 @@ import { App } from "antd";
 import { Bell } from "lucide-react";
 import { useEffect, useRef } from "react";
 import { useTranslation } from "react-i18next";
-import { useNavigate } from "react-router-dom";
+import { useLocation, useNavigate } from "react-router-dom";
 import { buildDashboardNotifyWsUrl } from "../api/modules/wsNotifications";
 import { getAuthToken } from "../api/request";
 import { useAgent, type OctopAgent } from "../context/AgentContext";
@@ -23,6 +23,7 @@ import {
   claimSystemPush,
   markPushHandled,
   parseDashboardPushFrame,
+  handoffInOpenChat,
   pushDedupeKey,
   readSystemNotifyPermission,
   resolvePushDelivery,
@@ -111,6 +112,9 @@ export function useDashboardPushToast(
   const preferBotPath = Boolean(opts?.preferBotPath);
   const { notification } = App.useApp();
   const navigate = useNavigate();
+  const { pathname } = useLocation();
+  const pathRef = useRef(pathname);
+  pathRef.current = pathname;
   const { t } = useTranslation();
   const { refresh, agents } = useAgent();
   const agentsRef = useRef(agents);
@@ -346,8 +350,13 @@ export function useDashboardPushToast(
           visible: document.visibilityState === "visible",
         });
         const dedupeKey = pushDedupeKey(parsed);
-        // The card stays either way, so coming back still has something to open.
-        openToast(parsed, delivery.offerEnable ? "enable" : "none");
+        // The open private chat already renders this exact report as a reply.
+        if (
+          document.visibilityState !== "visible" ||
+          !handoffInOpenChat(parsed, pathRef.current)
+        ) {
+          openToast(parsed, delivery.offerEnable ? "enable" : "none");
+        }
         if (document.visibilityState === "visible") {
           rememberHandled(dedupeKey);
           return;

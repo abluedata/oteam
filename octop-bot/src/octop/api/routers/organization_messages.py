@@ -41,7 +41,7 @@ class CoordinateChatRequest(BaseModel):
 
 @router.post(
     "/chat-coordination",
-    summary="Start a private text task from the personal assistant chat",
+    summary="Delegate a private assignment from a personal assistant chat",
     response_model=LinkedTaskMessage,
 )
 async def coordinate_chat(

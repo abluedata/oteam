@@ -39,13 +39,21 @@ const FLASH_MS = 700;
 const JUMP_RETRY_FRAMES = 30;
 
 interface TurnTimelineRailProps {
+  subscribeTurnJump?: (
+    threadId: string,
+    jump: (messageId: string) => void,
+  ) => () => void;
+  threadId?: string;
+  historyHasMore?: boolean;
+  historyLoadingMore?: boolean;
+  onLoadMoreHistory?: () => boolean | void | Promise<boolean | void>;
   messages: ChatMessage[];
   messageGroups: MessageGroup[];
   isStreaming?: boolean;
   /** When true (pinned near bottom), keep the latest tick active. */
   following?: boolean;
   useVirtual: boolean;
-  firstItemIndex: number;
+  pauseAutoScroll?: () => void;
   scrollerRef: RefObject<HTMLElement | null>;
   containerRef: RefObject<HTMLDivElement | null>;
   virtuosoRef: RefObject<VirtuosoHandle | null>;
@@ -66,12 +74,17 @@ function flashElement(anchor: HTMLElement): void {
 }
 
 export default function TurnTimelineRail({
+  subscribeTurnJump,
+  threadId,
+  historyHasMore,
+  historyLoadingMore,
+  onLoadMoreHistory,
   messages,
   messageGroups,
   isStreaming,
   following = false,
   useVirtual,
-  firstItemIndex,
+  pauseAutoScroll,
   scrollerRef,
   containerRef,
   virtuosoRef,
@@ -264,6 +277,7 @@ export default function TurnTimelineRail({
     (turn: TurnTimelineItem) => {
       const scroller = getScroller();
       if (!scroller) return;
+      pauseAutoScroll?.();
       armProgrammaticGuard(reducedMotion ? 200 : 450);
       const behavior: ScrollBehavior = reducedMotion ? "auto" : "smooth";
 
@@ -284,7 +298,7 @@ export default function TurnTimelineRail({
 
       if (useVirtual) {
         virtuosoRef.current?.scrollToIndex({
-          index: firstItemIndex + turn.groupIndex,
+          index: turn.groupIndex,
           align: "start",
           behavior: "auto",
         });
@@ -299,7 +313,7 @@ export default function TurnTimelineRail({
     [
       armProgrammaticGuard,
       bubbleRefsMap,
-      firstItemIndex,
+      pauseAutoScroll,
       getScroller,
       measureActive,
       reducedMotion,
@@ -307,6 +321,46 @@ export default function TurnTimelineRail({
       virtuosoRef,
     ],
   );
+
+  const [target, setTarget] = useState<{
+    thread: string;
+    message: string;
+  } | null>(null);
+  useEffect(() => {
+    if (!threadId || !subscribeTurnJump) return;
+    return subscribeTurnJump(threadId, (message) =>
+      setTarget({ thread: threadId, message }),
+    );
+  }, [threadId, subscribeTurnJump]);
+
+  useEffect(() => {
+    if (!target) return;
+    if (target.thread !== threadId) {
+      setTarget(null);
+      return;
+    }
+    const turn = turns.find((item) => item.messageId === target.message);
+    if (turn) {
+      jumpToTurn(turn);
+      setTarget(null);
+    } else if (!historyHasMore || !onLoadMoreHistory) {
+      setTarget(null);
+    } else if (!historyLoadingMore) {
+      const clear = () =>
+        setTarget((current) => (current === target ? null : current));
+      void Promise.resolve(onLoadMoreHistory()).then((ok) => {
+        if (ok === false) clear();
+      }, clear);
+    }
+  }, [
+    target,
+    threadId,
+    turns,
+    jumpToTurn,
+    historyHasMore,
+    historyLoadingMore,
+    onLoadMoreHistory,
+  ]);
 
   if (turns.length < TURN_TIMELINE_MIN_TURNS) {
     return null;

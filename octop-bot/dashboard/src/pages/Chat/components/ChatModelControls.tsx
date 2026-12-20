@@ -10,7 +10,7 @@ export type WorkspaceModelAction = {
   model?: string;
   effort?: string;
   title?: string;
-  onOpen: () => void;
+  onOpen?: () => void;
 };
 
 export function WorkspaceModelButton({
@@ -25,10 +25,18 @@ export function WorkspaceModelButton({
     <div className={styles.controls}>
       <Tooltip
         title={
-          title || `${t("models.externalAgents.title", "外部智能体")} · ${name}`
+          title ||
+          (onOpen
+            ? `${t("models.externalAgents.title", "外部智能体")} · ${name}`
+            : t("chat.boundRunnerHint", { name }))
         }
       >
-        <button type="button" className={styles.workspace} onClick={onOpen}>
+        <button
+          type="button"
+          className={styles.workspace}
+          onClick={onOpen}
+          disabled={!onOpen}
+        >
           <ModelIcon model={name} />
           <span>{name}</span>
           {model && (

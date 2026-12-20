@@ -1,4 +1,12 @@
-import { useState, useCallback, useEffect, useRef, useMemo } from "react";
+import {
+  useState,
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useMemo,
+} from "react";
+import { bindPrivateChatBrowser } from "../../utils/browserProfile";
 import { createPortal } from "react-dom";
 import { useTranslation } from "react-i18next";
 import { useParams, useLocation } from "react-router-dom";
@@ -159,7 +167,9 @@ function ChatPageInner({ isVisible = true, routeParams }: ChatPageProps) {
   const { t } = useTranslation();
   const navigate = useChatNavigate();
   const location = useLocation();
-  prefetchVoiceConfig();
+  useEffect(() => {
+    if (isVisible) prefetchVoiceConfig();
+  }, [isVisible]);
   const urlParams = useParams<ChatRouteParams>();
   const { agentId: routeAgentId, threadId, groupId } = routeParams ?? urlParams;
   usePluginToolUis({
@@ -174,8 +184,17 @@ function ChatPageInner({ isVisible = true, routeParams }: ChatPageProps) {
   const chatHistoryRail = useChatHistoryRail();
   const embedded = useEmbeddedChat();
   const inFreeGroup = !embedded && Boolean(groupId);
-  const freeGroups = useChatFreeGroups(!embedded);
+  const {
+    activeAgentId,
+    agents,
+    setActiveAgent,
+    refresh: refreshAgents,
+    loading: agentsLoading,
+  } = useAgent();
+  const freeGroups = useChatFreeGroups(!embedded, refreshAgents);
   const { refresh: refreshFreeGroups } = freeGroups;
+  const personalAssistantId =
+    freeGroups.chiefId || agents.find((agent) => agent.is_main)?.agent_id;
   const activeGroup = useMemo(
     () =>
       inFreeGroup && groupId
@@ -212,21 +231,11 @@ function ChatPageInner({ isVisible = true, routeParams }: ChatPageProps) {
   } = useChatSidebarState(isMobile);
 
   // Pre-fill text from router state or pending prefill ref (avoids re-render overwrite).
-  const prefillInputRef = useRef(
-    chatStore.consumePendingPrefillText() ||
-      ((location.state as { prefillInput?: string } | null)?.prefillInput ??
-        ""),
-  );
+  const prefillInputRef = useRef("");
   const chatInputRef = useRef<ChatInputHandle | null>(null);
 
   useEffect(() => {
-    if (prefillInputRef.current) {
-      navigate(location.pathname, { replace: true, state: {} });
-    }
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
-
-  useEffect(() => {
+    if (embedded || !isVisible) return;
     const pending = chatStore.consumePendingPrefillText();
     const val =
       pending ||
@@ -237,17 +246,10 @@ function ChatPageInner({ isVisible = true, routeParams }: ChatPageProps) {
       chatInputRef.current?.setPrefillText(val);
       navigate(location.pathname, { replace: true, state: {} });
     }
-  }, [location.state, location.pathname, navigate]);
+  }, [embedded, isVisible, location.state, location.pathname, navigate]);
 
   const activeThreadId = threadId || null;
 
-  const {
-    activeAgentId,
-    agents,
-    setActiveAgent,
-    refresh: refreshAgents,
-    loading: agentsLoading,
-  } = useAgent();
   const resolvedAgentId = routeAgentId || activeAgentId;
   const hitlEnabled = useHitlEnabled(resolvedAgentId);
   const activeAgent = useMemo(
@@ -348,7 +350,7 @@ function ChatPageInner({ isVisible = true, routeParams }: ChatPageProps) {
     loadMoreSessions,
     fetchAllSessions,
     ensureThreadInList,
-  } = useSessions(resolvedAgentId ?? null);
+  } = useSessions(resolvedAgentId ?? null, isVisible);
 
   const handleLoadMoreSessions = useCallback(() => {
     void loadMoreSessions(activeThreadId ?? undefined);
@@ -359,10 +361,10 @@ function ChatPageInner({ isVisible = true, routeParams }: ChatPageProps) {
   }, [fetchAllSessions, activeThreadId]);
 
   useEffect(() => {
-    if (routeAgentId && routeAgentId !== activeAgentId) {
+    if (isVisible && routeAgentId && routeAgentId !== activeAgentId) {
       setActiveAgent(routeAgentId);
     }
-  }, [routeAgentId, activeAgentId, setActiveAgent]);
+  }, [isVisible, routeAgentId, activeAgentId, setActiveAgent]);
 
   // Agent profile is agent-scoped — close when switching between two agents.
   const prevProfileAgentRef = useRef(resolvedAgentId);
@@ -379,24 +381,17 @@ function ChatPageInner({ isVisible = true, routeParams }: ChatPageProps) {
 
   // Weak stream resume may skip intermediate tokens — hint once after rebind.
   useEffect(() => {
+    if (!isVisible) return;
     return chatStore.onStreamEvent((event) => {
-      if (event.kind === "streamResume") {
-        const key = activeThreadId || "__empty__";
-        if (event.sessionId !== key) return;
+      if (event.kind === "streamResume" && event.sessionId === activeThreadId) {
         antMessage.info(t("chat.streamResumed"));
-        return;
       }
-      if (event.kind !== "streamEnd") return;
-      const key = activeThreadId || "__empty__";
-      if (event.sessionId !== key || !resolvedAgentId || key === "__empty__") {
-        return;
-      }
-      void fetchAndSyncSessionArtifacts(resolvedAgentId, key);
     });
-  }, [activeThreadId, resolvedAgentId, t]);
+  }, [activeThreadId, isVisible, t]);
 
-  // Refresh thread artifacts after file-producing tools finish (mid-turn updates).
+  // The stream-end session list includes artifacts. Refresh mid-turn for file tools.
   useEffect(() => {
+    if (!isVisible) return;
     return chatStore.onToolEvent((event) => {
       if (event.kind !== "toolDone") return;
       const key = activeThreadId || "__empty__";
@@ -406,7 +401,7 @@ function ChatPageInner({ isVisible = true, routeParams }: ChatPageProps) {
       if (!isFileToolName(event.toolName)) return;
       void fetchAndSyncSessionArtifacts(resolvedAgentId, key);
     });
-  }, [activeThreadId, resolvedAgentId]);
+  }, [activeThreadId, resolvedAgentId, isVisible]);
 
   const {
     messages,
@@ -573,6 +568,25 @@ function ChatPageInner({ isVisible = true, routeParams }: ChatPageProps) {
     [sessions, activeThreadId],
   );
 
+  const privateAssistant =
+    isVisible &&
+    !embedded &&
+    !inFreeGroup &&
+    !sharedExpertViewer &&
+    navAllowed(user, "chat") &&
+    resolvedAgentId === personalAssistantId &&
+    (!activeThreadId ||
+      (composerSession?.channelType === "dashboard" &&
+        !composerSession.contributed &&
+        composerSession.owned !== false))
+      ? resolvedAgentId
+      : null;
+  useLayoutEffect(() => {
+    if (privateAssistant) {
+      return bindPrivateChatBrowser(privateAssistant, activeThreadId);
+    }
+  }, [privateAssistant, activeThreadId, location.pathname]);
+
   const panelFilePaths = useMemo(() => {
     const fromTabs = openTabs
       .filter((tab) => tab.kind === "file")
@@ -633,7 +647,7 @@ function ChatPageInner({ isVisible = true, routeParams }: ChatPageProps) {
     composerSession?.hitlPolicy,
     composerSession?.sessionMode,
     composerSession?.owned !== false,
-    Boolean(resolvedAgentId && resolvedAgentId === freeGroups.chiefId),
+    Boolean(privateAssistant),
   );
 
   const isEffectiveManagedChat = isManagedChat || Boolean(activeExternalEngine);
@@ -696,6 +710,7 @@ function ChatPageInner({ isVisible = true, routeParams }: ChatPageProps) {
 
   const { resetNavForAgentSwitch, markInitialNavDone } = useChatNavigation({
     routeAgentId,
+    unreadCount: activeAgent?.unread_count,
     threadId,
     resolvedAgentId,
     activeThreadId,
@@ -712,8 +727,8 @@ function ChatPageInner({ isVisible = true, routeParams }: ChatPageProps) {
   });
 
   const publishTask = useChatPublishTask({
-    enabled: !embedded,
-    personalAssistantId: freeGroups.chiefId,
+    enabled: !embedded && isVisible,
+    personalAssistantId: privateAssistant,
     sourceKind: inFreeGroup ? "bot_group" : "chat_thread",
     sourceId: inFreeGroup ? activeGroup?.group_id ?? null : activeThreadId,
     activeAgentId: resolvedAgentId,
@@ -799,6 +814,7 @@ function ChatPageInner({ isVisible = true, routeParams }: ChatPageProps) {
 
   const { handleSend } = useChatSend({
     resolvedAgentId,
+    acceptPending: !embedded && isVisible && !inFreeGroup,
     activeThreadId,
     selectedModel,
     selectedConnectors,
@@ -870,7 +886,7 @@ function ChatPageInner({ isVisible = true, routeParams }: ChatPageProps) {
       const targetThreadId = overrides?.threadId ?? activeThreadId ?? undefined;
       if (sharedTurnBusy(targetThreadId)) {
         antMessage.warning(t("chat.sharedTurnBusy"));
-        return;
+        return false;
       }
       if (interceptUserMessage(text)) {
         // The workflow intercepted the message — don't send it to the agent
@@ -886,7 +902,7 @@ function ChatPageInner({ isVisible = true, routeParams }: ChatPageProps) {
         const trimmed = text.trim();
         if (attachments && attachments.length > 0) {
           antMessage.warning(t("chat.ask.useCardForAttachments"));
-          return;
+          return false;
         }
         if (!trimmed) return;
         resumeHitl(
@@ -903,14 +919,13 @@ function ChatPageInner({ isVisible = true, routeParams }: ChatPageProps) {
           : hasPendingHitlPause;
       if (blocked) {
         antMessage.warning(t("chat.hitl.finishPendingFirst"));
-        return;
+        return false;
       }
-      if (
-        !overrides?.threadId &&
-        tryCoordinate(text, Boolean(attachments?.length))
-      )
-        return;
-      handleSend(text, attachments, overrides);
+      if (!overrides?.threadId) {
+        const handoff = tryCoordinate(text, Boolean(attachments?.length));
+        if (handoff) return handoff;
+      }
+      return handleSend(text, attachments, overrides);
     },
     [
       interceptUserMessage,
@@ -943,11 +958,12 @@ function ChatPageInner({ isVisible = true, routeParams }: ChatPageProps) {
         selectedTargetAgents: item.composerContext?.targetAgents,
         threadId: ctx.threadId,
         agentId: ctx.agentId || undefined,
+        botBrowser: item.botBrowser,
       });
       if (!ok) {
         antMessage.error(t("chat.queue.flushFailed"));
       }
-      return ok;
+      return ok === true;
     },
     [handleSend, t],
   );
@@ -974,7 +990,6 @@ function ChatPageInner({ isVisible = true, routeParams }: ChatPageProps) {
     enqueue: enqueueQueued,
     remove: removeQueued,
     reclaim: reclaimQueued,
-    clear: clearQueued,
   } = useChatMessageQueue({
     agentId: resolvedAgentId,
     threadId: activeThreadId,
@@ -987,15 +1002,25 @@ function ChatPageInner({ isVisible = true, routeParams }: ChatPageProps) {
   // commits sendSteerWhileBusy. The click always acts: the
   // server routes delivery=auto (busy → steer queue, idle → new turn); a
   // dead socket degrades to the normal send path — never a silent no-op.
-  const enqueueUnlessSharedBusy = useCallback<typeof enqueueQueued>(
-    (input) => {
+  const enqueueUnlessSharedBusy = useCallback(
+    (input: Parameters<typeof enqueueQueued>[0]) => {
       if (sharedTurnBusy(activeThreadId)) {
         antMessage.warning(t("chat.sharedTurnBusy"));
-        return "empty";
+        return "empty" as const;
       }
-      return enqueueQueued(input);
+      return (
+        tryCoordinate(input.text, Boolean(input.attachments?.length)) ??
+        enqueueQueued({ ...input, botBrowser: Boolean(privateAssistant) })
+      );
     },
-    [activeThreadId, enqueueQueued, sharedTurnBusy, t],
+    [
+      activeThreadId,
+      enqueueQueued,
+      sharedTurnBusy,
+      tryCoordinate,
+      privateAssistant,
+      t,
+    ],
   );
 
   const handleSteerQueued = useCallback(
@@ -1047,7 +1072,7 @@ function ChatPageInner({ isVisible = true, routeParams }: ChatPageProps) {
   const displayQueuedItems = queuedItems;
 
   const {
-    handleNewChat: startNewChat,
+    handleNewChat,
     handleNewChatWithAgent,
     handleSelectSession,
     navigateToAgent,
@@ -1066,11 +1091,6 @@ function ChatPageInner({ isVisible = true, routeParams }: ChatPageProps) {
     resetNavForAgentSwitch,
     markInitialNavDone,
   });
-
-  const handleNewChat = useCallback(() => {
-    clearQueued();
-    startNewChat();
-  }, [clearQueued, startNewChat]);
 
   useEffect(() => {
     return chatStore.onSlashAction((ev) => {
@@ -1492,7 +1512,9 @@ function ChatPageInner({ isVisible = true, routeParams }: ChatPageProps) {
   const freeGroupAgentKey = useMemo(
     () =>
       agents
-        .map((a) => `${a.agent_id}:${a.state ?? ""}`)
+        .map(
+          (a) => `${a.agent_id}:${a.state ?? ""}:${a.name}:${a.icon_url ?? ""}`,
+        )
         .sort()
         .join(","),
     [agents],
@@ -1528,7 +1550,7 @@ function ChatPageInner({ isVisible = true, routeParams }: ChatPageProps) {
     <ChatSidebarPanel
       workspaceDirectory
       pinnedGroupIds={freeGroups.pinnedGroupIds}
-      personalAssistantId={freeGroups.chiefId || undefined}
+      personalAssistantId={personalAssistantId}
       isMobile={isMobile}
       sidebarOpen={sidebarOpen}
       sidebarWidth={sidebarWidth}
@@ -1555,10 +1577,7 @@ function ChatPageInner({ isVisible = true, routeParams }: ChatPageProps) {
         handleSelectSession(sessionId);
       }}
       onAgentSelect={navigateToAgent}
-      onNewChatWithAgent={(agentId) => {
-        clearQueued();
-        handleNewChatWithAgent(agentId);
-      }}
+      onNewChatWithAgent={handleNewChatWithAgent}
       onDeleteSession={handleDeleteSession}
       onRenameSession={renameSession}
       onPinSession={pinSession}
@@ -1709,12 +1728,12 @@ function ChatPageInner({ isVisible = true, routeParams }: ChatPageProps) {
                   ) : null}
                 </header>
                 <div className={teamBridgeStyles.freeGroupRoomWrap}>
-                  {publishTask.cards}
                   {activeGroup ? (
                     <GroupRoom
                       key={activeGroup.group_id}
                       group={activeGroup}
                       bots={freeGroups.bots}
+                      guide={publishTask.cards}
                       onOpenSettings={() =>
                         openGroupDialog({ mode: "edit", group: activeGroup })
                       }
@@ -1995,7 +2014,6 @@ function ChatPageInner({ isVisible = true, routeParams }: ChatPageProps) {
                   />
                 )}
                 {teamBridge.selectionBanner}
-                {publishTask.cards}
                 <div
                   ref={chatContentRef}
                   style={
@@ -2032,14 +2050,17 @@ function ChatPageInner({ isVisible = true, routeParams }: ChatPageProps) {
                     !hasChatModel ? (
                     <ModelConfigEmpty canConfigure={canConfigureModels} />
                   ) : showWelcome ? (
-                    <WelcomeScreen
-                      agentName={activeAgent?.name ?? null}
-                      welcomeSuffix={welcomeSuffix}
-                      quickCards={expertQuickCards}
-                      onPromptClick={handlePromptClick}
-                      hideMascot={isStreaming || liveSpeakers.length > 0}
-                      isTeam={isTeamChat}
-                    />
+                    <>
+                      <WelcomeScreen
+                        agentName={activeAgent?.name ?? null}
+                        welcomeSuffix={welcomeSuffix}
+                        quickCards={expertQuickCards}
+                        onPromptClick={handlePromptClick}
+                        hideMascot={isStreaming || liveSpeakers.length > 0}
+                        isTeam={isTeamChat}
+                      />
+                      {publishTask.cards}
+                    </>
                   ) : (
                     <QuoteMessageContext.Provider value={null}>
                       <ChatAgentProfileProvider
@@ -2090,6 +2111,7 @@ function ChatPageInner({ isVisible = true, routeParams }: ChatPageProps) {
                             onAcpPermissionSelect={handleAcpPermissionSelect}
                             onHitlDecision={handleHitlDecision}
                             onTurnRailVisibilityChange={setTurnRailVisible}
+                            appendFooter={publishTask.cards}
                             onOpenBrowser={
                               hasBrowserTool ? openBrowserTab : undefined
                             }
@@ -2389,6 +2411,7 @@ function ChatPageInner({ isVisible = true, routeParams }: ChatPageProps) {
                   }
                   onSend={wrappedHandleSend}
                   onSideChat={embedded?.openSide}
+                  isCoordinationChat={publishTask.isCoordinationChat}
                   onPublishTask={publishTask.openFromComposer}
                   onQueue={enqueueUnlessSharedBusy}
                   queuedItems={displayQueuedItems}
@@ -2417,10 +2440,11 @@ function ChatPageInner({ isVisible = true, routeParams }: ChatPageProps) {
                     activeExternalEngine
                       ? {
                           name: activeExternalEngine.label,
-                          model: activeExternalEngine.engine.model,
-                          effort: activeExternalEngine.engine.thought_level,
-                          onOpen: () =>
-                            navigate("/admin/models?presetTab=local"),
+                          model: activeExternalEngine.model,
+                          effort: activeExternalEngine.effort,
+                          onOpen: activeExternalEngine.bound
+                            ? undefined
+                            : () => navigate("/admin/models?presetTab=local"),
                         }
                       : undefined
                   }

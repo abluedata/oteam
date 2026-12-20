@@ -279,6 +279,43 @@ export default function AssistantTurnView({
     !compactProcess &&
     turnHasProcessSummary(trailingSplit, { deferLoneDecision });
   const anyProcessShown = firstProcessSegmentIdx >= 0 || showTrailingProcess;
+  const errors = [...(trailingSplit.errorMessages ?? [])];
+  const last = messages.at(-1);
+  if (
+    last &&
+    !turnStreaming &&
+    !hasPendingHitl &&
+    !fullSplit.answerMessage &&
+    !fullSplit.errorMessages?.length &&
+    !hasToolMedia &&
+    !knowledgeCitations.length &&
+    !todoItems.length &&
+    !trailingCreations.length &&
+    !segmentProcess.some((segment) => segment.created.length) &&
+    !messages.some((message) => message.attachments?.length)
+  ) {
+    const failed = fullSplit.tools.findLast(
+      (tool) => tool.status === "error" || tool.toolData?.errorCode,
+    );
+    if (failed || (fullSplit.thinkings.length && !fullSplit.tools.length)) {
+      const denied =
+        /permission check failed|permission denied|user denied permission/i.test(
+          failed?.toolData?.output ?? "",
+        );
+      errors.push({
+        id: last.id,
+        timestamp: last.timestamp,
+        role: "assistant",
+        status: "error",
+        content: denied
+          ? t("chat.toolDeniedNoReply", "工具请求未获授权，未收到最终回复。")
+          : t(
+              "chat.noFinalReply",
+              "本轮已结束，未收到最终回复。请核对执行记录后再试。",
+            ),
+      });
+    }
+  }
 
   const todoPanel =
     todoItems.length > 0 ? (
@@ -301,7 +338,7 @@ export default function AssistantTurnView({
     ) ||
     hitlLayout.segments.length > 0 ||
     Boolean(trailingSplit.answerMessage) ||
-    (trailingSplit.errorMessages?.length ?? 0) > 0 ||
+    errors.length > 0 ||
     hasToolMedia ||
     knowledgeCitations.length > 0 ||
     showOpenBrowser ||
@@ -362,7 +399,7 @@ export default function AssistantTurnView({
         </div>
       ) : null}
       <TurnErrorBubbles
-        messages={trailingSplit.errorMessages}
+        messages={errors}
         agentId={agentId}
         showAvatar={
           firstSummaryIdx < 0 &&

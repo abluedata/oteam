@@ -14,7 +14,7 @@ Choose the package for your computer:
 | Windows x64 | Portable archive (ZIP) | Extract the entire ZIP to a folder, then open `Octop Bot.exe` from that folder. |
 | Mac with Apple Silicon (M series) | Disk image (DMG) | Open the DMG, drag **Octop Bot** to **Applications**, then launch it there. |
 
-Version **1.0.3-beta.7** is available for both platforms. The packages include Python and the local Octop service.
+Version **1.0.0** is available for both platforms. The packages include Python and the local Octop service.
 
 ## Join the WeChat group
 

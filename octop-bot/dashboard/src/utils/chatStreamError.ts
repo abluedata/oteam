@@ -13,6 +13,8 @@ const _STREAM_ERROR_KEYS = [
   "stream_errors.timeout_network",
   "stream_errors.provider_unavailable",
   "stream_errors.external_model_unavailable",
+  "stream_errors.external_region_unsupported",
+  "stream_errors.external_disconnected",
   "stream_errors.invalid_request",
   "stream_errors.model_call_failed",
   "stream_errors.path_outside_root",
@@ -41,6 +43,23 @@ const EXCEPTION_WRAPPER_RE =
 // Match only a complete CLI failure, never a quoted error or an explanation.
 const EXTERNAL_MODEL_UNAVAILABLE_RE =
   /^(?:⚠\uFE0F?\s*)?failed to construct executor:\s*unknown model key [^\r\n]+:\s*model not found\.?\s*(?:\nError ID:\s*[\w-]+\s*)?$/i;
+
+function externalError(message: string): StreamErrorKey | null {
+  if (EXTERNAL_MODEL_UNAVAILABLE_RE.test(message)) {
+    return "stream_errors.external_model_unavailable";
+  }
+  if (
+    /^(?:⚠\uFE0F?\s*)?FAILED_PRECONDITION\s*\(code 400\):\s*User location is not supported for the API use\.?\s*(?:\nError ID:\s*[\w-]+\s*)?$/i.test(
+      message,
+    )
+  ) {
+    return "stream_errors.external_region_unsupported";
+  }
+  if (/^(?:⚠\uFE0F?\s*)?Connection closed\.?$/i.test(message)) {
+    return "stream_errors.external_disconnected";
+  }
+  return null;
+}
 
 const STREAM_ERROR_ACTIONS: Partial<Record<StreamErrorKey, StreamErrorAction>> =
   {
@@ -177,9 +196,8 @@ export function classifyChatStreamError(
   const lower = msg.toLowerCase();
   const compact = lower.replace(/[_\s]/g, "");
 
-  if (EXTERNAL_MODEL_UNAVAILABLE_RE.test(msg)) {
-    return "stream_errors.external_model_unavailable";
-  }
+  const external = externalError(msg);
+  if (external) return external;
 
   if (
     lower.includes("outside root directory") ||
@@ -316,8 +334,7 @@ function isModelRetryEnvelope(message: string | null | undefined): boolean {
 export function isChatStreamError(message: string | null | undefined): boolean {
   if (!message) return false;
   if (message.includes(TOOL_CALL_REPEAT_MARK)) return true;
-  if (EXTERNAL_MODEL_UNAVAILABLE_RE.test(normalizeMessage(message)))
-    return true;
+  if (externalError(normalizeMessage(message))) return true;
   return isModelRetryEnvelope(message);
 }
 
@@ -329,11 +346,9 @@ export function chatStreamErrorInfo(message: string): {
   if (!isChatStreamError(message)) return null;
   return {
     code: "stream_error",
-    source:
-      classifyChatStreamError(message) ===
-      "stream_errors.external_model_unavailable"
-        ? "external_agent"
-        : "model_retry",
+    source: externalError(normalizeMessage(message))
+      ? "external_agent"
+      : "model_retry",
   };
 }
 

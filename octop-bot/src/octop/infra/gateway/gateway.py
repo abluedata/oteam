@@ -22,6 +22,7 @@ from octop.i18n import channel_probe_incomplete, channel_runtime_reason, tr
 from octop.infra.db.lease import LEASE_SECONDS, RECONCILE_SECONDS
 from octop.infra.db.repos.channels import ChannelRow
 from octop.infra.db.repos.sessions import SessionRow
+from octop.infra.db.repos.threads import ThreadRow
 from octop.infra.errors import ErrorCode, OctopError
 from octop.infra.gateway.cli import CLI_CHANNEL_ID, CliChannel, CliHub
 from octop.infra.gateway.history_backfill import HistoryBackfillQueue
@@ -581,10 +582,7 @@ class Gateway:
         )
 
     async def notify_dashboard_push(
-        self,
-        session: SessionRow,
-        agent_id: str,
-        text: str,
+        self, session: SessionRow | ThreadRow, agent_id: str, text: str, *, message_id: str = ""
     ) -> None:
         """Fan out a toast payload to the owner's dashboard notification sockets."""
         if not text.strip():
@@ -600,6 +598,7 @@ class Gateway:
                 "thread_id": session.thread_id,
                 "text": text,
                 "agent_name": agent_name,
+                **({"message_id": message_id} if message_id else {}),
             },
         )
 

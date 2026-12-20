@@ -15,24 +15,14 @@ import type {
 
 /**
  * Auth + setup module — adapted to octop's multi-user backend.
- *
- * Octop endpoints (spec §11.3):
- *  - GET  /api/setup/status         → { setup_required }
- *  - POST /api/setup/initial-admin  → 201 { id, username, role }
- *  - POST /api/auth/login           → { access_token, token_type, expires_in, user }
- *  - POST /api/auth/logout          → 204
- *  - GET  /api/auth/me              → { id, username, role, display_name }
- *  - POST /api/auth/change-password → 204
- *
- * The shape exported below is intentionally a superset that keeps a few
- * legacy fields populated (``setup_done``, ``enabled``, ``has_password``)
- * so existing finnie-derived components compile until they're replaced
- * by the octop settings editors in phase 14.6.
+ * Keeps legacy compat flags (setup_done, enabled, has_password).
  */
 
 export interface AuthStatus {
   /** True when no admin exists yet — UI must redirect to /setup. */
   setup_required: boolean;
+  /** True when initial admin exists in this wizard run before `/setup/finish`. */
+  wizard_in_progress?: boolean;
   /** Desktop shell only: a user named ``local`` already exists. */
   local_account: boolean;
   /** Legacy alias of ``!setup_required`` kept for compat. */
@@ -277,6 +267,7 @@ export interface SetupBody {
 
 interface RawSetupStatus {
   setup_required: boolean;
+  wizard_in_progress?: boolean;
   local_account?: boolean;
   wizard_password_required?: boolean;
   wizard_password_exists?: boolean;
@@ -346,6 +337,7 @@ export const authApi = {
         const raw = await request<RawSetupStatus>("/setup/status");
         const value: AuthStatus = {
           setup_required: raw.setup_required,
+          wizard_in_progress: raw.wizard_in_progress ?? false,
           local_account: raw.local_account ?? false,
           setup_done: !raw.setup_required,
           enabled: true,

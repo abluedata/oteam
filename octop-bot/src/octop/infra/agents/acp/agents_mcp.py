@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from typing import Any
 
+from octop.infra.agents.acp.chief_mcp import CHIEF_TOOLS, chief_rpc
 from octop.infra.agents.acp.delegation import AgentScope
 from octop.infra.utils.mcp_jsonrpc import (
     JSONRPC_METHOD_NOT_FOUND,
@@ -58,6 +59,8 @@ async def handle_agents_mcp(
     *,
     scope: AgentScope,
     team: Any,
+    manager: Any = None,
+    services: Any = None,
 ) -> dict[str, Any]:
     """Answer one JSON-RPC request. An empty dict means the caller should return 202."""
     method = str(body.get("method") or "")
@@ -71,6 +74,9 @@ async def handle_agents_mcp(
     if method == "tools/list":
         allowed = set(scope.tools)
         cards = [card for card in (_LIST, _ASK) if card["name"] in allowed]
+        if allowed.intersection(CHIEF_TOOLS) and scope.chief_context:
+            result = await chief_rpc(body, scope, manager, services)
+            cards.extend(result.get("tools", []))
         return mcp_ok(req_id, {"tools": cards})
     if method == "ping":
         return mcp_ok(req_id, {})
@@ -81,6 +87,10 @@ async def handle_agents_mcp(
     name = str(params.get("name") or "") if isinstance(params, dict) else ""
     if name not in set(scope.tools):
         return mcp_text_result(req_id, f"Unknown tool: {name}", failed=True)
+    if name in CHIEF_TOOLS:
+        return await chief_rpc(body, scope, manager, services)
+    if team is None:
+        return mcp_text_result(req_id, "Expert calls unavailable", failed=True)
     if name == "agent_list":
         return mcp_text_result(req_id, _peer_lines(team, scope))
     if name != "ask_agent":

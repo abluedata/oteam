@@ -380,7 +380,7 @@ test("CLI 缺少命令时退出 1", async (t) => {
 for (const [option, code, output] of [["--help", 0, /Usage:/], ["--not-a-valid-option", 2, /unknown option/]]) {
   // Option parsing happens before the supervisor is entered, so this must work
   // even where the process table is unreadable.
-  test(`run-dev.sh ${option} 在进入监督器前就返回 ${code}`, async (t) => {
+  test(`run-dev.sh ${option} 在进入监督器前就返回 ${code}`, posix, async (t) => {
     const run = await spawnCase(t, () => ({ command: "bash", args: [shellPath, option] }));
     await exited(run, code);
     assert.match(run.stdout + run.stderr, output);

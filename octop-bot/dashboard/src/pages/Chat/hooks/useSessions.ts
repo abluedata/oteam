@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useSyncExternalStore } from "react";
+import { useCallback, useEffect, useRef, useSyncExternalStore } from "react";
 import { useTranslation } from "react-i18next";
 import { deleteConversation } from "../utils/deleteConversation";
 import {
@@ -334,13 +334,21 @@ export function resetSessionStoreForTests() {
   };
 }
 
-export function useSessions(agentId: string | null) {
+function noSubscription() {
+  return () => {};
+}
+
+export function useSessions(agentId: string | null, visible = true) {
   const { t } = useTranslation();
-  syncStoreToAgent(agentId);
-  const { sessions, loading, hasMore, loadingMore } = useSyncExternalStore(
-    subscribeSessionStore,
-    getSessionSnapshot,
+  // A hidden, kept-alive chat must not take the store back from /sessions.
+  if (visible) syncStoreToAgent(agentId);
+  const lastVisible = useRef(getSessionSnapshot());
+  const snapshot = useSyncExternalStore(
+    visible ? subscribeSessionStore : noSubscription,
+    visible ? getSessionSnapshot : () => lastVisible.current,
   );
+  if (visible) lastVisible.current = snapshot;
+  const { sessions, loading, hasMore, loadingMore } = snapshot;
 
   const fetchSessions = useCallback(
     async (activeThreadId?: string) => {
@@ -458,7 +466,7 @@ export function useSessions(agentId: string | null) {
 
   // Fetch only: agent switches are synced in-render via syncStoreToAgent.
   useEffect(() => {
-    if (!agentId) return;
+    if (!visible || !agentId) return;
     const cached = readCachedSessionPage(agentId);
     const limit = cached?.limit ?? SESSION_PAGE_SIZE;
     if (!cached) {
@@ -480,9 +488,10 @@ export function useSessions(agentId: string | null) {
         if (_storeAgentId === requestedAgent) setModuleLoading(false);
       }
     })();
-  }, [agentId]);
+  }, [agentId, visible]);
 
   useEffect(() => {
+    if (!visible) return;
     return onSessionEvent((event) => {
       if (event.kind === "sessionRenamed") {
         const title = formatThreadTitle(event.title);
@@ -528,7 +537,7 @@ export function useSessions(agentId: string | null) {
       const { sessionId } = event;
       setModuleSessions((prev) => prev.filter((s) => s.id !== sessionId));
     });
-  }, []);
+  }, [visible]);
 
   const createSession = useCallback((): {
     session: Session;
@@ -555,6 +564,7 @@ export function useSessions(agentId: string | null) {
     const resolvedId = octopThreadsApi
       .create(agentId)
       .then((created) => {
+        if (_storeAgentId !== agentId) return created.thread_id;
         markPendingThread(created.thread_id);
         const now = Math.floor(Date.now() / 1000);
         const session = toSession({
@@ -575,7 +585,10 @@ export function useSessions(agentId: string | null) {
         return created.thread_id;
       })
       .catch(() => {
-        setModuleSessions((prev) => prev.filter((s) => s.id !== "__pending__"));
+        if (_storeAgentId === agentId)
+          setModuleSessions((prev) =>
+            prev.filter((s) => s.id !== "__pending__"),
+          );
         return "";
       });
     return { session: placeholder, resolvedId };

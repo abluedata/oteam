@@ -2,9 +2,35 @@
 
 from __future__ import annotations
 
+from pathlib import Path
+
 import pytest
 
 from octop.infra.agents.settings import acp_host
+
+
+@pytest.mark.parametrize(
+    ("command", "args"),
+    [
+        ("node.exe", ["npx-cli.js", "-y", "@agentclientprotocol/codex-acp"]),
+        ("npx.cmd", ["-y", "@zed-industries/codex-acp"]),
+        ("npx", ["-y", "@zed-industries/claude-agent-acp"]),
+    ],
+)
+async def test_npx_adapter_launch_ignores_parent_package_manager(tmp_path, command, args):
+    from octop.infra.agents.settings.acp import adapter_launch_dir
+
+    (tmp_path / "package.json").write_text('{"devEngines":{"packageManager":{"name":"pnpm"}}}')
+    work = tmp_path / "agents" / "chief"
+    work.mkdir(parents=True)
+    async with adapter_launch_dir(command, args, str(work)) as cwd:
+        launch = Path(cwd)
+        assert not launch.is_relative_to(tmp_path)
+        assert not list(launch.iterdir())
+    assert not launch.exists()
+    assert work.exists()
+    async with adapter_launch_dir("npx", ["./local-acp"], str(work)) as cwd:
+        assert cwd == str(work)
 
 
 def test_windows_npx_runner_keeps_arguments_out_of_the_shell(tmp_path, monkeypatch):

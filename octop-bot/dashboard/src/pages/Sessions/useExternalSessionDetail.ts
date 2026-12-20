@@ -1,6 +1,7 @@
 import {
   useCallback,
   useEffect,
+  useLayoutEffect,
   useRef,
   useState,
   type SetStateAction,
@@ -23,6 +24,7 @@ import {
 import { cleanModelName } from "./SessionProviderBadge";
 import {
   getCachedSessionDetail,
+  restoreSessionImages,
   setCachedSessionDetail,
 } from "./sessionCaches";
 
@@ -55,7 +57,14 @@ export function useExternalSessionDetail({
   const [messages, setMessages] = useState<LocalSessionMessage[]>([]);
   const [detailLoading, setDetailLoading] = useState(false);
   const [detailError, setDetailError] = useState("");
-  const [turnActive, setTurnActive] = useState(false);
+  const [activeKey, setActiveKey] = useState<string | null>(null);
+  const turnActive = !!sessionKey && activeKey === sessionKey;
+  const setTurnActive = useCallback(
+    (active: boolean) => {
+      setActiveKey(active ? sessionKey : null);
+    },
+    [sessionKey],
+  );
   const [retryCount, setRetryCount] = useState(0);
   const [liveDelta, setLiveDelta] = useState("");
   const [liveThinking, setLiveThinking] = useState("");
@@ -85,22 +94,27 @@ export function useExternalSessionDetail({
   }, [setLiveActivities, invalidateDetail]);
 
   const reloadDetail = useCallback(
-    async (key: string, silent = false) => {
+    async (key: string, silent = false, interrupted = false) => {
       const seq = ++loadSeqRef.current;
       if (!silent) setDetailLoading(true);
       setDetailError("");
       try {
-        const detail = await localSessionsApi.detail(key);
+        const response = await localSessionsApi.detail(key);
         if (seq !== loadSeqRef.current) return;
+        const detail = restoreSessionImages(key, response);
         setCachedSessionDetail(key, detail);
+        if (key !== detail.session.session_key)
+          setCachedSessionDetail(detail.session.session_key, detail);
         const waiting =
+          // ACP replays a completed transcript without per-message timestamps.
+          detail.session.provider !== "antigravity" &&
           !detail.session.is_turn_active &&
           !historyContainsActivities(
             detail.messages ?? [],
             liveActivitiesRef.current,
             liveBoundaryRef.current,
           );
-        setAwaitingHistory(waiting);
+        setAwaitingHistory(waiting && !interrupted);
         setMessages(
           (detail.session.is_turn_active || waiting) && liveBoundaryRef.current
             ? historyBeforeLiveTurn(
@@ -141,15 +155,23 @@ export function useExternalSessionDetail({
         if (seq === loadSeqRef.current) setDetailLoading(false);
       }
     },
-    [onEffortDetected, onModelDetected, onSessionUpdated, t, setLiveActivities],
+    [
+      onEffortDetected,
+      onModelDetected,
+      onSessionUpdated,
+      t,
+      setLiveActivities,
+      setTurnActive,
+    ],
   );
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     resetLive();
     setDetailError("");
+    setTurnActive(false);
     if (!sessionKey) {
       setMessages([]);
-      setTurnActive(false);
+      setDetailLoading(false);
       return;
     }
     const cached = getCachedSessionDetail(sessionKey);
@@ -254,16 +276,23 @@ export function useExternalSessionDetail({
           ]);
         } else if (event.type === "done") {
           terminal = true;
+          if (event.cancelled && sessionKey.startsWith("antigravity:")) {
+            message.info(
+              t("workspaceSessions.cancelledToast", { name: "Antigravity" }),
+            );
+          }
           setTurnActive(false);
           setLiveActivities((prev) =>
             prev.map((a) =>
               a.status === "running" ? { ...a, status: "unknown" } : a,
             ),
           );
-          setAwaitingHistory(true);
-          void reloadDetail(sessionKey, true).then((loaded) => {
-            if (!loaded) retry();
-          });
+          setAwaitingHistory(!event.cancelled);
+          void reloadDetail(sessionKey, true, event.cancelled).then(
+            (loaded) => {
+              if (!loaded && !event.cancelled) retry();
+            },
+          );
         } else if (event.type === "error") {
           terminal = true;
           setLiveActivities((prev) =>
@@ -275,6 +304,7 @@ export function useExternalSessionDetail({
           );
           setTurnActive(false);
           if (event.message) message.error(event.message);
+          void reloadDetail(sessionKey, true, true);
         }
       },
       onError: retry,

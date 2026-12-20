@@ -23,6 +23,7 @@ from octop.infra.agents.security.hitl_session import (
     thread_id_from_interrupt_request,
     thread_id_from_request,
 )
+from octop.infra.gateway.hitl.coordinator import approve_decisions_if_allowed
 
 
 @pytest.fixture
@@ -194,6 +195,30 @@ def test_build_harness_config_skips_interrupt_for_allowed_thread(
         assert write_cfg["when"](None) is False
     with hitl_thread_scope("other"):
         assert write_cfg["when"](None) is True
+
+
+def test_chief_delete_still_needs_approval_after_registration_and_rebuild(
+    manager: AgentManager,
+) -> None:
+    from octop_harness.config import HarnessAgentConfig
+
+    policy = manager._security.harness_policy()
+    ordinary = HarnessAgentConfig(name="ordinary")
+    assert not (policy.apply_to_config(ordinary).interrupt_on or {}).get("octop_bot_delete")
+    chief = HarnessAgentConfig(name="chief", interrupt_on={"octop_bot_delete": True})
+    registered = policy.apply_to_config(chief)
+    assert (registered.interrupt_on or {}).get("octop_bot_delete") is True
+    manager._security.save({"hitl": {"enabled": True, "tools": ["write_file"]}})
+    rebuilt = manager._security.harness_policy().apply_to_config(registered)
+    assert rebuilt.interrupt_on and rebuilt.interrupt_on["octop_bot_delete"] is True
+    assert "write_file" in rebuilt.interrupt_on
+    store = HitlSessionPolicyStore()
+    store.set("t", HitlSessionPolicy(mode="allow_all"))
+    chunk = {
+        "type": "hitl_required",
+        "request": {"action_requests": [{"name": "octop_bot_delete"}]},
+    }
+    assert approve_decisions_if_allowed(store, "t", chunk) is None
 
 
 def test_ephemeral_allow_all_does_not_persist() -> None:

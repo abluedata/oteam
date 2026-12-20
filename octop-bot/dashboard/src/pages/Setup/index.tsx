@@ -19,6 +19,7 @@ import PasswordStep from "./steps/PasswordStep";
 import AdminStep from "./steps/AdminStep";
 import type { AdminCreds } from "./steps/AdminStep";
 import ModelStep from "./steps/ModelStep";
+import { WizardLocalAgentsBar } from "./steps/WizardLocalAgentsBar";
 import FinishStep from "./steps/FinishStep";
 import type { ProviderDraft } from "./wizardClient";
 import {
@@ -80,8 +81,25 @@ export default function SetupPage() {
       .then(async (status) => {
         if (cancelled) return;
         if (!status.setup_required && !localAccount) {
-          wizardSession.clearAll();
-          navigate("/login", { replace: true });
+          const resumingMidWizard =
+            Boolean(status.wizard_in_progress) &&
+            Boolean(wizardSession.loadSetupJwt() || wizardSession.loadToken());
+          if (!resumingMidWizard) {
+            wizardSession.clearAll();
+            navigate("/login", { replace: true });
+            return;
+          }
+          const savedDraft = wizardSession.loadDraft();
+          setAdminCreds(
+            (prev) =>
+              prev ?? {
+                username: savedDraft.adminUsername || "admin",
+                password: null,
+              },
+          );
+          if (savedDraft.provider) setProviderDraft(savedDraft.provider);
+          goToStep(STEP_MODEL);
+          setChecking(false);
           return;
         }
 
@@ -331,18 +349,27 @@ export default function SetupPage() {
             />
           )}
           {current === STEP_MODEL && (
-            <ModelStep
-              onBack={() => goToStep(STEP_ADMIN)}
-              onSkip={() => {
-                setProviderDraft(null);
-                wizardSession.saveDraft({});
-                goToStep(STEP_FINISH);
-              }}
-              onContinue={(draft) => {
-                setProviderDraft(draft);
-                goToStep(STEP_FINISH);
-              }}
-            />
+            <>
+              <WizardLocalAgentsBar
+                onActivated={() => {
+                  setProviderDraft(null);
+                  wizardSession.saveDraft({});
+                  goToStep(STEP_FINISH);
+                }}
+              />
+              <ModelStep
+                onBack={() => goToStep(STEP_ADMIN)}
+                onSkip={() => {
+                  setProviderDraft(null);
+                  wizardSession.saveDraft({});
+                  goToStep(STEP_FINISH);
+                }}
+                onContinue={(draft) => {
+                  setProviderDraft(draft);
+                  goToStep(STEP_FINISH);
+                }}
+              />
+            </>
           )}
           {current === STEP_FINISH && adminCreds && (
             <FinishStep adminCreds={adminCreds} providerDraft={providerDraft} />

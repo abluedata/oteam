@@ -196,14 +196,14 @@ export default function MainLayout() {
     onToggleHistory: handleHistoryRailToggle,
   });
 
-  // The classic rail stays in the layout on phones. The minimal menu is a drawer.
+  // On mobile viewports, keep the navigation rail in an off-canvas drawer.
   useEffect(() => {
     if (isMobile) {
-      setCollapsed(isMinimalLayout);
+      setCollapsed(true);
     } else {
       setCollapsed(getSavedCollapsed());
     }
-  }, [isMobile, isMinimalLayout]);
+  }, [isMobile]);
 
   // Escape closes whichever mobile rail is covering the page. Desktop rails
   // stay put: there they are part of the layout, not an overlay.
@@ -223,25 +223,18 @@ export default function MainLayout() {
         setChatSidebarOpen(false);
         return;
       }
-      if (isMinimalLayout && !collapsed) setCollapsed(true);
+      if (!collapsed) setCollapsed(true);
     };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [
-    chatSidebarOpen,
-    collapsed,
-    currentPath,
-    isMobile,
-    isMinimalLayout,
-    setChatSidebarOpen,
-  ]);
+  }, [chatSidebarOpen, collapsed, currentPath, isMobile, setChatSidebarOpen]);
 
   // On mobile, collapse sidebar when navigating to a new page
   useEffect(() => {
-    if (isMobile && isMinimalLayout) {
+    if (isMobile) {
       setCollapsed(true);
     }
-  }, [currentPath, isMobile, isMinimalLayout]);
+  }, [currentPath, isMobile]);
 
   // Listen for custom event from ChatPage mobile header to toggle the global
   // navigation sidebar (since the global Header is hidden on mobile fullscreen).
@@ -345,7 +338,7 @@ export default function MainLayout() {
             }}
           >
             {/* Mobile overlay backdrop */}
-            {isMobile && isMinimalLayout && !collapsed && (
+            {isMobile && !collapsed && (
               <div
                 onClick={toggleCollapsed}
                 style={{
@@ -359,7 +352,7 @@ export default function MainLayout() {
 
             <div
               data-oteam-navigation={
-                isMinimalLayout && (!isMobile || !collapsed) ? "" : undefined
+                isMinimalLayout && !isMobile ? "" : undefined
               }
               style={{
                 position: "relative",
@@ -505,7 +498,7 @@ export default function MainLayout() {
                         >
                           <RequirePermission path="/workspaces">
                             <Suspense fallback={<PageLoading />}>
-                              <WorkspacesPage />
+                              <WorkspacesPage active={onWorkspaces} />
                             </Suspense>
                           </RequirePermission>
                         </div>

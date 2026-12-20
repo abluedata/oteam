@@ -42,6 +42,53 @@ describe("PublishedTaskMessagesBar", () => {
     vi.restoreAllMocks();
   });
 
+  it("keeps conflicts visible above folded results and hides them on task revocation", () => {
+    const view = (revoked: boolean) => (
+      <MemoryRouter>
+        <PublishedTaskMessagesBar
+          items={[
+            {
+              ...sampleTask,
+              personal_chat: true,
+              status: "completed",
+              revoked,
+              can_stop: false,
+              pending: [],
+              workspace_name: "演练目录",
+              workspace_conflicts: ["docs/guide.md"],
+              result_excerpt: "已完成汇总",
+              execution_steps: [
+                {
+                  node: "draft-0",
+                  agent: "pm",
+                  expert_name: "产品专家",
+                  runner: "direct",
+                  session_id: "thr_1",
+                  status: "completed",
+                  assignment: "修改说明",
+                },
+              ],
+            },
+          ]}
+          loading={false}
+          onRefresh={vi.fn()}
+          onOpenDetail={vi.fn()}
+        />
+      </MemoryRouter>
+    );
+    const { rerender } = render(view(false));
+    expect(screen.getByText("合并有冲突")).toBeVisible();
+    expect(screen.getByText(/docs\/guide.md/)).toBeVisible();
+    expect(
+      screen.getByRole("button", { name: "打开产品专家的独立会话" }),
+    ).toBeVisible();
+    expect(screen.queryByText("修改说明")).toBeNull();
+    rerender(view(true));
+    expect(screen.queryByText("合并有冲突")).toBeNull();
+    expect(screen.queryByText(/docs\/guide.md/)).toBeNull();
+    expect(screen.queryByText(/演练目录/)).toBeNull();
+  });
+
   it("shows actual private agent assignments and sanitized failures on the task", () => {
     const item: LinkedTaskMessage = {
       ...sampleTask,

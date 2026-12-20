@@ -3,7 +3,7 @@ import { useChatNavigate } from "../ChatRouteContext";
 import { octopThreadsApi } from "../../../api/modules/octopThreads";
 import * as chatStore from "./chatStore";
 import { EMPTY_CHAT_SESSION_KEY } from "../constants";
-import { pickPreferredSession, toSession, type Session } from "./useSessions";
+import { pickPreferredSession, type Session } from "./useSessions";
 
 interface UseChatSessionActionsParams {
   resolvedAgentId: string | null | undefined;
@@ -98,6 +98,7 @@ export function useChatSessionActions({
   const navigateToAgent = useCallback(
     (agentId: string) => {
       if (!agentId) return;
+      // useChatNavigation selects the preferred thread from useSessions.
       resetNavForAgentSwitch();
       navigate(`/chat/${agentId}`, { replace: true });
       setActiveAgent(agentId);
@@ -105,22 +106,6 @@ export function useChatSessionActions({
       // Clearing the thread we are leaving would drop an in-flight turn.
       chatStore.clearMessages(EMPTY_CHAT_SESSION_KEY);
       if (isMobile) setSidebarOpen(false);
-
-      void (async () => {
-        try {
-          const rows = await octopThreadsApi.list(agentId);
-          const preferred = pickPreferredSession(rows.map(toSession));
-          if (preferred) {
-            markInitialNavDone(agentId);
-            void octopThreadsApi.rebind(agentId, preferred.id).catch(() => {});
-            navigate(`/chat/${agentId}/${preferred.id}`, { replace: true });
-          } else {
-            markInitialNavDone(agentId);
-          }
-        } catch {
-          /* initialNav effect picks thread once sessions load */
-        }
-      })();
     },
     [
       setActiveAgent,
@@ -128,7 +113,6 @@ export function useChatSessionActions({
       isMobile,
       setSidebarOpen,
       resetNavForAgentSwitch,
-      markInitialNavDone,
     ],
   );
 

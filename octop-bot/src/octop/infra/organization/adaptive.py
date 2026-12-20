@@ -18,6 +18,7 @@ REVIEWS = {"code-review", "recheck"}
 class Job(BaseModel):
     model_config = ConfigDict(extra="forbid", strict=True, str_strip_whitespace=True)
     role: Literal["executor", "checker"]
+    expert: int | None = Field(default=None, ge=1)
     task: str = Field(min_length=1, max_length=800)
     after: list[int] = Field(default_factory=list, max_length=4)
     runner: Literal["auto", "antigravity", "codex"] = "auto"
@@ -34,10 +35,10 @@ class Assignment(Node):
     inputs: tuple[str, ...] = ()
 
 
-def breakdown(text: str, options: TaskOptions) -> Breakdown:
+def breakdown(text: str, options: TaskOptions, *, expert_count: int = 0) -> Breakdown:
     try:
         raw = structured_result(text)
-        if isinstance(raw, dict) and set(raw) == {"ai-executor", "ai-checker"}:
+        if not expert_count and isinstance(raw, dict) and set(raw) == {"ai-executor", "ai-checker"}:
             # A running v1 planner can finish after the server has upgraded.
             old = assignments(text)
             return Breakdown(
@@ -49,6 +50,11 @@ def breakdown(text: str, options: TaskOptions) -> Breakdown:
         plan = Breakdown.model_validate(raw)
         if options.collaboration == "team" and len(plan.tasks) < 2:
             raise ValueError("team needs two jobs")
+        slots = {job.expert for job in plan.tasks if job.expert is not None}
+        if any(slot > expert_count for slot in slots) or len(slots) < min(2, expert_count):
+            raise ValueError("invalid expert selection")
+        if expert_count and any(job.expert is None for job in plan.tasks):
+            raise ValueError("missing expert assignment")
         seen = set()
         for number, job in enumerate(plan.tasks, 1):
             if (
@@ -78,7 +84,7 @@ def review(text: str) -> CodeReview:
 def validate_output(plan: Plan, node_id: str, text: str) -> None:
     if node_id == "decompose":
         if "adaptive_decomposition" in plan.reasons and plan.execution:
-            breakdown(text, plan.execution)
+            breakdown(text, plan.execution, expert_count=len(plan.experts))
         else:
             assignments(text)
     if node_id in REVIEWS:
@@ -129,7 +135,7 @@ def resolve_nodes(plan: Plan, snap: Snapshot, outputs: dict[str, str] | None = N
         ):
             raise ControlError("incomplete_output")
         return start
-    work = breakdown(outputs["decompose"], plan.execution)
+    work = breakdown(outputs["decompose"], plan.execution, expert_count=len(plan.experts))
     for step in snap.steps:
         if (
             step.node_id in REVIEWS
@@ -144,7 +150,7 @@ def resolve_nodes(plan: Plan, snap: Snapshot, outputs: dict[str, str] | None = N
                 node_id=f"draft-{i}",
                 kind="Agent",
                 action="draft",
-                agent="ai-" + job.role,
+                agent=plan.experts[job.expert - 1].agent_id if job.expert else "ai-" + job.role,
                 job=job,
                 inputs=tuple(f"draft-{j - 1}" for j in job.after),
             )
@@ -190,6 +196,20 @@ def resolve_nodes(plan: Plan, snap: Snapshot, outputs: dict[str, str] | None = N
                 ]
             )
     return [*start, *(n for n in nodes if n.kind != "Agent" and n.kind != "Goal")]
+
+
+def ready_batch(pending: list[Node], done: dict[str, str]) -> list[Node]:
+    """Only compiled private jobs can run together. Keep every other boundary ordered."""
+    if not pending or not isinstance(pending[0], Assignment) or not pending[0].job:
+        return pending[:1]
+    ready: list[Node] = [
+        node
+        for node in pending
+        if isinstance(node, Assignment) and node.job and all(key in done for key in node.inputs)
+    ]
+    if not ready:
+        raise ControlError("incomplete_output")
+    return ready
 
 
 def preferred_runner(node: Node) -> External | None:

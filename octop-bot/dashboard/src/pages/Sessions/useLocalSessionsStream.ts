@@ -96,8 +96,8 @@ export function useLocalSessionsStream(statusFilter: "all" | "running") {
       );
     };
 
-    void load().finally(() => {
-      if (!disposed) connect(true);
+    void load().then((loaded) => {
+      if (!disposed) connect(loaded);
     });
 
     return () => {
@@ -107,45 +107,74 @@ export function useLocalSessionsStream(statusFilter: "all" | "running") {
     };
   }, [load, statusFilter]);
 
-  const applyUpdatedSession = useCallback((updated: LocalSessionSummary) => {
-    setOverview((prev) => {
-      if (!prev) return prev;
-      const replaceInList = (list: LocalSessionSummary[]) =>
-        list.map((item) => {
-          if (item.session_key !== updated.session_key) return item;
-          // A detail request started before registration may still return the
-          // discovery ID. Keep the workspace association from the new snapshot.
+  const applyUpdatedSession = useCallback(
+    (updated: LocalSessionSummary, created = false) => {
+      setOverview((prev) => {
+        if (!prev) return prev;
+        const matches = (item: LocalSessionSummary) =>
+          item.session_key === updated.session_key ||
+          item.session_key === updated.pending_session_key;
+        const replaceInList = (list: LocalSessionSummary[]) =>
+          list.map((item) => {
+            if (!matches(item)) return item;
+            // A detail request started before registration may still return the
+            // discovery ID. Keep the workspace association from the new snapshot.
+            if (
+              updated.workspace_id.startsWith("local-") &&
+              !item.workspace_id.startsWith("local-") &&
+              item.cwd === updated.cwd
+            ) {
+              return {
+                ...updated,
+                workspace_id: item.workspace_id,
+                workspace_name: item.workspace_name,
+                workspace_path: item.workspace_path,
+              };
+            }
+            return updated;
+          });
+        let runningTotal = 0;
+        let added = false;
+        const workspaces = prev.workspaces.map((group) => {
           if (
-            updated.workspace_id.startsWith("local-") &&
-            !item.workspace_id.startsWith("local-") &&
-            item.cwd === updated.cwd
+            !group.sessions.some(matches) &&
+            !(created && group.workspace_id === updated.workspace_id)
           ) {
-            return {
-              ...updated,
-              workspace_id: item.workspace_id,
-              workspace_name: item.workspace_name,
-              workspace_path: item.workspace_path,
-            };
+            runningTotal += group.running_count;
+            return group;
           }
-          return updated;
+          const sessions = replaceInList(group.sessions);
+          if (created && !sessions.some(matches)) {
+            sessions.unshift(updated);
+            added = true;
+          }
+          const runningCount = sessions.filter(
+            (item) => item.status === "running",
+          ).length;
+          runningTotal += runningCount;
+          return {
+            ...group,
+            sessions,
+            session_count: sessions.length,
+            running_count: runningCount,
+          };
         });
-      let runningTotal = 0;
-      const workspaces = prev.workspaces.map((group) => {
-        const sessions = replaceInList(group.sessions);
-        const runningCount = sessions.filter(
-          (item) => item.status === "running",
-        ).length;
-        runningTotal += runningCount;
-        return { ...group, sessions, running_count: runningCount };
+        return {
+          ...prev,
+          recent: created
+            ? [updated, ...prev.recent.filter((item) => !matches(item))].slice(
+                0,
+                20,
+              )
+            : replaceInList(prev.recent),
+          total_sessions: prev.total_sessions + Number(added),
+          workspaces,
+          running_sessions: runningTotal,
+        };
       });
-      return {
-        ...prev,
-        recent: replaceInList(prev.recent),
-        workspaces,
-        running_sessions: runningTotal,
-      };
-    });
-  }, []);
+    },
+    [],
+  );
 
   return {
     overview,

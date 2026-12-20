@@ -2,6 +2,7 @@
 import { defineConfig } from "vitest/config";
 import react from "@vitejs/plugin-react";
 import svgr from "vite-plugin-svgr";
+import os from "node:os";
 import path from "path";
 
 /**
@@ -14,6 +15,8 @@ import path from "path";
 export default defineConfig({
   plugins: [react(), svgr()],
   resolve: {
+    // Prebundle ESM entry points so named exports remain mockable.
+    mainFields: ["module", "main"],
     alias: {
       "@": path.resolve(__dirname, "./src"),
     },
@@ -26,6 +29,23 @@ export default defineConfig({
     css: false,
     include: ["src/**/*.test.ts", "src/**/*.test.tsx"],
     pool: "threads",
+    minWorkers: 1,
+    maxWorkers: Math.min(4, os.availableParallelism?.() ?? os.cpus().length),
+    deps: {
+      optimizer: {
+        web: {
+          enabled: true,
+          include: [
+            "antd",
+            "@ant-design/icons",
+            "lucide-react",
+            "@testing-library/react",
+            "@testing-library/user-event",
+          ],
+          exclude: ["react-dom"],
+        },
+      },
+    },
     testTimeout: 30000,
     coverage: {
       provider: "v8",

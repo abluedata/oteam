@@ -2,11 +2,14 @@
 
 from __future__ import annotations
 
+import json
+from collections.abc import Callable
+from datetime import datetime
 from typing import Any
 
 from octop.infra.run_control.journal import State
 
-from .common import _now, task_module_allowed
+from .common import _now, server_zoneinfo, task_module_allowed
 
 
 def task_visibility(conn: Any, caller: int) -> tuple[str, tuple[int | str, ...]]:
@@ -203,3 +206,106 @@ def batch_collaborator_rows(conn: Any, group_ids: list[str]) -> dict[str, list[A
     for row in rows:
         out.setdefault(str(row["group_id"]), []).append(row)
     return out
+
+
+def load_task_detail_parts(
+    conn: Any,
+    selected_gid: str,
+    active_group: dict[str, Any],
+    resolve_member_title: Callable[[Any, int, str | None], str],
+) -> tuple[list[dict[str, Any]], list[dict[str, Any]], list[dict[str, Any]], list[str]]:
+    agent_name_map: dict[str, str] = {
+        "ai-planner": "规划 AI",
+        "ai-executor": "执行 AI",
+        "ai-checker": "检查 AI",
+    }
+    for ar in conn.execute("SELECT agent_id, name FROM agents").fetchall():
+        agent_name_map[str(ar["agent_id"])] = str(ar["name"] or ar["agent_id"])
+    if active_group:
+        for pr in active_group.get("pipeline_roles") or []:
+            agent_name_map[str(pr["agent_id"])] = str(pr["name"])
+
+    tz = server_zoneinfo()
+    v_rows = conn.execute(
+        "SELECT * FROM deliverable_versions WHERE group_id = ? ORDER BY version DESC",
+        (selected_gid,),
+    ).fetchall()
+    ver_list = [
+        {
+            "version": int(v["version"]),
+            "title": str(v["title"]),
+            "content_md": str(v["content_md"]),
+            "content_hash": str(v["content_hash"]),
+            "page_summary": str(v["page_summary"]),
+            "input_doc_name": str(v["input_doc_name"]),
+            "author_label": str(
+                v["author_label"] or agent_name_map.get(str(v["author_agent_id"]), "工作 AI")
+            ),
+            "checker_verdict": (
+                "self_fixed"
+                if str(v["check_fixed"]).startswith("已自动补齐：")
+                else "passed"
+                if v["checker_verdict"] == "passed"
+                else "pending"
+            ),
+            "check_fixed": str(v["check_fixed"]),
+            "check_attention": str(v["check_attention"]),
+            "checker_summary": str(v["checker_summary"]),
+            "human_status": str(v["human_status"]),
+            "human_comment": str(v["human_comment"] or ""),
+            "citations": json.loads(v["citations_json"] or "[]"),
+            "experiences": json.loads(v["experiences_json"] or "[]"),
+            "time_label": datetime.fromtimestamp(int(v["created_at"] or 0), tz=tz).strftime(
+                "%H:%M"
+            ),
+        }
+        for v in v_rows
+    ]
+
+    if active_group["controlled"]:
+        citations = controlled_citations(conn, selected_gid, ver_list)
+        return ver_list, [], citations, []
+
+    m_rows = conn.execute(
+        "SELECT * FROM bot_group_messages WHERE group_id = ? ORDER BY id ASC",
+        (selected_gid,),
+    ).fetchall()
+    msg_list: list[dict[str, Any]] = []
+    for m in m_rows:
+        aid = str(m["agent_id"] or "")
+        role = str(m["role"])
+        slot = str(m["slot"])
+        sender_id = None
+        sender_name = "成员"
+        if role == "user":
+            if aid.startswith("user:"):
+                parts = aid.split(":", 2)
+                sender_name = parts[2] if len(parts) == 3 else "成员"
+                sender_id = int(parts[1]) if parts[1].isdigit() else None
+        elif aid in agent_name_map:
+            sender_name = agent_name_map[aid]
+        else:
+            sender_name = aid or "工作 AI"
+
+        msg_list.append(
+            {
+                "message_id": str(m["message_id"]),
+                "role": role,
+                "agent_id": aid,
+                "slot": slot,
+                "sender_name": sender_name,
+                "sender_user_id": sender_id,
+                "sender_role_title": resolve_member_title(
+                    conn, sender_id, active_group["user_group_id"]
+                )
+                if sender_id is not None
+                else "",
+                "text": str(m["text"]),
+                "time_label": datetime.fromtimestamp(int(m["created_at"] or 0), tz=tz).strftime(
+                    "%H:%M"
+                ),
+            }
+        )
+
+    cite_list, stale_req_ids = legacy_citations(conn, selected_gid)
+    return ver_list, msg_list, cite_list, stale_req_ids

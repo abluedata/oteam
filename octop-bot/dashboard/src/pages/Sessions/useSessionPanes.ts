@@ -45,14 +45,22 @@ export function selectSplitVisiblePanes(
   panes: SessionPane[],
   activePaneId: string,
 ): SessionPane[] {
-  if (panes.length <= MAX_SESSION_PANES) return panes;
-  const activeIdx = panes.findIndex((p) => p.id === activePaneId);
-  if (activeIdx < 0) return panes.slice(0, MAX_SESSION_PANES);
+  // Keep extra Oteam tabs available without mounting two Chat stores at once.
+  const active = panes.find((p) => p.id === activePaneId);
+  const host = active?.sessionKey?.startsWith("oteam:")
+    ? active
+    : panes.find((p) => p.sessionKey?.startsWith("oteam:"));
+  const visible = panes.filter(
+    (p) => p === host || !p.sessionKey?.startsWith("oteam:"),
+  );
+  if (visible.length <= MAX_SESSION_PANES) return visible;
+  const activeIdx = visible.findIndex((p) => p.id === activePaneId);
+  if (activeIdx < 0) return visible.slice(0, MAX_SESSION_PANES);
   const start = Math.max(
     0,
-    Math.min(activeIdx - 1, panes.length - MAX_SESSION_PANES),
+    Math.min(activeIdx - 1, visible.length - MAX_SESSION_PANES),
   );
-  return panes.slice(start, start + MAX_SESSION_PANES);
+  return visible.slice(start, start + MAX_SESSION_PANES);
 }
 
 export function resolvePaneSession(params: {
@@ -75,15 +83,13 @@ export function resolvePaneSession(params: {
   } = params;
   if (pane.mode === "new") return null;
   if (pane.sessionKey) {
-    const hit = allSessions.find((s) => s.session_key === pane.sessionKey);
-    if (hit) return hit;
-    if (
-      isPrimary &&
-      routeSessionKey &&
-      decodeURIComponent(routeSessionKey) === pane.sessionKey
-    ) {
-      return null;
-    }
+    return (
+      allSessions.find(
+        (s) =>
+          s.session_key === pane.sessionKey ||
+          s.pending_session_key === pane.sessionKey,
+      ) ?? null
+    );
   }
   if (isPrimary && routeAgentId && !routeSessionKey) {
     if (routeThreadId) {
@@ -121,11 +127,32 @@ export function useSessionPanes(initialSessionKey: string | null) {
 
   const focusPane = useCallback((paneId: string) => {
     setState((prev) =>
-      prev.panes.some((p) => p.id === paneId)
+      prev.activePaneId !== paneId && prev.panes.some((p) => p.id === paneId)
         ? { ...prev, activePaneId: paneId }
         : prev,
     );
   }, []);
+
+  const syncPaneKeys = useCallback(
+    (defaultKey: string | null, aliases: Map<string, string>) => {
+      setState((prev) => {
+        let changed = false;
+        const panes = prev.panes.map((pane, index) => {
+          if (pane.mode === "new") return pane;
+          const key = pane.sessionKey
+            ? aliases.get(pane.sessionKey)
+            : index === 0
+            ? defaultKey
+            : null;
+          if (!key || key === pane.sessionKey) return pane;
+          changed = true;
+          return { ...pane, sessionKey: key };
+        });
+        return changed ? { ...prev, panes } : prev;
+      });
+    },
+    [],
+  );
 
   const maximizePane = useCallback((paneId: string) => {
     setState((prev) => {
@@ -137,7 +164,11 @@ export function useSessionPanes(initialSessionKey: string | null) {
   }, []);
 
   const setViewMode = useCallback(
-    (mode: SessionViewMode, fallbackPrimaryKey?: string | null) => {
+    (
+      mode: SessionViewMode,
+      fallbackPrimaryKey?: string | null,
+      fallbackWorkspaceId?: string | null,
+    ) => {
       setState((prev) => {
         if (mode === "single") {
           return { ...prev, viewMode: "single" };
@@ -150,7 +181,7 @@ export function useSessionPanes(initialSessionKey: string | null) {
           id: nextPaneId(),
           mode: "new",
           sessionKey: null,
-          newWorkspaceId: null,
+          newWorkspaceId: fallbackWorkspaceId ?? null,
         };
         return {
           panes: [...hydrated, created],
@@ -165,29 +196,18 @@ export function useSessionPanes(initialSessionKey: string | null) {
   const openSessionInActivePane = useCallback(
     (sessionKey: string, fallbackPrimaryKey?: string | null) => {
       setState((prev) => {
-        const existing = prev.panes.find(
+        const hydrated = hydratePrimary(prev.panes, fallbackPrimaryKey);
+        const existing = hydrated.find(
           (p) => p.mode === "session" && p.sessionKey === sessionKey,
         );
         if (existing) {
-          return { ...prev, activePaneId: existing.id };
+          return { ...prev, panes: hydrated, activePaneId: existing.id };
         }
-        const hydrated = hydratePrimary(prev.panes, fallbackPrimaryKey);
-        const targetId = hydrated.some((p) => p.id === prev.activePaneId)
-          ? prev.activePaneId
-          : hydrated[0]?.id;
-        if (!targetId) {
-          const created: SessionPane = {
-            id: nextPaneId(),
-            mode: "session",
-            sessionKey,
-            newWorkspaceId: null,
-          };
-          return {
-            panes: [created],
-            activePaneId: created.id,
-            viewMode: "single",
-          };
-        }
+        const host =
+          prev.viewMode === "split" && sessionKey.startsWith("oteam:")
+            ? hydrated.find((p) => p.sessionKey?.startsWith("oteam:"))
+            : undefined;
+        const targetId = host?.id ?? prev.activePaneId;
         return {
           ...prev,
           panes: hydrated.map((p) =>
@@ -205,26 +225,28 @@ export function useSessionPanes(initialSessionKey: string | null) {
   const openSessionInSplit = useCallback(
     (session: LocalSessionSummary, fallbackPrimaryKey: string | null) => {
       setState((prev) => {
-        const existing = prev.panes.find(
+        const hydrated = hydratePrimary(prev.panes, fallbackPrimaryKey);
+        const existing = hydrated.find(
           (p) => p.mode === "session" && p.sessionKey === session.session_key,
         );
         if (existing) {
           return {
             ...prev,
+            panes: hydrated,
             activePaneId: existing.id,
             viewMode: prev.panes.length >= 2 ? "split" : prev.viewMode,
           };
         }
         // Only one embedded Oteam ChatPage host can be mounted concurrently.
         if (session.provider === "oteam") {
-          const existingOteam = prev.panes.find(
+          const existingOteam = hydrated.find(
             (p) =>
               p.mode === "session" && (p.sessionKey ?? "").startsWith("oteam:"),
           );
           if (existingOteam) {
             return {
               ...prev,
-              panes: prev.panes.map((p) =>
+              panes: hydrated.map((p) =>
                 p.id === existingOteam.id
                   ? { ...p, sessionKey: session.session_key }
                   : p,
@@ -234,7 +256,6 @@ export function useSessionPanes(initialSessionKey: string | null) {
             };
           }
         }
-        const hydrated = hydratePrimary(prev.panes, fallbackPrimaryKey);
         if (hydrated.length >= MAX_SESSION_PANES) {
           const targetId = hydrated.some((p) => p.id === prev.activePaneId)
             ? prev.activePaneId
@@ -359,16 +380,20 @@ export function useSessionPanes(initialSessionKey: string | null) {
   );
 
   const assignPaneSession = useCallback(
-    (paneId: string, sessionKey: string) => {
-      setState((prev) => ({
-        ...prev,
-        panes: prev.panes.map((p) =>
-          p.id === paneId
-            ? { ...p, mode: "session", sessionKey, newWorkspaceId: null }
-            : p,
-        ),
-        activePaneId: paneId,
-      }));
+    (paneId: string, sessionKey: string, fromCreation = false) => {
+      setState((prev) => {
+        const pane = prev.panes.find((p) => p.id === paneId);
+        if (!pane || (fromCreation && pane.mode !== "new")) return prev;
+        return {
+          ...prev,
+          panes: prev.panes.map((p) =>
+            p.id === paneId
+              ? { ...p, mode: "session", sessionKey, newWorkspaceId: null }
+              : p,
+          ),
+          activePaneId: fromCreation ? prev.activePaneId : paneId,
+        };
+      });
     },
     [],
   );
@@ -396,18 +421,36 @@ export function useSessionPanes(initialSessionKey: string | null) {
     [state.activePaneId, state.panes],
   );
 
+  const updatePaneWorkspace = useCallback(
+    (paneId: string, workspaceId: string | null) => {
+      setState((prev) => ({
+        ...prev,
+        panes: prev.panes.map((p) =>
+          p.id === paneId &&
+          p.mode === "new" &&
+          p.newWorkspaceId !== workspaceId
+            ? { ...p, newWorkspaceId: workspaceId }
+            : p,
+        ),
+      }));
+    },
+    [],
+  );
+
   return {
     panes: state.panes,
     activePane,
     activePaneId: state.activePaneId,
     viewMode: state.viewMode,
     focusPane,
+    syncPaneKeys,
     maximizePane,
     setViewMode,
     openSessionInActivePane,
     openSessionInSplit,
     openNewInPane,
     assignPaneSession,
+    updatePaneWorkspace,
     closePane,
   };
 }

@@ -17,10 +17,13 @@ from octop.infra.db.pool import DatabasePool
 from octop.infra.db.repos.providers import ProviderRepo
 from octop.infra.run_control import ControlError, Event, Snapshot
 from octop.infra.run_control.contracts import ExecutionBinding
+from octop.infra.workspaces.assignment_copy import AssignmentCopy
 
-from .adaptive import REVIEWS, Assignment, preferred_runner
+from .adaptive import REVIEWS, Assignment, preferred_runner, resolve_nodes
+from .expert_sessions import ExpertSessions
 from .goals import Goal
 from .personal_acp import run_external
+from .personal_experts import chief_runner, planner_roster
 from .personal_routing import (
     TaskOptions,
     assignments,
@@ -42,6 +45,9 @@ class Cancellation(threading.Event):
         super().__init__()
         self.record = record
         self.external_revision: int | None = None
+        self.expert_thread_id = ""
+        self.workspace: AssignmentCopy | None = None
+        self.workspace_revoked = False
         self._hooks: set[Callable[[], None]] = set()
         self._mutex = threading.Lock()
 
@@ -193,6 +199,16 @@ def context(db: DatabasePool, goal: Goal, snap: Snapshot, node: Node) -> str:
         else [m.text for m in snap.messages if m.message_id in prior.values()],
         "consultation": [e.delta for e in replies],
     }
+    if node.node_id == "decompose" and goal.plan.experts:
+        values["experts"] = planner_roster(db, goal.owner_id, goal.plan.experts)
+    if node.node_id == "synthesis" and goal.plan.experts:
+        names = {ref.agent_id: ref.name for ref in goal.plan.experts}
+        jobs = {
+            n.node_id: {"name": names[n.agent], "task": n.job.task}
+            for n in resolve_nodes(goal.plan, snap)
+            if isinstance(n, Assignment) and n.job
+        }
+        values["contributors"] = [jobs[key] for key in prior]
     text = json.dumps(values, ensure_ascii=False)
     if len(text.encode()) > 2 * goal.plan.context_limit:
         raise ControlError("context_budget")
@@ -229,8 +245,9 @@ def direct_model(db: DatabasePool, simple: bool, size: int) -> tuple[str, str]:
 
 
 class DraftExecutor:
-    def __init__(self, db: DatabasePool):
+    def __init__(self, db: DatabasePool, sessions: ExpertSessions | None = None):
         self.db = db
+        self.sessions = sessions
 
     async def __call__(
         self,
@@ -240,15 +257,16 @@ class DraftExecutor:
         write: Callable[[str], None],
         cancel: Cancellation,
     ) -> str:
-        roles = resolve_pipeline_roles(
+        if goal.plan.personal_chat and node.action == "draft" and goal.plan.execution is not None:
+            return await self.personal(goal, node, prompt, write, cancel, goal.plan.execution)
+        roles = await asyncio.to_thread(
+            resolve_pipeline_roles,
             self.db,
             goal.owner_id,
             [node.agent],
             team_id=goal.team_id,
             personal_scope=goal.plan.personal_chat,
         )
-        if goal.plan.personal_chat and node.action == "draft" and goal.plan.execution is not None:
-            return await self.personal(goal, node, prompt, write, cancel, goal.plan.execution)
         frozen = await preflight_roles_plan_async(
             self.db,
             roles=roles,
@@ -314,8 +332,14 @@ class DraftExecutor:
         options: TaskOptions,
     ) -> str:
         data = json.loads(prompt)
-        # Never forward role prompts, workspace rules, source paths or conversation history.
+        # Only the planner sees the roster. A grant exposes the name, never a host path.
         material = {k: data[k] for k in ("goal", "changes", "assigned_deliverable", "previous")}
+        if node.node_id == "decompose" and goal.plan.experts and not options.external:
+            material["experts"] = data["experts"]
+        if node.node_id == "synthesis" and goal.plan.experts:
+            material["contributors"] = data["contributors"]
+        if goal.plan.workspace_grant:
+            material["workspace"] = goal.plan.workspace_grant.name
         text = json.dumps(material, ensure_ascii=False)
         team = goal.plan.strategy == "partition"
         limit = final_limit(data["goal"], data["changes"])
@@ -328,8 +352,17 @@ class DraftExecutor:
             )
         )
         system = instructions(
-            node.node_id, team, options if "adaptive_decomposition" in goal.plan.reasons else None
+            node.node_id,
+            team,
+            options if "adaptive_decomposition" in goal.plan.reasons else None,
+            expert_count=len(goal.plan.experts),
         )
+        if goal.plan.workspace_grant:
+            system += (
+                "仅专家能用文件工具操作 workspace 的独立副本。规划时指定具体文件分工，"
+                "避免多个专家同时改同一文件，必须依赖前一份修改时使用 after。"
+                "汇总时区分实际操作和建议。不要宣称已合并，最终合并清单由系统提供。"
+            )
         if team and node.node_id not in {"synthesis", "revision"}:
             if limit and node.node_id.startswith("draft-"):
                 system += "用户要求短篇交付。子任务只需写关键事实与建议，各用一小段，省去重复背景和过程说明。"
@@ -345,6 +378,15 @@ class DraftExecutor:
         )
         if cancel.is_set():
             raise ControlError("stale")
+        ref = next((r for r in goal.plan.experts if r.agent_id == node.agent), None)
+        if ref:
+            if self.sessions is None:
+                raise ControlError("expert_unavailable")
+            return await self.sessions.run(self.db, goal.owner_id, ref, material, write, cancel)
+        if goal.plan.chief_runner:
+            if await asyncio.to_thread(chief_runner, self.db) != goal.plan.chief_runner:
+                raise ControlError("external_forbidden")
+            runner = goal.plan.chief_runner
         if runner != "direct":
             answer = await run_external(
                 self.db, runner, system + "\n" + text, simple, assignment, cancel

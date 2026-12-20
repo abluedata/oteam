@@ -466,6 +466,7 @@ export function NewTaskModal({
   return (
     <Modal
       open={open}
+      centered
       maskClosable={false}
       onCancel={onClose}
       onOk={() => void handleSubmit()}
@@ -474,6 +475,13 @@ export function NewTaskModal({
       title={t("controlledGoal.publishTask", "发布任务")}
       okText={t("controlledGoal.publishTask", "发布任务")}
       width={620}
+      styles={{
+        body: {
+          maxHeight: "calc(100vh - 220px)",
+          overflowY: "auto",
+          paddingRight: 4,
+        },
+      }}
     >
       <Space direction="vertical" style={{ width: "100%" }} size={12}>
         <div style={{ fontSize: 12.5, color: "var(--fn-text-secondary)" }}>
@@ -501,6 +509,7 @@ export function NewTaskModal({
           onDismissCodeHint={() => setCodeHintDismissed(true)}
           codePickerOpenSignal={codePickerOpenSignal}
           onRequestOpenCodePicker={() => setCodePickerOpenSignal((n) => n + 1)}
+          hideCodePicker={controlledMode}
           toast={toast}
         />
 
@@ -520,7 +529,25 @@ export function NewTaskModal({
 
         <ControlledExecutionFields
           enabled={controlledMode}
-          onToggle={setControlledMode}
+          onToggle={(next) => {
+            setControlledMode(next);
+            if (next && codeSelection?.source_id) {
+              setControlledOpts((prev) =>
+                prev.source_ids.includes(codeSelection.source_id)
+                  ? prev
+                  : {
+                      ...prev,
+                      source_ids: [...prev.source_ids, codeSelection.source_id],
+                      source_permissions: {
+                        ...prev.source_permissions,
+                        [codeSelection.source_id]:
+                          prev.source_permissions[codeSelection.source_id] ??
+                          "read",
+                      },
+                    },
+              );
+            }
+          }}
           options={controlledOpts}
           onChange={(patch) => {
             if (patch.visibility !== undefined) {

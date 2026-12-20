@@ -19,6 +19,7 @@ from octop.api.common.agent_runtime import AgentRuntimeFields, persisted_agent_s
 from octop.api.common.validators import assert_user_backend_root_dirs
 from octop.api.common.workspace import require_agent_workspace
 from octop.api.deps import current_user, get_server
+from octop.infra.agents.bot_workspace import chief_key
 from octop.infra.agents.experts.avatar import (
     agent_avatar_api_path,
     delete_workspace_avatar,
@@ -92,11 +93,13 @@ class AgentPatchBody(AgentRuntimeFields):
 def _attach_viewer_stats(
     server: Any, user_id: int, payloads: list[dict[str, Any]]
 ) -> list[dict[str, Any]]:
-    """Unread totals and this viewer's latest chat time, one query each."""
+    """Resolve this viewer's assistant, unread totals and last chat time once per list."""
+    chief_id = server.services.settings_repo.get(chief_key(user_id))
     agent_ids = [p["agent_id"] for p in payloads]
     totals = server.services.session_repo.unread_totals_by_agent(user_id, agent_ids)
     activity = server.services.thread_repo.latest_activity_by_agent(user_id, agent_ids)
     for payload in payloads:
+        payload["is_main"] = payload["is_owner"] and payload["agent_id"] == chief_id
         payload["unread_count"] = totals.get(payload["agent_id"], 0)
         payload["last_active"] = activity.get(payload["agent_id"])
     return payloads
@@ -275,14 +278,9 @@ async def list_agents(
 ) -> list[dict[str, Any]]:
     """List agents for the dashboard.
 
-    Default ``scope=mine`` returns agents owned by the authenticated user plus
-    agents other users have explicitly shared.
-    Holders of the ``users`` permission (and admins) may pass ``scope=all``.
-
-    Each row includes ``unread_count`` and ``last_active`` for the caller.
-    ``last_active`` is the newest ``threads.last_active`` on that user's own
-    threads (empty threads are omitted, so a never-chatted agent is ``null``).
-    A shared expert does not inherit another user's activity.
+    ``mine`` includes owned and shared agents. ``all`` requires the users permission or admin.
+    ``is_main`` identifies the caller's personal assistant. ``unread_count`` and ``last_active``
+    cover only the caller's threads, with null activity until the first message.
     """
     if scope == "all" and not user_has_permission(user, "users"):
         raise OctopError(
@@ -311,7 +309,7 @@ async def list_agents(
             )
             for r in rows
         ]
-        return _attach_viewer_stats(server, user.id, payloads)
+        return await asyncio.to_thread(_attach_viewer_stats, server, user.id, payloads)
 
     owned = registry.list_agents(user.id)
     shared = server.services.agent_repo.list_shared(
@@ -326,7 +324,8 @@ async def list_agents(
         owner = server.services.user_repo.get(row.user_id)
         if owner is not None:
             shared_owner_username_by_id[row.user_id] = owner.username
-    return _attach_viewer_stats(
+    return await asyncio.to_thread(
+        _attach_viewer_stats,
         server,
         user.id,
         [

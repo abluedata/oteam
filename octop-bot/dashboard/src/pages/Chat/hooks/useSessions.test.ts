@@ -262,4 +262,56 @@ describe("useSessions agent switch", () => {
     });
     expect(result.current.sessions[0]?.name).toBe("本会话");
   });
+
+  it("keeps a hidden chat from taking over an embedded agent's session list", async () => {
+    listMock.mockImplementation(async (id: string) => [threadRow("thr_" + id)]);
+    const chat = renderHook(
+      (visible: boolean) => useSessions("chief", visible),
+      {
+        initialProps: true,
+      },
+    );
+    await waitFor(() =>
+      expect(chat.result.current.sessions[0]?.id).toBe("thr_chief"),
+    );
+    chat.rerender(false);
+    const workspace = renderHook(() => useSessions("worker"));
+    await waitFor(() =>
+      expect(workspace.result.current.sessions[0]?.id).toBe("thr_worker"),
+    );
+    chat.rerender(false);
+    expect(chat.result.current.sessions[0]?.id).toBe("thr_chief");
+    expect(workspace.result.current.sessions[0]?.id).toBe("thr_worker");
+    workspace.unmount();
+    chat.rerender(true);
+    await waitFor(() =>
+      expect(chat.result.current.sessions[0]?.id).toBe("thr_chief"),
+    );
+    expect(listMock.mock.calls.map((args) => args[0])).toEqual([
+      "chief",
+      "worker",
+      "chief",
+    ]);
+  });
+
+  it("does not insert a delayed new thread into a different agent's list", async () => {
+    listMock.mockImplementation(async (id: string) => [threadRow("thr_" + id)]);
+    let release!: (created: { thread_id: string }) => void;
+    createMock.mockReturnValue(
+      new Promise((resolve) => {
+        release = resolve;
+      }),
+    );
+    const { result, rerender } = renderHook((id: string) => useSessions(id), {
+      initialProps: "chief",
+    });
+    await waitFor(() => expect(result.current.loading).toBe(false));
+    act(() => {
+      result.current.createSession();
+    });
+    rerender("worker");
+    await waitFor(() => expect(result.current.loading).toBe(false));
+    await act(async () => release({ thread_id: "thr_created" }));
+    expect(result.current.sessions.map((s) => s.id)).toEqual(["thr_worker"]);
+  });
 });

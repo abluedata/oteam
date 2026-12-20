@@ -41,9 +41,7 @@ def test_exact_scope_and_revocation(setup):
     assert access.page(uid, "other", pid) is None
     assert access.shortcuts(uid) == []
     same_host = access.add_page(
-        BrowserPageDraft(
-            name="test", url=access.page(uid, "bot", pid)["url"], resource="test"
-        )
+        BrowserPageDraft(name="test", url=access.page(uid, "bot", pid)["url"], resource="test")
     )
     assert access.page(uid, "bot", same_host) is None
     assert access.grant(uid, "bot", pid, "deny") == 2

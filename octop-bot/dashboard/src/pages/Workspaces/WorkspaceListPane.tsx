@@ -1,5 +1,6 @@
 import { useMemo, useState } from "react";
-import { Button, Input, Modal, Tooltip, message } from "antd";
+import { Button, Input, Modal, Popconfirm, Tooltip, message } from "antd";
+import { useTranslation } from "react-i18next";
 import {
   Folder,
   FolderOpen,
@@ -7,11 +8,89 @@ import {
   Plus,
   RefreshCw,
   Search,
+  ShieldCheck,
+  ShieldPlus,
   Trash2,
 } from "lucide-react";
-import type { StandaloneWorkspaceItem } from "../../api/modules/workspaces";
+import {
+  workspacesApi,
+  type StandaloneWorkspaceItem,
+} from "../../api/modules/workspaces";
+import { useCurrentUser } from "../../hooks/useCurrentUser";
+import { navAllowed } from "../../utils/permissions";
 import { getDesktopBridge } from "../../utils/desktopBridge";
 import styles from "./index.module.less";
+
+function WorkspaceDelegation({
+  workspace,
+  onRefresh,
+}: {
+  workspace: StandaloneWorkspaceItem;
+  onRefresh: () => void;
+}) {
+  const { t } = useTranslation();
+  const [pending, setPending] = useState(false);
+  async function toggle() {
+    setPending(true);
+    try {
+      await workspacesApi.setDelegation(workspace.id, !workspace.delegated);
+      onRefresh();
+    } catch {
+      message.error(
+        t("workspaceDelegation.failed", "未能更新授权，请刷新工作区后重试。"),
+      );
+    } finally {
+      setPending(false);
+    }
+  }
+  const grant = t("workspaceDelegation.grant", "授权小o");
+  const button = (
+    <Button
+      type="text"
+      size="small"
+      loading={pending}
+      className={styles.delegation}
+      data-delegated={workspace.delegated}
+      icon={
+        workspace.delegated ? (
+          <ShieldCheck size={14} aria-hidden />
+        ) : (
+          <ShieldPlus size={14} aria-hidden />
+        )
+      }
+      disabled={!workspace.delegated && !workspace.exists}
+      onClick={(event) => {
+        event.stopPropagation();
+        if (workspace.delegated) void toggle();
+      }}
+    >
+      {workspace.delegated
+        ? t("workspaceDelegation.revoke", "已授权小o · 撤回")
+        : grant}
+    </Button>
+  );
+  return workspace.delegated ? (
+    button
+  ) : (
+    <Popconfirm
+      title={t("workspaceDelegation.title", "允许小o操作「{{name}}」？", {
+        name: workspace.name,
+      })}
+      description={t(
+        "workspaceDelegation.detail",
+        "此后你在任何私聊中都可以让小o安排专家读写这个工作区。每件任务使用独立副本，完成后合并文件的新增、修改和删除。冲突会保留原文件并向你报告。授权一直有效，直到你撤回。",
+      )}
+      styles={{
+        root: { maxWidth: "min(350px, 90vw)", overflowWrap: "anywhere" },
+      }}
+      okText={grant}
+      cancelText={t("workspaceDelegation.cancel", "取消")}
+      onConfirm={toggle}
+    >
+      {button}
+    </Popconfirm>
+  );
+}
 
 interface WorkspaceListPaneProps {
   width: number;
@@ -34,6 +113,8 @@ export default function WorkspaceListPane({
   onAddWorkspace,
   onRemoveWorkspace,
 }: WorkspaceListPaneProps) {
+  const user = useCurrentUser();
+  const canDelegate = user && navAllowed(user, "octop-bot");
   const [query, setQuery] = useState("");
   const [addOpen, setAddOpen] = useState(false);
   const [locationInput, setLocationInput] = useState("");
@@ -151,10 +232,15 @@ export default function WorkspaceListPane({
               key={ws.id}
               role="option"
               aria-selected={active}
-              className={`${styles.wsItem} ${active ? styles.wsItemActive : ""}`}
+              className={`${styles.wsItem} ${
+                active ? styles.wsItemActive : ""
+              }`}
               onClick={() => onSelect(ws.id)}
               onKeyDown={(e) => {
-                if (e.key === "Enter" || e.key === " ") {
+                if (
+                  e.target === e.currentTarget &&
+                  (e.key === "Enter" || e.key === " ")
+                ) {
                   e.preventDefault();
                   onSelect(ws.id);
                 }
@@ -175,6 +261,9 @@ export default function WorkspaceListPane({
                 >
                   {ws.display_path || ws.root_path}
                 </span>
+                {canDelegate && ws.can_delegate && (
+                  <WorkspaceDelegation workspace={ws} onRefresh={onRefresh} />
+                )}
               </span>
               {ws.can_remove && (
                 <Tooltip title="从工作区列表移除（不删除磁盘文件）">

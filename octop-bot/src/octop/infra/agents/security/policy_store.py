@@ -6,6 +6,7 @@ import json
 import logging
 from typing import Any
 
+from octop_harness.config import HarnessAgentConfig
 from octop_harness.security.models import SecurityPolicy
 
 from octop.infra.db.repos.settings import SettingsRepo
@@ -21,6 +22,16 @@ def _default_policy() -> SecurityPolicy:
     data["hitl"]["enabled"] = False
     data["tool_guard"] = {"enabled": True, "mode": "warn"}
     return SecurityPolicy.from_dict(data)
+
+
+class _HostSecurityPolicy(SecurityPolicy):
+    def apply_to_config(self, cfg: HarnessAgentConfig) -> HarnessAgentConfig:
+        # Registration and graph rebuilds reapply the global policy after the
+        # host has installed the chief's mandatory deletion approval.
+        applied = super().apply_to_config(cfg)
+        if (cfg.interrupt_on or {}).get("octop_bot_delete") is True:
+            applied.interrupt_on = {**(applied.interrupt_on or {}), "octop_bot_delete": True}
+        return applied
 
 
 class SecuritySettingsStore:
@@ -50,7 +61,7 @@ class SecuritySettingsStore:
         return resolved
 
     def harness_policy(self) -> SecurityPolicy:
-        return self.load()
+        return _HostSecurityPolicy.from_dict(self.load().to_dict())
 
 
 def tool_execution_may_pause(policy: SecurityPolicy) -> bool:

@@ -7,6 +7,7 @@ import WorkspacesPage from "./index";
 
 const mockApi = vi.hoisted(() => ({
   list: vi.fn(),
+  setDelegation: vi.fn(),
   create: vi.fn(),
   remove: vi.fn(),
   listFiles: vi.fn(),
@@ -15,6 +16,14 @@ const mockApi = vi.hoisted(() => ({
   listMemories: vi.fn(),
   gitStatus: vi.fn(),
   gitDiff: vi.fn(),
+}));
+
+vi.mock("../../hooks/useCurrentUser", () => ({
+  useCurrentUser: () => ({
+    id: 1,
+    role: "user",
+    permissions: ["chat", "octop_bot"],
+  }),
 }));
 
 vi.mock("../../api/modules/workspaces", () => ({
@@ -166,6 +175,56 @@ describe("WorkspacesPage", () => {
     mockApi.fetchFileBlob.mockResolvedValue(
       new Blob(["# 总览\n\n## 第一节\n\n内容段落"], { type: "text/markdown" }),
     );
+  });
+
+  it("asks once for lasting access to an owned workspace and revokes it from the list", async () => {
+    const user = userEvent.setup();
+    const initial = await mockApi.list();
+    const item = initial.items[1];
+    item.can_delegate = true;
+    mockApi.setDelegation.mockImplementation(
+      async (_: string, enabled: boolean) => {
+        item.delegated = enabled;
+        return { enabled };
+      },
+    );
+    mockApi.list.mockImplementation(async () => ({
+      ...initial,
+      items: initial.items.map((i: object) => ({ ...i })),
+    }));
+    render(<WorkspacesPage />);
+    await user.click(await screen.findByRole("button", { name: "授权小o" }));
+    expect(await screen.findByText(/允许小o操作「ai-team」/)).toBeVisible();
+    expect(screen.getByText(/授权一直有效/)).toBeInTheDocument();
+    expect(mockApi.setDelegation).not.toHaveBeenCalled();
+    await user.click(screen.getAllByRole("button", { name: "授权小o" })[1]);
+    expect(mockApi.setDelegation).toHaveBeenCalledExactlyOnceWith(
+      item.id,
+      true,
+    );
+    await user.click(
+      await screen.findByRole("button", { name: "已授权小o · 撤回" }),
+    );
+    await waitFor(() =>
+      expect(mockApi.setDelegation).toHaveBeenLastCalledWith(item.id, false),
+    );
+    expect(mockApi.remove).not.toHaveBeenCalled();
+  });
+
+  it("reloads directories added in Sessions when the cached page returns", async () => {
+    const initial = await mockApi.list();
+    mockApi.list
+      .mockClear()
+      .mockResolvedValueOnce({ items: initial.items.slice(0, 1) });
+    const { rerender } = render(<WorkspacesPage />);
+    await screen.findByTestId("workspace-item-default");
+    expect(screen.queryByTestId("workspace-item-code_ai_team")).toBeNull();
+    rerender(<WorkspacesPage active={false} />);
+    rerender(<WorkspacesPage active />);
+    expect(
+      await screen.findByTestId("workspace-item-code_ai_team"),
+    ).toBeVisible();
+    expect(mockApi.list).toHaveBeenCalledTimes(2);
   });
 
   it("switches workspaces, expands folders, renders markdown outline, and views git diff", async () => {

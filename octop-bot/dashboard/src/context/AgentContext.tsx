@@ -10,22 +10,17 @@ import type { ReactNode } from "react";
 import { setActiveAgentId } from "../api/request";
 import { agentApi as legacyAgentApi } from "../api/modules/agent";
 import { useCurrentUser } from "../hooks/useCurrentUser";
-import type { AgentRuntimeApiFields } from "../utils/agentRuntimeConfig";
+import {
+  normalizeDefaultMainAgent,
+  type AgentRuntimeApiFields,
+} from "../utils/agentRuntimeConfig";
 import { userCan } from "../utils/permissions";
 import {
   retainDisconnectedBridgeAgents,
   toBridgeShadowAgentId,
 } from "../utils/remoteExpert";
 
-/**
- * Multi-Agent navigation state.
- *
- * Plan §14.3: the dashboard fetches the current user's agents on login,
- * stores the list + selected id in this context, persists the selection
- * in ``localStorage`` (``octop:active-agent``), and pipes the selected id
- * into ``api/request.ts`` so every agent-scoped HTTP call gets an
- * ``X-Octop-Agent-Id`` header.
- */
+/** Multi-Agent navigation state synced with localStorage and request headers. */
 
 export interface OctopAgent extends AgentRuntimeApiFields {
   /** Surrogate integer primary key from the database. */
@@ -43,6 +38,8 @@ export interface OctopAgent extends AgentRuntimeApiFields {
   group_ids?: string[];
   /** Whether the current user owns this expert. */
   is_owner?: boolean;
+  /** Personal assistant of the current user. */
+  is_main?: boolean;
   name: string;
   description: string | null;
   persona_mbti: string | null;
@@ -208,6 +205,7 @@ export function agentsSnapshotEqual(
         a.kind === b.kind &&
         a.bridge === b.bridge &&
         a.is_owner === b.is_owner &&
+        a.is_main === b.is_main &&
         a.is_shared === b.is_shared &&
         a.visibility === b.visibility &&
         a.bridge_connection_id === b.bridge_connection_id &&
@@ -306,11 +304,12 @@ async function fetchAgents(includeBridge: boolean): Promise<FetchAgentsResult> {
     Record<string, unknown>;
   let local: OctopAgent[] = [];
   if (typeof candidate.list === "function") {
-    local = await candidate.list();
+    local = (await candidate.list()).map(normalizeDefaultMainAgent);
   } else {
-    // Direct fallback so 14.3 doesn't depend on 14.6's API module rewrite.
     const { request } = await import("../api/request");
-    local = await request<OctopAgent[]>("/agents");
+    local = (await request<OctopAgent[]>("/agents")).map(
+      normalizeDefaultMainAgent,
+    );
   }
   const { remote, liveConnectionIds, resolvedConnectionIds } = includeBridge
     ? await fetchBridgeShadowAgents()

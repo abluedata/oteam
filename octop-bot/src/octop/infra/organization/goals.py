@@ -24,13 +24,15 @@ from octop.infra.db.pool import DatabasePool
 from octop.infra.db.repos.run_control import ControlRepo
 from octop.infra.db.repos.users import UserRepo
 from octop.infra.errors import ErrorCode, OctopError
-from octop.infra.run_control import Principal, RunControl, Snapshot
+from octop.infra.run_control import ControlError, Principal, RunControl, Snapshot
 from octop.infra.run_control.journal import State
 from octop.infra.users.identity import User
 from octop.infra.users.permissions import user_has_permission
 from octop.infra.utils.ulid import new_ulid
+from octop.infra.workspaces.delegation import workspace_grant
 
 from .adaptive import control_outputs, resolve_nodes
+from .personal_experts import chief_runner, personal_experts
 from .personal_routing import TaskOptions, external_allowed
 from .routing import Intent, Plan, route
 
@@ -47,6 +49,7 @@ class NewGoal(BaseModel):
 
 
 class PersonalChatGoal(NewGoal):
+    require_experts: bool = Field(default=False, exclude_if=lambda value: not value)
     execution: TaskOptions = Field(
         default_factory=TaskOptions, exclude_if=lambda v: v == TaskOptions()
     )
@@ -267,6 +270,16 @@ class Goals:
                     "only local_dir sources support write authorization",
                     status=400,
                 )
+        bound = bool(
+            isinstance(request, PersonalChatGoal)
+            and request.require_experts
+            and request.execution.mode == "auto"
+            and not request.execution.external
+            and not request.execution.workspace_id
+        )
+        leader = chief_runner(db) if bound else None
+        if leader and not external_allowed(db):
+            raise ControlError("external_forbidden")
         try:
             plan = route(
                 request.intent,
@@ -275,10 +288,19 @@ class Goals:
                 decider=decider,
                 personal_chat=personal_chat,
                 execution=execution,
+                experts=personal_experts(db, user_id, bound=bound, default_runner=leader)
+                if personal_chat
+                and execution
+                and not execution.external
+                and execution.collaboration != "single"
+                else [],
                 context_bytes=len((request.materials + request.criteria).encode()),
             )
         except ValueError as exc:
             raise OctopError(ErrorCode.SLASH_BAD_ARGS, str(exc), status=400) from exc
+        plan.chief_runner = leader
+        if execution and execution.workspace_id:
+            plan.workspace_grant = workspace_grant(db, user_id, execution.workspace_id)
         roles = resolve_pipeline_roles(
             db, user_id, plan.agents, team_id=team, personal_scope=personal_chat
         )

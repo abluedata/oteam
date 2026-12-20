@@ -154,6 +154,20 @@ describe("ChatInputActionsRow plus menu", () => {
     expect(screen.queryByLabelText("Model")).not.toBeInTheDocument();
   });
 
+  it("shows a bound expert without linking to an unrelated global switch", () => {
+    render(
+      <MemoryRouter>
+        <ChatInputActionsRow
+          {...baseProps}
+          managed
+          workspaceModel={{ name: "Antigravity" }}
+        />
+      </MemoryRouter>,
+    );
+    expect(screen.getByRole("button", { name: /Antigravity/ })).toBeDisabled();
+    expect(screen.queryByLabelText("Model")).not.toBeInTheDocument();
+  });
+
   it("saves an auto priority model from the model menu", async () => {
     preferenceMocks.get.mockResolvedValue({
       preferred_model: null,

@@ -1,6 +1,6 @@
 import { useId } from "react";
 import { useTranslation } from "react-i18next";
-import { AutoComplete, Input, Select } from "antd";
+import { AutoComplete, Select } from "antd";
 import type { AiTeamUser } from "../../../api/modules/octopBot";
 import { STARTER_EXAMPLES } from "../aiTeamUtils";
 import styles from "../AiTeamWorkspace.module.less";
@@ -39,6 +39,7 @@ export function NewTaskMetaFields({
           id={projectInputId}
           style={{ width: "100%" }}
           value={projectId}
+          maxLength={120}
           options={projects.map((value) => ({ value }))}
           filterOption={(input, option) =>
             Boolean(
@@ -49,9 +50,7 @@ export function NewTaskMetaFields({
           }
           onChange={onProjectChange}
           placeholder={t("teamTaskDirectory.defaultWorkspace", "默认工作区")}
-        >
-          <Input maxLength={120} />
-        </AutoComplete>
+        />
       </div>
 
       {users.length > 0 && (

@@ -253,6 +253,24 @@ describe("SessionsPage (Multi-Agent Session Hub)", () => {
     });
   });
 
+  it("opens a direct transcript before the workspace scan finishes and reads it only once", async () => {
+    let finish!: (data: LocalSessionsOverview) => void;
+    vi.mocked(localSessionsApi.list).mockReturnValueOnce(
+      new Promise((resolve) => {
+        finish = resolve;
+      }),
+    );
+    const key = sampleOverview.recent[0].session_key;
+    renderPage(`/sessions/s/${encodeURIComponent(key)}`);
+    expect(
+      await screen.findByText("接口已核对完成，返回结构正常。"),
+    ).toBeInTheDocument();
+    expect(localSessionsApi.detail).toHaveBeenCalledWith(key);
+    finish(sampleOverview);
+    await screen.findAllByText("排查前端导航高亮");
+    expect(localSessionsApi.detail).toHaveBeenCalledTimes(1);
+  });
+
   it("aggregates sessions across Codex, Antigravity, and Oteam under workspaces with zero approval controls", async () => {
     renderPage();
     expect(

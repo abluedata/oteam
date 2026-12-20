@@ -46,14 +46,20 @@ from octop.infra.agents.teams.host_checkpoints import (
     snapshot_workspace_text,
 )
 from octop.infra.bridge.local_workspace import lookup_peer_target
+from octop.infra.run_control import ControlError
+from octop.infra.workspaces.assignment_copy import (
+    ASSIGNMENT_KEY,
+    FILE_TOOLS,
+    AssignmentTarget,
+    current_target,
+)
 
 logger = logging.getLogger(__name__)
 
-_FILE_TOOLS = frozenset({"ls", "read_file", "write_file", "edit_file", "glob", "grep", "delete"})
 _MUTATING_FILE_TOOLS = frozenset({"write_file", "edit_file", "delete"})
 _SEND_TOOLS = frozenset({"send_file", "send_file_to_user"})
 _EXECUTE = "execute"
-_WORKSPACE_TOOLS = _FILE_TOOLS | _SEND_TOOLS
+_WORKSPACE_TOOLS = FILE_TOOLS | _SEND_TOOLS
 _ANNOTATED = _WORKSPACE_TOOLS | {_EXECUTE}
 
 install_file_target_guards()
@@ -107,10 +113,9 @@ class TeamFileTargetMiddleware(AgentMiddleware[Any, Any]):
         name, host = routed
         if isinstance(host, ToolMessage):
             return host
-        prepared = self._prepare_file_request(request, name)
-        if isinstance(prepared, ToolMessage):
-            return prepared
-        request, member = prepared
+        member = self._member_mount(request, name)
+        if isinstance(member, ToolMessage):
+            return member
         bound = self._bind_workspace_tool(request, name, host, member=member)
         if isinstance(bound, ToolMessage):
             return bound
@@ -144,10 +149,9 @@ class TeamFileTargetMiddleware(AgentMiddleware[Any, Any]):
         name, host = routed
         if isinstance(host, ToolMessage):
             return host
-        prepared = self._prepare_file_request(request, name)
-        if isinstance(prepared, ToolMessage):
-            return prepared
-        request, member = prepared
+        member = self._member_mount(request, name)
+        if isinstance(member, ToolMessage):
+            return member
         bound = self._bind_workspace_tool(request, name, host, member=member)
         if isinstance(bound, ToolMessage):
             return bound
@@ -196,9 +200,19 @@ class TeamFileTargetMiddleware(AgentMiddleware[Any, Any]):
 
     def _route(self, request: ToolCallRequest) -> tuple[str, Any] | None:
         name = _base(str(request.tool_call.get("name") or ""))
-        if name not in _FILE_TOOLS and name not in _SEND_TOOLS and name != _EXECUTE:
-            return None
         configurable = _configurable()
+        target = current_target()
+        if target or configurable.get(ASSIGNMENT_KEY):
+            if (
+                not target
+                or name not in FILE_TOOLS
+                or target.thread_id != configurable.get(ASSIGNMENT_KEY)
+                or target.thread_id != configurable.get("thread_id")
+            ):
+                return name, _error(request, "the private assignment is not available")
+            return name, target
+        if name not in _WORKSPACE_TOOLS and name != _EXECUTE:
+            return None
         bridge_id = configurable.get(BRIDGE_TARGET_KEY)
         if isinstance(bridge_id, str) and bridge_id.strip():
             target = lookup_peer_target(bridge_id.strip())
@@ -212,25 +226,15 @@ class TeamFileTargetMiddleware(AgentMiddleware[Any, Any]):
             return name, _error(request, "the team host workspace is not available")
         return name, host
 
-    def _prepare_file_request(
-        self, request: ToolCallRequest, name: str
-    ) -> tuple[ToolCallRequest, bool] | ToolMessage:
-        """Keep deepagents directories on the member. Rewrite every other path."""
+    def _member_mount(self, request: ToolCallRequest, name: str) -> bool | ToolMessage:
+        """Keep deepagents directories on the member, except in private assignment copies."""
         args = _args(request)
-        mounts = _mounts()
+        mounts = [] if current_target() else _mounts()
         if mounted_mutation(name, args, mounts):
             return _error(request, "this directory is read-only")
-        if mount_for_args(name, args, mounts) is not None and self._member_workspace() is not None:
-            return request, True
-        target = str(_configurable().get(DIR_KEY) or "")
-        updated = workspace_file_args(args, target_dir=target)
-        call: ToolCall = {
-            "name": str(request.tool_call.get("name") or ""),
-            "args": updated,
-            "id": request.tool_call.get("id"),
-        }
-        request.tool_call = call
-        return request, False
+        return (
+            mount_for_args(name, args, mounts) is not None and self._member_workspace() is not None
+        )
 
     def _bind_workspace_tool(
         self,
@@ -241,8 +245,10 @@ class TeamFileTargetMiddleware(AgentMiddleware[Any, Any]):
         member: bool,
     ) -> ToolCallRequest | ToolMessage:
         """Run this call through the selected ``BackendWorkspace``."""
-        if member:
+        if member and not isinstance(host, AssignmentTarget):
             workspace, backend = self._member_workspace() or (None, None)
+        elif isinstance(host, AssignmentTarget):
+            workspace, backend = host.workspace, host.workspace.backend
         elif getattr(host, "bridge_file_target", False):
             workspace = host
             backend = host
@@ -257,10 +263,14 @@ class TeamFileTargetMiddleware(AgentMiddleware[Any, Any]):
             workspace=workspace,
             backend=backend,
             scope=self._scope(),
+            assignment=host if isinstance(host, AssignmentTarget) else None,
         )
+        args = _args(request)
+        if not member:
+            args = workspace_file_args(args, target_dir=str(_configurable().get(DIR_KEY) or ""))
         call: ToolCall = {
             "name": str(request.tool_call.get("name") or name),
-            "args": _args(request),
+            "args": args,
             "id": request.tool_call.get("id"),
         }
         return request.override(tool=tool, tool_call=call)
@@ -366,6 +376,7 @@ class _WorkspaceTool(BaseTool):
     workspace: Any = None
     backend: Any = None
     scope: TeamWorkspaceScope | None = None
+    assignment: AssignmentTarget | None = None
 
     def _run(self, *args: Any, **kwargs: Any) -> ToolMessage:
         return self._message(
@@ -376,13 +387,27 @@ class _WorkspaceTool(BaseTool):
         return self._message(await self._go(_call_payload(args, kwargs)), args[0] if args else None)
 
     async def _go(self, payload: dict[str, Any]) -> str:
-        return await run_workspace_tool(
+        path = str(payload.get("file_path") or payload.get("path") or "").strip()
+        writing = self.op in _MUTATING_FILE_TOOLS
+        if self.assignment:
+            if writing:
+                self.assignment.write_failures[path] = "workspace_write_failed"
+            try:
+                await asyncio.to_thread(self.assignment.copy.before_tool, self.op, path)
+            except ControlError as exc:
+                if writing:
+                    self.assignment.write_failures[path] = exc.code
+                return f"Error: {exc.code}"
+        result = await run_workspace_tool(
             self.op or self.name,
             payload,
             scope=self.scope or TeamWorkspaceScope(host_agent_id="", directory="", execute=False),
             workspace=self.workspace,
             backend=self.backend,
         )
+        if self.assignment and writing and not result.startswith("Error:"):
+            self.assignment.write_failures.pop(path, None)
+        return result
 
     def invoke(self, input: Any, config: Any = None, **kwargs: Any) -> ToolMessage:
         del config, kwargs

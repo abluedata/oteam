@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import type { TFunction } from "i18next";
 import { useTranslation } from "react-i18next";
 import { Button, Collapse, Space, Spin, Typography } from "antd";
 import { Check, ChevronRight, Wrench } from "lucide-react";
@@ -68,20 +69,21 @@ function formatContextTokens(tokens?: number | null): string {
   return String(tokens);
 }
 
-function formatProcessSummary(
-  msg: LocalSessionMessage,
-  t: (key: string, defaultValue: string) => string,
-): string {
+function formatProcessSummary(msg: LocalSessionMessage, t: TFunction): string {
   const steps = msg.step_count ?? 0;
   const cmds = msg.command_count ?? 0;
   const tools = msg.tool_count ?? 0;
   if (steps > 0 || cmds > 0 || tools > 0) {
     const parts: string[] = [];
-    if (steps > 0) parts.push(`${steps} 个步骤`);
+    if (steps > 0)
+      parts.push(t("workspaceSessions.execution.steps", { count: steps }));
     const actions: string[] = [];
-    if (cmds > 0) actions.push(`执行了 ${cmds} 条命令`);
-    if (tools > 0) actions.push(`用了 ${tools} 次工具`);
-    if (actions.length > 0) parts.push(actions.join("，"));
+    if (cmds > 0)
+      actions.push(t("workspaceSessions.execution.commands", { count: cmds }));
+    if (tools > 0)
+      actions.push(t("workspaceSessions.execution.tools", { count: tools }));
+    if (actions.length > 0)
+      parts.push(actions.join(t("workspaceSessions.execution.separator")));
     return parts.join(" · ");
   }
   if (msg.thinking) {
@@ -103,6 +105,7 @@ function TurnIdentityRow({
   effort?: string;
   timeText?: string;
 }) {
+  const { t } = useTranslation();
   const label = providerDisplayLabel(provider, providerLabel);
   const cleanModel = cleanModelName(model);
   const cleanEffort = (effort || "").trim();
@@ -175,7 +178,7 @@ function TurnIdentityRow({
             border: "1px solid var(--fn-border-subtle, rgba(0,0,0,0.06))",
           }}
         >
-          本机账号
+          {t("workspaceSessions.localAccount")}
         </span>
       )}
       {timeText && (

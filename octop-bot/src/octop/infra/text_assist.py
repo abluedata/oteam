@@ -114,7 +114,8 @@ async def run_text_assist(
     else:
         raise OctopError(ErrorCode.SLASH_BAD_ARGS, f"unknown assist kind: {kind}")
 
-    access = models.get(default_model)
+    # First use builds the provider's HTTP clients and loads TLS certificates.
+    access = await asyncio.to_thread(models.get, default_model)
     system, user = _prompt_pair(kind=kind, text=draft, name=name, locale=loc)
     model_ref = getattr(access, "model_ref", "")
     try:

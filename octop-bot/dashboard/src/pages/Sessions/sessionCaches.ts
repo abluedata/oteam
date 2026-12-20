@@ -1,8 +1,10 @@
 import type {
   LocalSessionDetail,
+  LocalSessionMessage,
   LocalSessionsOverview,
 } from "../../api/modules/localSessions";
 import type { StandaloneWorkspaceGitStatus } from "../../api/modules/workspaces";
+import { getAuthToken } from "../../api/request";
 
 const DETAIL_CACHE_LIMIT = 32;
 const GIT_STATUS_TTL_MS = 15_000;
@@ -21,7 +23,7 @@ const gitStatusCache = new Map<
 
 function authScope(): string {
   try {
-    const token = window.localStorage.getItem("auth_token") ?? "";
+    const token = getAuthToken();
     return token.slice(-16);
   } catch {
     return "";
@@ -50,6 +52,53 @@ export function getCachedSessionDetail(
   detailCache.delete(key);
   detailCache.set(key, hit);
   return hit;
+}
+
+// Antigravity can replay only the text portion of a media turn.
+export function restoreSessionImages(
+  sessionKey: string,
+  detail: LocalSessionDetail,
+): LocalSessionDetail {
+  if (detail.session.provider !== "antigravity") return detail;
+  const previous =
+    getCachedSessionDetail(sessionKey) ??
+    (detail.session.pending_session_key &&
+      getCachedSessionDetail(detail.session.pending_session_key)) ??
+    getCachedSessionDetail(detail.session.session_key);
+  if (!previous) return detail;
+  const users = previous.messages.filter((m) => m.role === "user");
+  let index = 0;
+  const messages = detail.messages.map((message) => {
+    if (message.role !== "user") return message;
+    const sent = users[index++];
+    if (
+      !sent?.images?.length ||
+      message.images?.length ||
+      message.content.trim() !== (sent.content || "[image]")
+    )
+      return message;
+    return {
+      ...message,
+      content: sent.content,
+      images: sent.images,
+      created_at: sent.created_at,
+    };
+  });
+  for (const pending of users.slice(index)) {
+    if (pending.images?.length) messages.push(pending);
+  }
+  return { ...detail, messages };
+}
+
+export function rememberSessionImage(
+  detail: LocalSessionDetail,
+  sent: LocalSessionMessage,
+): void {
+  if (detail.session.provider !== "antigravity" || !sent.images?.length) return;
+  setCachedSessionDetail(detail.session.session_key, {
+    ...detail,
+    messages: [...detail.messages, sent],
+  });
 }
 
 export function setCachedSessionDetail(

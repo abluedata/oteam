@@ -29,7 +29,7 @@ import BrowserWorkspace, {
 import ChatDockPanelShell from "../../../components/BrowserWorkspace/ChatDockPanelShell";
 import type { DisplayEnvironment } from "../../../api/types/browser";
 import { useCurrentUser } from "../../../hooks/useCurrentUser";
-import { resolveBrowserProfile } from "../../../utils/browserProfile";
+import { useBrowserProfile } from "../../../utils/browserProfile";
 import type { DockTab, DockTabId } from "../hooks/useChatDockPanel";
 import { dockFileBasename } from "../utils/dockFilePath";
 import styles from "../index.module.less";
@@ -286,9 +286,8 @@ const ChatDockPanel: React.FC<ChatDockPanelProps> = ({
     return handler;
   }, []);
 
-  const sessionId = bridgeConnectionId
-    ? null
-    : resolveBrowserProfile(currentUser?.id);
+  const browserProfile = useBrowserProfile(currentUser?.id);
+  const sessionId = bridgeConnectionId ? null : browserProfile;
   const activeTab =
     openTabs.find((tab) => tab.id === activeTabId) ?? openTabs[0] ?? null;
   const terminalVisible = surfaceVisible && activeTab?.kind === "terminal";

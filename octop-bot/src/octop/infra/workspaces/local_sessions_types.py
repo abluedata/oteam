@@ -30,6 +30,7 @@ class LocalSessionEngineInfo(BaseModel):
 
 class LocalSessionSummary(BaseModel):
     session_key: str
+    pending_session_key: str | None = None
     provider: LocalSessionProvider
     provider_label: str
     native_id: str
@@ -111,6 +112,8 @@ class SaveLocalSessionInitRequest(BaseModel):
 
 
 class LocalSessionInitState(BaseModel):
+    # Browsing a folder does not authorize unattended Codex execution.
+    visible_only_ids: list[str] = Field(default_factory=list, exclude=True)
     initialized: bool = False
     selected_providers: list[LocalSessionProvider] = Field(default_factory=list)
     selected_workspace_ids: list[str] = Field(default_factory=list)

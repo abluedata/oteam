@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import re
 from typing import TYPE_CHECKING, Any, Literal
 
 from langchain_core.tools import StructuredTool
@@ -12,6 +13,9 @@ from octop.infra.agents.bot_appearance import Character, bot_appearance, set_cha
 from octop.infra.agents.bot_sections import SectionAction, SectionName, read_layout, section_action
 from octop.infra.agents.bot_workspace import chief_key, is_private_bot, list_bot_cards
 from octop.infra.errors import ErrorCode, OctopError
+from octop.infra.organization.personal_routing import TaskOptions
+from octop.infra.run_control import ControlError
+from octop.infra.workspaces.delegation import authorized_workspaces
 
 if TYPE_CHECKING:
     from octop.infra.agents.manager import AgentManager
@@ -31,8 +35,113 @@ def chief_tools(
         ):
             raise OctopError(ErrorCode.FORBIDDEN, "chief tools require the owner")
 
+    async def octop_bot_delegate(
+        assignments: list[str] | None = None, workspace: str = ""
+    ) -> dict[str, Any]:
+        """Delegate the current concrete request to the owner's private experts, once.
+
+        用户让你派活、找几位专家一起把关、分头处理后汇总时直接调用本工具，无需口令。
+        Normally omit assignments, even for multiple experts. Only if the user wants several
+        separate jobs with separate reports, copy each job verbatim in order into assignments.
+        For work on local files, set workspace to the authorized name or ID from octop_bot_roster.
+        If unclear ask which workspace. If unauthorized ask the owner to grant access in Workspaces.
+        Use this instead of task/call_agent for personal handoffs. The service chooses experts,
+        tracks their independent chats and returns the merged answer here automatically.
+        Acknowledge acceptance briefly. Do not invent assignments, receipts or a final answer.
+        For expert_unavailable ask the user to enable two private experts. Never create them
+        without permission. Only the current text is sent, so ask for missing material first.
+        Never use for questions about capabilities, quotes, negations, progress or team publishing.
+        To publish a team task, direct the user to the 发布任务 button.
+        """
+        await asyncio.to_thread(require_owner)
+        ctx = get_config().get("configurable") or {}
+        tasks, tid = registry.personal_tasks, ctx.get("thread_id")
+        turn = ctx.get("personal_request") or {}
+        text = (turn.get("text") or "").strip()
+        if not tasks or not tid or not turn.get("message_id") or not 0 < len(text) <= 4000:
+            return {"accepted": False, "reason": "requires_private_text_turn"}
+        parts = [s.strip() for s in assignments] if assignments is not None else [text]
+        cursor = 0
+        if assignments is not None and len(parts) < 2:
+            return {"accepted": False, "reason": "requires_distinct_requests"}
+        for part in parts:
+            start = text.find(part, cursor)
+            if not part or start < 0:
+                return {"accepted": False, "reason": "requires_verbatim_requests"}
+            cursor = start + len(part)
+        if any(
+            re.match(
+                r"^(?:小\s*o[，,：:\s]*)?(?:请|帮我|请帮我)?(?:发布(?:团队)?任务|交给团队|"
+                r"不要派活|别派活|(?:please )?publish (?:a |the )?(?:team )?task\b)",
+                request,
+                re.I,
+            )
+            for request in [text, *parts]
+        ):
+            return {"accepted": False, "reason": "not_a_personal_request"}
+        workspace_id = ""
+        if workspace:
+            grants = await asyncio.to_thread(authorized_workspaces, tasks.db, owner)
+            matches = [g for g in grants if workspace in (g.workspace_id, g.name)]
+            if len(matches) != 1:
+                return {"accepted": False, "reason": "workspace_not_authorized"}
+            workspace_id = matches[0].workspace_id
+        options = TaskOptions(collaboration="team", workspace_id=workspace_id)
+        accepted = []
+        try:
+            for i, part in enumerate(parts):
+                item = await tasks.coordinate(
+                    owner,
+                    tid,
+                    part,
+                    f"turn-{turn['message_id']}:{i}",
+                    options,
+                    require_experts=True,
+                )
+                accepted.append(item.status)
+        except ControlError as exc:
+            return {
+                "accepted": False,
+                "reason": exc.code,
+                **({"started": len(accepted)} if accepted else {}),
+            }
+        return {"accepted": True, "count": len(accepted), "statuses": accepted}
+
+    async def octop_bot_progress() -> dict[str, Any]:
+        """查本私聊各项派活的进度和回执。Use for follow-ups, never re-dispatch."""
+        await asyncio.to_thread(require_owner)
+        ctx = get_config().get("configurable") or {}
+        tasks, tid = registry.personal_tasks, ctx.get("thread_id")
+        if not tasks or not tid or not ctx.get("personal_request"):
+            return {"status": "requires_private_chat"}
+        items = await asyncio.to_thread(tasks.personal_progress, owner, tid)
+        if not items:
+            return {"status": "no_personal_task"}
+        return {
+            "assignments": [
+                {
+                    "title": item.title,
+                    "workspace": item.workspace_name,
+                    "conflicts": item.workspace_conflicts,
+                    "status": item.status,
+                    "steps": [
+                        {
+                            "name": s.expert_name,
+                            "runner": s.runner,
+                            "step": s.node,
+                            "task": s.assignment,
+                            "status": s.status,
+                        }
+                        for s in item.execution_steps
+                    ],
+                    "result": item.result_excerpt,
+                }
+                for item in items
+            ]
+        }
+
     def octop_bot_roster() -> dict[str, Any]:
-        """List the owner's bots and group chats with their sidebar section names and IDs."""
+        """List the owner's bots, group chats and authorized workspaces with names and IDs."""
         from octop.infra.bot_groups.service import list_groups
 
         require_owner()
@@ -43,6 +152,12 @@ def chief_tools(
         bots = list_bot_cards(services, owner, chief_id, include_private=False)
         groups = list_groups(services, owner)
         return {
+            "workspaces": [
+                {"name": g.name, "id": g.workspace_id}
+                for g in authorized_workspaces(services.db, owner)
+            ]
+            if (get_config().get("configurable") or {}).get("personal_request")
+            else [],
             "bots": [{**b, "section": memberships.get(f"bot:{b['agent_id']}")} for b in bots],
             "groups": [
                 {**g.model_dump(), "section": memberships.get(f"group:{g.group_id}")}
@@ -113,14 +228,14 @@ def chief_tools(
         require_owner()
         if not name.strip() or not instructions.strip():
             raise OctopError(ErrorCode.SLASH_BAD_ARGS, "name and instructions are required")
+        # A successful tool result makes the new expert immediately selectable in chat.
         row = await registry.create(
             AgentCreateSpec(
                 name=name.strip(),
                 description=description,
                 user_id=owner,
                 system_prompt=instructions,
-            ),
-            defer_bootstrap=True,
+            )
         )
         if avatar is not None:
             await asyncio.to_thread(set_character, services.settings_repo, row, chief_id, avatar)
@@ -255,6 +370,8 @@ def chief_tools(
         return resource_id
 
     return [
+        StructuredTool.from_function(coroutine=octop_bot_delegate),
+        StructuredTool.from_function(coroutine=octop_bot_progress),
         StructuredTool.from_function(func=octop_bot_roster),
         StructuredTool.from_function(func=octop_bot_sections),
         StructuredTool.from_function(coroutine=octop_bot_create),
