@@ -37,7 +37,7 @@ interface TurnEntry {
 }
 
 const DOC_PATH_RE =
-  /(?:^|[\s`"'(\[])((?:[\w.-]+\/)*[\w.\u4e00-\u9fa5-]+\.(?:md|mdx|txt|pdf|html|json|ya?ml|csv|png|jpe?g|webp|svg|docx|xlsx))(?=[\s`"')\].,;:!?]|$)/giu;
+  /(?:^|[\s`"'([])((?:[\w.-]+\/)*[\w.\u4e00-\u9fa5-]+\.(?:md|mdx|txt|pdf|html|json|ya?ml|csv|png|jpe?g|webp|svg|docx|xlsx))(?=[\s`"')\].,;:!?]|$)/giu;
 
 function formatCompactCount(n: number): string {
   if (!Number.isFinite(n) || n <= 0) return "0";
