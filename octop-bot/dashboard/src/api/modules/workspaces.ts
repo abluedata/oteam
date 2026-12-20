@@ -80,9 +80,11 @@ export function workspaceFileEndpoint(
   filePath: string,
   inline = true,
 ): string {
-  return `/workspaces/${encodeURIComponent(workspaceId)}/file?path=${encodeURIComponent(
-    filePath,
-  )}&inline=${inline ? "true" : "false"}`;
+  return `/workspaces/${encodeURIComponent(
+    workspaceId,
+  )}/file?path=${encodeURIComponent(filePath)}&inline=${
+    inline ? "true" : "false"
+  }`;
 }
 
 export const workspacesApi = {
@@ -104,7 +106,9 @@ export const workspacesApi = {
     const params = new URLSearchParams({ path });
     if (query.trim()) params.set("q", query.trim());
     return request<StandaloneWorkspaceFilesResponse>(
-      `/workspaces/${encodeURIComponent(workspaceId)}/files?${params.toString()}`,
+      `/workspaces/${encodeURIComponent(
+        workspaceId,
+      )}/files?${params.toString()}`,
     );
   },
 
@@ -117,6 +121,16 @@ export const workspacesApi = {
       },
     ),
 
+  saveText: (
+    workspaceId: string,
+    path: string,
+    content: string,
+    expectedContent: string,
+  ) =>
+    request<{ saved: boolean }>(workspaceFileEndpoint(workspaceId, path), {
+      method: "PUT",
+      body: JSON.stringify({ content, expected_content: expectedContent }),
+    }),
   fetchFileBlob: (workspaceId: string, filePath: string, inline = true) =>
     requestBlob(workspaceFileEndpoint(workspaceId, filePath, inline)),
 
@@ -132,8 +146,10 @@ export const workspacesApi = {
 
   gitDiff: (workspaceId: string, path: string, staged = false) =>
     request<StandaloneWorkspaceGitDiff>(
-      `/workspaces/${encodeURIComponent(workspaceId)}/git/diff?path=${encodeURIComponent(
-        path,
-      )}&staged=${staged ? "true" : "false"}`,
+      `/workspaces/${encodeURIComponent(
+        workspaceId,
+      )}/git/diff?path=${encodeURIComponent(path)}&staged=${
+        staged ? "true" : "false"
+      }`,
     ),
 };

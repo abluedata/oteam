@@ -30,6 +30,7 @@ interface Props {
   workspaceName: string;
   branch: string | null;
   registered: boolean;
+  canWrite?: boolean;
   gitStatus: StandaloneWorkspaceGitStatus | null;
   changedCount: number;
   gitLoading: boolean;
@@ -73,6 +74,7 @@ function WorkspaceDock({
   workspaceName,
   branch,
   registered,
+  canWrite,
   gitStatus,
   changedCount,
   gitLoading,
@@ -217,6 +219,7 @@ function WorkspaceDock({
       )}
       <WorkspaceFileStage
         compact
+        canWrite={canWrite}
         workspace={workspace}
         activeEntry={selectedFile}
         fileText={fileText}

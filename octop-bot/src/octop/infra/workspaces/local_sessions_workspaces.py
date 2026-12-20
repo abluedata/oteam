@@ -110,19 +110,20 @@ def _trees(binary: str, root: Path, period: int) -> tuple[tuple[str, str | None]
 def registered_workspaces(
     services: SharedServices, user: User, policy: str | None
 ) -> list[Workspace]:
-    sources = [(DEFAULT_WORKSPACE_ID, "Default Workspace", "", user.is_admin)]
+    sources = [(DEFAULT_WORKSPACE_ID, "Default Workspace", "", user.is_admin, False)]
     sources.extend(
         (
             source["source_id"],
             source["name"],
             source["location_display"],
             user.is_admin or source["source_type"] == "local_dir",
+            source["source_type"] == "local_dir" and source["created_by"] == user.id,
         )
         for source in list_code_sources(services.db, user.id, is_admin=user.is_admin)
         if source["source_type"] in {"local_dir", "server_dir"}
     )
     spaces: list[Workspace] = []
-    for key, name, display, reveal in sources:
+    for key, name, display, reveal, can_write in sources:
         try:
             resolved = resolve_workspace_root(
                 services.db,
@@ -153,6 +154,7 @@ def registered_workspaces(
                     workspace_id=key,
                     workspace_name=name,
                     workspace_path=root.as_posix() if reveal else display,
+                    can_write=can_write and root.is_dir(),
                 ),
                 reveal,
             )

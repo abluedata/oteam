@@ -3468,6 +3468,7 @@
     }
   },
   "workspace": {
+    "editConflict": "文件已被修改，未覆盖磁盘版本。请先对照磁盘内容，再处理当前草稿。",
     "refreshHint": "只刷新根目录；子目录在展开时按需加载",
     "refreshFailed": "刷新失败",
     "uploaded": "已上传 {{name}}",

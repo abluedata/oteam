@@ -13,12 +13,13 @@ import type { ExplorerTabKey } from "./WorkspaceExplorerPane";
 
 export async function probeWorkspaceTextBlob(
   blob: Blob,
+  preserveBom = false,
 ): Promise<{ isBinary: boolean; text: string }> {
   if (blob.size > MAX_PROBED_TEXT_BYTES) {
     return { isBinary: true, text: "" };
   }
   const bytes = await readBlobBytes(blob);
-  const decoded = decodeUtf8IfText(bytes);
+  const decoded = decodeUtf8IfText(bytes, preserveBom);
   return decoded === null
     ? { isBinary: true, text: "" }
     : { isBinary: false, text: decoded };

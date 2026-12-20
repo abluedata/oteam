@@ -35,6 +35,9 @@ import { getDocKind } from "../Agent/Workspace/utils/docKind";
 import { getMediaKind } from "../Agent/Workspace/utils/mediaKind";
 import { fileBasename, formatFileSize } from "../OctopBot/aiTeam/taskFileProbe";
 import { extractMarkdownHeadings } from "./markdownOutline";
+import { useSessionFileEdit } from "./useSessionFileEdit";
+import WorkspacePreviewMode from "../Agent/Workspace/components/WorkspacePreviewMode";
+import WorkspaceEditActions from "../Agent/Workspace/components/WorkspaceEditActions";
 import styles from "./stage.module.less";
 
 interface WorkspaceFileStageProps {
@@ -43,6 +46,7 @@ interface WorkspaceFileStageProps {
     "id" | "name" | "root_path" | "display_path"
   > | null;
   compact?: boolean;
+  canWrite?: boolean;
   diffPath?: string;
   gitDiffError?: string;
   onRetryDiff?: () => void;
@@ -68,6 +72,7 @@ interface WorkspaceFileStageProps {
 export default function WorkspaceFileStage({
   workspace,
   compact = false,
+  canWrite = false,
   diffPath,
   gitDiffError,
   onRetryDiff,
@@ -107,12 +112,31 @@ export default function WorkspaceFileStage({
   useEffect(() => {
     setPreviewMode(true);
     setActiveHeadingIdx(0);
-  }, [activePath, workspace?.id]);
+  }, [activePath, workspace?.id, viewKind]);
 
   const previewKind = activePath ? getPreviewKind(activePath) : null;
   const mediaKind = activePath ? getMediaKind(activePath) : null;
   const docKind = activePath ? getDocKind(activePath) : null;
   const isMarkdown = previewKind === "markdown";
+  const { canEdit, editing, draft, setDraft, saving, save } =
+    useSessionFileEdit({
+      allowed:
+        canWrite &&
+        viewKind === "file" &&
+        !fileLoading &&
+        !fileError &&
+        !isBinary &&
+        !mediaKind &&
+        !docKind,
+      workspaceId: workspace?.id,
+      path: activePath ?? null,
+      fileText,
+      onSaved: () => {
+        if (!activeEntry) return;
+        setPreviewMode(true);
+        onSelectFile(activeEntry);
+      },
+    });
   const showRichPreview = Boolean(
     viewKind === "file" &&
       activePath &&
@@ -287,18 +311,27 @@ export default function WorkspaceFileStage({
               onChange={(v) => onViewKindChange(v as "file" | "diff")}
             />
           )}
-          {showRichPreview && (
-            <Segmented
-              size="small"
-              value={previewMode ? "preview" : "source"}
-              options={[
-                { label: "预览", value: "preview" },
-                { label: "源码", value: "source" },
-              ]}
-              onChange={(v) => setPreviewMode(v === "preview")}
+          {showRichPreview && !editing && (
+            <WorkspacePreviewMode
+              preview={previewMode}
+              onChange={setPreviewMode}
             />
           )}
-          {!compact && headings.length > 0 && !outlineOpen && (
+          {canEdit && (
+            <WorkspaceEditActions
+              editing={editing}
+              saving={saving}
+              onEdit={() =>
+                setDraft({
+                  base: fileText,
+                  text: fileText.replace(/^\uFEFF/, ""),
+                })
+              }
+              onSave={() => void save()}
+              onCancel={() => setDraft(null)}
+            />
+          )}
+          {!compact && !editing && headings.length > 0 && !outlineOpen && (
             <Tooltip title="展开文档目录">
               <button
                 type="button"
@@ -310,7 +343,7 @@ export default function WorkspaceFileStage({
               </button>
             </Tooltip>
           )}
-          {useCodePreview && (
+          {useCodePreview && !editing && (
             <Tooltip title="查找 (Ctrl+F)">
               <button
                 type="button"
@@ -506,6 +539,16 @@ export default function WorkspaceFileStage({
             >
               下载 {fileBasename(activePath)}
             </Button>
+          </div>
+        ) : editing && draft ? (
+          <div className={styles.readerFill}>
+            <FileViewer
+              path={activePath}
+              editMode
+              saving={saving}
+              value={draft.text}
+              onChange={(text) => setDraft((old) => old && { ...old, text })}
+            />
           </div>
         ) : useCodePreview ? (
           <div className={styles.readerFill}>

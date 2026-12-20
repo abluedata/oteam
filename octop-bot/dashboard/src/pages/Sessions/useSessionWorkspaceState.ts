@@ -213,7 +213,7 @@ export function useSessionWorkspaceState(
           entry.path,
           true,
         );
-        const probed = await probeWorkspaceTextBlob(blob);
+        const probed = await probeWorkspaceTextBlob(blob, true);
         if (seq !== fileSeqRef.current) return;
         setFileBinary(probed.isBinary);
         setFileText(probed.text);

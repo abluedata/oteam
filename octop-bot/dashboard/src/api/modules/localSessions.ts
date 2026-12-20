@@ -50,6 +50,7 @@ export interface LocalSessionWorkspaceGroup {
   workspace_path: string;
   branch: string | null;
   is_registered: boolean;
+  can_write?: boolean;
   is_worktree: boolean;
   parent_workspace_id: string | null;
   running_count: number;

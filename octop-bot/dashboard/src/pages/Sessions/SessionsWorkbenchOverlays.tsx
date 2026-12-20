@@ -80,6 +80,11 @@ export function SessionsWorkbenchOverlays({
         workspaceName={activeWorkspaceName}
         branch={activeBranch}
         registered={drawerWorkspace.registered}
+        canWrite={
+          workspaces.find(
+            (workspace) => workspace.workspace_id === activeWorkspaceId,
+          )?.can_write === true
+        }
         gitStatus={drawerWorkspace.gitStatus}
         changedCount={drawerWorkspace.changedCount}
         gitLoading={drawerWorkspace.gitLoading}

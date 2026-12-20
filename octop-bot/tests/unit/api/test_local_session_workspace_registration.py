@@ -38,6 +38,23 @@ def test_initialization_registers_selected_directory_and_preserves_sessions(hub,
     content = hub.client.get(f"/api/workspaces/{workspace_id}/file", params={"path": "README.md"})
     assert content.text == "Project content"
 
+    assert group["can_write"] is True
+    endpoint = f"/api/workspaces/{workspace_id}/file"
+    params = {"path": "README.md"}
+    update = {"content": "保存后", "expected_content": "Project content"}
+    assert hub.client.put(endpoint, params=params, json=update).status_code == 200
+    assert (project / "README.md").read_text(encoding="utf-8") == "保存后"
+    assert hub.client.get(endpoint, params=params).text == "保存后"
+    assert hub.client.put(endpoint, params=params, json=update).status_code == 409
+    assert (project / "README.md").read_text(encoding="utf-8") == "保存后"
+    assert (
+        hub.client.put("/api/workspaces/default/file", params=params, json=update).status_code
+        == 403
+    )
+    hub.sign_in(hub.other)
+    assert hub.client.put(endpoint, params=params, json=update).status_code in {403, 404}
+    hub.sign_in(hub.admin)
+
     # Retries with the original discovery ID must reuse the registration.
     retry = hub.client.post(f"{PATH}/init", json={"workspace_ids": [selected["workspace_id"]]})
     assert retry.status_code == 200

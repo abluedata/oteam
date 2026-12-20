@@ -3468,6 +3468,7 @@
     }
   },
   "workspace": {
+    "editConflict": "The file changed on disk and was not overwritten. Compare with the saved file before continuing with your draft.",
     "refreshHint": "Refreshes root only; subfolders load on expand",
     "refreshFailed": "Refresh failed",
     "uploaded": "Uploaded {{name}}",

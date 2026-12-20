@@ -4,7 +4,7 @@
  * without modifying the global active-agent selection.
  */
 
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   App,
   Tree,
@@ -17,7 +17,6 @@ import {
   Drawer,
   Modal,
   Radio,
-  Segmented,
   Dropdown,
   Popconfirm,
   Input,
@@ -27,10 +26,8 @@ import type { TreeDataNode, TreeProps } from "antd";
 import {
   Folder,
   RefreshCw,
-  Save,
   Upload as UploadIcon,
   ArrowDownToLine,
-  Pencil,
   Archive,
   Download,
   Trash2,
@@ -60,6 +57,8 @@ import { fileTreeIcon } from "../../../../utils/fileTreeIcon";
 import { dedupeFileTreeInfos } from "../../../../utils/fileTreeNodes";
 import { workspaceEntryPath } from "../../../../utils/workspacePath";
 import FileViewer from "./FileViewer";
+import WorkspacePreviewMode from "./WorkspacePreviewMode";
+import WorkspaceEditActions from "./WorkspaceEditActions";
 import { gitTreeBadges, useWorkspaceGit } from "./gitStatus";
 import {
   getPreviewKind,
@@ -304,6 +303,7 @@ export default function WorkspaceDrawer({
   const [selectedKey, setSelectedKey] = useState<string | null>(null);
   const [content, setContent] = useState<string>("");
   const [editMode, setEditMode] = useState(false);
+  const fileEditBase = useRef<string | null>(null);
   const [fileLoading, setFileLoading] = useState(false);
   const [saving, setSaving] = useState(false);
   const [previewMode, setPreviewMode] = useState(true);
@@ -926,6 +926,7 @@ export default function WorkspaceDrawer({
     if (!agentId || !selectedKey) return;
     const { path } = pathFromKey(selectedKey);
     if (!isEditableDoc(path)) {
+      fileEditBase.current = content;
       setEditMode(true);
       return;
     }
@@ -972,16 +973,22 @@ export default function WorkspaceDrawer({
           ),
           {
             method: "PUT",
-            body: JSON.stringify({ content }),
+            body: JSON.stringify({
+              content,
+              expected_content: fileEditBase.current,
+            }),
           },
         );
       }
       message.success(t("workspace.saved", "已保存"));
       setEditMode(false);
+      setPreviewMode(true);
     } catch (err: unknown) {
       message.error(
-        (err instanceof Error ? err.message : String(err)) ||
-          t("workspace.saveFailed", "保存失败"),
+        (err as { status?: number })?.status === 409
+          ? t("workspace.editConflict")
+          : (err instanceof Error ? err.message : String(err)) ||
+              t("workspace.saveFailed", "保存失败"),
       );
     } finally {
       setSaving(false);
@@ -1470,17 +1477,9 @@ export default function WorkspaceDrawer({
                     </div>
                     <div className={styles.toolbar}>
                       {showPreviewToggle && (
-                        <Segmented
-                          size="small"
-                          value={previewMode ? "preview" : "source"}
-                          options={[
-                            { label: t("common.preview"), value: "preview" },
-                            {
-                              label: t("workspace.source", "源码"),
-                              value: "source",
-                            },
-                          ]}
-                          onChange={(v) => setPreviewMode(v === "preview")}
+                        <WorkspacePreviewMode
+                          preview={previewMode}
+                          onChange={setPreviewMode}
                         />
                       )}
                       <button
@@ -1513,29 +1512,22 @@ export default function WorkspaceDrawer({
                           </button>
                         </Popconfirm>
                       )}
-                      {showEditButton &&
-                        (editMode ? (
-                          <button
-                            type="button"
-                            className={styles.toolBtnPrimary}
-                            onClick={() => void save()}
-                            disabled={saving}
-                          >
-                            <Save size={14} />
-                            {saving
-                              ? t("workspace.saving", "保存中…")
-                              : t("common.save")}
-                          </button>
-                        ) : (
-                          <button
-                            type="button"
-                            className={styles.toolBtn}
-                            onClick={() => void handleEdit()}
-                          >
-                            <Pencil size={14} />
-                            {t("common.edit")}
-                          </button>
-                        ))}
+                      {showEditButton && (
+                        <WorkspaceEditActions
+                          editing={editMode}
+                          saving={saving}
+                          onEdit={() => void handleEdit()}
+                          onSave={() => void save()}
+                          onCancel={
+                            isEditableDoc(selected.path)
+                              ? undefined
+                              : () => {
+                                  setContent(fileEditBase.current ?? "");
+                                  setEditMode(false);
+                                }
+                          }
+                        />
+                      )}
                     </div>
                   </div>
                   <div
@@ -1543,6 +1535,9 @@ export default function WorkspaceDrawer({
                     style={
                       (showEditButton && editMode) ||
                       docKind !== null ||
+                      (showEditButton &&
+                        (!previewKind || !previewMode) &&
+                        !getMediaKind(selected.path)) ||
                       (previewMode && previewNeedsFillLayout(previewKind))
                         ? {
                             overflow: "hidden",
@@ -1556,6 +1551,8 @@ export default function WorkspaceDrawer({
                       agentId={agentId}
                       path={selected.path}
                       editMode={editMode}
+                      saving={saving}
+                      sourceViewer
                       value={content}
                       onChange={setContent}
                       fileLoading={fileLoading}

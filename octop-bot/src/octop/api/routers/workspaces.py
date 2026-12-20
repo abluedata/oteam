@@ -6,7 +6,7 @@ import asyncio
 import mimetypes
 from typing import Any
 
-from fastapi import APIRouter, Depends, Query
+from fastapi import APIRouter, Depends, HTTPException, Query
 from fastapi.responses import Response
 from pydantic import BaseModel, Field
 
@@ -25,6 +25,8 @@ from octop.infra.workspaces import (
     read_workspace_file,
     remove_local_workspace,
     resolve_workspace_root,
+    resolve_workspace_write_root,
+    save_workspace_text,
 )
 
 router = APIRouter()
@@ -39,6 +41,15 @@ class WorkspaceCreateInput(BaseModel):
 class WorkspaceFolderCreateInput(BaseModel):
     parent_path: str = Field(default=".", description="Workspace-relative parent directory")
     name: str = Field(..., description="New subfolder name")
+
+
+class WorkspaceTextSaveInput(BaseModel):
+    content: str = Field(max_length=1024 * 1024)
+    expected_content: str = Field(max_length=1024 * 1024)
+
+
+class WorkspaceTextSaveResult(BaseModel):
+    saved: bool
 
 
 class WorkspaceCapabilitiesModel(BaseModel):
@@ -285,6 +296,31 @@ async def get_workspace_file(
             "Cache-Control": "no-store",
         },
     )
+
+
+@router.put(
+    "/{workspace_id}/file",
+    summary="Save an existing text file in an owned local workspace",
+    response_model=WorkspaceTextSaveResult,
+)
+async def put_workspace_text(
+    workspace_id: str,
+    body: WorkspaceTextSaveInput,
+    path: str = Query(...),
+    user: User = Depends(_WORKSPACE_PERM),
+    server: Any = Depends(get_server),
+) -> dict[str, bool]:
+    root = await asyncio.to_thread(
+        resolve_workspace_write_root,
+        server.services.db,
+        user.id,
+        workspace_id,
+        allowed_root=allowed_workspace_root(server, user),
+    )
+    saved = await asyncio.to_thread(save_workspace_text, root, path=path, **body.model_dump())
+    if not saved:
+        raise HTTPException(status_code=409, detail="Workspace file changed")
+    return {"saved": True}
 
 
 @router.get(
