@@ -19,6 +19,7 @@ import {
   SessionScopeModal,
   SessionsWorkbenchOverlays,
 } from "./SessionsWorkbenchOverlays";
+import { useSessionWorkspaceLinkNavigation } from "./sessionWorkspaceLinkNavigation";
 import { useLocalSessionsStream } from "./useLocalSessionsStream";
 import {
   MAX_OPEN_TABS,
@@ -37,13 +38,6 @@ import railStyles from "./SessionsRail.module.less";
 
 const MIRA_RAIL_WIDTH = 236;
 
-/**
- * Multi-agent local Workspace Sessions hub: aggregates Codex, Claude Code,
- * Antigravity CLI, and Oteam sessions by project workspace (including Git
- * worktrees), supports single-session tabs, side-by-side split panes,
- * companion workspace files/Git drawer, and Ctrl+K quick switcher — strictly
- * zero approval controls.
- */
 export default function SessionsPage() {
   const { t } = useTranslation();
   const navigate = useNavigate();
@@ -146,12 +140,10 @@ export default function SessionsPage() {
       routeAgentId,
       routeThreadId,
     });
-
   const isSplitView = !narrow && viewMode === "split" && panes.length > 1;
   const visiblePanes = isSplitView
     ? selectSplitVisiblePanes(panes, activePaneId)
     : [activePane];
-
   const activeResolved = resolveSessionForPane(
     activePane,
     activePane.id === panes[0]?.id,
@@ -160,15 +152,26 @@ export default function SessionsPage() {
     activePane.mode === "new"
       ? activePane.newWorkspaceId || ""
       : activeResolved?.workspace_id || "";
-  const activeDirectWorkspace = Boolean(
-    activeWorkspaceId && !activeWorkspaceId.startsWith("local-"),
-  );
   const activeWsGroup = (overview?.workspaces ?? []).find(
     (w) => w.workspace_id === activeWorkspaceId,
   );
   const drawerWorkspace = useSessionWorkspaceState(
     activeWorkspaceId || null,
     drawerOpen,
+  );
+  const fileLink = useSessionWorkspaceLinkNavigation(
+    activeResolved?.session_key,
+    () =>
+      visiblePanes.map((pane) => ({
+        paneId: pane.id,
+        session: resolveSessionForPane(pane, pane.id === panes[0]?.id),
+      })),
+    overview?.workspaces ?? [],
+    (paneId) => {
+      focusPane(paneId);
+      setDrawerTab("files");
+      setDrawerOpen(true);
+    },
   );
 
   const { openSessionKeys, tabDescriptors } = describeSessionTabs(
@@ -353,7 +356,6 @@ export default function SessionsPage() {
     }
     navigate(`/workspaces/${encodeURIComponent(workspaceId)}`);
   };
-
   const showList = !narrow || !mobileDetailOpen;
   const showDetail = !narrow || mobileDetailOpen;
   const canSplit = !narrow && panes.length < MAX_SESSION_PANES;
@@ -509,7 +511,7 @@ export default function SessionsPage() {
                     narrow={narrow}
                     canSplit={canSplit}
                     activeWorkspaceId={activeWorkspaceId}
-                    activeDirectWorkspace={activeDirectWorkspace}
+                    activeDirectWorkspace={drawerWorkspace.registered}
                     activeSession={
                       activePane.mode === "new" ? null : activeResolved
                     }
@@ -580,6 +582,7 @@ export default function SessionsPage() {
         }
         activeBranch={activeResolved?.branch || activeWsGroup?.branch || null}
         drawerWorkspace={drawerWorkspace}
+        fileLink={fileLink}
         allSessions={allSessions}
         workspaces={overview?.workspaces ?? []}
         onSelectSession={handleSelectSession}

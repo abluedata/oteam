@@ -47,6 +47,8 @@ interface WorkspaceFileStageProps {
   > | null;
   compact?: boolean;
   canWrite?: boolean;
+  fetchUrlOverride?: string;
+  highlightRange?: { startLine: number; endLine: number } | null;
   diffPath?: string;
   gitDiffError?: string;
   onRetryDiff?: () => void;
@@ -73,6 +75,8 @@ export default function WorkspaceFileStage({
   workspace,
   compact = false,
   canWrite = false,
+  fetchUrlOverride,
+  highlightRange,
   diffPath,
   gitDiffError,
   onRetryDiff,
@@ -110,9 +114,9 @@ export default function WorkspaceFileStage({
   }`;
 
   useEffect(() => {
-    setPreviewMode(true);
+    setPreviewMode(!highlightRange);
     setActiveHeadingIdx(0);
-  }, [activePath, workspace?.id, viewKind]);
+  }, [activePath, workspace?.id, viewKind, highlightRange]);
 
   const previewKind = activePath ? getPreviewKind(activePath) : null;
   const mediaKind = activePath ? getMediaKind(activePath) : null;
@@ -268,9 +272,11 @@ export default function WorkspaceFileStage({
     );
   }
 
-  const fetchUrl = workspace
-    ? workspaceFileEndpoint(workspace.id, activePath, true)
-    : undefined;
+  const fetchUrl =
+    fetchUrlOverride ??
+    (workspace
+      ? workspaceFileEndpoint(workspace.id, activePath, true)
+      : undefined);
 
   return (
     <main
@@ -558,6 +564,7 @@ export default function WorkspaceFileStage({
               height="100%"
               borderless
               searchTrigger={searchTrigger}
+              highlightRange={highlightRange}
             />
           </div>
         ) : isMarkdown && previewMode ? (
