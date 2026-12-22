@@ -1,3 +1,4 @@
+import { useSessionVisible } from "./sessionVisibility";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { useLocation, useNavigate, useParams } from "react-router-dom";
 import type { LocalSessionSummary } from "../../api/modules/localSessions";
@@ -8,6 +9,7 @@ export function useSessionNavigation(
   defaultKey: string | null,
   narrow: boolean,
 ) {
+  const visible = useSessionVisible();
   const navigate = useNavigate();
   const fromList = useLocation().state?.fromSessionList === true;
   const {
@@ -34,6 +36,7 @@ export function useSessionNavigation(
   }, [sessions, defaultKey, syncPaneKeys]);
 
   useEffect(() => {
+    if (!visible) return;
     // A link from embedded chat (including a fork or a new thread) wins
     // over the pane that rendered before this location change.
     if (previousRoute.current !== routeKey) {
@@ -59,6 +62,7 @@ export function useSessionNavigation(
       state: enteringDetail || fromList ? { fromSessionList: true } : null,
     });
   }, [
+    visible,
     activePane,
     routeKey,
     mobileDetailOpen,

@@ -1,3 +1,4 @@
+import { LocalFileMenu } from "../../components/LocalFileMenu";
 import { useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Tooltip } from "antd";
@@ -206,23 +207,25 @@ export function SessionRailWorkspaceGroup({
       data-testid={`workspace-group-${group.workspace_id}`}
     >
       <div className={styles.wsRow}>
-        <button
-          type="button"
-          className={styles.wsToggle}
-          aria-expanded={!collapsed}
-          title={group.workspace_path || displayWorkspaceName}
-          onClick={() => onToggleCollapse(group.workspace_id)}
-        >
-          {group.is_worktree ? (
-            <GitBranch size={13} className={styles.wsIcon} />
-          ) : (
-            <Folder size={13} className={styles.wsIcon} />
-          )}
-          <span className={styles.wsName}>{displayWorkspaceName}</span>
-          {headerCount > 0 && (
-            <span className={styles.wsCount}>{headerCount}</span>
-          )}
-        </button>
+        <LocalFileMenu path={group.workspace_path} folder>
+          <button
+            type="button"
+            className={styles.wsToggle}
+            aria-expanded={!collapsed}
+            title={group.workspace_path || displayWorkspaceName}
+            onClick={() => onToggleCollapse(group.workspace_id)}
+          >
+            {group.is_worktree ? (
+              <GitBranch size={13} className={styles.wsIcon} />
+            ) : (
+              <Folder size={13} className={styles.wsIcon} />
+            )}
+            <span className={styles.wsName}>{displayWorkspaceName}</span>
+            {headerCount > 0 && (
+              <span className={styles.wsCount}>{headerCount}</span>
+            )}
+          </button>
+        </LocalFileMenu>
         <Tooltip
           title={t("workspaceSessions.newSessionInWorkspace", {
             name: group.workspace_name,
@@ -256,16 +259,20 @@ export function SessionRailWorkspaceGroup({
             return (
               <div key={wt.workspace_id} className={styles.worktreeBlock}>
                 <div className={styles.worktreeRow}>
-                  <button
-                    type="button"
-                    className={styles.worktreeToggle}
-                    aria-expanded={!wtCollapsed}
-                    onClick={() => onToggleCollapse(wt.workspace_id)}
-                  >
-                    <GitBranch size={12} className={styles.wsIcon} />
-                    <span className={styles.wsName}>{wtName}</span>
-                    <span className={styles.wsCount}>{wt.sessions.length}</span>
-                  </button>
+                  <LocalFileMenu path={wt.workspace_path} folder>
+                    <button
+                      type="button"
+                      className={styles.worktreeToggle}
+                      aria-expanded={!wtCollapsed}
+                      onClick={() => onToggleCollapse(wt.workspace_id)}
+                    >
+                      <GitBranch size={12} className={styles.wsIcon} />
+                      <span className={styles.wsName}>{wtName}</span>
+                      <span className={styles.wsCount}>
+                        {wt.sessions.length}
+                      </span>
+                    </button>
+                  </LocalFileMenu>
                   <Tooltip
                     title={t("workspaceSessions.newSessionInWorkspace", {
                       name: wtName,
@@ -317,10 +324,12 @@ export function SessionRailWorkspaceGroup({
                   const wtName = wt.branch || wt.workspace_name;
                   return (
                     <div key={wt.workspace_id} className={styles.worktreeRow}>
-                      <span className={styles.worktreeToggle}>
-                        <GitBranch size={11} className={styles.wsIcon} />
-                        <span className={styles.wsName}>{wtName}</span>
-                      </span>
+                      <LocalFileMenu path={wt.workspace_path} folder>
+                        <span className={styles.worktreeToggle}>
+                          <GitBranch size={11} className={styles.wsIcon} />
+                          <span className={styles.wsName}>{wtName}</span>
+                        </span>
+                      </LocalFileMenu>
                       <Tooltip
                         title={t("workspaceSessions.newSessionInWorkspace", {
                           name: wtName,

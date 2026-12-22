@@ -13,6 +13,51 @@ from octop_harness.backends.utils import BackendOperationNotSupportedError
 from octop.infra.errors import ErrorCode, OctopError
 from octop.infra.gateway.media.attachment_hints import sniff_image_media_type
 
+# Fallback when the dashboard avatars directory is not on disk (packaged installs).
+FALLBACK_BUNDLED_AVATAR_IDS = frozenset(
+    {
+        "ai-coding-coach",
+        "ai-safety-guardian",
+        "business-operations",
+        "clinical-learning-subscription",
+        "cvm-ai-doctor",
+        "cvm-cluster-doctor",
+        "default",
+        "expert-api",
+        "expert-docs",
+        "expert-engineering",
+        "expert-flowchart",
+        "expert-git",
+        "expert-ops",
+        "general-assistant",
+        "karpathy-knowledge-base",
+        "meituan-living-assistant",
+        "multi-agent-orchestrator",
+        "news-trend",
+        "office-automation",
+        "parenting-companion",
+        "stock-assistant",
+        "superpowers-methodology",
+        "tencentcloud-api",
+        "wechat-ops",
+        "scene-content-creation",
+        "scene-data",
+        "scene-default",
+        "scene-design",
+        "scene-ecommerce",
+        "scene-education",
+        "scene-finance",
+        "scene-healthcare",
+        "scene-hr",
+        "scene-legal",
+        "scene-marketing",
+        "scene-media",
+        "scene-office",
+        "scene-tech",
+    }
+)
+
+
 MAX_AVATAR_BYTES = 5 * 1024 * 1024
 AVATAR_DIR = ".octop"
 _AVATAR_NAMES: tuple[str, ...] = (

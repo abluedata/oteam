@@ -52,6 +52,7 @@ _SKIP_REL_PREFIXES = (
     "src/octop/infra/agents/subagents/library/",
     "desktop/portable/",
     "desktop/resources/",
+    "desktop/src/resources/portable/",
 )
 
 

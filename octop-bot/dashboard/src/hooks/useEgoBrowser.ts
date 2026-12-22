@@ -15,6 +15,7 @@ export function useEgoBrowser(
   thread: string | null,
   visible: boolean,
   open?: () => void,
+  streaming = false,
 ) {
   const user = useCurrentUser();
   const scope =
@@ -30,6 +31,7 @@ export function useEgoBrowser(
     if (!scope || !agent || thread == null || !visible) return;
     const abort = new AbortController();
     let timer: number;
+    let discover = true;
     async function poll() {
       let delay = 10000;
       try {
@@ -37,6 +39,7 @@ export function useEgoBrowser(
           agent!,
           thread!,
           abort.signal,
+          Boolean(thread && (streaming || discover)),
         );
         if (abort.signal.aborted) return;
         const valid =
@@ -48,7 +51,8 @@ export function useEgoBrowser(
           ["control", "view"].includes(session.access)
             ? session
             : null;
-        if (valid && valid.state !== "ended") delay = 1500;
+        discover = false;
+        if (valid || (available && streaming)) delay = 1500;
         set({ scope, available, session: valid });
       } catch (err) {
         if (abort.signal.aborted) return;
@@ -65,17 +69,10 @@ export function useEgoBrowser(
       abort.abort();
       window.clearTimeout(timer);
     };
-  }, [scope, visible, agent, thread, nonce]);
+  }, [scope, visible, agent, thread, nonce, streaming]);
   const session = current?.session;
   useEffect(() => {
-    if (
-      !visible ||
-      !open ||
-      !current?.available ||
-      !session ||
-      session.state === "ended"
-    )
-      return;
+    if (!visible || !open || !current?.available || !session) return;
     const id = scope + session.session_id;
     if (lastOpened.current === id) return;
     lastOpened.current = id;

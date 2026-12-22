@@ -10,7 +10,7 @@ from typing import Any, Literal
 from fastapi import APIRouter, Depends, File, Query, Request, UploadFile
 from fastapi.responses import Response, StreamingResponse
 from octop_harness.backends.utils import BackendOperationNotSupportedError
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
 from octop.api.common.agent_workspace import resolve_agent_workspace_dir
 from octop.api.common.content_disposition import content_disposition
@@ -171,6 +171,9 @@ class MentionIndexBody(BaseModel):
 
     truncated: bool = False
     """True when the walk stopped at the path or directory cap."""
+
+    directories: list[str] = Field(default_factory=list)
+    """Workspace and shared-workspace directory paths for @ mentions."""
 
 
 class WriteDocBody(BaseModel):
@@ -493,7 +496,12 @@ async def mention_index(
         agent_id, user=user, as_user=as_user, server=server, owner_only=True
     )
     paths, truncated = await collect_mention_paths(ws)
-    return MentionIndexBody(paths=paths, truncated=truncated)
+    target_uid = as_user if as_user is not None else int(getattr(user, "id", 0) or 0)
+    from octop.infra.agents.bot_workspace import collect_mention_directories
+
+    registry = getattr(getattr(server, "app_runtime", None), "agent_registry", None)
+    directories = await collect_mention_directories(ws, agent_id, target_uid, registry)
+    return MentionIndexBody(paths=paths, truncated=truncated, directories=directories)
 
 
 @router.get("/agents/{agent_id}/workspace/glob")

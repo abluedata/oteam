@@ -10,8 +10,10 @@ import {
 import { Spin, Button } from "antd";
 import { Virtuoso, type VirtuosoHandle } from "react-virtuoso";
 import { useTranslation } from "react-i18next";
+import type { LinkedTaskMessage } from "../../../api/modules/organizationMessages";
 import type { HitlDecisionHandler } from "../../../api/types/hitl";
 import type { ChatMessage } from "../hooks/useChat";
+import { useAnchoredTaskSlots } from "./taskMessageAnchors";
 import type { ComposerTagLookups } from "./UserMessageComposerTags";
 import MessageBubble from "./MessageBubble";
 import AssistantTurnView from "./AssistantTurnView";
@@ -58,6 +60,11 @@ const VIRTUOSO_START_INDEX = 1_000_000;
 interface MessageListProps {
   introduction?: ReactNode;
   taskResults?: ReactNode;
+  linkedTasks?: LinkedTaskMessage[];
+  renderLinkedTasks?: (
+    items: LinkedTaskMessage[],
+    inline: boolean,
+  ) => ReactNode;
   taskResultsRevision?: string;
   messages: ChatMessage[];
   agentId?: string | null;
@@ -120,6 +127,7 @@ interface GroupRenderContext {
   registerBubbleRef: (messageId: string, el: HTMLDivElement | null) => void;
   renderMessageBadge?: (msg: EmbeddedMessageSlotMeta) => ReactNode;
   renderMessageFooter?: (msg: EmbeddedMessageSlotMeta) => ReactNode;
+  renderAfterGroup?: (groupIndex: number) => ReactNode;
 }
 
 function renderMessageGroup(
@@ -180,6 +188,7 @@ function renderMessageGroup(
             isLatestAssistantTurn={groupIndex === ctx.lastAssistantGroupIndex}
           />
           {ctx.renderMessageFooter?.(slotMeta)}
+          {ctx.renderAfterGroup?.(groupIndex)}
         </div>
       );
     }
@@ -207,6 +216,7 @@ function renderMessageGroup(
           onWithdrawSteer={ctx.onWithdrawSteer}
         />
         {ctx.renderMessageFooter?.(userSlotMeta)}
+        {ctx.renderAfterGroup?.(groupIndex)}
       </div>
     );
   }
@@ -256,6 +266,7 @@ function renderMessageGroup(
         isLatestAssistantTurn={groupIndex === ctx.lastAssistantGroupIndex}
       />
       {groupSlotMeta && ctx.renderMessageFooter?.(groupSlotMeta)}
+      {ctx.renderAfterGroup?.(groupIndex)}
     </div>
   );
 }
@@ -265,6 +276,8 @@ export default function MessageList(props: MessageListProps) {
     messages,
     introduction,
     taskResults,
+    linkedTasks,
+    renderLinkedTasks,
     agentId,
     composerLookups,
     loading,
@@ -797,6 +810,13 @@ export default function MessageList(props: MessageListProps) {
 
   const embeddedChat = useEmbeddedChat();
 
+  const { renderAfterGroup, unanchoredTasks } = useAnchoredTaskSlots(
+    messageGroups,
+    linkedTasks,
+    renderLinkedTasks,
+    historyHasMore,
+  );
+
   const groupContext = useMemo<GroupRenderContext>(
     () => ({
       agentId,
@@ -826,6 +846,7 @@ export default function MessageList(props: MessageListProps) {
       renderMessageFooter: embeddedChat?.renderMessageActions
         ? undefined
         : embeddedChat?.renderMessageFooter,
+      renderAfterGroup,
     }),
     [
       agentId,
@@ -854,6 +875,7 @@ export default function MessageList(props: MessageListProps) {
       embeddedChat?.renderMessageBadge,
       embeddedChat?.renderMessageActions,
       embeddedChat?.renderMessageFooter,
+      renderAfterGroup,
     ],
   );
 
@@ -874,6 +896,7 @@ export default function MessageList(props: MessageListProps) {
         )}
         {refreshFooter}
         {taskResults}
+        {unanchoredTasks}
         {appendFooter}
       </>
     ),
@@ -886,6 +909,7 @@ export default function MessageList(props: MessageListProps) {
       agentId,
       refreshFooter,
       taskResults,
+      unanchoredTasks,
       appendFooter,
     ],
   );
@@ -894,6 +918,7 @@ export default function MessageList(props: MessageListProps) {
     showGenerating ||
     Boolean(refreshFooter) ||
     Boolean(taskResults) ||
+    Boolean(unanchoredTasks) ||
     Boolean(appendFooter);
   const virtuosoContext = useMemo<VirtuosoListContext>(
     () => ({ historyHeader, footer: hasFooter ? footer : null }),
@@ -915,7 +940,7 @@ export default function MessageList(props: MessageListProps) {
     if (next) setScrollerMountKey((k) => k + 1);
   }, []);
 
-  if (loading && messages.length === 0 && !taskResults) {
+  if (loading && messages.length === 0 && !taskResults && !unanchoredTasks) {
     return (
       <div className={styles.messageListLoading}>
         <Spin />

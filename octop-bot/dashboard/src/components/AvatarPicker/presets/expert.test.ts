@@ -1,25 +1,50 @@
+import { readdirSync } from "node:fs";
+import { resolve } from "node:path";
 import { describe, expect, it } from "vitest";
 
-import { EXPERT_AVATAR_PRESETS, canonicalExpertPresetId } from "./expert";
-
-const visible = new Set(EXPERT_AVATAR_PRESETS.map((preset) => preset.id));
+import { splitExpertAvatarUrl } from "../url";
+import {
+  EXPERT_AVATAR_PRESETS,
+  canonicalExpertPresetId,
+  expertPresetSrc,
+  expertPortraitSrc,
+} from "./expert";
 
 describe("expert avatar presets", () => {
-  it("collapses portraits that reuse another tile", () => {
-    const aliases: Record<string, string> = {
-      "scene-design": "general-assistant",
-      "ai-coding-coach": "scene-tech",
-      "scene-finance": "scene-office",
-      "stock-assistant": "scene-office",
-      "scene-legal": "scene-education",
-      "scene-content-creation": "scene-marketing",
-      "news-trend": "scene-marketing",
-      "scene-media": "scene-marketing",
-    };
-    for (const [id, canonical] of Object.entries(aliases)) {
-      expect(visible.has(id)).toBe(false);
-      expect(canonicalExpertPresetId(id)).toBe(canonical);
-      expect(visible.has(canonical)).toBe(true);
+  it("offers exactly one tile per bundled expert with the default first", () => {
+    const portraits = readdirSync(
+      resolve(__dirname, "../../../../public/experts/avatars"),
+    )
+      .filter((name) => name.endsWith(".svg") && !name.startsWith("team-"))
+      .map((name) => name.slice(0, -4));
+    const ids = EXPERT_AVATAR_PRESETS.map(({ id }) => id);
+    expect(ids[0]).toBe("default");
+    expect(ids.sort()).toEqual(portraits.sort());
+  });
+
+  it("keeps each saved portrait distinct and versions only displayed images", () => {
+    expect(canonicalExpertPresetId(null)).toBeNull();
+    for (const { id, src } of EXPERT_AVATAR_PRESETS) {
+      const stored = expertPresetSrc(id);
+      expect(stored).toBe(`/experts/avatars/${id}.svg`);
+      expect(src).toBe(expertPortraitSrc(stored));
+      expect(src).not.toBe(stored);
+      expect(expertPortraitSrc(src!)).toBe(src);
+      const { imageUrl, presetId } = splitExpertAvatarUrl(stored);
+      expect(imageUrl).toBeNull();
+      expect(canonicalExpertPresetId(presetId)).toBe(
+        id === "default" ? null : id,
+      );
     }
+  });
+
+  it("leaves photos and team portraits alone", () => {
+    for (const url of [
+      "https://example.org/experts/avatars/default.svg",
+      "/api/agents/example/avatar?v=2",
+      "/experts/avatars/team-host.svg",
+      "blob:local-image",
+    ])
+      expect(expertPortraitSrc(url)).toBe(url);
   });
 });

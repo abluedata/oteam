@@ -431,6 +431,9 @@ describe("ChatInputActionsRow plus menu", () => {
 
       fireEvent.click(screen.getByTestId("composer-plus"));
       expect(
+        await screen.findByText("chat.completion.label"),
+      ).toBeInTheDocument();
+      expect(
         await screen.findByText("chat.polish.tooltip"),
       ).toBeInTheDocument();
       fireEvent.click(screen.getByText("Upload"));

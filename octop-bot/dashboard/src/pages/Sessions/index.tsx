@@ -1,4 +1,5 @@
-import { useEffect, useMemo, useState } from "react";
+import { useSessionVisible } from "./sessionVisibility";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { useNavigate, useSearchParams } from "react-router-dom";
 import { useTranslation } from "react-i18next";
 import { Alert, Button } from "antd";
@@ -7,9 +8,11 @@ import { useAgent } from "../../context/AgentContext";
 import { useIsMobile } from "../../hooks/useIsMobile";
 import { message } from "../../utils/antdMessage";
 import chatStyles from "../Chat/index.module.less";
+import { SessionAssistantDock } from "./SessionAssistantDock";
 import { LocalSessionsRail } from "./LocalSessionsRail";
 import { ResizableSessionPanes } from "./ResizableSessionPanes";
 import { SessionInitPanel } from "./SessionInitPanel";
+import { WorkspaceReference, type AddReference } from "./WorkspaceReference";
 import { SessionPaneContent } from "./SessionPaneContent";
 import { SessionSinglePaneView } from "./SessionSinglePaneView";
 import { revealSessionInRail } from "./SessionMoreActionsPopover";
@@ -39,6 +42,7 @@ import railStyles from "./SessionsRail.module.less";
 const MIRA_RAIL_WIDTH = 236;
 
 export default function SessionsPage() {
+  const visible = useSessionVisible();
   const { t } = useTranslation();
   const navigate = useNavigate();
   const { refresh: refreshAgents } = useAgent();
@@ -95,7 +99,7 @@ export default function SessionsPage() {
   );
 
   useEffect(() => {
-    if (searchParams.get("create") !== "1") return;
+    if (!visible || searchParams.get("create") !== "1") return;
     openNewInPane(searchParams.get("workspace"), {
       newTab: true,
       fallbackPrimaryKey: defaultSession?.session_key ?? null,
@@ -106,8 +110,10 @@ export default function SessionsPage() {
     next.delete("workspace");
     setSearchParams(next, { replace: true });
   }, [
+    visible,
     defaultSession?.session_key,
     openNewInPane,
+    setMobileDetailOpen,
     searchParams,
     setSearchParams,
   ]);
@@ -282,6 +288,7 @@ export default function SessionsPage() {
   };
 
   useEffect(() => {
+    if (!visible) return;
     const onKeyDown = (event: KeyboardEvent) => {
       const mod = event.metaKey || event.ctrlKey;
       if (event.ctrlKey && !event.metaKey && event.key === "`") {
@@ -309,6 +316,7 @@ export default function SessionsPage() {
     return () => window.removeEventListener("keydown", onKeyDown);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [
+    visible,
     activeResolved?.session_key,
     activeWorkspaceId,
     isSplitView,
@@ -335,6 +343,7 @@ export default function SessionsPage() {
     }
     navigate(`/workspaces/${encodeURIComponent(workspaceId)}`);
   };
+  const addReference = useRef<AddReference>(null);
   const showList = !narrow || !mobileDetailOpen;
   const showDetail = !narrow || mobileDetailOpen;
   const canSplit = !narrow && panes.length < MAX_SESSION_PANES;
@@ -345,9 +354,8 @@ export default function SessionsPage() {
     splitMode: boolean,
   ) => {
     const isPrimary = pane.id === panes[0]?.id;
-    return (
+    const content = (
       <SessionPaneContent
-        key={pane.id}
         pane={pane}
         isLastPane={index === visiblePanes.length - 1}
         isActive={pane.id === activePane.id}
@@ -391,6 +399,14 @@ export default function SessionsPage() {
         onSessionUpdated={applyUpdatedSession}
       />
     );
+    return (
+      <WorkspaceReference.Provider
+        key={pane.id}
+        value={pane.id === activePane.id ? addReference : null}
+      >
+        {content}
+      </WorkspaceReference.Provider>
+    );
   };
 
   return (
@@ -433,127 +449,145 @@ export default function SessionsPage() {
         </aside>
       )}
 
-      {showDetail && (
-        <section
-          data-testid="sessions-panes-stage"
-          className={`${styles.stageOuter} ${
-            narrow ? styles.stageOuterNarrow : ""
-          }`}
-        >
-          <div
-            className={`${styles.stageFrame} ${
-              narrow ? styles.stageFrameNarrow : ""
+      <SessionAssistantDock>
+        {showDetail && (
+          <section
+            data-testid="sessions-panes-stage"
+            className={`${styles.stageOuter} ${
+              narrow ? styles.stageOuterNarrow : ""
             }`}
           >
-            {error ? (
-              <div style={{ padding: 20, width: "100%" }}>
-                <Alert
-                  type="error"
-                  showIcon
-                  message={error}
-                  action={
-                    <Button size="small" onClick={() => void load()}>
-                      {t("common.retry", "重试")}
-                    </Button>
-                  }
+            <div
+              className={`${styles.stageFrame} ${
+                narrow ? styles.stageFrameNarrow : ""
+              }`}
+            >
+              {error ? (
+                <div style={{ padding: 20, width: "100%" }}>
+                  <Alert
+                    type="error"
+                    showIcon
+                    message={error}
+                    action={
+                      <Button size="small" onClick={() => void load()}>
+                        {t("common.retry", "重试")}
+                      </Button>
+                    }
+                  />
+                </div>
+              ) : overview?.initialized === false &&
+                !routeSessionKey &&
+                !routeAgentId ? (
+                <div style={{ padding: 20, width: "100%", overflowY: "auto" }}>
+                  <SessionInitPanel onCompleted={() => void load()} />
+                </div>
+              ) : isSplitView ? (
+                <ResizableSessionPanes
+                  direction={splitDirection}
+                  panes={visiblePanes.map((pane, idx) => ({
+                    id: pane.id,
+                    content: (
+                      <div
+                        data-testid={`session-pane-${pane.id}`}
+                        className={styles.splitPane}
+                        onMouseDown={() => focusPane(pane.id)}
+                      >
+                        {renderPaneNode(pane, idx, true)}
+                      </div>
+                    ),
+                  }))}
                 />
-              </div>
-            ) : overview?.initialized === false &&
-              !routeSessionKey &&
-              !routeAgentId ? (
-              <div style={{ padding: 20, width: "100%", overflowY: "auto" }}>
-                <SessionInitPanel onCompleted={() => void load()} />
-              </div>
-            ) : isSplitView ? (
-              <ResizableSessionPanes
-                direction={splitDirection}
-                panes={visiblePanes.map((pane, idx) => ({
-                  id: pane.id,
-                  content: (
-                    <div
-                      data-testid={`session-pane-${pane.id}`}
-                      className={styles.splitPane}
-                      onMouseDown={() => focusPane(pane.id)}
-                    >
-                      {renderPaneNode(pane, idx, true)}
-                    </div>
-                  ),
-                }))}
-              />
-            ) : (
-              <SessionSinglePaneView
-                tabs={tabDescriptors}
-                activePane={activePane}
-                narrow={narrow}
-                canSplit={canSplit}
-                activeWorkspaceId={activeWorkspaceId}
-                activeDirectWorkspace={drawerWorkspace.registered}
-                activeResolved={activeResolved}
-                workspaces={overview?.workspaces ?? []}
-                terminalMode={terminalMode}
-                changedCount={drawerWorkspace.changedCount}
-                drawerOpen={drawerOpen}
-                onBack={backToList}
-                onSelectTab={focusPane}
-                onCloseTab={closePane}
-                onNewTab={() =>
-                  handleOpenNewSession(activeWorkspaceId || null, {
-                    newTab: true,
-                  })
-                }
-                onSwitchToSplit={() =>
-                  handleSplitWithDirection(
-                    "horizontal",
-                    activeWorkspaceId || null,
-                  )
-                }
-                onSplitDown={() =>
-                  handleSplitWithDirection(
-                    "vertical",
-                    activeWorkspaceId || null,
-                  )
-                }
-                onToggleTerminalMode={() => setTerminalMode((prev) => !prev)}
-                onToggleDrawer={(tab) => handleToggleDrawer(activePane.id, tab)}
-                onOpenWorkspace={handleOpenWorkspace}
-                paneContent={renderPaneNode(activePane, 0, false)}
-              />
-            )}
-          </div>
-        </section>
-      )}
-
-      {panoramaOpen && (
+              ) : (
+                <SessionSinglePaneView
+                  tabs={tabDescriptors}
+                  activePane={activePane}
+                  narrow={narrow}
+                  canSplit={canSplit}
+                  activeWorkspaceId={activeWorkspaceId}
+                  activeDirectWorkspace={drawerWorkspace.registered}
+                  activeResolved={activeResolved}
+                  workspaces={overview?.workspaces ?? []}
+                  terminalMode={terminalMode}
+                  changedCount={drawerWorkspace.changedCount}
+                  drawerOpen={drawerOpen}
+                  onBack={backToList}
+                  onSelectTab={focusPane}
+                  onCloseTab={(ids) =>
+                    closePane(ids, activeWorkspaceId || null)
+                  }
+                  onNewTab={() =>
+                    handleOpenNewSession(activeWorkspaceId || null, {
+                      newTab: true,
+                    })
+                  }
+                  onSwitchToSplit={() =>
+                    handleSplitWithDirection(
+                      "horizontal",
+                      activeWorkspaceId || null,
+                    )
+                  }
+                  onSplitDown={() =>
+                    handleSplitWithDirection(
+                      "vertical",
+                      activeWorkspaceId || null,
+                    )
+                  }
+                  onToggleTerminalMode={() => setTerminalMode((prev) => !prev)}
+                  onToggleDrawer={(tab) =>
+                    handleToggleDrawer(activePane.id, tab)
+                  }
+                  onOpenWorkspace={handleOpenWorkspace}
+                  paneContent={renderPaneNode(activePane, 0, false)}
+                />
+              )}
+            </div>
+          </section>
+        )}
+      </SessionAssistantDock>
+      {visible && panoramaOpen && (
         <SessionPanorama
           sessions={allSessions}
           onClose={() => setPanoramaOpen(false)}
         />
       )}
-      <SessionsWorkbenchOverlays
-        narrow={narrow}
-        canSplit={canSplit}
-        drawerOpen={drawerOpen}
-        drawerTab={drawerTab}
-        onDrawerTabChange={setDrawerTab}
-        onCloseDrawer={() => setDrawerOpen(false)}
-        quickOpen={quickOpen}
-        onQuickOpenChange={setQuickOpen}
-        activeWorkspaceId={activeWorkspaceId || null}
-        activeWorkspaceName={
-          activeResolved?.workspace_name || activeWsGroup?.workspace_name || ""
-        }
-        activeBranch={activeResolved?.branch || activeWsGroup?.branch || null}
-        drawerWorkspace={drawerWorkspace}
-        fileLink={fileLink}
-        allSessions={allSessions}
-        workspaces={overview?.workspaces ?? []}
-        onSelectSession={handleSelectSession}
-        onCreateInWorkspace={(wsId, opts) => handleOpenNewSession(wsId, opts)}
-        onOpenFullWorkspace={() => handleOpenWorkspace(activeWorkspaceId)}
-      />
+      {visible && (
+        <SessionsWorkbenchOverlays
+          narrow={narrow}
+          canSplit={canSplit}
+          drawerOpen={drawerOpen}
+          drawerTab={drawerTab}
+          onDrawerTabChange={setDrawerTab}
+          onCloseDrawer={() => setDrawerOpen(false)}
+          quickOpen={quickOpen}
+          onQuickOpenChange={setQuickOpen}
+          activeWorkspaceId={activeWorkspaceId || null}
+          activeWorkspaceName={
+            activeResolved?.workspace_name ||
+            activeWsGroup?.workspace_name ||
+            ""
+          }
+          activeBranch={activeResolved?.branch || activeWsGroup?.branch || null}
+          onAttach={
+            activeResolved?.provider === "oteam"
+              ? undefined
+              : (path) => {
+                  if (!addReference.current?.(activeWorkspaceId, path)) {
+                    message.warning(t("workspaceMenu.draftUnavailable"));
+                  } else if (narrow) setDrawerOpen(false);
+                }
+          }
+          drawerWorkspace={drawerWorkspace}
+          fileLink={fileLink}
+          allSessions={allSessions}
+          workspaces={overview?.workspaces ?? []}
+          onSelectSession={handleSelectSession}
+          onCreateInWorkspace={(wsId, opts) => handleOpenNewSession(wsId, opts)}
+          onOpenFullWorkspace={() => handleOpenWorkspace(activeWorkspaceId)}
+        />
+      )}
 
       <SessionScopeModal
-        open={initModalOpen}
+        open={visible && initModalOpen}
         onClose={() => setInitModalOpen(false)}
         onReload={() => void load()}
       />

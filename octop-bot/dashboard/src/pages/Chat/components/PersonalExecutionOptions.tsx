@@ -95,7 +95,7 @@ export function PersonalExecutionOptions({
             onChange={(workspace_id?: string) =>
               onChange({
                 mode: "direct",
-                collaboration: "team",
+                collaboration: "auto",
                 allowed_runners: [],
                 workspace_id,
               })
@@ -134,13 +134,13 @@ export function PersonalExecutionOptions({
           <div className={styles.fixedMode}>
             <UsersRound size={16} aria-hidden />
             <strong>
-              {t("chat.publishTask.execution.multi", "多智能体协作")}
+              {t("chat.publishTask.execution.autoTeam", "自动分工")}
             </strong>
             <span>{t("chat.publishTask.execution.direct", "直连模型")}</span>
           </div>
           {t(
-            "chat.publishTask.execution.breakdownHint",
-            "专家在独立副本中操作文件。小o负责合并，遇到冲突会保留原文件并告诉你。",
+            "chat.publishTask.execution.workspaceHint",
+            "点名一位专家即可由其独立完成。专家在副本中操作文件，小 O 负责合并并报告冲突。",
           )}
         </div>
       ) : (

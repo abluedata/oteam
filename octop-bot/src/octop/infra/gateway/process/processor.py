@@ -25,6 +25,7 @@ from octop_harness.teams.processor import ReplyEvent
 from octop_harness.teams.util import PeerCall, PeerSession
 
 from octop.i18n.domains.stream import format_stream_error
+from octop.infra.agents.assignment_turn import is_assignment_turn
 from octop.infra.agents.providers.reasoning import reasoning_request_parameters
 from octop.infra.agents.settings.profile import parse_config_json
 from octop.infra.agents.teams import is_team_agent
@@ -61,6 +62,7 @@ from octop.infra.gateway.process.agent_resolve import (
     harness_workspace_for_agent,
     media_backend_for_agent,
 )
+from octop.infra.gateway.process.compaction import CompactionProgress
 from octop.infra.gateway.process.harness_request import (
     build_content_from_message,
     build_harness_request,
@@ -175,15 +177,7 @@ class _ResolvedTurnMcp(NamedTuple):
 # Kinds that persist a trajectory row. Token and reasoning chunks only append
 # in-memory text; hopping to a thread for each one would delay the stream.
 _OFFLOOP_TRAJECTORY_TYPES = frozenset(
-    {
-        "tool_call_chunk",
-        "tool_result",
-        "user",
-        "context",
-        "system",
-        "compacted",
-        "error",
-    }
+    {"tool_call_chunk", "tool_result", "user", "context", "system", "compacted", "error"}
 )
 
 
@@ -826,7 +820,7 @@ class GlobalProcessor:
           falls through to a usable expert default or harness AUTO.
         - When a model is passed and the turn needs vision, upgrade to a vision ref.
         """
-        if self._is_managed_agent(agent_id):
+        if not is_assignment_turn(agent_id, thread_id) and self._is_managed_agent(agent_id):
             return _ResolvedModelRoute(None, automatic=True)
         providers = self._agent_manager.providers
         thread_model = self._agent_manager.get_thread_model(agent_id, thread_id)
@@ -1452,6 +1446,8 @@ class GlobalProcessor:
             thread_id=thread_id,
             meta=meta,
         )
+        if not team_host and not self._is_managed_agent(agent_id):
+            request["callbacks"] = [*request.get("callbacks", []), CompactionProgress()]
         history_tracker = TurnHistoryTracker.from_request(request)
         await self._aobserve_trajectory(
             agent_id=agent_id,
@@ -1926,7 +1922,7 @@ class GlobalProcessor:
         if meta and meta.get("octop_bot_browser") is True:
             request.setdefault("configurable", {})["octop_bot_browser"] = True
 
-        if self._is_managed_agent(agent_id):
+        if not is_assignment_turn(agent_id, thread_id) and self._is_managed_agent(agent_id):
             return self._stamp_managed_session_mode(
                 request, agent_id=agent_id, thread_id=thread_id, meta=meta
             )

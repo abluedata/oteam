@@ -1,3 +1,4 @@
+import { LocalFileMenu } from "../../components/LocalFileMenu";
 import { useMemo, useState } from "react";
 import { useHref, useNavigate } from "react-router-dom";
 import type { TFunction } from "i18next";
@@ -435,28 +436,29 @@ export function SessionMoreActionsPopover({
             {t("workspaceSessions.noDocsYet", "当前会话暂未提及文档文件")}
           </div>
         ) : (
-          docs.map((docPath) => (
-            <button
-              key={docPath}
-              type="button"
-              className={styles.docRow}
-              onClick={() => {
-                setOpen(false);
-                const file = parseSessionFileLink(
-                  docPath,
-                  session?.workspace_path,
-                );
-                if (!file || !openSessionWorkspaceLink(sessionKey, file)) {
-                  onToggleDrawer?.("files");
-                }
-              }}
-            >
-              <FileText size={13} style={{ flexShrink: 0, opacity: 0.7 }} />
-              <span className={styles.docPath} title={docPath}>
-                {docPath}
-              </span>
-            </button>
-          ))
+          docs.map((docPath) => {
+            const root = session?.cwd || session?.workspace_path;
+            const file = parseSessionFileLink(docPath, root);
+            return (
+              <LocalFileMenu key={docPath} path={file?.path ?? ""} root={root}>
+                <button
+                  type="button"
+                  className={styles.docRow}
+                  onClick={() => {
+                    setOpen(false);
+                    if (!file || !openSessionWorkspaceLink(sessionKey, file)) {
+                      onToggleDrawer?.("files");
+                    }
+                  }}
+                >
+                  <FileText size={13} style={{ flexShrink: 0, opacity: 0.7 }} />
+                  <span className={styles.docPath} title={docPath}>
+                    {docPath}
+                  </span>
+                </button>
+              </LocalFileMenu>
+            );
+          })
         )}
       </div>
 

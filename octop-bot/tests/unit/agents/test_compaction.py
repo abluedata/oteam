@@ -77,3 +77,46 @@ def test_api_model_rejects_keep_at_or_above_the_trigger() -> None:
         AgentCompactionSettings(trigger_fraction=0.4, keep_fraction=0.4)
     with pytest.raises(ValidationError):
         AgentCompactionSettings(trim_tokens=999)
+
+
+@pytest.mark.asyncio
+async def test_real_summary_emits_safe_progress_and_keeps_task_contract(tmp_path):
+    from deepagents.backends.filesystem import FilesystemBackend
+    from deepagents.middleware.summarization import create_summarization_middleware
+    from langchain.agents.middleware.types import ModelRequest, ModelResponse
+    from langchain_core.language_models.fake_chat_models import FakeListChatModel
+    from langchain_core.messages import AIMessage, HumanMessage
+    from langgraph.graph import END, START, MessagesState, StateGraph
+
+    from octop.infra.gateway.process.compaction import CompactionProgress
+
+    model = FakeListChatModel(responses=["private summary"], profile={"max_input_tokens": 10000})
+    mw = create_summarization_middleware(
+        model, FilesystemBackend(root_dir=tmp_path, virtual_mode=True)
+    )
+    for heading in ("SESSION INTENT", "SUMMARY", "ARTIFACTS", "NEXT STEPS"):
+        assert heading in mw._lc_helper.summary_prompt
+
+    async def respond(req):
+        assert "private summary" in req.messages[0].content
+        assert req.messages[-1].content.startswith("40 ")
+        return ModelResponse(result=[AIMessage(content="ok")])
+
+    async def run(state):
+        req = ModelRequest(model=model, messages=state["messages"], state=state)
+        result = await mw.awrap_model_call(req, respond)
+        assert result.command.update["_summarization_event"]["file_path"]
+        return {}
+
+    graph = StateGraph(MessagesState)
+    graph.add_node("model", run)
+    graph.add_edge(START, "model")
+    graph.add_edge("model", END)
+    msgs = [HumanMessage(content=f"{i} " + "text " * 175) for i in range(41)]
+    notices = [
+        x
+        async for x in graph.compile().astream(
+            {"messages": msgs}, config={"callbacks": [CompactionProgress()]}, stream_mode="custom"
+        )
+    ]
+    assert notices == [{"kind": "context_compaction", "phase": "started"}]

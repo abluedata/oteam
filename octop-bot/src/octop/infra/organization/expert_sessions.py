@@ -95,9 +95,12 @@ class ExpertSessions:
         cancel: Cancellation,
     ) -> InboundMessage:
         row = assigned_expert(db, owner, expert)
-        if self.registry.effective_managed_runner(row) != expert.runner or (
-            expert.runner and cancel.workspace
-        ):
+        # A workspace turn uses the native file middleware even during global ACP takeover.
+        # Explicitly managed experts have no native workspace execution path.
+        if cancel.workspace:
+            if expert.runner or row.kind == "managed":
+                raise ControlError("external_forbidden")
+        elif self.registry.effective_managed_runner(row) != expert.runner:
             raise ControlError("external_forbidden")
         agent = row.agent_id
         model = ""
@@ -115,7 +118,9 @@ class ExpertSessions:
         task = material["assigned_deliverable"] or material["goal"]
         if cancel.workspace:
             text = tr(
-                "octop_bot.workspace_assignment",
+                "octop_bot.workspace_assignment"
+                if material["assigned_deliverable"]
+                else "octop_bot.workspace_single_assignment",
                 locale,
                 task=task,
                 goal=material["goal"],
@@ -261,7 +266,7 @@ class ExpertSessions:
                 await hub.push_to_thread(tid, {"type": "token", "content": reply, "turn_id": turn})
                 await asyncio.to_thread(write, reply)
                 return reply
-            with bind_assignment(cancel.workspace, tid) as target:
+            with bind_assignment(cancel.workspace, tid, expert.agent_id) as target:
                 async for chunk in processor.iter_turn_chunks(msg):
                     kind = chunk.get("type")
                     if kind == "done":

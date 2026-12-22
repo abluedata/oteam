@@ -11,6 +11,7 @@ export interface StandaloneWorkspaceItem {
   changed_count: number;
   exists: boolean;
   can_remove: boolean;
+  can_write?: boolean;
   can_delegate?: boolean;
   delegated?: boolean;
 }
@@ -127,6 +128,17 @@ export const workspacesApi = {
         method: "POST",
         body: JSON.stringify({ parent_path: parentPath, name }),
       },
+    ),
+
+  fileAction: (
+    workspaceId: string,
+    action: "create" | "copy" | "move" | "trash",
+    path: string,
+    destination?: string,
+  ) =>
+    request<{ applied: boolean }>(
+      `/workspaces/${encodeURIComponent(workspaceId)}/file-actions`,
+      { method: "POST", body: JSON.stringify({ action, path, destination }) },
     ),
 
   saveText: (

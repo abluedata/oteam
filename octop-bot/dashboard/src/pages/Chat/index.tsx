@@ -69,6 +69,7 @@ import {
   mergeAllowTools,
   parseHitlSessionPolicy,
 } from "./utils/hitlSessionPolicy";
+import { contextControls } from "./hooks/contextCompaction";
 import { useChatContextWindow } from "./hooks/useChatContextWindow";
 import { providerIdForTurn } from "../../utils/disableProviderStreamUsage";
 import { providerApi } from "../../api/modules/provider";
@@ -83,6 +84,7 @@ import type { ChatAttachment } from "./hooks/useChat";
 import MessageList from "./components/MessageList";
 import ChatInput, { type ChatInputHandle } from "./components/ChatInput";
 import WelcomeScreen from "./components/WelcomeScreen";
+import { ModelConfigDock } from "./components/ModelConfigDock";
 import LocalExecutionBar from "./components/LocalExecutionBar";
 import AgentNotReadyScreen from "./components/AgentNotReadyScreen";
 import ModelConfigEmpty from "./components/ModelConfigEmpty";
@@ -156,6 +158,7 @@ import {
   appendCreateTaskQuickCard,
   useChatPublishTask,
 } from "./hooks/useChatPublishTask";
+import { latestAnchorMessageId } from "./components/taskMessageAnchors";
 import teamBridgeStyles from "./components/ChatTeamBridge.module.less";
 import styles from "./index.module.less";
 
@@ -361,10 +364,17 @@ function ChatPageInner({ isVisible = true, routeParams }: ChatPageProps) {
   }, [fetchAllSessions, activeThreadId]);
 
   useEffect(() => {
+    if (embedded?.onThreadChange) return;
     if (isVisible && routeAgentId && routeAgentId !== activeAgentId) {
       setActiveAgent(routeAgentId);
     }
-  }, [isVisible, routeAgentId, activeAgentId, setActiveAgent]);
+  }, [
+    isVisible,
+    routeAgentId,
+    activeAgentId,
+    setActiveAgent,
+    embedded?.onThreadChange,
+  ]);
 
   // Agent profile is agent-scoped — close when switching between two agents.
   const prevProfileAgentRef = useRef(resolvedAgentId);
@@ -415,6 +425,7 @@ function ChatPageInner({ isVisible = true, routeParams }: ChatPageProps) {
     historyHydrated,
     runUsage,
     contextUsage,
+    compaction,
     pendingPlanPath,
     liveSpeakers,
     activeTurnId,
@@ -436,14 +447,12 @@ function ChatPageInner({ isVisible = true, routeParams }: ChatPageProps) {
   const pendingAsk = useMemo(() => findPendingAsk(messages), [messages]);
   const autoResumedApprovalRef = useRef<string | null>(null);
 
-  const egoRefreshRef = useRef(() => {});
   const refreshBrowserRef = useRef<() => void>(() => {});
 
   const { hasBrowserTool, setHasBrowserTool } = useBrowserToolDetection(
     activeThreadId,
     messages,
     () => refreshBrowserRef.current(),
-    () => egoRefreshRef.current(),
   );
 
   const {
@@ -501,8 +510,8 @@ function ChatPageInner({ isVisible = true, routeParams }: ChatPageProps) {
     activeThreadId,
     isVisible,
     openEgoTab,
+    isStreaming,
   );
-  egoRefreshRef.current = ego.refresh;
   const bridgeConnectionId =
     activeAgent?.bridge && activeAgent.bridge_connection_id
       ? activeAgent.bridge_connection_id
@@ -731,6 +740,7 @@ function ChatPageInner({ isVisible = true, routeParams }: ChatPageProps) {
     personalAssistantId: privateAssistant,
     sourceKind: inFreeGroup ? "bot_group" : "chat_thread",
     sourceId: inFreeGroup ? activeGroup?.group_id ?? null : activeThreadId,
+    latestMessageId: latestAnchorMessageId(messages),
     activeAgentId: resolvedAgentId,
     createSession,
     onClearComposer: () => chatInputRef.current?.setPrefillText(""),
@@ -1871,6 +1881,7 @@ function ChatPageInner({ isVisible = true, routeParams }: ChatPageProps) {
                 )}
 
                 {!isMobile &&
+                  !embedded?.onThreadChange &&
                   (activeSession && activeSessionTitle ? (
                     <ChatTitleBar
                       session={activeSession}
@@ -2111,7 +2122,6 @@ function ChatPageInner({ isVisible = true, routeParams }: ChatPageProps) {
                             onAcpPermissionSelect={handleAcpPermissionSelect}
                             onHitlDecision={handleHitlDecision}
                             onTurnRailVisibilityChange={setTurnRailVisible}
-                            appendFooter={publishTask.cards}
                             onOpenBrowser={
                               hasBrowserTool ? openBrowserTab : undefined
                             }
@@ -2368,31 +2378,7 @@ function ChatPageInner({ isVisible = true, routeParams }: ChatPageProps) {
                 !isEffectiveManagedChat &&
                 modelsReady &&
                 !hasChatModel ? (
-                  <div className={styles.modelConfigDock}>
-                    <div className={styles.modelConfigDockInner}>
-                      <Alert
-                        type="info"
-                        showIcon
-                        message={t("modelConfig.promptTitle")}
-                        description={
-                          canConfigureModels
-                            ? t("modelConfig.promptMessage")
-                            : t("modelConfig.promptMessageNoPermission")
-                        }
-                        action={
-                          canConfigureModels ? (
-                            <Button
-                              type="primary"
-                              size="small"
-                              onClick={() => navigate("/admin/models")}
-                            >
-                              {t("modelConfig.configureButton")}
-                            </Button>
-                          ) : null
-                        }
-                      />
-                    </div>
-                  </div>
+                  <ModelConfigDock canConfigureModels={canConfigureModels} />
                 ) : !embedded &&
                   !agentChatReady &&
                   activeAgent &&
@@ -2400,6 +2386,7 @@ function ChatPageInner({ isVisible = true, routeParams }: ChatPageProps) {
                   <AgentNotReadyScreen agent={activeAgent} compact />
                 ) : null}
                 <ChatInput
+                  messages={messages}
                   ref={chatInputRef}
                   leading={
                     activeAgent?.bridge && resolvedAgentId ? (
@@ -2489,6 +2476,19 @@ function ChatPageInner({ isVisible = true, routeParams }: ChatPageProps) {
                   managed={isEffectiveManagedChat}
                   defaultModel={defaultModel}
                   contextUsedTokens={contextUsedTokens}
+                  contextControl={
+                    isEffectiveManagedChat || isTeamChat || activeAgent?.bridge
+                      ? undefined
+                      : contextControls(
+                          activeThreadId,
+                          messages,
+                          compaction,
+                          hasPendingHitlPause ||
+                            Boolean(pendingAsk) ||
+                            sharedExpertViewer,
+                          wrappedHandleSend,
+                        )
+                  }
                   contextMaxTokens={contextMaxTokens}
                   decisionSaved={decisionSaved}
                 />

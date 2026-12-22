@@ -41,6 +41,7 @@ interface UseChatPublishTaskParams {
   enabled: boolean;
   sourceKind: TaskMessageSourceKind;
   sourceId: string | null;
+  latestMessageId?: string | null;
   activeAgentId?: string | null;
   personalAssistantId?: string | null;
   createSession?: () => { resolvedId: Promise<string> };
@@ -70,6 +71,7 @@ export function useChatPublishTask({
   enabled,
   sourceKind,
   sourceId,
+  latestMessageId,
   activeAgentId,
   personalAssistantId,
   createSession,
@@ -103,6 +105,9 @@ export function useChatPublishTask({
     prefill?: { goal: string };
     options?: ChatTaskPublishOptions;
   }>({});
+  const [detailFocusStepId, setDetailFocusStepId] = useState<string | null>(
+    null,
+  );
   const [detailGroupId, setDetailGroupId] = useState<string | null>(null);
   const [overview, setOverview] = useState<AiTeamOverview | null>(null);
   const [overviewLoading, setOverviewLoading] = useState(false);
@@ -174,6 +179,7 @@ export function useChatPublishTask({
   const { tryCoordinate, submit } = useChatCoordination({
     enabled: isCoordinationChat,
     sourceId,
+    latestMessageId,
     resolveSource,
     onConfigure: () => {
       setExecution(defaultExecution);
@@ -349,13 +355,19 @@ export function useChatPublishTask({
             group_id: target_id,
             source_kind: sourceKind,
             source_id: targetSourceId,
+            ...(latestMessageId ? { source_message_id: latestMessageId } : {}),
             agent_id: activeAgentId ?? null,
           });
           rememberLinkedTask(linked);
           requestAnimationFrame(() => {
-            document
-              .querySelector('[data-testid="published-task-messages-bar"]')
-              ?.scrollIntoView({ behavior: "smooth", block: "end" });
+            (
+              document.querySelector(
+                `[data-testid="published-task-card-${linked.group_id}"]`,
+              ) ??
+              document.querySelector(
+                '[data-testid="published-task-messages-bar"]',
+              )
+            )?.scrollIntoView({ behavior: "smooth", block: "nearest" });
           });
         } catch {
           // Goal still exists on Board even if conversation link fails
@@ -370,6 +382,7 @@ export function useChatPublishTask({
     },
     [
       activeAgentId,
+      latestMessageId,
       resolveSource,
       openNewSource,
       origin,
@@ -382,14 +395,22 @@ export function useChatPublishTask({
   );
 
   const hasLinkedTasks = canPublish && visibleItems.length > 0;
-  const cards = hasLinkedTasks ? (
-    <PublishedTaskMessagesBar
-      items={visibleItems}
-      loading={loading}
-      onRefresh={() => void refreshLinks()}
-      onOpenDetail={setDetailGroupId}
-    />
-  ) : null;
+  const renderLinkedTasks = useCallback(
+    (slotItems: LinkedTaskMessage[], inline = false) => (
+      <PublishedTaskMessagesBar
+        items={slotItems}
+        loading={loading}
+        inline={inline}
+        onRefresh={() => void refreshLinks()}
+        onOpenDetail={(groupId, stepId) => {
+          setDetailFocusStepId(stepId ?? null);
+          setDetailGroupId(groupId);
+        }}
+      />
+    ),
+    [loading, refreshLinks],
+  );
+  const cards = hasLinkedTasks ? renderLinkedTasks(visibleItems, false) : null;
 
   const headerButton = canPublish ? (
     <Button
@@ -494,10 +515,15 @@ export function useChatPublishTask({
       />
       <PublishedTaskDetailDrawer
         groupId={detailGroupId}
+        task={
+          visibleItems.find((item) => item.group_id === detailGroupId) ?? null
+        }
+        focusStepId={detailFocusStepId}
         overview={overview}
         loading={overviewLoading}
         onClose={() => {
           setDetailGroupId(null);
+          setDetailFocusStepId(null);
           void refreshLinks();
         }}
       />
@@ -513,8 +539,12 @@ export function useChatPublishTask({
     headerButton,
     cards: isCoordinationChat ? null : cards,
     hasInlineTasks: isCoordinationChat && hasLinkedTasks,
-    inlineResults: isCoordinationChat
-      ? { taskResults: cards, taskResultsRevision }
+    inlineResults: hasLinkedTasks
+      ? {
+          linkedTasks: visibleItems,
+          renderLinkedTasks,
+          taskResultsRevision,
+        }
       : {},
     taskResultsRevision,
     overlays,

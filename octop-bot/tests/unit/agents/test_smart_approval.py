@@ -151,3 +151,69 @@ async def test_read_only_uses_single_approval_and_edit_waits(tmp_path):
     assert client.pending_permission is not None
     client.resolve_permission("reject")
     await task
+
+
+def test_safe_read_allows_shared_roots(tmp_path):
+    own = tmp_path / "own"
+    shared = tmp_path / "shared"
+    outside = tmp_path / "outside"
+    own.mkdir()
+    shared.mkdir()
+    outside.mkdir()
+    (shared / "notes.md").write_text("hi")
+    (outside / "secret.md").write_text("no")
+
+    ok = NS(
+        kind="execute",
+        raw_input={"CommandLine": f"/usr/bin/head {shared / 'notes.md'}", "Cwd": str(shared)},
+    )
+    assert smart.safe_read(ok, str(own), extra_roots=(str(shared),))
+
+    bad = NS(
+        kind="execute",
+        raw_input={"CommandLine": f"/usr/bin/head {outside / 'secret.md'}", "Cwd": str(shared)},
+    )
+    assert not smart.safe_read(bad, str(own), extra_roots=(str(shared),))
+
+
+@pytest.mark.asyncio
+async def test_chief_turn_attaches_shared_workspaces(tmp_path):
+    own = tmp_path / "chief"
+    proj = tmp_path / "proj"
+    priv = tmp_path / "priv"
+    own.mkdir()
+    proj.mkdir()
+    priv.mkdir()
+    ws_map = {"chief": own, "dev": proj, "secret": priv}
+    rows = [
+        NS(agent_id="chief", kind="expert", enabled=True, config_json="{}"),
+        NS(agent_id="dev", kind="expert", enabled=True, config_json="{}"),
+        NS(
+            agent_id="secret",
+            kind="expert",
+            enabled=True,
+            config_json='{"octop_bot":{"private":true}}',
+        ),
+    ]
+    manager = NS(
+        _config=NS(
+            bind_host="127.0.0.1", port=8000, tls=NS(enabled=False, cert_file="", key_file="")
+        ),
+        get_row=lambda aid: next((r for r in rows if r.agent_id == aid), None),
+        effective_managed_runner=lambda _: "antigravity",
+        resolve_workspace_dir=lambda aid, persist_if_missing=False: ws_map[aid],
+        _hitl_session_store=NS(_repo=NS(get=lambda _: None)),
+        _repos=NS(
+            settings_repo=NS(get=lambda _: "chief"),
+            agent_repo=NS(list_by_user=lambda _uid, include_disabled=False: rows),
+        ),
+        _user_is_admin=lambda _: True,
+    )
+    request = {"user": "1", "thread_id": "test-chief-shared"}
+    await attach_managed_turn(manager, "chief", request)
+    cfg = request["configurable"]
+    assert "octop-team-workspace" in cfg.get("acp_mcp_servers", {})
+    note = cfg.get("acp_prompt_note", "")
+    assert str(proj.resolve()) in note
+    assert str(priv.resolve()) not in note
+    assert smart.consume_shared_roots("test-chief-shared") == (str(proj.resolve()),)

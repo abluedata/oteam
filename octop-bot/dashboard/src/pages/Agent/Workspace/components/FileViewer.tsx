@@ -8,7 +8,7 @@
  *   - media (image / video / audio) -> ``MediaPreview``
  *   - documents (pdf / docx / xlsx) -> ``DocumentPreview``
  *   - markdown / html preview        -> ``FilePreview``
- *   - editable text in edit mode     -> ``CodeEditor`` (Monaco)
+ *   - source preview and text editing     -> ``CodeEditor`` (Monaco)
  *   - other text                     -> plain source (``<pre>``)
  *
  * Text content and edit state are owned by the parent so the toolbar save
@@ -19,7 +19,6 @@
 import { useTranslation } from "react-i18next";
 import FilePreview, { getPreviewKind } from "./FilePreview";
 import MediaPreview from "./MediaPreview";
-import CodePreview from "../../../../components/CodePreview";
 import CodeEditor from "./CodeEditor";
 import DocumentPreview from "./DocumentPreview";
 import DocumentPreviewLoading from "../../../../components/DocumentPreviewLoading";
@@ -123,10 +122,13 @@ export default function FileViewer({
     );
   }
 
-  if (editMode) {
+  if (
+    editMode ||
+    (sourceViewer && value !== "" && !(previewKind && previewMode))
+  ) {
     return (
       <CodeEditor
-        readOnly={saving}
+        readOnly={!editMode || saving}
         path={path}
         value={value}
         onChange={onChange}
@@ -158,8 +160,5 @@ export default function FileViewer({
     );
   }
 
-  if (sourceViewer) {
-    return <CodePreview path={path} value={value} height="100%" borderless />;
-  }
   return <pre className={styles.viewerPre}>{value}</pre>;
 }

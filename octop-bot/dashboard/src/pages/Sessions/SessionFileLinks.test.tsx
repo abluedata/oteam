@@ -1,5 +1,5 @@
 import { act, fireEvent, render, screen } from "@testing-library/react";
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { ExternalSessionMessages } from "./ExternalSessionMessages";
 import { parseSessionFileLink } from "./sessionFileLink";
 import { localSessionsApi } from "../../api/modules/localSessions";
@@ -53,6 +53,59 @@ function show(content: string, sessionKey = "codex:first", live = false) {
 }
 
 beforeEach(() => vi.restoreAllMocks());
+afterEach(() => vi.unstubAllGlobals());
+
+describe("desktop file menus", () => {
+  it.each([
+    [
+      "darwin",
+      "file:///repo/output/hello%20%E9%A1%B9%E7%9B%AE.dmg",
+      "在访达中显示",
+      "/repo/output/hello 项目.dmg",
+    ],
+    ["darwin", "./dist/oteam.zip#L5", "在访达中显示", "/repo/dist/oteam.zip"],
+    [
+      "darwin",
+      "/other/.gemini/config.ts:6:1",
+      "在访达中显示",
+      "/other/.gemini/config.ts",
+    ],
+    [
+      "win32",
+      "file:///D:/release/setup%20x64.exe",
+      "在文件资源管理器中显示",
+      "D:/release/setup x64.exe",
+    ],
+  ])(
+    "reveals %s %s without previewing it",
+    async (platform, href, label, path) => {
+      const reveal = vi.fn().mockResolvedValue(true);
+      const copy = vi.fn().mockResolvedValue(true);
+      vi.stubGlobal("octopDesktop", { localFiles: { platform, reveal, copy } });
+      const fetch = vi.spyOn(localSessionsApi, "fetchMediaBlob");
+      show(`[安装包](${href})`);
+      const link = await screen.findByRole("link", { name: "安装包" });
+      fireEvent.contextMenu(link);
+      fireEvent.click(await screen.findByRole("menuitem", { name: label }));
+      expect(reveal).toHaveBeenCalledExactlyOnceWith(path);
+      fireEvent.contextMenu(link);
+      fireEvent.click(
+        await screen.findByRole("menuitem", { name: "复制文件" }),
+      );
+      expect(copy).toHaveBeenCalledExactlyOnceWith(path);
+      expect(fetch).not.toHaveBeenCalled();
+    },
+  );
+
+  it("keeps external targets and browser-only sessions on their normal menus", async () => {
+    show("[下载](https://example.com/app.dmg) [本地](./app.dmg)");
+    fireEvent.contextMenu(await screen.findByText("本地"));
+    expect(screen.queryByRole("menu")).toBeNull();
+    vi.stubGlobal("octopDesktop", { localFiles: { platform: "darwin" } });
+    fireEvent.contextMenu(await screen.findByText("下载"));
+    expect(screen.queryByRole("menu")).toBeNull();
+  });
+});
 
 describe("local session file links", () => {
   it.each([

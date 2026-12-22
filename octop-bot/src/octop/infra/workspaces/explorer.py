@@ -258,20 +258,21 @@ async def list_workspaces_async(
             if resolved_dir is not None
             else (False, None, 0)
         )
+        owned = src["source_type"] == "local_dir" and src["created_by"] == caller_user_id
         items.append(
             {
                 "id": str(src["source_id"]),
                 "name": str(src["name"]),
                 "display_path": str(src.get("location_display") or raw_loc),
-                "root_path": raw_loc,
+                "root_path": host_path_text(resolved_dir) if resolved_dir else raw_loc,
                 "kind": str(src["source_type"]),
                 "is_git_repo": is_repo,
                 "branch": branch or (str(src.get("default_branch") or "") or None),
                 "changed_count": changed,
                 "exists": resolved_dir is not None,
                 "can_remove": bool(src.get("can_manage")),
-                "can_delegate": src["source_type"] == "local_dir"
-                and src["created_by"] == caller_user_id,
+                "can_delegate": owned,
+                "can_write": owned and resolved_dir is not None,
                 "delegated": str(src["source_id"]) in delegated,
             }
         )
@@ -318,6 +319,7 @@ def add_local_workspace(
         "exists": True,
         "can_remove": True,
         "can_delegate": True,
+        "can_write": True,
     }
 
 

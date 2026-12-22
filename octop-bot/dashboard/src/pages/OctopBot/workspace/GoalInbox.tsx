@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { Alert, Button, Spin } from "antd";
-import { Inbox, RefreshCw } from "lucide-react";
+import { ChevronRight, Inbox, RefreshCw } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import {
   goalInboxApi,
@@ -11,9 +11,12 @@ import {
 import { useServerTimezone } from "../../../hooks/useServerTimezone";
 import { formatServerDateTime } from "../../../utils/formatMessageTime";
 import { apiErrorMessage } from "../../../utils/apiError";
+import { stepStatusTone } from "../../Chat/components/personalStepHelpers";
 import styles from "./ControlledGoal.module.less";
 
 interface Props {
+  defaultOpen?: boolean;
+  embedded?: boolean;
   groupId: string;
   workspaceId: string;
   userId: number;
@@ -23,13 +26,22 @@ interface Props {
 
 export function GoalInbox(props: Props) {
   const { t } = useTranslation();
-  const [open, setOpen] = useState(false);
+  const [open, setOpen] = useState(props.defaultOpen ?? false);
+  if (props.embedded)
+    return (
+      <section className={styles.inbox}>
+        <strong>{t("goalInbox.title")}</strong>
+        <Entries {...props} />
+      </section>
+    );
   return (
     <details
+      open={open}
       className={styles.inbox}
       onToggle={(e) => setOpen(e.currentTarget.open)}
     >
       <summary>
+        <ChevronRight size={14} aria-hidden />
         <Inbox size={16} />
         {t("goalInbox.title")}
       </summary>
@@ -109,7 +121,10 @@ function Entries({ groupId, workspaceId, userId, ownerId, onControl }: Props) {
                     {t("goalInbox.events." + entry.event, entry.event)}
                   </strong>
                   {entry.agent_id && <span>{entry.agent_id}</span>}
-                  <span>
+                  <span
+                    className={styles.badge}
+                    data-tone={stepStatusTone(entry.status)}
+                  >
                     {t("goalInbox.status." + entry.status, entry.status)}
                   </span>
                   {entry.can_act && entry.assignee_id === userId && (

@@ -799,3 +799,37 @@ async def test_detect_external_error_reply_and_probe_rejection(
     ok, _models, err_text, _catalog = await ee._probe_account_session("agy", ["acp"], {})
     assert ok is False
     assert "plan model not specified" in err_text
+
+
+def test_prompt_polish_can_opt_in_to_isolated_external_text(ee_env, monkeypatch):
+    from octop.infra.organization import personal_acp
+
+    ee.set_external_execution_engine(ee_env["settings_repo"], "codex")
+    run = AsyncMock(return_value="<think>omitted</think>改写后的提示词")
+    monkeypatch.setattr(personal_acp, "run_external", run)
+    client = ee_env["client"]
+    body = {"kind": "chat.prompt", "text": "我的草稿"}
+    assert client.post("/api/text/assist", json=body).status_code == 409
+    body["allow_external"] = True
+    assert (
+        client.post("/api/text/assist", json={**body, "kind": "chat.thread_title"}).status_code
+        == 409
+    )
+    response = client.post("/api/text/assist", json=body)
+    assert response.json() == {"text": "改写后的提示词"}
+    run.assert_awaited_once()
+    assert run.await_args.args[1] == "codex"
+    assert "我的草稿" in run.await_args.args[2]
+
+
+def test_automatic_completion_never_starts_external_runner(ee_env, monkeypatch):
+    from octop.infra.organization import personal_acp
+
+    ee.set_external_execution_engine(ee_env["settings_repo"], "codex")
+    run = AsyncMock()
+    monkeypatch.setattr(personal_acp, "run_external", run)
+    response = ee_env["client"].post(
+        "/api/text/assist", json={"kind": "chat.completion", "text": "检查", "allow_external": True}
+    )
+    assert response.json() == {"text": ""}
+    run.assert_not_awaited()

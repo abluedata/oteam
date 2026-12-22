@@ -7,7 +7,12 @@ import {
 } from "../../api/modules/localSessions";
 import { useExternalSessionDetail } from "./useExternalSessionDetail";
 
+import { message } from "../../utils/antdMessage";
 import { clearSessionCaches } from "./sessionCaches";
+
+vi.mock("../../utils/antdMessage", () => ({
+  message: { warning: vi.fn(), error: vi.fn(), info: vi.fn() },
+}));
 
 const noop = () => {};
 let callbacks: {
@@ -31,9 +36,10 @@ const detail = (active: boolean): LocalSessionDetail => ({
   messages: [],
   has_more: false,
 });
-function mount() {
+function mount(onTurnEnd?: (conflict: boolean) => void) {
   return renderHook(() =>
     useExternalSessionDetail({
+      onTurnEnd,
       sessionKey: "codex:trace",
       sessionTurnActive: true,
       onModelDetected: noop,
@@ -213,4 +219,22 @@ it("cancels pending history retries when the pane unmounts", async () => {
     await vi.advanceTimersByTimeAsync(5000);
   });
   expect(localSessionsApi.detail).toHaveBeenCalledTimes(calls);
+});
+
+it("reports a Codex writer conflict without dumping CLI stderr", async () => {
+  const onEnd = vi.fn();
+  const warn = vi.mocked(message.warning);
+  const { result } = mount(onEnd);
+  await waitFor(() => expect(result.current.detailLoading).toBe(false));
+  vi.mocked(localSessionsApi.detail).mockResolvedValue(detail(false));
+  await act(async () =>
+    callbacks.onEvent({
+      type: "error",
+      message:
+        "WARN icon path ERROR thread-store conflict: thread trace already has an active writer",
+    }),
+  );
+  expect(onEnd).toHaveBeenCalledWith(true);
+  expect(warn).toHaveBeenCalledOnce();
+  expect(warn.mock.calls[0][0]).not.toContain("WARN");
 });

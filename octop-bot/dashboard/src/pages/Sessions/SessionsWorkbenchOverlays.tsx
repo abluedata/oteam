@@ -25,6 +25,7 @@ interface Props {
   onQuickOpenChange: (next: boolean | ((prev: boolean) => boolean)) => void;
   activeWorkspaceId: string | null;
   activeWorkspaceName: string;
+  onAttach?: (path: string) => void;
   activeBranch: string | null;
   drawerWorkspace: ReturnType<typeof useSessionWorkspaceState>;
   fileLink?: SessionWorkspaceLink | null;
@@ -52,6 +53,7 @@ export function SessionsWorkbenchOverlays({
   onQuickOpenChange,
   activeWorkspaceId,
   activeWorkspaceName,
+  onAttach,
   activeBranch,
   drawerWorkspace,
   fileLink,
@@ -61,6 +63,9 @@ export function SessionsWorkbenchOverlays({
   onCreateInWorkspace,
   onOpenFullWorkspace,
 }: Props) {
+  const workspace = workspaces.find(
+    (item) => item.workspace_id === activeWorkspaceId,
+  );
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
       if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "k") {
@@ -89,11 +94,9 @@ export function SessionsWorkbenchOverlays({
             : null
         }
         onRevealFile={drawerWorkspace.revealFile}
-        canWrite={
-          workspaces.find(
-            (workspace) => workspace.workspace_id === activeWorkspaceId,
-          )?.can_write === true
-        }
+        canWrite={workspace?.can_write}
+        workspacePath={workspace?.workspace_path}
+        onAttach={onAttach}
         gitStatus={drawerWorkspace.gitStatus}
         changedCount={drawerWorkspace.changedCount}
         gitLoading={drawerWorkspace.gitLoading}
@@ -109,6 +112,7 @@ export function SessionsWorkbenchOverlays({
         searchLoading={drawerWorkspace.searchLoading}
         onClearActiveFile={drawerWorkspace.clearActiveFile}
         fileText={drawerWorkspace.fileText}
+        onFileSaved={drawerWorkspace.setFileText}
         fileBinary={drawerWorkspace.fileBinary}
         fileLoading={drawerWorkspace.fileLoading}
         fileError={drawerWorkspace.fileError}

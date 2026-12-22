@@ -203,6 +203,7 @@ class LocalSessionRuntime:
                         effort,
                         identify,
                         turn.emit,
+                        workspace_authorized=workspace_authorized,
                         **({"images": images} if images else {}),
                     )
                 else:

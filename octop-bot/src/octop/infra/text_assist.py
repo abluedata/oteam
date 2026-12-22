@@ -14,6 +14,7 @@ from octop.infra.utils.locale import Locale, normalize_locale
 logger = logging.getLogger(__name__)
 
 AssistKind = Literal[
+    "chat.completion",
     "chat.prompt",
     "chat.thread_title",
     "expert.description",
@@ -35,7 +36,7 @@ AssistKind = Literal[
 ]
 
 ASSIST_KINDS: frozenset[str] = frozenset(get_args(AssistKind))
-_TEXT_KINDS: frozenset[str] = frozenset({"chat.prompt", "chat.thread_title"})
+_TEXT_KINDS: frozenset[str] = frozenset({"chat.completion", "chat.prompt", "chat.thread_title"})
 _FORM_KINDS: frozenset[str] = ASSIST_KINDS - _TEXT_KINDS
 _TIMEOUT_SECONDS = 30.0
 
@@ -65,9 +66,12 @@ def _prompt_pair(
     text: str,
     name: str,
     locale: Locale,
+    recent: str = "",
 ) -> tuple[str, str]:
     system = tr(f"text_assist.kinds.{kind}.system", locale)
-    if kind in _TEXT_KINDS:
+    if kind == "chat.completion":
+        user = tr("text_assist.kinds.chat.completion.user", locale, recent=recent, text=text)
+    elif kind in _TEXT_KINDS:
         user = tr(f"text_assist.kinds.{kind}.user", locale, text=text)
     elif text:
         user = tr(
@@ -81,6 +85,36 @@ def _prompt_pair(
     return system, user
 
 
+async def polish_external_prompt(
+    db: Any, runner: Literal["codex", "antigravity"], text: str, locale: str
+) -> str:
+    """One explicit edit in a throwaway text-only session with no workspace access."""
+    from octop.infra.organization.execution import Cancellation
+    from octop.infra.organization.personal_acp import run_external
+    from octop.infra.run_control import ControlError
+
+    if not text.strip():
+        raise OctopError(ErrorCode.SLASH_BAD_ARGS, "text is required")
+    system, user = _prompt_pair(
+        kind="chat.prompt", text=text.strip(), name="", locale=normalize_locale(locale)
+    )
+
+    def record(binding: Any) -> None:
+        logger.info("Prompt polish runner=%s model=%s", binding.runner, binding.model)
+
+    try:
+        async with asyncio.timeout(_TIMEOUT_SECONDS):
+            result = await run_external(
+                db, runner, f"{system}\n\n{user}", True, "chat.prompt", Cancellation(record)
+            )
+    except (ControlError, TimeoutError) as exc:
+        raise OctopError.localized(ErrorCode.EXTERNAL_AGENT_UNAVAILABLE, locale=locale) from exc
+    polished = strip_thinking(result).strip()
+    if not polished:
+        raise OctopError(ErrorCode.INTERNAL_ERROR, "model returned empty text assist result")
+    return polished
+
+
 async def run_text_assist(
     *,
     models: Any,
@@ -92,7 +126,7 @@ async def run_text_assist(
 ) -> str:
     """Polish or generate short copy for a known assist kind.
 
-    ``chat.prompt`` and ``chat.thread_title`` require non-empty ``text``.
+    Chat kinds require non-empty ``text``. Completions return only the new suffix.
     Form kinds require ``context.name``; ``text`` may be empty to generate
     from the name.
     ``default_model`` is forwarded to harness: omit it or pass ``auto`` and
@@ -116,12 +150,23 @@ async def run_text_assist(
 
     # First use builds the provider's HTTP clients and loads TLS certificates.
     access = await asyncio.to_thread(models.get, default_model)
-    system, user = _prompt_pair(kind=kind, text=draft, name=name, locale=loc)
+    completion = kind == "chat.completion"
+    timeout = 6.0 if completion else _TIMEOUT_SECONDS
+    recent = (context or {}).get("recent")
+    if completion:
+        draft = text[-400:].lstrip()
+    system, user = _prompt_pair(
+        kind=kind,
+        text=draft,
+        name=name,
+        locale=loc,
+        recent=recent[-1600:] if isinstance(recent, str) else "",
+    )
     model_ref = getattr(access, "model_ref", "")
     try:
         result = await asyncio.wait_for(
-            access.ainvoke_text(user, system=system, timeout_s=_TIMEOUT_SECONDS),
-            timeout=_TIMEOUT_SECONDS,
+            access.ainvoke_text(user, system=system, timeout_s=timeout),
+            timeout=timeout,
         )
     except TimeoutError:
         raise OctopError(ErrorCode.INTERNAL_ERROR, "text assist timed out") from None
@@ -130,6 +175,12 @@ async def run_text_assist(
         raise OctopError(ErrorCode.INTERNAL_ERROR, "text assist failed") from None
 
     polished = strip_thinking(result or "").strip()
+    if completion:
+        # A rewrite or answer cannot safely be appended to the user's draft.
+        if not draft or not polished.startswith(draft):
+            return ""
+        suffix = polished[len(draft) :]
+        return suffix if len(suffix) <= 80 and suffix.isprintable() else ""
     if not polished:
         raise OctopError(ErrorCode.INTERNAL_ERROR, "model returned empty text assist result")
     return polished

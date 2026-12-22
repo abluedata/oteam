@@ -1,22 +1,19 @@
 import { useState } from "react";
 import { Alert, Button, Modal, Spin, Tabs } from "antd";
 import { useTranslation } from "react-i18next";
-import type { Catalog, Shortcut } from "../../api/modules/egoBrowser";
+import type { Catalog } from "../../api/modules/egoBrowser";
 import PageGrants from "./PageGrants";
 import BrowserActivity from "./BrowserActivity";
-import ShortcutEditor from "./ShortcutEditor";
 export default function EgoManager({
   agent,
   catalog,
   refresh,
   close,
-  recorded,
 }: {
   agent: string;
   catalog: Catalog;
   refresh: () => void;
-  close: (saved: boolean) => void;
-  recorded?: Shortcut;
+  close: () => void;
 }) {
   const { t } = useTranslation();
   const [busy, setBusy] = useState(false);
@@ -28,7 +25,6 @@ export default function EgoManager({
     try {
       await fn();
       refresh();
-      if (recorded) close(true);
     } catch (err) {
       setError(String(err));
     } finally {
@@ -39,50 +35,29 @@ export default function EgoManager({
   return (
     <Modal
       open
-      title={t(recorded ? "ego.preview" : "ego.manage") + " · " + agent}
+      title={t("ego.manage") + " · " + agent}
       width={700}
       footer={null}
-      onCancel={() => close(false)}
+      onCancel={close}
     >
       {error && <Alert type="error" message={error} />}
+      <Alert type="info" showIcon message={t("ego.scope")} />
       <Spin spinning={busy}>
-        {recorded ? (
-          <>
-            <p>
-              {t(
-                recorded.steps.some(
-                  (step) => step.kind === "wait" || step.kind === "menu",
-                )
-                  ? "ego.recordHint"
-                  : "ego.saveHint",
-              )}
-            </p>
-            <ShortcutEditor {...props} recorded={recorded} />
-          </>
-        ) : (
-          <>
-            <Button onClick={refresh}>{t("ego.refresh")}</Button>
-            <Tabs
-              items={[
-                {
-                  key: "grants",
-                  label: t("ego.grants"),
-                  children: <PageGrants {...props} />,
-                },
-                {
-                  key: "shortcuts",
-                  label: t("ego.shortcuts"),
-                  children: <ShortcutEditor {...props} />,
-                },
-                {
-                  key: "events",
-                  label: t("ego.events"),
-                  children: <BrowserActivity events={catalog.events} />,
-                },
-              ]}
-            />
-          </>
-        )}
+        <Button onClick={refresh}>{t("ego.refresh")}</Button>
+        <Tabs
+          items={[
+            {
+              key: "grants",
+              label: t("ego.grants"),
+              children: <PageGrants {...props} />,
+            },
+            {
+              key: "events",
+              label: t("ego.events"),
+              children: <BrowserActivity events={catalog.events} />,
+            },
+          ]}
+        />
       </Spin>
     </Modal>
   );

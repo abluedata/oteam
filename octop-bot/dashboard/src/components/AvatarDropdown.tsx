@@ -36,6 +36,7 @@ import { useUserRole } from "../hooks/useUserRole";
 import { useIsMobile } from "../hooks/useIsMobile";
 import AppVersionBadge from "./AppVersionBadge";
 import ThemeSwitcher from "./ThemeSwitcher";
+import CodeAppearanceSettings from "./CodeAppearanceSettings";
 import PaletteSwitcher from "./PaletteSwitcher";
 import type { OctopUser } from "../api/modules/auth";
 import { useLayoutMode } from "../context/LayoutModeContext";
@@ -605,6 +606,8 @@ export default function AvatarDropdown({
         </div>
         <PaletteSwitcher />
       </section>
+      <Divider className={styles.settingsDivider} />
+      <CodeAppearanceSettings />
 
       {ssoRows.length > 0 && (
         <>

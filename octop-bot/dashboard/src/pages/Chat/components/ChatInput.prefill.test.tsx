@@ -69,14 +69,21 @@ vi.mock("./ChatInputPreviewBar", () => ({
 vi.mock("./ChatInputActionsRow", () => ({
   default: ({
     onSubmit,
+    onPolish,
     canSend,
   }: {
     onSubmit: () => void;
+    onPolish: () => void;
     canSend: boolean;
   }) => (
-    <button type="button" disabled={!canSend} onClick={onSubmit}>
-      send
-    </button>
+    <>
+      <button type="button" onClick={onPolish}>
+        polish
+      </button>
+      <button type="button" disabled={!canSend} onClick={onSubmit}>
+        send
+      </button>
+    </>
   ),
 }));
 
@@ -373,4 +380,87 @@ describe("ChatInput prefill clear-on-send", () => {
     expect(onSend).not.toHaveBeenCalled();
     expect(onQueue).not.toHaveBeenCalled();
   });
+});
+
+it("keeps a polished message in the current editor and ignores responses from a previous thread", async () => {
+  const { textAssistApi } = await import("../../../api/modules/textAssist");
+  let release!: (result: { text: string }) => void;
+  const assist = vi
+    .spyOn(textAssistApi, "assist")
+    .mockReturnValueOnce(
+      new Promise((r) => {
+        release = r;
+      }),
+    )
+    .mockResolvedValueOnce({ text: "<think>hidden</think>updated" });
+  const props = {
+    agentId: "chief",
+    onSend: vi.fn(),
+    onCancel: vi.fn(),
+    onNewChat: vi.fn(),
+    isStreaming: false,
+  };
+  const { rerender } = render(<ChatInput {...props} threadId="old" />);
+  const box = screen.getByRole("textbox");
+  const edit = () =>
+    fireEvent.click(screen.getByRole("button", { name: "polish" }));
+  fireEvent.change(box, { target: { value: "draft" } });
+  edit();
+  expect(assist).toHaveBeenCalledWith(
+    expect.objectContaining({
+      agent_id: "chief",
+      text: "draft",
+      kind: "chat.prompt",
+      allow_external: true,
+    }),
+  );
+  rerender(<ChatInput {...props} threadId="new" />);
+  fireEvent.change(box, { target: { value: "draft" } });
+  await act(async () => release({ text: "wrong thread" }));
+  expect(box).toHaveValue("draft");
+  await act(async () => {
+    edit();
+  });
+  expect(box).toHaveValue("updated");
+  expect(props.onSend).not.toHaveBeenCalled();
+  assist.mockRestore();
+});
+
+it("completes from this thread only and dismisses with Escape", async () => {
+  localStorage.setItem("oteam:completion:guest", "1");
+  try {
+    const props = {
+      agentId: "chief",
+      onSend: vi.fn(),
+      onCancel: vi.fn(),
+      onNewChat: vi.fn(),
+      isStreaming: false,
+    };
+    const { rerender } = render(
+      <ChatInput
+        {...props}
+        threadId="one"
+        messages={[
+          { role: "assistant", content: "验证订单流程" },
+          { role: "assistant", content: "验证隐藏调用", toolData: {} },
+          { role: "system", content: "验证系统提示" },
+        ]}
+      />,
+    );
+    const box = screen.getByRole("textbox");
+    fireEvent.focus(box);
+    fireEvent.change(box, { target: { value: "请验证" } });
+    await screen.findByText("订单流程");
+    fireEvent.keyDown(box, { key: "Escape" });
+    expect(box).toHaveValue("请验证");
+    expect(screen.queryByText("订单流程")).toBeNull();
+    fireEvent.change(box, { target: { value: "请验证订" } });
+    fireEvent.click(await screen.findByText("单流程"));
+    expect(box).toHaveValue("请验证订单流程");
+    expect(props.onSend).not.toHaveBeenCalled();
+    rerender(<ChatInput {...props} threadId="two" messages={[]} />);
+    expect(screen.queryByText("单流程")).toBeNull();
+  } finally {
+    localStorage.clear();
+  }
 });

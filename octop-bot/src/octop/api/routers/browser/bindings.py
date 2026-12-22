@@ -1,15 +1,15 @@
-"""Authenticated HTTP surface for step-based local browser sessions."""
+"""Authenticated Oteam panel for a TaskSpace managed by the official Skill."""
 
 from __future__ import annotations
 
-import os
 from collections.abc import AsyncIterator
 from typing import Annotated, Any, Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Response
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict
 
 from octop.api.deps import get_server, require_permission
+from octop.infra.control.browser.autofill import CredentialStore, fill
 from octop.infra.control.browser.bindings import Bindings, Rejected
 from octop.infra.control.browser.engines import for_manager, get_engine
 from octop.infra.users.identity import User
@@ -18,42 +18,42 @@ router = APIRouter(prefix="/browser/ego", tags=["browser"])
 Actor = Annotated[User, Depends(require_permission("browser"))]
 
 
-class Start(BaseModel):
-    model_config = ConfigDict(extra="forbid")
-    agent_id: str
-    thread_id: str
-    page_id: str
-    shortcut_id: str = ""
-
-
-class Control(BaseModel):
-    model_config = ConfigDict(extra="forbid")
-    action: Literal["advance", "take", "release", "end", "keep", "confirm", "cancel", "vision"]
+class PanelControl(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True)
+    action: Literal["take", "release", "show"]
     control_epoch: int
-    allow_vision: bool = False
 
 
-class LoginPlacement(BaseModel):
+class AutofillRequest(BaseModel):
     model_config = ConfigDict(extra="forbid", strict=True)
     control_epoch: int
-    left: int = Field(ge=-32768, le=32768)
-    top: int = Field(ge=-32768, le=32768)
-    width: int = Field(ge=400, le=8192)
-    height: int = Field(ge=320, le=8192)
 
 
-class ManualInput(BaseModel):
-    model_config = ConfigDict(extra="forbid", allow_inf_nan=False)
-    op: Literal["click", "scroll", "key", "text"]
-    action_id: str = Field(min_length=1, max_length=100)
+class AutofillResult(BaseModel):
+    filled: bool
+
+
+class EgoSession(BaseModel):
+    session_id: str
+    page_id: str
+    can_fill: bool
+    agent_id: str
+    thread_id: str
+    name: str
+    resource: str
+    access: Literal["control", "view"]
     control_epoch: int
-    page_revision: int
-    frame_id: str
-    x: float | None = None
-    y: float | None = None
-    key: str | None = Field(default=None, max_length=32)
-    delta_y: float | None = None
-    text: str | None = Field(default=None, max_length=256)
+    state: Literal["ready", "manual", "paused", "popup"]
+
+
+class EgoState(BaseModel):
+    available: bool
+    session: EgoSession | None
+
+
+class EgoFrame(BaseModel):
+    image: str
+    mime: Literal["image/png"]
 
 
 async def bindings(server: Any = Depends(get_server)) -> AsyncIterator[Bindings]:
@@ -66,48 +66,58 @@ async def bindings(server: Any = Depends(get_server)) -> AsyncIterator[Bindings]
 Hub = Annotated[Bindings, Depends(bindings)]
 
 
-@router.get("/state")
+@router.get("/state", summary="Find the authorized ego-lite task for this conversation")
 async def state(
-    user: Actor, hub: Hub, agent_id: str, thread_id: str, server: Any = Depends(get_server)
-) -> dict[str, Any]:
+    user: Actor,
+    hub: Hub,
+    agent_id: str,
+    thread_id: str,
+    response: Response,
+    discover: bool = False,
+    server: Any = Depends(get_server),
+) -> EgoState:
+    response.headers["Cache-Control"] = "private, no-store"
     available = get_engine(server.app_runtime.agent_registry, agent_id) is not None
     try:
-        s = hub.current(user.id, agent_id, thread_id)
-    except Rejected:
+        s = await hub.current(user.id, agent_id, thread_id, discover=discover)
+    except Rejected as exc:
+        if exc.status != 403:
+            raise
         s = None
-    return {"available": available, "session": s.public() if s else None}
+    return EgoState(
+        available=available, session=EgoSession.model_validate(s.public()) if s else None
+    )
 
 
-@router.post("/bindings")
-async def start(body: Start, user: Actor, hub: Hub) -> dict[str, Any]:
-    s = await hub.open(user.id, body.agent_id, body.thread_id, body.page_id, body.shortcut_id)
-    return s.public()
-
-
-@router.post("/bindings/{sid}/control")
-async def control(sid: str, body: Control, user: Actor, hub: Hub) -> dict[str, Any]:
+@router.post(
+    "/bindings/{sid}/control", summary="Hand control to the user, return it or allow a preview"
+)
+async def control(sid: str, body: PanelControl, user: Actor, hub: Hub) -> EgoSession:
     s = hub.get(user.id, sid)
-    await hub.control(s, body.action, body.control_epoch, body.allow_vision)
-    return s.public()
+    await hub.control(s, body.action, body.control_epoch)
+    return EgoSession.model_validate(s.public())
 
 
-@router.post("/bindings/{sid}/login-window")
-async def place_login(sid: str, body: LoginPlacement, user: Actor, hub: Hub) -> dict[str, Any]:
-    if os.getenv("OCTOP_DESKTOP_SHELL") != "1":
-        raise HTTPException(403, "desktop_only")
-    s = hub.get(user.id, sid)
-    await hub.dock_login(s, body.control_epoch, body.model_dump(exclude={"control_epoch"}))
-    return s.public()
-
-
-@router.get("/bindings/{sid}/frame")
-async def frame(sid: str, user: Actor, hub: Hub, response: Response) -> dict[str, Any]:
+@router.post("/bindings/{sid}/autofill", summary="Fill an opted-in resource without submitting")
+async def autofill(
+    sid: str,
+    body: AutofillRequest,
+    user: Actor,
+    hub: Hub,
+    response: Response,
+    server: Any = Depends(get_server),
+) -> AutofillResult:
     response.headers["Cache-Control"] = "private, no-store"
-    return await hub.frame(hub.get(user.id, sid))
+    await fill(
+        hub,
+        hub.get(user.id, sid),
+        body.control_epoch,
+        CredentialStore(server.services.secret_repo),
+    )
+    return AutofillResult(filled=True)
 
 
-@router.post("/bindings/{sid}/actions")
-async def manual(sid: str, body: ManualInput, user: Actor, hub: Hub) -> dict[str, Any]:
-    s = hub.get(user.id, sid)
-    await hub.input(s, body.model_dump(exclude_none=True))
-    return s.public()
+@router.get("/bindings/{sid}/frame", summary="Read the current authorized preview")
+async def frame(sid: str, user: Actor, hub: Hub, response: Response) -> EgoFrame:
+    response.headers["Cache-Control"] = "private, no-store"
+    return EgoFrame.model_validate(await hub.frame(hub.get(user.id, sid)))

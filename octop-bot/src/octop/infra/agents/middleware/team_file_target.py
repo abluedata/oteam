@@ -205,6 +205,7 @@ class TeamFileTargetMiddleware(AgentMiddleware[Any, Any]):
         if target or configurable.get(ASSIGNMENT_KEY):
             if (
                 not target
+                or target.agent_id != self._agent_id
                 or name not in FILE_TOOLS
                 or target.thread_id != configurable.get(ASSIGNMENT_KEY)
                 or target.thread_id != configurable.get("thread_id")
@@ -267,7 +268,12 @@ class TeamFileTargetMiddleware(AgentMiddleware[Any, Any]):
         )
         args = _args(request)
         if not member:
-            args = workspace_file_args(args, target_dir=str(_configurable().get(DIR_KEY) or ""))
+            directory = (
+                str(host.copy.work)
+                if isinstance(host, AssignmentTarget)
+                else str(_configurable().get(DIR_KEY) or "")
+            )
+            args = workspace_file_args(args, target_dir=directory)
         call: ToolCall = {
             "name": str(request.tool_call.get("name") or name),
             "args": args,

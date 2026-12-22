@@ -1,59 +1,72 @@
 import { fireEvent, render, screen } from "@testing-library/react";
 import { MemoryRouter, useLocation } from "react-router-dom";
-import { it, expect } from "vitest";
+import { it, expect, vi } from "vitest";
 import type { LinkedTaskMessage } from "../../../api/modules/organizationMessages";
 import { PersonalExecutionProgress } from "./PersonalExecutionProgress";
 
-it("opens each private expert thread, keeps earlier failures visible and excludes external sessions", () => {
+it("groups repeated failures, sanitizes unknown errors and leaves instructions to the drawer", () => {
+  const onOpenDetail = vi.fn();
+  const item = {
+    status: "failed",
+    execution_steps: ["质量专家", "开发专家", "开发专家", "测试工程师"].map(
+      (expert_name, i) => ({
+        node: "draft-" + i,
+        agent: "dev",
+        expert_name,
+        assignment: "检查风险",
+        model: "private-model",
+        runner: "direct",
+        status: "failed",
+        error: i === 3 ? "raw_token" : "incomplete_output",
+      }),
+    ),
+  } as LinkedTaskMessage;
+  const { container } = render(
+    <PersonalExecutionProgress item={item} onOpenDetail={onOpenDetail} />,
+  );
+  expect(screen.getByText(/未收到完整的文本结果/).textContent).toBe(
+    "未收到完整的文本结果。 · 质量专家、开发专家 · 该步骤未完成，请查看任务详情。 · 测试工程师",
+  );
+  expect(container).not.toHaveTextContent(
+    /检查风险|private-model|raw_token|查看分工和模型/,
+  );
+  expect(container.querySelector("details")).toBeNull();
+  fireEvent.click(screen.getByText("查看明细"));
+  expect(onOpenDetail).toHaveBeenCalledOnce();
+});
+
+it("opens private expert threads without exposing external session IDs or duplicating assignments", () => {
   function Path() {
     return <output>{useLocation().pathname}</output>;
   }
   const item = {
-    strategy: "partition",
+    status: "running",
     execution_steps: [
       {
         node: "draft-0",
         agent: "qa",
         expert_name: "质量专家",
-        runner: "direct",
         session_id: "thr_qa",
-        status: "failed",
-        error: "incomplete_output",
+        runner: "direct",
+        status: "running",
         assignment: "写用例",
       },
       {
         node: "draft-1",
-        agent: "pm",
-        expert_name: "需求专家",
-        runner: "direct",
-        session_id: "thr_pm",
-        status: "completed",
-        assignment: "写规则",
+        agent: "dev",
+        expert_name: "开发专家",
+        session_id: "thr_dev",
+        runner: "codex",
+        status: "running",
+        assignment: "提出方案",
       },
       {
         node: "draft-2",
         agent: "ai-checker",
-        runner: "codex",
+        expert_name: "外部",
         session_id: "external",
-        status: "running",
-      },
-      {
-        node: "draft-3",
-        agent: "dev",
-        expert_name: "开发专家",
-        runner: "codex",
-        session_id: "thr_dev",
-        status: "completed",
-        assignment: "提出方案",
-      },
-      {
-        node: "draft-4",
-        agent: "review",
-        expert_name: "检查专家",
         runner: "antigravity",
-        session_id: "thr_review",
-        status: "completed",
-        assignment: "独立验证",
+        status: "running",
       },
     ],
   } as LinkedTaskMessage;
@@ -63,108 +76,78 @@ it("opens each private expert thread, keeps earlier failures visible and exclude
       <PersonalExecutionProgress item={item} />
     </MemoryRouter>,
   );
-  expect(screen.getByText(/未收到完整的文本结果/)).toBeVisible();
-  expect(screen.getAllByText("写规则")[0]).toBeVisible();
-  expect(screen.getAllByRole("button")).toHaveLength(4);
-  fireEvent.click(screen.getByText("开发专家 · Codex"));
+  expect(screen.getAllByRole("button")).toHaveLength(2);
+  expect(screen.queryByText(/写用例|提出方案|外部/)).toBeNull();
+  fireEvent.click(
+    screen.getByRole("button", { name: "打开开发专家的独立会话" }),
+  );
   expect(screen.getByText("/chat/dev/thr_dev")).toBeVisible();
-  fireEvent.click(screen.getByText("检查专家 · Antigravity"));
-  expect(screen.getByText("/chat/review/thr_review")).toBeVisible();
   fireEvent.click(
     screen.getByRole("button", { name: "打开质量专家的独立会话" }),
   );
   expect(screen.getByText("/chat/qa/thr_qa")).toBeVisible();
-  fireEvent.click(
-    screen.getByRole("button", { name: "打开需求专家的独立会话" }),
-  );
-  expect(screen.getByText("/chat/pm/thr_pm")).toBeVisible();
 });
 
-it("names each selected expert and keeps the reviewer's role when the expert is unavailable", () => {
+it("shows a short active summary and external share hint without the latest completed step", () => {
   const item = {
     strategy: "partition",
+    status: "running",
+    can_guide: true,
+    external_runners: ["codex"],
     execution_steps: [
       {
         node: "draft-0",
-        agent: "design",
-        expert_name: "交互设计师",
-        role: "executor",
-        runner: "direct",
-        model: "chat",
-        assignment: "设计流程",
-        status: "completed",
-      },
-      {
-        node: "draft-1",
-        agent: "qa",
-        expert_name: "测试工程师",
-        role: "checker",
-        after: [1],
-        assignment: "检查流程",
-        status: "failed",
-        error: "expert_unavailable",
-      },
-    ],
-  } as LinkedTaskMessage;
-  render(<PersonalExecutionProgress item={item} />);
-  expect(screen.getByText(/交互设计师 · 执行 · 直连模型/)).toBeInTheDocument();
-  expect(screen.getAllByText(/测试工程师 · 独立核查/)[0]).toBeVisible();
-  expect(screen.getByText(/参与分工的专家已不可用/)).toBeVisible();
-});
-
-it("shows dependencies, review feedback and a blocked second review", () => {
-  const item = {
-    execution_steps: [
-      {
-        node: "draft-1",
         agent: "ai-executor",
-        after: [1],
+        status: "running",
         assignment: "处理请求",
-        status: "completed",
       },
       {
         node: "code-review",
         agent: "ai-checker",
-        feedback: "service.py:1 状态错误",
         status: "completed",
-      },
-      { node: "revision", agent: "ai-executor", status: "completed" },
-      {
-        node: "recheck",
-        agent: "ai-checker",
-        status: "failed",
-        error: "review_unresolved",
+        feedback: "service.py:1",
       },
     ],
   } as LinkedTaskMessage;
   render(<PersonalExecutionProgress item={item} />);
-  expect(screen.getByText(/依赖子任务 1/)).toBeInTheDocument();
-  expect(screen.getByText(/service.py:1/)).toBeInTheDocument();
-  expect(screen.getByText(/返工修订/)).toBeInTheDocument();
-  expect(screen.getByText(/复审仍有问题/)).toBeVisible();
+  expect(screen.getByText("子任务 1 · 执行")).toBeVisible();
+  expect(screen.getByText(/后续引导将发送给 Codex/)).toBeVisible();
+  expect(screen.queryByText(/代码审阅|处理请求|service.py/)).toBeNull();
 });
 
-it("shows all running steps and assignments directly without expanding details", () => {
+it("offers the result and completed expert threads without conflicts, removing them after revocation", () => {
+  const open = vi.fn();
   const item = {
-    strategy: "partition",
+    status: "completed",
+    result_excerpt: "交付内容",
     execution_steps: [
       {
         node: "draft-0",
-        agent: "ai-executor",
-        runner: "codex",
-        assignment: "检查后端日志",
-        status: "running",
-      },
-      {
-        node: "draft-1",
-        agent: "ai-checker",
-        runner: "antigravity",
-        assignment: "核对前端状态",
-        status: "running",
+        agent: "dev",
+        expert_name: "开发专家",
+        session_id: "thr_dev",
+        runner: "direct",
+        status: "completed",
       },
     ],
   } as LinkedTaskMessage;
-  render(<PersonalExecutionProgress item={item} />);
-  expect(screen.getAllByText(/检查后端日志/)[0]).toBeVisible();
-  expect(screen.getAllByText(/核对前端状态/)[0]).toBeVisible();
+  const { rerender } = render(
+    <MemoryRouter>
+      <PersonalExecutionProgress item={item} onOpenDetail={open} />
+    </MemoryRouter>,
+  );
+  expect(
+    screen.getByRole("button", { name: "打开开发专家的独立会话" }),
+  ).toBeVisible();
+  fireEvent.click(screen.getByText("交付内容"));
+  expect(open).toHaveBeenCalledOnce();
+  rerender(
+    <MemoryRouter>
+      <PersonalExecutionProgress item={{ ...item, revoked: true }} />
+    </MemoryRouter>,
+  );
+  expect(screen.queryByText("交付内容")).toBeNull();
+  expect(
+    screen.queryByRole("button", { name: "打开开发专家的独立会话" }),
+  ).toBeNull();
 });

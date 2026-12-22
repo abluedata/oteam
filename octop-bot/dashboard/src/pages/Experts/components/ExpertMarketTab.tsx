@@ -2,7 +2,6 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { CSSProperties } from "react";
 import { Button, Drawer, Input, Result, Spin, Tag, Tooltip } from "antd";
 import { message } from "@/utils/antdMessage";
-
 import {
   Bookmark,
   CheckCircle,
@@ -24,6 +23,7 @@ import {
 import type { PublishedExpert } from "../../../api/modules/publishedExperts";
 import { PublishedExpertCard } from "./PublishedExpertCard";
 import { OctopEmptyMascot } from "../../../components/EmptyState";
+import { expertPortraitSrc } from "../../../components/AvatarPicker/presets/expert";
 import { FadeInImg } from "../../../components/FadeInImg";
 import { CardSkeleton } from "../../../components/Skeleton";
 import Markdown from "../../../components/Markdown/LazyMarkdown";
@@ -454,7 +454,7 @@ export default function ExpertMarketTab({
                       >
                         {expert.icon_url ? (
                           <FadeInImg
-                            src={expert.icon_url}
+                            src={expertPortraitSrc(expert.icon_url)}
                             alt=""
                             crossOrigin="anonymous"
                             className={styles.marketIconImg}

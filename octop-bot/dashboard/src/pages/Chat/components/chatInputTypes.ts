@@ -1,5 +1,5 @@
 import type { ReactNode } from "react";
-import type { ChatAttachment } from "../hooks/useChat";
+import type { ChatAttachment, ChatMessage } from "../hooks/useChat";
 import type { AcpSessionMode } from "../../../api/modules/acp";
 import type { ResolvedModel } from "../../../api/types";
 import type { KnowledgeBase } from "../../../api/modules/knowledgeBases";
@@ -21,6 +21,7 @@ export interface ChatInputHandle {
 }
 
 export interface ChatInputProps {
+  messages?: ChatMessage[];
   botName?: string;
   isCoordinationChat?: boolean;
   workspaceModel?: WorkspaceModelAction;
@@ -88,6 +89,12 @@ export interface ChatInputProps {
   threadId?: string | null;
   defaultModel?: string | null;
   contextUsedTokens?: number | null;
+  contextControl?: {
+    progress?: import("../hooks/contextCompaction").CompactionProgress;
+    error?: string;
+    blocked: boolean;
+    compact: () => void;
+  };
   contextMaxTokens?: number;
   decisionSaved?: number;
   managed?: boolean;

@@ -7,6 +7,9 @@
 
 const TEXT_EXTENSIONS = new Set([
   "astro",
+  "bash",
+  "cc",
+  "cjs",
   "c",
   "cfg",
   "clj",
@@ -25,6 +28,7 @@ const TEXT_EXTENSIONS = new Set([
   "groovy",
   "h",
   "hpp",
+  "htm",
   "html",
   "ini",
   "java",
@@ -37,7 +41,9 @@ const TEXT_EXTENSIONS = new Set([
   "less",
   "log",
   "lua",
+  "markdown",
   "md",
+  "mjs",
   "mdx",
   "php",
   "pl",

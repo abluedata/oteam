@@ -11,7 +11,6 @@ import {
   Zap,
   Link2,
   Sparkles,
-  Wand2,
   Mic,
   CircleDot,
   Play,
@@ -80,7 +79,11 @@ import {
   mentionedExpertIds,
   mentionedSubagentSlugs,
 } from "../utils/expertMention";
-import { capPickerPanelHeight, PlusMenuCount } from "./chatInputActionsHelpers";
+import {
+  capPickerPanelHeight,
+  PlusMenuCount,
+  WritingTools,
+} from "./chatInputActionsHelpers";
 import { PublishTaskShortcutBtn } from "./PublishedTaskMessagesBar";
 import styles from "../index.module.less";
 
@@ -130,6 +133,8 @@ interface ChatInputActionsRowProps {
   agentId?: string | null;
   threadId?: string | null;
   contextUsedTokens?: number | null;
+  onCompact?: () => void;
+  compactDisabled?: boolean;
   contextMaxTokens?: number;
   decisionSaved?: number;
   availableModels?: ResolvedModel[];
@@ -207,6 +212,8 @@ export default function ChatInputActionsRow({
   agentId,
   threadId,
   contextUsedTokens = null,
+  onCompact,
+  compactDisabled,
   decisionSaved = 0,
   contextMaxTokens = 128_000,
   availableModels,
@@ -1078,23 +1085,12 @@ export default function ChatInputActionsRow({
         </button>
       )}
       {useCompactControls && (
-        <button
-          type="button"
-          className={styles.mobileOverflowItem}
+        <WritingTools
           disabled={polishDisabled}
-          onClick={() => {
-            onPolish();
-            closePlusMenu();
-          }}
-        >
-          <span className={styles.mobileOverflowItemMain}>
-            <Wand2
-              size={16}
-              className={polishing ? styles.spinIcon : undefined}
-            />
-            <span>{t("chat.polish.tooltip")}</span>
-          </span>
-        </button>
+          polishing={polishing}
+          polish={onPolish}
+          close={closePlusMenu}
+        />
       )}
       {useCompactControls &&
         (onStartBrowserRecording || onStopBrowserRecording) && (
@@ -1411,7 +1407,7 @@ export default function ChatInputActionsRow({
         {showOverflowMenu && (
           <Popover
             trigger="click"
-            placement="topLeft"
+            placement={useCompactControls ? "top" : "topLeft"}
             arrow={false}
             open={overflowPopoverOpen}
             overlayClassName={styles.plusMenuPopover}
@@ -1582,6 +1578,8 @@ export default function ChatInputActionsRow({
         {!managed && (
           <ContextWindowRing
             usedTokens={contextUsedTokens}
+            onCompact={onCompact}
+            compactDisabled={compactDisabled}
             usageEstimated={contextUsedTokens == null}
             maxTokens={contextMaxTokens}
             agentId={agentId}
@@ -1592,19 +1590,11 @@ export default function ChatInputActionsRow({
           />
         )}
         {!useCompactControls && (
-          <Tooltip title={t("chat.polish.tooltip")} mouseEnterDelay={0.4}>
-            <button
-              className={styles.secondaryBtn}
-              onClick={onPolish}
-              type="button"
-              disabled={polishDisabled}
-            >
-              <Wand2
-                size={16}
-                className={polishing ? styles.spinIcon : undefined}
-              />
-            </button>
-          </Tooltip>
+          <WritingTools
+            disabled={polishDisabled}
+            polishing={polishing}
+            polish={onPolish}
+          />
         )}
         {voiceButton}
         {(onStartBrowserRecording || onStopBrowserRecording) &&

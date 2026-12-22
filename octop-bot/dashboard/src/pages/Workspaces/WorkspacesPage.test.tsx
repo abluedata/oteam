@@ -1,4 +1,10 @@
-import { render, screen, waitFor } from "@testing-library/react";
+import {
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+  within,
+} from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { MemoryRouter } from "react-router-dom";
 import { beforeEach, describe, expect, it, vi } from "vitest";
@@ -12,10 +18,27 @@ const mockApi = vi.hoisted(() => ({
   remove: vi.fn(),
   listFiles: vi.fn(),
   createFolder: vi.fn(),
+  fileAction: vi.fn(),
   fetchFileBlob: vi.fn(),
   listMemories: vi.fn(),
   gitStatus: vi.fn(),
   gitDiff: vi.fn(),
+}));
+
+vi.mock("../Agent/Workspace/components/CodeEditor", () => ({
+  default: ({
+    value,
+    onChange,
+  }: {
+    value: string;
+    onChange?: (value: string) => void;
+  }) => (
+    <textarea
+      aria-label="file source"
+      value={value}
+      onChange={(event) => onChange?.(event.target.value)}
+    />
+  ),
 }));
 
 vi.mock("../../hooks/useCurrentUser", () => ({
@@ -79,6 +102,7 @@ describe("WorkspacesPage", () => {
           display_path: "D:/workspace/agent/ai-team",
           root_path: "D:/workspace/agent/ai-team",
           kind: "local_dir",
+          can_write: true,
           is_git_repo: true,
           branch: "1211",
           changed_count: 1,
@@ -194,7 +218,9 @@ describe("WorkspacesPage", () => {
     }));
     render(<WorkspacesPage />);
     await user.click(await screen.findByRole("button", { name: "授权小o" }));
-    expect(await screen.findByText(/允许小o操作「ai-team」/)).toBeVisible();
+    await waitFor(() =>
+      expect(screen.getByText(/允许小o操作「ai-team」/)).toBeVisible(),
+    );
     expect(screen.getByText(/授权一直有效/)).toBeInTheDocument();
     expect(mockApi.setDelegation).not.toHaveBeenCalled();
     await user.click(screen.getAllByRole("button", { name: "授权小o" })[1]);
@@ -284,6 +310,195 @@ describe("WorkspacesPage", () => {
       mockApi.gitStatus.mock.calls.filter(([wsId]) => wsId === "code_ai_team")
         .length,
     ).toBe(gitCallsAfterFirst);
+  });
+
+  async function writableTree() {
+    render(<WorkspacesPage />);
+    fireEvent.click(await screen.findByTestId("workspace-item-code_ai_team"));
+    return within(await screen.findByTestId("workspaces-explorer-pane"));
+  }
+
+  async function choose(target: HTMLElement, name: string) {
+    fireEvent.contextMenu(target);
+    fireEvent.click(await screen.findByRole("menuitem", { name }));
+  }
+
+  it("reveals folders from search in the tree without writing", async () => {
+    const tree = await writableTree();
+    const search = tree.getByRole("textbox");
+    fireEvent.change(search, { target: { value: "docs" } });
+    await choose(await tree.findByTitle("docs"), "展开文件夹");
+    expect(search).toHaveValue("");
+    expect(await tree.findByTitle("docs/plan.md")).toBeVisible();
+    expect(mockApi.fileAction).not.toHaveBeenCalled();
+  });
+
+  it("keeps a directory with unsaved edits in place", async () => {
+    const tree = await writableTree();
+    mockApi.listFiles.mockResolvedValueOnce({
+      entries: [
+        {
+          name: "demo.java",
+          path: "docs/demo.java",
+          is_dir: false,
+          size: 15,
+          modified_ms: 0,
+        },
+      ],
+    });
+    fireEvent.click(await tree.findByTitle("docs"));
+    fireEvent.click(await tree.findByTitle("docs/demo.java"));
+    const source = await screen.findByLabelText("file source");
+    fireEvent.change(source, { target: { value: "unsaved" } });
+    await choose(tree.getByTitle("docs"), "移到废纸篓");
+    const dialog = within(await screen.findByRole("dialog"));
+    fireEvent.click(dialog.getByRole("button", { name: "移到废纸篓" }));
+    expect(
+      await screen.findByText("workspaceMenu.unsaved"),
+    ).toBeInTheDocument();
+    expect(source).toHaveValue("unsaved");
+    expect(mockApi.fileAction).not.toHaveBeenCalled();
+  });
+
+  it("shows a file and folder in Windows Explorer from the tree, including the workspace root", async () => {
+    const reveal = vi.fn().mockResolvedValue(true);
+    vi.stubGlobal("octopDesktop", {
+      localFiles: { platform: "win32", reveal, copy: vi.fn() },
+    });
+    try {
+      const tree = await writableTree();
+      const label = "在文件资源管理器中显示";
+      await choose(await tree.findByTitle("docs"), label);
+      expect(reveal).toHaveBeenLastCalledWith(
+        "D:/workspace/agent/ai-team/docs",
+      );
+      fireEvent.click(tree.getByTitle("docs"));
+      await choose(await tree.findByTitle("docs/plan.md"), label);
+      expect(reveal).toHaveBeenLastCalledWith(
+        "D:/workspace/agent/ai-team/docs/plan.md",
+      );
+      await choose(tree.getByTestId("workspace-tree-body"), label);
+      expect(reveal).toHaveBeenLastCalledWith("D:/workspace/agent/ai-team");
+      expect(mockApi.fetchFileBlob).not.toHaveBeenCalled();
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it("creates entries inside the targeted folder and next to a nested file", async () => {
+    const tree = await writableTree();
+    await choose(await tree.findByTitle("docs"), "新建文件");
+    const dialog = within(await screen.findByRole("dialog"));
+    fireEvent.change(dialog.getByRole("textbox"), {
+      target: { value: "report.txt" },
+    });
+    fireEvent.click(dialog.getByRole("button", { name: "新建文件" }));
+    expect(mockApi.fileAction).toHaveBeenCalledWith(
+      "code_ai_team",
+      "create",
+      "docs/report.txt",
+    );
+    await choose(await tree.findByTitle("docs/plan.md"), "新建文件夹");
+    const folder = within(await screen.findByRole("dialog"));
+    fireEvent.change(folder.getByRole("textbox"), {
+      target: { value: "reports" },
+    });
+    fireEvent.click(folder.getByRole("button", { name: "新建文件夹" }));
+    expect(mockApi.createFolder).toHaveBeenCalledWith(
+      "code_ai_team",
+      "docs",
+      "reports",
+    );
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    expect(mockApi.fetchFileBlob).not.toHaveBeenCalled();
+  });
+
+  it("keeps the extension for duplicates and retries rename conflicts without overwriting", async () => {
+    const tree = await writableTree();
+    await choose(await tree.findByTitle("README.md"), "创建副本");
+    let dialog = within(await screen.findByRole("dialog"));
+    expect(dialog.getByRole("textbox")).toHaveValue("README 副本.md");
+    fireEvent.click(dialog.getByRole("button", { name: "创建副本" }));
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    expect(mockApi.fileAction).toHaveBeenCalledWith(
+      "code_ai_team",
+      "copy",
+      "README.md",
+      "README 副本.md",
+    );
+    await choose(await tree.findByTitle("docs"), "重命名");
+    dialog = within(await screen.findByRole("dialog"));
+    const input = dialog.getByRole("textbox");
+    mockApi.fileAction.mockRejectedValueOnce({ status: 409 });
+    fireEvent.change(input, { target: { value: "README.md" } });
+    fireEvent.click(dialog.getByRole("button", { name: "重命名" }));
+    expect(
+      await screen.findByText("workspaceMenu.conflict"),
+    ).toBeInTheDocument();
+    fireEvent.change(input, { target: { value: "notes" } });
+    fireEvent.click(dialog.getByRole("button", { name: "重命名" }));
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    expect(mockApi.fileAction).toHaveBeenLastCalledWith(
+      "code_ai_team",
+      "move",
+      "docs",
+      "notes",
+    );
+  });
+
+  it("copies the right-clicked path and only moves after paste", async () => {
+    const user = userEvent.setup();
+    const tree = await writableTree();
+    const file = await tree.findByTitle("README.md");
+    const spy = vi.spyOn(navigator.clipboard, "writeText").mockResolvedValue();
+    vi.stubGlobal("isSecureContext", true);
+    try {
+      await choose(file, "复制路径");
+      expect(spy).toHaveBeenCalledWith("D:/workspace/agent/ai-team/README.md");
+    } finally {
+      spy.mockRestore();
+      vi.unstubAllGlobals();
+    }
+    await user.click(tree.getByTitle("docs"));
+    await choose(await tree.findByTitle("docs/plan.md"), "剪切");
+    expect(mockApi.fileAction).not.toHaveBeenCalled();
+    await choose(tree.getByTestId("workspace-tree-body"), "粘贴");
+    await tree.findByTitle("docs/plan.md");
+    expect(mockApi.fileAction).toHaveBeenCalledWith(
+      "code_ai_team",
+      "move",
+      "docs/plan.md",
+      "plan.md",
+    );
+  });
+
+  it("requires confirmation before trashing search results and disallows mutations on read-only workspaces", async () => {
+    const tree = await writableTree();
+    fireEvent.change(tree.getByRole("textbox"), {
+      target: { value: "README" },
+    });
+    await choose(await tree.findByTitle("README.md"), "移到废纸篓");
+    const dialog = within(await screen.findByRole("dialog"));
+    await waitFor(() => expect(dialog.getByText(/README.md/)).toBeVisible());
+    expect(mockApi.fileAction).not.toHaveBeenCalled();
+    fireEvent.click(dialog.getByRole("button", { name: "移到废纸篓" }));
+    expect(mockApi.fileAction).toHaveBeenCalledWith(
+      "code_ai_team",
+      "trash",
+      "README.md",
+    );
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    fireEvent.click(screen.getByTestId("workspace-item-default"));
+    const readOnly = within(
+      await screen.findByTestId("workspaces-explorer-pane"),
+    );
+    fireEvent.contextMenu(await readOnly.findByTitle("docs"));
+    await waitFor(() =>
+      expect(
+        screen.getByRole("menuitem", { name: "复制相对路径" }),
+      ).toBeVisible(),
+    );
+    expect(screen.queryByRole("menuitem", { name: "重命名" })).toBeNull();
   });
 
   it("opens directly to the workspace id in the URL when deep-linked from Sessions", async () => {

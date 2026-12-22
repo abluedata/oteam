@@ -66,6 +66,13 @@ def _stamped_directory() -> str:
     except RuntimeError:
         raw = {}
     if isinstance(raw, dict):
+        from octop.infra.workspaces.assignment_copy import ASSIGNMENT_KEY, current_target
+
+        assignment = current_target()
+        if assignment and raw.get(ASSIGNMENT_KEY) == raw.get("thread_id") == assignment.thread_id:
+            # The native filesystem guard runs before TeamFileTargetMiddleware. Keep relative
+            # paths relative so they resolve inside the assignment, not the expert's home.
+            return str(assignment.copy.work)
         host = raw.get(HOST_KEY)
         bridge = raw.get(BRIDGE_TARGET_KEY)
         active = (isinstance(host, str) and bool(host.strip())) or (

@@ -10,20 +10,45 @@
  * when resizing ends.
  */
 
-import { lazy, Suspense, useEffect, useRef } from "react";
+import {
+  type CSSProperties,
+  lazy,
+  Suspense,
+  useEffect,
+  useRef,
+  useState,
+} from "react";
 import { useTranslation } from "react-i18next";
 import { Spin } from "antd";
-import type { OnMount } from "@monaco-editor/react";
+import {
+  buildMonacoTheme,
+  useCodeTypography,
+  useCodeTheme,
+  CODE_THEME_OPTIONS,
+  PALETTES,
+} from "@/components/codePreviewThemes";
+import type { BeforeMount, OnMount } from "@monaco-editor/react";
 import { useTheme } from "../../../../context/ThemeContext";
 import { getEditorLanguage } from "../utils/editorLanguage";
 import styles from "../index.module.less";
+import editorStyles from "./CodeEditor.module.less";
 
 const MonacoEditor = lazy(() => import("@/components/monaco"));
 
+const registerThemes: BeforeMount = (monaco) => {
+  for (const { value: id } of CODE_THEME_OPTIONS) {
+    if (id === "auto") continue;
+    monaco.editor.defineTheme(id, buildMonacoTheme(id));
+  }
+};
+
 interface CodeEditorProps {
   path: string;
+  zoom?: number;
   value: string;
-  onChange: (value: string) => void;
+  searchTrigger?: number;
+  highlightRange?: { startLine: number; endLine: number } | null;
+  onChange?: (value: string) => void;
   readOnly?: boolean;
   /** Override the Monaco language derived from the file extension. */
   language?: string;
@@ -31,15 +56,51 @@ interface CodeEditorProps {
 
 export default function CodeEditor({
   path,
+  zoom = 100,
   value,
   onChange,
+  searchTrigger,
+  highlightRange,
   readOnly = false,
   language,
 }: CodeEditorProps) {
   const { t } = useTranslation();
   const resolvedLanguage = language ?? getEditorLanguage(path);
   const { isDark } = useTheme();
+  const { typography } = useCodeTypography();
+  const theme = useCodeTheme(isDark);
   const wrapRef = useRef<HTMLDivElement | null>(null);
+  const [instance, setInstance] = useState<Parameters<OnMount>[0] | null>(null);
+  useEffect(() => {
+    if (instance && searchTrigger)
+      void instance.getAction("actions.find")?.run();
+  }, [instance, searchTrigger]);
+
+  const start = highlightRange?.startLine;
+  const end = highlightRange?.endLine;
+  useEffect(() => {
+    const model = instance?.getModel();
+    if (!instance || !model || !start || !end || start < 1) return;
+    const startLineNumber = Math.min(start, model.getLineCount());
+    const endLineNumber = Math.max(
+      startLineNumber,
+      Math.min(end, model.getLineCount()),
+    );
+    const decorations = instance.createDecorationsCollection([
+      {
+        range: { startLineNumber, endLineNumber, startColumn: 1, endColumn: 1 },
+        options: {
+          isWholeLine: true,
+          className: editorStyles.sourceLineHighlight,
+        },
+      },
+    ]);
+    instance.revealLineInCenter(startLineNumber);
+    return () => {
+      if (!model.isDisposed()) decorations.clear();
+    };
+  }, [instance, start, end, path]);
+
   const editorRef = useRef<{
     updateOptions: (opts: { automaticLayout?: boolean }) => void;
     layout: () => void;
@@ -70,6 +131,7 @@ export default function CodeEditor({
 
   const handleMount: OnMount = (editor) => {
     editorRef.current = editor;
+    setInstance(editor);
     const panel = wrapRef.current?.closest("[data-dock-panel]");
     if (panel?.getAttribute("data-dock-resizing") === "1") {
       editor.updateOptions({ automaticLayout: false });
@@ -83,20 +145,35 @@ export default function CodeEditor({
   );
 
   return (
-    <div ref={wrapRef} className={styles.codeEditor}>
+    <div
+      ref={wrapRef}
+      className={editorStyles.codeEditor}
+      style={
+        {
+          "--editor-linked-line": PALETTES[theme].highlightLineBg,
+          "--editor-linked-accent": PALETTES[theme].highlightLineBar,
+        } as CSSProperties
+      }
+    >
       <Suspense fallback={fallback}>
         <MonacoEditor
           height="100%"
           loading={t("common.loading")}
           language={resolvedLanguage}
-          theme={isDark ? "vs-dark" : "light"}
+          beforeMount={registerThemes}
+          theme={theme}
           value={value}
-          onChange={(v) => onChange(v ?? "")}
+          onChange={readOnly ? undefined : (v) => onChange?.(v ?? "")}
           onMount={handleMount}
           options={{
             minimap: { enabled: false },
-            fontSize: 13,
+            ...typography,
+            fontSize: Math.round((typography.fontSize * zoom) / 100),
+            lineHeight: Math.round((typography.lineHeight * zoom) / 100),
+            padding: { top: 10, bottom: 10 },
             lineNumbers: "on",
+            renderLineHighlight: "all",
+            lineNumbersMinChars: 3,
             scrollBeyondLastLine: false,
             readOnly,
             wordWrap: "off",

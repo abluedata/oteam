@@ -169,6 +169,7 @@ export default defineConfig(({ mode }) => {
         // Include the offline fallback in the SW precache.
         includeAssets: [
           "offline.html",
+          "oteam-loading/*.js",
           "logo_vertical_dark.svg",
           "logo_vertical_white.svg",
           "logo_horizontal_dark.png",

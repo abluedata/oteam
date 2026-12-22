@@ -7,6 +7,7 @@ import {
   type Access,
 } from "../../api/modules/egoBrowser";
 import styles from "./EgoViewport.module.less";
+import ResourceCredential from "./ResourceCredential";
 export type ManageProps = {
   agent: string;
   catalog: Catalog;
@@ -30,6 +31,14 @@ export default function PageGrants({ agent, catalog, write }: ManageProps) {
                   {p.url}
                   <br />
                   {p.resource}
+                  {p.autofill && p.access === "control" && (
+                    <ResourceCredential
+                      key={agent + ":" + p.page_id + ":" + p.version}
+                      agent={agent}
+                      page={p}
+                      write={write}
+                    />
+                  )}
                 </>
               }
             />

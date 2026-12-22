@@ -284,3 +284,51 @@ async def test_cmd_compact_unavailable_reason(ctx, dispatcher) -> None:
     text = "\n".join(sink.lines)
     assert "不可用" in text or "unavailable" in text.lower()
     assert "graph not ready" not in text
+
+
+@pytest.mark.asyncio
+async def test_compact_pins_selected_thread_and_reports_saved_tokens(ctx, dispatcher):
+    from octop.infra.gateway.slash.catalog import spec_for
+
+    args = {"session_key": ctx.session_key, "agent_id": "a1", "user_id": 1, "channel_type": "ui"}
+    bound = await ctx.thread_registry.get_or_create_by_key(**args)
+    target = ctx.thread_registry.create_thread(**args)
+    ctx.thread_id = target
+    harness = MagicMock()
+    harness.acompact_conversation = AsyncMock(
+        return_value=CompactResult(ok=True, summarized_count=8, removed_tokens=700)
+    )
+    ctx.agent_manager.get_agent = MagicMock(return_value=harness)
+    sink = BufferSink()
+    await cmd_compact(dispatcher, SlashCommand("compact", ""), ctx, sink)
+    assert harness.acompact_conversation.await_args.args == (target,)
+    assert bound != target
+    assert sink.actions == [{"action": "context_compacted", "removed_tokens": 700}]
+    assert not spec_for("compact").persist_checkpoint
+    ctx.user_id = 2
+    await cmd_compact(dispatcher, SlashCommand("compact", ""), ctx, BufferSink())
+    assert harness.acompact_conversation.await_count == 1
+
+
+@pytest.mark.asyncio
+async def test_compact_reports_live_snapshot_when_delta_exceeds_conversation(ctx, dispatcher):
+    from octop_harness.context_usage import ContextUsage
+
+    tid = await ctx.thread_registry.get_or_create_by_key(
+        session_key=ctx.session_key, agent_id="a1", user_id=1, channel_type="ui"
+    )
+    harness = MagicMock()
+    harness._context_usage_mw.get_snapshot.side_effect = [
+        ContextUsage(max_tokens=1000, used_tokens=850),
+        ContextUsage(max_tokens=1000, used_tokens=160),
+    ]
+    harness.acompact_conversation = AsyncMock(
+        return_value=CompactResult(ok=True, removed_tokens=900)
+    )
+    ctx.agent_manager.get_agent = MagicMock(return_value=harness)
+    sink = BufferSink()
+    await cmd_compact(dispatcher, SlashCommand("compact", ""), ctx, sink)
+    assert sink.actions[0]["before_tokens"] == 850
+    assert sink.actions[0]["after_tokens"] == 160
+    assert sink.actions[0]["max_tokens"] == 1000
+    assert harness.acompact_conversation.await_args.args == (tid,)

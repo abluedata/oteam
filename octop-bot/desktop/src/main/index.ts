@@ -18,6 +18,7 @@ import { constants as fsConstants, existsSync, promises as fs } from "node:fs";
 import { type as osType, release as osRelease } from "node:os";
 import { dirname, join } from "node:path";
 import { pathToFileURL } from "node:url";
+import { copyLocalFile, performFileAction, trustedFileRequest } from "./windows/local-files";
 import { isAppNavigation } from "./windows/chrome";
 
 import {
@@ -397,6 +398,14 @@ function registerIpcHandlers(): void {
     arch: process.arch,
     isDesktop: true,
   }));
+
+  ipcMain.handle(IPC_CHANNELS.localFileAction, (event, action: unknown, path: unknown) => {
+    if (!trustedFileRequest(event, dashboardOrigin)) return false;
+    return performFileAction(action, path, {
+      showItemInFolder: (target) => shell.showItemInFolder(target),
+      copy: copyLocalFile,
+    });
+  });
 
   ipcMain.handle(IPC_CHANNELS.openDirectoryPicker, async (event): Promise<string | null> => {
     const win = BrowserWindow.fromWebContents(event.sender);

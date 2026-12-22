@@ -28,6 +28,7 @@ class LinkGoalMessageRequest(BaseModel):
     source_kind: MessageSourceKind
     source_id: str
     agent_id: str | None = None
+    source_message_id: str | None = Field(default=None, max_length=256)
 
 
 class CoordinateChatRequest(BaseModel):
@@ -37,6 +38,7 @@ class CoordinateChatRequest(BaseModel):
     instruction: str = Field(min_length=1, max_length=4000)
     execution: TaskOptions = Field(default_factory=TaskOptions)
     command_id: str = Field(min_length=1, max_length=128)
+    source_message_id: str | None = Field(default=None, max_length=256)
 
 
 @router.post(
@@ -49,7 +51,12 @@ async def coordinate_chat(
 ) -> LinkedTaskMessage:
     with control_errors():
         return await MessageLinks(runs).coordinate(
-            user.id, body.source_id, body.instruction, body.command_id, body.execution
+            user.id,
+            body.source_id,
+            body.instruction,
+            body.command_id,
+            body.execution,
+            source_message_id=body.source_message_id,
         )
 
 
@@ -77,6 +84,7 @@ async def link_goal_message(
         body.source_kind,
         body.source_id,
         body.agent_id,
+        body.source_message_id,
     )
 
 

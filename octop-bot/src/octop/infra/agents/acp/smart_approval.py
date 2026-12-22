@@ -17,6 +17,21 @@ _SAFE_PREFIX = bool(
 )
 # The permission callback runs on the ACP reader task, outside the turn context.
 _PENDING: set[str] = set()
+_SHARED_ROOTS: dict[str, tuple[str, ...]] = {}
+
+
+def prepare_shared_roots(thread: str, roots: tuple[str, ...]) -> None:
+    if not thread:
+        return
+    cleaned = tuple(r.strip() for r in roots if r and r.strip())
+    if cleaned:
+        _SHARED_ROOTS[thread] = cleaned
+    else:
+        _SHARED_ROOTS.pop(thread, None)
+
+
+def consume_shared_roots(thread: str) -> tuple[str, ...]:
+    return _SHARED_ROOTS.pop(thread, ())
 
 
 def prepare(thread: str, enabled: bool) -> str:
@@ -46,33 +61,73 @@ def consume(thread: str) -> bool:
     return True
 
 
-def safe_read(call: Any, cwd: str) -> bool:
+def _allowed_roots(cwd: str, extra_roots: tuple[str, ...]) -> list[Path]:
+    roots: list[Path] = []
+    for raw_root in (cwd, *extra_roots):
+        text = str(raw_root or "").strip()
+        if not text:
+            continue
+        p = Path(text)
+        if p.is_absolute():
+            roots.append(p)
+    return roots
+
+
+def _is_shared_mcp_read(call: Any) -> bool:
+    title = str(getattr(call, "title", "") or "")
+    kind = str(getattr(call, "kind", "") or "")
+    if "octop-team-workspace" not in title:
+        return False
+    if kind == "read":
+        return True
+    return any(
+        title.endswith((f"/{t}", f":{t}", f" {t}")) for t in ("ls", "read_file", "glob", "grep")
+    )
+
+
+def safe_read(call: Any, cwd: str, extra_roots: tuple[str, ...] = ()) -> bool:
+    if extra_roots and _is_shared_mcp_read(call):
+        return True
     raw = getattr(call, "raw_input", None)
     if getattr(call, "kind", None) != "execute" or not isinstance(raw, dict):
         return False
     if raw.keys() - {"CommandLine", "WaitMsBeforeAsync", "toolSummary", "Cwd"}:
         return False
     command = raw.get("CommandLine")
-    if not isinstance(command, str) or raw.get("Cwd", cwd) != cwd:
+    roots = _allowed_roots(cwd, extra_roots)
+    if not isinstance(command, str) or not roots:
+        return False
+    call_cwd_raw = str(raw.get("Cwd", cwd) or "").strip()
+    call_cwd = Path(call_cwd_raw) if call_cwd_raw else Path(cwd)
+    if not call_cwd.is_absolute():
+        return False
+    cwd_allowed = any(
+        call_cwd.resolve() == r.resolve() or r.resolve() in call_cwd.resolve().parents
+        for r in roots
+    )
+    if not cwd_allowed:
         return False
     if _SAFE_PREFIX and command.startswith(_PREFIX + " "):
         return bool(re.fullmatch(r"(codex|agy) ([1-9][0-9]?|100)", command[len(_PREFIX) + 1 :]))
     if command in {"/bin/pwd", "/bin/ls", "/bin/ls -la", "/bin/ls -l"}:
         return True
     match = re.fullmatch(
-        r"(?:/bin/ls(?: -la)?|/usr/bin/(?:head|tail)(?: -n [1-9][0-9]?)?) ([\w/-]+(?:\.[\w-]+)?)",
+        r"(?:/bin/ls(?: -la)?|/usr/bin/(?:head|tail)(?: -n [1-9][0-9]?)?) ([\w/.-]+)",
         command,
     )
-    if not match or not cwd or match[1].startswith(("-", "/")):
+    if not match or match[1].startswith("-"):
         return False
-    root = Path(cwd)
-    path = root / match[1]
+    target = Path(match[1])
+    candidate = target if target.is_absolute() else (call_cwd / target)
     try:
-        if not root.is_absolute() or path.resolve() != path:
+        resolved = candidate.resolve()
+        if resolved != candidate and not target.is_absolute():
+            return False
+        if not any(resolved == r.resolve() or r.resolve() in resolved.parents for r in roots):
             return False
         if command.startswith("/bin/ls"):
-            return path.is_dir()
-        return path.is_file() and path.suffix in {
+            return candidate.is_dir()
+        return candidate.is_file() and candidate.suffix in {
             ".md",
             ".txt",
             ".py",

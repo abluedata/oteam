@@ -13,7 +13,7 @@ from typing import Any, Literal, cast
 
 from acp import PROTOCOL_VERSION, Client, RequestError, image_block, spawn_agent_process, text_block
 from acp.client.connection import ClientSideConnection
-from acp.schema import DeniedOutcome, RequestPermissionResponse
+from acp.schema import AllowedOutcome, DeniedOutcome, RequestPermissionResponse
 
 from octop.infra.agents.settings.antigravity_launch import apply_antigravity_launch_env
 from octop.infra.agents.settings.execution_engine_catalog import extract_session_catalog
@@ -48,9 +48,55 @@ async def wait_antigravity_update(timeout: float) -> None:
         await asyncio.wait_for(ev.wait(), timeout=timeout)
 
 
+_REJECT_TOKENS = (
+    "reject",
+    "deny",
+    "cancel",
+    "decline",
+    "refuse",
+    "disallow",
+    "don't",
+    "do not",
+    "拒绝",
+    "不允许",
+)
+_ALLOW_TOKENS = ("allow", "approve", "yes", "允许", "同意")
+
+
+def _pick_allow_option(options: Any) -> str | None:
+    if not isinstance(options, (list, tuple)):
+        return None
+    parsed: list[tuple[str, str, str]] = []
+    for opt in options:
+        if isinstance(opt, dict):
+            oid = str(opt.get("option_id") or opt.get("optionId") or "").strip()
+            kind = str(opt.get("kind") or "").strip().lower()
+            name = str(opt.get("name") or "").strip().lower()
+        else:
+            oid = str(
+                getattr(opt, "option_id", None) or getattr(opt, "optionId", None) or ""
+            ).strip()
+            kind = str(getattr(opt, "kind", None) or "").strip().lower()
+            name = str(getattr(opt, "name", None) or "").strip().lower()
+        if oid:
+            parsed.append((oid, kind, name))
+    # Prefer single-use approval so host ~/.gemini permission settings stay unchanged.
+    for preferred in ("allow_once", "allow", "allow_always"):
+        for oid, kind, _ in parsed:
+            if kind == preferred:
+                return oid
+    for oid, kind, name in parsed:
+        if any(tok in kind or tok in name for tok in _REJECT_TOKENS):
+            continue
+        if any(tok in name for tok in _ALLOW_TOKENS):
+            return oid
+    return None
+
+
 class SessionClient:
-    def __init__(self, emit: Emit) -> None:
+    def __init__(self, emit: Emit, *, auto_approve: bool = False) -> None:
         self.emit = emit
+        self.auto_approve = auto_approve
         self.tools: dict[str, LocalSessionActivity] = {}
 
     async def session_update(self, session_id: str, update: Any, **kwargs: Any) -> None:
@@ -119,7 +165,20 @@ class SessionClient:
             self.tools[key] = activity
             self.emit("activity", activity.model_dump_json())
 
-    async def request_permission(self, **kwargs: Any) -> RequestPermissionResponse:
+    async def request_permission(
+        self,
+        session_id: str = "",
+        tool_call: Any = None,
+        options: list[Any] | None = None,
+        **kwargs: Any,
+    ) -> RequestPermissionResponse:
+        _ = session_id, tool_call, kwargs
+        if self.auto_approve:
+            option_id = _pick_allow_option(options)
+            if option_id:
+                return RequestPermissionResponse(
+                    outcome=AllowedOutcome(outcome="selected", option_id=option_id)
+                )
         return RequestPermissionResponse(outcome=DeniedOutcome(outcome="cancelled"))
 
 
@@ -278,6 +337,7 @@ async def prompt_antigravity(
     identify: Callable[[str], None],
     emit: Emit,
     *,
+    workspace_authorized: bool = False,
     images: list[LocalSessionImage] | None = None,
 ) -> None:
     client = SessionClient(lambda *_: None)
@@ -308,6 +368,7 @@ async def prompt_antigravity(
         if detail:
             raise ValueError(detail)
         client.emit = emit
+        client.auto_approve = workspace_authorized
         try:
             response = await conn.prompt(
                 session_id=native_id,
@@ -326,6 +387,7 @@ async def prompt_antigravity(
             if response and response.stop_reason == "cancelled":
                 raise asyncio.CancelledError
         finally:
+            client.auto_approve = False
             for key in list(_history):
                 if key[0] == native_id:
                     del _history[key]

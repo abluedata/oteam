@@ -21,6 +21,7 @@ export function coordinationInstruction(text: string): string | null {
 type Props = {
   enabled: boolean;
   sourceId: string | null;
+  latestMessageId?: string | null;
   resolveSource?: () => Promise<string | null>;
   onConfigure: () => void;
   onAccepted: (task: LinkedTaskMessage) => void;
@@ -29,6 +30,7 @@ type Props = {
 export function useChatCoordination({
   enabled,
   sourceId,
+  latestMessageId,
   resolveSource,
   onConfigure,
   onAccepted,
@@ -67,6 +69,7 @@ export function useChatCoordination({
           source_id: source,
           instruction,
           command_id: commandId,
+          ...(latestMessageId ? { source_message_id: latestMessageId } : {}),
           ...(execution && { execution }),
         });
         retries.current.delete(key);
@@ -89,7 +92,7 @@ export function useChatCoordination({
         pending.current.delete(key);
       }
     },
-    [enabled, sourceId, resolveSource, onAccepted, t],
+    [enabled, sourceId, latestMessageId, resolveSource, onAccepted, t],
   );
 
   const tryCoordinate = useCallback(

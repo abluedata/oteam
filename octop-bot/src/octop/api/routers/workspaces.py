@@ -28,6 +28,7 @@ from octop.infra.workspaces import (
     resolve_workspace_write_root,
     save_workspace_text,
 )
+from octop.infra.workspaces.file_actions import WorkspaceAction, apply_workspace_action
 from octop.infra.workspaces.local_sessions_init import show_workspace
 
 from .organization import Owner, Runs
@@ -44,6 +45,16 @@ class WorkspaceCreateInput(BaseModel):
 class WorkspaceFolderCreateInput(BaseModel):
     parent_path: str = Field(default=".", description="Workspace-relative parent directory")
     name: str = Field(..., description="New subfolder name")
+
+
+class WorkspaceActionInput(BaseModel):
+    action: WorkspaceAction
+    path: str = Field(min_length=1)
+    destination: str | None = None
+
+
+class WorkspaceActionResult(BaseModel):
+    applied: bool
 
 
 class WorkspaceTextSaveInput(BaseModel):
@@ -77,6 +88,7 @@ class WorkspaceItemModel(BaseModel):
     changed_count: int = 0
     exists: bool = True
     can_remove: bool = False
+    can_write: bool = False
     can_delegate: bool = False
     delegated: bool = False
 
@@ -265,12 +277,10 @@ async def post_workspace_folder(
     server: Any = Depends(get_server),
 ) -> dict[str, Any]:
     root = await asyncio.to_thread(
-        resolve_workspace_root,
+        resolve_workspace_write_root,
         server.services.db,
         user.id,
         workspace_id,
-        is_admin=user.is_admin,
-        octop_home=_octop_home(server),
         allowed_root=allowed_workspace_root(server, user),
     )
     return await asyncio.to_thread(
@@ -347,6 +357,28 @@ async def put_workspace_text(
     if not saved:
         raise HTTPException(status_code=409, detail="Workspace file changed")
     return {"saved": True}
+
+
+@router.post(
+    "/{workspace_id}/file-actions",
+    summary="Create, move, copy or trash an entry in an owned local workspace",
+    response_model=WorkspaceActionResult,
+)
+async def post_workspace_action(
+    workspace_id: str,
+    body: WorkspaceActionInput,
+    user: User = Depends(_WORKSPACE_PERM),
+    server: Any = Depends(get_server),
+) -> WorkspaceActionResult:
+    root = await asyncio.to_thread(
+        resolve_workspace_write_root,
+        server.services.db,
+        user.id,
+        workspace_id,
+        allowed_root=allowed_workspace_root(server, user),
+    )
+    await asyncio.to_thread(apply_workspace_action, root, **body.model_dump())
+    return WorkspaceActionResult(applied=True)
 
 
 @router.get(

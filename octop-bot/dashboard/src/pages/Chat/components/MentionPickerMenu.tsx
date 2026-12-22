@@ -1,5 +1,5 @@
 import { useTranslation } from "react-i18next";
-import { FileText, Plug } from "lucide-react";
+import { FileText, Folder, Plug } from "lucide-react";
 import cx from "classnames";
 import type { ChatConnectorOption } from "./ConnectorPickerPopover";
 import type { ChatAgentOption } from "./ExpertAgentAvatar";
@@ -20,7 +20,7 @@ export type MentionPick =
   | { kind: "connector"; name: string; label: string }
   | { kind: "agent"; agent_id: string; label: string }
   | { kind: "subagent"; slug: string; label: string }
-  | { kind: "file"; path: string; label: string };
+  | { kind: "file"; path: string; label: string; isDir?: boolean };
 
 export function mentionPickKey(item: MentionPick): string {
   if (item.kind === "file") return `file:${item.path}`;
@@ -77,7 +77,12 @@ export function buildMentionItems(
   const filePicks: MentionPick[] = [];
   if (q) {
     for (const file of files) {
-      filePicks.push({ kind: "file", path: file.path, label: file.label });
+      filePicks.push({
+        kind: "file",
+        path: file.path,
+        label: file.label,
+        ...(file.isDir ? { isDir: true } : {}),
+      });
     }
   }
 
@@ -192,7 +197,7 @@ export default function MentionPickerMenu({
             if (item.kind === "connector") {
               icon = <Plug size={14} />;
             } else if (item.kind === "file") {
-              icon = <FileText size={14} />;
+              icon = item.isDir ? <Folder size={14} /> : <FileText size={14} />;
             } else if (item.kind === "subagent") {
               const sub = subagents.find((s) => s.slug === item.slug);
               icon = <span aria-hidden>{sub?.emoji || "🤖"}</span>;

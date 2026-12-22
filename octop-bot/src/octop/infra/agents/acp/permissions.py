@@ -26,6 +26,7 @@ _CLEANUP_TASKS: dict[tuple[int, str, str], asyncio.Task[Any]] = {}
 
 class _GuardedClient(Protocol):
     _octop_guarded: bool
+    _octop_shared_roots: tuple[str, ...]
 
 
 def _is_conversation_busy(conversation: Any) -> bool:
@@ -123,7 +124,8 @@ def install_acp_permission_queue() -> None:
 
     from octop.infra.agents.acp import smart_approval
 
-    smart_turn = ContextVar("smart_turn", default=False)
+    smart_turn: ContextVar[bool] = ContextVar("smart_turn", default=False)
+    shared_roots_var: ContextVar[tuple[str, ...]] = ContextVar("shared_roots", default=())
     open_session = ACPService._open_conversation
     apply_mode = ACPService._apply_permission_mode
 
@@ -135,6 +137,7 @@ def install_acp_permission_queue() -> None:
         # Octop adds this session flag to the upstream client at runtime.
         client = cast(_GuardedClient, session.client)
         client._octop_guarded = guarded
+        client._octop_shared_roots = shared_roots_var.get()
         return session
 
     async def apply_smart_mode(self: Any, conversation: Any, mode: str, **kwargs: Any) -> None:
@@ -172,9 +175,10 @@ def install_acp_permission_queue() -> None:
         async with lock:
             if getattr(self, "_octop_smart", False):
                 adapter = self._permission_adapter
-                if smart_approval.safe_read(tool_call, adapter.cwd) and not adapter.is_hard_blocked(
-                    tool_call
-                ):
+                extra_roots = tuple(getattr(self, "_octop_shared_roots", ()) or ())
+                if smart_approval.safe_read(
+                    tool_call, adapter.cwd, extra_roots=extra_roots
+                ) and not adapter.is_hard_blocked(tool_call):
                     suspended = adapter.build_suspended_permission(
                         runner=self.runner_name, tool_call=tool_call, options=options
                     )
@@ -198,11 +202,13 @@ def install_acp_permission_queue() -> None:
         if not restart:
             await _reset_busy_session(self, thread_id, runner)
         enabled = smart_approval.consume(thread_id)
+        roots = smart_approval.consume_shared_roots(thread_id)
         if runner == "antigravity":
             previous = await self.get_session(thread_id, runner)
             if previous and getattr(previous.client, "_octop_guarded", False) != enabled:
                 await self.close_thread_session(thread_id=thread_id, runner=runner)
         token = smart_turn.set(enabled)
+        roots_token = shared_roots_var.set(roots)
         try:
             return await original_run_turn(
                 self,
@@ -212,6 +218,7 @@ def install_acp_permission_queue() -> None:
                 **kwargs,
             )
         finally:
+            shared_roots_var.reset(roots_token)
             smart_turn.reset(token)
 
     ACPHostedClient.request_permission = request_permission  # type: ignore[method-assign]

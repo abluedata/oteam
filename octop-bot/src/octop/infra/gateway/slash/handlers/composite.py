@@ -12,6 +12,7 @@ from octop_harness.slash import SlashCommand, SlashSink, thread_message_count
 
 from octop.i18n.domains.agents import agent_error_message
 from octop.i18n.domains.slash import localized_rows, tr
+from octop.infra.agents.threads.context_breakdown import live_context_snapshot
 from octop.infra.gateway.slash.ctx import SlashCtx, ensure_thread_id, lang_of
 from octop.infra.gateway.slash.formatting import (
     format_duration,
@@ -70,23 +71,16 @@ async def cmd_compact(
     ``/new``, it does **not** create a fresh thread.
     """
     lang = lang_of(ctx)
-    tid = ctx.thread_registry.get_bound_thread_id(ctx.session_key)
+    tid = ctx.thread_id or ctx.thread_registry.get_bound_thread_id(ctx.session_key)
+    if ctx.thread_id:
+        thread = ctx.thread_registry.get_thread(ctx.thread_id)
+        if thread is None or thread.agent_id != ctx.agent_id or thread.user_id != ctx.user_id:
+            await sink.text(tr("compact.unavailable", lang))
+            return
     if not tid:
         await sink.text(tr("compact.no_thread", lang))
         return
     if ctx.agent_manager is None:
-        await sink.text(tr("compact.unavailable", lang))
-        return
-
-    try:
-        harness = ctx.agent_manager.get_agent(ctx.agent_id)
-    except Exception:
-        logger.exception("compact: get_agent failed agent_id=%s", ctx.agent_id)
-        await sink.text(tr("compact.unavailable", lang))
-        return
-
-    compact = getattr(harness, "acompact_conversation", None)
-    if compact is None:
         await sink.text(tr("compact.unavailable", lang))
         return
 
@@ -97,7 +91,15 @@ async def cmd_compact(
         override = None
     model_ref = ctx.model_ref or override or ctx.agent_manager.resolve_fallback_model_ref()
     try:
-        result = await compact(tid, model=model_ref)
+        async with ctx.agent_manager.compact_scope(ctx.agent_id, tid):
+            harness = ctx.agent_manager.get_agent(ctx.agent_id)
+            compact = getattr(harness, "acompact_conversation", None)
+            if not callable(compact):
+                await sink.text(tr("compact.unavailable", lang))
+                return
+            before = live_context_snapshot(harness, tid)
+            result = await compact(tid, model=model_ref)
+            after = live_context_snapshot(harness, tid)
     except Exception:
         logger.exception(
             "compact: acompact_conversation failed thread=%s model=%s",
@@ -120,6 +122,19 @@ async def cmd_compact(
             await sink.text(tr("compact.failed", lang))
         return
 
+    if hasattr(sink, "action"):
+        usage = {
+            key: value
+            for key, value in (
+                ("before_tokens", getattr(before, "used_tokens", None)),
+                ("after_tokens", getattr(after, "used_tokens", None)),
+                ("max_tokens", getattr(after, "max_tokens", None)),
+            )
+            if isinstance(value, int) and value > 0
+        }
+        await sink.action(
+            "context_compacted", removed_tokens=max(0, result.removed_tokens), **usage
+        )
     count = int(getattr(result, "summarized_count", 0) or 0)
     raw_path = getattr(result, "file_path", None) or ""
     path = (getattr(result, "display_path", None) or "").strip() or (

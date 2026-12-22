@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import asyncio
 import json
-import logging
 import secrets
 from typing import Any
 
@@ -16,8 +15,6 @@ from octop.api.deps import get_server
 from octop.infra.connectors.gateway.protocol import handle_mcp_request
 from octop.infra.connectors.service import ConnectorService
 from octop.infra.errors import ErrorCode, OctopError
-
-logger = logging.getLogger(__name__)
 
 router = APIRouter()
 
@@ -531,18 +528,6 @@ async def files_mcp_delete(token: str = Query(...)) -> Response:
     return Response(status_code=204)
 
 
-async def _team_member_workspace(registry: Any, member_agent_id: str) -> tuple[Any, Any]:
-    """Member workspace for read-only deepagents mounts, or ``(None, None)``."""
-    if not member_agent_id.strip():
-        return None, None
-    try:
-        agent = await asyncio.to_thread(registry.get_agent, member_agent_id.strip())
-    except Exception:
-        logger.debug("team workspace mount member %s is not running", member_agent_id)
-        return None, None
-    return getattr(agent, "workspace", None), getattr(agent, "backend", None)
-
-
 @router.post("/internal/mcp/team-workspace")
 async def team_workspace_mcp_post(
     request: Request,
@@ -552,6 +537,8 @@ async def team_workspace_mcp_post(
     """Host-workspace file tools for one managed team-member turn."""
     from octop.infra.agents.acp.team_workspace_mcp import (
         handle_team_workspace_mcp,
+        resolve_member_workspace,
+        resolve_shared_workspaces,
         team_workspace_scope,
     )
 
@@ -572,7 +559,10 @@ async def team_workspace_mcp_post(
     if method == "initialize":
         session_id = secrets.token_urlsafe(16)
     registry = server.app_runtime.agent_registry
-    member_workspace, member_backend = await _team_member_workspace(registry, scope.member_agent_id)
+    member_workspace, member_backend = await resolve_member_workspace(
+        registry, scope.member_agent_id
+    )
+    shared_workspaces = await resolve_shared_workspaces(registry, scope)
     if scope.bridge_target_id:
         from octop.infra.bridge.local_workspace import lookup_peer_target
 
@@ -599,6 +589,7 @@ async def team_workspace_mcp_post(
             backend=agent.backend,
             member_workspace=member_workspace,
             member_backend=member_backend,
+            shared_workspaces=shared_workspaces or None,
         )
     return _mcp_json(request, body, resp, session_id=session_id)
 

@@ -1,10 +1,17 @@
-import { useMemo } from "react";
+import {
+  useContext,
+  useImperativeHandle,
+  useMemo,
+  useRef,
+  type ComponentRef,
+} from "react";
 import { useTranslation } from "react-i18next";
 import { Input, Select, Tooltip } from "antd";
 import { ArrowUp, Folder, Gauge, GitBranch, Square } from "lucide-react";
 import type {
   LocalSessionEngineInfo,
   LocalSessionImage,
+  LocalSessionMessage,
   LocalSessionProvider,
   LocalSessionWorkspaceGroup,
 } from "../../api/modules/localSessions";
@@ -13,15 +20,23 @@ import {
   SessionImagePicker,
   SessionImagePreviews,
 } from "./SessionImageAttachments";
+import {
+  CompletionToggle,
+  usePromptCompletion,
+} from "../../components/PromptCompletion";
+import { PromptPolish } from "../../components/PromptPolish";
 import { ComposerTypingEffect } from "../../components/ComposerTypingEffect";
 import { SessionAgentPicker } from "./SessionAgentPicker";
 import { SessionSpeedOptions } from "./SessionSpeedOptions";
+import { WorkspaceReference } from "./WorkspaceReference";
 import styles from "./SessionsComposer.module.less";
 
 interface Props {
   mode: "new" | "session";
   compact?: boolean;
   draft: string;
+  draftKey?: string;
+  messages?: LocalSessionMessage[];
   images?: LocalSessionImage[];
   readingImages?: boolean;
   onImageFiles?: (files: File[]) => void;
@@ -65,6 +80,8 @@ export function ExternalSessionComposer({
   mode,
   compact = false,
   draft,
+  draftKey,
+  messages,
   images = [],
   readingImages = false,
   onImageFiles,
@@ -99,6 +116,35 @@ export function ExternalSessionComposer({
   onSubmit,
 }: Props) {
   const { t } = useTranslation();
+
+  const input = useRef<ComponentRef<typeof Input.TextArea>>(null);
+  const scope = JSON.stringify([
+    draftKey,
+    activeProvider,
+    selectedWorkspaceId,
+    selectedModel,
+  ]);
+  const apply = (value: string) => {
+    onDraftChange(value);
+    input.current?.focus({ cursor: "end" });
+  };
+  const completion = usePromptCompletion({
+    scope,
+    draft,
+    messages,
+    disabled: sending || turnActive,
+    apply,
+  });
+  const reference = useContext(WorkspaceReference);
+  useImperativeHandle(reference, () => (workspaceId: string, path: string) => {
+    if (sending || workspaceId !== headerWorkspaceId) return false;
+    const quoted = /\s/.test(path) ? JSON.stringify(path) : path;
+    onDraftChange(
+      draft + (draft && !/\s$/.test(draft) ? " " : "") + "@" + quoted + " ",
+    );
+    requestAnimationFrame(() => input.current?.focus({ cursor: "end" }));
+    return true;
+  });
 
   const resolvedProviderLabel = providerDisplayLabel(
     activeProvider,
@@ -152,6 +198,8 @@ export function ExternalSessionComposer({
             onRemove={onRemoveImage}
           />
           <Input.TextArea
+            {...completion.inputProps}
+            ref={input}
             variant="borderless"
             className={styles.composerTextarea}
             value={draft}
@@ -193,6 +241,7 @@ export function ExternalSessionComposer({
             }}
           />
 
+          {completion.preview}
           <ComposerTypingEffect />
           <div
             className={`${styles.composerToolbar} ${
@@ -310,6 +359,13 @@ export function ExternalSessionComposer({
             </div>
 
             <div className={styles.composerActions}>
+              <CompletionToggle />
+              <PromptPolish
+                scope={scope}
+                draft={draft}
+                disabled={sending || turnActive}
+                apply={apply}
+              />
               {onImageFiles && (
                 <SessionImagePicker
                   disabled={imagesDisabled}

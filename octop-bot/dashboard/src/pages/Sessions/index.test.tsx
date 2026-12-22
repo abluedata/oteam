@@ -667,6 +667,29 @@ describe("SessionsPage (Multi-Agent Session Hub)", () => {
     expect(load).toHaveBeenCalledWith(session.session_key, "summary.md");
   });
 
+  it("adds a workspace reference to the active draft without sending or opening a preview", async () => {
+    renderPage("/sessions");
+    await screen.findByText("接口已核对完成，返回结构正常。");
+    const input = within(screen.getByTestId("session-composer-card")).getByRole(
+      "textbox",
+    );
+    fireEvent.change(input, { target: { value: "请查看" } });
+    fireEvent.click(await screen.findByTestId("composer-changes-pill"));
+    const drawer = within(
+      await screen.findByTestId("session-workspace-drawer"),
+    );
+    fireEvent.click(drawer.getByRole("tab", { name: "文件" }));
+    fireEvent.contextMenu(
+      await drawer.findByTestId("companion-tree-README.md"),
+    );
+    fireEvent.click(
+      await screen.findByRole("menuitem", { name: "添加到当前对话" }),
+    );
+    expect(input).toHaveValue("请查看 @README.md ");
+    expect(screen.queryByTestId("session-workspace-preview")).toBeNull();
+    fireEvent.change(input, { target: { value: "" } });
+  });
+
   it("opens companion workspace drawer beside the session for files and Git diff without leaving /sessions", async () => {
     renderPage("/sessions");
     await screen.findByText("接口已核对完成，返回结构正常。");

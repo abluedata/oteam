@@ -201,21 +201,24 @@ def classify_stream_error_message(message: str) -> str | None:
         return AUTH
 
     if (
-        "error code: 422" in lower
-        or "http 422" in lower
-        or "check open ai req parameter" in lower
-        or "input validation error" in lower
-    ):
-        return INVALID_REQUEST
-
-    if (
         "context_length_exceeded" in lower
+        or "context remains above the input budget" in lower
+        or "model input still does not fit after recovery" in lower
+        or "context window exceeded" in lower
         or "maximum context length" in lower
         or "prompt is too long" in lower
         or "input tokens exceed" in lower
         or "openaicontextoverflowerror" in compact
     ):
         return CONTEXT_LENGTH
+
+    if (
+        "error code: 422" in lower
+        or "http 422" in lower
+        or "check open ai req parameter" in lower
+        or "input validation error" in lower
+    ):
+        return INVALID_REQUEST
 
     if (
         "graph_recursion_limit" in lower

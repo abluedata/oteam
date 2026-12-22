@@ -341,8 +341,9 @@ describe("useChatTeamBridge", () => {
         expect(picker).toHaveFocus();
         expect(screen.queryByText("未授权目录")).toBeNull();
         expect(modal.getByText("直连模型")).toBeVisible();
-        expect(modal.getByText("多智能体协作")).toBeVisible();
-        expect(modal.getByText(/独立副本/)).toBeVisible();
+        expect(modal.getByText("自动分工")).toBeVisible();
+        expect(modal.getByText(/点名一位专家/)).toBeVisible();
+        expect(modal.queryByText("多智能体协作")).toBeNull();
         expect(modal.queryByRole("combobox", { name: "执行方式" })).toBeNull();
         expect(modal.queryByRole("radio", { name: "独立执行" })).toBeNull();
       }
@@ -368,7 +369,7 @@ describe("useChatTeamBridge", () => {
           execution: {
             ...(workspace && { workspace_id: "ws" }),
             mode: workspace ? "direct" : "auto",
-            collaboration: external || workspace ? "team" : "auto",
+            collaboration: external ? "team" : "auto",
             allowed_runners: external ? ["antigravity", "codex"] : [],
           },
         }),

@@ -110,3 +110,32 @@ def test_assist_kinds_cover_p0() -> None:
     assert "skill.description" in ASSIST_KINDS
     assert "skill.label_zh" in ASSIST_KINDS
     assert "skill.body" in ASSIST_KINDS
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("locale", ["zh", "en"])
+async def test_completion_returns_only_exact_continuation_with_bounded_context(locale: str) -> None:
+    models = _models("<think>private</think>Review the draft")
+    result = await run_text_assist(
+        models=models,
+        kind="chat.completion",
+        text="Review",
+        locale=locale,
+        context={"recent": "discard" + "a" * 1600 + "latest", "name": "unrelated"},
+    )
+    assert result == " the draft"
+    call = models.get.return_value.ainvoke_text.await_args
+    prompt = call.args[0]
+    assert "latest" in prompt and "Review" in prompt
+    assert "discard" not in prompt and "unrelated" not in prompt
+    assert call.kwargs["timeout_s"] <= 6
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "output", ["", "Here is an answer", "请检查", "请检查第一行\n第二行", "请检查" + "长" * 100]
+)
+async def test_completion_discards_rewrites_and_long_answers(output: str) -> None:
+    assert (
+        await run_text_assist(models=_models(output), kind="chat.completion", text="请检查") == ""
+    )

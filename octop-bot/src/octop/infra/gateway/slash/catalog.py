@@ -111,6 +111,7 @@ CATALOG: tuple[SlashCommandSpec, ...] = (
     SlashCommandSpec(
         name="compact",
         usage="/compact",
+        persist_checkpoint=False,
         icon="Archive",
         tone="violet",
         category="core",

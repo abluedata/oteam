@@ -1,4 +1,4 @@
-"""Use Oteam auth, real plugin loading and a deterministic fake CLI."""
+"""Exercise real Oteam turn composition and permissions with a panel-only plugin."""
 
 from __future__ import annotations
 
@@ -7,29 +7,41 @@ import json
 import zipfile
 from typing import Any
 
-from octop.infra.agents.acp.plugins_mcp import plugin_tools, retain_plugin_scope
+import pytest
+from octop_harness.plugins import PluginRegistry
+
+from octop.infra.agents.acp.plugins_mcp import plugin_tools
+from octop.infra.agents.acp.turn import attach_managed_turn
+from octop.infra.agents.middleware.team_dispatch import CONFIG_KEY
 
 BASE = "/api/browser/ego"
 ADAPTER = """
-import json
-from contextvars import ContextVar
-trusted_host=ContextVar("trusted",default=False)
-async def ego_dispatch(payload:str)->str:
-    assert trusted_host.get()
-    req=json.loads(payload)
-    return json.dumps(dict(ok=True,tab_id="tab",image="AAAA",mime="image/png",width=30,height=20,
-        frame_id="abc",popup_url="https://portal.example/remote",matched=True))
+class Panel:
+    protocol = 1
+    state = "ready"
+    count = 0
+    async def observe(self, entries, space_id=None, *, approved="",frame=False):
+        self.count += 1
+        assert len(entries)==1
+        return dict(space=next(iter(entries)),space_id=42,state=self.state,
+                    image="AAAA",mime="image/png",secret="not public")
+    async def take(self, name, space_id):
+        assert name.startswith("Oteam-") and space_id==42
+        self.state="manual"
+    async def release(self, name, space_id):
+        assert name.startswith("Oteam-") and space_id==42
+        self.state="ready"
 def setup(ctx):
-    ctx.tool("ego_dispatch",ego_dispatch,description="internal")
+    ctx.ego_panel=Panel()
 """
 
 
-async def test_shared_scope(env_with_provider: Any) -> None:
+async def test_shared_scope(env_with_provider: Any, monkeypatch: pytest.MonkeyPatch) -> None:
     client, server, auth = env_with_provider
     zip_data = io.BytesIO()
     with zipfile.ZipFile(zip_data, "w") as z:
         z.writestr(
-            "plugin.yaml", "id: plugin-ego-lite\nversion: 0.2.0\nkind: tool\nentry: main.py\n"
+            "plugin.yaml", "id: plugin-ego-lite\nversion: 0.4.0\nkind: hook\nentry: main.py\n"
         )
         z.writestr("main.py", ADAPTER)
     installed = await client.post(
@@ -38,68 +50,102 @@ async def test_shared_scope(env_with_provider: Any) -> None:
         files={"file": ("ego.zip", zip_data.getvalue(), "application/zip")},
     )
     assert installed.status_code == 200, installed.text
-    response = await client.post(
-        "/api/agents",
-        headers=auth,
-        json={
-            "name": "ego test",
-            "config": {"providers": ["openai"], "default_model": "openai:gpt-4o-mini"},
-        },
-    )
-    aid = response.json()["agent_id"]
+    aid = (await client.get("/api/octop-bot/workspace", headers=auth)).json()["chief_id"]
     registry = server.app_runtime.agent_registry
     uid = registry.get_row(aid).user_id
-    server.services.thread_repo.insert(
-        thread_id="thread", agent_id=aid, user_id=uid, channel_type="web", session_key="ego"
-    )
+    for tid, channel in [("thread", "dashboard"), ("outside", "web")]:
+        server.services.thread_repo.insert(
+            thread_id=tid, agent_id=aid, user_id=uid, channel_type=channel, session_key=tid
+        )
     scope = {"agent_id": aid, "thread_id": "thread"}
-    page_id = (
+    page = (
         await client.post(
             BASE + "/pages",
             headers=auth,
-            json={"name": "portal", "url": "https://portal.example/app", "resource": "prod-db"},
+            json={"name": "Portal", "url": "https://portal.example/app", "resource": "test-db"},
         )
-    ).json()["page_id"]
-    start = dict(**scope, page_id=page_id)
-    assert (await client.post(BASE + "/bindings", headers=auth, json=start)).status_code == 403
-    grant = {"agent_id": aid, "page_id": page_id, "access": "control"}
+    ).json()
+    grant = {**page, "agent_id": aid, "access": "control"}
     assert (await client.put(BASE + "/grants", headers=auth, json=grant)).status_code == 200
-    tools = plugin_tools(
-        registry, registry.get_config(aid), agent_id=aid, user_id=uid, thread_id="thread"
-    )
-    assert "ego_dispatch" not in [t.name for t in tools]
-    tool = next(t for t in tools if t.name == "ego_browser")
-    first = json.loads(await tool.ainvoke({"op": "open", "page_id": page_id}))
-    assert first["state"] == "confirm"
-    base = BASE + "/bindings/" + first["session_id"]
-    assert (await client.get(base + "/frame", headers=auth)).status_code == 409
-    confirm = {"action": "confirm", "control_epoch": first["control_epoch"]}
-    ready = (await client.post(base + "/control", headers=auth, json=confirm)).json()
-    assert ready["state"] == "ready"
-    assert (await client.post(base + "/control", headers=auth, json=confirm)).status_code == 409
-    assert (await client.get(BASE + "/state", headers=auth, params=scope)).json()[
-        "session"
-    ] == ready
-    assert (await client.get(base + "/frame", headers=auth)).json()["width"] == 30
-    assert "vision_not_authorized" in await tool.ainvoke({"op": "frame"})
-    vision = {"action": "vision", "control_epoch": ready["control_epoch"], "allow_vision": True}
-    assert (await client.post(base + "/control", headers=auth, json=vision)).status_code == 200
-    token = retain_plugin_scope(aid, ("ego_browser",), user_id=uid, thread_id="thread")
-    body = {
-        "jsonrpc": "2.0",
-        "method": "tools/call",
-        "id": 1,
-        "params": {"name": "ego_browser", "arguments": {"op": "frame"}},
+    plugin = PluginRegistry().get("plugin-ego-lite")
+    assert plugin and not plugin.tools
+    engine = plugin.context.ego_panel
+    assert not {"ego_dispatch", "ego_browser"} & {
+        t.name for t in plugin_tools(registry, registry.get_config(aid))
     }
-    result = await client.post("/api/internal/mcp/plugins", params={"token": token}, json=body)
+
+    async def note(managed=True, thread="thread", user=uid, source="dashboard"):
+        monkeypatch.setattr(
+            registry, "effective_managed_runner", lambda row: "antigravity" if managed else None
+        )
+        req = {
+            "thread_id": thread,
+            "user": str(user),
+            "source": source,
+            "configurable": {CONFIG_KEY: "prior"},
+        }
+        await attach_managed_turn(registry, aid, req)
+        cfg = req["configurable"]
+        return cfg.get("acp_prompt_note" if managed else CONFIG_KEY, "")
+
+    first = await note()
+    native = await note(False)
+    assert native.startswith("prior")
+    assert all(
+        "ego-browser skill" in n and "ego-browser nodejs" in n and "ego_browser" not in n
+        for n in (first, native)
+    )
+    entries = json.loads(first.splitlines()[-1])
+    assert entries == json.loads(native.splitlines()[-1])
+    assert len(entries) == 1 and entries[0]["resource"] == "test-db"
+    for outside in [
+        await note(thread="outside"),
+        await note(user=uid + 1),
+        await note(source="octop_bot_group/octop-bot"),
+    ]:
+        assert "test-db" not in outside and "Oteam-" not in outside
+    with monkeypatch.context() as m:
+        m.setattr(registry, "get_config", lambda aid: {"skills_disabled": ["ego-browser"]})
+        assert "test-db" not in await note()
+    assert "test-db" in await note()
+    assert engine.count == 0
+    assert (await client.get(BASE + "/state", headers=auth, params=scope)).json()["session"] is None
+    assert engine.count == 0
+    result = await client.get(BASE + "/state", headers=auth, params={**scope, "discover": True})
     assert result.status_code == 200, result.text
-    assert result.json()["result"]["content"][1]["type"] == "image"
-    draft = json.loads(await tool.ainvoke({"op": "prepare_shortcut"}))
-    assert draft["review_steps"] == 0
-    await tool.ainvoke({"op": "click", "x": 1, "y": 2, "frame_id": "abc"})
-    draft = json.loads(await tool.ainvoke({"op": "prepare_shortcut"}))
-    assert draft["review_steps"] == 1
+    s = result.json()["session"]
+    assert s["state"] == "ready" and "secret" not in s
+    path = BASE + "/bindings/" + s["session_id"]
+    for removed in [
+        BASE + "/bindings",
+        BASE + "/shortcuts",
+        path + "/actions",
+        path + "/login-window",
+    ]:
+        assert (await client.post(removed, headers=auth, json={})).status_code in {404, 405}
+    assert (await client.get(path + "/frame", headers=auth)).json() == {
+        "image": "AAAA",
+        "mime": "image/png",
+    }
+
+    async def control(action, session):
+        return await client.post(
+            path + "/control",
+            headers=auth,
+            json={"action": action, "control_epoch": session["control_epoch"]},
+        )
+
+    assert (await control("page.click", s)).status_code == 422
+    manual = (await control("take", s)).json()
+    assert manual["state"] == "manual"
+    assert (await client.get(path + "/frame", headers=auth)).status_code == 409
+    assert (await control("release", s)).status_code == 409
+    assert (await control("release", manual)).json()["state"] == "ready"
     assert (
         await client.put(BASE + "/grants", headers=auth, json={**grant, "access": "deny"})
     ).status_code == 200
-    assert (await client.get(base + "/frame", headers=auth)).status_code == 403
+    assert (await client.get(path + "/frame", headers=auth)).status_code == 403
+    assert "test-db" not in await note()
+    assert (
+        await client.get(BASE + "/state", headers=auth, params={**scope, "discover": True})
+    ).json()["session"] is None

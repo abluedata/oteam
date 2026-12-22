@@ -579,3 +579,41 @@ def test_guidance_during_drafting_replaces_stale_result_on_same_run(personal_cha
     assert done["result_excerpt"] == "Today's tasks"
     assert [p["changes"] for p in prompts] == [[], ["Only today"]]
     assert prompts[1]["previous"] == []
+
+
+def test_source_message_id_round_trips_for_coordination_and_team_links(personal_chat):
+    client, runs, _, users = personal_chat
+    uid = users["xiaoli"]
+
+    async def draft(*args):
+        return "Anchored result"
+
+    runs.org.executor = draft
+    body = {
+        "source_id": "chief-thread",
+        "instruction": "Anchor me",
+        "command_id": "anchor-one",
+        "source_message_id": "msg-user-101",
+    }
+    resp = client.post("/api/organization/chat-coordination", json=body)
+    assert resp.status_code == 200, resp.text
+    card = resp.json()
+    assert card["source_message_id"] == "msg-user-101"
+    client.portal.call(runs.org.drain, runs.org.principal(uid), card["run_id"])
+    (listed,) = client.get(
+        URL, params={"source_kind": "chat_thread", "source_id": "chief-thread"}
+    ).json()["items"]
+    assert listed["source_message_id"] == "msg-user-101"
+
+    snap = start_goal(runs, uid, "Team anchored task")
+    link_resp = client.post(
+        URL,
+        json={
+            "group_id": snap.target_id,
+            "source_kind": "chat_thread",
+            "source_id": "team-thread",
+            "source_message_id": "msg-team-202",
+        },
+    )
+    assert link_resp.status_code == 200, link_resp.text
+    assert link_resp.json()["source_message_id"] == "msg-team-202"

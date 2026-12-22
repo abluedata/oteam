@@ -96,6 +96,7 @@ class LinkedTaskMessage(BaseModel):
     group_id: str
     source_kind: MessageSourceKind
     source_id: str
+    source_message_id: str | None = Field(default=None, exclude_if=lambda value: not value)
     agent_id: str | None
     title: str
     workspace_id: str
@@ -167,12 +168,22 @@ class MessageLinks:
         execution: TaskOptions | None = None,
         *,
         require_experts: bool = False,
+        source_message_id: str | None = None,
     ) -> LinkedTaskMessage:
         def bind(db: DatabasePool, goal: Goal) -> None:
             chief_id = private_chief_thread(db, user_id, source_id).agent_id
-            if (require_experts or goal.plan.workspace_grant) and len(goal.plan.experts) < 2:
+            minimum = 1 if goal.plan.strategy == "single" else 2
+            if (require_experts or goal.plan.workspace_grant) and len(goal.plan.experts) < minimum:
                 raise ControlError("expert_unavailable")
-            self._insert(db, user_id, goal.group_id, "chat_thread", source_id, chief_id)
+            self._insert(
+                db,
+                user_id,
+                goal.group_id,
+                "chat_thread",
+                source_id,
+                chief_id,
+                source_message_id=source_message_id,
+            )
 
         goal = PersonalChatGoal(
             execution=execution or TaskOptions(),
@@ -203,6 +214,7 @@ class MessageLinks:
         source_kind: MessageSourceKind,
         source_id: str,
         agent_id: str | None,
+        source_message_id: str | None = None,
     ) -> LinkedTaskMessage:
         with self.db.transaction() as conn:
             goal = self.runs.org.goals.read(user_id, group_id)
@@ -211,7 +223,15 @@ class MessageLinks:
                 conn.execute(
                     "SELECT id FROM organization_goals WHERE group_id=? FOR UPDATE", (group_id,)
                 )
-            self._insert(self.db, user_id, group_id, source_kind, source_id, agent_id)
+            self._insert(
+                self.db,
+                user_id,
+                group_id,
+                source_kind,
+                source_id,
+                agent_id,
+                source_message_id=source_message_id,
+            )
             return self._read_link(user_id, group_id, source_kind, source_id)
 
     @staticmethod
@@ -222,14 +242,17 @@ class MessageLinks:
         kind: MessageSourceKind,
         source_id: str,
         agent_id: str | None,
+        *,
+        source_message_id: str | None = None,
     ) -> None:
+        anchor = (source_message_id or "").strip() or None
         with db.connect() as conn:
             conn.execute(
                 """INSERT INTO organization_message_links
-                   (group_id, source_kind, source_id, agent_id, created_by, created_at)
-                   VALUES (?, ?, ?, ?, ?, ?)
+                   (group_id, source_kind, source_id, agent_id, source_message_id, created_by, created_at)
+                   VALUES (?, ?, ?, ?, ?, ?, ?)
                    ON CONFLICT (group_id, source_kind, source_id) DO NOTHING""",
-                (group_id, kind, source_id, agent_id, user_id, int(time.time())),
+                (group_id, kind, source_id, agent_id, anchor, user_id, int(time.time())),
             )
 
     def _read_link(
@@ -237,7 +260,7 @@ class MessageLinks:
     ) -> LinkedTaskMessage:
         with self.db.connect() as conn:
             row = conn.execute(
-                """SELECT id, group_id, source_kind, source_id, agent_id, created_at
+                """SELECT id, group_id, source_kind, source_id, agent_id, source_message_id, created_at
                    FROM organization_message_links
                    WHERE group_id=? AND source_kind=? AND source_id=?""",
                 (group_id, source_kind, source_id),
@@ -251,7 +274,7 @@ class MessageLinks:
     ) -> LinkedTaskMessageList:
         with self.db.connect() as conn:
             rows = conn.execute(
-                """SELECT id, group_id, source_kind, source_id, agent_id, created_at
+                """SELECT id, group_id, source_kind, source_id, agent_id, source_message_id, created_at
                    FROM organization_message_links WHERE source_kind=? AND source_id=?
                    ORDER BY created_at, id""",
                 (source_kind, source_id),
@@ -261,7 +284,8 @@ class MessageLinks:
     def list_personal(self, user_id: int) -> LinkedTaskMessageList:
         with self.db.connect() as conn:
             rows = conn.execute(
-                """SELECT l.id, l.group_id, l.source_kind, l.source_id, l.agent_id, l.created_at
+                """SELECT l.id, l.group_id, l.source_kind, l.source_id, l.agent_id,
+                          l.source_message_id, l.created_at
                    FROM organization_message_links l
                    JOIN organization_goals o ON o.group_id=l.group_id
                    JOIN organization_workspaces w ON w.workspace_id=o.workspace_id
@@ -327,6 +351,7 @@ class MessageLinks:
             group_id=goal.group_id,
             source_kind=link["source_kind"],
             source_id=link["source_id"],
+            source_message_id=link["source_message_id"] or None,
             agent_id=link["agent_id"],
             title=goal.name,
             workspace_id=goal.workspace_id,

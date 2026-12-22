@@ -2,11 +2,14 @@
 
 from __future__ import annotations
 
+from types import SimpleNamespace as NS
+
 from octop.infra.agents.plugins.plugin_tool_defaults import (
     agent_plugin_enabled,
     expand_plugin_tools_default_on,
     merge_plugins_enabled_settings,
     merge_plugins_tool_settings,
+    model_plugin_flags,
 )
 
 
@@ -58,3 +61,12 @@ def test_plugin_level_toggle_preserves_tool_config() -> None:
     assert disabled["echo-tool"]["tools"] == existing["echo-tool"]["tools"]
     enabled = merge_plugins_enabled_settings(disabled, {"echo-tool": True})
     assert enabled["echo-tool"]["tools"] == existing["echo-tool"]["tools"]
+
+
+def test_panel_never_mounts_tools_even_when_legacy_archive_is_enabled():
+    enabled = {"plugin-ego-lite": True, "demo": True}
+    installed = [NS(manifest=NS(id=pid)) for pid in enabled]
+    flags = model_plugin_flags(enabled, {}, installed)
+    assert flags == {"plugin-ego-lite": False, "demo": True}
+    assert enabled["plugin-ego-lite"] is True
+    assert not any(model_plugin_flags(enabled, {}, installed, team_host=True).values())

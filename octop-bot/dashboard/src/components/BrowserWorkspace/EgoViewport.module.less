@@ -35,9 +35,6 @@
   object-fit: contain;
   user-select: none;
 }
-.screen img[tabindex="0"] {
-  cursor: crosshair;
-}
 .layout {
   display: flex;
   flex: 1;
@@ -55,7 +52,7 @@
   }
 }
 
-.login {
+.notice {
   flex: 1;
   min-height: 260px;
   display: flex;
@@ -67,15 +64,8 @@
   gap: 16px;
   border-radius: 8px;
   background: var(--fn-bg-secondary);
-  strong {
-    font-size: 16px;
-  }
-  span,
-  small {
+  span {
     max-width: 32em;
     line-height: 1.65;
-  }
-  small {
-    color: var(--fn-text-secondary);
   }
 }

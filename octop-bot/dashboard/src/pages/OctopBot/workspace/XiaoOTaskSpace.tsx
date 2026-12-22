@@ -33,6 +33,9 @@ export function XiaoOTaskSpace({
 }) {
   const { t } = useTranslation();
   const [filter, setFilter] = useState("all");
+  const [detailFocusStepId, setDetailFocusStepId] = useState<string | null>(
+    null,
+  );
   const [detail, setDetail] = useState<string | null>(null);
   const { data, error, loading, refresh } = useRequest(
     organizationMessagesApi.personalTasks,
@@ -140,16 +143,22 @@ export function XiaoOTaskSpace({
             loading={loading}
             personalSpace
             onRefresh={refresh}
-            onOpenDetail={setDetail}
+            onOpenDetail={(groupId, stepId) => {
+              setDetailFocusStepId(stepId ?? null);
+              setDetail(groupId);
+            }}
           />
         )}
       </section>
       <PublishedTaskDetailDrawer
         groupId={detail}
+        task={tasks.find((item) => item.group_id === detail) ?? null}
+        focusStepId={detailFocusStepId}
         overview={overview}
         loading={loadingOverview}
         onClose={() => {
           setDetail(null);
+          setDetailFocusStepId(null);
           refresh();
         }}
       />

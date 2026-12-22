@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 from typing import TYPE_CHECKING
 
 from pydantic import BaseModel, ConfigDict, Field
@@ -48,6 +49,60 @@ class ExpertRef(BaseModel):
     agent_id: str
     name: str
     runner: External | None = Field(default=None, exclude_if=lambda v: v is None)
+
+
+_ASSIGNEE = re.compile(
+    r"(?:安排|指派|指定|派给|交给|委托|分配给|只用|仅用|仅限|找|让|请|由|派|^|[@＠])"
+    r"\s*(?:给我|帮我)?\s*(?P<one>[一1](?:位|名|个))?\s*[@＠]?\s*[「“【]?"
+    r"|(?:\bassign(?:\s+to)?|\bdelegate\s+to)\s+(?:(?:one|a)\s+)?@?",
+    re.I,
+)
+_NEXT_ASSIGNEE = re.compile(r"\s*(?:、|和|与|以及|及|跟|&|\band\b)\s*[@＠]?\s*", re.I)
+
+
+def requested_experts(text: str, roster: list[ExpertRef]) -> list[ExpertRef]:
+    """Bind explicit addressees in the owner's request, never names in a planner reply."""
+    selected: dict[str, ExpertRef] = {}
+    one_requested = False
+    for match in _ASSIGNEE.finditer(text):
+        if re.search(r"(?:不|不要|不再|不用|别|无需|不必)\s*$", text[: match.start()]):
+            continue
+        tail = text[match.end() :]
+        if match["one"] and tail.startswith("专家"):
+            one_requested = True
+            # Allow both "安排一位专家" and "指定一位专家：工程专家".
+            tail = re.sub(r"^专家\s*[：:]\s*[@＠「“【]?", "", tail)
+        while tail:
+            matches = [ref for ref in roster if ref.name and tail.startswith(ref.name)]
+            if not matches:
+                if re.match(r"[^，,。；;、\s]{1,20}专家", tail) and (
+                    match["one"]
+                    or re.search(r"[@＠]|指定", match[0])
+                    or selected
+                    or (
+                        match[0] in {"安排", "指派", "交给", "让", "由"}
+                        and not re.match(r"[几多二两三四五2-5][位名个]", tail)
+                    )
+                ):
+                    raise ControlError("expert_unavailable")
+                break
+            longest = max(len(ref.name) for ref in matches)
+            choices = [ref for ref in matches if len(ref.name) == longest]
+            if len(choices) != 1:
+                raise ControlError("expert_unavailable")
+            ref = choices[0]
+            selected[ref.agent_id] = ref
+            tail = tail[longest:].lstrip("」”】")
+            separator = _NEXT_ASSIGNEE.match(tail)
+            if not separator:
+                break
+            tail = tail[separator.end() :]
+    if one_requested and not selected:
+        if not roster:
+            raise ControlError("expert_unavailable")
+        # No name was specified. Keep the owner's roster order and prefer native experts.
+        return [next((ref for ref in roster if not ref.runner), roster[0])]
+    return list(selected.values())
 
 
 def chief_runner(db: DatabasePool) -> External | None:

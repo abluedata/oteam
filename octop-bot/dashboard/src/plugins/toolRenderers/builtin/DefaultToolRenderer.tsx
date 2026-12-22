@@ -23,6 +23,21 @@ import { MessageFileCard } from "../../../pages/Chat/components/MessageFileCard"
 import { parseKnowledgeCitations } from "../../../utils/parseKnowledgeCitations";
 import styles from "../../../pages/Chat/index.module.less";
 import type { ToolRenderProps } from "../types";
+import localStyles from "./DefaultToolRenderer.module.less";
+
+function hasDisplayableArgs(formattedArgs: string): boolean {
+  const trimmed = formattedArgs.trim();
+  if (!trimmed) return false;
+  try {
+    const parsed: unknown = JSON.parse(trimmed);
+    if (parsed === null || parsed === "") return false;
+    if (Array.isArray(parsed)) return parsed.length > 0;
+    if (typeof parsed === "object") return Object.keys(parsed).length > 0;
+    return true;
+  } catch {
+    return trimmed !== "{}";
+  }
+}
 
 function ImageGallery({
   images,
@@ -94,26 +109,25 @@ export function DefaultToolRenderer({
     [toolData.arguments],
   );
 
-  let formattedOutput = structuredOutput.textOutput;
-  if (!formattedOutput && textFallback) {
-    formattedOutput = textFallback;
-  }
-  if (!formattedOutput && typeof data === "string") {
-    formattedOutput = data;
-  }
-  if (!formattedOutput && toolData.output) {
-    formattedOutput = parseKnowledgeCitations(toolData.output).text;
+  const hasMediaPreview =
+    structuredOutput.images.length > 0 || structuredOutput.videos.length > 0;
+  const hasAnyMedia = hasMediaPreview || structuredOutput.files.length > 0;
+  // A media-only envelope is not a text result.
+  const rawText =
+    structuredOutput.textOutput ||
+    textFallback ||
+    (typeof data === "string" && data !== toolData.output ? data : "") ||
+    (!hasAnyMedia && toolData.output) ||
+    "";
+  let formattedOutput = parseKnowledgeCitations(rawText).text;
+  if (/^\s*[[{]/.test(formattedOutput)) {
     try {
       formattedOutput = JSON.stringify(JSON.parse(formattedOutput), null, 2);
     } catch {
-      // keep as-is
+      // Partial JSON and plain text remain readable as-is.
     }
-  } else if (formattedOutput) {
-    formattedOutput = parseKnowledgeCitations(formattedOutput).text;
   }
 
-  const hasMediaPreview =
-    structuredOutput.images.length > 0 || structuredOutput.videos.length > 0;
   const hasResult = toolData.output !== undefined;
   const stopped = status === "cancelled";
   const completed =
@@ -123,11 +137,10 @@ export function DefaultToolRenderer({
     (!isStreaming && hasMediaPreview);
   const running =
     !stopped && !completed && (status === "running" || isStreaming);
-  const mediaOnly =
-    completed &&
-    hasMediaPreview &&
-    !structuredOutput.textOutput &&
-    structuredOutput.files.length === 0;
+  const showArgsSection = hasDisplayableArgs(formattedArgs);
+  const hasTextResult = formattedOutput.trim().length > 0;
+  const showMediaFallback = !hasTextResult && hasAnyMedia && hideMediaPreview;
+  const showResultSection = hasTextResult || showMediaFallback;
   const acpPermission = useMemo(
     () =>
       toolName === "acp_runner"
@@ -135,6 +148,11 @@ export function DefaultToolRenderer({
         : null,
     [toolData.arguments, toolName, toolData.output],
   );
+  const showAcpPermission = Boolean(
+    acpPermission && onAcpPermissionSelect && !isStreaming,
+  );
+  const hasDetails = showArgsSection || showResultSection || showAcpPermission;
+  const isExpanded = hasDetails && expanded;
   const statusLabel =
     status === "error"
       ? t("chat.toolFailed", "Failed")
@@ -151,50 +169,71 @@ export function DefaultToolRenderer({
     deferredLabel && deferredTarget ? deferredTarget : toolName,
   );
 
+  const summaryContent = (
+    <>
+      <span
+        className={styles.inlineToolIcon}
+        aria-label={t("chatUsage.tool", "Tool")}
+      >
+        <ToolIcon size={14} strokeWidth={2.2} aria-hidden />
+      </span>
+      <code className={styles.inlineToolName}>
+        {deferredLabel ??
+          resolveToolLabel(toolName, displayNameProp, displayName)}
+      </code>
+      {running ? (
+        <span className={styles.inlineToolLiveDots} aria-hidden>
+          <span className={styles.thinkingDot} />
+          <span className={styles.thinkingDot} />
+          <span className={styles.thinkingDot} />
+        </span>
+      ) : null}
+      <span
+        className={styles.inlineToolStatus}
+        data-status={status}
+        aria-live="polite"
+      >
+        {statusLabel}
+      </span>
+    </>
+  );
+
   return (
     <div className={styles.inlineToolBlock}>
-      <button
-        type="button"
-        className={cx(
-          styles.inlineToolSummary,
-          running && styles.inlineToolSummaryRunning,
-        )}
-        onClick={() => setExpanded((v) => !v)}
-        aria-expanded={expanded}
-        aria-busy={running || undefined}
-      >
-        <span
-          className={styles.inlineToolIcon}
-          aria-label={t("chatUsage.tool", "Tool")}
-        >
-          <ToolIcon size={14} strokeWidth={2.2} aria-hidden />
-        </span>
-        <code className={styles.inlineToolName}>
-          {deferredLabel ??
-            resolveToolLabel(toolName, displayNameProp, displayName)}
-        </code>
-        {running ? (
-          <span className={styles.inlineToolLiveDots} aria-hidden>
-            <span className={styles.thinkingDot} />
-            <span className={styles.thinkingDot} />
-            <span className={styles.thinkingDot} />
-          </span>
-        ) : null}
-        <span
-          className={styles.inlineToolStatus}
-          data-status={status}
-          aria-live="polite"
-        >
-          {statusLabel}
-        </span>
-        <ChevronRight
-          size={14}
+      {hasDetails ? (
+        <button
+          type="button"
           className={cx(
-            styles.inlineToolChevron,
-            expanded && styles.inlineToolChevronOpen,
+            styles.inlineToolSummary,
+            running && styles.inlineToolSummaryRunning,
           )}
-        />
-      </button>
+          onClick={() => setExpanded((v) => !v)}
+          aria-expanded={isExpanded}
+          aria-busy={running || undefined}
+        >
+          {summaryContent}
+          <ChevronRight
+            size={14}
+            className={cx(
+              styles.inlineToolChevron,
+              isExpanded && styles.inlineToolChevronOpen,
+            )}
+          />
+        </button>
+      ) : (
+        <div
+          className={cx(
+            styles.inlineToolSummary,
+            running && styles.inlineToolSummaryRunning,
+            localStyles.staticSummary,
+            running && localStyles.staticSummaryRunning,
+          )}
+          data-static="true"
+          aria-busy={running || undefined}
+        >
+          {summaryContent}
+        </div>
+      )}
 
       {!hideMediaPreview && structuredOutput.images.length > 0 && (
         <div className={styles.inlineToolMediaPreview}>
@@ -230,9 +269,9 @@ export function DefaultToolRenderer({
         </div>
       )}
 
-      {expanded && (
+      {isExpanded && (
         <div className={styles.inlineToolDetails}>
-          {toolData.arguments !== undefined && (
+          {showArgsSection && (
             <div className={styles.inlineToolSection}>
               <div className={styles.inlineToolSectionLabel}>
                 {t("chatUsage.arguments", "Arguments")}
@@ -240,12 +279,12 @@ export function DefaultToolRenderer({
               <pre className={styles.inlineToolCode}>{formattedArgs}</pre>
             </div>
           )}
-          {(hasResult || (!isStreaming && hasMediaPreview)) && !mediaOnly && (
+          {showResultSection && (
             <div className={styles.inlineToolSection}>
               <div className={styles.inlineToolSectionLabel}>
                 {t("chatUsage.result", "Result")}
               </div>
-              {formattedOutput ? (
+              {hasTextResult ? (
                 <pre className={styles.inlineToolCode}>{formattedOutput}</pre>
               ) : (
                 <pre className={styles.inlineToolCode}>
@@ -254,7 +293,7 @@ export function DefaultToolRenderer({
               )}
             </div>
           )}
-          {acpPermission && onAcpPermissionSelect && !isStreaming && (
+          {showAcpPermission && acpPermission && onAcpPermissionSelect && (
             <div className={styles.inlineToolSection}>
               <div className={styles.inlineToolSectionLabel}>
                 {t("acp.chatPermissionTitle", "外部 Agent 需要权限确认")}

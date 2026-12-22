@@ -6,7 +6,7 @@ import asyncio
 from collections.abc import AsyncIterator
 from pathlib import Path
 from typing import Any
-from unittest.mock import MagicMock
+from unittest.mock import AsyncMock, MagicMock
 
 import httpx
 import pytest
@@ -60,6 +60,7 @@ async def test_ws_preserves_bot_workspace_scope(env: Any, bot_turn: bool) -> Non
     assert frames[-1]["type"] == "done"
     assert fake.last_request is not None
     assert fake.last_request.get("configurable", {}).get("octop_bot_browser", False) is bot_turn
+    assert any(type(cb).__name__ == "CompactionProgress" for cb in fake.last_request["callbacks"])
 
 
 async def test_bot_browser_does_not_follow_a_private_thread_into_shared_chat(env: Any) -> None:
@@ -502,6 +503,30 @@ async def test_text_assist_chat_prompt_rejects_empty_text(env: Any) -> None:
     assert r.status_code == 400
 
 
+async def test_completion_uses_visible_context_and_checks_agent_access(
+    env: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    c, srv, fake, alice, bob, aid = env
+    complete = AsyncMock(return_value="请检查订单状态")
+    models = srv.app_runtime.agent_registry.host_models
+    monkeypatch.setattr(models, "get", lambda _ref: MagicMock(ainvoke_text=complete))
+    body = {
+        "kind": "chat.completion",
+        "agent_id": aid,
+        "text": "请检查",
+        "context": {"recent": "assistant: 订单已更新"},
+    }
+    denied = await c.post("/api/text/assist", headers=bob, json=body)
+    assert denied.status_code == 403
+    complete.assert_not_awaited()
+
+    result = await c.post("/api/text/assist", headers=alice, json=body)
+    assert result.json() == {"text": "订单状态"}
+    complete.assert_awaited_once()
+    assert "订单已更新" in complete.await_args.args[0]
+    assert fake.last_request is None
+
+
 async def test_text_assist_form_requires_name(env: Any) -> None:
     c, _srv, _fake, alice_auth, _bob_auth, _aid = env
     r = await c.post(
@@ -694,3 +719,31 @@ async def test_fork_thread_from_assistant_message(env: Any) -> None:
         json={"message_id": "a1", "assistant_turns_from_end": 2},
     )
     assert denied.status_code in {403, 404}
+
+
+async def test_ws_compact_reports_usage_on_the_original_thread(env: Any, monkeypatch: Any) -> None:
+    from unittest.mock import AsyncMock
+
+    from octop_harness.compaction import CompactResult
+
+    client, server, fake, alice, _bob, agent_id = env
+    agent = server.app_runtime.agent_registry.get_agent(agent_id)
+    agent.stream = fake.stream
+    compact = AsyncMock(
+        return_value=CompactResult(ok=True, summarized_count=12, removed_tokens=900)
+    )
+    monkeypatch.setattr(agent, "acompact_conversation", compact, raising=False)
+    created = await client.post(f"/api/agents/{agent_id}/threads", headers=alice)
+    tid = created.json()["thread_id"]
+    async with _chat_ws(client, agent_id, alice) as ws:
+        await ws.send_json({"type": "user_turn", "text": "/compact", "thread_id": tid})
+        frames = await ws.drain_turn()
+    assert frames[-1]["type"] == "done"
+    assert any(
+        f.get("action") == "context_compacted"
+        and f.get("removed_tokens") == 900
+        and f.get("thread_id") == tid
+        for f in frames
+    ), frames
+    assert compact.await_args.args == (tid,)
+    assert fake.last_request is None

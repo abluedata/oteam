@@ -31,9 +31,11 @@ from octop.infra.agents.acp import (
     install_acp_file_edits,
     install_acp_permission_queue,
     install_acp_runtime_options,
+    install_acp_tool_payloads,
     install_acp_tool_titles,
 )
 from octop.infra.agents.acp.chief_mcp import bind_chief_turn, discard_paused_turn
+from octop.infra.agents.assignment_turn import native_assignment_config, prepare_assignment_request
 from octop.infra.agents.memory.backend import memory_backend_from_agent_config
 from octop.infra.agents.memory.slim import MemorySlimCoordinator
 from octop.infra.agents.providers import HostModelFactory, ProviderStore, sync_providers_to_harness
@@ -123,6 +125,7 @@ logger = logging.getLogger(__name__)
 install_acp_permission_queue()
 install_acp_runtime_options()
 install_acp_tool_titles()
+install_acp_tool_payloads()
 install_acp_file_edits()
 
 
@@ -2159,6 +2162,15 @@ class AgentManager:
         finally:
             self._end_invocation(agent_id)
 
+    @asynccontextmanager
+    async def compact_scope(self, agent_id: str, thread_id: str) -> AsyncIterator[None]:
+        async with (
+            self._thread_execution_lock(agent_id, thread_id),
+            self._track_invocation(agent_id),
+        ):
+            with self._turn_model_access_for_thread(thread_id):
+                yield
+
     async def append_background_message(
         self,
         agent_id: str,
@@ -2203,22 +2215,28 @@ class AgentManager:
             self._apply_pending_bootstrap_graph_refresh(agent_id)
             req = self._prepare_stream_request(agent_id, request)
             room = await asyncio.to_thread(self._bot_room_for_thread, agent_id, thread_id, req)
-            await attach_managed_turn(self, agent_id, req)
             from octop.infra.agents.teams.file_target import bind_turn_file_target
+
+            assignment = prepare_assignment_request(
+                req, agent_id, thread_id, in_room=room is not None
+            )
+            if not assignment:
+                await attach_managed_turn(self, agent_id, req)
 
             with (
                 bind_chief_turn(agent_id, thread_id, req) as observe,
                 hitl_thread_scope(thread_id_from_request(req)),
                 turn_model_scope(self._stream_model_label(agent_id, req, thread_id)),
                 self._turn_model_access_from_request(req),
-                self._turn_acp_options_scope(agent_id),
+                nullcontext() if assignment else self._turn_acp_options_scope(agent_id),
                 bind_turn_file_target(req),
             ):
-                chunk_stream = (
-                    self._run_in_bot_room(agent_id, room, req)
-                    if room
-                    else self._harness_manager.stream(agent_id, cast(Any, req))
-                )
+                if assignment and getattr(self.get_agent(agent_id).config, "managed_runner", None):
+                    chunk_stream = self._stream_native_assignment(agent_id, req)
+                elif room:
+                    chunk_stream = self._run_in_bot_room(agent_id, room, req)
+                else:
+                    chunk_stream = self._harness_manager.stream(agent_id, cast(Any, req))
                 try:
                     async for chunk in chunk_stream:
                         observe(chunk)
@@ -2226,6 +2244,41 @@ class AgentManager:
                 finally:
                     await close_event_stream(chunk_stream)
             self._apply_pending_bootstrap_graph_refresh(agent_id)
+
+    async def _stream_native_assignment(
+        self, agent_id: str, request: dict[str, Any]
+    ) -> AsyncIterator[Any]:
+        """Keep global ACP sessions untouched. Only this bound copy uses a native agent."""
+        row = self.get_row(agent_id)
+        if (
+            not row
+            or not row.enabled
+            or row.kind != "expert"
+            or str(row.user_id) != str(request.get("user"))
+            or self._agent_config_dict(row).get("managed_runner")
+        ):
+            raise OctopError.localized(ErrorCode.FORBIDDEN)
+        assert self._harness_manager is not None
+        config = await asyncio.to_thread(self._build_harness_config, row, assignment=True)
+        agent = await asyncio.to_thread(
+            HarnessAgent,
+            native_assignment_config(config, row),
+            agent_id=agent_id,
+            model_factory=self._harness_manager.shared_factory,
+        )
+        # The existing per-thread registry also routes cancellation and shutdown.
+        key = (agent_id, str(request["thread_id"]))
+        self._room_agents[key] = agent
+        try:
+            stream = agent.stream(cast(Any, request))
+            try:
+                async for chunk in stream:
+                    yield chunk
+            finally:
+                await close_event_stream(stream)
+        finally:
+            if self._room_agents.pop(key, None) is agent:
+                await agent.aclose()
 
     def _turn_model_access_from_request(self, request: dict[str, Any]) -> Any:
         raw = request.get("user")
@@ -4233,6 +4286,9 @@ class AgentManager:
             sorted(tool_set)[:8],
         )
         if not team_host and getattr(row, "kind", None) != "managed":
+            from octop.infra.control.browser.skill import sync_browser_skill
+
+            await sync_browser_skill(self._repos, row, agent, self.get_config(row.agent_id))
             ws = agent.workspace
             try:
                 from octop.infra.agents.builtin_skills import (  # noqa: PLC0415
@@ -4830,7 +4886,7 @@ class AgentManager:
         return built
 
     def _build_harness_config(
-        self, row: AgentRow, *, room_workspace: Path | None = None
+        self, row: AgentRow, *, room_workspace: Path | None = None, assignment: bool = False
     ) -> HarnessAgentConfig:
         """Convert an AgentRow into a HarnessAgentConfig."""
         from octop_harness.middleware.bootstrap import bootstrap_marker_exists  # noqa: PLC0415
@@ -4900,7 +4956,7 @@ class AgentManager:
                 cfg = persisted
 
         backend = self._backend_spec_for_row(row, cfg=cfg, workspace_dir=workspace_dir)
-        effective_runner = self.effective_managed_runner(row, cfg)
+        effective_runner = None if assignment else self.effective_managed_runner(row, cfg)
         if getattr(row, "kind", None) == "managed" or effective_runner:
             # The ACP runner is the agent (either an explicit managed expert or
             # a standard expert running under global external-agent takeover).
@@ -4963,6 +5019,7 @@ class AgentManager:
         from octop.infra.agents.plugins.plugin_tool_defaults import (  # noqa: PLC0415
             agent_plugin_enabled,
             expand_plugin_tools_default_on,
+            model_plugin_flags,
         )
 
         global_plugins = (
@@ -4971,12 +5028,11 @@ class AgentManager:
         registered = [(reg.plugin_id, reg.name) for reg in PluginRegistry().all_tools()]
         agent_plugins = cfg.get("plugins")
         agent_plugins_map = agent_plugins if isinstance(agent_plugins, dict) else {}
-        effective_plugins = dict(global_plugins)
+        effective_plugins = model_plugin_flags(
+            global_plugins, agent_plugins_map, PluginRegistry().list_plugins(), team_host=team_host
+        )
         plugin_tools: list[Any] = []
         if not team_host:
-            for plugin in PluginRegistry().list_plugins():
-                if not agent_plugin_enabled(agent_plugins_map, plugin.manifest.id):
-                    effective_plugins[plugin.manifest.id] = False
             mount_plugins = expand_plugin_tools_default_on(
                 agent_plugins_map,
                 registered_tools=registered,
@@ -4986,12 +5042,6 @@ class AgentManager:
                 agent_plugins=mount_plugins,
                 global_plugins=effective_plugins,
             )
-        else:
-            for plugin in PluginRegistry().list_plugins():
-                effective_plugins[plugin.manifest.id] = False
-        from octop.infra.control.browser.observation import scoped_tools
-
-        plugin_tools = scoped_tools(plugin_tools, self, row.agent_id, native=True)
         # Only model-facing names change. Original plugin keys still resolve configuration.
         from octop.infra.agents.plugins.plugin_tool_names import (  # noqa: PLC0415
             extract_original_plugin_label,

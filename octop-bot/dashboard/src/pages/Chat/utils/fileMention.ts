@@ -25,6 +25,7 @@ export type WorkspaceMentionEntry = {
 export type WorkspaceMentionFile = {
   path: string;
   label: string;
+  isDir?: boolean;
 };
 
 export type WorkspaceMentionHint =
@@ -72,7 +73,10 @@ export function replaceFileMentionQuery(
   query: string,
   path: string,
 ): { text: string; cursor: number } {
-  const rel = normalizeWorkspaceRelPath(path);
+  const trimmed = path.replace(/\\/g, "/").replace(/\/+$/, "");
+  const rel = trimmed.startsWith("/")
+    ? trimmed
+    : normalizeWorkspaceRelPath(path);
   const token = rel ? `@${rel}` : "";
   const before = text.slice(0, atIndex);
   const after = text.slice(atIndex + 1 + query.length);
@@ -117,8 +121,13 @@ export function rankWorkspaceMentionFiles(
   const hits: WorkspaceMentionFile[] = [];
   const seen = new Set<string>();
   for (const entry of entries) {
-    if (entry.is_dir) continue;
-    const path = normalizeWorkspaceRelPath(String(entry.path || ""));
+    const raw = String(entry.path || "")
+      .replace(/\\/g, "/")
+      .replace(/\/+$/, "");
+    const path =
+      entry.is_dir && raw.startsWith("/")
+        ? raw
+        : normalizeWorkspaceRelPath(raw);
     if (!path || isSkippedWorkspacePath(path) || seen.has(path)) continue;
     const label = workspaceFileShortName(path);
     if (!label) continue;
@@ -126,7 +135,7 @@ export function rankWorkspaceMentionFiles(
     const labelLower = label.toLowerCase();
     if (q && !pathLower.includes(q) && !labelLower.includes(q)) continue;
     seen.add(path);
-    hits.push({ path, label });
+    hits.push({ path, label, ...(entry.is_dir ? { isDir: true } : {}) });
   }
   hits.sort((a, b) => {
     const score = (item: WorkspaceMentionFile) => {
@@ -185,14 +194,22 @@ export async function loadWorkspaceMentionIndex(
 ): Promise<WorkspaceMentionIndex> {
   const cached = cachedWorkspaceMentionIndex(agentId);
   if (cached) return cached;
-  const body = await request<{ paths?: string[]; truncated?: boolean }>(
+  const body = await request<{
+    paths?: string[];
+    directories?: string[];
+    truncated?: boolean;
+  }>(
     `/agents/${encodeURIComponent(agentId)}/workspace/mention-index`,
     signal ? { signal } : {},
   );
+  const fileEntries = (body?.paths ?? [])
+    .map((path) => ({ path: String(path || "") }))
+    .filter((entry) => entry.path);
+  const dirEntries = (body?.directories ?? [])
+    .map((path) => ({ path: String(path || ""), is_dir: true }))
+    .filter((entry) => entry.path);
   const index: WorkspaceMentionIndex = {
-    paths: (body?.paths ?? [])
-      .map((path) => ({ path: String(path || "") }))
-      .filter((entry) => entry.path),
+    paths: [...dirEntries, ...fileEntries],
     truncated: Boolean(body?.truncated),
   };
   mentionIndexCache.set(agentId, { ...index, at: Date.now() });

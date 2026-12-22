@@ -1,4 +1,4 @@
-import { render, screen } from "@testing-library/react";
+import { fireEvent, render, screen } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 import styles from "../../../pages/Chat/index.module.less";
 import { builtinPluginHost } from "../host";
@@ -17,6 +17,8 @@ const base = {
   status: "running" as const,
   isStreaming: true,
   host: builtinPluginHost,
+  args: undefined,
+  data: undefined,
 };
 
 describe("DefaultToolRenderer streaming chrome", () => {
@@ -124,5 +126,141 @@ describe("DefaultToolRenderer streaming chrome", () => {
     expect(
       name.parentElement?.querySelector(`.${styles.inlineToolLiveDots}`),
     ).toBeNull();
+  });
+});
+
+describe("DefaultToolRenderer details", () => {
+  it.each(
+    [undefined, "", {}, "{}", "{ \n }", [], "[]", "null", '""'].map((args) => ({
+      args,
+    })),
+  )("keeps completed calls with empty arguments $args static", ({ args }) => {
+    render(<DefaultToolRenderer {...base} args={args} output="" />);
+    const row = screen.getByText("Done").parentElement;
+    expect(row).toHaveAttribute("data-static", "true");
+    expect(row).not.toHaveAttribute("aria-expanded");
+    expect(row?.querySelector(`.${styles.inlineToolChevron}`)).toBeNull();
+    expect(screen.queryByRole("button")).toBeNull();
+    expect(screen.queryByText("Running")).toBeNull();
+    expect(screen.queryByText("[Media output]")).toBeNull();
+    expect(screen.queryByText("{}")).toBeNull();
+  });
+
+  it("expands a formatted JSON result without empty arguments", () => {
+    const result = { assignments: [{ title: "A" }] };
+    render(
+      <DefaultToolRenderer
+        {...base}
+        args={{}}
+        output={JSON.stringify(result)}
+      />,
+    );
+    const button = screen.getByRole("button");
+    expect(button).toHaveAttribute("aria-expanded", "false");
+    fireEvent.click(button);
+    expect(button).toHaveAttribute("aria-expanded", "true");
+    expect(screen.getByText("Result").nextElementSibling?.textContent).toBe(
+      JSON.stringify(result, null, 2),
+    );
+    expect(screen.queryByText("Arguments")).toBeNull();
+    expect(screen.queryByText("{}")).toBeNull();
+  });
+
+  it.each(["", "  \n "])(
+    "shows only arguments for blank output %j",
+    (output) => {
+      render(
+        <DefaultToolRenderer
+          {...base}
+          args={{ query: "auth" }}
+          output={output}
+        />,
+      );
+      fireEvent.click(screen.getByRole("button"));
+      expect(
+        screen.getByText("Arguments").nextElementSibling,
+      ).toHaveTextContent('"query": "auth"');
+      expect(screen.queryByText("Result")).toBeNull();
+      expect(screen.queryByText("[Media output]")).toBeNull();
+    },
+  );
+
+  it("uses a media label only when the inline preview is hidden", () => {
+    const props = {
+      ...base,
+      args: {},
+      output: JSON.stringify([
+        { type: "image", source: { type: "base64", data: "YQ==" } },
+      ]),
+    };
+    const { rerender } = render(
+      <DefaultToolRenderer {...props} hideMediaPreview={false} />,
+    );
+    expect(screen.getByRole("img", { name: "image" })).toHaveAttribute(
+      "src",
+      "data:image/png;base64,YQ==",
+    );
+    expect(screen.getByText("Done").parentElement).toHaveAttribute(
+      "data-static",
+      "true",
+    );
+    expect(screen.queryByRole("button")).toBeNull();
+    expect(screen.queryByText("[Media output]")).toBeNull();
+
+    rerender(<DefaultToolRenderer {...props} hideMediaPreview />);
+    expect(screen.queryByRole("img", { name: "image" })).toBeNull();
+    fireEvent.click(screen.getByRole("button"));
+    expect(screen.getByText("[Media output]")).toBeVisible();
+    expect(screen.queryByText("Arguments")).toBeNull();
+  });
+
+  it("labels hidden files only when there is no accompanying text", () => {
+    const props = { ...base, agentId: "agent", hideMediaPreview: true };
+    const file = { type: "file", path: "notes.txt" };
+    const { rerender } = render(
+      <DefaultToolRenderer {...props} output={JSON.stringify([file])} />,
+    );
+    fireEvent.click(screen.getByRole("button"));
+    expect(screen.getByText("[Media output]")).toBeVisible();
+    const output = JSON.stringify([file, { type: "text", text: "Saved" }]);
+    rerender(<DefaultToolRenderer {...props} output={output} />);
+    expect(screen.getByText("Saved")).toBeVisible();
+    expect(screen.queryByText("[Media output]")).toBeNull();
+  });
+
+  it.each([["a"], "ls -la", '{"query":', false, 0].map((args) => ({ args })))(
+    "enables running details only while arguments $args are available",
+    ({ args }) => {
+      const empty = <DefaultToolRenderer {...base} args={{}} />;
+      const { rerender } = render(empty);
+      const row = screen.getByText("Running").parentElement;
+      expect(row).toHaveAttribute("data-static", "true");
+      expect(row).toHaveAttribute("aria-busy", "true");
+      expect(row?.querySelectorAll(`.${styles.thinkingDot}`)).toHaveLength(3);
+      expect(screen.queryByRole("button")).toBeNull();
+      rerender(<DefaultToolRenderer {...base} args={args} />);
+      fireEvent.click(screen.getByRole("button"));
+      expect(screen.getByText("Arguments")).toBeVisible();
+      rerender(empty);
+      expect(screen.queryByText("Arguments")).toBeNull();
+    },
+  );
+
+  it("keeps ACP permission controls available after streaming", () => {
+    const onAcpPermissionSelect = vi.fn();
+    const props = {
+      ...base,
+      toolName: "acp_runner",
+      output: "[permission_required] Read?\n- Allow once (id=yes)",
+      onAcpPermissionSelect,
+    };
+    const { rerender } = render(<DefaultToolRenderer {...props} />);
+    fireEvent.click(screen.getByRole("button"));
+    expect(screen.queryByRole("button", { name: "Allow once" })).toBeNull();
+    rerender(<DefaultToolRenderer {...props} isStreaming={false} />);
+    fireEvent.click(screen.getByRole("button", { name: "Allow once" }));
+    expect(onAcpPermissionSelect).toHaveBeenCalledWith(
+      expect.stringContaining('message="yes"'),
+    );
   });
 });

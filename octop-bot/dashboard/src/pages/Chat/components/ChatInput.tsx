@@ -20,7 +20,8 @@ import {
 import { useKeepInVisualViewport } from "../../../hooks/useKeepInVisualViewport";
 import { useSlashCommands } from "../../../hooks/useSlashCommands";
 import SlashCommandMenu from "./SlashCommandMenu";
-import { textAssistApi } from "../../../api/modules/textAssist";
+import { usePromptCompletion } from "../../../components/PromptCompletion";
+import { usePromptPolish } from "../../../components/PromptPolish";
 import type { ChatAttachment } from "../hooks/useChat";
 import type { ChatAgentOption } from "./ExpertAgentAvatar";
 import type { AgentSubagentSummary } from "../../../api/modules/subagents";
@@ -33,7 +34,7 @@ import { useVoiceInput } from "../../../hooks/useVoiceInput";
 import { useChatAttachments } from "../hooks/useChatAttachments";
 import { onSteerRestore } from "../hooks/chatStore";
 import { useSlashMentionInput } from "../hooks/useSlashMentionInput";
-import { stripThinkingTags } from "../utils/chatAttachments";
+import { ContextNotice } from "./ContextNotice";
 import { isSlashCommandText } from "../utils/slashText";
 import {
   ensureExpertMentions,
@@ -60,6 +61,7 @@ const ChatInput = forwardRef<ChatInputHandle, ChatInputProps>(
   function ChatInput(
     {
       botName,
+      messages,
       isCoordinationChat,
       workspaceModel,
       onSend,
@@ -118,6 +120,7 @@ const ChatInput = forwardRef<ChatInputHandle, ChatInputProps>(
       threadId,
       defaultModel,
       contextUsedTokens = null,
+      contextControl,
       contextMaxTokens = 128_000,
       leading = null,
       decisionSaved = 0,
@@ -154,7 +157,6 @@ const ChatInput = forwardRef<ChatInputHandle, ChatInputProps>(
     const [text, setText] = useState(
       () => initialText || readInputDraft(agentId, threadId),
     );
-    const [polishing, setPolishing] = useState(false);
     // Track whether the user has manually edited the text after a prefill.
     // Once they start editing, we must not overwrite their input with a new
     // initialText value (e.g. from a parent re-render or a stale effect).
@@ -774,59 +776,46 @@ const ChatInput = forwardRef<ChatInputHandle, ChatInputProps>(
       adjustHeight();
     }, [text, adjustHeight]);
 
-    const handlePolish = useCallback(async () => {
-      const draft = text.trim();
-      if (
-        !draft ||
+    const { polish: handlePolish, polishing } = usePromptPolish({
+      scope: composerKey,
+      draft: text,
+      agentId,
+      model: managed ? null : resolveTurnModelRef(selectedModel, defaultModel),
+      disabled: Boolean(!agentId || isStreaming || holdSend || disabled),
+      apply: (next) => {
+        userHasEditedRef.current = true;
+        setText(next);
+        textareaRef.current?.focus();
+      },
+    });
+    const completion = usePromptCompletion({
+      scope: JSON.stringify([composerKey, selectedModel, defaultModel]),
+      draft: text,
+      messages,
+      agentId,
+      disabled: Boolean(
         !agentId ||
-        polishing ||
+          disabled ||
+          isStreaming ||
+          holdSend ||
+          submittingKey === composerKey ||
+          polishing ||
+          recording ||
+          transcribing ||
+          slashMenuOpen ||
+          mentionMenuOpen,
+      ),
+      apply: setComposerText,
+    });
+    const compactDisabled = Boolean(
+      contextControl?.blocked ||
         isStreaming ||
         holdSend ||
-        disabled
-      )
-        return;
-      setPolishing(true);
-      try {
-        const modelOverride = resolveTurnModelRef(selectedModel, defaultModel);
-        const result = await textAssistApi.assist({
-          kind: "chat.prompt",
-          text: draft,
-          agent_id: agentId,
-          // Omit model for automatic routing; pass only an explicit picker choice.
-          ...(modelOverride ? { default_model: modelOverride } : {}),
-        });
-        const polished = stripThinkingTags(result.text?.trim() ?? "");
-        if (!polished) {
-          antMessage.error(t("chat.polish.emptyResult"));
-          return;
-        }
-        userHasEditedRef.current = true;
-        setText(polished);
-        setTimeout(() => {
-          const el = textareaRef.current;
-          if (el) {
-            el.focus();
-            el.setSelectionRange(el.value.length, el.value.length);
-          }
-        }, 50);
-      } catch (err: unknown) {
-        antMessage.error(
-          err instanceof Error ? err.message : t("chat.polish.failed"),
-        );
-      } finally {
-        setPolishing(false);
-      }
-    }, [
-      text,
-      agentId,
-      polishing,
-      isStreaming,
-      holdSend,
-      disabled,
-      selectedModel,
-      defaultModel,
-      t,
-    ]);
+        disabled ||
+        polishing ||
+        uploading ||
+        submittingKey === composerKey,
+    );
 
     const canSend = Boolean(
       (text.trim() || attachments.length > 0) &&
@@ -847,6 +836,15 @@ const ChatInput = forwardRef<ChatInputHandle, ChatInputProps>(
         onDragOver={handleDragOver}
         onDrop={handleDrop}
       >
+        {contextControl && (
+          <ContextNotice
+            progress={contextControl.progress}
+            error={contextControl.error}
+            max={contextMaxTokens}
+            onCompact={contextControl.compact}
+            disabled={compactDisabled}
+          />
+        )}
         {leading ? (
           <div className={styles.composerLeading}>{leading}</div>
         ) : null}
@@ -885,6 +883,7 @@ const ChatInput = forwardRef<ChatInputHandle, ChatInputProps>(
 
           <div className={styles.inputRow} style={{ position: "relative" }}>
             <textarea
+              {...completion.inputProps}
               ref={textareaRef}
               className={styles.textarea}
               value={text}
@@ -950,6 +949,7 @@ const ChatInput = forwardRef<ChatInputHandle, ChatInputProps>(
             )}
           </div>
 
+          {completion.preview}
           {mentionMenuOpen && (
             <MentionPickerMenu
               items={mentionItems}
@@ -1018,6 +1018,8 @@ const ChatInput = forwardRef<ChatInputHandle, ChatInputProps>(
             agentId={agentId}
             threadId={threadId}
             contextUsedTokens={contextUsedTokens}
+            onCompact={contextControl?.compact}
+            compactDisabled={compactDisabled}
             contextMaxTokens={contextMaxTokens}
             decisionSaved={decisionSaved}
             availableModels={availableModels}

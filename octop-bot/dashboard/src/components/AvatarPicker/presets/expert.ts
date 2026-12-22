@@ -1,48 +1,63 @@
+import { publicUrl } from "../../../utils/publicUrl";
 import type { AvatarPreset } from "../types";
 
-/** Bundled expert cartoon stems under ``public/experts/avatars/``. */
+/** Bundled expert portraits under ``public/experts/avatars/``, in picker order. */
 const EXPERT_PORTRAIT_IDS = [
   "general-assistant",
+  "expert-git",
+  "expert-flowchart",
+  "expert-docs",
+  "expert-api",
+  "expert-ops",
+  "expert-engineering",
   "scene-tech",
   "scene-office",
   "scene-data",
   "scene-education",
   "scene-healthcare",
   "scene-marketing",
+  "scene-content-creation",
+  "scene-design",
+  "scene-media",
+  "scene-ecommerce",
+  "scene-finance",
+  "scene-hr",
+  "scene-legal",
+  "scene-default",
+  "ai-coding-coach",
+  "ai-safety-guardian",
+  "business-operations",
+  "clinical-learning-subscription",
+  "cvm-ai-doctor",
+  "cvm-cluster-doctor",
+  "karpathy-knowledge-base",
+  "meituan-living-assistant",
+  "multi-agent-orchestrator",
+  "news-trend",
+  "office-automation",
   "parenting-companion",
+  "stock-assistant",
+  "superpowers-methodology",
+  "tencentcloud-api",
+  "wechat-ops",
 ] as const;
 
-/**
- * Portraits that repeat another preset's drawing (same face and corner
- * prop, palette aside). The file stays so existing experts keep their URL;
- * the picker shows the canonical tile.
- */
-const PRESET_ALIASES: Record<string, string> = {
-  "news-trend": "scene-marketing",
-  "scene-media": "scene-marketing",
-  "scene-content-creation": "scene-marketing",
-  "scene-ecommerce": "scene-data",
-  "stock-assistant": "scene-finance",
-  "scene-finance": "scene-office",
-  "scene-hr": "scene-education",
-  "scene-legal": "scene-education",
-  "scene-design": "general-assistant",
-  "ai-coding-coach": "scene-tech",
-};
-
 export function canonicalExpertPresetId(id: string | null): string | null {
-  if (!id || id === "default") return null;
-  let current = id;
-  const seen = new Set<string>();
-  while (PRESET_ALIASES[current] && !seen.has(current)) {
-    seen.add(current);
-    current = PRESET_ALIASES[current];
-  }
-  return current;
+  return !id || id === "default" ? null : id;
 }
 
 export function expertPresetSrc(id: string): string {
   return `/experts/avatars/${id}.svg`;
+}
+
+// The server caches public portraits for a day. Only version the displayed
+// image, never the stored preset URL or uploaded / external images.
+const portraitUrls = new Set(
+  ["default", ...EXPERT_PORTRAIT_IDS].map(expertPresetSrc),
+);
+
+export function expertPortraitSrc(url: string): string {
+  return portraitUrls.has(url) ? publicUrl(url) + "?v=oteam1" : url;
 }
 
 /** Prefabricated expert portraits; first tile is the bundled default portrait. */
@@ -50,13 +65,13 @@ export const EXPERT_AVATAR_PRESETS: AvatarPreset[] = [
   {
     id: "default",
     labelKey: "adminUsers.avatarDefault",
-    src: expertPresetSrc("default"),
+    src: expertPortraitSrc(expertPresetSrc("default")),
   },
   ...EXPERT_PORTRAIT_IDS.map(
     (id): AvatarPreset => ({
       id,
       label: id,
-      src: expertPresetSrc(id),
+      src: expertPortraitSrc(expertPresetSrc(id)),
     }),
   ),
 ];

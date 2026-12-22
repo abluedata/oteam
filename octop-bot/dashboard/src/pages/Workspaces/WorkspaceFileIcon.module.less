@@ -1,0 +1,61 @@
+.icon {
+  flex: none;
+  color-scheme: light;
+  color: light-dark(#526379, #adc0d7);
+  :global(html[data-theme="dark"]) & {
+    color-scheme: dark;
+  }
+
+  &:is(
+      [data-file-type="java"],
+      [data-file-type="html"],
+      [data-file-type="rust"],
+      [data-file-type="pptx"],
+      [data-file-type="ppt"]
+    ) {
+    color: light-dark(#c2511c, #ff9962);
+  }
+  &:is(
+      [data-file-type="typescript"],
+      [data-file-type="markdown"],
+      [data-file-type="mdx"],
+      [data-file-type="word"],
+      [data-file-type="doc"],
+      [data-file-type="go"]
+    ) {
+    color: light-dark(#216bc2, #79baff);
+  }
+  &:is(
+      [data-file-type="javascript"],
+      [data-file-type="json"],
+      [data-file-type="yaml"]
+    ) {
+    color: light-dark(#976500, #f6c357);
+  }
+  &:is(
+      [data-file-type="python"],
+      [data-file-type="xml"],
+      [data-file-type="shell"],
+      [data-file-type="excel"]
+    ) {
+    color: light-dark(#047967, #5ddac1);
+  }
+  &:is(
+      [data-file-type="css"],
+      [data-file-type="less"],
+      [data-file-type="scss"],
+      [data-file-type="kotlin"],
+      [data-file-type="sql"],
+      [data-file-type="audio"],
+      [data-file-type="video"]
+    ) {
+    color: light-dark(#7852b4, #c59bff);
+  }
+  &:is(
+      [data-file-type="image"],
+      [data-file-type="pdf"],
+      [data-file-type="ruby"]
+    ) {
+    color: light-dark(#bd3a5c, #ff90a6);
+  }
+}

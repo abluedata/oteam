@@ -7,7 +7,6 @@ export function useBrowserToolDetection(
   activeThreadId: string | null,
   messages: ChatMessage[],
   refreshBrowserSession: () => void,
-  refreshEgo?: () => void,
 ) {
   const [hasBrowserTool, setHasBrowserTool] = useState(false);
 
@@ -19,11 +18,6 @@ export function useBrowserToolDetection(
   useEffect(() => {
     return chatStore.onToolEvent((event) => {
       if (
-        event.sessionId === activeThreadId &&
-        event.toolName?.split("/").pop() === "ego_browser"
-      )
-        refreshEgo?.();
-      if (
         event.sessionId === (activeThreadId ?? "") &&
         isBrowserToolName(event.toolName)
       ) {
@@ -33,7 +27,7 @@ export function useBrowserToolDetection(
         }
       }
     });
-  }, [activeThreadId, refreshBrowserSession, refreshEgo]);
+  }, [activeThreadId, refreshBrowserSession]);
 
   return { hasBrowserTool, setHasBrowserTool };
 }

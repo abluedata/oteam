@@ -257,16 +257,10 @@ export function classifyChatStreamError(
   }
 
   if (
-    lower.includes("error code: 422") ||
-    lower.includes("http 422") ||
-    lower.includes("check open ai req parameter") ||
-    lower.includes("input validation error")
-  ) {
-    return "stream_errors.invalid_request";
-  }
-
-  if (
     lower.includes("context_length_exceeded") ||
+    lower.includes("context remains above the input budget") ||
+    lower.includes("model input still does not fit after recovery") ||
+    lower.includes("context window exceeded") ||
     lower.includes("maximum context length") ||
     lower.includes("prompt is too long") ||
     lower.includes("input tokens exceed") ||
@@ -275,6 +269,15 @@ export function classifyChatStreamError(
     compact.includes("openaicontextoverflowerror")
   ) {
     return "stream_errors.context_length";
+  }
+
+  if (
+    lower.includes("error code: 422") ||
+    lower.includes("http 422") ||
+    lower.includes("check open ai req parameter") ||
+    lower.includes("input validation error")
+  ) {
+    return "stream_errors.invalid_request";
   }
 
   if (

@@ -21,7 +21,7 @@ interface Props {
   drawerOpen: boolean;
   onBack: () => void;
   onSelectTab: (paneId: string) => void;
-  onCloseTab: (paneId: string) => void;
+  onCloseTab: (paneId: string | string[]) => void;
   onNewTab: () => void;
   onSwitchToSplit: () => void;
   onSplitDown: () => void;

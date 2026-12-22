@@ -13,6 +13,7 @@ from octop.infra.agents.acp.runtime_options import (
     install_acp_runtime_options,
 )
 from octop.infra.agents.acp.tool_names import install_acp_tool_titles
+from octop.infra.agents.acp.tool_payloads import install_acp_tool_payloads
 from octop.infra.agents.acp.turn import attach_managed_turn
 
 __all__ = [
@@ -23,5 +24,6 @@ __all__ = [
     "install_acp_file_edits",
     "install_acp_permission_queue",
     "install_acp_runtime_options",
+    "install_acp_tool_payloads",
     "install_acp_tool_titles",
 ]

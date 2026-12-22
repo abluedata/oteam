@@ -29,7 +29,7 @@ class TaskOptions(BaseModel):
 
     @model_validator(mode="after")
     def valid(self) -> Self:
-        if self.workspace_id and (self.external or self.collaboration == "single"):
+        if self.workspace_id and self.external:
             raise ValueError("workspace assignments require private experts")
         if (self.mode != "auto" and self.allowed_runners) or len(set(self.allowed_runners)) != len(
             self.allowed_runners

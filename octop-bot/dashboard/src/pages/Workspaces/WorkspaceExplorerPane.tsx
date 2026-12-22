@@ -1,18 +1,16 @@
-import { useState, type ReactNode } from "react";
-import { Alert, Button, Input, Modal, Spin, Tooltip, message } from "antd";
+import type { ReactNode } from "react";
+import { Alert, Button, Dropdown, Spin, Tooltip } from "antd";
 import {
   BookOpen,
   Check,
   ChevronDown,
   ChevronRight,
-  FileCode2,
   FileText,
   Files,
   Folder,
   FolderOpen,
   FolderPlus,
   GitBranch,
-  Image as ImageIcon,
   Plus,
   RefreshCw,
   Search,
@@ -26,6 +24,9 @@ import type {
 } from "../../api/modules/workspaces";
 import { useTranslation } from "react-i18next";
 import { useAgent } from "../../context/AgentContext";
+import { useWorkspaceMenu } from "./useWorkspaceMenu";
+import type { TreeChange } from "./workspaceTreeChange";
+import WorkspaceFileIcon from "./WorkspaceFileIcon";
 import styles from "./index.module.less";
 
 export type ExplorerTabKey = "files" | "git" | "memory";
@@ -37,7 +38,7 @@ interface WorkspaceExplorerPaneProps {
   preview?: ReactNode;
   workspace: Pick<
     StandaloneWorkspaceItem,
-    "id" | "name" | "branch" | "is_git_repo" | "changed_count"
+    "id" | "name" | "root_path" | "branch" | "is_git_repo" | "changed_count"
   > | null;
   activeTab: ExplorerTabKey;
   onTabChange: (tab: ExplorerTabKey) => void;
@@ -61,21 +62,18 @@ interface WorkspaceExplorerPaneProps {
   onSelectFile: (entry: StandaloneWorkspaceFileEntry) => void;
   onSelectGitFile: (file: StandaloneWorkspaceGitFile) => void;
   onRefresh: () => void;
-  onCreateFolder?: (parentPath: string, name: string) => Promise<void>;
+  canWrite?: boolean;
+  dirtyPaths?: Set<string>;
+  onChange: (change: TreeChange) => void;
+  onDownload: (path: string) => void;
+  onAttach?: (path: string) => void;
 }
 
 function fileIcon(name: string, isDir: boolean, expanded = false): ReactNode {
   if (isDir) {
     return expanded ? <FolderOpen size={14} /> : <Folder size={14} />;
   }
-  const lower = name.toLowerCase();
-  if (/\.(md|markdown|txt|rst|log)$/.test(lower)) {
-    return <FileText size={14} />;
-  }
-  if (/\.(png|jpe?g|gif|webp|svg|bmp|ico)$/.test(lower)) {
-    return <ImageIcon size={14} />;
-  }
-  return <FileCode2 size={14} />;
+  return <WorkspaceFileIcon path={name} />;
 }
 
 function gitStatusLetter(status: string): string {
@@ -123,41 +121,35 @@ export default function WorkspaceExplorerPane({
   onSelectFile,
   onSelectGitFile,
   onRefresh,
-  onCreateFolder,
+  canWrite,
+  dirtyPaths,
+  onChange,
+  onDownload,
+  onAttach,
 }: WorkspaceExplorerPaneProps) {
   const { t } = useTranslation();
   const { agents } = useAgent();
-  const [mkdirOpen, setMkdirOpen] = useState(false);
-  const [folderName, setFolderName] = useState("");
-  const [creating, setCreating] = useState(false);
+  const revealFolder = (revealDir: string) => onChange({ revealDir });
+  const menu = useWorkspaceMenu({
+    workspaceId: workspace?.id,
+    root: workspace?.root_path,
+    writable: canWrite,
+    dirtyPaths,
+    expanded: filterQuery.trim() ? new Set() : expandedDirs,
+    onOpen: onSelectFile,
+    onToggle: filterQuery.trim() ? revealFolder : onToggleDir,
+    onChange,
+    onDownload,
+    onAttach,
+    onRefresh,
+  });
+  const selectedPath = menu.target ?? activeFilePath;
 
   const rootEntries = dirCache["."] ?? [];
   const rootLoading = loadingDirs.has(".");
   const gitCount = gitStatus?.files.length ?? workspace?.changed_count ?? 0;
   const branchName = gitStatus?.branch ?? workspace?.branch ?? null;
   const isGitRepo = gitStatus?.is_repo ?? workspace?.is_git_repo ?? false;
-
-  const handleConfirmMkdir = async () => {
-    if (!onCreateFolder) return;
-    const clean = folderName.trim();
-    if (!clean) {
-      message.warning("请输入文件夹名称");
-      return;
-    }
-    setCreating(true);
-    try {
-      await onCreateFolder(".", clean);
-      setMkdirOpen(false);
-      setFolderName("");
-    } catch (error) {
-      if (embedded)
-        message.error(
-          error instanceof Error ? error.message : "创建文件夹失败",
-        );
-    } finally {
-      setCreating(false);
-    }
-  };
 
   const retryAlert = (error: string) => (
     <div className={styles.explorerError}>
@@ -181,7 +173,7 @@ export default function WorkspaceExplorerPane({
     entries.map((entry) => {
       const isExpanded = entry.is_dir && expandedDirs.has(entry.path);
       const isLoadingDir = entry.is_dir && loadingDirs.has(entry.path);
-      const isSelected = !entry.is_dir && activeFilePath === entry.path;
+      const isSelected = selectedPath === entry.path;
       const children = entry.is_dir ? dirCache[entry.path] ?? [] : [];
 
       const matchedAgent =
@@ -197,6 +189,7 @@ export default function WorkspaceExplorerPane({
             className={`${styles.treeRow} ${
               isSelected ? styles.treeRowActive : ""
             }`}
+            onContextMenu={() => menu.setEntry(entry)}
             style={{ paddingLeft: 8 + depth * 14 }}
             data-testid={compact ? `companion-tree-${entry.path}` : undefined}
             ref={
@@ -298,8 +291,8 @@ export default function WorkspaceExplorerPane({
                 type="button"
                 className={styles.iconBtn}
                 aria-label="新建文件夹"
-                onClick={() => setMkdirOpen(true)}
-                disabled={!workspace}
+                onClick={menu.newFolder}
+                disabled={!workspace || !canWrite}
               >
                 <Plus size={14} />
               </button>
@@ -387,13 +380,68 @@ export default function WorkspaceExplorerPane({
               />
             </label>
           </div>
-          <div className={styles.explorerScroll}>
-            {filterQuery.trim() ? (
-              searchLoading ? (
-                <div style={{ padding: 24, textAlign: "center" }}>
+          <Dropdown {...menu.dropdown}>
+            <div
+              className={styles.explorerScroll}
+              data-testid="workspace-tree-body"
+              onContextMenuCapture={() => menu.setEntry(null)}
+            >
+              {filterQuery.trim() ? (
+                searchLoading ? (
+                  <div style={{ padding: 24, textAlign: "center" }}>
+                    <Spin size="small" />
+                  </div>
+                ) : searchResults.length === 0 ? (
+                  <div
+                    style={{
+                      padding: "24px 12px",
+                      textAlign: "center",
+                      fontSize: 12,
+                      color: "var(--ws-ink-3)",
+                    }}
+                  >
+                    未找到匹配文件
+                  </div>
+                ) : (
+                  searchResults.map((entry) => (
+                    <button
+                      key={entry.path}
+                      type="button"
+                      className={`${styles.treeRow} ${
+                        selectedPath === entry.path ? styles.treeRowActive : ""
+                      }`}
+                      onContextMenu={() => menu.setEntry(entry)}
+                      title={entry.path}
+                      onClick={() =>
+                        entry.is_dir
+                          ? revealFolder(entry.path)
+                          : onSelectFile(entry)
+                      }
+                    >
+                      <span className={styles.treeIcon} aria-hidden>
+                        {fileIcon(entry.name, entry.is_dir)}
+                      </span>
+                      <span
+                        style={{
+                          flex: 1,
+                          minWidth: 0,
+                          display: "flex",
+                          flexDirection: "column",
+                        }}
+                      >
+                        <span className={styles.treeLabel}>{entry.name}</span>
+                        <span className={styles.treeSubPath}>{entry.path}</span>
+                      </span>
+                    </button>
+                  ))
+                )
+              ) : dirError && rootEntries.length === 0 ? (
+                retryAlert(dirError)
+              ) : rootLoading && rootEntries.length === 0 ? (
+                <div style={{ padding: 28, textAlign: "center" }}>
                   <Spin size="small" />
                 </div>
-              ) : searchResults.length === 0 ? (
+              ) : rootEntries.length === 0 ? (
                 <div
                   style={{
                     padding: "24px 12px",
@@ -402,70 +450,20 @@ export default function WorkspaceExplorerPane({
                     color: "var(--ws-ink-3)",
                   }}
                 >
-                  未找到匹配文件
+                  当前目录为空
                 </div>
               ) : (
-                searchResults.map((entry) => (
-                  <button
-                    key={entry.path}
-                    type="button"
-                    className={`${styles.treeRow} ${
-                      !entry.is_dir && activeFilePath === entry.path
-                        ? styles.treeRowActive
-                        : ""
-                    }`}
-                    title={entry.path}
-                    onClick={() =>
-                      entry.is_dir
-                        ? onToggleDir(entry.path)
-                        : onSelectFile(entry)
-                    }
-                  >
-                    <span className={styles.treeIcon} aria-hidden>
-                      {fileIcon(entry.name, entry.is_dir)}
-                    </span>
-                    <span
-                      style={{
-                        flex: 1,
-                        minWidth: 0,
-                        display: "flex",
-                        flexDirection: "column",
-                      }}
-                    >
-                      <span className={styles.treeLabel}>{entry.name}</span>
-                      <span className={styles.treeSubPath}>{entry.path}</span>
-                    </span>
-                  </button>
-                ))
-              )
-            ) : dirError && rootEntries.length === 0 ? (
-              retryAlert(dirError)
-            ) : rootLoading && rootEntries.length === 0 ? (
-              <div style={{ padding: 28, textAlign: "center" }}>
-                <Spin size="small" />
-              </div>
-            ) : rootEntries.length === 0 ? (
-              <div
-                style={{
-                  padding: "24px 12px",
-                  textAlign: "center",
-                  fontSize: 12,
-                  color: "var(--ws-ink-3)",
-                }}
-              >
-                当前目录为空
-              </div>
-            ) : (
-              renderTreeNodes(rootEntries, 0)
-            )}
-          </div>
-          {onCreateFolder && (
+                renderTreeNodes(rootEntries, 0)
+              )}
+            </div>
+          </Dropdown>
+          {(!compact || embedded) && (
             <div className={styles.explorerFooter}>
               <button
                 type="button"
                 className={styles.footerActionBtn}
-                onClick={() => setMkdirOpen(true)}
-                disabled={!workspace}
+                onClick={menu.newFolder}
+                disabled={!workspace || !canWrite}
               >
                 <FolderPlus size={14} />
                 <span>添加文件夹</span>
@@ -575,26 +573,7 @@ export default function WorkspaceExplorerPane({
         </div>
       )}
 
-      {onCreateFolder && (
-        <Modal
-          title="新建文件夹"
-          open={mkdirOpen}
-          onCancel={() => setMkdirOpen(false)}
-          onOk={() => void handleConfirmMkdir()}
-          confirmLoading={creating}
-          okText="创建"
-          cancelText="取消"
-          destroyOnClose
-        >
-          <Input
-            value={folderName}
-            onChange={(e) => setFolderName(e.target.value)}
-            placeholder="输入新文件夹名称"
-            onPressEnter={() => void handleConfirmMkdir()}
-            autoFocus
-          />
-        </Modal>
-      )}
+      {menu.dialog}
     </section>
   );
 }
