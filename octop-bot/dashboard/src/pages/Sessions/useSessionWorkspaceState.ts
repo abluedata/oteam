@@ -9,6 +9,10 @@ import {
 import { localSessionsApi } from "../../api/modules/localSessions";
 import { getDocKind } from "../Agent/Workspace/utils/docKind";
 import { getMediaKind } from "../Agent/Workspace/utils/mediaKind";
+import {
+  directoriesAfterChange,
+  type TreeChange,
+} from "../Workspaces/workspaceTreeChange";
 import { probeWorkspaceTextBlob } from "../Workspaces/workspaceCache";
 import { getCachedGitStatus, setCachedGitStatus } from "./sessionCaches";
 
@@ -269,12 +273,22 @@ export function useSessionWorkspaceState(
     [registered, workspaceId],
   );
 
-  const refresh = useCallback(() => {
-    if (!workspaceId || !registered) return;
-    const seq = seqRef.current;
-    void loadDir(workspaceId, ".", seq);
-    void loadGitStatus(workspaceId);
-  }, [loadDir, loadGitStatus, registered, workspaceId]);
+  const refresh = useCallback(
+    (change?: TreeChange) => {
+      if (!workspaceId || !registered) return;
+      const seq = ++seqRef.current;
+      const dirs = directoriesAfterChange(expandedDirs, change ?? {});
+      if (change) {
+        setSearchQuery("");
+        setDirCache({});
+        setExpandedDirs(dirs);
+      }
+      for (const dir of dirs) void loadDir(workspaceId, dir, seq);
+      void loadDir(workspaceId, ".", seq);
+      void loadGitStatus(workspaceId);
+    },
+    [expandedDirs, loadDir, loadGitStatus, registered, workspaceId],
+  );
 
   const gitStatus =
     workspaceId && registered ? gitStatusByWs[workspaceId] ?? null : null;
@@ -298,6 +312,7 @@ export function useSessionWorkspaceState(
     activeFile,
     clearActiveFile: () => setActiveFile(null),
     fileText,
+    setFileText,
     fileBinary,
     fileLoading,
     fileError,

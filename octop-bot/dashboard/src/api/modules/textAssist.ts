@@ -1,6 +1,7 @@
 import { request } from "../request";
 
 export type TextAssistKind =
+  | "chat.completion"
   | "chat.prompt"
   | "chat.thread_title"
   | "expert.description"
@@ -22,6 +23,7 @@ export type TextAssistKind =
 
 export type TextAssistRequest = {
   kind: TextAssistKind;
+  allow_external?: boolean;
   text?: string;
   context?: { name?: string; [key: string]: unknown };
   locale?: string | null;
@@ -30,11 +32,13 @@ export type TextAssistRequest = {
 };
 
 export const textAssistApi = {
-  assist: (body: TextAssistRequest) =>
+  assist: (body: TextAssistRequest, signal?: AbortSignal) =>
     request<{ text: string }>("/text/assist", {
       method: "POST",
+      signal,
       body: JSON.stringify({
         kind: body.kind,
+        ...(body.allow_external ? { allow_external: true } : {}),
         text: body.text ?? "",
         context: body.context ?? {},
         ...(body.locale ? { locale: body.locale } : {}),

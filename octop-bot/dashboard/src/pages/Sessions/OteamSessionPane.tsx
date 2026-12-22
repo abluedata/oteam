@@ -1,3 +1,4 @@
+import { useSessionVisible } from "./sessionVisibility";
 import { useMemo, useState, type CSSProperties } from "react";
 import { useTranslation } from "react-i18next";
 import type {
@@ -107,6 +108,7 @@ export function OteamSessionPane({
     return { group, session: agentSession };
   }, [agentId, allSessions, primary, threadId, workspaces]);
 
+  const visible = useSessionVisible();
   const chatHost = useMemo(
     () => ({
       basePath: "/sessions",
@@ -271,7 +273,11 @@ export function OteamSessionPane({
         }
       >
         <ChatRouteContext.Provider value={chatHost}>
-          <ChatPage key={agentId} routeParams={{ agentId, threadId }} />
+          <ChatPage
+            isVisible={visible}
+            key={agentId}
+            routeParams={{ agentId, threadId }}
+          />
         </ChatRouteContext.Provider>
       </div>
     </div>

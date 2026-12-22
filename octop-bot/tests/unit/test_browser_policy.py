@@ -39,7 +39,7 @@ def test_exact_scope_and_revocation(setup):
     assert access.page(uid, "bot", pid)["access"] == "view"
     assert access.page(admin.id, "bot", pid) is None
     assert access.page(uid, "other", pid) is None
-    assert access.shortcuts(uid) == []
+    assert "shortcuts" not in access.catalog(user, "bot")
     same_host = access.add_page(
         BrowserPageDraft(name="test", url=access.page(uid, "bot", pid)["url"], resource="test")
     )
@@ -75,18 +75,18 @@ def test_no_unsafe_targets(url):
 def test_audit_allowlist_and_user_isolation(setup):
     repos, user, admin = setup
     access = repos.browser_access
-    access.event(user.id, "bot", "text", "password=1234", policy_version=2, duration_ms=9)
+    access.event(user.id, "bot", "take", "password=1234", policy_version=2, duration_ms=9)
     access.event(user.id, "bot", "Cookie: token=123", "ok")
     events = access.catalog(user, "bot")["events"]
-    assert [e["action"] for e in events] == ["unknown", "text"]
+    assert [e["action"] for e in events] == ["unknown", "take"]
     assert "123" not in str([(e["status"], e["action"]) for e in events])
     assert events[1]["policy_version"] == 2 and events[1]["duration_ms"] == 9
     assert access.catalog(admin, "bot")["events"] == []
     assert access.catalog(user, "other")["events"] == []
 
 
-def test_manual_advance_is_audited(setup):
+def test_panel_attach_is_audited(setup):
     repos, user, _ = setup
     access = repos.browser_access
-    access.event(user.id, "bot", "advance", "ok")
-    assert access.catalog(user, "bot")["events"][0]["action"] == "advance"
+    access.event(user.id, "bot", "attach", "ok")
+    assert access.catalog(user, "bot")["events"][0]["action"] == "attach"

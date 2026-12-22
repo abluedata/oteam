@@ -11,11 +11,13 @@ from __future__ import annotations
 
 import asyncio
 import json
+import logging
 import secrets
 from dataclasses import dataclass
 from typing import Any
 
 from octop.infra.agents.teams.file_target import SERVER_NAME, acall_backend
+from octop.infra.errors import OctopError
 from octop.infra.utils.mcp_jsonrpc import (
     JSONRPC_METHOD_NOT_FOUND,
     mcp_arguments,
@@ -27,6 +29,8 @@ from octop.infra.utils.mcp_jsonrpc import (
 from octop.infra.utils.mcp_jsonrpc import (
     MCP_PROTOCOL_VERSION as _PROTOCOL,
 )
+
+logger = logging.getLogger(__name__)
 
 _SCOPES: dict[str, TeamWorkspaceScope] = {}
 _TOKENS: dict[tuple[str, str, str, bool, bool], str] = {}
@@ -43,6 +47,7 @@ class TeamWorkspaceScope:
     deliver: bool = True
     member_agent_id: str = ""
     mounts: tuple[str, ...] = ()
+    shared_owners: tuple[tuple[str, str], ...] = ()
 
 
 def team_workspace_scope(token: str) -> TeamWorkspaceScope | None:
@@ -203,6 +208,7 @@ async def handle_team_workspace_mcp(
     backend: Any,
     member_workspace: Any = None,
     member_backend: Any = None,
+    shared_workspaces: dict[str, tuple[Any, Any]] | None = None,
 ) -> dict[str, Any]:
     """Answer one JSON-RPC request. An empty dict means the caller should return 202."""
     method = str(body.get("method") or "")
@@ -229,6 +235,7 @@ async def handle_team_workspace_mcp(
             backend=backend,
             member_workspace=member_workspace,
             member_backend=member_backend,
+            shared_workspaces=shared_workspaces,
         )
     except Exception as exc:
         return mcp_text_result(req_id, str(exc), failed=True)
@@ -245,14 +252,18 @@ async def run_workspace_tool(
     backend: Any,
     member_workspace: Any = None,
     member_backend: Any = None,
+    shared_workspaces: dict[str, tuple[Any, Any]] | None = None,
 ) -> str:
     """Run one workspace tool. Bridge file ops forward; send stays on this side."""
     from octop.infra.agents.teams.file_target import mount_for_args
 
-    if mount_for_args(name, args, scope.mounts) is not None:
+    matched_mount = mount_for_args(name, args, scope.mounts)
+    if matched_mount is not None:
         if name in {"write_file", "edit_file", "delete"}:
             return "Error: this directory is read-only"
-        if member_workspace is not None:
+        if shared_workspaces and matched_mount in shared_workspaces:
+            workspace, backend = shared_workspaces[matched_mount]
+        elif member_workspace is not None:
             workspace = member_workspace
             backend = member_backend or backend
     if name in {"send_file", "send_file_to_user"}:
@@ -405,3 +416,73 @@ async def _edit(workspace: Any, args: dict[str, Any]) -> str:
     updated = str(text).replace(old, new) if replace_all else str(text).replace(old, new, 1)
     await workspace.awrite_text(path, updated, force=True)
     return f"Edited {path}"
+
+
+class _LocalDirReadOnly:
+    """Read-only workspace/backend adapter for a registered local directory mount."""
+
+    def __init__(self, root_dir: str) -> None:
+        from pathlib import Path
+
+        from deepagents.backends.filesystem import FilesystemBackend
+
+        self._root = str(Path(root_dir).resolve()).replace("\\", "/").rstrip("/")
+        self._backend = FilesystemBackend(root_dir=self._root, virtual_mode=True)
+
+    def _rel(self, path: str) -> str:
+        text = str(path or ".").strip().replace("\\", "/")
+        if text in {"", ".", "/"}:
+            return "/"
+        if text == self._root or text.rstrip("/") == self._root:
+            return "/"
+        prefix = self._root + "/"
+        if text.startswith(prefix):
+            return "/" + text[len(prefix) :].lstrip("/")
+        return text if text.startswith("/") else "/" + text
+
+    async def als(self, path: str = ".") -> Any:
+        return await self._backend.als(self._rel(path))
+
+    async def aread_text(self, path: str) -> str:
+        res = await self._backend.aread(self._rel(path))
+        if getattr(res, "error", None):
+            raise RuntimeError(str(res.error))
+        data = getattr(res, "file_data", None)
+        if isinstance(data, dict):
+            return str(data.get("content") or "")
+        return str(data or getattr(res, "content", "") or "")
+
+    async def aglob(self, pattern: str, path: str = ".") -> Any:
+        return await self._backend.aglob(pattern, path=self._rel(path))
+
+    async def agrep(self, pattern: str, path: str = ".") -> Any:
+        return await self._backend.agrep(pattern, path=self._rel(path))
+
+
+async def resolve_shared_workspaces(
+    registry: Any, scope: TeamWorkspaceScope
+) -> dict[str, tuple[Any, Any]]:
+    shared_workspaces: dict[str, tuple[Any, Any]] = {}
+    for mount_path, owner_id in scope.shared_owners:
+        if not owner_id:
+            adapter = _LocalDirReadOnly(mount_path)
+            shared_workspaces[mount_path] = (adapter, adapter)
+            continue
+        try:
+            owner_agent = await asyncio.to_thread(registry.get_agent, owner_id)
+            shared_workspaces[mount_path] = (owner_agent.workspace, owner_agent.backend)
+        except OctopError:
+            continue
+    return shared_workspaces
+
+
+async def resolve_member_workspace(registry: Any, member_agent_id: str) -> tuple[Any, Any]:
+    """Member workspace for read-only deepagents mounts, or ``(None, None)``."""
+    if not member_agent_id.strip():
+        return None, None
+    try:
+        agent = await asyncio.to_thread(registry.get_agent, member_agent_id.strip())
+    except Exception:
+        logger.debug("team workspace mount member %s is not running", member_agent_id)
+        return None, None
+    return getattr(agent, "workspace", None), getattr(agent, "backend", None)

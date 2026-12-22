@@ -31,6 +31,15 @@ const bridge = {
   getPlatformInfo(): Promise<PlatformInfo> {
     return ipcRenderer.invoke(IPC_CHANNELS.getPlatformInfo);
   },
+  localFiles: {
+    platform: process.platform,
+    reveal(path: string): Promise<boolean> {
+      return ipcRenderer.invoke(IPC_CHANNELS.localFileAction, "reveal", path);
+    },
+    copy(path: string): Promise<boolean> {
+      return ipcRenderer.invoke(IPC_CHANNELS.localFileAction, "copy", path);
+    },
+  },
   openDirectoryPicker(): Promise<string | null> {
     return ipcRenderer.invoke(IPC_CHANNELS.openDirectoryPicker);
   },

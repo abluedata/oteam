@@ -213,7 +213,7 @@ async def test_external_chief_tools_are_bound_to_owner_and_current_turn(chief, m
         agent_id=aid, user_id=uid, channel_type="dashboard", session_key="local"
     )
     monkeypatch.setattr(
-        manager, "effective_managed_runner", lambda r: "codex" if r == row else None
+        manager, "effective_managed_runner", lambda r: "codex" if r and r.agent_id == aid else None
     )
     monkeypatch.setattr(manager._harness_manager.team, "list_peers", lambda *a, **k: [])
 
@@ -464,3 +464,117 @@ async def test_multi_job_grant_crosses_chats_but_copies_and_receipts_do_not(
         "enabled": False
     }
     assert (await dispatch(chat()))["reason"] == "workspace_not_authorized"
+
+
+async def test_single_workspace_handoff_under_global_codex(app_client, tmp_path, monkeypatch):
+    from octop_harness.middleware.filesystem_guard import FilesystemGuardMiddleware
+
+    from octop.infra.agents.manager import HarnessAgent
+    from octop.infra.agents.settings.execution_engine import set_external_execution_engine
+    from tests.support.auth import auth_header, bootstrap_admin, seed_openai_provider
+
+    client, server, home = app_client
+    await bootstrap_admin(client, home)
+    auth = await auth_header(client)
+    await seed_openai_provider(client, auth)
+    manager = server.app_runtime.agent_registry
+    chief_id = (await client.get("/api/octop-bot/workspace", headers=auth)).json()["chief_id"]
+    row = manager.get_row(chief_id)
+    cfg = manager._build_harness_config(row)
+    middleware = next(m for m in cfg.middleware if isinstance(m, BotWorkspaceTools))
+    root = tmp_path / "workspace"
+    root.mkdir()
+    (root / "start.md").write_text("assignment input")
+    registered = await client.post(
+        "/api/workspaces", headers=auth, json={"name": "example", "location": str(root)}
+    )
+    wid = registered.json()["id"]
+    grant = await client.put(
+        f"/api/workspaces/{wid}/delegation", headers=auth, json={"enabled": True}
+    )
+    assert grant.status_code == 200
+    agent = await create_agent(client, auth, name="工程专家")
+    tid = server.app_runtime.gateway.thread_registry.create_thread(
+        agent_id=row.agent_id, user_id=row.user_id, channel_type="dashboard", session_key="local"
+    )
+    set_external_execution_engine(server.services.settings_repo, "codex", activated_by=row.user_id)
+    await manager.on_execution_engine_changed()
+    managed = manager.get_agent(agent)
+    assert managed.config.managed_runner == "codex"
+    text = "安排一位工程专家，在 example 中实现新功能，完成开发和单元测试。"
+    calls = []
+
+    async def stream(self, request):
+        target = current_target()
+        assert target and target.thread_id == request["thread_id"] and target.copy.work.is_dir()
+        assert self is not managed and not self.config.managed_runner
+        assert request["model"] == "openai/gpt-4o"
+        assert set(request["allowed_tools"]) == FILE_TOOLS
+        assert request["agent_id"] == agent and text in str(request["messages"])
+        calls.append(request["thread_id"])
+        model = FileModel(
+            responses=[
+                AIMessage(
+                    content="",
+                    tool_calls=[
+                        {"name": "read_file", "args": {"file_path": "start.md"}, "id": "read"},
+                        {
+                            "name": "write_file",
+                            "args": {"file_path": "done.md", "content": "done"},
+                            "id": "write",
+                        },
+                    ],
+                ),
+                AIMessage(content="Done"),
+            ]
+        )
+        graph = create_deep_agent(
+            model=model,
+            middleware=[
+                FilesystemGuardMiddleware(workspace_dir=str(tmp_path / "expert-home")),
+                TeamFileTargetMiddleware(agent_id=agent, lookup=manager.get_agent),
+            ],
+        )
+        chat = ChatRequest.coerce(request)
+        result = await graph.ainvoke(
+            {"messages": chat.normalize_messages()}, chat.to_runnable_config()
+        )
+        assert any(
+            "assignment input" in m.content
+            for m in result["messages"]
+            if isinstance(m, ToolMessage)
+        )
+        assert (target.copy.work / "done.md").read_text() == "done"
+        assert not (root / "done.md").exists()
+        yield {"type": "token", "node": "agent", "content": "Done"}
+        yield {"type": "state_snapshot", "data": {"messages": [AIMessage(content="Done")]}}
+
+    monkeypatch.setattr(HarnessAgent, "stream", stream)
+    request = {
+        "thread_id": tid,
+        "agent_id": row.agent_id,
+        "user": str(row.user_id),
+        "messages": [{"role": "user", "content": text}],
+        "configurable": {
+            "octop_bot_browser": True,
+            "personal_request": {"text": text, "message_id": "one"},
+        },
+    }
+    [result] = await invoke(
+        middleware,
+        request,
+        "octop_bot_delegate",
+        workspace="example",
+        assignments=["实现新功能", "完成开发和单元测试"],
+    )
+    assert result["accepted"], result
+    tasks = manager.personal_tasks
+    [item] = tasks.personal_progress(row.user_id, tid)
+    org = tasks.runs.org
+    snap = await org.drain(org.principal(row.user_id), item.run_id)
+    assert snap.status == "completed", snap.steps
+    [item] = tasks.personal_progress(row.user_id, tid)
+    [step] = item.execution_steps
+    assert step.agent == agent and step.runner == "direct" and calls == [step.session_id]
+    assert (root / "done.md").read_text() == "done"
+    assert manager.get_agent(agent) is managed and managed.config.managed_runner == "codex"

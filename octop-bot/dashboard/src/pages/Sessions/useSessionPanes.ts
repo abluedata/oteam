@@ -398,22 +398,32 @@ export function useSessionPanes(initialSessionKey: string | null) {
     [],
   );
 
-  const closePane = useCallback((paneId: string) => {
-    setState((prev) => {
-      if (prev.panes.length <= 1) return prev;
-      const idx = prev.panes.findIndex((p) => p.id === paneId);
-      const next = prev.panes.filter((p) => p.id !== paneId);
-      const nextActive =
-        paneId === prev.activePaneId
+  const closePane = useCallback(
+    (paneId: string | string[], workspaceId: string | null = null) => {
+      const ids = new Set(Array.isArray(paneId) ? paneId : [paneId]);
+      setState((prev) => {
+        if (prev.panes.length <= 1 && !Array.isArray(paneId)) return prev;
+        const idx = prev.panes.findIndex((p) => p.id === prev.activePaneId);
+        const next = prev.panes.filter((p) => !ids.has(p.id));
+        if (!next.length)
+          next.push({
+            id: nextPaneId(),
+            mode: "new",
+            sessionKey: null,
+            newWorkspaceId: workspaceId,
+          });
+        const nextActive = ids.has(prev.activePaneId)
           ? (next[Math.max(0, idx - 1)] ?? next[0])?.id ?? prev.activePaneId
           : prev.activePaneId;
-      return {
-        panes: next,
-        activePaneId: nextActive,
-        viewMode: next.length <= 1 ? "single" : prev.viewMode,
-      };
-    });
-  }, []);
+        return {
+          panes: next,
+          activePaneId: nextActive,
+          viewMode: next.length <= 1 ? "single" : prev.viewMode,
+        };
+      });
+    },
+    [],
+  );
 
   const activePane = useMemo(
     () =>

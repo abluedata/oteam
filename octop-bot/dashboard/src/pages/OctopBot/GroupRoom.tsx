@@ -43,7 +43,8 @@ import {
   type GroupMessage,
   type WorkspaceBot,
 } from "../../api/modules/octopBot";
-import { ComposerTypingEffect } from "../../components/ComposerTypingEffect";
+import { usePromptCompletion } from "../../components/PromptCompletion";
+import { GroupComposerTools } from "./GroupComposerTools";
 import LazyMarkdown from "../../components/Markdown/LazyMarkdown";
 import { useServerTimezone } from "../../hooks/useServerTimezone";
 import { apiErrorMessage } from "../../utils/apiError";
@@ -143,6 +144,13 @@ function GroupRoomView({
   const input = useRef<MentionsRef>(null);
   const previousCount = useRef(0);
   const setText = (value: string) => composer.patch({ text: value });
+  const completion = usePromptCompletion({
+    scope: group.group_id,
+    draft: text,
+    messages: rows,
+    disabled: Boolean(sending || uploading),
+    apply: setText,
+  });
   const attach = (path: string) => {
     const state = composer.read();
     if (state.attachments.includes(path)) return;
@@ -1342,6 +1350,7 @@ function GroupRoomView({
             />
           )}
           <Mentions
+            {...completion.inputProps}
             ref={input}
             value={text}
             onChange={setText}
@@ -1381,41 +1390,19 @@ function GroupRoomView({
               }
             }}
           />
-          {!standalone && <ComposerTypingEffect />}
-          {!standalone && (
-            <Button
-              type="text"
-              title={t("common.upload")}
-              aria-label={t("common.upload")}
-              icon={<Paperclip size={16} />}
-              loading={Boolean(uploading)}
-              disabled={
-                Boolean(sending || uploading) || attachments.length >= 16
-              }
-              onClick={() => fileInput.current?.click()}
-            />
-          )}
-          <input
-            type="file"
-            multiple
-            hidden
-            ref={fileInput}
-            onChange={(e) => {
-              const files = Array.from(e.currentTarget.files ?? []);
-              e.currentTarget.value = "";
-              void upload(files);
-            }}
+          {completion.preview}
+          <GroupComposerTools
+            standalone={standalone}
+            groupId={group.group_id}
+            text={text}
+            setText={setText}
+            sending={Boolean(sending)}
+            uploading={Boolean(uploading)}
+            attachmentCount={attachments.length}
+            fileInput={fileInput}
+            upload={upload}
+            onReference={() => setReferenceOpen(true)}
           />
-          {!standalone && (
-            <Button
-              type="text"
-              disabled={Boolean(sending)}
-              icon={<Link2 size={15} />}
-              onClick={() => setReferenceOpen(true)}
-            >
-              {t("octopBot.reference")}
-            </Button>
-          )}
           <Button
             type="primary"
             className={

@@ -2,15 +2,18 @@
 
 from __future__ import annotations
 
+import asyncio
 from datetime import datetime
+from functools import partial
 from typing import Annotated, Any
 
-from fastapi import APIRouter, Depends, Query
-from pydantic import BaseModel, ConfigDict, Field
+from fastapi import APIRouter, Depends, HTTPException, Request, Response
+from pydantic import BaseModel, ConfigDict, Field, SecretStr, ValidationError
 
 from octop.api.deps import get_server, require_admin, require_permission
+from octop.infra.control.browser.autofill import Credential
+from octop.infra.control.browser.bindings import Rejected
 from octop.infra.control.browser.policy import Access, BrowserAccess, BrowserPageDraft
-from octop.infra.control.browser.shortcuts import ShortcutDraft
 from octop.infra.users.identity import User
 
 router = APIRouter(prefix="/browser/ego", tags=["browser"])
@@ -23,18 +26,24 @@ class BrowserGrant(BaseModel):
     access: Access
 
 
+class AutofillStatus(BaseModel):
+    configured: bool
+    enabled: bool
+
+
+class AutofillSettings(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True, hide_input_in_errors=True)
+    version: int = Field(ge=1)
+    enabled: bool = False
+    username: SecretStr | None = Field(default=None, max_length=1024)
+    password: SecretStr | None = Field(default=None, min_length=1, max_length=4096)
+
+
 class CatalogPage(BrowserPageDraft):
     page_id: str
     access: Access
     version: int
-
-
-class ShortcutEdit(ShortcutDraft):
-    version: int = Field(ge=1)
-
-
-class CatalogShortcut(ShortcutEdit):
-    shortcut_id: str
+    autofill: AutofillStatus | None = None
 
 
 class BrowserActionEvent(BaseModel):
@@ -47,7 +56,6 @@ class BrowserActionEvent(BaseModel):
 
 class BrowserCatalog(BaseModel):
     pages: list[CatalogPage]
-    shortcuts: list[CatalogShortcut]
     events: list[BrowserActionEvent]
     can_manage: bool
 
@@ -70,9 +78,72 @@ Member = Annotated[User, Depends(require_permission("browser"))]
 Admin = Annotated[User, Depends(require_admin())]
 
 
-@router.get("/catalog", summary="List authorized browser pages, shortcuts and recent events")
-def catalog(agent_id: str, user: Member, store: Store) -> BrowserCatalog:
+@router.get("/catalog", summary="List authorized browser pages and recent events")
+def catalog(agent_id: str, user: Member, store: Store, response: Response) -> BrowserCatalog:
+    response.headers["Cache-Control"] = "private, no-store"
     return BrowserCatalog.model_validate(store.catalog(user, agent_id))
+
+
+@router.put(
+    "/credentials/{page_id}",
+    status_code=204,
+    summary="Save or toggle a resource credential",
+    openapi_extra={
+        "requestBody": {
+            "required": True,
+            "content": {"application/json": {"schema": AutofillSettings.model_json_schema()}},
+        }
+    },
+)
+async def configure_credential(
+    agent_id: str, page_id: str, request: Request, user: Member, store: Store
+) -> None:
+    # Never echo the request body in FastAPI validation errors.
+    if request.headers.get("content-type", "").split(";")[0] != "application/json":
+        raise HTTPException(415, "autofill_configuration")
+    if request.url.scheme != "https" and (
+        not request.client or request.client.host not in {"127.0.0.1", "::1"}
+    ):
+        raise HTTPException(403, "autofill_transport")
+    try:
+        body = AutofillSettings.model_validate_json(await request.body())
+    except ValidationError:
+        raise HTTPException(422, "autofill_configuration") from None
+    if body.password is None and body.username is not None:
+        raise HTTPException(422, "autofill_configuration")
+    credential = (
+        Credential(
+            body.username.get_secret_value() if body.username else "",
+            body.password.get_secret_value(),
+        )
+        if body.password
+        else None
+    )
+    try:
+        await asyncio.get_running_loop().run_in_executor(
+            None,
+            partial(
+                store.update_autofill,
+                user.id,
+                agent_id,
+                page_id,
+                body.version,
+                enabled=body.enabled,
+                credential=credential,
+            ),
+        )
+    except Rejected as exc:
+        raise HTTPException(exc.status, exc.reason) from None
+
+
+@router.delete("/credentials/{page_id}", status_code=204, summary="Forget a resource credential")
+def delete_credential(
+    agent_id: str, page_id: str, version: int, user: Member, store: Store
+) -> None:
+    try:
+        store.update_autofill(user.id, agent_id, page_id, version, enabled=None)
+    except Rejected as exc:
+        raise HTTPException(exc.status, exc.reason) from None
 
 
 @router.post("/pages", summary="Register a browser destination without granting access")
@@ -84,44 +155,4 @@ def page(body: BrowserPageDraft, _: Admin, store: Store) -> BrowserPageId:
 def grant(body: BrowserGrant, user: Admin, store: Store) -> BrowserCatalogVersion:
     return BrowserCatalogVersion(
         version=store.set_grant(user.id, body.agent_id, body.page_id, body.access)
-    )
-
-
-@router.post("/shortcuts", summary="Create a personal browser shortcut")
-def create_shortcut(
-    agent_id: str, body: ShortcutDraft, user: Member, store: Store
-) -> CatalogShortcut:
-    return CatalogShortcut.model_validate(store.save(user.id, agent_id, body))
-
-
-@router.put("/shortcuts/{shortcut_id}", summary="Append a browser shortcut revision")
-def edit_shortcut(
-    shortcut_id: str, agent_id: str, body: ShortcutEdit, user: Member, store: Store
-) -> CatalogShortcut:
-    return CatalogShortcut.model_validate(
-        store.save(user.id, agent_id, body, shortcut_id, body.version)
-    )
-
-
-@router.get(
-    "/shortcuts/{shortcut_id}/versions", summary="List revisions for browser shortcut rollback"
-)
-def versions(shortcut_id: str, agent_id: str, user: Member, store: Store) -> list[CatalogShortcut]:
-    return [
-        CatalogShortcut.model_validate(row) for row in store.history(user.id, agent_id, shortcut_id)
-    ]
-
-
-@router.delete(
-    "/shortcuts/{shortcut_id}", summary="Disable a browser shortcut at its current revision"
-)
-def delete_shortcut(
-    shortcut_id: str,
-    agent_id: str,
-    version: Annotated[int, Query(ge=1)],
-    user: Member,
-    store: Store,
-) -> BrowserCatalogVersion:
-    return BrowserCatalogVersion.model_validate(
-        store.save(user.id, agent_id, None, shortcut_id, version)
     )

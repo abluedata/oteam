@@ -143,3 +143,65 @@ it("does not submit a stale model or effort after a catalog refresh", () => {
   expect(card).not.toHaveTextContent("unsupported");
   expect(screen.getByRole("textbox")).toHaveValue("keep my text");
 });
+
+it("polishes only the draft, without sending it or overwriting newer edits", async () => {
+  const { textAssistApi } = await import("../../api/modules/textAssist");
+  const api = vi.spyOn(textAssistApi, "assist");
+  let resolve!: (value: { text: string }) => void;
+  api
+    .mockReturnValueOnce(
+      new Promise((r) => {
+        resolve = r;
+      }),
+    )
+    .mockResolvedValueOnce({ text: "clearer draft" });
+  const card = openComposer();
+  const input = within(card).getByRole("textbox");
+  const polish = within(card).getByRole("button", {
+    name: "chat.polish.tooltip",
+  });
+  expect(polish).toBeDisabled();
+  fireEvent.change(input, { target: { value: "first" } });
+  fireEvent.click(polish);
+  expect(api).toHaveBeenCalledWith({
+    kind: "chat.prompt",
+    text: "first",
+    allow_external: true,
+  });
+  fireEvent.change(input, { target: { value: "newer" } });
+  resolve({ text: "stale" });
+  await waitFor(() => expect(polish).toBeEnabled());
+  expect(input).toHaveValue("newer");
+  fireEvent.click(polish);
+  await waitFor(() => expect(input).toHaveValue("clearer draft"));
+  api.mockRestore();
+});
+
+it("offers an opt-in completion without editing or sending until accepted", async () => {
+  const { textAssistApi } = await import("../../api/modules/textAssist");
+  const assist = vi
+    .spyOn(textAssistApi, "assist")
+    .mockResolvedValue({ text: "剩下的测试" });
+  try {
+    const card = openComposer();
+    const box = within(card).getByRole("textbox");
+    const toggle = within(card).getByRole("button", {
+      name: "chat.completion.label",
+    });
+    expect(toggle).toHaveAttribute("aria-pressed", "false");
+    fireEvent.focus(box);
+    fireEvent.change(box, { target: { value: "请检查" } });
+    fireEvent.click(toggle);
+    expect(toggle).toHaveAttribute("aria-pressed", "true");
+    await within(card).findByText("剩下的测试", {}, { timeout: 2000 });
+    expect(assist).toHaveBeenCalledTimes(1);
+    expect(box).toHaveValue("请检查");
+    fireEvent.keyDown(box, { key: "Tab" });
+    expect(box).toHaveValue("请检查剩下的测试");
+    expect(within(card).queryByText("剩下的测试")).toBeNull();
+    fireEvent.click(toggle);
+    expect(toggle).toHaveAttribute("aria-pressed", "false");
+  } finally {
+    assist.mockRestore();
+  }
+});

@@ -16,12 +16,22 @@ const state = vi.hoisted(() => ({
   setChatSidebarOpen: vi.fn(),
 }));
 
+const routeState = vi.hoisted(() => ({ path: "" }));
 vi.mock("react-router-dom", () => ({
   useLocation: () => ({ pathname: state.pathname }),
   useNavigate: () => state.navigate,
-  Routes: ({ children }: { children: ReactNode }) => children,
+  Routes: ({
+    children,
+    location,
+  }: {
+    children: ReactNode;
+    location?: { pathname: string };
+  }) => {
+    routeState.path = location?.pathname ?? state.pathname;
+    return children;
+  },
   Route: ({ path, element }: { path: string; element: ReactNode }) =>
-    path === state.pathname ? element : null,
+    path === routeState.path ? element : null,
 }));
 
 vi.mock("../Sidebar", () => ({
@@ -68,6 +78,8 @@ vi.mock("../../utils/permissions", () => ({
 vi.mock("../../routes", () => ({
   routeConfigs: [
     { path: "/chat", useWrapper: true },
+    { path: "/sessions", element: <div data-testid="sessions-page" /> },
+    { path: "/workspaces", element: null },
     { path: "/tasks", element: <div data-testid="tasks-page" /> },
   ],
   resolveSelectedKey: (path: string) => path.slice(1),
@@ -75,6 +87,10 @@ vi.mock("../../routes", () => ({
   MOBILE_FULLSCREEN_PATHS: new Set(["/chat"]),
   SELF_HEADER_PATHS: new Set(["/chat"]),
   isWorkbenchPath: () => false,
+}));
+
+vi.mock("../../pages/Workspaces", () => ({
+  default: () => <div data-testid="workspaces-page" />,
 }));
 
 vi.mock("../../pages/Chat", () => ({
@@ -309,4 +325,23 @@ describe("MainLayout 共享顶栏", () => {
     expect(globalBar?.parentElement).toBe(bodyRow?.parentElement);
     expect(globalBar).toHaveClass("octop-desktop-drag");
   });
+});
+
+it("keeps the same session and chat nodes across all three main tabs", async () => {
+  state.pathname = "/sessions";
+  const { rerender } = render(<MainLayout />);
+  const session = screen.getByTestId("sessions-page");
+  state.pathname = "/chat";
+  rerender(<MainLayout />);
+  const chat = await screen.findByTestId("chat-page");
+  expect(session).not.toBeVisible();
+  state.pathname = "/workspaces";
+  rerender(<MainLayout />);
+  expect(await screen.findByTestId("workspaces-page")).toBeVisible();
+  expect(screen.getByTestId("chat-page")).toBe(chat);
+  expect(chat).not.toBeVisible();
+  state.pathname = "/sessions";
+  rerender(<MainLayout />);
+  expect(screen.getByTestId("sessions-page")).toBe(session);
+  expect(session).toBeVisible();
 });

@@ -31,7 +31,6 @@ export default function ExpertAvatarPicker({
   onRemove,
 }: ExpertAvatarPickerProps) {
   const { imageUrl, presetId: rawPresetId } = splitExpertAvatarUrl(iconUrl);
-  // First grid tile is ``default.svg``. Duplicate drawings share that tile.
   const presetId = canonicalExpertPresetId(rawPresetId);
 
   return (

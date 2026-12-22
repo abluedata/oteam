@@ -1,6 +1,12 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Alert, Button, Popconfirm, Spin } from "antd";
-import { ArrowLeft, ArrowUpRight, ShieldCheck, Target } from "lucide-react";
+import {
+  ArrowLeft,
+  ArrowUpRight,
+  ChevronRight,
+  ShieldCheck,
+  Target,
+} from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { useNavigate } from "react-router-dom";
 import type { AiTeamOverview } from "../../../api/modules/octopBot/aiTeamTypes";
@@ -10,6 +16,9 @@ import {
 } from "../../../api/modules/octopBot/controlledGoals";
 import { apiErrorMessage } from "../../../utils/apiError";
 import { personalExecutionStage } from "../../../utils/personalExecutionStage";
+import type { LinkedTaskMessage } from "../../../api/modules/organizationMessages";
+import { stepStatusTone } from "../../Chat/components/personalStepHelpers";
+import { GoalExecutionSteps, GoalOutcome } from "./GoalExecutionSteps";
 import { GoalContract } from "./GoalContract";
 import { GoalInbox } from "./GoalInbox";
 import { GoalRepoGrantsPanel } from "./GoalRepoGrantsPanel";
@@ -19,10 +28,18 @@ export function ControlledGoalDetail({
   groupId,
   overview,
   onBack,
+  liveTask,
+  focusStepId,
+  inDrawer = false,
+  onOpenThread,
 }: {
   groupId: string;
   overview: AiTeamOverview;
   onBack?: () => void;
+  liveTask?: LinkedTaskMessage | null;
+  focusStepId?: string | null;
+  inDrawer?: boolean;
+  onOpenThread?: () => void;
 }) {
   const { t } = useTranslation();
   const navigate = useNavigate();
@@ -79,9 +96,46 @@ export function ControlledGoalDetail({
   const onControl = () =>
     navigate("/remote?target_id=" + encodeURIComponent(groupId));
 
+  const [expanded, setExpanded] = useState(false);
+  const [more, setMore] = useState(false);
+  const body = useRef<HTMLDivElement>(null);
+  const revoked = !!(goal?.revoked || liveTask?.revoked);
+  const live = revoked ? null : liveTask;
+  const steps = live?.execution_steps;
+  const hasSteps = !!steps?.length;
+  const focused = steps?.some((s) => s.node === focusStepId) || !hasSteps;
+  useEffect(() => {
+    if (goal && focusStepId && focused)
+      body.current
+        ?.querySelector('[data-focused="true"]')
+        ?.scrollIntoView?.({ block: "center" });
+  }, [focusStepId, goal, focused, hasSteps]);
+  const personal = plan?.personal_chat;
+  const single = personal && plan.strategy === "single";
+  const workspace = live?.workspace_name || plan?.workspace_grant?.name;
+  const autoOpen = !personal && !!live?.pending?.some((p) => p.can_act);
+  const inbox = goal && (
+    <GoalInbox
+      key={String(revoked) + String(autoOpen)}
+      groupId={groupId}
+      workspaceId={goal.workspace_id}
+      userId={overview.current_user.id}
+      ownerId={goal.owner_id}
+      onControl={onControl}
+      embedded={personal}
+      defaultOpen={autoOpen}
+    />
+  );
+  const mode = !plan
+    ? ""
+    : single
+    ? t("chat.publishTask.execution.single", "独立执行")
+    : t("controlledGoal." + plan.intent.mode);
+  const visibility = plan ? t("controlledGoal." + plan.visibility) : "";
+
   return (
-    <section className={styles.detail}>
-      <div className={styles.inner}>
+    <section className={styles.detail} data-drawer={inDrawer}>
+      <div ref={body} className={styles.inner}>
         {onBack && (
           <Button type="text" icon={<ArrowLeft size={15} />} onClick={onBack}>
             {t("teamTaskDirectory.board")}
@@ -101,100 +155,151 @@ export function ControlledGoalDetail({
         ) : goal && plan ? (
           <>
             <div className={styles.title}>
-              <Target size={17} />
-              {plan.personal_chat
-                ? t("chat.publishTask.personal")
-                : t("controlledGoal.title")}
-              {plan.personal_chat ? (
-                plan.workspace_grant &&
-                !goal.revoked && (
-                  <span>
-                    {t("workspaceDelegation.copy", {
-                      name: plan.workspace_grant.name,
-                    })}
-                  </span>
-                )
-              ) : (
-                <span>
-                  {goal.project_id === "default"
-                    ? t("teamTaskDirectory.defaultWorkspace")
-                    : goal.project_id}
+              <span className={styles.badge}>
+                <Target size={14} />
+                {personal
+                  ? t("chat.publishTask.personal")
+                  : t("controlledGoal.title")}
+              </span>
+              {liveTask && (
+                <span
+                  className={styles.badge}
+                  data-tone={
+                    live?.workspace_conflicts?.length
+                      ? "warning"
+                      : stepStatusTone(liveTask.status)
+                  }
+                >
+                  {live?.workspace_conflicts?.length
+                    ? t("workspaceDelegation.conflicts", "合并有冲突")
+                    : t("remote.status." + liveTask.status)}
                 </span>
               )}
+              {single && <span className={styles.badge}>{mode}</span>}
+              {personal
+                ? workspace &&
+                  !revoked &&
+                  t("workspaceDelegation.copy", { name: workspace })
+                : goal.project_id === "default"
+                ? t("teamTaskDirectory.defaultWorkspace")
+                : goal.project_id}
             </div>
-            <h2>{plan.intent.goal}</h2>
-            <div className={styles.actions}>
-              <Button
-                type="primary"
-                icon={<ArrowUpRight size={16} />}
-                onClick={onControl}
+            <h2
+              className={
+                !expanded && plan.intent.goal.length > 120
+                  ? styles.clamped
+                  : undefined
+              }
+            >
+              {plan.intent.goal}
+            </h2>
+            {plan.intent.goal.length > 120 && (
+              <button
+                type="button"
+                className={styles.toggle}
+                aria-expanded={expanded}
+                onClick={() => setExpanded(!expanded)}
               >
-                {t("controlledGoal.control")}
-              </Button>
-              {goal.revoked ? (
-                <span role="status">{t("controlledGoal.revoked")}</span>
-              ) : (
-                goal.owner_id === overview.current_user.id && (
-                  <Popconfirm
-                    title={t("controlledGoal.confirmRevoke")}
-                    description={t("controlledGoal.revokeHint")}
-                    okButtonProps={{ danger: true }}
-                    okText={t("controlledGoal.confirm")}
-                    cancelText={t("controlledGoal.cancel")}
-                    onConfirm={revoke}
-                  >
-                    <Button type="text" danger loading={revoking}>
-                      {t("controlledGoal.revoke")}
-                    </Button>
-                  </Popconfirm>
-                )
+                {expanded
+                  ? t("chat.publishTask.execution.collapse", "收起")
+                  : t("chat.publishTask.execution.expandGoal", "展开完整目标")}
+              </button>
+            )}
+            {!personal && (
+              <div className={styles.meta}>
+                {t("controlledGoal.owner")} {userName(goal.owner_id)} ·{" "}
+                {t("chat.publishTask.execution.decider", "决策人")}{" "}
+                {userName(plan.decider)} ·{" "}
+                {t("chat.publishTask.execution.visibility", "可见范围")}{" "}
+                {visibility}
+              </div>
+            )}
+            {live && <GoalOutcome task={live} />}
+            <h3>
+              {steps?.length
+                ? t("chat.publishTask.execution.progress", "执行进度")
+                : t("controlledGoal.plan")}
+              {!!steps?.length && (
+                <small>
+                  {steps.filter((s) => s.status === "completed").length} /{" "}
+                  {steps.length}
+                </small>
               )}
-            </div>
-            <dl>
-              <div>
-                <dt>{t("controlledGoal.visibility")}</dt>
-                <dd>{t("controlledGoal." + plan.visibility)}</dd>
-              </div>
-              <div>
-                <dt>{t("controlledGoal.owner")}</dt>
-                <dd>{userName(goal.owner_id)}</dd>
-              </div>
-              <div>
-                <dt>{t("controlledGoal.decider")}</dt>
-                <dd>{userName(plan.decider)}</dd>
-              </div>
-              <div>
-                <dt>{t("controlledGoal.mode")}</dt>
-                <dd>{t("controlledGoal." + plan.intent.mode)}</dd>
-              </div>
-              <div>
-                <dt>{t("controlledGoal.limit")}</dt>
-                <dd>{plan.intent.action_budget}</dd>
-              </div>
-              {plan.intent.source_ids.length > 0 && (
-                <div>
-                  <dt>{t("controlledGoal.sources")}</dt>
-                  <dd>
-                    {plan.intent.source_ids
-                      .map(
-                        (id) =>
-                          overview.code_sources?.find(
-                            (source) => source.source_id === id,
-                          )?.name || id,
-                      )
-                      .join(" · ")}
-                  </dd>
-                </div>
+            </h3>
+            <p className={styles.notice}>
+              <ShieldCheck size={16} />
+              {t(
+                plan.workspace_grant
+                  ? revoked
+                    ? "controlledGoal.revoked"
+                    : "chat.publishTask.execution.breakdownHint"
+                  : plan.intent.build_contract
+                  ? "controlledGoal.buildContract"
+                  : "controlledGoal.textOnly",
               )}
-            </dl>
-            <GoalInbox
-              key={String(goal.revoked)}
-              groupId={groupId}
-              workspaceId={goal.workspace_id}
-              userId={overview.current_user.id}
-              ownerId={goal.owner_id}
-              onControl={onControl}
-            />
+            </p>
+
+            {steps?.length ? (
+              <GoalExecutionSteps
+                steps={steps}
+                strategy={live?.strategy ?? plan.strategy}
+                focusStepId={focusStepId}
+                onOpenThread={onOpenThread}
+              />
+            ) : (
+              <ol className={styles.timeline}>
+                {plan.nodes
+                  .flatMap((node) =>
+                    node.children.length ? node.children : [node],
+                  )
+                  .map((node, i) => (
+                    <li
+                      key={node.node_id}
+                      data-focused={
+                        !revoked &&
+                        (node.node_id === focusStepId ||
+                          (node.kind === "Human" &&
+                            node.action === focusStepId))
+                      }
+                    >
+                      <span className={styles.marker}>{i + 1}</span>
+                      <div className={styles.stepHead}>
+                        <strong>
+                          {personal && node.action === "draft"
+                            ? personalExecutionStage(node.node_id, t) ??
+                              t("chat.publishTask.execution.execute")
+                            : t(
+                                "controlledGoal.actions." + node.action,
+                                node.action,
+                              )}
+                        </strong>
+                        {node.agent && <span>{agentName(node.agent)}</span>}
+                        {node.kind === "Human" && (
+                          <span>
+                            {userName(
+                              node.action === "execution"
+                                ? goal.owner_id
+                                : plan.decider,
+                            )}
+                          </span>
+                        )}
+                        {node.kind === "Human" ? (
+                          <span className={styles.badge} data-tone="warning">
+                            {t("chat.publishTask.execution.human", "人工")}
+                          </span>
+                        ) : (
+                          node.kind === "Agent" && (
+                            <span className={styles.badge}>AI</span>
+                          )
+                        )}
+                      </div>
+                      {node.action === "decision" && (
+                        <p>{plan.intent.decision}</p>
+                      )}
+                    </li>
+                  ))}
+              </ol>
+            )}
             {plan.intent.source_ids.length > 0 && (
               <GoalRepoGrantsPanel
                 groupId={groupId}
@@ -203,7 +308,7 @@ export function ControlledGoalDetail({
                   goal.owner_id === overview.current_user.id ||
                   plan.decider === overview.current_user.id
                 }
-                goalRevoked={goal.revoked}
+                goalRevoked={revoked}
               />
             )}
             {plan.intent.build_contract && (
@@ -214,59 +319,108 @@ export function ControlledGoalDetail({
                   task?.group_id === groupId &&
                   task.pipeline_stage === "approved"
                 }
-                revoked={goal.revoked}
+                revoked={revoked}
               />
             )}
-            <h3>{t("controlledGoal.plan")}</h3>
-            <p className={styles.notice}>
-              <ShieldCheck size={16} />
-              {t(
-                plan.workspace_grant
-                  ? goal.revoked
-                    ? "controlledGoal.revoked"
-                    : "chat.publishTask.execution.breakdownHint"
-                  : plan.intent.build_contract
-                  ? "controlledGoal.buildContract"
-                  : "controlledGoal.textOnly",
+
+            {!personal && inbox}
+            <details
+              className={styles.inbox}
+              open={more}
+              onToggle={(e) => setMore(e.currentTarget.open)}
+            >
+              <summary>
+                <ChevronRight size={14} />
+                {t("chat.publishTask.execution.records", "更多信息与记录")}
+                <small>
+                  {personal && visibility + " · "}
+                  {mode} ·{" "}
+                  {t("chat.publishTask.execution.budget", "上限 {{n}}", {
+                    n: plan.intent.action_budget,
+                  })}
+                </small>
+              </summary>
+              {more && (
+                <>
+                  <dl>
+                    {personal && (
+                      <>
+                        <div>
+                          <dt>{t("controlledGoal.visibility")}</dt>
+                          <dd>{visibility}</dd>
+                        </div>
+                        <div>
+                          <dt>{t("controlledGoal.owner")}</dt>
+                          <dd>{userName(goal.owner_id)}</dd>
+                        </div>
+                        <div>
+                          <dt>{t("controlledGoal.decider")}</dt>
+                          <dd>{userName(plan.decider)}</dd>
+                        </div>
+                      </>
+                    )}
+                    <div>
+                      <dt>{t("controlledGoal.mode")}</dt>
+                      <dd>{mode}</dd>
+                    </div>
+                    <div>
+                      <dt>{t("controlledGoal.limit")}</dt>
+                      <dd>{plan.intent.action_budget}</dd>
+                    </div>
+                    {plan.intent.source_ids.length > 0 && (
+                      <div>
+                        <dt>{t("controlledGoal.sources")}</dt>
+                        <dd>
+                          {plan.intent.source_ids
+                            .map(
+                              (id) =>
+                                overview.code_sources?.find(
+                                  (source) => source.source_id === id,
+                                )?.name || id,
+                            )
+                            .join(" · ")}
+                        </dd>
+                      </div>
+                    )}
+                  </dl>
+                  {personal && inbox}
+                </>
               )}
-            </p>
-            <ol>
-              {plan.nodes
-                .flatMap((node) =>
-                  node.children.length ? node.children : [node],
-                )
-                .map((node) => (
-                  <li key={node.node_id}>
-                    <strong>
-                      {plan.personal_chat && node.action === "draft"
-                        ? personalExecutionStage(node.node_id, t) ??
-                          t("chat.publishTask.execution.execute")
-                        : t(
-                            "controlledGoal.actions." + node.action,
-                            node.action,
-                          )}
-                    </strong>
-                    {node.agent && <span>{agentName(node.agent)}</span>}
-                    {node.kind === "Human" && (
-                      <span>
-                        {userName(
-                          node.action === "execution"
-                            ? goal.owner_id
-                            : plan.decider,
-                        )}
-                      </span>
-                    )}
-                    {node.action === "decision" && (
-                      <p>{plan.intent.decision}</p>
-                    )}
-                  </li>
-                ))}
-            </ol>
+            </details>
           </>
         ) : (
           <Spin />
         )}
       </div>
+      {goal && (
+        <div className={styles.footer}>
+          <Button
+            type="primary"
+            icon={<ArrowUpRight size={16} />}
+            onClick={onControl}
+          >
+            {t("controlledGoal.control")}
+          </Button>
+          {revoked ? (
+            <span role="status">{t("controlledGoal.revoked")}</span>
+          ) : (
+            goal.owner_id === overview.current_user.id && (
+              <Popconfirm
+                title={t("controlledGoal.confirmRevoke")}
+                description={t("controlledGoal.revokeHint")}
+                okButtonProps={{ danger: true }}
+                okText={t("controlledGoal.confirm")}
+                cancelText={t("controlledGoal.cancel")}
+                onConfirm={revoke}
+              >
+                <Button type="text" danger loading={revoking}>
+                  {t("controlledGoal.revoke")}
+                </Button>
+              </Popconfirm>
+            )
+          )}
+        </div>
+      )}
     </section>
   );
 }

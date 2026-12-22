@@ -5,8 +5,6 @@ import {
   ChevronLeft,
   Copy,
   Download,
-  FileCode2,
-  FileText,
   Folder,
   GitBranch,
   ListTree,
@@ -21,8 +19,8 @@ import type {
   StandaloneWorkspaceItem,
 } from "../../api/modules/workspaces";
 import { workspaceFileEndpoint } from "../../api/modules/workspaces";
-import CodePreview from "../../components/CodePreview";
-import Markdown from "../../components/Markdown/LazyMarkdown";
+import WorkspaceTextPane, { MarkdownMode } from "./WorkspaceTextPane";
+import { useWorkspaceZoom, WorkspaceZoom } from "./WorkspaceZoom";
 import { useServerTimezone } from "../../hooks/useServerTimezone";
 import { formatServerMonthDayClock } from "../../utils/formatMessageTime";
 import FileViewer from "../Agent/Workspace/components/FileViewer";
@@ -37,7 +35,8 @@ import { fileBasename, formatFileSize } from "../OctopBot/aiTeam/taskFileProbe";
 import { extractMarkdownHeadings } from "./markdownOutline";
 import { useSessionFileEdit } from "./useSessionFileEdit";
 import WorkspacePreviewMode from "../Agent/Workspace/components/WorkspacePreviewMode";
-import WorkspaceEditActions from "../Agent/Workspace/components/WorkspaceEditActions";
+import WorkspaceSaveActions from "./WorkspaceSaveActions";
+import WorkspaceFileIcon from "./WorkspaceFileIcon";
 import styles from "./stage.module.less";
 
 interface WorkspaceFileStageProps {
@@ -54,6 +53,9 @@ interface WorkspaceFileStageProps {
   onRetryDiff?: () => void;
   activeEntry: StandaloneWorkspaceFileEntry | null;
   fileText: string;
+  onFileSaved: (content: string) => void;
+  onDirtyChange?: (path: string, dirty: boolean) => void;
+  openPaths?: Set<string>;
   fileLoading: boolean;
   fileError: string;
   isBinary: boolean;
@@ -82,6 +84,9 @@ export default function WorkspaceFileStage({
   onRetryDiff,
   activeEntry,
   fileText,
+  onFileSaved,
+  onDirtyChange,
+  openPaths,
   fileLoading,
   fileError,
   isBinary,
@@ -99,7 +104,9 @@ export default function WorkspaceFileStage({
   onSelectFile,
 }: WorkspaceFileStageProps) {
   const timeZone = useServerTimezone();
-  const [previewMode, setPreviewMode] = useState(true);
+  const [mode, setMode] = useState<"document" | "source" | "split" | null>(
+    null,
+  );
   const [outlineOpen, setOutlineOpen] = useState(true);
   const [activeHeadingIdx, setActiveHeadingIdx] = useState(0);
   const [searchTrigger, setSearchTrigger] = useState(0);
@@ -114,7 +121,8 @@ export default function WorkspaceFileStage({
   }`;
 
   useEffect(() => {
-    setPreviewMode(!highlightRange);
+    setMode(null);
+    setSearchTrigger(0);
     setActiveHeadingIdx(0);
   }, [activePath, workspace?.id, viewKind, highlightRange]);
 
@@ -122,54 +130,36 @@ export default function WorkspaceFileStage({
   const mediaKind = activePath ? getMediaKind(activePath) : null;
   const docKind = activePath ? getDocKind(activePath) : null;
   const isMarkdown = previewKind === "markdown";
-  const { canEdit, editing, draft, setDraft, saving, save } =
+  const isText = Boolean(
+    viewKind === "file" && activePath && !mediaKind && !docKind && !isBinary,
+  );
+  const { canEdit, dirty, text, change, discard, saving, save } =
     useSessionFileEdit({
-      allowed:
-        canWrite &&
-        viewKind === "file" &&
-        !fileLoading &&
-        !fileError &&
-        !isBinary &&
-        !mediaKind &&
-        !docKind,
+      allowed: canWrite && isText && !fileLoading && !fileError,
       workspaceId: workspace?.id,
       path: activePath ?? null,
       fileText,
-      onSaved: () => {
-        if (!activeEntry) return;
-        setPreviewMode(true);
-        onSelectFile(activeEntry);
-      },
+      onSaved: onFileSaved,
+      onDirtyChange,
+      openPaths,
     });
-  const showRichPreview = Boolean(
-    viewKind === "file" &&
-      activePath &&
-      !mediaKind &&
-      !docKind &&
-      !isBinary &&
-      previewKind !== null,
-  );
-  const useCodePreview = Boolean(
-    viewKind === "file" &&
-      activePath &&
-      !mediaKind &&
-      !docKind &&
-      !isBinary &&
-      (!previewKind || !previewMode),
-  );
-  const needsFill = Boolean(
-    viewKind === "file" &&
-      (useCodePreview ||
-        (previewMode && previewNeedsFillLayout(previewKind)) ||
-        Boolean(docKind)),
-  );
+  const split = isMarkdown && mode === "split";
+  const previewMode = mode
+    ? mode === "document"
+    : !highlightRange && (isMarkdown || !dirty);
+  // Keep the source view after a restored draft is saved or undone.
+  useEffect(() => {
+    if (previewKind === "html" && dirty && mode === null) setMode("source");
+  }, [previewKind, dirty, mode]);
+  const showRichPreview = isText && previewKind !== null;
+  const showMarkdown = isText && isMarkdown && (previewMode || split);
+  const useCodePreview = isText && (!previewKind || !previewMode || split);
+  const zoom = useWorkspaceZoom(useCodePreview || showMarkdown);
+  const needsFill = previewNeedsFillLayout(previewKind) || Boolean(docKind);
 
   const headings = useMemo(
-    () =>
-      isMarkdown && previewMode && viewKind === "file"
-        ? extractMarkdownHeadings(fileText)
-        : [],
-    [fileText, isMarkdown, previewMode, viewKind],
+    () => (showMarkdown && !split ? extractMarkdownHeadings(text) : []),
+    [text, showMarkdown, split],
   );
 
   const minHeadingLevel = useMemo(
@@ -260,7 +250,7 @@ export default function WorkspaceFileStage({
                     className={styles.quickCard}
                     onClick={() => onSelectFile(entry)}
                   >
-                    <FileText size={15} style={{ flexShrink: 0 }} />
+                    <WorkspaceFileIcon path={entry.path} size={15} />
                     <span className={styles.quickLabel}>{entry.name}</span>
                   </button>
                 ))}
@@ -283,16 +273,31 @@ export default function WorkspaceFileStage({
       className={stageClass}
       aria-label="文件全景阅读区"
       data-testid="workspaces-stage-pane"
+      ref={zoom.ref}
+      onKeyDownCapture={(event) => {
+        zoom.shortcut(event);
+        if (
+          !canEdit ||
+          (!useCodePreview && !showMarkdown && !dirty) ||
+          !(event.metaKey || event.ctrlKey) ||
+          event.altKey ||
+          event.shiftKey ||
+          event.nativeEvent.isComposing ||
+          event.key.toLowerCase() !== "s"
+        )
+          return;
+        event.preventDefault();
+        event.stopPropagation();
+        if (!event.repeat) void save();
+      }}
     >
       <header className={styles.stageHeader}>
         <div className={styles.stageFileInfo}>
           <span className={styles.stageFileIcon} aria-hidden>
             {viewKind === "diff" ? (
               <GitBranch size={15} />
-            ) : isMarkdown ? (
-              <FileText size={15} />
             ) : (
-              <FileCode2 size={15} />
+              <WorkspaceFileIcon path={activePath} size={16} />
             )}
           </span>
           <div className={styles.stageTitleCol}>
@@ -317,27 +322,33 @@ export default function WorkspaceFileStage({
               onChange={(v) => onViewKindChange(v as "file" | "diff")}
             />
           )}
-          {showRichPreview && !editing && (
-            <WorkspacePreviewMode
-              preview={previewMode}
-              onChange={setPreviewMode}
+          {isMarkdown && showRichPreview ? (
+            <MarkdownMode
+              editable={canEdit}
+              mode={split ? "split" : previewMode ? "document" : "source"}
+              onChange={setMode}
             />
+          ) : (
+            showRichPreview && (
+              <WorkspacePreviewMode
+                preview={previewMode}
+                editable={canEdit}
+                onChange={(preview) => setMode(preview ? "document" : "source")}
+              />
+            )
           )}
-          {canEdit && (
-            <WorkspaceEditActions
-              editing={editing}
+          {(useCodePreview || showMarkdown) && (
+            <WorkspaceZoom zoom={zoom.zoom} change={zoom.change} />
+          )}
+          {canEdit && (useCodePreview || showMarkdown || dirty) && (
+            <WorkspaceSaveActions
+              dirty={dirty}
               saving={saving}
-              onEdit={() =>
-                setDraft({
-                  base: fileText,
-                  text: fileText.replace(/^\uFEFF/, ""),
-                })
-              }
-              onSave={() => void save()}
-              onCancel={() => setDraft(null)}
+              save={save}
+              discard={discard}
             />
           )}
-          {!compact && !editing && headings.length > 0 && !outlineOpen && (
+          {!compact && headings.length > 0 && !outlineOpen && (
             <Tooltip title="展开文档目录">
               <button
                 type="button"
@@ -349,7 +360,7 @@ export default function WorkspaceFileStage({
               </button>
             </Tooltip>
           )}
-          {useCodePreview && !editing && (
+          {useCodePreview && (
             <Tooltip title="查找 (Ctrl+F)">
               <button
                 type="button"
@@ -546,43 +557,30 @@ export default function WorkspaceFileStage({
               下载 {fileBasename(activePath)}
             </Button>
           </div>
-        ) : editing && draft ? (
-          <div className={styles.readerFill}>
-            <FileViewer
-              path={activePath}
-              editMode
-              saving={saving}
-              value={draft.text}
-              onChange={(text) => setDraft((old) => old && { ...old, text })}
-            />
-          </div>
-        ) : useCodePreview ? (
-          <div className={styles.readerFill}>
-            <CodePreview
-              path={activePath}
-              value={fileText}
-              height="100%"
-              borderless
-              searchTrigger={searchTrigger}
-              highlightRange={highlightRange}
-            />
-          </div>
-        ) : isMarkdown && previewMode ? (
-          <div className={styles.readerScroll} ref={readerRef}>
-            <article className={styles.markdownArticle}>
-              <Markdown content={fileText} />
-            </article>
-          </div>
+        ) : useCodePreview || showMarkdown ? (
+          <WorkspaceTextPane
+            key={JSON.stringify([workspace?.id, activePath])}
+            path={activePath}
+            text={text}
+            change={canEdit ? change : undefined}
+            saving={saving}
+            source={useCodePreview}
+            document={showMarkdown}
+            readerRef={readerRef}
+            zoom={zoom.zoom}
+            searchTrigger={searchTrigger}
+            highlightRange={highlightRange}
+          />
         ) : (
           <div className={needsFill ? styles.readerFill : styles.readerScroll}>
             <FileViewer
               path={activePath}
               fetchUrl={fetchUrl}
               editMode={false}
-              value={fileText}
+              value={text}
               onChange={() => {}}
               previewMode={previewMode}
-              onSwitchToSource={() => setPreviewMode(false)}
+              onSwitchToSource={() => setMode("source")}
             />
           </div>
         )}

@@ -1,3 +1,4 @@
+import { LocalFileMenu } from "../../components/LocalFileMenu";
 import {
   lazy,
   Suspense,
@@ -112,20 +113,22 @@ export function useSessionFileLinks(
       const file = parseSessionFileLink(href, workspacePath);
       if (!file || !sessionKey) return null;
       return (
-        <a
-          href={href}
-          title={file.path}
-          style={{ display: "inline-flex", alignItems: "center", gap: 4 }}
-          onClick={(event) => {
-            event.preventDefault();
-            if (!openSessionWorkspaceLink(sessionKey, file)) void open(file);
-          }}
-        >
-          <span style={{ display: "inline-flex", flexShrink: 0 }}>
-            {fileTreeIcon(file.path, 14)}
-          </span>
-          <span>{children}</span>
-        </a>
+        <LocalFileMenu path={file.path} root={workspacePath}>
+          <a
+            href={href}
+            title={file.path}
+            style={{ display: "inline-flex", alignItems: "center", gap: 4 }}
+            onClick={(event) => {
+              event.preventDefault();
+              if (!openSessionWorkspaceLink(sessionKey, file)) void open(file);
+            }}
+          >
+            <span style={{ display: "inline-flex", flexShrink: 0 }}>
+              {fileTreeIcon(file.path, 14)}
+            </span>
+            <span>{children}</span>
+          </a>
+        </LocalFileMenu>
       );
     },
     [open, sessionKey, workspacePath],

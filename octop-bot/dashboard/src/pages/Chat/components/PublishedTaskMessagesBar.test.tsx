@@ -3,7 +3,16 @@ import { MemoryRouter, useLocation } from "react-router-dom";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { LinkedTaskMessage } from "../../../api/modules/organizationMessages";
 import { desktopApi } from "../../../api/modules/remote/desktop";
-import { PublishedTaskMessagesBar } from "./PublishedTaskMessagesBar";
+import type { AiTeamOverview } from "../../../api/modules/octopBot/aiTeamTypes";
+import {
+  controlledGoalsApi,
+  goalInboxApi,
+  type ControlledGoal,
+} from "../../../api/modules/octopBot/controlledGoals";
+import {
+  PublishedTaskMessagesBar,
+  PublishedTaskDetailDrawer,
+} from "./PublishedTaskMessagesBar";
 
 const sampleTask: LinkedTaskMessage = {
   link_id: 1,
@@ -89,7 +98,7 @@ describe("PublishedTaskMessagesBar", () => {
     expect(screen.queryByText(/演练目录/)).toBeNull();
   });
 
-  it("shows actual private agent assignments and sanitized failures on the task", () => {
+  it("shows actual private agent assignments and sanitized failures on the task", async () => {
     const item: LinkedTaskMessage = {
       ...sampleTask,
       personal_chat: true,
@@ -114,22 +123,170 @@ describe("PublishedTaskMessagesBar", () => {
         },
       ],
     };
+    const open = vi.fn();
     const view = (task: LinkedTaskMessage) => (
       <MemoryRouter>
         <PublishedTaskMessagesBar
           items={[task]}
           loading={false}
           onRefresh={vi.fn()}
-          onOpenDetail={vi.fn()}
+          onOpenDetail={open}
         />
       </MemoryRouter>
     );
     const { rerender } = render(view(item));
-    expect(screen.getByText(/gemini-test/)).toBeInTheDocument();
-    expect(screen.getByText(/检查风险/)).toBeInTheDocument();
+    expect(screen.queryByText(/gemini-test/)).toBeNull();
+    expect(screen.queryByText(/检查风险/)).toBeNull();
+    fireEvent.click(screen.getByText(item.title));
+    expect(open).toHaveBeenCalledWith(item.group_id);
+    fireEvent.click(screen.getByRole("button", { name: /独立核查/ }));
+    expect(open).toHaveBeenLastCalledWith(item.group_id, "draft-1");
+    expect(open).toHaveBeenCalledTimes(2);
     expect(screen.getByText(/额度/)).toBeVisible();
     rerender(view({ ...item, revoked: true }));
-    expect(screen.queryByText(/检查风险/)).toBeNull();
+    expect(screen.queryByText(/额度|检查风险/)).toBeNull();
+
+    const overview = {
+      tasks: [],
+      users: [],
+      available_roles: [],
+      current_user: { id: 1 },
+    } as unknown as AiTeamOverview;
+    const goal = {
+      group_id: item.group_id,
+      owner_id: 1,
+      plan: {
+        personal_chat: true,
+        strategy: "partition",
+        visibility: "private",
+        intent: {
+          goal: "检查".repeat(70),
+          mode: "auto",
+          source_ids: [],
+          action_budget: 16,
+        },
+        nodes: [],
+      },
+    } as unknown as ControlledGoal;
+    vi.spyOn(controlledGoalsApi, "read").mockResolvedValue(goal);
+    const list = vi
+      .spyOn(goalInboxApi, "list")
+      .mockResolvedValue({ items: [] });
+    const live = {
+      ...item,
+      result_excerpt: "交付".repeat(300),
+      guidance: "保留状态",
+      execution_steps: [
+        item.execution_steps![0],
+        { ...item.execution_steps![1], after: [1], effort: "high" },
+        {
+          ...item.execution_steps![0],
+          node: "code-review",
+          feedback: "service.py:1 状态错误",
+          model: "review-model",
+        },
+      ],
+    };
+    const drawer = (task: LinkedTaskMessage) => (
+      <MemoryRouter>
+        <PublishedTaskDetailDrawer
+          groupId={task.group_id}
+          task={task}
+          overview={overview}
+          focusStepId="draft-1"
+          loading={false}
+          onClose={vi.fn()}
+        />
+      </MemoryRouter>
+    );
+    rerender(drawer(live));
+    expect(await screen.findByText("gemini-test")).toBeVisible();
+    expect(screen.getByText("检查风险").closest("li")).toHaveAttribute(
+      "data-focused",
+      "true",
+    );
+    expect(screen.getByText("high")).toBeVisible();
+    expect(screen.getByText("依赖子任务 1")).toBeVisible();
+    expect(screen.getByText(/service.py:1/)).toBeVisible();
+    expect(screen.getByText(live.result_excerpt)).toBeVisible();
+    expect(screen.getByText(/保留状态/)).toBeVisible();
+    expect(screen.getByRole("button", { name: "收起" })).toHaveAttribute(
+      "aria-expanded",
+      "true",
+    );
+    fireEvent.click(screen.getByText("展开完整目标"));
+    expect(screen.queryByText("展开完整目标")).toBeNull();
+    expect(list).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByText("更多信息与记录"));
+    await waitFor(() => expect(list).toHaveBeenCalledOnce());
+    rerender(drawer({ ...live, revoked: true }));
+    expect(
+      screen.queryByText(/检查风险|gemini-test|service.py:1|保留状态/),
+    ).toBeNull();
+    expect(screen.queryByText(live.result_excerpt)).toBeNull();
+    expect(await screen.findByText("goalInbox.empty")).toBeVisible();
+  });
+
+  it("only opens the team inbox automatically for actionable tickets", async () => {
+    const overview = {
+      tasks: [],
+      users: [],
+      available_roles: [],
+      current_user: { id: 1 },
+    } as unknown as AiTeamOverview;
+    const goal = {
+      group_id: sampleTask.group_id,
+      owner_id: 1,
+      plan: {
+        decider: 2,
+        visibility: "task",
+        intent: {
+          goal: "方案验收",
+          mode: "fixed",
+          source_ids: [],
+          action_budget: 16,
+        },
+        nodes: [
+          {
+            node_id: "prototype",
+            action: "prototype",
+            kind: "Human",
+            children: [],
+          },
+        ],
+      },
+    } as unknown as ControlledGoal;
+    vi.spyOn(controlledGoalsApi, "read").mockResolvedValue(goal);
+    const list = vi
+      .spyOn(goalInboxApi, "list")
+      .mockResolvedValue({ items: [] });
+    const drawer = (can_act: boolean) => (
+      <MemoryRouter>
+        <PublishedTaskDetailDrawer
+          groupId={sampleTask.group_id}
+          task={{
+            ...sampleTask,
+            pending: [{ ...sampleTask.pending[0], can_act }],
+          }}
+          overview={overview}
+          focusStepId="prototype"
+          loading={false}
+          onClose={vi.fn()}
+        />
+      </MemoryRouter>
+    );
+    const { rerender } = render(drawer(false));
+    expect(
+      (await screen.findByText("prototype")).closest("li"),
+    ).toHaveAttribute("data-focused", "true");
+    expect(list).not.toHaveBeenCalled();
+    rerender(drawer(true));
+    await waitFor(() =>
+      expect(list).toHaveBeenCalledExactlyOnceWith(sampleTask.group_id),
+    );
+    expect(
+      screen.getByText("goalInbox.title").closest("details"),
+    ).toHaveAttribute("open");
   });
 
   it("sends typed guidance only to the selected active task, preserving IME input", async () => {
@@ -316,6 +473,7 @@ describe("PublishedTaskMessagesBar", () => {
       ),
     );
     expect(onRefresh).toHaveBeenCalledTimes(1);
+    expect(onOpenDetail).not.toHaveBeenCalled();
 
     fireEvent.click(
       screen.getByRole("button", { name: /openDetail|查看详情/i }),

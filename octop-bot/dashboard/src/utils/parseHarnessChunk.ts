@@ -124,6 +124,10 @@ export interface HitlRequiredChunk {
 
 export interface SlashActionChunk {
   type: "slash_action";
+  removed_tokens?: number;
+  before_tokens?: number;
+  after_tokens?: number;
+  max_tokens?: number;
   action: string;
   agent_id?: string;
   mode?: string;
@@ -304,6 +308,18 @@ export function parseHarnessChunk(line: string): HarnessChunk | null {
     case "slash_action":
       return {
         type: "slash_action",
+        ...(typeof obj.before_tokens === "number"
+          ? { before_tokens: obj.before_tokens }
+          : {}),
+        ...(typeof obj.after_tokens === "number"
+          ? { after_tokens: obj.after_tokens }
+          : {}),
+        ...(typeof obj.max_tokens === "number"
+          ? { max_tokens: obj.max_tokens }
+          : {}),
+        ...(typeof obj.removed_tokens === "number"
+          ? { removed_tokens: obj.removed_tokens }
+          : {}),
         action: typeof obj.action === "string" ? obj.action : "",
         agent_id: agentId,
         mode: typeof obj.mode === "string" ? obj.mode : undefined,

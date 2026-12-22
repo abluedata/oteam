@@ -132,80 +132,6 @@ def _tool_limit_note(specs: dict[str, Any], locale: str) -> str | None:
     return "\n".join(lines) if lines else None
 
 
-def _team_workspace_note(
-    manager: Any,
-    cfg: dict[str, Any],
-    locale: str,
-    *,
-    deliver: bool,
-) -> tuple[str, str] | None:
-    """URL and prompt note for the host workspace, or ``None`` when unset."""
-    from octop.infra.agents.acp.team_workspace_mcp import (
-        TeamWorkspaceScope,
-        retain_team_workspace_scope,
-    )
-    from octop.infra.agents.teams.file_target import (
-        BRIDGE_TARGET_KEY,
-        DIR_KEY,
-        HOST_KEY,
-        MEMBER_KEY,
-        MOUNTS_KEY,
-        capability_enabled,
-        file_target_briefing,
-    )
-    from octop.infra.connectors.builder import team_workspace_mcp_url
-
-    directory = cfg.get(DIR_KEY)
-    if not isinstance(directory, str) or not directory.strip():
-        return None
-    execute = capability_enabled(cfg, "execute")
-    bridge_id = cfg.get(BRIDGE_TARGET_KEY)
-    host_id = cfg.get(HOST_KEY)
-    member_id = cfg.get(MEMBER_KEY)
-    raw_mounts = cfg.get(MOUNTS_KEY)
-    mounts = (
-        tuple(str(item).strip() for item in raw_mounts if isinstance(item, str) and item.strip())
-        if isinstance(raw_mounts, list)
-        else ()
-    )
-    member = member_id.strip() if isinstance(member_id, str) else ""
-    local = isinstance(bridge_id, str) and bool(bridge_id.strip())
-    if local:
-        scope = TeamWorkspaceScope(
-            host_agent_id="",
-            directory=directory.strip(),
-            execute=execute,
-            bridge_target_id=str(bridge_id).strip(),
-            deliver=deliver,
-            member_agent_id=member,
-            mounts=mounts,
-        )
-    elif isinstance(host_id, str) and host_id.strip():
-        scope = TeamWorkspaceScope(
-            host_agent_id=host_id.strip(),
-            directory=directory.strip(),
-            execute=execute,
-            deliver=deliver,
-            member_agent_id=member,
-            mounts=mounts,
-        )
-    else:
-        return None
-    token = retain_team_workspace_scope(scope)
-    url = team_workspace_mcp_url(config=manager._config, token=token)
-    if not url:
-        return None
-    return url, file_target_briefing(
-        locale,
-        directory.strip(),
-        execute=execute,
-        managed=True,
-        local=local,
-        deliver=deliver,
-        mounts=list(mounts),
-    )
-
-
 def _send_file_note(locale: str) -> str:
     if locale.lower().startswith("zh"):
         return "要把文件发给用户时，调用 send_file_to_user，传入工作区里已有的文件路径。"
@@ -478,7 +404,21 @@ async def managed_mcp_specs(
     if agents is not None:
         specs[_AGENTS_NAME] = agents
     send_enabled = bool(_enabled(disabled, MANAGED_FILE_TOOLS))
-    workspace_note = _team_workspace_note(manager, cfg, locale, deliver=send_enabled)
+    from octop.infra.agents.acp.turn_workspace import (
+        shared_chief_workspace_note,
+        team_workspace_note,
+    )
+
+    workspace_note = team_workspace_note(manager, cfg, locale, deliver=send_enabled)
+    if workspace_note is None and user_id is not None:
+        workspace_note = shared_chief_workspace_note(
+            manager,
+            agent_id=agent_id,
+            user_id=user_id,
+            locale=locale,
+            deliver=send_enabled,
+            thread_id=_thread_id(request, cfg),
+        )
     if send_enabled and workspace_note is None:
         _attach(
             specs,
@@ -510,9 +450,7 @@ async def managed_mcp_specs(
             ),
         )
     try:
-        enabled_plugins = plugin_tools(
-            manager, stored, agent_id=agent_id, user_id=user_id, thread_id=_thread_id(request, cfg)
-        )
+        enabled_plugins = plugin_tools(manager, stored)
     except Exception:
         logger.warning("managed ACP plugin tools failed for %s", agent_id, exc_info=True)
         enabled_plugins = []
@@ -525,9 +463,7 @@ async def managed_mcp_specs(
             _PLUGINS_NAME,
             plugins_mcp_url(
                 config=manager._config,
-                token=retain_plugin_scope(
-                    agent_id, plugin_tool_names, user_id=user_id, thread_id=_thread_id(request, cfg)
-                ),
+                token=retain_plugin_scope(agent_id, plugin_tool_names),
             ),
         )
     if send_enabled and workspace_note is None:
@@ -550,10 +486,13 @@ async def managed_mcp_specs(
 async def attach_managed_turn(manager: Any, agent_id: str, request: dict[str, Any]) -> None:
     """Put this turn's MCP specs and @ note on ``request`` for the harness."""
     from octop.infra.agents.teams.file_target_guard import install_file_target_guards
+    from octop.infra.control.browser.skill import attach_browser_skill
 
     install_file_target_guards()
     extras = await managed_mcp_specs(manager, agent_id, request)
     if extras is None:
+        tid = _thread_id(request, request.get("configurable") or {})
+        attach_browser_skill(manager, agent_id, _user_id(request), tid, request, managed=False)
         return
     specs, note = extras
     configurable = request.get("configurable")
@@ -577,6 +516,7 @@ async def attach_managed_turn(manager: Any, agent_id: str, request: dict[str, An
         acp_permission_mode(manager, request, agent_id),
         runner=runner if isinstance(runner, str) else "",
     )
+    tid = _thread_id(request, configurable)
     note = apply_smart_approval(
         manager,
         agent_id,
@@ -584,8 +524,9 @@ async def attach_managed_turn(manager: Any, agent_id: str, request: dict[str, An
         configurable,
         note,
         runner=runner,
-        tid=_thread_id(request, configurable),
+        tid=tid,
         user_id=_user_id(request),
     )
     if note:
         configurable["acp_prompt_note"] = note
+    attach_browser_skill(manager, agent_id, _user_id(request), tid, request, managed=True)

@@ -7,6 +7,7 @@ test("preload exposes the unified Oteam desktop bridge without bot-only hooks", 
   const stub = `
     import { EventEmitter } from 'node:events';
     export const ipcRenderer = new EventEmitter();
+    ipcRenderer.invoke = async (...args) => { globals.set("lastInvocation", args); return true; };
     export const globals = new Map();
     export const contextBridge = { exposeInMainWorld: (key, value) => globals.set(key, value) };
   `;
@@ -32,4 +33,9 @@ test("preload exposes the unified Oteam desktop bridge without bot-only hooks", 
   assert.equal(typeof bridge.getPlatformInfo, "function");
   assert.equal(typeof bridge.checkForUpdates, "function");
   assert.equal(typeof bridge.installUpdate, "function");
+  assert.equal(bridge.localFiles.platform, process.platform);
+  for (const action of ["reveal", "copy"] as const) {
+    assert.equal(await bridge.localFiles[action]("a path"), true);
+    assert.deepEqual(globals.get("lastInvocation"), ["octop:local-file-action", action, "a path"]);
+  }
 });

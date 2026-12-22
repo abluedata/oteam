@@ -18,25 +18,26 @@ vi.mock("../../hooks/useServerTimezone", () => ({
 vi.mock("react-i18next", () => ({
   useTranslation: () => ({ t: (key: string) => key }),
 }));
-vi.mock("../../components/CodePreview", () => ({
-  default: ({ value }: { value: string }) => (
-    <pre data-testid="source">{value}</pre>
-  ),
-}));
 vi.mock("../Agent/Workspace/components/CodeEditor", () => ({
   default: ({
     value,
+    readOnly,
     onChange,
   }: {
     value: string;
+    readOnly?: boolean;
     onChange: (value: string) => void;
-  }) => (
-    <textarea
-      aria-label="source editor"
-      value={value}
-      onChange={(event) => onChange(event.target.value)}
-    />
-  ),
+  }) =>
+    readOnly && !onChange ? (
+      <pre data-testid="source">{value}</pre>
+    ) : (
+      <textarea
+        aria-label="source editor"
+        readOnly={readOnly}
+        value={value}
+        onChange={(event) => onChange(event.target.value)}
+      />
+    ),
 }));
 
 const entry = {
@@ -49,6 +50,8 @@ const entry = {
 const before = "<p>first</p>";
 const after = "<p>second</p>";
 const onSelectFile = vi.fn();
+const onFileSaved = vi.fn();
+const java = { ...entry, name: "Service.java", path: "src/Service.java" };
 function stage(canWrite: boolean, fileText = before, file = entry) {
   return (
     <WorkspaceFileStage
@@ -58,6 +61,7 @@ function stage(canWrite: boolean, fileText = before, file = entry) {
       activeEntry={file}
       viewKind="file"
       fileText={fileText}
+      onFileSaved={onFileSaved}
       fileLoading={false}
       fileError=""
       isBinary={false}
@@ -73,7 +77,7 @@ function stage(canWrite: boolean, fileText = before, file = entry) {
     />
   );
 }
-describe("session HTML file editor", () => {
+describe("session workspace editor", () => {
   beforeEach(() => {
     vi.clearAllMocks();
   });
@@ -81,28 +85,43 @@ describe("session HTML file editor", () => {
     vi.resetAllMocks();
   });
 
-  it("uses read-only source view until edit and reloads the saved HTML", async () => {
+  it("edits HTML from the mode switch and stays in source after saving", async () => {
     saveText.mockResolvedValue({ saved: true });
     const { container, rerender } = render(stage(true));
     expect(container.querySelector("iframe")?.srcdoc).toContain(before);
-    fireEvent.click(screen.getByText("workspace.source"));
-    expect(screen.getByTestId("source").textContent).toBe(before);
-    fireEvent.click(screen.getByRole("button", { name: "common.edit" }));
+    fireEvent.click(screen.getByText("common.edit"));
     fireEvent.change(screen.getByRole("textbox", { name: "source editor" }), {
       target: { value: after },
     });
     expect(saveText).not.toHaveBeenCalled();
     fireEvent.click(screen.getByRole("button", { name: "common.save" }));
-    await waitFor(() => expect(onSelectFile).toHaveBeenCalledWith(entry));
+    await waitFor(() => expect(onFileSaved).toHaveBeenCalledWith(after));
     expect(saveText).toHaveBeenCalledWith("owned", "index.html", after, before);
+    expect(onSelectFile).not.toHaveBeenCalled();
     rerender(stage(true, after));
+    expect(screen.getByRole("textbox")).toHaveValue(after);
+    fireEvent.click(screen.getByText("common.preview"));
     expect(container.querySelector("iframe")?.srcdoc).toContain(after);
+  });
+
+  it("keeps editing a restored HTML draft after saving", async () => {
+    saveText.mockResolvedValue({ saved: true });
+    const { rerender } = render(stage(true));
+    fireEvent.click(screen.getByText("common.edit"));
+    fireEvent.change(screen.getByRole("textbox"), { target: { value: after } });
+    rerender(stage(true, "", java));
+    rerender(stage(true));
+    expect(screen.getByRole("textbox")).toHaveValue(after);
+    fireEvent.click(screen.getByRole("button", { name: "common.save" }));
+    await waitFor(() => expect(onFileSaved).toHaveBeenCalledWith(after));
+    rerender(stage(true, after));
+    expect(screen.queryByRole("textbox")).toHaveValue(after);
   });
 
   it("keeps an unsaved draft when the disk version changed", async () => {
     saveText.mockRejectedValue({ status: 409 });
     render(stage(true));
-    fireEvent.click(screen.getByRole("button", { name: "common.edit" }));
+    fireEvent.click(screen.getByText("common.edit"));
     fireEvent.change(screen.getByRole("textbox", { name: "source editor" }), {
       target: { value: after },
     });
@@ -119,7 +138,7 @@ describe("session HTML file editor", () => {
   it("keeps a conflicted draft when another file is selected and then returned to", async () => {
     saveText.mockRejectedValue({ status: 409 });
     const { rerender } = render(stage(true));
-    fireEvent.click(screen.getByRole("button", { name: "common.edit" }));
+    fireEvent.click(screen.getByText("common.edit"));
     fireEvent.change(screen.getByRole("textbox", { name: "source editor" }), {
       target: { value: after },
     });
@@ -149,14 +168,14 @@ describe("session HTML file editor", () => {
     const bom = "\uFEFF";
     saveText.mockResolvedValue({ saved: true });
     render(stage(true, bom + before));
-    fireEvent.click(screen.getByRole("button", { name: "common.edit" }));
+    fireEvent.click(screen.getByText("common.edit"));
     const editor = await screen.findByRole("textbox", {
       name: "source editor",
     });
     expect(editor).toHaveValue(before);
     fireEvent.change(editor, { target: { value: after } });
     fireEvent.click(screen.getByRole("button", { name: "common.save" }));
-    await waitFor(() => expect(onSelectFile).toHaveBeenCalledWith(entry));
+    await waitFor(() => expect(onFileSaved).toHaveBeenCalledWith(bom + after));
     expect(saveText).toHaveBeenCalledWith(
       "owned",
       "index.html",
@@ -165,10 +184,88 @@ describe("session HTML file editor", () => {
     );
   });
 
+  it.each(["ctrlKey", "metaKey"])(
+    "edits Java directly and saves with %s+S",
+    async (modifier) => {
+      saveText.mockResolvedValue({ saved: true });
+      const { rerender } = render(stage(true, "class A {}", java));
+      const editor = screen.getByRole("textbox");
+      const button = screen.getByRole("button", { name: "common.save" });
+      expect(button).toBeDisabled();
+      expect(button).toHaveAttribute("aria-keyshortcuts", "Control+S Meta+S");
+      fireEvent.change(editor, { target: { value: "class B {}" } });
+      expect(button).toBeEnabled();
+      fireEvent.keyDown(editor, { key: "s", [modifier]: true, shiftKey: true });
+      fireEvent.keyDown(editor, {
+        key: "s",
+        [modifier]: true,
+        isComposing: true,
+      });
+      expect(saveText).not.toHaveBeenCalled();
+      expect(fireEvent.keyDown(editor, { key: "S", [modifier]: true })).toBe(
+        false,
+      );
+      await waitFor(() =>
+        expect(onFileSaved).toHaveBeenCalledWith("class B {}"),
+      );
+      rerender(stage(true, "class B {}", java));
+      expect(screen.getByRole("textbox")).toBe(editor);
+      expect(button).toBeDisabled();
+      fireEvent.change(editor, { target: { value: "class C {}" } });
+      fireEvent.click(button);
+      await waitFor(() => expect(onFileSaved).toHaveBeenCalledTimes(2));
+      expect(saveText.mock.calls).toEqual([
+        ["owned", java.path, "class B {}", "class A {}"],
+        ["owned", java.path, "class C {}", "class B {}"],
+      ]);
+    },
+  );
+
+  it("restores a draft after switching files and clears it on undo", () => {
+    const { rerender } = render(stage(true, "", java));
+    fireEvent.change(screen.getByRole("textbox"), { target: { value: "foo" } });
+    rerender(stage(true, "{}", { ...entry, path: "config.json" }));
+    expect(screen.getByRole("textbox")).toHaveValue("{}");
+    rerender(stage(true, "", java));
+    expect(screen.getByRole("textbox")).toHaveValue("foo");
+    fireEvent.change(screen.getByRole("textbox"), { target: { value: "" } });
+    expect(screen.getByRole("button", { name: "common.save" })).toBeDisabled();
+    expect(saveText).not.toHaveBeenCalled();
+  });
+
+  it("does not write twice or replace a different file when a save finishes", async () => {
+    let finish!: () => void;
+    saveText.mockImplementation(
+      () =>
+        new Promise((resolve) => {
+          finish = () => resolve({ saved: true });
+        }),
+    );
+    const { rerender } = render(stage(true, "a", java));
+    const editor = screen.getByRole("textbox");
+    fireEvent.change(editor, { target: { value: "b" } });
+    fireEvent.keyDown(editor, { key: "s", ctrlKey: true });
+    fireEvent.keyDown(editor, { key: "s", ctrlKey: true });
+    expect(saveText).toHaveBeenCalledTimes(1);
+    rerender(stage(true, "{}", { ...entry, path: "config.json" }));
+    finish();
+    await waitFor(() => expect(toast.success).toHaveBeenCalled());
+    expect(onFileSaved).not.toHaveBeenCalled();
+    expect(screen.getByRole("textbox")).toHaveValue("{}");
+  });
+
+  it.each([
+    [false, java.path],
+    [true, ".config/test.java"],
+    [true, "file.bin"],
+  ] as const)("keeps protected source read-only (%s, %s)", (write, path) => {
+    render(stage(write, "text", { ...java, path }));
+    expect(screen.getByTestId("source")).toHaveTextContent("text");
+    expect(screen.queryByText("common.save")).toBeNull();
+  });
+
   it("does not offer editing for a read-only workspace", () => {
     render(stage(false));
-    expect(
-      screen.queryByRole("button", { name: "common.edit" }),
-    ).not.toBeInTheDocument();
+    expect(screen.queryByText("common.edit")).not.toBeInTheDocument();
   });
 });

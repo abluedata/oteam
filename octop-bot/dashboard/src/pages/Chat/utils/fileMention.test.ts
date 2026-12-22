@@ -142,4 +142,40 @@ describe("getMentionAtCursor with file queries", () => {
       atIndex: 0,
     });
   });
+
+  it("ranks and inserts shared workspace directories with leading slash preserved", () => {
+    const ranked = rankWorkspaceMentionFiles(
+      [
+        { path: "/Users/ablue/dev/project/ce/xinjiang", is_dir: true },
+        {
+          path: "/Users/ablue/dev/project/ce/xinjiang/sz-xjmsc-java",
+          is_dir: true,
+        },
+      ],
+      "xin",
+    );
+    expect(ranked).toEqual([
+      {
+        path: "/Users/ablue/dev/project/ce/xinjiang",
+        label: "xinjiang",
+        isDir: true,
+      },
+      {
+        path: "/Users/ablue/dev/project/ce/xinjiang/sz-xjmsc-java",
+        label: "sz-xjmsc-java",
+        isDir: true,
+      },
+    ]);
+    expect(
+      replaceFileMentionQuery(
+        "@xin",
+        0,
+        "xin",
+        "/Users/ablue/dev/project/ce/xinjiang",
+      ),
+    ).toEqual({
+      text: "@/Users/ablue/dev/project/ce/xinjiang ",
+      cursor: 38,
+    });
+  });
 });

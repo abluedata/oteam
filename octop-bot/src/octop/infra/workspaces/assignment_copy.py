@@ -267,6 +267,7 @@ class AssignmentCopy:
 class AssignmentTarget:
     copy: AssignmentCopy
     thread_id: str
+    agent_id: str
     workspace: BackendWorkspace
     write_failures: dict[str, str] = field(default_factory=dict)
 
@@ -279,13 +280,15 @@ def current_target() -> AssignmentTarget | None:
 
 
 @contextmanager
-def bind_assignment(copy: AssignmentCopy | None, tid: str) -> Iterator[AssignmentTarget | None]:
+def bind_assignment(
+    copy: AssignmentCopy | None, tid: str, agent_id: str
+) -> Iterator[AssignmentTarget | None]:
     if copy is None:
         yield None
         return
     spec = {"type": "filesystem", "virtual_mode": True, "root_dir": str(copy.work)}
     backend = resolve_octop_backend(spec, workspace_dir=copy.work)
-    target = AssignmentTarget(copy, tid, BackendWorkspace(backend, copy.work))
+    target = AssignmentTarget(copy, tid, agent_id, BackendWorkspace(backend, copy.work))
     token = _CURRENT.set(target)
     try:
         yield target

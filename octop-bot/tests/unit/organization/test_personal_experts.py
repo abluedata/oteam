@@ -213,3 +213,72 @@ def test_external_or_solo_execution_never_inherits_private_experts(
         personal_chat, {**REQUEST, "command_id": "solo", "execution": {"collaboration": "single"}}
     )
     assert snap.status == "completed" and card["result_excerpt"] == "单人结果"
+
+
+@pytest.mark.parametrize(
+    "prefix",
+    [
+        "安排一位产品专家，",
+        "只让产品专家",
+        "请 @产品专家 ",
+        "指定「产品专家」",
+        "指定一位专家：产品专家，",
+        "请安排1名产品专家",
+        "仅用产品专家",
+    ],
+)
+def test_named_expert_owns_complete_request(personal_chat, roster, turns, prefix):
+    text = prefix + "编写代码并完成单元测试，汇总结果。"
+    snap, card = personal.collect(personal_chat, {**REQUEST, "instruction": text})
+    assert snap.status == "completed"
+    assert card["strategy"] == "single"
+    assert [s["expert_name"] for s in card["execution_steps"]] == ["产品专家"]
+    assert [t.tenant_id for t in turns] == ["pm"] and text in turns[0].text
+    assert not {"decompose", "synthesis", "code-review"} & {s.node_id for s in snap.steps}
+    _, runs, _, users = personal_chat
+    plan = runs.org.goals.inspect(users["xiaoli"], card["group_id"]).plan
+    assert plan.agents == ["pm"] and [r.agent_id for r in plan.experts] == ["pm"]
+
+
+def test_unavailable_named_expert_does_not_fall_back_to_the_team(personal_chat, roster, turns):
+    roster.set_enabled("pm", False)
+    response = personal_chat[0].post(
+        personal.URL, json={**REQUEST, "instruction": "安排一位产品专家，编写代码"}
+    )
+    assert response.status_code >= 400 and "expert_unavailable" in response.text
+    assert not turns
+
+
+def test_explicit_count_one_does_not_force_team_for_code(personal_chat, roster, turns):
+    roster.set_enabled("artist", False)
+    snap, card = personal.collect(
+        personal_chat,
+        {
+            **REQUEST,
+            "instruction": "安排一位专家，完成开发、测试和汇总。",
+            "execution": {"collaboration": "team"},
+        },
+    )
+    assert snap.status == "completed" and card["strategy"] == "single"
+    assert len(turns) == 1 and turns[0].tenant_id in {"qa", "pm"}
+
+
+def test_named_list_excludes_other_experts_and_ambiguous_names(personal_chat, roster):
+    from octop.infra.organization.personal_experts import personal_experts, requested_experts
+    from octop.infra.run_control import ControlError
+
+    uid = personal_chat[3]["xiaoli"]
+    refs = personal_experts(personal_chat[2], uid)
+    assert [r.agent_id for r in requested_experts("请产品专家和质量专家分头处理", refs)] == [
+        "pm",
+        "qa",
+    ]
+    assert [
+        r.agent_id for r in requested_experts("只让产品专家写代码，不要让质量专家参与", refs)
+    ] == ["pm"]
+    assert not requested_experts("安排两位专家分别处理后汇总", refs)
+    assert not requested_experts("对比产品专家和质量专家的工作记录", refs)
+    with pytest.raises(ControlError, match="expert_unavailable"):
+        requested_experts("请产品专家和安全专家分头处理", refs)
+    with pytest.raises(ControlError, match="expert_unavailable"):
+        requested_experts("只让产品专家负责", refs + refs)

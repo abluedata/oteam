@@ -1,0 +1,68 @@
+.host {
+  min-height: 100%;
+  display: flex;
+  flex-direction: column;
+}
+
+.document {
+  outline: none;
+  flex: 1;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  font-variant-ligatures: none;
+  cursor: text;
+  caret-color: var(--ws-accent);
+
+  table {
+    width: 100%;
+    border-collapse: collapse;
+    font-size: 0.92em;
+    margin: 0.8em 0;
+  }
+  th,
+  td {
+    border: 1px solid var(--ws-border);
+    padding: 0.45em 0.7em;
+    position: relative;
+    text-align: left;
+    vertical-align: top;
+    min-width: 3em;
+  }
+  th {
+    background: var(--ws-bg-subtle);
+  }
+  :global(.selectedCell) {
+    background: var(--ws-bg-active);
+  }
+  td p,
+  th p,
+  li p {
+    margin: 0;
+  }
+  ul[data-type="taskList"] {
+    padding-left: 0;
+    list-style: none;
+    li {
+      display: flex;
+      align-items: baseline;
+    }
+    li > div {
+      flex: 1;
+      min-width: 0;
+    }
+  }
+  code,
+  pre {
+    font-family: var(--fn-font-mono);
+    background: var(--ws-bg-subtle);
+    border-radius: 4px;
+  }
+  pre {
+    padding: 0.8em 1em;
+    overflow: auto;
+  }
+  :not(pre) > code {
+    padding: 0.15em 0.35em;
+    font-size: 0.92em;
+  }
+}

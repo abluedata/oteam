@@ -20,6 +20,7 @@ from typing import Any, cast
 
 from octop_harness.backends.workspace import BackendWorkspace
 
+from octop.infra.agents.experts.avatar import FALLBACK_BUNDLED_AVATAR_IDS
 from octop.infra.agents.manager import AgentCreateSpec
 from octop.infra.agents.workspace.dir import DEFAULT_SYSTEM_FILES_PATH
 from octop.infra.errors import ErrorCode, OctopError
@@ -56,44 +57,6 @@ def _manifest_read_paths(workspace: Any) -> tuple[str, ...]:
 # Bundled illustrated portraits live in the dashboard public assets tree.
 _BUILTIN_AVATAR_URL_TEMPLATE = "/experts/avatars/{expert_id}.svg"
 
-# Fallback when the dashboard avatars directory is not on disk (packaged installs).
-_FALLBACK_BUNDLED_AVATAR_IDS = frozenset(
-    {
-        "ai-coding-coach",
-        "ai-safety-guardian",
-        "business-operations",
-        "clinical-learning-subscription",
-        "cvm-ai-doctor",
-        "cvm-cluster-doctor",
-        "default",
-        "general-assistant",
-        "karpathy-knowledge-base",
-        "meituan-living-assistant",
-        "multi-agent-orchestrator",
-        "news-trend",
-        "office-automation",
-        "parenting-companion",
-        "stock-assistant",
-        "superpowers-methodology",
-        "tencentcloud-api",
-        "wechat-ops",
-        "scene-content-creation",
-        "scene-data",
-        "scene-default",
-        "scene-design",
-        "scene-ecommerce",
-        "scene-education",
-        "scene-finance",
-        "scene-healthcare",
-        "scene-hr",
-        "scene-legal",
-        "scene-marketing",
-        "scene-media",
-        "scene-office",
-        "scene-tech",
-    }
-)
-
 
 def bundled_avatars_dir() -> Path | None:
     """Locate ``dashboard/public/experts/avatars`` relative to this package."""
@@ -109,9 +72,9 @@ def discover_bundled_avatar_ids(avatars_dir: Path | None = None) -> frozenset[st
     """Single source of truth: SVG basenames under the public avatars tree."""
     root = avatars_dir if avatars_dir is not None else bundled_avatars_dir()
     if root is None or not root.is_dir():
-        return _FALLBACK_BUNDLED_AVATAR_IDS
+        return FALLBACK_BUNDLED_AVATAR_IDS
     ids = {path.stem for path in root.glob("*.svg") if path.is_file()}
-    return frozenset(ids) if ids else _FALLBACK_BUNDLED_AVATAR_IDS
+    return frozenset(ids) if ids else FALLBACK_BUNDLED_AVATAR_IDS
 
 
 _BUNDLED_AVATAR_IDS = discover_bundled_avatar_ids()

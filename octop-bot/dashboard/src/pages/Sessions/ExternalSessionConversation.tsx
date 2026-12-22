@@ -1,3 +1,4 @@
+import { isCodexWriterConflict } from "./sessionWriterConflict";
 import {
   useCallback,
   useEffect,
@@ -147,6 +148,10 @@ export function ExternalSessionConversation({
     },
     [draftBucketKey],
   );
+  const pendingDraft = useRef<{
+    key: string;
+    snapshot: SessionDraftSnapshot;
+  } | null>(null);
   const imageDraft = useSessionImages(draftBucketKey, persistSnapshot);
 
   const {
@@ -229,6 +234,15 @@ export function ExternalSessionConversation({
     sessionKey,
     nativeRunning,
     sessionTurnActive: Boolean(session?.is_turn_active),
+    onTurnEnd: (conflict) => {
+      const pending = pendingDraft.current;
+      if (!pending || pending.key !== draftBucketKey) return;
+      pendingDraft.current = null;
+      const current = sessionDraftStore.get(draftBucketKey);
+      if (conflict && !current?.draft && !current?.images?.length) {
+        persistSnapshot(pending.snapshot);
+      }
+    },
     onModelDetected: handleDetectedModel,
     onEffortDetected: handleDetectedEffort,
     onSessionUpdated,
@@ -331,6 +345,10 @@ export function ExternalSessionConversation({
           { session: accepted.session, messages, has_more: false },
           sent,
         );
+        pendingDraft.current = {
+          key: draftBucketKey,
+          snapshot: { draft, images: imageDraft.images },
+        };
         imageDraft.clear();
         if (currentBucket.current === draftBucketKey) setTurnActive(true);
         onSessionUpdated(accepted.session);
@@ -343,6 +361,10 @@ export function ExternalSessionConversation({
           );
         }
         persistSnapshot({ draft });
+      }
+      if (isCodexWriterConflict(sessionKey, err)) {
+        message.warning(t("sessions.writerConflict"));
+        return;
       }
       message.error(
         apiErrorMessage(
@@ -527,6 +549,8 @@ export function ExternalSessionConversation({
 
       {(mode === "new" || session) && (
         <ExternalSessionComposer
+          draftKey={draftBucketKey}
+          messages={mode === "session" ? messages : undefined}
           mode={mode}
           compact={isSplit}
           draft={draft}

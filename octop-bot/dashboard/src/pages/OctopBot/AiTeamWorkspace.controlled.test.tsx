@@ -262,6 +262,41 @@ it("describes the actual workspace copy and expert stages in a private task draw
   expect(screen.getByText("汇总结果")).toBeVisible();
 });
 
+it("shows a single named private assignment without planning stages", async () => {
+  vi.mocked(transport.request).mockResolvedValueOnce({
+    group_id: "private-task",
+    project_id: "xiao-o",
+    owner_id: 1,
+    plan: {
+      personal_chat: true,
+      strategy: "single",
+      workspace_grant: { name: "项目目录" },
+      experts: [{ agent_id: "dev", name: "工程专家" }],
+      decider: 1,
+      visibility: "private",
+      intent: { goal: "实现功能并测试", mode: "auto", source_ids: [] },
+      nodes: [
+        {
+          node_id: "draft-0",
+          kind: "Agent",
+          action: "draft",
+          agent: "dev",
+          children: [],
+        },
+      ],
+    },
+  });
+  render(
+    <MemoryRouter>
+      <ControlledGoalDetail groupId="private-task" overview={buildOverview()} />
+    </MemoryRouter>,
+  );
+  expect(await screen.findByText("独立执行")).toBeVisible();
+  expect(screen.getByText("工程专家")).toBeVisible();
+  expect(screen.queryByText("拆解任务")).toBeNull();
+  expect(screen.queryByText("汇总结果")).toBeNull();
+});
+
 it("shows the plan instead of the legacy composer and confirms owner revocation", async () => {
   controlledTask(1);
   await screen.findByText("验收采购计划原型");

@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { Alert, Button, Spin } from "antd";
-import { FileCode2 } from "lucide-react";
+import { ChevronRight, FileCode2 } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import {
   goalContractApi,
@@ -27,6 +27,7 @@ export function GoalContract({ revoked, ...props }: Props) {
       onToggle={(e) => setOpen(e.currentTarget.open)}
     >
       <summary>
+        <ChevronRight size={14} aria-hidden />
         <FileCode2 size={16} />
         {t("goalContract.title")}
       </summary>

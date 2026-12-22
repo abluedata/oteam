@@ -81,14 +81,18 @@ test("深色主题覆盖底色，浅色仍是默认", () => {
   assert.equal(dark.declarations["--brand"], "#818cf8");
 });
 
-test("壳启动横版标与仪表盘是同一对图", () => {
-  for (const name of ["logo_horizontal_dark.png", "logo_horizontal_white.png"]) {
-    const shell = readFileSync(new URL(`./assets/${name}`, import.meta.url));
-    const dashboard = readFileSync(
-      new URL(`../../../../dashboard/public/${name}`, import.meta.url),
-    );
-    assert.deepEqual(shell, dashboard);
-  }
+test("启动页使用仪表盘的星环动画并保留启动状态与版本号", () => {
+  const shell = readFileSync(new URL("./splash.tsx", import.meta.url), "utf8");
+  const dashboard = readFileSync(
+    new URL("../../../../dashboard/index.html", import.meta.url),
+    "utf8",
+  );
+  const scene = "/oteam-loading/index.js";
+  assert.ok(shell.includes(`dashboard/public${scene}`));
+  assert.ok(dashboard.includes(`src="${scene}"`));
+  assert.match(shell, /createElement\("oteam-loading"/);
+  assert.match(shell, /role="status" aria-live="polite"/);
+  assert.match(shell, /className=\{styles.version\}>\{version\}/);
 });
 
 test("启动页和错误页共用同一段主题脚本，且 CSP 哈希对得上", () => {

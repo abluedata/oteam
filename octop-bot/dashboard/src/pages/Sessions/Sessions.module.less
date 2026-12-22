@@ -24,6 +24,11 @@
     background-color 140ms ease,
     color 140ms ease;
 
+  &[aria-expanded="true"] {
+    color: var(--fn-color-brand);
+    background: var(--fn-bg-hover);
+  }
+
   &:hover:not(:disabled) {
     background: var(--fn-fill-hover);
     color: var(--fn-text-primary);

@@ -92,6 +92,25 @@ describe("Octop Bot group timeline", () => {
     vi.mocked(octopBotApi.goal).mockResolvedValue(null);
     vi.mocked(octopBotApi.drafts).mockResolvedValue([]);
   });
+  it("completes group text from the current room after IME composition", async () => {
+    room("completing");
+    await screen.findByText("Working draft");
+    const toggle = screen.getByRole("button", {
+      name: "chat.completion.label",
+    });
+    fireEvent.click(toggle);
+    const box = screen.getByRole("textbox");
+    fireEvent.focus(box);
+    fireEvent.compositionStart(box);
+    fireEvent.change(box, { target: { value: "Working " } });
+    expect(screen.queryByText("draft")).toBeNull();
+    fireEvent.compositionEnd(box);
+    await screen.findByText("draft");
+    fireEvent.keyDown(box, { key: "Tab" });
+    expect(box).toHaveValue("Working draft");
+    expect(octopBotApi.send).not.toHaveBeenCalled();
+    fireEvent.click(toggle);
+  });
   it("shows live text while the Goal and timeline requests are still pending", async () => {
     const pending = deferred<never>();
     vi.mocked(octopBotApi.messages).mockReturnValue(pending.promise);

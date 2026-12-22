@@ -47,6 +47,7 @@ export interface LinkedTaskMessage {
   group_id: string;
   source_kind: TaskMessageSourceKind;
   source_id: string;
+  source_message_id?: string | null;
   agent_id: string | null;
   title: string;
   workspace_id: string;
@@ -75,6 +76,7 @@ export interface LinkGoalMessageInput {
   group_id: string;
   source_kind: TaskMessageSourceKind;
   source_id: string;
+  source_message_id?: string | null;
   agent_id?: string | null;
 }
 
@@ -87,6 +89,7 @@ export const organizationMessagesApi = {
     source_id: string;
     instruction: string;
     command_id: string;
+    source_message_id?: string | null;
     execution?: PersonalExecution;
   }) =>
     request<LinkedTaskMessage>("/organization/chat-coordination", {

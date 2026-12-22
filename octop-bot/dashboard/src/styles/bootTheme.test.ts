@@ -52,16 +52,18 @@ describe("index.html boot theme", () => {
     );
   });
 
-  it("paints the horizontal lockup for both themes, not the framed favicon", () => {
-    expect(INDEX_HTML).toContain('src="%BASE_URL%logo_horizontal_dark.png"');
-    expect(INDEX_HTML).toContain('src="%BASE_URL%logo_horizontal_white.png"');
-    expect(INDEX_HTML).not.toContain('src="%BASE_URL%favico.svg"');
-    expect(INDEX_HTML).not.toContain("logo_vertical_white.svg");
-  });
-
-  it("shows the shared arc beside the status line", () => {
-    expect(INDEX_HTML).toContain('class="octop-boot-spinner"');
-    expect(INDEX_HTML).toContain("@keyframes octop-boot-spin");
+  it("loads the Oteam scene independently of the React entry", () => {
+    const page = new DOMParser().parseFromString(INDEX_HTML, "text/html");
+    const scene = page.querySelector('script[src="/oteam-loading/index.js"]');
+    expect(scene?.getAttribute("type")).toBe("module");
+    expect(scene?.hasAttribute("async")).toBe(true);
+    const status = page.querySelector(
+      '#octop-boot[role="status"] oteam-loading',
+    );
+    expect(status?.querySelector("#octop-boot-text")?.textContent).toBe(
+      "Opening",
+    );
+    expect(page.querySelector(".octop-boot-spinner")).toBeNull();
   });
 
   it("keeps a stored light preference over OS dark", () => {

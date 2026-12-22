@@ -2482,12 +2482,8 @@ def _apply_sqlite_migration(db: DatabasePool, version: int, path: Path) -> None:
         with db.connect() as conn:
             conn.execute("UPDATE _schema_version SET version = ?", (version,))
         return
-    if version == 27:
-        _ensure_ai_team_org_schema(db, historical=True)
-        with db.connect() as conn:
-            conn.execute("UPDATE _schema_version SET version = ?", (version,))
-        return
     repair = {
+        27: lambda db: _ensure_ai_team_org_schema(db, historical=True),
         28: _ensure_ai_team_fusion_schema,
         29: _ensure_ai_team_isolation_schema,
         30: lambda db: _ensure_ai_team_lifecycle_schema(db, historical=True),
@@ -2514,6 +2510,12 @@ def _apply_sqlite_migration(db: DatabasePool, version: int, path: Path) -> None:
                 ):
                     continue
                 conn.execute(sql)
+        return
+    if version == 39:
+        if _table_exists(db, "organization_message_links"):
+            _ensure_column(db, "organization_message_links", "source_message_id", "TEXT")
+        with db.connect() as conn:
+            conn.execute("UPDATE _schema_version SET version = ?", (version,))
         return
     sql = path.read_text(encoding="utf-8")
     with db.connect() as conn:

@@ -9,7 +9,7 @@ from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from octop.infra.workspaces.delegation import WorkspaceGrant
 
-from .personal_experts import ExpertRef
+from .personal_experts import ExpertRef, requested_experts
 from .personal_routing import External, TaskOptions, personal_agents
 
 
@@ -119,10 +119,7 @@ def route(
     execution: TaskOptions | None = None,
     experts: list[ExpertRef] | None = None,
 ) -> Plan:
-    if experts and (
-        not personal_chat
-        or (execution and (execution.external or execution.collaboration == "single"))
-    ):
+    if experts and (not personal_chat or (execution and execution.external)):
         raise ValueError("expert selection requires private direct collaboration")
     if execution is not None and not personal_chat:
         raise ValueError("personal routing requires an assistant chat")
@@ -178,9 +175,22 @@ def route(
     agents = intent.agents or (["ai-planner", "ai-executor"] if split else ["ai-executor"])
     if personal_chat:
         execution = execution or TaskOptions()
-        agents = personal_agents(intent.goal, execution, expert_count=len(experts or []))
+        named = [] if execution.external else requested_experts(intent.goal, experts or [])
+        if execution.collaboration == "single" and len(named) > 1:
+            raise ValueError("single execution cannot select multiple experts")
+        if named:
+            experts = named
+        elif execution.collaboration == "single":
+            experts = []
+        # Preserve the requested options on the plan. A named expert takes the entire goal
+        # even when a legacy client sent "team" just because a workspace was selected.
+        agents = (
+            [named[0].agent_id]
+            if len(named) == 1
+            else personal_agents(intent.goal, execution, expert_count=len(experts or []))
+        )
         split = len(agents) > 1
-        reasons["delegation_disabled"] = execution.collaboration == "single"
+        reasons["delegation_disabled"] = execution.collaboration == "single" or len(named) == 1
         reasons["personal_decomposition"] = split
         reasons["adaptive_decomposition"] = split
     reasons["synthesis"] = split

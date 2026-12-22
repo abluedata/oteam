@@ -24,6 +24,22 @@ def agent_plugin_enabled(agent_plugins: object, plugin_id: str) -> bool:
     return bool(entry.get("enabled"))
 
 
+def model_plugin_flags(
+    global_plugins: dict[str, bool],
+    agent_plugins: dict[str, Any],
+    installed: list[Any],
+    *,
+    team_host: bool = False,
+) -> dict[str, bool]:
+    """Reserve ego-lite for the panel, including when an older ZIP declares tools."""
+    flags = dict(global_plugins)
+    for plugin in installed:
+        pid = plugin.manifest.id
+        if team_host or pid == "plugin-ego-lite" or not agent_plugin_enabled(agent_plugins, pid):
+            flags[pid] = False
+    return flags
+
+
 def merge_plugins_enabled_settings(
     existing: object,
     incoming: dict[str, bool],

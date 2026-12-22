@@ -33,6 +33,13 @@ import {
   probeWorkspaceTextBlob,
   type WorkspaceViewSnapshot,
 } from "./workspaceCache";
+import {
+  affected,
+  directoriesAfterChange,
+  parentDirs,
+  useWorkspaceDraftPaths,
+  type TreeChange,
+} from "./workspaceTreeChange";
 import styles from "./index.module.less";
 
 const LAST_WORKSPACE_KEY = "octop:standalone-workspace-id";
@@ -139,6 +146,8 @@ export default function WorkspacesPage({
   );
   const effectiveWorkspaceId = activeWorkspace?.id ?? selectedId;
 
+  const { dirtyPaths, onDirtyChange } =
+    useWorkspaceDraftPaths(effectiveWorkspaceId);
   const loadWorkspaces = useCallback(async () => {
     setListLoading(true);
     try {
@@ -170,14 +179,18 @@ export default function WorkspacesPage({
   }, [selectedId]);
 
   const loadDirectory = useCallback(
-    async (workspaceId: string, dirPath: string, seq?: number) => {
+    async (
+      workspaceId: string,
+      dirPath: string,
+      seq = contextSeqRef.current,
+    ) => {
       setLoadingDirs((prev) => new Set(prev).add(dirPath));
       try {
         const res = await workspacesApi.listFiles(workspaceId, dirPath);
-        if (seq !== undefined && seq !== contextSeqRef.current) return;
+        if (seq !== contextSeqRef.current) return;
         setDirCache((prev) => ({ ...prev, [dirPath]: res.entries ?? [] }));
       } catch (err) {
-        if (seq === undefined || seq === contextSeqRef.current) {
+        if (seq === contextSeqRef.current) {
           message.error(apiErrorMessage(err, "读取目录失败"));
         }
       } finally {
@@ -310,9 +323,8 @@ export default function WorkspacesPage({
           next.delete(dirPath);
         } else {
           next.add(dirPath);
-          if (!dirCache[dirPath]) {
+          if (!dirCache[dirPath])
             void loadDirectory(activeWorkspace.id, dirPath);
-          }
         }
         return next;
       });
@@ -357,7 +369,7 @@ export default function WorkspacesPage({
           true,
         );
         if (seq !== loadSeqRef.current) return;
-        const probed = await probeWorkspaceTextBlob(blob);
+        const probed = await probeWorkspaceTextBlob(blob, true);
         if (seq !== loadSeqRef.current) return;
         setIsBinary(probed.isBinary);
         setFileText(probed.text);
@@ -443,77 +455,64 @@ export default function WorkspacesPage({
     [loadWorkspaces],
   );
 
-  const handleCreateFolder = useCallback(
-    async (parentPath: string, name: string) => {
-      if (!activeWorkspace) return;
-      try {
-        await workspacesApi.createFolder(activeWorkspace.id, parentPath, name);
-        message.success(`已创建文件夹「${name}」`);
-        await loadDirectory(activeWorkspace.id, parentPath);
-      } catch (err) {
-        message.error(apiErrorMessage(err, "创建文件夹失败"));
-        throw err;
-      }
-    },
-    [activeWorkspace, loadDirectory],
-  );
-
-  const handleCopyPath = useCallback((path: string) => {
+  function handleCopyPath(path: string) {
     void copyText(path).then((ok) => {
       if (ok) message.success("已复制路径");
     });
-  }, []);
+  }
 
-  const handleDownload = useCallback(
-    async (path: string) => {
-      if (!activeWorkspace) return;
-      try {
-        const blob = await workspacesApi.fetchFileBlob(
-          activeWorkspace.id,
-          path,
-          false,
-        );
-        saveBlobAsFile(blob, fileBasename(path));
-      } catch (err) {
-        message.error(apiErrorMessage(err, "下载文件失败"));
-      }
-    },
-    [activeWorkspace],
-  );
-
-  const handleRevealFolder = useCallback(
-    (dirPath: string) => {
-      if (!activeWorkspace) return;
-      setActiveTab("files");
-      setFilterQuery("");
-      if (dirPath === ".") return;
-      const parts = dirPath.split("/").filter(Boolean);
-      let acc = "";
-      for (const p of parts) {
-        acc = acc ? `${acc}/${p}` : p;
-        const target = acc;
-        setExpandedDirs((prev) => new Set(prev).add(target));
-        if (!dirCache[target]) {
-          void loadDirectory(activeWorkspace.id, target);
-        }
-      }
-    },
-    [activeWorkspace, dirCache, loadDirectory],
-  );
-
-  const handleRefreshWorkspace = useCallback(() => {
+  async function handleDownload(path: string) {
     if (!activeWorkspace) return;
-    void loadDirectory(activeWorkspace.id, ".");
-    expandedDirs.forEach((d) => void loadDirectory(activeWorkspace.id, d));
-    workspacesApi
-      .gitStatus(activeWorkspace.id)
-      .then((snap) => setGitStatus(snap))
-      .catch(() => {});
-    workspacesApi
-      .listMemories(activeWorkspace.id)
-      .then((res) => setMemories(res.items ?? []))
-      .catch(() => {});
-  }, [activeWorkspace, expandedDirs, loadDirectory]);
+    try {
+      const blob = await workspacesApi.fetchFileBlob(
+        activeWorkspace.id,
+        path,
+        false,
+      );
+      saveBlobAsFile(blob, fileBasename(path));
+    } catch (err) {
+      message.error(apiErrorMessage(err, "下载文件失败"));
+    }
+  }
+
+  function handleRevealFolder(dirPath: string) {
+    if (!activeWorkspace) return;
+    setActiveTab("files");
+    setFilterQuery("");
+    if (dirPath === ".") return;
+    const dirs = parentDirs(dirPath + "/");
+    setExpandedDirs((prev) => new Set([...prev, ...dirs]));
+    for (const dir of dirs) {
+      if (!dirCache[dir]) void loadDirectory(activeWorkspace.id, dir);
+    }
+  }
+
+  function closeFile() {
+    setActiveEntry(null);
+    setGitDiff(null);
+    setActiveGitKey(null);
+    setViewKind("file");
+    setFullscreen(false);
+  }
+
+  function handleRefreshWorkspace(change?: TreeChange) {
+    if (!activeWorkspace) return;
+    const dirs = directoriesAfterChange(expandedDirs, change ?? {});
+    if (change) {
+      setFilterQuery("");
+      setExpandedDirs(dirs);
+      setDirCache({});
+      if (
+        affected(activeEntry?.path ?? "", change.removed) ||
+        affected(gitDiff?.path ?? "", change.removed)
+      ) {
+        closeFile();
+      }
+    }
+    const seq = ++contextSeqRef.current;
+    fetchWorkspaceContext(activeWorkspace.id, seq);
+    dirs.forEach((d) => void loadDirectory(activeWorkspace.id, d, seq));
+  }
 
   return (
     <div
@@ -539,6 +538,7 @@ export default function WorkspacesPage({
         aria-orientation="vertical"
       />
       <WorkspaceExplorerPane
+        key={activeWorkspace?.id}
         width={explorerWidth}
         workspace={activeWorkspace}
         activeTab={activeTab}
@@ -559,8 +559,11 @@ export default function WorkspacesPage({
         onToggleDir={handleToggleDir}
         onSelectFile={(entry) => void openFileEntry(entry)}
         onSelectGitFile={(file) => void handleSelectGitFile(file)}
-        onRefresh={handleRefreshWorkspace}
-        onCreateFolder={handleCreateFolder}
+        onRefresh={() => handleRefreshWorkspace()}
+        dirtyPaths={dirtyPaths}
+        onChange={handleRefreshWorkspace}
+        onDownload={handleDownload}
+        canWrite={activeWorkspace?.can_write}
       />
       <div
         className={styles.divider}
@@ -570,9 +573,12 @@ export default function WorkspacesPage({
         aria-orientation="vertical"
       />
       <WorkspaceFileStage
+        canWrite={activeWorkspace?.can_write}
         workspace={activeWorkspace}
         activeEntry={activeEntry}
         fileText={fileText}
+        onDirtyChange={onDirtyChange}
+        onFileSaved={setFileText}
         fileLoading={fileLoading}
         fileError={fileError}
         isBinary={isBinary}
@@ -582,13 +588,7 @@ export default function WorkspacesPage({
         onViewKindChange={setViewKind}
         fullscreen={fullscreen}
         onToggleFullscreen={() => setFullscreen((v) => !v)}
-        onCloseFile={() => {
-          setActiveEntry(null);
-          setGitDiff(null);
-          setActiveGitKey(null);
-          setViewKind("file");
-          setFullscreen(false);
-        }}
+        onCloseFile={closeFile}
         onCopyPath={handleCopyPath}
         onDownload={(p) => void handleDownload(p)}
         onRevealFolder={handleRevealFolder}

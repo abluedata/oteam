@@ -1,3 +1,4 @@
+import { LocalFileMenu } from "../../../components/LocalFileMenu";
 import {
   memo,
   useContext,
@@ -632,16 +633,18 @@ function MessageBubble({
       const filePath = decodeFileUriHref(href);
       if (!filePath || !filePreview) return null;
       return (
-        <a
-          href={href}
-          onClick={(e) => {
-            e.preventDefault();
-            filePreview.openFilePreview(filePath, agentId);
-          }}
-          title={filePath}
-        >
-          {children}
-        </a>
+        <LocalFileMenu path={filePath}>
+          <a
+            href={href}
+            onClick={(e) => {
+              e.preventDefault();
+              filePreview.openFilePreview(filePath, agentId);
+            }}
+            title={filePath}
+          >
+            {children}
+          </a>
+        </LocalFileMenu>
       );
     },
     [filePreview, agentId],

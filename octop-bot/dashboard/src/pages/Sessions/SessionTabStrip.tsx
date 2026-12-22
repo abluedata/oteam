@@ -1,13 +1,11 @@
+import { useState } from "react";
+import { SessionAssistantButton } from "./SessionAssistantDock";
+import { TabContextMenu } from "./TabContextMenu";
+import { revealSessionInRail } from "./SessionMoreActionsPopover";
+import { Crosshair, Pencil, Users, FolderInput } from "lucide-react";
 import { useTranslation } from "react-i18next";
-import { Tooltip } from "antd";
-import {
-  ArrowLeft,
-  Columns2,
-  OctagonX,
-  PanelRight,
-  Plus,
-  X,
-} from "lucide-react";
+import { Tooltip, Modal, Input, message, Switch } from "antd";
+import { ArrowLeft, Columns2, File, OctagonX, Plus, X } from "lucide-react";
 import type {
   LocalSessionSummary,
   LocalSessionWorkspaceGroup,
@@ -17,6 +15,7 @@ import styles from "./Sessions.module.less";
 
 export interface SessionTabDescriptor {
   paneId: string;
+  sessionKey: string | null;
   title: string;
   isNew: boolean;
   isRunning: boolean;
@@ -37,7 +36,7 @@ interface Props {
   drawerOpen?: boolean;
   onBack: () => void;
   onSelectTab: (paneId: string) => void;
-  onCloseTab: (paneId: string) => void;
+  onCloseTab: (paneId: string | string[]) => void;
   onNewTab: () => void;
   onSwitchToSplit: () => void;
   onSplitDown?: () => void;
@@ -79,6 +78,11 @@ export function SessionTabStrip({
 }: Props) {
   const { t } = useTranslation();
 
+  const [aliases, setAliases] = useState<Record<string, string>>({});
+  const [editing, setEditing] = useState<{ key: string; value: string } | null>(
+    null,
+  );
+  const renameLabel = t("workspaceSessions.tabRename", "重命名标签页");
   const splitTitle =
     tabs.length >= 2
       ? t("workspaceSessions.switchToSplit", "并排查看")
@@ -90,6 +94,28 @@ export function SessionTabStrip({
       data-testid="session-tab-strip"
       role="tablist"
     >
+      <Modal
+        open={!!editing}
+        title={renameLabel}
+        onCancel={() => setEditing(null)}
+        okButtonProps={{ disabled: !editing?.value.trim() }}
+        onOk={() => {
+          if (!editing?.value.trim()) return;
+          setAliases((prev) => ({
+            ...prev,
+            [editing.key]: editing.value.trim(),
+          }));
+          setEditing(null);
+        }}
+      >
+        <Input
+          autoFocus
+          value={editing?.value ?? ""}
+          onChange={(e) =>
+            editing && setEditing({ ...editing, value: e.target.value })
+          }
+        />
+      </Modal>
       <div className={styles.tabList}>
         {narrow && (
           <Tooltip title={t("workspaceSessions.backToList", "返回会话")}>
@@ -106,58 +132,118 @@ export function SessionTabStrip({
 
         {tabs.map((tab, tabIdx) => {
           const active = tab.paneId === activePaneId;
+          const key = JSON.stringify([tab.paneId, tab.sessionKey]);
+          const title = aliases[key] || tab.title;
+          const rename = () => setEditing({ key, value: title });
           const closeLabel = t("workspaceSessions.closeNamedTab", {
-            title: tab.title,
-            defaultValue: `关闭「${tab.title}」`,
+            title: title,
+            defaultValue: `关闭「${title}」`,
           });
           return (
-            <div
+            <TabContextMenu
               key={tab.paneId}
-              role="tab"
-              tabIndex={active ? 0 : -1}
-              aria-selected={active}
-              data-testid={`session-tab-${tab.paneId}`}
-              className={`${styles.tabItem} ${
-                active ? styles.tabItemActive : ""
-              }`}
-              onClick={() => onSelectTab(tab.paneId)}
-              onKeyDown={(e) => {
-                if (e.key === "ArrowRight" && tabs.length > 1) {
-                  e.preventDefault();
-                  onSelectTab(tabs[(tabIdx + 1) % tabs.length].paneId);
-                } else if (e.key === "ArrowLeft" && tabs.length > 1) {
-                  e.preventDefault();
-                  onSelectTab(
-                    tabs[(tabIdx - 1 + tabs.length) % tabs.length].paneId,
-                  );
-                }
-              }}
-              title={tab.title}
+              tabs={tabs}
+              target={tab}
+              onClose={(items) => onCloseTab(items.map((item) => item.paneId))}
+              copies={[
+                [
+                  t("workspaceSessions.tabCopyTitle", "复制会话标题"),
+                  tab.title,
+                ],
+                [
+                  t("workspaceSessions.copySessionId", "复制 Session ID"),
+                  tab.sessionKey || "",
+                ],
+              ]}
+              actions={[
+                {
+                  key: "locate",
+                  label: t("workspaceSessions.locateInRail", "在侧栏中定位"),
+                  icon: <Crosshair size={15} />,
+                  disabled: !tab.sessionKey,
+                  onClick: () => {
+                    if (!revealSessionInRail(tab.sessionKey))
+                      message.info(
+                        t(
+                          "workspaceSessions.locateInRailUnavailable",
+                          "当前侧栏筛选下未找到该会话",
+                        ),
+                      );
+                  },
+                },
+                {
+                  key: "share",
+                  label: t("workspaceSessions.shareWithMembers", "共享给成员"),
+                  icon: <Users size={15} />,
+                  extra: <Switch size="small" disabled />,
+                  disabled: true,
+                },
+                {
+                  key: "group",
+                  label: t("workspaceSessions.moveToGroup", "移到分组"),
+                  icon: <FolderInput size={15} />,
+                  disabled: true,
+                },
+                { type: "divider" },
+                {
+                  key: "rename",
+                  label: renameLabel,
+                  icon: <Pencil size={15} />,
+                  extra: "F2",
+                  onClick: rename,
+                },
+              ]}
             >
-              {tab.isRunning && (
-                <span
-                  className={styles.sessionRowRunningDot}
-                  aria-hidden="true"
-                />
-              )}
-              <span className={styles.tabTitle}>{tab.title}</span>
-              {tabs.length > 1 && (
-                <Tooltip title={closeLabel}>
-                  <button
-                    type="button"
-                    className={styles.tabCloseBtn}
-                    data-testid={`session-tab-close-${tab.paneId}`}
-                    aria-label={closeLabel}
-                    onClick={(e) => {
-                      e.stopPropagation();
-                      onCloseTab(tab.paneId);
-                    }}
-                  >
-                    <X size={12} />
-                  </button>
-                </Tooltip>
-              )}
-            </div>
+              <div
+                role="tab"
+                tabIndex={active ? 0 : -1}
+                aria-selected={active}
+                data-testid={`session-tab-${tab.paneId}`}
+                className={`${styles.tabItem} ${
+                  active ? styles.tabItemActive : ""
+                }`}
+                onClick={() => onSelectTab(tab.paneId)}
+                onKeyDown={(e) => {
+                  if (e.key === "F2") {
+                    e.preventDefault();
+                    rename();
+                  } else if (e.key === "ArrowRight" && tabs.length > 1) {
+                    e.preventDefault();
+                    onSelectTab(tabs[(tabIdx + 1) % tabs.length].paneId);
+                  } else if (e.key === "ArrowLeft" && tabs.length > 1) {
+                    e.preventDefault();
+                    onSelectTab(
+                      tabs[(tabIdx - 1 + tabs.length) % tabs.length].paneId,
+                    );
+                  }
+                }}
+                title={title}
+              >
+                {tab.isRunning && (
+                  <span
+                    className={styles.sessionRowRunningDot}
+                    aria-hidden="true"
+                  />
+                )}
+                <span className={styles.tabTitle}>{title}</span>
+                {tabs.length > 1 && (
+                  <Tooltip title={closeLabel}>
+                    <button
+                      type="button"
+                      className={styles.tabCloseBtn}
+                      data-testid={`session-tab-close-${tab.paneId}`}
+                      aria-label={closeLabel}
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        onCloseTab(tab.paneId);
+                      }}
+                    >
+                      <X size={12} />
+                    </button>
+                  </Tooltip>
+                )}
+              </div>
+            </TabContextMenu>
           );
         })}
 
@@ -175,6 +261,7 @@ export function SessionTabStrip({
       </div>
 
       <div className={styles.tabRightActions}>
+        {!narrow && <SessionAssistantButton />}
         {activeWorkspaceId && onToggleDrawer && (
           <Tooltip
             title={
@@ -208,7 +295,7 @@ export function SessionTabStrip({
               }
               onClick={() => onToggleDrawer(changedCount > 0 ? "git" : "files")}
             >
-              <PanelRight size={14} />
+              <File size={14} />
             </button>
           </Tooltip>
         )}

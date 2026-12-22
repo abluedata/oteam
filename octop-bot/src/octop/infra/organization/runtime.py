@@ -488,7 +488,7 @@ class Organization:
             try:
                 if node.kind == "Agent":
                     if signal.workspace:
-                        if node.node_id == "decompose":
+                        if node.node_id == "decompose" or goal.plan.strategy == "single":
                             async with signal.workspace.scope():
                                 await asyncio.to_thread(signal.workspace.prepare)
                         else:

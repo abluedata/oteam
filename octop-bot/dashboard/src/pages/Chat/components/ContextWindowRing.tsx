@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { Popover, Spin, Drawer } from "antd";
+import { Button, Popover, Spin, Drawer } from "antd";
 import {
   octopThreadsApi,
   type ContextUsageBreakdown,
@@ -33,6 +33,8 @@ function formatTokenK(n: number): string {
 
 interface ContextWindowRingProps {
   usedTokens: number | null;
+  onCompact?: () => void;
+  compactDisabled?: boolean;
   /** No provider usage_metadata — ring/breakdown are local estimates. */
   usageEstimated?: boolean;
   maxTokens: number;
@@ -46,6 +48,8 @@ interface ContextWindowRingProps {
 
 export default function ContextWindowRing({
   usedTokens,
+  onCompact,
+  compactDisabled,
   usageEstimated = false,
   maxTokens,
   agentId,
@@ -60,6 +64,7 @@ export default function ContextWindowRing({
   const [breakdown, setBreakdown] = useState<ContextUsageBreakdown | null>(
     null,
   );
+  const requestId = useRef(0);
   const cacheRef = useRef<{
     key: string;
     at: number;
@@ -104,6 +109,7 @@ export default function ContextWindowRing({
         setBreakdown(cached.data);
         return;
       }
+      const current = ++requestId.current;
       if (!opts?.silent) setLoading(true);
       try {
         // Prefer a pure harness snapshot. Pass stream hint only as a fallback
@@ -117,6 +123,7 @@ export default function ContextWindowRing({
           inputTokens: !haveSegments && hint > 0 ? hint : undefined,
           mcpServers: selectedConnectors,
         });
+        if (current !== requestId.current) return;
         if (data.used_tokens > 0) {
           cacheRef.current = { key: cacheKey, at: Date.now(), data };
           setBreakdown(data);
@@ -126,9 +133,9 @@ export default function ContextWindowRing({
           setBreakdown(null);
         }
       } catch {
-        if (!opts?.silent) setBreakdown(null);
+        if (!opts?.silent && current === requestId.current) setBreakdown(null);
       } finally {
-        if (!opts?.silent) setLoading(false);
+        if (!opts?.silent && current === requestId.current) setLoading(false);
       }
     },
     [agentId, threadId, max, selectedConnectors, cacheKey],
@@ -139,6 +146,11 @@ export default function ContextWindowRing({
   useEffect(() => {
     setBreakdown(null);
     cacheRef.current = null;
+    setLoading(false);
+    setOpen(false);
+    return () => {
+      requestId.current++;
+    };
   }, [cacheKey]);
 
   const ringUsed = useMemo(() => {
@@ -212,9 +224,11 @@ export default function ContextWindowRing({
 
   const popoverContent = (
     <div className={styles.contextUsagePanel}>
-      <div className={styles.contextUsageTitle}>
-        {t("chat.contextWindow.breakdownTitle")}
-      </div>
+      {!isMobile && (
+        <div className={styles.contextUsageTitle}>
+          {t("chat.contextWindow.breakdownTitle")}
+        </div>
+      )}
       <div className={styles.contextUsageSubtitle}>
         {t("chat.contextWindow.breakdownPercent", { percent: displayPct })}
       </div>
@@ -298,6 +312,27 @@ export default function ContextWindowRing({
               </li>
             ) : null}
           </ul>
+        </>
+      )}
+      {onCompact && threadId && !isPendingThread(threadId) && (
+        <>
+          <div className={styles.contextUsageHint} style={{ marginTop: 12 }}>
+            {t("chat.contextWindow.compactHint")}
+          </div>
+          <Button
+            block
+            disabled={compactDisabled}
+            onClick={() => {
+              handleOpenChange(false);
+              requestId.current++;
+              setLoading(false);
+              cacheRef.current = null;
+              setBreakdown(null);
+              onCompact();
+            }}
+          >
+            {t("chat.contextWindow.compact")}
+          </Button>
         </>
       )}
     </div>
@@ -389,7 +424,14 @@ export default function ContextWindowRing({
       placement="topRight"
       overlayClassName={styles.contextUsagePopover}
     >
-      {ring}
+      <button
+        type="button"
+        className={styles.contextRingBtn}
+        aria-label={tooltip}
+        aria-expanded={open}
+      >
+        {ringInner}
+      </button>
     </Popover>
   );
 }

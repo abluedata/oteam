@@ -1,0 +1,21 @@
+.staticSummary[data-static="true"] {
+  cursor: default;
+
+  &:hover {
+    background: var(--fn-bg-secondary, rgba(0, 0, 0, 0.02));
+    border-color: var(--fn-border-secondary, rgba(0, 0, 0, 0.06));
+  }
+}
+
+.staticSummaryRunning[data-static="true"] {
+  cursor: default;
+
+  &:hover {
+    border-color: color-mix(in srgb, var(--fn-color-brand) 28%, transparent);
+    background: color-mix(
+      in srgb,
+      var(--fn-color-brand) 5%,
+      var(--fn-bg-secondary, #f8fafc)
+    );
+  }
+}

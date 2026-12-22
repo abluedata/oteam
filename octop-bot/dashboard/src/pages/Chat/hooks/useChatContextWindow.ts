@@ -23,7 +23,7 @@ export function contextUsedPercent(used: number, max: number): number {
   return pct === 0 ? 1 : pct;
 }
 
-function usageContextInput(
+export function usageContextInput(
   usage: TokenUsage | null | undefined,
 ): number | null {
   if (!usage) return null;

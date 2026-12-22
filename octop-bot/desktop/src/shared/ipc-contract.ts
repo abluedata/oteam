@@ -59,6 +59,7 @@ export const IPC_CHANNELS = {
   getPlatformInfo: "octop:get-platform-info",
   openDirectoryPicker: "octop:open-directory-picker",
   openFilePicker: "octop:open-file-picker",
+  localFileAction: "octop:local-file-action",
   onBackendReady: "octop:backend-ready",
   windowChromeTheme: "octop:window-chrome-theme",
   windowChromeFullscreen: "octop:window-chrome-fullscreen",

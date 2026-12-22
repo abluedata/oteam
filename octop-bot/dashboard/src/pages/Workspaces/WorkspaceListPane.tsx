@@ -1,3 +1,4 @@
+import { LocalFileMenu } from "../../components/LocalFileMenu";
 import { useMemo, useState } from "react";
 import { Button, Input, Modal, Popconfirm, Tooltip, message } from "antd";
 import { useTranslation } from "react-i18next";
@@ -228,59 +229,60 @@ export default function WorkspaceListPane({
         {filtered.map((ws) => {
           const active = ws.id === selectedId;
           return (
-            <div
-              key={ws.id}
-              role="option"
-              aria-selected={active}
-              className={`${styles.wsItem} ${
-                active ? styles.wsItemActive : ""
-              }`}
-              onClick={() => onSelect(ws.id)}
-              onKeyDown={(e) => {
-                if (
-                  e.target === e.currentTarget &&
-                  (e.key === "Enter" || e.key === " ")
-                ) {
-                  e.preventDefault();
-                  onSelect(ws.id);
-                }
-              }}
-              tabIndex={0}
-              data-testid={`workspace-item-${ws.id}`}
-            >
-              <span className={styles.wsItemIcon} aria-hidden>
-                {active ? <FolderOpen size={14} /> : <Folder size={14} />}
-              </span>
-              <span className={styles.wsItemMeta}>
-                <span className={styles.wsItemName} title={ws.name}>
-                  {ws.name}
+            <LocalFileMenu key={ws.id} path={ws.root_path} folder>
+              <div
+                role="option"
+                aria-selected={active}
+                className={`${styles.wsItem} ${
+                  active ? styles.wsItemActive : ""
+                }`}
+                onClick={() => onSelect(ws.id)}
+                onKeyDown={(e) => {
+                  if (
+                    e.target === e.currentTarget &&
+                    (e.key === "Enter" || e.key === " ")
+                  ) {
+                    e.preventDefault();
+                    onSelect(ws.id);
+                  }
+                }}
+                tabIndex={0}
+                data-testid={`workspace-item-${ws.id}`}
+              >
+                <span className={styles.wsItemIcon} aria-hidden>
+                  {active ? <FolderOpen size={14} /> : <Folder size={14} />}
                 </span>
-                <span
-                  className={styles.wsItemPath}
-                  title={ws.root_path || ws.display_path}
-                >
-                  {ws.display_path || ws.root_path}
-                </span>
-                {canDelegate && ws.can_delegate && (
-                  <WorkspaceDelegation workspace={ws} onRefresh={onRefresh} />
-                )}
-              </span>
-              {ws.can_remove && (
-                <Tooltip title="从工作区列表移除（不删除磁盘文件）">
-                  <button
-                    type="button"
-                    className={styles.wsItemRemove}
-                    aria-label={`移除工作区 ${ws.name}`}
-                    onClick={(e) => {
-                      e.stopPropagation();
-                      void onRemoveWorkspace(ws.id);
-                    }}
+                <span className={styles.wsItemMeta}>
+                  <span className={styles.wsItemName} title={ws.name}>
+                    {ws.name}
+                  </span>
+                  <span
+                    className={styles.wsItemPath}
+                    title={ws.root_path || ws.display_path}
                   >
-                    <Trash2 size={13} />
-                  </button>
-                </Tooltip>
-              )}
-            </div>
+                    {ws.display_path || ws.root_path}
+                  </span>
+                  {canDelegate && ws.can_delegate && (
+                    <WorkspaceDelegation workspace={ws} onRefresh={onRefresh} />
+                  )}
+                </span>
+                {ws.can_remove && (
+                  <Tooltip title="从工作区列表移除（不删除磁盘文件）">
+                    <button
+                      type="button"
+                      className={styles.wsItemRemove}
+                      aria-label={`移除工作区 ${ws.name}`}
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        void onRemoveWorkspace(ws.id);
+                      }}
+                    >
+                      <Trash2 size={13} />
+                    </button>
+                  </Tooltip>
+                )}
+              </div>
+            </LocalFileMenu>
           );
         })}
         {!loading && filtered.length === 0 && (

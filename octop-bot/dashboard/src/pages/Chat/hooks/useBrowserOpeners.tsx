@@ -88,8 +88,7 @@ export function useBrowserOpeners({
   );
 
   const handleToggleBrowserPanel = useCallback(() => {
-    if (ego.available && ego.session && ego.session.state !== "ended")
-      return openEgoTab();
+    if (ego.available && ego.session) return openEgoTab();
     if (ego.available) return pick(ego.scope);
     void ensureChromeThen(toggleBrowserPanel);
   }, [

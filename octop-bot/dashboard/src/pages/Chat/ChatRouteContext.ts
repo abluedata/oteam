@@ -23,6 +23,7 @@ export interface EmbeddedMessageSlotMeta {
 
 export const ChatRouteContext = createContext<{
   basePath: string;
+  onThreadChange?: (threadId?: string) => void;
   recipient?: { id: string; name: string };
   isChief?: boolean;
   subscribeTurnJump?: (
@@ -58,10 +59,23 @@ export const QuoteMessageContext = createContext<
 /** Keep existing thread actions inside the workspace that mounted the chat. */
 export function useChatNavigate() {
   const navigate = useNavigate();
-  const basePath = useEmbeddedChat()?.basePath ?? "/chat";
+  const host = useEmbeddedChat();
+  const basePath = host?.basePath ?? "/chat";
+  const onThreadChange = host?.onThreadChange;
+  const recipient = host?.recipient?.id;
   return useCallback(
-    (to: string, options?: NavigateOptions) =>
-      navigate(to.startsWith("/chat/") ? basePath + to.slice(5) : to, options),
-    [navigate, basePath],
+    (to: string, options?: NavigateOptions) => {
+      if (onThreadChange && recipient && to.startsWith("/chat/")) {
+        const [, , agent, thread] = to.split(/[/?#]/);
+        if (agent === recipient || agent === encodeURIComponent(recipient)) {
+          return onThreadChange(thread || undefined);
+        }
+      }
+      return navigate(
+        to.startsWith("/chat/") ? basePath + to.slice(5) : to,
+        options,
+      );
+    },
+    [navigate, basePath, onThreadChange, recipient],
   );
 }

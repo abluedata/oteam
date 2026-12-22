@@ -1,3 +1,4 @@
+import { useMemo, useSyncExternalStore } from "react";
 import { HighlightStyle } from "@codemirror/language";
 import { EditorView } from "@codemirror/view";
 import { FONT_STACK_MONO } from "../styles/fontStacks";
@@ -50,9 +51,24 @@ export function loadCodeThemePreference(): CodeThemePreference {
 export function saveCodeThemePreference(pref: CodeThemePreference): void {
   try {
     localStorage.setItem(CODE_THEME_STORAGE_KEY, pref);
+    window.dispatchEvent(new Event(CODE_THEME_STORAGE_KEY));
   } catch {
     // ignore
   }
+}
+
+function subscribeCodeTheme(update: () => void) {
+  window.addEventListener(CODE_THEME_STORAGE_KEY, update);
+  window.addEventListener("storage", update);
+  return () => {
+    window.removeEventListener(CODE_THEME_STORAGE_KEY, update);
+    window.removeEventListener("storage", update);
+  };
+}
+
+export function useCodeTheme(isDark: boolean, override?: CodeThemePreference) {
+  const saved = useCodeThemePreference();
+  return resolveCodeTheme(override ?? saved, isDark);
 }
 
 export function resolveCodeTheme(
@@ -64,6 +80,58 @@ export function resolveCodeTheme(
   }
   return pref;
 }
+
+export function useCodeThemePreference() {
+  return useSyncExternalStore(subscribeCodeTheme, loadCodeThemePreference);
+}
+
+const sizeKey = "octop:code-font-size";
+const spacingKey = "octop:code-line-spacing";
+export const fontSizes = [11, 12, 13, 14, 15, 16, 18, 20, 22, 24];
+export const spacings = [1.4, 1.6, 1.8, 2];
+
+function readNumber(key: string, allowed: number[], fallback: number) {
+  try {
+    const n = Number(localStorage.getItem(key));
+    return allowed.includes(n) ? n : fallback;
+  } catch {
+    return fallback;
+  }
+}
+
+export function saveCodeTypography(fontSize: number, spacing: number) {
+  try {
+    localStorage.setItem(sizeKey, String(fontSize));
+    localStorage.setItem(spacingKey, String(spacing));
+    window.dispatchEvent(new Event(CODE_THEME_STORAGE_KEY));
+  } catch {
+    return;
+  }
+}
+
+export function useCodeTypography() {
+  const fontSize = useSyncExternalStore(subscribeCodeTheme, () =>
+    readNumber(sizeKey, fontSizes, 13),
+  );
+  const spacing = useSyncExternalStore(subscribeCodeTheme, () =>
+    readNumber(spacingKey, spacings, 1.6),
+  );
+  const typography = useMemo(
+    () => ({
+      fontFamily: FONT_STACK_MONO,
+      fontSize,
+      lineHeight: Math.round(fontSize * spacing),
+    }),
+    [fontSize, spacing],
+  );
+  return { typography, spacing };
+}
+
+const defaultTypography = {
+  fontFamily: FONT_STACK_MONO,
+  fontSize: 13,
+  lineHeight: 21,
+};
 
 interface PaletteSpec {
   dark: boolean;
@@ -98,7 +166,7 @@ interface PaletteSpec {
   invalid: string;
 }
 
-const PALETTES: Record<ResolvedCodeTheme, PaletteSpec> = {
+export const PALETTES: Record<ResolvedCodeTheme, PaletteSpec> = {
   "one-light": {
     dark: false,
     bg: "#f7f9fc",
@@ -107,7 +175,7 @@ const PALETTES: Record<ResolvedCodeTheme, PaletteSpec> = {
     gutterFg: "#7b8494",
     gutterBorder: "#e2e8f0",
     border: "#dfe4ec",
-    selectionBg: "rgba(59, 130, 246, 0.22)",
+    selectionBg: "#3b82f638",
     highlightLineBg: "rgba(79, 70, 229, 0.11)",
     highlightLineBar: "#4f46e5",
     panelBg: "#eef2f7",
@@ -139,7 +207,7 @@ const PALETTES: Record<ResolvedCodeTheme, PaletteSpec> = {
     gutterFg: "#6e7781",
     gutterBorder: "#e2e8f0",
     border: "#d0d7de",
-    selectionBg: "rgba(9, 105, 218, 0.20)",
+    selectionBg: "#0969da33",
     highlightLineBg: "rgba(9, 105, 218, 0.10)",
     highlightLineBar: "#0969da",
     panelBg: "#f1f5f9",
@@ -171,7 +239,7 @@ const PALETTES: Record<ResolvedCodeTheme, PaletteSpec> = {
     gutterFg: "#636d83",
     gutterBorder: "#181a1f",
     border: "#181a1f",
-    selectionBg: "rgba(97, 175, 239, 0.26)",
+    selectionBg: "#61afef42",
     highlightLineBg: "rgba(129, 140, 248, 0.18)",
     highlightLineBar: "#818cf8",
     panelBg: "#21252b",
@@ -203,7 +271,7 @@ const PALETTES: Record<ResolvedCodeTheme, PaletteSpec> = {
     gutterFg: "#7d8590",
     gutterBorder: "#21262d",
     border: "#30363d",
-    selectionBg: "rgba(56, 139, 253, 0.30)",
+    selectionBg: "#388bfd4d",
     highlightLineBg: "rgba(56, 139, 253, 0.16)",
     highlightLineBar: "#58a6ff",
     panelBg: "#161b22",
@@ -333,6 +401,7 @@ export function buildCodeEditorTheme(
   themeId: ResolvedCodeTheme,
   height: string,
   borderless = false,
+  codeTypography = defaultTypography,
 ) {
   const p = PALETTES[themeId];
   const isFill = height === "100%";
@@ -341,8 +410,8 @@ export function buildCodeEditorTheme(
       "&": {
         height,
         minHeight: isFill ? "0" : "360px",
-        fontSize: "13px",
-        lineHeight: "1.62",
+        fontSize: codeTypography.fontSize + "px",
+        lineHeight: codeTypography.lineHeight + "px",
         backgroundColor: p.bg,
         color: p.fg,
         border: borderless || isFill ? "none" : `1px solid ${p.border}`,
@@ -397,4 +466,49 @@ export function buildCodeEditorTheme(
     },
     { dark: p.dark },
   );
+}
+
+// Monaco themes are global. Register both appearances before the first render
+// so switching the app theme does not require remounting an active editor.
+export function buildMonacoTheme(
+  id: ResolvedCodeTheme,
+): import("monaco-editor").editor.IStandaloneThemeData {
+  const p = PALETTES[id];
+  return {
+    base: p.dark ? "vs-dark" : "vs",
+    inherit: true,
+    colors: {
+      "editor.background": p.bg,
+      "editor.foreground": p.fg,
+      "editorGutter.background": p.gutterBg,
+      "editorLineNumber.foreground": p.gutterFg,
+      "editorLineNumber.activeForeground": p.highlightLineBar,
+      "editor.lineHighlightBackground":
+        p.highlightLineBar + (p.dark ? "20" : "10"),
+      "editor.lineHighlightBorder": "#00000000",
+      "editor.selectionBackground": p.selectionBg,
+      "editorCursor.foreground": p.fg,
+    },
+    rules: [
+      { token: "", foreground: p.fg },
+      { token: "keyword", foreground: p.keyword, fontStyle: "bold" },
+      { token: "comment", foreground: p.comment, fontStyle: "italic" },
+      { token: "string", foreground: p.string },
+      { token: "string.key", foreground: p.property },
+      { token: "string.key.json", foreground: p.property },
+      { token: "string.value.json", foreground: p.string },
+      { token: "annotation", foreground: p.meta },
+      { token: "key", foreground: p.property },
+      { token: "number", foreground: p.number },
+      { token: "regexp", foreground: p.regexp },
+      { token: "operator", foreground: p.operator },
+      { token: "delimiter", foreground: p.punctuation },
+      { token: "identifier", foreground: p.variable },
+      { token: "type", foreground: p.type },
+      { token: "tag", foreground: p.tag },
+      { token: "attribute.name", foreground: p.attr },
+      { token: "attribute.value", foreground: p.string },
+      { token: "metatag", foreground: p.meta },
+    ],
+  };
 }

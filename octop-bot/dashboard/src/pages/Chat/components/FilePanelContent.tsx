@@ -363,6 +363,7 @@ export default function FilePanelContent({
               agentId={agentId}
               path={viewerPath}
               fromWorkspace={false}
+              sourceViewer
               editMode={editMode}
               value={content}
               onChange={setContent}

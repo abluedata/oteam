@@ -12,9 +12,8 @@ import {
   type AiTeamTaskFileEntry,
 } from "../../../api/modules/octopBot";
 import {
-  loadCodeThemePreference,
+  useCodeThemePreference,
   saveCodeThemePreference,
-  type CodeThemePreference,
 } from "../../../components/codePreviewThemes";
 import { apiErrorMessage, parseApiError } from "../../../utils/apiError";
 import { saveBlobAsFile } from "../../../utils/saveBlobAsFile";
@@ -114,9 +113,7 @@ export function useTaskWorkspaceState({
   const userToggledModeRef = useRef(false);
   const [searchTrigger, setSearchTrigger] = useState(0);
   const [localRefreshSeq, setLocalRefreshSeq] = useState(0);
-  const [codeTheme, setCodeTheme] = useState<CodeThemePreference>(() =>
-    loadCodeThemePreference(),
-  );
+  const codeTheme = useCodeThemePreference();
 
   const effectiveRefresh = refreshSeq + localRefreshSeq;
 
@@ -423,10 +420,7 @@ export function useTaskWorkspaceState({
     [toast],
   );
 
-  const handleChangeCodeTheme = useCallback((next: CodeThemePreference) => {
-    setCodeTheme(next);
-    saveCodeThemePreference(next);
-  }, []);
+  const handleChangeCodeTheme = saveCodeThemePreference;
 
   const fetchUrl = activePath
     ? aiTeamApi.taskFileUrl(groupId, activePath, true, teamId)

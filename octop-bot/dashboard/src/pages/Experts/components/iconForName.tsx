@@ -57,6 +57,7 @@ import {
   Satellite,
   MapPin,
 } from "lucide-react";
+import { expertPortraitSrc } from "../../../components/AvatarPicker/presets/expert";
 import { useAuthImageSrc } from "../../../hooks/useAuthImageSrc";
 import { needsAuthBlobFetch } from "../../../utils/toolMediaBlocks";
 
@@ -181,7 +182,7 @@ export function resolveExpertAvatarUrl(iconUrl?: string | null): string | null {
   if (url.startsWith("/api/agents/")) {
     return normalizeAgentScopedApiUrl(url);
   }
-  return url;
+  return expertPortraitSrc(url);
 }
 
 function ExpertIconImage({

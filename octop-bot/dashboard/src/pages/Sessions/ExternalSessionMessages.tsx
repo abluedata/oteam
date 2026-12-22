@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { memo, useEffect, useState } from "react";
 import type { TFunction } from "i18next";
 import { useTranslation } from "react-i18next";
 import { Button, Collapse, Space, Spin, Typography } from "antd";
@@ -202,7 +202,7 @@ import { SessionImagePreviews } from "./SessionImageAttachments";
 const INITIAL_VISIBLE_MESSAGES = 40;
 const LOAD_MORE_STEP = 40;
 
-export function ExternalSessionMessages({
+export const ExternalSessionMessages = memo(function ExternalSessionMessages({
   sessionKey,
   provider,
   providerLabel,
@@ -581,4 +581,4 @@ export function ExternalSessionMessages({
       )}
     </>
   );
-}
+});

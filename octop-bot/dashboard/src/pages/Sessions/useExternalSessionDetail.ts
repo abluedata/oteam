@@ -1,3 +1,4 @@
+import { isCodexWriterConflict } from "./sessionWriterConflict";
 import {
   useCallback,
   useEffect,
@@ -32,6 +33,7 @@ interface Options {
   sessionKey: string | null;
   sessionTurnActive: boolean;
   nativeRunning?: boolean;
+  onTurnEnd?: (writerConflict: boolean) => void;
   onModelDetected: (model: string) => void;
   onEffortDetected: (effort: string) => void;
   onSessionUpdated: (session: LocalSessionSummary) => void;
@@ -41,6 +43,7 @@ export function useExternalSessionDetail({
   sessionKey,
   sessionTurnActive,
   nativeRunning = false,
+  onTurnEnd,
   onModelDetected,
   onEffortDetected,
   onSessionUpdated,
@@ -275,6 +278,7 @@ export function useExternalSessionDetail({
             { id: `legacy-${prev.length}`, kind: "tool", title: event.summary },
           ]);
         } else if (event.type === "done") {
+          onTurnEnd?.(false);
           terminal = true;
           if (event.cancelled && sessionKey.startsWith("antigravity:")) {
             message.info(
@@ -295,15 +299,21 @@ export function useExternalSessionDetail({
           );
         } else if (event.type === "error") {
           terminal = true;
+          const conflict = isCodexWriterConflict(sessionKey, event.message);
+          const reason = conflict
+            ? t("sessions.writerConflict")
+            : event.message;
           setLiveActivities((prev) =>
             prev.map((a) =>
               a.status === "running"
-                ? { ...a, status: "failed", output: a.output || event.message }
+                ? { ...a, status: "failed", output: a.output || reason }
                 : a,
             ),
           );
           setTurnActive(false);
-          if (event.message) message.error(event.message);
+          onTurnEnd?.(conflict);
+          if (conflict) message.warning(reason);
+          else if (event.message) message.error(event.message);
           void reloadDetail(sessionKey, true, true);
         }
       },

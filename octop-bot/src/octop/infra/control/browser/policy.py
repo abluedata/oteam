@@ -7,46 +7,19 @@ from urllib.parse import urlsplit
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
-from octop.infra.control.browser.shortcuts import ShortcutDraft
+from octop.infra.control.browser.autofill import Credential, CredentialStore
+from octop.infra.control.browser.bindings import Rejected
 from octop.infra.db.repos.browser_access import BrowserAccessRepo
 from octop.infra.errors import ErrorCode, OctopError
 from octop.infra.users.identity import User
 from octop.infra.users.permissions import user_has_permission
-from octop.infra.utils.ulid import new_ulid
 
 if TYPE_CHECKING:
     from octop.infra.db.services import RepoBundle
 
 Access = Literal["deny", "view", "control"]
 Row = dict[str, Any]
-_ACTIONS = frozenset(
-    [
-        "open",
-        "locate",
-        "activate",
-        "frame",
-        "inspect",
-        "click",
-        "key",
-        "text",
-        "scroll",
-        "take",
-        "release",
-        "confirm",
-        "cancel",
-        "end",
-        "keep",
-        "handoff",
-        "dock_login",
-        "resume",
-        "menu",
-        "wait",
-        "bind",
-        "grant",
-        "vision",
-        "advance",
-    ]
-)
+_ACTIONS = frozenset({"attach", "detach", "show", "take", "release", "grant", "autofill"})
 _STATUSES = {"ok", "error", "denied", "paused"}
 
 
@@ -85,6 +58,9 @@ class BrowserAccess:
         user = User(row.id, row.username, row.role, row.display_name, permissions=row.permissions)
         return user_has_permission(user, "browser")
 
+    def private_thread(self, user_id: int, agent_id: str, thread_id: str) -> bool:
+        return self.repo.private_thread(user_id, agent_id, thread_id)
+
     def pages(self, user_id: int, agent_id: str) -> list[Row]:
         if not self._allowed(user_id, agent_id):
             return []
@@ -107,13 +83,39 @@ class BrowserAccess:
         if not user.is_admin and owner != user.id:
             raise OctopError(ErrorCode.FORBIDDEN, "agent_id")
         pages = self.repo.pages(owner, agent_id) if user.is_admin else self.pages(user.id, agent_id)
-        visible = {p["page_id"] for p in pages if p["access"] != "deny" and owner == user.id}
+        if owner == user.id and self._allowed(owner, agent_id):
+            store = CredentialStore(self.repos.secret_repo)
+            for page in pages:
+                if store.eligible(page):
+                    page["autofill"] = store.status(owner, agent_id, page)
         return {
             "pages": pages,
             "can_manage": user.is_admin,
-            "shortcuts": [s for s in self.shortcuts(user.id) if s["page_id"] in visible],
             "events": self.repo.events(user.id, agent_id),
         }
+
+    def update_autofill(
+        self,
+        uid: int,
+        aid: str,
+        pid: str,
+        version: int,
+        *,
+        enabled: bool | None,
+        credential: Credential | None = None,
+    ) -> None:
+        store = CredentialStore(self.repos.secret_repo)
+        page = self.page(uid, aid, pid)
+        if not page or not store.eligible(page):
+            raise Rejected(403, "autofill_forbidden")
+        if page["version"] != version:
+            raise Rejected()
+        if enabled is None:
+            store.delete(uid, aid, pid)
+        elif credential is None:
+            store.set_enabled(uid, aid, page, enabled)
+        else:
+            store.configure(uid, aid, page, credential, enabled=enabled)
 
     def add_page(self, page: BrowserPageDraft) -> str:
         pid = self.repo.add_page(page.name, page.url, page.resource)
@@ -129,57 +131,12 @@ class BrowserAccess:
         version = self.repo.grant(user_id, agent_id, page_id, access, actor or user_id)
         if version is None:
             raise OctopError(ErrorCode.NOT_FOUND, "page_id")
+        if access != "control":
+            CredentialStore(self.repos.secret_repo).delete(user_id, agent_id, page_id)
         return version
 
     def set_grant(self, actor: int, agent_id: str, page_id: str, access: Access) -> int:
         return self.grant(self._owner(agent_id), agent_id, page_id, access, actor=actor)
-
-    def shortcuts(self, user_id: int) -> list[Row]:
-        return self.repo.shortcuts(user_id)
-
-    def shortcut(self, user_id: int, shortcut_id: str) -> Row | None:
-        return next(iter(self.repo.shortcuts(user_id, shortcut_id)), None)
-
-    def _control(self, uid: int, aid: str, pid: str) -> Row:
-        page = self.page(uid, aid, pid)
-        if not page or page["access"] != "control":
-            raise OctopError(ErrorCode.FORBIDDEN, "page_id")
-        return page
-
-    def history(self, uid: int, aid: str, sid: str) -> list[Row]:
-        rows = self.repo.shortcuts(uid, sid, history=True)
-        if not rows:
-            raise OctopError(ErrorCode.NOT_FOUND, "shortcut_id")
-        self._control(uid, aid, rows[0]["page_id"])
-        return rows
-
-    def save(
-        self,
-        uid: int,
-        aid: str,
-        draft: ShortcutDraft | None,
-        sid: str | None = None,
-        version: int = 0,
-    ) -> Row:
-        if sid is not None:
-            current = self.shortcut(uid, sid)
-            if not current:
-                raise OctopError(ErrorCode.NOT_FOUND, "shortcut_id")
-            pid = current["page_id"]
-            if version < 1 or (draft and draft.page_id != pid):
-                raise OctopError(ErrorCode.SLASH_BAD_ARGS, "page_id")
-        elif draft and version == 0:
-            sid = new_ulid()
-            pid = draft.page_id
-        else:
-            raise OctopError(ErrorCode.SLASH_BAD_ARGS, "shortcut_id")
-        page = self._control(uid, aid, pid)
-        if draft and not draft.matches(page["resource"]):
-            raise OctopError(ErrorCode.SLASH_BAD_ARGS, "steps", status=422)
-        data = draft.model_dump(include={"name", "page_id", "steps"}) if draft else None
-        if not self.repo.save(uid, aid, sid, version, data, pid, page["version"]):
-            raise OctopError(ErrorCode.SLASH_BAD_ARGS, "version", status=409)
-        return {"shortcut_id": sid, "version": version + 1, **(data or {})}
 
     def event(
         self,

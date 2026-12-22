@@ -1,9 +1,11 @@
-import { useCallback, useState, useEffect } from "react";
+import { useCallback, useState, useEffect, useMemo } from "react";
 import { PreviewTabs, type PreviewTab } from "./SessionWorkspacePreview";
 import styles from "./SessionWorkspaceDrawer.module.less";
 import workspaceStyles from "../Workspaces/index.module.less";
 import { useTranslation } from "react-i18next";
-import { Button, Drawer, Empty, Tooltip, Typography, message } from "antd";
+import { Button, Drawer, Empty, Tooltip, Typography } from "antd";
+import { modal } from "../../utils/antdModal";
+import { message } from "../../utils/antdMessage";
 import { ArrowLeft, ExternalLink, GitBranch, RefreshCw, X } from "lucide-react";
 import type {
   StandaloneWorkspaceFileEntry,
@@ -22,6 +24,7 @@ import {
 } from "../../api/modules/localSessions";
 import type { SessionWorkspaceLink } from "./sessionWorkspaceLinkNavigation";
 import { fileBasename } from "../OctopBot/aiTeam/taskFileProbe";
+import { affected, type TreeChange } from "../Workspaces/workspaceTreeChange";
 import WorkspaceExplorerPane from "../Workspaces/WorkspaceExplorerPane";
 import WorkspaceFileStage from "../Workspaces/WorkspaceFileStage";
 import type { CompanionDrawerTab } from "./useSessionWorkspaceState";
@@ -33,6 +36,8 @@ interface Props {
   onTabChange: (tab: CompanionDrawerTab) => void;
   workspaceId: string | null;
   workspaceName: string;
+  workspacePath?: string;
+  onAttach?: (path: string) => void;
   branch: string | null;
   registered: boolean;
   canWrite?: boolean;
@@ -53,6 +58,7 @@ interface Props {
   searchLoading: boolean;
   onClearActiveFile: () => void;
   fileText: string;
+  onFileSaved: (content: string) => void;
   fileBinary: boolean;
   fileLoading: boolean;
   fileError: string;
@@ -65,7 +71,7 @@ interface Props {
     localSessionKey?: string,
   ) => void;
   onSelectGitFile: (file: StandaloneWorkspaceGitFile) => void;
-  onRefresh: () => void;
+  onRefresh: (change?: TreeChange) => void;
   onOpenFullWorkspace: () => void;
   onClose: () => void;
 }
@@ -91,6 +97,8 @@ function WorkspaceDock({
   onTabChange,
   workspaceId,
   workspaceName,
+  workspacePath,
+  onAttach,
   branch,
   registered,
   canWrite,
@@ -111,6 +119,7 @@ function WorkspaceDock({
   searchLoading,
   onClearActiveFile,
   fileText,
+  onFileSaved,
   fileBinary,
   fileLoading,
   fileError,
@@ -126,6 +135,41 @@ function WorkspaceDock({
 }: Props) {
   const { t } = useTranslation();
   const [tabs, setTabs] = useState<PreviewTab[]>([]);
+  const openPaths = useMemo(
+    () =>
+      new Set(
+        tabs
+          .filter((item) => item.kind === "file")
+          .map((item) => item.entry.path),
+      ),
+    [tabs],
+  );
+  const [dirtyPaths, setDirtyPaths] = useState<Set<string>>(new Set());
+  const onDirtyChange = (path: string, dirty: boolean) => {
+    setDirtyPaths((old) => {
+      const next = new Set(old);
+      if (dirty) next.add(path);
+      else next.delete(path);
+      return next;
+    });
+  };
+  const confirmDiscard = (items: PreviewTab[], proceed: () => void) => {
+    if (
+      !items.some(
+        (item) => item.kind === "file" && dirtyPaths.has(item.entry.path),
+      )
+    ) {
+      proceed();
+      return;
+    }
+    modal.confirm({
+      title: t("workspace.discardEdits"),
+      okText: t("workspace.discardDraft"),
+      cancelText: t("common.cancel"),
+      onOk: proceed,
+    });
+  };
+  const closeDrawer = () => confirmDiscard(tabs, onClose);
   const [active, setActive] = useState<PreviewTab | null>(null);
   const [memories, setMemories] = useState<StandaloneWorkspaceMemoryEntry[]>(
     [],
@@ -200,11 +244,27 @@ function WorkspaceDock({
     });
     return () => window.cancelAnimationFrame(frame);
   }, [fileLink, onRevealFile, registered, select]);
-  const close = (item: PreviewTab) => {
-    const remaining = narrow ? [] : tabs.filter((t) => t.key !== item.key);
+  const close = (items: PreviewTab[]) => {
+    const remaining = narrow
+      ? []
+      : tabs.filter((t) => !items.some((item) => item.key === t.key));
     setTabs(remaining);
-    if (item.key !== active?.key) return;
-    const next = remaining[Math.min(tabs.indexOf(item), remaining.length - 1)];
+    setDirtyPaths(
+      (old) =>
+        new Set(
+          remaining
+            .filter((item) => item.kind === "file" && old.has(item.entry.path))
+            .map((item) => item.entry.path),
+        ),
+    );
+    if (!active || remaining.some((t) => t.key === active.key)) return;
+    const next =
+      remaining[
+        Math.min(
+          tabs.findIndex((t) => t.key === active.key),
+          remaining.length - 1,
+        )
+      ];
     if (next) select(next);
     else {
       setActive(null);
@@ -224,7 +284,7 @@ function WorkspaceDock({
         is_git_repo: gitStatus?.is_repo ?? Boolean(resolvedBranch),
         changed_count: changedCount,
         display_path: "",
-        root_path: "",
+        root_path: workspacePath ?? "",
       }
     : null;
   const diffFile = active?.kind === "diff" ? active.entry : null;
@@ -233,7 +293,7 @@ function WorkspaceDock({
     openedLink?.path === selectedFile?.path ? openedLink : null;
   const localSessionKey = !registered ? activeLink?.sessionKey : undefined;
   const closePreview = () => {
-    if (active) close(active);
+    if (active) confirmDiscard(narrow ? tabs : [active], () => close([active]));
   };
   const downloadFile = async (path: string) => {
     if (!workspaceId) return;
@@ -263,10 +323,12 @@ function WorkspaceDock({
         </div>
       ) : (
         <PreviewTabs
+          root={workspacePath}
           tabs={tabs}
           active={active}
           onSelect={select}
-          onClose={close}
+          dirtyPaths={dirtyPaths}
+          onClose={(items) => confirmDiscard(items, () => close(items))}
         />
       )}
       <WorkspaceFileStage
@@ -281,6 +343,9 @@ function WorkspaceDock({
         workspace={workspace}
         activeEntry={selectedFile}
         fileText={fileText}
+        onFileSaved={onFileSaved}
+        onDirtyChange={onDirtyChange}
+        openPaths={openPaths}
         fileLoading={fileLoading}
         fileError={fileError}
         isBinary={fileBinary}
@@ -389,7 +454,7 @@ function WorkspaceDock({
               type="text"
               icon={<X size={14} />}
               data-testid="close-workspace-drawer-btn"
-              onClick={onClose}
+              onClick={closeDrawer}
               aria-label={t("common.close", "关闭")}
             />
           </Tooltip>
@@ -428,21 +493,27 @@ function WorkspaceDock({
           preview={narrow ? preview : null}
           memories={memories}
           memoriesLoading={loadingMemory}
-          onCreateFolder={
-            narrow
-              ? undefined
-              : async (parent, name) => {
-                  await workspacesApi.createFolder(workspaceId, parent, name);
-                  onRefresh();
-                }
-          }
+          canWrite={canWrite}
+          dirtyPaths={dirtyPaths}
+          onChange={(change) => {
+            if (change.removed)
+              close(
+                tabs.filter((item) =>
+                  affected(item.entry.path, change.removed),
+                ),
+              );
+            onRefresh(change);
+            setRevision((value) => value + 1);
+          }}
+          onAttach={onAttach}
+          onDownload={downloadFile}
           activeTab={tab}
           onTabChange={(value) => {
-            if (narrow) {
-              setActive(null);
-              setTabs([]);
-            }
-            onTabChange(value);
+            if (!narrow) return onTabChange(value);
+            confirmDiscard(tabs, () => {
+              close(tabs);
+              onTabChange(value);
+            });
           }}
           filterQuery={searchQuery}
           onFilterQueryChange={onSearchChange}
@@ -471,7 +542,7 @@ function WorkspaceDock({
               entry,
             })
           }
-          onRefresh={onRefresh}
+          onRefresh={() => onRefresh()}
         />
       )}
     </div>
@@ -481,7 +552,7 @@ function WorkspaceDock({
     return (
       <Drawer
         open={open}
-        onClose={onClose}
+        onClose={closeDrawer}
         placement="right"
         width="100%"
         closable={false}

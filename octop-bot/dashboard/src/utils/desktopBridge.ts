@@ -60,6 +60,11 @@ export interface OctopDesktopBridge {
    */
   wsEndpoint?(): { baseUrl: string; token: string } | null;
   getPlatformInfo(): Promise<DesktopPlatformInfo>;
+  localFiles?: {
+    platform: DesktopPlatformInfo["platform"];
+    reveal(path: string): Promise<boolean>;
+    copy(path: string): Promise<boolean>;
+  };
   openDirectoryPicker(): Promise<string | null>;
   openFilePicker(): Promise<string | null>;
   onBackendReady(callback: (ready: { ok: boolean }) => void): () => void;

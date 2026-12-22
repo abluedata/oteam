@@ -10,6 +10,7 @@ export function parseSessionFileLink(href: string, workspacePath = "") {
     !raw ||
     raw.startsWith("#") ||
     raw.startsWith("//") ||
+    /^file:\/\/(?!\/|[a-z]:[\\/])/i.test(raw) ||
     raw.startsWith("/api/")
   )
     return null;

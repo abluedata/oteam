@@ -8,6 +8,10 @@ import {
   useRef,
 } from "react";
 import { Routes, Route, useLocation, useNavigate } from "react-router-dom";
+import {
+  SessionVisibility,
+  isSessionsPath,
+} from "../../pages/Sessions/sessionVisibility";
 import Sidebar from "../Sidebar";
 import WorkspacePopupBoundary from "../WorkspacePopupBoundary";
 import Header from "../Header";
@@ -75,10 +79,6 @@ function parseChatRouteParams(pathname: string): {
 
 const { Content } = Layout;
 
-function getSavedCollapsed(): boolean {
-  return readNavCollapsed();
-}
-
 export default function MainLayout() {
   const location = useLocation();
   const navigate = useNavigate();
@@ -102,6 +102,10 @@ export default function MainLayout() {
   const isChatRoute = isChatPath(currentPath);
   const onWorkspaces =
     currentPath === "/workspaces" || currentPath.startsWith("/workspaces/");
+  const onSessions = isSessionsPath(currentPath);
+  // Keep the previous route match (including decoded params) while the hub is hidden.
+  const sessionLocation = useRef<typeof location | null>(null);
+  if (onSessions) sessionLocation.current = location;
   const lastChatParamsRef = useRef<{
     agentId?: string;
     threadId?: string;
@@ -114,7 +118,7 @@ export default function MainLayout() {
   // Fullscreen keeps that layout but disables window dragging.
   const shellTopBand = isMobile ? 0 : DESKTOP_CHROME_HEIGHT;
 
-  const [collapsed, setCollapsed] = useState(() => getSavedCollapsed());
+  const [collapsed, setCollapsed] = useState(readNavCollapsed);
   const [chatSidebarOpen, setChatSidebarOpen] = useChatSidebarOpen();
   const [workbenchMounted, setWorkbenchMounted] = useState(() => onWorkbench);
   const [chatMounted, setChatMounted] = useState(() => isChatRoute);
@@ -201,7 +205,7 @@ export default function MainLayout() {
     if (isMobile) {
       setCollapsed(true);
     } else {
-      setCollapsed(getSavedCollapsed());
+      setCollapsed(readNavCollapsed());
     }
   }, [isMobile]);
 
@@ -264,6 +268,7 @@ export default function MainLayout() {
         {routeConfigs.map((rc) => {
           if (
             rc.useWrapper ||
+            isSessionsPath(rc.path) ||
             rc.path === "/workspaces" ||
             rc.path === "/workspaces/:workspaceId"
           ) {
@@ -279,7 +284,8 @@ export default function MainLayout() {
     </Suspense>
   );
 
-  const onKeepAliveRoute = onWorkbench || isChatRoute || onWorkspaces;
+  const onKeepAliveRoute =
+    onWorkbench || isChatRoute || onWorkspaces || onSessions;
 
   useEffect(() => {
     document.documentElement.classList.toggle("octop-chat-open", isChatRoute);
@@ -482,6 +488,36 @@ export default function MainLayout() {
                                 routeParams={lastChatParamsRef.current}
                               />
                             </Suspense>
+                          </RequirePermission>
+                        </div>
+                      )}
+
+                      {sessionLocation.current && (
+                        <div
+                          style={{
+                            flex: 1,
+                            minHeight: 0,
+                            overflow: "hidden",
+                            display: onSessions ? "flex" : "none",
+                            flexDirection: "column",
+                          }}
+                        >
+                          <RequirePermission path="/sessions">
+                            <SessionVisibility.Provider value={onSessions}>
+                              <Suspense fallback={<PageLoading />}>
+                                <Routes location={sessionLocation.current}>
+                                  {routeConfigs
+                                    .filter(({ path }) => isSessionsPath(path))
+                                    .map(({ path, element }) => (
+                                      <Route
+                                        key={path}
+                                        path={path}
+                                        element={element}
+                                      />
+                                    ))}
+                                </Routes>
+                              </Suspense>
+                            </SessionVisibility.Provider>
                           </RequirePermission>
                         </div>
                       )}

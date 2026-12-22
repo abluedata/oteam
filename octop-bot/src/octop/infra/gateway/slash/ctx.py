@@ -41,6 +41,7 @@ class SlashCtx:
     locale: str = "zh"
     """Dashboard composer / turn ``metadata.model`` (``provider/model``), if any."""
     model_ref: str | None = None
+    thread_id: str | None = None
     default_timezone: str = "Asia/Shanghai"
     ws_hub: WebSocketHub | None = None
 
@@ -167,6 +168,7 @@ def build_slash_ctx(
         octop_version=octop_version or (meta.version if meta else None),
         server_started_at=server_started_at or (meta.started_at if meta else None),
         model_ref=model_ref,
+        thread_id=(metadata or {}).get("thread_id") if channel_type == "dashboard" else None,
         default_timezone=timezone,
         ws_hub=gateway.ws_hub if gateway is not None else None,
     )

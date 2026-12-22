@@ -18,7 +18,8 @@ import { useTheme } from "../context/ThemeContext";
 import {
   buildCodeEditorTheme,
   getCodeHighlightStyle,
-  resolveCodeTheme,
+  useCodeTheme,
+  useCodeTypography,
   type CodeThemePreference,
 } from "./codePreviewThemes";
 
@@ -34,7 +35,7 @@ export interface CodePreviewProps {
   height?: string;
   /** Increment to open CodeMirror's built-in search bar programmatically. */
   searchTrigger?: number;
-  /** Optional explicit code theme override; defaults to "auto" (One Light / One Dark). */
+  /** Optional explicit code theme override; defaults to the saved preference. */
   codeTheme?: CodeThemePreference;
   borderless?: boolean;
   onSelectLines?: (location: string | null) => void;
@@ -296,7 +297,7 @@ export default function CodePreview({
   highlightRange = null,
   height = "100%",
   searchTrigger = 0,
-  codeTheme = "auto",
+  codeTheme,
   borderless = false,
   onSelectLines,
 }: CodePreviewProps) {
@@ -307,7 +308,8 @@ export default function CodePreview({
     onSelectLines?.(null);
     return () => onSelectLines?.(null);
   }, [path, value, onSelectLines]);
-  const resolvedTheme = resolveCodeTheme(codeTheme, isDark);
+  const { typography } = useCodeTypography();
+  const resolvedTheme = useCodeTheme(isDark, codeTheme);
   const hostRef = useRef<HTMLDivElement | null>(null);
   const viewRef = useRef<EditorView | null>(null);
   const langCompartmentRef = useRef(new Compartment());
@@ -344,7 +346,7 @@ export default function CodePreview({
         keymap.of(searchKeymap),
         langComp.of([]),
         themeComp.of([
-          buildCodeEditorTheme(resolvedTheme, height, borderless),
+          buildCodeEditorTheme(resolvedTheme, height, borderless, typography),
           syntaxHighlighting(getCodeHighlightStyle(resolvedTheme)),
         ]),
         hlComp.of([]),
@@ -377,11 +379,11 @@ export default function CodePreview({
     if (!view) return;
     view.dispatch({
       effects: themeCompartmentRef.current.reconfigure([
-        buildCodeEditorTheme(resolvedTheme, height, borderless),
+        buildCodeEditorTheme(resolvedTheme, height, borderless, typography),
         syntaxHighlighting(getCodeHighlightStyle(resolvedTheme)),
       ]),
     });
-  }, [resolvedTheme, height, borderless]);
+  }, [resolvedTheme, height, borderless, typography]);
 
   useEffect(() => {
     let cancelled = false;

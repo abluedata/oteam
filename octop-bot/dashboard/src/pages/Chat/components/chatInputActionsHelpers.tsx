@@ -1,3 +1,7 @@
+import { Tooltip } from "antd";
+import { Wand2 } from "lucide-react";
+import { useTranslation } from "react-i18next";
+import { CompletionToggle } from "../../../components/PromptCompletion";
 import cx from "classnames";
 import styles from "../index.module.less";
 
@@ -21,5 +25,57 @@ export function PlusMenuCount({
     <span className={cx(styles.mobileOverflowItemCount, className)}>
       <span className={styles.mobileOverflowItemCountText}>{count}</span>
     </span>
+  );
+}
+
+export function WritingTools({
+  disabled,
+  polishing,
+  polish,
+  close,
+}: {
+  disabled: boolean;
+  polishing: boolean;
+  polish: () => void;
+  close?: () => void;
+}) {
+  const { t } = useTranslation();
+  const label = t("chat.polish.tooltip");
+  const icon = (
+    <Wand2 size={16} className={polishing ? styles.spinIcon : undefined} />
+  );
+  const className = close ? styles.mobileOverflowItem : styles.secondaryBtn;
+  const button = (
+    <button
+      type="button"
+      className={className}
+      aria-label={label}
+      disabled={disabled}
+      onClick={() => {
+        polish();
+        close?.();
+      }}
+    >
+      {close ? (
+        <span className={styles.mobileOverflowItemMain}>
+          {icon}
+          <span>{label}</span>
+        </span>
+      ) : (
+        icon
+      )}
+    </button>
+  );
+  return (
+    <>
+      <CompletionToggle className={className} onClose={close} />
+      {close ? (
+        button
+      ) : (
+        <Tooltip title={label} mouseEnterDelay={0.4}>
+          {button}
+        </Tooltip>
+      )}
+    </>
   );
 }

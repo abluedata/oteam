@@ -1,7 +1,5 @@
 """Browser catalog via the running application, without starting a browser."""
 
-import asyncio
-
 from tests.support.auth import create_user
 
 BASE = "/api/browser/ego"
@@ -36,54 +34,17 @@ async def test_browser_catalog_permissions_and_versions(env_with_main_agent):
     grants = BASE + "/grants"
     assert (await client.put(grants, headers=user, json=grant)).status_code == 403
     assert (await client.put(grants, headers=admin, json=grant)).json() == {"version": 1}
-    template = {
-        "name": "Open portal",
-        "page_id": page["page_id"],
-        "steps": [
-            {"kind": kind, "value": ""}
-            for kind in ("open", "login", "locate", "confirm", "activate", "bind")
-        ],
-    }
-    assert (
-        await client.post(BASE + "/shortcuts", params=query, headers=user, json=template)
-    ).status_code == 200
     result = (await client.get(catalog, params=query, headers=user)).json()
     assert not result["can_manage"]
-    template = result["shortcuts"][0]
-    path = BASE + "/shortcuts/" + template.pop("shortcut_id")
-    assert (await client.get(path + "/versions", params=query, headers=other)).status_code == 404
-    assert (
-        await client.put(
-            path, params=query, headers=user, json={**template, "steps": template["steps"][:1]}
-        )
-    ).status_code == 422
-    changes = await asyncio.gather(
-        *(
-            client.put(path, params=query, headers=user, json={**template, "name": name})
-            for name in ["prod1", "prod2"]
-        )
-    )
-    assert sorted(res.status_code for res in changes) == [200, 409]
-    versions = (await client.get(path + "/versions", params=query, headers=user)).json()
-    assert [v["version"] for v in versions] == [2, 1]
-    assert (
-        await client.delete(path, params={**query, "version": 1}, headers=user)
-    ).status_code == 409
+    assert "shortcuts" not in result
+    assert [p["resource"] for p in result["pages"]] == ["prod-db"]
     for i, level in enumerate(["view", "deny"], start=2):
         assert (
             await client.put(grants, headers=admin, json={**grant, "access": level})
         ).json() == {"version": i}
-        assert (await client.get(path + "/versions", params=query, headers=user)).status_code == 403
-        assert (
-            await client.delete(path, params={**query, "version": 2}, headers=user)
-        ).status_code == 403
-    result = (await client.get(catalog, params=query, headers=user)).json()
-    assert result["pages"] == result["shortcuts"] == []
+        visible = (await client.get(catalog, params=query, headers=user)).json()["pages"]
+        assert [p["access"] for p in visible] == (["view"] if level == "view" else [])
     assert (await client.put(grants, headers=admin, json=grant)).json() == {"version": 4}
-    assert (await client.delete(path, params={**query, "version": 2}, headers=user)).json() == {
-        "version": 3
-    }
-    assert not (await client.get(catalog, params=query, headers=user)).json()["shortcuts"]
 
 
 async def test_browser_catalog_rejects_untrusted_address(env_with_main_agent):
@@ -109,17 +70,3 @@ async def test_browser_catalog_rejects_untrusted_address(env_with_main_agent):
     assert (await client.post(pages, headers=admin, json=payload)).status_code == 409
     grant = {**page, "agent_id": agent, "access": "control"}
     assert (await client.put(BASE + "/grants", headers=admin, json=grant)).status_code == 200
-    shortcut = {**page, "name": "test", "steps": [{"kind": "open", "value": ""}]}
-    path = BASE + "/shortcuts"
-    params = {"agent_id": agent}
-    for override in [
-        {"url": "https://other.example/"},
-        {"steps": [{"kind": "open", "value": "evil"}]},
-        {"steps": [{"kind": "script", "value": "alert(1)"}]},
-    ]:
-        assert (
-            await client.post(path, params=params, headers=admin, json={**shortcut, **override})
-        ).status_code == 422
-    assert (await client.post(path, params=params, headers=admin, json=shortcut)).json()[
-        "version"
-    ] == 1

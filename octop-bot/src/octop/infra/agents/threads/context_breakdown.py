@@ -28,6 +28,7 @@ __all__ = [
     "SEGMENT_KEYS",
     "ContextBreakdownResult",
     "compute_context_breakdown",
+    "live_context_snapshot",
     "usage_dict_from_message",
 ]
 
@@ -199,6 +200,24 @@ def usage_dict_from_message(msg: Any) -> dict[str, Any] | None:
     return payload
 
 
+def live_context_snapshot(harness: Any, thread_id: str) -> Any:
+    """Read only the in-process snapshot, never the full conversation checkpoint."""
+    usage: Any = None
+    middleware = getattr(harness, "_context_usage_mw", None) if harness is not None else None
+    snapshot_getter = getattr(middleware, "get_snapshot", None)
+    if callable(snapshot_getter):
+        try:
+            usage = snapshot_getter(thread_id)
+        except Exception:
+            logger.debug(
+                "live context snapshot failed for thread=%s",
+                thread_id,
+                exc_info=True,
+            )
+            usage = None
+    return usage
+
+
 async def compute_context_breakdown(
     registry: Any,
     *,
@@ -228,20 +247,7 @@ async def compute_context_breakdown(
     except Exception:
         logger.debug("no live harness for context usage agent=%s", agent_id, exc_info=True)
 
-    usage: Any = None
-    middleware = getattr(harness, "_context_usage_mw", None) if harness is not None else None
-    snapshot_getter = getattr(middleware, "get_snapshot", None)
-    if callable(snapshot_getter):
-        try:
-            usage = snapshot_getter(thread_id)
-        except Exception:
-            logger.debug(
-                "live context snapshot failed for thread=%s",
-                thread_id,
-                exc_info=True,
-            )
-            usage = None
-
+    usage = live_context_snapshot(harness, thread_id)
     if _usage_has_segments(usage):
         return _usage_to_breakdown(usage, fallback_max_tokens=max_tokens)
 

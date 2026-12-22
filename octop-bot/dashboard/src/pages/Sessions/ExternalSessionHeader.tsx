@@ -1,6 +1,6 @@
 import { useTranslation } from "react-i18next";
 import { Tooltip } from "antd";
-import { ArrowLeft, Folder, Maximize2, PanelRight, X } from "lucide-react";
+import { ArrowLeft, File, Folder, Maximize2, X } from "lucide-react";
 import type {
   LocalSessionMessage,
   LocalSessionSummary,
@@ -156,7 +156,7 @@ export function ExternalSessionHeader({
               }
               onClick={() => onToggleDrawer(changedCount > 0 ? "git" : "files")}
             >
-              <PanelRight size={13} />
+              <File size={13} />
             </button>
           </Tooltip>
         )}

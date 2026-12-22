@@ -8,6 +8,11 @@ import { isBotBrowserTurn } from "../../../utils/browserProfile";
  * any in-flight streaming content) are still available.
  */
 
+import {
+  finishManualCompaction,
+  observeCompaction,
+  startCompaction,
+} from "./contextCompaction";
 import type { TokenUsage } from "../../../api/types";
 import { octopThreadsApi } from "../../../api/modules/octopThreads";
 import { buildDashboardChatWsUrl } from "../../../api/modules/wsChat";
@@ -466,6 +471,7 @@ function buildSnapshot(state: SessionStreamState): SessionSnapshot {
     thinkingStartedAt: state.thinkingStartedAt,
     runUsage: state.runUsage,
     contextUsage: state.contextUsage,
+    compaction: state.compaction,
     historyHasMore: state.historyHasMore,
     historyLoadingMore: state.historyLoadingMore,
     historyNextOffset: state.historyNextOffset,
@@ -658,6 +664,7 @@ function clearStreamingFlags(
   // Do not clear liveSpeakers — team members may keep generating after the
   // host turn unlocks the composer; process panels key off liveSpeakers.
   state.isStreaming = false;
+  if (state.compaction?.phase === "started") state.compaction = undefined;
   state.thinkingStartedAt = null;
   if (opts?.keepSteer) return;
   state.activeTurnId = null;
@@ -1541,6 +1548,10 @@ function handleHarnessChunk(
       handleHitlRequired(state, chunk.request, speaker);
       break;
     case "slash_action":
+      if (chunk.action === "context_compacted") {
+        finishManualCompaction(state, chunk);
+        break;
+      }
       emitSlashAction({
         action: chunk.action,
         agent_id: chunk.agent_id,
@@ -1602,8 +1613,10 @@ function handleHarnessChunk(
     case "state_update":
     case "state_snapshot":
       updateContextUsageFromChunk(state, chunk);
+      observeCompaction(state, chunk.data, chunk.type === "state_snapshot");
       break;
     case "custom":
+      observeCompaction(state, chunk.data);
       // Decision runs on the host model call and the frame has no speaker.
       // In a team room an unlabeled chip would sit on its own invisible turn.
       // A wrap-up evaluation is a new host turn, not a rewrite of the dispatch.
@@ -3493,6 +3506,8 @@ export async function sendTurn(
     }
   }
   beginStream(state, sessionId);
+  state.compaction = undefined;
+  if (trimmed === "/compact") startCompaction(state);
   state.runUsage = null;
   usageSamplesByState.delete(state);
   notify(state);

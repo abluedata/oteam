@@ -116,6 +116,10 @@
         }
       })();
     </script>
+    <!-- Fetch the scene and its portraits in parallel with the small boot module. -->
+    <link rel="modulepreload" href="/oteam-loading/scene.js" />
+    <link rel="modulepreload" href="/oteam-loading/mascots.js" />
+    <script type="module" async src="/oteam-loading/index.js"></script>
     <!--
       First-paint boot splash: visible before JS chunks parse. React.createRoot
       replaces #root contents on mount, so this disappears automatically.
@@ -132,157 +136,24 @@
         min-height: 100lvh;
       }
       #octop-boot {
-        /* fixed + inset: always viewport-centered before app CSS sets #root height */
         position: fixed;
         inset: 0;
         z-index: 2147483646;
-        box-sizing: border-box;
-        display: flex;
-        flex-direction: column;
-        align-items: center;
-        justify-content: center;
-        padding: max(24px, env(safe-area-inset-top, 0px))
-          max(24px, env(safe-area-inset-right, 0px))
-          max(24px, env(safe-area-inset-bottom, 0px))
-          max(24px, env(safe-area-inset-left, 0px));
-        margin: 0;
-        /* Same composition as the shell's own splash: a soft brand wash gives
-           the empty page a shape instead of a spinner floating in a void. */
-        background: radial-gradient(
-            720px 380px at 50% -8%,
-            rgba(79, 70, 229, 0.11),
-            rgba(14, 165, 233, 0.05) 45%,
-            transparent 70%
-          ),
-          #f5f6f8;
+        display: grid;
+        place-items: center;
+        background: #fafbff;
+        color: #4d5b78;
         font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "Inter",
           "PingFang SC", "Noto Sans SC", "Microsoft YaHei UI", "Microsoft YaHei",
           sans-serif, "Apple Color Emoji", "Segoe UI Emoji";
-        color: #4b5563;
-        user-select: none;
-        -webkit-user-select: none;
       }
       html[data-theme="dark"],
       html[data-theme="dark"] body {
         background: #0e0e0e;
       }
       html[data-theme="dark"] #octop-boot {
-        background: radial-gradient(
-            720px 380px at 50% -8%,
-            rgba(99, 102, 241, 0.14),
-            rgba(56, 189, 248, 0.06) 45%,
-            transparent 70%
-          ),
-          #0e0e0e;
-        color: rgba(255, 255, 255, 0.6);
-      }
-      .octop-boot-stack {
-        display: flex;
-        flex-direction: column;
-        align-items: center;
-        animation: octop-boot-in 420ms ease-out both;
-      }
-      /* Horizontal lockup: dark wordmark on light, white on dark. */
-      .octop-boot-logo {
-        display: block;
-        height: 72px;
-        width: auto;
-        max-width: min(260px, 75vw);
-        object-fit: contain;
-      }
-      .octop-boot-logo-dark {
-        display: none;
-      }
-      html[data-theme="dark"] .octop-boot-logo-light {
-        display: none;
-      }
-      html[data-theme="dark"] .octop-boot-logo-dark {
-        display: block;
-      }
-      /* Arc + status: same composition as BrandLoading / shell splash. */
-      .octop-boot-status {
-        display: flex;
-        align-items: center;
-        gap: 12px;
-        margin: 24px 0 0;
-        font-size: 16px;
-        font-weight: 500;
-        line-height: 1;
-        letter-spacing: 0.01em;
-      }
-      .octop-boot-spinner {
-        position: relative;
-        display: block;
-        width: 22px;
-        height: 22px;
-        flex: none;
-      }
-      .octop-boot-spinner-track {
-        position: absolute;
-        inset: 0;
-        box-sizing: border-box;
-        border: 2px solid rgba(79, 70, 229, 0.14);
-        border-radius: 50%;
-      }
-      html[data-theme="dark"] .octop-boot-spinner-track {
-        border-color: rgba(129, 140, 248, 0.18);
-      }
-      .octop-boot-spinner-ring {
-        position: absolute;
-        inset: 0;
-        border-radius: 50%;
-        background: conic-gradient(
-          from 0deg,
-          transparent 0%,
-          transparent 48%,
-          rgba(56, 189, 248, 0.35) 68%,
-          #38bdf8 78%,
-          #4f46e5 90%,
-          #7c3aed 100%
-        );
-        -webkit-mask: radial-gradient(
-          farthest-side,
-          transparent calc(100% - 2px),
-          #000 calc(100% - 2px + 0.5px)
-        );
-        mask: radial-gradient(
-          farthest-side,
-          transparent calc(100% - 2px),
-          #000 calc(100% - 2px + 0.5px)
-        );
-        animation: octop-boot-spin 0.9s linear infinite;
-      }
-      html[data-theme="dark"] .octop-boot-spinner-ring {
-        background: conic-gradient(
-          from 0deg,
-          transparent 0%,
-          transparent 48%,
-          rgba(56, 189, 248, 0.35) 68%,
-          #38bdf8 78%,
-          #818cf8 90%,
-          #a78bfa 100%
-        );
-      }
-      @keyframes octop-boot-spin {
-        to {
-          transform: rotate(360deg);
-        }
-      }
-      @keyframes octop-boot-in {
-        from {
-          opacity: 0;
-          transform: translateY(6px);
-        }
-        to {
-          opacity: 1;
-          transform: none;
-        }
-      }
-      @media (prefers-reduced-motion: reduce) {
-        .octop-boot-stack,
-        .octop-boot-spinner-ring {
-          animation: none;
-        }
+        background: #090f22;
+        color: #b8c7e5;
       }
     </style>
     <!--
@@ -371,27 +242,7 @@
   <body>
     <div id="root">
       <div id="octop-boot" role="status" aria-live="polite">
-        <div class="octop-boot-stack">
-          <img
-            class="octop-boot-logo octop-boot-logo-light"
-            src="%BASE_URL%logo_horizontal_dark.png"
-            alt="Oteam"
-            height="72"
-          />
-          <img
-            class="octop-boot-logo octop-boot-logo-dark"
-            src="%BASE_URL%logo_horizontal_white.png"
-            alt="Oteam"
-            height="72"
-          />
-          <p class="octop-boot-status">
-            <span class="octop-boot-spinner" aria-hidden="true">
-              <span class="octop-boot-spinner-track"></span>
-              <span class="octop-boot-spinner-ring"></span>
-            </span>
-            <span id="octop-boot-text">Opening…</span>
-          </p>
-        </div>
+        <oteam-loading><span id="octop-boot-text">Opening</span></oteam-loading>
       </div>
     </div>
     <script>
@@ -404,7 +255,7 @@
             navigator.userLanguage ||
             ""
           ).toLowerCase();
-          if (lang.indexOf("zh") === 0) el.textContent = "正在打开…";
+          if (lang.indexOf("zh") === 0) el.textContent = "正在打开";
         } catch (e) {}
       })();
     </script>

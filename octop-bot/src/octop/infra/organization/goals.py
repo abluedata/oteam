@@ -289,10 +289,7 @@ class Goals:
                 personal_chat=personal_chat,
                 execution=execution,
                 experts=personal_experts(db, user_id, bound=bound, default_runner=leader)
-                if personal_chat
-                and execution
-                and not execution.external
-                and execution.collaboration != "single"
+                if personal_chat and execution and not execution.external
                 else [],
                 context_bytes=len((request.materials + request.criteria).encode()),
             )

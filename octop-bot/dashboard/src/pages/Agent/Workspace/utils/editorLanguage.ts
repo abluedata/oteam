@@ -6,6 +6,25 @@
  */
 
 const EXT_LANGUAGE: Record<string, string> = {
+  astro: "html",
+  vue: "html",
+  svelte: "html",
+  mdx: "mdx",
+  rst: "restructuredtext",
+  clj: "clojure",
+  cljs: "clojure",
+  dart: "dart",
+  graphql: "graphql",
+  kts: "kotlin",
+  lua: "lua",
+  pl: "perl",
+  pm: "perl",
+  proto: "proto",
+  r: "r",
+  scala: "scala",
+  properties: "ini",
+  cfg: "ini",
+  conf: "ini",
   ts: "typescript",
   tsx: "typescript",
   js: "javascript",
@@ -53,8 +72,10 @@ const EXT_LANGUAGE: Record<string, string> = {
 };
 
 export function getEditorLanguage(path: string): string {
-  const name = path.split("/").filter(Boolean).pop() ?? path;
+  const name = path.split(/[\\/]/).filter(Boolean).pop() ?? path;
   if (name.toLowerCase() === "dockerfile") return "dockerfile";
   const ext = name.split(".").pop()?.toLowerCase() ?? "";
-  return EXT_LANGUAGE[ext] ?? "plaintext";
+  return Object.prototype.hasOwnProperty.call(EXT_LANGUAGE, ext)
+    ? EXT_LANGUAGE[ext]
+    : "plaintext";
 }

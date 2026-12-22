@@ -1,3 +1,4 @@
+import { useSessionVisible } from "./sessionVisibility";
 import { useEffect, useState } from "react";
 import type {
   LocalSessionSummary,
@@ -80,8 +81,10 @@ export function useSessionWorkspaceLinkNavigation(
   workspaces: LocalSessionWorkspaceGroup[],
   open: (paneId: string) => void,
 ) {
+  const visible = useSessionVisible();
   const [target, setTarget] = useState<SessionWorkspaceLink | null>(null);
   useEffect(() => {
+    if (!visible) return;
     function onLink(event: Event) {
       const { sessionKey, file } = (event as CustomEvent<LinkEvent>).detail;
       const match = candidates().find(
@@ -100,6 +103,6 @@ export function useSessionWorkspaceLinkNavigation(
     window.addEventListener(SESSION_WORKSPACE_LINK_EVENT, onLink);
     return () =>
       window.removeEventListener(SESSION_WORKSPACE_LINK_EVENT, onLink);
-  }, [candidates, open, workspaces]);
+  }, [visible, candidates, open, workspaces]);
   return target?.sessionKey === activeKey ? target : null;
 }

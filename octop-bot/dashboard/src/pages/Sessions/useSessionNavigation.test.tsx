@@ -152,3 +152,16 @@ it("returns mobile users to the list without a stale detail URL", () => {
   expect(result.current.mobileDetailOpen).toBe(false);
   expect(result.current.path).toBe("/sessions");
 });
+
+it("closes a batch and leaves a blank workspace tab after closing all", () => {
+  const { result } = open("/sessions/s/codex%3Aa");
+  const first = result.current.activePaneId;
+  act(() => result.current.openSessionInSplit(b, a.session_key));
+  act(() => result.current.closePane([result.current.activePaneId]));
+  expect(result.current.activePaneId).toBe(first);
+  act(() => result.current.closePane([first], "ws"));
+  expect(result.current.panes).toMatchObject([
+    { mode: "new", newWorkspaceId: "ws" },
+  ]);
+  expect(result.current.path).toBe("/sessions");
+});

@@ -27,6 +27,7 @@ class _Pending:
     emitted: set[str] = field(default_factory=set)
     extras: list[str] = field(default_factory=list)
     primary_emitted: bool = False
+    args_emitted: bool = False
 
 
 _PENDING: dict[str, _Pending] = {}
@@ -204,17 +205,32 @@ def install_acp_file_edits() -> None:
         _merge(pending, payload.get("files"))
         finished = _tool_finished(payload)
         ready = _ready(pending, finished=finished)
+        raw_args = str(payload.get("args") or "")
 
         if not ready and call_id not in opened:
             opened[call_id] = tool_index
             tool_index += 1
+            emit_args = raw_args if not pending.by_path else ""
+            if emit_args:
+                pending.args_emitted = True
             chunks.append(
                 _open_chunk(
                     str(payload.get("name") or "tool"),
-                    "",
+                    emit_args,
                     call_id,
                     opened[call_id],
                 )
+            )
+        elif (
+            not ready
+            and not pending.by_path
+            and call_id in opened
+            and raw_args
+            and not pending.args_emitted
+        ):
+            pending.args_emitted = True
+            chunks.append(
+                _open_chunk(str(payload.get("name") or "tool"), raw_args, call_id, opened[call_id])
             )
 
         for item in ready:
@@ -279,8 +295,17 @@ def install_acp_file_edits() -> None:
                 tools.append(record)
             if name in _NATIVE_FILE_TOOLS:
                 record["name"] = name
-            if isinstance(args, str) and args.strip():
-                record["args_json"] = str(record.get("args_json") or "") + args
+                if isinstance(args, str) and args.strip():
+                    record["args_json"] = args
+            else:
+                if (
+                    name
+                    and name.lower() != "unknown"
+                    and record.get("name") in ("", "tool", "unknown")
+                ):
+                    record["name"] = name
+                if isinstance(args, str) and args.strip():
+                    record["args_json"] = str(record.get("args_json") or "") + args
 
     def history(
         text_parts: list[str],

@@ -13,6 +13,7 @@ from octop.infra.agents.bot_appearance import Character, bot_appearance, set_cha
 from octop.infra.agents.bot_sections import SectionAction, SectionName, read_layout, section_action
 from octop.infra.agents.bot_workspace import chief_key, is_private_bot, list_bot_cards
 from octop.infra.errors import ErrorCode, OctopError
+from octop.infra.organization.personal_experts import personal_experts, requested_experts
 from octop.infra.organization.personal_routing import TaskOptions
 from octop.infra.run_control import ControlError
 from octop.infra.workspaces.delegation import authorized_workspaces
@@ -48,7 +49,8 @@ def chief_tools(
         Use this instead of task/call_agent for personal handoffs. The service chooses experts,
         tracks their independent chats and returns the merged answer here automatically.
         Acknowledge acceptance briefly. Do not invent assignments, receipts or a final answer.
-        For expert_unavailable ask the user to enable two private experts. Never create them
+        Keep a named expert's entire request together, including development and testing.
+        For expert_unavailable ask the user to check the requested private experts. Never create them
         without permission. Only the current text is sent, so ask for missing material first.
         Never use for questions about capabilities, quotes, negations, progress or team publishing.
         To publish a team task, direct the user to the 发布任务 button.
@@ -86,9 +88,16 @@ def chief_tools(
             if len(matches) != 1:
                 return {"accepted": False, "reason": "workspace_not_authorized"}
             workspace_id = matches[0].workspace_id
-        options = TaskOptions(collaboration="team", workspace_id=workspace_id)
+        options = TaskOptions(workspace_id=workspace_id)
         accepted = []
         try:
+            if assignments is not None:
+                # A model-generated list of fragments must not drop the user's addressee.
+                roster = await asyncio.to_thread(
+                    personal_experts, tasks.db, owner, bound=not workspace_id
+                )
+                if len(requested_experts(text, roster)) == 1:
+                    parts = [text]
             for i, part in enumerate(parts):
                 item = await tasks.coordinate(
                     owner,
@@ -97,6 +106,7 @@ def chief_tools(
                     f"turn-{turn['message_id']}:{i}",
                     options,
                     require_experts=True,
+                    source_message_id=str(turn["message_id"]),
                 )
                 accepted.append(item.status)
         except ControlError as exc:

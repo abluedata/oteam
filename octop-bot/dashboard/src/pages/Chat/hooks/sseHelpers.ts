@@ -210,6 +210,7 @@ export interface SessionStreamState {
   runUsage: TokenUsage | null;
   /** Latest prompt/context token count from SSE state snapshots. */
   contextUsage: TokenUsage | null;
+  compaction?: import("./contextCompaction").CompactionProgress;
   abortController: AbortController | null;
   /** Running buffer for in-flight ``token`` chunks. */
   streamMsg: string;
@@ -268,6 +269,7 @@ export interface SessionSnapshot {
   thinkingStartedAt: number | null;
   runUsage: TokenUsage | null;
   contextUsage: TokenUsage | null;
+  compaction?: import("./contextCompaction").CompactionProgress;
   historyHasMore: boolean;
   historyLoadingMore: boolean;
   historyNextOffset: number;
