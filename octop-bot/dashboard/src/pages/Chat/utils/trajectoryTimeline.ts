@@ -7,6 +7,7 @@ export interface SwimlaneSpan {
   id: string;
   lane: TrajectoryLane;
   kind: string;
+  title?: string;
   start: number;
   end: number;
   eventIds: string[];
@@ -153,7 +154,8 @@ function eventDuration(
   mode: SwimlaneMode,
   next: TrajectoryEvent | undefined,
 ): number {
-  if (mode === "sequence") return 1;
+  // A lifecycle marker must not consume the time until the next request.
+  if (mode === "sequence" || event.kind === "turn") return 1;
   if (mode === "duration") {
     const key = event.kind === "tool" ? "tool_duration_ms" : "llm_duration_ms";
     const raw = event.payload[key];
@@ -173,6 +175,7 @@ function eventDuration(
 function actualEnd(events: TrajectoryEvent[], index: number): number {
   const event = events[index];
   const start = event?.ts ?? 0;
+  if (event?.kind === "turn") return start + 0.001;
   const key = event?.kind === "tool" ? "tool_duration_ms" : "llm_duration_ms";
   const duration = event?.payload[key];
   if (
@@ -205,6 +208,7 @@ export function deriveSwimlaneSpans(
         id: event.event_id,
         lane: laneForKind(event.kind),
         kind: event.kind,
+        title: event.kind === "turn" ? event.summary : undefined,
         start,
         end: end > start ? end : start + 1,
         eventIds: [event.event_id],
@@ -222,6 +226,7 @@ export function deriveSwimlaneSpans(
       id: event.event_id,
       lane: laneForKind(event.kind),
       kind: event.kind,
+      title: event.kind === "turn" ? event.summary : undefined,
       start,
       end,
       eventIds: [event.event_id],

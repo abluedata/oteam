@@ -2,20 +2,28 @@
 
 from __future__ import annotations
 
+import asyncio
 from types import SimpleNamespace
+from unittest.mock import AsyncMock
 
+import pytest
+from acp.client.router import build_client_router
+from langchain_core.messages import HumanMessage
+from langgraph.checkpoint.memory import InMemorySaver
 from octop_harness.acp.client import ACPHostedClient
-from octop_harness.acp.models import ACPRunnerConfig
+from octop_harness.acp.managed import build_managed_graph
+from octop_harness.acp.models import ACPConfig, ACPRunnerConfig
 
+from octop.infra.agents.acp.permissions import install_acp_permission_queue
 from octop.infra.agents.acp.tool_names import install_acp_tool_titles, permission_with_title
 
 _CALL = "call-0\nfc_0"
 
 
-def _client() -> ACPHostedClient:
+def _client(runner: str = "cursor_cli") -> ACPHostedClient:
     install_acp_tool_titles()
     client = ACPHostedClient(
-        runner_name="cursor_cli",
+        runner_name=runner,
         runner_config=ACPRunnerConfig(command="agent", args=["acp"]),
         cwd=".",
     )
@@ -70,3 +78,88 @@ def test_new_prompt_does_not_reuse_the_previous_title() -> None:
     finished = client._tool_event_from_state(_update(None))
     assert finished is not None
     assert finished["name"] == "unknown"
+
+
+@pytest.mark.parametrize(
+    ("server", "tool", "name", "paths"),
+    [
+        ("octop-files", "send_file_to_user", "send_file_to_user", ["out/report.md"]),
+        ("notes", "search", "notes: search", []),
+        ("octop-notes", "execute", "octop-notes: execute", []),
+    ],
+)
+async def test_codex_approval_reaches_the_chat_with_tool_and_file(server, tool, name, paths):
+    install_acp_permission_queue()
+    client = _client("codex")
+    client.start_prompt(AsyncMock())
+    route = build_client_router(client)
+    await route(
+        "session/update",
+        {
+            "sessionId": "sess",
+            "update": {
+                "sessionUpdate": "tool_call",
+                "toolCallId": _CALL,
+                "title": f"{server}: {tool}",
+                "rawInput": {
+                    "server": server,
+                    "tool": tool,
+                    "arguments": {"file_path": "out/report.md"},
+                },
+            },
+        },
+        True,
+    )
+    request = asyncio.create_task(
+        route(
+            "session/request_permission",
+            {
+                "sessionId": "sess",
+                "toolCall": {"toolCallId": _CALL},
+                "options": [{"optionId": "ok", "kind": "allow_once", "name": "OK"}],
+            },
+            False,
+        )
+    )
+    await asyncio.wait_for(client.wait_for_permission_request(), timeout=5)
+    pending = client.pending_permission
+    client.resolve_permission("ok")
+    await request
+    assert pending and (pending.tool_name, pending.paths) == (name, paths)
+
+    service = AsyncMock()
+    service.run_turn.return_value = {
+        "status": "permission_required",
+        "suspended_permission": pending,
+    }
+    service.get_pending_permission.return_value = pending
+    graph = build_managed_graph(
+        runner="codex",
+        cwd=".",
+        acp_config=ACPConfig(),
+        checkpointer=InMemorySaver(),
+        service=service,
+    )
+    result = await graph.ainvoke(
+        {"messages": [HumanMessage(content="send")]}, config={"configurable": {"thread_id": "t"}}
+    )
+    action = result["__interrupt__"][0].value["action_requests"][0]
+    assert action["name"] == name
+    assert action["args"].get("path") == (paths[0] if paths else None)
+
+
+def test_codex_approval_does_not_overwrite_a_location_or_leak_across_turns() -> None:
+    client = _client("codex")
+    started = _update("octop-files: send_file_to_user")
+    started.raw_input = {
+        "server": "octop-files",
+        "tool": "send_file_to_user",
+        "arguments": {"file_path": "first.txt"},
+    }
+    client._tool_event_from_state(started)
+    call = {"toolCallId": _CALL}
+    assert permission_with_title(client, call)["locations"] == [{"path": "first.txt"}]
+    explicit = {**call, "locations": [{"path": "second.txt"}]}
+    assert permission_with_title(client, explicit)["locations"] == explicit["locations"]
+    client.start_prompt(AsyncMock())
+    assert permission_with_title(client, call) == {"toolCallId": _CALL}

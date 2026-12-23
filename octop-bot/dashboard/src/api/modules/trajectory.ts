@@ -3,6 +3,7 @@ import { getAuthToken, request, requestBlob } from "../request";
 
 export type TrajectoryKind =
   | "user"
+  | "turn"
   | "assistant"
   | "tool"
   | "context"

@@ -8,6 +8,7 @@ from unittest.mock import MagicMock
 import pytest
 from langchain_core.messages import AIMessage, HumanMessage, ToolMessage
 
+from octop.infra.agents.security.hitl_session import HitlSessionPolicy
 from octop.infra.gateway.process.processor import GlobalProcessor
 from octop.infra.gateway.slash.dispatcher import SlashDispatcher
 
@@ -82,3 +83,50 @@ async def test_hitl_resume_records_final_answer_in_thread_history() -> None:
         "Here is the completed itinerary."
     )
     usage_repo.record.assert_called_once()
+
+
+@pytest.mark.parametrize("has_checkpoint", [False, True])
+async def test_auto_approved_turn_records_failure_and_only_an_available_checkpoint(
+    has_checkpoint: bool,
+) -> None:
+    manager = MagicMock()
+    threads = MagicMock()
+    processor = GlobalProcessor(
+        agent_manager=manager,
+        thread_registry=threads,
+        audit_repo=MagicMock(),
+        agent_repo=MagicMock(),
+        user_repo=MagicMock(),
+        connector_repo=MagicMock(),
+        dispatcher=SlashDispatcher(),
+        gateway=None,
+    )
+    processor.hitl_coordinator.session_policies.set("t", HitlSessionPolicy(mode="allow_all"))
+    turn = await processor.chat_turns.begin("a", "t", 7)
+    turn.recovery["manual_allowed"] = True
+
+    async def resume(_agent: str, _thread: str, decisions: list[dict[str, str]]):
+        if decisions[0]["type"] == "respond":
+            yield {"type": "hitl_required", "request": {"action_requests": [{"name": "execute"}]}}
+            return
+        assert decisions == [{"type": "approve"}]
+        yield {"type": "token", "content": "partial"}
+        if has_checkpoint:
+            turn.recovery["checkpoint"] = "checkpoint-1"
+        raise TimeoutError("model timeout")
+
+    manager.resume_hitl = resume
+    chunks = [
+        chunk
+        async for chunk in processor.iter_hitl_resume_chunks(
+            agent_id="a", thread_id="t", user_id=7, decisions=[{"type": "respond", "message": "ok"}]
+        )
+    ]
+    assert [chunk["type"] for chunk in chunks] == ["token", "error"]
+    result = chunks[-1]["last_turn"]
+    assert result["status"] == "failed"
+    assert result["can_resume"] is has_checkpoint
+    assert "_checkpoint" not in result
+    saved = json.loads(threads.save_turn.call_args.args[2])
+    assert saved.get("_checkpoint") == ("checkpoint-1" if has_checkpoint else None)
+    assert "t" not in processor.chat_turns.active

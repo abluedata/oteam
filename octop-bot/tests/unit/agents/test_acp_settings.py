@@ -62,6 +62,90 @@ def test_only_enabled_builtin_launchers_can_use_the_host_account(acp_store):
     assert "codex" not in store.enabled_builtin_runners(owner)
 
 
+def test_builtin_launches_match_the_detected_catalog_and_keep_overrides(acp_store):
+    from octop.infra.agents.managed import managed_project_root
+    from octop.infra.agents.settings.acp_catalog import ACP_RUNNERS
+
+    store, _, owner = acp_store
+    runners = store.load_runners(owner)
+    assert len(ACP_RUNNERS) == 21
+    assert runners.keys() == ACP_RUNNERS.keys()
+    for name, spec in ACP_RUNNERS.items():
+        assert runners[name]["command"] == spec.command
+        assert runners[name]["args"] == list(spec.args)
+        assert not runners[name]["enabled"]
+        assert managed_project_root(name) != ".octop"
+    assert runners["claude_code"]["args"] == ["-y", "@agentclientprotocol/claude-agent-acp"]
+    runners["claude_code"]["args"] = ["-y", "@zed-industries/claude-agent-acp"]
+    runners["codex"].update(
+        args=["-y", "@zed-industries/codex-acp", "-c", "model=test"], env={"PROFILE": "work"}
+    )
+    runners["gemini_cli"].update(command="my-gemini", args=["--config"], env={"PROFILE": "work"})
+    saved = store.save_runners(owner, runners)
+    assert saved["claude_code"]["args"] == ["-y", "@agentclientprotocol/claude-agent-acp"]
+    assert saved["codex"]["args"] == ["-y", "@agentclientprotocol/codex-acp", "-c", "model=test"]
+    assert saved["codex"]["env"] == {"PROFILE": "work"}
+    assert saved["gemini_cli"] == runners["gemini_cli"]
+
+
+def test_discovery_and_runtime_use_the_same_path_without_replacing_a_custom_one(
+    monkeypatch, tmp_path, acp_store
+):
+    import os
+
+    from octop.infra.agents.settings.acp import host_cli_path, runtime_acp_config
+
+    store, _, owner = acp_store
+    monkeypatch.setattr(Path, "home", lambda: tmp_path)
+    local_dir = tmp_path / ".local" / "bin"
+    local_dir.mkdir(parents=True)
+    inherited = str(tmp_path / "base")
+    monkeypatch.setenv("PATH", inherited)
+    expanded = host_cli_path(inherited)
+    assert expanded.split(os.pathsep)[:2] == [inherited, str(local_dir)]
+    assert host_cli_path(expanded) == expanded
+    runners = store.load_runners(owner)
+    runners["gemini_cli"]["enabled"] = True
+    runners["goose"].update(enabled=True, env={"PATH": inherited})
+    active = runtime_acp_config(runners)
+    assert active.runners["gemini_cli"].env["PATH"] == expanded
+    assert active.runners["goose"].env["PATH"] == inherited
+    assert runners["gemini_cli"]["env"] == {}
+
+
+async def test_connect_does_not_enable_a_changed_command_or_leak_credentials(
+    acp_store, monkeypatch
+):
+    from octop.infra.agents.settings import acp_discovery
+
+    store, _, owner = acp_store
+
+    async def probe(spec, config):
+        if spec.cli == "gemini":
+            edited = store.load_runners(owner)
+            edited["gemini_cli"]["command"] = "edited-gemini"
+            store.save_runners(owner, edited)
+            return True, ""
+        if spec.cli == "goose":
+            raise OSError("private path")
+        return False, "timed out, credential details"
+
+    monkeypatch.setattr(acp_discovery, "acp_host_connect", probe)
+    results, changed = await acp_discovery.connect_local_agents(
+        store, owner, ["gemini_cli", "goose", "cline"]
+    )
+    assert not changed
+    assert [r["detail"] for r in results] == [
+        "configuration_changed",
+        "session_failed",
+        "session_timeout",
+    ]
+    assert all(r["status"] == "failed" for r in results)
+    edited = store.load_runners(owner)
+    assert edited["gemini_cli"]["enabled"] is False
+    assert edited["gemini_cli"]["command"] == "edited-gemini"
+
+
 def test_save_and_load_round_trip(acp_store: tuple[ACPSettingsStore, AgentRepo, int]) -> None:
     store, _, user_id = acp_store
     saved = store.save_runners(

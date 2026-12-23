@@ -2,6 +2,7 @@ import { Fragment, useEffect, useLayoutEffect, useRef } from "react";
 import cx from "classnames";
 import type { TrajectoryEvent } from "../../../api/modules/trajectory";
 import { laneForKind, toLedgerRow } from "../utils/trajectoryModel";
+import { trajectoryTurnGroups } from "../utils/trajectoryTurns";
 import styles from "./TrajectoryLedger.module.less";
 
 /** px from bottom — stay pinned to the live tail while the user is near it */
@@ -85,7 +86,7 @@ function kindTagClass(kind: string): string {
   if (lane === "tools") return styles.kindTool;
   if (lane === "model") return styles.kindAssistant;
   if (kind === "context") return styles.kindContext;
-  if (kind === "system" || kind === "compacted") return styles.kindSystem;
+  if (kind === "system" || kind === "turn") return styles.kindSystem;
   return styles.kindUser;
 }
 
@@ -166,10 +167,12 @@ export default function TrajectoryLedger({
   const rowRefs = useRef(new Map<string, HTMLTableRowElement>());
   const followTailRef = useRef(true);
   const lastEventId = events[events.length - 1]?.event_id ?? null;
+  const groupId = trajectoryTurnGroups(events);
   const turnNumbers = new Map<string, number>();
   for (const event of events) {
-    if (event.turn_id == null || turnNumbers.has(event.turn_id)) continue;
-    turnNumbers.set(event.turn_id, turnNumbers.size + 1);
+    const id = groupId(event);
+    if (id == null || turnNumbers.has(id)) continue;
+    turnNumbers.set(id, turnNumbers.size + 1);
   }
 
   useEffect(() => {
@@ -211,13 +214,10 @@ export default function TrajectoryLedger({
           {events.map((event, index) => {
             const row = toLedgerRow(event);
             const selected = selectedEventId === row.id;
-            const prevTurn = events[index - 1]?.turn_id;
+            const turn = groupId(event);
             const turnStart =
-              event.turn_id != null && event.turn_id !== prevTurn;
-            const turnNumber =
-              event.turn_id != null
-                ? turnNumbers.get(event.turn_id)
-                : undefined;
+              turn != null && turn !== groupId(events[index - 1]);
+            const turnNumber = turn != null ? turnNumbers.get(turn) : undefined;
             const turnLabel =
               turnNumber != null ? `T${turnNumber}` : event.turn_id;
             const showRequest =

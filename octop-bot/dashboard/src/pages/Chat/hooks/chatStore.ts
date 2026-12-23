@@ -1,4 +1,6 @@
 import { isBotBrowserTurn } from "../../../utils/browserProfile";
+import { applyTurnOutcome, hydrateTurnOutcome } from "./turnOutcome";
+import type { TurnOutcome } from "../../../api/modules/octopThreads";
 /**
  * Module-level chat store that survives React component unmount/remount cycles.
  *
@@ -46,6 +48,7 @@ import {
   isAskHitl,
   normalizeHitlRequest,
   parseActionArgs,
+  type HitlReviewConfig,
 } from "../../../api/types/hitl";
 import {
   isPausedAskTool,
@@ -384,6 +387,7 @@ export type SessionEventKind =
   | "sessionRenamed"
   | "turnSettled";
 export interface SessionEvent {
+  lastTurn?: TurnOutcome;
   kind: SessionEventKind;
   sessionId: string;
   /** Owning agent, when the event comes from a server push. */
@@ -473,6 +477,7 @@ function buildSnapshot(state: SessionStreamState): SessionSnapshot {
     historyHydrated: state.historyHydrated,
     pendingPlanPath: state.pendingPlanPath ?? null,
     liveSpeakers: [...state.liveSpeakers].sort(),
+    lastTurn: state.lastTurn,
     activeTurnId: state.activeTurnId ?? null,
   };
 }
@@ -814,6 +819,15 @@ export function isHistoryReadCurrent(
   epoch: number,
 ): boolean {
   return sessionStates.get(sessionId)?.historyEpoch === epoch;
+}
+
+/** Apply history only while idle. The following setHistoryPage publishes the snapshot. */
+export function hydrateTurn(
+  sessionId: string,
+  result: TurnOutcome | null | undefined,
+  turnActive: boolean,
+) {
+  hydrateTurnOutcome(getOrCreate(sessionId), result, turnActive);
 }
 
 /** Get a read-only snapshot of the session state (referentially stable). */
@@ -2603,6 +2617,9 @@ function parseHitlRequest(raw: Record<string, unknown>) {
       return {
         name: typeof row.name === "string" ? row.name : "tool",
         args: parseActionArgs(row.args),
+        ...(row.requires_explicit_approval === true
+          ? { requires_explicit_approval: true }
+          : {}),
         description:
           typeof row.description === "string" ? row.description : undefined,
       };
@@ -2610,13 +2627,7 @@ function parseHitlRequest(raw: Record<string, unknown>) {
   const review_configs = Array.isArray(normalized.review_configs)
     ? normalized.review_configs
         .filter((item) => item && typeof item === "object")
-        .map(
-          (item) =>
-            item as {
-              action_name: string;
-              allowed_decisions: string[];
-            },
-        )
+        .map((item) => item as HitlReviewConfig)
     : undefined;
   const pendingId =
     typeof normalized.pending_id === "string"
@@ -3098,6 +3109,8 @@ export async function attachThread(
 }
 
 // ── Send a message via Dashboard WebSocket (/api/agents/{id}/chat/ws) ────────
+type ResumeRequest = { resumeTurnId: string; onRejected?: () => void };
+
 async function sendTurnWebSocket(
   sessionId: string,
   agentId: string,
@@ -3119,6 +3132,7 @@ async function sendTurnWebSocket(
   clientMessageId?: string | null,
   sessionMode?: string | null,
   botBrowser = false,
+  resume?: ResumeRequest,
 ): Promise<boolean> {
   const state = getOrCreate(sessionId);
   const resolvedThreadId = (threadId || sessionId).trim();
@@ -3170,6 +3184,16 @@ async function sendTurnWebSocket(
       if (liveSockets.get(sessionId)?.ws !== ws) return;
       openedForTurn = true;
       startSocketPing(live);
+      if (resume) {
+        ws.send(
+          JSON.stringify({
+            type: "resume_turn",
+            thread_id: resolvedThreadId,
+            expected_turn_id: resume.resumeTurnId,
+          }),
+        );
+        return;
+      }
       const payload: Record<string, unknown> = {
         type: "user_turn",
         text: typeof messageContent === "string" ? messageContent : text,
@@ -3215,6 +3239,18 @@ async function sendTurnWebSocket(
         if (!data || typeof data !== "object") return;
         if (!frameBelongsToThread(data, live.threadId)) return;
         const frameType = String((data as { type?: unknown }).type || "");
+        if (frameType === "resume.rejected" && resume) {
+          // Rejection can precede subscription or follow turn.started.
+          state.rejectedResumeId = resume.resumeTurnId;
+          state.lastTurn = null;
+          controller.signal.removeEventListener("abort", onAbort);
+          settle(true);
+          closeLiveSocket(sessionId, { intentional: true });
+          finish();
+          void attachThread(sessionId, agentId, resolvedThreadId, onStreamEnd);
+          resume.onRejected?.();
+          return;
+        }
         if (frameType === "turn.started" || frameType === "turn.resumed") {
           sawTurnStarted = true;
         }
@@ -3421,7 +3457,7 @@ async function sendTurnWebSocket(
 
 export async function sendTurn(
   sessionId: string,
-  text: string,
+  input: string | ResumeRequest,
   agentId: string,
   sessionKey: string,
   attachments?: ChatAttachment[],
@@ -3440,6 +3476,16 @@ export async function sendTurn(
   botBrowser = isBotBrowserTurn(agentId, threadId ?? sessionId),
 ): Promise<void> {
   const state = getOrCreate(sessionId);
+  const resume = typeof input === "string" ? undefined : input;
+  const text = typeof input === "string" ? input : "";
+  if (
+    resume &&
+    (state.isStreaming ||
+      state.lastTurn?.id !== resume.resumeTurnId ||
+      !state.lastTurn.can_resume)
+  )
+    return;
+  if (!resume) state.lastTurn = null;
   rememberRoomAgent(state, agentId);
 
   if (sessionId === "__pending__" || threadId === "__pending__") {
@@ -3546,6 +3592,7 @@ export async function sendTurn(
     clientMessageId,
     sessionMode,
     botBrowser,
+    resume,
   );
   if (!wsOk) {
     state.messages = [
@@ -4031,6 +4078,7 @@ function applySteerProtocolFrame(
   sessionId?: string,
 ): boolean {
   const type = String(data.type || "");
+  if (applyTurnOutcome(state, data, sessionId, emitSessionEvent)) return true;
   if (type === "turn.busy") {
     const messageId = String(data.message_id || "").trim();
     if (messageId) {
@@ -4054,6 +4102,7 @@ function applySteerProtocolFrame(
   if (type === "turn.started" || type === "turn.resumed") {
     const turnId = String(data.turn_id || "").trim();
     if (type === "turn.started" && turnId) {
+      state.lastTurn = null;
       const previous = (state.activeTurnId || "").trim();
       const foreignStream = state.messages.some(
         (message) =>

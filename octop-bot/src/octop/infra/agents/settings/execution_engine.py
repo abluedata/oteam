@@ -20,8 +20,8 @@ from octop_harness.acp.models import ACPRunnerConfig
 
 from octop.infra.agents.providers.resolved import list_resolved_models
 from octop.infra.agents.settings.acp import host_runner_argv
+from octop.infra.agents.settings.acp_catalog import ACP_RUNNERS
 from octop.infra.agents.settings.acp_host import (
-    _CATALOG,
     _handshake,
     _host_env,
     _host_script,
@@ -313,7 +313,7 @@ def external_runner_config_for(runner: str) -> ACPRunnerConfig:
     clean = runner.strip()
     if not is_supported_external_agent(clean):
         raise OctopError(ErrorCode.SLASH_BAD_ARGS, f"unsupported external agent: {runner!r}")
-    spec = _CATALOG.get(clean)
+    spec = ACP_RUNNERS.get(clean)
     if spec is None:
         raise OctopError(ErrorCode.EXTERNAL_AGENT_UNAVAILABLE, f"missing catalog for {clean!r}")
     host_env = _host_env(None)

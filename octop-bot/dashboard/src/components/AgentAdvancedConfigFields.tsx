@@ -248,6 +248,19 @@ export function AgentAdvancedConfigFields({
         />
       </Form.Item>
 
+      <Form.Item
+        name="turn_resume_max_attempts"
+        label={t("agentConfig.turnResumeAttempts")}
+        tooltip={t("agentConfig.turnResumeHelp")}
+      >
+        <InputNumber
+          min={0}
+          max={10}
+          precision={0}
+          placeholder="0"
+          style={{ width: "100%" }}
+        />
+      </Form.Item>
       <RetryBudgetFields group="modelRetry" />
       <RetryBudgetFields group="toolRetry" />
 

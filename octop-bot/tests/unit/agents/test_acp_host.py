@@ -9,6 +9,50 @@ import pytest
 from octop.infra.agents.settings import acp_host
 
 
+@pytest.mark.parametrize(("error", "success"), [(0, True), (-32000, False), (-32603, False)])
+async def test_connect_opens_isolated_session_without_prompting_a_model(tmp_path, error, success):
+    """Drive the installed ACP SDK over stdio, using only a local Python test peer."""
+    import sys
+
+    from octop.infra.agents.settings.acp_catalog import ACP_RUNNERS
+
+    trace = tmp_path / "requests.txt"
+    script = """
+import json, os, pathlib, sys
+for line in sys.stdin:
+    msg = json.loads(line)
+    method, params = msg["method"], msg["params"]
+    reply = {"id": msg["id"], "jsonrpc": "2.0"}
+    with open(sys.argv[1], "a", encoding="utf-8") as trace:
+        print(method, file=trace)
+    if method == "initialize":
+        assert "clientCapabilities" in params and "_meta" not in params
+        reply["result"] = {"protocolVersion": params["protocolVersion"], "agentCapabilities": {}}
+    elif method == "session/new":
+        assert pathlib.Path(params["cwd"]).samefile(os.getcwd())
+        assert not list(pathlib.Path.cwd().iterdir())
+        if int(sys.argv[2]):
+            reply["error"] = {"code": int(sys.argv[2]), "message": "denied"}
+        else:
+            reply["result"] = {"sessionId": "ok"}
+    else:
+        raise AssertionError(method)
+    print(json.dumps(reply), flush=True)
+"""
+    ok, detail = await acp_host.acp_host_connect(
+        ACP_RUNNERS["gemini_cli"],
+        {
+            "command": sys.executable,
+            "args": ["-I", "-c", script, str(trace), str(error)],
+            "env": {},
+        },
+    )
+    assert ok is success, detail
+    if error:
+        assert str(error) in detail
+    assert trace.read_text(encoding="utf-8").splitlines() == ["initialize", "session/new"]
+
+
 @pytest.mark.parametrize(
     ("command", "args"),
     [

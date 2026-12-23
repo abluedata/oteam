@@ -60,6 +60,7 @@ import {
 } from "../utils/sessionWorkStatus";
 import { ExpertOwnerShareFlag } from "./SharedExpertHint";
 import RemoteExpertHint from "./RemoteExpertHint";
+import { TurnStatus } from "./TurnStatus";
 import SessionShareMark from "./SessionShareMark";
 import SessionWorkStatusIcon from "./SessionWorkStatusIcon";
 import TeamChatBadge from "./TeamChatBadge";
@@ -319,6 +320,7 @@ const PreviewSessionRow = memo(function PreviewSessionRow({
             <SessionWorkStatusIcon status={workStatus} />
           </span>
           <span className={styles.sessionRowTitleGroup}>
+            <TurnStatus session={session} />
             <span className={styles.sessionRowTitle}>{session.name}</span>
             <SessionShareMark
               contributed={session.contributed}

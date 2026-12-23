@@ -13,7 +13,11 @@ Both use **stdio** JSON-RPC today. Octop does not expose an HTTP ACP endpoint.
 
 ## Dashboard: outbound runners
 
-Open **ACP** in the sidebar (`/acp`).
+As an administrator, open **ACP** (`/acp`). The page looks for supported CLIs on the machine running Oteam. Discovery only checks executable paths. It does not launch or enable any agents.
+
+Choose one or more agents to connect. Oteam starts each selected runner and opens an isolated ACP session without sending a prompt. If the runner asks for sign-in, run the displayed command on that machine and check again. A successful session confirms the runner accepted the connection. Some providers check account access or quota only when you send the first message.
+
+Connecting a runner enables it for your account. You can use a managed expert for that runner without changing the global execution engine or enabling delegation for other experts.
 
 ### What is global vs per-agent
 
@@ -30,29 +34,31 @@ Legacy per-agent `config_json.acp.runners` is migrated to the user-global store 
 |----|---------|------|
 | `opencode` | `opencode` | `acp` |
 | `codebuddy` | `codebuddy` | `--acp` |
-| `claude_code` | `npx` | `-y`, `@zed-industries/claude-agent-acp` |
+| `claude_code` | `npx` | `-y`, `@agentclientprotocol/claude-agent-acp` |
 | `codex` | `npx` | `-y`, `@agentclientprotocol/codex-acp` |
 | `kimi_code` | `kimi` | `acp` |
 | `cursor_cli` | `agent` | `acp` |
 | `pi` | `npx` | `-y`, `pi-acp` |
 | `qwen_code` | `qwen` | `--acp` |
+| `antigravity` | `agy` | `acp` |
+| `gemini_cli` | `gemini` | `--acp` |
+| `github_copilot` | `copilot` | `--acp` |
+| `grok` | `grok` | `agent`, `stdio` |
+| `qoder` | `qodercli` | `--acp` |
+| `kilo_code` | `kilo` | `acp` |
+| `cline` | `cline` | `--acp` |
+| `factory_droid` | `droid` | `exec`, `--output-format`, `acp` |
+| `auggie` | `auggie` | `--acp` |
+| `goose` | `goose` | `acp` |
+| `devin` | `devin` | `acp` |
+| `kiro` | `kiro-cli` | `acp` |
+| `mistral_vibe` | `vibe-acp` | — |
 
-Install the CLI on the host where `octop run` executes, ensure it is on `PATH` (or set an absolute `command` in the runner drawer). Open a built-in runner to probe it: Octop checks the command, then starts it long enough to complete ACP `initialize` and closes the process. The same drawer offers three installs for the host operating system (Linux, macOS, or Windows): one-click when the official installer needs no password, a copyable manual command, and a prompt you can hand to an Octop agent.
+Install the CLI on the host where `octop run` executes. Put it on `PATH` or configure an absolute path in the runner drawer. The drawer shows platform-specific installation instructions from the [runner catalog](../src/octop/infra/agents/settings/acp_catalog.py). Its protocol probe checks only `initialize`.
 
-| ID | macOS / Linux | Windows |
-|----|---------------|---------|
-| `opencode` | `curl -fsSL https://opencode.ai/v2/install \| bash` | no PowerShell installer; use WSL or the GitHub zip |
-| `codebuddy` | `curl -fsSL https://www.codebuddy.cn/cli/install.sh \| bash` | `irm https://www.codebuddy.cn/cli/install.ps1 \| iex` |
-| `claude_code` | `curl -fsSL https://claude.ai/install.sh \| bash` | `irm https://claude.ai/install.ps1 \| iex` |
-| `codex` | `curl -fsSL https://chatgpt.com/codex/install.sh \| sh` | `irm https://chatgpt.com/codex/install.ps1 \| iex` |
-| `kimi_code` | `curl -fsSL https://code.kimi.com/kimi-code/install.sh \| bash` | `irm https://code.kimi.com/kimi-code/install.ps1 \| iex` |
-| `cursor_cli` | `curl https://cursor.com/install -fsS \| bash` | `irm 'https://cursor.com/install?win32=true' \| iex` |
-| `pi` | `curl -fsSL https://pi.dev/install.sh \| sh` | `irm https://pi.dev/install.ps1 \| iex` |
-| `qwen_code` | `npm install -g @qwen-code/qwen-code@latest` | `npm install -g @qwen-code/qwen-code@latest` |
+Claude Code, Codex and Pi use `npx`, which may download the adapter on first connection. They require Node.js and the agent's CLI. Qwen Code requires Node.js 20+.
 
-Claude Code, Codex, and Pi still start over ACP with `npx`, so Node.js has to be on `PATH` as well as the CLI itself. Qwen Code installs with `npm` and requires Node.js 20+.
-
-Built-in runners cannot be deleted; turning one off keeps the ID. Custom runners can be added from **Add runner**, and a disabled custom ID can be added again to update and re-enable it.
+You can disable a built-in runner and keep its ID. Use **Add runner** to add a custom command.
 
 ### Enable delegation in chat
 
@@ -149,6 +155,8 @@ Interactive docs: `/api/docs` (tag **agents**).
 | Method | Path | Body |
 |--------|------|------|
 | `GET` | `/api/acp` | — |
+| `POST` | `/api/acp/detect` | Admin only. Returns installed built-ins with path and enabled state. |
+| `POST` | `/api/acp/connect` | Admin only. Send `{ "runners": ["codex", "gemini_cli"] }`. Each result is `connected`, `needs_login` or `failed`. |
 | `PUT` | `/api/acp` | `{ "runners": { "<id>": { … } } }` |
 | `GET` | `/api/acp/{runner_name}` | — |
 | `PUT` | `/api/acp/{runner_name}` | runner object |

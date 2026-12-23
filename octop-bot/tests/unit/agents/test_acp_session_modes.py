@@ -2,6 +2,7 @@
 
 from octop.infra.agents.acp.session_modes import (
     approval_for_session,
+    ask_session_mode_id,
     resolve_managed_session_mode,
     session_modes,
     yolo_session_mode_id,
@@ -45,7 +46,26 @@ def test_explicit_plan_beats_a_yolo_expert_default() -> None:
         )
         == "bypassPermissions"
     )
-    assert yolo_session_mode_id("codex") == "full-access"
+    assert yolo_session_mode_id("codex") == "agent-full-access"
+
+
+def test_codex_adapter_modes_are_current_and_only_migrate_codex() -> None:
+    assert [mode.id for mode in session_modes("codex")] == [
+        "read-only",
+        "workspace-write",
+        "agent",
+        "agent-full-access",
+    ]
+    cfg = {"managed_runner": "codex"}
+    assert resolve_managed_session_mode(stored="auto", config=cfg) == "agent"
+    assert resolve_managed_session_mode(explicit="full-access", config=cfg) == "agent-full-access"
+    assert (
+        resolve_managed_session_mode(stored="auto", config={"managed_runner": "codebuddy"})
+        == "auto"
+    )
+    assert ask_session_mode_id("codex") == "read-only"
+    assert ask_session_mode_id("claude_code") == "default"
+    assert ask_session_mode_id("opencode") == ""
 
 
 def test_approval_follows_the_mode_when_the_agent_publishes_one() -> None:

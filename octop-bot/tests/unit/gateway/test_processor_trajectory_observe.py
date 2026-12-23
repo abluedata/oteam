@@ -171,7 +171,8 @@ async def test_slow_skill_catalog_does_not_block_reply_or_reorder_trajectory() -
         release.set()
     assert [item["type"] async for item in chunks] == ["done"]
     records = [chunk for _, _, chunk in service.calls]
-    assert [r["type"] for r in records] == ["user", "context", "token", "tool_call_chunk"]
+    assert [r["type"] for r in records] == ["user", "context", "token", "tool_call_chunk", "turn"]
+    assert records[-1]["result"]["status"] == "done"
     assert records[1]["content"] == "- read"
     assert service.finished == [("thread-1", None)]
 

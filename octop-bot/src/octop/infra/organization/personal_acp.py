@@ -199,7 +199,7 @@ async def exchange(
 
     await conn.initialize(
         protocol_version=acp.PROTOCOL_VERSION,
-        capabilities=ClientCapabilities(),
+        client_capabilities=ClientCapabilities(),
         client_info=Implementation(name="oteam", version="1.0"),
     )
     session = await conn.new_session(cwd=str(cwd), mcp_servers=[])

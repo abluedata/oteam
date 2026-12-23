@@ -1,4 +1,4 @@
-"""Tests for the harness capture-hook arity handling in GlobalProcessor."""
+"""Tests for the harness capture-hook arity handling during chat."""
 
 from __future__ import annotations
 
@@ -6,7 +6,7 @@ from typing import Any
 
 import pytest
 
-from octop.infra.gateway.process.processor import GlobalProcessor
+from octop.infra.gateway.process.turn_files import call_capture_api
 
 
 @pytest.mark.parametrize(
@@ -19,4 +19,4 @@ from octop.infra.gateway.process.processor import GlobalProcessor
     ],
 )
 def test_call_capture_api_matches_hook_arity(hook: Any, expected: str) -> None:
-    assert GlobalProcessor._call_capture_api(None, hook, "t1") == expected  # type: ignore[arg-type]
+    assert call_capture_api(hook, "t1") == expected

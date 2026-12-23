@@ -141,6 +141,7 @@ let backend: {
   cwd: string;
   octopHome: string;
   portableDir: string;
+  loginShellPath?: string;
 } | null = null;
 
 // A custom scheme used as the renderer origin must be declared privileged
@@ -543,6 +544,7 @@ async function startBackend(): Promise<boolean> {
   const env = buildSidecarEnv(process.env, {
     octopHome: backend.octopHome,
     portableDir: backend.portableDir,
+    loginShellPath: backend.loginShellPath,
     port,
     bindHost: "127.0.0.1",
   });
@@ -940,6 +942,7 @@ async function boot(): Promise<void> {
     cwd: portableDir,
     octopHome,
     portableDir,
+    loginShellPath: loginShellEnv.PATH,
   };
 
   // §7 accounts: the device credential lives in the data root, next to the

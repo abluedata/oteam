@@ -6,6 +6,7 @@ import { octopThreadsApi } from "../../../api/modules/octopThreads";
 const session = "reconnect-ordering";
 class Socket {
   static instances: Socket[] = [];
+  static CONNECTING = 0;
   static OPEN = 1;
   readyState = 0;
   onopen: (() => void) | null = null;
@@ -80,6 +81,83 @@ it("sends one socket cancellation and publishes a single end before queued turns
     cancel.mockRestore();
   }
 });
+
+it.each(["before subscription", "after turn.started"])(
+  "resubscribes once without replaying a rejected checkpoint %s",
+  async (timing) => {
+    const checkpoint = {
+      id: "previous",
+      status: "failed" as const,
+      phase: "ended",
+      resume_count: 1,
+      can_resume: true,
+    };
+    const load = () => {
+      store.hydrateTurn(session, checkpoint, false);
+      store.setMessages(session, []);
+    };
+    load();
+    // Resource changes can reject a checkpoint while history still offers it.
+    const refresh = vi.fn().mockImplementationOnce(load);
+    const onRejected = vi.fn();
+    const resume = () =>
+      store.sendTurn(
+        session,
+        { resumeTurnId: checkpoint.id, onRejected },
+        "agent",
+        "",
+        undefined,
+        refresh,
+        null,
+        session,
+      );
+    const pending = resume();
+    await Promise.resolve();
+    const rejected = Socket.instances[0];
+    if (timing === "after turn.started")
+      rejected.frame({ type: "turn.started", turn_id: "superseded" });
+    rejected.frame({ type: "resume.rejected", thread_id: session });
+    await pending;
+    expect(rejected.readyState).toBe(3);
+    expect(onRejected).toHaveBeenCalledTimes(1);
+    expect(refresh).toHaveBeenCalledTimes(1);
+    expect(store.getSnapshot(session)).toMatchObject({
+      isStreaming: false,
+      activeTurnId: null,
+      messages: [],
+      lastTurn: { id: checkpoint.id, can_resume: false },
+    });
+    await resume();
+    await store.attachThread(session, "agent", session);
+    rejected.frame({ type: "resume.rejected", thread_id: session });
+    rejected.onclose?.();
+    expect(Socket.instances).toHaveLength(2);
+    expect(
+      Socket.instances.flatMap((ws) => ws.sent.map((s) => JSON.parse(s))),
+    ).toEqual([
+      {
+        type: "resume_turn",
+        thread_id: session,
+        expected_turn_id: checkpoint.id,
+      },
+      { type: "subscribe", thread_id: session },
+    ]);
+    const listening = Socket.instances[1];
+    listening.frame({ type: "turn_status", active: true, thread_id: session });
+    expect(store.getSnapshot(session).isStreaming).toBe(true);
+    listening.frame({ type: "turn.started", turn_id: "fresh" });
+    listening.frame({
+      type: "turn.ended",
+      turn_id: "fresh",
+      last_turn: { ...checkpoint, id: "fresh" },
+    });
+    expect(store.getSnapshot(session).lastTurn).toMatchObject({
+      id: "fresh",
+      can_resume: true,
+    });
+    expect(onRejected).toHaveBeenCalledTimes(1);
+  },
+);
 
 it("ignores late frames and close events from a replaced socket", async () => {
   const first = store.sendTurn(

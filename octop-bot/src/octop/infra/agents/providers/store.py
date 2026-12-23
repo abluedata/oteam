@@ -6,9 +6,11 @@ import json
 from collections.abc import Callable, Iterator
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any
+from urllib.parse import urlsplit
 
 from octop_harness.config import ModelConfig, ProviderConfig
 
+from octop.infra.agents.providers.codex_oauth import CODEX_BASE_URL
 from octop.infra.agents.providers.headers import (
     assemble_provider_headers,
     session_header_for_provider,
@@ -50,6 +52,19 @@ def _preset_provider_keys() -> frozenset[str]:
                     keys.add(raw.strip().lower())
         _PRESET_PROVIDER_KEYS = frozenset(keys)
     return _PRESET_PROVIDER_KEYS
+
+
+def uses_stateless_responses(protocol: str, base_url: str | None) -> bool:
+    """Only the ChatGPT Codex endpoint requires stateless Responses streams."""
+    if protocol != "openai":
+        return False
+    endpoint = urlsplit(base_url or "")
+    codex = urlsplit(CODEX_BASE_URL)
+    return (
+        endpoint.scheme == codex.scheme
+        and endpoint.hostname == codex.hostname
+        and endpoint.path.rstrip("/") == codex.path
+    )
 
 
 def resolve_provider_stream_usage(
@@ -370,6 +385,7 @@ class ProviderStore:
                     name=row.name,
                     models=models,
                     headers=headers,
+                    stateless_responses=uses_stateless_responses(protocol, row.base_url),
                     session_header=session_header_for_provider(row.name, row.base_url, extra=extra),
                     stream_usage=resolve_provider_stream_usage(
                         provider_name=row.name,

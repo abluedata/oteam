@@ -6,6 +6,7 @@ import type { ACPRunnerConfig } from "../../../../api/types/acp";
 import {
   isBuiltinRunner,
   runnerIcon,
+  runnerIconIsDark,
   runnerIntroKey,
   runnerLabelKey,
 } from "../constants";
@@ -102,7 +103,7 @@ export function ACPCard({
           alt={label}
           className={cx(
             styles.channelIcon,
-            runnerKey === "pi" && acpStyles.invertOnDark,
+            runnerIconIsDark(runnerKey) && acpStyles.invertOnDark,
           )}
         />
         <span className={styles.cardTitle}>{label}</span>

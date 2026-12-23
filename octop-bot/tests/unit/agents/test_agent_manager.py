@@ -863,21 +863,18 @@ def test_memory_extract_settings_skips_aux_call_options_on_legacy_harness() -> N
 
 
 def test_memory_extract_budget_reaches_actual_extractor(tmp_path: Path) -> None:
-    from dataclasses import fields
+    from datetime import UTC, datetime
 
     from octop_harness.config import HarnessAgentConfig
     from octop_harness.memory.runtime import MemoryRuntime
     from octop_memory.pipeline.extractor import CandidateExtractor
+    from octop_memory.types import RawEvent
 
-    settings = _memory_extract_settings(
-        {"memory": {"extract_max_tokens": 1024, "extract_light_timeout_s": 45}},
-        supported_fields=frozenset(field.name for field in fields(HarnessAgentConfig)),
-    )
-    model = MagicMock()
+    memory = {"extract_max_tokens": 1024, "extract_light_timeout_s": 45}
+    factory = MagicMock()
+    model = factory.get_chat_model.return_value
     model.bind.return_value = model
     model.invoke.return_value = SimpleNamespace(content='{"candidates": []}')
-    factory = MagicMock()
-    factory.get_chat_model.return_value = model
     config = HarnessAgentConfig(
         name="budget-test",
         workspace_dir=tmp_path,
@@ -885,7 +882,7 @@ def test_memory_extract_budget_reaches_actual_extractor(tmp_path: Path) -> None:
         memory_backend={"type": "sqlite", "db_path": str(tmp_path / "memory.sqlite")},
         session_log_enabled=False,
         checkpointer=False,
-        **settings,
+        **_memory_extract_settings({"memory": memory}),
     )
     runtime = MemoryRuntime(config=config, workspace_path=tmp_path, model_factory=factory)
     try:
@@ -894,7 +891,10 @@ def test_memory_extract_budget_reaches_actual_extractor(tmp_path: Path) -> None:
         extractor = CandidateExtractor(
             llm=runtime._llm_client, max_tokens=service._runtime._extraction_cfg()["max_tokens"]
         )
-        result = extractor._call_with_retry(prompt="test", session_id="test", raw_event_ids=set())
+        event = RawEvent(
+            "e", "manual", "test", None, "u", datetime.now(UTC), "user_message", "test"
+        )
+        result = extractor.extract([event])
         assert result.failure_reason is None
         assert model.bind.call_args.kwargs["max_tokens"] == 1024
         assert model.bind.call_args.kwargs["timeout"] == 45

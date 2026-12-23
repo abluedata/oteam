@@ -83,6 +83,27 @@ def test_observe_chunk_appends_publishes_and_exports(tmp_path: Path) -> None:
     assert exported["kind"] == "user"
 
 
+def test_turn_updates_are_exported_without_inflating_step_counts(tmp_path: Path) -> None:
+    service, _ = _service(tmp_path)
+    service.observe_chunk("A1", "T1", {"type": "user", "content": "write", "turn_id": "first"})
+    for phase in ("waiting", "resuming", "ended"):
+        service.observe_chunk(
+            "A1",
+            "T1",
+            {
+                "type": "turn",
+                "turn_id": "first",
+                "result": {"status": "failed" if phase == "ended" else "running", "phase": phase},
+            },
+        )
+    metrics = service.metrics("T1")
+    assert (metrics.turns, metrics.steps) == (1, 1)
+    events = [json.loads(line) for line in service.export_jsonl("T1")]
+    assert [event["kind"] for event in events] == ["user", "turn", "turn", "turn"]
+    assert [event["is_error"] for event in events] == [False, False, False, True]
+    assert {event["turn_id"] for event in events} == {"first"}
+
+
 def test_observe_aggregates_tokens_without_per_token_db_writes(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,

@@ -185,11 +185,6 @@ async def test_prepare_peer_turn_enqueues_when_hub_turn_is_idle(
         )
 
     monkeypatch.setattr("octop.api.bridge_peer.prepare_dashboard_turn", _fake_prepare)
-    inbound = object()
-    monkeypatch.setattr(
-        "octop.api.bridge_peer.build_dashboard_inbound",
-        MagicMock(return_value=inbound),
-    )
 
     class _User:
         id = 1
@@ -202,7 +197,10 @@ async def test_prepare_peer_turn_enqueues_when_hub_turn_is_idle(
         payload={"text": "next question", "thread_id": "thr-1"},
         ws_connection_id="ws",
     )
-    assert result.inbound is inbound
+    assert result.thread_id == "thr-1"
+    assert result.inbound.tenant_id == "a1"
+    assert result.inbound.metadata["ws_connection_id"] == "ws"
+    assert result.inbound.metadata["_bridge_peer"] is True
 
 
 @pytest.mark.asyncio

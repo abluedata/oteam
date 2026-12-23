@@ -66,8 +66,7 @@ interface PanGesture {
 }
 
 function spanKindAttr(kind: string): string {
-  if (kind === "assistant") return "message";
-  return kind;
+  return kind === "assistant" ? "message" : kind;
 }
 
 function spanPrimaryId(span: SwimlaneSpan): string {
@@ -635,7 +634,8 @@ export default function TrajectoryTimeline({
                     span.eventIds.includes(selectedEventId);
                   const left = ((span.start - modelStart) / fullDuration) * 100;
                   const width = ((span.end - span.start) / fullDuration) * 100;
-                  const label = `${laneName[span.lane]}: ${span.kind}`;
+                  const label =
+                    span.title ?? `${laneName[span.lane]}: ${span.kind}`;
                   return (
                     <Tooltip
                       key={span.id}

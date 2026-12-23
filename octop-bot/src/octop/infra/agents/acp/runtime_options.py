@@ -437,6 +437,7 @@ def install_acp_runtime_options() -> None:
     from octop_harness.agent import HarnessAgent
 
     import acp as acp_sdk
+    from acp.schema import ImageContentBlock, TextContentBlock
 
     original_spawn = acp_sdk.spawn_agent_process
     original_resume_or_create = acp_session_index.resume_or_create_session
@@ -540,12 +541,12 @@ def install_acp_runtime_options() -> None:
         for block in blocks:
             btype = str(block.get("type") or "")
             if btype == "text":
-                out.append(acp_sdk.text_block(str(block.get("text", ""))))
+                out.append(TextContentBlock(type="text", text=str(block.get("text", ""))))
             elif btype == "image":
                 data = str(block.get("data") or "")
                 mime = str(block.get("mime_type") or block.get("media_type") or "image/png")
                 if data:
-                    out.append(acp_sdk.image_block(data, mime))
+                    out.append(ImageContentBlock(type="image", data=data, mime_type=mime))
             else:
                 raise ACPConfigurationError(f"Unsupported prompt block type: {btype!r}")
         return out

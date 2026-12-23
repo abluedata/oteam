@@ -13,8 +13,8 @@ from dataclasses import dataclass
 from typing import Any, Literal, cast
 
 from octop.infra.agents.settings.acp import host_runner_argv
+from octop.infra.agents.settings.acp_catalog import ACP_RUNNERS
 from octop.infra.agents.settings.acp_host import (
-    _CATALOG,
     _handshake,
     _host_env,
     _host_script,
@@ -123,7 +123,7 @@ async def probe_account_session(
                     try:
                         initialized = await conn.initialize(
                             protocol_version=PROTOCOL_VERSION,
-                            capabilities=ClientCapabilities(),
+                            client_capabilities=ClientCapabilities(),
                             client_info=Implementation(name="octop-ext-probe", version="0.1.0"),
                         )
                         version = getattr(initialized, "protocol_version", None)
@@ -230,7 +230,7 @@ async def probe_external_agent(
     clean = runner.strip()
     if not is_supported_external_agent(clean):
         raise OctopError(ErrorCode.SLASH_BAD_ARGS, f"unsupported external agent: {runner!r}")
-    spec = _CATALOG.get(clean)
+    spec = ACP_RUNNERS.get(clean)
     plat = hooks.platform_key()
     label = external_agent_label(clean)
     launch, launch_args = hooks.resolve_launch(spec, command="", args=None)
@@ -439,7 +439,7 @@ def quick_external_agent_snapshot(
     clean = runner.strip()
     cached = get_cached_probe(clean)
     persisted_catalog = load_external_agent_catalog(settings_repo, clean)
-    spec = _CATALOG.get(clean)
+    spec = ACP_RUNNERS.get(clean)
     plat = hooks.platform_key()
     label = external_agent_label(clean)
     launch, _ = hooks.resolve_launch(spec, command="", args=None)

@@ -2201,6 +2201,8 @@ class AgentManager:
             self._track_invocation(agent_id),
         ):
             self._apply_pending_bootstrap_graph_refresh(agent_id)
+            request = dict(request)
+            recovery = request.pop("_octop_turn", None)
             req = self._prepare_stream_request(agent_id, request)
             room = await asyncio.to_thread(self._bot_room_for_thread, agent_id, thread_id, req)
             await attach_managed_turn(self, agent_id, req)
@@ -2214,10 +2216,17 @@ class AgentManager:
                 self._turn_acp_options_scope(agent_id),
                 bind_turn_file_target(req),
             ):
+                options = {}
+                if recovery is not None and not room:
+                    from octop.infra.agents.model_recovery import recovery_options
+
+                    options = await asyncio.to_thread(
+                        recovery_options, self, agent_id, req, recovery, self._model_health
+                    )
                 chunk_stream = (
                     self._run_in_bot_room(agent_id, room, req)
                     if room
-                    else self._harness_manager.stream(agent_id, cast(Any, req))
+                    else self._harness_manager.stream(agent_id, cast(Any, req), **options)
                 )
                 try:
                     async for chunk in chunk_stream:

@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
+import os
 import re
 import shutil
 import sys
@@ -14,9 +15,9 @@ from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import Any
 
-from octop_harness.acp.models import ACPConfig, default_acp_runners
+from octop_harness.acp.models import ACPConfig, ACPRunnerConfig
 
-from octop.infra.agents.settings.codex_launch import CODEX_ACP_ARGS
+from octop.infra.agents.settings.acp_catalog import ACP_RUNNERS
 from octop.infra.db.repos.agents import AgentRepo, AgentRow
 from octop.infra.db.repos.settings import SettingsRepo
 
@@ -62,6 +63,50 @@ def host_runner_argv(command: str, args: list[str], env: dict[str, str]) -> tupl
     return resolved or command, args
 
 
+def host_cli_path(current: str) -> str:
+    """Search common CLI directories after the inherited PATH, for GUI and service launches."""
+    home = Path.home()
+    candidates = [
+        home / ".local" / "bin",
+        home / ".npm-global" / "bin",
+        home / ".opencode" / "bin",
+        home / ".claude" / "bin",
+        home / ".codebuddy" / "bin",
+        home / ".kimi" / "bin",
+        home / ".pi" / "bin",
+        home / "bin",
+        home / ".cursor" / "bin",
+        home / ".bun" / "bin",
+        home / ".volta" / "bin",
+        home / ".cargo" / "bin",
+    ]
+    if sys.platform == "win32":
+        candidates += [
+            home / "AppData" / "Local" / "codebuddy" / "bin",
+            home / "AppData" / "Local" / "cursor-agent",
+            home / "AppData" / "Local" / "agy" / "bin",
+            home / "AppData" / "Roaming" / "npm",
+        ]
+    else:
+        candidates += [Path("/opt/homebrew/bin"), Path("/usr/local/bin")]
+        versions = (home / ".nvm" / "versions" / "node").glob("v*/bin")
+        candidates += sorted(versions, key=_node_version, reverse=True)[:1]
+    if sys.platform == "darwin":
+        for root in (Path("/Applications"), home / "Applications"):
+            resources = root / "WorkBuddy.app" / "Contents" / "Resources"
+            candidates += [
+                root / "ChatGPT.app" / "Contents" / "Resources" / "codex-cli" / "bin",
+                resources / "app.asar.unpacked" / "cli" / "bin",
+            ]
+    paths = [p for p in current.split(os.pathsep) if p]
+    paths.extend(str(path) for path in candidates if path.is_dir())
+    return os.pathsep.join(dict.fromkeys(paths))
+
+
+def _node_version(bin_dir: Path) -> tuple[int, ...]:
+    return tuple(int(part) for part in bin_dir.parent.name[1:].split(".") if part.isdigit())
+
+
 def runtime_acp_config(runners: dict[str, Any]) -> ACPConfig:
     from octop.infra.agents.settings.antigravity_launch import (  # noqa: PLC0415
         apply_antigravity_launch_args,
@@ -74,8 +119,10 @@ def runtime_acp_config(runners: dict[str, Any]) -> ACPConfig:
     )
 
     config = ACPConfig.from_dict({"runners": runners})
+    cli_path = host_cli_path(os.environ.get("PATH", "")) if config.enabled_runner_names() else ""
     for runner_id, runner in config.runners.items():
         if runner.enabled:
+            runner.env.setdefault("PATH", cli_path)
             runner.command, runner.args = host_runner_argv(runner.command, runner.args, runner.env)
             if runner_id == "antigravity" or is_antigravity_command(runner.command, runner.args):
                 runner.args = apply_antigravity_launch_args(runner.args)
@@ -86,32 +133,9 @@ def runtime_acp_config(runners: dict[str, Any]) -> ACPConfig:
 
 
 _SETTINGS_PREFIX = "acp_runners:user:"
-# Until octop-harness ships these builtins, merge Octop-side defaults.
-_OCTOP_BUILTIN_RUNNERS: dict[str, dict[str, Any]] = {
-    "kimi_code": {
-        "command": "kimi",
-        "args": ["acp"],
-        "trusted": True,
-        "tool_parse_mode": "update_detail",
-    },
-    "cursor_cli": {
-        "command": "agent",
-        "args": ["acp"],
-        "trusted": True,
-        "tool_parse_mode": "update_detail",
-    },
-    "pi": {
-        "command": "npx",
-        "args": ["-y", "pi-acp"],
-        "trusted": True,
-        "tool_parse_mode": "update_detail",
-    },
-    "antigravity": {
-        "command": "agy",
-        "args": ["acp"],
-        "trusted": True,
-        "tool_parse_mode": "update_detail",
-    },
+_RENAMED_ADAPTERS = {
+    "claude_code": {"@zed-industries/claude-agent-acp", "@zed-industries/claude-code-acp"},
+    "codex": {"@zed-industries/codex-acp"},
 }
 
 
@@ -208,16 +232,18 @@ class ACPSettingsStore:
 
 
 def _runners_response(raw_runners: dict[str, Any]) -> dict[str, Any]:
-    merged_raw = dict(raw_runners)
-    defaults = default_acp_runners()
-    for name, spec in _OCTOP_BUILTIN_RUNNERS.items():
-        if name not in defaults and name not in merged_raw:
-            merged_raw[name] = spec
-    merged = ACPConfig.from_dict({"runners": merged_raw})
-    # Use the same official package for managed experts and the global Codex selector.
-    codex = merged.runners.get("codex")
-    if codex and codex.command == "npx" and not codex.env and codex.args == defaults["codex"].args:
-        codex.args = list(CODEX_ACP_ARGS)
+    merged = ACPConfig.from_dict({"runners": raw_runners})
+    for name, spec in ACP_RUNNERS.items():
+        if name not in merged.runners:
+            merged.runners[name] = ACPRunnerConfig(
+                command=spec.command, args=list(spec.args), trusted=True
+            )
+        elif name in _RENAMED_ADAPTERS:
+            runner = merged.runners[name]
+            if runner.command == spec.command:
+                runner.args = [
+                    spec.args[-1] if arg in _RENAMED_ADAPTERS[name] else arg for arg in runner.args
+                ]
     return {name: runner.to_dict() for name, runner in merged.runners.items()}
 
 

@@ -75,9 +75,9 @@ def _avg_payload(events: Sequence[TrajectoryEvent], key: str) -> float | None:
 def aggregate_metrics(events: Sequence[TrajectoryEvent]) -> TrajectoryMetrics:
     """Roll up session metrics from trajectory events.
 
-    ``turns`` counts events with ``kind == "user"`` (not distinct ``turn_id``).
-    ``steps`` is ``len(events)``. Duration and token fields sum across events
-    that carry them; ``ttft_avg_ms`` and ``tok_per_s`` average assistant payloads.
+    Each user event counts as one turn. Lifecycle updates such as retries
+    and completion do not add steps. Duration and token fields sum across
+    events. ``ttft_avg_ms`` and ``tok_per_s`` average assistant payloads.
     ``cache_hit_ratio`` is ``cache_read / (input + cache_read)`` when both sums
     exist. Missing numeric inputs stay ``None``.
     """
@@ -96,7 +96,7 @@ def aggregate_metrics(events: Sequence[TrajectoryEvent]) -> TrajectoryMetrics:
 
     return TrajectoryMetrics(
         turns=sum(1 for event in events if event.kind == "user"),
-        steps=len(events),
+        steps=sum(event.kind != "turn" for event in events),
         llm_duration_ms=_sum_payload(assistant_events, "llm_duration_ms"),
         tool_duration_ms=_sum_payload(tool_events, "tool_duration_ms"),
         ttft_avg_ms=_avg_payload(assistant_events, "ttft_ms"),

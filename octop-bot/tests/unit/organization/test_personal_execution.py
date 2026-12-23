@@ -474,7 +474,7 @@ def test_adapter_rejects_failed_turns_and_never_publishes_transport_errors(
             self.client = client
 
         async def initialize(self, **kwargs):
-            caps = kwargs["capabilities"]
+            caps = kwargs["client_capabilities"]
             assert not caps.terminal and not caps.fs.read_text_file and not caps.fs.write_text_file
 
         async def new_session(self, **kwargs):

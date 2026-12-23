@@ -156,6 +156,11 @@ def test_run_migrations_idempotent(db: SqlitePool):
         sso_indexes = {
             r["name"] for r in conn.execute("PRAGMA index_list(sso_providers)").fetchall()
         }
+        usage_cols = {r["name"] for r in conn.execute("PRAGMA table_info(usage_log)").fetchall()}
+        indexes = {r["name"] for r in conn.execute("PRAGMA index_list(usage_log)").fetchall()}
+    assert {"last_turn_id", "last_turn_json"} <= thread_cols
+    assert {"turn_id", "outcome_json"} <= usage_cols
+    assert "idx_usage_chat_turn" in indexes
     assert v == max(v for v, _ in _discover_migrations())
     assert "login_failed_count" in cols
     assert "login_locked_until" in cols
@@ -888,14 +893,14 @@ def test_034_upgrade_preserves_prior_database(tmp_path, monkeypatch):
         run_migrations(db)
         run_migrations(db)
         with db.connect() as conn:
-            assert conn.execute("SELECT version FROM _schema_version").fetchone()[0] == 38
+            assert conn.execute("SELECT version FROM _schema_version").fetchone()[0] == 39
             assert conn.execute("SELECT COUNT(*) FROM browser_grants").fetchone()[0] == 0
             assert conn.execute("SELECT COUNT(*) FROM browser_pages").fetchone()[0] == 0
             assert conn.execute("SELECT COUNT(*) FROM control_runs").fetchone()[0] == 0
             assert conn.execute("PRAGMA foreign_key_check").fetchall() == []
         assert UserRepo(db).get(user_id).username == "existing"
         assert any(v == 34 for v, _ in _discover_migrations("postgresql"))
-        assert max(v for v, _ in _discover_migrations("postgresql")) == 38
+        assert max(v for v, _ in _discover_migrations("postgresql")) == 39
     finally:
         db.close()
 

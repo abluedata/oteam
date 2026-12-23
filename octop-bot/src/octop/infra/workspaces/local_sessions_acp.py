@@ -11,9 +11,9 @@ import time
 from collections.abc import AsyncIterator, Callable
 from typing import Any, Literal, cast
 
-from acp import PROTOCOL_VERSION, Client, RequestError, image_block, spawn_agent_process, text_block
+from acp import PROTOCOL_VERSION, Client, RequestError, spawn_agent_process
 from acp.client.connection import ClientSideConnection
-from acp.schema import DeniedOutcome, RequestPermissionResponse
+from acp.schema import DeniedOutcome, ImageContentBlock, RequestPermissionResponse, TextContentBlock
 
 from octop.infra.agents.settings.antigravity_launch import apply_antigravity_launch_env
 from octop.infra.agents.settings.execution_engine_catalog import extract_session_catalog
@@ -313,8 +313,11 @@ async def prompt_antigravity(
                 session_id=native_id,
                 prompt=[
                     # Media alone has no user chunk in Antigravity history.
-                    text_block(prompt if prompt.strip() else "[image]"),
-                    *[image_block(image.data, image.mime_type) for image in images or []],
+                    TextContentBlock(type="text", text=prompt if prompt.strip() else "[image]"),
+                    *[
+                        ImageContentBlock(type="image", data=image.data, mime_type=image.mime_type)
+                        for image in images or []
+                    ],
                 ],
             )
         except asyncio.CancelledError:

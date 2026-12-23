@@ -49,8 +49,11 @@ export function findSourceEventId(
   currentEventId?: string,
 ): string | null {
   let fallback: string | null = null;
+  const turnId = events.find((item) => item.event_id === currentEventId)
+    ?.turn_id;
   for (const event of events) {
-    if (event.request_seq !== requestSeq) continue;
+    if (event.kind === "turn" || event.request_seq !== requestSeq) continue;
+    if (turnId && event.turn_id && event.turn_id !== turnId) continue;
     if (event.event_id === currentEventId) continue;
     if (event.kind === "assistant") return event.event_id;
     if (fallback == null) fallback = event.event_id;
@@ -186,7 +189,9 @@ function SummaryPane({
         <div className={styles.field}>
           <dt>{t("chat.trajectoryInspectorStatus", "Status")}</dt>
           <dd>
-            {event.is_error
+            {event.kind === "turn"
+              ? event.summary
+              : event.is_error
               ? t("chat.trajectoryInspectorError", "Error")
               : t("chat.trajectoryInspectorCompleted", "Completed")}
           </dd>
@@ -203,7 +208,7 @@ function SummaryPane({
           </div>
         ) : null}
       </dl>
-      <TimingSection event={event} />
+      {event.kind !== "turn" && <TimingSection event={event} />}
     </div>
   );
 }
@@ -392,7 +397,7 @@ export default function TrajectoryInspector({
   const locationParts = [
     headerLabel || null,
     event.request_seq != null ? `Request #${event.request_seq}` : null,
-    `Step ${event.seq}`,
+    event.kind === "turn" ? null : `Step ${event.seq}`,
   ].filter(Boolean);
 
   return (
@@ -439,13 +444,21 @@ export default function TrajectoryInspector({
               event.kind === "tool"
                 ? t("chat.trajectoryInspectorResult", "Result")
                 : t("chat.trajectoryInspectorPreview", "Preview"),
-            children: (
-              <PreviewPane
-                agentId={agentId}
-                threadId={threadId}
-                event={event}
-              />
-            ),
+            children:
+              event.kind === "turn" ? (
+                <div
+                  className={styles.previewPlain}
+                  data-testid="trajectory-preview"
+                >
+                  {event.summary}
+                </div>
+              ) : (
+                <PreviewPane
+                  agentId={agentId}
+                  threadId={threadId}
+                  event={event}
+                />
+              ),
           },
           {
             key: "raw",

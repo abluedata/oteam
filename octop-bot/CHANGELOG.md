@@ -7,6 +7,8 @@
 ## [Unreleased]
 
 ### 新增
+- 原生专家遇到模型中断时，可从可用断点续跑。专家高级设置可配置自动续跑次数（0–10 次，默认 0），会话列表和对话页显示本轮结果。
+- 管理员可在 ACP 协作页检测本机已安装的智能体，选择接入时检查登录状态，成功后可复用或创建托管专家。
 - 移植 `TencentCloud/Octop v1.0.3b8` P0/P1 核心能力：
   - 新增 Git 评审面板与逐轮文件变更 Checkpoint（`workspace_git.py`、`file_checkpoints.py`、`GitDiffView`）。
   - 新增团队共享工作区、团队技能目录只读挂载与头像共享（`team_workspace_mcp.py`、`#3068`/`#3104`）。
@@ -20,6 +22,7 @@
 - ACP 协作新增内置 Qwen Code Runner（`qwen --acp`），含主机探测、安装脚本与托管专家会话模式
 
 ### 修复
+- 修复 Codex 等外部智能体的工具名称识别与审批中断问题。连续自动审批上限从 8 次提高至 200 次，超出后交回用户确认。
 - 移植 `TencentCloud/Octop v1.0.3b8` P0 安全与稳定性修复：
   - 修复 SQLite 损坏恢复、WAL 硬化与异常停机后的恢复问题（`#3156`）。
   - 修复 Setup、备份与 Agent 路径归属隔离、配置 API 密钥脱敏与 Personalization 范围隔离（`#3082`/`#3134`/`#1287`）。
@@ -27,7 +30,7 @@
 - 修复 PostgreSQL 控制面凭证在配置保存重载时被重复编码的问题，并保留用户名和密码中的空格。
 
 ### 变更
-- 升级 `octop-harness` 至 `>=1.0.13`、`octop-memory` 至 `>=1.0.7`、`octop-gateway` 至 `>=1.0.5`，并新增 `packaging>=24`。
+- 升级 `octop-harness` 至 `>=1.0.16`、`octop-memory` 至 `>=1.0.9`、`octop-gateway` 至 `>=1.0.5`，并新增 `packaging>=24`。
 
 ## [1.0.3b7] - 2026-11-17
 

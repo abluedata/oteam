@@ -46,6 +46,19 @@ export interface AcpHostRequest {
   env: Record<string, string>;
 }
 
+export interface AcpDetectedAgent {
+  runner: string;
+  path: string;
+  enabled: boolean;
+}
+
+export interface AcpConnectResult {
+  runner: string;
+  status: "connected" | "needs_login" | "failed";
+  detail: string;
+  login_command: string;
+}
+
 export interface AcpBatchToolResult {
   tool_enabled: boolean;
   agent_ids: string[];
@@ -152,6 +165,15 @@ export const acpApi = {
     request<AcpHostStatus>("/acp/probe", {
       method: "POST",
       body: JSON.stringify(body),
+    }),
+
+  detect: () =>
+    request<{ agents: AcpDetectedAgent[] }>("/acp/detect", { method: "POST" }),
+
+  connect: (runners: string[]) =>
+    request<{ results: AcpConnectResult[] }>("/acp/connect", {
+      method: "POST",
+      body: JSON.stringify({ runners }),
     }),
 
   askHost: (body: AcpHostRequest) =>

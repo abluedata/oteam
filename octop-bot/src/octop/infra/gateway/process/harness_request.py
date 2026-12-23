@@ -43,6 +43,7 @@ def stamp_dashboard_tools(
     meta = msg.metadata
     if (
         meta.get("octop_bot_browser") is True
+        and not meta.get("_resume_of")
         and not has_attachments
         and not meta.get("target_agent_ids")
     ):

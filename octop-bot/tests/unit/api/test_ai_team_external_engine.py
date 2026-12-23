@@ -363,7 +363,9 @@ async def test_readonly_stage_selects_reject_option_and_recovers_empty_turn(
     prompts_seen: list[str] = []
 
     class _FakeConn:
-        async def initialize(self, **_kwargs: Any) -> Any:
+        async def initialize(self, *, client_capabilities: Any, **_kwargs: Any) -> Any:
+            assert not client_capabilities.terminal
+            assert not client_capabilities.fs.write_text_file
             return SimpleNamespace(protocol_version=acp.PROTOCOL_VERSION)
 
         async def new_session(self, **_kwargs: Any) -> Any:

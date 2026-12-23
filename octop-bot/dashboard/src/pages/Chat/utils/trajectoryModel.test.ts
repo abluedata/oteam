@@ -1,4 +1,8 @@
 import { describe, expect, it } from "vitest";
+import { createInstance } from "i18next";
+import zh from "../../../locales/zh.json";
+import en from "../../../locales/en.json";
+import { trajectoryTurnStatus } from "./trajectoryTurns";
 import type {
   TrajectoryEvent,
   TrajectoryMetrics,
@@ -7,6 +11,7 @@ import {
   collapseCalls,
   collapseCallRows,
   collapseTurns,
+  collapseTurnRows,
   ensureToolCallParents,
   filterRows,
   formatCollapsedToolCalls,
@@ -250,6 +255,91 @@ describe("visibleMetrics", () => {
 });
 
 describe("collapseTurns", () => {
+  it("groups chained resumptions with their original turn and counts requests per attempt", () => {
+    const rows = [
+      event({ event_id: "u", kind: "user", turn_id: "a" }),
+      event({
+        event_id: "a1",
+        kind: "assistant",
+        turn_id: "a",
+        request_seq: 1,
+      }),
+      event({ event_id: "s1", kind: "turn", turn_id: "a", request_seq: 99 }),
+      event({
+        event_id: "s2",
+        kind: "turn",
+        turn_id: "b",
+        payload: { resume_of_turn_id: "a" },
+      }),
+      event({
+        event_id: "a2",
+        kind: "assistant",
+        turn_id: "b",
+        request_seq: 1,
+      }),
+      event({
+        event_id: "s3",
+        kind: "turn",
+        turn_id: "c",
+        payload: { resume_of_turn_id: "b" },
+      }),
+      event({ event_id: "u2", kind: "user", turn_id: "d" }),
+    ];
+    expect(collapseTurns(rows)).toEqual([rows.slice(0, -1), rows.slice(-1)]);
+    expect(collapseTurnRows(rows).map((r) => r.summary)).toEqual([
+      "",
+      "2 steps · 0 tool calls",
+      "",
+    ]);
+    expect(rows[4].turn_id).toBe("b");
+  });
+
+  it("counts neither status-only steps nor synthetic calls across a status marker", () => {
+    const rows = [
+      event({ event_id: "u", kind: "user" }),
+      event({ event_id: "a", kind: "assistant" }),
+      event({ event_id: "s", kind: "turn", summary: "running" }),
+      event({ event_id: "t", kind: "tool" }),
+      event({ event_id: "e", kind: "turn", summary: "aborted" }),
+    ];
+    expect(ensureToolCallParents(rows)).toEqual(rows);
+    expect(collapseTurnRows(rows)[1].summary).toBe("1 step · 1 tool call");
+    expect(collapseTurnRows([rows[0], rows[4]])).toEqual([rows[0], rows[4]]);
+  });
+
+  it("localizes progress, approval pauses and terminal states in both languages", async () => {
+    const i18n = createInstance();
+    await i18n.init({
+      lng: "zh",
+      resources: { zh: { translation: zh }, en: { translation: en } },
+    });
+    const label = (summary: string, payload: Record<string, unknown> = {}) =>
+      trajectoryTurnStatus(
+        event({ event_id: "s", kind: "turn", summary, payload }),
+        i18n.t,
+      );
+    expect(
+      label("running", {
+        phase: "waiting",
+        resume_count: 0,
+        max_attempts: 3,
+        retry_after: 1.4,
+      }),
+    ).toBe("连接中断，约 2 秒后进行第 1/3 次续跑");
+    expect(label("running", { phase: "waiting_approval" })).toBe("待审批");
+    expect(label("limit_reached", { recursion_limit: 50 })).toBe(
+      "达到迭代上限 (50)",
+    );
+    expect(label("aborted")).toBe("已停止");
+    await i18n.changeLanguage("en");
+    expect(label("running")).toBe("Running");
+    expect(
+      label("running", { phase: "resuming", resume_count: 2, max_attempts: 3 }),
+    ).toContain("2/3");
+    expect(label("failed", { provider_status: 524 })).toBe("Failed (HTTP 524)");
+    expect(label("done")).toBe("Completed");
+  });
+
   it("groups consecutive events that share a turn_id", () => {
     const groups = collapseTurns([
       event({ event_id: "1", kind: "user", turn_id: "t1" }),

@@ -351,7 +351,7 @@ async def run_external_agent_stage(
                 try:
                     initialized = await conn.initialize(
                         protocol_version=PROTOCOL_VERSION,
-                        capabilities=ClientCapabilities(),
+                        client_capabilities=ClientCapabilities(),
                         client_info=Implementation(name="octop-ai-team", version="0.1.0"),
                     )
                     if getattr(initialized, "protocol_version", None) != PROTOCOL_VERSION:

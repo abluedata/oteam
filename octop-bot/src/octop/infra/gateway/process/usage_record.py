@@ -2,8 +2,8 @@
 
 from __future__ import annotations
 
-import contextlib
 import json
+import logging
 from dataclasses import dataclass, field
 from typing import Any
 
@@ -211,6 +211,9 @@ def extract_usage_from_chunk(chunk: dict[str, Any]) -> dict[str, Any] | None:
 class UsageTracker:
     """Accumulate model calls while replacing stream replays by stable call id."""
 
+    # A manual continuation starts from the failed turn's messages. They
+    # already have a ledger row, so accept only fresh model samples.
+    explicit_only: bool = False
     _samples: dict[str, dict[str, Any]] = field(default_factory=dict, init=False)
     _last_key: str | None = field(default=None, init=False)
     _has_explicit_usage: bool = field(default=False, init=False)
@@ -220,7 +223,7 @@ class UsageTracker:
         if not isinstance(chunk, dict):
             return
         is_explicit = isinstance(chunk.get("usage"), dict)
-        if self._has_explicit_usage and not is_explicit:
+        if (self.explicit_only or self._has_explicit_usage) and not is_explicit:
             return
         if is_explicit and not self._has_explicit_usage:
             self._samples.clear()
@@ -256,10 +259,20 @@ def record_turn_usage(
     thread_id: str,
     usage: dict[str, Any],
     source: str = "chat",
+    outcome: dict[str, Any] | None = None,
+    expected_turn: str | None = None,
 ) -> None:
     """Append one cache-aware turn row without allowing bad data to break chat."""
     normalized = normalize_usage(usage)
-    with contextlib.suppress(Exception):
+    extra: dict[str, Any] = {}
+    if outcome is not None:
+        extra.update(
+            turn_id=outcome["id"],
+            outcome_json=json.dumps({k: v for k, v in outcome.items() if not k.startswith("_")}),
+            last_turn_json=json.dumps(outcome),
+            expected_turn=expected_turn,
+        )
+    try:
         usage_repo.record(
             agent_id=agent_id,
             user_id=user_id,
@@ -271,6 +284,11 @@ def record_turn_usage(
             cache_write_tokens=normalized["cache_write_tokens"],
             output_tokens=normalized["output_tokens"],
             reasoning_tokens=normalized["reasoning_tokens"],
-            model_calls=max(1, _token_int(usage.get("model_calls"))),
+            model_calls=max(1 if usage else 0, _token_int(usage.get("model_calls"))),
             source=source,
+            **extra,
+        )
+    except Exception:
+        logging.getLogger(__name__).exception(
+            "Unable to record chat usage for thread %s", thread_id
         )

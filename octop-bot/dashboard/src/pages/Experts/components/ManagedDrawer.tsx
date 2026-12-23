@@ -21,6 +21,8 @@ import {
   permissionForSessionMode,
 } from "../../../api/modules/acp";
 import { useAcpSessionModes } from "../../../hooks/useAcpSessionModes";
+import { useCurrentUser } from "../../../hooks/useCurrentUser";
+import { navAllowed } from "../../../utils/permissions";
 import { skillPackagesApi } from "../../../api/modules/skillPackages";
 import {
   managedAgentsApi,
@@ -45,6 +47,7 @@ import {
   isCuratedPalette,
 } from "../../../styles/themePalettes";
 import AgentTrajectoryField from "./AgentTrajectoryField";
+import { newWorkspaceAgentId } from "./agentBackendForm";
 import ExpertAvatarPicker from "./ExpertAvatarPicker";
 import ExpertComposerDefaultsFields from "./ExpertComposerDefaultsFields";
 import FileEditModal from "./FileEditModal";
@@ -85,14 +88,6 @@ function storedColor(palette: string): string {
   return isCuratedPalette(palette) ? expertPaletteColor(palette) : palette;
 }
 
-const AGENT_ID_ALPHABET = "0123456789ABCDEFGHJKMNPQRSTVWXYZ";
-
-function mintAgentId(): string {
-  const bytes = new Uint8Array(6);
-  crypto.getRandomValues(bytes);
-  return Array.from(bytes, (byte) => AGENT_ID_ALPHABET[byte & 31]).join("");
-}
-
 function WorkspaceDirField({
   value,
   onChange,
@@ -122,6 +117,11 @@ export default function ManagedDrawer({
   const { t, i18n } = useTranslation();
   const [form] = Form.useForm<FormValues>();
   const [runners, setRunners] = useState<string[]>([]);
+  const acpLink = navAllowed(useCurrentUser(), "acp") && (
+    <Link to="/acp" className={styles.runnerManageLink}>
+      {t(runners.length ? "experts.managed.manageAcp" : "acp.local.discover")}
+    </Link>
+  );
   const [skillPackages, setSkillPackages] = useState<
     { id: string; name: string }[]
   >([]);
@@ -176,7 +176,7 @@ export default function ManagedDrawer({
     setAvatarPresetTouched(false);
     setTemplateState("loading");
     workspaceTouched.current = false;
-    setPreviewId(mintAgentId());
+    setPreviewId(newWorkspaceAgentId());
     setHomeDir("");
     setAvatarPreview((prev) => {
       if (prev?.startsWith("blob:")) URL.revokeObjectURL(prev);
@@ -341,6 +341,7 @@ export default function ManagedDrawer({
           showIcon
           style={{ marginBottom: 16 }}
           message={t("experts.managed.noRunners")}
+          action={acpLink}
         />
       ) : null}
       <Form form={form} layout="vertical" size="middle" requiredMark={false}>
@@ -442,9 +443,7 @@ export default function ManagedDrawer({
           label={
             <span className={styles.runnerFieldLabel}>
               <span>{t("experts.managed.runner")}</span>
-              <Link to="/acp" className={styles.runnerManageLink}>
-                {t("experts.managed.manageAcp")}
-              </Link>
+              {runners.length > 0 && acpLink}
             </span>
           }
           rules={[

@@ -92,6 +92,7 @@ async def test_agent_call_guard_fields_round_trip(env):
         headers=auth,
         json={
             "name": "call-guard",
+            "turn_resume_max_attempts": 2,
             "tool_call_run_limit": 12,
             "model_retry_max_retries": 4,
             "tool_retry_enabled": False,
@@ -101,6 +102,7 @@ async def test_agent_call_guard_fields_round_trip(env):
     created = r.json()
     agent_id = created["agent_id"]
     assert created["tool_call_run_limit"] == 12
+    assert created["turn_resume_max_attempts"] == 2
     assert created["model_retry_max_retries"] == 4
     assert created["tool_retry_enabled"] is False
     assert created["tool_call_limit_enabled"] is None
@@ -123,6 +125,12 @@ async def test_agent_call_guard_fields_round_trip(env):
     assert updated["tool_call_run_limit"] is None
     assert updated["tool_retry_enabled"] is None
     assert updated["model_retry_max_retries"] == 4
+    assert updated["turn_resume_max_attempts"] == 2
+    for attempts in (-1, 11):
+        response = await c.patch(
+            f"/api/agents/{agent_id}", headers=auth, json={"turn_resume_max_attempts": attempts}
+        )
+        assert response.status_code == 422
 
     r = await c.post(
         "/api/agents",

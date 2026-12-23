@@ -1,4 +1,5 @@
 import type {
+  HitlActionRequest,
   HitlDecisionHandler,
   HitlSessionMode,
   HitlSessionPolicy,
@@ -9,8 +10,13 @@ export type { HitlDecisionHandler, HitlSessionMode, HitlSessionPolicy };
 export const DEFAULT_HITL_SESSION_POLICY: HitlSessionPolicy = { mode: "ask" };
 export const CHIEF_DELETE_TOOL = "octop_bot_delete";
 
-export function requiresExplicitApproval(actions: readonly { name: string }[]) {
-  return actions.some(({ name }) => name === CHIEF_DELETE_TOOL);
+export function requiresExplicitApproval(
+  actions: readonly HitlActionRequest[],
+) {
+  return actions.some(
+    (action) =>
+      action.requires_explicit_approval || action.name === CHIEF_DELETE_TOOL,
+  );
 }
 
 export function parseHitlSessionPolicy(value: unknown): HitlSessionPolicy {

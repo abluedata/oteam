@@ -30,7 +30,7 @@ const { session, useTrajectorySession, messageError } = vi.hoisted(() => {
 const exportMock = vi.fn();
 
 vi.mock("../hooks/useTrajectorySession", () => ({
-  useTrajectorySession: (...args: unknown[]) => useTrajectorySession(...args),
+  useTrajectorySession,
 }));
 
 vi.mock("../../../hooks/useIsMobile", () => ({
@@ -192,6 +192,58 @@ describe("TrajectoryDrawer", () => {
     expect(
       screen.getByText(/2 tool calls · read_file, write_file/),
     ).toBeInTheDocument();
+  });
+
+  it("shows a searchable turn status throughout the drawer without extra requests or turn headers", async () => {
+    const failed = event({
+      event_id: "failed",
+      kind: "turn",
+      seq: 3,
+      turn_id: "turn-a",
+      request_seq: 99,
+      summary: "failed",
+      is_error: true,
+      payload: { status: "failed", provider_status: 524 },
+    });
+    session.events = [
+      ...sampleEvents.slice(0, 2),
+      failed,
+      event({
+        event_id: "continued",
+        kind: "turn",
+        seq: 4,
+        turn_id: "turn-b",
+        summary: "running",
+        payload: { status: "running", resume_of_turn_id: "turn-a" },
+      }),
+    ];
+    await renderDrawer(
+      <TrajectoryDrawer agentId="A1" threadId="T1" open onClose={() => {}} />,
+    );
+    const status = "chat.turn.failed (HTTP 524)";
+    const row = screen.getByRole("button", { name: "TURN, " + status });
+    expect(screen.getAllByTestId("trajectory-turn-header")).toHaveLength(1);
+    expect(document.querySelectorAll('tr[data-kind="user"]')).toHaveLength(1);
+    expect(document.querySelectorAll('tr[data-kind="assistant"]')).toHaveLength(
+      1,
+    );
+    expect(document.querySelector('[data-event-ids="failed"]')).toHaveAttribute(
+      "aria-label",
+      status,
+    );
+    fireEvent.change(screen.getByRole("searchbox"), {
+      target: { value: "HTTP 524" },
+    });
+    expect(row).toHaveAttribute("data-search-match", "true");
+    fireEvent.click(row);
+    expect(screen.getAllByText(status)).toHaveLength(2);
+    expect(screen.queryByText("Request #99")).toBeNull();
+    expect(screen.queryByText("Request Timing")).toBeNull();
+    fireEvent.click(screen.getByRole("tab", { name: "Preview" }));
+    expect(await screen.findByTestId("trajectory-preview")).toHaveTextContent(
+      status,
+    );
+    expect(failed.summary).toBe("failed");
   });
 
   it("dims timeline search hits from the full event list while calls are collapsed", async () => {

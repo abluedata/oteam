@@ -7,10 +7,12 @@ from collections.abc import AsyncIterator, Callable
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any, Literal
 
+from langgraph.errors import GraphRecursionError
 from octop_gateway.models import MessageEvent
 from octop_harness.slash import SlashCommand
 
 from octop.i18n.domains.slash import tr
+from octop.infra.agents.providers.health import provider_status, transient_model_failure
 from octop.infra.agents.security.hitl_session import (
     HitlSessionPolicy,
     HitlSessionPolicyStore,
@@ -19,6 +21,7 @@ from octop.infra.gateway.hitl.format import (
     extract_questions,
     format_ask_card,
     is_ask_action_requests,
+    normalize_hitl_request,
     parse_action_requests,
     parse_ask_reply,
     parse_review_configs,
@@ -73,10 +76,7 @@ class HitlAnswerOutcome:
     awaiting_more: bool = False
 
 
-# Marker carried in the description of tool-guard approvals (see
-# ``octop_harness.security.tool_guard.engine.format_block_message``). Security
-# approvals must never be auto-approved by a per-session "allow all" choice:
-# one click would otherwise disable the command guard for the rest of the chat.
+# Security approvals must reach a person even in an allow-all chat.
 _TOOL_GUARD_MARKERS = (
     "command guard",
     "command-guard",
@@ -86,35 +86,32 @@ _TOOL_GUARD_MARKERS = (
 )
 
 
-def _is_tool_guard_request(request: dict[str, Any]) -> bool:
-    """True when this HITL request comes from the command guard, not a tool gate."""
-    actions = request.get("action_requests")
-    if not isinstance(actions, list):
-        return False
-    for action in actions:
-        if not isinstance(action, dict):
-            continue
-        if action.get("name") == "octop_bot_delete":
-            return True
-        description = str(action.get("description") or "").lower()
-        if any(marker in description for marker in _TOOL_GUARD_MARKERS):
-            return True
-    return False
-
-
-def _action_allows_approve(request: dict[str, Any], name: str) -> bool:
-    """True when this tool's review config accepts an ``approve`` decision."""
+def _requires_explicit_approval(request: dict[str, Any], action: dict[str, Any]) -> bool:
+    """Apply the same exclusions to server and dashboard auto-resume."""
+    name = action.get("name")
+    if request.get("requires_explicit_approval"):
+        return True
+    if action.get("requires_explicit_approval") or name == "octop_bot_delete":
+        return True
+    description = str(action.get("description") or "").lower()
+    if any(marker in description for marker in _TOOL_GUARD_MARKERS):
+        return True
     configs = request.get("review_configs")
     if not isinstance(configs, list):
-        return True
+        return False
     for config in configs:
         if not isinstance(config, dict) or config.get("action_name") != name:
             continue
         allowed = config.get("allowed_decisions")
-        if not isinstance(allowed, list) or not allowed:
+        if isinstance(allowed, list) and allowed and "approve" not in allowed:
             return True
-        return "approve" in {str(item) for item in allowed}
-    return True
+    return False
+
+
+def _manual_pause(chunk: dict[str, Any]) -> dict[str, Any]:
+    """Return failed or exhausted auto-resumes to the user without a client retry."""
+    request = normalize_hitl_request(chunk.get("request"))
+    return {**chunk, "request": {**request, "requires_explicit_approval": True}}
 
 
 def approve_decisions_if_allowed(
@@ -136,20 +133,15 @@ def approve_decisions_if_allowed(
     request = chunk.get("request")
     if not isinstance(request, dict):
         return None
-    # Security-gated tool calls always go to the human, even in an allow-all chat.
-    if _is_tool_guard_request(request):
-        return None
     actions = request.get("action_requests")
     if not isinstance(actions, list) or not actions:
         return None
     decisions: list[dict[str, str]] = []
     for action in actions:
-        if not isinstance(action, dict):
+        if not isinstance(action, dict) or _requires_explicit_approval(request, action):
             return None
         name = action.get("name")
         if not isinstance(name, str) or not allows(thread_id, name):
-            return None
-        if not _action_allows_approve(request, name):
             return None
         decisions.append({"type": "approve"})
     return decisions
@@ -161,24 +153,27 @@ async def iter_with_session_auto_approve(
     thread_id: str,
     policies: Any,
     resume: Callable[[list[dict[str, Any]]], AsyncIterator[dict[str, Any]]],
-    max_rounds: int = 8,
+    max_rounds: int = 200,
 ) -> AsyncIterator[dict[str, Any]]:
     """Continue a paused graph when the session policy already allows the tools.
 
     The client auto-resume of that same card races the next turn, which expires
-    the pending id and surfaces "approval request has expired". A failed resume
-    yields the held card so the user can still decide.
+    the pending id and surfaces "approval request has expired". Return a card
+    only if resuming it failed before the graph started producing output.
     """
-    held: dict[str, Any] | None = None
-    decisions: list[dict[str, Any]] | None = None
     carried: dict[str, Any] | None = None
-    for _ in range(max_rounds):
-        held = None
-        decisions = None
+    # Count approvals, not streams. Read the last resume even at the limit.
+    for step in range(max_rounds + 1):
+        held: dict[str, Any] | None = None
+        decisions: list[dict[str, Any]] | None = None
         try:
             try:
                 async for chunk in source:
+                    carried = None  # The previous approval has been consumed.
                     if isinstance(chunk, dict) and chunk.get("type") == "hitl_required":
+                        if step == max_rounds:
+                            yield _manual_pause(chunk)
+                            continue
                         allowed = approve_decisions_if_allowed(policies, thread_id, chunk)
                         if allowed is not None:
                             held = chunk
@@ -189,25 +184,22 @@ async def iter_with_session_auto_approve(
                     yield chunk
             finally:
                 await close_event_stream(source)
-        except Exception:
+            if decisions is None:
+                return
+            carried = held
+            source = resume(decisions)
+        except Exception as exc:
             card = held if held is not None else carried
-            if card is None:
+            if (
+                card is None
+                or isinstance(exc, GraphRecursionError)
+                or provider_status(exc) is not None
+                or transient_model_failure(exc)
+            ):
                 raise
             _log.exception("session auto-approve resume failed thread=%s", thread_id)
-            yield card
+            yield _manual_pause(card)
             return
-        if decisions is None:
-            return
-        carried = held
-        try:
-            source = resume(decisions)
-        except Exception:
-            _log.exception("session auto-approve resume failed thread=%s", thread_id)
-            if carried is not None:
-                yield carried
-            return
-    if carried is not None:
-        yield carried
 
 
 def pending_hitl_payload(
@@ -301,6 +293,13 @@ class HitlChannelCoordinator:
         ctx: HitlStreamContext,
         resume_agent_id: str | None = None,
     ) -> HitlPendingRecord:
+        # The live request and the saved card must agree after a reload.
+        request = normalize_hitl_request(raw_request)
+        actions = request.get("action_requests")
+        if isinstance(actions, list):
+            for action in actions:
+                if isinstance(action, dict) and _requires_explicit_approval(request, action):
+                    action["requires_explicit_approval"] = True
         return self._store.register(
             thread_id=ctx.thread_id,
             agent_id=ctx.agent_id,

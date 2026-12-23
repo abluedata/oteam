@@ -83,6 +83,18 @@ _RUNNER_PROJECT_ROOTS: dict[str, str] = {
     "kimi_code": ".kimi",
     "pi": ".pi",
     "qwen_code": ".qwen",
+    "gemini_cli": ".gemini",
+    "github_copilot": ".github",
+    "grok": ".grok",
+    "qoder": ".agents",
+    "kilo_code": ".agents",
+    "cline": ".agents",
+    "factory_droid": ".factory",
+    "auggie": ".augment",
+    "goose": ".agents",
+    "devin": ".agents",
+    "kiro": ".kiro",
+    "mistral_vibe": ".vibe",
 }
 _DEFAULT_PROJECT_ROOT = ".octop"
 
@@ -253,12 +265,12 @@ async def seed_managed_workspace(
 
 def _keep_offered_session_mode(config: dict[str, Any]) -> None:
     """Drop a mode id this underlying agent does not publish."""
-    from octop.infra.agents.acp.session_modes import session_modes
+    from octop.infra.agents.acp.session_modes import current_mode_id, session_modes
 
     mode = config.get("managed_session_mode")
-    text = mode.strip() if isinstance(mode, str) else ""
     runner = config.get("managed_runner")
     runner_name = runner.strip() if isinstance(runner, str) else ""
+    text = current_mode_id(runner_name, mode.strip()) if isinstance(mode, str) else ""
     offered = {item.id for item in session_modes(runner_name)}
     if text and (not runner_name or not offered or text not in offered):
         config.pop("managed_session_mode", None)
