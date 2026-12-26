@@ -33,6 +33,7 @@ export function XiaoOTaskSpace({
 }) {
   const { t } = useTranslation();
   const [filter, setFilter] = useState("all");
+  const [showResult, setShowResult] = useState(false);
   const [detailFocusStepId, setDetailFocusStepId] = useState<string | null>(
     null,
   );
@@ -143,7 +144,8 @@ export function XiaoOTaskSpace({
             loading={loading}
             personalSpace
             onRefresh={refresh}
-            onOpenDetail={(groupId, stepId) => {
+            onOpenDetail={(groupId, stepId, result) => {
+              setShowResult(!!result);
               setDetailFocusStepId(stepId ?? null);
               setDetail(groupId);
             }}
@@ -153,6 +155,8 @@ export function XiaoOTaskSpace({
       <PublishedTaskDetailDrawer
         groupId={detail}
         task={tasks.find((item) => item.group_id === detail) ?? null}
+        showResult={showResult}
+        onResultChange={setShowResult}
         focusStepId={detailFocusStepId}
         overview={overview}
         loading={loadingOverview}

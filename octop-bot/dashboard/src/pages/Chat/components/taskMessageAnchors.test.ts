@@ -1,9 +1,11 @@
-import { describe, expect, it } from "vitest";
+import { renderHook, waitFor } from "@testing-library/react";
+import { describe, expect, it, vi } from "vitest";
 import type { LinkedTaskMessage } from "../../../api/modules/organizationMessages";
 import type { ChatMessage } from "../hooks/sseHelpers";
 import { groupConsecutiveAssistantMessages } from "../utils/messageGrouping";
 import {
   anchorTasksToMessageGroups,
+  useAnchoredTaskSlots,
   latestAnchorMessageId,
 } from "./taskMessageAnchors";
 
@@ -147,4 +149,37 @@ describe("taskMessageAnchors", () => {
       ]),
     ).toBe("a1");
   });
+});
+
+it("reveals the task's message group once when returning to virtual history", async () => {
+  const groups = groupConsecutiveAssistantMessages([
+    msg("q", "user", 1),
+    msg("a", "assistant", 2),
+    msg("next", "user", 3),
+  ]);
+  const scrollToIndex = vi.fn(),
+    pause = vi.fn();
+  const virtual = {
+    virtuosoRef: {
+      current: {
+        scrollToIndex,
+      } as unknown as import("react-virtuoso").VirtuosoHandle,
+    },
+  };
+  const { rerender } = renderHook(() =>
+    useAnchoredTaskSlots(
+      groups,
+      {
+        linkedTasks: [task("g", 1, { source_message_id: "q" })],
+        returnGroup: "g",
+      },
+      pause,
+      virtual,
+    ),
+  );
+  await waitFor(() =>
+    expect(scrollToIndex).toHaveBeenCalledWith({ index: 1, align: "center" }),
+  );
+  rerender();
+  expect(pause).toHaveBeenCalledOnce();
 });

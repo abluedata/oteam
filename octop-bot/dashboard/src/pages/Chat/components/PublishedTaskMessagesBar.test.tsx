@@ -2,6 +2,7 @@ import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { MemoryRouter, useLocation } from "react-router-dom";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { LinkedTaskMessage } from "../../../api/modules/organizationMessages";
+import { ChatToolDockProvider } from "../ChatToolDockContext";
 import { desktopApi } from "../../../api/modules/remote/desktop";
 import type { AiTeamOverview } from "../../../api/modules/octopBot/aiTeamTypes";
 import {
@@ -208,7 +209,13 @@ describe("PublishedTaskMessagesBar", () => {
     expect(screen.getByText("high")).toBeVisible();
     expect(screen.getByText("依赖子任务 1")).toBeVisible();
     expect(screen.getByText(/service.py:1/)).toBeVisible();
+    expect(screen.queryByText(live.result_excerpt)).toBeNull();
+    fireEvent.click(screen.getByText("交付结果"));
     expect(screen.getByText(live.result_excerpt)).toBeVisible();
+    fireEvent.click(screen.getByTitle("展开详情"));
+    expect(screen.getByText(live.result_excerpt)).toBeVisible();
+    fireEvent.click(screen.getByTitle("恢复并排"));
+    fireEvent.click(screen.getAllByText("执行进度")[0]);
     expect(screen.getByText(/保留状态/)).toBeVisible();
     expect(screen.getByRole("button", { name: "收起" })).toHaveAttribute(
       "aria-expanded",
@@ -411,7 +418,7 @@ describe("PublishedTaskMessagesBar", () => {
     expect(
       screen.getByText("执行概要：已生成文本交付，待验收。"),
     ).toBeVisible();
-    const controls = screen.getByRole("button", { name: "查看详情" });
+    const controls = screen.getByRole("button", { name: "查看进度" });
     expect(
       result.compareDocumentPosition(controls) &
         Node.DOCUMENT_POSITION_FOLLOWING,
@@ -476,7 +483,7 @@ describe("PublishedTaskMessagesBar", () => {
     expect(onOpenDetail).not.toHaveBeenCalled();
 
     fireEvent.click(
-      screen.getByRole("button", { name: /openDetail|查看详情/i }),
+      screen.getByRole("button", { name: /openDetail|查看进度/i }),
     );
     expect(onOpenDetail).toHaveBeenCalledWith("goal-42");
   });
@@ -497,7 +504,7 @@ describe("PublishedTaskMessagesBar", () => {
     expect(screen.queryByText("查看会话")).toBeNull();
     expect(screen.getByText("去看板")).toBeVisible();
     expect(screen.getByText("叫停")).toBeVisible();
-    fireEvent.click(screen.getByText("查看详情"));
+    fireEvent.click(screen.getByText("查看进度"));
     expect(onOpenDetail).toHaveBeenCalledWith("goal-42");
   });
 
@@ -522,7 +529,7 @@ describe("PublishedTaskMessagesBar", () => {
     expect(
       screen.queryByRole("button", { name: /确认原型|批\s*准/ }),
     ).toBeNull();
-    expect(screen.getByText("查看详情")).toBeVisible();
+    expect(screen.getByText("查看进度")).toBeVisible();
   });
 
   it.each(["stopping", "stop_unconfirmed", "stopped"])(
@@ -635,4 +642,135 @@ it("separates execution, selected role and a failed origin receipt", () => {
     screen.getByText(/执行人 产品研发助手.*privateHandoff.capability_match/),
   ).toBeVisible();
   expect(screen.queryByText(/推荐助手/)).toBeNull();
+});
+
+it("opens the delivery immediately, renders GFM, and restores before closing on Escape", () => {
+  const close = vi.fn(),
+    open = vi.fn();
+  const task = {
+    ...sampleTask,
+    result_excerpt: "**报告**\n\n|项目|\n|---|\n|完成|",
+  };
+  const { rerender } = render(
+    <MemoryRouter>
+      <PublishedTaskMessagesBar
+        items={[task]}
+        onRefresh={vi.fn()}
+        loading={false}
+        onOpenDetail={open}
+      />
+    </MemoryRouter>,
+  );
+  fireEvent.click(screen.getByLabelText("交付结果"));
+  expect(open).toHaveBeenCalledWith(task.group_id, undefined, true);
+  rerender(
+    <MemoryRouter>
+      <PublishedTaskDetailDrawer
+        groupId={task.group_id}
+        task={task}
+        showResult
+        overview={null}
+        loading
+        onClose={close}
+      />
+    </MemoryRouter>,
+  );
+  expect(screen.getByText("报告").tagName).toBe("STRONG");
+  expect(screen.getByRole("cell", { name: "完成" })).toBeVisible();
+  fireEvent.click(screen.getByTitle("展开详情"));
+  const pane = screen.getByRole("complementary");
+  fireEvent.keyDown(pane, { key: "Escape" });
+  expect(pane).toHaveAttribute("data-expanded", "false");
+  expect(close).not.toHaveBeenCalled();
+  fireEvent.keyDown(pane, { key: "Escape" });
+  expect(close).toHaveBeenCalledOnce();
+});
+
+it("opens the same expert tab from a task card and its progress panel", async () => {
+  const openExpertTab = vi.fn(),
+    close = vi.fn();
+  const task: LinkedTaskMessage = {
+    ...sampleTask,
+    status: "completed",
+    pending: [],
+    personal_chat: true,
+    execution_steps: [
+      {
+        node: "draft-0",
+        agent: "pm",
+        session_id: "thr_pm",
+        expert_name: "产品专家",
+        status: "completed",
+      },
+    ],
+  };
+  vi.spyOn(controlledGoalsApi, "read").mockResolvedValue({
+    group_id: task.group_id,
+    owner_id: 1,
+    plan: {
+      personal_chat: true,
+      strategy: "single",
+      visibility: "private",
+      intent: {
+        goal: task.title,
+        mode: "auto",
+        source_ids: [],
+        action_budget: 16,
+      },
+      nodes: [],
+    },
+  } as unknown as ControlledGoal);
+  const overview = {
+    tasks: [],
+    users: [],
+    available_roles: [],
+    current_user: { id: 1 },
+  } as unknown as AiTeamOverview;
+  render(
+    <MemoryRouter>
+      <ChatToolDockProvider
+        dockOpen={false}
+        openTabs={[]}
+        activeTabId={null}
+        openExpertTab={openExpertTab}
+        expertTasks={[task]}
+        openToolUiPanel={vi.fn()}
+        closeToolUiPanel={vi.fn()}
+        focusToolUiPanel={vi.fn()}
+      >
+        <PublishedTaskMessagesBar
+          items={[task]}
+          loading={false}
+          onRefresh={vi.fn()}
+          onOpenDetail={vi.fn()}
+          onOpenThread={close}
+        />
+        <PublishedTaskDetailDrawer
+          groupId={task.group_id}
+          task={task}
+          overview={overview}
+          loading={false}
+          onClose={close}
+        />
+      </ChatToolDockProvider>
+    </MemoryRouter>,
+  );
+  await waitFor(() =>
+    expect(
+      screen.getAllByRole("button", { name: "打开产品专家的独立会话" }),
+    ).toHaveLength(2),
+  );
+  for (const button of screen.getAllByRole("button", {
+    name: "打开产品专家的独立会话",
+  }))
+    fireEvent.click(button);
+  const target = {
+    agentId: "pm",
+    linkId: task.link_id,
+    node: "draft-0",
+    sessionId: "thr_pm",
+    name: "产品专家",
+  };
+  expect(openExpertTab.mock.calls).toEqual([[target], [target]]);
+  expect(close).toHaveBeenCalledTimes(2);
 });

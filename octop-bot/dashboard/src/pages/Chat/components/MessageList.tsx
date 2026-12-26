@@ -10,10 +10,9 @@ import {
 import { Spin, Button } from "antd";
 import { Virtuoso, type VirtuosoHandle } from "react-virtuoso";
 import { useTranslation } from "react-i18next";
-import type { LinkedTaskMessage } from "../../../api/modules/organizationMessages";
 import type { HitlDecisionHandler } from "../../../api/types/hitl";
 import type { ChatMessage } from "../hooks/useChat";
-import { useAnchoredTaskSlots } from "./taskMessageAnchors";
+import { useAnchoredTaskSlots, type TaskSlotProps } from "./taskMessageAnchors";
 import type { ComposerTagLookups } from "./UserMessageComposerTags";
 import type { DispatchProposalConfirmPayload } from "./DispatchProposalCard";
 import {
@@ -53,20 +52,14 @@ const VIRTUALIZE_THRESHOLD = 30;
 /** Virtuoso prepend anchor — count down when older pages are prepended. */
 const VIRTUOSO_START_INDEX = 1_000_000;
 
-interface MessageListProps {
+interface MessageListProps extends TaskSlotProps {
   introduction?: ReactNode;
   taskResults?: ReactNode;
-  linkedTasks?: LinkedTaskMessage[];
-  renderLinkedTasks?: (
-    items: LinkedTaskMessage[],
-    inline: boolean,
-  ) => ReactNode;
   taskResultsRevision?: string;
   messages: ChatMessage[];
   agentId?: string | null;
   composerLookups?: ComposerTagLookups;
   loading?: boolean;
-  historyHasMore?: boolean;
   historyLoadingMore?: boolean;
   historyRefreshing?: boolean;
   /** Return false when the load did not start (caller must release any latch). */
@@ -105,8 +98,6 @@ export default function MessageList(props: MessageListProps) {
     messages,
     introduction,
     taskResults,
-    linkedTasks,
-    renderLinkedTasks,
     agentId,
     composerLookups,
     loading,
@@ -642,9 +633,9 @@ export default function MessageList(props: MessageListProps) {
 
   const { renderAfterGroup, unanchoredTasks } = useAnchoredTaskSlots(
     messageGroups,
-    linkedTasks,
-    renderLinkedTasks,
-    historyHasMore,
+    props,
+    pauseAutoScroll,
+    virtualScrollConfig,
   );
 
   const groupContext = useMemo<GroupRenderContext>(

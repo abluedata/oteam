@@ -470,7 +470,7 @@ export default function ChatPage(props: ChatPageProps = {}) {
   refreshBrowserRef.current = refreshBrowserSession;
 
   const {
-    dockOpen,
+    dockOpen: dockRequested,
     dockMode,
     openTabs,
     activeTabId,
@@ -740,6 +740,7 @@ export default function ChatPage(props: ChatPageProps = {}) {
     createSession,
     onClearComposer: () => chatInputRef.current?.setPrefillText(""),
   });
+  const dockOpen = !inFreeGroup && dockRequested && !publishTask.detailOpen;
   const teamBridge = useChatTeamBridge({
     enabled: !embedded && !inFreeGroup,
     activeAgentId: resolvedAgentId,
@@ -1661,12 +1662,8 @@ export default function ChatPage(props: ChatPageProps = {}) {
           className={cx(
             styles.chatPage,
             !inFreeGroup && dockIsResizing && styles.panelResizeActive,
-            !inFreeGroup &&
-              dockOpen &&
-              dockMode === "bottom" &&
-              styles.chatPageWithBottomDock,
-            !inFreeGroup &&
-              dockOpen &&
+            dockOpen && dockMode === "bottom" && styles.chatPageWithBottomDock,
+            dockOpen &&
               dockMode === "right" &&
               !isMobile &&
               styles.chatPageWithRightDock,

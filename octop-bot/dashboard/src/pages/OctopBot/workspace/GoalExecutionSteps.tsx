@@ -1,3 +1,4 @@
+import { TaskMarkdown } from "../../Chat/components/TaskMarkdown";
 import { useEffect, useRef, useState } from "react";
 import { Check, ChevronDown, CircleAlert, FileWarning, X } from "lucide-react";
 import { useTranslation } from "react-i18next";
@@ -16,7 +17,13 @@ import {
 } from "../../Chat/components/personalStepHelpers";
 import styles from "./ControlledGoal.module.less";
 
-export function GoalOutcome({ task }: { task: LinkedTaskMessage }) {
+export function GoalOutcome({
+  task,
+  hideResult,
+}: {
+  task: LinkedTaskMessage;
+  hideResult?: boolean;
+}) {
   const { t } = useTranslation();
   const failures = groupFailedSteps(task.execution_steps ?? [], t);
   return (
@@ -37,10 +44,10 @@ export function GoalOutcome({ task }: { task: LinkedTaskMessage }) {
           </span>
         </div>
       )}
-      {task.result_excerpt && (
+      {!hideResult && task.result_excerpt && (
         <section className={styles.result}>
           <strong>{t("chat.publishTask.resultLabel", "交付结果")}</strong>
-          <p>{task.result_excerpt}</p>
+          <TaskMarkdown>{task.result_excerpt}</TaskMarkdown>
         </section>
       )}
       {task.guidance && (
@@ -56,7 +63,7 @@ function Assignment({ text, focused }: { text: string; focused: boolean }) {
   const { t } = useTranslation();
   const [expanded, setExpanded] = useState(focused);
   const [clipped, setClipped] = useState(false);
-  const ref = useRef<HTMLSpanElement>(null);
+  const ref = useRef<HTMLDivElement>(null);
   useEffect(() => {
     if (focused) setExpanded(true);
   }, [focused]);
@@ -72,9 +79,9 @@ function Assignment({ text, focused }: { text: string; focused: boolean }) {
   }, [text, expanded]);
   return (
     <div className={styles.assignment}>
-      <span ref={ref} className={expanded ? undefined : styles.clamped}>
-        {text}
-      </span>
+      <div ref={ref} className={expanded ? undefined : styles.clamped}>
+        <TaskMarkdown>{text}</TaskMarkdown>
+      </div>
       {(expanded || clipped) && (
         <button
           type="button"
@@ -94,11 +101,13 @@ function Assignment({ text, focused }: { text: string; focused: boolean }) {
 
 export function GoalExecutionSteps({
   steps,
+  linkId,
   strategy,
   focusStepId,
   onOpenThread,
 }: {
   steps: PersonalStep[];
+  linkId?: number;
   strategy: LinkedTaskMessage["strategy"];
   focusStepId?: string | null;
   onOpenThread?: () => void;
@@ -130,7 +139,11 @@ export function GoalExecutionSteps({
                 {t("remote.status." + step.status, step.status)}
               </span>
               {hasExpertThread(step) && (
-                <ExpertThreadButton step={step} onOpen={onOpenThread} />
+                <ExpertThreadButton
+                  step={step}
+                  linkId={linkId}
+                  onOpen={onOpenThread}
+                />
               )}
             </div>
             {(runner || step.model || step.effort) && (
@@ -152,7 +165,7 @@ export function GoalExecutionSteps({
                 })}
               </div>
             )}
-            {step.feedback && <p>{step.feedback}</p>}
+            {step.feedback && <TaskMarkdown>{step.feedback}</TaskMarkdown>}
             {step.assignment && (
               <Assignment text={step.assignment} focused={focused} />
             )}

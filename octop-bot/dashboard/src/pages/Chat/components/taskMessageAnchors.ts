@@ -1,4 +1,4 @@
-import { useCallback, useMemo, type ReactNode } from "react";
+import { useRef, useEffect, useCallback, useMemo, type ReactNode } from "react";
 import type { LinkedTaskMessage } from "../../../api/modules/organizationMessages";
 import type { ChatMessage } from "../hooks/sseHelpers";
 import type { MessageGroup } from "../utils/messageGrouping";
@@ -149,19 +149,54 @@ export function anchorTasksToMessageGroups(
   return { byGroupIndex, unanchored };
 }
 
+type RenderLinkedTasks = (
+  items: LinkedTaskMessage[],
+  inline: boolean,
+) => ReactNode;
+export interface TaskSlotProps {
+  linkedTasks?: LinkedTaskMessage[];
+  renderLinkedTasks?: RenderLinkedTasks;
+  returnGroup?: string;
+  historyHasMore?: boolean;
+}
 export function useAnchoredTaskSlots(
   groups: ReadonlyArray<MessageGroup>,
-  tasks?: ReadonlyArray<LinkedTaskMessage>,
-  renderLinkedTasks?: (
-    items: LinkedTaskMessage[],
-    inline: boolean,
-  ) => ReactNode,
-  historyHasMore?: boolean,
+  {
+    linkedTasks: tasks,
+    renderLinkedTasks,
+    returnGroup,
+    historyHasMore,
+  }: TaskSlotProps,
+  pauseAutoScroll?: () => void,
+  virtual?: {
+    virtuosoRef: { current: import("react-virtuoso").VirtuosoHandle | null };
+  } | null,
 ) {
   const buckets = useMemo(
     () => anchorTasksToMessageGroups(groups, tasks ?? [], { historyHasMore }),
     [groups, tasks, historyHasMore],
   );
+  const located = useRef<string | undefined>(undefined);
+  useEffect(() => {
+    if (!returnGroup) {
+      located.current = undefined;
+      return;
+    }
+    if (located.current === returnGroup) return;
+    const slot = Array.from(buckets.byGroupIndex).find(([, items]) =>
+      items.some((item) => item.group_id === returnGroup),
+    );
+    if (!slot) return;
+    const frame = requestAnimationFrame(() => {
+      pauseAutoScroll?.();
+      virtual?.virtuosoRef.current?.scrollToIndex({
+        index: slot[0],
+        align: "center",
+      });
+      located.current = returnGroup;
+    });
+    return () => cancelAnimationFrame(frame);
+  }, [buckets, returnGroup, pauseAutoScroll, virtual]);
   const renderAfterGroup = useCallback(
     (groupIndex: number) => {
       const slot = buckets.byGroupIndex.get(groupIndex);
