@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import logging
 import re
 from typing import TYPE_CHECKING, Any, Literal
 
@@ -21,6 +22,7 @@ from octop.infra.agents.bot_sections import SectionAction, SectionName, read_lay
 from octop.infra.agents.bot_workspace import chief_key, is_private_bot, list_bot_cards
 from octop.infra.errors import ErrorCode, OctopError
 from octop.infra.organization.personal_experts import personal_experts, requested_experts
+from octop.infra.organization.personal_intent import READ_ONLY, decide, dispatch_block, intact_split
 from octop.infra.organization.personal_routing import TaskOptions
 from octop.infra.run_control import ControlError
 from octop.infra.workspaces.delegation import (
@@ -62,6 +64,9 @@ def chief_tools(
         """Delegate the current concrete request to the owner's private experts, once.
 
         用户让你派活、找几位专家一起把关、分头处理后汇总时直接调用本工具，无需口令。
+        Never split or attach a workspace to a read-only text request. To append constraints
+        use this tool without arguments only for an explicit "继续任务 ID" in the original turn.
+        For clarification_required ask which task ID, never start another job.
         Normally omit assignments, even for multiple experts. Only if the user wants several
         separate jobs with separate reports, copy each job verbatim in order into assignments.
         For single-repo work on local files, set workspace to an authorized name or ID from
@@ -89,9 +94,41 @@ def chief_tools(
         text = (turn.get("text") or "").strip()
         if not tasks or not tid or not turn.get("message_id") or not 0 < len(text) <= 4000:
             return {"accepted": False, "reason": "requires_private_text_turn"}
+        intent = decide(text)
+        log = logging.getLogger(__name__)
+        mid = str(turn["message_id"])
+        log.info("chief request=%s intent=%s", mid, intent)
+        if intent in {"restricted", "question"}:
+            return {"accepted": False, "reason": "not_a_personal_request"}
+        if intent == "follow_up":
+            if workspace or workspaces or assignments:
+                return {"accepted": False, "reason": "clarification_required"}
+            try:
+                linked = await tasks.guide_turn(owner, tid, text, mid)
+            except ControlError as exc:
+                return {"accepted": False, "reason": exc.code}
+            log.info("chief request=%s append=%s status=%s", mid, linked.group_id, linked.status)
+            return {
+                "accepted": True,
+                "task_id": linked.group_id,
+                "status": linked.status,
+                "route": "append",
+            }
+        blocked = dispatch_block(
+            text, workspace=bool(workspace or workspaces), split=assignments is not None
+        )
+        if blocked:
+            if blocked == "clarify_missing_material":
+                roster = await asyncio.to_thread(personal_experts, tasks.db, owner, bound=True)
+                try:
+                    requested_experts(text, roster)
+                except ControlError as exc:
+                    blocked = exc.code
+            return {"accepted": False, "reason": blocked}
         if workspace and workspaces:
             return {"accepted": False, "reason": "conflicting_workspace_options"}
         parts = [s.strip() for s in assignments] if assignments is not None else [text]
+        omitted = []
         cursor = 0
         if assignments is not None and len(parts) < 2:
             return {"accepted": False, "reason": "requires_distinct_requests"}
@@ -99,7 +136,9 @@ def chief_tools(
             start = text.find(part, cursor)
             if not part or start < 0:
                 return {"accepted": False, "reason": "requires_verbatim_requests"}
+            omitted.append(text[cursor:start])
             cursor = start + len(part)
+        omitted.append(text[cursor:])
         if any(
             re.match(
                 r"^(?:小\s*o[，,：:\s]*)?(?:请|帮我|请帮我)?(?:发布(?:团队)?任务|交给团队|"
@@ -141,6 +180,8 @@ def chief_tools(
         else:
             options = TaskOptions()
         accepted = []
+        task_ids = []
+        selections = []
         try:
             if assignments is not None:
                 # A model-generated list of fragments must not drop the user's addressee.
@@ -149,6 +190,11 @@ def chief_tools(
                 )
                 if len(requested_experts(text, roster)) == 1:
                     parts = [text]
+                elif not intact_split(omitted, workspace):
+                    return {"accepted": False, "reason": "requires_intact_text"}
+                else:
+                    for fragment in parts:
+                        requested_experts(fragment, roster)
             for i, part in enumerate(parts):
                 item = await tasks.coordinate(
                     owner,
@@ -159,17 +205,43 @@ def chief_tools(
                     require_experts=True,
                     source_message_id=str(turn["message_id"]),
                 )
+                log.info(
+                    "chief request=%s task=%s route=%s status=%s",
+                    mid,
+                    item.group_id,
+                    item.strategy,
+                    item.status,
+                )
+                selections.append(
+                    {
+                        "task_id": item.group_id,
+                        "selected": item.selected_experts,
+                        "reason": item.selection_reason,
+                    }
+                )
+                task_ids.append(item.group_id)
                 accepted.append(item.status)
         except ControlError as exc:
+            log.info("chief request=%s rejected=%s", mid, exc.code)
             return {
                 "accepted": False,
                 "reason": exc.code,
-                **({"started": len(accepted)} if accepted else {}),
+                **(
+                    {"started": len(accepted), "task_ids": task_ids, "statuses": accepted}
+                    if accepted
+                    else {}
+                ),
             }
-        return {"accepted": True, "count": len(accepted), "statuses": accepted}
+        return {
+            "accepted": True,
+            "count": len(accepted),
+            "selections": selections,
+            "statuses": accepted,
+            "task_ids": task_ids,
+        }
 
     async def octop_bot_progress() -> dict[str, Any]:
-        """查本私聊各项派活的进度和回执。Use for follow-ups, never re-dispatch."""
+        """查本私聊各项派活的进度和回执。Use for follow-ups. Report actual executors and selection_reason. Never claim delivery if delivery_error or unconfirmed. Never re-dispatch."""
         await asyncio.to_thread(require_owner)
         ctx = get_config().get("configurable") or {}
         tasks, tid = registry.personal_tasks, ctx.get("thread_id")
@@ -181,10 +253,18 @@ def chief_tools(
         return {
             "assignments": [
                 {
+                    "task_id": item.group_id,
                     "title": item.title,
                     "workspace": item.workspace_name,
                     "conflicts": item.workspace_conflicts,
                     "status": item.status,
+                    "delivery_status": item.delivery_status,
+                    "delivery_error": item.delivery_error,
+                    "selection_reason": item.selection_reason,
+                    "selected": item.selected_experts,
+                    "executors": list(
+                        dict.fromkeys(s.expert_name for s in item.execution_steps if s.expert_name)
+                    ),
                     "steps": [
                         {
                             "name": s.expert_name,
@@ -216,6 +296,24 @@ def chief_tools(
         调用后简短提示用户在卡片上确认，立即停止，不要继续深挖代码。
         """
         require_owner()
+        turn = (get_config().get("configurable") or {}).get("personal_request") or {}
+        if decide(turn.get("text") or "") in {"restricted", "question", "follow_up"}:
+            return {"accepted": False, "reason": "not_a_personal_request"}
+        original_text = (turn.get("text") or "").strip()
+        for original in (original_text, summary):
+            blocked = dispatch_block(original, workspace=bool(workspaces))
+            if blocked:
+                return {"accepted": False, "reason": blocked}
+        if original_text:
+            roster = personal_experts(services.db, owner, bound=not workspaces)
+            try:
+                named = requested_experts(original_text, roster)
+                if named and named != requested_experts(summary[:4000], roster):
+                    return {"accepted": False, "reason": "requires_intact_text"}
+            except ControlError as exc:
+                return {"accepted": False, "reason": exc.code}
+            if READ_ONLY.search(original_text) and original_text not in summary.strip()[:4000]:
+                return {"accepted": False, "reason": "readonly_requires_intact_text"}
         return build_dispatch_proposal(
             services, owner, title, summary, workspaces, questions, collaboration
         )

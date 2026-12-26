@@ -2,6 +2,7 @@ import { renderHook, waitFor } from "@testing-library/react";
 import { MemoryRouter } from "react-router-dom";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { ReactNode } from "react";
+import { ChatRouteContext } from "../ChatRouteContext";
 import { useChatNavigation } from "./useChatNavigation";
 import type { Session } from "./useSessions";
 
@@ -162,6 +163,46 @@ describe("useChatNavigation stale thread", () => {
     await waitFor(() => {
       expect(ensureThreadInList).toHaveBeenCalledWith("thr_ok");
     });
+    expect(navigateMock).not.toHaveBeenCalled();
+  });
+
+  it("never rebinds a missing task thread to another conversation", async () => {
+    const ensureThreadInList = vi.fn().mockResolvedValue("missing");
+    const prefillInputRef = { current: "" };
+    const onBoundThreadMissing = vi.fn();
+    const sessions = [session("thr_ok")];
+
+    renderHook(
+      () =>
+        useChatNavigation({
+          routeAgentId: "agent-a",
+          threadId: "thr_gone",
+          resolvedAgentId: "agent-a",
+          activeThreadId: "thr_gone",
+          sessions,
+          sessionsLoading: false,
+          prefillInputRef,
+          loadHistory: vi.fn().mockResolvedValue(undefined),
+          clearMessages: vi.fn(),
+          ensureThreadInList,
+          fetchSessions: vi.fn().mockResolvedValue(sessions),
+          refreshAgents: vi.fn().mockResolvedValue(undefined),
+        }),
+      {
+        wrapper: ({ children }: { children: ReactNode }) => (
+          <MemoryRouter>
+            <ChatRouteContext.Provider
+              value={{ basePath: "/chat", onBoundThreadMissing }}
+            >
+              {children}
+            </ChatRouteContext.Provider>
+          </MemoryRouter>
+        ),
+      },
+    );
+
+    await waitFor(() => expect(onBoundThreadMissing).toHaveBeenCalledOnce());
+    expect(rebindMock).not.toHaveBeenCalled();
     expect(navigateMock).not.toHaveBeenCalled();
   });
 

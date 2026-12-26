@@ -1,6 +1,11 @@
 import { createContext, useContext, useMemo, type ReactNode } from "react";
 import { dockToolUiTabId } from "./utils/dockToolUiTabId";
-import type { DockTab, DockTabId } from "./hooks/useChatDockPanel";
+import type { LinkedTaskMessage } from "../../api/modules/organizationMessages";
+import type {
+  DockTab,
+  DockTabId,
+  ExpertTarget,
+} from "./hooks/useChatDockPanel";
 
 export interface OpenToolUiPanelOptions {
   callId: string;
@@ -8,7 +13,12 @@ export interface OpenToolUiPanelOptions {
   toolName?: string;
 }
 
-interface ChatToolDockContextValue {
+interface ExpertDockProps {
+  openExpertTab?: (target: ExpertTarget) => void;
+  expertTasks?: LinkedTaskMessage[];
+}
+
+interface ChatToolDockContextValue extends ExpertDockProps {
   openToolUiPanel: (opts: OpenToolUiPanelOptions) => void;
   closeToolUiPanel: (callId: string) => void;
   focusToolUiPanel: (callId: string) => void;
@@ -20,6 +30,8 @@ const ChatToolDockContext = createContext<ChatToolDockContextValue | null>(
 );
 
 export function ChatToolDockProvider({
+  openExpertTab,
+  expertTasks,
   dockOpen,
   openTabs,
   activeTabId,
@@ -27,7 +39,7 @@ export function ChatToolDockProvider({
   closeToolUiPanel,
   focusToolUiPanel,
   children,
-}: {
+}: ExpertDockProps & {
   dockOpen: boolean;
   openTabs: DockTab[];
   activeTabId: DockTabId | null;
@@ -44,6 +56,8 @@ export function ChatToolDockProvider({
 
   const value = useMemo<ChatToolDockContextValue>(
     () => ({
+      openExpertTab,
+      expertTasks,
       openToolUiPanel,
       closeToolUiPanel,
       focusToolUiPanel,
@@ -51,7 +65,14 @@ export function ChatToolDockProvider({
       // Closing the dock, the tab, or switching away restores the chat card.
       isToolUiDocked: (callId) => !!callId && activeToolUiCallId === callId,
     }),
-    [activeToolUiCallId, openToolUiPanel, closeToolUiPanel, focusToolUiPanel],
+    [
+      openExpertTab,
+      expertTasks,
+      activeToolUiCallId,
+      openToolUiPanel,
+      closeToolUiPanel,
+      focusToolUiPanel,
+    ],
   );
 
   return (

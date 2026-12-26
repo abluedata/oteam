@@ -23,6 +23,7 @@ export interface EmbeddedMessageSlotMeta {
 
 export const ChatRouteContext = createContext<{
   basePath: string;
+  onBoundThreadMissing?: () => void;
   onThreadChange?: (threadId?: string) => void;
   recipient?: { id: string; name: string };
   isChief?: boolean;

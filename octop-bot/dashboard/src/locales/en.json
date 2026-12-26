@@ -1,4 +1,18 @@
 {
+  "privateHandoff": {
+    "executed": "Executed by {{names}}",
+    "selected": "Selected {{names}}",
+    "capability_match": "Matched by capability",
+    "explicit_expert": "Requested by user",
+    "roster_default": "Available roster order",
+    "personal_decomposition": "Team assignment",
+    "append_failed": "Result delivery failed",
+    "push_failed": "Saved to chat, notification failed",
+    "pending": "Returning result",
+    "appended": "Saved to chat",
+    "unconfirmed": "Delivery unconfirmed",
+    "delivered": "Delivered"
+  },
   "workspaceDelegation": {
     "conflicts": "Merge conflicts",
     "unmerged": "Original files kept. Changes not merged for {{files}}.",
@@ -2771,6 +2785,9 @@
         "human": "Human",
         "records": "Details and history",
         "budget": "Limit {{n}}",
+        "expertAssignment": "Assignment",
+        "expertFeedback": "Expert feedback",
+        "expertUnavailable": "This task is unavailable in this conversation.",
         "openExpert": "Open the separate chat with {{name}}",
         "openThread": "Open chat",
         "showReport": "Show summary",

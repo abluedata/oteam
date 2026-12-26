@@ -20,7 +20,16 @@ const LEGACY_BROWSER_MODE_KEY = "octop:browser-panel:mode";
 const LEGACY_FILE_SIZE_KEY = "octop:file-panel:size";
 const LEGACY_BROWSER_SIZE_KEY = "octop:browser-panel:size";
 
+export interface ExpertTarget {
+  agentId: string;
+  linkId: number;
+  node: string;
+  sessionId: string;
+  name: string;
+}
+
 export type DockTab =
+  | ({ id: string; kind: "expert" } & ExpertTarget)
   | { id: "files"; kind: "files" }
   | { id: "workspace"; kind: "workspace" }
   | { id: "ego"; kind: "ego" }
@@ -347,6 +356,27 @@ export function useChatDockPanel(isMobile: boolean, agentId?: string | null) {
     [openDock],
   );
 
+  const openExpertTab = useCallback(
+    (target: ExpertTarget) => {
+      const id = JSON.stringify([
+        "expert",
+        target.agentId,
+        target.linkId,
+        target.node,
+        target.sessionId,
+      ]);
+      setOpenTabs((prev) =>
+        prev.some((tab) => tab.id === id)
+          ? prev
+          : [...prev, { ...target, id, kind: "expert" }],
+      );
+      setActiveTabId(id);
+      setDockOpen(true);
+      setDockMode(isMobile ? "bottom" : "right");
+    },
+    [isMobile],
+  );
+
   const openToolUiTab = useCallback(
     (opts: { callId: string; title?: string; toolName?: string }) => {
       const callId = opts.callId?.trim();
@@ -490,6 +520,7 @@ export function useChatDockPanel(isMobile: boolean, agentId?: string | null) {
     openGitTab,
     openGitHistoryTab,
     openTurnDiffTab,
+    openExpertTab,
     openToolUiTab,
     focusToolUiTab,
     closeTab,

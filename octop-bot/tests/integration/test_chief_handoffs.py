@@ -184,6 +184,13 @@ async def test_delegation_needs_real_experts_and_cannot_publish(chief):
     )
     for text, reason in [
         (REQUEST, "expert_unavailable"),
+        ("请勿派发任务，比较 A/B", "not_a_personal_request"),
+        ("请不要安排任何助手，比较 A/B", "not_a_personal_request"),
+        ("请安排「功能规划专家」整理清单", "expert_unavailable"),
+        ("任务进度页的状态是什么意思？", "not_a_personal_request"),
+        ("只回答，不派发任务：任务进度页应展示什么？", "not_a_personal_request"),
+        ("请安排功能规划助手比较 A/B", "expert_unavailable"),
+        ("把刚才那个继续做", "clarification_required"),
         ("帮我发布任务：组织大家开会", "not_a_personal_request"),
         ("不要派活，只说一下怎么用", "not_a_personal_request"),
     ]:
@@ -200,6 +207,16 @@ async def test_delegation_needs_real_experts_and_cannot_publish(chief):
         assert await invoke(middleware, request, "octop_bot_delegate") == [
             {"accepted": False, "reason": reason}
         ]
+    for raw, reason in [
+        ("仅输出文本，禁止写文件。比较 A。汇总 B。", "readonly_requires_intact_text"),
+        ("背景说明：保留三十天。比较 A。汇总 B。", "requires_intact_text"),
+    ]:
+        request["configurable"]["personal_request"]["text"] = raw
+        request["messages"][0]["content"] = raw
+        reply = await invoke(
+            middleware, request, "octop_bot_delegate", assignments=["比较 A", "汇总 B"]
+        )
+        assert reply == [{"accepted": False, "reason": reason}]
     assert manager.personal_tasks.runs.org.goals.list_for(row.user_id) == []
 
 
@@ -585,3 +602,55 @@ async def test_single_workspace_handoff_under_direct_engine(
     assert step.agent == agent and step.runner == "direct" and calls == [step.session_id]
     assert (root / "done.md").read_text() == "done"
     assert manager.get_agent(agent) is direct
+
+
+@pytest.mark.parametrize("fault", ["append_failed", "push_failed", "delivered"])
+async def test_execution_and_origin_receipt_are_independent(chief, monkeypatch, fault):
+    client, server, auth, manager, row, middleware = chief
+    gateway = server.app_runtime.gateway
+    pm = await create_agent(client, auth, name="产品研发助手")
+    tid = gateway.thread_registry.create_thread(
+        agent_id=row.agent_id, user_id=row.user_id, channel_type="dashboard", session_key="local"
+    )
+    text = "请安排「产品研发助手」整理清单，只返回文字。"
+    request = {
+        "thread_id": tid,
+        "agent_id": row.agent_id,
+        "user": str(row.user_id),
+        "messages": [{"role": "user", "content": text}],
+        "configurable": {
+            "octop_bot_browser": True,
+            "personal_request": {"text": text, "message_id": "receipt"},
+        },
+    }
+    appended = []
+
+    async def stream(req):
+        yield {"type": "token", "node": "agent", "content": "result"}
+        yield {"type": "state_snapshot", "data": {"messages": [AIMessage(content="result")]}}
+
+    async def append(thread, messages):
+        if fault == "append_failed":
+            raise RuntimeError("injected append failure")
+        appended.append(thread)
+        return messages
+
+    async def push(*args, **kwargs):
+        if fault == "push_failed":
+            raise RuntimeError("injected notification failure")
+
+    monkeypatch.setattr(manager.get_agent(pm), "stream", stream)
+    monkeypatch.setattr(manager.get_agent(row.agent_id), "aappend_messages", append, raising=False)
+    monkeypatch.setattr(gateway, "notify_dashboard_push", push)
+    (reply,) = await invoke(middleware, request, "octop_bot_delegate")
+    assert reply["accepted"] and reply["selections"][0]["reason"] == "explicit_expert"
+    tasks = manager.personal_tasks
+    (item,) = tasks.personal_progress(row.user_id, tid)
+    org = tasks.runs.org
+    await asyncio.wait_for(org.drain(org.principal(row.user_id), item.run_id), 8)
+    (progress,) = await invoke(middleware, request, "octop_bot_progress")
+    (result,) = progress["assignments"]
+    assert result["status"] == "completed" and result["delivery_status"] == fault
+    assert result["delivery_error"] == ("" if fault == "delivered" else fault)
+    assert result["executors"] == ["产品研发助手"]
+    assert appended == ([] if fault == "append_failed" else [tid])

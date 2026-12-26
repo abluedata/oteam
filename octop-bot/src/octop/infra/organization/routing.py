@@ -9,7 +9,7 @@ from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from octop.infra.workspaces.delegation import WorkspaceGrant
 
-from .personal_experts import ExpertRef, requested_experts
+from .personal_experts import ExpertRef, requested_experts, select_expert
 from .personal_routing import External, TaskOptions, WorkspaceEngine, personal_agents
 
 
@@ -197,7 +197,19 @@ def route(
             if len(named) == 1
             else personal_agents(intent.goal, execution, expert_count=len(experts or []))
         )
+        if len(named) > 1:
+            agents = ["ai-planner", "ai-executor", "ai-checker"]
         split = len(agents) > 1
+        if not split and experts:
+            if named:
+                reason = "explicit_expert"
+                if re.search(r"[一1][位名个]专家(?![：:])", intent.goal):
+                    _, reason = select_expert(intent.goal, experts)
+            else:
+                best, reason = select_expert(intent.goal, experts)
+                experts = [best]
+            agents = [experts[0].agent_id]
+            reasons[reason] = True
         reasons["delegation_disabled"] = execution.collaboration == "single" or len(named) == 1
         reasons["personal_decomposition"] = split
         reasons["adaptive_decomposition"] = split

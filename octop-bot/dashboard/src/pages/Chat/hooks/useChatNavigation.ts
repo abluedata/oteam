@@ -1,6 +1,6 @@
 import { useEffect, useLayoutEffect, useRef } from "react";
 import { useLocation } from "react-router-dom";
-import { useChatNavigate } from "../ChatRouteContext";
+import { useChatNavigate, useEmbeddedChat } from "../ChatRouteContext";
 import { octopThreadsApi } from "../../../api/modules/octopThreads";
 import { octopAgentsApi } from "../../../api/modules/octopAgents";
 import * as chatStore from "./chatStore";
@@ -51,6 +51,7 @@ export function useChatNavigation({
   isVisible = true,
 }: UseChatNavigationParams) {
   const navigate = useChatNavigate();
+  const onBoundThreadMissing = useEmbeddedChat()?.onBoundThreadMissing;
   const location = useLocation();
   // One-shot blank-chat intent from minimal nav "+" on non-chat routes.
   const preferEmptyChatRef = useRef(false);
@@ -221,6 +222,8 @@ export function useChatNavigation({
       if (ensureThreadAttemptRef.current !== attemptKey) return;
       // Only rewrite when the probe confirms absence — keep URL on found/unknown.
       if (result !== "missing") return;
+      // A task tab must never rebind to an unrelated recent conversation.
+      if (onBoundThreadMissing) return onBoundThreadMissing();
       const preferred = pickPreferredSession(sessions);
       if (preferred) {
         void octopThreadsApi
@@ -239,6 +242,7 @@ export function useChatNavigation({
     sessionsLoading,
     navigate,
     ensureThreadInList,
+    onBoundThreadMissing,
   ]);
 
   const resetNavForAgentSwitch = () => {

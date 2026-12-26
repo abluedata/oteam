@@ -24,8 +24,8 @@ export function usePluginToolUis(opts: {
   }, []);
 
   useEffect(() => {
-    setPluginUiToolContext({ agentId, threadId });
-  }, [agentId, threadId]);
+    if (enabled) setPluginUiToolContext({ agentId, threadId });
+  }, [agentId, threadId, enabled]);
 
   useEffect(() => {
     if (!enabled || loading.current) return;

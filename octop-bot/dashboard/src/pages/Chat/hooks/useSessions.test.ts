@@ -104,6 +104,35 @@ describe("useSessions agent switch", () => {
     resetSessionStoreForTests();
   });
 
+  it("keeps the chief list stable while a historical expert thread is open", async () => {
+    listMock.mockResolvedValue([threadRow("thr_main")]);
+    historyMock.mockResolvedValue({
+      thread_id: "thr_old",
+      messages: [],
+      model_ref: "expert/model",
+    });
+    const { result } = renderHook(() => ({
+      main: useSessions("chief"),
+      expert: useSessions("expert", true, "thr_old"),
+    }));
+    await waitFor(() =>
+      expect(result.current.main.sessions[0]?.id).toBe("thr_main"),
+    );
+    const main = result.current.main.sessions;
+    await act(async () => {
+      expect(await result.current.expert.ensureThreadInList("thr_old")).toBe(
+        "found",
+      );
+    });
+    expect(result.current.expert.sessions.map((s) => s.id)).toEqual([
+      "thr_old",
+    ]);
+    expect(result.current.expert.sessions[0].modelRef).toBe("expert/model");
+    expect(result.current.main.sessions).toBe(main);
+    expect(listMock).toHaveBeenCalledTimes(1);
+    expect(historyMock).toHaveBeenCalledWith("expert", "thr_old", { limit: 1 });
+  });
+
   it("clears the sidebar working flag when the turn is stopped", async () => {
     listMock.mockResolvedValue([
       {

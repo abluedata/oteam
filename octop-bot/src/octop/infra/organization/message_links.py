@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import hashlib
+import logging
 import time
 from collections.abc import Iterable
 from typing import Literal
@@ -17,7 +18,7 @@ from octop.infra.remote_access.adapter import ControlAdapter
 from octop.infra.remote_access.views import RemotePending, RemoteSnapshot
 from octop.infra.run_control import ControlError
 from octop.infra.run_control.commands import APPROVAL
-from octop.infra.run_control.contracts import Snapshot
+from octop.infra.run_control.contracts import Command, Snapshot
 from octop.infra.run_control.journal import State
 from octop.infra.workspaces.assignment_copy import open_assignment
 from octop.infra.workspaces.delegation import assign_mount_grants, workspace_grant
@@ -25,6 +26,7 @@ from octop.infra.workspaces.delegation import assign_mount_grants, workspace_gra
 from .adaptive import REVIEWS, Assignment, control_outputs, resolve_nodes, review
 from .goals import Goal, PersonalChatGoal, module_allowed
 from .personal_experts import private_chief_thread
+from .personal_intent import check_target, dispatch_block
 from .personal_routing import TaskOptions
 from .routing import Intent
 from .workspace_engine import check_workspace_engine
@@ -97,6 +99,10 @@ class WorkspaceMountSummary(BaseModel):
 
 
 class LinkedTaskMessage(BaseModel):
+    delivery_status: str = Field(default="", exclude_if=lambda v: not v)
+    delivery_error: str = Field(default="", exclude_if=lambda v: not v)
+    selection_reason: str = Field(default="", exclude_if=lambda v: not v)
+    selected_experts: list[str] = Field(default_factory=list, exclude_if=lambda v: not v)
     workspace_name: str = Field(default="", exclude_if=lambda value: not value)
     workspace_conflicts: list[str] = Field(default_factory=list, exclude_if=lambda value: not value)
     workspace_mounts: list[WorkspaceMountSummary] = Field(
@@ -184,12 +190,22 @@ class MessageLinks:
         require_experts: bool = False,
         source_message_id: str | None = None,
     ) -> LinkedTaskMessage:
+        blocked = dispatch_block(instruction, workspace=bool(execution and execution.has_workspace))
+        if blocked:
+            raise ControlError(blocked)
         grants = None
 
         def bind(db: DatabasePool, goal: Goal) -> None:
             if grants is not None and grants != goal.plan.active_workspace_grants:
                 raise ControlError("workspace_revoked")
             chief_id = private_chief_thread(db, user_id, source_id).agent_id
+            logging.getLogger(__name__).info(
+                "chief request=%s candidate_task=%s experts=%s reasons=%s",
+                source_message_id,
+                goal.group_id,
+                [ref.agent_id for ref in goal.plan.experts],
+                goal.plan.reasons,
+            )
             minimum = 1 if goal.plan.strategy == "single" else 2
             if (require_experts or goal.plan.active_workspace_grants) and len(
                 goal.plan.experts
@@ -243,6 +259,27 @@ class MessageLinks:
         return await asyncio.to_thread(
             self._read_link, user_id, snap.target_id, "chat_thread", source_id
         )
+
+    async def guide_turn(
+        self, owner: int, source_id: str, text: str, message_id: str
+    ) -> LinkedTaskMessage:
+        items = await asyncio.to_thread(self.personal_progress, owner, source_id)
+        gid = check_target(text, [item.group_id for item in items])
+        item = next(i for i in items if i.group_id == gid)
+        if not item.can_guide or item.workspace_mounts or item.workspace_name:
+            raise ControlError("clarification_required")
+        cmd = Command(
+            command_id="guide-" + hashlib.sha256(f"{source_id}\0{message_id}".encode()).hexdigest(),
+            kind="append",
+            text=text,
+            target_type="team_task",
+            target_id=gid,
+            run_id=item.run_id,
+            generation=item.generation,
+            requirements_version=item.requirements_version,
+        )
+        await self.runs.org.submit(self.runs.org.principal(owner), cmd)
+        return await asyncio.to_thread(self._read_link, owner, gid, "chat_thread", source_id)
 
     def personal_progress(self, owner: int, source_id: str) -> list[LinkedTaskMessage]:
         chief = private_chief_thread(self.db, owner, source_id).agent_id
@@ -404,7 +441,29 @@ class MessageLinks:
                             conflicts=mr.conflicts if mr else [],
                         )
                     )
+        delivery = ""
+        reason = ""
+        selected = []
+        if goal.plan.personal_chat and not goal.revoked:
+            if self.runs.org.sessions and snap.status in {"completed", "failed"}:
+                delivery = self.runs.org.sessions.delivery_status(self.db, link["source_id"], snap)
+            if goal.plan.strategy == "single":
+                selected = [ref.name for ref in goal.plan.experts]
+                reason = next(
+                    (
+                        r
+                        for r in goal.plan.reasons
+                        if r in {"capability_match", "explicit_expert", "roster_default"}
+                    ),
+                    "",
+                )
+            elif goal.plan.experts:
+                reason = "personal_decomposition"
         return LinkedTaskMessage(
+            selected_experts=selected,
+            selection_reason=reason,
+            delivery_status=delivery,
+            delivery_error=delivery if delivery in {"append_failed", "push_failed"} else "",
             workspace_conflicts=conflicts,
             workspace_mounts=mount_summaries,
             workspace_name=", ".join(g.name for g in grants) if grants else "",

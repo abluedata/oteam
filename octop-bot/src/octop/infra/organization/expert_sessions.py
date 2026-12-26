@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import logging
 from collections.abc import Callable
 from typing import TYPE_CHECKING, Any
 
@@ -10,6 +11,7 @@ from octop_gateway.models import ChannelSubject, InboundMessage, TextContent
 
 from octop.i18n import tr
 from octop.infra.db.pool import DatabasePool
+from octop.infra.db.repos.thread_messages import ThreadMessageRepo
 from octop.infra.db.repos.threads import clip_thread_title
 from octop.infra.db.repos.users import UserRepo
 from octop.infra.gateway.threads import ThreadRegistry
@@ -39,8 +41,40 @@ class ExpertSessions:
     def __init__(self, gateway: Gateway, registry: AgentManager):
         self.gateway = gateway
         self.registry = registry
+        self._delivery: dict[str, str] = {}
+
+    @staticmethod
+    def receipt_key(snap: Snapshot) -> str:
+        return f"handoff:{snap.run_id}:{snap.generation}:{snap.requirements_version}"
+
+    def delivery_status(self, db: DatabasePool, tid: str, snap: Snapshot) -> str:
+        key = self.receipt_key(snap)
+        known = self._delivery.get(key)
+        if known:
+            return known
+        # Projection may be unavailable after restart. Never infer success from execution alone.
+        return (
+            "delivered" if ThreadMessageRepo(db).anchored_message(tid, None, key) else "unconfirmed"
+        )
 
     async def report(
+        self, db: DatabasePool, goal: Goal, snap: Snapshot, result: str | None
+    ) -> None:
+        key = self.receipt_key(snap)
+        if len(self._delivery) >= 2048:
+            self._delivery.pop(next(iter(self._delivery)))
+        self._delivery[key] = "pending"
+        try:
+            await self._send_report(db, goal, snap, result)
+        except Exception:
+            self._delivery[key] = (
+                "push_failed" if self._delivery.get(key) == "appended" else "append_failed"
+            )
+            logging.getLogger(__name__).warning("handoff %s %s", key, self._delivery[key])
+        else:
+            self._delivery[key] = "delivered"
+
+    async def _send_report(
         self, db: DatabasePool, goal: Goal, snap: Snapshot, result: str | None
     ) -> None:
         owner = goal.owner_id
@@ -66,8 +100,9 @@ class ExpertSessions:
             ):
                 raise ControlError("forbidden")
 
-        key = f"handoff:{snap.run_id}:{snap.generation}:{snap.requirements_version}"
+        key = self.receipt_key(snap)
         await self.registry.append_background_message(chief, tid, key, text, authorize)
+        self._delivery[key] = "appended"
         thread = await asyncio.to_thread(private_chief_thread, db, owner, tid)
         await self.gateway.notify_dashboard_push(thread, chief, text, message_id=key)
 

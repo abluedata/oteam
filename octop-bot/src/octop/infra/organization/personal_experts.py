@@ -49,11 +49,12 @@ class ExpertRef(BaseModel):
     agent_id: str
     name: str
     runner: External | None = Field(default=None, exclude_if=lambda v: v is None)
+    description: str = Field(default="", exclude=True)
 
 
 _ASSIGNEE = re.compile(
-    r"(?:安排|指派|指定|派给|交给|委托|分配给|只用|仅用|仅限|找|让|请|由|派|^|[@＠])"
-    r"\s*(?:给我|帮我)?\s*(?P<one>[一1](?:位|名|个))?\s*[@＠]?\s*[「“【]?"
+    r"(?P<verb>安排|指派|指定|派给|交给|委托|分配给|只用|仅用|仅限|找|让|请|由|派|^|[@＠])"
+    r"\s*(?:给我|帮我)?\s*(?P<one>[一1](?:位|名|个))?\s*[@＠]?\s*"
     r"|(?:\bassign(?:\s+to)?|\bdelegate\s+to)\s+(?:(?:one|a)\s+)?@?",
     re.I,
 )
@@ -73,14 +74,31 @@ def requested_experts(text: str, roster: list[ExpertRef]) -> list[ExpertRef]:
             # Allow both "安排一位专家" and "指定一位专家：工程专家".
             tail = re.sub(r"^专家\s*[：:]\s*[@＠「“【]?", "", tail)
         while tail:
-            matches = [ref for ref in roster if ref.name and tail.startswith(ref.name)]
+            quoted = (
+                re.match(r'[「“【"‘]([^」”】"’]+)[」”】"’]', tail)
+                if tail.startswith(("「", "“", "【", '"', "‘"))
+                else None
+            )
+            if quoted:
+                tail = tail[1:]
+            matches = [
+                ref
+                for ref in roster
+                if ref.name and (ref.name == quoted[1] if quoted else tail.startswith(ref.name))
+            ]
+            if not matches and (quoted or re.search(r"[@＠]\s*$", match[0])):
+                raise ControlError("expert_unavailable")
             if not matches:
-                if re.match(r"[^，,。；;、\s]{1,20}专家", tail) and (
+                if (
+                    re.match(r"[^，,。；;、\s]{1,20}(?:专家|助手)", tail)
+                    and not re.match(r"(?:对应已配置的|合适的|可用的|已配置的)助手", tail)
+                ) and (
                     match["one"]
-                    or re.search(r"[@＠]|指定", match[0])
+                    or re.search(r"[@＠「“【]|指定", match[0])
                     or selected
                     or (
-                        match[0] in {"安排", "指派", "交给", "让", "由"}
+                        match["verb"]
+                        in {"安排", "指派", "交给", "让", "由", "派给", "委托", "分配给"}
                         and not re.match(r"[几多二两三四五2-5][位名个]", tail)
                     )
                 ):
@@ -92,7 +110,7 @@ def requested_experts(text: str, roster: list[ExpertRef]) -> list[ExpertRef]:
                 raise ControlError("expert_unavailable")
             ref = choices[0]
             selected[ref.agent_id] = ref
-            tail = tail[longest:].lstrip("」”】")
+            tail = tail[longest:].lstrip('」”】"’')
             separator = _NEXT_ASSIGNEE.match(tail)
             if not separator:
                 break
@@ -100,8 +118,7 @@ def requested_experts(text: str, roster: list[ExpertRef]) -> list[ExpertRef]:
     if one_requested and not selected:
         if not roster:
             raise ControlError("expert_unavailable")
-        # No name was specified. Keep the owner's roster order and prefer native experts.
-        return [next((ref for ref in roster if not ref.runner), roster[0])]
+        return [select_expert(text, roster)[0]]
     return list(selected.values())
 
 
@@ -151,7 +168,14 @@ def personal_experts(
             continue
         else:
             runner = default_runner
-        result.append(ExpertRef(agent_id=row.agent_id, name=row.name, runner=runner))
+        result.append(
+            ExpertRef(
+                agent_id=row.agent_id,
+                name=row.name,
+                runner=runner,
+                description=row.description or "",
+            )
+        )
     return result
 
 
@@ -205,3 +229,28 @@ def planner_roster(
         {"expert": i, "name": row.name, "description": (row.description or "")[:240]}
         for i, row in enumerate(_assigned_rows(db, owner, refs), 1)
     ]
+
+
+def select_expert(text: str, roster: list[ExpertRef]) -> tuple[ExpertRef, str]:
+    """Score declared responsibilities before role names, preserve order on ties."""
+    topics = (
+        (
+            r"比较|对比|比对|冲突|差异|compare|diff",
+            r"版本|对比|比较|比对|差异|冲突|需求分析|compare|diff",
+        ),
+        (r"需求|产品|进度页", r"需求|产品"),
+        (r"复核|核查|测试|审阅|review", r"质量|测试|复核|核查|审阅|review"),
+        (r"实现|代码|开发|编程", r"研发|开发|代码|编程"),
+    )
+    active = [pattern for trigger, pattern in topics if re.search(trigger, text, re.I)]
+
+    def score(ref: ExpertRef) -> tuple[int, bool]:
+        points = sum(
+            2 * bool(re.search(pattern, ref.description, re.I))
+            + bool(re.search(pattern, ref.name, re.I))
+            for pattern in active
+        )
+        return points, not ref.runner
+
+    best = max(roster, key=score)
+    return best, "capability_match" if score(best)[0] else "roster_default"
