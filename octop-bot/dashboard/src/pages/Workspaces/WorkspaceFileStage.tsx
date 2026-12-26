@@ -78,7 +78,7 @@ export default function WorkspaceFileStage({
   compact = false,
   canWrite = false,
   fetchUrlOverride,
-  highlightRange,
+  highlightRange: linkRange,
   diffPath,
   gitDiffError,
   onRetryDiff,
@@ -104,6 +104,11 @@ export default function WorkspaceFileStage({
   onSelectFile,
 }: WorkspaceFileStageProps) {
   const timeZone = useServerTimezone();
+  const line = activeEntry?.content_match?.line;
+  const highlightRange = useMemo(
+    () => (line ? { startLine: line, endLine: line } : linkRange),
+    [line, linkRange],
+  );
   const [mode, setMode] = useState<"document" | "source" | "split" | null>(
     null,
   );

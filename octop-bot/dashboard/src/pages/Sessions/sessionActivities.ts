@@ -37,6 +37,7 @@ export function groupSessionMessages(
     if (
       message.role === "assistant" &&
       previous?.role === "assistant" &&
+      (message.provider || "") === (previous.provider || "") &&
       message.activities?.length &&
       previous.activities?.length
     ) {

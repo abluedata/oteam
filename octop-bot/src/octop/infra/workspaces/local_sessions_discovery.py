@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import os
 import shutil
 import sys
 import time
@@ -15,6 +16,7 @@ from langchain_core.messages import messages_from_dict
 
 from octop.infra.agents.manager import AgentManager
 from octop.infra.agents.providers.model_flags import is_chat_eligible_model
+from octop.infra.agents.settings.acp import host_cli_path
 from octop.infra.agents.settings.execution_engine_catalog import (
     external_agent_label,
     load_external_agent_catalog,
@@ -25,16 +27,24 @@ from octop.infra.gateway.ws.ws_hub import WebSocketHub
 from octop.infra.users.groups import RESOURCE_MODEL, GroupAccess
 from octop.infra.users.identity import User
 from octop.infra.workspaces.local_sessions_acp import (
-    antigravity_history,
     has_cached_antigravity_session,
     list_antigravity_sessions,
+)
+from octop.infra.workspaces.local_sessions_chain import (
+    SessionChain,
+    as_external_provider,
+    assemble_chain_messages,
+    collect_chain_member_messages,
+    find_chain,
+    load_chain_for_key,
+    load_chains,
+    load_provider_messages,
+    merge_chain_summary,
 )
 from octop.infra.workspaces.local_sessions_history import (
     ExternalSession,
     file_sessions,
     native_codex_running,
-    read_claude_messages,
-    read_codex_messages,
 )
 from octop.infra.workspaces.local_sessions_types import (
     BINARIES,
@@ -62,6 +72,8 @@ from octop.infra.workspaces.local_sessions_workspaces import (
 @lru_cache(maxsize=32)
 def _which_cached(binary_name: str, period: int) -> bool:
     _ = period
+    if binary_name == "pi":
+        return bool(shutil.which(binary_name, path=host_cli_path(os.environ.get("PATH", ""))))
     return bool(shutil.which(binary_name))
 
 
@@ -133,7 +145,7 @@ def engine_catalog(
                 models=catalog["available_models"],
                 default_model=catalog["default_model"],
                 efforts=[o["id"] for o in catalog["thought_level_options"]]
-                or ["low", "medium", "high"],
+                or ([] if provider == "pi" else ["low", "medium", "high"]),
             )
         )
     return result
@@ -188,21 +200,36 @@ class SessionIndex:
     engines: list[LocalSessionEngineInfo]
     sessions: dict[str, LocalSessionSummary] = field(default_factory=dict)
     files: dict[str, Path] = field(default_factory=dict)
+    chains: dict[str, SessionChain] = field(default_factory=dict)
+    raw_sessions: dict[str, LocalSessionSummary] = field(default_factory=dict)
 
     def add(self, space: Workspace, summary: LocalSessionSummary) -> None:
         self.groups.setdefault(space.group.workspace_id, space.group)
         self.sessions[summary.session_key] = summary
 
+    def resolve_key(self, session_key: str) -> str:
+        if session_key in self.sessions:
+            return session_key
+        chain = find_chain(self.chains, session_key)
+        return chain.root_key if chain is not None else session_key
+
     def get(self, session_key: str) -> LocalSessionSummary:
-        if session_key not in self.sessions:
+        resolved = self.resolve_key(session_key)
+        if resolved not in self.sessions:
             raise OctopError.localized(ErrorCode.NOT_FOUND)
-        return self.sessions[session_key]
+        return self.sessions[resolved]
+
+    def _matches_providers(self, session: LocalSessionSummary, providers: set[str]) -> bool:
+        if not providers or session.provider in providers:
+            return True
+        chain = self.chains.get(session.session_key)
+        return bool(chain and (chain.providers() & providers))
 
     def overview(
         self, state: LocalSessionInitState | None = None, *, running_only: bool = False
     ) -> LocalSessionsOverview:
         allowed = set(state.selected_workspace_ids).union(state.visible_only_ids) if state else None
-        providers = set(state.selected_providers) if state else set()
+        providers: set[str] = set(state.selected_providers) if state else set()
         groups = {
             key: group.model_copy(update={"sessions": [], "session_count": 0, "running_count": 0})
             for key, group in self.groups.items()
@@ -212,7 +239,7 @@ class SessionIndex:
             (
                 s
                 for s in self.sessions.values()
-                if s.workspace_id in groups and (not providers or s.provider in providers)
+                if s.workspace_id in groups and self._matches_providers(s, providers)
             ),
             key=lambda s: (s.updated_at or 0, s.session_key),
             reverse=True,
@@ -334,60 +361,102 @@ def _collect(
             return None
         return cwd, matched or local_workspace(cwd)
 
-    files = [] if key and key.startswith("antigravity:") else file_sessions()
+    chains = load_chains(services) if user.is_admin else {}
+    matched_chain = find_chain(chains, key) if key else None
+    canonical_key = matched_chain.root_key if matched_chain else key
+    allowed_keys = matched_chain.member_keys() if matched_chain else ({key} if key else None)
+    member_to_root = {mkey: c.root_key for c in chains.values() for mkey in c.member_keys()}
+
+    files = (
+        []
+        if allowed_keys is not None and all(k.startswith("antigravity:") for k in allowed_keys)
+        else file_sessions()
+    )
     finished = {
-        s.session_key: s.updated_at for s in live if s.provider == "codex" and not s.is_turn_active
+        f"codex:{s.native_id}": s.updated_at
+        for s in live
+        if s.provider == "codex" and not s.is_turn_active
     }
+    discovered: dict[str, tuple[Workspace, LocalSessionSummary]] = {}
     for item in [*files, *acp]:
         sid = f"{item.provider}:{item.native_id}"
-        if key and key != sid:
+        if allowed_keys is not None and sid not in allowed_keys:
             continue
         resolved = discover_workspace(item.cwd, False)
         if resolved is None:
             continue
         cwd, space = resolved
         group = space.group
-        previous = index.sessions.get(sid)
-        if previous and (previous.updated_at or 0) > (item.updated_at or 0):
+        previous = discovered.get(sid)
+        if previous and (previous[1].updated_at or 0) > (item.updated_at or 0):
             continue
         active = native_codex_running(item, finished.get(sid))
-        index.add(
-            space,
-            LocalSessionSummary(
-                session_key=sid,
-                status="running" if active else "idle",
-                is_turn_active=active,
-                provider=item.provider,
-                provider_label=PROVIDER_LABELS[item.provider],
-                native_id=item.native_id,
-                workspace_id=group.workspace_id,
-                workspace_name=group.workspace_name,
-                workspace_path=group.workspace_path,
-                cwd=cwd.as_posix(),
-                title=item.title or item.native_id,
-                preview=item.preview,
-                model=item.model,
-                effort=item.effort,
-                updated_at=item.updated_at,
-                branch=item.branch or group.branch,
-            ),
+        summary = LocalSessionSummary(
+            session_key=sid,
+            status="running" if active else "idle",
+            is_turn_active=active,
+            provider=item.provider,
+            provider_label=PROVIDER_LABELS[item.provider],
+            native_id=item.native_id,
+            workspace_id=group.workspace_id,
+            workspace_name=group.workspace_name,
+            workspace_path=group.workspace_path,
+            cwd=cwd.as_posix(),
+            title=item.title or item.native_id,
+            preview=item.preview,
+            model=item.model,
+            effort=item.effort,
+            updated_at=item.updated_at,
+            branch=item.branch or group.branch,
         )
+        discovered[sid] = (space, summary)
+        index.raw_sessions[sid] = summary
         if item.file:
             index.files[sid] = item.file
-    for s in live:
-        if key and s.session_key != key:
+
+    for sid, (space, summary) in discovered.items():
+        if sid not in member_to_root:
+            index.add(space, summary)
+
+    for root_key, chain in chains.items():
+        if allowed_keys is not None and root_key not in allowed_keys:
             continue
-        resolved = discover_workspace(s.cwd, bool(key))
+        found = [discovered[mkey] for mkey in chain.member_keys() if mkey in discovered]
+        if not found:
+            continue
+        space, root_sum = discovered.get(root_key, found[0])
+        active_native = chain.members.get(chain.active_provider, "")
+        active_key = f"{chain.active_provider}:{active_native}" if active_native else root_key
+        active_sum = discovered[active_key][1] if active_key in discovered else None
+        index.add(space, merge_chain_summary(chain, root_sum, [s for _, s in found], active_sum))
+        index.chains[root_key] = chain
+
+    for s in live:
+        live_key = member_to_root.get(s.session_key, s.session_key)
+        if canonical_key and live_key != canonical_key:
+            continue
+        resolved = discover_workspace(s.cwd, bool(canonical_key))
         if resolved is None:
             continue
         _, space = resolved
-        source = index.sessions.get(s.session_key)
+        source = index.sessions.get(live_key)
         if source and not s.is_turn_active:
             if s.pending_session_key:
                 source.pending_session_key = s.pending_session_key
+            if s.preview and not source.preview:
+                source.preview = s.preview
+            if s.updated_at and s.updated_at > (source.updated_at or 0):
+                source.updated_at = s.updated_at
             continue
+        same_engine = source if source and source.provider == s.provider else None
         refreshed = (source or s).model_copy(
             update={
+                "session_key": live_key,
+                "provider": s.provider,
+                "provider_label": s.provider_label,
+                "native_id": s.native_id,
+                "model": s.model or (same_engine.model if same_engine else ""),
+                "effort": s.effort or (same_engine.effort if same_engine else ""),
                 "workspace_id": space.group.workspace_id,
                 "workspace_name": space.group.workspace_name,
                 "workspace_path": space.group.workspace_path,
@@ -409,8 +478,12 @@ _GENERIC_MODEL_PLACEHOLDERS = frozenset({"openai", "anthropic", "google", "oteam
 
 def _seed_observed_engine_models(index: SessionIndex) -> None:
     observed: dict[str, list[str]] = {}
+    # A switch hides the previous engine's summary in the unified list.
+    # Its observed model still belongs in an otherwise empty engine catalog.
     ordered = sorted(
-        index.sessions.values(), key=lambda s: (s.updated_at or 0, s.session_key), reverse=True
+        [*index.sessions.values(), *index.raw_sessions.values()],
+        key=lambda s: (s.updated_at or 0, s.session_key),
+        reverse=True,
     )
     for item in ordered:
         model = item.model.strip()
@@ -441,16 +514,15 @@ async def _run_discover(
     live: list[LocalSessionSummary],
     key: str | None,
 ) -> SessionIndex:
-    need_ag_wait = bool(
-        key
-        and key.startswith("antigravity:")
-        and not has_cached_antigravity_session(key.partition(":")[2])
-    )
-    acp = (
-        await list_antigravity_sessions(wait=need_ag_wait)
-        if user.is_admin and (key is None or key.startswith("antigravity:"))
-        else []
-    )
+    need_ag = user.is_admin and key is None
+    need_ag_wait = False
+    if user.is_admin and key and not key.startswith("oteam:"):
+        chain = await asyncio.to_thread(load_chain_for_key, services, key)
+        member_keys = chain.member_keys() if chain is not None else {key}
+        ag_ids = [m.partition(":")[2] for m in member_keys if m.startswith("antigravity:")]
+        need_ag = bool(ag_ids)
+        need_ag_wait = any(not has_cached_antigravity_session(aid) for aid in ag_ids)
+    acp = await list_antigravity_sessions(wait=need_ag_wait) if need_ag else []
     return await asyncio.to_thread(_collect, services, manager, hub, user, acp, live, key)
 
 
@@ -482,19 +554,40 @@ async def discover_sessions(
 async def session_detail(
     services: SharedServices, index: SessionIndex, key: str
 ) -> LocalSessionDetail:
-    session = index.get(key)
+    resolved_key = index.resolve_key(key)
+    session = index.get(resolved_key)
     more = False
+    ag_candidates: list[LocalSessionMessage] = []
     if session.provider == "oteam":
-        messages, more = await asyncio.to_thread(oteam_history, services, session.native_id, 100)
-    elif key in index.files:
-        reader = read_codex_messages if session.provider == "codex" else read_claude_messages
-        try:
-            messages = await asyncio.to_thread(reader, index.files[key])
-        except OSError as exc:
-            raise OctopError.localized(ErrorCode.NOT_FOUND) from exc
-    elif session.provider == "antigravity" and not session.native_id.startswith("pending-"):
-        messages = await antigravity_history(session.cwd, session.native_id, session.updated_at)
-        last_ai = next((m for m in reversed(messages) if m.role == "assistant"), None)
+        raw_msgs, more = await asyncio.to_thread(oteam_history, services, session.native_id, 100)
+        messages = [m.model_copy(update={"provider": "oteam"}) for m in raw_msgs]
+    elif resolved_key in index.chains:
+        chain = index.chains[resolved_key]
+        member_msgs = await collect_chain_member_messages(
+            index.files, index.raw_sessions, chain, session.cwd, session.updated_at
+        )
+        messages = assemble_chain_messages(chain, member_msgs)
+        if session.provider == "antigravity":
+            ag_candidates = member_msgs.get("antigravity", [])
+    else:
+        # Before the first switch is persisted, the live snapshot already
+        # advertises the target. The root history still belongs to the original.
+        origin = index.raw_sessions.get(resolved_key, session)
+        ext = as_external_provider(origin.provider)
+        raw_msgs = await load_provider_messages(
+            index.files,
+            index.raw_sessions,
+            ext,
+            origin.native_id,
+            origin.cwd,
+            origin.updated_at,
+            strict=True,
+        )
+        messages = [m.model_copy(update={"provider": ext}) for m in raw_msgs]
+        if ext == session.provider == "antigravity":
+            ag_candidates = messages
+    if ag_candidates:
+        last_ai = next((m for m in reversed(ag_candidates) if m.role == "assistant"), None)
         if last_ai and (
             (last_ai.model and not session.model) or (last_ai.effort and not session.effort)
         ):
@@ -504,6 +597,4 @@ async def session_detail(
                     "effort": session.effort or last_ai.effort,
                 }
             )
-    else:
-        messages = []
     return LocalSessionDetail(session=session, messages=messages, has_more=more)

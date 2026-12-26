@@ -1,4 +1,4 @@
-"""Run one Codex or Claude Code turn and translate CLI JSONL output."""
+"""Run one local CLI turn and translate its streamed events."""
 
 from __future__ import annotations
 
@@ -11,10 +11,12 @@ from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
+from octop.infra.agents.acp.pi_rpc import PiError, pi_executable
 from octop.infra.errors import ErrorCode, OctopError
 from octop.infra.utils.log_redact import redact_query_secrets
 from octop.infra.workspaces.local_sessions_activity import tool_activity
 from octop.infra.workspaces.local_sessions_images import LocalSessionImage, cli_image_files
+from octop.infra.workspaces.local_sessions_pi import prompt_pi
 from octop.infra.workspaces.local_sessions_types import (
     BINARIES,
     PROVIDER_LABELS,
@@ -50,6 +52,11 @@ async def _stderr_tail(stream: asyncio.StreamReader) -> str:
 
 
 def executable(provider: LocalSessionProvider) -> list[str]:
+    if provider == "pi":
+        try:
+            return pi_executable()
+        except FileNotFoundError as exc:
+            raise OctopError.localized(ErrorCode.EXTERNAL_AGENT_UNAVAILABLE) from exc
     name = BINARIES[provider]
     found = shutil.which(name)
     if found:
@@ -196,7 +203,26 @@ async def prompt_cli(
     *,
     workspace_authorized: bool = False,
     images: list[LocalSessionImage] | None = None,
+    session_file: Path | None = None,
 ) -> None:
+    if provider == "pi":
+        try:
+            await prompt_pi(
+                await asyncio.to_thread(executable, provider),
+                cwd,
+                native_id,
+                prompt,
+                model,
+                effort,
+                identify,
+                emit,
+                workspace_authorized=workspace_authorized,
+                images=images or [],
+                session_file=session_file,
+            )
+        except (PiError, OSError, ValueError) as exc:
+            raise _execution_error(provider, str(exc)) from exc
+        return
     async with cli_image_files((images or []) if provider == "codex" else []) as image_paths:
         command = await asyncio.to_thread(executable, provider)
         if provider == "codex":

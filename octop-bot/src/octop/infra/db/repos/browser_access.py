@@ -30,13 +30,16 @@ class BrowserAccessRepo:
         with self.db.connect() as conn:
             rows = conn.execute(
                 "SELECT p.page_id,p.name,p.url,p.resource,COALESCE(g.access,'deny') AS access,"
+                "COALESCE(g.continuous,0) AS continuous,"
                 "COALESCE(g.version,0) AS version FROM browser_pages p LEFT JOIN browser_grants g "
                 "ON p.page_id=g.page_id AND g.user_id=? AND g.agent_id=? "
                 + ("WHERE p.page_id=? " if pid is not None else "")
                 + "ORDER BY p.id",
                 (uid, aid, pid) if pid is not None else (uid, aid),
             ).fetchall()
-            return [dict(r) for r in rows]
+            return [
+                dict(r, continuous=r["access"] == "control" and r["continuous"] == 1) for r in rows
+            ]
 
     def add_page(self, name: str, url: str, resource: str) -> str | None:
         pid = new_ulid()
@@ -48,14 +51,16 @@ class BrowserAccessRepo:
             ).fetchone()
             return pid if created else None
 
-    def grant(self, uid: int, aid: str, pid: str, access: str, actor: int) -> int | None:
+    def grant(
+        self, uid: int, aid: str, pid: str, access: str, actor: int, *, continuous: bool = False
+    ) -> int | None:
         with self.db.transaction() as conn:
             row = conn.execute(
-                "INSERT INTO browser_grants(user_id,agent_id,page_id,access) "
-                "SELECT ?,?,?,? FROM browser_pages WHERE page_id=? "
+                "INSERT INTO browser_grants(user_id,agent_id,page_id,access,continuous) "
+                "SELECT ?,?,?,?,? FROM browser_pages WHERE page_id=? "
                 "ON CONFLICT(user_id,agent_id,page_id) DO UPDATE SET access=excluded.access,"
-                "version=browser_grants.version+1 RETURNING version",
-                (uid, aid, pid, access, pid),
+                "continuous=excluded.continuous,version=browser_grants.version+1 RETURNING version",
+                (uid, aid, pid, access, int(access == "control" and continuous is True), pid),
             ).fetchone()
             if not row:
                 return None

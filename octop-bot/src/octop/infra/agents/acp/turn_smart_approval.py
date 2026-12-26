@@ -53,13 +53,16 @@ def apply_smart_approval(
     """Attach smart-approval overrides and return the updated prompt note."""
     from octop.infra.agents.acp import smart_approval
 
-    smart = runner in {"antigravity", "codex"} and is_smart_private_turn(
+    supported = runner in {"antigravity", "codex"} or (
+        runner == "pi" and getattr(manager.get_row(agent_id), "kind", None) == "expert"
+    )
+    smart = supported and is_smart_private_turn(
         manager, agent_id, request, tid=tid, user_id=user_id
     )
     extra_note = smart_approval.prepare(tid, smart)
     if extra_note:
         configurable["acp_permission_mode"] = "ask"
-        configurable["acp_session_mode"] = "default" if runner == "antigravity" else "read-only"
+        configurable["acp_session_mode"] = "read-only" if runner == "codex" else "default"
         return f"{note}\n{extra_note}" if note else extra_note
     return note
 

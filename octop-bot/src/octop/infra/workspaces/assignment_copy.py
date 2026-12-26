@@ -6,15 +6,21 @@ import hashlib
 import shutil
 import stat
 import tempfile
-from collections.abc import Iterator
-from contextlib import AbstractAsyncContextManager, contextmanager
+from collections.abc import AsyncIterator, Iterator
+from contextlib import (
+    AbstractAsyncContextManager,
+    AsyncExitStack,
+    asynccontextmanager,
+    contextmanager,
+)
 from contextvars import ContextVar
 from dataclasses import dataclass, field
 from difflib import SequenceMatcher
 from pathlib import Path
+from typing import Literal
 
 from octop_harness.backends.workspace import BackendWorkspace
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
 from octop.i18n import tr
 from octop.infra.backend.resolve_backend import resolve_octop_backend
@@ -34,9 +40,21 @@ FILE_TOOLS = frozenset({"ls", "read_file", "glob", "grep", "write_file", "edit_f
 ASSIGNMENT_KEY = "octop_assignment_workspace"
 
 
+class MountReceipt(BaseModel):
+    workspace_id: str
+    name: str
+    alias: str
+    mode: Literal["read", "write"]
+    merged_count: int = 0
+    applied: list[str] = Field(default_factory=list)
+    conflicts: list[str] = Field(default_factory=list)
+    report: str = ""
+
+
 class MergeReceipt(BaseModel):
     report: str
     conflicts: list[str]
+    mounts: list[MountReceipt] = Field(default_factory=list, exclude_if=lambda v: not v)
 
 
 def combine_text(base: str, current: str, proposed: str) -> str | None:
@@ -117,6 +135,9 @@ class AssignmentCopy:
         home = PathLayout.from_env().root.resolve()
         return cls(db, owner, grant, home / "assignments" / str(owner) / key)
 
+    def owns_workspace(self, workspace_id: str) -> bool:
+        return self.grant.workspace_id == workspace_id
+
     @property
     def work(self) -> Path:
         return self.directory / "work"
@@ -164,7 +185,11 @@ class AssignmentCopy:
         if name not in FILE_TOOLS:
             raise ControlError("workspace_forbidden")
         if name not in {"write_file", "edit_file", "delete"}:
+            if rel and rel not in {".", "./"}:
+                _path(self.work, rel)
             return
+        if self.grant.mode == "read":
+            raise ControlError("workspace_readonly")
         # Record only the files touched by tools, before their first local mutation.
         path = _path(self.work, rel)
         base = _path(self.directory / "base", rel)
@@ -210,8 +235,20 @@ class AssignmentCopy:
             root, path=rel, content=merged, expected_content=existing
         )
 
-    def merge(self) -> str:
+    def merge_detail(self) -> MountReceipt:
         root = self.root()
+        if self.grant.mode == "read":
+            receipt = MountReceipt(
+                workspace_id=self.grant.workspace_id,
+                name=self.grant.name,
+                alias=self.grant.alias,
+                mode="read",
+            )
+            (self.directory / "receipt.json").write_text(
+                MergeReceipt(report="", conflicts=[], mounts=[receipt]).model_dump_json(),
+                encoding="utf-8",
+            )
+            return receipt
         applied: list[str] = []
         conflicts: list[str] = []
         for kind in ("base", "added"):
@@ -245,7 +282,119 @@ class AssignmentCopy:
                 copy=self.work.relative_to(PathLayout.from_env().root.resolve()).as_posix(),
             )
             report = f"{report}\n\n{conflict}"
-        receipt = MergeReceipt(report=report, conflicts=conflicts)
+        saved = MergeReceipt(report=report, conflicts=conflicts)
+        (self.directory / "receipt.json").write_text(saved.model_dump_json(), encoding="utf-8")
+        return MountReceipt(
+            workspace_id=self.grant.workspace_id,
+            name=self.grant.name,
+            alias=self.grant.alias,
+            mode="write",
+            merged_count=len(applied),
+            applied=applied,
+            conflicts=conflicts,
+            report=report,
+        )
+
+    def merge(self) -> str:
+        return self.merge_detail().report
+
+    def receipt(self) -> MergeReceipt:
+        return MergeReceipt.model_validate_json((self.directory / "receipt.json").read_bytes())
+
+    def release_merged_copy(self) -> None:
+        """Only the generated working tree can be released. Keep conflict copies and baselines."""
+        home = PathLayout.from_env().root.resolve()
+        if (
+            self.work.exists()
+            and self.work.resolve() == self.work
+            and self.work.is_relative_to(home / "assignments" / str(self.owner))
+            and not self.receipt().conflicts
+        ):
+            shutil.rmtree(self.work)
+
+
+@dataclass(frozen=True)
+class AssignmentMounts:
+    """Isolated multi-workspace mount set with deterministic lock ordering."""
+
+    db: DatabasePool
+    owner: int
+    grants: tuple[WorkspaceGrant, ...]
+    directory: Path
+    copies: tuple[AssignmentCopy, ...]
+
+    @classmethod
+    def for_run(
+        cls, db: DatabasePool, owner: int, grants: list[WorkspaceGrant], snap: Snapshot
+    ) -> AssignmentMounts:
+        version = f"{snap.run_id}:{snap.generation}:{snap.requirements_version}"
+        key = hashlib.sha256(version.encode()).hexdigest()
+        home = PathLayout.from_env().root.resolve()
+        base = home / "assignments" / str(owner) / key
+        copies = tuple(
+            AssignmentCopy(db, owner, grant, base / "mounts" / grant.alias) for grant in grants
+        )
+        return cls(db, owner, tuple(grants), base, copies)
+
+    @property
+    def aliases(self) -> tuple[str, ...]:
+        return tuple(c.grant.alias for c in self.copies)
+
+    def owns_workspace(self, workspace_id: str) -> bool:
+        return any(g.workspace_id == workspace_id for g in self.grants)
+
+    def root(self) -> list[Path]:
+        return [copy.root() for copy in self.copies]
+
+    @asynccontextmanager
+    async def scope(self) -> AsyncIterator[None]:
+        # Lock unique workspace identities in sorted order to avoid cross-run deadlocks.
+        seen: dict[str, AssignmentCopy] = {}
+        for copy in self.copies:
+            seen.setdefault(copy.grant.identity, copy)
+        async with AsyncExitStack() as stack:
+            for identity in sorted(seen):
+                await stack.enter_async_context(seen[identity].scope())
+            yield
+
+    def prepare(self) -> None:
+        self.root()
+        for copy in self.copies:
+            copy.prepare()
+
+    def resolve(self, rel: str) -> tuple[AssignmentCopy, str]:
+        cleaned = rel.strip()
+        if not cleaned or cleaned in {".", "./"}:
+            raise ControlError("workspace_forbidden")
+        path = Path(cleaned)
+        if path.anchor or ":" in cleaned or not path.parts:
+            raise ControlError("workspace_forbidden")
+        alias = path.parts[0]
+        if alias.startswith(".") or alias in SKIP_SEARCH_DIRS:
+            raise ControlError("workspace_forbidden")
+        copy = next((c for c in self.copies if c.grant.alias == alias), None)
+        if copy is None:
+            raise ControlError("workspace_forbidden")
+        rest = Path(*path.parts[1:]).as_posix() if len(path.parts) > 1 else ""
+        if rest:
+            _path(copy.work, rest)
+        return copy, rest
+
+    def merge(self) -> str:
+        self.root()
+        details: list[MountReceipt] = []
+        conflicts: list[str] = []
+        reports: list[str] = []
+        for copy in self.copies:
+            detail = copy.merge_detail()
+            details.append(detail)
+            if detail.report:
+                reports.append(detail.report)
+            for item in detail.conflicts:
+                conflicts.append(f"{detail.alias}/{item}")
+        report = "\n\n".join(reports)
+        self.directory.mkdir(parents=True, exist_ok=True)
+        receipt = MergeReceipt(report=report, conflicts=conflicts, mounts=details)
         (self.directory / "receipt.json").write_text(receipt.model_dump_json(), encoding="utf-8")
         return report
 
@@ -253,14 +402,19 @@ class AssignmentCopy:
         return MergeReceipt.model_validate_json((self.directory / "receipt.json").read_bytes())
 
     def release_merged_copy(self) -> None:
-        """Only the generated working tree can be released. Keep conflict copies and baselines."""
-        folder = PathLayout.from_env().root.resolve() / "assignments" / str(self.owner)
-        if (
-            self.work.resolve() == self.work
-            and self.directory.parent == folder
-            and not self.receipt().conflicts
-        ):
-            shutil.rmtree(self.work)
+        for copy in self.copies:
+            copy.release_merged_copy()
+
+
+AssignmentWorkspace = AssignmentCopy | AssignmentMounts
+
+
+def open_assignment(
+    db: DatabasePool, owner: int, grants: list[WorkspaceGrant], snap: Snapshot
+) -> AssignmentWorkspace:
+    if len(grants) == 1:
+        return AssignmentCopy.for_run(db, owner, grants[0], snap)
+    return AssignmentMounts.for_run(db, owner, grants, snap)
 
 
 @dataclass(frozen=True)
@@ -269,6 +423,8 @@ class AssignmentTarget:
     thread_id: str
     agent_id: str
     workspace: BackendWorkspace
+    mounts: AssignmentMounts | None = None
+    mount_workspaces: dict[str, BackendWorkspace] = field(default_factory=dict)
     write_failures: dict[str, str] = field(default_factory=dict)
 
 
@@ -281,14 +437,32 @@ def current_target() -> AssignmentTarget | None:
 
 @contextmanager
 def bind_assignment(
-    copy: AssignmentCopy | None, tid: str, agent_id: str
+    workspace: AssignmentWorkspace | None, tid: str, agent_id: str
 ) -> Iterator[AssignmentTarget | None]:
-    if copy is None:
+    if workspace is None:
         yield None
         return
-    spec = {"type": "filesystem", "virtual_mode": True, "root_dir": str(copy.work)}
-    backend = resolve_octop_backend(spec, workspace_dir=copy.work)
-    target = AssignmentTarget(copy, tid, agent_id, BackendWorkspace(backend, copy.work))
+    if isinstance(workspace, AssignmentMounts):
+        mount_ws: dict[str, BackendWorkspace] = {}
+        for copy in workspace.copies:
+            spec = {"type": "filesystem", "virtual_mode": True, "root_dir": str(copy.work)}
+            backend = resolve_octop_backend(spec, workspace_dir=copy.work)
+            mount_ws[copy.grant.alias] = BackendWorkspace(backend, copy.work)
+        first = workspace.copies[0]
+        target = AssignmentTarget(
+            first,
+            tid,
+            agent_id,
+            mount_ws[first.grant.alias],
+            mounts=workspace,
+            mount_workspaces=mount_ws,
+        )
+    else:
+        spec = {"type": "filesystem", "virtual_mode": True, "root_dir": str(workspace.work)}
+        backend = resolve_octop_backend(spec, workspace_dir=workspace.work)
+        target = AssignmentTarget(
+            workspace, tid, agent_id, BackendWorkspace(backend, workspace.work)
+        )
     token = _CURRENT.set(target)
     try:
         yield target

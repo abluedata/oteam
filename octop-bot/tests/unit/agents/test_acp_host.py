@@ -2,11 +2,56 @@
 
 from __future__ import annotations
 
+import os
 from pathlib import Path
 
 import pytest
 
 from octop.infra.agents.settings import acp_host
+
+
+@pytest.mark.parametrize(("error", "success"), [(0, True), (-32000, False), (-32603, False)])
+async def test_connect_opens_isolated_session_without_prompting_a_model(tmp_path, error, success):
+    """Drive the installed ACP SDK over stdio, using only a local Python test peer."""
+    import sys
+
+    from octop.infra.agents.settings.acp_catalog import ACP_RUNNERS
+
+    trace = tmp_path / "requests.txt"
+    script = """
+import json, os, pathlib, sys
+for line in sys.stdin:
+    msg = json.loads(line)
+    method, params = msg["method"], msg["params"]
+    reply = {"id": msg["id"], "jsonrpc": "2.0"}
+    with open(sys.argv[1], "a", encoding="utf-8") as trace:
+        print(method, file=trace)
+    if method == "initialize":
+        assert "clientCapabilities" in params and "_meta" not in params
+        reply["result"] = {"protocolVersion": params["protocolVersion"], "agentCapabilities": {}}
+    elif method == "session/new":
+        assert pathlib.Path(params["cwd"]).samefile(os.getcwd())
+        assert not list(pathlib.Path.cwd().iterdir())
+        if int(sys.argv[2]):
+            reply["error"] = {"code": int(sys.argv[2]), "message": "denied"}
+        else:
+            reply["result"] = {"sessionId": "ok"}
+    else:
+        raise AssertionError(method)
+    print(json.dumps(reply), flush=True)
+"""
+    ok, detail = await acp_host.acp_host_connect(
+        ACP_RUNNERS["gemini_cli"],
+        {
+            "command": sys.executable,
+            "args": ["-I", "-c", script, str(trace), str(error)],
+            "env": {},
+        },
+    )
+    assert ok is success, detail
+    if error:
+        assert str(error) in detail
+    assert trace.read_text(encoding="utf-8").splitlines() == ["initialize", "session/new"]
 
 
 @pytest.mark.parametrize(
@@ -157,8 +202,8 @@ async def test_install_then_probe(monkeypatch: pytest.MonkeyPatch) -> None:
 
     def which(name: str, env: dict[str, str]) -> str | None:
         _ = env
-        if present["ok"] and name == "agent":
-            return r"C:\agent.cmd"
+        if present["ok"] and name == "cursor-agent":
+            return r"C:\cursor-agent.cmd"
         return None
 
     def install(script: str, plat: str) -> tuple[bool, str]:
@@ -168,7 +213,7 @@ async def test_install_then_probe(monkeypatch: pytest.MonkeyPatch) -> None:
         return True, ""
 
     async def ok(command: str, args: list[str], env: dict[str, str]) -> tuple[bool, str]:
-        assert command == "agent"
+        assert command == "cursor-agent"
         assert args == ["acp"]
         assert env
         return True, ""
@@ -242,3 +287,76 @@ async def test_qwen_code_launches_with_acp_flag(monkeypatch: pytest.MonkeyPatch)
     result = await acp_host.acp_host_status(runner="qwen_code", locale="en")
     assert result["status"] == "ready"
     assert "npm install -g @qwen-code/qwen-code" in result["scripts"]["darwin"]
+
+
+async def test_antigravity_handshake_uses_same_isolated_cwd(tmp_path, monkeypatch):
+    from contextlib import asynccontextmanager
+    from types import SimpleNamespace
+    from unittest.mock import AsyncMock
+
+    import acp
+
+    monkeypatch.setenv("OCTOP_HOME", str(tmp_path))
+    conn = AsyncMock()
+    conn.initialize.return_value.protocol_version = acp.PROTOCOL_VERSION
+    expected = tmp_path / "acp" / "antigravity-cwd"
+
+    @asynccontextmanager
+    async def spawn(_client, _command, *args, cwd, env):
+        assert Path(cwd) == expected
+        assert "--include-default-customizations=false" in args
+        yield conn, SimpleNamespace(pid=None)
+
+    monkeypatch.setattr(acp, "spawn_agent_process", spawn)
+    ok, detail = await acp_host._handshake("agy", ["acp"], {}, session_dir=str(tmp_path / "outer"))
+    assert ok, detail
+    conn.new_session.assert_awaited_once_with(cwd=str(expected))
+
+
+@pytest.mark.parametrize("custom", [False, True])
+async def test_cursor_discovery_and_connection_use_same_command(tmp_path, monkeypatch, custom):
+    from unittest.mock import AsyncMock
+
+    from octop.infra.agents.settings.acp import runtime_acp_config
+    from octop.infra.agents.settings.acp_catalog import ACP_RUNNERS
+
+    spec = ACP_RUNNERS["cursor_cli"]
+    command = str(tmp_path / "custom cursor") if custom else "cursor-agent"
+    cfg = {
+        "command": command if custom else spec.command,
+        "args": ["acp"],
+        "env": {},
+        "enabled": True,
+    }
+    runners = {"cursor_cli": cfg}
+    monkeypatch.setattr(acp_host, "_which", lambda name, env: command if name == command else None)
+    probe = AsyncMock(return_value=(True, ""))
+    monkeypatch.setattr(acp_host, "_handshake", probe)
+    assert acp_host.acp_host_detect(runners) == [
+        {"runner": "cursor_cli", "path": command, "enabled": True}
+    ]
+    assert await acp_host.acp_host_connect(spec, cfg) == (True, "")
+    assert probe.await_args.args[0] == command
+    assert runtime_acp_config(runners).runners["cursor_cli"].command == command
+
+
+def test_missing_override_does_not_fall_back_to_default_cli(monkeypatch):
+    monkeypatch.setattr(
+        acp_host, "_which", lambda name, env: name if name in {"gemini", "npx", "agent"} else None
+    )
+    assert acp_host.acp_host_detect({"gemini_cli": {"command": "missing"}}) == []
+
+
+def test_detect_requires_configured_adapter_as_well_as_agent(monkeypatch, tmp_path):
+    missing = str(tmp_path / "npx")
+    monkeypatch.setattr(
+        acp_host, "_which", lambda name, env: name if name in {"npx", "codex"} else None
+    )
+    assert acp_host.acp_host_detect({"codex": {"command": missing}}) == []
+
+
+@pytest.mark.skipif(os.name != "posix", reason="POSIX executable permission bits")
+def test_detect_rejects_non_executable_custom_file(tmp_path):
+    file = tmp_path / "cursor"
+    file.touch(mode=0o600)
+    assert acp_host._which(str(file), {}) is None

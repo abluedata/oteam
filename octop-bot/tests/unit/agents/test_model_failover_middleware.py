@@ -366,6 +366,21 @@ async def test_pinned_model_does_not_switch_on_connection_error(monkeypatch) -> 
     assert handler.await_count == 1
 
 
+@pytest.mark.parametrize(
+    "status,allowed", [(524, True), (503, True), (401, False), (403, False), (422, False)]
+)
+def test_transport_status_precedes_connection_wrapper(status, allowed):
+    from octop.infra.agents.providers.health import classify_model_failure, transient_model_failure
+
+    cause = RuntimeError("upstream fault")
+    cause.response = SimpleNamespace(status_code=status)
+    wrapper = ConnectionError("network failure")
+    wrapper.__cause__ = cause
+    assert transient_model_failure(wrapper) is allowed
+    if allowed:
+        assert classify_model_failure(cause).failover
+
+
 @pytest.mark.asyncio
 async def test_failover_skips_models_omitted_by_permission_and_modality(monkeypatch) -> None:
     models = {

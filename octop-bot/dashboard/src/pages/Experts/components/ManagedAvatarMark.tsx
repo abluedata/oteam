@@ -6,6 +6,7 @@ import cx from "classnames";
 import {
   isBuiltinRunner,
   runnerIcon,
+  runnerIconIsDark,
   runnerLabelKey,
 } from "../../Agent/ACP/constants";
 import styles from "../index.module.less";
@@ -41,7 +42,7 @@ export function ManagedAvatarMark({
           <img
             src={runnerIcon(id)}
             alt=""
-            className={cx(id === "pi" && styles.invertOnDark)}
+            className={cx(runnerIconIsDark(id) && styles.invertOnDark)}
           />
         </span>
       </Tooltip>

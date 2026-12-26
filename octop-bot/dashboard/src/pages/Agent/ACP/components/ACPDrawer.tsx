@@ -28,6 +28,7 @@ import {
 import {
   isBuiltinRunner,
   runnerIcon,
+  runnerIconIsDark,
   runnerIntroKey,
   runnerLabelKey,
 } from "../constants";
@@ -139,7 +140,7 @@ export function ACPDrawer({
                 alt=""
                 className={cx(
                   styles.drawerTitleIcon,
-                  activeKey === "pi" && styles.invertOnDark,
+                  runnerIconIsDark(activeKey) && styles.invertOnDark,
                 )}
               />
             ) : null}

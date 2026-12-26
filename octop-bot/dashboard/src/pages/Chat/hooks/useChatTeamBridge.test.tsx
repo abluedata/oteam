@@ -273,6 +273,33 @@ describe("useChatTeamBridge", () => {
     expect(coordinate.mock.calls[1][0].source_id).toBe("first-thread");
   });
 
+  it("shows the preflight failure without acknowledging an assignment", async () => {
+    vi.spyOn(organizationMessagesApi, "coordinate").mockRejectedValue(
+      new Error(
+        JSON.stringify({
+          error: { details: { reason: "external_auth_required" } },
+        }),
+      ),
+    );
+    const { result } = renderHook(
+      () =>
+        useChatPublishTask({
+          enabled: true,
+          sourceKind: "chat_thread",
+          sourceId: "th-chat-1",
+          activeAgentId: "chief",
+          personalAssistantId: "chief",
+        }),
+      { wrapper: MemoryRouter },
+    );
+    await act(async () => {
+      await expect(
+        result.current.tryCoordinate("派活：整理笔记", false),
+      ).resolves.toBe(false);
+    });
+    expect(await screen.findByText(/外接账号需要重新登录/)).toBeVisible();
+  });
+
   it.each(["default", "external", "workspace"])(
     "configures a private handoff with %s access",
     async (access) => {
@@ -332,6 +359,7 @@ describe("useChatTeamBridge", () => {
       expect(
         modal.getByRole("checkbox", { name: "Antigravity" }),
       ).not.toBeChecked();
+      expect(modal.getByRole("checkbox", { name: "Pi" })).not.toBeChecked();
       expect(list).not.toHaveBeenCalled();
       if (workspace) {
         const picker = modal.getByRole("combobox", { name: "已授权的工作区" });
@@ -340,7 +368,8 @@ describe("useChatTeamBridge", () => {
         fireEvent.click(await screen.findByText("已授权目录"));
         expect(picker).toHaveFocus();
         expect(screen.queryByText("未授权目录")).toBeNull();
-        expect(modal.getByText("直连模型")).toBeVisible();
+        expect(modal.getByText("跟随全局执行引擎")).toBeVisible();
+        expect(modal.queryByText("直连模型")).toBeNull();
         expect(modal.getByText("自动分工")).toBeVisible();
         expect(modal.getByText(/点名一位专家/)).toBeVisible();
         expect(modal.queryByText("多智能体协作")).toBeNull();
@@ -350,6 +379,7 @@ describe("useChatTeamBridge", () => {
       if (external) {
         fireEvent.click(modal.getByRole("checkbox", { name: "Antigravity" }));
         fireEvent.click(modal.getByRole("checkbox", { name: "Codex" }));
+        fireEvent.click(modal.getByRole("checkbox", { name: "Pi" }));
         fireEvent.click(modal.getByText("多智能体协作"));
         expect(publish).toBeDisabled();
         fireEvent.click(modal.getByRole("checkbox", { name: /允许本次任务/ }));
@@ -368,9 +398,9 @@ describe("useChatTeamBridge", () => {
           instruction: external ? "整理晨会记录和行动项" : "整理晨会记录",
           execution: {
             ...(workspace && { workspace_id: "ws" }),
-            mode: workspace ? "direct" : "auto",
+            mode: "auto",
             collaboration: external ? "team" : "auto",
-            allowed_runners: external ? ["antigravity", "codex"] : [],
+            allowed_runners: external ? ["antigravity", "codex", "pi"] : [],
           },
         }),
       );

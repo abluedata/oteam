@@ -35,21 +35,25 @@ vi.mock("react-i18next", async (importOriginal) => {
     );
   };
 
+  // Match the real hook's stable function identity so effects depending on t
+  // do not reload their data after every state update.
+  const translate = (
+    key: string,
+    fallback?: string | TOptions,
+    options?: TOptions,
+  ): string => {
+    if (typeof fallback === "string") return interpolate(fallback, options);
+    if (fallback && typeof fallback === "object") {
+      const template = fallback.defaultValue ?? key;
+      return interpolate(template, fallback);
+    }
+    return key;
+  };
+
   return {
     ...actual,
     useTranslation: () => ({
-      t: (
-        key: string,
-        fallback?: string | TOptions,
-        options?: TOptions,
-      ): string => {
-        if (typeof fallback === "string") return interpolate(fallback, options);
-        if (fallback && typeof fallback === "object") {
-          const template = fallback.defaultValue ?? key;
-          return interpolate(template, fallback);
-        }
-        return key;
-      },
+      t: translate,
       i18n: { language: "zh", changeLanguage: () => Promise.resolve() },
     }),
     Trans: ({ children }: { children?: React.ReactNode }) => children,

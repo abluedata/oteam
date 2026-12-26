@@ -49,11 +49,12 @@ def _record(raw: str | None) -> dict[str, str | int]:
 
 def _eligible(session: LocalSessionSummary) -> bool:
     # Oteam already generates titles and Antigravity supplies its own title.
+    root_provider, _, root_native = session.session_key.partition(":")
     return (
-        session.provider in {"codex", "claude_code"}
+        root_provider in {"codex", "claude_code"}
         and bool(session.title.strip())
-        and session.title != session.native_id
-        and not session.native_id.startswith("pending-")
+        and session.title != root_native
+        and not root_native.startswith("pending-")
     )
 
 

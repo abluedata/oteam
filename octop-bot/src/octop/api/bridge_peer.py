@@ -63,6 +63,7 @@ async def prepare_peer_dashboard_turn(
     )
     from octop.infra.bridge.local_workspace import file_target_metadata
 
+    inbound.metadata["_bridge_peer"] = True
     extra = file_target_metadata(payload)
     if extra:
         inbound.metadata.update(extra)
@@ -81,10 +82,10 @@ async def _admit_peer_steer(
     gateway = getattr(rt, "gateway", None) if rt is not None else None
     if gateway is None:
         return False
+    from octop.api.routers.chat.turn import steer_blocks_from_turn
     from octop.api.routers.chat.ws import (  # noqa: PLC0415
         _maybe_admit_steer,
         _plain_text_from_turn,
-        _steer_blocks_from_turn,
         _thread_hitl_paused,
     )
 
@@ -112,5 +113,5 @@ async def _admit_peer_steer(
         hub=hub,
         send_frame=send_via_hub,
         hitl_paused=_thread_hitl_paused(gateway, thread_id, agent_id),
-        content_blocks=_steer_blocks_from_turn(turn),
+        content_blocks=steer_blocks_from_turn(turn),
     )

@@ -11,6 +11,7 @@ from octop.infra.db.pool import DatabasePool
 from octop.infra.db.repos._base import DbRow, bool_int, sql_in_placeholders
 
 TrajectoryKind = Literal[
+    "turn",
     "user",
     "assistant",
     "tool",

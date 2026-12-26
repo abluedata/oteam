@@ -42,8 +42,6 @@ function mount(onTurnEnd?: (conflict: boolean) => void) {
       onTurnEnd,
       sessionKey: "codex:trace",
       sessionTurnActive: true,
-      onModelDetected: noop,
-      onEffortDetected: noop,
       onSessionUpdated: noop,
     }),
   );

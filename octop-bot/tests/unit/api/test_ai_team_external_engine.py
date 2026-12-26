@@ -363,7 +363,9 @@ async def test_readonly_stage_selects_reject_option_and_recovers_empty_turn(
     prompts_seen: list[str] = []
 
     class _FakeConn:
-        async def initialize(self, **_kwargs: Any) -> Any:
+        async def initialize(self, *, client_capabilities: Any, **_kwargs: Any) -> Any:
+            assert not client_capabilities.terminal
+            assert not client_capabilities.fs.write_text_file
             return SimpleNamespace(protocol_version=acp.PROTOCOL_VERSION)
 
         async def new_session(self, **_kwargs: Any) -> Any:
@@ -828,3 +830,15 @@ async def test_ask_task_question_is_readonly_preserves_report_and_supports_follo
         assert seen_ext_stages == ["checking"]
     finally:
         pool.close()
+
+
+def test_pi_team_role_override_and_managed_expert() -> None:
+    from octop.infra.bot_groups.ai_team_domain.role_engine_store import (
+        extract_managed_runner,
+        parse_role_engines_map,
+    )
+
+    raw = {"mode": "external", "runner": "pi", "model": "local/coder", "thought_level": "high"}
+    roles = parse_role_engines_map({"ai-executor": raw}, allowed_agent_ids={"ai-executor"})
+    assert roles["ai-executor"].to_dict() == raw
+    assert extract_managed_runner("managed", {"managed_runner": "pi"}) == "pi"

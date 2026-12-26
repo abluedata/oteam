@@ -12,6 +12,7 @@ from typing import Literal
 from send2trash import send2trash
 
 from octop.infra.errors import ErrorCode, OctopError
+from octop.infra.workspaces.content_search import invalidate_search
 
 WorkspaceAction = Literal["create", "move", "copy", "trash"]
 _LOCKS = tuple(threading.Lock() for _ in range(32))
@@ -88,3 +89,5 @@ def apply_workspace_action(
         raise OctopError.localized(ErrorCode.NOT_FOUND) from exc
     except OSError as exc:
         raise OctopError.localized(ErrorCode.FORBIDDEN) from exc
+    finally:
+        invalidate_search(root)

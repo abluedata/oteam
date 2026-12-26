@@ -28,7 +28,6 @@ export async function probeWorkspaceTextBlob(
 export interface WorkspaceViewSnapshot {
   activeTab: ExplorerTabKey;
   filterQuery: string;
-  searchResults: StandaloneWorkspaceFileEntry[];
   dirCache: Record<string, StandaloneWorkspaceFileEntry[]>;
   expandedDirs: Set<string>;
   gitStatus: StandaloneWorkspaceGitStatus | null;
@@ -50,7 +49,6 @@ export function createEmptyWorkspaceSnapshot(): Omit<
   return {
     activeTab: "files",
     filterQuery: "",
-    searchResults: [],
     dirCache: {},
     expandedDirs: new Set(),
     gitStatus: null,

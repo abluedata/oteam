@@ -75,7 +75,10 @@ def build_probe_chat_model(
         model_data["api_fallback"] = "none"
     model = ModelConfig.from_dict(model_data)
 
-    from octop.infra.agents.providers.store import resolve_provider_stream_usage
+    from octop.infra.agents.providers.store import (
+        resolve_provider_stream_usage,
+        uses_stateless_responses,
+    )
 
     provider = ProviderConfig(
         id=row.name,
@@ -84,6 +87,7 @@ def build_probe_chat_model(
         base_url=base_url,
         api_key=row.api_key or "",
         headers=headers,
+        stateless_responses=uses_stateless_responses(protocol, base_url),
         stream_usage=resolve_provider_stream_usage(
             provider_name=row.name,
             extra=extra,

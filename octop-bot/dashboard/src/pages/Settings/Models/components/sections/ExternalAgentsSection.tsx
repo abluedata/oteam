@@ -1,5 +1,5 @@
 /**
- * ExternalAgentsSection — local external-agent cards (Codex & Antigravity)
+ * ExternalAgentsSection — local external-agent cards (Codex, Antigravity and Pi)
  * inside Model Configuration -> Chat Models -> Local.
  */
 import { Fragment, useEffect, useState } from "react";
@@ -22,6 +22,7 @@ import {
   type ExecutionEnginePayload,
   type ExternalAgentStatus,
 } from "../../../../../api/modules/executionEngine";
+import { RunnerIcon } from "../../../../../components/ModelIcon";
 import { runnerIcon } from "../../../../Agent/ACP/constants";
 import { apiErrorMessage } from "../../../../../utils/apiError";
 import styles from "../../index.module.less";
@@ -450,9 +451,8 @@ export function ExternalAgentsSection({
               <div className={styles.cardContent}>
                 <div className={styles.externalAgentTop}>
                   <div className={styles.externalAgentIdentity}>
-                    <img
+                    <RunnerIcon
                       src={runnerIcon(agent.runner)}
-                      alt=""
                       className={styles.externalAgentIcon}
                     />
                     <div className={styles.externalAgentMeta}>
@@ -483,8 +483,8 @@ export function ExternalAgentsSection({
                   <p className={styles.externalAgentSummary}>{agent.summary}</p>
                 )}
 
-                {(agent.model_options?.length || agent.available_models.length) >
-                  0 && (
+                {(agent.model_options?.length ||
+                  agent.available_models.length) > 0 && (
                   <div className={styles.externalModelsRow}>
                     <span className={styles.externalModelsLabel}>
                       {t(

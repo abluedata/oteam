@@ -165,3 +165,36 @@ describe("workspaceReducers liveActivity engineLabel, snapshot restore, and stal
     expect(afterValid?.engineLabel).toBe("API 模型 · deepseek/deepseek-v3");
   });
 });
+
+it("keeps Pi provider IDs through task overrides and managed defaults", () => {
+  const pi = {
+    mode: "external" as const,
+    runner: "pi",
+    model: "local/vendor/code",
+    thought_level: "high",
+  };
+  expect(encodeCompactEngineValue(pi)).toBe("external:pi");
+  expect(decodeCompactEngineValue("external:pi", pi)).toEqual(pi);
+  expect(
+    decodeCompactEngineValue("external:pi", { ...pi, runner: "codex" }),
+  ).toEqual({ ...pi, model: "", thought_level: "" });
+  expect(buildTaskRoleEnginesMap(["expert"], { expert: pi })).toEqual({
+    expert: pi,
+  });
+  expect(
+    resolveEffectiveRoleEngineSummary({ managed_runner: "pi" }),
+  ).toMatchObject({
+    source: "managed_default",
+    shortBadge: "Pi",
+    runner: "pi",
+  });
+  expect(
+    resolveEffectiveRoleEngineSummary({
+      managed_runner: "codex",
+      team_engine: pi,
+    }),
+  ).toMatchObject({ source: "team_role", shortBadge: "Pi", model: pi.model });
+  expect(encodeCompactEngineValue({ ...pi, runner: "constructor" })).toBe(
+    "inherit",
+  );
+});

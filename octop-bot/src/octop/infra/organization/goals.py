@@ -29,11 +29,11 @@ from octop.infra.run_control.journal import State
 from octop.infra.users.identity import User
 from octop.infra.users.permissions import user_has_permission
 from octop.infra.utils.ulid import new_ulid
-from octop.infra.workspaces.delegation import workspace_grant
+from octop.infra.workspaces.delegation import assign_mount_grants, workspace_grant
 
 from .adaptive import control_outputs, resolve_nodes
 from .personal_experts import chief_runner, personal_experts
-from .personal_routing import TaskOptions, external_allowed
+from .personal_routing import TaskOptions, WorkspaceEngine, external_allowed
 from .routing import Intent, Plan, route
 
 
@@ -49,6 +49,8 @@ class NewGoal(BaseModel):
 
 
 class PersonalChatGoal(NewGoal):
+    # Set by MessageLinks only. The receipt digest covers the original request.
+    workspace_engine: WorkspaceEngine | None = Field(default=None, exclude=True)
     require_experts: bool = Field(default=False, exclude_if=lambda value: not value)
     execution: TaskOptions = Field(
         default_factory=TaskOptions, exclude_if=lambda v: v == TaskOptions()
@@ -203,6 +205,18 @@ class Goals:
             "contract",
         }
 
+    def previous_workspace_job(self, owner: int, request: PersonalChatGoal) -> str | None:
+        """Receipt retries must not probe or charge a second time."""
+        with self.db.connect() as conn:
+            prior = conn.execute(
+                _SELECT + " AND o.owner_id=? AND o.command_id=?", (owner, request.command_id)
+            ).fetchone()
+        if not prior:
+            return None
+        if prior["digest"] != hashlib.sha256(request.model_dump_json().encode()).hexdigest():
+            raise OctopError(ErrorCode.THREAD_TURN_ACTIVE, "Conflicting goal", status=409)
+        return str(prior["group_id"])
+
     def intake(
         self,
         actor: Principal,
@@ -275,9 +289,17 @@ class Goals:
             and request.require_experts
             and request.execution.mode == "auto"
             and not request.execution.external
-            and not request.execution.workspace_id
+            and not request.execution.has_workspace
         )
-        leader = chief_runner(db) if bound else None
+        workspace_engine = None
+        if isinstance(request, PersonalChatGoal) and request.execution.has_workspace:
+            workspace_engine = request.workspace_engine
+            if not workspace_engine:
+                raise ControlError("model_unavailable")
+            workspace_engine.check(db)
+        leader = (
+            workspace_engine.runner if workspace_engine else chief_runner(db) if bound else None
+        )
         if leader and not external_allowed(db):
             raise ControlError("external_forbidden")
         try:
@@ -296,8 +318,17 @@ class Goals:
         except ValueError as exc:
             raise OctopError(ErrorCode.SLASH_BAD_ARGS, str(exc), status=400) from exc
         plan.chief_runner = leader
-        if execution and execution.workspace_id:
-            plan.workspace_grant = workspace_grant(db, user_id, execution.workspace_id)
+        plan.workspace_engine = workspace_engine
+        if execution and execution.has_workspace:
+            resolved = [
+                (workspace_grant(db, user_id, b.workspace_id), b)
+                for b in execution.requested_bindings
+            ]
+            assigned = assign_mount_grants(resolved)
+            if len(assigned) == 1:
+                plan.workspace_grant = assigned[0]
+            else:
+                plan.workspace_grants = assigned
         roles = resolve_pipeline_roles(
             db, user_id, plan.agents, team_id=team, personal_scope=personal_chat
         )

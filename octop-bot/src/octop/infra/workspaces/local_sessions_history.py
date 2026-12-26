@@ -12,6 +12,7 @@ from functools import lru_cache
 from pathlib import Path
 from typing import Any, Literal
 
+from octop.infra.agents.acp.pi_rpc import pi_model, pi_output
 from octop.infra.utils.llm_text import strip_internal_tags
 from octop.infra.workspaces.local_sessions_activity import HistoryActivities
 from octop.infra.workspaces.local_sessions_images import (
@@ -19,9 +20,20 @@ from octop.infra.workspaces.local_sessions_images import (
     image_text_preview,
     strip_image_labels,
 )
-from octop.infra.workspaces.local_sessions_types import LocalSessionMessage, LocalSessionProvider
+from octop.infra.workspaces.local_sessions_pi import (
+    pi_blocks,
+    pi_entries,
+    pi_session_root,
+    pi_usage,
+)
+from octop.infra.workspaces.local_sessions_types import (
+    HANDOFF_CLOSE,
+    HANDOFF_OPEN,
+    LocalSessionMessage,
+    LocalSessionProvider,
+)
 
-FileProvider = Literal["codex", "claude_code"]
+FileProvider = Literal["codex", "claude_code", "pi"]
 _NOISE = (
     "# AGENTS.md instructions",
     "<environment_context>",
@@ -88,16 +100,19 @@ def timestamp(value: object) -> int | None:
     return None
 
 
-def _user_content(text: str) -> str:
-    text = text.strip()
+def clean_user_content(text: str) -> str:
+    text = strip_image_labels(text)
     if text.startswith(_NOISE):
         return ""
+    if text.startswith(HANDOFF_OPEN):
+        _, marker, rest = text.partition(HANDOFF_CLOSE)
+        return strip_image_labels(rest if marker else "")
     if text.startswith("[cospan delegation context]"):
         header, marker, task = text.partition("[Task]")
         if not marker:
             _, _, task = header.partition("\n\n")
         return strip_image_labels(task)
-    return strip_image_labels(text)
+    return text
 
 
 def _message(
@@ -135,7 +150,7 @@ def _message(
                     tool_count += 1
     text = "\n".join(content)
     if role == "user":
-        text = _user_content(text)
+        text = clean_user_content(text)
         if not text and not images:
             return None
     elif role == "assistant":
@@ -351,6 +366,61 @@ def _consume_line(
         messages.append(message)
 
 
+def _read_pi(file: Path, *, history: bool) -> tuple[ExternalSession, list[LocalSessionMessage]]:
+    meta = ExternalSession("pi", file=file)
+    activities = HistoryActivities()
+    for index, entry in enumerate(pi_entries(file, history=history)):
+        kind = entry["type"]
+        if kind == "session":
+            meta.native_id = entry["id"]
+            meta.cwd = str(entry.get("cwd") or "")
+        elif kind == "model_change":
+            meta.model = pi_model(entry.get("provider"), entry.get("modelId"))
+        elif kind == "thinking_level_change":
+            meta.effort = str(entry.get("thinkingLevel") or "")
+        elif kind == "session_info" and entry.get("name"):
+            meta.title = str(entry["name"]).strip()[:80]
+        elif kind == "message" and isinstance(data := entry.get("message"), dict):
+            role = data.get("role")
+            if role == "toolResult" and history:
+                activities.result(
+                    str(data.get("toolCallId")),
+                    pi_output(data.get("content")),
+                    bool(data.get("isError")),
+                )
+            if role not in ("user", "assistant"):
+                continue
+            model = pi_model(data.get("provider"), data.get("model")) or meta.model
+            effort = str(data.get("thinkingLevel") or meta.effort)
+            if role == "assistant":
+                meta.model = model
+            meta.effort = effort
+            blocks = pi_blocks(data.get("content"))
+            ts = entry.get("timestamp")
+            if ts is None and isinstance(data.get("timestamp"), int):
+                ts = data["timestamp"] // 1000
+            msg = _message(
+                role, blocks, {"uuid": entry.get("id"), "timestamp": ts}, index, model, effort
+            )
+            if msg is None:
+                continue
+            if msg.role == "user" and not meta.title:
+                meta.title = image_text_preview(msg.content).splitlines()[0][:80]
+            meta.preview = image_text_preview(msg.content or msg.tool_summary or msg.thinking)[:200]
+            meta.updated_at = msg.created_at or meta.updated_at
+            if history:
+                msg.context_tokens = pi_usage(data)
+                activities.attach(msg, blocks, index, "pi")
+                activities.messages.append(msg)
+    if not meta.preview:
+        meta.native_id = ""
+    return meta, activities.messages
+
+
+def read_pi_messages(file_path: Path) -> list[LocalSessionMessage]:
+    return _read_pi(file_path, history=True)[1]
+
+
 def _read_fast_summary(file: Path, provider: FileProvider, size: int) -> ExternalSession | None:
     meta = ExternalSession(provider, file=file)
     sink: list[LocalSessionMessage] = []
@@ -401,7 +471,9 @@ def read_claude_messages(file_path: Path) -> list[LocalSessionMessage]:
 @lru_cache(maxsize=8192)
 def _summary(path: Path, provider: FileProvider, mtime_ns: int, size: int) -> ExternalSession:
     meta: ExternalSession | None = None
-    if size > _FAST_SUMMARY_THRESHOLD:
+    if provider == "pi":
+        meta, _ = _read_pi(path, history=False)
+    elif size > _FAST_SUMMARY_THRESHOLD:
         meta = _read_fast_summary(path, provider, size)
     if meta is None:
         meta, _ = _read(path, provider, history=False)
@@ -415,8 +487,12 @@ def _walk_jsonl(directory: Path) -> list[tuple[Path, int, int]]:
         return []
     found: list[tuple[Path, int, int]] = []
     stack: list[Path] = [directory]
+    seen: set[Path] = set()
     while stack:
         current = stack.pop()
+        if current in seen:
+            continue
+        seen.add(current)
         try:
             with os.scandir(current) as it:
                 for entry in it:
@@ -436,7 +512,7 @@ def _walk_jsonl(directory: Path) -> list[tuple[Path, int, int]]:
                         elif entry.name.endswith(".jsonl") and entry.is_file(follow_symlinks=False):
                             st = entry.stat(follow_symlinks=False)
                             found.append((Path(entry.path), st.st_mtime_ns, st.st_size))
-                    except OSError:
+                    except (OSError, RuntimeError):
                         continue
         except OSError:
             continue
@@ -502,6 +578,7 @@ def file_sessions() -> list[ExternalSession]:
             "claude_code",
             Path(os.environ.get("OCTOP_CLAUDE_PROJECTS_DIR", Path.home() / ".claude/projects")),
         ),
+        ("pi", pi_session_root()),
     )
     for provider, directory in sources:
         try:

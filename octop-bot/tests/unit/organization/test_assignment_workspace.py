@@ -146,3 +146,196 @@ def test_new_destination_does_not_resolve_a_partially_created_parent(granted, mo
     write(job, "nested/new.md", b"checked")
     assert "nested/new.md" in job.merge()
     assert (root / "nested/new.md").read_bytes() == b"checked"
+
+
+async def test_multi_mount_routing_readonly_conflicts_and_revocation(env, tmp_path, monkeypatch):  # noqa: F811
+    from octop.infra.agents.middleware.team_file_target import run_assignment_tool
+    from octop.infra.organization.personal_routing import TaskOptions
+    from octop.infra.workspaces.assignment_copy import AssignmentMounts, bind_assignment
+    from octop.infra.workspaces.delegation import WorkspaceBinding, assign_mount_grants
+
+    _, runs, _, users = env
+    db, owner = runs.org.db, users["xiaoli"]
+    monkeypatch.setenv("OCTOP_HOME", str(tmp_path / "home"))
+    repo_a = tmp_path / "ai-team"
+    repo_b = tmp_path / "plugin-ego-lite"
+    repo_a.mkdir()
+    repo_b.mkdir()
+    (repo_a / "api.md").write_text("v1\n", encoding="utf-8")
+    (repo_b / "ext.ts").write_text("export const a = 1;\n", encoding="utf-8")
+    wid_a = add_local_workspace(db, owner, location=str(repo_a), name="repo", is_admin=True)["id"]
+    wid_b = add_local_workspace(db, owner, location=str(repo_b), name="repo", is_admin=True)["id"]
+    set_delegation(db, owner, wid_a, True)
+    set_delegation(db, owner, wid_b, True)
+
+    opts = TaskOptions(
+        workspace_bindings=[
+            WorkspaceBinding(workspace_id=wid_a, mode="write"),
+            WorkspaceBinding(workspace_id=wid_b, mode="read"),
+        ]
+    )
+    assert len(opts.requested_bindings) == 2
+    with pytest.raises(ValueError):
+        TaskOptions(workspace_id=wid_a, workspace_bindings=[WorkspaceBinding(workspace_id=wid_b)])
+    with pytest.raises(ValueError):
+        TaskOptions(
+            workspace_bindings=[
+                WorkspaceBinding(workspace_id=wid_a),
+                WorkspaceBinding(workspace_id=wid_a),
+            ]
+        )
+    with pytest.raises(ValueError):
+        TaskOptions(
+            workspace_bindings=[
+                WorkspaceBinding(workspace_id=wid_a, alias="same"),
+                WorkspaceBinding(workspace_id=wid_b, alias="same"),
+            ]
+        )
+    with pytest.raises(ValueError):
+        TaskOptions(mode="codex", workspace_bindings=[WorkspaceBinding(workspace_id=wid_a)])
+
+    grants = assign_mount_grants(
+        [(workspace_grant(db, owner, b.workspace_id), b) for b in opts.requested_bindings]
+    )
+    assert [g.alias for g in grants] == ["repo", "repo-2"]
+    assert [g.mode for g in grants] == ["write", "read"]
+
+    snap = SimpleNamespace(run_id="multi", generation=1, requirements_version=1)
+    mounts = AssignmentMounts.for_run(db, owner, grants, snap)
+    async with mounts.scope():
+        mounts.prepare()
+
+    with bind_assignment(mounts, "thr_1", "agent_1") as target:
+        assert target is not None and target.mounts is mounts
+        listed = await run_assignment_tool(target, "ls", {"path": "."})
+        assert listed.splitlines() == ["repo/", "repo-2/"]
+        assert "repo/api.md" in await run_assignment_tool(target, "ls", {"path": "repo"})
+        found = await run_assignment_tool(target, "glob", {"pattern": "*", "path": "."})
+        assert "repo/api.md" in found and "repo-2/ext.ts" in found
+        assert (
+            await run_assignment_tool(target, "read_file", {"file_path": "repo-2/ext.ts"})
+        ).startswith("export const a = 1;")
+        assert (
+            await run_assignment_tool(
+                target,
+                "edit_file",
+                {"file_path": "repo-2/ext.ts", "old_string": "1", "new_string": "2"},
+            )
+            == "Error: workspace_readonly"
+        )
+        assert (
+            await run_assignment_tool(
+                target, "write_file", {"file_path": "root.txt", "content": "nope"}
+            )
+            == "Error: workspace_forbidden"
+        )
+        assert (
+            await run_assignment_tool(
+                target, "write_file", {"file_path": "repo/../repo-2/x.ts", "content": "nope"}
+            )
+            == "Error: workspace_forbidden"
+        )
+        res = await run_assignment_tool(
+            target,
+            "edit_file",
+            {"file_path": "repo/api.md", "old_string": "v1", "new_string": "v2"},
+        )
+        assert not res.startswith("Error:"), res
+
+    assert (repo_a / "api.md").read_text(encoding="utf-8") == "v1\n"
+    mounts.merge()
+    receipt = mounts.receipt()
+    assert not receipt.conflicts
+    assert (repo_a / "api.md").read_text(encoding="utf-8") == "v2\n"
+    assert (repo_b / "ext.ts").read_text(encoding="utf-8") == "export const a = 1;\n"
+    assert len(receipt.mounts) == 2
+    assert receipt.mounts[0].merged_count == 1 and receipt.mounts[0].mode == "write"
+    assert receipt.mounts[1].merged_count == 0 and receipt.mounts[1].mode == "read"
+    mounts.release_merged_copy()
+    assert not mounts.copies[0].work.exists()
+
+    # Revoking any mounted workspace blocks further access and merging.
+    snap2 = SimpleNamespace(run_id="multi-revoke", generation=1, requirements_version=1)
+    mounts2 = AssignmentMounts.for_run(db, owner, grants, snap2)
+    mounts2.prepare()
+    set_delegation(db, owner, wid_b, False)
+    with pytest.raises(ControlError, match="workspace_revoked"):
+        mounts2.root()
+    with pytest.raises(ControlError, match="workspace_revoked"):
+        mounts2.merge()
+
+
+async def test_propose_dispatch_resolves_statuses_and_flags_parent_dir(env, tmp_path, monkeypatch):  # noqa: F811
+    from types import SimpleNamespace
+
+    from octop.infra.agents.bot_tools import chief_tools
+    from octop.infra.agents.bot_workspace import chief_key
+
+    _, runs, _, users = env
+    db, owner = runs.org.db, users["xiaoli"]
+    monkeypatch.setenv("OCTOP_HOME", str(tmp_path / "home"))
+    parent = tmp_path / "ce"
+    child_a = parent / "ai-team"
+    child_b = parent / "plugin-ego-lite"
+    child_c = parent / "new-repo"
+    for d in (child_a, child_b, child_c):
+        d.mkdir(parents=True)
+    wid_a = add_local_workspace(db, owner, location=str(child_a), name="ai-team", is_admin=True)[
+        "id"
+    ]
+    wid_b = add_local_workspace(
+        db, owner, location=str(child_b), name="plugin-ego-lite", is_admin=True
+    )["id"]
+    set_delegation(db, owner, wid_a, True)
+
+    chief_id = "chief1"
+    from octop.infra.db.repos.settings import SettingsRepo
+
+    SettingsRepo(db).set(chief_key(owner), chief_id)
+    services = SimpleNamespace(db=db, settings_repo=SettingsRepo(db))
+    registry = SimpleNamespace(personal_tasks=None)
+    tools = {t.name: t for t in chief_tools(registry, services, chief_id, owner)}
+    propose = tools["octop_bot_propose_dispatch"]
+
+    from langgraph.config import get_config
+
+    cfg = {
+        "configurable": {
+            "octop_bot_browser": True,
+            "user": str(owner),
+            "agent_id": chief_id,
+            "thread_id": "thr_x",
+        }
+    }
+    monkeypatch.setattr("octop.infra.agents.bot_tools.get_config", lambda: cfg)
+    del get_config
+    result = propose.invoke(
+        {
+            "title": "新增数据库凭据类型",
+            "summary": "保留网页登录，新增数据库账号密码并支持 VNC 自动填入。",
+            "workspaces": [
+                {"path_or_id": str(child_a), "mode": "write"},
+                {"path_or_id": str(child_b), "mode": "read"},
+                {"path_or_id": str(child_c), "mode": "write"},
+                {"path_or_id": str(parent), "mode": "write"},
+            ],
+            "questions": [
+                {
+                    "id": "vnc",
+                    "label": "凭据形态",
+                    "options": ["按类型二选一", "允许同时配置"],
+                    "default": "按类型二选一",
+                }
+            ],
+        }
+    )
+    assert result["type"] == "dispatch_proposal"
+    by_name = {w["name"]: w for w in result["workspaces"]}
+    assert by_name["ai-team"]["status"] == "authorized"
+    assert by_name["ai-team"]["workspace_id"] == wid_a
+    assert by_name["plugin-ego-lite"]["status"] == "needs_grant"
+    assert by_name["plugin-ego-lite"]["workspace_id"] == wid_b
+    assert by_name["plugin-ego-lite"]["mode"] == "read"
+    assert by_name["new-repo"]["status"] == "unregistered"
+    assert by_name["ce"]["warning"] == "parent_directory"
+    assert result["questions"][0]["default"] == "按类型二选一"

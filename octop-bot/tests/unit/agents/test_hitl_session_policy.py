@@ -8,6 +8,7 @@ from typing import Any
 from unittest.mock import MagicMock
 
 import pytest
+from langgraph.errors import GraphRecursionError
 from octop_harness.security.models import SecurityPolicy
 
 from octop.config import OctopConfig
@@ -23,7 +24,13 @@ from octop.infra.agents.security.hitl_session import (
     thread_id_from_interrupt_request,
     thread_id_from_request,
 )
-from octop.infra.gateway.hitl.coordinator import approve_decisions_if_allowed
+from octop.infra.gateway.hitl.coordinator import (
+    HitlChannelCoordinator,
+    HitlStreamContext,
+    approve_decisions_if_allowed,
+    iter_with_session_auto_approve,
+    pending_hitl_payload,
+)
 
 
 @pytest.fixture
@@ -56,6 +63,96 @@ def test_allows_never_skips_ask_user() -> None:
     tools = HitlSessionPolicy(mode="allow_tools", tools=("execute",))
     assert tools.allows("execute")
     assert not tools.allows("write_file")
+
+
+@pytest.mark.parametrize("writes", [40, 200, 201])
+async def test_long_allowed_turn_finishes_or_surfaces_the_first_excess_card(writes: int) -> None:
+    store = HitlSessionPolicyStore()
+    store.set("t", HitlSessionPolicy(mode="allow_all"))
+    resumed = 0
+
+    async def stream(decisions: list[dict[str, Any]]):
+        nonlocal resumed
+        if decisions:
+            assert decisions == [{"type": "approve"}]
+            resumed += 1
+        if resumed == writes:
+            yield {"type": "token", "content": "done"}
+        else:
+            yield {
+                "type": "hitl_required",
+                "request": {"action_requests": [{"name": f"Write {resumed + 1}.txt"}]},
+            }
+
+    events = [
+        event
+        async for event in iter_with_session_auto_approve(
+            stream([]), thread_id="t", policies=store, resume=stream
+        )
+    ]
+    assert resumed == min(writes, 200)
+    if writes <= 200:
+        assert events == [{"type": "token", "content": "done"}]
+    else:
+        assert len(events) == 1 and events[0]["type"] == "hitl_required"
+        assert events[0]["request"]["action_requests"] == [{"name": "Write 201.txt"}]
+        assert approve_decisions_if_allowed(store, "t", events[0]) is None
+        _assert_explicit_card(events[0]["request"])
+
+
+def _assert_explicit_card(request: dict[str, Any]) -> None:
+    coordinator = HitlChannelCoordinator()
+    coordinator.register_from_request(
+        request,
+        ctx=HitlStreamContext(
+            thread_id="t", agent_id="a", user_id=1, session_key="s", channel_type="dashboard"
+        ),
+    )
+    assert request["action_requests"][0]["requires_explicit_approval"] is True
+    restored = pending_hitl_payload(coordinator.store, thread_id="t", agent_id="a", user_id=1)
+    assert restored and restored["action_requests"][0]["requires_explicit_approval"] is True
+
+
+@pytest.mark.parametrize(
+    "description", ["command guard", "命令护栏", "private bot approval", "隐私 Bot 授权"]
+)
+def test_security_card_is_marked_for_explicit_review_on_stream_and_reload(description: str) -> None:
+    request = {"action_requests": [{"name": "execute", "description": description}]}
+    _assert_explicit_card(request)
+
+
+@pytest.mark.parametrize(
+    ("progress", "error"),
+    [
+        ("token", RuntimeError("model failed")),
+        ("tool_result", ConnectionError("lost connection")),
+        (None, TimeoutError("no response")),
+        (None, GraphRecursionError("limit reached")),
+    ],
+)
+async def test_failure_after_approval_is_not_replaced_by_the_old_card(
+    progress: str | None, error: Exception
+) -> None:
+    store = HitlSessionPolicyStore()
+    store.set("t", HitlSessionPolicy(mode="allow_all"))
+
+    async def first():
+        yield {"type": "hitl_required", "request": {"action_requests": [{"name": "execute"}]}}
+
+    async def resume(decisions: list[dict[str, Any]]):
+        assert decisions == [{"type": "approve"}]
+        if progress:
+            yield {"type": progress}
+        raise error
+
+    seen = []
+    with pytest.raises(type(error)) as failure:
+        async for event in iter_with_session_auto_approve(
+            first(), thread_id="t", policies=store, resume=resume
+        ):
+            seen.append(event["type"])
+    assert failure.value is error
+    assert seen == ([progress] if progress else [])
 
 
 def test_without_tools_returns_ask_when_empty() -> None:
@@ -230,3 +327,16 @@ def test_ephemeral_allow_all_does_not_persist() -> None:
         assert store.allows("thr_1", "bash")
     assert store.allows("thr_1", "bash") is False
     repo.update_composer.assert_not_called()
+
+
+@pytest.mark.parametrize("decisions", [[], "reject", ["reject"]])
+def test_invalid_or_restrictive_review_config_never_auto_approves(decisions):
+    policies = HitlSessionPolicyStore()
+    policies.set("t", HitlSessionPolicy(mode="allow_all"))
+    request = {
+        "action_requests": [{"name": "execute"}],
+        "review_configs": [{"action_name": "execute", "allowed_decisions": decisions}],
+    }
+    chunk = {"type": "hitl_required", "request": request}
+    assert approve_decisions_if_allowed(policies, "t", chunk) is None
+    _assert_explicit_card(request)

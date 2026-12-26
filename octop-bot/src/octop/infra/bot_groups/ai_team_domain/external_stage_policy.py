@@ -21,10 +21,12 @@ StageKind = Literal["planning", "executing", "checking"]
 READONLY_SESSION_MODE: dict[str, str] = {
     "codex": "read-only",
     "antigravity": "plan",
+    "pi": "read-only",
 }
 EXECUTE_SESSION_MODE: dict[str, str] = {
     "codex": "auto",
     "antigravity": "auto",
+    "pi": "workspace-write",
 }
 READONLY_STAGE_NOTE = (
     "【当前阶段权限】当前为只读规划/检查阶段，严禁写入/修改/删除文件或执行构建、安装、测试等变更命令；"
@@ -504,6 +506,8 @@ async def apply_stage_session_options(
 
     from octop.infra.agents.settings.execution_engine_catalog import extract_session_catalog
 
+    # A missing Pi model must not silently route the task to a different provider.
+    strict = strict or runner == "pi"
     catalog = extract_session_catalog(session) if session is not None else {}
     adv_models = set(catalog.get("available_models") or [])
     if strict and clean_model and adv_models and clean_model not in adv_models:
@@ -514,7 +518,14 @@ async def apply_stage_session_options(
         for opt in (catalog.get("thought_level_options") or [])
         if isinstance(opt, dict) and opt.get("id")
     }
-    if strict and clean_thought and thought_opts and clean_thought not in thought_opts:
+    # Pi validates levels against the requested model after applying it.
+    if (
+        runner != "pi"
+        and strict
+        and clean_thought
+        and thought_opts
+        and clean_thought not in thought_opts
+    ):
         return f"思考档位 {clean_thought} 不受当前 {runner} 模型支持"
 
     setter = getattr(conn, "set_config_option", None)

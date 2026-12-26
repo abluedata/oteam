@@ -31,6 +31,24 @@ export default function PageGrants({ agent, catalog, write }: ManageProps) {
                   {p.url}
                   <br />
                   {p.resource}
+                  {p.continuous === undefined && (
+                    <div>{t("ego.oldServer")}</div>
+                  )}
+                  {p.access === "control" && p.continuous === false && (
+                    <div>
+                      {t("ego.legacy")}
+                      {catalog.can_manage && (
+                        <Button
+                          type="link"
+                          onClick={() =>
+                            write(() => egoApi.grant(agent, p, "control"))
+                          }
+                        >
+                          {t("ego.upgrade")}
+                        </Button>
+                      )}
+                    </div>
+                  )}
                   {p.autofill && p.access === "control" && (
                     <ResourceCredential
                       key={agent + ":" + p.page_id + ":" + p.version}
@@ -50,9 +68,7 @@ export default function PageGrants({ agent, catalog, write }: ManageProps) {
                 value,
                 label: t("ego." + value),
               }))}
-              onChange={(v: Access) =>
-                write(() => egoApi.grant(agent, p.page_id, v))
-              }
+              onChange={(v: Access) => write(() => egoApi.grant(agent, p, v))}
             />
           </List.Item>
         )}

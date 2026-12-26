@@ -178,3 +178,28 @@ def test_tracker_history_shaped_update_does_not_double_count() -> None:
     assert tracker.usage is not None
     assert tracker.usage["input_tokens"] == 300
     assert tracker.usage["output_tokens"] == 30
+
+
+def test_manual_continuation_does_not_rebill_old_snapshot():
+    from octop.infra.gateway.process.usage_record import UsageTracker
+
+    tracker = UsageTracker(explicit_only=True)
+    tracker.observe(
+        {
+            "type": "state_snapshot",
+            "data": {
+                "messages": [
+                    {
+                        "role": "assistant",
+                        "id": "prior",
+                        "usage_metadata": {"input_tokens": 32, "output_tokens": 8},
+                    }
+                ]
+            },
+        }
+    )
+    assert tracker.usage is None
+    tracker.observe(
+        {"type": "usage", "call_id": "new", "usage": {"input_tokens": 40, "output_tokens": 2}}
+    )
+    assert tracker.usage and tracker.usage["model_calls"] == 1

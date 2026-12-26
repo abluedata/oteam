@@ -17,6 +17,7 @@ import { confirmDeleteConversation } from "../utils/deleteConversation";
 import type { Session } from "../hooks/useSessions";
 import type { SessionWorkStatus } from "../utils/sessionWorkStatus";
 import SessionChannelIcon from "./SessionChannelIcon";
+import { TurnStatus } from "./TurnStatus";
 import SessionShareMark from "./SessionShareMark";
 import SessionWorkStatusIcon from "./SessionWorkStatusIcon";
 import styles from "../index.module.less";
@@ -221,6 +222,7 @@ export default memo(function SessionItem({
       ) : (
         <>
           <span className={styles.sessionRowTitleGroup}>
+            <TurnStatus session={session} />
             <span className={styles.sessionRowTitle}>
               {session.name}
               {subtitle && <small>{subtitle}</small>}

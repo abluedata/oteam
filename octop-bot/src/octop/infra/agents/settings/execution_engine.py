@@ -1,4 +1,4 @@
-"""Global execution engine policy, switching, and external-agent probing facade (Codex / Antigravity).
+"""Global execution engine policy, switching, and external-agent probing facade.
 
 Tracks the single global source of truth ``active_execution_engine`` in the
 ``settings`` table while keeping ``active_model`` intact as the standard model
@@ -19,9 +19,9 @@ from typing import Any
 from octop_harness.acp.models import ACPRunnerConfig
 
 from octop.infra.agents.providers.resolved import list_resolved_models
-from octop.infra.agents.settings.acp import host_runner_argv
+from octop.infra.agents.settings.acp import host_runner_argv, pi_bridge_argv
+from octop.infra.agents.settings.acp_catalog import ACP_RUNNERS
 from octop.infra.agents.settings.acp_host import (
-    _CATALOG,
     _handshake,
     _host_env,
     _host_script,
@@ -313,16 +313,24 @@ def external_runner_config_for(runner: str) -> ACPRunnerConfig:
     clean = runner.strip()
     if not is_supported_external_agent(clean):
         raise OctopError(ErrorCode.SLASH_BAD_ARGS, f"unsupported external agent: {runner!r}")
-    spec = _CATALOG.get(clean)
+    spec = ACP_RUNNERS.get(clean)
     if spec is None:
         raise OctopError(ErrorCode.EXTERNAL_AGENT_UNAVAILABLE, f"missing catalog for {clean!r}")
     host_env = _host_env(None)
-    cmd, args = host_runner_argv(spec.command, list(spec.args), host_env)
-    # Pass only PATH so child lookup matches host discovery without copying secrets.
+    cmd, args = (
+        pi_bridge_argv()
+        if clean == "pi"
+        else host_runner_argv(spec.command, list(spec.args), host_env)
+    )
+    # Keep discovery and per-user paths consistent without storing host credentials.
     safe_env: dict[str, str] = {}
     if host_env.get("PATH"):
         safe_env["PATH"] = host_env["PATH"]
-    if clean == "antigravity" or is_antigravity_command(cmd, args):
+    if clean == "pi":
+        for key in ("PI_CODING_AGENT_DIR", "OCTOP_HOME"):
+            if host_env.get(key):
+                safe_env[key] = host_env[key]
+    elif clean == "antigravity" or is_antigravity_command(cmd, args):
         args = apply_antigravity_launch_args(args)
         safe_env = apply_antigravity_launch_env(safe_env)
     elif clean == "codex" or is_codex_acp_command(cmd, args):

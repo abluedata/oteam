@@ -21,7 +21,7 @@ class Job(BaseModel):
     expert: int | None = Field(default=None, ge=1)
     task: str = Field(min_length=1, max_length=800)
     after: list[int] = Field(default_factory=list, max_length=4)
-    runner: Literal["auto", "antigravity", "codex"] = "auto"
+    runner: Literal["auto"] | External = "auto"
 
 
 class Breakdown(BaseModel):

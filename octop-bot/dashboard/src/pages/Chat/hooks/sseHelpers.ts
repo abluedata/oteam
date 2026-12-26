@@ -5,6 +5,11 @@
  * can import types without a circular dependency on the store module.
  */
 
+import type { TurnOutcome } from "../../../api/modules/octopThreads";
+import type {
+  HitlActionRequest,
+  HitlReviewConfig,
+} from "../../../api/types/hitl";
 import type {
   MessageMetadata,
   ProcessErrorInfo,
@@ -30,17 +35,13 @@ export interface ToolCallData {
   pluginId?: string;
 }
 
-export interface HitlActionRequest {
-  name: string;
-  args?: Record<string, unknown>;
-  description?: string;
-}
+export type { HitlActionRequest };
 
 export type HitlRequestResolution = "approve" | "allow_tool" | "allow_all";
 
 export interface HitlRequestData {
   action_requests: HitlActionRequest[];
-  review_configs?: Array<{ action_name: string; allowed_decisions: string[] }>;
+  review_configs?: HitlReviewConfig[];
   status?: "pending" | "approved" | "rejected";
   resolution?: HitlRequestResolution;
   pending_id?: string;
@@ -247,6 +248,8 @@ export interface SessionStreamState {
   liveSpeakers: Set<string>;
   /** Mid-turn steer: ``turn.started`` / ``turn.resumed`` id (issue #1300). */
   activeTurnId?: string | null;
+  lastTurn?: TurnOutcome | null;
+  rejectedResumeId?: string;
   /** User who started ``activeTurnId``. Shared sessions block everyone else. */
   activeTurnUserId?: number | null;
   /** Server-acked undrained steers (internal; drives transcript lifecycle). */
@@ -279,4 +282,5 @@ export interface SessionSnapshot {
   /** Sorted speaker keys still generating (see SessionStreamState.liveSpeakers). */
   liveSpeakers: string[];
   activeTurnId?: string | null;
+  lastTurn?: TurnOutcome | null;
 }

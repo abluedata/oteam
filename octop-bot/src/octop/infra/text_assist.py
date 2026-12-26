@@ -7,6 +7,7 @@ import logging
 from typing import Any, Literal, get_args
 
 from octop.i18n import tr
+from octop.infra.agents.settings.execution_engine_catalog import ExternalAgentId
 from octop.infra.errors import ErrorCode, OctopError
 from octop.infra.utils.llm_text import strip_thinking
 from octop.infra.utils.locale import Locale, normalize_locale
@@ -85,9 +86,7 @@ def _prompt_pair(
     return system, user
 
 
-async def polish_external_prompt(
-    db: Any, runner: Literal["codex", "antigravity"], text: str, locale: str
-) -> str:
+async def polish_external_prompt(db: Any, runner: ExternalAgentId, text: str, locale: str) -> str:
     """One explicit edit in a throwaway text-only session with no workspace access."""
     from octop.infra.organization.execution import Cancellation
     from octop.infra.organization.personal_acp import run_external

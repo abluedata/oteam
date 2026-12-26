@@ -19,13 +19,15 @@ from octop.infra.run_control import ControlError
 from octop.infra.run_control.commands import APPROVAL
 from octop.infra.run_control.contracts import Snapshot
 from octop.infra.run_control.journal import State
-from octop.infra.workspaces.assignment_copy import AssignmentCopy
+from octop.infra.workspaces.assignment_copy import open_assignment
+from octop.infra.workspaces.delegation import assign_mount_grants, workspace_grant
 
 from .adaptive import REVIEWS, Assignment, control_outputs, resolve_nodes, review
-from .goals import Goal, PersonalChatGoal
+from .goals import Goal, PersonalChatGoal, module_allowed
 from .personal_experts import private_chief_thread
 from .personal_routing import TaskOptions
 from .routing import Intent
+from .workspace_engine import check_workspace_engine
 
 MessageSourceKind = Literal["chat_thread", "bot_group"]
 
@@ -85,9 +87,21 @@ def execution_steps(goal: Goal, snap: Snapshot, db: DatabasePool) -> list[Execut
     return result
 
 
+class WorkspaceMountSummary(BaseModel):
+    workspace_id: str
+    name: str
+    alias: str = ""
+    mode: Literal["read", "write"] = "write"
+    merged_count: int = 0
+    conflicts: list[str] = Field(default_factory=list, exclude_if=lambda value: not value)
+
+
 class LinkedTaskMessage(BaseModel):
     workspace_name: str = Field(default="", exclude_if=lambda value: not value)
     workspace_conflicts: list[str] = Field(default_factory=list, exclude_if=lambda value: not value)
+    workspace_mounts: list[WorkspaceMountSummary] = Field(
+        default_factory=list, exclude_if=lambda value: not value
+    )
     execution_steps: list[ExecutionStep] = Field(
         default_factory=list, exclude_if=lambda items: not items
     )
@@ -170,10 +184,16 @@ class MessageLinks:
         require_experts: bool = False,
         source_message_id: str | None = None,
     ) -> LinkedTaskMessage:
+        grants = None
+
         def bind(db: DatabasePool, goal: Goal) -> None:
+            if grants is not None and grants != goal.plan.active_workspace_grants:
+                raise ControlError("workspace_revoked")
             chief_id = private_chief_thread(db, user_id, source_id).agent_id
             minimum = 1 if goal.plan.strategy == "single" else 2
-            if (require_experts or goal.plan.workspace_grant) and len(goal.plan.experts) < minimum:
+            if (require_experts or goal.plan.active_workspace_grants) and len(
+                goal.plan.experts
+            ) < minimum:
                 raise ControlError("expert_unavailable")
             self._insert(
                 db,
@@ -191,9 +211,34 @@ class MessageLinks:
             command_id="chat:" + hashlib.sha256(f"{source_id}\0{command_id}".encode()).hexdigest(),
             intent=Intent(goal=instruction, visibility="private"),
             criteria="只报告有实际依据的变更和未核实的内容。"
-            if execution and execution.workspace_id
+            if execution and execution.has_workspace
             else "先写结论或交付内容，再简要说明做了什么、哪些未核实。不要声称执行过外部操作。",
         )
+        if goal.execution.has_workspace:
+            # Never hold the intake transaction across a provider call.
+            await asyncio.to_thread(private_chief_thread, self.db, user_id, source_id)
+            if not await asyncio.to_thread(module_allowed, self.db, user_id):
+                raise ControlError("forbidden")
+            prior = await asyncio.to_thread(
+                self.runs.org.goals.previous_workspace_job, user_id, goal
+            )
+            if prior:
+                return await asyncio.to_thread(
+                    self._read_link, user_id, prior, "chat_thread", source_id
+                )
+            resolved = await asyncio.to_thread(
+                lambda: [
+                    (workspace_grant(self.db, user_id, b.workspace_id), b)
+                    for b in goal.execution.requested_bindings
+                ]
+            )
+            grants = assign_mount_grants(resolved)
+            sessions = self.runs.org.sessions
+            if not sessions:
+                raise ControlError("expert_unavailable")
+            goal.workspace_engine = await check_workspace_engine(
+                self.db, user_id, sessions.registry
+            )
         snap = await self.runs.org.create(user_id, goal, bind_personal_chat=bind)
         return await asyncio.to_thread(
             self._read_link, user_id, snap.target_id, "chat_thread", source_id
@@ -332,21 +377,37 @@ class MessageLinks:
         actions = view.capabilities or []
         now = int(time.time())
         excerpt = None
-        conflicts = []
+        conflicts: list[str] = []
+        grants = [] if goal.revoked else goal.plan.active_workspace_grants
+        mount_summaries: list[WorkspaceMountSummary] = []
         if not goal.revoked:
             excerpt = result_excerpt(
                 self.db, view, merged=goal.plan.personal_chat and goal.plan.strategy == "partition"
             )
-            if goal.plan.workspace_grant and view.status == "completed":
-                copy = AssignmentCopy.for_run(self.db, user_id, goal.plan.workspace_grant, snap)
+            receipt_by_wid = {}
+            if grants and view.status == "completed":
+                copy = open_assignment(self.db, user_id, grants, snap)
                 receipt = copy.receipt()
                 conflicts = receipt.conflicts
                 excerpt = "\n\n".join(filter(None, [receipt.report, excerpt]))[:600]
+                receipt_by_wid = {m.workspace_id: m for m in receipt.mounts}
+            if len(grants) > 1 or any(g.mode == "read" for g in grants):
+                for g in grants:
+                    mr = receipt_by_wid.get(g.workspace_id)
+                    mount_summaries.append(
+                        WorkspaceMountSummary(
+                            workspace_id=g.workspace_id,
+                            name=g.name,
+                            alias=g.alias,
+                            mode=g.mode,
+                            merged_count=mr.merged_count if mr else 0,
+                            conflicts=mr.conflicts if mr else [],
+                        )
+                    )
         return LinkedTaskMessage(
             workspace_conflicts=conflicts,
-            workspace_name=goal.plan.workspace_grant.name
-            if goal.plan.workspace_grant and not goal.revoked
-            else "",
+            workspace_mounts=mount_summaries,
+            workspace_name=", ".join(g.name for g in grants) if grants else "",
             link_id=link["id"],
             group_id=goal.group_id,
             source_kind=link["source_kind"],

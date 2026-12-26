@@ -179,7 +179,7 @@ and `allow_download` still apply to users who can already view the package.
 | `GET /agents/{id}/chat/welcome` | agent access | `{welcome_message, quick_prompts, task_examples}`; `task_examples` is `null` when the workspace field is absent |
 | `POST /text/assist` | JWT | Unified polish/generate: body `{kind, text?, context?, locale?, default_model?, agent_id?}` → `{text}`. Form kinds require `context.name`; `chat.prompt` requires `text`. Model defaults to automatic routing. |
 | `POST /agents/{id}/chat/polish` | owner | **Deprecated** compat alias for `POST /text/assist` with `kind=chat.prompt` |
-| `POST /agents/{id}/chat/hitl/resume` | owner | body `{thread_id, decisions: [...], hitl_policy?}` → SSE chunk stream; finishes with `{"type":"done"}`. When the resume stops on another approval, the done frame is `{"type":"done","hitl_paused":true}` and parked steers stay queued. Optional `hitl_policy` (`ask` / `allow_all` / `allow_tools`) is a thread-scoped bypass and does not change global tool-approval settings. |
+| `POST /agents/{id}/chat/hitl/resume` | owner | The body `{thread_id, decisions: [...], hitl_policy?}` starts an SSE stream ending with `{"type":"done"}`. When another approval pauses the turn, the final frame is `{"type":"done","hitl_paused":true}` and parked steers stay queued. The optional `hitl_policy` applies only to this thread. The server can auto-resume up to 200 consecutive approvals. If any `action_requests[].requires_explicit_approval` is true, clients must wait for the user even under `allow_all` or `allow_tools`. |
 
 Model calls retain LangChain's default retry eligibility and the configured
 retry budget/backoff. Exhausted calls raise and remain failed
@@ -194,6 +194,25 @@ not become long-term memory.
 The previous `POST /agents/{id}/chat/stream` is gone. The dashboard
 streams turns over the WebSocket above; HITL resume stays on SSE
 because each request is a one-shot continuation.
+
+### Model step recovery
+
+The thread list, history and `turn.ended` expose `last_turn`. Its `status` is
+`running`, `done`, `failed`, `limit_reached` or `aborted`. For a supported native
+expert, `turn_resume_max_attempts` sets the number of automatic continuations
+after a transient model failure (0–10, default 0). A `turn.retrying` frame
+reports `waiting` or `resuming` in `phase`. Cancellation ends the attempt.
+
+When `last_turn.can_resume` is true, the owner can send
+`{"type":"resume_turn","thread_id":"…","expected_turn_id":"…"}` on the chat
+WebSocket using `last_turn.id`. The server rechecks access and the saved
+resource scope. The new turn resumes the interrupted step without another
+user message. A stale, busy or mismatched checkpoint returns
+`resume.rejected`. Refresh history before offering another attempt.
+Approval pauses continue through the existing approval endpoint.
+When trajectory recording is enabled, events of kind `turn` carry status
+updates. They do not increase the step count or the number of user turns.
+Bridge, team and managed ACP sessions do not offer manual model recovery.
 
 ### Mid-turn steering
 
@@ -502,14 +521,16 @@ this gate at production: it creates test namespaces and a temporary failure trig
 
 | Method | Path | Auth | Notes |
 |--------|------|------|-------|
-| `GET`    | `/acp` | user | current user's global runner list |
-| `PUT`    | `/acp` | user | replace global runners |
+| `GET`    | `/acp` | admin | current user's global runner list |
+| `PUT`    | `/acp` | admin | replace global runners |
+| `POST`   | `/acp/detect` | admin | find installed agent CLIs without launching processes |
+| `POST`   | `/acp/connect` | admin | check selected runners by opening a session and enable successful ones |
 | `POST`   | `/acp/probe` | admin | probe command + ACP initialize; returns host install script and Octop prompt |
 | `POST`   | `/acp/ask` | admin | send `who are you?` over ACP and return the reply text |
 | `POST`   | `/acp/install` | admin | best-effort install of a built-in runner, then probe again |
-| `GET`    | `/acp/{runner_name}` | user | one runner |
-| `PUT`    | `/acp/{runner_name}` | user | upsert one runner |
-| `DELETE` | `/acp/{runner_name}` | user | delete a custom runner (built-ins are protected) |
+| `GET`    | `/acp/{runner_name}` | admin | one runner |
+| `PUT`    | `/acp/{runner_name}` | admin | upsert one runner |
+| `DELETE` | `/acp/{runner_name}` | admin | delete a custom runner (built-ins are protected) |
 | `GET`    | `/agents/{aid}/acp` | owner | global runners + this agent's `tool_enabled` flag |
 | `PUT`    | `/agents/{aid}/acp` | owner | update `tool_enabled` and optionally the global list |
 | `PUT`    | `/agents/{aid}/acp/tool` | owner | toggle the `acp_runner` tool only |

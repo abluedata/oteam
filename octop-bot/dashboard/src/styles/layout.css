@@ -160,7 +160,8 @@ html[data-octop-caption-band] #root [data-octop-window-controls-spacer] {
   background: #c50f1f;
 }
 
-html[data-octop-desktop-chrome] .octop-desktop-drag {
+html[data-octop-desktop-chrome] .octop-desktop-drag,
+html[data-octop-desktop-chrome="mac"] [data-octop-page-header] {
   -webkit-app-region: drag;
   app-region: drag;
   user-select: none;

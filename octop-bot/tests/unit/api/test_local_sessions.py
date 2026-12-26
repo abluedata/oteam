@@ -48,6 +48,7 @@ def hub(workspace_server, tmp_path, monkeypatch):
     server = workspace_server
     monkeypatch.setenv("OCTOP_CODEX_SESSIONS_DIR", str(tmp_path / "codex"))
     monkeypatch.setenv("OCTOP_CLAUDE_PROJECTS_DIR", str(tmp_path / "claude"))
+    monkeypatch.setenv("OCTOP_PI_SESSIONS_DIR", str(tmp_path / "pi"))
     monkeypatch.setenv("OCTOP_DISABLE_EXTERNAL_ACP_PROBE", "1")
     monkeypatch.setenv("OCTOP_IN_CONTAINER", "0")
     monkeypatch.setattr(local_sessions, "_runtime", runtime.LocalSessionRuntime())
@@ -150,6 +151,7 @@ def test_codex_cleanup_empty_workspaces_cache_and_detail(hub, tmp_path):
         "antigravity",
         "codex",
         "claude_code",
+        "pi",
         "oteam",
     ]
     assert [g["workspace_id"] for g in data["workspaces"]] == [empty_id, project_id, "default"]
@@ -221,6 +223,7 @@ def test_claude_history_and_allowed_root(hub, tmp_path):
         "message_id": "4",
         "role": "assistant",
         "content": "Description",
+        "provider": "claude_code",
         "thinking": "Inspect",
         "tool_summary": "Read",
         "model": "sonnet",
@@ -283,7 +286,7 @@ def test_git_worktree_group_and_creation(hub, tmp_path):
     )
 
 
-@pytest.mark.parametrize("provider", ["codex", "claude_code", "antigravity"])
+@pytest.mark.parametrize("provider", ["codex", "claude_code", "antigravity", "pi"])
 def test_external_authorization_precedes_all_host_access(hub, tmp_path, monkeypatch, provider):
     hub.sign_in(hub.owner)
     scan = Mock(side_effect=AssertionError("unexpected host scan"))

@@ -342,6 +342,31 @@ def test_build_harness_configs_disables_stream_usage_for_custom(store: ProviderS
     assert providers[0].headers == {"X-Test": "1"}
 
 
+@pytest.mark.parametrize(
+    ("kind", "base_url", "stateless"),
+    [
+        ("openai", "https://chatgpt.com/backend-api/codex/", True),
+        ("openai", "https://api.openai.com/v1", False),
+        ("openai", "https://relay.example/chatgpt.com/backend-api/codex", False),
+        ("openai", "http://chatgpt.com/backend-api/codex", False),
+        ("openai", "https://chatgpt.com/backend-api/codex/v1", False),
+        ("anthropic", "https://chatgpt.com/backend-api/codex", False),
+    ],
+)
+def test_only_codex_endpoint_uses_stateless_responses(
+    store: ProviderStore, kind: str, base_url: str, stateless: bool
+) -> None:
+    store._provider_repo.create(
+        name="custom",
+        kind=kind,
+        base_url=base_url,
+        api_key="sk-test",
+        models_json=json.dumps([{"id": "gpt-5.4", "name": "GPT-5.4"}]),
+    )
+    provider = store.build_harness_configs()[0]
+    assert provider.stateless_responses is stateless
+
+
 def test_build_harness_configs_honors_stream_usage_override(store: ProviderStore) -> None:
     store._provider_repo.create(
         name="mindie-private",

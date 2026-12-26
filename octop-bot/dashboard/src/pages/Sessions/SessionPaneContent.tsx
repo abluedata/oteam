@@ -101,7 +101,7 @@ export function SessionPaneContent({
     isActive &&
     routeSessionKey &&
     routeSessionKey === pane.sessionKey &&
-    /^(codex|claude_code|antigravity):.+/.test(routeSessionKey)
+    /^(codex|claude_code|antigravity|pi):.+/.test(routeSessionKey)
       ? routeSessionKey
       : null;
   const [opening, setOpening] = useState<LocalSessionSummary | null>(null);

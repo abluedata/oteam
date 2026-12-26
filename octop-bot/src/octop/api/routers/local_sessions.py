@@ -362,15 +362,19 @@ async def send(
     user: User = Depends(_WORKSPACE_PERM),
     server: OctopServer = Depends(get_server),
 ) -> LocalSessionTurnAccepted:
+    services, _ = _services(server)
     key = _runtime.canonical(body.session_key)
-    session = (await _index(server, user, key)).get(key)
-    state = await asyncio.to_thread(load_init_state, _services(server)[0], user)
+    index = await _index(server, user, key)
+    session = index.get(key)
+    state = await asyncio.to_thread(load_init_state, services, user)
     return await send_local_session_message(
         _runtime,
         user,
         session,
         body,
         workspace_authorized=session.workspace_id in state.selected_workspace_ids,
+        services=services,
+        index=index,
     )
 
 
@@ -387,10 +391,10 @@ async def turn_stream(
     server: OctopServer = Depends(get_server),
 ) -> StreamingResponse:
     key = _runtime.canonical(session_key)
-    (await _index(server, user, key)).get(key)
+    resolved = (await _index(server, user, key)).get(key).session_key
 
     async def frames() -> AsyncIterator[str]:
-        async for event in _runtime.events(key):
+        async for event in _runtime.events(resolved):
             yield f"data: {json.dumps(event, ensure_ascii=False)}\n\n"
 
     return _sse(frames())

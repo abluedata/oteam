@@ -1,11 +1,9 @@
 import { request, requestBlob, requestRawResponse } from "../request";
 import i18n from "../../i18n";
 
-export type LocalSessionProvider =
-  | "oteam"
-  | "codex"
-  | "claude_code"
-  | "antigravity";
+import type { ExternalAgentId } from "./externalAgents";
+
+export type LocalSessionProvider = "oteam" | "claude_code" | ExternalAgentId;
 
 export type LocalSessionStatus = "running" | "idle" | "stopped";
 
@@ -128,6 +126,7 @@ export interface LocalSessionMessage {
   message_id: string;
   role: "user" | "assistant" | "system";
   content: string;
+  provider?: LocalSessionProvider | null;
   images?: LocalSessionImage[];
   activities?: LocalSessionActivity[];
   thinking: string;
@@ -168,6 +167,7 @@ export interface CreateLocalSessionRequest {
 
 export interface SendLocalSessionRequest {
   session_key: string;
+  provider?: LocalSessionProvider | null;
   prompt: string;
   images?: LocalSessionImage[];
   model?: string | null;

@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
-from collections import deque
 from pathlib import Path
 from typing import Any
 
@@ -28,31 +27,17 @@ from octop.infra.utils.host_dirs import (
     running_in_container,
 )
 from octop.infra.utils.paths import PathLayout
+from octop.infra.workspaces.content_search import (
+    SKIP_SEARCH_DIRS as SKIP_SEARCH_DIRS,
+)
+from octop.infra.workspaces.content_search import (
+    invalidate_search,
+    search_files,
+)
 
 DEFAULT_WORKSPACE_ID = "default"
 _MAX_FILE_BYTES = 20 * 1024 * 1024
 _MAX_LIST_ENTRIES = 500
-_MAX_SEARCH_ENTRIES = 200
-_MAX_SEARCH_DEPTH = 7
-SKIP_SEARCH_DIRS = frozenset(
-    {
-        ".git",
-        ".hg",
-        ".svn",
-        "node_modules",
-        ".venv",
-        "venv",
-        "__pycache__",
-        ".mypy_cache",
-        ".pytest_cache",
-        ".ruff_cache",
-        "dist",
-        "build",
-        ".next",
-        ".nuxt",
-        "target",
-    }
-)
 _SKIP_DIRECT_DIRS = frozenset({".git"})
 _MEMORY_CANDIDATES: tuple[tuple[str, str], ...] = (
     ("AGENTS.md", "instruction"),
@@ -362,7 +347,7 @@ def list_workspace_files(
     path: str = ".",
     query: str = "",
 ) -> dict[str, Any]:
-    """List directory children or recursively filter workspace files by name."""
+    """List directory children or search relative paths and text within the workspace."""
     rel = _sanitize_rel_path(path)
     root_resolved = root.resolve()
     target = _resolve_under_root(root_resolved, rel)
@@ -391,32 +376,7 @@ def list_workspace_files(
                     break
         return {"path": rel, "query": "", "entries": entries, "truncated": truncated}
 
-    queue: deque[tuple[Path, int]] = deque([(target, 0)])
-    while queue and len(entries) < _MAX_SEARCH_ENTRIES:
-        cur_dir, depth = queue.popleft()
-        if depth > _MAX_SEARCH_DEPTH:
-            continue
-        try:
-            children = sorted(
-                cur_dir.iterdir(),
-                key=lambda p: (not p.is_dir(), p.name.lower()),
-            )
-        except OSError:
-            continue
-        for child in children:
-            if child.name in SKIP_SEARCH_DIRS:
-                continue
-            item = _entry_dict(root_resolved, child)
-            if item is None:
-                continue
-            if needle in child.name.lower() or needle in str(item["path"]).lower():
-                entries.append(item)
-                if len(entries) >= _MAX_SEARCH_ENTRIES:
-                    truncated = True
-                    break
-            if child.is_dir() and depth < _MAX_SEARCH_DEPTH:
-                queue.append((child, depth + 1))
-
+    entries, truncated = search_files(root_resolved, target, needle)
     return {"path": rel, "query": query.strip(), "entries": entries, "truncated": truncated}
 
 
@@ -454,6 +414,7 @@ def create_workspace_subfolder(
     except OSError as exc:
         raise OctopError(ErrorCode.INTERNAL_ERROR, f"Failed to create folder: {exc}") from exc
 
+    invalidate_search(root_resolved)
     item = _entry_dict(root_resolved, new_dir)
     if item is None:
         raise OctopError(ErrorCode.INTERNAL_ERROR, "Failed to inspect created folder")

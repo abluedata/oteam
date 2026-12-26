@@ -17,11 +17,16 @@ from octop.infra.run_control import ControlError, Snapshot
 from octop.infra.run_control.contracts import ExecutionBinding
 from octop.infra.utils.locale import resolve_user_locale
 from octop.infra.utils.ulid import new_ulid
-from octop.infra.workspaces.assignment_copy import FILE_TOOLS, bind_assignment
+from octop.infra.workspaces.assignment_copy import (
+    FILE_TOOLS,
+    AssignmentMounts,
+    bind_assignment,
+)
 
 from .goals import Goal, Goals
 from .personal_acp import run_external
 from .personal_experts import ExpertRef, assigned_expert, private_chief_thread
+from .workspace_tools import workspace_tools
 
 if TYPE_CHECKING:
     from octop.infra.agents.manager import AgentManager
@@ -95,37 +100,65 @@ class ExpertSessions:
         cancel: Cancellation,
     ) -> InboundMessage:
         row = assigned_expert(db, owner, expert)
-        # A workspace turn uses the native file middleware even during global ACP takeover.
-        # Explicitly managed experts have no native workspace execution path.
-        if cancel.workspace:
-            if expert.runner or row.kind == "managed":
-                raise ControlError("external_forbidden")
-        elif self.registry.effective_managed_runner(row) != expert.runner:
+        if cancel.workspace and row.kind == "managed":
+            raise ControlError("external_forbidden")
+        if self.registry.effective_managed_runner(row) != expert.runner:
             raise ControlError("external_forbidden")
         agent = row.agent_id
         model = ""
         if not expert.runner:
             model = (
-                self.registry.providers.resolve_explicit_default_model(
-                    row, self.registry.get_config(agent)
+                cancel.workspace_engine.model
+                if cancel.workspace_engine
+                else (
+                    self.registry.providers.resolve_explicit_default_model(
+                        row, self.registry.get_config(agent)
+                    )
+                    or self.registry.resolve_fallback_model_ref()
+                    or ""
                 )
-                or self.registry.resolve_fallback_model_ref()
-                or ""
             )
-            if not model or not self.registry.model_ref_allowed_for_user(owner, model):
+            if (
+                not model
+                or not self.registry.model_ref_allowed_for_user(owner, model)
+                or (
+                    cancel.workspace_engine
+                    and not self.registry.is_auto_route_model_available(model)
+                )
+            ):
                 raise ControlError("model_unavailable")
         locale = resolve_user_locale(user_repo=UserRepo(db), user_id=owner)
         task = material["assigned_deliverable"] or material["goal"]
         if cancel.workspace:
-            text = tr(
-                "octop_bot.workspace_assignment"
-                if material["assigned_deliverable"]
-                else "octop_bot.workspace_single_assignment",
-                locale,
-                task=task,
-                goal=material["goal"],
-                name=cancel.workspace.grant.name,
-            )
+            if isinstance(cancel.workspace, AssignmentMounts):
+                readonly_label = "只读" if locale.lower().startswith("zh") else "read-only"
+                writable_label = "可写" if locale.lower().startswith("zh") else "read/write"
+                mount_lines = "\n".join(
+                    f"- {c.grant.alias}/ ({c.grant.name}, "
+                    f"{readonly_label if c.grant.mode == 'read' else writable_label})"
+                    for c in cancel.workspace.copies
+                )
+                text = tr(
+                    "octop_bot.workspace_multi_assignment"
+                    if material["assigned_deliverable"]
+                    else "octop_bot.workspace_multi_single_assignment",
+                    locale,
+                    task=task,
+                    goal=material["goal"],
+                    mounts=mount_lines,
+                )
+            else:
+                text = tr(
+                    "octop_bot.workspace_assignment"
+                    if material["assigned_deliverable"]
+                    else "octop_bot.workspace_single_assignment",
+                    locale,
+                    task=task,
+                    goal=material["goal"],
+                    name=cancel.workspace.grant.name,
+                )
+                if cancel.workspace.grant.mode == "read":
+                    text += "\n" + tr("octop_bot.workspace_readonly_note", locale)
         else:
             text = tr("octop_bot.assignment", locale, task=task, goal=material["goal"])
         if material["changes"]:
@@ -187,7 +220,7 @@ class ExpertSessions:
         cancel: Cancellation,
     ) -> str:
         tid = cancel.expert_thread_id
-        if not tid or not expert.runner or cancel.workspace:
+        if not tid or not expert.runner:
             raise ControlError("external_forbidden")
 
         def authorize() -> None:
@@ -201,9 +234,17 @@ class ExpertSessions:
         locale = await asyncio.to_thread(resolve_user_locale, user_repo=UserRepo(db), user_id=owner)
         role = tr("octop_bot.expert_role", locale, name=expert.name)
         try:
-            reply = await run_external(
-                db, expert.runner, f"{role}\n{msg.text}", len(msg.text) < 600, task[:800], cancel
-            )
+            if cancel.workspace:
+                role += "\n" + tr("octop_bot.external_workspace", locale)
+            async with workspace_tools(self.registry, expert, cancel, authorize):
+                reply = await run_external(
+                    db,
+                    expert.runner,
+                    f"{role}\n{msg.text}",
+                    len(msg.text) < 600,
+                    task[:800],
+                    cancel,
+                )
         except ControlError as exc:
             if not cancel.is_set():
                 key = (

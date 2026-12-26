@@ -15,27 +15,23 @@ import type { HitlDecisionHandler } from "../../../api/types/hitl";
 import type { ChatMessage } from "../hooks/useChat";
 import { useAnchoredTaskSlots } from "./taskMessageAnchors";
 import type { ComposerTagLookups } from "./UserMessageComposerTags";
-import MessageBubble from "./MessageBubble";
-import AssistantTurnView from "./AssistantTurnView";
+import type { DispatchProposalConfirmPayload } from "./DispatchProposalCard";
+import {
+  renderMessageGroup,
+  type GroupRenderContext,
+} from "./MessageListGroup";
 import ScrollToBottomButton from "./ScrollToBottomButton";
 import GeneratingIndicator from "./GeneratingIndicator";
 import TurnTimelineRail from "./TurnTimelineRail";
-import { isLiveAssistantTurn } from "./liveAssistantTurn";
 import {
   awaitingVisibleAssistantReply,
   chatGeneratingPhase,
 } from "./generatingGate";
 import { useAutoScroll } from "../hooks/useAutoScroll";
 import { findLastBrowserTurnGroupIndex } from "../utils/messageContent";
-import {
-  groupConsecutiveAssistantMessages,
-  type MessageGroup,
-} from "../utils/messageGrouping";
+import { groupConsecutiveAssistantMessages } from "../utils/messageGrouping";
 import { resolveLiveSpeakerNames } from "../utils/liveSpeakerLabel";
-import {
-  useEmbeddedChat,
-  type EmbeddedMessageSlotMeta,
-} from "../ChatRouteContext";
+import { useEmbeddedChat } from "../ChatRouteContext";
 import { useAgent } from "../../../context/AgentContext";
 import {
   nextCanLoadOlder,
@@ -90,6 +86,9 @@ interface MessageListProps {
   forkDisabledHint?: string;
   onAcpPermissionSelect?: (message: string) => void;
   onHitlDecision?: HitlDecisionHandler;
+  onConfirmDispatchProposal?: (
+    payload: DispatchProposalConfirmPayload,
+  ) => Promise<boolean>;
   onOpenBrowser?: () => void;
   onEditFile?: () => void;
   onRunShellCommand?: (code: string) => void;
@@ -99,176 +98,6 @@ interface MessageListProps {
   appendFooter?: ReactNode;
   /** Notify chat chrome when the in-thread turn rail is shown (for gutter align). */
   onTurnRailVisibilityChange?: (visible: boolean) => void;
-}
-
-interface GroupRenderContext {
-  agentId?: string | null;
-  composerLookups?: ComposerTagLookups;
-  isStreaming?: boolean;
-  liveSpeakers?: ReadonlyArray<string>;
-  lastBrowserGroupIndex: number;
-  lastAssistantGroupIndex: number;
-  lastUserGroupIndex: number;
-  onRegenerate?: (messageId: string) => void;
-  onDisableStreamUsage?: () => Promise<boolean>;
-  onEditUserMessage?: (messageId: string, newText: string) => void;
-  onWithdrawSteer?: (messageId: string) => void;
-  onForkAssistantMessage?: (messageId: string) => void;
-  forkDisabled?: boolean;
-  forkDisabledHint?: string;
-  onAcpPermissionSelect?: (message: string) => void;
-  onHitlDecision?: HitlDecisionHandler;
-  onOpenBrowser?: () => void;
-  onEditFile?: () => void;
-  onRunShellCommand?: (code: string) => void;
-  shellCommandDisabled?: boolean;
-  shellCommandDisabledTitle?: string;
-  compactProcess?: boolean;
-  registerBubbleRef: (messageId: string, el: HTMLDivElement | null) => void;
-  renderMessageBadge?: (msg: EmbeddedMessageSlotMeta) => ReactNode;
-  renderMessageFooter?: (msg: EmbeddedMessageSlotMeta) => ReactNode;
-  renderAfterGroup?: (groupIndex: number) => ReactNode;
-}
-
-function renderMessageGroup(
-  group: MessageGroup,
-  groupIndex: number,
-  ctx: GroupRenderContext,
-) {
-  const openBrowserHandler =
-    ctx.onOpenBrowser && groupIndex === ctx.lastBrowserGroupIndex
-      ? ctx.onOpenBrowser
-      : undefined;
-  const afterLatestUser = groupIndex > ctx.lastUserGroupIndex;
-  const isTurnInProgress = isLiveAssistantTurn({
-    isStreaming: Boolean(ctx.isStreaming),
-    groupIndex,
-    lastAssistantGroupIndex: ctx.lastAssistantGroupIndex,
-    lastUserGroupIndex: ctx.lastUserGroupIndex,
-  });
-
-  if (!group.isGroup || group.messages.length === 1) {
-    const msg = group.messages[0];
-    if (msg.role === "assistant") {
-      const slotMeta: EmbeddedMessageSlotMeta = {
-        id: msg.id,
-        role: msg.role,
-        content: msg.content,
-        msgPk: msg.msgPk,
-      };
-      return (
-        <div
-          data-message-id={msg.id}
-          data-role="assistant"
-          ref={(el) => {
-            ctx.registerBubbleRef(msg.id, el);
-          }}
-        >
-          {ctx.renderMessageBadge?.(slotMeta)}
-          <AssistantTurnView
-            messages={[msg]}
-            agentId={ctx.agentId}
-            isTurnInProgress={isTurnInProgress}
-            afterLatestUser={afterLatestUser}
-            liveSpeakers={ctx.liveSpeakers}
-            onRegenerate={ctx.onRegenerate}
-            onDisableStreamUsage={ctx.onDisableStreamUsage}
-            onEditUserMessage={ctx.onEditUserMessage}
-            onForkAssistantMessage={ctx.onForkAssistantMessage}
-            forkDisabled={ctx.forkDisabled}
-            forkDisabledHint={ctx.forkDisabledHint}
-            onAcpPermissionSelect={ctx.onAcpPermissionSelect}
-            onHitlDecision={ctx.onHitlDecision}
-            onOpenBrowser={openBrowserHandler}
-            onEditFile={ctx.onEditFile}
-            onRunShellCommand={ctx.onRunShellCommand}
-            shellCommandDisabled={ctx.shellCommandDisabled}
-            shellCommandDisabledTitle={ctx.shellCommandDisabledTitle}
-            compactProcess={ctx.compactProcess}
-            isLatestAssistantTurn={groupIndex === ctx.lastAssistantGroupIndex}
-          />
-          {ctx.renderMessageFooter?.(slotMeta)}
-          {ctx.renderAfterGroup?.(groupIndex)}
-        </div>
-      );
-    }
-    const userSlotMeta: EmbeddedMessageSlotMeta = {
-      id: msg.id,
-      role: msg.role,
-      content: msg.content,
-      msgPk: msg.msgPk,
-    };
-    return (
-      <div
-        data-message-id={msg.id}
-        data-role={msg.role}
-        ref={(el) => {
-          ctx.registerBubbleRef(msg.id, el);
-        }}
-      >
-        <MessageBubble
-          message={msg}
-          agentId={ctx.agentId}
-          composerLookups={ctx.composerLookups}
-          onRegenerate={ctx.onRegenerate}
-          onDisableStreamUsage={ctx.onDisableStreamUsage}
-          onEditUserMessage={ctx.onEditUserMessage}
-          onWithdrawSteer={ctx.onWithdrawSteer}
-        />
-        {ctx.renderMessageFooter?.(userSlotMeta)}
-        {ctx.renderAfterGroup?.(groupIndex)}
-      </div>
-    );
-  }
-
-  const groupKey = group.messages[0]?.id ?? "assistant-turn";
-  const lastGroupMsg = group.messages[group.messages.length - 1];
-  const groupSlotMeta: EmbeddedMessageSlotMeta | null = lastGroupMsg
-    ? {
-        id: lastGroupMsg.id,
-        role: lastGroupMsg.role,
-        content: lastGroupMsg.content,
-        msgPk: lastGroupMsg.msgPk,
-      }
-    : null;
-  return (
-    <div
-      key={groupKey}
-      data-message-id={group.messages[0]?.id}
-      data-role="assistant"
-      ref={(el) => {
-        for (const msg of group.messages) {
-          ctx.registerBubbleRef(msg.id, el);
-        }
-      }}
-    >
-      {groupSlotMeta && ctx.renderMessageBadge?.(groupSlotMeta)}
-      <AssistantTurnView
-        messages={group.messages}
-        agentId={ctx.agentId}
-        isTurnInProgress={isTurnInProgress}
-        afterLatestUser={afterLatestUser}
-        liveSpeakers={ctx.liveSpeakers}
-        onRegenerate={ctx.onRegenerate}
-        onDisableStreamUsage={ctx.onDisableStreamUsage}
-        onEditUserMessage={ctx.onEditUserMessage}
-        onForkAssistantMessage={ctx.onForkAssistantMessage}
-        forkDisabled={ctx.forkDisabled}
-        forkDisabledHint={ctx.forkDisabledHint}
-        onAcpPermissionSelect={ctx.onAcpPermissionSelect}
-        onHitlDecision={ctx.onHitlDecision}
-        onOpenBrowser={openBrowserHandler}
-        onEditFile={ctx.onEditFile}
-        onRunShellCommand={ctx.onRunShellCommand}
-        shellCommandDisabled={ctx.shellCommandDisabled}
-        shellCommandDisabledTitle={ctx.shellCommandDisabledTitle}
-        compactProcess={ctx.compactProcess}
-        isLatestAssistantTurn={groupIndex === ctx.lastAssistantGroupIndex}
-      />
-      {groupSlotMeta && ctx.renderMessageFooter?.(groupSlotMeta)}
-      {ctx.renderAfterGroup?.(groupIndex)}
-    </div>
-  );
 }
 
 export default function MessageList(props: MessageListProps) {
@@ -299,6 +128,7 @@ export default function MessageList(props: MessageListProps) {
     forkDisabledHint,
     onAcpPermissionSelect,
     onHitlDecision,
+    onConfirmDispatchProposal,
     onOpenBrowser,
     onEditFile,
     onRunShellCommand,
@@ -835,6 +665,7 @@ export default function MessageList(props: MessageListProps) {
       forkDisabledHint,
       onAcpPermissionSelect,
       onHitlDecision,
+      onConfirmDispatchProposal,
       onOpenBrowser,
       onEditFile,
       onRunShellCommand,
@@ -865,6 +696,7 @@ export default function MessageList(props: MessageListProps) {
       forkDisabledHint,
       onAcpPermissionSelect,
       onHitlDecision,
+      onConfirmDispatchProposal,
       onOpenBrowser,
       onEditFile,
       onRunShellCommand,

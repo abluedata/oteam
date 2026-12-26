@@ -1,8 +1,9 @@
 .header {
   display: flex;
-  -webkit-app-region: no-drag;
   button,
   a {
+    -webkit-app-region: no-drag;
+    app-region: no-drag;
     border: 0;
     padding: 0;
     width: 32px;
@@ -17,6 +18,12 @@
       background: var(--fn-fill-hover);
     }
   }
+}
+
+:global(html[data-octop-desktop-chrome="mac"]) .header {
+  -webkit-app-region: drag;
+  app-region: drag;
+  user-select: none;
 }
 .panel {
   flex: none;

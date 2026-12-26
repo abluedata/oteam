@@ -13,6 +13,8 @@ import asyncio
 import json
 import logging
 import secrets
+from collections.abc import Awaitable, Callable, Iterator
+from contextlib import contextmanager
 from dataclasses import dataclass
 from typing import Any
 
@@ -48,6 +50,18 @@ class TeamWorkspaceScope:
     member_agent_id: str = ""
     mounts: tuple[str, ...] = ()
     shared_owners: tuple[tuple[str, str], ...] = ()
+    assignment_call: Callable[[str, dict[str, Any]], Awaitable[str]] | None = None
+
+
+@contextmanager
+def assignment_scope(call: Callable[[str, dict[str, Any]], Awaitable[str]]) -> Iterator[str]:
+    """Never reuse a private assignment capability across turns, even for the same expert."""
+    token = secrets.token_urlsafe(32)
+    _SCOPES[token] = TeamWorkspaceScope("", ".", execute=False, deliver=False, assignment_call=call)
+    try:
+        yield token
+    finally:
+        _SCOPES.pop(token, None)
 
 
 def team_workspace_scope(token: str) -> TeamWorkspaceScope | None:
@@ -226,6 +240,9 @@ async def handle_team_workspace_mcp(
         return mcp_err(req_id, JSONRPC_METHOD_NOT_FOUND, f"Method not found: {method}")
     name = str(params.get("name") or "") if isinstance(params, dict) else ""
     args = mcp_arguments(params)
+    if scope.assignment_call:
+        text = await scope.assignment_call(name, args)
+        return mcp_text_result(req_id, text, failed=text.startswith("Error:"))
     try:
         text = await run_workspace_tool(
             name,

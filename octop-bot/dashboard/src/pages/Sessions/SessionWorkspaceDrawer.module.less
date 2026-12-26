@@ -158,3 +158,32 @@
   background: var(--ws-warn);
   border-radius: 50%;
 }
+
+:global(html[data-octop-desktop-chrome="mac"]) {
+  .dock {
+    position: relative;
+
+    &::before {
+      content: "";
+      position: absolute;
+      top: 0;
+      left: 0;
+      right: 0;
+      height: 6px;
+      -webkit-app-region: drag;
+      app-region: drag;
+    }
+  }
+
+  .tabs,
+  .header {
+    -webkit-app-region: drag;
+    app-region: drag;
+    user-select: none;
+  }
+
+  .tab {
+    -webkit-app-region: no-drag;
+    app-region: no-drag;
+  }
+}

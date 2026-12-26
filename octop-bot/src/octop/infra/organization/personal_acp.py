@@ -1,10 +1,11 @@
-"""Isolated, one-turn ACP sessions for private text work. No project tools or approvals."""
+"""Isolated ACP turns for private work, optionally with one scoped file server."""
 
 from __future__ import annotations
 
 import asyncio
 import contextlib
 import json
+import logging
 import os
 import signal
 import tempfile
@@ -16,6 +17,7 @@ from octop.infra.agents.settings.execution_engine_catalog import (
     classify_account_error,
     extract_session_catalog,
 )
+from octop.infra.agents.teams.file_target import SERVER_NAME
 from octop.infra.bot_groups.ai_team_domain.external_stage_policy import (
     READONLY_SESSION_MODE,
     build_safe_stage_env,
@@ -25,6 +27,7 @@ from octop.infra.db.repos.settings import SettingsRepo
 from octop.infra.run_control import ControlError
 from octop.infra.run_control.contracts import ExecutionBinding
 from octop.infra.utils.posix_compat import killpg, sigkill
+from octop.infra.workspaces.assignment_copy import FILE_TOOLS
 
 from .personal_routing import External, external_allowed, select_model
 from .windows_job import WindowsJob
@@ -32,13 +35,84 @@ from .windows_job import WindowsJob
 if TYPE_CHECKING:
     from .execution import Cancellation
 
+logger = logging.getLogger(__name__)
+_AGY_SCHEMA_FILES = frozenset({f"{t}.json" for t in FILE_TOOLS} | {"instructions.md"})
+_AGY_READ_KEYS = frozenset({"Path", "StartLine", "EndLine", "ByteOffset"})
+
+
+def _is_isolated_agy_read(raw: Any, kind: Any, state_dir: Path | None) -> bool:
+    """Allow Antigravity to read only its own per-run MCP schemas and spilled tool outputs."""
+    if state_dir is None or kind not in (None, "read", "other"):
+        return False
+    if not isinstance(raw, dict) or "Path" not in raw or not set(raw).issubset(_AGY_READ_KEYS):
+        return False
+    raw_path = raw.get("Path")
+    if not isinstance(raw_path, str) or not raw_path:
+        return False
+    path = Path(raw_path)
+    if not path.is_absolute() or ".." in path.parts:
+        return False
+    try:
+        state_root = state_dir.resolve(strict=True)
+        resolved = path.resolve(strict=False)
+        if not resolved.is_relative_to(state_root):
+            return False
+        cur = path
+        while cur != state_root and cur != cur.parent:
+            if cur.is_symlink():
+                return False
+            cur = cur.parent
+        rel = resolved.relative_to(state_root).parts
+    except (OSError, ValueError, RuntimeError):
+        return False
+    # 1) <state>/antigravity-cli/mcp/octop-team-workspace/<tool>.json | instructions.md
+    if (
+        len(rel) == 4
+        and rel[0] == "antigravity-cli"
+        and rel[1] == "mcp"
+        and rel[2] == SERVER_NAME
+        and rel[3] in _AGY_SCHEMA_FILES
+    ):
+        return True
+    # 2) <state>/antigravity-cli/brain/<sid>/.system_generated/steps/<step>/output.txt
+    return (
+        len(rel) == 7
+        and rel[0] == "antigravity-cli"
+        and rel[1] == "brain"
+        and rel[3] == ".system_generated"
+        and rel[4] == "steps"
+        and rel[5].isdigit()
+        and rel[6] == "output.txt"
+    )
+
+
+def _workspace_tool(
+    raw: Any, title: str, *, kind: Any = None, state_dir: Path | None = None
+) -> bool:
+    if isinstance(raw, dict):
+        if "server" in raw:
+            tool = raw.get("tool")
+            return raw["server"] == SERVER_NAME and isinstance(tool, str) and tool in FILE_TOOLS
+        if "ServerName" in raw:
+            tool = raw.get("ToolName")
+            return raw["ServerName"] == SERVER_NAME and isinstance(tool, str) and tool in FILE_TOOLS
+    if _is_isolated_agy_read(raw, kind, state_dir):
+        return True
+    return any(
+        title in {f"{SERVER_NAME}: {t}", f"{SERVER_NAME}/{t}", f"mcp__{SERVER_NAME}__{t}"}
+        for t in FILE_TOOLS
+    )
+
 
 class TextClient:
-    def __init__(self) -> None:
+    def __init__(self, *, state_dir: Path | None = None) -> None:
         self.session_id = ""
         self.text = ""
         self.error = ""
         self.turn: asyncio.Task[Any] | None = None
+        self.workspace_calls: set[str] | None = None
+        self.pending_approvals: set[str] = set()
+        self.state_dir = state_dir
 
     def on_connect(self, conn: Any) -> None:
         pass
@@ -49,8 +123,30 @@ class TextClient:
             self.turn.cancel()
 
     async def request_permission(self, *args: Any, **kwargs: Any) -> Any:
-        from acp.schema import DeniedOutcome, RequestPermissionResponse
+        from acp.schema import AllowedOutcome, DeniedOutcome, RequestPermissionResponse
 
+        # Codex sends a separate approval with only the ID of the preceding MCP start.
+        call_id = getattr(kwargs.get("tool_call"), "tool_call_id", None)
+        if (
+            self.turn
+            and not self.error
+            and kwargs.get("session_id") == self.session_id
+            and kwargs.get("is_mcp_tool_approval") is True
+            and isinstance(call_id, str)
+            and call_id in self.pending_approvals
+        ):
+            self.pending_approvals.remove(call_id)
+            for option in kwargs.get("options") or []:
+                if option.kind == "allow_once":
+                    return RequestPermissionResponse(
+                        outcome=AllowedOutcome(outcome="selected", option_id=option.option_id)
+                    )
+        logger.warning(
+            "external request_permission blocked: session_match=%s is_mcp=%r in_pending=%s",
+            kwargs.get("session_id") == self.session_id,
+            kwargs.get("is_mcp_tool_approval"),
+            isinstance(call_id, str) and call_id in self.pending_approvals,
+        )
         self.refuse("external_tool_blocked")
         return RequestPermissionResponse(outcome=DeniedOutcome(outcome="cancelled"))
 
@@ -60,6 +156,39 @@ class TextClient:
         if isinstance(update, (ToolCallStart, ToolCallProgress)) or getattr(
             update, "tool_call_id", None
         ):
+            if self.workspace_calls is not None and self.turn and session_id == self.session_id:
+                if isinstance(update, ToolCallStart) and _workspace_tool(
+                    update.raw_input,
+                    update.title,
+                    kind=getattr(update, "kind", None),
+                    state_dir=self.state_dir,
+                ):
+                    raw = update.raw_input
+                    self.workspace_calls.add(update.tool_call_id)
+                    if isinstance(raw, dict) and SERVER_NAME in (
+                        raw.get("server"),
+                        raw.get("ServerName"),
+                    ):
+                        self.pending_approvals.add(update.tool_call_id)
+                    self.text = ""
+                    return
+                if (
+                    isinstance(update, ToolCallProgress)
+                    and update.tool_call_id in self.workspace_calls
+                ):
+                    if update.status in {"completed", "failed"}:
+                        self.pending_approvals.discard(update.tool_call_id)
+                        self.workspace_calls.discard(update.tool_call_id)
+                    return
+            raw = getattr(update, "raw_input", None)
+            logger.warning(
+                "external tool update blocked: type=%s title=%r kind=%r raw_keys=%s server=%r",
+                type(update).__name__,
+                getattr(update, "title", None),
+                getattr(update, "kind", None),
+                sorted(raw.keys()) if isinstance(raw, dict) else type(raw).__name__,
+                (raw.get("server") or raw.get("ServerName")) if isinstance(raw, dict) else None,
+            )
             self.refuse("external_tool_blocked")
         elif isinstance(update, AgentMessageChunk):
             if (
@@ -91,6 +220,8 @@ def launch(runner: External, root: Path) -> tuple[list[str], dict[str, str]]:
         state.mkdir()
         args[args.index("--gemini-dir") + 1] = str(state)
         args.extend(["--sandbox", "--disable-telemetry"])
+    elif runner == "pi":
+        args.extend(["--profile", "private"])
     else:
         # npx may only start the already installed official adapter.
         env.update(
@@ -195,23 +326,34 @@ async def exchange(
     cancel: Cancellation,
 ) -> str:
     import acp
-    from acp.schema import ClientCapabilities, Implementation, TextContentBlock
+    from acp.schema import ClientCapabilities, HttpMcpServer, Implementation, TextContentBlock
 
     await conn.initialize(
         protocol_version=acp.PROTOCOL_VERSION,
-        capabilities=ClientCapabilities(),
+        client_capabilities=ClientCapabilities(),
         client_info=Implementation(name="oteam", version="1.0"),
     )
-    session = await conn.new_session(cwd=str(cwd), mcp_servers=[])
+    servers = []
+    if cancel.workspace_mcp_url:
+        servers.append(
+            HttpMcpServer(type="http", name=SERVER_NAME, url=cancel.workspace_mcp_url, headers=[])
+        )
+        client.workspace_calls = set()
+    session = await conn.new_session(cwd=str(cwd), mcp_servers=servers)
     sid = client.session_id = session.session_id
     engine = await asyncio.to_thread(engines.get_execution_engine, SettingsRepo(db))
     active = engine.is_external and engine.runner == runner
+    selection = cancel.workspace_engine
+    if selection:
+        await asyncio.to_thread(selection.check, db)
+        if not active or selection.runner != runner:
+            raise ControlError("workspace_engine_changed")
     model, effort = await configure(
         conn,
         session,
         runner,
-        simple,
-        selected=engine.model if active else "",
+        simple and not selection,
+        selected=selection.model if selection else engine.model if active else "",
         thought=engine.thought_level if active else "",
     )
     if not cancel.record or not await asyncio.to_thread(external_allowed, db):
@@ -226,13 +368,22 @@ async def exchange(
             assignment=assignment,
         ),
     )
+    if selection:
+        await asyncio.to_thread(selection.check, db)
+    if cancel.workspace:
+        await asyncio.to_thread(cancel.workspace.root)
     if cancel.is_set() or client.error:
         raise ControlError(client.error or "stale")
     client.turn = asyncio.create_task(
         conn.prompt(session_id=sid, prompt=[TextContentBlock(type="text", text=prompt)])
     )
+    cancel.workspace_mcp_active = bool(servers)
     try:
-        response = await client.turn
+        try:
+            response = await client.turn
+        finally:
+            cancel.workspace_mcp_active = False
+            client.turn = None
     except asyncio.CancelledError:
         with contextlib.suppress(Exception):
             async with asyncio.timeout(0.5):
@@ -294,7 +445,10 @@ async def run_external(
                     except Exception as exc:
                         proc.kill()
                         raise ControlError("external_isolation_unavailable") from exc
-                client = TextClient()
+                state_dir = (
+                    root / "state" if runner == "antigravity" and cancel.workspace_mcp_url else None
+                )
+                client = TextClient(state_dir=state_dir)
                 conn = acp.connect_to_agent(cast(Any, client), proc.stdin, proc.stdout)
                 loop = asyncio.get_running_loop()
                 job = asyncio.create_task(
@@ -306,7 +460,7 @@ async def run_external(
 
                 unbind = cancel.bind(interrupt)
                 try:
-                    async with asyncio.timeout(120):
+                    async with asyncio.timeout(1200 if cancel.workspace_mcp_url else 120):
                         return await job
                 finally:
                     unbind()

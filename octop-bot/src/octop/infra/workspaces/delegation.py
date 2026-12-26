@@ -4,8 +4,9 @@ from __future__ import annotations
 
 import hashlib
 from pathlib import Path
+from typing import Literal
 
-from pydantic import BaseModel, ConfigDict
+from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 from octop.infra.bot_groups.ai_team_domain.code_sources import get_code_source_row
 from octop.infra.db.pool import DatabasePool
@@ -19,7 +20,46 @@ from octop.infra.users.resource_policy import (
 from octop.infra.utils.paths import PathLayout
 from octop.infra.utils.ulid import new_ulid
 
+from .explorer import SKIP_SEARCH_DIRS
 from .text_edit import resolve_workspace_write_root
+
+WorkspaceMode = Literal["read", "write"]
+
+
+def sanitize_workspace_alias(raw: str, fallback: str) -> str:
+    cleaned = "".join("-" if ch in '/\\:<>"|?*\0' or ord(ch) < 32 else ch for ch in raw.strip())
+    parts = [p for p in cleaned.split() if p]
+    slug = "-".join(parts).strip(".- ")
+    if not slug or slug in {".", ".."} or slug in SKIP_SEARCH_DIRS:
+        return fallback
+    return slug[:64]
+
+
+def validate_alias(alias: str) -> str:
+    text = alias.strip()
+    if not text:
+        return ""
+    if (
+        len(text) > 64
+        or text.startswith(".")
+        or text in {".", ".."}
+        or text in SKIP_SEARCH_DIRS
+        or any(ch in '/\\:<>"|?*\0' or ord(ch) < 32 for ch in text)
+    ):
+        raise ValueError("invalid workspace mount alias")
+    return text
+
+
+class WorkspaceBinding(BaseModel):
+    model_config = ConfigDict(extra="forbid", frozen=True)
+    workspace_id: str = Field(min_length=1, max_length=128)
+    alias: str = Field(default="", max_length=64, exclude_if=lambda value: not value)
+    mode: WorkspaceMode = Field(default="write", exclude_if=lambda value: value == "write")
+
+    @field_validator("alias")
+    @classmethod
+    def check_alias(cls, value: str) -> str:
+        return validate_alias(value)
 
 
 class WorkspaceGrant(BaseModel):
@@ -28,6 +68,31 @@ class WorkspaceGrant(BaseModel):
     name: str
     revision: str
     identity: str
+    alias: str = Field(default="", exclude_if=lambda value: not value)
+    mode: WorkspaceMode = Field(default="write", exclude_if=lambda value: value == "write")
+
+
+def assign_mount_grants(
+    grants: list[tuple[WorkspaceGrant, WorkspaceBinding]],
+) -> list[WorkspaceGrant]:
+    """Attach unique safe aliases and requested modes for bound workspaces."""
+    if len(grants) == 1:
+        grant, binding = grants[0]
+        return [grant.model_copy(update={"alias": binding.alias, "mode": binding.mode})]
+    used: set[str] = set()
+    assigned: list[WorkspaceGrant] = []
+    for grant, binding in grants:
+        fallback = f"ws-{grant.workspace_id[-6:].lower()}"
+        base = binding.alias or sanitize_workspace_alias(grant.name, fallback)
+        candidate = base
+        idx = 2
+        while candidate.casefold() in used or candidate in SKIP_SEARCH_DIRS:
+            suffix = f"-{idx}"
+            candidate = f"{base[: 64 - len(suffix)]}{suffix}"
+            idx += 1
+        used.add(candidate.casefold())
+        assigned.append(grant.model_copy(update={"alias": candidate, "mode": binding.mode}))
+    return assigned
 
 
 def _prefix(owner: int) -> str:

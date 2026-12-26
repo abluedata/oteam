@@ -1,28 +1,24 @@
-import { useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
-  ArrowLeft,
   ChevronDown,
   ChevronRight,
   Folder,
-  FolderOpen,
   GitBranch,
   Info,
   MessageSquareText,
   Plus,
   RefreshCw,
-  Send,
-  Square,
-  Wrench,
 } from "lucide-react";
 import type {
   LocalSessionDetail,
   LocalSessionEngineInfo,
-  LocalSessionMessage,
   LocalSessionProvider,
   LocalSessionsOverview,
   LocalSessionSummary,
   MobileV1Api,
 } from "../api/mobileV1Api";
+import { cleanModelName } from "@dashboard/pages/Sessions/SessionProviderBadge";
+import { MobileSessionDetail } from "./MobileSessionDetail";
 import { tapHaptic } from "../native/capacitorBridge";
 import shellStyles from "./MobileShell.module.less";
 import extra from "./MobileV1Extra.module.less";
@@ -36,8 +32,6 @@ interface MobileSessionsTabProps {
   onDetailVisibilityChange?: (open: boolean) => void;
 }
 
-const PAGE_SIZE = 40;
-
 function formatAge(ts: number | null): string {
   if (!ts) return "";
   const diff = Math.max(0, Math.floor(Date.now() / 1000) - ts);
@@ -45,19 +39,6 @@ function formatAge(ts: number | null): string {
   if (diff < 3600) return `${Math.floor(diff / 60)}m`;
   if (diff < 86400) return `${Math.floor(diff / 3600)}h`;
   return `${Math.floor(diff / 86400)}d`;
-}
-
-function formatTurnLabel(
-  providerLabel: string,
-  model?: string,
-  effort?: string,
-): string {
-  const parts = [providerLabel || "AI"];
-  if (model && !["openai", "anthropic", "google", "oteam"].includes(model.toLowerCase())) {
-    parts.push(model);
-  }
-  if (effort) parts.push(effort);
-  return parts.join(" · ");
 }
 
 export function MobileSessionsTab({
@@ -78,7 +59,8 @@ export function MobileSessionsTab({
   const [detail, setDetail] = useState<LocalSessionDetail | null>(null);
   const [detailLoading, setDetailLoading] = useState(false);
   const [detailError, setDetailError] = useState("");
-  const [visibleCount, setVisibleCount] = useState(PAGE_SIZE);
+  const currentKey = useRef<string | null>(null);
+  currentKey.current = activeKey;
   const [draft, setDraft] = useState("");
   const [sending, setSending] = useState(false);
   const [cancelling, setCancelling] = useState(false);
@@ -118,20 +100,20 @@ export function MobileSessionsTab({
     return () => onDetailVisibilityChange?.(false);
   }, [activeKey, onDetailVisibilityChange]);
 
-  const loadDetail = async (sessionKey: string) => {
-    if (!v1Api) return;
+  const loadDetail = useCallback(async (sessionKey: string) => {
+    if (!v1Api || currentKey.current !== sessionKey) return;
     setDetailLoading(true);
     setDetailError("");
     try {
       const res = await v1Api.getLocalSessionDetail(sessionKey);
-      setDetail(res);
-      setVisibleCount(PAGE_SIZE);
+      if (currentKey.current === sessionKey) setDetail(res);
     } catch (err) {
-      setDetailError(err instanceof Error ? err.message : "加载对话历史失败");
+      if (currentKey.current === sessionKey)
+        setDetailError(err instanceof Error ? err.message : "加载对话历史失败");
     } finally {
-      setDetailLoading(false);
+      if (currentKey.current === sessionKey) setDetailLoading(false);
     }
-  };
+  }, [v1Api]);
 
   useEffect(() => {
     if (!v1Api) return;
@@ -176,11 +158,23 @@ export function MobileSessionsTab({
     setActiveKey(session.session_key);
     setDetail({ session, messages: [], has_more: false });
     setDraft("");
-    void loadDetail(session.session_key);
   };
 
-  const handleSend = async () => {
-    if (!v1Api || !activeKey || !draft.trim() || sending) return;
+  const running = detail?.session.is_turn_active;
+  const runningKey = useRef<string | null>(null);
+  useEffect(() => {
+    if (activeKey && runningKey.current === activeKey && !running)
+      void loadDetail(activeKey);
+    runningKey.current = running ? activeKey : null;
+  }, [activeKey, running, loadDetail]);
+
+  useEffect(() => {
+    if (activeKey) void loadDetail(activeKey);
+  }, [activeKey, loadDetail]);
+
+  const handleSend = async (selectedProvider: LocalSessionProvider) => {
+    const sess = detail?.session;
+    if (!v1Api || !activeKey || !sess || sess.is_turn_active || !draft.trim() || sending) return;
     const prompt = draft.trim();
     setSending(true);
     setDetailError("");
@@ -188,7 +182,14 @@ export function MobileSessionsTab({
       const accepted = await v1Api.sendLocalSession({
         session_key: activeKey,
         prompt,
+        ...(sess.provider !== "oteam" && {
+          provider: selectedProvider,
+          model: selectedProvider === sess.provider
+            ? cleanModelName(sess.model) || null
+            : null,
+        }),
       });
+      if (currentKey.current !== activeKey) return;
       setDraft("");
       setDetail((prev) =>
         prev
@@ -200,6 +201,7 @@ export function MobileSessionsTab({
                 {
                   message_id: `local-${Date.now()}`,
                   role: "user",
+                  provider: selectedProvider,
                   content: prompt,
                   thinking: "",
                   tool_summary: "",
@@ -210,9 +212,10 @@ export function MobileSessionsTab({
             }
           : prev,
       );
-      window.setTimeout(() => void loadDetail(accepted.session_key), 1200);
+      if (!accepted.session.is_turn_active) void loadDetail(activeKey);
     } catch (err) {
-      setDetailError(err instanceof Error ? err.message : "发送失败");
+      if (currentKey.current === activeKey)
+        setDetailError(err instanceof Error ? err.message : "发送失败");
     } finally {
       setSending(false);
     }
@@ -223,9 +226,11 @@ export function MobileSessionsTab({
     setCancelling(true);
     try {
       const updated = await v1Api.cancelLocalSession(activeKey);
-      setDetail((prev) => (prev ? { ...prev, session: updated } : prev));
+      if (currentKey.current === activeKey)
+        setDetail((prev) => (prev ? { ...prev, session: updated } : prev));
     } catch (err) {
-      setDetailError(err instanceof Error ? err.message : "中断输出失败");
+      if (currentKey.current === activeKey)
+        setDetailError(err instanceof Error ? err.message : "中断输出失败");
     } finally {
       setCancelling(false);
     }
@@ -311,7 +316,7 @@ export function MobileSessionsTab({
             <strong>账号登录后可汇总本机全部工作区会话</strong>
             <br />
             当前为单机配对码直连模式，仅开放授权的受控审批目标；切换为账号登录后，可按工作区查看并续聊
-            Codex、Claude Code、Antigravity 与 Oteam 会话。
+            Codex、Claude Code、Antigravity、Pi 与 Oteam 会话。
           </div>
         </div>
       </div>
@@ -319,163 +324,23 @@ export function MobileSessionsTab({
   }
 
   if (activeKey && detail) {
-    const sess = detail.session;
-    const msgs: LocalSessionMessage[] = detail.messages ?? [];
-    const hiddenCount = Math.max(0, msgs.length - visibleCount);
-    const shown = hiddenCount > 0 ? msgs.slice(hiddenCount) : msgs;
-    const canJumpWs = Boolean(sess.workspace_id && !sess.workspace_id.startsWith("local-"));
-
     return (
-      <div className={shellStyles.detailShell} data-testid="mobile-session-detail">
-        <header className={shellStyles.detailHeader}>
-          <button
-            type="button"
-            className={shellStyles.iconBtn}
-            aria-label="返回会话列表"
-            onClick={() => setActiveKey(null)}
-          >
-            <ArrowLeft size={20} />
-          </button>
-          <div className={shellStyles.detailTitleBox}>
-            <strong>{sess.title || sess.native_id}</strong>
-            <span className={shellStyles.connectionLine} data-online={sess.is_turn_active}>
-              {sess.workspace_name}
-              {sess.is_turn_active ? " · 运行中" : ""}
-              {sess.branch ? ` · ${sess.branch}` : ""}
-            </span>
-          </div>
-          {canJumpWs && (
-            <button
-              type="button"
-              className={extra.inlineBtn}
-              data-testid="mobile-session-open-workspace"
-              onClick={() => {
-                setActiveKey(null);
-                onOpenWorkspace(sess.workspace_id);
-              }}
-            >
-              <FolderOpen size={14} />
-              工作区
-            </button>
-          )}
-        </header>
-
-        <div className={extra.chatScroll}>
-          {detailError && (
-            <div className={extra.errorBanner} role="alert">
-              <span>{detailError}</span>
-              <button
-                type="button"
-                className={extra.inlineBtn}
-                onClick={() => void loadDetail(activeKey)}
-              >
-                重试
-              </button>
-            </div>
-          )}
-
-          {detailLoading && msgs.length === 0 ? (
-            <div className={shellStyles.loadingPane}>加载对话记录…</div>
-          ) : (
-            <>
-              {hiddenCount > 0 && (
-                <div style={{ textAlign: "center" }}>
-                  <button
-                    type="button"
-                    className={extra.inlineBtn}
-                    onClick={() => setVisibleCount((n) => n + PAGE_SIZE)}
-                  >
-                    查看更早的 {hiddenCount} 条消息
-                  </button>
-                </div>
-              )}
-              {shown.map((msg) => (
-                <div
-                  key={msg.message_id}
-                  className={extra.turnWrap}
-                  data-role={msg.role === "user" ? "user" : "assistant"}
-                >
-                  {msg.role === "assistant" && (
-                    <div
-                      className={extra.turnIdentity}
-                      data-testid="mobile-turn-identity"
-                    >
-                      <span>
-                        {formatTurnLabel(
-                          sess.provider_label,
-                          msg.model || sess.model,
-                          msg.effort || sess.effort,
-                        )}
-                      </span>
-                    </div>
-                  )}
-                  <div
-                    className={extra.bubble}
-                    data-role={msg.role === "user" ? "user" : "assistant"}
-                  >
-                    {msg.thinking && (
-                      <details className={extra.thinkingDetails}>
-                        <summary>思考过程</summary>
-                        <pre>{msg.thinking}</pre>
-                      </details>
-                    )}
-                    {msg.tool_summary && (
-                      <div className={extra.turnIdentity} style={{ marginBottom: 4 }}>
-                        <Wrench size={11} />
-                        <span>{msg.tool_summary}</span>
-                      </div>
-                    )}
-                    {msg.content}
-                  </div>
-                </div>
-              ))}
-              {msgs.length === 0 && !detailLoading && (
-                <div className={shellStyles.emptyState}>
-                  <MessageSquareText size={26} />
-                  <p>输入消息继续此会话</p>
-                </div>
-              )}
-            </>
-          )}
-        </div>
-
-        <div className={extra.composerBar}>
-          <div className={extra.composerMeta}>
-            <span>
-              {formatTurnLabel(sess.provider_label, sess.model, sess.effort)}
-            </span>
-            {sess.is_turn_active && sess.can_cancel && (
-              <button
-                type="button"
-                className={extra.dangerSmallBtn}
-                disabled={cancelling}
-                onClick={() => void handleCancel()}
-              >
-                <Square size={11} />
-                {cancelling ? "正在中断…" : "中断输出"}
-              </button>
-            )}
-          </div>
-          <div className={extra.composerRow}>
-            <textarea
-              rows={1}
-              placeholder="输入消息继续此会话…"
-              value={draft}
-              onChange={(e) => setDraft(e.target.value)}
-            />
-            <button
-              type="button"
-              className={extra.primarySmallBtn}
-              disabled={sending || sess.is_turn_active || !draft.trim()}
-              onClick={() => void handleSend()}
-              style={{ height: 40, paddingInline: 14 }}
-            >
-              <Send size={14} />
-              发送
-            </button>
-          </div>
-        </div>
-      </div>
+      <MobileSessionDetail
+        key={activeKey}
+        detail={detail}
+        engines={overview?.engines ?? []}
+        detailError={detailError}
+        detailLoading={detailLoading}
+        sending={sending}
+        cancelling={cancelling}
+        draft={draft}
+        onDraftChange={setDraft}
+        onBack={() => setActiveKey(null)}
+        onOpenWorkspace={onOpenWorkspace}
+        onRetry={() => void loadDetail(activeKey)}
+        onCancel={handleCancel}
+        onSend={handleSend}
+      />
     );
   }
 

@@ -13,6 +13,7 @@ import {
   directoriesAfterChange,
   type TreeChange,
 } from "../Workspaces/workspaceTreeChange";
+import { useWorkspaceSearch } from "../Workspaces/useWorkspaceSearch";
 import { probeWorkspaceTextBlob } from "../Workspaces/workspaceCache";
 import { getCachedGitStatus, setCachedGitStatus } from "./sessionCaches";
 
@@ -44,11 +45,8 @@ export function useSessionWorkspaceState(
   >({});
   const [expandedDirs, setExpandedDirs] = useState<Set<string>>(new Set());
   const [loadingDirs, setLoadingDirs] = useState<Set<string>>(new Set());
-  const [searchQuery, setSearchQuery] = useState("");
-  const [searchResults, setSearchResults] = useState<
-    StandaloneWorkspaceFileEntry[]
-  >([]);
-  const [searchLoading, setSearchLoading] = useState(false);
+  const { searchQuery, setSearchQuery, searchResults, searchLoading } =
+    useWorkspaceSearch(open && registered ? workspaceId : null);
 
   const [activeFile, setActiveFile] =
     useState<StandaloneWorkspaceFileEntry | null>(null);
@@ -133,7 +131,6 @@ export function useSessionWorkspaceState(
     setDirCache({});
     setExpandedDirs(new Set());
     setSearchQuery("");
-    setSearchResults([]);
     setActiveFile(null);
     setFileText("");
     setFileBinary(false);
@@ -147,38 +144,7 @@ export function useSessionWorkspaceState(
     if (!open || !workspaceId || !registered) return;
     void loadDir(workspaceId, ".", seq);
     void loadGitStatus(workspaceId);
-  }, [loadDir, loadGitStatus, open, registered, workspaceId]);
-
-  useEffect(() => {
-    const q = searchQuery.trim();
-    if (!open || !workspaceId || !registered || !q) {
-      setSearchResults([]);
-      setSearchLoading(false);
-      return;
-    }
-    const seq = seqRef.current;
-    let active = true;
-    const timer = window.setTimeout(() => {
-      setSearchLoading(true);
-      void workspacesApi
-        .listFiles(workspaceId, ".", q)
-        .then((res) => {
-          if (active && seq === seqRef.current) {
-            setSearchResults(res.entries ?? []);
-          }
-        })
-        .catch(() => {
-          if (active && seq === seqRef.current) setSearchResults([]);
-        })
-        .finally(() => {
-          if (active) setSearchLoading(false);
-        });
-    }, 180);
-    return () => {
-      active = false;
-      window.clearTimeout(timer);
-    };
-  }, [open, registered, searchQuery, workspaceId]);
+  }, [loadDir, loadGitStatus, open, registered, setSearchQuery, workspaceId]);
 
   const toggleDir = useCallback(
     (dirPath: string) => {
@@ -287,7 +253,14 @@ export function useSessionWorkspaceState(
       void loadDir(workspaceId, ".", seq);
       void loadGitStatus(workspaceId);
     },
-    [expandedDirs, loadDir, loadGitStatus, registered, workspaceId],
+    [
+      expandedDirs,
+      loadDir,
+      loadGitStatus,
+      registered,
+      setSearchQuery,
+      workspaceId,
+    ],
   );
 
   const gitStatus =

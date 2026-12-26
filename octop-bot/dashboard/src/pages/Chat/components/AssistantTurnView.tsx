@@ -31,6 +31,10 @@ import { isAssistantProcessLive } from "./liveAssistantTurn";
 import TurnFileChangeCard from "./TurnFileChangeCard";
 import styles from "../index.module.less";
 import BotCreationEvents from "../../OctopBot/BotCreationEvents";
+import DispatchProposalCard, {
+  type DispatchProposalConfirmPayload,
+} from "./DispatchProposalCard";
+import { separateDispatchProposals } from "../utils/dispatchProposal";
 import { separateCreations } from "../../OctopBot/creationEvents";
 
 interface AssistantTurnViewProps {
@@ -54,6 +58,9 @@ interface AssistantTurnViewProps {
   forkDisabledHint?: string;
   onAcpPermissionSelect?: (message: string) => void;
   onHitlDecision?: HitlDecisionHandler;
+  onConfirmDispatchProposal?: (
+    payload: DispatchProposalConfirmPayload,
+  ) => Promise<boolean>;
   onOpenBrowser?: () => void;
   onEditFile?: () => void;
   onRunShellCommand?: (code: string) => void;
@@ -156,6 +163,7 @@ export default function AssistantTurnView({
   forkDisabledHint,
   onAcpPermissionSelect,
   onHitlDecision,
+  onConfirmDispatchProposal,
   onOpenBrowser,
   onEditFile,
   onRunShellCommand,
@@ -194,28 +202,35 @@ export default function AssistantTurnView({
   const segmentProcess = useMemo(
     () =>
       hitlLayout.segments.map((seg) => {
-        const { remaining, created } = separateCreations(
+        const { remaining: withoutCreations, created } = separateCreations(
           seg.processMessages,
           false,
         );
+        const { remaining, proposals } =
+          separateDispatchProposals(withoutCreations);
         return {
           split: splitAssistantTurn(remaining, splitOpts),
           hitl: seg.hitlMessage,
           created,
+          proposals,
         };
       }),
     [hitlLayout, splitOpts],
   );
-  const { trailingSplit, trailingCreations } = useMemo(() => {
-    const { remaining, created } = separateCreations(
-      hitlLayout.trailingMessages,
-      false,
-    );
-    return {
-      trailingSplit: splitAssistantTurn(remaining, splitOpts),
-      trailingCreations: created,
-    };
-  }, [hitlLayout, splitOpts]);
+  const { trailingSplit, trailingCreations, trailingProposals } =
+    useMemo(() => {
+      const { remaining: withoutCreations, created } = separateCreations(
+        hitlLayout.trailingMessages,
+        false,
+      );
+      const { remaining, proposals } =
+        separateDispatchProposals(withoutCreations);
+      return {
+        trailingSplit: splitAssistantTurn(remaining, splitOpts),
+        trailingCreations: created,
+        trailingProposals: proposals,
+      };
+    }, [hitlLayout, splitOpts]);
 
   const fullSplit = useMemo(
     () => splitAssistantTurn(messages, splitOpts),
@@ -291,7 +306,9 @@ export default function AssistantTurnView({
     !knowledgeCitations.length &&
     !todoItems.length &&
     !trailingCreations.length &&
+    !trailingProposals.length &&
     !segmentProcess.some((segment) => segment.created.length) &&
+    !segmentProcess.some((segment) => segment.proposals.length) &&
     !messages.some((message) => message.attachments?.length)
   ) {
     const failed = fullSplit.tools.findLast(
@@ -377,6 +394,13 @@ export default function AssistantTurnView({
       {trailingCreations.length > 0 && (
         <BotCreationEvents items={trailingCreations} />
       )}
+      {trailingProposals.map((proposal) => (
+        <DispatchProposalCard
+          key={proposal.proposal_id}
+          proposal={proposal}
+          onConfirm={onConfirmDispatchProposal}
+        />
+      ))}
       {trailingSplit.answerMessage ? (
         <div className={styles.assistantTurnAnswer}>
           <MessageBubble
@@ -467,7 +491,7 @@ export default function AssistantTurnView({
   return (
     <div className={styles.assistantTurn}>
       {todoAtTop ? <div className={styles.turnInset}>{todoAtTop}</div> : null}
-      {segmentProcess.map(({ split, hitl, created }, idx) => {
+      {segmentProcess.map(({ split, hitl, created, proposals }, idx) => {
         const showProcess =
           !compactProcess && hasProcessContent(split, deferLoneDecision);
         // Freeze process spinner while a pending approval card is open.
@@ -494,6 +518,13 @@ export default function AssistantTurnView({
               </>
             ) : null}
             {created.length > 0 && <BotCreationEvents items={created} />}
+            {proposals.map((proposal) => (
+              <DispatchProposalCard
+                key={proposal.proposal_id}
+                proposal={proposal}
+                onConfirm={onConfirmDispatchProposal}
+              />
+            ))}
             {split.answerMessage ? (
               <div className={styles.assistantTurnAnswer}>
                 <MessageBubble

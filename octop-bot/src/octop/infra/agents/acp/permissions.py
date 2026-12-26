@@ -133,6 +133,11 @@ def install_acp_permission_queue() -> None:
         guarded = smart_turn.get() and kwargs["runner"] == "antigravity"
         if guarded:
             kwargs["runner_config"] = smart_approval.guarded_runner(kwargs["runner_config"])
+        if kwargs["runner"] == "pi":
+            from octop.infra.agents.settings.acp import pi_bridge_argv
+
+            cfg = kwargs["runner_config"]
+            guarded = (cfg.command, list(cfg.args)) == pi_bridge_argv()
         session = await open_session(self, **kwargs)
         # Octop adds this session flag to the upstream client at runtime.
         client = cast(_GuardedClient, session.client)
@@ -145,10 +150,10 @@ def install_acp_permission_queue() -> None:
         client._octop_smart = False
         await apply_mode(self, conversation, mode, **kwargs)
         if smart_turn.get():
-            expected = "default" if conversation.runner == "antigravity" else "read-only"
+            expected = "read-only" if conversation.runner == "codex" else "default"
             if mode != "ask" or conversation.current_mode_id != expected:
                 raise RuntimeError("Cannot enforce smart approval mode")
-            if conversation.runner == "antigravity":
+            if conversation.runner in {"antigravity", "pi"}:
                 if not getattr(client, "_octop_guarded", False):
                     raise RuntimeError("Missing smart approval profile")
                 client._octop_smart = True
@@ -176,9 +181,13 @@ def install_acp_permission_queue() -> None:
             if getattr(self, "_octop_smart", False):
                 adapter = self._permission_adapter
                 extra_roots = tuple(getattr(self, "_octop_shared_roots", ()) or ())
-                if smart_approval.safe_read(
-                    tool_call, adapter.cwd, extra_roots=extra_roots
-                ) and not adapter.is_hard_blocked(tool_call):
+                if getattr(self, "runner_name", None) == "pi":
+                    safe = await asyncio.to_thread(
+                        smart_approval.pi_safe_read, tool_call, adapter.cwd
+                    )
+                else:
+                    safe = smart_approval.safe_read(tool_call, adapter.cwd, extra_roots=extra_roots)
+                if safe and not adapter.is_hard_blocked(tool_call):
                     suspended = adapter.build_suspended_permission(
                         runner=self.runner_name, tool_call=tool_call, options=options
                     )

@@ -6,6 +6,8 @@ import {
   type LinkedTaskMessage,
   type PersonalExecution,
 } from "../../../api/modules/organizationMessages";
+import { parseApiError } from "../../../utils/apiError";
+import { explainPersonalStepError } from "../components/personalStepHelpers";
 import { newId } from "../../../api/modules/remote/types";
 
 const HANDOFF =
@@ -77,6 +79,16 @@ export function useChatCoordination({
         antMessage.success(t("chat.publishTask.coordinationAccepted"));
         return true;
       } catch (error) {
+        const reason = parseApiError(error)?.details?.reason;
+        if (
+          typeof reason === "string" &&
+          /^(external_|workspace_|model_unavailable$|expert_unavailable$)/.test(
+            reason,
+          )
+        ) {
+          antMessage.error(explainPersonalStepError(reason, t));
+          return false;
+        }
         const forbidden =
           (error as { status?: number } | undefined)?.status === 403;
         antMessage.error(

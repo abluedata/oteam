@@ -19,6 +19,7 @@ from octop.api.common.agent_runtime import AgentRuntimeFields, persisted_agent_s
 from octop.api.common.validators import assert_user_backend_root_dirs
 from octop.api.common.workspace import require_agent_workspace
 from octop.api.deps import current_user, get_server
+from octop.infra.agents.acp.session_modes import normalize_pinned_mode
 from octop.infra.agents.bot_workspace import chief_key
 from octop.infra.agents.experts.avatar import (
     agent_avatar_api_path,
@@ -222,7 +223,7 @@ def _row_dict(
         "system_prompt": row.system_prompt,
         "state": row.last_state or "unknown",
         "last_error": row.last_error,
-        "config": public_cfg,
+        "config": normalize_pinned_mode(public_cfg),
         "icon": row.icon,
         "template_name": row.template_name,
         "icon_name": row.icon_name or cfg.get("icon_name"),

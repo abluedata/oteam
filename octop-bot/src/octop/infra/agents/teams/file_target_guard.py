@@ -72,7 +72,11 @@ def _stamped_directory() -> str:
         if assignment and raw.get(ASSIGNMENT_KEY) == raw.get("thread_id") == assignment.thread_id:
             # The native filesystem guard runs before TeamFileTargetMiddleware. Keep relative
             # paths relative so they resolve inside the assignment, not the expert's home.
-            return str(assignment.copy.work)
+            return str(
+                assignment.mounts.directory
+                if assignment.mounts is not None
+                else assignment.copy.work
+            )
         host = raw.get(HOST_KEY)
         bridge = raw.get(BRIDGE_TARGET_KEY)
         active = (isinstance(host, str) and bool(host.strip())) or (

@@ -35,7 +35,7 @@ from octop.infra.agents.acp import (
     install_acp_tool_titles,
 )
 from octop.infra.agents.acp.chief_mcp import bind_chief_turn, discard_paused_turn
-from octop.infra.agents.assignment_turn import native_assignment_config, prepare_assignment_request
+from octop.infra.agents.assignment_turn import prepare_assignment_request
 from octop.infra.agents.memory.backend import memory_backend_from_agent_config
 from octop.infra.agents.memory.slim import MemorySlimCoordinator
 from octop.infra.agents.providers import HostModelFactory, ProviderStore, sync_providers_to_harness
@@ -2213,6 +2213,8 @@ class AgentManager:
             self._track_invocation(agent_id),
         ):
             self._apply_pending_bootstrap_graph_refresh(agent_id)
+            request = dict(request)
+            recovery = request.pop("_octop_turn", None)
             req = self._prepare_stream_request(agent_id, request)
             room = await asyncio.to_thread(self._bot_room_for_thread, agent_id, thread_id, req)
             from octop.infra.agents.teams.file_target import bind_turn_file_target
@@ -2220,7 +2222,12 @@ class AgentManager:
             assignment = prepare_assignment_request(
                 req, agent_id, thread_id, in_room=room is not None
             )
-            if not assignment:
+            if assignment:
+                # External workspace turns use the scoped ACP session in ExpertSessions.
+                # A stale native request must never start a substitute direct model.
+                if getattr(self.get_agent(agent_id).config, "managed_runner", None):
+                    raise OctopError.localized(ErrorCode.FORBIDDEN)
+            else:
                 await attach_managed_turn(self, agent_id, req)
 
             with (
@@ -2231,12 +2238,18 @@ class AgentManager:
                 nullcontext() if assignment else self._turn_acp_options_scope(agent_id),
                 bind_turn_file_target(req),
             ):
-                if assignment and getattr(self.get_agent(agent_id).config, "managed_runner", None):
-                    chunk_stream = self._stream_native_assignment(agent_id, req)
-                elif room:
-                    chunk_stream = self._run_in_bot_room(agent_id, room, req)
-                else:
-                    chunk_stream = self._harness_manager.stream(agent_id, cast(Any, req))
+                options = {}
+                if recovery is not None and not room and not assignment:
+                    from octop.infra.agents.model_recovery import recovery_options
+
+                    options = await asyncio.to_thread(
+                        recovery_options, self, agent_id, req, recovery, self._model_health
+                    )
+                chunk_stream = (
+                    self._run_in_bot_room(agent_id, room, req)
+                    if room
+                    else self._harness_manager.stream(agent_id, cast(Any, req), **options)
+                )
                 try:
                     async for chunk in chunk_stream:
                         observe(chunk)
@@ -2244,41 +2257,6 @@ class AgentManager:
                 finally:
                     await close_event_stream(chunk_stream)
             self._apply_pending_bootstrap_graph_refresh(agent_id)
-
-    async def _stream_native_assignment(
-        self, agent_id: str, request: dict[str, Any]
-    ) -> AsyncIterator[Any]:
-        """Keep global ACP sessions untouched. Only this bound copy uses a native agent."""
-        row = self.get_row(agent_id)
-        if (
-            not row
-            or not row.enabled
-            or row.kind != "expert"
-            or str(row.user_id) != str(request.get("user"))
-            or self._agent_config_dict(row).get("managed_runner")
-        ):
-            raise OctopError.localized(ErrorCode.FORBIDDEN)
-        assert self._harness_manager is not None
-        config = await asyncio.to_thread(self._build_harness_config, row, assignment=True)
-        agent = await asyncio.to_thread(
-            HarnessAgent,
-            native_assignment_config(config, row),
-            agent_id=agent_id,
-            model_factory=self._harness_manager.shared_factory,
-        )
-        # The existing per-thread registry also routes cancellation and shutdown.
-        key = (agent_id, str(request["thread_id"]))
-        self._room_agents[key] = agent
-        try:
-            stream = agent.stream(cast(Any, request))
-            try:
-                async for chunk in stream:
-                    yield chunk
-            finally:
-                await close_event_stream(stream)
-        finally:
-            if self._room_agents.pop(key, None) is agent:
-                await agent.aclose()
 
     def _turn_model_access_from_request(self, request: dict[str, Any]) -> Any:
         raw = request.get("user")
@@ -4746,8 +4724,8 @@ class AgentManager:
                 briefing = configurable.get(CONFIG_KEY) or ""
                 if (
                     configurable.get("personal_request")
-                    and settings.get(chief_key(int(uid))) == agent_id
-                ):
+                    or configurable.get("octop_bot_browser") is True
+                ) and settings.get(chief_key(int(uid))) == agent_id:
                     locale = resolve_user_locale(user_repo=self._repos.user_repo, user_id=int(uid))
                     briefing += "\n\n" + tr("octop_bot.handoff_prompt", locale)
                 if notes:
@@ -4886,7 +4864,7 @@ class AgentManager:
         return built
 
     def _build_harness_config(
-        self, row: AgentRow, *, room_workspace: Path | None = None, assignment: bool = False
+        self, row: AgentRow, *, room_workspace: Path | None = None
     ) -> HarnessAgentConfig:
         """Convert an AgentRow into a HarnessAgentConfig."""
         from octop_harness.middleware.bootstrap import bootstrap_marker_exists  # noqa: PLC0415
@@ -4956,7 +4934,7 @@ class AgentManager:
                 cfg = persisted
 
         backend = self._backend_spec_for_row(row, cfg=cfg, workspace_dir=workspace_dir)
-        effective_runner = None if assignment else self.effective_managed_runner(row, cfg)
+        effective_runner = self.effective_managed_runner(row, cfg)
         if getattr(row, "kind", None) == "managed" or effective_runner:
             # The ACP runner is the agent (either an explicit managed expert or
             # a standard expert running under global external-agent takeover).

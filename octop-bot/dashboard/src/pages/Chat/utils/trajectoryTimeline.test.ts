@@ -27,6 +27,29 @@ function event(
 }
 
 describe("deriveSwimlaneSpans", () => {
+  it("keeps turn markers on the input lane without absorbing the idle interval", () => {
+    const spans = deriveSwimlaneSpans(
+      [
+        event({
+          event_id: "s",
+          kind: "turn",
+          ts: 1,
+          summary: "Stopped",
+          payload: { llm_duration_ms: 120 },
+        }),
+        event({ event_id: "u", kind: "user", ts: 300 }),
+      ],
+      "duration",
+    );
+    expect(spans[0]).toMatchObject({
+      kind: "turn",
+      lane: "input",
+      start: 0,
+      end: 1,
+      title: "Stopped",
+    });
+  });
+
   it("returns no spans for an empty event list", () => {
     expect(deriveSwimlaneSpans([], "sequence")).toEqual([]);
   });

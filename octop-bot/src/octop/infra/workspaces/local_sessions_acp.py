@@ -11,9 +11,15 @@ import time
 from collections.abc import AsyncIterator, Callable
 from typing import Any, Literal, cast
 
-from acp import PROTOCOL_VERSION, Client, RequestError, image_block, spawn_agent_process, text_block
+from acp import PROTOCOL_VERSION, Client, RequestError, spawn_agent_process
 from acp.client.connection import ClientSideConnection
-from acp.schema import AllowedOutcome, DeniedOutcome, RequestPermissionResponse
+from acp.schema import (
+    AllowedOutcome,
+    DeniedOutcome,
+    ImageContentBlock,
+    RequestPermissionResponse,
+    TextContentBlock,
+)
 
 from octop.infra.agents.settings.antigravity_launch import apply_antigravity_launch_env
 from octop.infra.agents.settings.execution_engine_catalog import extract_session_catalog
@@ -21,7 +27,11 @@ from octop.infra.bot_groups.ai_team_domain.external_stage_policy import apply_st
 from octop.infra.errors import ErrorCode, OctopError
 from octop.infra.utils.llm_text import strip_internal_tags
 from octop.infra.workspaces.local_sessions_activity import tool_activity
-from octop.infra.workspaces.local_sessions_history import ExternalSession, timestamp
+from octop.infra.workspaces.local_sessions_history import (
+    ExternalSession,
+    clean_user_content,
+    timestamp,
+)
 from octop.infra.workspaces.local_sessions_images import LocalSessionImage, image_block_markdown
 from octop.infra.workspaces.local_sessions_types import LocalSessionActivity, LocalSessionMessage
 
@@ -311,7 +321,9 @@ async def antigravity_history(
                 if loaded_effort and not msg.effort:
                     msg.effort = loaded_effort
     for msg in messages:
-        if msg.role == "assistant" and msg.content:
+        if msg.role == "user" and msg.content:
+            msg.content = clean_user_content(msg.content)
+        elif msg.role == "assistant" and msg.content:
             msg.content = strip_internal_tags(msg.content)
     messages = [
         msg
@@ -340,6 +352,8 @@ async def prompt_antigravity(
     workspace_authorized: bool = False,
     images: list[LocalSessionImage] | None = None,
 ) -> None:
+    global _list_cache
+    created_new = not native_id
     client = SessionClient(lambda *_: None)
     async with connection(client, cwd) as conn:
         if native_id:
@@ -374,8 +388,11 @@ async def prompt_antigravity(
                 session_id=native_id,
                 prompt=[
                     # Media alone has no user chunk in Antigravity history.
-                    text_block(prompt if prompt.strip() else "[image]"),
-                    *[image_block(image.data, image.mime_type) for image in images or []],
+                    TextContentBlock(type="text", text=prompt if prompt.strip() else "[image]"),
+                    *[
+                        ImageContentBlock(type="image", data=image.data, mime_type=image.mime_type)
+                        for image in images or []
+                    ],
                 ],
             )
         except asyncio.CancelledError:
@@ -388,6 +405,8 @@ async def prompt_antigravity(
                 raise asyncio.CancelledError
         finally:
             client.auto_approve = False
+            if created_new:
+                _list_cache = (0, _list_cache[1])
             for key in list(_history):
                 if key[0] == native_id:
                     del _history[key]

@@ -267,6 +267,7 @@ async def test_external_chief_tools_are_bound_to_owner_and_current_turn(chief, m
             "octop_bot_create_group",
             "octop_bot_roster",
             "octop_bot_delegate",
+            "octop_bot_propose_dispatch",
             "octop_bot_progress",
         }
         assert (await rpc("octop_bot_delete", resource_id=aid))["isError"]
@@ -291,6 +292,15 @@ async def test_external_chief_tools_are_bound_to_owner_and_current_turn(chief, m
     assert (await rpc("octop_bot_create", name="Late", instructions="late"))["isError"]
 
 
+@pytest.fixture
+def direct_ping(monkeypatch):
+    async def ping(row, *, model_id):
+        assert row.name == "openai" and model_id == "gpt-4o"
+        return {"ok": True}
+
+    monkeypatch.setattr("octop.infra.agents.providers.probe.probe_provider_row", ping)
+
+
 class FileModel(FakeMessagesListChatModel):
     def bind_tools(self, tools, **kwargs):
         return self
@@ -298,7 +308,7 @@ class FileModel(FakeMessagesListChatModel):
 
 @pytest.mark.parametrize("failure", ["", "workspace_revoked", "workspace_write_failed"])
 async def test_multi_job_grant_crosses_chats_but_copies_and_receipts_do_not(
-    chief, tmp_path, monkeypatch, failure
+    chief, tmp_path, monkeypatch, failure, direct_ping
 ):
     client, server, auth, manager, row, middleware = chief
     root = tmp_path / "workspace"
@@ -466,11 +476,11 @@ async def test_multi_job_grant_crosses_chats_but_copies_and_receipts_do_not(
     assert (await dispatch(chat()))["reason"] == "workspace_not_authorized"
 
 
-async def test_single_workspace_handoff_under_global_codex(app_client, tmp_path, monkeypatch):
+async def test_single_workspace_handoff_under_direct_engine(
+    app_client, tmp_path, monkeypatch, direct_ping
+):
     from octop_harness.middleware.filesystem_guard import FilesystemGuardMiddleware
 
-    from octop.infra.agents.manager import HarnessAgent
-    from octop.infra.agents.settings.execution_engine import set_external_execution_engine
     from tests.support.auth import auth_header, bootstrap_admin, seed_openai_provider
 
     client, server, home = app_client
@@ -497,21 +507,18 @@ async def test_single_workspace_handoff_under_global_codex(app_client, tmp_path,
     tid = server.app_runtime.gateway.thread_registry.create_thread(
         agent_id=row.agent_id, user_id=row.user_id, channel_type="dashboard", session_key="local"
     )
-    set_external_execution_engine(server.services.settings_repo, "codex", activated_by=row.user_id)
-    await manager.on_execution_engine_changed()
-    managed = manager.get_agent(agent)
-    assert managed.config.managed_runner == "codex"
+    direct = manager.get_agent(agent)
     text = "安排一位工程专家，在 example 中实现新功能，完成开发和单元测试。"
     calls = []
 
     async def stream(self, request):
         target = current_target()
-        assert target and target.thread_id == request["thread_id"] and target.copy.work.is_dir()
-        assert self is not managed and not self.config.managed_runner
-        assert request["model"] == "openai/gpt-4o"
-        assert set(request["allowed_tools"]) == FILE_TOOLS
-        assert request["agent_id"] == agent and text in str(request["messages"])
-        calls.append(request["thread_id"])
+        assert target and target.thread_id == request.thread_id and target.copy.work.is_dir()
+        assert self is direct and not self.config.managed_runner
+        assert request.model == "openai/gpt-4o"
+        assert set(request.allowed_tools) == FILE_TOOLS
+        assert request.agent_id == agent and text in str(request.messages)
+        calls.append(request.thread_id)
         model = FileModel(
             responses=[
                 AIMessage(
@@ -549,7 +556,7 @@ async def test_single_workspace_handoff_under_global_codex(app_client, tmp_path,
         yield {"type": "token", "node": "agent", "content": "Done"}
         yield {"type": "state_snapshot", "data": {"messages": [AIMessage(content="Done")]}}
 
-    monkeypatch.setattr(HarnessAgent, "stream", stream)
+    monkeypatch.setattr(type(direct), "stream", stream)
     request = {
         "thread_id": tid,
         "agent_id": row.agent_id,
@@ -577,4 +584,4 @@ async def test_single_workspace_handoff_under_global_codex(app_client, tmp_path,
     [step] = item.execution_steps
     assert step.agent == agent and step.runner == "direct" and calls == [step.session_id]
     assert (root / "done.md").read_text() == "done"
-    assert manager.get_agent(agent) is managed and managed.config.managed_runner == "codex"
+    assert manager.get_agent(agent) is direct

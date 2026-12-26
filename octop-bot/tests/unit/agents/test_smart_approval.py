@@ -217,3 +217,38 @@ async def test_chief_turn_attaches_shared_workspaces(tmp_path):
     assert str(proj.resolve()) in note
     assert str(priv.resolve()) not in note
     assert smart.consume_shared_roots("test-chief-shared") == (str(proj.resolve()),)
+
+
+@pytest.mark.parametrize(("kind", "expected"), [("expert", True), ("managed", False)])
+async def test_smart_pi_only_for_the_forced_builtin_engine(kind, expected):
+    from octop.infra.agents.acp.turn_smart_approval import apply_smart_approval
+
+    tid = "private-pi"
+    thread = NS(
+        user_id=1, agent_id="chief", channel_type="dashboard", hitl_policy='{"mode":"smart"}'
+    )
+    manager = NS(
+        get_row=lambda _: NS(kind=kind),
+        _hitl_session_store=NS(_repo=NS(get=lambda _: thread)),
+        _repos=NS(settings_repo=NS(get=lambda _: "chief")),
+        _user_is_admin=lambda _: True,
+    )
+    cfg = {}
+    apply_smart_approval(manager, "chief", {}, cfg, None, runner="pi", tid=tid, user_id=1)
+    assert smart.consume(tid) is expected
+    if expected:
+        assert cfg == {"acp_session_mode": "default", "acp_permission_mode": "ask"}
+
+
+def test_pi_smart_file_reads_do_not_approve_secrets_or_commands(tmp_path):
+    def check(name, args):
+        return smart.pi_safe_read(NS(kind="read", title=name, raw_input=args), str(tmp_path))
+
+    (tmp_path / "demo.py").write_text("ok")
+    (tmp_path / ".env").write_text("secret")
+    assert check("read", {"path": "demo.py", "limit": 10})
+    assert not check("read", {"path": ".env"})
+    assert not check("read", {"path": "../demo.py"})
+    assert not check("read", {"path": "demo.py", "command": "other"})
+    assert not check("bash", {"command": "cat demo.py"})
+    assert not check("edit", {"path": "demo.py"})

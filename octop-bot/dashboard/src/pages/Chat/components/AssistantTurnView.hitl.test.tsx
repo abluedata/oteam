@@ -125,6 +125,54 @@ describe("AssistantTurnView approval", () => {
     expect(screen.getByText("Confirm this action")).toBeInTheDocument();
   });
 
+  it("keeps each dispatch proposal on its side of an approval card", () => {
+    const proposal = (id: string, title: string) =>
+      message({
+        id,
+        toolData: {
+          name: "octop_bot_propose_dispatch",
+          output: JSON.stringify({
+            type: "dispatch_proposal",
+            proposal_id: id,
+            title,
+            summary: title,
+            collaboration: "auto",
+            workspaces: [],
+            questions: [],
+          }),
+        },
+      });
+    render(
+      <AssistantTurnView
+        messages={[
+          proposal("before", "审批前的派活"),
+          message({
+            id: "approval",
+            hitlData: {
+              action_requests: [{ name: "execute", args: { command: "df" } }],
+              status: "pending",
+            },
+          }),
+          proposal("after", "审批后的派活"),
+        ]}
+      />,
+    );
+
+    const before = screen.getByTestId("dispatch-proposal-card-before");
+    const approval = screen.getByText("Confirm this action");
+    const after = screen.getByTestId("dispatch-proposal-card-after");
+    expect(before).toHaveTextContent("审批前的派活");
+    expect(after).toHaveTextContent("审批后的派活");
+    expect(
+      before.compareDocumentPosition(approval) &
+        Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy();
+    expect(
+      approval.compareDocumentPosition(after) &
+        Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy();
+  });
+
   it("keeps host wrap-up below the divider and leaves the decision collapsed", () => {
     render(
       <AssistantTurnView

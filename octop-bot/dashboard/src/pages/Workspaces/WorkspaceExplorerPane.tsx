@@ -69,6 +69,18 @@ interface WorkspaceExplorerPaneProps {
   onAttach?: (path: string) => void;
 }
 
+function highlightMatch(text: string, query: string) {
+  const start = text.toLowerCase().indexOf(query.toLowerCase());
+  if (start < 0) return text;
+  return (
+    <>
+      {text.slice(0, start)}
+      <mark>{text.slice(start, start + query.length)}</mark>
+      {text.slice(start + query.length)}
+    </>
+  );
+}
+
 function fileIcon(name: string, isDir: boolean, expanded = false): ReactNode {
   if (isDir) {
     return expanded ? <FolderOpen size={14} /> : <Folder size={14} />;
@@ -143,6 +155,10 @@ export default function WorkspaceExplorerPane({
     onAttach,
     onRefresh,
   });
+  const searchLabel = t(
+    "workspaceSessions.drawerSearchFiles",
+    "搜索文件名或内容",
+  );
   const selectedPath = menu.target ?? activeFilePath;
 
   const rootEntries = dirCache["."] ?? [];
@@ -369,14 +385,8 @@ export default function WorkspaceExplorerPane({
                 type="text"
                 value={filterQuery}
                 onChange={(e) => onFilterQueryChange(e.target.value)}
-                placeholder={t(
-                  "workspaceSessions.drawerSearchFiles",
-                  "搜索工作区文件",
-                )}
-                aria-label={t(
-                  "workspaceSessions.drawerSearchFiles",
-                  "搜索工作区文件",
-                )}
+                placeholder={searchLabel}
+                aria-label={searchLabel}
               />
             </label>
           </div>
@@ -421,16 +431,25 @@ export default function WorkspaceExplorerPane({
                       <span className={styles.treeIcon} aria-hidden>
                         {fileIcon(entry.name, entry.is_dir)}
                       </span>
-                      <span
-                        style={{
-                          flex: 1,
-                          minWidth: 0,
-                          display: "flex",
-                          flexDirection: "column",
-                        }}
-                      >
+                      <span className={styles.searchResult}>
                         <span className={styles.treeLabel}>{entry.name}</span>
-                        <span className={styles.treeSubPath}>{entry.path}</span>
+                        {entry.path !== entry.name && (
+                          <span className={styles.treeSubPath}>
+                            {entry.path}
+                          </span>
+                        )}
+                        {entry.content_match && (
+                          <span
+                            className={styles.contentMatch}
+                            title={entry.content_match.preview}
+                          >
+                            <span>{entry.content_match.line}</span>
+                            {highlightMatch(
+                              entry.content_match.preview,
+                              filterQuery.trim(),
+                            )}
+                          </span>
+                        )}
                       </span>
                     </button>
                   ))

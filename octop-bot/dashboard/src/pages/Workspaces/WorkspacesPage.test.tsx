@@ -28,13 +28,16 @@ const mockApi = vi.hoisted(() => ({
 vi.mock("../Agent/Workspace/components/CodeEditor", () => ({
   default: ({
     value,
+    highlightRange,
     onChange,
   }: {
     value: string;
+    highlightRange?: { startLine: number; endLine: number };
     onChange?: (value: string) => void;
   }) => (
     <textarea
       aria-label="file source"
+      data-range={JSON.stringify(highlightRange)}
       value={value}
       onChange={(event) => onChange?.(event.target.value)}
     />
@@ -322,6 +325,57 @@ describe("WorkspacesPage", () => {
     fireEvent.contextMenu(target);
     fireEvent.click(await screen.findByRole("menuitem", { name }));
   }
+
+  it("starts immediately and cancels stale workspace searches", async () => {
+    const tree = await writableTree();
+    await tree.findByTitle("docs");
+    const input = tree.getByRole("textbox");
+    mockApi.listFiles.mockReturnValueOnce(new Promise(() => {}));
+    fireEvent.change(input, { target: { value: "one" } });
+    expect(mockApi.listFiles).toHaveBeenLastCalledWith(
+      "code_ai_team",
+      ".",
+      "one",
+      expect.any(AbortSignal),
+    );
+    const signal = mockApi.listFiles.mock.lastCall?.[3];
+    fireEvent.change(input, { target: { value: "two" } });
+    expect(signal.aborted).toBe(true);
+    expect(await tree.findByTitle("README.md")).toBeVisible();
+  });
+
+  it("shows a content snippet and opens the matching source line", async () => {
+    const tree = await writableTree();
+    await tree.findByTitle("docs");
+    mockApi.listFiles.mockResolvedValueOnce({
+      entries: [
+        {
+          name: "plan.md",
+          path: "docs/plan.md",
+          is_dir: false,
+          size: 35,
+          modified_ms: 0,
+          content_match: { line: 5, preview: "内容段落" },
+        },
+      ],
+    });
+    const search = tree.getByRole("textbox");
+    fireEvent.change(search, { target: { value: "内容" } });
+    const result = await tree.findByTitle("docs/plan.md");
+    expect(result).toHaveTextContent("内容段落");
+    expect(
+      within(result).getByText("内容", { selector: "mark" }),
+    ).toBeVisible();
+    expect(result).toHaveTextContent("5");
+    fireEvent.click(result);
+    expect(await screen.findByLabelText("file source")).toHaveAttribute(
+      "data-range",
+      JSON.stringify({ startLine: 5, endLine: 5 }),
+    );
+    fireEvent.change(search, { target: { value: "" } });
+    expect(await tree.findByTitle("docs")).toBeVisible();
+    expect(tree.queryByTitle("docs/plan.md")).toBeNull();
+  });
 
   it("reveals folders from search in the tree without writing", async () => {
     const tree = await writableTree();

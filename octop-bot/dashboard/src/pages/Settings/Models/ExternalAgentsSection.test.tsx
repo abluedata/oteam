@@ -162,6 +162,33 @@ describe("ExternalAgentsSection & ActiveModelPool", () => {
     expect(onChanged).toHaveBeenCalledTimes(1);
   });
 
+  it("passes Pi through account verification before switching", async () => {
+    const onChanged = vi.fn();
+    vi.mocked(executionEngineApi.set).mockResolvedValue(
+      makePayload({ label: "Pi", ready: true }),
+    );
+    const payload = makePayload();
+    payload.external_agents.push(
+      makeAgent({
+        runner: "pi",
+        label: "Pi",
+        command: "pi",
+        available_models: ["local/vendor/code"],
+      }),
+    );
+    render(
+      <ExternalAgentsSection executionEngine={payload} onChanged={onChanged} />,
+    );
+    expect(screen.getByText("local/vendor/code")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "切换到 Pi" }));
+    await waitFor(() => expect(onChanged).toHaveBeenCalledOnce());
+    expect(executionEngineApi.set).toHaveBeenCalledWith({
+      kind: "external_agent",
+      runner: "pi",
+      verify_account: true,
+    });
+  });
+
   it("blocks switching on multi-user server and requires confirmation dialog before enabling", async () => {
     const onChanged = vi.fn();
     vi.mocked(executionEngineApi.setPolicy).mockResolvedValue(
@@ -343,4 +370,53 @@ describe("ExternalAgentsSection & ActiveModelPool", () => {
     );
     expect(onSaved).toHaveBeenCalledTimes(1);
   });
+});
+
+it("searches Pi models by provider ID and localizes Pi thinking levels", async () => {
+  const pi = makeAgent({
+    runner: "pi",
+    label: "Pi",
+    model_options: [
+      { id: "company/vendor/code", name: "Company / Test Code" },
+      { id: "other/code", name: "Other / Test Code" },
+    ],
+    thought_level_options: [
+      { id: "off", name: "off" },
+      { id: "minimal", name: "minimal" },
+    ],
+  });
+  const data = makePayload({ label: "Pi", ready: true, external_agents: [pi] });
+  data.engine = {
+    ...data.engine,
+    kind: "external_agent",
+    runner: "pi",
+    thought_level: "minimal",
+  };
+  render(
+    <ActiveModelPool
+      resolvedModels={[]}
+      activeModel={{ provider_name: "", model: "" }}
+      providers={[]}
+      modelReasoning={{}}
+      executionEngine={data}
+      onSaved={vi.fn()}
+    />,
+  );
+  expect(screen.getByText("最低")).toBeInTheDocument();
+  const input = screen.getByRole("combobox", { name: "模型" });
+  expect(input).not.toHaveAttribute("readonly");
+  fireEvent.mouseDown(input);
+  fireEvent.change(input, { target: { value: "VENDOR/code" } });
+  const option = await screen.findByText("Company / Test Code");
+  expect(screen.queryByText("Other / Test Code")).not.toBeInTheDocument();
+  fireEvent.click(option);
+  await waitFor(() =>
+    expect(executionEngineApi.set).toHaveBeenCalledWith({
+      kind: "external_agent",
+      runner: "pi",
+      model: "company/vendor/code",
+      thought_level: "",
+      verify_account: false,
+    }),
+  );
 });

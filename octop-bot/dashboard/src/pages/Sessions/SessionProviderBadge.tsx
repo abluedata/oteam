@@ -1,3 +1,4 @@
+import { externalAgentLabels } from "../../api/modules/externalAgents";
 import type {
   LocalSessionProvider,
   LocalSessionStatus,
@@ -10,8 +11,7 @@ export const LOCAL_SESSION_STATUS_COLOR: Record<LocalSessionStatus, string> = {
 };
 
 const PROVIDER_LABELS: Record<LocalSessionProvider, string> = {
-  antigravity: "Antigravity",
-  codex: "Codex",
+  ...externalAgentLabels,
   claude_code: "Claude Code",
   oteam: "Oteam",
 };

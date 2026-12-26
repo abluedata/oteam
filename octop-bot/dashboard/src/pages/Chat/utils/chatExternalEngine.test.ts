@@ -1,5 +1,8 @@
 import { describe, expect, it } from "vitest";
-import { chatExternalEngine } from "./chatExternalEngine";
+import {
+  chatExternalEngine,
+  supportsSmartApproval,
+} from "./chatExternalEngine";
 
 const selected = {
   engine: {
@@ -63,4 +66,25 @@ describe("the agent shown in chat and expert details", () => {
       expect(chatExternalEngine({ ...expert, ...row }, selected, t)).toBeNull();
     }
   });
+});
+
+it("limits Pi smart approval to the global built-in engine", () => {
+  const engine = {
+    ...selected,
+    engine: { ...selected.engine, runner: "pi" },
+    label: "Pi",
+  };
+  expect(supportsSmartApproval(chatExternalEngine(expert, engine, t))).toBe(
+    true,
+  );
+  expect(
+    supportsSmartApproval(
+      chatExternalEngine(
+        { kind: "managed", config: { managed_runner: "pi" } },
+        engine,
+        t,
+      ),
+    ),
+  ).toBe(false);
+  expect(supportsSmartApproval(null)).toBe(false);
 });

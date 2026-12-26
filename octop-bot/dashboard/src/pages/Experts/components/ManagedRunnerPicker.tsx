@@ -5,22 +5,14 @@ import { Check } from "lucide-react";
 import cx from "classnames";
 
 import {
-  BUILTIN_RUNNER_ORDER,
   isBuiltinRunner,
+  orderedRunners,
   runnerIcon,
+  runnerIconIsDark,
   runnerIntroKey,
   runnerLabelKey,
 } from "../../Agent/ACP/constants";
 import styles from "../index.module.less";
-
-function orderedRunners(runners: string[]): string[] {
-  const enabled = new Set(runners);
-  const builtins = BUILTIN_RUNNER_ORDER.filter((id) => enabled.has(id));
-  const custom = runners
-    .filter((id) => !isBuiltinRunner(id))
-    .sort((left, right) => left.localeCompare(right));
-  return [...builtins, ...custom];
-}
 
 /** Single-select runner cards: icon and title, same chrome as team members. */
 export default function ManagedRunnerPicker({
@@ -91,7 +83,7 @@ export default function ManagedRunnerPicker({
                     alt=""
                     className={cx(
                       styles.runnerPickImg,
-                      id === "pi" && styles.invertOnDark,
+                      runnerIconIsDark(id) && styles.invertOnDark,
                     )}
                   />
                 </div>

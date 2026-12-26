@@ -7,15 +7,23 @@ import {
 } from "@testing-library/react";
 import { MemoryRouter } from "react-router-dom";
 import { afterEach, expect, it, vi } from "vitest";
+import pi from "../../assets/acp/pi.png";
 import claude from "../../assets/providers/claude.svg";
 import gemini from "../../assets/providers/gemini-color.png";
 import antigravity from "../../assets/providers/antigravity.svg";
+import {
+  localSessionsApi,
+  type LocalSessionSummary,
+} from "../../api/modules/localSessions";
 import { ExternalSessionConversation } from "./ExternalSessionConversation";
 import { sessionDraftStore } from "./NewSessionHero";
+import { clearSessionCaches } from "./sessionCaches";
 
 afterEach(() => {
   sessionDraftStore.clear();
+  clearSessionCaches();
   localStorage.clear();
+  vi.restoreAllMocks();
 });
 
 function openComposer() {
@@ -45,6 +53,13 @@ function openComposer() {
             label: "Codex",
             models: ["gpt-6.2-astra"],
             default_model: "gpt-6.2-astra",
+          },
+          {
+            ...enabled,
+            provider: "pi",
+            label: "Pi",
+            models: ["local/vendor/code", "other/fast"],
+            default_model: "local/vendor/code",
           },
         ]}
         narrow={false}
@@ -90,6 +105,30 @@ it("switches to the new engine's model without discarding the unsent draft", asy
   expect(card).not.toHaveTextContent("claude-sonnet-4");
   expect(screen.getByRole("textbox")).toHaveValue("Keep me");
   expect(screen.getByAltText("note.png")).toBeInTheDocument();
+});
+
+it("preserves Pi's full provider/model ID and displays the Pi mark", async () => {
+  const card = openComposer();
+  fireEvent.click(within(card).getByTestId("session-agent-picker"));
+  fireEvent.click(await screen.findByTestId("pick-pi"));
+  expect(card).toHaveTextContent("local/vendor/code");
+  expect(card.querySelector("img")).toHaveAttribute("src", pi);
+});
+
+it("clears the previous Pi model's thinking level on a provider change", async () => {
+  sessionDraftStore.set("new:pane-1", {
+    draft: "still here",
+    provider: "pi",
+    model: "local/vendor/code",
+    effort: "high",
+  });
+  const card = openComposer();
+  expect(card).toHaveTextContent("high");
+  fireEvent.click(within(card).getByTestId("session-agent-picker"));
+  fireEvent.click(await screen.findByText("other/fast"));
+  expect(card).toHaveTextContent("other/fast");
+  expect(card).not.toHaveTextContent("high");
+  expect(screen.getByRole("textbox")).toHaveValue("still here");
 });
 
 it("applies saved defaults to new drafts and keeps the default visible", async () => {
@@ -204,4 +243,299 @@ it("offers an opt-in completion without editing or sending until accepted", asyn
   } finally {
     assist.mockRestore();
   }
+});
+
+const existingCodexSession: LocalSessionSummary = {
+  session_key: "codex:cx-1",
+  provider: "codex",
+  provider_label: "Codex",
+  native_id: "cx-1",
+  agent_id: null,
+  thread_id: null,
+  workspace_id: "ws-1",
+  workspace_name: "Repo",
+  workspace_path: "/repo",
+  cwd: "/repo",
+  branch: "develop",
+  title: "实现登录接口",
+  preview: "已写入 auth.py",
+  model: "gpt-6.2-astra",
+  effort: "high",
+  status: "idle",
+  is_turn_active: false,
+  live_draft_preview: "",
+  updated_at: 1743465600,
+  can_resume: true,
+  can_cancel: false,
+};
+
+const switchEngines = [
+  {
+    available: true,
+    can_create: true,
+    can_resume: true,
+    provider: "antigravity" as const,
+    label: "Antigravity",
+    models: ["gemini-4-carbon"],
+    default_model: "gemini-4-carbon",
+    efforts: ["low", "high"],
+  },
+  {
+    available: true,
+    can_create: true,
+    can_resume: true,
+    provider: "codex" as const,
+    label: "Codex",
+    models: ["gpt-6.2-astra"],
+    default_model: "gpt-6.2-astra",
+    efforts: ["low", "high"],
+  },
+  {
+    available: true,
+    can_create: true,
+    can_resume: true,
+    provider: "claude_code" as const,
+    label: "Claude Code",
+    models: ["claude-sonnet-4-6"],
+    default_model: "claude-sonnet-4-6",
+    efforts: ["medium", "high"],
+  },
+  {
+    available: true,
+    can_create: true,
+    can_resume: true,
+    provider: "oteam" as const,
+    label: "Oteam",
+    models: ["Provider/model"],
+    default_model: "",
+    efforts: [],
+  },
+];
+
+it("switches agents inside an existing session while keeping historical turn identity and draft intact", async () => {
+  vi.spyOn(localSessionsApi, "detail").mockResolvedValue({
+    session: existingCodexSession,
+    messages: [
+      {
+        message_id: "1",
+        role: "user",
+        content: "实现登录接口",
+        provider: "codex",
+        thinking: "",
+        tool_summary: "",
+        model: "gpt-6.2-astra",
+        created_at: 1743465600,
+      },
+      {
+        message_id: "2",
+        role: "assistant",
+        content: "已写入 auth.py",
+        provider: "codex",
+        thinking: "",
+        tool_summary: "",
+        model: "gpt-6.2-astra",
+        effort: "high",
+        created_at: 1743465610,
+      },
+    ],
+    has_more: false,
+  });
+  vi.spyOn(localSessionsApi, "subscribeTurn").mockReturnValue(() => {});
+  const sendSpy = vi.spyOn(localSessionsApi, "send").mockResolvedValue({
+    session_key: "codex:cx-1",
+    turn_id: "turn-2",
+    session: {
+      ...existingCodexSession,
+      provider: "claude_code",
+      provider_label: "Claude Code",
+      model: "claude-sonnet-4-6",
+      effort: "",
+      is_turn_active: true,
+      status: "running",
+    },
+  });
+  const onUpdated = vi.fn();
+
+  render(
+    <MemoryRouter>
+      <ExternalSessionConversation
+        mode="session"
+        session={existingCodexSession}
+        workspaces={[]}
+        engines={switchEngines}
+        narrow={false}
+        onBack={vi.fn()}
+        onOpenWorkspace={vi.fn()}
+        onSessionOpened={vi.fn()}
+        onSessionUpdated={onUpdated}
+      />
+    </MemoryRouter>,
+  );
+
+  expect(await screen.findByText("已写入 auth.py")).toBeInTheDocument();
+  expect(screen.getByTestId("assistant-turn-identity")).toHaveTextContent(
+    "Codex · gpt-6.2-astra · high",
+  );
+  expect(screen.getByTestId("composer-provider-identity")).toHaveTextContent(
+    "Codex",
+  );
+
+  const card = screen.getByTestId("session-composer-card");
+  const input = within(card).getByRole("textbox");
+  fireEvent.change(input, { target: { value: "请审查刚才的登录代码" } });
+
+  fireEvent.click(within(card).getByTestId("session-agent-picker"));
+  expect(await screen.findByTestId("pick-claude_code")).toBeInTheDocument();
+  expect(screen.getByTestId("pick-antigravity")).toBeInTheDocument();
+  expect(screen.queryByTestId("pick-oteam")).toBeNull();
+
+  fireEvent.click(screen.getByTestId("pick-claude_code"));
+  expect(await screen.findByTestId("agent-handoff-hint")).toBeInTheDocument();
+  expect(screen.getByTestId("composer-provider-identity")).toHaveTextContent(
+    "Claude Code",
+  );
+  expect(card).toHaveTextContent("claude-sonnet-4-6");
+  expect(card).not.toHaveTextContent("gpt-6.2-astra");
+  expect(input).toHaveValue("请审查刚才的登录代码");
+  // Historical Codex reply header never flickers when switching the composer picker
+  expect(screen.getByTestId("assistant-turn-identity")).toHaveTextContent(
+    "Codex · gpt-6.2-astra · high",
+  );
+
+  fireEvent.click(within(card).getByTestId("local-session-send-btn"));
+  await waitFor(() =>
+    expect(sendSpy).toHaveBeenCalledWith({
+      session_key: "codex:cx-1",
+      provider: "claude_code",
+      prompt: "请审查刚才的登录代码",
+      images: undefined,
+      model: "claude-sonnet-4-6",
+      effort: null,
+    }),
+  );
+  expect(onUpdated).toHaveBeenCalled();
+});
+
+it("locks agent switching while a turn is actively running", async () => {
+  const activeSession: LocalSessionSummary = {
+    ...existingCodexSession,
+    status: "running",
+    is_turn_active: true,
+    can_cancel: true,
+  };
+  vi.spyOn(localSessionsApi, "detail").mockResolvedValue({
+    session: activeSession,
+    messages: [],
+    has_more: false,
+  });
+  vi.spyOn(localSessionsApi, "subscribeTurn").mockReturnValue(() => {});
+
+  render(
+    <MemoryRouter>
+      <ExternalSessionConversation
+        mode="session"
+        session={activeSession}
+        workspaces={[]}
+        engines={switchEngines}
+        narrow={false}
+        onBack={vi.fn()}
+        onOpenWorkspace={vi.fn()}
+        onSessionOpened={vi.fn()}
+        onSessionUpdated={vi.fn()}
+      />
+    </MemoryRouter>,
+  );
+
+  const card = screen.getByTestId("session-composer-card");
+  fireEvent.click(within(card).getByTestId("session-agent-picker"));
+  await screen.findByRole("searchbox");
+  expect(screen.queryByTestId("pick-claude_code")).toBeNull();
+  expect(screen.queryByTestId("pick-antigravity")).toBeNull();
+});
+
+it("restores the latest valid model and effort separately when returning to a previous responder", async () => {
+  const previous = {
+    role: "assistant" as const,
+    provider: "claude_code" as const,
+    thinking: "",
+    tool_summary: "",
+    created_at: null,
+    model: "claude-opus",
+    effort: "high",
+  };
+  vi.spyOn(localSessionsApi, "detail").mockResolvedValue({
+    session: existingCodexSession,
+    messages: [
+      {
+        ...previous,
+        message_id: "1",
+        content: "Earlier",
+        model: "claude-sonnet-4-6",
+      },
+      {
+        ...previous,
+        message_id: "2",
+        content: "Changed model",
+        effort: "retired",
+      },
+      {
+        ...previous,
+        message_id: "3",
+        content: "Changed effort",
+        model: "retired",
+        effort: "medium",
+      },
+      {
+        ...previous,
+        message_id: "4",
+        role: "user",
+        content: "Continue",
+        model: "claude-sonnet-4-6",
+      },
+      {
+        ...previous,
+        message_id: "5",
+        provider: "codex",
+        content: "Latest reply",
+        model: existingCodexSession.model,
+      },
+    ],
+    has_more: false,
+  });
+  render(
+    <MemoryRouter>
+      <ExternalSessionConversation
+        mode="session"
+        session={existingCodexSession}
+        workspaces={[]}
+        engines={switchEngines.map((e) =>
+          e.provider === "claude_code"
+            ? { ...e, models: [...e.models, "claude-opus"] }
+            : e,
+        )}
+        narrow={false}
+        onBack={vi.fn()}
+        onOpenWorkspace={vi.fn()}
+        onSessionOpened={vi.fn()}
+        onSessionUpdated={vi.fn()}
+      />
+    </MemoryRouter>,
+  );
+  await screen.findByText("Latest reply");
+  const card = screen.getByTestId("session-composer-card");
+  fireEvent.click(within(card).getByTestId("session-agent-picker"));
+  fireEvent.click(await screen.findByTestId("pick-claude_code"));
+  fireEvent.click(screen.getByTestId("pick-antigravity"));
+  expect(card).toHaveTextContent("gemini-4-carbon");
+  fireEvent.click(screen.getByTestId("pick-claude_code"));
+  expect(card).toHaveTextContent("claude-opus");
+  expect(card).toHaveTextContent("medium");
+  fireEvent.click(
+    screen.getByText("claude-sonnet-4-6", {
+      selector: "button span",
+      exact: true,
+    }),
+  );
+  expect(card).toHaveTextContent("claude-sonnet-4-6");
+  expect(card).toHaveTextContent("medium");
 });

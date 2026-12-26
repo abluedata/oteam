@@ -28,3 +28,14 @@ export function chatExternalEngine(
     effort: matching?.engine.thought_level,
   };
 }
+
+export function supportsSmartApproval(
+  engine: ReturnType<typeof chatExternalEngine>,
+): boolean {
+  if (!engine) return false;
+  return (
+    engine.runner === "codex" ||
+    engine.runner === "antigravity" ||
+    (engine.runner === "pi" && !engine.bound)
+  );
+}

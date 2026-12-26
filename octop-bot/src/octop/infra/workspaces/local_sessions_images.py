@@ -103,3 +103,8 @@ def strip_image_labels(text: str) -> str:
 def image_text_preview(text: str) -> str:
     """Keep generated image data out of sidebar titles and previews."""
     return _INLINE_IMAGE.sub("", text).strip() or "🖼️"
+
+
+def strip_inline_images(text: str) -> str:
+    """Replace inline base64 image payloads with a compact placeholder for text handoffs."""
+    return _INLINE_IMAGE.sub("[image]", text).strip()

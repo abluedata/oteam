@@ -58,6 +58,8 @@ def test_pg_migrate_and_user_roundtrip() -> None:
     try:
         _reset_public_schema(pool)
         run_migrations(pool)
+        with pool.connect() as conn:
+            assert conn.execute("SELECT version FROM _schema_version").fetchone()["version"] == 41
         repo = UserRepo(pool)
         username = f"pg_tester_{uuid.uuid4().hex[:8]}"
         uid = repo.create(username=username, password_hash="x", role="user")
@@ -125,6 +127,28 @@ def test_pg_control_plane_repo_smoke() -> None:
         )
         assert SessionRepo(pool).get(sk) is not None
         assert ThreadRepo(pool).get(tid) is not None
+
+        from octop.infra.db.repos.usage import UsageRepo
+
+        running = '{"id":"t1","status":"running"}'
+        assert ThreadRepo(pool).save_turn(tid, "t1", running, None)
+        usage = UsageRepo(pool)
+        for expected in (True, False):
+            row_id = usage.record(
+                agent_id=aid,
+                user_id=uid,
+                thread_id=tid,
+                turn_id="t1",
+                expected_turn=running,
+                outcome_json='{"id":"t1","status":"failed"}',
+                input_tokens=0,
+                output_tokens=0,
+                model_calls=0,
+            )
+            assert bool(row_id) == expected
+        current = ThreadRepo(pool).get(tid)
+        assert current and current.last_turn == {"id": "t1", "status": "failed"}
+        assert usage.thread_totals(agent_id=aid, thread_id=tid)["turns"] == 1
 
         cron_id = new_ulid()
         CronJobRepo(pool).create(

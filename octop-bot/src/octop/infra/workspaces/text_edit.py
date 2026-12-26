@@ -12,6 +12,7 @@ from pathlib import Path
 from octop.infra.bot_groups.ai_team_domain.code_sources import get_code_source_row
 from octop.infra.db.pool import DatabasePool
 from octop.infra.errors import ErrorCode, OctopError
+from octop.infra.workspaces.content_search import invalidate_search
 from octop.infra.workspaces.explorer import (
     DEFAULT_WORKSPACE_ID,
     _resolve_under_root,
@@ -71,6 +72,7 @@ def save_workspace_text(root: Path, *, path: str, content: str, expected_content
                     return False
             # Replace the file atomically; never leave a partial write.
             os.replace(tmp, target)
+            invalidate_search(root)
             return True
         except FileNotFoundError:
             return False

@@ -1,11 +1,17 @@
 import { useState } from "react";
 import { UsersRound } from "lucide-react";
-import { Checkbox, Flex, Radio, Select, Typography } from "antd";
+import { Checkbox, Flex, Radio, Segmented, Select, Typography } from "antd";
 import { useTranslation } from "react-i18next";
 import type {
   PersonalExecution,
   PersonalRunner,
+  WorkspaceBinding,
+  WorkspaceMountMode,
 } from "../../../api/modules/organizationMessages";
+import {
+  externalAgentLabels,
+  externalAgentIds,
+} from "../../../api/modules/externalAgents";
 import { workspacesApi } from "../../../api/modules/workspaces";
 import styles from "./PersonalExecutionOptions.module.less";
 
@@ -15,10 +21,7 @@ export const defaultExecution: PersonalExecution = {
   allowed_runners: [],
 };
 
-export const runnerNames = {
-  antigravity: "Antigravity",
-  codex: "Codex",
-} as const;
+export const runnerNames = externalAgentLabels;
 
 export function authorizedRunners(value: PersonalExecution): PersonalRunner[] {
   if (value.mode === "direct") return [];
@@ -62,8 +65,43 @@ export function PersonalExecutionOptions({
       setLoading(false);
     }
   }
+  const selectedBindings: WorkspaceBinding[] = value.workspace_bindings?.length
+    ? value.workspace_bindings
+    : value.workspace_id
+    ? [{ workspace_id: value.workspace_id, mode: "write" }]
+    : [];
+  const selectedIds = selectedBindings.map((b) => b.workspace_id);
+  const hasWorkspace = selectedBindings.length > 0;
+
+  function emitBindings(nextBindings: WorkspaceBinding[]) {
+    if (nextBindings.length === 0) {
+      onChange({
+        mode: "auto",
+        collaboration: "auto",
+        allowed_runners: [],
+      });
+    } else if (
+      nextBindings.length === 1 &&
+      (nextBindings[0].mode ?? "write") === "write"
+    ) {
+      onChange({
+        mode: "auto",
+        collaboration: "auto",
+        allowed_runners: [],
+        workspace_id: nextBindings[0].workspace_id,
+      });
+    } else {
+      onChange({
+        mode: "auto",
+        collaboration: "auto",
+        allowed_runners: [],
+        workspace_bindings: nextBindings,
+      });
+    }
+  }
+
   const runners = authorizedRunners(value);
-  const agents: PersonalRunner[] = ["antigravity", "codex"];
+  const agents = externalAgentIds;
   return (
     <div className={styles.options}>
       <div className={styles.fields}>
@@ -72,9 +110,10 @@ export function PersonalExecutionOptions({
             {t("workspaceDelegation.workspace", "已授权的工作区")}
           </Typography.Text>
           <Select
+            mode="multiple"
             allowClear
             disabled={disabled}
-            value={value.workspace_id || undefined}
+            value={selectedIds}
             aria-label={t("workspaceDelegation.workspace", "已授权的工作区")}
             placeholder={t("workspaceDelegation.none", "不操作文件")}
             options={workspaces}
@@ -92,17 +131,23 @@ export function PersonalExecutionOptions({
             onOpenChange={(open) => {
               if (open) void loadWorkspaces();
             }}
-            onChange={(workspace_id?: string) =>
-              onChange({
-                mode: "direct",
-                collaboration: "auto",
-                allowed_runners: [],
-                workspace_id,
-              })
-            }
+            onChange={(nextIds: string[]) => {
+              const modeById = new Map(
+                selectedBindings.map((b) => [
+                  b.workspace_id,
+                  b.mode ?? "write",
+                ]),
+              );
+              emitBindings(
+                nextIds.map((id) => ({
+                  workspace_id: id,
+                  mode: modeById.get(id) ?? "write",
+                })),
+              );
+            }}
           />
         </div>
-        {!value.workspace_id && (
+        {!hasWorkspace && (
           <div className={styles.field}>
             <Typography.Text strong>
               {t("chat.publishTask.execution.runner", "执行方式")}
@@ -129,18 +174,60 @@ export function PersonalExecutionOptions({
           </div>
         )}
       </div>
-      {value.workspace_id ? (
+      {hasWorkspace ? (
         <div className={styles.copyHint}>
+          {selectedBindings.map((binding) => {
+            const label =
+              workspaces.find((w) => w.value === binding.workspace_id)?.label ??
+              binding.workspace_id;
+            return (
+              <Flex
+                key={binding.workspace_id}
+                align="center"
+                justify="space-between"
+                gap={8}
+                style={{ marginBottom: 6 }}
+              >
+                <span>{label}</span>
+                <Segmented<WorkspaceMountMode>
+                  size="small"
+                  disabled={disabled}
+                  value={binding.mode ?? "write"}
+                  options={[
+                    {
+                      label: t("dispatchProposal.modeWrite", "可写"),
+                      value: "write",
+                    },
+                    {
+                      label: t("dispatchProposal.modeRead", "只读"),
+                      value: "read",
+                    },
+                  ]}
+                  onChange={(mode) =>
+                    emitBindings(
+                      selectedBindings.map((b) =>
+                        b.workspace_id === binding.workspace_id
+                          ? { ...b, mode }
+                          : b,
+                      ),
+                    )
+                  }
+                />
+              </Flex>
+            );
+          })}
           <div className={styles.fixedMode}>
             <UsersRound size={16} aria-hidden />
             <strong>
               {t("chat.publishTask.execution.autoTeam", "自动分工")}
             </strong>
-            <span>{t("chat.publishTask.execution.direct", "直连模型")}</span>
+            <span>
+              {t("chat.publishTask.execution.globalEngine", "跟随全局执行引擎")}
+            </span>
           </div>
           {t(
             "chat.publishTask.execution.workspaceHint",
-            "点名一位专家即可由其独立完成。专家在副本中操作文件，小 O 负责合并并报告冲突。",
+            "派活前会检查当前模型，可能消耗少量额度。点名一位专家即可独立执行。所选引擎会收到任务和读取的文件内容，小 O 负责合并副本并报告冲突。",
           )}
         </div>
       ) : (

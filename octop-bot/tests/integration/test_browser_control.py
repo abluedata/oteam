@@ -108,6 +108,17 @@ async def test_shared_scope(env_with_provider: Any, monkeypatch: pytest.MonkeyPa
         m.setattr(registry, "get_config", lambda aid: {"skills_disabled": ["ego-browser"]})
         assert "test-db" not in await note()
     assert "test-db" in await note()
+    assert entries[0]["continuous"] is False
+    invalid = await client.put(BASE + "/grants", headers=auth, json={**grant, "continuous": "true"})
+    assert invalid.status_code == 422
+    upgraded = await client.put(BASE + "/grants", headers=auth, json={**grant, "continuous": True})
+    assert upgraded.status_code == 200
+    updated = await note()
+    entry = json.loads(updated.splitlines()[-1])[0]
+    assert entry["continuous"] is True and entry["space"] != entries[0]["space"]
+    assert "Never blindly repeat" in updated and "Ask before sensitive actions" in updated
+    assert "Stop on takeover" in updated and "Hand off for sign-in" in updated
+    assert "continuous=true" in await note(False)
     assert engine.count == 0
     assert (await client.get(BASE + "/state", headers=auth, params=scope)).json()["session"] is None
     assert engine.count == 0

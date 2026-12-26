@@ -24,6 +24,7 @@ class BrowserGrant(BaseModel):
     agent_id: str
     page_id: str
     access: Access
+    continuous: bool = Field(default=False, strict=True)
 
 
 class AutofillStatus(BaseModel):
@@ -43,6 +44,7 @@ class CatalogPage(BrowserPageDraft):
     page_id: str
     access: Access
     version: int
+    continuous: bool = False
     autofill: AutofillStatus | None = None
 
 
@@ -154,5 +156,7 @@ def page(body: BrowserPageDraft, _: Admin, store: Store) -> BrowserPageId:
 @router.put("/grants", summary="Set or revoke the agent owner's browser grant")
 def grant(body: BrowserGrant, user: Admin, store: Store) -> BrowserCatalogVersion:
     return BrowserCatalogVersion(
-        version=store.set_grant(user.id, body.agent_id, body.page_id, body.access)
+        version=store.set_grant(
+            user.id, body.agent_id, body.page_id, body.access, continuous=body.continuous
+        )
     )

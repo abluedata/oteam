@@ -368,3 +368,12 @@
 .explorerError {
   padding: 8px;
 }
+
+:global(html[data-octop-desktop-chrome="mac"]) {
+  .listHeader,
+  .explorerHeader {
+    -webkit-app-region: drag;
+    app-region: drag;
+    user-select: none;
+  }
+}

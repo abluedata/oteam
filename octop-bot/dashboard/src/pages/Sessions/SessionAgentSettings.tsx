@@ -173,6 +173,10 @@ export function SessionAgentSettings({
                     setDraft({
                       ...draft,
                       models: { ...draft.models, [id]: value },
+                      efforts:
+                        id === "pi"
+                          ? { ...draft.efforts, pi: undefined }
+                          : draft.efforts,
                     })
                   }
                 />

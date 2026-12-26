@@ -1,4 +1,5 @@
 import { request } from "../request";
+import type { ExternalAgentId } from "./externalAgents";
 import type { Pending } from "./remote/types";
 
 export type TaskMessageSourceKind = "chat_thread" | "bot_group";
@@ -7,9 +8,24 @@ export interface LinkedTaskPending extends Pending {
   can_act: boolean;
 }
 
-export type PersonalRunner = "antigravity" | "codex";
+export type PersonalRunner = ExternalAgentId;
+export type WorkspaceMountMode = "read" | "write";
+export interface WorkspaceBinding {
+  workspace_id: string;
+  alias?: string;
+  mode?: WorkspaceMountMode;
+}
+export interface WorkspaceMountSummary {
+  workspace_id: string;
+  name: string;
+  alias?: string;
+  mode: WorkspaceMountMode;
+  merged_count: number;
+  conflicts?: string[];
+}
 export interface PersonalExecution {
   workspace_id?: string;
+  workspace_bindings?: WorkspaceBinding[];
   mode: "auto" | "direct" | PersonalRunner;
   allowed_runners: PersonalRunner[];
   collaboration: "auto" | "single" | "team";
@@ -42,6 +58,7 @@ export interface LinkedTaskMessage {
   execution_steps?: PersonalStep[];
   workspace_name?: string;
   workspace_conflicts?: string[];
+  workspace_mounts?: WorkspaceMountSummary[];
   external_runners?: PersonalRunner[];
   link_id: number;
   group_id: string;

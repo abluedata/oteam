@@ -1,3 +1,8 @@
+import {
+  externalAgentLabels,
+  isExternalAgentId,
+  type ExternalAgentId,
+} from "../../../api/modules/externalAgents";
 import type { ActiveExecutionEngineState } from "../../../api/modules/executionEngine";
 import type {
   AiTeamAvailableRole,
@@ -14,8 +19,7 @@ export const INHERIT_ROLE_ENGINE: AiTeamRoleEngineSpec = {
 
 export function externalRunnerDisplayName(runner?: string | null): string {
   const clean = (runner || "").trim().toLowerCase();
-  if (clean === "antigravity") return "Antigravity";
-  if (clean === "codex") return "Codex";
+  if (isExternalAgentId(clean)) return externalAgentLabels[clean];
   return clean || "外部智能体";
 }
 
@@ -27,7 +31,7 @@ export function normalizeRoleEngineSpec(
   }
   if (raw.mode === "external") {
     const runner = (raw.runner || "").trim().toLowerCase();
-    if (runner !== "antigravity" && runner !== "codex") {
+    if (!isExternalAgentId(runner)) {
       return { ...INHERIT_ROLE_ENGINE };
     }
     return {
@@ -78,7 +82,7 @@ export function resolveRoleBaseDefaultLabel(
     }
   }
   const managed = (role?.managed_runner || "").trim().toLowerCase();
-  if (managed === "antigravity" || managed === "codex") {
+  if (isExternalAgentId(managed)) {
     return externalRunnerDisplayName(managed);
   }
   if (globalEngine?.kind === "external_agent" && globalEngine.runner) {
@@ -150,7 +154,7 @@ export function resolveEffectiveRoleEngineSummary(
   }
 
   const managed = (role?.managed_runner || "").trim().toLowerCase();
-  if (managed === "antigravity" || managed === "codex") {
+  if (isExternalAgentId(managed)) {
     const label = externalRunnerDisplayName(managed);
     return {
       kind: "external",
@@ -184,19 +188,15 @@ export function resolveEffectiveRoleEngineSummary(
 
 export type CompactEngineOptionValue =
   | "inherit"
-  | "external:antigravity"
-  | "external:codex"
+  | `external:${ExternalAgentId}`
   | "model";
 
 export function encodeCompactEngineValue(
   spec?: AiTeamRoleEngineSpec | null,
 ): CompactEngineOptionValue {
   const norm = normalizeRoleEngineSpec(spec);
-  if (norm.mode === "external" && norm.runner === "antigravity") {
-    return "external:antigravity";
-  }
-  if (norm.mode === "external" && norm.runner === "codex") {
-    return "external:codex";
+  if (norm.mode === "external" && isExternalAgentId(norm.runner)) {
+    return `external:${norm.runner}`;
   }
   if (norm.mode === "model") {
     return "model";
@@ -209,20 +209,15 @@ export function decodeCompactEngineValue(
   previous?: AiTeamRoleEngineSpec | null,
 ): AiTeamRoleEngineSpec {
   const prev = normalizeRoleEngineSpec(previous);
-  if (value === "external:antigravity") {
+  const runner = value.startsWith("external:")
+    ? value.slice("external:".length)
+    : "";
+  if (isExternalAgentId(runner)) {
     return {
       mode: "external",
-      runner: "antigravity",
-      model: prev.runner === "antigravity" ? prev.model : "",
-      thought_level: prev.runner === "antigravity" ? prev.thought_level : "",
-    };
-  }
-  if (value === "external:codex") {
-    return {
-      mode: "external",
-      runner: "codex",
-      model: prev.runner === "codex" ? prev.model : "",
-      thought_level: prev.runner === "codex" ? prev.thought_level : "",
+      runner,
+      model: prev.runner === runner ? prev.model : "",
+      thought_level: prev.runner === runner ? prev.thought_level : "",
     };
   }
   if (value === "model") {

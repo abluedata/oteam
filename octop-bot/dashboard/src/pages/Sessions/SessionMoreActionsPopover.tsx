@@ -16,7 +16,11 @@ import { stripThinkTags } from "../Chat/utils/messageContent";
 import { useSessionOverviewMessages } from "./useSessionOverviewMessages";
 import { parseSessionFileLink } from "./sessionFileLink";
 import { openSessionWorkspaceLink } from "./sessionWorkspaceLinkNavigation";
-import { formatRelativeAge } from "./SessionProviderBadge";
+import {
+  formatRelativeAge,
+  formatTurnIdentity,
+  providerDisplayLabel,
+} from "./SessionProviderBadge";
 import sharedStyles from "./Sessions.module.less";
 import { SessionActionsMenu } from "./SessionActionsMenu";
 import styles from "./SessionMoreActions.module.less";
@@ -33,6 +37,7 @@ interface TurnEntry {
   userMessageId: string;
   prompt: string;
   preview: string;
+  provider?: LocalSessionMessage["provider"];
   createdAt: number | null;
   metricCount: number;
 }
@@ -60,6 +65,7 @@ function buildTurns(
       msg.content.trim() ||
       msg.images?.map((image) => image.name).join(", ") ||
       t("workspaceSessions.emptyMessage");
+    let responder: LocalSessionMessage | undefined;
     let preview = "";
     let metricCount = 0;
     let replyTs = msg.created_at;
@@ -67,6 +73,7 @@ function buildTurns(
       const next = messages[j];
       if (next.role === "user") break;
       if (next.role === "assistant") {
+        responder ??= next;
         const cleaned = stripThinkTags(next.content);
         if (!preview && cleaned) {
           preview = cleaned.replace(/\s+/g, " ").trim();
@@ -81,6 +88,7 @@ function buildTurns(
     turns.push({
       index: turns.length + 1,
       userMessageId: msg.message_id,
+      provider: responder?.provider,
       prompt,
       preview: preview || t("workspaceSessions.noTextReply"),
       createdAt: replyTs,
@@ -206,6 +214,15 @@ export function SessionMoreActionsPopover({
     failed,
   } = useSessionOverviewMessages(open, session, propMessages);
 
+  const multipleProviders = useMemo(
+    () =>
+      new Set(
+        effectiveMessages
+          .filter((m) => m.role === "assistant" && m.provider)
+          .map((m) => m.provider),
+      ).size > 1,
+    [effectiveMessages],
+  );
   const turns = useMemo(
     () => buildTurns(effectiveMessages, t),
     [effectiveMessages, t],
@@ -267,7 +284,18 @@ export function SessionMoreActionsPopover({
           ? "workspaceSessions.exportUser"
           : "workspaceSessions.exportAssistant",
       );
-      lines.push(`## ${heading}`, "", body, "");
+      const identity =
+        multipleProviders && !user && msg.provider
+          ? ` (${formatTurnIdentity(
+              msg.provider,
+              undefined,
+              msg.model ||
+                (msg.provider === session?.provider
+                  ? session?.model
+                  : undefined),
+            )})`
+          : "";
+      lines.push(`## ${heading}${identity}`, "", body, "");
     }
     if (lines.length === headerLength) {
       message.info(t("workspaceSessions.noTurnsYet"));
@@ -402,7 +430,12 @@ export function SessionMoreActionsPopover({
                 <span className={styles.turnIndex}>{turn.index}</span>
                 <span className={styles.turnBody}>
                   <span className={styles.turnPrompt}>{turn.prompt}</span>
-                  <span className={styles.turnPreview}>{turn.preview}</span>
+                  <span className={styles.turnPreview}>
+                    {multipleProviders &&
+                      turn.provider &&
+                      `${providerDisplayLabel(turn.provider)} · `}
+                    {turn.preview}
+                  </span>
                 </span>
                 <span className={styles.turnMeta}>
                   {idx === 0 ? (

@@ -12,6 +12,13 @@
   pointer-events: none;
 }
 
+:global(html[data-theme="dark"]) .pi {
+  // Settings cards paint a background on the image itself. Keep the filter on the glyph.
+  background: transparent;
+  border-color: transparent;
+  filter: invert(1);
+}
+
 :global(html[data-theme="dark"]) .blossom {
   content: url("../assets/providers/openai-blossom-white.svg");
 }

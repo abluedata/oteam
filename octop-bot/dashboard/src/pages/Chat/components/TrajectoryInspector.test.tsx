@@ -38,6 +38,29 @@ function event(
 }
 
 describe("findSourceEventId", () => {
+  it("keeps request links within an attempt and skips turn status markers", () => {
+    const events = [
+      event({
+        event_id: "older",
+        kind: "assistant",
+        turn_id: "a",
+        request_seq: 1,
+      }),
+      event({ event_id: "status", kind: "turn", turn_id: "b", request_seq: 1 }),
+      event({ event_id: "tool", kind: "tool", turn_id: "b", request_seq: 1 }),
+    ];
+    expect(findSourceEventId(events, 1, "tool")).toBeNull();
+    events.push(
+      event({
+        event_id: "newer",
+        kind: "assistant",
+        turn_id: "b",
+        request_seq: 1,
+      }),
+    );
+    expect(findSourceEventId(events, 1, "tool")).toBe("newer");
+  });
+
   it("prefers the assistant event for a request_seq", () => {
     const events = [
       event({ event_id: "a", kind: "assistant", request_seq: 3 }),

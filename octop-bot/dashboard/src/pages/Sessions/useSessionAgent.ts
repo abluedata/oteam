@@ -1,8 +1,9 @@
-import { useCallback, useState, useLayoutEffect, useMemo } from "react";
+import { useMemo } from "react";
 import type {
   LocalSessionEngineInfo as Engine,
   LocalSessionProvider as Provider,
   LocalSessionSummary,
+  LocalSessionMessage,
 } from "../../api/modules/localSessions";
 import { sessionDraftStore, type SessionDraftSnapshot } from "./NewSessionHero";
 import { cleanModelName } from "./SessionProviderBadge";
@@ -17,32 +18,59 @@ export function useSessionAgent(
   session: LocalSessionSummary | null,
   bucket: string,
   persist: (patch: Partial<SessionDraftSnapshot>) => void,
+  messages?: LocalSessionMessage[],
+  detected?: LocalSessionSummary,
 ) {
   const { prefs, preferred, visible } = useSessionAgentPreferences(engines);
   const choice = sessionDraftStore.get(bucket);
-  const [detected, setDetected] = useState<{ model?: string; effort?: string }>(
-    {},
-  );
-  useLayoutEffect(() => {
-    setDetected({});
-  }, [bucket]);
-  const selected =
-    visible.find((e) => e.provider === choice?.provider && canStart(e)) ??
-    preferred;
-  const provider =
-    session?.provider ?? selected?.provider ?? visible[0]?.provider ?? "oteam";
+  const switchable = useMemo(() => {
+    if (!session) return visible;
+    const list = visible.filter((e) => e.provider !== "oteam");
+    const current = engines.find((e) => e.provider === session.provider);
+    if (
+      current &&
+      current.provider !== "oteam" &&
+      !list.some((e) => e.provider === current.provider)
+    ) {
+      return [current, ...list];
+    }
+    return list;
+  }, [engines, session, visible]);
+  const selected = session
+    ? switchable.find((e) => e.provider === choice?.provider && canStart(e))
+    : visible.find((e) => e.provider === choice?.provider && canStart(e)) ??
+      preferred;
+  const provider = session
+    ? selected?.provider ?? session.provider
+    : selected?.provider ?? visible[0]?.provider ?? "oteam";
+  const sameAsSession = Boolean(session && provider === session.provider);
   const engine = engines.find((e) => e.provider === provider) ?? null;
-  const applies =
-    !!session || !choice?.provider || choice.provider === provider;
+  const applies = !choice?.provider || choice.provider === provider;
   const availableModels = useMemo(() => modelOptions(engine), [engine]);
-  const model = prefs.models[provider];
-  const effort = prefs.efforts[provider];
+  const current = detected?.provider === provider ? detected : undefined;
+  const history = useMemo(() => {
+    if (!session || sameAsSession || !messages) return;
+    let model: string | undefined;
+    let effort: string | undefined;
+    for (let i = messages.length - 1; i >= 0; i--) {
+      const msg = messages[i];
+      if (msg.role !== "assistant" || msg.provider !== provider) continue;
+      const name = cleanModelName(msg.model);
+      if (!model && availableModels.includes(name)) model = name;
+      if (!effort && msg.effort && engine?.efforts.includes(msg.effort))
+        effort = msg.effort;
+      if (model && effort) break;
+    }
+    return { model, effort };
+  }, [session, sameAsSession, messages, provider, availableModels, engine]);
+  const model = history?.model ?? prefs.models[provider];
+  const effort = history?.effort ?? prefs.efforts[provider];
   const modelDefault =
-    !session && model && availableModels.includes(model)
+    !sameAsSession && model && availableModels.includes(model)
       ? model
       : cleanModelName(engine?.default_model);
   const effortDefault =
-    !session && effort && engine?.efforts.includes(effort) ? effort : "";
+    !sameAsSession && effort && engine?.efforts.includes(effort) ? effort : "";
   const selectedModel = applies ? choice?.model : undefined;
   const selectedEffort = applies ? choice?.effort : undefined;
   const change = (patch: Partial<SessionDraftSnapshot>) => {
@@ -53,34 +81,35 @@ export function useSessionAgent(
   return {
     activeProvider: provider,
     activeEngineInfo: engine,
-    visible,
+    visible: switchable,
     selectedModel:
-      !session && selectedModel && !availableModels.includes(selectedModel)
+      !sameAsSession &&
+      selectedModel &&
+      !availableModels.includes(selectedModel)
         ? modelDefault
         : selectedModel ??
-          (cleanModelName(session?.model) || detected.model || modelDefault),
+          (sameAsSession
+            ? cleanModelName(session?.model) ||
+              cleanModelName(current?.model) ||
+              modelDefault
+            : modelDefault),
     selectedEffort:
-      !session && selectedEffort && !engine?.efforts.includes(selectedEffort)
+      !sameAsSession &&
+      selectedEffort &&
+      !engine?.efforts.includes(selectedEffort)
         ? effortDefault
         : selectedEffort ??
-          (session?.effort || detected.effort || effortDefault),
+          (sameAsSession
+            ? session?.effort || current?.effort || effortDefault
+            : effortDefault),
     handleProviderChange: (id: Provider) =>
       change({ provider: id, model: undefined, effort: undefined }),
-    handleModelChange: (value: string) => change({ provider, model: value }),
+    handleModelChange: (value: string) =>
+      change({
+        provider,
+        model: value,
+        ...(provider === "pi" ? { effort: "" } : {}),
+      }),
     handleEffortChange: (value: string) => change({ provider, effort: value }),
-    handleDetectedModel: useCallback(
-      (value: string) =>
-        setDetected((prev) =>
-          prev.model === value ? prev : { ...prev, model: value },
-        ),
-      [],
-    ),
-    handleDetectedEffort: useCallback(
-      (value: string) =>
-        setDetected((prev) =>
-          prev.effort === value ? prev : { ...prev, effort: value },
-        ),
-      [],
-    ),
   };
 }

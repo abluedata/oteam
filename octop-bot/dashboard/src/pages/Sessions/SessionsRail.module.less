@@ -2,7 +2,7 @@
   height: 100%;
   box-sizing: border-box;
   background: var(--fn-bg-toolbar, #fafbfc);
-  padding: 10px 8px 10px 10px;
+  padding: 0 8px 10px 10px;
   display: flex;
   flex-direction: column;
   gap: 8px;
@@ -14,7 +14,14 @@
   align-items: flex-start;
   justify-content: space-between;
   gap: 6px;
-  padding: 2px 4px 0;
+  margin: 0 -8px 0 -10px;
+  padding: 12px 12px 0 14px;
+}
+
+:global(html[data-octop-desktop-chrome="mac"]) .railHeader {
+  -webkit-app-region: drag;
+  app-region: drag;
+  user-select: none;
 }
 
 .railTitleBlock {

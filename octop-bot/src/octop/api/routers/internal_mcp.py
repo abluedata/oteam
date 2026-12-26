@@ -558,6 +558,9 @@ async def team_workspace_mcp_post(
     session_id = request.headers.get(MCP_SESSION_HEADER)
     if method == "initialize":
         session_id = secrets.token_urlsafe(16)
+    if scope.assignment_call:
+        resp = await handle_team_workspace_mcp(body, scope=scope, workspace=None, backend=None)
+        return _mcp_json(request, body, resp, session_id=session_id)
     registry = server.app_runtime.agent_registry
     member_workspace, member_backend = await resolve_member_workspace(
         registry, scope.member_agent_id

@@ -15,21 +15,51 @@ from octop.infra.db.pool import DatabasePool
 from octop.infra.db.repos.settings import SettingsRepo
 from octop.infra.db.repos.users import UserRepo
 from octop.infra.run_control import ControlError
+from octop.infra.workspaces.delegation import WorkspaceBinding
 
-type External = Literal["antigravity", "codex"]
-type Runner = Literal["direct", "antigravity", "codex"]
+External = engines.ExternalAgentId
+type Runner = Literal["direct"] | External
+
+
+class WorkspaceEngine(BaseModel):
+    """Server-side model binding. A runner change must never reroute a pending job."""
+
+    model_config = ConfigDict(frozen=True)
+    runner: External | None = None
+    revision: int
+    model: str
+
+    def check(self, db: DatabasePool) -> None:
+        current = engines.get_execution_engine(SettingsRepo(db))
+        if (current.runner or None) != self.runner or current.revision != self.revision:
+            raise ControlError("workspace_engine_changed")
+        if self.runner and not external_allowed(db):
+            raise ControlError("external_forbidden")
 
 
 class TaskOptions(BaseModel):
     model_config = ConfigDict(extra="forbid")
-    mode: Literal["auto", "direct", "antigravity", "codex"] = "auto"
-    allowed_runners: list[External] = Field(default_factory=list, max_length=2)
+    mode: Literal["auto", "direct"] | External = "auto"
+    allowed_runners: list[External] = Field(
+        default_factory=list, max_length=len(engines.SUPPORTED_EXTERNAL_AGENTS)
+    )
     collaboration: Literal["auto", "single", "team"] = "auto"
     workspace_id: str = Field(default="", max_length=128, exclude_if=lambda value: not value)
+    workspace_bindings: list[WorkspaceBinding] = Field(
+        default_factory=list, max_length=8, exclude_if=lambda value: not value
+    )
 
     @model_validator(mode="after")
     def valid(self) -> Self:
-        if self.workspace_id and self.external:
+        if self.workspace_id and self.workspace_bindings:
+            raise ValueError("specify either workspace_id or workspace_bindings")
+        ids = [b.workspace_id for b in self.workspace_bindings]
+        if len(set(ids)) != len(ids):
+            raise ValueError("duplicate workspace_id in workspace_bindings")
+        aliases = [b.alias.casefold() for b in self.workspace_bindings if b.alias]
+        if len(set(aliases)) != len(aliases):
+            raise ValueError("duplicate alias in workspace_bindings")
+        if self.has_workspace and self.external:
             raise ValueError("workspace assignments require private experts")
         if (self.mode != "auto" and self.allowed_runners) or len(set(self.allowed_runners)) != len(
             self.allowed_runners
@@ -38,8 +68,20 @@ class TaskOptions(BaseModel):
         return self
 
     @property
+    def requested_bindings(self) -> list[WorkspaceBinding]:
+        if self.workspace_bindings:
+            return list(self.workspace_bindings)
+        if self.workspace_id:
+            return [WorkspaceBinding(workspace_id=self.workspace_id)]
+        return []
+
+    @property
+    def has_workspace(self) -> bool:
+        return bool(self.workspace_id or self.workspace_bindings)
+
+    @property
     def external(self) -> list[External]:
-        if self.mode in ("antigravity", "codex"):
+        if self.mode != "auto" and self.mode != "direct":
             return [self.mode]
         return self.allowed_runners
 
@@ -93,6 +135,8 @@ def available(runner: External) -> bool:
     path = config.env.get("PATH")
     if not shutil.which(config.command, path=path):
         return False
+    if runner == "pi":
+        return bool(shutil.which("pi", path=path))
     return runner != "codex" or bool(
         shutil.which(config.env.get("CODEX_PATH") or "codex", path=path)
     )
@@ -188,7 +232,7 @@ def instructions(
         permitted = ", ".join(["auto", *options.external])
         preference = (
             "优先让 Codex 处理编码和核验，Antigravity 处理规划和写作。"
-            if len(options.external) == 2
+            if {"codex", "antigravity"}.issubset(options.external)
             else ""
         )
         example: list[dict[str, object]] = [

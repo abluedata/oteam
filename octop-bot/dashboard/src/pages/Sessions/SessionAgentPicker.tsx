@@ -6,6 +6,7 @@ import type {
   LocalSessionEngineInfo as Engine,
   LocalSessionProvider as Provider,
 } from "../../api/modules/localSessions";
+import { isExternalAgentId } from "../../api/modules/externalAgents";
 import { executionEngineApi } from "../../api/modules/executionEngine";
 import { ModelIcon } from "../../components/ModelIcon";
 import { message } from "../../utils/antdMessage";
@@ -18,6 +19,8 @@ interface Props {
   engines: Engine[];
   visible: Engine[];
   locked: boolean;
+  inSession?: boolean;
+  sessionProvider?: Provider;
   provider: Provider;
   label: string;
   model: string;
@@ -30,6 +33,8 @@ export function SessionAgentPicker({
   engines,
   visible,
   locked,
+  inSession = false,
+  sessionProvider,
   provider,
   label,
   model,
@@ -58,10 +63,7 @@ export function SessionAgentPicker({
     setLoading(true);
     setStatus(undefined);
     try {
-      if (
-        engine?.available &&
-        (provider === "codex" || provider === "antigravity")
-      ) {
+      if (engine?.available && isExternalAgentId(provider)) {
         const result = await executionEngineApi.probe(provider);
         setStatus({
           id: provider,
@@ -124,6 +126,16 @@ export function SessionAgentPicker({
                     </small>
                   </button>
                 ))}
+                {inSession &&
+                  sessionProvider &&
+                  provider !== sessionProvider && (
+                    <div
+                      className={styles.hint}
+                      data-testid="agent-handoff-hint"
+                    >
+                      {t("workspaceSessions.agentHandoffHint")}
+                    </div>
+                  )}
               </div>
             )}
             <div className={styles.models}>
@@ -131,7 +143,13 @@ export function SessionAgentPicker({
                 <div className={styles.locked}>
                   <ModelIcon model={provider} />
                   {label}
-                  <small>{t("workspaceSessions.agentFixed")}</small>
+                  <small>
+                    {t(
+                      inSession
+                        ? "workspaceSessions.agentBusy"
+                        : "workspaceSessions.agentFixed",
+                    )}
+                  </small>
                 </div>
               )}
               <div className={styles.search}>
@@ -234,7 +252,9 @@ export function SessionAgentPicker({
           title={title}
         >
           <span
-            data-testid={locked ? "composer-provider-identity" : undefined}
+            data-testid={
+              inSession || locked ? "composer-provider-identity" : undefined
+            }
             className={styles.identity}
           >
             <ModelIcon model={provider} />

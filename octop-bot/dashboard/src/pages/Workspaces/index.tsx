@@ -40,6 +40,7 @@ import {
   useWorkspaceDraftPaths,
   type TreeChange,
 } from "./workspaceTreeChange";
+import { useWorkspaceSearch } from "./useWorkspaceSearch";
 import styles from "./index.module.less";
 
 const LAST_WORKSPACE_KEY = "octop:standalone-workspace-id";
@@ -79,12 +80,18 @@ export default function WorkspacesPage({
   });
 
   const [activeTab, setActiveTab] = useState<ExplorerTabKey>("files");
-  const [filterQuery, setFilterQuery] = useState("");
-  const [searchResults, setSearchResults] = useState<
-    StandaloneWorkspaceFileEntry[]
-  >([]);
-  const [searchLoading, setSearchLoading] = useState(false);
+  const activeWorkspace = useMemo(
+    () => workspaces.find((w) => w.id === selectedId) ?? workspaces[0] ?? null,
+    [workspaces, selectedId],
+  );
+  const effectiveWorkspaceId = activeWorkspace?.id ?? selectedId;
 
+  const {
+    searchQuery: filterQuery,
+    setSearchQuery: setFilterQuery,
+    searchResults,
+    searchLoading,
+  } = useWorkspaceSearch(effectiveWorkspaceId);
   const [dirCache, setDirCache] = useState<
     Record<string, StandaloneWorkspaceFileEntry[]>
   >({});
@@ -126,7 +133,6 @@ export default function WorkspacesPage({
   latestStateRef.current = {
     activeTab,
     filterQuery,
-    searchResults,
     dirCache,
     expandedDirs,
     gitStatus,
@@ -139,12 +145,6 @@ export default function WorkspacesPage({
     gitDiff,
     viewKind,
   };
-
-  const activeWorkspace = useMemo(
-    () => workspaces.find((w) => w.id === selectedId) ?? workspaces[0] ?? null,
-    [workspaces, selectedId],
-  );
-  const effectiveWorkspaceId = activeWorkspace?.id ?? selectedId;
 
   const { dirtyPaths, onDirtyChange } =
     useWorkspaceDraftPaths(effectiveWorkspaceId);
@@ -208,7 +208,6 @@ export default function WorkspacesPage({
     (snap: Omit<WorkspaceViewSnapshot, "cachedAt">) => {
       setActiveTab(snap.activeTab);
       setFilterQuery(snap.filterQuery);
-      setSearchResults(snap.searchResults);
       setDirCache(snap.dirCache);
       setExpandedDirs(new Set(snap.expandedDirs));
       setGitStatus(snap.gitStatus);
@@ -221,7 +220,7 @@ export default function WorkspacesPage({
       setGitDiff(snap.gitDiff);
       setViewKind(snap.viewKind);
     },
-    [],
+    [setFilterQuery],
   );
 
   const fetchWorkspaceContext = useCallback(
@@ -287,32 +286,6 @@ export default function WorkspacesPage({
     applyWorkspaceSnapshot(createEmptyWorkspaceSnapshot());
     fetchWorkspaceContext(effectiveWorkspaceId, seq, false);
   }, [effectiveWorkspaceId, applyWorkspaceSnapshot, fetchWorkspaceContext]);
-
-  useEffect(() => {
-    const wsId = activeWorkspace?.id;
-    const q = filterQuery.trim();
-    if (!wsId || !q) {
-      setSearchResults([]);
-      setSearchLoading(false);
-      return;
-    }
-    let cancelled = false;
-    const timer = window.setTimeout(async () => {
-      setSearchLoading(true);
-      try {
-        const res = await workspacesApi.listFiles(wsId, ".", q);
-        if (!cancelled) setSearchResults(res.entries ?? []);
-      } catch {
-        if (!cancelled) setSearchResults([]);
-      } finally {
-        if (!cancelled) setSearchLoading(false);
-      }
-    }, 180);
-    return () => {
-      cancelled = true;
-      window.clearTimeout(timer);
-    };
-  }, [activeWorkspace?.id, filterQuery]);
 
   const handleToggleDir = useCallback(
     (dirPath: string) => {

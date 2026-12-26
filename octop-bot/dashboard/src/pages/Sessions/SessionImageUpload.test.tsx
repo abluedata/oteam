@@ -17,7 +17,11 @@ import * as upload from "../../api/modules/upload";
 import * as chatStore from "../Chat/hooks/chatStore";
 import { ExternalSessionConversation } from "./ExternalSessionConversation";
 import { sessionDraftStore } from "./NewSessionHero";
-import { clearSessionCaches } from "./sessionCaches";
+import {
+  clearSessionCaches,
+  rememberSessionImage,
+  restoreSessionImages,
+} from "./sessionCaches";
 
 const session: LocalSessionSummary = {
   session_key: "codex:images",
@@ -447,3 +451,52 @@ it("renders persisted inline images after reopening the conversation without opt
     cleanup();
   }
 });
+
+it.each([
+  ["", "", true],
+  ["", "[image]", true],
+  [" describe ", "describe", true],
+  ["describe", "", false],
+  ["describe", "[image]", false],
+  ["describe", "different", false],
+] as const)(
+  "matches cached Antigravity images for %j replayed as %j",
+  (sent, replay, expected) => {
+    const user = {
+      role: "user" as const,
+      message_id: "u1",
+      content: "First",
+      thinking: "",
+      tool_summary: "",
+      model: "",
+      created_at: null,
+    };
+    const assistant = {
+      ...user,
+      role: "assistant" as const,
+      message_id: "a1",
+      provider: "codex" as const,
+    };
+    const images = [{ name: "test.png", mime_type: "image/png", data: "eA==" }];
+    rememberSessionImage(
+      {
+        session: { ...session, provider: "antigravity" },
+        messages: [user, assistant],
+        has_more: false,
+      },
+      { ...user, message_id: "optimistic", content: sent, images },
+    );
+    const detail = restoreSessionImages(session.session_key, {
+      session,
+      has_more: false,
+      messages: [
+        user,
+        assistant,
+        { ...user, message_id: "u2", provider: "antigravity", content: replay },
+        { ...user, message_id: "u3", provider: "codex", content: replay },
+      ],
+    });
+    expect(detail.messages[2].images).toEqual(expected ? images : undefined);
+    expect(detail.messages[3].images).toBeUndefined();
+  },
+);

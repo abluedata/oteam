@@ -3,11 +3,10 @@
 from __future__ import annotations
 
 import asyncio
-import inspect
 import logging
 import time
 from collections import deque
-from collections.abc import AsyncIterator, Mapping
+from collections.abc import AsyncIterator
 from dataclasses import dataclass
 from types import SimpleNamespace
 from typing import TYPE_CHECKING, Any, Literal, NamedTuple
@@ -79,6 +78,8 @@ from octop.infra.gateway.process.stream_project import (
     enrich_tool_stream_chunk,
     project_stream,
 )
+from octop.infra.gateway.process.turn import ChatTurns, ResumeRejected
+from octop.infra.gateway.process.turn_files import call_capture_api, record_file_checkpoints
 from octop.infra.gateway.process.usage_record import UsageTracker, record_turn_usage
 from octop.infra.gateway.slash.catalog import HITL_APPROVAL_COMMANDS, spec_for
 from octop.infra.gateway.slash.ctx import SlashCtx, build_slash_ctx
@@ -177,7 +178,7 @@ class _ResolvedTurnMcp(NamedTuple):
 # Kinds that persist a trajectory row. Token and reasoning chunks only append
 # in-memory text; hopping to a thread for each one would delay the stream.
 _OFFLOOP_TRAJECTORY_TYPES = frozenset(
-    {"tool_call_chunk", "tool_result", "user", "context", "system", "compacted", "error"}
+    {"tool_call_chunk", "tool_result", "user", "context", "system", "turn", "compacted", "error"}
 )
 
 
@@ -224,6 +225,7 @@ class GlobalProcessor:
         self._gateway = gateway
         self._hitl = hitl or HitlChannelCoordinator()
         self._trajectory_service = trajectory_service
+        self.chat_turns = ChatTurns(thread_registry, usage_repo, self._aobserve_trajectory)
         self._title_inflight: set[str] = set()
         self._pending_system_prompt: set[str] = set()
         self.teams = TeamManager(
@@ -365,7 +367,8 @@ class GlobalProcessor:
         await self._offloop(self._touch_thread_after_turn, thread_id, title_source)
 
     async def _arecord_turn_usage(self, **kwargs: Any) -> None:
-        await self._offloop(self._record_turn_usage, **kwargs)
+        if self._usage_repo is not None and kwargs.get("usage"):
+            await self._offloop(record_turn_usage, self._usage_repo, **kwargs)
 
     async def _observe_turn_start_context(
         self,
@@ -619,7 +622,10 @@ class GlobalProcessor:
         utterance: ApprovalUtterance | None = None,
     ) -> AsyncIterator[MessageEvent]:
         """Run an IM approval and bookkeep the resumed turn."""
-        usage_tracker = UsageTracker()
+        parked = self.chat_turns.active.get(
+            await self._offloop(self._thread_registry.get_bound_thread_id, session_key) or ""
+        )
+        usage_tracker = parked.usage if parked and parked.paused else UsageTracker()
         slash_outcome = HitlSlashOutcome()
         turn_started = time.perf_counter()
 
@@ -679,7 +685,9 @@ class GlobalProcessor:
             )
         if thread_id:
             await self._atouch_thread_after_turn(thread_id, msg.text)
-            if usage_tracker.usage:
+            if parked and parked.paused and parked.thread_id == thread_id:
+                await self.chat_turns.finish(thread_id, parked.id)
+            elif usage_tracker.usage:
                 await self._arecord_turn_usage(
                     agent_id=agent_id,
                     user_id=user_id,
@@ -969,7 +977,8 @@ class GlobalProcessor:
                 thread_id=_inbound_thread_id(msg),
             )
             if ask_record is not None:
-                usage_tracker = UsageTracker()
+                parked = self.chat_turns.active.get(ask_record.thread_id)
+                usage_tracker = parked.usage if parked and parked.paused else UsageTracker()
                 history_tracker = TurnHistoryTracker.from_request({})
                 answer_outcome = HitlAnswerOutcome()
                 answer_stream = self._hitl.iter_answer_resolution(
@@ -989,7 +998,9 @@ class GlobalProcessor:
                     await close_event_stream(answer_stream)
                 if answer_outcome.completed_turn:
                     await self._atouch_thread_after_turn(ask_record.thread_id, msg.text)
-                    if usage_tracker.usage:
+                    if parked and parked.paused:
+                        await self.chat_turns.finish(ask_record.thread_id, parked.id)
+                    elif usage_tracker.usage:
                         await self._arecord_turn_usage(
                             agent_id=agent_id,
                             user_id=user_id,
@@ -1138,10 +1149,25 @@ class GlobalProcessor:
         stream_ok = False
         hitl_paused = False
         failure_saved = False
-        usage_tracker = UsageTracker()
+        turn = await self.chat_turns.begin(agent_id, thread_id, user_id)
+        turn.bind(request)
+        traj_on = self._agent_trajectory_enabled(agent_id, agent_row)
+        usage_tracker = turn.usage
         history_tracker = TurnHistoryTracker.from_request(request)
         projection_state = StreamProjectionState()
+
+        async def observe_im(chunk: dict[str, Any]) -> None:
+            turn.observe_im(chunk)
+            if chunk.get("type") == "turn.retrying":
+                await self.chat_turns.progress(turn)
+            elif traj_on:
+                await self._aobserve_trajectory(
+                    agent_id=agent_id, thread_id=thread_id, chunk=chunk, enabled=True
+                )
+
         try:
+            if traj_on:
+                await observe_im(turn.user_event(msg.text, channel_type))
             turn_stream = project_stream(
                 self._agent_manager,
                 agent_id,
@@ -1151,6 +1177,7 @@ class GlobalProcessor:
                 history_tracker=history_tracker,
                 locale=locale,
                 projection_state=projection_state,
+                observe_chunk=observe_im,
                 hitl_coordinator=self._hitl,
                 hitl_ctx=HitlStreamContext(
                     thread_id=thread_id,
@@ -1165,9 +1192,14 @@ class GlobalProcessor:
                     yield ev
             finally:
                 await close_event_stream(turn_stream)
+                if traj_on:
+                    await self._afinish_trajectory(thread_id=thread_id, usage=usage_tracker.usage)
             stream_ok = True
             hitl_paused = projection_state.hitl_paused
+            if hitl_paused:
+                await self.chat_turns.finish(thread_id, turn.id, paused=True)
         except Exception as exc:
+            await self.chat_turns.finish(thread_id, turn.id, exc)
             await self._record_stream_error(
                 user_id=user_id, agent_id=agent_id, thread_id=thread_id, exc=exc
             )
@@ -1188,12 +1220,7 @@ class GlobalProcessor:
             if stream_ok and not hitl_paused:
                 history_tracker.note_turn_duration(_elapsed_ms(turn_started))
                 await self._atouch_thread_after_turn(thread_id, msg.text)
-                await self._arecord_turn_usage(
-                    agent_id=agent_id,
-                    user_id=user_id,
-                    thread_id=thread_id,
-                    usage=usage_tracker.usage,
-                )
+                await self.chat_turns.finish(thread_id, turn.id, paused=turn.paused)
                 await self._record_turn_history(thread_id, history_tracker, agent_id)
                 hint = self._plan_ready_hint(thread_id, locale)
                 if hint:
@@ -1203,6 +1230,7 @@ class GlobalProcessor:
                     )
         finally:
             if not failure_saved and (not stream_ok and not hitl_paused):
+                await self.chat_turns.abort(turn)
                 await self._persist_incomplete_turn(
                     thread_id, history_tracker, title_source=msg.text
                 )
@@ -1259,7 +1287,10 @@ class GlobalProcessor:
         )
         cmd = parse_slash(msg.text)
         if cmd is not None and cmd.name in HITL_APPROVAL_COMMANDS:
-            usage_tracker = UsageTracker()
+            parked = self.chat_turns.active.get(
+                await self._offloop(self._thread_registry.get_bound_thread_id, session_key) or ""
+            )
+            usage_tracker = parked.usage if parked and parked.paused else UsageTracker()
             slash_outcome = HitlSlashOutcome()
             slash_stream = self._hitl.iter_slash_resolution(
                 cmd,
@@ -1295,7 +1326,9 @@ class GlobalProcessor:
                 )
             if slash_outcome.completed_turn and thread_id:
                 await self._atouch_thread_after_turn(thread_id, msg.text)
-                if usage_tracker.usage:
+                if parked and parked.paused and parked.thread_id == thread_id:
+                    await self.chat_turns.finish(thread_id, parked.id)
+                elif usage_tracker.usage:
                     await self._arecord_turn_usage(
                         agent_id=agent_id,
                         user_id=user_id,
@@ -1317,7 +1350,8 @@ class GlobalProcessor:
                 thread_id=_inbound_thread_id(msg),
             )
             if ask_record is not None:
-                usage_tracker = UsageTracker()
+                parked = self.chat_turns.active.get(ask_record.thread_id)
+                usage_tracker = parked.usage if parked and parked.paused else UsageTracker()
                 history_tracker = TurnHistoryTracker.from_request({})
                 answer_outcome = HitlAnswerOutcome()
                 async for ev in self._hitl.iter_answer_resolution(
@@ -1334,7 +1368,9 @@ class GlobalProcessor:
                         yield _maybe_stamp_team_host(frame, agent_id, team_host)
                 if answer_outcome.completed_turn:
                     await self._atouch_thread_after_turn(ask_record.thread_id, msg.text)
-                    if usage_tracker.usage:
+                    if parked and parked.paused:
+                        await self.chat_turns.finish(ask_record.thread_id, parked.id)
+                    elif usage_tracker.usage:
                         await self._arecord_turn_usage(
                             agent_id=agent_id,
                             user_id=user_id,
@@ -1434,10 +1470,11 @@ class GlobalProcessor:
                 channel_metadata=im_meta,
             )
 
-        self._schedule_auto_thread_title(thread_id, msg.text, user_id=user_id)
         turn_started = time.perf_counter()
-        self._hitl.expire_pending_for_thread(thread_id, agent_id=agent_id, user_id=user_id)
-        self.teams.cancel_member_hitl(thread_id)
+        if not meta.get("_resume_of"):
+            self._schedule_auto_thread_title(thread_id, msg.text, user_id=user_id)
+            self._hitl.expire_pending_for_thread(thread_id, agent_id=agent_id, user_id=user_id)
+            self.teams.cancel_member_hitl(thread_id)
         request = await self._build_dashboard_request(
             msg,
             agent_id=agent_id,
@@ -1448,17 +1485,31 @@ class GlobalProcessor:
         )
         if not team_host and not self._is_managed_agent(agent_id):
             request["callbacks"] = [*request.get("callbacks", []), CompactionProgress()]
+        try:
+            turn = await self.chat_turns.begin(
+                agent_id,
+                thread_id,
+                user_id,
+                turn_id=str(meta.get("_turn_id") or ""),
+                resume=str(meta.get("_resume_of") or ""),
+                request=request,
+            )
+        except ResumeRejected:
+            yield {"type": "resume.rejected", "thread_id": thread_id}
+            return
+        turn.bind_dashboard(request, meta, team_host)
         history_tracker = TurnHistoryTracker.from_request(request)
-        await self._aobserve_trajectory(
-            agent_id=agent_id,
-            thread_id=thread_id,
-            chunk={"type": "user", "content": msg.text or "", "source": channel_type},
-            enabled=traj_on,
-        )
+        if not meta.get("_resume_of"):
+            await self._aobserve_trajectory(
+                agent_id=agent_id,
+                thread_id=thread_id,
+                enabled=traj_on,
+                chunk=turn.user_event(msg.text, channel_type),
+            )
         stream_ok = False
         failure_saved = False
         harness_workspace = harness_workspace_for_agent(self._agent_manager, agent_id)
-        usage_tracker = UsageTracker()
+        usage_tracker = turn.usage
         # Align with IM stream_project: only push tool_call ids opened this
         # turn, then dedupe intra-turn replays and identical path/URL frames.
         saw_tool_call = False
@@ -1486,6 +1537,8 @@ class GlobalProcessor:
             )
 
         async def flush_early_chunks() -> None:
+            if context_task is not None:
+                await context_task
             while early_chunks:
                 await self._aobserve_trajectory(
                     agent_id=agent_id,
@@ -1503,13 +1556,22 @@ class GlobalProcessor:
                     agent_id, thread_id, next_decisions
                 ),
             ):
+                if chunk.get("type") == "custom" and chunk.get("data") == {"type": "model.retry"}:
+                    chunk = {"type": "model.retry"}
+                if chunk.get("type") == "turn.retrying":
+                    turn.progress(chunk)
+                    # Save the checkpoint now, queue its public event behind context.
+                    await self.chat_turns.progress(turn, emit=False)
                 usage_tracker.observe(chunk)
                 history_tracker.observe(chunk)
                 if context_task is not None:
-                    early_chunks.append(dict(chunk))
+                    early_chunks.append(
+                        turn.event() if chunk.get("type") == "turn.retrying" else dict(chunk)
+                    )
                     if context_task.done():
                         await flush_early_chunks()
                 if chunk.get("type") == "hitl_required":
+                    turn.paused = True
                     request_payload = chunk.get("request")
                     if isinstance(request_payload, dict):
                         from octop.infra.gateway.hitl.coordinator import HitlStreamContext
@@ -1577,6 +1639,8 @@ class GlobalProcessor:
             )
             message, error_code = _stream_error(exc, locale)
             payload: dict[str, Any] = {"type": "error", "message": message}
+            await flush_early_chunks()
+            payload["last_turn"] = await self.chat_turns.finish(thread_id, turn.id, exc)
             if error_code:
                 payload["error_code"] = error_code
             if error_code == "CONNECTOR_AUTH_REQUIRED" and isinstance(exc, OctopError):
@@ -1587,26 +1651,21 @@ class GlobalProcessor:
             failure_saved = True
             yield _maybe_stamp_team_host(payload, agent_id, team_host)
         finally:
-            if context_task is not None:
-                await context_task
-                await flush_early_chunks()
+            await flush_early_chunks()
             await self._afinish_trajectory(
                 thread_id=thread_id, usage=usage_tracker.usage, enabled=traj_on
             )
             if stream_ok:
                 history_tracker.note_turn_duration(_elapsed_ms(turn_started))
             if not failure_saved and not stream_ok:
+                await self.chat_turns.abort(turn)
                 await self._persist_incomplete_turn(
                     thread_id, history_tracker, title_source=msg.text
                 )
         if stream_ok:
             await self._atouch_thread_after_turn(thread_id, msg.text)
-            await self._arecord_turn_usage(
-                agent_id=agent_id,
-                user_id=user_id,
-                thread_id=thread_id,
-                usage=usage_tracker.usage,
-            )
+            if not meta.get("_turn_id"):
+                await self.chat_turns.finish(thread_id, turn.id, paused=turn.paused)
             await self._record_turn_history(thread_id, history_tracker, agent_id)
         yield _maybe_stamp_team_host(
             self._done_chunk(
@@ -1626,7 +1685,11 @@ class GlobalProcessor:
         decisions: list[dict[str, Any]],
     ) -> AsyncIterator[dict[str, Any]]:
         """Resume a dashboard HITL turn with the normal history bookkeeping."""
-        usage_tracker = UsageTracker()
+        turn = self.chat_turns.active.get(thread_id) or await self.chat_turns.begin(
+            agent_id, thread_id, user_id
+        )
+        turn.paused = False
+        usage_tracker = turn.usage
         history_tracker = TurnHistoryTracker.from_request({})
         turn_started = time.perf_counter()
         completed = False
@@ -1648,6 +1711,8 @@ class GlobalProcessor:
                     agent_id, thread_id, next_decisions
                 ),
             ):
+                if chunk.get("type") == "hitl_required":
+                    turn.paused = True
                 usage_tracker.observe(chunk)
                 history_tracker.observe(chunk)
                 await self._aobserve_trajectory(
@@ -1679,6 +1744,7 @@ class GlobalProcessor:
             )
             message, error_code = _stream_error(exc, locale)
             payload: dict[str, Any] = {"type": "error", "message": message}
+            payload["last_turn"] = await self.chat_turns.finish(thread_id, turn.id, exc)
             if error_code:
                 payload["error_code"] = error_code
             if error_code == "CONNECTOR_AUTH_REQUIRED" and isinstance(exc, OctopError):
@@ -1695,15 +1761,11 @@ class GlobalProcessor:
             if completed:
                 history_tracker.note_turn_duration(_elapsed_ms(turn_started))
             if not failure_saved and not completed:
+                await self.chat_turns.abort(turn)
                 await self._persist_incomplete_turn(thread_id, history_tracker, title_source=None)
             if completed:
                 await self._atouch_thread_after_turn(thread_id, None)
-                await self._arecord_turn_usage(
-                    agent_id=agent_id,
-                    user_id=user_id,
-                    thread_id=thread_id,
-                    usage=usage_tracker.usage,
-                )
+                await self.chat_turns.finish(thread_id, turn.id, paused=turn.paused)
                 await self._record_turn_history(thread_id, history_tracker, agent_id)
 
     async def _build_dashboard_request(
@@ -1731,12 +1793,16 @@ class GlobalProcessor:
             media_backend=media_backend,
             locale=locale,
         )
+        meta["_needs_vision"] = bool(
+            (meta.get("_resume_of") and meta.get("_needs_vision"))
+            or content_blocks_need_vision(content)
+        )
         model_route = self._resolve_harness_model_route(
             agent_id,
             thread_id,
             meta,
             user_id=user_id,
-            needs_multimodal=content_blocks_need_vision(content),
+            needs_multimodal=meta["_needs_vision"],
         )
         model_ref = model_route.model_ref
         reasoning_overrides = self._resolve_reasoning_overrides(
@@ -2130,7 +2196,7 @@ class GlobalProcessor:
                 agent = self._agent_manager.get_agent(agent_id)
                 discard = getattr(agent, "discard_file_changes", None)
                 if callable(discard):
-                    self._call_capture_api(discard, thread_id)
+                    call_capture_api(discard, thread_id)
                 else:
                     logger.warning(
                         "harness has no discard_file_changes; a failed turn's "
@@ -2286,24 +2352,6 @@ class GlobalProcessor:
         except Exception:
             logger.debug("thread title push failed thread=%s", thread_id, exc_info=True)
 
-    def _record_turn_usage(
-        self,
-        *,
-        agent_id: str,
-        user_id: int,
-        thread_id: str,
-        usage: dict[str, Any] | None,
-    ) -> None:
-        if self._usage_repo is None or not usage:
-            return
-        record_turn_usage(
-            self._usage_repo,
-            agent_id=agent_id,
-            user_id=user_id,
-            thread_id=thread_id,
-            usage=usage,
-        )
-
     async def _persist_incomplete_turn(
         self,
         thread_id: str,
@@ -2325,7 +2373,7 @@ class GlobalProcessor:
             row = await self._offloop(self._thread_registry.get_thread, thread_id)
             agent_id = getattr(row, "agent_id", None)
         if agent_id:
-            await self._record_file_checkpoints(agent_id, thread_id, tracker)
+            await record_file_checkpoints(self._agent_manager, agent_id, thread_id, tracker)
         if self._thread_message_repo is None:
             return
         try:
@@ -2342,85 +2390,6 @@ class GlobalProcessor:
             # successful model response into a failed chat turn.
             logger.warning(
                 "failed to append thread history projection for thread=%s",
-                thread_id,
-                exc_info=True,
-            )
-
-    def _call_capture_api(self, fn: Any, thread_id: str) -> Any:
-        """Call a harness capture hook, honoring its arity.
-
-        The hook lives in the external harness package; inspect its signature
-        instead of catching TypeError around the call, which would also trap
-        unrelated TypeErrors and double-drain the buffer.
-        """
-        params: Mapping[str, inspect.Parameter] | None
-        try:
-            params = inspect.signature(fn).parameters
-        except (TypeError, ValueError):
-            params = None
-        call_mode = "scopeless"
-        if params is not None:
-            for param in params.values():
-                if param.kind is inspect.Parameter.VAR_POSITIONAL:
-                    call_mode = "positional"
-                    break
-                if param.name == "thread_id" and param.kind is not inspect.Parameter.VAR_KEYWORD:
-                    call_mode = (
-                        "keyword" if param.kind is inspect.Parameter.KEYWORD_ONLY else "positional"
-                    )
-                    break
-        if call_mode == "positional":
-            return fn(thread_id)
-        if call_mode == "keyword":
-            return fn(thread_id=thread_id)
-        logger.debug(
-            "harness capture hook has no thread_id parameter; calling scopeless for thread=%s",
-            thread_id,
-        )
-        return fn()
-
-    async def _record_file_checkpoints(
-        self, agent_id: str, thread_id: str, tracker: TurnHistoryTracker
-    ) -> None:
-        """Drain harness write checkpoints and persist them for this turn.
-
-        Best-effort: checkpoint capture must never fail a successful turn.
-        """
-        try:
-            agent = self._agent_manager.get_agent(agent_id)
-            pop = getattr(agent, "pop_file_changes", None)
-            if pop is None:
-                return
-            changes = self._call_capture_api(pop, thread_id)
-            if not changes:
-                return
-            # tracker.inputs yields ThreadMessageInput rows, not LangChain
-            # messages; the key is the last assistant-role projection row id.
-            message_id = None
-            for m in reversed(tracker.inputs):
-                role = getattr(m, "role", None)
-                if role in ("human", "user"):
-                    # Reversed scan: past the user row is the previous turn.
-                    break
-                if role in ("ai", "assistant") and getattr(m, "message_id", None):
-                    message_id = m.message_id
-                    break
-            if not message_id:
-                return
-            from octop.infra.agents.file_checkpoints import save_checkpoints
-
-            workspace = self._agent_manager.resolve_workspace_dir(agent_id)
-            await self._offloop(
-                save_checkpoints,
-                workspace,
-                thread_id,
-                message_id,
-                changes,
-            )
-        except Exception:
-            logger.warning(
-                "failed to persist file checkpoints for agent=%s thread=%s",
-                agent_id,
                 thread_id,
                 exc_info=True,
             )

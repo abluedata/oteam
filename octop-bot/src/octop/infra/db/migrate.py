@@ -1032,6 +1032,19 @@ def _ensure_user_sso_identities_schema(db: DatabasePool) -> None:
         )
 
 
+def _ensure_turn_result_schema(db: DatabasePool) -> None:
+    if _table_exists(db, "threads"):
+        _ensure_column(db, "threads", "last_turn_id", "TEXT")
+        _ensure_column(db, "threads", "last_turn_json", "TEXT")
+    if _table_exists(db, "usage_log"):
+        _ensure_column(db, "usage_log", "turn_id", "TEXT")
+        _ensure_column(db, "usage_log", "outcome_json", "TEXT")
+        with db.connect() as conn:
+            conn.execute(
+                "CREATE UNIQUE INDEX IF NOT EXISTS idx_usage_chat_turn ON usage_log(thread_id, turn_id) WHERE turn_id IS NOT NULL"
+            )
+
+
 def _ensure_usage_cache_schema(db: DatabasePool) -> None:
     """Backfill cache-aware usage columns for upgraded and repaired databases."""
     if not _table_exists(db, "usage_log"):
@@ -2436,36 +2449,6 @@ def _apply_sqlite_migration(db: DatabasePool, version: int, path: Path) -> None:
         with db.connect() as conn:
             conn.execute("UPDATE _schema_version SET version = ?", (version,))
         return
-    if version == 15:
-        _ensure_sso_provider_kind_schema(db)
-        with db.connect() as conn:
-            conn.execute("UPDATE _schema_version SET version = ?", (version,))
-        return
-    if version == 16:
-        _ensure_agent_teams_schema(db)
-        with db.connect() as conn:
-            conn.execute("UPDATE _schema_version SET version = ?", (version,))
-        return
-    if version == 17:
-        _ensure_thread_conversation_mode_schema(db)
-        with db.connect() as conn:
-            conn.execute("UPDATE _schema_version SET version = ?", (version,))
-        return
-    if version == 20:
-        _ensure_skill_copy_policy_schema(db)
-        with db.connect() as conn:
-            conn.execute("UPDATE _schema_version SET version = ?", (version,))
-        return
-    if version == 21:
-        _ensure_skill_package_download_schema(db)
-        with db.connect() as conn:
-            conn.execute("UPDATE _schema_version SET version = ?", (version,))
-        return
-    if version == 22:
-        _ensure_skill_package_shared_schema(db)
-        with db.connect() as conn:
-            conn.execute("UPDATE _schema_version SET version = ?", (version,))
-        return
     if version == 24:
         _ensure_user_group_profile_schema(db)
         _ensure_knowledge_base_icon_url_schema(db)
@@ -2483,6 +2466,12 @@ def _apply_sqlite_migration(db: DatabasePool, version: int, path: Path) -> None:
             conn.execute("UPDATE _schema_version SET version = ?", (version,))
         return
     repair = {
+        15: _ensure_sso_provider_kind_schema,
+        16: _ensure_agent_teams_schema,
+        17: _ensure_thread_conversation_mode_schema,
+        20: _ensure_skill_copy_policy_schema,
+        21: _ensure_skill_package_download_schema,
+        22: _ensure_skill_package_shared_schema,
         27: lambda db: _ensure_ai_team_org_schema(db, historical=True),
         28: _ensure_ai_team_fusion_schema,
         29: _ensure_ai_team_isolation_schema,
@@ -2490,10 +2479,20 @@ def _apply_sqlite_migration(db: DatabasePool, version: int, path: Path) -> None:
         31: _ensure_ai_team_collab_org_schema,
         32: _ensure_bot_group_calls_schema,
         33: _ensure_ai_team_code_sources_schema,
+        41: _ensure_turn_result_schema,
     }.get(version)
-    # The v37 rename has no work on partial legacy databases without these tables.
-    if repair is not None or (
-        version == 37 and not all(_table_exists(db, name) for name in ("agents", "settings"))
+    # Run the single ALTER from the SQL file only on tables still missing its column.
+    column = {
+        39: ("organization_message_links", "source_message_id"),
+        40: ("browser_grants", "continuous"),
+    }.get(version)
+    skip_column = column and (
+        not _table_exists(db, column[0]) or column[1] in _table_columns(db, column[0])
+    )
+    if (
+        repair is not None
+        or skip_column
+        or (version == 37 and not all(_table_exists(db, name) for name in ("agents", "settings")))
     ):
         if repair is not None:
             repair(db)
@@ -2510,12 +2509,6 @@ def _apply_sqlite_migration(db: DatabasePool, version: int, path: Path) -> None:
                 ):
                     continue
                 conn.execute(sql)
-        return
-    if version == 39:
-        if _table_exists(db, "organization_message_links"):
-            _ensure_column(db, "organization_message_links", "source_message_id", "TEXT")
-        with db.connect() as conn:
-            conn.execute("UPDATE _schema_version SET version = ?", (version,))
         return
     sql = path.read_text(encoding="utf-8")
     with db.connect() as conn:
@@ -3018,6 +3011,7 @@ def run_migrations(db: DatabasePool) -> None:
         else:
             _apply_sqlite_migration(db, version, path)
     _reconcile_pre_squash_schema_version(db)
+    _ensure_turn_result_schema(db)
     _ensure_knowledge_bases_schema(db)
     _ensure_skill_packages_schema(db)
     _ensure_published_experts_schema(db)

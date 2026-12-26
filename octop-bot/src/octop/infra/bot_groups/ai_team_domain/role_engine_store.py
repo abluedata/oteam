@@ -179,7 +179,7 @@ def normalize_role_engine_spec(raw: Any, *, strict: bool = False) -> RoleEngineS
         runner = str(raw.get("runner") or "").strip().lower()
         if not is_supported_external_agent(runner):
             if strict:
-                raise AiTeamInputError("外部智能体仅支持 Antigravity 或 Codex")
+                raise AiTeamInputError("外部智能体仅支持 Antigravity、Codex 或 Pi")
             return RoleEngineSpec()
         model = str(raw.get("model") or "").strip()[:200]
         thought_level = str(raw.get("thought_level") or "").strip()[:60]
@@ -221,7 +221,7 @@ def parse_role_engines_map(
 
 
 def extract_managed_runner(kind: Any, config_json: Any) -> str:
-    """Return ``'antigravity'`` or ``'codex'`` when an agent row is a supported managed assistant."""
+    """Return the external engine id of a supported managed assistant."""
     if str(kind or "").strip().lower() != "managed" and not config_json:
         return ""
     parsed: Any = config_json

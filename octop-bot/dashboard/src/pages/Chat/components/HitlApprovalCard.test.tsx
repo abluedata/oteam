@@ -3,6 +3,19 @@ import { describe, expect, it, vi } from "vitest";
 import HitlApprovalCard from "./HitlApprovalCard";
 
 describe("HitlApprovalCard", () => {
+  it("offers only one-off decisions when a tool guard requires a person", () => {
+    render(
+      <HitlApprovalCard
+        actions={[{ name: "execute", requires_explicit_approval: true }]}
+        status="pending"
+        onDecision={vi.fn()}
+      />,
+    );
+    expect(screen.getAllByRole("button")).toHaveLength(2);
+    expect(screen.getByRole("button", { name: "Approve" })).toBeEnabled();
+    expect(screen.getByRole("button", { name: "Reject" })).toBeEnabled();
+  });
+
   it.each([
     ["bot", "Delete expert"],
     ["group", "Delete group"],

@@ -13,7 +13,7 @@ from octop.infra.db.pool import DatabasePool
 from octop.infra.run_control import Command, ControlError, Principal, Receipt, RunControl, Snapshot
 from octop.infra.run_control.contracts import ExecutionBinding
 from octop.infra.utils.ulid import new_ulid
-from octop.infra.workspaces.assignment_copy import AssignmentCopy
+from octop.infra.workspaces.assignment_copy import AssignmentWorkspace, open_assignment
 from octop.infra.workspaces.delegation import set_delegation
 
 from .adaptive import REVIEWS, ready_batch, resolve_nodes, validate_output
@@ -206,7 +206,7 @@ class Organization:
             if not enabled
             and signal.workspace
             and signal.workspace.owner == uid
-            and signal.workspace.grant.workspace_id == wid
+            and signal.workspace.owns_workspace(wid)
         ]
         result = await asyncio.to_thread(set_delegation, self.db, uid, wid, enabled)
         for signal in active:
@@ -299,10 +299,11 @@ class Organization:
         return self.goals.read(int(row["owner_id"]), gid)
 
     async def _finish(self, actor: Principal, goal: Goal, snap: Snapshot, reason: str = "") -> None:
-        grant = goal.plan.workspace_grant
+        grants = goal.plan.active_workspace_grants
         report = ""
-        if grant and not reason:
-            copy = AssignmentCopy.for_run(self.db, goal.owner_id, grant, snap)
+        copy: AssignmentWorkspace | None = None
+        if grants and not reason:
+            copy = open_assignment(self.db, goal.owner_id, grants, snap)
             async with copy.scope():
                 try:
                     report = await asyncio.to_thread(self._complete, actor, goal, snap, "", copy)
@@ -310,12 +311,12 @@ class Organization:
                     if exc.code != "workspace_revoked":
                         raise
                     reason = exc.code
-        if not grant or reason:
+        if not grants or reason:
             await asyncio.to_thread(self._complete, actor, goal, snap, reason)
         if self.sessions and goal.plan.personal_chat:
             text = "\n\n".join(filter(None, [report, draft(snap)]))
             await self.sessions.report(self.db, goal, snap, None if reason else text)
-        if grant and not reason:
+        if copy and not reason:
             await asyncio.to_thread(copy.release_merged_copy)
 
     def _complete(
@@ -324,7 +325,7 @@ class Organization:
         goal: Goal,
         snap: Snapshot,
         reason: str,
-        copy: AssignmentCopy | None = None,
+        copy: AssignmentWorkspace | None = None,
     ) -> str:
         with self.db.transaction() as conn:
             end = self.control.complete(
@@ -444,8 +445,8 @@ class Organization:
                 self.control.bind_execution(actor, rid, step_id, binding)
 
             signal = Cancellation(bind)
-            if grant := goal.plan.workspace_grant:
-                signal.workspace = AssignmentCopy.for_run(self.db, goal.owner_id, grant, snap)
+            if grants := goal.plan.active_workspace_grants:
+                signal.workspace = open_assignment(self.db, goal.owner_id, grants, snap)
             if (
                 node.kind == "Agent"
                 and goal.plan.execution

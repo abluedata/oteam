@@ -21,6 +21,7 @@ export type Catalog = {
     resource: string;
     access: Access;
     version: number;
+    continuous?: boolean;
     autofill?: { configured: boolean; enabled: boolean } | null;
   }[];
   events: { action: string; status: string; created_at: string }[];
@@ -84,8 +85,19 @@ export const egoApi = {
       action,
       control_epoch: s.control_epoch,
     }),
-  grant: (agent_id: string, page_id: string, access: Access) =>
-    write(root + "/grants", { agent_id, page_id, access }, "PUT"),
+  grant: (agent_id: string, page: Catalog["pages"][number], access: Access) =>
+    write(
+      root + "/grants",
+      {
+        agent_id,
+        page_id: page.page_id,
+        access,
+        ...(typeof page.continuous === "boolean" && {
+          continuous: access === "control",
+        }),
+      },
+      "PUT",
+    ),
   page: (name: string, url: string, resource: string) =>
     write(root + "/pages", { name, url, resource }),
 };

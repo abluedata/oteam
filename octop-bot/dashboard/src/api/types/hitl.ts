@@ -17,6 +17,7 @@ export interface HitlActionRequest {
   name: string;
   args?: Record<string, unknown>;
   description?: string;
+  requires_explicit_approval?: boolean;
 }
 
 export interface HitlReviewConfig {

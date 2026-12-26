@@ -385,6 +385,7 @@ function WorkspaceDock({
       }}
     >
       <div
+        className={styles.header}
         style={{
           padding: "10px 12px",
           paddingTop: "calc(10px + var(--octop-caption-top, 0px))",

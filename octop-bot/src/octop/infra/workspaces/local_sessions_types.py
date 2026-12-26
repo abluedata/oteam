@@ -6,15 +6,19 @@ from pydantic import BaseModel, Field
 
 from octop.infra.workspaces.local_sessions_images import MAX_IMAGES, LocalSessionImage
 
-LocalSessionProvider = Literal["oteam", "codex", "claude_code", "antigravity"]
+LocalSessionProvider = Literal["oteam", "codex", "claude_code", "antigravity", "pi"]
+ExternalSessionProvider = Literal["codex", "claude_code", "antigravity", "pi"]
 LocalSessionStatus = Literal["running", "idle", "stopped"]
+HANDOFF_OPEN = "[oteam session handoff context]"
+HANDOFF_CLOSE = "[/oteam session handoff context]"
 PROVIDER_LABELS: dict[LocalSessionProvider, str] = {
     "antigravity": "Antigravity",
     "codex": "Codex",
     "claude_code": "Claude Code",
+    "pi": "Pi",
     "oteam": "Oteam",
 }
-BINARIES = {"antigravity": "agy", "codex": "codex", "claude_code": "claude"}
+BINARIES = {"antigravity": "agy", "codex": "codex", "claude_code": "claude", "pi": "pi"}
 
 
 class LocalSessionEngineInfo(BaseModel):
@@ -112,7 +116,7 @@ class SaveLocalSessionInitRequest(BaseModel):
 
 
 class LocalSessionInitState(BaseModel):
-    # Browsing a folder does not authorize unattended Codex execution.
+    # Browsing alone does not authorize unattended execution or Pi edits.
     visible_only_ids: list[str] = Field(default_factory=list, exclude=True)
     initialized: bool = False
     selected_providers: list[LocalSessionProvider] = Field(default_factory=list)
@@ -138,6 +142,7 @@ class LocalSessionMessage(BaseModel):
     message_id: str
     role: Literal["user", "assistant", "system"]
     content: str
+    provider: LocalSessionProvider | None = None
     activities: list[LocalSessionActivity] = Field(default_factory=list)
     thinking: str = ""
     tool_summary: str = ""
@@ -171,6 +176,7 @@ class CreateLocalSessionRequest(BaseModel):
 
 class SendLocalSessionRequest(BaseModel):
     session_key: str
+    provider: LocalSessionProvider | None = None
     prompt: str
     images: list[LocalSessionImage] = Field(default_factory=list, max_length=MAX_IMAGES)
     model: str | None = None

@@ -38,6 +38,10 @@ def test_initialization_registers_selected_directory_and_preserves_sessions(hub,
     assert any(entry["name"] == "README.md" for entry in files["entries"])
     content = hub.client.get(f"/api/workspaces/{workspace_id}/file", params={"path": "README.md"})
     assert content.text == "Project content"
+    search = hub.client.get(f"/api/workspaces/{workspace_id}/files", params={"q": "CONTENT"})
+    (hit,) = search.json()["entries"]
+    assert hit["path"] == "README.md"
+    assert hit["content_match"] == {"line": 1, "preview": "Project content"}
 
     assert group["can_write"] is True
     endpoint = f"/api/workspaces/{workspace_id}/file"

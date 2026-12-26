@@ -287,6 +287,54 @@ describe("desktopChrome", () => {
     }
   });
 
+  it("marks macOS top chrome headers as native drag regions without hijacking interactive controls", () => {
+    const sessionsCss = readFileSync(
+      resolve(__dirname, "../pages/Sessions/Sessions.module.less"),
+      "utf8",
+    );
+    expect(sessionsCss).toMatch(/\.tabList\s*\{[^}]*flex:\s*0 1 auto;/);
+    expect(sessionsCss).toMatch(
+      /:global\(html\[data-octop-desktop-chrome="mac"\]\)[\s\S]*?\.tabStrip,[\s\S]*?\.tabList,[\s\S]*?\.paneHeader[\s\S]*?-webkit-app-region:\s*drag;[\s\S]*?app-region:\s*drag;/,
+    );
+    expect(sessionsCss).toMatch(
+      /\.splitRowVertical\s*>\s*\.splitPane:not\(:first-child\)\s*\.paneHeader[\s\S]*?-webkit-app-region:\s*no-drag;/,
+    );
+
+    const chatSidebarCss = readFileSync(
+      resolve(__dirname, "../pages/Chat/chatSidebar.partial.less"),
+      "utf8",
+    );
+    expect(chatSidebarCss).toMatch(
+      /:global\(html\[data-octop-desktop-chrome="mac"\]\)[\s\S]*?\.chatTitleBar[\s\S]*?-webkit-app-region:\s*drag;/,
+    );
+    expect(chatSidebarCss).toMatch(
+      /\.chatTitleCluster\s*\{[\s\S]*?-webkit-app-region:\s*no-drag;/,
+    );
+
+    for (const file of [
+      "../pages/Sessions/SessionsRail.module.less",
+      "../pages/Sessions/SessionAssistantDock.module.less",
+      "../pages/Sessions/SessionWorkspaceDrawer.module.less",
+      "../pages/Workspaces/index.module.less",
+      "../pages/Workspaces/stage.module.less",
+      "../pages/OctopBot/styles/chrome-layout.less",
+      "../pages/Remote/Remote.module.less",
+    ]) {
+      const source = readFileSync(resolve(__dirname, file), "utf8");
+      expect(source).toContain('html[data-octop-desktop-chrome="mac"]');
+      expect(source).toContain("-webkit-app-region: drag;");
+      expect(source).toContain("app-region: drag;");
+    }
+
+    const layoutCss = readFileSync(
+      resolve(__dirname, "../styles/layout.css"),
+      "utf8",
+    );
+    expect(layoutCss).toContain(
+      'html[data-octop-desktop-chrome="mac"] [data-octop-page-header]',
+    );
+  });
+
   it("writes both inset tokens on <html> and can clear them", () => {
     applyDesktopChrome("mac");
     expect(document.documentElement.dataset.octopDesktopChrome).toBe("mac");

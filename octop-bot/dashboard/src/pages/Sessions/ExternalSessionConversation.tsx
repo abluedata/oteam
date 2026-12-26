@@ -13,6 +13,7 @@ import { ArrowDown } from "lucide-react";
 import {
   localSessionsApi,
   type LocalSessionEngineInfo,
+  type LocalSessionProvider,
   type LocalSessionSummary,
   type LocalSessionWorkspaceGroup,
 } from "../../api/modules/localSessions";
@@ -31,6 +32,7 @@ import {
   type SessionDraftSnapshot,
 } from "./NewSessionHero";
 import { useExternalSessionDetail } from "./useExternalSessionDetail";
+import { useSessionScroll } from "./useSessionScroll";
 import styles from "./Sessions.module.less";
 
 interface Props {
@@ -97,8 +99,6 @@ export function ExternalSessionConversation({
   onSessionUpdated,
 }: Props) {
   const { t } = useTranslation();
-  const scrollRef = useRef<HTMLDivElement | null>(null);
-  const pinnedToBottomRef = useRef(true);
   const createSession = useCreateSessionWithImages();
 
   const sessionKey =
@@ -113,8 +113,9 @@ export function ExternalSessionConversation({
   const currentBucket = useRef(draftBucketKey);
   currentBucket.current = draftBucketKey;
 
-  const [showScrollBottom, setShowScrollBottom] = useState(false);
-
+  const [liveProvider, setLiveProvider] = useState<LocalSessionProvider | null>(
+    null,
+  );
   const [pending, setPending] = useState<Record<string, "send" | "cancel">>({});
   const sending = pending[draftBucketKey] === "send";
   const cancelling = pending[draftBucketKey] === "cancel";
@@ -154,25 +155,6 @@ export function ExternalSessionConversation({
   } | null>(null);
   const imageDraft = useSessionImages(draftBucketKey, persistSnapshot);
 
-  const {
-    activeProvider,
-    activeEngineInfo,
-    visible,
-    selectedModel,
-    selectedEffort,
-    handleProviderChange,
-    handleModelChange,
-    handleEffortChange,
-    handleDetectedModel,
-    handleDetectedEffort,
-  } = useSessionAgent(
-    engines,
-    mode === "session" ? session : null,
-    draftBucketKey,
-    persistSnapshot,
-  );
-  const selectedProvider = activeProvider;
-
   const onWorkspaceChangeRef = useRef(onWorkspaceChange);
   onWorkspaceChangeRef.current = onWorkspaceChange;
 
@@ -204,20 +186,16 @@ export function ExternalSessionConversation({
     return workspaces.find((w) => w.workspace_id === targetId) ?? null;
   }, [mode, selectedWorkspaceId, session, workspaces]);
 
-  const handleDraftChange = (v: string) => {
-    persistSnapshot({ draft: v });
-  };
+  const handleDraftChange = (v: string) => persistSnapshot({ draft: v });
   const handleWorkspaceChange = (w: string) => {
     setSelectedWorkspaceId(w);
     persistSnapshot({ workspaceId: w });
     if (mode === "new") onWorkspaceChange?.(w);
   };
-  const nativeRunning = Boolean(
-    session?.provider === "codex" &&
-      session.is_turn_active &&
-      !session.can_cancel,
-  );
+  const turnProvider = liveProvider ?? session?.provider;
+  const nativeRunning = Boolean(session?.is_turn_active && !session.can_cancel);
   const {
+    detected,
     messages,
     setMessages,
     detailLoading,
@@ -233,8 +211,10 @@ export function ExternalSessionConversation({
   } = useExternalSessionDetail({
     sessionKey,
     nativeRunning,
+    activeProvider: turnProvider,
     sessionTurnActive: Boolean(session?.is_turn_active),
     onTurnEnd: (conflict) => {
+      setLiveProvider(null);
       const pending = pendingDraft.current;
       if (!pending || pending.key !== draftBucketKey) return;
       pendingDraft.current = null;
@@ -243,40 +223,39 @@ export function ExternalSessionConversation({
         persistSnapshot(pending.snapshot);
       }
     },
-    onModelDetected: handleDetectedModel,
-    onEffortDetected: handleDetectedEffort,
     onSessionUpdated,
   });
 
+  const {
+    activeProvider,
+    activeEngineInfo,
+    visible,
+    selectedModel,
+    selectedEffort,
+    handleProviderChange,
+    handleModelChange,
+    handleEffortChange,
+  } = useSessionAgent(
+    engines,
+    mode === "session" ? session : null,
+    draftBucketKey,
+    persistSnapshot,
+    mode === "session" ? messages : undefined,
+    detected,
+  );
+  const selectedProvider = activeProvider;
+
   useEffect(() => {
-    setShowScrollBottom(false);
+    setLiveProvider(null);
   }, [sessionKey]);
 
-  const scrollToBottom = () => {
-    const el = scrollRef.current;
-    if (el) {
-      el.scrollTop = el.scrollHeight;
-      pinnedToBottomRef.current = true;
-      setShowScrollBottom(false);
-    }
-  };
-
-  useEffect(() => {
-    pinnedToBottomRef.current = true;
-    scrollToBottom();
-  }, [sessionKey]);
-
-  useEffect(() => {
-    if (pinnedToBottomRef.current) scrollToBottom();
-  }, [messages.length, liveDelta, liveThinking, liveActivities]);
-
-  const handleScroll = () => {
-    const el = scrollRef.current;
-    if (!el) return;
-    const distance = el.scrollHeight - el.scrollTop - el.clientHeight;
-    pinnedToBottomRef.current = distance <= 80;
-    setShowScrollBottom(distance > 120);
-  };
+  const { scrollRef, showScrollBottom, scrollToBottom, handleScroll } =
+    useSessionScroll(sessionKey, [
+      messages.length,
+      liveDelta,
+      liveThinking,
+      liveActivities,
+    ]);
 
   const canCreateSelected = Boolean(
     mode === "new" &&
@@ -299,6 +278,7 @@ export function ExternalSessionConversation({
     const sent = {
       message_id: `optimistic-${Date.now()}`,
       role: "user" as const,
+      provider: selectedProvider,
       content: prompt,
       images: imageDraft.images,
       thinking: "",
@@ -331,11 +311,13 @@ export function ExternalSessionConversation({
         sessionDraftStore.delete(draftBucketKey);
         await onSessionOpened(accepted.session);
       } else if (session) {
+        setLiveProvider(selectedProvider);
         setMessages((prev) => [...prev, sent]);
-        handleDraftChange("");
+        persistSnapshot({ draft: "", provider: selectedProvider });
         resetLive();
         const accepted = await localSessionsApi.send({
           session_key: session.session_key,
+          provider: selectedProvider,
           prompt,
           images: imageDraft.images.length ? imageDraft.images : undefined,
           model: selectedModel || null,
@@ -347,7 +329,11 @@ export function ExternalSessionConversation({
         );
         pendingDraft.current = {
           key: draftBucketKey,
-          snapshot: { draft, images: imageDraft.images },
+          snapshot: {
+            draft,
+            images: imageDraft.images,
+            provider: selectedProvider,
+          },
         };
         imageDraft.clear();
         if (currentBucket.current === draftBucketKey) setTurnActive(true);
@@ -355,14 +341,15 @@ export function ExternalSessionConversation({
       }
     } catch (err) {
       if (mode === "session") {
+        setLiveProvider(null);
         if (currentBucket.current === draftBucketKey) {
           setMessages((prev) =>
             prev.filter((item) => item.message_id !== sent.message_id),
           );
         }
-        persistSnapshot({ draft });
+        persistSnapshot({ draft, provider: selectedProvider });
       }
-      if (isCodexWriterConflict(sessionKey, err)) {
+      if (isCodexWriterConflict(sessionKey, err, selectedProvider)) {
         message.warning(t("sessions.writerConflict"));
         return;
       }
@@ -514,8 +501,9 @@ export function ExternalSessionConversation({
           ) : (
             <ExternalSessionMessages
               sessionKey={sessionKey}
-              provider={activeProvider}
-              providerLabel={session?.provider_label || activeEngineInfo?.label}
+              provider={session?.provider ?? activeProvider}
+              liveProvider={turnProvider}
+              providerLabel={session?.provider_label}
               workspaceId={headerWorkspaceId}
               workspacePath={session?.cwd || session?.workspace_path}
               terminalMode={terminalMode}
@@ -566,9 +554,12 @@ export function ExternalSessionConversation({
           visibleEngines={visible}
           onRefreshAgents={onRefreshAgents}
           workspaces={workspaces}
+          sessionProvider={session?.provider}
           activeProvider={activeProvider}
           activeProviderLabel={
-            session?.provider_label || activeEngineInfo?.label
+            activeProvider === session?.provider
+              ? session?.provider_label || activeEngineInfo?.label
+              : activeEngineInfo?.label
           }
           activeEngineInfo={activeEngineInfo}
           selectedProvider={selectedProvider}

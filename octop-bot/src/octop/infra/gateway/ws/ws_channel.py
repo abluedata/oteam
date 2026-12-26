@@ -170,6 +170,7 @@ class WebSocketChannel(BaseChannel):
             thread_id, message.metadata if isinstance(message.metadata, dict) else None
         )
         self._hub.mark_turn_active(thread_id)
+        summary = None
         failed = False
         stream = None
         try:
@@ -183,10 +184,12 @@ class WebSocketChannel(BaseChannel):
                     "thread_id": thread_id,
                 },
             )
-            await self._hub.push_to_thread(
-                thread_id,
-                _turn_user_frame(message, thread_id, processor),
-            )
+            msg_meta["_turn_id"] = turn_id
+            if not msg_meta.get("_resume_of"):
+                await self._hub.push_to_thread(
+                    thread_id,
+                    _turn_user_frame(message, thread_id, processor),
+                )
             current = message
             while True:
                 saw_tool_result = False
@@ -233,6 +236,7 @@ class WebSocketChannel(BaseChannel):
                             thread_id,
                         )
                     if chunk_type == "error":
+                        summary = chunk.get("last_turn")
                         failed = True
                         break
                     if chunk_type == "hitl_required":
@@ -251,21 +255,7 @@ class WebSocketChannel(BaseChannel):
                 if outcome is None:
                     break
                 if isinstance(outcome, DiscardBundle):
-                    try:
-                        await self._hub.push_to_thread(
-                            thread_id,
-                            {
-                                "type": "steer.discarded",
-                                "seq": outcome.seq,
-                                "client_pending_ids": outcome.client_pending_ids,
-                                "pending_ids": outcome.pending_ids,
-                                "turn_id": outcome.turn_id,
-                                "reason": outcome.reason,
-                                "thread_id": thread_id,
-                            },
-                        )
-                    except Exception:
-                        logger.exception("websocket failed to deliver steer.discarded (in-loop)")
+                    await _push_discarded(self._hub, thread_id, outcome)
                     break
                 if not isinstance(outcome, DrainBundle):  # pragma: no cover - defensive
                     raise TypeError(f"unexpected steer drain outcome: {outcome!r}")
@@ -326,26 +316,23 @@ class WebSocketChannel(BaseChannel):
             except Exception:
                 logger.exception("websocket failed to deliver error frame thread=%s", thread_id)
         finally:
+            turns = getattr(processor, "chat_turns", None)
+            if summary is None and turns is not None:
+                try:
+                    summary = await turns.finish(
+                        thread_id,
+                        turn_id,
+                        RuntimeError("stream failed") if failed else None,
+                        paused=self._steer.is_hitl_paused(thread_id),
+                    )
+                except Exception:
+                    logger.exception("turn result persistence failed")
             discarded = self._steer.end_turn(thread_id, failed=failed)
             self._hub.mark_turn_idle(thread_id)
             if stream is not None:
                 await close_event_stream(stream)
             if discarded is not None:
-                try:
-                    await self._hub.push_to_thread(
-                        thread_id,
-                        {
-                            "type": "steer.discarded",
-                            "seq": discarded.seq,
-                            "client_pending_ids": discarded.client_pending_ids,
-                            "pending_ids": discarded.pending_ids,
-                            "turn_id": discarded.turn_id,
-                            "reason": discarded.reason,
-                            "thread_id": thread_id,
-                        },
-                    )
-                except Exception:
-                    logger.exception("websocket failed to deliver steer.discarded")
+                await _push_discarded(self._hub, thread_id, discarded)
             try:
                 # hitl_paused means the steer queue is parked server-side and
                 # survives the approval pause (drains after SSE resume) — the
@@ -357,6 +344,7 @@ class WebSocketChannel(BaseChannel):
                         "type": "turn.ended",
                         "turn_id": turn_id,
                         "thread_id": thread_id,
+                        **({"last_turn": summary} if summary else {}),
                         "failed": failed or None,
                         **({"hitl_paused": True} if hitl_parked else {}),
                     },
@@ -544,6 +532,7 @@ def _continuation_inbound(
 ) -> InboundMessage:
     """Clone inbound for a steer continuation (same thread / connection)."""
     meta = dict(original.metadata or {})
+    meta.pop("_resume_of", None)
     content = _content_from_steer(text, blocks)
     attachments = inbound_attachments_from_parts(content)
     if attachments:

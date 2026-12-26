@@ -833,3 +833,70 @@ def test_automatic_completion_never_starts_external_runner(ee_env, monkeypatch):
     )
     assert response.json() == {"text": ""}
     run.assert_not_awaited()
+
+
+def test_pi_engine_switch_and_probe_use_pi_catalog(
+    ee_env: dict[str, Any], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    client = ee_env["client"]
+    settings = ee_env["settings_repo"]
+    settings.set_active_model("local", "old")
+    monkeypatch.setattr(ee, "_missing_binary", lambda **kw: None)
+    snapshot = client.get("/api/execution-engine").json()
+    agents = {agent["runner"]: agent for agent in snapshot["external_agents"]}
+    assert set(agents) == {"antigravity", "codex", "pi"}
+    assert agents["pi"]["label"] == "Pi"
+    assert "/login" in " ".join(agents["pi"]["login_steps"])
+    assert "codex" not in " ".join(ee.external_agent_login_steps("pi", locale="en"))
+    assert ee.get_execution_engine(settings).kind == "model"
+    probe = ee.ExternalAgentProbeResult(
+        runner="pi",
+        label="Pi",
+        status="ready",
+        binary_found=True,
+        protocol_ok=True,
+        account_checked=True,
+        account_ok=True,
+        available_models=["local/code"],
+        default_model="local/code",
+        model_options=[{"id": "local/code", "name": "Code"}],
+        thought_level_options=[{"id": "high", "name": "High"}],
+    )
+    monkeypatch.setattr(ee_router, "probe_external_agent", AsyncMock(return_value=probe))
+    assert client.post("/api/execution-engine/external-agents/pi/probe").json()["ready"]
+    assert ee.load_external_agent_catalog(settings, "pi")["default_model"] == "local/code"
+    assert ee.load_external_agent_catalog(settings, "codex")["available_models"] == []
+    body = {
+        "kind": "external_agent",
+        "runner": "pi",
+        "model": "local/code",
+        "thought_level": "high",
+    }
+    response = client.put("/api/execution-engine", json=body)
+    assert response.status_code == 200 and response.json()["label"] == "Pi"
+    assert ee.active_external_runner(settings) == "pi"
+    assert ee.get_execution_engine(settings).thought_level == "high"
+    ee.set_external_execution_engine(settings, "codex")
+    assert ee.get_execution_engine(settings).model == ""
+    assert settings.get_active_model() == ("local", "old")
+    ee_env["user_repo"].create(
+        username="another", password_hash="hash", role="user", display_name="User"
+    )
+    assert client.put("/api/execution-engine", json=body).status_code == 403
+
+
+def test_pi_cli_version_and_catalog_retain_provider_ids(monkeypatch: pytest.MonkeyPatch) -> None:
+    import subprocess
+
+    names = []
+    monkeypatch.setattr(ee, "_which", lambda name, env: names.append(name) or name)
+    monkeypatch.setattr(subprocess, "run", lambda *a, **kw: SimpleNamespace(stdout="1.10.0\n"))
+    assert ee._read_cli_version("pi", {}) == "1.10.0"
+    assert names == ["pi"]
+    items = [{"modelId": f"host-{i}/code"} for i in range(40)]
+    session = SimpleNamespace(
+        models=SimpleNamespace(current_model_id="host-39/code", available_models=items)
+    )
+    catalog = ee._extract_session_catalog(session)
+    assert catalog["default_model"] in catalog["available_models"]
+    assert "host-0/code" in catalog["available_models"]

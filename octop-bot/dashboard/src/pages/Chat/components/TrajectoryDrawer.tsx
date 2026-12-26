@@ -8,6 +8,7 @@ import { trajectoryApi } from "../../../api/modules/trajectory";
 import { saveBlobAsFile } from "../../../utils/saveBlobAsFile";
 import { useIsMobile } from "../../../hooks/useIsMobile";
 import { useTrajectorySession } from "../hooks/useTrajectorySession";
+import { trajectoryTurnStatus } from "../utils/trajectoryTurns";
 import {
   collapseCallRows,
   collapseTurnRows,
@@ -81,31 +82,19 @@ export default function TrajectoryDrawer({
     "chat.trajectoryToolCallOnly",
     "(tool call only)",
   );
-  const formatCallSummary = (count: number, names: readonly string[]) => {
-    const namesJoined = names.join(", ");
-    if (count === 1) {
-      return t(
-        "chat.trajectoryCollapsedToolCallOne",
-        "{{count}} tool call · {{names}}",
-        { count, names: namesJoined },
-      );
-    }
-    return t(
-      "chat.trajectoryCollapsedToolCallMany",
-      "{{count}} tool calls · {{names}}",
-      { count, names: namesJoined },
-    );
-  };
-  const formatTurnSummary = (steps: number, toolCalls: number) =>
-    t(
-      "chat.trajectoryCollapsedTurn",
-      "{{steps}} steps · {{toolCalls}} tool calls",
-      { steps, toolCalls },
-    );
 
   const displayEvents = useMemo(
-    () => ensureToolCallParents(events, toolCallOnlyLabel),
-    [events, toolCallOnlyLabel],
+    () =>
+      ensureToolCallParents(events, toolCallOnlyLabel).map((event) =>
+        event.kind === "turn"
+          ? {
+              ...event,
+              summary: trajectoryTurnStatus(event, t),
+              request_seq: null,
+            }
+          : event,
+      ),
+    [events, toolCallOnlyLabel, t],
   );
   const assistantIdsWithTools = useMemo(
     () => collapsibleAssistantIds(displayEvents),
@@ -118,10 +107,33 @@ export default function TrajectoryDrawer({
   const ledgerEvents = useMemo(() => {
     let rows = displayEvents;
     if (collapseTurn) {
-      rows = collapseTurnRows(rows, formatTurnSummary);
+      rows = collapseTurnRows(rows, (steps, toolCalls) =>
+        t(
+          "chat.trajectoryCollapsedTurn",
+          "{{steps}} steps · {{toolCalls}} tool calls",
+          { steps, toolCalls },
+        ),
+      );
     }
     if (collapsedAssistants.size > 0) {
-      rows = collapseCallRows(rows, formatCallSummary, collapsedAssistants);
+      rows = collapseCallRows(
+        rows,
+        (count, names) => {
+          const args = { count, names: names.join(", ") };
+          return count === 1
+            ? t(
+                "chat.trajectoryCollapsedToolCallOne",
+                "{{count}} tool call · {{names}}",
+                args,
+              )
+            : t(
+                "chat.trajectoryCollapsedToolCallMany",
+                "{{count}} tool calls · {{names}}",
+                args,
+              );
+        },
+        collapsedAssistants,
+      );
     }
     return rows;
   }, [displayEvents, collapseTurn, collapsedAssistants, t]);

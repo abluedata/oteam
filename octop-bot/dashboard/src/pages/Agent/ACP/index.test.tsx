@@ -92,7 +92,7 @@ function makeAgent(
 const CODEX_RUNNER = {
   enabled: false,
   command: "npx",
-  args: ["-y", "@zed-industries/codex-acp"],
+  args: ["-y", "@agentclientprotocol/codex-acp"],
   env: {},
   trusted: true,
   tool_parse_mode: "call_detail" as const,
@@ -134,7 +134,7 @@ describe("ACPPanel apply-to-all-experts prompt", () => {
       runner: "codex",
       platform: "win32",
       command: "npx",
-      args: ["-y", "@zed-industries/codex-acp"],
+      args: ["-y", "@agentclientprotocol/codex-acp"],
       binary_found: true,
       acp_ok: true,
       install_script: "",

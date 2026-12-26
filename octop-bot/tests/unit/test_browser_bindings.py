@@ -127,3 +127,80 @@ async def test_missing_or_changed_task_never_reused(panel):
     with pytest.raises(Rejected):
         await hub.frame(s)
     assert s.session_id not in hub.sessions
+
+
+def _popup(panel):
+    _, engine, repo, _ = panel
+    engine.continuous_protocol = 1
+    repo.page.return_value["continuous"] = True
+    engine.observe.return_value.update(
+        state="popup",
+        candidate="abc",
+        candidate_url="https://example.org/",
+        candidate_resource="demo",
+        sensitive=False,
+    )
+    return engine.observe.return_value
+
+
+@pytest.mark.parametrize(
+    "change",
+    [
+        {"candidate_url": "https://example.org/other"},
+        {"candidate_url": "https://example.org.evil.invalid/"},
+        {"candidate_resource": "other"},
+        {"sensitive": True},
+        {"sensitive": None},
+        {"state": "manual"},
+        {"state": "paused"},
+    ],
+)
+async def test_no_inheritance_outside_grant(panel, change):
+    hub, engine, _, _ = panel
+    _popup(panel).update(change)
+    s = await hub.current(1, "a", "t")
+    assert not s.approved and engine.observe.await_count == 1
+
+
+async def test_inherit_verified_tab_once(panel):
+    hub, engine, repo, name = panel
+    popup = _popup(panel)
+    engine.observe.side_effect = [popup, dict(popup, state="ready")]
+    s = await hub.current(1, "a", "t")
+    assert s.state == "ready" and s.approved == "abc"
+    assert all(c.kwargs["resources"] == {name: "demo"} for c in engine.observe.await_args_list)
+    assert engine.observe.await_args.kwargs["approved"] == "abc"
+    repo.event.assert_called_with(1, "a", "show", "ok", policy_version=1)
+
+
+async def test_old_panel_cannot_inherit_or_receive_resource_metadata(panel):
+    hub, engine, _, _ = panel
+    _popup(panel)
+    del engine.continuous_protocol
+    s = await hub.current(1, "a", "t")
+    assert s.state == "popup" and not s.approved
+    assert engine.observe.await_count == 1
+    assert "resources" not in engine.observe.await_args.kwargs
+
+
+async def test_inheritance_rechecks_candidate_and_revocation(panel):
+    hub, engine, repo, _ = panel
+    popup = _popup(panel)
+    engine.observe.side_effect = [popup, dict(popup, state="ready", candidate="changed")]
+    s = await hub.current(1, "a", "t")
+    assert s.state == "paused" and not s.approved
+    repo.page.return_value = None
+    with pytest.raises(Rejected, match="revoked"):
+        await hub.current(1, "a", "t")
+
+
+@pytest.mark.parametrize("continuous", [True, False])
+async def test_no_automatic_replay_or_legacy_upgrade(panel, continuous):
+    hub, engine, repo, _ = panel
+    _popup(panel)
+    repo.page.return_value["continuous"] = continuous
+    s = await hub.current(1, "a", "t")
+    await hub.current(1, "a", "t")
+    assert not s.approved
+    attempts = [c.kwargs.get("approved") for c in engine.observe.await_args_list]
+    assert attempts == ([None, "abc", ""] if continuous else [None, ""])

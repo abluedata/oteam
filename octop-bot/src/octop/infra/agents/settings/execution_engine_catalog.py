@@ -6,14 +6,14 @@ import contextlib
 import json
 import re
 from dataclasses import dataclass, field
-from typing import Any, Literal
+from typing import Any, Literal, get_args
 
 ACTIVE_EXECUTION_ENGINE_KEY = "active_execution_engine"
 MULTI_USER_EXTERNAL_AGENTS_KEY = "external_agents_multi_user_allowed"
 EXTERNAL_AGENT_CATALOG_KEY_PREFIX = "external_agent_catalog:"
 
 ExecutionEngineKind = Literal["model", "external_agent"]
-ExternalAgentId = Literal["codex", "antigravity"]
+ExternalAgentId = Literal["codex", "antigravity", "pi"]
 ProbeStatus = Literal[
     "ready",
     "installed",
@@ -31,7 +31,7 @@ AccountErrorStatus = Literal[
     "protocol_error",
 ]
 
-SUPPORTED_EXTERNAL_AGENTS: tuple[ExternalAgentId, ...] = ("codex", "antigravity")
+SUPPORTED_EXTERNAL_AGENTS: tuple[ExternalAgentId, ...] = get_args(ExternalAgentId)
 _SUPPORTED_SET = frozenset(SUPPORTED_EXTERNAL_AGENTS)
 
 
@@ -127,12 +127,24 @@ def is_supported_external_agent(runner: str | None) -> bool:
 
 
 def external_agent_label(runner: str) -> str:
-    return {"codex": "Codex", "antigravity": "Antigravity"}.get(runner.strip(), runner.strip())
+    return {"codex": "Codex", "antigravity": "Antigravity", "pi": "Pi"}.get(
+        runner.strip(), runner.strip()
+    )
 
 
 def external_agent_login_steps(runner: str, *, locale: str = "zh") -> list[str]:
     en = locale.lower().startswith("en")
     key = runner.strip()
+    if key == "pi":
+        if en:
+            return [
+                "Run `pi` on the machine hosting Oteam and use `/login` to connect a provider.",
+                "Choose a model with `/model`, then return here and check availability.",
+            ]
+        return [
+            "在运行 Oteam 的机器上启动 `pi`，输入 `/login` 登录模型供应商。",
+            "通过 `/model` 选择可用模型，返回这里检测是否可用。",
+        ]
     if key == "antigravity":
         if en:
             return [
@@ -279,6 +291,9 @@ def classify_account_error(raw_error: str) -> tuple[AccountErrorStatus, str]:
     if (
         "-32000" in lower
         or "authentication required" in lower
+        or "no api key found" in lower
+        or "invalid api key" in lower
+        or "no models available" in lower
         or "unauthenticated" in lower
         or "not logged in" in lower
         or "login required" in lower
@@ -338,6 +353,11 @@ def extract_option_items(raw_options: Any) -> list[dict[str, str]]:
     return out
 
 
+def _model_limit(runner: str) -> int:
+    # A single Pi CLI can expose models from several configured providers.
+    return 1024 if runner == "pi" else 20
+
+
 def extract_session_catalog(session: Any) -> dict[str, Any]:
     model_options: list[dict[str, str]] = []
     thought_level_options: list[dict[str, str]] = []
@@ -393,7 +413,7 @@ def extract_session_catalog(session: Any) -> dict[str, Any]:
                 if isinstance(cur_val, str) and cur_val.strip() and not default_model:
                     default_model = cur_val.strip()
                 if not model_options and items:
-                    model_options = items[:20]
+                    model_options = items
             elif category == "thought_level" or opt_id == "thought_level":
                 if isinstance(opt_id, str) and opt_id.strip() and not thought_level_config_id:
                     thought_level_config_id = opt_id.strip()
@@ -402,7 +422,13 @@ def extract_session_catalog(session: Any) -> dict[str, Any]:
                 if not thought_level_options and items:
                     thought_level_options = items[:10]
 
-    model_options = model_options[:20]
+    metadata = getattr(session, "field_meta", None)
+    limit = _model_limit(metadata.get("oteamRunner", "") if isinstance(metadata, dict) else "")
+    if len(model_options) > limit:
+        current = next(
+            (item for item in model_options[limit:] if item["id"] == default_model), None
+        )
+        model_options = [*model_options[: limit - 1], current] if current else model_options[:limit]
     return {
         "available_models": [item["id"] for item in model_options],
         "model_options": model_options,
@@ -428,13 +454,14 @@ def save_external_agent_catalog(
     clean = runner.strip()
     if clean not in _SUPPORTED_SET:
         return
+    limit = _model_limit(clean)
     payload = {
-        "available_models": list(catalog.get("available_models") or [])[:20],
+        "available_models": list(catalog.get("available_models") or [])[:limit],
         "model_options": [
             {"id": str(item["id"]), "name": str(item.get("name") or item["id"])}
             for item in (catalog.get("model_options") or [])
             if isinstance(item, dict) and item.get("id")
-        ][:20],
+        ][:limit],
         "thought_level_options": [
             {"id": str(item["id"]), "name": str(item.get("name") or item["id"])}
             for item in (catalog.get("thought_level_options") or [])
@@ -473,12 +500,15 @@ def load_external_agent_catalog(settings_repo: Any, runner: str) -> dict[str, An
         return empty
     if not isinstance(parsed, dict):
         return empty
+    limit = _model_limit(clean)
     model_options = [
         {"id": str(item["id"]), "name": str(item.get("name") or item["id"])}
         for item in (parsed.get("model_options") or [])
         if isinstance(item, dict) and item.get("id")
-    ][:20]
-    available = [str(m) for m in (parsed.get("available_models") or []) if isinstance(m, str)][:20]
+    ][:limit]
+    available = [str(m) for m in (parsed.get("available_models") or []) if isinstance(m, str)][
+        :limit
+    ]
     if not available and model_options:
         available = [item["id"] for item in model_options]
     if not model_options and available:

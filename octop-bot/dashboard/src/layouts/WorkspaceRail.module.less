@@ -31,9 +31,25 @@
   transition: width 0.2s cubic-bezier(0.4, 0, 0.2, 1);
 
   &[data-mac-chrome="true"] {
+    position: relative;
     // Keep the next panel clear of the traffic lights at every breakpoint.
     min-width: var(--window-controls-inset-start, 0px);
     padding-top: calc(var(--window-controls-height, 28px) + 8px);
+
+    &::before {
+      content: "";
+      position: absolute;
+      inset: 0 0 auto;
+      height: calc(var(--window-controls-height, 28px) + 8px);
+      -webkit-app-region: drag;
+      app-region: drag;
+    }
+
+    .mast {
+      -webkit-app-region: drag;
+      app-region: drag;
+      user-select: none;
+    }
   }
 
   button:focus-visible {

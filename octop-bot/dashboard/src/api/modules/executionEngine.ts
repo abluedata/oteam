@@ -1,7 +1,7 @@
 import { request } from "../request";
 
 export type ExecutionEngineKind = "model" | "external_agent";
-export type ExternalAgentId = "codex" | "antigravity";
+export type { ExternalAgentId } from "./externalAgents";
 
 export type ExternalAgentProbeStatus =
   | "ready"

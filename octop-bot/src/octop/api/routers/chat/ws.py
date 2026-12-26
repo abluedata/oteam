@@ -20,11 +20,13 @@ from octop.api.routers.chat.sse import dumps_ws_frame
 from octop.api.routers.chat.turn import (
     build_dashboard_inbound,
     prepare_dashboard_turn,
+    steer_blocks_from_turn,
     turn_has_content,
 )
 from octop.infra.agents.teams.team_manager import subscribe_with_member_catchup
 from octop.infra.bridge.ids import parse_bridge_agent_id
 from octop.infra.errors import ErrorCode, OctopError
+from octop.infra.gateway.process.turn import resumable_result
 from octop.infra.gateway.steer import SteerAdmitOk, SteerAdmitReject, SteerCoordinator
 from octop.infra.gateway.steer.types import preview_text
 from octop.infra.gateway.threads import thread_visible_to
@@ -191,6 +193,7 @@ async def dashboard_chat_ws(
                             "thread_id": thread_id,
                         },
                     )
+                await gateway.processor.chat_turns.mark_turn_stopped(thread_id)
                 server.app_runtime.agent_registry.cancel_stream(agent_id, thread_id)
                 continue
 
@@ -205,6 +208,29 @@ async def dashboard_chat_ws(
                 )
                 continue
 
+            resume_of = ""
+            resume_vision = False
+            if msg_type == "resume_turn":
+                try:
+                    user = await asyncio.to_thread(resolve_user_from_token, server, token)
+                    await asyncio.to_thread(assert_agent_access, server, agent_id, user)
+                except OctopError as exc:
+                    await websocket.close(code=4003, reason=str(exc.code.value))
+                    return
+                thread_id = str(payload.get("thread_id") or "")
+                resume_of = str(payload.get("expected_turn_id") or "")
+                previous = await asyncio.to_thread(gateway.thread_registry.get_thread, thread_id)
+                saved = resumable_result(previous, agent_id, user.id, resume_of)
+                if (
+                    not saved
+                    or hub.is_turn_active(thread_id)
+                    or _thread_hitl_paused(gateway, thread_id, agent_id)
+                ):
+                    await send_frame({"type": "resume.rejected", "thread_id": thread_id})
+                    continue
+                resume_vision = bool(saved.get("_needs_vision"))
+                payload = {**saved.get("_options", {}), "thread_id": thread_id}
+                msg_type = "user_turn"
             if msg_type != "user_turn":
                 await send_frame({"type": "error", "message": f"unknown message type: {msg_type}"})
                 continue
@@ -226,6 +252,9 @@ async def dashboard_chat_ws(
                     turn=turn,
                 )
             except OctopError as exc:
+                if resume_of:
+                    await send_frame({"type": "resume.rejected", "thread_id": thread_id})
+                    continue
                 await send_frame(_prepare_error_frame(exc))
                 await send_frame({"type": "done"})
                 continue
@@ -273,12 +302,12 @@ async def dashboard_chat_ws(
                 hub=hub,
                 send_frame=send_frame,
                 hitl_paused=hitl_paused,
-                content_blocks=_steer_blocks_from_turn(turn),
+                content_blocks=steer_blocks_from_turn(turn),
             )
             if steered:
                 continue
 
-            if not turn_has_content(turn):
+            if not resume_of and not turn_has_content(turn):
                 await send_frame({"type": "error", "message": "empty message"})
                 await send_frame({"type": "done"})
                 continue
@@ -291,6 +320,8 @@ async def dashboard_chat_ws(
                 ws_connection_id=connection_id,
                 user_is_admin=bool(getattr(user, "is_admin", False)),
             )
+            if resume_of:
+                inbound.metadata.update(_resume_of=resume_of, _needs_vision=resume_vision)
             channel_manager.enqueue(WS_CHANNEL_ID, inbound)
 
     except WebSocketDisconnect:
@@ -567,44 +598,6 @@ async def _bridge_chat_ws(
         if websocket.application_state == WebSocketState.CONNECTED:
             with contextlib.suppress(Exception):
                 await websocket.close()
-
-
-def _steer_blocks_from_turn(turn: Any) -> list[dict[str, Any]]:
-    """Image/file blocks already uploaded under workspace ``inbound/``."""
-    messages = getattr(turn, "messages", None) or []
-    content: Any = None
-    for message in reversed(messages):
-        if not isinstance(message, dict):
-            continue
-        if str(message.get("role") or "").lower() != "user":
-            continue
-        content = message.get("content")
-        break
-    if not isinstance(content, list):
-        return []
-    blocks: list[dict[str, Any]] = []
-    for block in content:
-        if not isinstance(block, dict):
-            continue
-        kind = str(block.get("type") or "")
-        if kind not in ("image", "file", "image_url"):
-            continue
-        path = block.get("workspace_path") or block.get("workspacePath")
-        if not isinstance(path, str) or not path.strip():
-            continue
-        source_raw = block.get("source")
-        source: dict[str, Any] = source_raw if isinstance(source_raw, dict) else {}
-        media = block.get("media_type") or block.get("mime_type") or source.get("media_type")
-        filename = block.get("filename") or block.get("name") or ""
-        blocks.append(
-            {
-                "type": "image" if kind in ("image", "image_url") else "file",
-                "workspace_path": path.strip(),
-                "filename": str(filename).strip(),
-                "media_type": str(media).strip() if isinstance(media, str) else "",
-            }
-        )
-    return blocks
 
 
 def _plain_text_from_turn(turn: Any) -> str:

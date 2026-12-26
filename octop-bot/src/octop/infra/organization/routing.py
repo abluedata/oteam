@@ -10,7 +10,7 @@ from pydantic import BaseModel, ConfigDict, Field, model_validator
 from octop.infra.workspaces.delegation import WorkspaceGrant
 
 from .personal_experts import ExpertRef, requested_experts
-from .personal_routing import External, TaskOptions, personal_agents
+from .personal_routing import External, TaskOptions, WorkspaceEngine, personal_agents
 
 
 class Intent(BaseModel):
@@ -85,7 +85,9 @@ class Plan(BaseModel):
     experts: list[ExpertRef] = Field(default_factory=list, exclude_if=lambda refs: not refs)
     chief_runner: External | None = Field(default=None, exclude_if=lambda v: v is None)
     execution: TaskOptions | None = Field(default=None, exclude_if=lambda v: v is None)
+    workspace_engine: WorkspaceEngine | None = Field(default=None, exclude_if=lambda v: v is None)
     workspace_grant: WorkspaceGrant | None = Field(default=None, exclude_if=lambda v: v is None)
+    workspace_grants: list[WorkspaceGrant] = Field(default_factory=list, exclude_if=lambda v: not v)
     intent: Intent
     agents: list[str]
     decider: int
@@ -97,6 +99,12 @@ class Plan(BaseModel):
     strategy: Literal["single", "explicit", "partition"]
     reasons: list[str] = Field(default_factory=list)
     missing_tools: list[str] = Field(default_factory=list)
+
+    @property
+    def active_workspace_grants(self) -> list[WorkspaceGrant]:
+        if self.workspace_grants:
+            return list(self.workspace_grants)
+        return [self.workspace_grant] if self.workspace_grant else []
 
     @property
     def external_runners(self) -> list[str]:

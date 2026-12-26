@@ -33,6 +33,7 @@ class _Draft:
     question: str = ""
     parts: list[str] = field(default_factory=list)
     length: int = 0
+    step_start: int = 0
 
 
 class WebSocketHub:
@@ -138,7 +139,12 @@ class WebSocketHub:
 
     def _capture_draft(self, tid: str, frame: dict[str, Any]) -> None:
         kind = frame.get("type")
-        if kind not in ("turn.started", "user", "token") or frame.get("thread_id", tid) != tid:
+        retry = kind == "model.retry" or (
+            kind == "turn.retrying" and frame.get("phase") == "waiting"
+        )
+        if not retry and kind not in ("turn.started", "user", "token", "tool_result"):
+            return
+        if frame.get("thread_id", tid) != tid:
             return
         turn_id = frame.get("turn_id")
         with self._draft_lock:
@@ -150,14 +156,21 @@ class WebSocketHub:
                     self._drafts[tid] = _Draft(turn_id)
                 return
             draft = self._drafts.get(tid)
-            content = frame.get("content")
             if (
                 draft is None
                 or (turn_id and turn_id != draft.turn_id)
-                or not isinstance(content, str)
-                or not content
                 or frame.get("team_snapshot")
             ):
+                return
+            if kind == "tool_result":
+                draft.step_start = len(draft.parts)
+                return
+            if retry:
+                del draft.parts[draft.step_start :]
+                draft.length = len(draft.question) + sum(map(len, draft.parts))
+                return
+            content = frame.get("content")
+            if not isinstance(content, str) or not content:
                 return
             if kind == "user":
                 draft = self._drafts[tid] = _Draft(draft.turn_id, question=content)

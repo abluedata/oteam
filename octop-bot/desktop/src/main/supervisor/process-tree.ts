@@ -1,5 +1,5 @@
 import { spawn, type ChildProcess, type SpawnOptions } from "node:child_process";
-import { join } from "node:path";
+import { delimiter, join } from "node:path";
 
 /**
  * Spawn the Python sidecar as its own process group (POSIX) and tear it down
@@ -21,9 +21,15 @@ export function buildSidecarEnv(
     portableDir: string;
     port: number;
     bindHost: string;
+    loginShellPath?: string;
   },
 ): NodeJS.ProcessEnv {
   const env: NodeJS.ProcessEnv = { ...base };
+  if (options.loginShellPath) {
+    // A GUI launch may omit the CLI paths from the user's login shell.
+    const dirs = [base.PATH, options.loginShellPath].join(delimiter).split(delimiter);
+    env.PATH = [...new Set(dirs.filter(Boolean))].join(delimiter);
+  }
   env.OCTOP_HOME = options.octopHome;
   env.OCTOP_GREEN_PACKAGES = joinPortable(options.portableDir);
   env.OCTOP_BIND_HOST = options.bindHost;

@@ -22,6 +22,7 @@ CHIEF_TOOLS = (
     "octop_bot_create",
     "octop_bot_create_group",
     "octop_bot_delegate",
+    "octop_bot_propose_dispatch",
     "octop_bot_progress",
 )
 _PAUSED: dict[tuple[str, str], tuple[AgentScope, dict[str, Any]]] = {}

@@ -124,19 +124,32 @@ class BrowserAccess:
         return pid
 
     def grant(
-        self, user_id: int, agent_id: str, page_id: str, access: Access, *, actor: int | None = None
+        self,
+        user_id: int,
+        agent_id: str,
+        page_id: str,
+        access: Access,
+        *,
+        actor: int | None = None,
+        continuous: bool = False,
     ) -> int:
         if user_id != self._owner(agent_id):
             raise OctopError(ErrorCode.FORBIDDEN, "agent_id")
-        version = self.repo.grant(user_id, agent_id, page_id, access, actor or user_id)
+        version = self.repo.grant(
+            user_id, agent_id, page_id, access, actor or user_id, continuous=continuous
+        )
         if version is None:
             raise OctopError(ErrorCode.NOT_FOUND, "page_id")
         if access != "control":
             CredentialStore(self.repos.secret_repo).delete(user_id, agent_id, page_id)
         return version
 
-    def set_grant(self, actor: int, agent_id: str, page_id: str, access: Access) -> int:
-        return self.grant(self._owner(agent_id), agent_id, page_id, access, actor=actor)
+    def set_grant(
+        self, actor: int, agent_id: str, page_id: str, access: Access, *, continuous: bool = False
+    ) -> int:
+        return self.grant(
+            self._owner(agent_id), agent_id, page_id, access, actor=actor, continuous=continuous
+        )
 
     def event(
         self,

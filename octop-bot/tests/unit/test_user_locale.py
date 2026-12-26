@@ -62,7 +62,7 @@ def test_legacy_users_table_gets_locale_column(tmp_path: Path):
     assert row.locale == "zh"
     assert row.role == "admin"
     with pool.connect() as conn:
-        assert conn.execute("SELECT version FROM _schema_version").fetchone()[0] == 39
+        assert conn.execute("SELECT version FROM _schema_version").fetchone()[0] == 41
 
 
 def test_set_locale_persists(db: SqlitePool):

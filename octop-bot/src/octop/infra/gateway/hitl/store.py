@@ -97,7 +97,12 @@ class HitlPendingStore:
                 resume_agent_id=resume_agent_id,
             ):
                 continue
-            if _actions_equivalent(existing.action_requests, action_requests):
+            if (
+                existing.agent_id == agent_id
+                and existing.user_id == user_id
+                and existing.review_configs == (review_configs or None)
+                and _actions_equivalent(existing.action_requests, action_requests)
+            ):
                 return existing
         for existing in list(self._records.values()):
             if not _same_pause_slot(

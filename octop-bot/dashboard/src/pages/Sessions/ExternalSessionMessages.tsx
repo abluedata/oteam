@@ -1,5 +1,4 @@
 import { memo, useEffect, useState } from "react";
-import type { TFunction } from "i18next";
 import { useTranslation } from "react-i18next";
 import { Button, Collapse, Space, Spin, Typography } from "antd";
 import { Check, ChevronRight, Wrench } from "lucide-react";
@@ -8,16 +7,21 @@ import type {
   LocalSessionMessage,
   LocalSessionProvider,
 } from "../../api/modules/localSessions";
-import { ModelIcon } from "../../components/ModelIcon";
 import LazyMarkdown from "../../components/Markdown/LazyMarkdown";
 import { useServerTimezone } from "../../hooks/useServerTimezone";
 import { formatMessageTime } from "../../utils/formatMessageTime";
-import { cleanModelName, providerDisplayLabel } from "./SessionProviderBadge";
 import {
   SESSION_SCROLL_EVENT,
   type SessionScrollDetail,
 } from "./SessionMoreActionsPopover";
 import { SessionExecutionTimeline } from "./SessionExecutionTimeline";
+import { SessionImagePreviews } from "./SessionImageAttachments";
+import {
+  TurnIdentityRow,
+  formatContextTokens,
+  formatDurationCompact,
+  formatProcessSummary,
+} from "./SessionTurnIdentityRow";
 import { groupSessionMessages } from "./sessionActivities";
 import { useSessionFileLinks } from "./useSessionFileLinks";
 import { stripThinkTags } from "../Chat/utils/messageContent";
@@ -25,6 +29,7 @@ import { stripThinkTags } from "../Chat/utils/messageContent";
 interface Props {
   sessionKey?: string | null;
   provider: LocalSessionProvider;
+  liveProvider?: LocalSessionProvider;
   providerLabel?: string;
   workspaceId?: string;
   workspacePath?: string;
@@ -41,170 +46,13 @@ interface Props {
   liveActivities?: LocalSessionActivity[];
 }
 
-function formatDurationCompact(durationMs?: number | null): string {
-  if (
-    typeof durationMs !== "number" ||
-    !Number.isFinite(durationMs) ||
-    durationMs <= 0
-  ) {
-    return "";
-  }
-  const totalSec = Math.round(durationMs / 1000);
-  if (totalSec < 60) return `${totalSec}s`;
-  const mins = Math.floor(totalSec / 60);
-  const secs = totalSec % 60;
-  if (mins < 60) return secs > 0 ? `${mins}m${secs}s` : `${mins}m`;
-  const hours = Math.floor(mins / 60);
-  const remMins = mins % 60;
-  return remMins > 0 ? `${hours}h${remMins}m` : `${hours}h`;
-}
-
-function formatContextTokens(tokens?: number | null): string {
-  if (typeof tokens !== "number" || !Number.isFinite(tokens) || tokens <= 0) {
-    return "";
-  }
-  if (tokens >= 1000) {
-    return `${(tokens / 1000).toFixed(1)}k`;
-  }
-  return String(tokens);
-}
-
-function formatProcessSummary(msg: LocalSessionMessage, t: TFunction): string {
-  const steps = msg.step_count ?? 0;
-  const cmds = msg.command_count ?? 0;
-  const tools = msg.tool_count ?? 0;
-  if (steps > 0 || cmds > 0 || tools > 0) {
-    const parts: string[] = [];
-    if (steps > 0)
-      parts.push(t("workspaceSessions.execution.steps", { count: steps }));
-    const actions: string[] = [];
-    if (cmds > 0)
-      actions.push(t("workspaceSessions.execution.commands", { count: cmds }));
-    if (tools > 0)
-      actions.push(t("workspaceSessions.execution.tools", { count: tools }));
-    if (actions.length > 0)
-      parts.push(actions.join(t("workspaceSessions.execution.separator")));
-    return parts.join(" · ");
-  }
-  if (msg.thinking) {
-    return t("workspaceSessions.thinkingBlock", "思考过程");
-  }
-  return "";
-}
-
-function TurnIdentityRow({
-  provider,
-  providerLabel,
-  model,
-  effort,
-  timeText,
-}: {
-  provider: LocalSessionProvider;
-  providerLabel?: string;
-  model?: string;
-  effort?: string;
-  timeText?: string;
-}) {
-  const { t } = useTranslation();
-  const label = providerDisplayLabel(provider, providerLabel);
-  const cleanModel = cleanModelName(model);
-  const cleanEffort = (effort || "").trim();
-  const isUltra = cleanEffort.toLowerCase() === "ultra";
-  const showLocalBadge = provider !== "oteam";
-  const hasDistinctModel =
-    Boolean(cleanModel) && cleanModel.toLowerCase() !== label.toLowerCase();
-
-  return (
-    <div
-      data-testid="assistant-turn-identity"
-      style={{
-        display: "inline-flex",
-        alignItems: "center",
-        flexWrap: "wrap",
-        gap: 6,
-        marginBottom: 4,
-        color: "var(--fn-text-secondary)",
-        fontSize: 12.5,
-      }}
-    >
-      <ModelIcon model={provider} size={15} />
-      <span
-        style={{
-          display: "inline-flex",
-          alignItems: "center",
-          gap: 4,
-          fontWeight: 500,
-          color: "var(--fn-text-primary)",
-        }}
-      >
-        {label}
-        {hasDistinctModel && (
-          <>
-            {" · "}
-            <ModelIcon model={cleanModel} beside={provider} size={14} />
-            {cleanModel}
-          </>
-        )}
-      </span>
-      {cleanEffort && (
-        <>
-          <span style={{ color: "var(--fn-text-tertiary)" }}> · </span>
-          <span
-            style={
-              isUltra
-                ? {
-                    fontWeight: 600,
-                    background:
-                      "linear-gradient(90deg, #6366f1 0%, #c026d3 100%)",
-                    WebkitBackgroundClip: "text",
-                    WebkitTextFillColor: "transparent",
-                  }
-                : { color: "var(--fn-text-tertiary)" }
-            }
-          >
-            {cleanEffort}
-          </span>
-        </>
-      )}
-      {showLocalBadge && (
-        <span
-          style={{
-            fontSize: 11,
-            lineHeight: "16px",
-            padding: "1px 6px",
-            borderRadius: 6,
-            background: "var(--fn-bg-subtle)",
-            color: "var(--fn-text-secondary)",
-            border: "1px solid var(--fn-border-subtle, rgba(0,0,0,0.06))",
-          }}
-        >
-          {t("workspaceSessions.localAccount")}
-        </span>
-      )}
-      {timeText && (
-        <span
-          style={{
-            fontSize: 11.5,
-            color: "var(--fn-text-tertiary)",
-            fontVariantNumeric: "tabular-nums",
-            whiteSpace: "nowrap",
-          }}
-        >
-          {timeText}
-        </span>
-      )}
-    </div>
-  );
-}
-
-import { SessionImagePreviews } from "./SessionImageAttachments";
-
 const INITIAL_VISIBLE_MESSAGES = 40;
 const LOAD_MORE_STEP = 40;
 
 export const ExternalSessionMessages = memo(function ExternalSessionMessages({
   sessionKey,
   provider,
+  liveProvider,
   providerLabel,
   workspaceId,
   workspacePath,
@@ -337,10 +185,24 @@ export const ExternalSessionMessages = memo(function ExternalSessionMessages({
             ))}
             {msg.role === "assistant" && (
               <TurnIdentityRow
-                provider={provider}
-                providerLabel={providerLabel}
-                model={msg.model || sessionModel}
-                effort={msg.effort || sessionEffort}
+                provider={msg.provider || provider}
+                providerLabel={
+                  !msg.provider || msg.provider === provider
+                    ? providerLabel
+                    : undefined
+                }
+                model={
+                  msg.model ||
+                  (!msg.provider || msg.provider === provider
+                    ? sessionModel
+                    : undefined)
+                }
+                effort={
+                  msg.effort ||
+                  (!msg.provider || msg.provider === provider
+                    ? sessionEffort
+                    : undefined)
+                }
                 timeText={timeText}
               />
             )}
@@ -533,10 +395,24 @@ export const ExternalSessionMessages = memo(function ExternalSessionMessages({
         liveActivities.length > 0) && (
         <div style={{ display: "flex", flexDirection: "column", gap: 6 }}>
           <TurnIdentityRow
-            provider={provider}
-            providerLabel={providerLabel}
-            model={activeModel || sessionModel}
-            effort={activeEffort || sessionEffort}
+            provider={liveProvider || provider}
+            providerLabel={
+              !liveProvider || liveProvider === provider
+                ? providerLabel
+                : undefined
+            }
+            model={
+              activeModel ||
+              (!liveProvider || liveProvider === provider
+                ? sessionModel
+                : undefined)
+            }
+            effort={
+              activeEffort ||
+              (!liveProvider || liveProvider === provider
+                ? sessionEffort
+                : undefined)
+            }
           />
           {turnActive && (
             <Space size={6}>

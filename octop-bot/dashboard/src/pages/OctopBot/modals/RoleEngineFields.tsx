@@ -1,5 +1,14 @@
 import { useEffect, useState } from "react";
+import { useTranslation } from "react-i18next";
+import {
+  filterExternalModel,
+  thoughtLevelDisplayName,
+} from "../../../utils/externalModelOptions";
 import { Alert, Input, Select, Tag } from "antd";
+import {
+  externalAgentIds,
+  externalAgentLabels,
+} from "../../../api/modules/externalAgents";
 import {
   executionEngineApi,
   type ExecutionEnginePayload,
@@ -92,6 +101,7 @@ export function TeamRoleEngineEditor({
   onDefaultModelChange,
   catalog,
 }: TeamRoleEngineEditorProps) {
+  const { t } = useTranslation();
   const spec = normalizeRoleEngineSpec(value);
   const selectVal = encodeCompactEngineValue(spec);
   const baseDefault = resolveRoleBaseDefaultLabel(
@@ -104,6 +114,12 @@ export function TeamRoleEngineEditor({
       ? findExternalStatus(catalog, spec.runner)
       : undefined;
   const modelOptions = extStatus?.model_options ?? [];
+  const selectModel = (model: string) =>
+    onChange({
+      ...spec,
+      model,
+      thought_level: spec.runner === "pi" ? "" : spec.thought_level,
+    });
   const thoughtOptions = extStatus?.thought_level_options ?? [];
   const policyBlocked =
     spec.mode === "external" && catalog && catalog.policy_allowed === false;
@@ -139,6 +155,10 @@ export function TeamRoleEngineEditor({
             {
               value: "external:codex",
               label: "Codex（本机 CLI · 支持代码工作区执行与改写）",
+            },
+            {
+              value: "external:pi",
+              label: "Pi（本机 CLI · 支持读取、搜索和修改工作区文件）",
             },
             {
               value: "model",
@@ -184,7 +204,9 @@ export function TeamRoleEngineEditor({
               <Select
                 style={{ width: "100%" }}
                 value={spec.model || ""}
-                onChange={(m) => onChange({ ...spec, model: m })}
+                showSearch={spec.runner === "pi"}
+                filterOption={filterExternalModel}
+                onChange={selectModel}
                 options={[
                   {
                     value: "",
@@ -202,7 +224,7 @@ export function TeamRoleEngineEditor({
               <Input
                 placeholder="留空使用 CLI 默认模型"
                 value={spec.model || ""}
-                onChange={(e) => onChange({ ...spec, model: e.target.value })}
+                onChange={(e) => selectModel(e.target.value)}
               />
             )}
           </div>
@@ -222,7 +244,11 @@ export function TeamRoleEngineEditor({
                   },
                   ...thoughtOptions.map((opt) => ({
                     value: opt.id,
-                    label: opt.name || opt.id,
+                    label: thoughtLevelDisplayName(
+                      t,
+                      opt.id,
+                      opt.name || opt.id,
+                    ),
                   })),
                 ]}
               />
@@ -247,7 +273,7 @@ export function TeamRoleEngineEditor({
           <Input
             placeholder="留空使用当前激活的内置对话模型"
             value={spec.model || ""}
-            onChange={(e) => onChange({ ...spec, model: e.target.value })}
+            onChange={(e) => selectModel(e.target.value)}
           />
         </div>
       )}
@@ -301,8 +327,10 @@ export function TaskRoleInlineEngineSelect({
       onChange={(val) => onChange(decodeCompactEngineValue(val, override))}
       options={[
         { value: "inherit", label: `默认 (${inheritLabel})` },
-        { value: "external:antigravity", label: "本任务：Antigravity" },
-        { value: "external:codex", label: "本任务：Codex" },
+        ...externalAgentIds.map((id) => ({
+          value: `external:${id}`,
+          label: `本任务：${externalAgentLabels[id]}`,
+        })),
         { value: "model", label: "本任务：内置 API 模型" },
       ]}
     />

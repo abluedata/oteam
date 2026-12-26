@@ -59,7 +59,11 @@ export function restoreSessionImages(
   sessionKey: string,
   detail: LocalSessionDetail,
 ): LocalSessionDetail {
-  if (detail.session.provider !== "antigravity") return detail;
+  if (
+    detail.session.provider !== "antigravity" &&
+    !detail.messages.some((m) => m.provider === "antigravity")
+  )
+    return detail;
   const previous =
     getCachedSessionDetail(sessionKey) ??
     (detail.session.pending_session_key &&
@@ -74,8 +78,12 @@ export function restoreSessionImages(
     if (
       !sent?.images?.length ||
       message.images?.length ||
-      message.content.trim() !== (sent.content || "[image]")
+      (message.provider && message.provider !== "antigravity")
     )
+      return message;
+    const prompt = sent.content.trim();
+    const replay = message.content.trim();
+    if (prompt ? replay !== prompt : replay !== "" && replay !== "[image]")
       return message;
     return {
       ...message,
@@ -94,7 +102,12 @@ export function rememberSessionImage(
   detail: LocalSessionDetail,
   sent: LocalSessionMessage,
 ): void {
-  if (detail.session.provider !== "antigravity" || !sent.images?.length) return;
+  if (
+    (detail.session.provider !== "antigravity" &&
+      sent.provider !== "antigravity") ||
+    !sent.images?.length
+  )
+    return;
   setCachedSessionDetail(detail.session.session_key, {
     ...detail,
     messages: [...detail.messages, sent],

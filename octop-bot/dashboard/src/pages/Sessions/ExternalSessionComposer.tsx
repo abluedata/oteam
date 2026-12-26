@@ -49,6 +49,7 @@ interface Props {
   visibleEngines: LocalSessionEngineInfo[];
   onRefreshAgents?: () => Promise<boolean>;
   workspaces: LocalSessionWorkspaceGroup[];
+  sessionProvider?: LocalSessionProvider;
   activeProvider: LocalSessionProvider;
   activeProviderLabel?: string;
   activeEngineInfo: LocalSessionEngineInfo | null;
@@ -94,6 +95,7 @@ export function ExternalSessionComposer({
   visibleEngines,
   onRefreshAgents,
   workspaces,
+  sessionProvider,
   activeProvider,
   activeProviderLabel,
   activeEngineInfo,
@@ -258,7 +260,9 @@ export function ExternalSessionComposer({
                 visible={visibleEngines}
                 label={resolvedProviderLabel}
                 provider={activeProvider}
-                locked={mode === "session"}
+                inSession={mode === "session"}
+                sessionProvider={sessionProvider}
+                locked={mode === "session" && (turnActive || sending)}
                 model={cleanSelectedModel}
                 onProvider={onProviderChange}
                 onModel={onModelChange}

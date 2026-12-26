@@ -39,7 +39,7 @@ router = APIRouter()
 
 class SetExecutionEngineBody(BaseModel):
     kind: Literal["model", "external_agent"]
-    runner: str = Field(default="", description="External agent id: codex or antigravity.")
+    runner: str = Field(default="", description="External agent id: codex, antigravity or pi.")
     provider_name: str = Field(default="", description="Optional standard model provider.")
     model: str | None = Field(
         default=None,
@@ -152,7 +152,7 @@ async def probe_global_external_agent(
     _: Any = Depends(require_any_permission("providers", "ollama_models")),
     server: Any = Depends(get_server),
 ) -> dict[str, Any]:
-    """Run 4-level readiness check for Codex or Antigravity without changing the active engine."""
+    """Run 4-level readiness check for a local external agent without changing the active engine."""
     if not is_supported_external_agent(runner):
         raise OctopError(ErrorCode.SLASH_BAD_ARGS, f"unsupported external agent: {runner!r}")
     locale = resolve_request_locale(request)

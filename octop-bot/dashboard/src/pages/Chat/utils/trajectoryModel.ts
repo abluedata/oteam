@@ -3,11 +3,13 @@ import type {
   TrajectoryKind,
   TrajectoryMetrics,
 } from "../../../api/modules/trajectory";
+import { trajectoryTurnGroups } from "./trajectoryTurns";
 
 export type TrajectoryLane = "input" | "model" | "tools";
 
 export type TrajectoryKindLabel =
   | "USER"
+  | "TURN"
   | "ASSISTANT"
   | "TOOL"
   | "CONTEXT"
@@ -39,7 +41,13 @@ export interface TrajectoryLedgerRow {
 }
 
 /** Match DeepSeek Harness ui-trajectory lanes: Input / Model / Tools. */
-const INPUT_KINDS = new Set<string>(["user", "system", "context", "unknown"]);
+const INPUT_KINDS = new Set<string>([
+  "user",
+  "turn",
+  "system",
+  "context",
+  "unknown",
+]);
 const MODEL_KINDS = new Set<string>(["assistant", "compacted"]);
 
 export function laneForKind(kind: string): TrajectoryLane {
@@ -53,6 +61,8 @@ export function kindLabelFor(kind: string): TrajectoryKindLabel {
   switch (kind) {
     case "user":
       return "USER";
+    case "turn":
+      return "TURN";
     case "assistant":
       return "ASSISTANT";
     case "tool":
@@ -292,33 +302,18 @@ export function filterRows(
 
 export function collapseTurns(events: TrajectoryEvent[]): TrajectoryEvent[][] {
   const groups: TrajectoryEvent[][] = [];
+  const groupId = trajectoryTurnGroups(events);
+  let lastTurn: string | null = null;
   for (const event of events) {
     const last = groups[groups.length - 1];
-    if (!last) {
+    const id = groupId(event);
+    // Older harness rows may omit turn_id. Keep using USER boundaries there.
+    if (!last || (id ? id !== lastTurn : event.kind === "user")) {
       groups.push([event]);
-      continue;
-    }
-    const lastTurn =
-      last.find((row) => row.turn_id)?.turn_id ?? last[0]?.turn_id ?? null;
-    if (event.turn_id && lastTurn && event.turn_id === lastTurn) {
+      lastTurn = id;
+    } else {
       last.push(event);
-      continue;
     }
-    if (event.turn_id && lastTurn && event.turn_id !== lastTurn) {
-      groups.push([event]);
-      continue;
-    }
-    // Harness often omits turn_id — fall back to USER boundaries so Turns
-    // collapse still groups a user message with its following context/tools.
-    if (event.kind === "user") {
-      groups.push([event]);
-      continue;
-    }
-    if (event.turn_id && !lastTurn) {
-      groups.push([event]);
-      continue;
-    }
-    last.push(event);
   }
   return groups;
 }
@@ -460,18 +455,17 @@ export function collapseTurnRows(
   const out: TrajectoryEvent[] = [];
   const groups = collapseTurns(events);
   for (const group of groups) {
-    const head = group[0];
-    if (head == null) continue;
-    if (group.length <= 1) {
-      out.push(head);
+    const [head, ...rest] = group.filter((event) => event.kind !== "turn");
+    if (!head || rest.length === 0) {
+      out.push(...group);
       continue;
     }
-    const rest = group.slice(1);
     const toolCalls = rest.filter((event) => event.kind === "tool").length;
+    // Request numbers restart on a manual continuation.
     const requestSeqs = new Set(
       rest
-        .map((event) => event.request_seq)
-        .filter((value): value is number => value != null),
+        .filter((event) => event.request_seq != null)
+        .map((event) => `${event.turn_id}:${event.request_seq}`),
     );
     const steps =
       requestSeqs.size > 0
@@ -509,13 +503,13 @@ export function ensureToolCallParents(
   label = "(tool call only)",
 ): TrajectoryEvent[] {
   const out: TrajectoryEvent[] = [];
+  let previous: TrajectoryEvent | undefined;
   for (const event of events) {
     if (event.kind === "tool") {
-      const prev = out[out.length - 1];
       // One synthetic parent per orphan burst: consecutive tools share it.
       // Skip when an assistant already owns the burst, or when the previous
       // row is already a tool under that parent.
-      if (prev == null || (prev.kind !== "assistant" && prev.kind !== "tool")) {
+      if (previous?.kind !== "assistant" && previous?.kind !== "tool") {
         out.push({
           event_id: `${event.event_id}__tool_call_only`,
           thread_id: event.thread_id,
@@ -531,6 +525,7 @@ export function ensureToolCallParents(
         });
       }
     }
+    if (event.kind !== "turn") previous = event;
     out.push(event);
   }
   return out;

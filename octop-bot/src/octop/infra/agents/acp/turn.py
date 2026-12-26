@@ -34,7 +34,7 @@ _CRON_NAME = "octop-cron"
 _MEMORY_NAME = "octop-memory"
 _PLUGINS_NAME = "octop-plugins"
 _TEAM_WORKSPACE_NAME = "octop-team-workspace"
-_LOOPBACK_NAMES = {
+LOOPBACK_NAMES = {
     _KNOWLEDGE_NAME,
     _AGENTS_NAME,
     _FILES_NAME,
@@ -115,7 +115,7 @@ def _tool_limit_note(specs: dict[str, Any], locale: str) -> str | None:
     chinese = locale.lower().startswith("zh")
     lines: list[str] = []
     for name, spec in specs.items():
-        if name in _LOOPBACK_NAMES or not isinstance(spec, dict):
+        if name in LOOPBACK_NAMES or not isinstance(spec, dict):
             continue
         allowed = spec.get("allowed_tools")
         if not isinstance(allowed, list) or not allowed:
@@ -501,9 +501,7 @@ async def attach_managed_turn(manager: Any, agent_id: str, request: dict[str, An
         request["configurable"] = configurable
     configurable["acp_mcp_servers"] = specs
     session_mode = _managed_session_mode(manager, agent_id, request, configurable)
-    if session_mode:
-        configurable["acp_session_mode"] = session_mode
-    from octop.infra.agents.acp.session_modes import approval_for_session
+    from octop.infra.agents.acp.session_modes import approval_for_session, ask_session_mode_id
 
     row = manager.get_row(agent_id)
     runner = _effective_runner_for_row(manager, row) or ""
@@ -511,10 +509,13 @@ async def attach_managed_turn(manager: Any, agent_id: str, request: dict[str, An
         stored = _stored_config(manager, agent_id)
         raw_runner = stored.get("managed_runner") if isinstance(stored, dict) else ""
         runner = raw_runner if isinstance(raw_runner, str) else ""
+    permission_mode = acp_permission_mode(manager, request, agent_id)
+    if not session_mode and permission_mode == "ask" and getattr(row, "kind", None) == "managed":
+        session_mode = ask_session_mode_id(runner)
+    if session_mode:
+        configurable["acp_session_mode"] = session_mode
     configurable["acp_permission_mode"] = approval_for_session(
-        session_mode,
-        acp_permission_mode(manager, request, agent_id),
-        runner=runner if isinstance(runner, str) else "",
+        session_mode, permission_mode, runner=runner
     )
     tid = _thread_id(request, configurable)
     note = apply_smart_approval(

@@ -474,7 +474,7 @@ def test_adapter_rejects_failed_turns_and_never_publishes_transport_errors(
             self.client = client
 
         async def initialize(self, **kwargs):
-            caps = kwargs["capabilities"]
+            caps = kwargs["client_capabilities"]
             assert not caps.terminal and not caps.fs.read_text_file and not caps.fs.write_text_file
 
         async def new_session(self, **kwargs):
@@ -529,3 +529,39 @@ def test_adapter_rejects_failed_turns_and_never_publishes_transport_errors(
     assert "internal-detail" not in str(card) and "unconfirmed partial response" not in str(snap)
     assert card["execution_steps"][0]["error"] == expected
     assert sent == ([] if failure in {"no_mode", "expired"} else ["private-1"])
+
+
+def test_pi_is_selected_only_with_authorization(monkeypatch):
+    from octop.infra.organization import adaptive
+    from octop.infra.organization import personal_routing as route
+
+    opts = route.TaskOptions(mode="pi")
+    assert opts.external == ["pi"]
+    monkeypatch.setattr(route, "available", lambda runner: runner == "pi")
+    assert route.select_runner(opts, "ai-checker", "复核") == "pi"
+    assert route.select_runner(route.TaskOptions(), "ai-executor", "编码") == "direct"
+    auto = route.TaskOptions(allowed_runners=["antigravity", "codex", "pi"])
+    assert route.select_runner(auto, "ai-planner", "计划") == "pi"
+    assert route.select_runner(auto, "ai-executor", "实现代码", "pi") == "pi"
+    plan = json.dumps({"tasks": [{"role": "executor", "task": "code", "runner": "pi"}]})
+    assert adaptive.breakdown(plan, auto).tasks[0].runner == "pi"
+    limited = route.TaskOptions(allowed_runners=["codex", "antigravity"])
+    with pytest.raises(ControlError, match="invalid_decomposition"):
+        adaptive.breakdown(plan, limited)
+    with pytest.raises(ControlError, match="external_forbidden"):
+        route.select_runner(limited, "ai-executor", "编码", "pi")
+    with pytest.raises(ValueError):
+        route.TaskOptions(allowed_runners=["pi", "pi"])
+    with pytest.raises(ValueError):
+        route.TaskOptions(mode="pi", workspace_id="private")
+    mixed = route.instructions(
+        "decompose", True, route.TaskOptions(allowed_runners=["pi", "codex"])
+    )
+    assert "pi" in mixed and "Antigravity" not in mixed
+
+
+def test_pi_availability_requires_real_pi(monkeypatch):
+    from octop.infra.organization import personal_routing as route
+
+    monkeypatch.setattr(route.shutil, "which", lambda name, **kw: name if name != "pi" else None)
+    assert not route.available("pi")

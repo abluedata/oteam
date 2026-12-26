@@ -42,6 +42,7 @@ __all__ = [
     "content_parts_from_dashboard_turn",
     "extract_usage_from_chunk",
     "prepare_dashboard_turn",
+    "steer_blocks_from_turn",
     "turn_has_content",
 ]
 
@@ -426,3 +427,41 @@ def build_dashboard_inbound(
 def merge_turn_target_agents(turn: ChatTurnBody, metadata: dict[str, Any]) -> None:
     if turn.target_agent_ids:
         metadata["target_agent_ids"] = [str(x) for x in turn.target_agent_ids]
+
+
+def steer_blocks_from_turn(turn: Any) -> list[dict[str, Any]]:
+    """Image/file blocks already uploaded under workspace ``inbound/``."""
+    messages = getattr(turn, "messages", None) or []
+    content: Any = None
+    for message in reversed(messages):
+        if not isinstance(message, dict):
+            continue
+        if str(message.get("role") or "").lower() != "user":
+            continue
+        content = message.get("content")
+        break
+    if not isinstance(content, list):
+        return []
+    blocks: list[dict[str, Any]] = []
+    for block in content:
+        if not isinstance(block, dict):
+            continue
+        kind = str(block.get("type") or "")
+        if kind not in ("image", "file", "image_url"):
+            continue
+        path = block.get("workspace_path") or block.get("workspacePath")
+        if not isinstance(path, str) or not path.strip():
+            continue
+        source_raw = block.get("source")
+        source: dict[str, Any] = source_raw if isinstance(source_raw, dict) else {}
+        media = block.get("media_type") or block.get("mime_type") or source.get("media_type")
+        filename = block.get("filename") or block.get("name") or ""
+        blocks.append(
+            {
+                "type": "image" if kind in ("image", "image_url") else "file",
+                "workspace_path": path.strip(),
+                "filename": str(filename).strip(),
+                "media_type": str(media).strip() if isinstance(media, str) else "",
+            }
+        )
+    return blocks

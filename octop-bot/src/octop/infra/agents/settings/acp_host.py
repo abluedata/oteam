@@ -15,13 +15,13 @@ import shutil
 import signal
 import subprocess
 import sys
-from dataclasses import dataclass
+import tempfile
 from pathlib import Path
 from typing import Any, cast
 
-from octop.infra.agents.settings.acp import host_runner_argv
+from octop.infra.agents.settings.acp import host_cli_path, host_runner_argv
+from octop.infra.agents.settings.acp_catalog import ACP_RUNNERS, RunnerSpec
 from octop.infra.agents.settings.codex_launch import (
-    CODEX_ACP_ARGS,
     apply_codex_launch_env,
     is_codex_acp_command,
 )
@@ -33,210 +33,6 @@ _PROBE_TIMEOUT_SEC = 20
 _NPX_PROBE_TIMEOUT_SEC = 50
 _ASK_TIMEOUT_SEC = 90
 _ASK_PROMPT = "who are you?"
-
-_PLATFORMS = ("linux", "darwin", "win32")
-
-
-@dataclass(frozen=True)
-class _PlatformScript:
-    script: str
-    auto: bool
-
-
-@dataclass(frozen=True)
-class _RunnerSpec:
-    command: str
-    args: tuple[str, ...]
-    requires: tuple[str, ...]
-    docs_url: str
-    label_zh: str
-    label_en: str
-    scripts: dict[str, _PlatformScript]
-
-
-def _posix(script: str, *, auto: bool = True) -> _PlatformScript:
-    return _PlatformScript(script=script, auto=auto)
-
-
-def _win(script: str, *, auto: bool = True) -> _PlatformScript:
-    return _PlatformScript(script=script, auto=auto)
-
-
-_CATALOG: dict[str, _RunnerSpec] = {
-    "opencode": _RunnerSpec(
-        command="opencode",
-        args=("acp",),
-        requires=(),
-        docs_url="https://opencode.ai/docs",
-        label_zh="OpenCode",
-        label_en="OpenCode",
-        scripts={
-            "linux": _posix("curl -fsSL https://opencode.ai/v2/install | bash"),
-            "darwin": _posix("curl -fsSL https://opencode.ai/v2/install | bash"),
-            "win32": _win(
-                "# OpenCode 2 has no PowerShell installer.\n"
-                "# Install inside WSL:\n"
-                "#   curl -fsSL https://opencode.ai/v2/install | bash\n"
-                "# Or download the Windows zip from\n"
-                "# https://github.com/anomalyco/opencode/releases\n"
-                "# and put opencode.exe on PATH.",
-                auto=False,
-            ),
-        },
-    ),
-    "codebuddy": _RunnerSpec(
-        command="codebuddy",
-        args=("--acp",),
-        requires=(),
-        docs_url="https://www.codebuddy.cn/docs/cli/installation",
-        label_zh="CodeBuddy",
-        label_en="CodeBuddy",
-        scripts={
-            "linux": _posix("curl -fsSL https://www.codebuddy.cn/cli/install.sh | bash"),
-            "darwin": _posix("curl -fsSL https://www.codebuddy.cn/cli/install.sh | bash"),
-            "win32": _win("irm https://www.codebuddy.cn/cli/install.ps1 | iex"),
-        },
-    ),
-    "claude_code": _RunnerSpec(
-        command="npx",
-        args=("-y", "@zed-industries/claude-agent-acp"),
-        requires=("claude",),
-        docs_url="https://code.claude.com/docs/en/setup",
-        label_zh="Claude Code",
-        label_en="Claude Code",
-        scripts={
-            "linux": _posix(
-                "curl -fsSL https://claude.ai/install.sh | bash\n"
-                "# ACP starts with: npx -y @zed-industries/claude-agent-acp\n"
-                "# Install Node.js if npx is not on PATH."
-            ),
-            "darwin": _posix(
-                "curl -fsSL https://claude.ai/install.sh | bash\n"
-                "# ACP starts with: npx -y @zed-industries/claude-agent-acp\n"
-                "# Install Node.js if npx is not on PATH."
-            ),
-            "win32": _win(
-                "irm https://claude.ai/install.ps1 | iex\n"
-                "# ACP starts with: npx -y @zed-industries/claude-agent-acp\n"
-                "# Install Node.js if npx is not on PATH."
-            ),
-        },
-    ),
-    "codex": _RunnerSpec(
-        command="npx",
-        args=CODEX_ACP_ARGS,
-        requires=("codex",),
-        docs_url="https://developers.openai.com/codex/cli",
-        label_zh="Codex",
-        label_en="Codex",
-        scripts={
-            "linux": _posix(
-                "curl -fsSL https://chatgpt.com/codex/install.sh | sh\n"
-                "# ACP starts with: npx -y @agentclientprotocol/codex-acp\n"
-                "# Or pre-install: npm install -g @agentclientprotocol/codex-acp\n"
-                "# Install Node.js if npx is not on PATH."
-            ),
-            "darwin": _posix(
-                "curl -fsSL https://chatgpt.com/codex/install.sh | sh\n"
-                "# ACP starts with: npx -y @agentclientprotocol/codex-acp\n"
-                "# Or pre-install: npm install -g @agentclientprotocol/codex-acp\n"
-                "# Install Node.js if npx is not on PATH."
-            ),
-            "win32": _win(
-                "irm https://chatgpt.com/codex/install.ps1 | iex\n"
-                "# ACP starts with: npx -y @agentclientprotocol/codex-acp\n"
-                "# Or pre-install: npm install -g @agentclientprotocol/codex-acp\n"
-                "# Install Node.js if npx is not on PATH."
-            ),
-        },
-    ),
-    "antigravity": _RunnerSpec(
-        command="agy",
-        args=("acp",),
-        requires=(),
-        docs_url="https://antigravity.google/docs/cli/acp",
-        label_zh="Antigravity",
-        label_en="Antigravity",
-        scripts={
-            "linux": _posix("curl -fsSL https://antigravity.google/cli/install.sh | bash"),
-            "darwin": _posix("curl -fsSL https://antigravity.google/cli/install.sh | bash"),
-            "win32": _win("irm https://antigravity.google/cli/install.ps1 | iex"),
-        },
-    ),
-    "kimi_code": _RunnerSpec(
-        command="kimi",
-        args=("acp",),
-        requires=(),
-        docs_url="https://www.kimi.com/code/docs/en/kimi-code-cli/guides/getting-started.html",
-        label_zh="Kimi Code",
-        label_en="Kimi Code",
-        scripts={
-            "linux": _posix("curl -fsSL https://code.kimi.com/kimi-code/install.sh | bash"),
-            "darwin": _posix("curl -fsSL https://code.kimi.com/kimi-code/install.sh | bash"),
-            "win32": _win("irm https://code.kimi.com/kimi-code/install.ps1 | iex"),
-        },
-    ),
-    "cursor_cli": _RunnerSpec(
-        command="agent",
-        args=("acp",),
-        requires=(),
-        docs_url="https://cursor.com/docs/cli/installation",
-        label_zh="Cursor CLI",
-        label_en="Cursor CLI",
-        scripts={
-            "linux": _posix("curl https://cursor.com/install -fsS | bash"),
-            "darwin": _posix("curl https://cursor.com/install -fsS | bash"),
-            "win32": _win("irm 'https://cursor.com/install?win32=true' | iex"),
-        },
-    ),
-    "pi": _RunnerSpec(
-        command="npx",
-        args=("-y", "pi-acp"),
-        requires=("pi",),
-        docs_url="https://pi.dev/docs/latest/quickstart",
-        label_zh="Pi",
-        label_en="Pi",
-        scripts={
-            "linux": _posix(
-                "curl -fsSL https://pi.dev/install.sh | sh\n"
-                "# ACP starts with: npx -y pi-acp\n"
-                "# Install Node.js if npx is not on PATH."
-            ),
-            "darwin": _posix(
-                "curl -fsSL https://pi.dev/install.sh | sh\n"
-                "# ACP starts with: npx -y pi-acp\n"
-                "# Install Node.js if npx is not on PATH."
-            ),
-            "win32": _win(
-                "irm https://pi.dev/install.ps1 | iex\n"
-                "# ACP starts with: npx -y pi-acp\n"
-                "# Install Node.js if npx is not on PATH."
-            ),
-        },
-    ),
-    "qwen_code": _RunnerSpec(
-        command="qwen",
-        args=("--acp",),
-        requires=(),
-        docs_url="https://github.com/QwenLM/qwen-code",
-        label_zh="Qwen Code",
-        label_en="Qwen Code",
-        scripts={
-            "linux": _posix(
-                "npm install -g @qwen-code/qwen-code@latest\n"
-                "# Requires Node.js 20+. Install Node.js if npm is not on PATH."
-            ),
-            "darwin": _posix(
-                "npm install -g @qwen-code/qwen-code@latest\n"
-                "# Requires Node.js 20+. Install Node.js if npm is not on PATH."
-            ),
-            "win32": _win(
-                "npm install -g @qwen-code/qwen-code@latest\n"
-                "# Requires Node.js 20+. Install Node.js if npm is not on PATH."
-            ),
-        },
-    ),
-}
 
 
 def _platform_key() -> str:
@@ -253,33 +49,14 @@ def _host_env(extra: dict[str, str] | None) -> dict[str, str]:
     env = {key: value for key, value in os.environ.items() if isinstance(value, str)}
     if extra:
         env.update({str(key): str(value) for key, value in extra.items()})
-    home = Path.home()
-    candidates = (
-        home / ".local" / "bin",
-        home / ".npm-global" / "bin",
-        home / ".opencode" / "bin",
-        home / ".claude" / "bin",
-        home / ".codebuddy" / "bin",
-        home / ".kimi" / "bin",
-        home / ".pi" / "bin",
-        home / "bin",
-        home / ".cursor" / "bin",
-        home / "AppData" / "Local" / "codebuddy" / "bin",
-        home / "AppData" / "Local" / "cursor-agent",
-        home / "AppData" / "Local" / "agy" / "bin",
-        home / "AppData" / "Roaming" / "npm",
-    )
-    existing = [str(path) for path in candidates if path.is_dir()]
-    if existing:
-        env["PATH"] = os.pathsep.join(existing) + os.pathsep + env.get("PATH", "")
+    if not extra or "PATH" not in extra:
+        env["PATH"] = host_cli_path(env.get("PATH", ""))
     return env
 
 
 def _which(name: str, env: dict[str, str]) -> str | None:
     if not name:
         return None
-    if os.path.isabs(name) or "/" in name or "\\" in name:
-        return name if os.path.isfile(name) else None
     return shutil.which(name, path=env.get("PATH"))
 
 
@@ -290,7 +67,7 @@ def _shell_ok(plat: str) -> bool:
 
 
 def _resolve_launch(
-    spec: _RunnerSpec | None,
+    spec: RunnerSpec | None,
     *,
     command: str,
     args: list[str] | None,
@@ -302,10 +79,14 @@ def _resolve_launch(
     return spec.command, list(spec.args)
 
 
+def _uses_adapter(spec: RunnerSpec, command: str) -> bool:
+    return bool(spec.requires) and Path(command).name.lower() in {"npx", "npx.cmd", "npx.exe"}
+
+
 def _missing_binary(
     *,
     command: str,
-    spec: _RunnerSpec | None,
+    spec: RunnerSpec | None,
     env: dict[str, str],
 ) -> str | None:
     if not command:
@@ -315,7 +96,7 @@ def _missing_binary(
         if leaf in {"npx", "npx.cmd", "npm", "npm.cmd"}:
             return "node_missing"
         return "command_missing"
-    if spec is not None:
+    if spec is not None and _uses_adapter(spec, command):
         for required in spec.requires:
             if _which(required, env) is None:
                 return "agent_missing"
@@ -457,8 +238,10 @@ def _merge_text(client: _ProbeClient, text: str) -> None:
     client.text += text
 
 
-async def _handshake(command: str, args: list[str], env: dict[str, str]) -> tuple[bool, str]:
-    from acp import PROTOCOL_VERSION, spawn_agent_process
+async def _handshake(
+    command: str, args: list[str], env: dict[str, str], *, session_dir: str | None = None
+) -> tuple[bool, str]:
+    from acp import PROTOCOL_VERSION, RequestError, spawn_agent_process
     from acp.schema import ClientCapabilities, Implementation
 
     from octop.infra.agents.settings.antigravity_launch import (  # noqa: PLC0415
@@ -468,21 +251,23 @@ async def _handshake(command: str, args: list[str], env: dict[str, str]) -> tupl
         is_antigravity_command,
     )
 
-    timeout = (
-        _NPX_PROBE_TIMEOUT_SEC
-        if Path(command).name.lower().startswith("npx")
-        else _PROBE_TIMEOUT_SEC
-    )
-    command, args = host_runner_argv(command, args, env)
-    launch_cwd = str(Path.home())
+    npx = Path(command).name.lower().startswith("npx")
+    timeout = _NPX_PROBE_TIMEOUT_SEC if npx else _PROBE_TIMEOUT_SEC
+    if session_dir:
+        timeout = 180 if npx else 60
+    command, args = await asyncio.to_thread(host_runner_argv, command, args, env)
+    launch_cwd = session_dir or str(Path.home())
     launch_env = env
     if is_antigravity_command(command, args):
-        _, empty_cwd = antigravity_isolated_dirs()
+        _, empty_cwd = await asyncio.to_thread(antigravity_isolated_dirs)
         launch_cwd = str(empty_cwd)
-        args = apply_antigravity_launch_args(args, process_per_session=False)
+        args = await asyncio.to_thread(
+            apply_antigravity_launch_args, args, process_per_session=False
+        )
         launch_env = apply_antigravity_launch_env(env)
     elif is_codex_acp_command(command, args):
-        launch_env = apply_codex_launch_env(env)
+        launch_env = await asyncio.to_thread(apply_codex_launch_env, env)
+    result: tuple[bool, str] | None = None
     try:
         async with asyncio.timeout(timeout):
             async with spawn_agent_process(
@@ -495,22 +280,58 @@ async def _handshake(command: str, args: list[str], env: dict[str, str]) -> tupl
                 try:
                     initialized = await conn.initialize(
                         protocol_version=PROTOCOL_VERSION,
-                        capabilities=ClientCapabilities(),
+                        client_capabilities=ClientCapabilities(),
                         client_info=Implementation(name="octop-acp-probe", version="0.1.0"),
                     )
+                    version = initialized.protocol_version
+                    if version != PROTOCOL_VERSION:
+                        result = (False, f"protocol {version}")
+                    else:
+                        if session_dir:
+                            await conn.new_session(cwd=launch_cwd)
+                        result = (True, "")
+                except RequestError as exc:
+                    result = (False, f"[code {exc.code}] {exc}"[:400])
                 finally:
                     pid = getattr(process, "pid", None)
                     if isinstance(pid, int) and getattr(process, "returncode", None) is None:
-                        _kill_process(pid)
-                version = getattr(initialized, "protocol_version", None)
-                if version != PROTOCOL_VERSION:
-                    return False, f"protocol {version}"
-                return True, ""
+                        await asyncio.to_thread(_kill_process, pid)
     except TimeoutError:
-        return False, "timed out waiting for ACP initialize"
+        return result or (False, "timed out waiting for ACP")
     except Exception as exc:
-        text = f"{type(exc).__name__}: {exc}"
-        return False, text[:400]
+        # Process teardown can raise after the runner has already answered.
+        return result or (False, f"{type(exc).__name__}: {exc}"[:400])
+    return result
+
+
+def acp_host_detect(runners: dict[str, Any]) -> list[dict[str, Any]]:
+    """Only inspect executables. In particular, npx alone proves nothing about Codex."""
+    env = _host_env(None)
+    found = []
+    for name, spec in ACP_RUNNERS.items():
+        saved = runners.get(name, {})
+        command = saved.get("command", spec.command)
+        launch_env = {**env, **saved.get("env", {})}
+        path = _which(command, launch_env)
+        if path and _uses_adapter(spec, command):
+            path = _which(spec.cli, launch_env)
+        if path:
+            found.append({"runner": name, "path": path, "enabled": bool(saved.get("enabled"))})
+    return found
+
+
+async def acp_host_connect(spec: RunnerSpec, saved: dict[str, Any]) -> tuple[bool, str]:
+    """Check authentication in a temporary ACP session without sending a prompt."""
+    env = await asyncio.to_thread(_host_env, saved["env"])
+    command = saved["command"]
+    missing = await asyncio.to_thread(_missing_binary, command=command, spec=spec, env=env)
+    if missing:
+        return False, missing
+    cwd = await asyncio.to_thread(tempfile.TemporaryDirectory, prefix="oteam-connect-")
+    try:
+        return await _handshake(command, list(saved["args"]), env, session_dir=cwd.name)
+    finally:
+        await asyncio.to_thread(cwd.cleanup)
 
 
 async def _ask(command: str, args: list[str], env: dict[str, str]) -> tuple[bool, str]:
@@ -533,7 +354,7 @@ async def _ask(command: str, args: list[str], env: dict[str, str]) -> tuple[bool
                 try:
                     initialized = await conn.initialize(
                         protocol_version=PROTOCOL_VERSION,
-                        capabilities=ClientCapabilities(),
+                        client_capabilities=ClientCapabilities(),
                         client_info=Implementation(name="octop-acp-probe", version="0.1.0"),
                     )
                     version = getattr(initialized, "protocol_version", None)
@@ -576,7 +397,7 @@ async def _ask(command: str, args: list[str], env: dict[str, str]) -> tuple[bool
         return False, text[:400]
 
 
-def _label(spec: _RunnerSpec | None, runner: str, locale: str) -> str:
+def _label(spec: RunnerSpec | None, runner: str, locale: str) -> str:
     if spec is None:
         return runner or "ACP"
     if locale.startswith("en"):
@@ -584,20 +405,20 @@ def _label(spec: _RunnerSpec | None, runner: str, locale: str) -> str:
     return spec.label_zh
 
 
-def _scripts(spec: _RunnerSpec | None) -> dict[str, str]:
+def _scripts(spec: RunnerSpec | None) -> dict[str, str]:
     if spec is None:
         return {}
-    return {plat: spec.scripts[plat].script for plat in _PLATFORMS if plat in spec.scripts}
+    return {plat: entry.script for plat, entry in spec.scripts.items()}
 
 
-def _host_script(spec: _RunnerSpec | None, plat: str) -> str:
+def _host_script(spec: RunnerSpec | None, plat: str) -> str:
     if spec is None:
         return ""
     item = spec.scripts.get(plat)
     return "" if item is None else item.script
 
 
-def _can_auto(spec: _RunnerSpec | None, plat: str, *, acp_ok: bool) -> bool:
+def _can_auto(spec: RunnerSpec | None, plat: str, *, acp_ok: bool) -> bool:
     if spec is None or acp_ok:
         return False
     item = spec.scripts.get(plat)
@@ -659,7 +480,7 @@ async def acp_host_status(
 ) -> dict[str, Any]:
     """Probe one runner. When ``attempt_install`` is set, run the host installer first."""
     plat = _platform_key()
-    spec = _CATALOG.get(runner.strip())
+    spec = ACP_RUNNERS.get(runner.strip())
     launch, launch_args = _resolve_launch(spec, command=command, args=args)
     host_env = _host_env(env)
     label = _label(spec, runner.strip(), locale)
@@ -734,7 +555,7 @@ async def acp_host_ask(
     env: dict[str, str] | None = None,
 ) -> dict[str, Any]:
     """Send ``who are you?`` to the runner and return the assistant text."""
-    spec = _CATALOG.get(runner.strip())
+    spec = ACP_RUNNERS.get(runner.strip())
     launch, launch_args = _resolve_launch(spec, command=command, args=args)
     host_env = _host_env(env)
     missing = _missing_binary(command=launch, spec=spec, env=host_env)
@@ -770,4 +591,4 @@ async def acp_host_ask(
     }
 
 
-__all__ = ["acp_host_ask", "acp_host_status"]
+__all__ = ["acp_host_ask", "acp_host_connect", "acp_host_detect", "acp_host_status"]

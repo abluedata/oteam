@@ -83,6 +83,34 @@ async def test_native_turn_leaves_the_request_alone() -> None:
     assert request["configurable"] == {}
 
 
+@pytest.mark.parametrize(
+    ("runner", "policy", "explicit", "expected"),
+    [
+        ("codex", "ask", "", "read-only"),
+        ("codex", "ask", "workspace-write", "workspace-write"),
+        ("claude_code", "ask", "", "default"),
+        ("codex", "yolo", "", None),
+    ],
+)
+async def test_new_managed_expert_uses_its_approval_policy_per_turn(
+    monkeypatch, runner, policy, explicit, expected
+):
+    from octop.infra.agents.acp import turn
+
+    async def specs(*args):
+        return {}, None
+
+    monkeypatch.setattr(turn, "managed_mcp_specs", specs)
+    manager = SimpleNamespace(
+        get_row=lambda _: SimpleNamespace(kind="managed"),
+        effective_managed_runner=lambda _: runner,
+    )
+    request = {"session_mode": explicit, "configurable": {"acp_permission_mode": policy}}
+    await attach_managed_turn(manager, "expert", request)
+    assert request["configurable"].get("acp_session_mode") == expected
+    assert request["configurable"]["acp_permission_mode"] == policy
+
+
 @pytest.mark.asyncio
 async def test_ask_mode_does_not_attach_connectors() -> None:
     class Svc:

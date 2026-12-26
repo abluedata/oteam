@@ -12,19 +12,18 @@ import {
   type ACPRunnerConfig,
 } from "../../../api/types/acp";
 import { useAgent, type OctopAgent } from "../../../context/AgentContext";
+import { useCurrentUser } from "../../../hooks/useCurrentUser";
+import { navAllowed } from "../../../utils/permissions";
 import { ownedSoloExperts } from "../../../utils/sharedExpert";
 import { blocksAcpOutboundFromConfig } from "../../Experts/components/agentBackendForm";
 import { ACPCard } from "./components/ACPCard";
+import { LocalAgentsPanel } from "./components/LocalAgentsPanel";
 import {
   ACPDrawer,
   formValuesToRunner,
   runnerToFormValues,
 } from "./components/ACPDrawer";
-import {
-  BUILTIN_RUNNER_ORDER,
-  isBuiltinRunner,
-  runnerLabelKey,
-} from "./constants";
+import { isBuiltinRunner, orderedRunners, runnerLabelKey } from "./constants";
 import channelStyles from "../Channels/index.module.less";
 import styles from "./index.module.less";
 
@@ -115,8 +114,10 @@ export function ACPPanel({ agentId: agentIdProp }: ACPPanelProps = {}) {
   const {
     activeAgentId: contextAgentId,
     agents,
+    loading,
     refresh: refreshAgents,
   } = useAgent();
+  const canDiscover = navAllowed(useCurrentUser(), "acp") && !loading;
   const activeAgentId =
     agentIdProp !== undefined ? agentIdProp : contextAgentId;
   /** Only the Experts tools drawer should tunnel account-global ACP runners. */
@@ -274,27 +275,11 @@ export function ACPPanel({ agentId: agentIdProp }: ACPPanelProps = {}) {
     };
   }, [activeAgentId, markAgentEnabledInSet]);
 
-  const orderedKeys = useMemo(() => {
-    const keys = Object.keys(runners || {});
-    return [
-      ...BUILTIN_RUNNER_ORDER.filter((k) => keys.includes(k)),
-      ...keys.filter((k) => !isBuiltinRunner(k)).sort(),
-    ];
-  }, [runners]);
-
-  const cards = useMemo(() => {
-    const enabled: { key: string; cfg: ACPRunnerConfig }[] = [];
-    const disabled: { key: string; cfg: ACPRunnerConfig }[] = [];
-    for (const key of orderedKeys) {
-      const cfg = runners[key];
-      if (!cfg) continue;
-      (cfg.enabled ? enabled : disabled).push({ key, cfg });
-    }
-    return [...enabled, ...disabled];
-  }, [runners, orderedKeys]);
-
-  const hasEnabledRunner = useMemo(
-    () => Object.values(runners || {}).some((cfg) => Boolean(cfg?.enabled)),
+  const cards = useMemo(
+    () =>
+      orderedRunners(Object.keys(runners))
+        .map((key) => ({ key, cfg: runners[key] }))
+        .sort((a, b) => Number(b.cfg.enabled) - Number(a.cfg.enabled)),
     [runners],
   );
 
@@ -447,7 +432,7 @@ export function ACPPanel({ agentId: agentIdProp }: ACPPanelProps = {}) {
     try {
       await persistToolEnabled(targetId, checked);
       if (checked) {
-        if (!hasEnabledRunner) {
+        if (!cards.some(({ cfg }) => cfg.enabled)) {
           message.success(t("acp.toolSavedNoRunner", { expert: targetName }));
           return;
         }
@@ -782,6 +767,17 @@ export function ACPPanel({ agentId: agentIdProp }: ACPPanelProps = {}) {
       {agentIdProp === undefined ? (
         <PeerOnlyRemoteAlert hintKey="peerOnlyAcp" />
       ) : null}
+      {agentIdProp === undefined &&
+        canDiscover &&
+        !activeAgent?.bridge &&
+        !outboundBlocked &&
+        !nonOwnerTarget && (
+          <LocalAgentsPanel
+            runners={runners}
+            disabled={runnersLoading || toggleLoadingKey !== null}
+            onRunnersChange={setRunners}
+          />
+        )}
       <div className={styles.toolbar}>
         <div className={styles.toolbarText}>
           <div className={styles.description}>{t("acp.description")}</div>

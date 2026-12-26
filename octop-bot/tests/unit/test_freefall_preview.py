@@ -1,3 +1,5 @@
+from importlib import import_module
+
 from click.testing import CliRunner
 
 from octop.cli.main import cli
@@ -6,7 +8,9 @@ from octop.cli.main import cli
 def test_freefall_preview_passes_text_and_prints_result():
     from unittest.mock import patch
 
-    from octop.cli.commands import freefall as m
+    # The lazy-import test removes command modules from sys.modules. Resolve
+    # the current module just as the CLI does instead of using a stale package attribute.
+    m = import_module("octop.cli.commands.freefall")
 
     async def preview(text, port):
         assert text == "整理测试待办"
@@ -15,7 +19,7 @@ def test_freefall_preview_passes_text_and_prints_result():
 
     with patch.object(m, "preview", preview):
         result = CliRunner().invoke(cli, ["freefall-preview", "--port", "18765", "整理测试待办"])
-    assert result.exit_code == 0
+    assert result.exit_code == 0, result.output
     assert "dry run finished" in result.output
     assert "no actions executed" in result.output
 

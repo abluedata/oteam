@@ -2,14 +2,17 @@
 
 from __future__ import annotations
 
+import os
 import subprocess
+import time
 from pathlib import Path
+from unittest.mock import patch
 
 import pytest
 
 from octop.api.routers.workspaces import WorkspaceGitDiffResponseModel
 from octop.infra.errors import OctopError
-from octop.infra.workspaces import save_workspace_text
+from octop.infra.workspaces import content_search, save_workspace_text
 from octop.infra.workspaces.explorer import (
     _read_git_branch,
     create_workspace_subfolder,
@@ -18,6 +21,7 @@ from octop.infra.workspaces.explorer import (
     list_workspace_memories,
     read_workspace_file,
 )
+from octop.infra.workspaces.file_actions import apply_workspace_action
 
 
 def test_list_search_read_and_mkdir(tmp_path: Path) -> None:
@@ -51,6 +55,139 @@ def test_list_search_read_and_mkdir(tmp_path: Path) -> None:
 
     memories = list_workspace_memories(tmp_path)
     assert [m["path"] for m in memories] == ["AGENTS.md"]
+
+
+def test_search_combines_paths_and_first_text_hit_in_deep_sources(tmp_path: Path) -> None:
+    source = tmp_path / "module/src/main/java/com/example/service/impl/internal"
+    source.mkdir(parents=True)
+    (source / "Orders.java").write_bytes("标题\r\n  // 采购.Api 接口\r\n采购.API".encode())
+    (tmp_path / "采购.api.md").write_text("采购.API", encoding="utf-8")
+    (tmp_path / "采购.api.txt").write_text("other", encoding="utf-8")
+    (tmp_path / "unrelated.txt").write_text("采购xAPI", encoding="utf-8")
+
+    result = list_workspace_files(tmp_path, query="  采购.api  ")
+    assert [entry["name"] for entry in result["entries"]] == [
+        "采购.api.md",
+        "采购.api.txt",
+        "Orders.java",
+    ]
+    both, path_only, text_only = result["entries"]
+    assert both["content_match"]["line"] == 1
+    assert "content_match" not in path_only
+    assert text_only["content_match"] == {"line": 2, "preview": "// 采购.Api 接口"}
+    assert result["truncated"] is False
+
+
+@pytest.mark.parametrize("newline", ["\n", "\r\n", "\r"])
+def test_search_keeps_short_lines_intact(tmp_path: Path, newline: str) -> None:
+    line = 'const title = "采购订单审批";'
+    (tmp_path / "orders.ts").write_bytes(f"// orders{newline}  {line}{newline}".encode())
+    (entry,) = list_workspace_files(tmp_path, query="采购")["entries"]
+    assert entry["content_match"] == {"line": 2, "preview": line}
+
+
+def test_search_limits_snippets_and_excludes_binary_large_and_ignored_files(tmp_path: Path) -> None:
+    (tmp_path / "data").write_bytes(b"keyword\x00binary")
+    (tmp_path / "controls").write_bytes(b"keyword" + b"\x01" * 50)
+    (tmp_path / "invalid").write_bytes(b"keyword\xff")
+    (tmp_path / "large").write_bytes(b"keyword" + b"x" * (5 * 1024 * 1024))
+    for directory in (".git", "node_modules"):
+        (tmp_path / directory).mkdir()
+        (tmp_path / directory / "test").write_bytes(b"keyword")
+    (tmp_path / "other").write_bytes(b"x" * 500 + b"KEYword" + b"x" * 500)
+    (entry,) = list_workspace_files(tmp_path, query="keyword")["entries"]
+    snippet = entry["content_match"]["preview"]
+    assert "KEYword" in snippet and len(snippet) <= 160
+    assert list_workspace_files(tmp_path, query="large")["entries"][0]["name"] == "large"
+
+
+def test_different_queries_share_one_scan_and_never_mutate_cached_entries(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    (tmp_path / "note.md").write_text("first\n第二行", encoding="utf-8")
+    docs = tmp_path / "docs"
+    docs.mkdir()
+    (docs / "demo").write_bytes(b"second")
+    (first,) = list_workspace_files(tmp_path, query="first")["entries"]
+    assert first["content_match"]["line"] == 1
+    first["path"] = "corrupted"
+    with monkeypatch.context() as patch:
+
+        def fail_scan(*args: object, **kwargs: object) -> None:
+            pytest.fail("A different query rescanned the workspace")
+
+        patch.setattr(os, "scandir", fail_scan)
+        patch.setattr(Path, "iterdir", fail_scan)
+        patch.setattr(Path, "open", fail_scan)
+        (second,) = list_workspace_files(tmp_path, query="第二")["entries"]
+        assert second["path"] == "note.md"
+        assert second["content_match"]["line"] == 2
+        (path_hit,) = list_workspace_files(tmp_path, query="note")["entries"]
+        assert "content_match" not in path_hit
+    assert not list_workspace_files(tmp_path, path="docs", query="first")["entries"]
+
+
+def test_search_refreshes_after_writes_and_tree_changes(tmp_path: Path) -> None:
+    (tmp_path / "note").write_bytes(b"before")
+    assert list_workspace_files(tmp_path, query="before")["entries"]
+    assert save_workspace_text(tmp_path, path="note", expected_content="before", content="after")
+    assert not list_workspace_files(tmp_path, query="before")["entries"]
+    create_workspace_subfolder(tmp_path, name="notes")
+    assert list_workspace_files(tmp_path, query="notes")["entries"]
+    apply_workspace_action(tmp_path, action="move", path="note", destination="new")
+    (entry,) = list_workspace_files(tmp_path, query="after")["entries"]
+    assert entry["name"] == "new"
+
+
+def test_search_refreshes_external_edits(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    note = tmp_path / "note"
+    note.write_bytes(b"before")
+    content_search.warm_search(tmp_path)
+    assert list_workspace_files(tmp_path, query="before")["entries"]
+    note.write_bytes(b"after")
+    deadline = time.monotonic() + 1.5
+    while not list_workspace_files(tmp_path, query="after")["entries"]:
+        assert time.monotonic() < deadline
+        time.sleep(0.02)
+    note.unlink()
+    monkeypatch.setattr(content_search, "monotonic", lambda: time.monotonic() + 60)
+    assert not list_workspace_files(tmp_path, query="after")["entries"]
+
+
+def test_oversized_search_is_complete_and_does_not_rescan_the_prefix(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    for name in ("one", "two", "three"):
+        (tmp_path / name).write_bytes(b"needle")
+    monkeypatch.setattr(content_search, "_MAX_CACHE_BYTES", 1)
+    with patch.object(content_search, "_read_text", wraps=content_search._read_text) as read:
+        assert len(list_workspace_files(tmp_path, query="needle")["entries"]) == 3
+        assert read.call_count == 3
+
+
+def test_search_preserves_path_results_when_content_hits_fill_the_limit(tmp_path: Path) -> None:
+    for index in range(201):
+        (tmp_path / f"file-{index}.txt").write_bytes(b"needle")
+    (tmp_path / "needle.txt").write_bytes(b"")
+    result = list_workspace_files(tmp_path, query="needle")
+    assert result["truncated"] is True
+    assert len(result["entries"]) == 200
+    assert result["entries"][0]["path"] == "needle.txt"
+
+
+@pytest.mark.skipif(os.name != "posix", reason="Requires unprivileged symlinks")
+def test_search_does_not_read_through_links(tmp_path: Path) -> None:
+    root = tmp_path / "project"
+    root.mkdir()
+    (root / ".git").mkdir()
+    (root / ".git/config").write_bytes(b"needle")
+    (tmp_path / "private").write_bytes(b"needle")
+    (root / "outside").symlink_to(tmp_path / "private")
+    (root / "internal").symlink_to(root / ".git", target_is_directory=True)
+    (root / "loop").symlink_to(root, target_is_directory=True)
+    (root / "visible").write_bytes(b"needle")
+    (entry,) = list_workspace_files(root, query="needle")["entries"]
+    assert entry["name"] == "visible"
 
 
 def test_blocks_path_traversal_and_git_dir(tmp_path: Path) -> None:

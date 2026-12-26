@@ -31,6 +31,7 @@ import {
   PublishedTaskDetailDrawer,
   PublishedTaskMessagesBar,
 } from "../components/PublishedTaskMessagesBar";
+import type { DispatchProposalConfirmPayload } from "../components/DispatchProposalCard";
 
 export interface ChatTaskPublishOptions {
   preserveComposer?: boolean;
@@ -530,6 +531,34 @@ export function useChatPublishTask({
     </>
   ) : null;
 
+  const confirmDispatchProposal = useCallback(
+    async ({
+      instruction,
+      bindings,
+      collaboration,
+    }: DispatchProposalConfirmPayload) => {
+      if (!isCoordinationChat) return false;
+      const nextExecution: PersonalExecution =
+        bindings.length === 0
+          ? { mode: "auto", collaboration, allowed_runners: [] }
+          : bindings.length === 1 && (bindings[0].mode ?? "write") === "write"
+          ? {
+              mode: "auto",
+              collaboration,
+              allowed_runners: [],
+              workspace_id: bindings[0].workspace_id,
+            }
+          : {
+              mode: "auto",
+              collaboration,
+              allowed_runners: [],
+              workspace_bindings: bindings,
+            };
+      return await submit(instruction, false, nextExecution);
+    },
+    [isCoordinationChat, submit],
+  );
+
   return {
     canPublish,
     isCoordinationChat,
@@ -539,13 +568,21 @@ export function useChatPublishTask({
     headerButton,
     cards: isCoordinationChat ? null : cards,
     hasInlineTasks: isCoordinationChat && hasLinkedTasks,
-    inlineResults: hasLinkedTasks
-      ? {
-          linkedTasks: visibleItems,
-          renderLinkedTasks,
-          taskResultsRevision,
-        }
-      : {},
+    inlineResults:
+      hasLinkedTasks || isCoordinationChat
+        ? {
+            ...(hasLinkedTasks
+              ? {
+                  linkedTasks: visibleItems,
+                  renderLinkedTasks,
+                  taskResultsRevision,
+                }
+              : {}),
+            ...(isCoordinationChat
+              ? { onConfirmDispatchProposal: confirmDispatchProposal }
+              : {}),
+          }
+        : {},
     taskResultsRevision,
     overlays,
   };

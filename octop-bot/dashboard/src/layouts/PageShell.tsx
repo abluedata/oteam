@@ -146,6 +146,7 @@ function PageShell({
     >
       {/* Title row — fixed, never scrolls */}
       <div
+        data-octop-page-header=""
         style={{
           display: "flex",
           alignItems: "flex-start",

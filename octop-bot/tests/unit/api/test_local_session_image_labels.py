@@ -72,3 +72,42 @@ def test_summary_and_reloaded_history_hide_labels(tmp_path, large, prompt):
     assert len(messages) == 1
     assert "<image" not in messages[0].content
     assert "![image](data:image/png;base64," in messages[0].content
+
+
+@pytest.mark.parametrize("prompt", ["请分析图片", ""])
+def test_codex_image_before_handoff_keeps_only_prompt_and_inline_image(tmp_path, prompt):
+    from octop.infra.workspaces.local_sessions_types import HANDOFF_CLOSE, HANDOFF_OPEN
+
+    content = blocks(LABEL)
+    content.append(
+        {
+            "type": "input_text",
+            "text": f"{HANDOFF_OPEN}\nprivate context\n{HANDOFF_CLOSE}\n{prompt}",
+        }
+    )
+    path = tmp_path / "handoff.jsonl"
+    entry = {
+        "type": "response_item",
+        "payload": {"type": "message", "role": "user", "content": content},
+    }
+    path.write_text(json.dumps(entry) + "\n", encoding="utf8")
+    (message,) = read_codex_messages(path)
+    assert (
+        message.content
+        == (prompt + "\n\n" if prompt else "") + f"![image]({content[1]['image_url']})"
+    )
+    stat = path.stat()
+    summary = _summary(path, "codex", stat.st_mtime_ns, stat.st_size)
+    assert summary.title == summary.preview == (prompt or "🖼️")
+
+
+def test_codex_image_before_delegation_context():
+    message = _message(
+        "user",
+        blocks(f"{LABEL}\n[cospan delegation context]\nmetadata\n[Task]\n{LABEL}\nReview"),
+        {},
+        1,
+        "",
+    )
+    assert message is not None
+    assert message.content.startswith("Review\n\n![image](")

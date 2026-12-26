@@ -53,6 +53,7 @@ from octop.infra.workspaces.assignment_copy import (
     AssignmentTarget,
     current_target,
 )
+from octop.infra.workspaces.assignment_mount_tools import run_mounted_tool
 
 logger = logging.getLogger(__name__)
 
@@ -371,6 +372,21 @@ class TeamFileTargetMiddleware(AgentMiddleware[Any, Any]):
             return None
 
 
+async def run_assignment_tool(target: AssignmentTarget, name: str, args: dict[str, Any]) -> str:
+    """Use the same authorization, original-file tracking and write checks on both transports."""
+    if name not in FILE_TOOLS:
+        raise ControlError("workspace_forbidden")
+    if target.mounts is not None:
+        return await run_mounted_tool(target, name, args)
+    return await _WorkspaceTool(
+        name=name,
+        op=name,
+        workspace=target.workspace,
+        backend=target.workspace.backend,
+        assignment=target,
+    )._go(args)
+
+
 class _WorkspaceTool(BaseTool):
     """One file or send call against the turn's ``BackendWorkspace``."""
 
@@ -396,6 +412,8 @@ class _WorkspaceTool(BaseTool):
         path = str(payload.get("file_path") or payload.get("path") or "").strip()
         writing = self.op in _MUTATING_FILE_TOOLS
         if self.assignment:
+            if self.assignment.mounts is not None:
+                return await run_mounted_tool(self.assignment, self.op or self.name, payload)
             if writing:
                 self.assignment.write_failures[path] = "workspace_write_failed"
             try:

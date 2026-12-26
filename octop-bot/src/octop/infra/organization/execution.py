@@ -17,7 +17,7 @@ from octop.infra.db.pool import DatabasePool
 from octop.infra.db.repos.providers import ProviderRepo
 from octop.infra.run_control import ControlError, Event, Snapshot
 from octop.infra.run_control.contracts import ExecutionBinding
-from octop.infra.workspaces.assignment_copy import AssignmentCopy
+from octop.infra.workspaces.assignment_copy import AssignmentWorkspace
 
 from .adaptive import REVIEWS, Assignment, preferred_runner, resolve_nodes
 from .expert_sessions import ExpertSessions
@@ -26,6 +26,7 @@ from .personal_acp import run_external
 from .personal_experts import chief_runner, planner_roster
 from .personal_routing import (
     TaskOptions,
+    WorkspaceEngine,
     assignments,
     final_limit,
     final_text,
@@ -46,8 +47,11 @@ class Cancellation(threading.Event):
         self.record = record
         self.external_revision: int | None = None
         self.expert_thread_id = ""
-        self.workspace: AssignmentCopy | None = None
+        self.workspace: AssignmentWorkspace | None = None
         self.workspace_revoked = False
+        self.workspace_engine: WorkspaceEngine | None = None
+        self.workspace_mcp_url = ""
+        self.workspace_mcp_active = False
         self._hooks: set[Callable[[], None]] = set()
         self._mutex = threading.Lock()
 
@@ -338,8 +342,13 @@ class DraftExecutor:
             material["experts"] = data["experts"]
         if node.node_id == "synthesis" and goal.plan.experts:
             material["contributors"] = data["contributors"]
-        if goal.plan.workspace_grant:
-            material["workspace"] = goal.plan.workspace_grant.name
+        grants = goal.plan.active_workspace_grants
+        if len(grants) == 1:
+            material["workspace"] = grants[0].name
+        elif grants:
+            material["workspaces"] = [
+                {"alias": g.alias, "name": g.name, "mode": g.mode} for g in grants
+            ]
         text = json.dumps(material, ensure_ascii=False)
         team = goal.plan.strategy == "partition"
         limit = final_limit(data["goal"], data["changes"])
@@ -357,11 +366,21 @@ class DraftExecutor:
             options if "adaptive_decomposition" in goal.plan.reasons else None,
             expert_count=len(goal.plan.experts),
         )
-        if goal.plan.workspace_grant:
+        if len(grants) == 1:
             system += (
                 "仅专家能用文件工具操作 workspace 的独立副本。规划时指定具体文件分工，"
                 "避免多个专家同时改同一文件，必须依赖前一份修改时使用 after。"
                 "汇总时区分实际操作和建议。不要宣称已合并，最终合并清单由系统提供。"
+            )
+            if grants[0].mode == "read":
+                system += "该工作区为只读参考，禁止写入或删除。"
+        elif grants:
+            system += (
+                "仅专家能用文件工具操作 workspaces 中各工作区的独立副本，"
+                "相对路径以 <alias>/<path> 访问（read 挂载只读禁止写入，write 挂载可写）。"
+                "规划时指定具体工作区与文件分工，避免多个专家同时改同一文件，"
+                "必须依赖前一份修改时使用 after。"
+                "汇总时区分实际操作和建议，按工作区分别说明。不要宣称已合并，最终合并清单由系统提供。"
             )
         if team and node.node_id not in {"synthesis", "revision"}:
             if limit and node.node_id.startswith("draft-"):
@@ -378,6 +397,9 @@ class DraftExecutor:
         )
         if cancel.is_set():
             raise ControlError("stale")
+        if engine := goal.plan.workspace_engine:
+            await asyncio.to_thread(engine.check, self.db)
+            cancel.workspace_engine = engine
         ref = next((r for r in goal.plan.experts if r.agent_id == node.agent), None)
         if ref:
             if self.sessions is None:
@@ -392,9 +414,16 @@ class DraftExecutor:
                 self.db, runner, system + "\n" + text, simple, assignment, cancel
             )
             return final_text(answer, limit)
-        provider, model = await asyncio.to_thread(
-            direct_model, self.db, simple, len((system + text).encode())
-        )
+        if engine:
+            provider, _, model = engine.model.partition("/")
+            if not self.sessions or not await asyncio.to_thread(
+                self.sessions.registry.model_ref_allowed_for_user, goal.owner_id, engine.model
+            ):
+                raise ControlError("model_unavailable")
+        else:
+            provider, model = await asyncio.to_thread(
+                direct_model, self.db, simple, len((system + text).encode())
+            )
         if cancel.record:
             await asyncio.to_thread(
                 cancel.record, ExecutionBinding(runner=runner, model=model, assignment=assignment)

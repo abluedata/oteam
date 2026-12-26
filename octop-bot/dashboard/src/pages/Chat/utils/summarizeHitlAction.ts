@@ -290,10 +290,17 @@ export function summarizeHitlAction(
       ],
     };
   }
+  const summary = buildSummary(name, safeArgs, t, toolLabel, description);
+  const shown = new Set([name.trim(), toolLabel.trim(), summary.trim()]);
   const rows: HitlArgRow[] = [];
   for (const [key, value] of Object.entries(safeArgs)) {
-    if (key === "summary" && value === name) continue;
     if (shouldHide(key, value)) continue;
+    if (
+      (key === "summary" || key === "command" || key === "cmd") &&
+      typeof value === "string" &&
+      shown.has(value.trim())
+    )
+      continue;
     const formatted = formatArgValue(name, key, value, t);
     if (!formatted) continue;
     rows.push({
@@ -302,9 +309,5 @@ export function summarizeHitlAction(
       ...(MONO_KEYS.has(key) ? { mono: true } : {}),
     });
   }
-  return {
-    toolLabel,
-    summary: buildSummary(name, safeArgs, t, toolLabel, description),
-    rows,
-  };
+  return { toolLabel, summary, rows };
 }

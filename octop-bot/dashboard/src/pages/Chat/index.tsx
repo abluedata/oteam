@@ -50,7 +50,7 @@ import { navAllowed, userCan } from "../../utils/permissions";
 import { useChat } from "./hooks/useChat";
 import { useSessions, fetchAndSyncSessionArtifacts } from "./hooks/useSessions";
 import * as chatStore from "./hooks/chatStore";
-import { formatRunUsage, assistantTurnsFromEnd } from "./utils/chatMessages";
+import { assistantTurnsFromEnd } from "./utils/chatMessages";
 import { useChatSidebarState } from "./hooks/useChatSidebarState";
 import { useChatHistoryRail } from "./hooks/useChatHistoryRail";
 import { useChatDockPanel } from "./hooks/useChatDockPanel";
@@ -428,6 +428,7 @@ function ChatPageInner({ isVisible = true, routeParams }: ChatPageProps) {
     compaction,
     pendingPlanPath,
     liveSpeakers,
+    lastTurn,
     activeTurnId,
     sendMessage,
     editAndResend,
@@ -709,13 +710,6 @@ function ChatPageInner({ isVisible = true, routeParams }: ChatPageProps) {
   const decisionSaved =
     (sessionUsage?.decision_saved ?? 0) +
     (isStreaming ? runUsage?.decision_saved ?? 0 : 0);
-  const sessionUsageLabel = formatRunUsage(sessionUsage, {
-    input: t("chatUsage.input"),
-    output: t("chatUsage.output"),
-    total: t("chatUsage.total"),
-    cacheHit: t("chatUsage.cacheHit"),
-    decisionSaved: t("chatUsage.decisionSaved"),
-  });
 
   const { resetNavForAgentSwitch, markInitialNavDone } = useChatNavigation({
     routeAgentId,
@@ -2324,7 +2318,18 @@ function ChatPageInner({ isVisible = true, routeParams }: ChatPageProps) {
                     </div>
                   )}
 
-                <ChatComposerChrome sessionUsageLabel={sessionUsageLabel} />
+                <ChatComposerChrome
+                  sessionUsage={sessionUsage}
+                  outcome={isTeamChat ? null : lastTurn}
+                  agent={activeAgent}
+                  threadId={activeThreadId}
+                  canResume={
+                    composerSession?.owned !== false &&
+                    !hasPendingHitlPause &&
+                    !isStreaming
+                  }
+                  refresh={refreshHistory}
+                />
                 {pendingAsk ? (
                   <div className={styles.askQuestionDock}>
                     <div className={styles.askQuestionDockInner}>

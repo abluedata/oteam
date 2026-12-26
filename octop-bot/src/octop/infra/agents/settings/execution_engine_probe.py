@@ -9,12 +9,12 @@ import subprocess
 import tempfile
 import time
 from collections.abc import Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import Any, Literal, cast
 
-from octop.infra.agents.settings.acp import host_runner_argv
+from octop.infra.agents.settings.acp import host_runner_argv, pi_bridge_argv
+from octop.infra.agents.settings.acp_catalog import ACP_RUNNERS, RunnerSpec
 from octop.infra.agents.settings.acp_host import (
-    _CATALOG,
     _handshake,
     _host_env,
     _host_script,
@@ -58,13 +58,28 @@ _ACCOUNT_PROBE_PROMPT = "Reply with OK only. Do not use any tools."
 _PROBE_CACHE: dict[str, dict[str, Any]] = {}
 
 
+def execution_runner_spec(runner: str) -> RunnerSpec | None:
+    spec = ACP_RUNNERS.get(runner)
+    if runner != "pi" or spec is None:
+        return spec
+    # The controlled engine uses the installed CLI. Do not require or download
+    # the third-party pi-acp package from a user's independent ACP settings.
+    return replace(
+        spec,
+        command=spec.cli,
+        args=(),
+        requires=(),
+        scripts={k: replace(v, script=v.script.splitlines()[0]) for k, v in spec.scripts.items()},
+    )
+
+
 def read_cli_version(
     runner: str,
     env: dict[str, str],
     *,
     which_fn: Callable[[str, dict[str, str]], str | None] = _which,
 ) -> str:
-    binary = "agy" if runner == "antigravity" else "codex"
+    binary = ACP_RUNNERS[runner].cli
     resolved = which_fn(binary, env)
     if not resolved:
         return ""
@@ -123,7 +138,7 @@ async def probe_account_session(
                     try:
                         initialized = await conn.initialize(
                             protocol_version=PROTOCOL_VERSION,
-                            capabilities=ClientCapabilities(),
+                            client_capabilities=ClientCapabilities(),
                             client_info=Implementation(name="octop-ext-probe", version="0.1.0"),
                         )
                         version = getattr(initialized, "protocol_version", None)
@@ -230,7 +245,7 @@ async def probe_external_agent(
     clean = runner.strip()
     if not is_supported_external_agent(clean):
         raise OctopError(ErrorCode.SLASH_BAD_ARGS, f"unsupported external agent: {runner!r}")
-    spec = _CATALOG.get(clean)
+    spec = execution_runner_spec(clean)
     plat = hooks.platform_key()
     label = external_agent_label(clean)
     launch, launch_args = hooks.resolve_launch(spec, command="", args=None)
@@ -266,9 +281,13 @@ async def probe_external_agent(
         return res
 
     version = await asyncio.to_thread(hooks.read_cli_version, clean, host_env)
+    adapter = launch
+    if clean == "pi":
+        adapter, launch_args = pi_bridge_argv()
+        launch_args.extend(["--profile", "private"])
     if not check_account:
         # Fast non-billable check: verify binary + ACP initialize only.
-        acp_ok, acp_detail = await hooks.handshake(launch, launch_args, host_env)
+        acp_ok, acp_detail = await hooks.handshake(adapter, launch_args, host_env)
         if not acp_ok:
             err_status, reason = classify_account_error(acp_detail)
             res = ExternalAgentProbeResult(
@@ -342,7 +361,7 @@ async def probe_external_agent(
         return res
 
     # Full 4-level probe: verifies binary + ACP initialize + live account/login readiness.
-    probe_raw: Any = await hooks.probe_account_session(launch, launch_args, host_env)
+    probe_raw: Any = await hooks.probe_account_session(adapter, launch_args, host_env)
     if len(probe_raw) == 4:
         ok, advertised_models, err_text, probed_catalog = probe_raw
     else:
@@ -439,7 +458,7 @@ def quick_external_agent_snapshot(
     clean = runner.strip()
     cached = get_cached_probe(clean)
     persisted_catalog = load_external_agent_catalog(settings_repo, clean)
-    spec = _CATALOG.get(clean)
+    spec = execution_runner_spec(clean)
     plat = hooks.platform_key()
     label = external_agent_label(clean)
     launch, _ = hooks.resolve_launch(spec, command="", args=None)

@@ -1,6 +1,7 @@
 import {
   normalizeThreadArtifacts,
   type ThreadArtifact,
+  type TurnOutcome,
 } from "../../../api/modules/octopThreads";
 import type { HitlSessionPolicy } from "../../../api/types/hitl";
 import { parseHitlSessionPolicy } from "../utils/hitlSessionPolicy";
@@ -23,6 +24,7 @@ export interface Session {
   pendingPlanPath?: string | null;
   hitlPolicy?: HitlSessionPolicy | null;
   artifacts?: ThreadArtifact[];
+  lastTurn?: TurnOutcome | null;
   turnActive?: boolean;
   awaitingUser?: boolean;
   unreadCount?: number;
@@ -50,6 +52,7 @@ export function toSession(row: {
   artifacts?: Array<string | ThreadArtifact> | null;
   artifact_refs?: ThreadArtifact[] | null;
   agent_id?: string | null;
+  last_turn?: TurnOutcome | null;
   turn_active?: boolean;
   awaiting_user?: boolean;
   unread_count?: number;
@@ -88,6 +91,7 @@ export function toSession(row: {
       row.agent_id,
       row.artifact_refs,
     ),
+    lastTurn: row.last_turn,
     turnActive: Boolean(row.turn_active),
     awaitingUser: Boolean(row.awaiting_user),
     unreadCount: row.unread_count ?? 0,

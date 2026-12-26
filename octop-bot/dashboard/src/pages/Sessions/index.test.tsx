@@ -690,6 +690,43 @@ describe("SessionsPage (Multi-Agent Session Hub)", () => {
     fireEvent.change(input, { target: { value: "" } });
   });
 
+  it("searches workspace names and content from the session drawer", async () => {
+    renderPage("/sessions");
+    await screen.findByText("接口已核对完成，返回结构正常。");
+    fireEvent.click(await screen.findByTestId("composer-changes-pill"));
+    const drawer = within(
+      await screen.findByTestId("session-workspace-drawer"),
+    );
+    fireEvent.click(drawer.getByRole("tab", { name: "文件" }));
+    await drawer.findByTestId("companion-tree-README.md");
+    vi.mocked(workspacesApi.listFiles).mockResolvedValueOnce({
+      path: ".",
+      query: "api",
+      truncated: false,
+      entries: [
+        {
+          name: "app.ts",
+          path: "src/app.ts",
+          is_dir: false,
+          modified_ms: 0,
+          size: 20,
+          content_match: { line: 2, preview: "const API = {}" },
+        },
+      ],
+    });
+    const input = drawer.getByPlaceholderText("搜索文件名或内容");
+    fireEvent.change(input, { target: { value: "api" } });
+    expect(workspacesApi.listFiles).toHaveBeenCalledWith(
+      "ws-ai-team",
+      ".",
+      "api",
+      expect.any(AbortSignal),
+    );
+    expect(await drawer.findByText("API", { selector: "mark" })).toBeVisible();
+    fireEvent.change(input, { target: { value: "" } });
+    expect(drawer.getByTestId("companion-tree-README.md")).toBeVisible();
+  });
+
   it("opens companion workspace drawer beside the session for files and Git diff without leaving /sessions", async () => {
     renderPage("/sessions");
     await screen.findByText("接口已核对完成，返回结构正常。");

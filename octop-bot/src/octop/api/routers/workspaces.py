@@ -6,7 +6,7 @@ import asyncio
 import mimetypes
 from typing import Any
 
-from fastapi import APIRouter, Depends, HTTPException, Query
+from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Query
 from fastapi.responses import Response
 from pydantic import BaseModel, Field
 
@@ -28,6 +28,7 @@ from octop.infra.workspaces import (
     resolve_workspace_write_root,
     save_workspace_text,
 )
+from octop.infra.workspaces.content_search import warm_search
 from octop.infra.workspaces.file_actions import WorkspaceAction, apply_workspace_action
 from octop.infra.workspaces.local_sessions_init import show_workspace
 
@@ -103,12 +104,18 @@ class WorkspaceDeleteResponseModel(BaseModel):
     workspace_id: str
 
 
+class WorkspaceContentMatchModel(BaseModel):
+    line: int
+    preview: str
+
+
 class WorkspaceFileEntryModel(BaseModel):
     name: str
     path: str
     is_dir: bool
     size: int
     modified_ms: int
+    content_match: WorkspaceContentMatchModel | None = None
 
 
 class WorkspaceFilesListResponseModel(BaseModel):
@@ -243,11 +250,13 @@ async def delete_workspace(
 
 @router.get(
     "/{workspace_id}/files",
-    summary="List or filter files inside a workspace",
+    summary="List workspace files or search paths and UTF-8 text",
+    response_model_exclude_none=True,
     response_model=WorkspaceFilesListResponseModel,
 )
 async def get_workspace_files(
     workspace_id: str,
+    background_tasks: BackgroundTasks,
     path: str = Query(default="."),
     q: str = Query(default=""),
     user: User = Depends(_WORKSPACE_PERM),
@@ -262,13 +271,17 @@ async def get_workspace_files(
         octop_home=_octop_home(server),
         allowed_root=allowed_workspace_root(server, user),
     )
-    return await asyncio.to_thread(list_workspace_files, root, path=path, query=q)
+    listing = await asyncio.to_thread(list_workspace_files, root, path=path, query=q)
+    if not listing["query"] and listing["path"] == "." and workspace_id != "default":
+        background_tasks.add_task(warm_search, root)
+    return listing
 
 
 @router.post(
     "/{workspace_id}/folders",
     summary="Create a new subfolder inside a workspace",
     response_model=WorkspaceFileEntryModel,
+    response_model_exclude_none=True,
 )
 async def post_workspace_folder(
     workspace_id: str,

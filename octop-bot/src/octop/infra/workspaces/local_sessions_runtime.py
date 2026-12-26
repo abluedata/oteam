@@ -6,8 +6,9 @@ import asyncio
 import contextlib
 import json
 import time
-from collections.abc import AsyncIterator, Collection
+from collections.abc import AsyncIterator, Callable, Collection
 from dataclasses import dataclass, field
+from pathlib import Path
 from typing import Any, Literal
 
 from octop.infra.agents.manager import AgentCreateSpec, AgentManager
@@ -18,8 +19,19 @@ from octop.infra.gateway.threads import ThreadRegistry
 from octop.infra.users.identity import User
 from octop.infra.utils.ulid import new_ulid
 from octop.infra.workspaces.local_sessions_acp import prompt_antigravity
+from octop.infra.workspaces.local_sessions_chain import (
+    SessionChain,
+    as_external_provider,
+    collect_chain_member_messages,
+    format_handoff_prompt,
+    is_external_provider,
+    load_chain_for_key,
+    prepare_chain_switch,
+    save_chain,
+)
 from octop.infra.workspaces.local_sessions_cli import prompt_cli
 from octop.infra.workspaces.local_sessions_discovery import (
+    SessionIndex,
     discover_sessions,
     require_provider_access,
 )
@@ -157,14 +169,19 @@ class LocalSessionRuntime:
         resume: bool,
         workspace_authorized: bool = False,
         images: list[LocalSessionImage] | None = None,
+        transport_prompt: str | None = None,
+        resume_native_id: str | None = None,
+        session_file: Path | None = None,
+        keep_session_key: bool = False,
+        on_identified: Callable[[str], None] | None = None,
     ) -> LocalSessionTurnAccepted:
         if self.is_active(session.session_key):
             raise OctopError.localized(ErrorCode.THREAD_TURN_ACTIVE)
-        if (not prompt.strip() and not images) or (
-            resume and session.native_id.startswith("pending-")
-        ):
+        target_native = resume_native_id if resume_native_id is not None else session.native_id
+        if (not prompt.strip() and not images) or (resume and target_native.startswith("pending-")):
             raise OctopError.localized(ErrorCode.SLASH_BAD_ARGS)
         original = session.session_key
+        effective_prompt = transport_prompt if transport_prompt is not None else prompt
         turn = Turn(
             session.model_copy(
                 update={
@@ -176,29 +193,39 @@ class LocalSessionRuntime:
         )
         turn.prompt = prompt
         self.turns[original] = turn
+        identified = False
+        persist_task: asyncio.Task[None] | None = None
 
         def identify(native_id: str) -> None:
-            if not native_id or (resume and native_id != session.native_id):
+            nonlocal identified, persist_task
+            if not native_id or (resume and native_id != target_native):
                 raise ValueError("Invalid session ID returned by CLI")
+            identified = True
             key = f"{session.provider}:{native_id}"
-            if key != turn.session.session_key:
+            if keep_session_key:
+                turn.session.native_id = native_id
+                if key != original:
+                    self.aliases[key] = original
+            elif key != turn.session.session_key:
                 if self.is_active(key):
                     raise OctopError.localized(ErrorCode.THREAD_TURN_ACTIVE)
                 self.turns.pop(turn.session.session_key)
                 self.aliases[original] = key
                 self.turns[key] = turn
                 turn.session.native_id, turn.session.session_key = native_id, key
+            if on_identified is not None and persist_task is None:
+                persist_task = asyncio.create_task(asyncio.to_thread(on_identified, native_id))
             turn.ready.set()
 
         async def execute() -> None:
             terminal: Event = {"type": "done"}
             try:
-                native_id = session.native_id if resume else None
+                native_id = target_native if resume else None
                 if session.provider == "antigravity":
                     await prompt_antigravity(
                         session.cwd,
                         native_id,
-                        prompt,
+                        effective_prompt,
                         model,
                         effort,
                         identify,
@@ -207,19 +234,26 @@ class LocalSessionRuntime:
                         **({"images": images} if images else {}),
                     )
                 else:
+                    cli_options: dict[str, Any] = {}
+                    if images:
+                        cli_options["images"] = images
+                    if session_file is not None:
+                        cli_options["session_file"] = session_file
                     await prompt_cli(
                         session.provider,
                         session.cwd,
                         native_id,
-                        prompt,
+                        effective_prompt,
                         model,
                         effort,
                         identify,
                         turn.emit,
                         workspace_authorized=workspace_authorized,
-                        **({"images": images} if images else {}),
+                        **cli_options,
                     )
-                if not resume and turn.session.session_key == original:
+                if resume and not identified and on_identified is not None:
+                    identify(target_native)
+                if not resume and not identified:
                     raise OctopError.localized(ErrorCode.EXTERNAL_AGENT_UNAVAILABLE)
             except asyncio.CancelledError:
                 terminal["cancelled"] = True
@@ -227,6 +261,16 @@ class LocalSessionRuntime:
                 turn.error = exc
                 terminal = {"type": "error", "message": str(exc)[:1000]}
             finally:
+                if persist_task is not None:
+                    try:
+                        try:
+                            await asyncio.shield(persist_task)
+                        except asyncio.CancelledError:
+                            terminal["cancelled"] = True
+                            await persist_task
+                    except Exception as exc:
+                        turn.error = exc
+                        terminal = {"type": "error", "message": str(exc)[:1000]}
                 terminal["session_key"] = turn.session.session_key
                 turn.terminal = terminal
                 turn.session.updated_at = int(time.time())
@@ -241,13 +285,17 @@ class LocalSessionRuntime:
         with contextlib.suppress(TimeoutError):
             await asyncio.wait_for(turn.ready.wait(), _IDENTITY_WAIT_SECONDS)
         if turn.error:
-            if not resume and self.turns.get(turn.session.session_key) is turn:
+            if (
+                not resume
+                and not keep_session_key
+                and self.turns.get(turn.session.session_key) is turn
+            ):
                 del self.turns[turn.session.session_key]
                 self.aliases.pop(original, None)
             if isinstance(turn.error, OctopError):
                 raise turn.error
             raise OctopError.localized(ErrorCode.EXTERNAL_AGENT_UNAVAILABLE) from turn.error
-        if not resume and turn.session.session_key == original:
+        if not resume and not keep_session_key and turn.session.session_key == original:
             turn.session.pending_session_key = original
         return LocalSessionTurnAccepted(
             session_key=turn.session.session_key, turn_id=turn.turn_id, session=turn.snapshot()
@@ -396,18 +444,98 @@ async def send_local_session_message(
     body: SendLocalSessionRequest,
     *,
     workspace_authorized: bool = False,
+    services: SharedServices | None = None,
+    index: SessionIndex | None = None,
 ) -> LocalSessionTurnAccepted:
+    target_provider = body.provider or session.provider
     require_provider_access(session.provider, user)
-    if session.provider == "oteam":
+    require_provider_access(target_provider, user)
+    if session.provider == "oteam" or target_provider == "oteam":
         raise OctopError.localized(
             ErrorCode.WORKSPACE_OP_UNSUPPORTED, details={"transport": "chat_websocket"}
         )
+    if session.is_turn_active or runtime.is_active(session.session_key):
+        raise OctopError.localized(ErrorCode.THREAD_TURN_ACTIVE)
+
+    existing_chain = index.chains.get(session.session_key) if index is not None else None
+    if existing_chain is None and services is not None:
+        existing_chain = await asyncio.to_thread(load_chain_for_key, services, session.session_key)
+
+    if existing_chain is None and target_provider == session.provider:
+        return await runtime.start(
+            session,
+            body.prompt,
+            body.model,
+            body.effort,
+            resume=True,
+            session_file=index.files.get(session.session_key)
+            if index and session.provider == "pi"
+            else None,
+            workspace_authorized=workspace_authorized,
+            images=body.images,
+        )
+
+    assert services is not None and index is not None
+    root_key = existing_chain.root_key if existing_chain is not None else session.session_key
+    root_provider_str, _, root_native_id = root_key.partition(":")
+    if not is_external_provider(root_provider_str):
+        raise OctopError.localized(ErrorCode.WORKSPACE_OP_UNSUPPORTED)
+    root_ext = as_external_provider(root_provider_str)
+    target_ext = as_external_provider(target_provider)
+    probe_chain = existing_chain or SessionChain(
+        root_key=root_key,
+        active_provider=root_ext,
+        members={root_ext: root_native_id},
+    )
+    member_messages = await collect_chain_member_messages(
+        index.files, index.raw_sessions, probe_chain, session.cwd, session.updated_at
+    )
+    next_chain, resume_native_id, unseen_turns = prepare_chain_switch(
+        existing_chain,
+        root_key=root_key,
+        root_provider=root_ext,
+        root_native_id=root_native_id,
+        target_provider=target_ext,
+        member_messages=member_messages,
+        available_files=set(index.files),
+        model=body.model,
+        effort=body.effort,
+    )
+    transport_prompt = format_handoff_prompt(
+        unseen_turns, body.prompt, is_resume=bool(resume_native_id)
+    )
+    same_provider = target_ext == session.provider
+    target_session = session.model_copy(
+        update={
+            "session_key": root_key,
+            "provider": target_ext,
+            "provider_label": PROVIDER_LABELS[target_ext],
+            "native_id": resume_native_id or "",
+            "model": body.model
+            or (session.model if same_provider else next_chain.models.get(target_ext, "")),
+            "effort": body.effort
+            or (session.effort if same_provider else next_chain.efforts.get(target_ext, "")),
+        }
+    )
+
+    def persist_chain(native_id: str) -> None:
+        committed = next_chain.model_copy(deep=True)
+        committed.members[target_ext] = native_id
+        save_chain(services, committed)
+
     return await runtime.start(
-        session,
+        target_session,
         body.prompt,
         body.model,
         body.effort,
-        resume=True,
+        resume=bool(resume_native_id),
+        resume_native_id=resume_native_id,
+        session_file=index.files.get(f"pi:{resume_native_id}")
+        if target_ext == "pi" and resume_native_id
+        else None,
+        transport_prompt=transport_prompt,
+        keep_session_key=True,
+        on_identified=persist_chain,
         workspace_authorized=workspace_authorized,
         images=body.images,
     )

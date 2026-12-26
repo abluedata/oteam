@@ -65,6 +65,8 @@ def parse_action_requests(raw: dict[str, Any]) -> list[dict[str, Any]]:
         args = _parse_action_args(item.get("args"))
         description = item.get("description")
         row: dict[str, Any] = {"name": name, "args": args}
+        if item.get("requires_explicit_approval") is True:
+            row["requires_explicit_approval"] = True
         if isinstance(description, str) and description.strip():
             row["description"] = description.strip()
         out.append(row)

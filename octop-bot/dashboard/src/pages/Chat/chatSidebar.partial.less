@@ -309,3 +309,18 @@
   cursor: pointer;
   font: inherit;
 }
+
+:global(html[data-octop-desktop-chrome="mac"]) {
+  .sessionHeader,
+  .sessionHeaderRow,
+  .chatTitleBar,
+  .chatTitleBarEmpty {
+    -webkit-app-region: drag;
+    app-region: drag;
+    user-select: none;
+  }
+  .chatTitleCluster {
+    -webkit-app-region: no-drag;
+    app-region: no-drag;
+  }
+}

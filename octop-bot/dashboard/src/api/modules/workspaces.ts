@@ -34,6 +34,7 @@ export interface StandaloneWorkspaceFileEntry {
   is_dir: boolean;
   size: number;
   modified_ms: number;
+  content_match?: { line: number; preview: string };
 }
 
 export interface StandaloneWorkspaceFilesResponse {
@@ -111,13 +112,19 @@ export const workspacesApi = {
       { method: "DELETE" },
     ),
 
-  listFiles: (workspaceId: string, path = ".", query = "") => {
+  listFiles: (
+    workspaceId: string,
+    path = ".",
+    query = "",
+    signal?: AbortSignal,
+  ) => {
     const params = new URLSearchParams({ path });
     if (query.trim()) params.set("q", query.trim());
     return request<StandaloneWorkspaceFilesResponse>(
       `/workspaces/${encodeURIComponent(
         workspaceId,
       )}/files?${params.toString()}`,
+      { signal },
     );
   },
 

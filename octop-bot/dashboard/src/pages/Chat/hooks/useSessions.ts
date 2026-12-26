@@ -523,11 +523,18 @@ export function useSessions(agentId: string | null, visible = true) {
         setModuleSessions((prev) => {
           let changed = false;
           const next = prev.map((session) => {
-            if (session.id !== event.sessionId || !session.turnActive) {
+            if (
+              session.id !== event.sessionId ||
+              (!session.turnActive && !event.lastTurn)
+            ) {
               return session;
             }
             changed = true;
-            return { ...session, turnActive: false };
+            return {
+              ...session,
+              turnActive: false,
+              lastTurn: event.lastTurn ?? session.lastTurn,
+            };
           });
           return changed ? next : prev;
         });

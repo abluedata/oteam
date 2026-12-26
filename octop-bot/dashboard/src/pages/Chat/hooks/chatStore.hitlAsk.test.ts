@@ -1,4 +1,6 @@
 import { afterEach, describe, expect, it } from "vitest";
+import { injectPendingHitlMessage } from "../../../utils/injectPendingHitlMessage";
+import { findAutoResumableApproval } from "../utils/pendingHitl";
 import {
   getSnapshot,
   ingestHarnessChunk,
@@ -11,6 +13,31 @@ const SESSION = "test-hitl-ask";
 describe("ask_user_question HITL ingest", () => {
   afterEach(() => {
     removeSession(SESSION);
+  });
+
+  it("never auto-resumes a server-protected action in a live or restored card", () => {
+    const request = {
+      pending_id: "guard",
+      action_requests: [
+        { name: "execute", args: {}, requires_explicit_approval: true },
+      ],
+    };
+    ingestHarnessChunk(SESSION, { type: "hitl_required", request });
+    for (const messages of [
+      getSnapshot(SESSION).messages,
+      injectPendingHitlMessage([], request),
+    ]) {
+      expect(messages[0]?.hitlData?.pending_id).toBe("guard");
+      expect(
+        findAutoResumableApproval({ mode: "allow_all" }, messages),
+      ).toBeNull();
+      expect(
+        findAutoResumableApproval(
+          { mode: "allow_tools", tools: ["execute"] },
+          messages,
+        ),
+      ).toBeNull();
+    }
   });
 
   it("merges hitl_required onto the unanswered ask tool and stamps pending_id", () => {

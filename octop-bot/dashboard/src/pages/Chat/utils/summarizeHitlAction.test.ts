@@ -109,6 +109,38 @@ describe("summarizeHitlAction", () => {
     ]);
   });
 
+  it("shows a Codex delivery once, with the file being sent", () => {
+    const view = summarizeHitlAction(
+      "send_file_to_user",
+      { summary: "send_file_to_user", path: "out/report.md" },
+      tZh,
+      "发送文件",
+      "send_file_to_user",
+    );
+
+    expect(view.summary).toBe("发送文件");
+    expect(view.rows).toEqual([
+      { label: "路径", value: "out/report.md", mono: true },
+    ]);
+  });
+
+  it("removes repeated ACP commands without hiding other arguments", () => {
+    const command = "git status";
+    const view = summarizeHitlAction(
+      "external-agent",
+      { summary: command, command, path: "repo", content: command },
+      tZh,
+      "Codex",
+      command,
+    );
+
+    expect(view.summary).toBe(command);
+    expect(view.rows).toEqual([
+      { label: "路径", value: "repo", mono: true },
+      { label: "内容", value: command },
+    ]);
+  });
+
   it("prefers the action description when the model already explained it", () => {
     const view = summarizeHitlAction(
       "custom_plugin_tool",

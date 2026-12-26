@@ -29,7 +29,10 @@ import {
   saveKnowledgeBaseIds,
 } from "../utils/chatStorage";
 import { resolveInitialConnectors } from "../utils/resolveInitialConnectors";
-import { chatExternalEngine } from "../utils/chatExternalEngine";
+import {
+  chatExternalEngine,
+  supportsSmartApproval,
+} from "../utils/chatExternalEngine";
 import {
   consumePendingAttachKnowledgeBaseId,
   peekPendingAttachKnowledgeBaseId,
@@ -100,7 +103,7 @@ export function useChatComposerResources(
   const smartAvailable =
     personalChief &&
     user?.role === "admin" &&
-    ["antigravity", "codex"].includes(managedRunner);
+    supportsSmartApproval(activeExternalEngine);
   const sessionModes = useAcpSessionModes(managedRunner);
   const pinnedSessionMode =
     typeof expert?.config?.managed_session_mode === "string"

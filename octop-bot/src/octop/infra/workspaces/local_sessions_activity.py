@@ -203,7 +203,7 @@ class HistoryActivities:
             return
         message.activities = self.pending
         self.pending = []
-        if provider == "claude_code" and isinstance(blocks, list):
+        if provider in {"claude_code", "pi"} and isinstance(blocks, list):
             for index, block in enumerate(blocks):
                 if not isinstance(block, dict):
                     continue

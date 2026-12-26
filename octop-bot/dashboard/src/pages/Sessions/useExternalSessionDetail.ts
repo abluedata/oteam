@@ -12,6 +12,7 @@ import {
   localSessionsApi,
   type LocalSessionActivity,
   type LocalSessionMessage,
+  type LocalSessionProvider,
   type LocalSessionSummary,
 } from "../../api/modules/localSessions";
 import { apiErrorMessage } from "../../utils/apiError";
@@ -22,7 +23,6 @@ import {
   historyContainsActivities,
   upsertActivity,
 } from "./sessionActivities";
-import { cleanModelName } from "./SessionProviderBadge";
 import {
   getCachedSessionDetail,
   restoreSessionImages,
@@ -32,20 +32,18 @@ import {
 interface Options {
   sessionKey: string | null;
   sessionTurnActive: boolean;
+  activeProvider?: LocalSessionProvider;
   nativeRunning?: boolean;
   onTurnEnd?: (writerConflict: boolean) => void;
-  onModelDetected: (model: string) => void;
-  onEffortDetected: (effort: string) => void;
   onSessionUpdated: (session: LocalSessionSummary) => void;
 }
 
 export function useExternalSessionDetail({
   sessionKey,
   sessionTurnActive,
+  activeProvider,
   nativeRunning = false,
   onTurnEnd,
-  onModelDetected,
-  onEffortDetected,
   onSessionUpdated,
 }: Options) {
   const { t } = useTranslation();
@@ -57,6 +55,7 @@ export function useExternalSessionDetail({
     startedAt?: number;
     prompt?: string;
   } | null>(null);
+  const [detected, setDetected] = useState<LocalSessionSummary>();
   const [messages, setMessages] = useState<LocalSessionMessage[]>([]);
   const [detailLoading, setDetailLoading] = useState(false);
   const [detailError, setDetailError] = useState("");
@@ -138,9 +137,7 @@ export function useExternalSessionDetail({
         if (detail.session.live_draft_preview) {
           setLiveDelta((prev) => prev || detail.session.live_draft_preview);
         }
-        const nextModel = cleanModelName(detail.session.model);
-        if (nextModel) onModelDetected(nextModel);
-        if (detail.session.effort) onEffortDetected(detail.session.effort);
+        setDetected(detail.session);
         onSessionUpdated(detail.session);
         return true;
       } catch (err) {
@@ -158,18 +155,12 @@ export function useExternalSessionDetail({
         if (seq === loadSeqRef.current) setDetailLoading(false);
       }
     },
-    [
-      onEffortDetected,
-      onModelDetected,
-      onSessionUpdated,
-      t,
-      setLiveActivities,
-      setTurnActive,
-    ],
+    [onSessionUpdated, t, setLiveActivities, setTurnActive],
   );
 
   useLayoutEffect(() => {
     resetLive();
+    setDetected(undefined);
     setDetailError("");
     setTurnActive(false);
     if (!sessionKey) {
@@ -179,6 +170,7 @@ export function useExternalSessionDetail({
     }
     const cached = getCachedSessionDetail(sessionKey);
     if (cached) {
+      setDetected(cached.session);
       setMessages(cached.messages ?? []);
       setTurnActive(Boolean(cached.session.is_turn_active));
       setDetailLoading(false);
@@ -220,7 +212,7 @@ export function useExternalSessionDetail({
       setTurnActive(false);
       void reloadDetail(sessionKey, true);
     }
-  }, [nativeRunning, sessionKey, reloadDetail]);
+  }, [nativeRunning, sessionKey, reloadDetail, setTurnActive]);
 
   const shouldSubscribe = !nativeRunning && (turnActive || sessionTurnActive);
   useEffect(() => {
@@ -280,7 +272,12 @@ export function useExternalSessionDetail({
         } else if (event.type === "done") {
           onTurnEnd?.(false);
           terminal = true;
-          if (event.cancelled && sessionKey.startsWith("antigravity:")) {
+          if (
+            event.cancelled &&
+            (activeProvider
+              ? activeProvider === "antigravity"
+              : sessionKey.startsWith("antigravity:"))
+          ) {
             message.info(
               t("workspaceSessions.cancelledToast", { name: "Antigravity" }),
             );
@@ -299,7 +296,11 @@ export function useExternalSessionDetail({
           );
         } else if (event.type === "error") {
           terminal = true;
-          const conflict = isCodexWriterConflict(sessionKey, event.message);
+          const conflict = isCodexWriterConflict(
+            sessionKey,
+            event.message,
+            activeProvider,
+          );
           const reason = conflict
             ? t("sessions.writerConflict")
             : event.message;
@@ -331,6 +332,7 @@ export function useExternalSessionDetail({
   }, [sessionKey, shouldSubscribe, retryCount]);
 
   return {
+    detected,
     messages,
     setMessages,
     detailLoading,

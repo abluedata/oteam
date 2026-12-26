@@ -13,6 +13,18 @@ Scope = tuple[int, str, str]
 Row = dict[str, Any]
 
 
+def _scope_options(engine: Any, entries: dict[str, Row]) -> Row:
+    """Pass only explicitly upgraded resource labels to a compatible local panel."""
+    if getattr(engine, "continuous_protocol", None) != 1:
+        return {}
+    resources = {
+        name: page["resource"]
+        for name, page in entries.items()
+        if page["access"] == "control" and page.get("continuous") is True
+    }
+    return {"resources": resources} if resources else {}
+
+
 class Rejected(Exception):
     def __init__(self, status: int = 409, reason: str = "stale_state") -> None:
         self.status = status
@@ -40,6 +52,7 @@ class Binding:
     state: str = ""
     candidate: str = ""
     approved: str = ""
+    last_attempt: str = ""
     can_fill: bool = False
 
     def public(self) -> Row:
@@ -104,7 +117,13 @@ class Bindings:
             entries[name] = p
         watch.entries = entries
         return [
-            {"space": n, "name": p["name"], "url": p["url"], "resource": p["resource"]}
+            {
+                "space": n,
+                "name": p["name"],
+                "url": p["url"],
+                "resource": p["resource"],
+                "continuous": p.get("continuous") is True,
+            }
             for n, p in entries.items()
         ]
 
@@ -167,7 +186,9 @@ class Bindings:
             if not entries:
                 return None
             try:
-                data = await engine.observe({n: p["url"] for n, p in entries.items()})
+                data = await engine.observe(
+                    {n: p["url"] for n, p in entries.items()}, **_scope_options(engine, entries)
+                )
             except (RuntimeError, OSError, ValueError, TimeoutError) as exc:
                 raise Rejected(503, "panel_unavailable") from exc
             name = data.get("space")
@@ -179,14 +200,50 @@ class Bindings:
             self.sessions[s.session_id] = s
             self.check(s)
             self.audit(s, "attach", "ok")
-            return s
+            async with s.lock:
+                await self._inherit(s, data)
+            return s if self.sessions.get(s.session_id) is s else None
 
-    async def refresh(self, s: Binding, *, frame: bool = False) -> Row | None:
+    async def _inherit(self, s: Binding, data: Row) -> None:
+        # A candidate token alone proves neither destination nor resource.
+        # Older panels therefore retain the explicit show flow.
+        if (
+            s.state != "popup"
+            or getattr(s.engine, "continuous_protocol", None) != 1
+            or s.page["access"] != "control"
+            or s.page.get("continuous") is not True
+            or not isinstance(s.candidate, str)
+            or not s.candidate
+            or s.candidate == s.last_attempt
+            or data.get("candidate_url") != s.page["url"]
+            or data.get("candidate_resource") != s.page["resource"]
+            or data.get("sensitive") is not False
+        ):
+            return
+        self.check(s, write=True)
+        s.last_attempt = s.candidate
+        s.approved = s.candidate
+        try:
+            await self.refresh(s, inherit=False)
+            if s.state == "ready":
+                if s.approved != s.last_attempt:
+                    s.update({"state": "paused"})
+                    return
+                self.audit(s, "show", "ok")
+        finally:
+            if s.state != "ready":
+                s.approved = ""
+
+    async def refresh(self, s: Binding, *, frame: bool = False, inherit: bool = True) -> Row | None:
         self.check(s)
         epoch = s.control_epoch
         try:
             data: Row = await s.engine.observe(
-                {s.space: s.page["url"]}, s.space_id, approved=s.approved, frame=frame
+                {s.space: s.page["url"]},
+                s.space_id,
+                approved=s.approved,
+                frame=frame,
+                **_scope_options(s.engine, {s.space: s.page}),
             )
         except (RuntimeError, OSError, ValueError, TimeoutError) as exc:
             raise Rejected(503, "panel_unavailable") from exc
@@ -197,7 +254,12 @@ class Bindings:
             self.sessions.pop(s.session_id, None)
             self.audit(s, "detach", "ok")
             return None
+        was_manual = s.state == "manual"
         s.update(data)
+        if inherit and not frame and not was_manual:
+            await self._inherit(s, data)
+            if self.sessions.get(s.session_id) is not s:
+                return None
         return data
 
     async def control(self, s: Binding, action: str, epoch: int) -> None:
@@ -216,7 +278,7 @@ class Bindings:
                 elif action == "show" and s.state == "popup" and s.candidate:
                     s.approved = s.candidate
                     s.control_epoch += 1
-                    await self.refresh(s)
+                    await self.refresh(s, inherit=False)
                 else:
                     raise Rejected()
             except (RuntimeError, OSError, ValueError, TimeoutError) as exc:

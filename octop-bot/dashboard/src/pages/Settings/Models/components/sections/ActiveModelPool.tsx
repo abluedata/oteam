@@ -35,6 +35,11 @@ import {
   executionEngineApi,
   type ExecutionEnginePayload,
 } from "../../../../../api/modules/executionEngine";
+import { RunnerIcon } from "../../../../../components/ModelIcon";
+import {
+  filterExternalModel,
+  thoughtLevelDisplayName,
+} from "../../../../../utils/externalModelOptions";
 import { runnerIcon } from "../../../../Agent/ACP/constants";
 import { apiErrorMessage } from "../../../../../utils/apiError";
 import type { ProviderRow, ResolvedModel } from "../../useProviders";
@@ -125,21 +130,6 @@ export function ActiveModelPool({
     }
     return [];
   }, [activeExternalAgent, activeExternalRunner]);
-
-  const thoughtLevelDisplayName = (id: string, fallback: string) => {
-    switch (id) {
-      case "low":
-        return t("models.externalAgents.thoughtLevelLow", "低（更快）");
-      case "medium":
-        return t("models.externalAgents.thoughtLevelMedium", "中（均衡）");
-      case "high":
-        return t("models.externalAgents.thoughtLevelHigh", "高（深度思考）");
-      case "xhigh":
-        return t("models.externalAgents.thoughtLevelXHigh", "极高");
-      default:
-        return fallback;
-    }
-  };
 
   const handleExternalTuningChange = async (patch: {
     model?: string;
@@ -447,9 +437,8 @@ export function ActiveModelPool({
         data-testid="active-external-engine-banner"
       >
         <div className={styles.activeExternalLeft}>
-          <img
+          <RunnerIcon
             src={runnerIcon(activeExternalRunner)}
-            alt=""
             className={styles.activeExternalIcon}
           />
           <div className={styles.activeExternalCopy}>
@@ -502,6 +491,8 @@ export function ActiveModelPool({
                       <Select
                         size="small"
                         className={styles.activeExternalModelSelect}
+                        showSearch={activeExternalRunner === "pi"}
+                        filterOption={filterExternalModel}
                         value={executionEngine.engine.model || ""}
                         disabled={savingExternalTuning}
                         aria-label={t(
@@ -524,6 +515,9 @@ export function ActiveModelPool({
                         onChange={(value) =>
                           void handleExternalTuningChange({
                             model: value || "",
+                            ...(activeExternalRunner === "pi"
+                              ? { thought_level: "" }
+                              : {}),
                           })
                         }
                       />
@@ -536,10 +530,7 @@ export function ActiveModelPool({
                       loading={probingExternalCatalog}
                       onClick={() => void handleRefreshExternalCatalog()}
                     >
-                      {t(
-                        "models.externalAgents.loadModelList",
-                        "加载可用模型",
-                      )}
+                      {t("models.externalAgents.loadModelList", "加载可用模型")}
                     </Button>
                   )}
                   {externalThoughtOptions.length > 0 && (
@@ -569,7 +560,11 @@ export function ActiveModelPool({
                           },
                           ...externalThoughtOptions.map((item) => ({
                             value: item.id,
-                            label: thoughtLevelDisplayName(item.id, item.name),
+                            label: thoughtLevelDisplayName(
+                              t,
+                              item.id,
+                              item.name,
+                            ),
                           })),
                         ]}
                         onChange={(value) =>

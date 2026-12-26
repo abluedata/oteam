@@ -9,12 +9,13 @@ import contextvars
 import io
 import logging
 import mimetypes
+import os
 from collections.abc import AsyncIterator, Iterator, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
-from octop.infra.agents.settings.acp import adapter_launch_dir
+from octop.infra.agents.settings.acp import adapter_launch_dir, pi_bridge_argv
 from octop.infra.agents.settings.antigravity_launch import (
     antigravity_isolated_dirs,
     apply_antigravity_launch_env,
@@ -102,17 +103,20 @@ async def apply_acp_session_options(
     if not callable(setter) or not session_id:
         return
 
+    runner = getattr(conversation, "runner", None) or getattr(conversation, "runner_name", None)
+    runner_hint = str(runner or "").strip().lower()
     clean_model = (model or "").strip()
     clean_thought = (thought_level or "").strip()
 
     if clean_model:
-        applied_model = (
-            getattr(conversation, "_octop_applied_model", None) if conversation else None
-        )
+        applied_model = getattr(conversation, "_octop_applied_model", None)
         if applied_model != clean_model:
             try:
                 await setter(config_id="model", session_id=session_id, value=clean_model)
             except Exception:
+                if runner_hint == "pi":
+                    # Falling back could send the prompt to another Pi provider.
+                    raise
                 logger.warning(
                     "ACP set_config_option(model=%s) failed for session %s",
                     clean_model,
@@ -126,31 +130,18 @@ async def apply_acp_session_options(
                     conversation._octop_applied_thought_level = None
 
     if clean_thought:
-        applied_thought = (
-            getattr(conversation, "_octop_applied_thought_level", None) if conversation else None
-        )
+        applied_thought = getattr(conversation, "_octop_applied_thought_level", None)
         if applied_thought != clean_thought:
             discovered_id = _resolve_thought_level_config_id(session)
-            cached_id = (
-                str(getattr(conversation, "_octop_thought_level_config_id", "") or "").strip()
-                if conversation is not None
-                else ""
-            )
-            runner_hint = (
-                str(
-                    getattr(conversation, "runner", "")
-                    or getattr(conversation, "runner_name", "")
-                    or ""
-                )
-                .strip()
-                .lower()
-                if conversation is not None
-                else ""
-            )
+            cached_id = str(
+                getattr(conversation, "_octop_thought_level_config_id", "") or ""
+            ).strip()
             if discovered_id:
                 candidates: tuple[str, ...] = (discovered_id,)
             elif cached_id:
                 candidates = (cached_id,)
+            elif runner_hint == "pi":
+                candidates = ("thought_level",)
             elif runner_hint == "codex":
                 candidates = ("reasoning_effort", "thought_level")
             else:
@@ -175,6 +166,8 @@ async def apply_acp_session_options(
                 if conversation is not None:
                     conversation._octop_applied_thought_level = clean_thought
                     conversation._octop_thought_level_config_id = applied_cfg_id
+            elif runner_hint == "pi" and last_exc:
+                raise last_exc
             else:
                 logger.warning(
                     "ACP set_config_option(thought_level=%s) failed for session %s: %s",
@@ -437,6 +430,7 @@ def install_acp_runtime_options() -> None:
     from octop_harness.agent import HarnessAgent
 
     import acp as acp_sdk
+    from acp.schema import ImageContentBlock, TextContentBlock
 
     original_spawn = acp_sdk.spawn_agent_process
     original_resume_or_create = acp_session_index.resume_or_create_session
@@ -467,6 +461,13 @@ def install_acp_runtime_options() -> None:
                 effective_env = apply_antigravity_launch_env(effective_env)
         elif is_codex_acp_command(command, args) and isinstance(effective_env, dict):
             effective_env = apply_codex_launch_env(effective_env)
+        elif (command, list(args)) == pi_bridge_argv():
+            # Discard the workspace .env overlay, including Node startup options.
+            effective_env = {
+                k: v
+                for k, v in os.environ.items()
+                if k == "OCTOP_HOME" or not k.startswith("OCTOP_")
+            }
         async with (
             adapter_launch_dir(command, args, effective_cwd) as launch_dir,
             original_spawn(
@@ -540,12 +541,12 @@ def install_acp_runtime_options() -> None:
         for block in blocks:
             btype = str(block.get("type") or "")
             if btype == "text":
-                out.append(acp_sdk.text_block(str(block.get("text", ""))))
+                out.append(TextContentBlock(type="text", text=str(block.get("text", ""))))
             elif btype == "image":
                 data = str(block.get("data") or "")
                 mime = str(block.get("mime_type") or block.get("media_type") or "image/png")
                 if data:
-                    out.append(acp_sdk.image_block(data, mime))
+                    out.append(ImageContentBlock(type="image", data=data, mime_type=mime))
             else:
                 raise ACPConfigurationError(f"Unsupported prompt block type: {btype!r}")
         return out

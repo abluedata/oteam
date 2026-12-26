@@ -6,13 +6,15 @@ import type {
 import { personalExecutionStage } from "../../../utils/personalExecutionStage";
 
 const errors: Record<string, string> = {
+  workspace_engine_changed: "全局执行引擎已更改，请重新派活。",
   workspace_revoked: "工作区授权已失效，任务副本未合并。",
+  workspace_readonly: "该工作区为只读参考挂载，已拦截写入。",
   workspace_write_failed: "文件修改未成功，任务副本未合并。",
   workspace_forbidden: "无法访问该工作区或文件，请检查路径和授权。",
   external_auth_required: "外接账号需要重新登录。",
   external_unavailable: "未找到可用的外接智能体或本地适配器。",
   external_mode_unavailable: "智能体未提供受限执行模式。",
-  external_tool_blocked: "已拦截工具调用，当前任务仅允许生成文本。",
+  external_tool_blocked: "已拦截任务授权范围外的工具调用。",
   external_quota_limited: "外接账号额度不足或已限流。",
   external_network_error: "外接服务连接失败，请检查网络。",
   external_protocol_error: "与外接智能体的会话中断或响应异常。",

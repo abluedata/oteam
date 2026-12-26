@@ -423,8 +423,8 @@ export function TeamAndTaskRolesModal({
             showIcon
             message={
               taskContext
-                ? "可为不同角色指定不同的默认执行引擎（如 Antigravity 规划/检查、Codex 执行代码），也可在上方针对本任务临时覆盖。"
-                : "团队任务支持为每位 AI 成员绑定独立的默认执行引擎（Antigravity / Codex / 内置 API 模型），在具体任务中也可临时覆盖。"
+                ? "可为不同角色指定不同的默认执行引擎（如 Antigravity 规划、Pi 执行、Codex 检查），也可在上方针对本任务临时覆盖。"
+                : "团队任务支持为每位 AI 成员绑定独立的默认执行引擎（Antigravity / Codex / Pi / 内置 API 模型），在具体任务中也可临时覆盖。"
             }
           />
 

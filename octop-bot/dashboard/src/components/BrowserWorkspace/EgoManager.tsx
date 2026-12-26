@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { Alert, Button, Modal, Spin, Tabs } from "antd";
+import { Alert, Button, Modal, Spin } from "antd";
 import { useTranslation } from "react-i18next";
 import type { Catalog } from "../../api/modules/egoBrowser";
 import PageGrants from "./PageGrants";
@@ -42,22 +42,25 @@ export default function EgoManager({
     >
       {error && <Alert type="error" message={error} />}
       <Alert type="info" showIcon message={t("ego.scope")} />
+      <details>
+        <summary style={{ cursor: "pointer" }}>{t("ego.details")}</summary>
+        <ul>
+          {[
+            "levels",
+            "continuation",
+            "duplicates",
+            "limits",
+            "credentialHelp",
+          ].map((key) => (
+            <li key={key}>{t("ego." + key)}</li>
+          ))}
+        </ul>
+      </details>
       <Spin spinning={busy}>
         <Button onClick={refresh}>{t("ego.refresh")}</Button>
-        <Tabs
-          items={[
-            {
-              key: "grants",
-              label: t("ego.grants"),
-              children: <PageGrants {...props} />,
-            },
-            {
-              key: "events",
-              label: t("ego.events"),
-              children: <BrowserActivity events={catalog.events} />,
-            },
-          ]}
-        />
+        <h4>{t("ego.grants")}</h4>
+        <PageGrants {...props} />
+        <BrowserActivity events={catalog.events} />
       </Spin>
     </Modal>
   );

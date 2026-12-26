@@ -168,7 +168,9 @@ async def create_managed_agent(
         if body.mcp_servers is not None
         else None
     )
-    session_mode = resolve_managed_session_mode(explicit=body.session_mode)
+    session_mode = resolve_managed_session_mode(
+        explicit=body.session_mode, config={"managed_runner": runner}
+    )
     config: dict[str, Any] = {
         "managed_runner": runner,
         "managed_permission_mode": approval_for_session(

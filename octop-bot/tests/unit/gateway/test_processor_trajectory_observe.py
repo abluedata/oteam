@@ -171,7 +171,8 @@ async def test_slow_skill_catalog_does_not_block_reply_or_reorder_trajectory() -
         release.set()
     assert [item["type"] async for item in chunks] == ["done"]
     records = [chunk for _, _, chunk in service.calls]
-    assert [r["type"] for r in records] == ["user", "context", "token", "tool_call_chunk"]
+    assert [r["type"] for r in records] == ["user", "context", "token", "tool_call_chunk", "turn"]
+    assert records[-1]["result"]["status"] == "done"
     assert records[1]["content"] == "- read"
     assert service.finished == [("thread-1", None)]
 
@@ -256,3 +257,66 @@ async def test_persisted_observe_waits_off_the_event_loop() -> None:
 
     assert progressed.is_set()
     assert chunks[-1]["type"] == "done"
+
+
+@pytest.mark.parametrize("enabled", [True, False])
+async def test_im_trajectory_preserves_one_execution_id(enabled):
+    service = _RecordingService()
+    processor = _processor(trajectory_service=service, enable_trajectory=enabled)
+    processor._thread_registry.get_or_create_by_key = AsyncMock(return_value="thread-1")
+    processor._agent_manager.get_thread_model.return_value = None
+    msg = _dashboard_msg()
+    msg.channel_id = "feishu-test"
+    msg.channel_type = "feishu"
+
+    async def stream(*args):
+        yield {"type": "token", "content": "hello"}
+
+    processor._agent_manager.stream = stream
+    events = [event async for event in processor(msg)]
+    assert events[-1].type == "completed"
+    if not enabled:
+        assert service.calls == []
+        return
+    chunks = [chunk for _, _, chunk in service.calls]
+    assert [chunk["type"] for chunk in chunks] == ["user", "token", "turn"]
+    assert chunks[0]["source"] == "feishu"
+    assert chunks[0]["turn_id"] == chunks[-1]["result"]["id"] == chunks[-1]["turn_id"]
+    assert service.finished == [("thread-1", None)]
+
+
+@pytest.mark.asyncio
+async def test_retry_and_failure_follow_pending_context_and_tokens() -> None:
+    service = _RecordingService()
+    processor = _processor(trajectory_service=service)
+    manager = processor._agent_manager
+    agent = manager.get_agent.return_value
+    agent.model_system_prompt = None
+    release = asyncio.Event()
+
+    async def catalog():
+        await release.wait()
+        return [{"name": "read"}]
+
+    async def stream(*args):
+        yield {"type": "token", "content": "first"}
+        yield {"type": "turn.retrying", "phase": "waiting"}
+        raise RuntimeError("provider unavailable")
+
+    agent.list_skill_summaries = catalog
+    manager.stream = stream
+    chunks = processor.iter_turn_chunks(_dashboard_msg())
+    try:
+        async with asyncio.timeout(3):
+            assert (await anext(chunks))["type"] == "token"
+            assert (await anext(chunks))["type"] == "turn.retrying"
+        pending = [chunk["type"] for _, _, chunk in service.calls]
+        asyncio.get_running_loop().call_later(0.1, release.set)
+        assert [chunk["type"] async for chunk in chunks] == ["error", "done"]
+    finally:
+        release.set()
+        await chunks.aclose()
+    assert pending == ["user"]
+    events = [chunk for _, _, chunk in service.calls]
+    assert [e["type"] for e in events] == ["user", "context", "token", "turn", "turn"]
+    assert [e["result"]["status"] for e in events[-2:]] == ["running", "failed"]

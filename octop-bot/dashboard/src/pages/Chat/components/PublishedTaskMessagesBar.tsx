@@ -300,19 +300,49 @@ export function PublishedTaskMessagesBar({
                   <span>{t("controlledGoal.revoked", "任务授权已撤销")}</span>
                 ) : (
                   <>
-                    {item.workspace_name && (
-                      <span
-                        className={styles.folder}
-                        title={t(
-                          "workspaceDelegation.copy",
-                          "任务副本 · {{name}}",
-                          { name: item.workspace_name },
+                    {item.workspace_mounts?.length
+                      ? item.workspace_mounts.map((mount) => (
+                          <span
+                            key={mount.workspace_id}
+                            className={styles.folder}
+                            title={t(
+                              "workspaceDelegation.copy",
+                              "任务副本 · {{name}}",
+                              {
+                                name: mount.alias
+                                  ? `${mount.alias} (${mount.name})`
+                                  : mount.name,
+                              },
+                            )}
+                          >
+                            <FolderClosed size={13} />
+                            <span>
+                              {mount.name}
+                              {mount.mode === "read"
+                                ? ` · ${t(
+                                    "workspaceDelegation.readOnly",
+                                    "只读",
+                                  )}`
+                                : ""}
+                              {mount.conflicts?.length
+                                ? ` · ${mount.conflicts.length}`
+                                : ""}
+                            </span>
+                          </span>
+                        ))
+                      : item.workspace_name && (
+                          <span
+                            className={styles.folder}
+                            title={t(
+                              "workspaceDelegation.copy",
+                              "任务副本 · {{name}}",
+                              { name: item.workspace_name },
+                            )}
+                          >
+                            <FolderClosed size={13} />
+                            <span>{item.workspace_name}</span>
+                          </span>
                         )}
-                      >
-                        <FolderClosed size={13} />
-                        <span>{item.workspace_name}</span>
-                      </span>
-                    )}
                     {!item.personal_chat && (
                       <span className={styles.folder}>
                         <FolderClosed size={13} />

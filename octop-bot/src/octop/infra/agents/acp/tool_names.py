@@ -11,14 +11,16 @@ from __future__ import annotations
 from typing import Any
 
 from octop.infra.agents.acp.chief_mcp import CHIEF_TOOLS
+from octop.infra.agents.acp.turn import LOOPBACK_NAMES
 
 _INSTALLED = False
 _TITLES = "_octop_tool_titles"
+_MCP_ACTIONS = "_octop_mcp_actions"
 _PLACEHOLDER = "unknown"
 
 
 def _chief_name(title: str) -> str:
-    for prefix in ("octop-agents:", "mcp__octop-agents__", "octop-agents/"):
+    for prefix in ("octop-agents:", "mcp__octop-agents__", "octop-agents/", "MCP Tool "):
         if title.startswith(prefix):
             name = title[len(prefix) :].strip()
             if name in CHIEF_TOOLS:
@@ -28,12 +30,36 @@ def _chief_name(title: str) -> str:
 
 def permission_with_title(client: Any, call: Any) -> Any:
     """Codex can send just the tool call ID when it pauses for approval."""
-    previous = getattr(client, _TITLES, {}).get(getattr(call, "tool_call_id", None))
-    title = getattr(call, "title", None)
-    chosen = _chief_name(title.strip()) if isinstance(title, str) and title.strip() else previous
-    if chosen and chosen != title and callable(getattr(call, "model_copy", None)):
-        return call.model_copy(update={"title": chosen})
-    return call
+    payload = call if isinstance(call, dict) else call.model_dump(by_alias=True, exclude_none=True)
+    call_id = payload.get("toolCallId")
+    title = str(payload.get("title") or "").strip()
+    if title:
+        chosen, path = _chief_name(title), None
+    else:
+        previous = getattr(client, _TITLES, {}).get(call_id)
+        chosen, path = getattr(client, _MCP_ACTIONS, {}).get(call_id, (previous, None))
+    if not chosen or chosen == payload.get("title"):
+        return call
+    named = {**payload, "title": chosen}
+    if path and not payload.get("locations"):
+        named["locations"] = [{"path": path}]
+    return named if isinstance(call, dict) else type(call).model_validate(named)
+
+
+def _remember_mcp_action(client: Any, call_id: str, raw: Any) -> None:
+    """Retain only the tool name and delivery path, never the full MCP arguments."""
+    if not isinstance(raw, dict) or str(raw.get("server") or "") not in LOOPBACK_NAMES:
+        return
+    tool = raw.get("tool")
+    if not isinstance(tool, str) or not tool:
+        return
+    args = raw.get("arguments")
+    path = args.get("file_path") if isinstance(args, dict) else None
+    actions = getattr(client, _MCP_ACTIONS, None)
+    if not isinstance(actions, dict):
+        actions = {}
+        setattr(client, _MCP_ACTIONS, actions)
+    actions[call_id] = (tool, path if isinstance(path, str) else None)
 
 
 def _raw_tool_name(update: Any) -> str:
@@ -65,6 +91,7 @@ def install_acp_tool_titles() -> None:
 
     def start_prompt(self: Any, on_message: Any) -> None:
         setattr(self, _TITLES, {})
+        setattr(self, _MCP_ACTIONS, {})
         original_start(self, on_message)
 
     def _tool_event_from_state(self: Any, update: Any) -> dict[str, Any] | None:
@@ -76,6 +103,8 @@ def install_acp_tool_titles() -> None:
         if not isinstance(remembered, dict):
             remembered = {}
             setattr(self, _TITLES, remembered)
+        if call_id:
+            _remember_mcp_action(self, call_id, getattr(update, "raw_input", None))
         raw = _raw_tool_name(update)
         current = str(event.get("name") or "")
         if raw:

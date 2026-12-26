@@ -304,6 +304,9 @@ async def run_external_agent_stage(
         on_event=on_event,
     )
     proc_env = build_safe_stage_env(cfg.env)
+    process_args = list(cfg.args)
+    if runner == "pi":
+        process_args.extend(["--profile", "team-write" if stage == "executing" else "team-read"])
     process_cwd = str(cwd)
     if runner == "antigravity" or is_antigravity_command(cfg.command, cfg.args):
         _, empty_cwd = antigravity_isolated_dirs()
@@ -341,7 +344,7 @@ async def run_external_agent_stage(
             async with spawn_agent_process(
                 cast(Any, client),
                 cfg.command,
-                *cfg.args,
+                *process_args,
                 cwd=process_cwd,
                 env=proc_env,
             ) as (conn, process):
@@ -351,7 +354,7 @@ async def run_external_agent_stage(
                 try:
                     initialized = await conn.initialize(
                         protocol_version=PROTOCOL_VERSION,
-                        capabilities=ClientCapabilities(),
+                        client_capabilities=ClientCapabilities(),
                         client_info=Implementation(name="octop-ai-team", version="0.1.0"),
                     )
                     if getattr(initialized, "protocol_version", None) != PROTOCOL_VERSION:
