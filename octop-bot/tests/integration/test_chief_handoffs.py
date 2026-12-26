@@ -2,6 +2,7 @@
 
 import asyncio
 import json
+from unittest.mock import AsyncMock
 from urllib.parse import urlsplit
 
 import pytest
@@ -184,6 +185,13 @@ async def test_delegation_needs_real_experts_and_cannot_publish(chief):
     )
     for text, reason in [
         (REQUEST, "expert_unavailable"),
+        ("请勿派发任务，比较 A/B", "not_a_personal_request"),
+        ("请不要安排任何助手，比较 A/B", "not_a_personal_request"),
+        ("请安排「功能规划专家」整理清单", "expert_unavailable"),
+        ("任务进度页的状态是什么意思？", "not_a_personal_request"),
+        ("只回答，不派发任务：任务进度页应展示什么？", "not_a_personal_request"),
+        ("请安排功能规划助手比较 A/B", "expert_unavailable"),
+        ("把刚才那个继续做", "clarification_required"),
         ("帮我发布任务：组织大家开会", "not_a_personal_request"),
         ("不要派活，只说一下怎么用", "not_a_personal_request"),
     ]:
@@ -200,6 +208,16 @@ async def test_delegation_needs_real_experts_and_cannot_publish(chief):
         assert await invoke(middleware, request, "octop_bot_delegate") == [
             {"accepted": False, "reason": reason}
         ]
+    for raw, reason in [
+        ("仅输出文本，禁止写文件。比较 A。汇总 B。", "readonly_requires_intact_text"),
+        ("背景说明：保留三十天。比较 A。汇总 B。", "requires_intact_text"),
+    ]:
+        request["configurable"]["personal_request"]["text"] = raw
+        request["messages"][0]["content"] = raw
+        reply = await invoke(
+            middleware, request, "octop_bot_delegate", assignments=["比较 A", "汇总 B"]
+        )
+        assert reply == [{"accepted": False, "reason": reason}]
     assert manager.personal_tasks.runs.org.goals.list_for(row.user_id) == []
 
 
@@ -290,6 +308,70 @@ async def test_external_chief_tools_are_bound_to_owner_and_current_turn(chief, m
         assert "not_a_personal_request" in reply["content"][0]["text"]
         assert not manager.personal_tasks.runs.org.goals.list_for(uid)
     assert (await rpc("octop_bot_create", name="Late", instructions="late"))["isError"]
+
+    req, spec = await prepare()
+    url = urlsplit(spec["url"])
+    req["configurable"]["personal_request"]["text"] = "请安排「功能规划专家」整理清单"
+
+    tasks = manager.personal_tasks
+    coordinate = AsyncMock(wraps=tasks.coordinate)
+    monkeypatch.setattr(tasks, "coordinate", coordinate)
+    with bind_chief_turn(aid, tid, req):
+        replies = await asyncio.gather(
+            rpc("octop_bot_delegate"), rpc("octop_bot_delegate", agent_id=ids[0])
+        )
+        for reply in replies:
+            result = json.loads(reply["content"][0]["text"])
+            assert result["reason"] == "expert_unavailable"
+            assert result["retryable"] is False and result["message"]
+        assert coordinate.await_count == 1
+        assert (await rpc("octop_bot_progress"))["content"]
+    req, spec = await prepare()
+    url = urlsplit(spec["url"])
+    with bind_chief_turn(aid, tid, req):
+        assert "not_a_personal_request" in (await rpc("octop_bot_delegate"))["content"][0]["text"]
+
+
+async def test_missing_expert_stops_managed_turn_before_model(chief, monkeypatch):
+    client, server, auth, manager, row, _ = chief
+    aid = row.agent_id
+    await create_agent(client, auth, name="产品研发助手")
+    monkeypatch.setattr(
+        manager,
+        "effective_managed_runner",
+        lambda r: "antigravity" if r and r.agent_id == aid else None,
+    )
+    monkeypatch.setattr(manager._harness_manager.team, "list_peers", lambda *a, **k: [])
+    saved = []
+
+    async def append(tid, messages):
+        saved.extend(messages)
+        return messages
+
+    agent = manager.get_agent(aid)
+    monkeypatch.setattr(agent, "aappend_messages", append, raising=False)
+    text = "请安排「功能规划专家」比较 A/B，只返回文字。A v1：管理员。B v2：全员。"
+    tid = (await client.post(f"/api/agents/{aid}/threads", headers=auth)).json()["thread_id"]
+    async with ws_connect(client._octop_app, chat_ws_path(aid, auth)) as ws:
+        await ws.send_json(
+            {
+                "type": "user_turn",
+                "thread_id": tid,
+                "text": text,
+                "bot_browser": True,
+                "messages": [{"role": "user", "content": text, "id": "missing-one"}],
+            }
+        )
+        frames = await ws.drain_turn()
+    assert agent.last_request is None, frames
+    assert len(saved) == 2 and saved[0].content == text
+    assert any(f.get("content") == saved[1].content for f in frames), frames
+    assert "专家" in saved[1].content or "expert" in saved[1].content
+    history = (await client.get(f"/api/agents/{aid}/threads/{tid}/history", headers=auth)).json()
+    assert [m["content"] for m in history["messages"]] == [
+        [{"type": "text", "text": value}] for value in (text, saved[1].content)
+    ]
+    assert not manager.personal_tasks.personal_progress(row.user_id, tid)
 
 
 @pytest.fixture
@@ -585,3 +667,71 @@ async def test_single_workspace_handoff_under_direct_engine(
     assert step.agent == agent and step.runner == "direct" and calls == [step.session_id]
     assert (root / "done.md").read_text() == "done"
     assert manager.get_agent(agent) is direct
+
+
+@pytest.mark.parametrize(
+    ("fault", "generic"),
+    [("append_failed", False), ("push_failed", False), ("delivered", False), ("delivered", True)],
+)
+async def test_execution_and_origin_receipt_are_independent(chief, monkeypatch, fault, generic):
+    client, server, auth, manager, row, middleware = chief
+    gateway = server.app_runtime.gateway
+    pm = await create_agent(client, auth, name="产品研发助手")
+    tid = gateway.thread_registry.create_thread(
+        agent_id=row.agent_id, user_id=row.user_id, channel_type="dashboard", session_key="local"
+    )
+    text = "请安排「产品研发助手」整理清单，只返回文字。"
+    if generic:
+        server.services.agent_repo.update_config(pm, description="需求版本对比和冲突分析")
+        text = (
+            "请安排对应助手分两段处理，第一段比较 A/B 的权限，第二段汇总保留天数。"
+            "只读，禁止写文件，仅返回文字。A v1：仅管理员导出，保留7天。"
+            "B v2：全员导出，保留30天，仍要求仅管理员导出。"
+        )
+    request = {
+        "thread_id": tid,
+        "agent_id": row.agent_id,
+        "user": str(row.user_id),
+        "messages": [{"role": "user", "content": text}],
+        "configurable": {
+            "octop_bot_browser": True,
+            "personal_request": {"text": text, "message_id": "receipt"},
+        },
+    }
+    appended = []
+
+    async def stream(req):
+        if generic:
+            assert text in str(req["messages"])
+            assert req["allowed_tools"] == [] and not req.get("mcp_servers")
+        yield {"type": "token", "node": "agent", "content": "result"}
+        yield {"type": "state_snapshot", "data": {"messages": [AIMessage(content="result")]}}
+
+    async def append(thread, messages):
+        if fault == "append_failed":
+            raise RuntimeError("injected append failure")
+        appended.append(thread)
+        return messages
+
+    async def push(*args, **kwargs):
+        if fault == "push_failed":
+            raise RuntimeError("injected notification failure")
+
+    monkeypatch.setattr(manager.get_agent(pm), "stream", stream)
+    monkeypatch.setattr(manager.get_agent(row.agent_id), "aappend_messages", append, raising=False)
+    monkeypatch.setattr(gateway, "notify_dashboard_push", push)
+    (reply,) = await invoke(middleware, request, "octop_bot_delegate")
+    assert reply["accepted"]
+    assert reply["selections"][0]["reason"] == (
+        "capability_match" if generic else "explicit_expert"
+    )
+    tasks = manager.personal_tasks
+    (item,) = tasks.personal_progress(row.user_id, tid)
+    org = tasks.runs.org
+    await asyncio.wait_for(org.drain(org.principal(row.user_id), item.run_id), 8)
+    (progress,) = await invoke(middleware, request, "octop_bot_progress")
+    (result,) = progress["assignments"]
+    assert result["status"] == "completed" and result["delivery_status"] == fault
+    assert result["delivery_error"] == ("" if fault == "delivered" else fault)
+    assert result["executors"] == ["产品研发助手"]
+    assert appended == ([] if fault == "append_failed" else [tid])

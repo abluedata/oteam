@@ -56,6 +56,10 @@ export function hasExpertThread(
 
 export interface LinkedTaskMessage {
   execution_steps?: PersonalStep[];
+  delivery_status?: string;
+  delivery_error?: string;
+  selection_reason?: string;
+  selected_experts?: string[];
   workspace_name?: string;
   workspace_conflicts?: string[];
   workspace_mounts?: WorkspaceMountSummary[];

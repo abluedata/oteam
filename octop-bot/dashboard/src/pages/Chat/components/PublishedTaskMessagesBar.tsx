@@ -276,6 +276,17 @@ export function PublishedTaskMessagesBar({
               )}
             </div>
           );
+          const executors = [
+            ...new Set(
+              item.execution_steps
+                ?.map((step) => step.expert_name)
+                .filter(Boolean),
+            ),
+          ];
+          const names = executors.length
+            ? executors
+            : item.selected_experts ?? [];
+          const delivery = !item.revoked && item.delivery_status;
           return (
             <article
               key={item.link_id}
@@ -288,14 +299,46 @@ export function PublishedTaskMessagesBar({
                 <span
                   className={styles.state}
                   data-tone={
-                    conflicts ? "warning" : stepStatusTone(item.status)
+                    item.delivery_error
+                      ? "error"
+                      : conflicts
+                      ? "warning"
+                      : stepStatusTone(item.status)
                   }
                 >
                   <i />
-                  {conflicts
+                  {delivery &&
+                  item.status === "completed" &&
+                  delivery !== "delivered"
+                    ? t("privateHandoff." + delivery)
+                    : conflicts
                     ? t("workspaceDelegation.conflicts", "合并有冲突")
                     : t(`remote.status.${item.status}`)}
                 </span>
+                {delivery &&
+                  (item.status !== "completed" ||
+                    delivery === "delivered" ||
+                    conflicts) && (
+                    <span>{t("privateHandoff." + delivery)}</span>
+                  )}
+                {!item.revoked && names.length > 0 && (
+                  <span>
+                    {t(
+                      executors.length
+                        ? "privateHandoff.executed"
+                        : "privateHandoff.selected",
+                      {
+                        defaultValue: executors.length
+                          ? "执行人 {{names}}"
+                          : "已选 {{names}}",
+                        names: names.join(" / "),
+                      },
+                    )}
+                    {item.selection_reason && (
+                      <> · {t("privateHandoff." + item.selection_reason)}</>
+                    )}
+                  </span>
+                )}
                 {item.revoked ? (
                   <span>{t("controlledGoal.revoked", "任务授权已撤销")}</span>
                 ) : (

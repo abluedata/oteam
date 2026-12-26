@@ -600,3 +600,39 @@ describe("PublishedTaskMessagesBar", () => {
     );
   });
 });
+
+it("separates execution, selected role and a failed origin receipt", () => {
+  const task: LinkedTaskMessage = {
+    ...sampleTask,
+    personal_chat: true,
+    status: "completed",
+    pending: [],
+    delivery_status: "append_failed",
+    delivery_error: "append_failed",
+    selection_reason: "capability_match",
+    selected_experts: ["推荐助手"],
+    execution_steps: [
+      {
+        node: "draft-0",
+        agent: "pm",
+        expert_name: "产品研发助手",
+        status: "completed",
+      },
+    ],
+  };
+  render(
+    <MemoryRouter>
+      <PublishedTaskMessagesBar
+        items={[task]}
+        loading={false}
+        onRefresh={vi.fn()}
+        onOpenDetail={vi.fn()}
+      />
+    </MemoryRouter>,
+  );
+  expect(screen.getByText("privateHandoff.append_failed")).toBeVisible();
+  expect(
+    screen.getByText(/执行人 产品研发助手.*privateHandoff.capability_match/),
+  ).toBeVisible();
+  expect(screen.queryByText(/推荐助手/)).toBeNull();
+});

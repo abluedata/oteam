@@ -1,4 +1,10 @@
-import { useCallback, useEffect, useRef, useSyncExternalStore } from "react";
+import {
+  useCallback,
+  useEffect,
+  useRef,
+  useState,
+  useSyncExternalStore,
+} from "react";
 import { useTranslation } from "react-i18next";
 import { deleteConversation } from "../utils/deleteConversation";
 import {
@@ -338,7 +344,40 @@ function noSubscription() {
   return () => {};
 }
 
-export function useSessions(agentId: string | null, visible = true) {
+export function useSessions(
+  agentId: string | null,
+  isVisible = true,
+  boundThread?: string,
+) {
+  // The sidebar has one owner. A parallel expert pane reads only its own
+  // thread, including historical threads outside the latest session page.
+  const visible = isVisible && !boundThread;
+  const [boundSessions, setBoundSessions] = useState<Session[]>([]);
+  const readBoundSession = useCallback(async (): Promise<ThreadProbeResult> => {
+    if (!agentId || !boundThread) return "missing";
+    try {
+      const history = await octopThreadsApi.history(agentId, boundThread, {
+        limit: 1,
+      });
+      if (history.thread_id !== boundThread) return "missing";
+      setBoundSessions([
+        toSession({
+          ...history,
+          agent_id: agentId,
+          title: null,
+          last_active: 0,
+          has_messages: history.messages.length > 0,
+        }),
+      ]);
+      return "found";
+    } catch (error) {
+      const status =
+        error && typeof error === "object" && "status" in error
+          ? Number(error.status)
+          : 0;
+      return status === 403 || status === 404 ? "missing" : "unknown";
+    }
+  }, [agentId, boundThread]);
   const { t } = useTranslation();
   // A hidden, kept-alive chat must not take the store back from /sessions.
   if (visible) syncStoreToAgent(agentId);
@@ -352,6 +391,10 @@ export function useSessions(agentId: string | null, visible = true) {
 
   const fetchSessions = useCallback(
     async (activeThreadId?: string) => {
+      if (boundThread) {
+        await readBoundSession();
+        return [];
+      }
       if (!agentId) {
         setModuleSessions([]);
         setModuleLoading(false);
@@ -374,7 +417,7 @@ export function useSessions(agentId: string | null, visible = true) {
         }
       }
     },
-    [agentId],
+    [agentId, boundThread, readBoundSession],
   );
 
   const loadMoreSessions = useCallback(
@@ -418,6 +461,8 @@ export function useSessions(agentId: string | null, visible = true) {
   const ensureThreadInList = useCallback(
     async (threadId: string): Promise<ThreadProbeResult> => {
       if (!agentId || !threadId) return "missing";
+      if (boundThread)
+        return threadId === boundThread ? readBoundSession() : "missing";
       if (_sessions.some((s) => s.id === threadId)) return "found";
       try {
         const limit = getLoadedLimit(agentId);
@@ -461,7 +506,7 @@ export function useSessions(agentId: string | null, visible = true) {
         return "unknown";
       }
     },
-    [agentId],
+    [agentId, boundThread, readBoundSession],
   );
 
   // Fetch only: agent switches are synced in-render via syncStoreToAgent.
@@ -649,10 +694,10 @@ export function useSessions(agentId: string | null, visible = true) {
   );
 
   return {
-    sessions,
-    loading,
-    hasMore,
-    loadingMore,
+    sessions: boundThread ? boundSessions : sessions,
+    loading: boundThread ? false : loading,
+    hasMore: boundThread ? false : hasMore,
+    loadingMore: boundThread ? false : loadingMore,
     createSession,
     deleteSession,
     renameSession,

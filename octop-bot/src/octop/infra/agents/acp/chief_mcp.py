@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import json
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from typing import TYPE_CHECKING, Any
@@ -11,10 +12,18 @@ from octop.i18n import tr
 from octop.infra.agents.acp.mcp_tools import dispatch, tool_card
 from octop.infra.db.services import SharedServices
 from octop.infra.errors import OctopError
-from octop.infra.organization.personal_experts import private_chief_thread
+from octop.infra.organization.personal_experts import (
+    personal_experts,
+    private_chief_thread,
+    requested_experts,
+)
+from octop.infra.organization.personal_intent import decide
+from octop.infra.run_control import ControlError
 from octop.infra.utils.mcp_jsonrpc import mcp_text_result
 
 if TYPE_CHECKING:
+    from langchain_core.messages import BaseMessage
+
     from .delegation import AgentScope
 
 CHIEF_TOOLS = (
@@ -58,6 +67,42 @@ async def chief_capabilities(
     return tools, "\n".join(filter(None, (prompt, cfg.get(CONFIG_KEY))))
 
 
+async def chief_reply(manager: Any, request: dict[str, Any]) -> list[BaseMessage] | None:
+    """Resolve an unavailable addressee before starting a managed private chat."""
+    scope: AgentScope | None = request.get("_chief_mcp_scope")
+    if not scope or "octop_bot_delegate" not in scope.tools or not request.get("messages"):
+        return None
+    cfg = request["configurable"]
+    turn = cfg.get("personal_request") or {}
+    text = (turn.get("text") or "").strip()
+    if not turn.get("message_id") or decide(text) != "execute":
+        return None
+    roster = await asyncio.to_thread(
+        personal_experts, manager.personal_tasks.db, scope.user_id, bound=True
+    )
+    try:
+        requested_experts(text, roster)
+    except ControlError as exc:
+        if exc.code != "expert_unavailable":
+            raise
+    else:
+        return None
+
+    from langchain_core.messages import AIMessage, HumanMessage
+    from octop_harness.request import ChatRequest
+
+    last = ChatRequest(messages=request["messages"]).normalize_messages()[-1]
+    if not isinstance(last, HumanMessage):
+        return None
+    reply = AIMessage(
+        content=tr("octop_bot.expert_unavailable", cfg.get("locale") or "en"),
+        id=f"unavailable:{turn['message_id']}",
+    )
+    agent = manager.get_agent(scope.from_agent_id)
+    saved: list[BaseMessage] = await agent.aappend_messages(scope.thread_id, [last, reply])
+    return saved
+
+
 def discard_paused_turn(agent: str, tid: str) -> None:
     _PAUSED.pop((agent, tid), None)
 
@@ -79,6 +124,7 @@ def bind_chief_turn(
                 "user": scope.user_id,
                 "agent_id": scope.from_agent_id,
                 "thread_id": scope.thread_id,
+                "locale": request["configurable"].get("locale") or "en",
                 "personal_request": request["configurable"].get("personal_request"),
             }
     elif paused:
@@ -118,4 +164,21 @@ async def chief_rpc(
     ]
     if body.get("method") == "tools/list":
         return {"tools": [tool_card(t) for t in tools]}
-    return await dispatch(body, server_name="octop-agents", tools=tools, config=ctx)
+    if (body.get("params") or {}).get("name") != "octop_bot_delegate":
+        return await dispatch(body, server_name="octop-agents", tools=tools, config=ctx)
+
+    # Concurrent retries share the rejection only within this bound turn.
+    async with ctx.setdefault("delegate_lock", asyncio.Lock()):
+        if "delegate_rejection" in ctx:
+            return mcp_text_result(body.get("id"), ctx["delegate_rejection"])
+        response = await dispatch(body, server_name="octop-agents", tools=tools, config=ctx)
+        result = response["result"]
+        if not result.get("isError"):
+            payload = json.loads(result["content"][0]["text"])
+            if payload.get("reason") == "expert_unavailable" and not payload.get("started"):
+                payload.update(
+                    retryable=False, message=tr("octop_bot.expert_unavailable", ctx["locale"])
+                )
+                ctx["delegate_rejection"] = json.dumps(payload, ensure_ascii=False)
+                return mcp_text_result(body.get("id"), ctx["delegate_rejection"])
+        return response

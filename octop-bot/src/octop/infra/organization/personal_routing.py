@@ -110,6 +110,24 @@ def code_task(text: str) -> bool:
 
 
 def personal_agents(text: str, opts: TaskOptions, *, expert_count: int = 0) -> list[str]:
+    if (
+        opts.collaboration == "auto"
+        and not opts.has_workspace
+        and len(text) < 160
+        and re.search(r"只读|只(?:在当前会话)?(?:返回|输出)文字|纯文字|text only", text, re.I)
+        and re.search(r"比较|汇总|列出|总结|整理|compare|summarize", text, re.I)
+        and not (
+            _MULTI.search(text)
+            or _REVIEW.search(text)
+            or code_task(text)
+            or re.search(
+                r"多位|[两二三四几多2-9][名位个]|独立|验证|审阅|检查|复杂|发布|删除|修改|部署|开发|实现|风险|research|verify|deploy|delete|modify",
+                text,
+                re.I,
+            )
+        )
+    ):
+        return ["ai-executor"]
     if opts.collaboration == "team" or (
         opts.collaboration == "auto"
         and (

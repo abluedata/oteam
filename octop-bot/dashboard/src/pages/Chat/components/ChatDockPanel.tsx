@@ -16,6 +16,7 @@ import {
   FolderOpen,
   GitBranch,
   Globe,
+  MessagesSquare,
   Puzzle,
   RefreshCw,
   Terminal,
@@ -40,6 +41,7 @@ import ChatGitPanel from "./ChatGitPanel";
 import GitHistoryPanelContent from "./GitHistoryPanelContent";
 import TurnDiffPanelContent from "./TurnDiffPanelContent";
 import KnowledgeCitationPanelContent from "./KnowledgeCitationPanelContent";
+import ExpertTaskPanel from "./ExpertTaskPanel";
 import ChatDockToolUiContent from "./ChatDockToolUiContent";
 
 const EgoViewport = lazy(
@@ -332,6 +334,13 @@ const ChatDockPanel: React.FC<ChatDockPanelProps> = ({
               <>
                 <GitBranch size={16} strokeWidth={2} aria-hidden />
                 <span>{t("git.history.title", "提交历史")}</span>
+              </>
+            ) : tab.kind === "expert" ? (
+              <>
+                <MessagesSquare size={16} aria-hidden />
+                <span>
+                  {tab.name} · #{tab.linkId}
+                </span>
               </>
             ) : tab.kind === "toolUi" ? (
               <>
@@ -626,6 +635,9 @@ const ChatDockPanel: React.FC<ChatDockPanelProps> = ({
           </div>
         )}
 
+        {surfaceVisible && activeTab?.kind === "expert" && (
+          <ExpertTaskPanel key={activeTab.id} target={activeTab} />
+        )}
         {mountedToolUiCallIds.map((callId) => {
           const isActive =
             activeTab?.kind === "toolUi" && activeTab.callId === callId;

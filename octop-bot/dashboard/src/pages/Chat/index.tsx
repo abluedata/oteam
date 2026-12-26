@@ -163,10 +163,7 @@ import teamBridgeStyles from "./components/ChatTeamBridge.module.less";
 import styles from "./index.module.less";
 
 export default function ChatPage(props: ChatPageProps = {}) {
-  return <ChatPageInner {...props} />;
-}
-
-function ChatPageInner({ isVisible = true, routeParams }: ChatPageProps) {
+  const { isVisible = true, routeParams } = props;
   const { t } = useTranslation();
   const navigate = useChatNavigate();
   const location = useLocation();
@@ -175,7 +172,10 @@ function ChatPageInner({ isVisible = true, routeParams }: ChatPageProps) {
   }, [isVisible]);
   const urlParams = useParams<ChatRouteParams>();
   const { agentId: routeAgentId, threadId, groupId } = routeParams ?? urlParams;
+  const embedded = useEmbeddedChat();
+  const boundThread = embedded?.onBoundThreadMissing ? threadId : undefined;
   usePluginToolUis({
+    enabled: !boundThread,
     agentId: routeAgentId ?? null,
     threadId: threadId ?? null,
   });
@@ -185,7 +185,6 @@ function ChatPageInner({ isVisible = true, routeParams }: ChatPageProps) {
   const isMinimalLayout = layoutMode === "minimal";
   const canTerminal = userCan(user, "terminal");
   const chatHistoryRail = useChatHistoryRail();
-  const embedded = useEmbeddedChat();
   const inFreeGroup = !embedded && Boolean(groupId);
   const {
     activeAgentId,
@@ -353,7 +352,7 @@ function ChatPageInner({ isVisible = true, routeParams }: ChatPageProps) {
     loadMoreSessions,
     fetchAllSessions,
     ensureThreadInList,
-  } = useSessions(resolvedAgentId ?? null, isVisible);
+  } = useSessions(resolvedAgentId ?? null, isVisible, boundThread);
 
   const handleLoadMoreSessions = useCallback(() => {
     void loadMoreSessions(activeThreadId ?? undefined);
@@ -494,6 +493,7 @@ function ChatPageInner({ isVisible = true, routeParams }: ChatPageProps) {
     toggleWorkspacePanel,
     toggleSidePanel,
     toggleTerminalPanel,
+    openExpertTab,
     openToolUiTab,
     focusToolUiTab,
     closeTab: closeDockTab,
@@ -566,12 +566,13 @@ function ChatPageInner({ isVisible = true, routeParams }: ChatPageProps) {
   );
 
   useEffect(() => {
+    if (boundThread) return;
     setPluginUiDockHandlers({
       openSidePanel: openToolUiTab,
       closeSidePanel: closeToolUiPanel,
     });
     return () => setPluginUiDockHandlers({});
-  }, [openToolUiTab, closeToolUiPanel]);
+  }, [boundThread, openToolUiTab, closeToolUiPanel]);
 
   const composerSession = useMemo(
     () => sessions.find((session) => session.id === activeThreadId) ?? null,
@@ -1645,6 +1646,8 @@ function ChatPageInner({ isVisible = true, routeParams }: ChatPageProps) {
         dockOpen={dockOpen}
         openTabs={openTabs}
         activeTabId={activeTabId}
+        openExpertTab={openExpertTab}
+        expertTasks={publishTask.inlineResults.linkedTasks}
         openToolUiPanel={openToolUiTab}
         closeToolUiPanel={closeToolUiPanel}
         focusToolUiPanel={focusToolUiTab}

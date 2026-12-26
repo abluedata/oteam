@@ -34,7 +34,7 @@ from octop.infra.agents.acp import (
     install_acp_tool_payloads,
     install_acp_tool_titles,
 )
-from octop.infra.agents.acp.chief_mcp import bind_chief_turn, discard_paused_turn
+from octop.infra.agents.acp.chief_mcp import bind_chief_turn, chief_reply, discard_paused_turn
 from octop.infra.agents.assignment_turn import prepare_assignment_request
 from octop.infra.agents.memory.backend import memory_backend_from_agent_config
 from octop.infra.agents.memory.slim import MemorySlimCoordinator
@@ -2223,12 +2223,15 @@ class AgentManager:
                 req, agent_id, thread_id, in_room=room is not None
             )
             if assignment:
-                # External workspace turns use the scoped ACP session in ExpertSessions.
-                # A stale native request must never start a substitute direct model.
+                # External assignments must use the scoped ACP session in ExpertSessions.
                 if getattr(self.get_agent(agent_id).config, "managed_runner", None):
                     raise OctopError.localized(ErrorCode.FORBIDDEN)
             else:
                 await attach_managed_turn(self, agent_id, req)
+                if saved := await chief_reply(self, req):
+                    yield {"type": "token", "node": "agent", "content": saved[-1].content}
+                    yield {"type": "state_snapshot", "data": {"messages": saved}}
+                    return
 
             with (
                 bind_chief_turn(agent_id, thread_id, req) as observe,
@@ -4722,10 +4725,7 @@ class AgentManager:
                 settings = self._repos.settings_repo
                 notes = settings.get(f"octop_bot:memory:{int(uid)}")
                 briefing = configurable.get(CONFIG_KEY) or ""
-                if (
-                    configurable.get("personal_request")
-                    or configurable.get("octop_bot_browser") is True
-                ) and settings.get(chief_key(int(uid))) == agent_id:
+                if settings.get(chief_key(int(uid))) == agent_id:
                     locale = resolve_user_locale(user_repo=self._repos.user_repo, user_id=int(uid))
                     briefing += "\n\n" + tr("octop_bot.handoff_prompt", locale)
                 if notes:

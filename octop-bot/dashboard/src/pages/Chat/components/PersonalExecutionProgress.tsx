@@ -5,6 +5,7 @@ import {
   FileWarning,
 } from "lucide-react";
 import { useTranslation } from "react-i18next";
+import { useChatToolDock } from "../ChatToolDockContext";
 import { useChatNavigate } from "../ChatRouteContext";
 import {
   hasExpertThread,
@@ -22,16 +23,19 @@ import styles from "./TaskMessages.module.less";
 
 export function ExpertThreadButton({
   step,
+  linkId,
   compact = false,
   onOpen,
 }: {
   step: PersonalStep & { expert_name: string; session_id: string };
+  linkId?: number;
   compact?: boolean;
   onOpen?: () => void;
 }) {
   const { t } = useTranslation();
   const navigate = useChatNavigate();
   const name = step.expert_name;
+  const dock = useChatToolDock();
   return (
     <button
       type="button"
@@ -44,6 +48,16 @@ export function ExpertThreadButton({
       onClick={(e) => {
         e.stopPropagation();
         onOpen?.();
+        if (linkId != null && dock?.openExpertTab) {
+          dock.openExpertTab({
+            agentId: step.agent,
+            linkId,
+            node: step.node,
+            sessionId: step.session_id,
+            name,
+          });
+          return;
+        }
         navigate(
           `/chat/${encodeURIComponent(step.agent)}/${encodeURIComponent(
             step.session_id,
@@ -138,10 +152,22 @@ export function PersonalExecutionProgress({
           </span>
         </button>
       )}
+      {!!experts.length && !report && !problem && (
+        <span className={styles.preview}>
+          {experts
+            .map((step) => describePersonalStep(step, item.strategy, t))
+            .join(" / ")}
+        </span>
+      )}
       {!!experts.length && (
         <div className={styles.experts}>
           {experts.slice(0, 3).map((step) => (
-            <ExpertThreadButton key={step.node} step={step} compact />
+            <ExpertThreadButton
+              key={step.node}
+              step={step}
+              linkId={item.link_id}
+              compact
+            />
           ))}
           {experts.length > 3 && (
             <button

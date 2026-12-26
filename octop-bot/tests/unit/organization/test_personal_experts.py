@@ -277,8 +277,49 @@ def test_named_list_excludes_other_experts_and_ambiguous_names(personal_chat, ro
         r.agent_id for r in requested_experts("只让产品专家写代码，不要让质量专家参与", refs)
     ] == ["pm"]
     assert not requested_experts("安排两位专家分别处理后汇总", refs)
+    with pytest.raises(ControlError, match="expert_unavailable"):
+        requested_experts("请安排「对应助手」整理清单", refs)
     assert not requested_experts("对比产品专家和质量专家的工作记录", refs)
     with pytest.raises(ControlError, match="expert_unavailable"):
         requested_experts("请产品专家和安全专家分头处理", refs)
     with pytest.raises(ControlError, match="expert_unavailable"):
         requested_experts("只让产品专家负责", refs + refs)
+
+
+@pytest.mark.parametrize(
+    "explicit",
+    [
+        "请安排对应已配置的助手比较 A/B，汇总差异，只返回文字。",
+        "请安排对应助手分两段处理，第一段比较 A/B 的权限，第二段汇总保留天数。只读，禁止写文件，仅返回文字。",
+    ],
+)
+def test_readonly_comparison_one_delivery(personal_chat, roster, turns, explicit):
+    from octop.infra.organization.personal_intent import decide
+
+    roster.set_enabled("artist", False)
+    roster.update_config("qa", name="小通 · 通用助手", description="普通问答")
+    roster.update_config("pm", name="产品研发助手", description="需求版本对比和冲突分析")
+    materials = "A v1：仅管理员导出，保留7天。B v2：全员导出，保留30天，仍要求仅管理员导出。"
+    implicit = "比较已提供的 A/B 需求文档，汇总差异与冲突，只在当前会话输出文字。"
+    assert decide(implicit) == decide(explicit) == "execute"
+    text = explicit + materials
+    snap, card = personal.collect(personal_chat, {**REQUEST, "instruction": text})
+    assert snap.status == "completed" and card["strategy"] == "single"
+    assert len(turns) == 1 and text in turns[0].text
+    assert turns[0].tenant_id == "pm"
+    assert card["selected_experts"] == ["产品研发助手"]
+    assert card["selection_reason"] == "capability_match"
+    assert card["execution_steps"][0]["expert_name"] == "产品研发助手"
+    assert not {"decompose", "synthesis", "code-review", "recheck"} & {
+        s.node_id for s in snap.steps
+    }
+
+
+def test_review_comparison_preserves_team():
+    from octop.infra.organization.personal_routing import TaskOptions, personal_agents
+
+    for suffix in ("独立核查", "复杂分析", "分别整理"):
+        assert (
+            len(personal_agents("比较 A/B，只返回文字，" + suffix, TaskOptions(), expert_count=2))
+            > 1
+        )

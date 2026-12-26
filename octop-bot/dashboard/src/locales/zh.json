@@ -1,4 +1,18 @@
 {
+  "privateHandoff": {
+    "executed": "执行人 {{names}}",
+    "selected": "已选 {{names}}",
+    "capability_match": "按职责匹配",
+    "explicit_expert": "用户指定",
+    "roster_default": "按可用目录顺序",
+    "personal_decomposition": "分工协作",
+    "append_failed": "结果回传失败",
+    "push_failed": "已写入会话，通知失败",
+    "pending": "正在回传",
+    "appended": "已写入会话",
+    "unconfirmed": "回传待确认",
+    "delivered": "已回传"
+  },
   "workspaceDelegation": {
     "conflicts": "合并有冲突",
     "unmerged": "保留原文件，未合并 {{files}}",
@@ -2766,6 +2780,9 @@
         "human": "人工",
         "records": "更多信息与记录",
         "budget": "上限 {{n}}",
+        "expertAssignment": "专家分工",
+        "expertFeedback": "专家反馈",
+        "expertUnavailable": "当前对话中无法查看此任务",
         "openExpert": "打开{{name}}的独立会话",
         "openThread": "查看会话",
         "showReport": "查看汇总摘要",
