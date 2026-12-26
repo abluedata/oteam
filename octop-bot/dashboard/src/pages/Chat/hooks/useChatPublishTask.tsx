@@ -1,3 +1,4 @@
+import { useTaskReturn } from "../components/taskReturn";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { useChatNavigate } from "../ChatRouteContext";
@@ -106,10 +107,12 @@ export function useChatPublishTask({
     prefill?: { goal: string };
     options?: ChatTaskPublishOptions;
   }>({});
-  const [detailFocusStepId, setDetailFocusStepId] = useState<string | null>(
-    null,
+  const { panel, setPanel, openDetail, returnGroup } = useTaskReturn(
+    sourceId,
+    sourceKind,
+    activeAgentId,
   );
-  const [detailGroupId, setDetailGroupId] = useState<string | null>(null);
+  const detailGroupId = panel.panel ?? null;
   const [overview, setOverview] = useState<AiTeamOverview | null>(null);
   const [overviewLoading, setOverviewLoading] = useState(false);
   const [activeTeamId, setActiveTeamId] = useState<string | null>(() =>
@@ -402,14 +405,15 @@ export function useChatPublishTask({
         items={slotItems}
         loading={loading}
         inline={inline}
+        panel={panel}
         onRefresh={() => void refreshLinks()}
-        onOpenDetail={(groupId, stepId) => {
-          setDetailFocusStepId(stepId ?? null);
-          setDetailGroupId(groupId);
-        }}
+        onOpenDetail={openDetail}
       />
     ),
-    [loading, refreshLinks],
+    [loading, refreshLinks, panel, openDetail],
+  );
+  const selectedTask = visibleItems.find(
+    (item) => item.group_id === detailGroupId,
   );
   const cards = hasLinkedTasks ? renderLinkedTasks(visibleItems, false) : null;
 
@@ -515,16 +519,15 @@ export function useChatPublishTask({
         toast={toast}
       />
       <PublishedTaskDetailDrawer
-        groupId={detailGroupId}
-        task={
-          visibleItems.find((item) => item.group_id === detailGroupId) ?? null
-        }
-        focusStepId={detailFocusStepId}
+        groupId={selectedTask?.group_id ?? null}
+        task={selectedTask}
+        showResult={panel.result}
+        onResultChange={(result) => setPanel({ ...panel, result })}
+        focusStepId={panel.step}
         overview={overview}
         loading={overviewLoading}
         onClose={() => {
-          setDetailGroupId(null);
-          setDetailFocusStepId(null);
+          setPanel({ result: false });
           void refreshLinks();
         }}
       />
@@ -574,6 +577,7 @@ export function useChatPublishTask({
             ...(hasLinkedTasks
               ? {
                   linkedTasks: visibleItems,
+                  returnGroup,
                   renderLinkedTasks,
                   taskResultsRevision,
                 }

@@ -60,9 +60,11 @@ export function ExpertThreadButton({
 export function PersonalExecutionProgress({
   item,
   onOpenDetail,
+  onOpenResult,
   onRefresh,
 }: {
   item: LinkedTaskMessage;
+  onOpenResult?: () => void;
   onOpenDetail?: () => void;
   onRefresh?: () => void;
 }) {
@@ -109,7 +111,11 @@ export function PersonalExecutionProgress({
       onClick={(e) => e.stopPropagation()}
     >
       {(problem || report) && (
-        <button type="button" className={styles.outcome} onClick={onOpenDetail}>
+        <button
+          type="button"
+          className={styles.outcome}
+          onClick={problem ? onOpenDetail : onOpenResult ?? onOpenDetail}
+        >
           {problem &&
             (failures.length ? (
               <CircleAlert size={15} />

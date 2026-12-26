@@ -208,7 +208,13 @@ describe("PublishedTaskMessagesBar", () => {
     expect(screen.getByText("high")).toBeVisible();
     expect(screen.getByText("依赖子任务 1")).toBeVisible();
     expect(screen.getByText(/service.py:1/)).toBeVisible();
+    expect(screen.queryByText(live.result_excerpt)).toBeNull();
+    fireEvent.click(screen.getByText("交付结果"));
     expect(screen.getByText(live.result_excerpt)).toBeVisible();
+    fireEvent.click(screen.getByTitle("展开详情"));
+    expect(screen.getByText(live.result_excerpt)).toBeVisible();
+    fireEvent.click(screen.getByTitle("恢复并排"));
+    fireEvent.click(screen.getAllByText("执行进度")[0]);
     expect(screen.getByText(/保留状态/)).toBeVisible();
     expect(screen.getByRole("button", { name: "收起" })).toHaveAttribute(
       "aria-expanded",
@@ -411,7 +417,7 @@ describe("PublishedTaskMessagesBar", () => {
     expect(
       screen.getByText("执行概要：已生成文本交付，待验收。"),
     ).toBeVisible();
-    const controls = screen.getByRole("button", { name: "查看详情" });
+    const controls = screen.getByRole("button", { name: "查看进度" });
     expect(
       result.compareDocumentPosition(controls) &
         Node.DOCUMENT_POSITION_FOLLOWING,
@@ -476,7 +482,7 @@ describe("PublishedTaskMessagesBar", () => {
     expect(onOpenDetail).not.toHaveBeenCalled();
 
     fireEvent.click(
-      screen.getByRole("button", { name: /openDetail|查看详情/i }),
+      screen.getByRole("button", { name: /openDetail|查看进度/i }),
     );
     expect(onOpenDetail).toHaveBeenCalledWith("goal-42");
   });
@@ -497,7 +503,7 @@ describe("PublishedTaskMessagesBar", () => {
     expect(screen.queryByText("查看会话")).toBeNull();
     expect(screen.getByText("去看板")).toBeVisible();
     expect(screen.getByText("叫停")).toBeVisible();
-    fireEvent.click(screen.getByText("查看详情"));
+    fireEvent.click(screen.getByText("查看进度"));
     expect(onOpenDetail).toHaveBeenCalledWith("goal-42");
   });
 
@@ -522,7 +528,7 @@ describe("PublishedTaskMessagesBar", () => {
     expect(
       screen.queryByRole("button", { name: /确认原型|批\s*准/ }),
     ).toBeNull();
-    expect(screen.getByText("查看详情")).toBeVisible();
+    expect(screen.getByText("查看进度")).toBeVisible();
   });
 
   it.each(["stopping", "stop_unconfirmed", "stopped"])(
@@ -599,4 +605,46 @@ describe("PublishedTaskMessagesBar", () => {
       }),
     );
   });
+});
+
+it("opens the delivery immediately, renders GFM, and restores before closing on Escape", () => {
+  const close = vi.fn(),
+    open = vi.fn();
+  const task = {
+    ...sampleTask,
+    result_excerpt: "**报告**\n\n|项目|\n|---|\n|完成|",
+  };
+  const { rerender } = render(
+    <MemoryRouter>
+      <PublishedTaskMessagesBar
+        items={[task]}
+        onRefresh={vi.fn()}
+        loading={false}
+        onOpenDetail={open}
+      />
+    </MemoryRouter>,
+  );
+  fireEvent.click(screen.getByLabelText("交付结果"));
+  expect(open).toHaveBeenCalledWith(task.group_id, undefined, true);
+  rerender(
+    <MemoryRouter>
+      <PublishedTaskDetailDrawer
+        groupId={task.group_id}
+        task={task}
+        showResult
+        overview={null}
+        loading
+        onClose={close}
+      />
+    </MemoryRouter>,
+  );
+  expect(screen.getByText("报告").tagName).toBe("STRONG");
+  expect(screen.getByRole("cell", { name: "完成" })).toBeVisible();
+  fireEvent.click(screen.getByTitle("展开详情"));
+  const pane = screen.getByRole("complementary");
+  fireEvent.keyDown(pane, { key: "Escape" });
+  expect(pane).toHaveAttribute("data-expanded", "false");
+  expect(close).not.toHaveBeenCalled();
+  fireEvent.keyDown(pane, { key: "Escape" });
+  expect(close).toHaveBeenCalledOnce();
 });

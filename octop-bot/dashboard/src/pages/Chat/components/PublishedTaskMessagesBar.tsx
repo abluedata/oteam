@@ -1,17 +1,10 @@
+import { rememberTask } from "./taskReturn";
 import styles from "./TaskMessages.module.less";
 import { PersonalExecutionProgress } from "./PersonalExecutionProgress";
 import { useState } from "react";
 import { useTranslation } from "react-i18next";
-import { useNavigate } from "react-router-dom";
-import {
-  Button,
-  Drawer,
-  Popconfirm,
-  Space,
-  Spin,
-  Tooltip,
-  Typography,
-} from "antd";
+import { useLocation, useNavigate } from "react-router-dom";
+import { Button, Popconfirm, Space, Tooltip, Typography } from "antd";
 import {
   ArrowUpRight,
   Check,
@@ -33,8 +26,8 @@ import {
 import { desktopApi } from "../../../api/modules/remote/desktop";
 import { newId } from "../../../api/modules/remote/types";
 import { decisionActions } from "../../Remote/decisionAccess";
-import { ControlledGoalDetail } from "../../OctopBot/workspace/ControlledGoalDetail";
-import { useIsMobile } from "../../../hooks/useIsMobile";
+import { TaskPanel } from "./TaskPanel";
+
 import { apiErrorMessage } from "../../../utils/apiError";
 import chatStyles from "../index.module.less";
 import { TaskTopologyProgress } from "./TaskTopologyProgress";
@@ -87,18 +80,25 @@ export function PublishedTaskMessagesBar({
   loading,
   onRefresh,
   onOpenDetail,
+  panel,
   personalSpace = false,
   inline = false,
 }: {
   items: LinkedTaskMessage[];
   loading: boolean;
   onRefresh: () => void;
-  onOpenDetail: (groupId: string, focusStepId?: string) => void;
+  onOpenDetail: (
+    groupId: string,
+    focusStepId?: string,
+    result?: boolean,
+  ) => void;
+  panel?: { panel?: string; step?: string | null; result: boolean };
   personalSpace?: boolean;
   inline?: boolean;
 }) {
   const { t } = useTranslation();
   const navigate = useNavigate();
+  const location = useLocation();
   const [busyKey, setBusyKey] = useState<string | null>(null);
 
   if (!items.length) return null;
@@ -189,7 +189,8 @@ export function PublishedTaskMessagesBar({
             : `/octop-bot/groups/${groupId}`;
           const conflicts = !!item.workspace_conflicts?.length && !item.revoked;
           const openDetail = () => onOpenDetail(item.group_id);
-          const detailLabel = t("chat.publishTask.openDetail", "查看详情");
+          const openResult = () => onOpenDetail(item.group_id, undefined, true);
+          const detailLabel = t("chat.publishTask.openDetail", "查看进度");
           const originLabel = t("chat.publishTask.origin", "回原对话");
           const boardLabel = t("chat.publishTask.openBoard", "去看板");
           const actions = (
@@ -251,13 +252,17 @@ export function PublishedTaskMessagesBar({
                     title={originLabel}
                     aria-label={originLabel}
                     icon={<MessageSquare size={15} aria-hidden />}
-                    onClick={() =>
-                      navigate(
-                        `/chat/${encodeURIComponent(
-                          item.agent_id ?? "",
-                        )}/${encodeURIComponent(item.source_id)}`,
-                      )
-                    }
+                    onClick={() => {
+                      if (location.state?.taskOrigin === item.group_id)
+                        navigate(-1);
+                      else
+                        navigate(
+                          `/chat/${encodeURIComponent(
+                            item.agent_id ?? "",
+                          )}/${encodeURIComponent(item.source_id)}`,
+                          { state: { focusTask: item.group_id } },
+                        );
+                    }}
                   >
                     <span className={styles.actionLabel}>{originLabel}</span>
                   </Button>
@@ -269,7 +274,17 @@ export function PublishedTaskMessagesBar({
                   title={boardLabel}
                   aria-label={boardLabel}
                   icon={<ArrowUpRight size={15} aria-hidden />}
-                  onClick={() => navigate(boardPath)}
+                  onClick={(e) => {
+                    rememberTask(
+                      location.key,
+                      item.group_id,
+                      e.currentTarget.closest("article"),
+                      panel,
+                    );
+                    navigate(boardPath, {
+                      state: { taskOrigin: item.group_id },
+                    });
+                  }}
                 >
                   <span className={styles.actionLabel}>{boardLabel}</span>
                 </Button>
@@ -279,6 +294,8 @@ export function PublishedTaskMessagesBar({
           return (
             <article
               key={item.link_id}
+              tabIndex={-1}
+              data-task-origin={personalSpace ? undefined : item.group_id}
               data-testid={`published-task-card-${item.group_id}`}
               className={styles.card}
               onClick={openDetail}
@@ -364,6 +381,7 @@ export function PublishedTaskMessagesBar({
                 <PersonalExecutionProgress
                   item={item}
                   onOpenDetail={openDetail}
+                  onOpenResult={openResult}
                   onRefresh={onRefresh}
                 />
               ) : (
@@ -375,7 +393,7 @@ export function PublishedTaskMessagesBar({
                     data-tone={stepStatusTone(item.status)}
                     onClick={(e) => {
                       e.stopPropagation();
-                      openDetail();
+                      openResult();
                     }}
                     aria-label={t("chat.publishTask.resultLabel", "交付结果")}
                   >
@@ -507,45 +525,32 @@ export function PublishedTaskDetailDrawer({
   groupId,
   task,
   focusStepId,
+  showResult,
+  onResultChange,
   overview,
   loading,
   onClose,
 }: {
   groupId: string | null;
   task?: LinkedTaskMessage | null;
+  showResult?: boolean;
+  onResultChange?: (value: boolean) => void;
   focusStepId?: string | null;
   overview: AiTeamOverview | null;
   loading: boolean;
   onClose: () => void;
 }) {
-  const { t } = useTranslation();
-  const mobile = useIsMobile();
-  return (
-    <Drawer
-      open={Boolean(groupId)}
+  return groupId ? (
+    <TaskPanel
+      key={groupId}
+      groupId={groupId}
+      task={task}
+      showResult={showResult}
+      onResultChange={onResultChange}
+      focusStepId={focusStepId}
+      overview={overview}
+      loading={loading}
       onClose={onClose}
-      width={mobile ? "100%" : 500}
-      styles={{
-        body: { padding: 0, display: "flex", flexDirection: "column" },
-      }}
-      title={t("chat.publishTask.drawerTitle", "任务详情")}
-      destroyOnHidden
-    >
-      {groupId && overview ? (
-        <ControlledGoalDetail
-          key={groupId}
-          inDrawer
-          liveTask={task}
-          focusStepId={focusStepId}
-          onOpenThread={onClose}
-          groupId={groupId}
-          overview={overview}
-        />
-      ) : loading ? (
-        <div style={{ textAlign: "center", padding: 32 }}>
-          <Spin />
-        </div>
-      ) : null}
-    </Drawer>
-  );
+    />
+  ) : null;
 }

@@ -1,3 +1,4 @@
+import { TaskMarkdown } from "../../Chat/components/TaskMarkdown";
 import { useEffect, useRef, useState } from "react";
 import { Alert, Button, Popconfirm, Spin } from "antd";
 import {
@@ -184,15 +185,15 @@ export function ControlledGoalDetail({
                 ? t("teamTaskDirectory.defaultWorkspace")
                 : goal.project_id}
             </div>
-            <h2
+            <div
               className={
                 !expanded && plan.intent.goal.length > 120
                   ? styles.clamped
                   : undefined
               }
             >
-              {plan.intent.goal}
-            </h2>
+              <TaskMarkdown>{plan.intent.goal}</TaskMarkdown>
+            </div>
             {plan.intent.goal.length > 120 && (
               <button
                 type="button"
@@ -214,7 +215,7 @@ export function ControlledGoalDetail({
                 {visibility}
               </div>
             )}
-            {live && <GoalOutcome task={live} />}
+            {live && <GoalOutcome task={live} hideResult={inDrawer} />}
             <h3>
               {steps?.length
                 ? t("chat.publishTask.execution.progress", "执行进度")
@@ -294,7 +295,9 @@ export function ControlledGoalDetail({
                         )}
                       </div>
                       {node.action === "decision" && (
-                        <p>{plan.intent.decision}</p>
+                        <TaskMarkdown>
+                          {plan.intent.decision ?? ""}
+                        </TaskMarkdown>
                       )}
                     </li>
                   ))}
