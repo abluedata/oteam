@@ -1,0 +1,28 @@
+<!doctype html><html lang="zh"><meta charset="utf-8"><title>Local canvas</title>
+<style>body{margin:0;height:180vh}canvas{display:block;width:100vw;height:100vh}::-webkit-scrollbar{width:0}</style>
+<canvas tabindex="0"></canvas>
+<table><tr><td>Demo</td><td><button>访问</button></td></tr></table>
+<script>
+const c=document.querySelector('canvas'), ctx=c.getContext('2d');
+function display(msg) {
+  c.width=innerWidth;c.height=innerHeight;
+  ctx.fillStyle='#143352'; ctx.fillRect(0,0,c.width,c.height);
+  ctx.fillStyle='white';ctx.fillRect(0,0,c.width,60);
+  ctx.fillStyle='#143352';ctx.font='22px sans-serif';ctx.fillText('View    Index    '+msg,10,38);
+  document.title=msg;
+}
+display('Local canvas');
+c.onclick=e=>display(e.clientX+','+e.clientY);
+c.onkeydown=e=>{e.preventDefault();display(e.key)};
+const row=document.querySelector('tr');
+const scenario=location.hash;
+if(scenario==='#missing')row.remove();
+if(scenario==='#duplicate')row.after(row.cloneNode(true));
+if(scenario==='#ambiguous')row.cells[1].append(document.createElement('button'));
+if(scenario==='#login')row.dataset.login='';
+document.querySelectorAll('button').forEach(btn=>btn.onclick=()=>{
+  document.body.dataset.clicks=1+Number(document.body.dataset.clicks||0);
+  if(scenario==='#same')location.hash='target';
+  else {open('/#target');if(scenario==='#double')open('/#other')}
+});
+</script></html>

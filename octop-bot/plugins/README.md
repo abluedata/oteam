@@ -108,3 +108,7 @@ for name in ("demo-toolkit", "demo-greeting-skill", "demo-turn-logger", "demo-ui
     print(p.manifest.id, p.manifest.kind, len(p.tools))
 PY
 ```
+
+## Product plugins
+
+[Ego Lite](./plugin-ego-lite/) provides browser previews and manual takeover. Build and install it separately.

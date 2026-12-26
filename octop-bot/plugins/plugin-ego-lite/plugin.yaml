@@ -1,0 +1,6 @@
+id: plugin-ego-lite
+version: 0.6.1
+name: Ego Lite
+description: 展示小 O 的 ego-lite 任务，支持授权内新页签继承、人工接管和按资源确认填写密码。
+kind: hook
+entry: main.py

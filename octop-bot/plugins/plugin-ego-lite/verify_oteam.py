@@ -1,0 +1,278 @@
+"""Exercise a disposable Oteam and the real vendor CLI, without LLM or credentials."""
+
+from __future__ import annotations
+
+import asyncio
+import base64
+import json
+import os
+import re
+import tempfile
+import threading
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from io import BytesIO
+from pathlib import Path
+from unittest.mock import patch
+from zipfile import ZipFile
+
+ROOT = Path(__file__).resolve().parent
+
+
+def upgrade_fixture() -> bytes:
+    source = ROOT / "tests/fixtures/legacy/0.3.0"
+    buf = BytesIO()
+    with ZipFile(buf, "w") as archive:
+        for name in ("plugin.yaml", "main.py", "bridge.js"):
+            archive.write(source / name, name)
+    return buf.getvalue()
+
+
+class Fixture(BaseHTTPRequestHandler):
+    def do_GET(self):
+        if self.path.startswith("/selected/"):
+            self.send_response(204)
+            self.end_headers()
+            return
+        self.send_response(200)
+        self.send_header("Content-Type", "text/html; charset=utf-8")
+        self.end_headers()
+        self.wfile.write((ROOT / "tests/fixtures/dm-canvas.html").read_bytes())
+
+    def log_message(self, *_):
+        pass
+
+
+async def terminal(cmd, code=""):
+    proc = await asyncio.create_subprocess_exec(
+        "ego-browser",
+        cmd,
+        stdin=asyncio.subprocess.PIPE,
+        stdout=asyncio.subprocess.PIPE,
+        stderr=asyncio.subprocess.STDOUT,
+    )
+    stdout, _ = await asyncio.wait_for(proc.communicate(code.encode()), 35)
+    assert not proc.returncode, stdout[:280]
+    return stdout.decode()
+
+
+async def exercise(home, url):
+    from octop_harness.plugins import PluginRegistry
+    from tests.support.app import octop_client
+    from tests.support.auth import auth_header, bootstrap_admin, seed_openai_provider
+
+    from octop.infra.agents.acp.plugins_mcp import plugin_tools
+    from octop.infra.agents.acp.turn import attach_managed_turn
+    from octop.infra.agents.middleware.team_dispatch import CONFIG_KEY
+
+    async with octop_client(home) as (client, server):
+        await bootstrap_admin(client, home)
+        auth = await auth_header(client)
+        await seed_openai_provider(client, auth)
+
+        async def api(method, path, **kwargs):
+            response = await client.request(method, "/api/" + path, headers=auth, **kwargs)
+            if response.status_code >= 400:
+                print("HTTP", response.status_code, response.text[:130])
+            response.raise_for_status()
+            return response.json() if response.content else None
+
+        await api(
+            "POST",
+            "plugins/upload",
+            files={"file": ("previous.zip", upgrade_fixture(), "application/zip")},
+        )
+        import yaml
+
+        version = yaml.safe_load((ROOT / "plugin.yaml").read_text(encoding="utf-8"))["version"]
+        archive = ROOT / f"dist/plugin-ego-lite-{version}.zip"
+        await api(
+            "POST",
+            "plugins/upload",
+            data={"force": "true"},
+            files={"file": (archive.name, archive.read_bytes(), "application/zip")},
+        )
+        aid = (await api("GET", "octop-bot/workspace"))["chief_id"]
+        manager = server.app_runtime.agent_registry
+        uid = manager.get_row(aid).user_id
+        tid = "local-check"
+        server.services.thread_repo.insert(
+            thread_id=tid, agent_id=aid, user_id=uid, channel_type="dashboard", session_key=tid
+        )
+        base = "browser/ego/"
+        page = await api(
+            "POST",
+            base + "pages",
+            json={"name": "本地验收", "url": url, "resource": "达梦-manager--生产vpc-2"},
+        )
+        grant = {**page, "agent_id": aid, "access": "control"}
+        await api("PUT", base + "grants", json=grant)
+        # Build the real managed runner's skill directory under the disposable home.
+        runner_workspace = home / "runner-check"
+        runner_config = manager._managed_harness_config(
+            manager.get_row(aid),
+            cfg=manager.get_config(aid),
+            harness_workspace=runner_workspace,
+            backend={"type": "filesystem", "root_dir": "/", "virtual_mode": True},
+            forced_runner="antigravity",
+        )
+        from types import SimpleNamespace
+
+        from deepagents.backends.filesystem import FilesystemBackend
+        from octop_harness.backends.workspace import BackendWorkspace
+        from octop_harness.skills.catalog import list_skill_summaries
+
+        from octop.infra.control.browser.skill import sync_browser_skill
+
+        ws = BackendWorkspace(
+            FilesystemBackend(root_dir=str(runner_workspace), virtual_mode=True),
+            runner_workspace,
+            system_files_path=".octop",
+        )
+        await sync_browser_skill(
+            manager._repos,
+            manager.get_row(aid),
+            SimpleNamespace(workspace=ws, config=runner_config),
+            manager.get_config(aid),
+        )
+        official = Path.home() / ".agents/skills/ego-browser/SKILL.md"
+        assert (
+            await ws.adownload_bytes(".agents/skills/ego-browser/SKILL.md") == official.read_bytes()
+        )
+        summaries = await list_skill_summaries(ws, skills_dir=runner_config.skills_dir)
+        assert any(s["slug"] == "ego-browser" and s["enabled"] for s in summaries)
+        print("PASS scoped runner catalog lists the unmodified official Skill")
+        assert not PluginRegistry().get("plugin-ego-lite").tools
+        assert not any(
+            t.name.startswith("ego_") for t in plugin_tools(manager, manager.get_config(aid))
+        )
+
+        async def note(runner):
+            req = manager._prepare_stream_request(
+                aid, {"thread_id": tid, "user": str(uid), "configurable": {}}
+            )
+            with patch.object(manager, "effective_managed_runner", return_value=runner):
+                await attach_managed_turn(manager, aid, req)
+            return req["configurable"]["acp_prompt_note" if runner else CONFIG_KEY]
+
+        native = await note(None)
+        acp = await note("antigravity")
+        assert native.splitlines()[-1] == acp.splitlines()[-1]
+        entry = json.loads(acp.splitlines()[-1])[0]
+        assert entry["url"] == url and "ego-browser skill" in acp and "ego-browser nodejs" in native
+        assert "[ego-browser:skill] end of guide" in await terminal("skill")
+        print(
+            "PASS ZIP, Xiao O native + ACP turn instructions, no plugin tools, direct vendor guide"
+        )
+        scope = {"agent_id": aid, "thread_id": tid, "discover": True}
+
+        async def session():
+            return (await api("GET", base + "state", params=scope))["session"]
+
+        async def control(s, action):
+            return await api(
+                "POST",
+                path + "/control",
+                json={"action": action, "control_epoch": s["control_epoch"]},
+            )
+
+        async def frame():
+            data = await api("GET", path + "/frame")
+            content = base64.b64decode(data["image"], validate=True)
+            assert content.startswith(b"\x89PNG") and len(content) > 1000
+            return content
+
+        name = json.dumps(entry["space"])
+        use = "const task=await useTaskSpace(" + name + ');const page=task.page("p1");'
+
+        async def run(code):
+            return await terminal("nodejs", code)
+
+        assert await session() is None
+        try:
+            snap = await run(
+                "const task=await createTaskSpace("
+                + name
+                + ');const page=task.page("p1");await page.goto('
+                + json.dumps(url)
+                + ");console.log(await page.snapshot())"
+            )
+            assert "生产vpc-20" in snap
+            s = await session()
+            assert s and s["state"] == "ready", s
+            path = base + "bindings/" + s["session_id"]
+            await run(
+                use
+                + """await page.evaluate(()=>{const p=document.createElement("input");
+                p.type="password";p.id="private-input";document.body.append(p)})"""
+            )
+            assert (await session())["state"] == "paused"
+            assert (await client.get("/api/" + path + "/frame", headers=auth)).status_code == 409
+            await run(
+                use
+                + """await page.evaluate(()=>document.getElementById("private-input").remove())"""
+            )
+            assert (await session())["state"] == "ready"
+            print("PASS visible password field hides the preview")
+            snap = await run(use + "console.log(await page.snapshot())")
+            first = await frame()
+            target = re.search(r"searchbox \[ref=(\d+)", snap)[1]
+            filtered = await run(
+                use
+                + 'await page.fill("@'
+                + target
+                + '",'
+                + json.dumps(entry["resource"])
+                + ");console.log(await page.snapshot())"
+            )
+            assert "生产vpc-20" not in filtered and "访问" in filtered
+            button = re.search(r"button \[ref=(\d+)", filtered)[1]
+            assert first != await frame()
+            await run(
+                use
+                + 'const popup=page.waitForEvent("popup");await page.click("@'
+                + button
+                + '");await(await popup).waitForLoadState()'
+            )
+            s = await session()
+            assert s["state"] == "popup", s
+            assert (await client.get("/api/" + path + "/frame", headers=auth)).status_code == 409
+            s = await control(s, "show")
+            assert s["state"] == "ready", s
+            canvas = await frame()
+            assert canvas != first
+            print(
+                "PASS direct CLI snapshots, fill and click between panel previews, popup consent and canvas",
+                len(canvas),
+            )
+            manual = await control(s, "take")
+            assert manual["state"] == "manual" and (await session())["state"] == "manual"
+            assert (await client.get("/api/" + path + "/frame", headers=auth)).status_code == 409
+            s = await control(manual, "release")
+            assert s["state"] == "popup", s
+            await run(use + "await task.handOff()")
+            s = await session()
+            assert s["state"] == "manual"
+            await control(s, "release")
+            print("PASS panel takeover and official handOff, hidden preview, user return")
+            await api("PUT", base + "grants", json={**grant, "access": "deny"})
+            assert (await client.get("/api/" + path + "/frame", headers=auth)).status_code == 403
+            assert await session() is None
+            assert entry["space"] not in await note("antigravity")
+            print("PASS live permission revocation")
+        finally:
+            await run("const task=await useTaskSpace(" + name + ");await task.finish({keep:[]})")
+        await api("DELETE", "plugins/plugin-ego-lite")
+        print("PASS direct finish and uninstall")
+
+
+if __name__ == "__main__":
+    with (
+        tempfile.TemporaryDirectory() as tmp,
+        ThreadingHTTPServer(("127.0.0.1", 0), Fixture) as http,
+    ):
+        os.environ.update(OCTOP_HOME=tmp, OCTOP_PORTAL_ORIGIN="")
+        threading.Thread(target=http.serve_forever, daemon=True).start()
+        try:
+            asyncio.run(exercise(Path(tmp), f"http://127.0.0.1:{http.server_port}/"))
+        finally:
+            http.shutdown()

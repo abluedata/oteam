@@ -1,0 +1,6 @@
+id: plugin-ego-lite
+version: 0.1.0
+name: Ego Lite
+description: 使用本机 ego-browser 操作指定站点，复用浏览器会话。
+kind: tool
+entry: main.py
