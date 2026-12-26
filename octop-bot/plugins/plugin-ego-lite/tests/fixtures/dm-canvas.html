@@ -1,0 +1,40 @@
+<!doctype html><html lang="zh"><meta charset="utf-8"><title>达梦本地验收</title>
+<style>body{margin:0;font:16px system-ui}table{margin:60px auto;border-collapse:collapse}td{padding:15px;border:1px solid #dce7f1}canvas{display:block}</style>
+<script type="module">
+if(location.hash!=="#target"){
+ document.body.innerHTML=`
+   <main><input type="search" placeholder="按名称筛选"><nav class="pagination">共 <span>2</span> 条</nav>
+   <table><tr><td>达梦-manager--生产vpc-20</td><td>无权限</td></tr>
+   <tr><td>达梦-manager--生产vpc-2</td><td><button>访问</button></td></tr></table></main>`;
+ const input = document.querySelector('input')
+ input.oninput=()=>{
+   for (const row of document.querySelectorAll('tr')) row.hidden=!!input.value && input.value!==row.cells[0].textContent
+   document.querySelector('nav span').textContent=document.querySelectorAll('tr:not([hidden])').length
+ }
+ document.querySelector('button').onclick=()=>window.open('/#target');
+}else{
+ const c=document.createElement("canvas");document.body.append(c);c.tabIndex=0
+ const ctx=c.getContext('2d')
+ const menus=['表','视图','索引','存储过程','函数','触发器']
+ const rows=[['PURCHASE_PLAN','采购计划'],['PURCHASE_ORDER','采购订单'],['SUPPLIER','供应商'],['CONTRACT','采购合同'],['DELIVERY_NOTE','到货通知'],['WAREHOUSE','仓库信息'],['MATERIAL','物料目录'],['INVENTORY','库存明细']]
+ let selected=0
+ function draw(){fetch("/selected/"+selected);
+ c.width=innerWidth;c.height=innerHeight
+ const w=c.width,h=c.height
+ function box(x,y,width,height,color){ctx.fillStyle=color;ctx.fillRect(x,y,width,height)}
+ function text(s,x,y,sz=15,color='#263e57',weight=400){ctx.fillStyle=color;ctx.font=weight+' '+sz+'px system-ui';ctx.fillText(s,x,y)}
+ box(0,0,w,h,'white');box(0,0,w,49,'#1e354d');text('达梦管理工具    /    DM Manager',20,31,17,'white',600);text('本地模拟 · 未连接生产',w-174,31,14,'#98f1db')
+ box(0,49,w,36,'#e9eff6');text('文件      编辑      查看      工具      窗口      帮助',20,73,14)
+ box(0,85,207,h-85,'#f1f6fc');box(206,85,1,h,'#cbd8e8')
+ text('对象导航',17,116,14,'#647b8f',600);text('⌄   DM_DEMO',18,154,15,'#204364',600);text('⌄   PURCHASING',33,190,14)
+ menus.forEach((m,j)=>{if(selected===j)box(9,205+j*38,189,35,'#d6e8ff');text('›     '+m,53,228+j*38,15,j===selected?'#125fba':'#43617e')})
+ text('PURCHASING    /    '+menus[selected],228,120,17,'#225898',600);box(207,140,w-207,36,'#f1f6fc')
+ text('对象名称',230,164,14);text('说明',w-140,164,14)
+ rows.forEach(([id,title],j)=>{const y=204+43*j;box(207,y+14,w-207,1,'#e7edf4');text((['','V_','IDX_','P_','FN_','TR_'][selected])+id,230,y,14);text(title,w-140,y,14)})
+ box(0,h-36,w,36,'#e4edf6');text('●  DM_DEMO   /   '+menus[selected]+'    ·    8 个对象',16,h-13,14,'#096e62');text('Canvas 测试页',w-123,h-13,14)
+ }
+ c.onclick=e=>{if(e.clientX<207&&e.clientY>=205&&e.clientY<433)selected=Math.floor((e.clientY-205)/38);draw()}
+ c.onkeydown=e=>{if(e.key==='ArrowDown')selected=(selected+1)%menus.length;draw()}
+ window.onresize=draw;draw()
+}
+</script></html>

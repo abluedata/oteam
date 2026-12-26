@@ -131,3 +131,7 @@ PY
 - `demo-greeting-skill` → `skill`，存在 `skills/`  
 - `demo-turn-logger` → `hook`，1 个 middleware  
 - `demo-ui-card` → `tool`，1 个工具  
+
+## 产品插件
+
+[Ego Lite](./plugin-ego-lite/) 提供浏览器任务预览和人工接管，需单独打包安装。

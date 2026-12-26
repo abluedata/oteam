@@ -1,0 +1,6 @@
+id: plugin-ego-lite
+version: 0.3.0
+name: Ego Lite
+description: 通过本机官方 ego-browser Skill 操作当前对话授权的浏览器。
+kind: tool
+entry: main.py
