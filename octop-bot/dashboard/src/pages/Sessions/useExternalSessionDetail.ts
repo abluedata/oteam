@@ -25,12 +25,13 @@ import {
 } from "./sessionActivities";
 import {
   getCachedSessionDetail,
-  restoreSessionImages,
+  restoreSessionHistory,
   setCachedSessionDetail,
 } from "./sessionCaches";
 
 interface Options {
   sessionKey: string | null;
+  pendingSessionKey?: string | null;
   sessionTurnActive: boolean;
   activeProvider?: LocalSessionProvider;
   nativeRunning?: boolean;
@@ -40,6 +41,7 @@ interface Options {
 
 export function useExternalSessionDetail({
   sessionKey,
+  pendingSessionKey,
   sessionTurnActive,
   activeProvider,
   nativeRunning = false,
@@ -103,7 +105,7 @@ export function useExternalSessionDetail({
       try {
         const response = await localSessionsApi.detail(key);
         if (seq !== loadSeqRef.current) return;
-        const detail = restoreSessionImages(key, response);
+        const detail = restoreSessionHistory(key, response);
         setCachedSessionDetail(key, detail);
         if (key !== detail.session.session_key)
           setCachedSessionDetail(detail.session.session_key, detail);
@@ -168,7 +170,9 @@ export function useExternalSessionDetail({
       setDetailLoading(false);
       return;
     }
-    const cached = getCachedSessionDetail(sessionKey);
+    const cached =
+      getCachedSessionDetail(sessionKey) ??
+      (pendingSessionKey && getCachedSessionDetail(pendingSessionKey));
     if (cached) {
       setDetected(cached.session);
       setMessages(cached.messages ?? []);

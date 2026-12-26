@@ -19,7 +19,7 @@ import {
 } from "../../api/modules/localSessions";
 import { apiErrorMessage } from "../../utils/apiError";
 import { message } from "../../utils/antdMessage";
-import { rememberSessionImage } from "./sessionCaches";
+import { rememberAcceptedTurn } from "./sessionCaches";
 import { useSessionImages } from "./useSessionImages";
 import { useCreateSessionWithImages } from "./prepareOteamImageDraft";
 import { useSessionAgent } from "./useSessionAgent";
@@ -113,9 +113,11 @@ export function ExternalSessionConversation({
   const currentBucket = useRef(draftBucketKey);
   currentBucket.current = draftBucketKey;
 
-  const [liveProvider, setLiveProvider] = useState<LocalSessionProvider | null>(
-    null,
-  );
+  const [liveTurn, setLiveTurn] = useState<{
+    provider: LocalSessionProvider;
+    model: string;
+    effort?: string;
+  } | null>(null);
   const [pending, setPending] = useState<Record<string, "send" | "cancel">>({});
   const sending = pending[draftBucketKey] === "send";
   const cancelling = pending[draftBucketKey] === "cancel";
@@ -192,7 +194,7 @@ export function ExternalSessionConversation({
     persistSnapshot({ workspaceId: w });
     if (mode === "new") onWorkspaceChange?.(w);
   };
-  const turnProvider = liveProvider ?? session?.provider;
+  const turnProvider = liveTurn?.provider ?? session?.provider;
   const nativeRunning = Boolean(session?.is_turn_active && !session.can_cancel);
   const {
     detected,
@@ -210,11 +212,12 @@ export function ExternalSessionConversation({
     resetLive,
   } = useExternalSessionDetail({
     sessionKey,
+    pendingSessionKey: session?.pending_session_key,
     nativeRunning,
     activeProvider: turnProvider,
     sessionTurnActive: Boolean(session?.is_turn_active),
     onTurnEnd: (conflict) => {
-      setLiveProvider(null);
+      setLiveTurn(null);
       const pending = pendingDraft.current;
       if (!pending || pending.key !== draftBucketKey) return;
       pendingDraft.current = null;
@@ -246,7 +249,7 @@ export function ExternalSessionConversation({
   const selectedProvider = activeProvider;
 
   useEffect(() => {
-    setLiveProvider(null);
+    setLiveTurn(null);
   }, [sessionKey]);
 
   const { scrollRef, showScrollBottom, scrollToBottom, handleScroll } =
@@ -304,14 +307,18 @@ export function ExternalSessionConversation({
           model: selectedModel || null,
           effort: selectedEffort || null,
         });
-        rememberSessionImage(
+        rememberAcceptedTurn(
           { session: accepted.session, messages: [], has_more: false },
           sent,
         );
         sessionDraftStore.delete(draftBucketKey);
         await onSessionOpened(accepted.session);
       } else if (session) {
-        setLiveProvider(selectedProvider);
+        setLiveTurn({
+          provider: selectedProvider,
+          model: selectedModel,
+          effort: selectedEffort,
+        });
         setMessages((prev) => [...prev, sent]);
         persistSnapshot({ draft: "", provider: selectedProvider });
         resetLive();
@@ -323,7 +330,7 @@ export function ExternalSessionConversation({
           model: selectedModel || null,
           effort: selectedEffort || null,
         });
-        rememberSessionImage(
+        rememberAcceptedTurn(
           { session: accepted.session, messages, has_more: false },
           sent,
         );
@@ -341,7 +348,7 @@ export function ExternalSessionConversation({
       }
     } catch (err) {
       if (mode === "session") {
-        setLiveProvider(null);
+        setLiveTurn(null);
         if (currentBucket.current === draftBucketKey) {
           setMessages((prev) =>
             prev.filter((item) => item.message_id !== sent.message_id),
@@ -509,8 +516,8 @@ export function ExternalSessionConversation({
               terminalMode={terminalMode}
               sessionModel={session?.model}
               sessionEffort={session?.effort}
-              activeModel={selectedModel}
-              activeEffort={selectedEffort}
+              activeModel={liveTurn?.model ?? session?.model}
+              activeEffort={liveTurn ? liveTurn.effort : session?.effort}
               messages={messages}
               turnActive={turnActive}
               liveDelta={liveDelta}

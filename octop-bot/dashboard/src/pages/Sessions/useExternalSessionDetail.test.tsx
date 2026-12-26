@@ -8,7 +8,7 @@ import {
 import { useExternalSessionDetail } from "./useExternalSessionDetail";
 
 import { message } from "../../utils/antdMessage";
-import { clearSessionCaches } from "./sessionCaches";
+import { clearSessionCaches, rememberAcceptedTurn } from "./sessionCaches";
 
 vi.mock("../../utils/antdMessage", () => ({
   message: { warning: vi.fn(), error: vi.fn(), info: vi.fn() },
@@ -235,4 +235,47 @@ it("reports a Codex writer conflict without dumping CLI stderr", async () => {
   expect(onEnd).toHaveBeenCalledWith(true);
   expect(warn).toHaveBeenCalledOnce();
   expect(warn.mock.calls[0][0]).not.toContain("WARN");
+});
+
+it("keeps accepted text while the pending key resolves and native history is empty", async () => {
+  const base = detail(true);
+  const pending = "codex:pending-first";
+  const sent = {
+    message_id: "optimistic-1",
+    role: "user" as const,
+    content: "星河-42",
+    provider: "codex" as const,
+    created_at: 100,
+    model: "gpt-6.3-astra",
+    thinking: "",
+    tool_summary: "",
+  };
+  rememberAcceptedTurn(
+    { ...base, session: { ...base.session, session_key: pending } },
+    sent,
+  );
+  const onSessionUpdated = vi.fn();
+  vi.mocked(localSessionsApi.detail).mockResolvedValue({
+    ...base,
+    session: { ...base.session, pending_session_key: pending },
+  });
+  const { result } = renderHook(() =>
+    useExternalSessionDetail({
+      sessionKey: base.session.session_key,
+      pendingSessionKey: pending,
+      sessionTurnActive: true,
+      onSessionUpdated,
+    }),
+  );
+  expect(result.current.messages).toEqual([sent]);
+  await waitFor(() => expect(onSessionUpdated).toHaveBeenCalled());
+  act(() =>
+    callbacks.onEvent({
+      type: "snapshot",
+      prompt: sent.content,
+      started_at: 100,
+      activities: [],
+    }),
+  );
+  expect(result.current.messages).toEqual([sent]);
 });

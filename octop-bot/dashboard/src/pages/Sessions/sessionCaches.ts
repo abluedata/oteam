@@ -55,21 +55,45 @@ export function getCachedSessionDetail(
 }
 
 // Antigravity can replay only the text portion of a media turn.
-export function restoreSessionImages(
+export function restoreSessionHistory(
   sessionKey: string,
   detail: LocalSessionDetail,
 ): LocalSessionDetail {
-  if (
-    detail.session.provider !== "antigravity" &&
-    !detail.messages.some((m) => m.provider === "antigravity")
-  )
-    return detail;
   const previous =
     getCachedSessionDetail(sessionKey) ??
     (detail.session.pending_session_key &&
       getCachedSessionDetail(detail.session.pending_session_key)) ??
     getCachedSessionDetail(detail.session.session_key);
   if (!previous) return detail;
+  // Native history may lag the accepted prompt or omit a busy chain member.
+  const prior = previous.messages;
+  if (
+    detail.session.is_turn_active &&
+    prior.at(-1)?.message_id.startsWith("optimistic-")
+  ) {
+    const incoming = detail.messages;
+    const prompt = prior.at(-1)!;
+    const lastUser = [...incoming].reverse().find((row) => row.role === "user");
+    if (
+      incoming.length < prior.length ||
+      !prior
+        .slice(0, -1)
+        .every(
+          (row, i) =>
+            row.message_id === incoming[i]?.message_id &&
+            row.provider === incoming[i]?.provider,
+        ) ||
+      !lastUser ||
+      lastUser.content.trim() !== prompt.content.trim()
+    ) {
+      return { ...detail, messages: prior };
+    }
+  }
+  if (
+    detail.session.provider !== "antigravity" &&
+    !detail.messages.some((m) => m.provider === "antigravity")
+  )
+    return detail;
   const users = previous.messages.filter((m) => m.role === "user");
   let index = 0;
   const messages = detail.messages.map((message) => {
@@ -98,16 +122,11 @@ export function restoreSessionImages(
   return { ...detail, messages };
 }
 
-export function rememberSessionImage(
+export function rememberAcceptedTurn(
   detail: LocalSessionDetail,
   sent: LocalSessionMessage,
 ): void {
-  if (
-    (detail.session.provider !== "antigravity" &&
-      sent.provider !== "antigravity") ||
-    !sent.images?.length
-  )
-    return;
+  if (detail.session.provider === "oteam") return;
   setCachedSessionDetail(detail.session.session_key, {
     ...detail,
     messages: [...detail.messages, sent],
