@@ -23,7 +23,7 @@ pytestmark = pytest.mark.skipif(not BROWSER, reason="build dashboard and set OTE
 
 
 @asynccontextmanager
-async def dashboard(client, auth):
+async def dashboard(client, auth, *, sandboxed_frames=False):
     from playwright.async_api import async_playwright
 
     prefs = {"locale": "zh", "onboarding_completed": True}
@@ -42,7 +42,9 @@ async def dashboard(client, auth):
             page = await browser.new_page(
                 base_url=origin,
                 locale="zh-CN",
-                service_workers="block",
+                # Playwright's "block" script reads navigator.serviceWorker in every
+                # frame. Opaque-origin app frames correctly reject that access.
+                service_workers="allow" if sandboxed_frames else "block",
                 storage_state={
                     "cookies": [],
                     "origins": [

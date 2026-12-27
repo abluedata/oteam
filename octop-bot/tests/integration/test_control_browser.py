@@ -187,10 +187,20 @@ async def test_desktop_goal_and_phone_share_one_run(env, monkeypatch, tmp_path, 
                 await capture(desktop, "01-desktop-waiting", desktop=True)
 
             await desktop.get_by_role("button", name="手机管理").click()
+            # The personal-phone flow offers account pairing first. This scenario
+            # exercises access to only the selected task.
+            scope = desktop.get_by_role("checkbox", name="仅共享指定项目")
+            await expect(scope).not_to_be_checked()
+            await expect(desktop.get_by_text("个人手机可查看", exact=False)).to_be_visible()
+            await scope.check()
             await expect(
                 desktop.get_by_role("checkbox", name=re.compile("采购计划撤回"))
             ).to_be_checked()
-            await desktop.get_by_role("button", name="生成一次性邀请码").click()
+            async with desktop.expect_request("**/pairings") as invitation_request:
+                await desktop.get_by_role("button", name="生成一次性邀请码").click()
+            assert (await invitation_request.value).post_data_json["targets"] == [
+                {"target_type": "team_task", "target_id": run["target_id"]}
+            ]
             invitation = await desktop.get_by_text(re.compile(r"^[A-Z2-9]{12}$")).inner_text()
             await phone.goto(mobile + "/phone")
             await phone.get_by_label("邀请码").fill(invitation)

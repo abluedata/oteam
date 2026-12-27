@@ -146,3 +146,50 @@ async def test_switch_between_two_temp_projects(env_with_provider, tmp_path, mat
         assert sum(method == "PUT" for method, *_ in requests) == 1
         assert "本地模拟更改" not in files["A"].read_text()
         assert "本地模拟更改" in files["B"].read_text()
+
+
+async def test_large_workspace_file_download_button_keeps_original_bytes(env, tmp_path):
+    """The preview bound must not remove the action or truncate a download."""
+    import filecmp
+
+    from playwright.async_api import expect
+
+    client, _, auth = env
+    location = tmp_path / "large"
+    location.mkdir()
+    source = location / "月度报告-本地样本.txt"
+    with source.open("wb") as stream:
+        stream.write(b"start")
+        stream.seek(20 * 1024 * 1024)
+        stream.write(b"end")
+    created = await client.post(
+        "/api/workspaces", headers=auth, json={"name": "本地样本", "location": str(location)}
+    )
+    created.raise_for_status()
+    workspace_id = created.json()["id"]
+    async with dashboard(client, auth) as (page, _, __):
+        await page.set_viewport_size({"width": 1440, "height": 850})
+        await page.goto(f"/workspaces/{workspace_id}", wait_until="domcontentloaded")
+        tree = page.get_by_test_id("workspaces-explorer-pane")
+        stage = page.get_by_test_id("workspaces-stage-pane")
+        trigger = tree.get_by_title(source.name, exact=True).first
+        await expect(trigger).to_be_visible(timeout=15000)
+
+        def preview(response):
+            url = urlsplit(response.url)
+            return url.path.endswith(f"/{workspace_id}/file") and parse_qs(url.query).get(
+                "inline"
+            ) == ["true"]
+
+        async with page.expect_response(preview) as limited:
+            await trigger.click()
+        assert (await limited.value).status == 400
+        download = stage.get_by_role("button", name="下载文件", exact=True)
+        await expect(download).to_be_enabled()
+        async with page.expect_download(timeout=18000) as pending:
+            await download.click()
+        item = await pending.value
+        assert item.suggested_filename == source.name
+        destination = await item.path()
+        assert destination.stat().st_size == source.stat().st_size
+        assert filecmp.cmp(source, destination, shallow=False)
