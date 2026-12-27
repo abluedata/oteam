@@ -74,6 +74,7 @@ async def test_cloud_trial(tmp_octop_home, monkeypatch, capfd):
                 await expect(page.get_by_text(re.compile("中继已连接"))).to_be_visible(
                     timeout=35000
                 )
+                await page.get_by_role("checkbox", name="仅共享指定项目").check()
                 await page.get_by_role("checkbox", name=re.compile("采购计划撤回")).check()
                 await page.get_by_role("button", name="生成一次性邀请码").click()
                 await expect(

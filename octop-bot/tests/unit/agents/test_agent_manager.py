@@ -2095,9 +2095,6 @@ def test_build_harness_config_ignores_stale_aux_model(manager: AgentManager) -> 
     assert cfg.memory_aux_heavy_model is None
 
 
-@pytest.mark.skip(
-    reason="HarnessAgentConfig monkeypatch incompatible with SecurityPolicy.apply_to_config"
-)
 def test_build_harness_config_passes_default_model_without_embedded_providers(
     manager: AgentManager,
     monkeypatch: pytest.MonkeyPatch,
@@ -2105,16 +2102,15 @@ def test_build_harness_config_passes_default_model_without_embedded_providers(
     """default_model is forwarded; providers stay on HarnessAgentManager, not per-agent config."""
     from octop.infra.agents import manager as mgr_mod
 
-    captured: list[dict] = []
-
-    class _FakeCfg:
-        def __init__(self, **kwargs: object) -> None:
-            captured.append(kwargs)
-
-    monkeypatch.setattr(mgr_mod, "HarnessAgentConfig", _FakeCfg)
-    manager._build_harness_config(_row(default_model="openai-live/MiniMax-M2.7"))
-    assert captured[0]["default_model"] == "openai-live/MiniMax-M2.7"
-    assert "providers" not in captured[0]
+    ref = "test-openai/gpt-4o-mini"
+    row = _row(default_model=ref)
+    assert manager._build_harness_config(row).default_model is None
+    _seed_test_provider(manager)
+    factory = MagicMock(wraps=mgr_mod.HarnessAgentConfig)
+    monkeypatch.setattr(mgr_mod, "HarnessAgentConfig", factory)
+    cfg = manager._build_harness_config(row)
+    assert cfg.default_model == factory.call_args.kwargs["default_model"] == ref
+    assert "providers" not in factory.call_args.kwargs
 
 
 def test_build_harness_config_tolerates_bad_config_json(manager: AgentManager) -> None:

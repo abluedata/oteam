@@ -143,6 +143,7 @@ async def test_phone_trial(tmp_octop_home, tmp_path, monkeypatch, capfd):
                 await page.goto(origin + "/remote?target_id=" + target)
                 await expect(page.get_by_role("button", name="确认原型")).to_be_enabled()
                 await page.get_by_role("button", name="手机管理").click()
+                await page.get_by_role("checkbox", name="仅共享指定项目").check()
                 await expect(
                     page.get_by_role("checkbox", name=re.compile("采购计划撤回"))
                 ).to_be_checked()
