@@ -17,7 +17,11 @@ export default function ResourceCredential({
   agent,
   page,
   write,
-}: Pick<ManageProps, "agent" | "write"> & { page: Catalog["pages"][number] }) {
+  supported,
+}: Pick<ManageProps, "agent" | "write"> & {
+  page: Catalog["pages"][number];
+  supported: boolean;
+}) {
   const { t } = useTranslation();
   const [editing, setEditing] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -50,26 +54,33 @@ export default function ResourceCredential({
   return (
     <div>
       <Space wrap size="small">
-        <Switch
-          size="small"
-          aria-label={t("ego.autofill")}
-          checked={enabled}
-          disabled={!configured}
-          onChange={(checked) =>
-            write(() => egoApi.saveCredential(agent, page, checked))
-          }
-        />
-        <span>{t("ego.autofill")}</span>
-        <Button
-          type="link"
-          size="small"
-          onClick={() => {
-            setFailed(false);
-            setEditing(true);
-          }}
-        >
-          {t(configured ? "ego.replaceCredential" : "ego.setCredential")}
-        </Button>
+        {!supported && <span>{t("ego.manualLogin")}</span>}
+        {(supported || enabled) && (
+          <>
+            <Switch
+              size="small"
+              aria-label={t("ego.autofill")}
+              checked={enabled}
+              disabled={!configured}
+              onChange={(checked) =>
+                write(() => egoApi.saveCredential(agent, page, checked))
+              }
+            />
+            <span>{t("ego.autofill")}</span>
+          </>
+        )}
+        {supported && (
+          <Button
+            type="link"
+            size="small"
+            onClick={() => {
+              setFailed(false);
+              setEditing(true);
+            }}
+          >
+            {t(configured ? "ego.replaceCredential" : "ego.setCredential")}
+          </Button>
+        )}
         {configured && (
           <Popconfirm
             title={t("ego.forgetConfirm")}
@@ -81,7 +92,7 @@ export default function ResourceCredential({
           </Popconfirm>
         )}
       </Space>
-      {editing && (
+      {supported && editing && (
         <Modal
           open
           title={t("ego.autofill") + " · " + page.resource}

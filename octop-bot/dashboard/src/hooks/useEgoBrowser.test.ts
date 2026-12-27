@@ -56,3 +56,33 @@ it("rejects a disabled engine even with a stale matching binding, and clears acc
   expect(result.current.session).toBeNull();
   expect(open).not.toHaveBeenCalled();
 });
+
+it("only switches among verified members of this exact room and forgets stale choices", async () => {
+  const parent = data("room");
+  const peer = {
+    ...data("room~expert").session,
+    agent_id: "expert",
+    parent_agent_id: "a",
+    parent_thread_id: "room",
+  };
+  state
+    .mockResolvedValueOnce({
+      ...parent,
+      members: [
+        peer,
+        { ...peer, parent_thread_id: "other" },
+        { ...peer, parent_agent_id: "other" },
+        { ...peer, access: "deny" },
+      ],
+    })
+    .mockResolvedValueOnce(parent);
+  const open = vi.fn();
+  const { result } = renderHook(() => useEgoBrowser("a", "room", true, open));
+  await waitFor(() => expect(result.current.sessions).toHaveLength(2));
+  act(() => result.current.select(peer.session_id));
+  expect(result.current.session).toEqual(peer);
+  expect(open).toHaveBeenCalledOnce();
+  await act(async () => result.current.refresh());
+  expect(result.current.session).toEqual(parent.session);
+  expect(result.current.sessions).toEqual([parent.session]);
+});

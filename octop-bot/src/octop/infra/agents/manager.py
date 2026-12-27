@@ -4239,6 +4239,7 @@ class AgentManager:
         user_display: str = "User",
     ) -> None:
         from octop.infra.agents.teams import is_team_agent  # noqa: PLC0415
+        from octop.infra.control.browser.skill import sync_browser_skill
 
         team_host = is_team_agent(row)
         uid = self._connector_uid_for(row)
@@ -4263,10 +4264,9 @@ class AgentManager:
             len(tool_set),
             sorted(tool_set)[:8],
         )
-        if not team_host and getattr(row, "kind", None) != "managed":
-            from octop.infra.control.browser.skill import sync_browser_skill
-
+        if not team_host:
             await sync_browser_skill(self._repos, row, agent, self.get_config(row.agent_id))
+        if not team_host and getattr(row, "kind", None) != "managed":
             ws = agent.workspace
             try:
                 from octop.infra.agents.builtin_skills import (  # noqa: PLC0415

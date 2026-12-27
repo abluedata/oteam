@@ -58,3 +58,27 @@ it("checks query hints against the server before mounting the shared chat and vi
   await screen.findByRole("alert");
   expect(screen.queryByText("shared")).toBeNull();
 });
+
+it("binds chat and preview to the same selected team member", async () => {
+  state.mockResolvedValue({
+    available: true,
+    session: null,
+    members: ["x", "y"].map((agent) => ({
+      parent_agent_id: "a",
+      parent_thread_id: "room",
+      agent_id: agent,
+      thread_id: "room~" + agent,
+      session_id: "session-" + agent,
+      access: "control",
+      state: "ready",
+    })),
+  });
+  render(
+    <MemoryRouter>
+      <EgoWorkbench agent="a" thread="room" initialSession="session-y" />
+    </MemoryRouter>,
+  );
+  expect(await screen.findByText("y/room~y")).toBeTruthy();
+  expect(screen.getByText("session-y")).toBeTruthy();
+  expect(screen.queryByText("a/room")).toBeNull();
+});

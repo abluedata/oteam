@@ -500,9 +500,14 @@ function ChatPageInner({ isVisible = true, routeParams }: ChatPageProps) {
     setActiveTab: setDockActiveTab,
   } = useChatDockPanel(isMobile, resolvedAgentId);
 
+  const membersStillTalking =
+    isTeamChat &&
+    liveSpeakers.some(
+      (id) => id.trim() && id !== (activeAgent?.agent_id ?? ""),
+    );
+
   const ego = useEgoBrowser(
     !inFreeGroup &&
-      !isTeamChat &&
       !sharedExpertViewer &&
       !activeAgent?.bridge &&
       userCan(user, "browser")
@@ -511,7 +516,7 @@ function ChatPageInner({ isVisible = true, routeParams }: ChatPageProps) {
     activeThreadId,
     isVisible,
     openEgoTab,
-    isStreaming,
+    isStreaming || membersStillTalking,
   );
   const bridgeConnectionId =
     activeAgent?.bridge && activeAgent.bridge_connection_id
@@ -971,12 +976,6 @@ function ChatPageInner({ isVisible = true, routeParams }: ChatPageProps) {
     },
     [handleSend, t],
   );
-
-  const membersStillTalking =
-    isTeamChat &&
-    liveSpeakers.some(
-      (id) => id.trim() && id !== (activeAgent?.agent_id ?? ""),
-    );
 
   const shouldDeferQueueFlush = useCallback(
     (threadId: string) => {

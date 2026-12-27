@@ -51,6 +51,7 @@ export default function PageGrants({ agent, catalog, write }: ManageProps) {
                   )}
                   {p.autofill && p.access === "control" && (
                     <ResourceCredential
+                      supported={catalog.autofill_available === true}
                       key={agent + ":" + p.page_id + ":" + p.version}
                       agent={agent}
                       page={p}

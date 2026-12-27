@@ -5,11 +5,11 @@ P="$PWD"
 O="${OTEAM_BOT:-$P/../..}"
 [[ -x "$O/.venv/bin/python" && -x "$O/dashboard/node_modules/.bin/vitest" ]] || { echo '请先安装开发分支的后端和前端依赖，并设置 OTEAM_BOT。'; exit 1; }
 ./build.sh
-python3 -m unittest
+uv run --no-sync python -m unittest
 cd "$O/dashboard"
 ./node_modules/.bin/vitest run src/components/BrowserWorkspace/ src/pages/Chat/components/ChatDockPanel.ego.test.tsx src/hooks/useEgoBrowser.test.ts --maxWorkers=2
 cd "$O"
-echo '正在临时 Oteam 中验证小 O 的 Skill 加载、本机 ego-lite 和面板接管…'
+echo '正在临时 Oteam 中验证官方 Skill、本机 ego-lite、多助手转交和人工接管…'
 scratch=$(mktemp -d)
 trap 'rm -f "$scratch/check"; rmdir "$scratch"' EXIT
 rc=0

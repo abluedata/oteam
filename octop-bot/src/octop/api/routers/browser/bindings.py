@@ -11,7 +11,7 @@ from pydantic import BaseModel, ConfigDict
 from octop.api.deps import get_server, require_permission
 from octop.infra.control.browser.autofill import CredentialStore, fill
 from octop.infra.control.browser.bindings import Bindings, Rejected
-from octop.infra.control.browser.engines import for_manager, get_engine
+from octop.infra.control.browser.collaboration import BrowserCollaboration
 from octop.infra.users.identity import User
 
 router = APIRouter(prefix="/browser/ego", tags=["browser"])
@@ -38,6 +38,11 @@ class EgoSession(BaseModel):
     page_id: str
     can_fill: bool
     agent_id: str
+    agent_name: str
+    parent_agent_id: str | None
+    parent_thread_id: str | None
+    can_handoff: bool
+    can_continue: bool
     thread_id: str
     name: str
     resource: str
@@ -49,6 +54,20 @@ class EgoSession(BaseModel):
 class EgoState(BaseModel):
     available: bool
     session: EgoSession | None
+    members: list[EgoSession]
+
+
+class EgoHandoffTarget(BaseModel):
+    agent_id: str
+    name: str
+    grant_version: int
+
+
+class EgoHandoffRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True)
+    control_epoch: int
+    target_agent_id: str
+    grant_version: int
 
 
 class EgoFrame(BaseModel):
@@ -56,11 +75,18 @@ class EgoFrame(BaseModel):
     mime: Literal["image/png"]
 
 
-async def bindings(server: Any = Depends(get_server)) -> AsyncIterator[Bindings]:
+async def collaboration(server: Any = Depends(get_server)) -> AsyncIterator[BrowserCollaboration]:
     try:
-        yield for_manager(server.app_runtime.agent_registry)
+        yield BrowserCollaboration(server.app_runtime)
     except Rejected as exc:
         raise HTTPException(exc.status, exc.reason) from exc
+
+
+Collaboration = Annotated[BrowserCollaboration, Depends(collaboration)]
+
+
+async def bindings(service: Collaboration) -> Bindings:
+    return service.hub
 
 
 Hub = Annotated[Bindings, Depends(bindings)]
@@ -69,33 +95,46 @@ Hub = Annotated[Bindings, Depends(bindings)]
 @router.get("/state", summary="Find the authorized ego-lite task for this conversation")
 async def state(
     user: Actor,
-    hub: Hub,
+    service: Collaboration,
     agent_id: str,
     thread_id: str,
     response: Response,
     discover: bool = False,
-    server: Any = Depends(get_server),
 ) -> EgoState:
     response.headers["Cache-Control"] = "private, no-store"
-    available = get_engine(server.app_runtime.agent_registry, agent_id) is not None
-    try:
-        s = await hub.current(user.id, agent_id, thread_id, discover=discover)
-    except Rejected as exc:
-        if exc.status != 403:
-            raise
-        s = None
-    return EgoState(
-        available=available, session=EgoSession.model_validate(s.public()) if s else None
+    return EgoState.model_validate(
+        await service.state((user.id, agent_id, thread_id), discover=discover)
     )
 
 
 @router.post(
     "/bindings/{sid}/control", summary="Hand control to the user, return it or allow a preview"
 )
-async def control(sid: str, body: PanelControl, user: Actor, hub: Hub) -> EgoSession:
-    s = hub.get(user.id, sid)
-    await hub.control(s, body.action, body.control_epoch)
-    return EgoSession.model_validate(s.public())
+async def control(sid: str, body: PanelControl, user: Actor, service: Collaboration) -> EgoSession:
+    s = service.hub.get(user.id, sid)
+    await service.hub.control(s, body.action, body.control_epoch)
+    return EgoSession.model_validate(service.describe(s))
+
+
+@router.get("/bindings/{sid}/targets", summary="List agents authorized to take this page")
+async def handoff_targets(
+    sid: str, user: Actor, service: Collaboration, response: Response
+) -> list[EgoHandoffTarget]:
+    response.headers["Cache-Control"] = "private, no-store"
+    return [
+        EgoHandoffTarget.model_validate(row)
+        for row in service.targets(service.hub.get(user.id, sid))
+    ]
+
+
+@router.post("/bindings/{sid}/handoff", summary="Transfer a verified page to an idle agent")
+async def handoff(
+    sid: str, body: EgoHandoffRequest, user: Actor, service: Collaboration
+) -> EgoSession:
+    s = await service.handoff(
+        service.hub.get(user.id, sid), body.control_epoch, body.target_agent_id, body.grant_version
+    )
+    return EgoSession.model_validate(service.describe(s))
 
 
 @router.post("/bindings/{sid}/autofill", summary="Fill an opted-in resource without submitting")

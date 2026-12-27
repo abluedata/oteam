@@ -13,7 +13,9 @@ from pydantic import BaseModel, ConfigDict, Field, SecretStr, ValidationError
 from octop.api.deps import get_server, require_admin, require_permission
 from octop.infra.control.browser.autofill import Credential
 from octop.infra.control.browser.bindings import Rejected
+from octop.infra.control.browser.engines import get_engine
 from octop.infra.control.browser.policy import Access, BrowserAccess, BrowserPageDraft
+from octop.infra.control.browser.skill import SetupIssue, apply_browser_grant, setup_issue
 from octop.infra.users.identity import User
 
 router = APIRouter(prefix="/browser/ego", tags=["browser"])
@@ -60,6 +62,9 @@ class BrowserCatalog(BaseModel):
     pages: list[CatalogPage]
     events: list[BrowserActionEvent]
     can_manage: bool
+    autofill_available: bool
+    coordinator: bool
+    setup_issue: SetupIssue | None
 
 
 class BrowserCatalogVersion(BaseModel):
@@ -81,9 +86,18 @@ Admin = Annotated[User, Depends(require_admin())]
 
 
 @router.get("/catalog", summary="List authorized browser pages and recent events")
-def catalog(agent_id: str, user: Member, store: Store, response: Response) -> BrowserCatalog:
+def catalog(
+    agent_id: str, user: Member, store: Store, response: Response, server: Any = Depends(get_server)
+) -> BrowserCatalog:
     response.headers["Cache-Control"] = "private, no-store"
-    return BrowserCatalog.model_validate(store.catalog(user, agent_id))
+    result = store.catalog(user, agent_id)
+    manager = server.app_runtime.agent_registry
+    engine = get_engine(manager, agent_id)
+    return BrowserCatalog(
+        **result,
+        autofill_available=getattr(engine, "secure_fill_protocol", None) == 1,
+        setup_issue=setup_issue(manager, agent_id, engine),
+    )
 
 
 @router.put(
@@ -154,9 +168,16 @@ def page(body: BrowserPageDraft, _: Admin, store: Store) -> BrowserPageId:
 
 
 @router.put("/grants", summary="Set or revoke the agent owner's browser grant")
-def grant(body: BrowserGrant, user: Admin, store: Store) -> BrowserCatalogVersion:
+async def grant(
+    body: BrowserGrant, user: Admin, server: Any = Depends(get_server)
+) -> BrowserCatalogVersion:
     return BrowserCatalogVersion(
-        version=store.set_grant(
-            user.id, body.agent_id, body.page_id, body.access, continuous=body.continuous
+        version=await apply_browser_grant(
+            server.app_runtime.agent_registry,
+            user.id,
+            body.agent_id,
+            body.page_id,
+            body.access,
+            continuous=body.continuous,
         )
     )

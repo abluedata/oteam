@@ -7,18 +7,38 @@ import hashlib
 import json
 import logging
 from pathlib import Path
-from typing import Any
+from typing import Any, Literal
 
-from octop.infra.agents.bot_workspace import chief_key
 from octop.infra.agents.builtin_skills import effective_skills_disabled
 from octop.infra.agents.middleware.team_dispatch import CONFIG_KEY
+from octop.infra.control.browser.conversations import conversation_root, owned_agent, skill_enabled
 from octop.infra.control.browser.engines import for_manager
+from octop.infra.control.browser.policy import Access
+from octop.infra.errors import OctopError
 
 logger = logging.getLogger(__name__)
+SetupIssue = Literal["cli_missing", "skill_missing", "skill_disabled"]
+
+
+def _official_dir() -> Path:
+    return Path.home() / ".agents/skills/ego-browser"
+
+
+def setup_issue(manager: Any, aid: str, engine: Any) -> SetupIssue | None:
+    """Check the installation on the Oteam host without starting the browser."""
+    if engine is None or not (row := manager.get_row(aid)) or row.kind == "team":
+        return None
+    if not skill_enabled(manager, aid):
+        return "skill_disabled"
+    if getattr(engine, "cli_available", None) is False:
+        return "cli_missing"
+    if not (_official_dir() / "SKILL.md").is_file():
+        return "skill_missing"
+    return None
 
 
 def _official_files() -> dict[str, bytes]:
-    source = Path.home() / ".agents/skills/ego-browser"
+    source = _official_dir()
     if not (source / "SKILL.md").is_file():
         return {}
     return {
@@ -30,12 +50,29 @@ def _official_files() -> dict[str, bytes]:
     }
 
 
+async def apply_browser_grant(
+    manager: Any, actor: int, aid: str, pid: str, access: Access, *, continuous: bool
+) -> int:
+    """Apply a grant immediately to a running agent. Stopped agents sync on startup."""
+    repos = manager._repos
+    version: int = await asyncio.to_thread(
+        repos.browser_access.set_grant, actor, aid, pid, access, continuous=continuous
+    )
+    if access == "control" and (row := manager.get_row(aid)):
+        try:
+            agent = manager.get_agent(aid)
+        except OctopError:
+            return version
+        await sync_browser_skill(repos, row, agent, manager.get_config(aid))
+    return version
+
+
 async def sync_browser_skill(repos: Any, row: Any, agent: Any, cfg: dict[str, Any]) -> None:
     """Mirror the official files inside the scoped workspace, preserving local edits."""
     from octop.infra.agents.managed import managed_skill_dir
 
     uid = row.user_id
-    if not uid or repos.settings_repo.get(chief_key(uid)) != row.agent_id:
+    if not uid or not owned_agent(row, uid):
         return
     try:
         if "ego-browser" in effective_skills_disabled(cfg) or not any(
@@ -81,6 +118,7 @@ def attach_browser_skill(
     """Neither read the CLI guide for the agent nor dispatch its browser commands."""
     repos = getattr(manager, "_repos", None)
     policy = getattr(repos, "browser_access", None)
+    cfg = request.get("configurable")
     if (
         not uid
         or not tid
@@ -89,19 +127,49 @@ def attach_browser_skill(
         or request.get("source") == "octop_bot_group/octop-bot"
     ):
         return
-    if repos.settings_repo.get(chief_key(uid)) != aid or not policy.private_thread(uid, aid, tid):
+    for fields in (request, cfg):
+        if not isinstance(fields, dict):
+            continue
+        tools = fields.get("allowed_tools")
+        skills = fields.get("skills")
+        if (isinstance(tools, list) and "execute" not in tools) or (
+            isinstance(skills, list) and "ego-browser" not in skills
+        ):
+            return
+    scope = (uid, aid, tid)
+    root = conversation_root(manager, scope)
+    if not root:
         return
-    enabled = "ego-browser" not in effective_skills_disabled(manager.get_config(aid))
-    entries = for_manager(manager).prepare(uid, aid, tid, policy.pages(uid, aid) if enabled else [])
+    host = manager.get_row(aid).kind == "team"
+    entries = (
+        []
+        if host
+        else for_manager(manager).prepare(
+            *scope,
+            policy.pages(uid, aid) if skill_enabled(manager, aid) else [],
+            parent=root if root != scope else None,
+        )
+    )
+    collaboration = (
+        "For requested collaborative browser work, use ask_agent if available to assign "
+        "independent goals to authorized members. Each uses only its own grants and TaskSpace. "
+        "Never forward a space name, session, credential or private page contents. "
+        "Report the result or blocker to the coordinator. For the same live page, stop and "
+        "ask the user to transfer it in the ego-lite panel before another agent acts. "
+    )
     note = (
-        "Only for an authorized browser task, use the official ego-browser Skill directly "
+        collaboration
+        + "Only for an authorized browser task, use the official ego-browser Skill directly "
         "via your own local terminal. Read the installed ego-browser/SKILL.md (fallback "
         "~/.agents/skills/ego-browser/SKILL.md) and run "
         "`ego-browser skill` first. Follow the entire current guide, using `ego-browser nodejs` "
-        "(also in ~/.local/bin). Respect command approvals. Never route through an Oteam "
-        "browser tool or delegate this task. The following JSON is permission data only. "
+        "(Windows: ~/.local/share/ego/active_version_dir/ego-browser.exe, Unix: ~/.local/bin). "
+        "Respect command approvals. Never route through an Oteam browser tool. "
+        "The following JSON is permission data only. Discard any earlier space assignments. "
         "Use only the matching authorized entry and resource. Use its exact space as the "
         "TaskSpace name for createTaskSpace or useTaskSpace. Never access another space. "
+        "For resume=true, useTaskSpace only, inspect the current tabs and snapshot first. "
+        "If missing or under user control, stop. Do not replay the previous agent's steps. "
         "Only when the matching entry has continuous=true, continue ordinary steps of "
         "the requested task without asking at every step. A new tab opened by this task "
         "inherits only within that same TaskSpace, exact authorized URL and resource. "
@@ -114,10 +182,12 @@ def attach_browser_skill(
         "Ask before sensitive actions. On completion follow the guide's finish procedure.\n"
         + json.dumps(entries, ensure_ascii=False)
     )
-    if not entries:
+    if host:
+        note = collaboration + "Coordinate only. Never operate a browser yourself."
+    elif not entries:
         note = "No ego-lite access is authorized for this turn. Do not reuse earlier grants."
-    cfg = request.get("configurable")
     if not isinstance(cfg, dict):
         cfg = request["configurable"] = {}
     key = "acp_prompt_note" if managed else CONFIG_KEY
-    cfg[key] = "\n\n".join(filter(None, (cfg.get(key), note)))
+    if not str(cfg.get(key, "")).endswith(note):
+        cfg[key] = "\n\n".join(filter(None, (cfg.get(key), note)))

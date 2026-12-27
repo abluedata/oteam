@@ -111,4 +111,4 @@ PY
 
 ## Product plugins
 
-[Ego Lite](./plugin-ego-lite/) provides browser previews and manual takeover. Build and install it separately.
+[Ego Lite](./plugin-ego-lite/) provides separate agent previews, live page transfers and manual takeover. Build and install it separately.

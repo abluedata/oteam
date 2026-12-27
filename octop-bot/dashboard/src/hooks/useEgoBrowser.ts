@@ -6,6 +6,7 @@ interface Snapshot {
   scope: string;
   available: boolean;
   session: EgoSession | null;
+  members?: EgoSession[];
   failed?: boolean;
   denied?: boolean;
 }
@@ -16,6 +17,7 @@ export function useEgoBrowser(
   visible: boolean,
   open?: () => void,
   streaming = false,
+  initialSession?: string,
 ) {
   const user = useCurrentUser();
   const scope =
@@ -23,6 +25,7 @@ export function useEgoBrowser(
       ? JSON.stringify([user.id, agent, thread])
       : "";
   const [snapshot, set] = useState<Snapshot>();
+  const [selection, choose] = useState({ scope, id: initialSession });
   const [nonce, bump] = useState(0);
   const refresh = useCallback(() => bump((n) => n + 1), []);
   const lastOpened = useRef("");
@@ -35,7 +38,11 @@ export function useEgoBrowser(
     async function poll() {
       let delay = 10000;
       try {
-        const { available, session } = await egoApi.state(
+        const {
+          available,
+          session,
+          members = [],
+        } = await egoApi.state(
           agent!,
           thread!,
           abort.signal,
@@ -51,9 +58,21 @@ export function useEgoBrowser(
           ["control", "view"].includes(session.access)
             ? session
             : null;
+        const related =
+          available && thread
+            ? members.filter(
+                (member) =>
+                  member.parent_agent_id === agent &&
+                  member.parent_thread_id === thread &&
+                  member.agent_id !== agent &&
+                  member.session_id &&
+                  member.thread_id &&
+                  ["control", "view"].includes(member.access),
+              )
+            : [];
         discover = false;
-        if (valid || (available && streaming)) delay = 1500;
-        set({ scope, available, session: valid });
+        if (valid || related.length || (available && streaming)) delay = 1500;
+        set({ scope, available, session: valid, members: related });
       } catch (err) {
         if (abort.signal.aborted) return;
         const denied =
@@ -70,14 +89,23 @@ export function useEgoBrowser(
       window.clearTimeout(timer);
     };
   }, [scope, visible, agent, thread, nonce, streaming]);
-  const session = current?.session;
+  const sessions = current?.session
+    ? [current.session, ...(current.members ?? [])]
+    : current?.members ?? [];
+  const session =
+    sessions.find(
+      (s) => selection.scope === scope && selection.id === s.session_id,
+    ) ??
+    sessions[0] ??
+    current?.session;
+  const first = sessions[0]?.session_id;
   useEffect(() => {
-    if (!visible || !open || !current?.available || !session) return;
-    const id = scope + session.session_id;
+    if (!visible || !open || !current?.available || !first) return;
+    const id = scope + first;
     if (lastOpened.current === id) return;
     lastOpened.current = id;
     open();
-  }, [visible, current, session, open, scope]);
+  }, [visible, current, first, open, scope]);
   return {
     scope,
     agent: agent ?? "",
@@ -86,6 +114,8 @@ export function useEgoBrowser(
     failed: current?.failed,
     denied: current?.denied,
     session,
+    sessions,
+    select: (id: string) => choose({ scope, id }),
     refresh,
   };
 }

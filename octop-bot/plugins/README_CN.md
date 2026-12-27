@@ -134,4 +134,4 @@ PY
 
 ## 产品插件
 
-[Ego Lite](./plugin-ego-lite/) 提供浏览器任务预览和人工接管，需单独打包安装。
+[Ego Lite](./plugin-ego-lite/) 支持多助手任务预览、同页转交和人工接管，需单独打包安装。

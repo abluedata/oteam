@@ -25,11 +25,9 @@ async def test_official_skill_readable_by_scoped_catalog(tmp_path, monkeypatch):
     )
     monkeypatch.setattr(Path, "home", lambda: tmp_path)
     agent = NS(workspace=ws, config=NS(managed_runner="antigravity"))
-    row = NS(user_id=1, agent_id="xiao-o")
+    row = NS(user_id=1, agent_id="expert", kind="managed", enabled=1, is_shared=0)
     access = [{"access": "control"}]
-    repos = NS(
-        settings_repo=NS(get=lambda _: row.agent_id), browser_access=NS(pages=lambda *_: access)
-    )
+    repos = NS(browser_access=NS(pages=lambda *_: access))
 
     def sync():
         return sync_browser_skill(repos, row, agent, {})

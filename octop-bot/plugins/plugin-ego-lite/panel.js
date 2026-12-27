@@ -1,6 +1,5 @@
 // The only inputs come from Oteam's authenticated panel, never from model output.
-const { mode, entries, spaceId, approved } = input;
-const list = async () => (await listTaskSpaces()).filter(s =>
+const list = async ({entries, spaceId}, spaces) => (spaces ?? await listTaskSpaces()).filter(s =>
   Object.hasOwn(entries, s.name) && (spaceId == null || s.id === spaceId) &&
   (s.ownership === 'agent' || s.ownership === 'agentDelegatedToUser')
 );
@@ -46,7 +45,7 @@ async function visibleTab(task, entry, resource) {
     candidate = createHash('sha256')
       .update(JSON.stringify([tab.label, dest.href, verified ? resource : null])).digest('hex');
   }
-  return {label: tab.label, url: tab.url, candidate, verified, page: task.page(tab.label)};
+  return {label: tab.label, url: tab.url, candidate, verified, single:tabs.length === 1, page: task.page(tab.label)};
 }
 
 // This function runs in the top document. Repeat every check synchronously with
@@ -103,6 +102,7 @@ function loginForm({href, resource, credentials}) {
 
 async function fillLogin(task, space, tab) {
   const {path, nonce, resource} = input.channel;
+  const {entries} = input;
   const target = {href: new URL(entries[space.name]).href, resource};
   if (!resource || tab.label !== 'p1' || tab.candidate || tab.url !== target.href ||
       !await tab.page.evaluate(loginForm, target)) return {};
@@ -117,7 +117,7 @@ async function fillLogin(task, space, tab) {
     socket.destroy();
   }
   if (!chunks.length) return {};
-  const [current] = await list();
+  const [current] = await list(input);
   if (current?.ownership !== 'agent' || current.id !== space.id) return {};
   const after = await visibleTab(task, entries[space.name]);
   if (!after || after.label !== tab.label || after.url !== target.href) return {};
@@ -126,8 +126,9 @@ async function fillLogin(task, space, tab) {
   return {filled: filled === true};
 }
 
-async function inspect() {
-  const matches = await list();
+async function inspect(request, spaces) {
+  const {mode, entries, approved} = request;
+  const matches = await list(request, spaces);
   if (matches.length !== 1) return {};
   const [space] = matches;
   const key = {space: space.name, space_id: space.id};
@@ -145,7 +146,7 @@ async function inspect() {
     return {changed: true};
   }
   const hidden = {...key, state:'paused'};
-  const resource = input.resources?.[space.name];
+  const resource = request.resources?.[space.name];
   const tab = await visibleTab(task, entries[space.name], resource);
   if (!tab) return hidden;
   if (mode === 'fill') {
@@ -172,11 +173,17 @@ async function inspect() {
     return tab.verified ? {...popup, candidate_url:entries[space.name],
       candidate_resource:resource, sensitive:false} : popup;
   }
+  // A transfer exposes the entire space. No extra tab, even a background one, may follow.
+  if (tab.single && tab.label === 'p1' && typeof resource === 'string') {
+    ready.transferable = await tab.page.evaluate(matchesGrant, {
+      href: new URL(entries[space.name]).href, resource
+    }) === true;
+  }
   if (mode !== 'frame') return ready;
   const fs = await import('node:fs/promises');
   const path = await tab.page.screenshot();
   try {
-    const current = (await list()).find(s => s.id === space.id);
+    const current = (await list(request)).find(s => s.id === space.id);
     if (current?.ownership !== 'agent') return {...key, state:'manual'};
     const after = await visibleTab(task, entries[space.name], resource);
     if (!after || after.url !== tab.url || after.label !== tab.label ||
@@ -188,4 +195,18 @@ async function inspect() {
     await fs.unlink(path);
   }
 }
-console.log('EGO_PANEL ' + JSON.stringify(await inspect()));
+
+async function readPanel() {
+  if (input.mode !== 'states') return inspect(input);
+  const spaces = await listTaskSpaces();
+  const states = await Promise.all(input.requests.map(async request => {
+    if (request.mode !== 'state') return null;
+    try {
+      return await inspect(request, spaces);
+    } catch {
+      return null;
+    }
+  }));
+  return {states};
+}
+console.log('EGO_PANEL ' + JSON.stringify(await readPanel()));

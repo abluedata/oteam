@@ -5,22 +5,24 @@ from __future__ import annotations
 import asyncio
 import secrets
 import time
-from collections.abc import Callable
+from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field
 from typing import Any
 
 Scope = tuple[int, str, str]
 Row = dict[str, Any]
+Observer = Callable[..., Awaitable[Row]]
 
 
 def _scope_options(engine: Any, entries: dict[str, Row]) -> Row:
-    """Pass only explicitly upgraded resource labels to a compatible local panel."""
+    """A handoff also needs a fresh check of the resource on the original tab."""
     if getattr(engine, "continuous_protocol", None) != 1:
         return {}
     resources = {
         name: page["resource"]
         for name, page in entries.items()
-        if page["access"] == "control" and page.get("continuous") is True
+        if page["access"] == "control"
+        and (page.get("continuous") is True or getattr(engine, "handoff_protocol", None) == 1)
     }
     return {"resources": resources} if resources else {}
 
@@ -36,6 +38,7 @@ class Rejected(Exception):
 class Watch:
     entries: dict[str, Row]
     expires: float
+    parent: Scope | None = None
     lock: asyncio.Lock = field(default_factory=asyncio.Lock)
 
 
@@ -54,6 +57,9 @@ class Binding:
     approved: str = ""
     last_attempt: str = ""
     can_fill: bool = False
+    parent: Scope | None = None
+    transferred: bool = False
+    transferable: bool = False
 
     def public(self) -> Row:
         return {
@@ -79,10 +85,22 @@ class Binding:
             and data.get("can_fill") is True
             and getattr(self.engine, "secure_fill_protocol", None) == 1
         )
-        if (state, candidate, can_fill) != (self.state, self.candidate, self.can_fill):
+        transferable = (
+            state == "ready"
+            and not candidate
+            and data.get("transferable") is True
+            and getattr(self.engine, "handoff_protocol", None) == 1
+        )
+        if (state, candidate, can_fill, transferable) != (
+            self.state,
+            self.candidate,
+            self.can_fill,
+            self.transferable,
+        ):
             self.control_epoch += 1
             self.state, self.candidate = state, candidate
             self.can_fill = can_fill
+            self.transferable = transferable
         if state != "ready" or candidate != self.approved:
             self.approved = ""
 
@@ -94,7 +112,9 @@ class Bindings:
         self.watches: dict[Scope, Watch] = {}
         self.sessions: dict[str, Binding] = {}
 
-    def prepare(self, uid: int, aid: str, tid: str, pages: list[Row]) -> list[Row]:
+    def prepare(
+        self, uid: int, aid: str, tid: str, pages: list[Row], *, parent: Scope | None = None
+    ) -> list[Row]:
         """Give this private turn opaque names only. Never launch a browser here."""
         now = time.monotonic()
         for key, old in list(self.watches.items()):
@@ -103,10 +123,14 @@ class Bindings:
         scope = (uid, aid, tid)
         watch = self.watches.setdefault(scope, Watch({}, now))
         watch.expires = now + 3600
+        watch.parent = parent
         names = {p["page_id"]: (n, p["version"]) for n, p in watch.entries.items()}
+        resume = ""
         for s in self.sessions.values():
             if s.scope == scope:
                 names[s.page["page_id"]] = (s.space, s.page["version"])
+                if s.transferred:
+                    resume = s.space
         entries = {}
         for p in pages:
             if p["access"] != "control":
@@ -114,6 +138,8 @@ class Bindings:
             name, version = names.get(p["page_id"], ("", 0))
             if not name or version != p["version"]:
                 name = "Oteam-" + secrets.token_hex(12)
+            if resume and name != resume:
+                continue
             entries[name] = p
         watch.entries = entries
         return [
@@ -123,6 +149,7 @@ class Bindings:
                 "url": p["url"],
                 "resource": p["resource"],
                 "continuous": p.get("continuous") is True,
+                **({"resume": True} if n == resume else {}),
             }
             for n, p in entries.items()
         ]
@@ -160,15 +187,34 @@ class Bindings:
     def audit(self, s: Binding, action: str, status: str) -> None:
         self.repo.event(*s.scope[:2], action, status, policy_version=s.page["version"])
 
+    def transfer(self, s: Binding, target: Scope, page: Row) -> Binding:
+        """Replace the panel binding without copying approvals or the previous conversation."""
+        watch = self.watches.get(s.scope)
+        if watch:
+            watch.entries.pop(s.space, None)
+        self.sessions.pop(s.session_id)
+        new = Binding(target, page, s.engine, s.space, s.space_id, transferred=True)
+        new.update({"state": "ready", "transferable": True})
+        self.sessions[new.session_id] = new
+        self.audit(s, "handoff", "ok")
+        self.audit(new, "attach", "ok")
+        return new
+
     async def current(
-        self, uid: int, aid: str, tid: str, *, discover: bool = True
+        self,
+        uid: int,
+        aid: str,
+        tid: str,
+        *,
+        discover: bool = True,
+        observe: Observer | None = None,
     ) -> Binding | None:
         scope = (uid, aid, tid)
         watch = self.watches.get(scope)
         for s in list(self.sessions.values()):
             if s.scope == scope:
                 async with s.lock:
-                    return s if await self.refresh(s) else None
+                    return s if await self.refresh(s, observe=observe) else None
         if not discover or not watch or watch.expires <= time.monotonic():
             return None
         async with watch.lock:
@@ -186,16 +232,23 @@ class Bindings:
             if not entries:
                 return None
             try:
-                data = await engine.observe(
+                data = await (observe or engine.observe)(
                     {n: p["url"] for n, p in entries.items()}, **_scope_options(engine, entries)
                 )
             except (RuntimeError, OSError, ValueError, TimeoutError) as exc:
                 raise Rejected(503, "panel_unavailable") from exc
             name = data.get("space")
-            page = entries.get(name)
-            if not page or type(data.get("space_id")) is not int or watch.entries.get(name) != page:
+            if not isinstance(name, str):
                 return None
-            s = Binding(scope, page, engine, name, data["space_id"])
+            page = entries.get(name)
+            if (
+                not page
+                or type(data.get("space_id")) is not int
+                or self.watches.get(scope) is not watch
+                or watch.entries.get(name) != page
+            ):
+                return None
+            s = Binding(scope, page, engine, name, data["space_id"], parent=watch.parent)
             s.update(data)
             self.sessions[s.session_id] = s
             self.check(s)
@@ -234,11 +287,18 @@ class Bindings:
             if s.state != "ready":
                 s.approved = ""
 
-    async def refresh(self, s: Binding, *, frame: bool = False, inherit: bool = True) -> Row | None:
+    async def refresh(
+        self,
+        s: Binding,
+        *,
+        frame: bool = False,
+        inherit: bool = True,
+        observe: Observer | None = None,
+    ) -> Row | None:
         self.check(s)
         epoch = s.control_epoch
         try:
-            data: Row = await s.engine.observe(
+            data: Row = await (observe or s.engine.observe)(
                 {s.space: s.page["url"]},
                 s.space_id,
                 approved=s.approved,

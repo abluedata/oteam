@@ -10,6 +10,9 @@ if(location.hash!=="#target"){
  input.oninput=()=>{
    for (const row of document.querySelectorAll('tr')) row.hidden=!!input.value && input.value!==row.cells[0].textContent
    document.querySelector('nav span').textContent=document.querySelectorAll('tr:not([hidden])').length
+   const main=document.querySelector('main')
+   if (input.value==='达梦-manager--生产vpc-2') main.dataset.resource=input.value
+   else delete main.dataset.resource
  }
  document.querySelector('button').onclick=()=>window.open('/#target');
 }else{
