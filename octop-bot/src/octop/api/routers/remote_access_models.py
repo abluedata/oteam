@@ -9,8 +9,13 @@ from pydantic import BaseModel, Field
 from octop.infra.remote_access.contracts import Input, RemoteScope
 
 
+class PersonalPhone(Input):
+    target_type: Literal["account"]
+    target_id: Literal["self"]
+
+
 class RemotePairingRequest(Input):
-    targets: list[RemoteScope] = Field(min_length=1, max_length=64)
+    targets: list[RemoteScope | PersonalPhone] = Field(min_length=1, max_length=64)
 
 
 class RemotePairing(BaseModel):
@@ -42,7 +47,7 @@ class RemoteDevice(BaseModel):
     verification_code: str
     status: Literal["pending", "approved", "revoked"]
     last_seen_at: int | None
-    targets: list[RemoteScope]
+    targets: list[RemoteScope | PersonalPhone]
 
 
 class RemoteDevices(BaseModel):

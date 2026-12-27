@@ -26,6 +26,7 @@ export function DeviceManager({
 }) {
   const { t } = useTranslation();
   const timezone = useServerTimezone();
+  const [limited, setLimited] = useState(false);
   const [choice, setChoice] = useState(selected ? [selected] : []);
   const [invitation, setInvitation] = useState<ActiveInvite>();
   const [issue, setIssue] = useState("");
@@ -36,9 +37,17 @@ export function DeviceManager({
   const { devices, cloud, setCloud, refresh, targets, loading, listError } =
     useDeviceDirectory(supplied, !!invitation, busy);
   const allowed = targets.filter((item) => item.capabilities.includes("pair"));
-  const checked = allowed.filter((item) =>
-    choice.some((c) => sameScope(c, item)),
-  );
+  const checked = limited
+    ? allowed.filter((item) => choice.some((c) => sameScope(c, item)))
+    : [
+        {
+          target_type: "account" as const,
+          target_id: "self",
+          title: t("remote.allContent"),
+          capabilities: [],
+          status: "ready",
+        },
+      ];
   const off = cloud?.available && !cloud.enabled;
   const connecting = cloud?.enabled && !cloud.online;
   const link = new URL(
@@ -136,7 +145,11 @@ export function DeviceManager({
           </ol>
         ) : invitation && !claimed && invitation.expires_at > now ? (
           <div className={styles.invite}>
-            <PhoneSelection scopes={invitation.scopes} targets={targets} />
+            {invitation.scopes[0]?.target_type === "account" ? (
+              <p>{t("remote.allContent")}</p>
+            ) : (
+              <PhoneSelection scopes={invitation.scopes} targets={targets} />
+            )}
             {reachable ? (
               <QRCodeSVG
                 size={216}
@@ -182,22 +195,30 @@ export function DeviceManager({
           </div>
         ) : loading ? (
           <p>{t("common.loading")}</p>
-        ) : !allowed.length ? (
-          <p>
-            {t(
-              cloud && !cloud.enabled && !cloud.available
-                ? "remote.askAdmin"
-                : "remote.disabled",
-            )}
-          </p>
+        ) : cloud && !cloud.enabled && !cloud.available && !allowed.length ? (
+          <p>{t("remote.askAdmin")}</p>
         ) : (
           <>
-            <PhoneScope
-              allowed={allowed}
-              checked={checked}
-              onChange={setChoice}
-              busy={busy}
-            />
+            {!limited && <p>{t("remote.allContent")}</p>}
+            {allowed.length > 0 && (
+              <label>
+                <input
+                  type="checkbox"
+                  checked={limited}
+                  disabled={busy}
+                  onChange={(e) => setLimited(e.target.checked)}
+                />
+                {t("remote.limitPhone")}
+              </label>
+            )}
+            {limited && (
+              <PhoneScope
+                allowed={allowed}
+                checked={checked}
+                onChange={setChoice}
+                busy={busy}
+              />
+            )}
             <button
               type="button"
               disabled={!checked.length || busy || connecting || listError}
@@ -254,7 +275,11 @@ export function DeviceManager({
             <strong>
               {device.name} · {t("remote.device." + device.status)}
             </strong>
-            <PhoneSelection scopes={device.targets} targets={targets} />
+            {device.targets[0]?.target_type === "account" ? (
+              <p>{t("remote.allContent")}</p>
+            ) : (
+              <PhoneSelection scopes={device.targets} targets={targets} />
+            )}
             {!!device.last_seen_at && (
               <small>
                 {t("remote.lastSeen", {
@@ -275,8 +300,10 @@ export function DeviceManager({
                     off ||
                     connecting ||
                     listError ||
-                    !device.targets.every((scope) =>
-                      allowed.some((item) => sameScope(scope, item)),
+                    !device.targets.every(
+                      (scope) =>
+                        scope.target_type === "account" ||
+                        allowed.some((item) => sameScope(scope, item)),
                     )
                   }
                   onClick={() => void perform(() => devicesApi.approve(device))}

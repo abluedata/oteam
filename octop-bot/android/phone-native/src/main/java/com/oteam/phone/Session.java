@@ -202,6 +202,12 @@ final class Session implements Relay.Listener {
             JSONObject receipt=frame.optJSONObject("receipt");
             if (receipt!=null && !receipt.optString("command_id").equals(
                 new JSONObject(saved.getString("outstanding","{}")).optString("command_id"))) throw new JSONException("receipt");
+            if (receipt!=null && "assistant".equals(receipt.optString("target_type"))
+                && "start".equals(receipt.optString("kind")) && target!=null && "assistant".equals(target.optString("target_type"))
+                && target.optString("target_id").equals(receipt.optString("target_id"))) {
+                targetType="thread";
+                targetId=receipt.getString("run_id");
+            }
             finishCommand(receipt==null ? "未查到回执，请在电脑上核对操作结果。" : "电脑已接收操作");
             return;
         }

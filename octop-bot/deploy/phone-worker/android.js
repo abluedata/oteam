@@ -1,9 +1,11 @@
-import release from "./android.json";
+import legacy from "./android.json";
+import release from "./mobile.json";
+const previous = "Oteam-Phone-" + legacy.version + ".apk";
 
-const file = "Oteam-Phone-" + release.version + ".apk";
+const file = "Oteam-Mobile-" + release.version + ".apk";
 const page = `<!doctype html><html lang="zh-CN"><head>
 <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>Oteam 互联 · Android 下载</title>
+<title>Oteam · Android 下载</title>
 <link rel="icon" href="/pwa-192.png">
 <style>
 *{box-sizing:border-box}body{margin:0;background:#f6f8fc;color:#17223d;font:16px/1.7 system-ui,sans-serif}
@@ -19,33 +21,47 @@ code{display:block;overflow-wrap:anywhere;user-select:all;font-size:13px;color:#
 summary{cursor:pointer;font-size:14px;color:#53627a}
 </style></head><body><main>
 <header><img src="/pwa-192.png" width="38" height="38" alt="">Oteam</header>
-<h1>Oteam 互联</h1><p>用安卓手机查看电脑上的任务，接收进度更新，随时补充要求或叫停任务。</p>
-<a class="download" href="/${file}" download>下载 Android 安装包</a>
+<h1>Oteam 安卓版</h1><p>消息、会话、工作区、看板和更多。选择助手开始新对话，或在手机上接着电脑里的会话聊。</p>
+<a class="download" href="/${file}" download>下载五栏版 · Android</a>
 <small>v${release.version} · ${(release.size / 1048576).toFixed(
   2,
 )} MiB · Android 8.0 及以上</small>
 <section><strong>安装后如何配对</strong><ol>
-<li>在电脑的「手机管理」中允许跨网连接，选择任务并生成一次性邀请码。</li>
-<li>打开「Oteam 互联」，扫描电脑上的二维码或粘贴完整邀请链接。</li>
-<li>核对两端的六位校验码、设备名称和任务范围，在电脑上允许连接。</li>
+<li>在新版电脑端打开「手机互联」，允许跨网连接，生成一次性邀请码。</li>
+<li>打开「Oteam」，点「扫码配对」，扫描电脑二维码或粘贴完整邀请链接。</li>
+<li>核对两端的六位校验码、设备名称和访问范围，在电脑上允许连接。</li>
 </ol></section>
-<p>仅在扫码时需要相机权限。测试时请保持电脑在线。也可以<a href="/phone">使用手机网页版</a>。</p>
+<p>个人手机配对后自动同步有权限的会话、助手和任务。浏览工作区文件需要账号登录。请保持电脑在线。也可以<a href="/phone">使用手机网页版</a>。</p>
 <details><summary>核对安装包 SHA-256</summary><code>${
   release.sha256
+}</code></details>
+<p>需要原版任务控制客户端？<a href="/${previous}" download>下载 Oteam 互联 v${
+  legacy.version
+}</a>。两个版本可以同时安装。</p>
+<details><summary>核对旧版 SHA-256</summary><code>${
+  legacy.sha256
 }</code></details>
 </main></body></html>`;
 
 export async function android(req, env, path) {
-  if (path === "/" + file || path === "/android.apk") {
+  if (
+    path === "/" + file ||
+    path === "/" + previous ||
+    path === "/android.apk"
+  ) {
+    const download = path === "/" + previous ? previous : file;
     const url = new URL(req.url);
-    url.pathname = "/" + file;
+    url.pathname = "/" + download;
     const res = await env.ASSETS.fetch(
       new Request(url, { method: req.method, headers: req.headers }),
     );
     if (res.status !== 200 && res.status !== 206) return res;
     const headers = new Headers(res.headers);
     headers.set("Content-Type", "application/vnd.android.package-archive");
-    headers.set("Content-Disposition", 'attachment; filename="' + file + '"');
+    headers.set(
+      "Content-Disposition",
+      'attachment; filename="' + download + '"',
+    );
     headers.set("X-Content-Type-Options", "nosniff");
     headers.set("Cache-Control", "public, max-age=300");
     return new Response(res.body, { status: res.status, headers });
@@ -61,7 +77,7 @@ export async function android(req, env, path) {
           target: {
             namespace: "android_app",
             package_name: "com.oteam.phone",
-            sha256_cert_fingerprints: [release.signer],
+            sha256_cert_fingerprints: [legacy.signer],
           },
         },
       ]);

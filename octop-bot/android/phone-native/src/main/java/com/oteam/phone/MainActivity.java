@@ -176,8 +176,8 @@ public final class MainActivity extends Activity implements Session.View {
         button(body,"粘贴邀请链接",PAPER,12,this::paste);
         LinearLayout help=card();
         text(help,"在哪里找到二维码？",15,INK,true,0);
-        text(help,"在电脑打开任务的「查看进度与控制」，进入「手机管理」，允许跨网连接，选择任务后生成一次性邀请码。",14,GRAY,false,7);
-        center("端到端加密  ·  仅同步授权任务",13,GRAY,false,22);
+        text(help,"在电脑打开任务的「查看进度与控制」，进入「手机管理」，允许跨网连接，生成一次性邀请码。",14,GRAY,false,7);
+        center("端到端加密  ·  同步会话、助手与任务",13,GRAY,false,22);
         center("Oteam 互联  1.0.0",12,GRAY,false,8);
     }
 
@@ -299,19 +299,19 @@ public final class MainActivity extends Activity implements Session.View {
 
     private void tasks() {
         if (session.target==null) {
-            center("暂无可见任务",24,INK,true,90);
+            center("暂无可见内容",24,INK,true,90);
             center("请在电脑上核对这台设备的授权范围。",15,GRAY,false,14);
             button(body,"设备设置",PAPER,24,this::deviceDialog);
             return;
         }
         JSONObject t=session.target, s=session.snapshot;
         if (session.targets.length()>1)
-            button(body,"切换任务  ·  "+session.targets.length()+" 项",PAPER,16,this::choose);
+            button(body,"会话、助手与任务  ·  "+session.targets.length()+" 项",PAPER,16,this::choose);
         text(body,t.optString("title","已授权任务"),25,INK,true,24);
         text(body,status((s==null?t:s).optString("status"))+"   ·   "+(session.sending?"正在核对回执":"端到端加密"),14,BLUE,true,9);
         if (!session.notice.isEmpty()) text(body,session.notice,15,RED,false,18);
         if (s==null) {
-            if (Tasks.allowed(t,null,"start")) action(body,"start","开始任务",null);
+            if (Tasks.allowed(t,null,"start")) action(body,"start","assistant".equals(t.optString("target_type"))?"发送并新建会话":"开始任务",null);
             else if (session.notice.isEmpty())
                 text(body,t.optString("run_id").isEmpty()?"暂无执行记录":"正在同步任务…",16,GRAY,false,22);
         } else {
@@ -374,14 +374,23 @@ public final class MainActivity extends Activity implements Session.View {
             action(body,"pause","暂停",null);
             action(body,"resume","恢复",null);
         }
-        button(body,"刷新任务",PAPER,18,session::refresh);
+        button(body,"刷新列表",PAPER,18,session::refresh);
         button(body,"设备设置",TINT,10,this::deviceDialog);
     }
     private void choose() {
         String[] items=new String[session.targets.length()];
-        for (int i=0;i<items.length;i++) items[i]=session.targets.optJSONObject(i).optString("title");
+        for (int i=0;i<items.length;i++) {
+            JSONObject item=session.targets.optJSONObject(i);
+            String label=switch(item.optString("target_type")) {
+                case "assistant" -> "助手 · 新会话";
+                case "thread" -> "会话";
+                case "group" -> "群聊";
+                default -> "任务";
+            };
+            items[i]=label+"  ·  "+item.optString("title");
+        }
         JSONArray options=session.targets;
-        show(new AlertDialog.Builder(this).setTitle("选择任务").setItems(items,(d,i)->{
+        show(new AlertDialog.Builder(this).setTitle("会话、助手与任务").setItems(items,(d,i)->{
             if (options!=session.targets) { note("列表有更新，请重新选择。"); return; }
             session.select(options.optJSONObject(i));
         }).create());

@@ -75,9 +75,15 @@ def _valid_proof(public_key: str, challenge: str, signature: str) -> bool:
     return True
 
 
+ACCOUNT = {"target_type": "account", "target_id": "self"}
+
+
 class DeviceAccess:
     def __init__(self, pool: DatabasePool):
         self.repo = RemoteDeviceRepo(pool)
+
+    def account_access(self, device_id: str, user_id: int) -> bool:
+        return self.authorized(device_id, user_id, "account", "self")
 
     def authorized(self, device_id: str, user_id: int, target_type: str, target_id: str) -> bool:
         """Run admission checks the current grant in addition to its own resource policy."""
@@ -88,7 +94,10 @@ class DeviceAccess:
             row is not None
             and row.status == "approved"
             and row.user_id == user_id
-            and {"target_type": target_type, "target_id": target_id} in row.targets
+            and (
+                row.targets == [ACCOUNT]
+                or {"target_type": target_type, "target_id": target_id} in row.targets
+            )
         )
 
     def invite(self, user_id: int, targets: list[dict[str, str]]) -> dict[str, Any]:

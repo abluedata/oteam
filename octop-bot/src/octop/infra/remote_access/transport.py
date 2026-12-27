@@ -33,7 +33,7 @@ from octop.infra.remote_access.contracts import (
     request,
     submit,
 )
-from octop.infra.remote_access.devices import DeviceAccess, denied, enabled, phone_origin
+from octop.infra.remote_access.devices import ACCOUNT, DeviceAccess, denied, enabled, phone_origin
 from octop.infra.remote_access.views import (
     RemoteEvent,
     RemoteReceipt,
@@ -225,11 +225,15 @@ class PhoneChannel:
         await asyncio.to_thread(self.devices.check, self.session)
 
     async def summaries(self) -> None:
-        available = await self.runs.targets(self.uid)
+        get_targets = self.runs.targets
+        if self.session.targets == [ACCOUNT]:
+            get_targets = getattr(self.runs, "phone_targets", get_targets)
+        available = await get_targets(self.uid)
         targets = [
             RemoteTarget.model_validate(item).model_dump(exclude_none=True)
             for item in available["items"]
-            if {"target_type": item["target_type"], "target_id": item["target_id"]}
+            if self.session.targets == [ACCOUNT]
+            or {"target_type": item["target_type"], "target_id": item["target_id"]}
             in self.session.targets
         ]
         # A phone may be paired with the follow-up alone.
@@ -250,7 +254,11 @@ class PhoneChannel:
             self.summary = targets
 
     async def verify(self, op: ScopedRequest) -> None:
-        if {"target_type": op.target_type, "target_id": op.target_id} not in self.session.targets:
+        if (
+            self.session.targets != [ACCOUNT]
+            and {"target_type": op.target_type, "target_id": op.target_id}
+            not in self.session.targets
+        ):
             raise denied()
         await authorize(self.runs, self.uid, op.target_type, op.target_id, op.run_id)
 
@@ -265,6 +273,12 @@ class PhoneChannel:
         self.transfer = None
         row = await self.runs.snapshot(self.uid, op.target_type, op.target_id, op.run_id)
         snapshot = project(op, row, RemoteSnapshot)
+        if (
+            op.target_type == "thread"
+            and self.session.targets == [ACCOUNT]
+            and snapshot["status"] == "completed"
+        ):
+            snapshot["capabilities"] = ["pair", "reply"]
         data = await asyncio.to_thread(_encode_snapshot, snapshot)
         await self.verify(op)
         rules = visible_rules(snapshot)

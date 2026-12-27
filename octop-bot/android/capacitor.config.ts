@@ -5,13 +5,15 @@ const config: CapacitorConfig = {
   appName: "Oteam",
   webDir: "dist",
   server: {
+    // The relay accepts WebSocket connections from this origin only.
+    hostname: "oteam.ablue.top",
     androidScheme: "https",
     cleartext: true,
   },
   android: {
     backgroundColor: "#ffffff",
     allowMixedContent: true,
-    webContentsDebuggingEnabled: true,
+    webContentsDebuggingEnabled: false,
   },
   plugins: {
     CapacitorHttp: {

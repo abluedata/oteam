@@ -35,6 +35,8 @@ import {
 } from "./storage/accountSession";
 import {
   buildRemoteWsUrl,
+  parseInviteInput,
+  relayOrigin,
   readServerUrl,
   saveServerUrl,
 } from "./storage/serverConfig";
@@ -54,13 +56,18 @@ export default function App() {
     () => readAccountSession()?.serverUrl || readServerUrl(),
   );
   const [name, setName] = useState("Android 手机");
-  const [code, setCode] = useState(() =>
-    window.location.hash
-      .slice(1)
-      .toUpperCase()
-      .replace(/[^A-Z2-9]/g, "")
-      .slice(0, 12),
-  );
+  const [code, setCode] = useState("");
+  const [route, setRoute] = useState<string>();
+  useEffect(() => {
+    if (!window.location.hash) return;
+    const invite = parseInviteInput(window.location.href);
+    if (invite.code) {
+      setCode(invite.code);
+      setRoute(invite.route);
+      if (invite.serverUrl) setServerUrl(invite.serverUrl);
+    }
+    history.replaceState(null, "", window.location.pathname);
+  }, []);
   const [status, setStatus] = useState("connecting");
   const [credentials, setCredentials] = useState<Claim | Identity>();
   const [session, setSession] = useState<Session>();
@@ -199,7 +206,9 @@ export default function App() {
       document.addEventListener("visibilitychange", reconnect);
       unbindResume = bindAppForegroundResume(reconnect);
     }
-    const wsOverride = buildRemoteWsUrl(serverUrl);
+    const wsOverride = buildRemoteWsUrl(
+      credentials.route ? relayOrigin : serverUrl,
+    );
     const close = connectPhone(
       credentials,
       (state) => {
@@ -296,7 +305,9 @@ export default function App() {
       setAccountOnline(true);
     } catch (err) {
       setAccountError(
-        err instanceof Error ? err.message : "登录失败，请检查服务地址与账号密码",
+        err instanceof Error
+          ? err.message
+          : "登录失败，请检查服务地址与账号密码",
       );
     } finally {
       setAccountBusy(false);
@@ -304,11 +315,11 @@ export default function App() {
   }
 
   async function submitClaim() {
-    saveServerUrl(serverUrl);
+    if (!route) saveServerUrl(serverUrl);
     setStatus("connecting");
     try {
       const keys = await createKeys();
-      setCredentials({ name: name.trim(), code, keys });
+      setCredentials({ name: name.trim(), code, keys, route });
     } catch {
       setStatus("storage");
     }
@@ -329,6 +340,7 @@ export default function App() {
     setSession(undefined);
     setCredentials(undefined);
     setStatus("pair");
+    setRoute(undefined);
     setPaused(false);
     setCode("");
     void identityStore.clear().catch(() => setStatus("storage"));
@@ -349,7 +361,9 @@ export default function App() {
         api={demoApi}
         v1Api={demoV1Api}
         onDenied={(target) =>
-          setDemoTargets((prev) => prev.filter((row) => !sameScope(row, target)))
+          setDemoTargets((prev) =>
+            prev.filter((row) => !sameScope(row, target)),
+          )
         }
         onToggleDark={() => setDark((v) => !v)}
         onReconnect={() => setDemoTargets([...DEMO_TARGETS])}
@@ -401,7 +415,9 @@ export default function App() {
       <MobileShell
         identity={session.identity}
         deviceName={name}
-        serverHost={serverUrl || window.location.host}
+        serverHost={
+          credentials?.route ? relayOrigin : serverUrl || window.location.host
+        }
         connectionPath={session.path}
         online={Boolean(session.api)}
         demoMode={false}
@@ -453,7 +469,10 @@ export default function App() {
         setServerUrl(next);
         saveServerUrl(next);
       }}
-      onChangeCode={setCode}
+      onChangeCode={(value, nextRoute) => {
+        setCode(value);
+        setRoute(nextRoute);
+      }}
       onChangeName={setName}
       onSubmitAccountLogin={(u, p) => void submitAccountLogin(u, p)}
       onSubmitClaim={() => void submitClaim()}

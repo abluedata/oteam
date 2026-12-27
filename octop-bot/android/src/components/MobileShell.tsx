@@ -1,3 +1,4 @@
+import chatStyles from "./PhoneChat.module.less";
 import {
   Suspense,
   lazy,
@@ -39,10 +40,7 @@ import { useTranslation } from "react-i18next";
 import type { RemoteApi, Target } from "@dashboard/api/modules/remote/types";
 import type { RemoteSpace } from "../api/accountClient";
 import type { MobileV1Api } from "../api/mobileV1Api";
-import {
-  bindAndroidBackButton,
-  tapHaptic,
-} from "../native/capacitorBridge";
+import { bindAndroidBackButton, tapHaptic } from "../native/capacitorBridge";
 import { MobilePublishTaskSheet } from "./MobilePublishTaskSheet";
 import { MobileRepoGrantsCard } from "./MobileRepoGrantsCard";
 import { MobileSessionsTab } from "./MobileSessionsTab";
@@ -56,7 +54,7 @@ const RunDetail = lazy(() =>
 );
 
 export type MobileTab = "messages" | "sessions" | "workspaces" | "board";
-type MessageFilter = "all" | "team_task" | "group" | "thread";
+type MessageFilter = "all" | "team_task" | "group" | "thread" | "assistant";
 type BoardFilter = "pending" | "active" | "all";
 
 interface MobileShellProps {
@@ -91,9 +89,7 @@ const TERMINAL_STATUSES = new Set([
 ]);
 
 function hasActivePending(target: Target): boolean {
-  return Boolean(
-    target.pending_count && !TERMINAL_STATUSES.has(target.status),
-  );
+  return Boolean(target.pending_count && !TERMINAL_STATUSES.has(target.status));
 }
 
 function targetAvatarTone(type: Target["target_type"]): string {
@@ -162,9 +158,11 @@ export function MobileShell({
   }, [targets, query]);
 
   const messageItems = useMemo(() => {
+    if (tab === "sessions" && !v1Api)
+      return filteredTargets.filter((item) => item.target_type === "thread");
     if (msgFilter === "all") return filteredTargets;
     return filteredTargets.filter((item) => item.target_type === msgFilter);
-  }, [filteredTargets, msgFilter]);
+  }, [filteredTargets, msgFilter, tab, v1Api]);
 
   const boardTargets = useMemo(() => {
     const base = filteredTargets.filter(
@@ -226,7 +224,17 @@ export function MobileShell({
         setMoreOpen(false);
         return true;
       }
-      if (selected) {
+      const liveSelected =
+        selected &&
+        targets.find(
+          (item) =>
+            item.target_id === selected.target_id &&
+            item.target_type === selected.target_type,
+        );
+      if (liveSelected) {
+        const chat =
+          liveSelected.target_type === "thread" ||
+          liveSelected.target_type === "assistant";
         setSelected(null);
         return true;
       }
@@ -281,13 +289,17 @@ export function MobileShell({
       : "桌面端已连接"
     : "重连中…";
 
-  if (selected) {
-    const liveSelected =
-      targets.find(
-        (item) =>
-          item.target_type === selected.target_type &&
-          item.target_id === selected.target_id,
-      ) ?? selected;
+  const liveSelected =
+    selected &&
+    targets.find(
+      (item) =>
+        item.target_id === selected.target_id &&
+        item.target_type === selected.target_type,
+    );
+  if (liveSelected) {
+    const chat =
+      liveSelected.target_type === "thread" ||
+      liveSelected.target_type === "assistant";
     return (
       <div className={styles.detailShell} data-testid="mobile-target-detail">
         <header className={styles.detailHeader}>
@@ -309,7 +321,11 @@ export function MobileShell({
             </span>
           </div>
         </header>
-        <div className={styles.detailBody}>
+        <div
+          className={
+            chat ? styles.detailBody + " " + chatStyles.chat : styles.detailBody
+          }
+        >
           <Suspense
             fallback={<div className={styles.loadingPane}>加载协同详情…</div>}
           >
@@ -321,6 +337,28 @@ export function MobileShell({
                 liveSelected.run_id,
               ])}
               target={liveSelected}
+              chatLabels={
+                chat
+                  ? {
+                      me: "我",
+                      assistant: "助手",
+                      compose: "输入消息…",
+                      send: "发送",
+                    }
+                  : undefined
+              }
+              speakerNames={Object.fromEntries(
+                targets
+                  .filter((t) => t.target_type === "assistant")
+                  .map((t) => [t.target_id, t.title]),
+              )}
+              onStarted={(id) => {
+                const chat = targets.find(
+                  (item) =>
+                    item.target_type === "thread" && item.target_id === id,
+                );
+                if (chat) setSelected(chat);
+              }}
               api={api}
               identity={identity}
               onDenied={(denied) => {
@@ -399,10 +437,15 @@ export function MobileShell({
                   type="button"
                   className={styles.iconBtn}
                   data-testid="mobile-publish-task-btn"
-                  aria-label="发布任务"
+                  aria-label={v1Api ? "发布任务" : "选择助手"}
                   onClick={() => {
                     tapHaptic();
-                    setPublishOpen(true);
+                    if (v1Api) setPublishOpen(true);
+                    else {
+                      setTab("messages");
+                      setMsgFilter("assistant");
+                      setSearchQuery("");
+                    }
                   }}
                 >
                   <Plus size={21} />
@@ -438,30 +481,35 @@ export function MobileShell({
 
       <main
         className={styles.content}
-        style={subDetailOpen ? { overflow: "hidden", paddingBottom: 0 } : undefined}
+        style={
+          subDetailOpen ? { overflow: "hidden", paddingBottom: 0 } : undefined
+        }
       >
-        {tab === "messages" && (
+        {(tab === "messages" || (tab === "sessions" && !v1Api)) && (
           <>
-            <div className={styles.pillRow}>
-              {(
-                [
-                  ["all", "全部"],
-                  ["team_task", "发布任务"],
-                  ["group", "协作群聊"],
-                  ["thread", "个人助手"],
-                ] as const
-              ).map(([key, label]) => (
-                <button
-                  key={key}
-                  type="button"
-                  className={styles.pill}
-                  data-active={msgFilter === key || undefined}
-                  onClick={() => setMsgFilter(key)}
-                >
-                  {label}
-                </button>
-              ))}
-            </div>
+            {tab === "messages" && (
+              <div className={styles.pillRow}>
+                {(
+                  [
+                    ["all", "全部"],
+                    ...(!v1Api ? [["assistant", "助手"] as const] : []),
+                    ["team_task", "发布任务"],
+                    ["group", "协作群聊"],
+                    ["thread", "会话"],
+                  ] as const
+                ).map(([key, label]) => (
+                  <button
+                    key={key}
+                    type="button"
+                    className={styles.pill}
+                    data-active={msgFilter === key || undefined}
+                    onClick={() => setMsgFilter(key)}
+                  >
+                    {label}
+                  </button>
+                ))}
+              </div>
+            )}
             <div className={styles.list}>
               {messageItems.map((item) => (
                 <button
@@ -497,7 +545,11 @@ export function MobileShell({
                           ? "带审批态任务消息 · 同步看板"
                           : item.target_type === "group"
                           ? "协作群聊 · 只读同步"
-                          : "个人助手小 O / 专家 · 只读同步"}
+                          : item.target_type === "assistant"
+                          ? "发送消息，开启新会话"
+                          : item.capabilities.includes("reply")
+                          ? "个人会话 · 可续聊"
+                          : "个人会话"}
                       </span>
                       {item.target_type === "team_task" &&
                         hasActivePending(item) && (
@@ -519,7 +571,7 @@ export function MobileShell({
           </>
         )}
 
-        {tab === "sessions" && (
+        {tab === "sessions" && v1Api && (
           <MobileSessionsTab
             v1Api={v1Api}
             searchQuery={searchQuery}
@@ -842,13 +894,18 @@ export function MobileShell({
                 type="button"
                 onClick={() => {
                   setMoreOpen(false);
-                  setPublishOpen(true);
+                  if (v1Api) setPublishOpen(true);
+                  else {
+                    setTab("messages");
+                    setMsgFilter("assistant");
+                    setSearchQuery("");
+                  }
                 }}
               >
                 <span className={styles.gridIcon}>
                   <Plus size={22} />
                 </span>
-                <span>发布任务</span>
+                <span>{v1Api ? "发布任务" : "选择助手"}</span>
               </button>
               <button
                 type="button"

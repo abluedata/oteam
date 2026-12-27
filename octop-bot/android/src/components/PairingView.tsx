@@ -1,3 +1,4 @@
+import { Capacitor, registerPlugin } from "@capacitor/core";
 import { useState } from "react";
 import {
   Eye,
@@ -12,9 +13,14 @@ import { useTranslation } from "react-i18next";
 import {
   DEFAULT_SERVER_URL,
   parseInviteInput,
+  relayOrigin,
 } from "../storage/serverConfig";
 import { OteamLogoMark } from "./OteamLogoMark";
 import styles from "./PairingView.module.less";
+
+const scanner = registerPlugin<{ scan: () => Promise<{ text?: string }> }>(
+  "PhoneScanner",
+);
 
 type AuthMode = "account" | "pairing";
 
@@ -30,7 +36,7 @@ interface PairingViewProps {
   accountBusy: boolean;
   accountError: string;
   onChangeServerUrl: (next: string) => void;
-  onChangeCode: (next: string) => void;
+  onChangeCode: (next: string, route?: string) => void;
   onChangeName: (next: string) => void;
   onSubmitAccountLogin: (username: string, password: string) => void;
   onSubmitClaim: () => void;
@@ -60,9 +66,7 @@ export function PairingView({
   onOpenDemo,
 }: PairingViewProps) {
   const { t } = useTranslation();
-  const [mode, setMode] = useState<AuthMode>(() =>
-    existingDevice || code.length > 0 ? "pairing" : "account",
-  );
+  const [mode, setMode] = useState<AuthMode>("pairing");
   const [username, setUsername] = useState("");
   const [password, setPassword] = useState("");
   const [pasteHint, setPasteHint] = useState("");
@@ -75,16 +79,21 @@ export function PairingView({
 
   function handleCodeChange(raw: string) {
     const parsed = parseInviteInput(raw);
-    if (parsed.serverUrl) {
+    if (parsed.route) {
+      setShowServerField(false);
+      setPasteHint("已识别公网邀请，请核对电脑上的六位校验码。");
+    } else if (parsed.serverUrl) {
       onChangeServerUrl(parsed.serverUrl);
       if (parsed.serverUrl !== DEFAULT_SERVER_URL) {
         setShowServerField(true);
       }
       setPasteHint("已自动识别配对链接中的服务器地址与配对码");
     } else {
-      setPasteHint("");
+      setPasteHint(
+        parsed.code === undefined ? "请扫描电脑配对码或粘贴完整邀请链接。" : "",
+      );
     }
-    onChangeCode(parsed.code ?? "");
+    onChangeCode(parsed.code ?? "", parsed.route);
   }
 
   return (
@@ -95,7 +104,7 @@ export function PairingView({
         </div>
         <h1>Oteam 手机协同</h1>
         <p className={styles.subtitle}>
-          登录与电脑端相同的 Oteam 账号，在手机上同步使用消息、会话、工作区与看板审批
+          扫码连接电脑，随时找助手、继续会话和查看任务。
         </p>
       </div>
 
@@ -117,7 +126,7 @@ export function PairingView({
             data-active={mode === "pairing" || undefined}
             onClick={() => setMode("pairing")}
           >
-            配对码直连
+            扫码配对
           </button>
         </div>
 
@@ -249,6 +258,27 @@ export function PairingView({
                   onSubmitClaim();
                 }}
               >
+                {Capacitor.isPluginAvailable("PhoneScanner") && (
+                  <button
+                    type="button"
+                    className={styles.primaryBtn}
+                    onClick={async () => {
+                      try {
+                        const { text } = await scanner.scan();
+                        if (text?.startsWith(relayOrigin + "/phone#"))
+                          handleCodeChange(text);
+                        else if (text) {
+                          onChangeCode("");
+                          setPasteHint("请扫描手机互联页面的配对码。");
+                        }
+                      } catch {
+                        setPasteHint("无法打开相机，请粘贴完整邀请链接。");
+                      }
+                    }}
+                  >
+                    扫描电脑二维码
+                  </button>
+                )}
                 {showServerField && (
                   <label className={styles.field}>
                     <span>

@@ -122,7 +122,7 @@ it("waits for opt-in and an online host, then fetches current tasks without gran
   vi.mocked(devicesApi.cloud).mockResolvedValue(online);
   fireEvent.click(button("remote.refreshDevices"));
   await screen.findByText("remote.cloudOnline");
-  expect(button("remote.invite")).toBeDisabled();
+  expect(button("remote.invite")).toBeEnabled();
   expect(devicesApi.invite).not.toHaveBeenCalled();
 });
 
@@ -137,6 +137,7 @@ it("shows only pairable items, keeps a checked task visible across filters and n
     />,
   );
   await screen.findByText("remote.cloudOnline");
+  fireEvent.click(screen.getByLabelText("remote.limitPhone"));
   expect(screen.queryByText(/Forbidden/)).toBeNull();
   expect(screen.getByText("remote.viewOnly")).toBeVisible();
   const search = screen.getByRole("searchbox");
@@ -218,6 +219,7 @@ it("distinguishes tasks with the same title in both the invitation and the grant
   };
   const { container } = render(<DeviceManager targets={[first, second]} />);
   await screen.findByText("remote.cloudOnline");
+  fireEvent.click(screen.getByLabelText("remote.limitPhone"));
   fireEvent.click(screen.getByRole("checkbox", { name: /87654321/ }));
   fireEvent.click(button("remote.invite"));
   await screen.findByText("https://oteam.ablue.top/phone");
@@ -252,6 +254,7 @@ it("caps the invitation at 64 scopes even when the next row is found by search",
   }));
   render(<DeviceManager targets={rows} />);
   await screen.findByText("remote.cloudOnline");
+  fireEvent.click(screen.getByLabelText("remote.limitPhone"));
   const boxes = screen.getAllByRole("checkbox", { name: /^Task / });
   for (const box of boxes.slice(0, 64)) fireEvent.click(box);
   expect(boxes[64]).toBeDisabled();
@@ -280,6 +283,7 @@ it("removes an expired QR and requires a fresh scope choice", async () => {
     render(<DeviceManager targets={[task]} selected={task} />);
   });
   await act(async () => {
+    fireEvent.click(screen.getByLabelText("remote.limitPhone"));
     fireEvent.click(button("remote.invite"));
   });
   expect(button("remote.cloudCopy")).toBeVisible();

@@ -32,6 +32,7 @@ final class Tasks {
         if (!same(target,snap) || snap.optString("run_id").isEmpty()) return false;
         if (snap.has("capabilities") && !contains(snap.optJSONArray("capabilities"),action)) return false;
         String state = snap.optString("status");
+        if ("thread".equals(target.optString("target_type")) && "reply".equals(action)) return "completed".equals(state);
         if (state.matches("completed|failed|cancelled|canceled|aborted|done|stopping|stop_unconfirmed")) return false;
         if ("resume".equals(action)) return state.matches("stopped|paused") && !snap.optBoolean("review_required") && !rejected(snap);
         if ("stopped".equals(state)) return false;
