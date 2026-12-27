@@ -804,3 +804,34 @@ it("opens the same expert tab from a task card and its progress panel", async ()
   expect(openExpertTab.mock.calls).toEqual([[target], [target]]);
   expect(close).toHaveBeenCalledTimes(2);
 });
+
+it("displays archived progress and delivery without querying a disabled live goal", () => {
+  const read = vi.spyOn(controlledGoalsApi, "read").mockClear();
+  const task = {
+    ...sampleTask,
+    personal_chat: true,
+    status: "completed",
+    pending: [],
+    archived_at: 42,
+    can_stop: false,
+    request_text: "归档前的请求",
+    result_excerpt: "留存的交付",
+  };
+  render(
+    <MemoryRouter>
+      <PublishedTaskDetailDrawer
+        groupId={task.group_id}
+        task={task}
+        overview={null}
+        loading={false}
+        onClose={vi.fn()}
+      />
+    </MemoryRouter>,
+  );
+  expect(screen.getByText("归档前的请求")).toBeVisible();
+  expect(screen.getByText(/已归档/)).toBeVisible();
+  fireEvent.click(screen.getByText("交付结果"));
+  expect(screen.getByText("留存的交付")).toBeVisible();
+  expect(read).not.toHaveBeenCalled();
+  read.mockRestore();
+});

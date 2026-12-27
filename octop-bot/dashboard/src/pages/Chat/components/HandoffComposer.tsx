@@ -1,4 +1,4 @@
-import { useRef, useState } from "react";
+import { useLayoutEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import {
   externalAgentLabels,
@@ -7,6 +7,7 @@ import {
 import {
   organizationMessagesApi,
   type LinkedTaskMessage,
+  type ReceiptQuote,
 } from "../../../api/modules/organizationMessages";
 import { newId } from "../../../api/modules/remote/types";
 import { useCurrentUser } from "../../../hooks/useCurrentUser";
@@ -17,13 +18,15 @@ import {
   type TaskConversation,
 } from "../utils/taskConversations";
 import { TEAM_SUMMARY } from "../utils/miraTaskHelpers";
-import ChatInput from "./ChatInput";
+import ChatInput, { type ChatInputHandle } from "./ChatInput";
 import styles from "./HandoffConversation.module.less";
 
 type Continue = Parameters<typeof organizationMessagesApi.continueTask>[0];
 
 export interface HandoffComposerProps {
   hidden?: boolean;
+  reply?: { quote: ReceiptQuote; valid: boolean; clear: () => void };
+  report?: string;
   expert: string;
   conversation: TaskConversation;
   refreshLinks: () => Promise<void>;
@@ -36,6 +39,8 @@ export interface HandoffComposerProps {
 
 export function HandoffComposer({
   hidden,
+  reply,
+  report,
   expert,
   conversation,
   rememberLinkedTask,
@@ -52,6 +57,11 @@ export function HandoffComposer({
   const name = summary
     ? t("handoffPane.chief", "小o")
     : step?.expert_name || item.selected_experts?.[0] || expert;
+  const input = useRef<ChatInputHandle>(null);
+  useLayoutEffect(() => {
+    if (reply?.valid && !hidden) input.current?.focusComposer();
+  }, [reply?.quote, reply?.valid, hidden]);
+
   const [error, setError] = useState("");
   const [confirmation, setConfirmation] = useState("");
   const [choice, setChoice] = useState<{
@@ -66,6 +76,7 @@ export function HandoffComposer({
   const allowed =
     item.strategy === "single" &&
     !item.revoked &&
+    !item.archived_at &&
     !item.workspace_name &&
     !item.workspace_mounts?.length &&
     item.selected_expert_ids?.length === 1 &&
@@ -74,7 +85,11 @@ export function HandoffComposer({
       Boolean(question) ||
       (item.can_guide && ["running", "accepted"].includes(item.status)));
   const canBridgeViaChief = Boolean(
-    !allowed && !item.revoked && onDelegateFollowUp,
+    !allowed &&
+      !reply &&
+      !item.revoked &&
+      !item.archived_at &&
+      onDelegateFollowUp,
   );
   const canSendAny = allowed || canBridgeViaChief;
   const allowImages = Boolean(allowed && item.status === "completed");
@@ -110,7 +125,8 @@ export function HandoffComposer({
 
   async function send(text: string, files: ChatAttachment[] = []) {
     const body = text.trim();
-    if (!canSendAny || busy.current) return false;
+    if (!canSendAny || busy.current || hidden || (reply && !reply.valid))
+      return false;
     if (!body || body.length > 4000) {
       setError(t(body ? "handoffPane.tooLong" : "handoffPane.imageText"));
       return false;
@@ -159,6 +175,8 @@ export function HandoffComposer({
     const command: Continue =
       previous &&
       previous.text === body &&
+      previous.quote?.message_id === reply?.quote.message_id &&
+      previous.quote?.link_id === reply?.quote.link_id &&
       JSON.stringify(previous.round_model) === JSON.stringify(roundModel) &&
       JSON.stringify(previous.attachments ?? []) ===
         JSON.stringify(attachments) &&
@@ -176,6 +194,7 @@ export function HandoffComposer({
             requirements_version: item.requirements_version,
             command_id: newId(),
             text: body,
+            ...(reply ? { quote: reply.quote } : {}),
             ...(roundModel ? { round_model: roundModel } : {}),
             ...(attachments.length ? { attachments } : {}),
             ...(question ? { question_id: question } : {}),
@@ -189,6 +208,15 @@ export function HandoffComposer({
       if (
         accepted.source_id !== item.source_id ||
         accepted.agent_id !== item.agent_id ||
+        (reply &&
+          (accepted.source_kind !== item.source_kind ||
+            accepted.decider_id !== item.decider_id ||
+            !accepted.personal_chat ||
+            accepted.revoked ||
+            accepted.archived_at ||
+            accepted.parent_task_id !== item.group_id ||
+            accepted.group_id === item.group_id ||
+            accepted.selected_expert_ids?.length !== 1)) ||
         !(
           accepted.group_id === item.group_id ||
           accepted.parent_task_id === item.group_id
@@ -197,6 +225,7 @@ export function HandoffComposer({
       )
         throw new Error("stale");
       rememberLinkedTask(accepted);
+      reply?.clear();
       retry.current = null;
       setChoice(undefined);
       return true;
@@ -220,7 +249,23 @@ export function HandoffComposer({
 
   return (
     <footer className={styles.footer} data-handoff-input="" hidden={hidden}>
+      {reply && (
+        <div className={styles.originBar} data-testid="quoted-receipt">
+          <span className={styles.originText}>
+            #{item.link_id} · {item.title} ·{" "}
+            {t("handoffPane.roundNumber", {
+              count: conversation.rounds.length,
+              defaultValue: "第 {{count}} 轮",
+            })}{" "}
+            · {(report || item.result_excerpt || "").slice(0, 120)}
+          </span>
+          <button type="button" className={styles.detail} onClick={reply.clear}>
+            {t("mira.cancelQuote", "取消引用")}
+          </button>
+        </div>
+      )}
       <ChatInput
+        ref={input}
         chiefChat
         managed
         botName={name}
@@ -281,11 +326,13 @@ export function HandoffComposer({
             ? (submit) => (
                 <div role="alert" className={styles.error}>
                   {error}
-                  {confirmation === item.group_id && onDelegateFollowUp && (
-                    <button type="button" onClick={() => submit(confirm)}>
-                      {t("handoffPane.reconfirm", "交给小o重新确认")}
-                    </button>
-                  )}
+                  {!reply &&
+                    confirmation === item.group_id &&
+                    onDelegateFollowUp && (
+                      <button type="button" onClick={() => submit(confirm)}>
+                        {t("handoffPane.reconfirm", "交给小o重新确认")}
+                      </button>
+                    )}
                 </div>
               )
             : null

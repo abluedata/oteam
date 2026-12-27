@@ -36,6 +36,7 @@
   display: none;
 }
 .header button,
+.originBar button.detail,
 .reply button.detail {
   flex: none;
   display: inline-flex;
@@ -94,6 +95,16 @@
       var(--fn-color-brand) 6%,
       var(--fn-bg-elevated)
     );
+  }
+}
+
+.footer .originBar {
+  cursor: default;
+  button.detail {
+    width: auto;
+    padding: 0 6px;
+    color: var(--fn-color-brand);
+    white-space: nowrap;
   }
 }
 

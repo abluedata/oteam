@@ -21,6 +21,7 @@ from octop.infra.organization.message_links import (
     MessageLinks,
     MessageSourceKind,
 )
+from octop.infra.organization.personal_archive import PrivateArchiveRequest, archive_private_task
 from octop.infra.organization.personal_panel import (
     ContinuePrivateTask,
     continue_private_task,
@@ -135,13 +136,29 @@ async def continue_chat_assignment(
         return await continue_private_task(MessageLinks(runs), user.id, body)
 
 
+@router.post(
+    "/chat-coordination/archive",
+    summary="Archive or restore a completed conversation in the owner's private task queue",
+    response_model=LinkedTaskMessageList,
+)
+async def archive_chat_assignment(
+    body: PrivateArchiveRequest, user: Owner, runs: Runs
+) -> LinkedTaskMessageList:
+    with control_errors(private_turn=True):
+        return await asyncio.to_thread(archive_private_task, MessageLinks(runs), user.id, body)
+
+
 @router.get(
     "/personal-tasks",
     summary="List tasks in the current user's personal assistant space",
     response_model=LinkedTaskMessageList,
 )
-async def list_personal_tasks(user: Owner, runs: Runs) -> LinkedTaskMessageList:
-    return await asyncio.to_thread(MessageLinks(runs).list_personal, user.id)
+async def list_personal_tasks(
+    user: Owner, runs: Runs, include_archived: bool = False
+) -> LinkedTaskMessageList:
+    return await asyncio.to_thread(
+        MessageLinks(runs).list_personal, user.id, include_archived=include_archived
+    )
 
 
 @router.post(
@@ -173,10 +190,12 @@ async def list_goal_messages(
     source_id: str,
     user: Owner,
     runs: Runs,
+    include_archived: bool = False,
 ) -> LinkedTaskMessageList:
     return await asyncio.to_thread(
         MessageLinks(runs).list_for_source,
         user.id,
         source_kind,
         source_id,
+        include_archived=include_archived,
     )

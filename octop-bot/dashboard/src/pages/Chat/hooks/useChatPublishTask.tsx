@@ -256,6 +256,7 @@ export function useChatPublishTask({
           item.group_id,
           item.status,
           item.revoked,
+          item.archived_at,
           item.result_excerpt,
           item.execution_steps,
           item.requirements_version,

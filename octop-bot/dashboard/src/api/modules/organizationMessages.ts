@@ -87,7 +87,13 @@ export function hasExpertThread(
   return Boolean(step.expert_name && step.session_id?.startsWith("thr_"));
 }
 
+export interface ReceiptQuote {
+  message_id: string;
+  link_id: number;
+}
+
 export interface LinkedTaskMessage {
+  archived_at?: number | null;
   execution_steps?: PersonalStep[];
   parent_task_id?: string;
   request_text?: string;
@@ -163,11 +169,29 @@ export const organizationMessagesApi = {
         encodeURIComponent(source),
       { signal, cache: "no-store" },
     ),
-  personalTasks: () =>
-    request<LinkedTaskMessageList>("/organization/personal-tasks", {
-      cache: "no-store",
+  personalTasks: (includeArchived = false) =>
+    request<LinkedTaskMessageList>(
+      "/organization/personal-tasks" +
+        (includeArchived ? "?include_archived=true" : ""),
+      {
+        cache: "no-store",
+      },
+    ),
+  archiveTask: (body: {
+    source_id: string;
+    task_id: string;
+    link_id: number;
+    run_id: string;
+    generation: number;
+    requirements_version: number;
+    archived: boolean;
+  }) =>
+    request<LinkedTaskMessageList>("/organization/chat-coordination/archive", {
+      method: "POST",
+      body: JSON.stringify(body),
     }),
   continueTask: (body: {
+    quote?: ReceiptQuote;
     source_id: string;
     task_id: string;
     expert_id: string;
@@ -221,6 +245,7 @@ export const organizationMessagesApi = {
       source_kind: sourceKind,
       source_id: sourceId,
     });
+    if (sourceKind === "chat_thread") query.set("include_archived", "true");
     return request<LinkedTaskMessageList>(
       `/organization/message-links?${query.toString()}`,
     );

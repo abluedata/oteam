@@ -4,6 +4,10 @@ import { Maximize2, Minimize2, X } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import type { AiTeamOverview } from "../../../api/modules/octopBot";
 import type { LinkedTaskMessage } from "../../../api/modules/organizationMessages";
+import {
+  GoalExecutionSteps,
+  GoalOutcome,
+} from "../../OctopBot/workspace/GoalExecutionSteps";
 import { ControlledGoalDetail } from "../../OctopBot/workspace/ControlledGoalDetail";
 import { TaskMarkdown } from "./TaskMarkdown";
 import styles from "./TaskPanel.module.less";
@@ -104,7 +108,25 @@ export function TaskPanel({
         </div>
       )}
       <div className={styles.body} hidden={showing}>
-        {overview ? (
+        {task?.archived_at && !task.revoked ? (
+          <section className={styles.report}>
+            <strong>{task.title}</strong>
+            <p>
+              {t("mira.archivedReadOnly", "已归档，请从任务队列恢复后再继续。")}
+            </p>
+            {task.request_text && task.request_text !== task.title && (
+              <p>{task.request_text}</p>
+            )}
+            <GoalExecutionSteps
+              steps={task.execution_steps ?? []}
+              strategy={task.strategy}
+              linkId={task.link_id}
+              focusStepId={focusStepId}
+              onOpenThread={onClose}
+            />
+            <GoalOutcome task={task} hideResult />
+          </section>
+        ) : overview ? (
           <ControlledGoalDetail
             inDrawer
             liveTask={task}

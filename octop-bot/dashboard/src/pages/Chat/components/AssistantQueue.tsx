@@ -119,6 +119,11 @@ export function AssistantQueue({
             </button>
           )}
       </div>
+      {queue.failed && (
+        <span role="alert" className={styles.queueEmpty}>
+          {t("mira.archiveFailed", "归档状态未能更新，请刷新后重试。")}
+        </span>
+      )}
       <div className={styles.popoverList}>
         {!groups.length && (
           <span className={styles.queueEmpty}>
@@ -201,13 +206,14 @@ export function AssistantQueue({
                   )}
                 </span>
               </button>
-              {terminal(item) && (
+              {queue.canArchive(item) && (
                 <button
                   type="button"
                   aria-label={archiveLabel}
                   title={archiveLabel}
                   className={styles.iconBtn}
-                  onClick={() => queue.archive(item, !showArchive)}
+                  disabled={queue.pendingArchive}
+                  onClick={() => void queue.archive?.(item, !showArchive)}
                 >
                   {showArchive ? (
                     <ArchiveRestore size={15} />

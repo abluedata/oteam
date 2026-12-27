@@ -21,7 +21,7 @@ import {
 } from "../../../api/modules/organizationMessages";
 import type { ChatAttachment } from "../hooks/useChat";
 import { HandoffMaterial } from "./HandoffMaterial";
-import { HandoffComposer } from "./HandoffComposer";
+import { HandoffComposer, type HandoffComposerProps } from "./HandoffComposer";
 import { useAgent } from "../../../context/AgentContext";
 import { ProfileAvatar } from "../../Admin/Users/ProfileAvatar";
 import { useCurrentUser } from "../../../hooks/useCurrentUser";
@@ -44,6 +44,7 @@ import {
 import styles from "./HandoffConversation.module.less";
 
 interface Props {
+  reply?: HandoffComposerProps["reply"];
   expert: string;
   report?: string;
   previous?: { item: LinkedTaskMessage; onLatest: () => void };
@@ -517,7 +518,20 @@ export function HandoffConversation(props: Props) {
           </button>
         </div>
       )}
-      <HandoffComposer {...props} hidden={Boolean(previous)} />
+      {conversation.latest.archived_at ? (
+        <div role="status" className={styles.olderDivider}>
+          {t("mira.archivedReadOnly", "已归档，请从任务队列恢复后再继续。")}
+        </div>
+      ) : props.reply && !props.reply.valid && !previous ? (
+        <div role="status" className={styles.olderDivider}>
+          {t(
+            "mira.quoteUnavailable",
+            "该回执无法续做，请查看原任务的最新一轮。",
+          )}
+        </div>
+      ) : (
+        <HandoffComposer {...props} hidden={Boolean(previous)} />
+      )}
     </>
   );
 }

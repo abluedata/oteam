@@ -214,8 +214,8 @@ class ControlAdapter:
     async def authorize(self, user_id: int, target_type: str, target_id: str, run_id: str) -> bool:
         return await asyncio.to_thread(self._authorize, user_id, target_type, target_id, run_id)
 
-    def view(self, uid: int, snap: Snapshot) -> Payload:
-        goal = self.org.goals.read(uid, snap.target_id)
+    def view(self, uid: int, snap: Snapshot, *, include_archived: bool = False) -> Payload:
+        goal = self.org.goals.read(uid, snap.target_id, include_archived=include_archived)
         data = snap.model_dump(
             exclude={
                 "question": True,
@@ -255,7 +255,7 @@ class ControlAdapter:
             for step in data["steps"]:
                 if step["status"] == "failed" and step["evidence"] in visible:
                     step["error"] = step["evidence"]
-        actions = _capabilities(goal, uid, snap)
+        actions = [] if goal.archived_at is not None else _capabilities(goal, uid, snap)
         for item in data["rejections"]:
             # Historical refusals are not active rule proposals. Do not send their text,
             # even if the user can currently see the matching candidate.

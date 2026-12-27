@@ -11,12 +11,17 @@ import {
 } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import type { LinkedTaskMessage } from "../../../api/modules/organizationMessages";
+import { useCurrentUser } from "../../../hooks/useCurrentUser";
 import { useTaskQueue } from "../hooks/useTaskQueue";
 import type { EmbeddedMessageSlotMeta } from "../ChatRouteContext";
 import { primaryExpertOfTask } from "../utils/miraTaskHelpers";
 import { handoffMessageId } from "../utils/taskConversations";
 import { AssistantQueue, QueueCount } from "./AssistantQueue";
-import { SelectedHandoff, useHandoffSelection } from "./HandoffSelection";
+import {
+  HandoffReceipts,
+  SelectedHandoff,
+  useHandoffSelection,
+} from "./HandoffSelection";
 import styles from "./MiraChromeControls.module.less";
 
 export function MiraLeftHeaderBar({
@@ -173,11 +178,26 @@ export function MiraBubbleHoverActions({
 }) {
   const { t } = useTranslation();
   const selectHandoff = useHandoffSelection();
+  const receipts = useContext(HandoffReceipts);
+  const user = useCurrentUser();
+  const receiptId =
+    meta.role === "assistant" && meta.id?.startsWith("handoff:") ? meta.id : "";
+  const bound =
+    receiptId && receipts?.replyable?.has(receiptId)
+      ? receipts.byMessage.get(receiptId)
+      : undefined;
+  const expert = bound?.selected_expert_ids?.[0];
+  const blocked = !!receiptId && (!bound || !expert || !selectHandoff);
   const [liked, setLiked] = useState(false);
   const hasContent = Boolean(meta.content);
   const [choosing, setChoosing] = useState(false);
   const targets = getTasks().filter((item) => {
-    if (!meta.id || item.revoked) return false;
+    if (
+      !meta.id ||
+      item.revoked ||
+      (item.personal_chat && user && item.decider_id !== user.id)
+    )
+      return false;
     if (meta.role === "user") return item.source_message_id === meta.id;
     return (
       meta.role === "assistant" &&
@@ -219,9 +239,25 @@ export function MiraBubbleHoverActions({
       {hasContent && (
         <button
           type="button"
-          title={t("mira.quoteReply", "引用回复")}
+          disabled={blocked}
+          title={
+            blocked
+              ? t(
+                  "mira.quoteUnavailable",
+                  "该回执无法续做，请查看原任务的最新一轮。",
+                )
+              : t("mira.quoteReply", "引用回复")
+          }
           aria-label={t("mira.quoteReply", "引用回复")}
           onClick={() => {
+            if (receiptId) {
+              if (bound && expert)
+                selectHandoff?.(bound.group_id, expert, {
+                  link_id: bound.link_id,
+                  message_id: receiptId,
+                });
+              return;
+            }
             const snippet = meta.content
               .slice(0, 240)
               .replace(/\s+/g, " ")

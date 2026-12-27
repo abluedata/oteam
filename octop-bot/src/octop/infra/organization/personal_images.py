@@ -245,14 +245,19 @@ async def freeze_images(
 
 
 def _task_source(
-    db: DatabasePool, goal: Goal, images: list[PersonalImage], text_file: TextUpload | None = None
+    db: DatabasePool,
+    goal: Goal,
+    images: list[PersonalImage],
+    text_file: TextUpload | None = None,
+    *,
+    preview: bool = False,
 ) -> str:
     from .goals import Goals
 
     goals = Goals(db)
-    if not goals.allows(goal.owner_id, goal.group_id, "execute"):
+    if not preview and not goals.allows(goal.owner_id, goal.group_id, "execute"):
         raise ControlError("forbidden")
-    saved = goals.read(goal.owner_id, goal.group_id)
+    saved = goals.read(goal.owner_id, goal.group_id, include_archived=preview)
     if (
         saved.owner_id != goal.owner_id
         or not saved.plan.personal_chat
@@ -302,13 +307,13 @@ def _task_source(
 
 
 async def load_task_images(
-    db: DatabasePool, registry: AgentManager, goal: Goal
+    db: DatabasePool, registry: AgentManager, goal: Goal, *, preview: bool = False
 ) -> list[ImageContent]:
     """Resolve only the digest-bound intake of the executing task's original private chat."""
     if not goal.plan.execution or not goal.plan.execution.images:
         return []
     images = goal.plan.execution.images
-    agent = await asyncio.to_thread(_task_source, db, goal, images)
+    agent = await asyncio.to_thread(_task_source, db, goal, images, preview=preview)
     return await verified_images(registry, agent, images)
 
 
@@ -341,9 +346,11 @@ async def read_text_upload(registry: AgentManager, agent: str, item: TextUpload)
         raise ControlError("attachment_unavailable") from exc
 
 
-async def load_task_text(db: DatabasePool, registry: AgentManager, goal: Goal) -> str:
+async def load_task_text(
+    db: DatabasePool, registry: AgentManager, goal: Goal, *, preview: bool = False
+) -> str:
     upload = goal.plan.execution.text_file if goal.plan.execution else None
     if not upload:
         raise ControlError("forbidden")
-    agent = await asyncio.to_thread(_task_source, db, goal, [], upload)
+    agent = await asyncio.to_thread(_task_source, db, goal, [], upload, preview=preview)
     return await read_text_upload(registry, agent, upload)

@@ -74,6 +74,7 @@ class Goal(BaseModel):
     plan: Plan
     created_at: int
     revoked: bool
+    archived_at: int | None = Field(default=None, exclude_if=lambda value: value is None)
 
 
 def module_allowed(db: DatabasePool, uid: int, permission: str = "octop_bot") -> bool:
@@ -86,11 +87,12 @@ def module_allowed(db: DatabasePool, uid: int, permission: str = "octop_bot") ->
     )
 
 
-_SELECT = """SELECT o.workspace_id, o.owner_id, o.plan_json, o.revoked_at, o.digest,
+_HISTORY = """SELECT g.archived_at, o.workspace_id, o.owner_id, o.plan_json, o.revoked_at, o.digest,
                      g.group_id, g.name, g.created_at, g.project_id, g.user_group_id, g.control_scope,
                      g.creator_user_id, g.approver_user_id, g.user_id
               FROM organization_goals o JOIN bot_groups g ON g.group_id=o.group_id
-              WHERE g.archived_at IS NULL AND g.group_kind='task'"""
+              WHERE g.group_kind='task'"""
+_SELECT = _HISTORY + " AND g.archived_at IS NULL"
 
 
 def _goal(row: Any) -> Goal:
@@ -104,6 +106,7 @@ def _goal(row: Any) -> Goal:
         plan=Plan.model_validate_json(row["plan_json"]),
         created_at=row["created_at"],
         revoked=row["revoked_at"] is not None,
+        archived_at=row["archived_at"],
     )
 
 
@@ -150,15 +153,21 @@ class Goals:
             ).fetchall()
         return [_goal(r) for r in rows if task_scope_visible(user_id, r)]
 
-    def read(self, user_id: int, group_id: str) -> Goal:
+    def read(self, user_id: int, group_id: str, *, include_archived: bool = False) -> Goal:
         if not module_allowed(self.db, user_id):
             raise _forbidden()
         with self.db.connect() as conn:
-            row = conn.execute(_SELECT + " AND o.group_id=?", (group_id,)).fetchone()
+            select = _HISTORY if include_archived else _SELECT
+            row = conn.execute(select + " AND o.group_id=?", (group_id,)).fetchone()
         if not row:
             raise _forbidden()
         assert_group_team_access(self.db, user_id, row)
-        return _goal(row)
+        goal = _goal(row)
+        if goal.archived_at is not None and (
+            not goal.plan.personal_chat or goal.owner_id != user_id or goal.revoked
+        ):
+            raise _forbidden()
+        return goal
 
     def inspect(self, user_id: int, group_id: str) -> Goal:
         """Expose the current plan without rewriting the original intake or replay state."""
@@ -216,10 +225,12 @@ class Goals:
         """Receipt retries must not probe or charge a second time."""
         with self.db.connect() as conn:
             prior = conn.execute(
-                _SELECT + " AND o.owner_id=? AND o.command_id=?", (owner, request.command_id)
+                _HISTORY + " AND o.owner_id=? AND o.command_id=?", (owner, request.command_id)
             ).fetchone()
         if not prior:
             return None
+        if prior["archived_at"] is not None:
+            raise ControlError("stale")
         if prior["digest"] != hashlib.sha256(request.model_dump_json().encode()).hexdigest():
             raise OctopError(ErrorCode.THREAD_TURN_ACTIVE, "Conflicting goal", status=409)
         return str(prior["group_id"])
@@ -367,9 +378,11 @@ class Goals:
             if db.dialect == "postgresql":
                 conn.execute("SELECT id FROM users WHERE id=? FOR UPDATE", (user_id,))
             prior = conn.execute(
-                _SELECT + " AND o.owner_id=? AND o.command_id=?", (user_id, request.command_id)
+                _HISTORY + " AND o.owner_id=? AND o.command_id=?", (user_id, request.command_id)
             ).fetchone()
             if prior:
+                if prior["archived_at"] is not None:
+                    raise ControlError("stale")
                 if digest != prior["digest"]:
                     raise OctopError(ErrorCode.THREAD_TURN_ACTIVE, "Conflicting goal", status=409)
                 assert_group_team_access(db, user_id, prior)

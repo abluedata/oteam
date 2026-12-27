@@ -195,8 +195,9 @@ def _snapshot(
         if e.agent_id in turn["assistant_ids"]
         and turn.get("assistant_names", {}).get(e.agent_id) == e.name
     ]
+    superseded = {item.parent_task_id for item in tasks if item.parent_task_id}
     previews = [
-        _task_preview(item, can_dispatch)
+        _task_preview(item, can_dispatch and item.group_id not in superseded)
         for item in tasks
         if turn["tasks"].get(item.group_id) == item.version_snapshot()
     ]

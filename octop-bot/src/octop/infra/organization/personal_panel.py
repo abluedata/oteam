@@ -12,11 +12,12 @@ from pydantic import BaseModel, ConfigDict, Field
 from octop.infra.agents.settings.execution_engine import quick_external_agent_snapshot
 from octop.infra.db.pool import DatabasePool
 from octop.infra.db.repos.settings import SettingsRepo
+from octop.infra.db.repos.thread_messages import ThreadMessageRepo
 from octop.infra.run_control import ControlError
 
 from .goals import Goal
 from .message_links import LinkedTaskMessage, MessageLinks
-from .personal_actions import fingerprint
+from .personal_actions import check_latest, fingerprint
 from .personal_continuation import single_text_task
 from .personal_experts import assigned_expert, private_chief_thread
 from .personal_images import PersonalImage, load_task_images, load_task_text, verified_images
@@ -59,24 +60,11 @@ class PanelTarget(BaseModel):
             )
         return upload_id
 
-    def check_latest(self, db: DatabasePool, owner: int, child: str = "") -> None:
-        # The original run stays completed even after a continuation. Reject two
-        # clients replying to that same old result, including after a chief turn.
-        parent = (
-            "o.plan_json::jsonb ->> 'parent_task_id'"
-            if db.dialect == "postgresql"
-            else "json_extract(o.plan_json, '$.parent_task_id')"
-        )
-        with db.connect() as conn:
-            prior = conn.execute(
-                f"""SELECT 1 FROM organization_message_links l
-                    JOIN organization_goals o ON o.group_id=l.group_id
-                    WHERE l.source_kind='chat_thread' AND l.source_id=? AND o.owner_id=?
-                    AND o.group_id<>? AND {parent}=? LIMIT 1""",
-                (self.source_id, owner, child, self.task_id),
-            ).fetchone()
-        if prior:
-            raise ControlError("stale")
+
+class ReceiptQuote(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True, frozen=True)
+    link_id: int = Field(ge=1)
+    message_id: str = Field(min_length=1, max_length=256)
 
 
 class ContinuePrivateTask(PanelTarget):
@@ -87,10 +75,30 @@ class ContinuePrivateTask(PanelTarget):
     requirements_version: int = Field(ge=1)
     question_id: str = Field(default="", max_length=256)
 
+    quote: ReceiptQuote | None = Field(default=None, exclude_if=lambda v: v is None)
     round_model: RoundModel | None = Field(default=None, exclude_if=lambda v: v is None)
     attachments: list[PanelImageUpload] = Field(
         default_factory=list, max_length=4, exclude_if=lambda v: not v
     )
+
+    def check_quote(self, db: DatabasePool, owner: int) -> None:
+        if not self.quote:
+            return
+        key = f"handoff:{self.run_id}:{self.generation}:{self.requirements_version}"
+        if self.quote.message_id != key:
+            raise ControlError("stale")
+        with db.connect() as conn:
+            linked = conn.execute(
+                """SELECT 1 FROM organization_message_links WHERE id=? AND source_id=?
+                   AND group_id=? AND created_by=? AND source_kind='chat_thread'""",
+                (self.quote.link_id, self.source_id, self.task_id, owner),
+            ).fetchone()
+        history = ThreadMessageRepo(db)
+        if not linked or history.projection_status(self.source_id) != "ready":
+            raise ControlError("stale")
+        anchor = history.anchored_message(self.source_id, None, key)
+        if not anchor or anchor.role not in {"ai", "assistant"}:
+            raise ControlError("stale")
 
     def images(
         self, db: DatabasePool, owner: int, mid: str, *, claim: bool = False
@@ -125,6 +133,7 @@ class ContinuePrivateTask(PanelTarget):
 
     def record(self, db: DatabasePool, result: Goal) -> None:
         """Bind the command and the returned task in the same transaction as acceptance."""
+        self.check_quote(db, result.owner_id)
         if [ref.agent_id for ref in result.plan.experts] != [self.expert_id]:
             raise ControlError("forbidden")
         if self.attachments:
@@ -134,9 +143,6 @@ class ContinuePrivateTask(PanelTarget):
         value = fingerprint(self.model_dump()) + ":" + result.group_id
         if SettingsRepo(db).get_or_insert(self.receipt_key(result.owner_id), value) != value:
             raise ControlError("conflict")
-        if result.group_id == self.task_id:
-            return
-        self.check_latest(db, result.owner_id, result.group_id)
 
 
 def _linked(links: MessageLinks, owner: int, body: PanelTarget, gid: str) -> LinkedTaskMessage:
@@ -185,7 +191,7 @@ def authorize_upload(
     target = PanelTarget(source_id=source, task_id=task, expert_id=expert)
     item = _linked(links, owner, target, task)
     _image_access(links, owner, target, item)
-    target.check_latest(links.db, owner)
+    check_latest(links.db, owner, target.source_id, target.task_id)
     return target
 
 
@@ -216,6 +222,10 @@ def _prepare(links: MessageLinks, owner: int, body: ContinuePrivateTask) -> str 
     if not body.text.strip() or not body.command_id.strip():
         raise ControlError("invalid")
     item = _linked(links, owner, body, body.task_id)
+    if body.quote:
+        if item.status != "completed" or body.quote.link_id != item.link_id:
+            raise ControlError("stale")
+        body.check_quote(links.db, owner)
     receipt = SettingsRepo(links.db).get(body.receipt_key(owner))
     if receipt:
         digest, _, gid = receipt.partition(":")
@@ -288,8 +298,8 @@ async def preview_material(
 
     def check() -> Goal:
         chief = private_chief_thread(links.db, owner, source_id)
-        item = links.read_link(owner, task_id, "chat_thread", source_id)
-        goal = links.runs.org.goals.read(owner, task_id)
+        item = links.read_link(owner, task_id, "chat_thread", source_id, include_archived=True)
+        goal = links.runs.org.goals.read(owner, task_id, include_archived=True)
         if (
             item.agent_id != chief.agent_id
             or goal.revoked
@@ -306,11 +316,11 @@ async def preview_material(
     if not sessions or not inputs or index < 0:
         raise ControlError("forbidden")
     if inputs.text_file and index == 0:
-        body = await load_task_text(links.db, sessions.registry, goal)
+        body = await load_task_text(links.db, sessions.registry, goal, preview=True)
         return body.encode(), "text/plain"
     if index >= len(inputs.images):
         raise ControlError("forbidden")
-    images = await load_task_images(links.db, sessions.registry, goal)
+    images = await load_task_images(links.db, sessions.registry, goal, preview=True)
     image = images[index]
     if not image.data or image.mime_type not in ("image/jpeg", "image/png", "image/webp"):
         raise ControlError("image_unavailable")

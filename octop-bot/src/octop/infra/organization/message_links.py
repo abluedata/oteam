@@ -24,6 +24,7 @@ from octop.infra.workspaces.delegation import assign_mount_grants, workspace_gra
 
 from .goals import Goal, PersonalChatGoal, module_allowed
 from .personal_actions import AssignmentBatch, PersonalAction, parent_material
+from .personal_archive import personal_link_rows
 from .personal_continuation import Continuation
 from .personal_experts import live_expert, private_chief_thread
 from .personal_materials import check_budget
@@ -51,6 +52,7 @@ class WorkspaceMountSummary(BaseModel):
 
 
 class LinkedTaskMessage(BaseModel):
+    archived_at: int | None = Field(default=None, exclude_if=lambda v: v is None)
     ordinary: bool = Field(default=False, exclude_if=lambda v: not v)
     failure_reason: str = Field(default="", exclude_if=lambda v: not v)
     request_text: str = Field(default="", exclude_if=lambda v: not v)
@@ -327,18 +329,7 @@ class MessageLinks:
     ) -> list[LinkedTaskMessage]:
         chief = private_chief_thread(self.db, owner, source_id).agent_id
         if limit is not None:
-            with self.db.connect() as conn:
-                rows = conn.execute(
-                    """SELECT l.id, l.group_id, l.source_kind, l.source_id, l.agent_id,
-                              l.source_message_id, l.created_at FROM organization_message_links l
-                       JOIN organization_goals o ON o.group_id=l.group_id
-                       JOIN organization_workspaces w ON w.workspace_id=o.workspace_id
-                       JOIN bot_groups g ON g.group_id=o.group_id
-                       WHERE l.source_kind='chat_thread' AND l.source_id=? AND l.agent_id=?
-                         AND o.owner_id=? AND w.scope_key=? AND o.revoked_at IS NULL
-                         AND g.archived_at IS NULL ORDER BY l.created_at DESC, l.id DESC LIMIT ?""",
-                    (source_id, chief, owner, f"xiao-o:{owner}", limit),
-                ).fetchall()
+            rows = personal_link_rows(self.db, owner, source_id=source_id, chief=chief, limit=limit)
             items = self._messages(owner, reversed(rows)).items
         else:
             items = self.list_for_source(owner, "chat_thread", source_id).items
@@ -395,7 +386,13 @@ class MessageLinks:
             )
 
     def read_link(
-        self, user_id: int, group_id: str, source_kind: MessageSourceKind, source_id: str
+        self,
+        user_id: int,
+        group_id: str,
+        source_kind: MessageSourceKind,
+        source_id: str,
+        *,
+        include_archived: bool = False,
     ) -> LinkedTaskMessage:
         with self.db.connect() as conn:
             row = conn.execute(
@@ -406,10 +403,15 @@ class MessageLinks:
             ).fetchone()
         if row is None:
             raise OctopError.localized(ErrorCode.FORBIDDEN)
-        return self._message(user_id, row)
+        return self._message(user_id, row, include_archived=include_archived)
 
     def list_for_source(
-        self, user_id: int, source_kind: MessageSourceKind, source_id: str
+        self,
+        user_id: int,
+        source_kind: MessageSourceKind,
+        source_id: str,
+        *,
+        include_archived: bool = False,
     ) -> LinkedTaskMessageList:
         with self.db.connect() as conn:
             rows = conn.execute(
@@ -418,48 +420,49 @@ class MessageLinks:
                    ORDER BY created_at, id""",
                 (source_kind, source_id),
             ).fetchall()
-        page = self._messages(user_id, rows)
+        page = self._messages(user_id, rows, include_archived=include_archived)
         if source_kind == "chat_thread":
             for item in ordinary_messages(self.db, user_id, source_id):
                 page.items.append(LinkedTaskMessage.model_validate(item))
             page.items.sort(key=lambda item: item.created_at)
         return page
 
-    def list_personal(self, user_id: int) -> LinkedTaskMessageList:
-        with self.db.connect() as conn:
-            rows = conn.execute(
-                """SELECT l.id, l.group_id, l.source_kind, l.source_id, l.agent_id,
-                          l.source_message_id, l.created_at
-                   FROM organization_message_links l
-                   JOIN organization_goals o ON o.group_id=l.group_id
-                   JOIN organization_workspaces w ON w.workspace_id=o.workspace_id
-                   JOIN bot_groups g ON g.group_id=o.group_id
-                   WHERE w.scope_key=? AND o.owner_id=? AND g.archived_at IS NULL
-                     AND l.source_kind='chat_thread' ORDER BY l.id DESC""",
-                (f"xiao-o:{user_id}", user_id),
-            ).fetchall()
-        return self._messages(user_id, rows)
+    def list_personal(
+        self, user_id: int, *, include_archived: bool = False
+    ) -> LinkedTaskMessageList:
+        rows = personal_link_rows(self.db, user_id, include_archived=include_archived)
+        return self._messages(user_id, rows, include_archived=include_archived)
 
-    def _messages(self, user_id: int, rows: Iterable[DbRow]) -> LinkedTaskMessageList:
+    def _messages(
+        self, user_id: int, rows: Iterable[DbRow], *, include_archived: bool = False
+    ) -> LinkedTaskMessageList:
         items = []
         for row in rows:
             try:
-                items.append(self._message(user_id, row))
+                items.append(self._message(user_id, row, include_archived=include_archived))
             except OctopError as exc:
                 if exc.code != ErrorCode.FORBIDDEN:
                     raise
         return LinkedTaskMessageList(items=items)
 
-    def _message(self, user_id: int, link: DbRow) -> LinkedTaskMessage:
-        goal = self.runs.org.goals.read(user_id, link["group_id"])
+    def _message(
+        self, user_id: int, link: DbRow, *, include_archived: bool = False
+    ) -> LinkedTaskMessage:
+        goal = self.runs.org.goals.read(
+            user_id, link["group_id"], include_archived=include_archived
+        )
         with self.db.connect() as conn:
             # Only the original conversation can display private work, including old links.
             if goal.plan.visibility == "private":
                 first = conn.execute(
-                    "SELECT id FROM organization_message_links WHERE group_id=? ORDER BY id LIMIT 1",
+                    "SELECT id,created_by FROM organization_message_links WHERE group_id=? ORDER BY id LIMIT 1",
                     (goal.group_id,),
                 ).fetchone()
-                if first is None or first["id"] != link["id"]:
+                if (
+                    first is None
+                    or first["id"] != link["id"]
+                    or (goal.plan.personal_chat and first["created_by"] != user_id)
+                ):
                     raise OctopError.localized(ErrorCode.FORBIDDEN)
             # The checkpoint carries approval state separately from the run transcript.
             row = conn.execute(
@@ -472,7 +475,9 @@ class MessageLinks:
         snap = State.model_validate_json(row["state_json"]).view
         if (snap.target_type, snap.target_id) != ("team_task", goal.group_id):
             raise OctopError.localized(ErrorCode.FORBIDDEN)
-        view = RemoteSnapshot.model_validate(self.runs.view(user_id, snap))
+        view = RemoteSnapshot.model_validate(
+            self.runs.view(user_id, snap, include_archived=include_archived)
+        )
         actions = view.capabilities or []
         now = int(time.time())
         excerpt = None
@@ -529,6 +534,7 @@ class MessageLinks:
         inputs = goal.plan.execution if own_chat else None
         history = [entry.text for entry in view.appends] if own_chat else []
         return LinkedTaskMessage(
+            archived_at=goal.archived_at,
             request_text=request,
             text_filename=inputs.text_file.filename if inputs and inputs.text_file else "",
             image_count=len(inputs.images) if inputs else 0,

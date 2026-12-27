@@ -1,8 +1,12 @@
 import { createContext, useContext } from "react";
-import type { LinkedTaskMessage } from "../../../api/modules/organizationMessages";
+import type {
+  LinkedTaskMessage,
+  ReceiptQuote,
+} from "../../../api/modules/organizationMessages";
 import type { OpenDetail } from "./ExpertConversationCard";
 
 export const HandoffReceipts = createContext<{
+  replyable?: ReadonlySet<string>;
   roundNumbers?: ReadonlyMap<string, number>;
   byMessage: ReadonlyMap<string, LinkedTaskMessage>;
   openDetail: OpenDetail;
@@ -11,7 +15,7 @@ export const HandoffReceipts = createContext<{
 export const SelectedHandoff = createContext<string | undefined>(undefined);
 
 export const HandoffSelection = createContext<
-  ((task: string, expert: string) => void) | null
+  ((task: string, expert: string, quote?: ReceiptQuote) => void) | null
 >(null);
 
 export function useHandoffSelection() {

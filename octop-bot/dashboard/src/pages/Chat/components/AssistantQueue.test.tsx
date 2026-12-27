@@ -1,8 +1,12 @@
+import { useState } from "react";
+import * as http from "../../../api/request";
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import {
+  act,
   fireEvent,
   render,
+  renderHook,
   screen,
   waitFor,
   within,
@@ -15,7 +19,7 @@ import {
 } from "../../../api/modules/organizationMessages";
 import { octopThreadsApi } from "../../../api/modules/octopThreads";
 import { MiraLeftHeaderBar } from "./MiraChromeControls";
-import { MiraRightUtilityRail } from "./MiraRightUtilityRail";
+import { useTaskArchive } from "../hooks/useTaskQueue";
 import { ChiefFrame } from "./ChiefFrame";
 import { useHandoffSelection } from "./HandoffSelection";
 
@@ -30,6 +34,7 @@ vi.mock("../../../hooks/useServerTimezone", () => ({
   useServerTimezone: () => "Asia/Shanghai",
 }));
 afterEach(() => {
+  vi.restoreAllMocks();
   localStorage.clear();
   sessionStorage.clear();
 });
@@ -75,27 +80,180 @@ const failed = task(4, "failed");
 const paused = task(5, "paused");
 
 function bars(tasks: LinkedTaskMessage[]) {
-  const select = vi.fn(),
-    detail = vi.fn();
-  const view = render(
-    <>
-      <MiraLeftHeaderBar
-        tasks={tasks}
-        searchOpen={false}
-        onToggleSearch={vi.fn()}
-        profileLabel="个人"
-        onOpenProfile={vi.fn()}
-        onOpenDetail={detail}
-      />
-      <MiraRightUtilityRail
-        tasks={tasks}
-        onSelectTask={select}
-        onOpenDetail={detail}
-      />
-    </>,
-  );
-  return { ...view, select, detail };
+  const detail = vi.fn(),
+    refresh = vi.fn().mockResolvedValue(undefined);
+  const request = vi
+    .spyOn(http, "request")
+    .mockImplementation(async (url, init) => {
+      if (!url.endsWith("/archive")) throw new Error("unexpected URL");
+      const body = JSON.parse(String(init?.body));
+      return {
+        items: tasks
+          .filter((item) => item.group_id === body.task_id)
+          .map((item) => ({
+            ...item,
+            archived_at: body.archived ? 42 : undefined,
+          })),
+      };
+    });
+  function QueueChat() {
+    const [items, setItems] = useState(tasks);
+    return (
+      <ChiefFrame
+        className="main"
+        chief="chief"
+        threadId="thread"
+        items={items}
+        showUtilityRail
+        dockOpen={false}
+        onCloseDock={vi.fn()}
+        openDetail={detail}
+        rememberLinkedTask={(next) =>
+          setItems((prev) =>
+            prev.map((item) => (item.group_id === next.group_id ? next : item)),
+          )
+        }
+        refreshLinks={refresh}
+      >
+        <MiraLeftHeaderBar
+          tasks={items}
+          searchOpen={false}
+          onToggleSearch={vi.fn()}
+          profileLabel="个人"
+          onOpenProfile={vi.fn()}
+          onOpenDetail={detail}
+        />
+      </ChiefFrame>
+    );
+  }
+  return {
+    ...render(
+      <MemoryRouter>
+        <QueueChat />
+      </MemoryRouter>,
+    ),
+    request,
+    refresh,
+  };
 }
+it("reads the server archive on a fresh device and restores the exact revision", async () => {
+  const { request, refresh } = bars([{ ...done, archived_at: 42 }, failed]);
+  fireEvent.click(screen.getByLabelText("任务队列"));
+  fireEvent.click(await screen.findByRole("button", { name: /归档记录/ }));
+  fireEvent.click(await screen.findByLabelText("恢复 事项1"));
+  await waitFor(() => expect(refresh).toHaveBeenCalled());
+  expect(request).toHaveBeenCalledWith(
+    "/organization/chat-coordination/archive",
+    expect.objectContaining({ method: "POST" }),
+  );
+  expect(JSON.parse(String(request.mock.calls[0][1]?.body))).toEqual({
+    task_id: "group1",
+    source_id: "thread",
+    link_id: 1,
+    run_id: "run1",
+    generation: 1,
+    requirements_version: 1,
+    archived: false,
+  });
+  fireEvent.click(screen.getByRole("button", { name: /当前队列/ }));
+  await waitFor(() => expect(screen.getByText("事项1")).toBeVisible());
+});
+
+it("keeps restored tasks read-only until the server acknowledges the change", async () => {
+  const { request, refresh } = bars([{ ...done, archived_at: 42 }, failed]);
+  let complete!: () => void;
+  request.mockImplementationOnce(
+    () =>
+      new Promise((resolve) => {
+        complete = () => resolve({ items: [done] });
+      }),
+  );
+  fireEvent.click(screen.getByLabelText("任务队列"));
+  fireEvent.click(await screen.findByRole("button", { name: /归档记录/ }));
+  fireEvent.click(await screen.findByLabelText("恢复 事项1"));
+  expect(screen.getByLabelText("任务队列")).toHaveTextContent("0/1");
+  expect(screen.getByLabelText("恢复 事项1")).toBeDisabled();
+  await act(async () => {
+    complete();
+  });
+  expect(refresh).toHaveBeenCalledTimes(1);
+  expect(screen.getByLabelText("任务队列")).toHaveTextContent("1/2");
+});
+
+it.each(["changed", "revoked", "other scope"])(
+  "discards stale archive responses after %s",
+  async (reason) => {
+    const remember = vi.fn(),
+      refresh = vi.fn().mockResolvedValue(undefined);
+    vi.spyOn(organizationMessagesApi, "archiveTask").mockResolvedValue({
+      items: [{ ...done, archived_at: 42 }],
+    });
+    const { result, rerender } = renderHook(
+      ({ item, scope }) => useTaskArchive([item], scope, 11, remember, refresh),
+      {
+        initialProps: { item: done, scope: "original" },
+      },
+    );
+    let pending!: Promise<void>;
+    act(() => {
+      pending = result.current.archive(done, true);
+    });
+    rerender({
+      item: {
+        ...done,
+        generation: reason === "changed" ? 2 : 1,
+        revoked: reason === "revoked",
+      },
+      scope: reason === "other scope" ? "other" : "original",
+    });
+    await act(async () => {
+      await pending;
+    });
+    expect(remember).not.toHaveBeenCalled();
+    expect(result.current.items[0].archived_at).toBeFalsy();
+  },
+);
+
+it.each([true, false])(
+  "rolls both queue surfaces back when the server rejects archived=%s",
+  async (archiving) => {
+    const { request } = bars([
+      { ...done, archived_at: archiving ? undefined : 42 },
+      failed,
+    ]);
+    request.mockRejectedValueOnce(new Error("conflict"));
+    fireEvent.click(screen.getByLabelText("任务队列"));
+    if (!archiving)
+      fireEvent.click(await screen.findByRole("button", { name: /归档记录/ }));
+    fireEvent.click(
+      await screen.findByLabelText(archiving ? "归档 事项1" : "恢复 事项1"),
+    );
+    await waitFor(() => expect(screen.getByRole("alert")).toBeVisible());
+    expect(screen.getByText("事项1")).toBeVisible();
+    expect(screen.getByLabelText("任务队列")).toHaveTextContent(
+      archiving ? "1/2" : "0/1",
+    );
+    expect(request).toHaveBeenCalledTimes(1);
+  },
+);
+
+it("does not offer private archive actions on a shared task or a different owner's record", async () => {
+  bars([
+    { ...done, personal_chat: false },
+    { ...failed, decider_id: 12 },
+  ]);
+  fireEvent.click(screen.getByLabelText("任务队列"));
+  await screen.findByRole("searchbox");
+  expect(screen.queryByLabelText(/归档 事项/)).toBeNull();
+});
+
+it("opens archived cards as read-only history without a fallback to the coordinator", async () => {
+  const { side, send } = await openSplit({ ...done, archived_at: 42 });
+  expect(side.queryByRole("textbox")).toBeNull();
+  expect(side.getByText(/已归档/)).toBeVisible();
+  expect(send).not.toHaveBeenCalled();
+});
+
 it("ranks pending answers first and counts running, paused and expired separately", async () => {
   bars([
     done,
@@ -132,9 +290,16 @@ it("groups linked rounds, searches by expert and restores archived failures with
   expect(screen.queryByText("事项4")).toBeNull();
   expect(screen.getByLabelText("任务队列")).toHaveTextContent("1/2");
   fireEvent.click(screen.getByRole("button", { name: /归档记录/ }));
+  await waitFor(() =>
+    expect(screen.getByLabelText("恢复 事项4")).toBeEnabled(),
+  );
   fireEvent.click(screen.getByLabelText("恢复 事项4"));
   fireEvent.click(screen.getByRole("button", { name: /当前队列/ }));
+  await waitFor(() =>
+    expect(screen.getByLabelText("归档 事项4")).toBeEnabled(),
+  );
   fireEvent.click(screen.getByLabelText("归档 事项4"));
+  await waitFor(() => expect(view.request).toHaveBeenCalledTimes(3));
   view.unmount();
   bars([{ ...failed, generation: 2 }]);
   fireEvent.click(screen.getByLabelText("任务队列"));
@@ -155,6 +320,9 @@ it("keeps archive and restore usable when storage is readable but full", async (
     expect(screen.queryByText("事项73")).toBeNull();
     expect(screen.getByLabelText("任务队列")).toHaveTextContent("1/1");
     fireEvent.click(screen.getByRole("button", { name: /归档记录/ }));
+    await waitFor(() =>
+      expect(screen.getByLabelText("恢复 事项73")).toBeEnabled(),
+    );
     fireEvent.click(screen.getByLabelText("恢复 事项73"));
     fireEvent.click(screen.getByRole("button", { name: /当前队列/ }));
     await waitFor(() => expect(screen.getByText("事项73")).toBeVisible());
@@ -191,6 +359,8 @@ async function openSplit(item: LinkedTaskMessage) {
     </MemoryRouter>,
   );
   fireEvent.click(screen.getByLabelText("任务队列"));
+  if (item.archived_at)
+    fireEvent.click(await screen.findByRole("button", { name: /归档记录/ }));
   fireEvent.click(await screen.findByText(item.title));
   return { send, side: within(await screen.findByTestId("handoff-pane")) };
 }

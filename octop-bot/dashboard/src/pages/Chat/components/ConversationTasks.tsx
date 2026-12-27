@@ -68,7 +68,7 @@ export function useConversationTasks(
     request.current = token;
     setLoading(true);
     try {
-      const data = await organizationMessagesApi.personalTasks();
+      const data = await organizationMessagesApi.personalTasks(true);
       if (token === request.current) {
         const groups = taskConversations(data.items, expert).sort(
           (a, b) =>
@@ -115,7 +115,9 @@ export function useConversationTasks(
 
   const current =
     feed && feed.owner === owner && feed.expert === expert ? feed : undefined;
-  const groups = current?.groups ?? [];
+  const groups = (current?.groups ?? []).filter(
+    ({ latest }) => !latest.archived_at,
+  );
   const selected = contact?.assignment
     ? conversationForThread(groups, contact.id, contact.threadId)
     : undefined;

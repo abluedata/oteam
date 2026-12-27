@@ -169,10 +169,10 @@ class PersonalAction:
         ids = [execution.assistant] if execution.assistant else execution.assistant_ids
         if not ids or [ref.agent_id for ref in goal.plan.experts] != ids:
             raise ControlError("expert_unavailable")
-        if goal.plan.parent_task_id and parent != parent_material(
-            db, self.owner, self.tid, goal.plan.parent_task_id, execution.assistant
-        ):
-            raise ControlError("stale")
+        if parent_id := goal.plan.parent_task_id:
+            check_latest(db, self.owner, self.tid, parent_id, goal.group_id)
+            if parent != parent_material(db, self.owner, self.tid, parent_id, execution.assistant):
+                raise ControlError("stale")
         if self.continuation:
             if batch.requests or self.text != instruction:
                 raise ControlError("invalid")
@@ -336,6 +336,28 @@ def _completed_round(
             updates="".join(updates),
             result=result,
         )
+
+
+def check_latest(
+    db: DatabasePool, owner: int, source_id: str, task_id: str, child: str = ""
+) -> None:
+    # The original run stays completed even after a continuation. Reject two
+    # clients replying to that same old result, including after a chief turn.
+    parent = (
+        "o.plan_json::jsonb ->> 'parent_task_id'"
+        if db.dialect == "postgresql"
+        else "json_extract(o.plan_json, '$.parent_task_id')"
+    )
+    with db.connect() as conn:
+        prior = conn.execute(
+            f"""SELECT 1 FROM organization_message_links l
+                JOIN organization_goals o ON o.group_id=l.group_id
+                WHERE l.source_kind='chat_thread' AND l.source_id=? AND o.owner_id=?
+                AND o.group_id<>? AND {parent}=? LIMIT 1""",
+            (source_id, owner, child, task_id),
+        ).fetchone()
+    if prior:
+        raise ControlError("stale")
 
 
 def parent_material(db: DatabasePool, owner: int, tid: str, gid: str, assistant: str) -> str:
