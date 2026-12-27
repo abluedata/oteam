@@ -24,6 +24,15 @@ allprojects {
     }
 }
 
+// Use the same SDK installation for the application and its Capacitor libraries.
+subprojects { module ->
+    ['com.android.application', 'com.android.library'].each { pluginId ->
+        module.pluginManager.withPlugin(pluginId) {
+            module.android.buildToolsVersion = '35.0.0'
+        }
+    }
+}
+
 task clean(type: Delete) {
     delete rootProject.buildDir
 }

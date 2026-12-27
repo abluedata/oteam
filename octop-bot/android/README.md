@@ -32,13 +32,18 @@ npm run dev
 
 ## 同步原生工程与打包 APK
 
-Capacitor 7 默认构建需安装 **JDK 21** 与 **Android SDK**：
+构建五栏版需要 JDK 21、Android SDK Platform 35 和 Build Tools 35.0.0。先安装前端与手机端依赖，随后同步页面和插件。Gradle Wrapper 会校验 8.11.1 发行包的 SHA-256。
 
 ```bash
 cd octop-bot/android
+npm ci --prefix ../dashboard
+npm ci
 npm run cap:sync
-cd android && .\gradlew.bat assembleDebug
+cd android
+./gradlew assembleDebug
 ```
+
+Windows PowerShell 在最后一步运行 `.\gradlew.bat assembleDebug`。验证发行构建时，运行 `./gradlew testReleaseUnitTest lintRelease assembleRelease`。发行签名单独处理。
 
 编译后的测试安装包输出至 `octop-bot/android/android/app/build/outputs/apk/debug/app-debug.apk`。
 
