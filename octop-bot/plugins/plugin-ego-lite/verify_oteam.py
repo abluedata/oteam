@@ -2,12 +2,12 @@
 
 from __future__ import annotations
 
+import argparse
 import asyncio
 import base64
 import json
 import logging
 import os
-import re
 import tempfile
 import threading
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -38,8 +38,10 @@ class Fixture(BaseHTTPRequestHandler):
             return
         self.send_response(200)
         self.send_header("Content-Type", "text/html; charset=utf-8")
+        data = (ROOT / "tests/fixtures/dm-canvas.html").read_bytes()
+        self.send_header("Content-Length", str(len(data)))
         self.end_headers()
-        self.wfile.write((ROOT / "tests/fixtures/dm-canvas.html").read_bytes())
+        self.wfile.write(data)
 
     def log_message(self, *_):
         pass
@@ -60,7 +62,7 @@ async def terminal(cmd, code=""):
     return stdout.decode()
 
 
-async def exercise(home, url):
+async def exercise(home, url, *, single_space=False):
     from octop_harness.plugins import PluginRegistry
     from tests.support.app import octop_client
     from tests.support.auth import auth_header, bootstrap_admin, create_agent, seed_openai_provider
@@ -203,15 +205,21 @@ async def exercise(home, url):
         async def run(code):
             return await terminal("nodejs", code)
 
+        async def open_fixture(space):
+            # On macOS a first goto from the Chrome new-tab page can wait indefinitely
+            # for load. Wait for the loopback fixture itself, independent of chrome://.
+            return await run(
+                "const task=await createTaskSpace(" + space + ");"
+                'const page=task.page("p1");'
+                'const nav=await page.cdp("Page.navigate",{url:' + json.dumps(url) + "});"
+                "if(nav.errorText) throw new Error(nav.errorText);"
+                'await page.waitForFunction(()=>document.title==="达梦本地验收");'
+                "console.log(await page.snapshot())"
+            )
+
         assert await session() is None
         try:
-            snap = await run(
-                "const task=await createTaskSpace("
-                + name
-                + ');const page=task.page("p1");await page.goto('
-                + json.dumps(url)
-                + ");console.log(await page.snapshot())"
-            )
+            snap = await open_fixture(name)
             assert "生产vpc-20" in snap
             s = await session()
             assert s and s["state"] == "ready", s
@@ -231,13 +239,11 @@ async def exercise(home, url):
             print("PASS visible password field hides the preview")
             snap = await run(use + "console.log(await page.snapshot())")
             first = await frame()
-            target = re.search(r"searchbox @(\d+)", snap)
-            assert target, snap[:500]
+            # The CLI has used both @123 and [ref=123] in snapshots.
+            assert "searchbox" in snap
             filtered = await run(
                 use
-                + 'await page.fill("@'
-                + target[1]
-                + '",'
+                + 'await page.fill("loc=role:searchbox",'
                 + json.dumps(entry["resource"])
                 + ");console.log(await page.snapshot())"
             )
@@ -256,21 +262,22 @@ async def exercise(home, url):
             _, member_note = peers[reviewer]
             member = json.loads(member_note.splitlines()[-1])[0]
             assert member["space"] != entry["space"]
-            member_name = json.dumps(member["space"])
-            independent = await run(
-                "const task=await createTaskSpace(" + member_name + ");"
-                'const page=task.page("p1");await page.goto(' + json.dumps(url) + ");"
-                "console.log(await page.snapshot())"
-            )
-            assert "生产vpc-20" in independent
-            state = await api("GET", base + "state", params=scope)
-            assert state["session"]["session_id"] == s["session_id"]
-            assert [m["agent_id"] for m in state["members"]] == [reviewer]
-            assert state["members"][0]["session_id"] != s["session_id"]
-            await run(
-                "const task=await useTaskSpace(" + member_name + ");await task.finish({keep:[]})"
-            )
-            print("PASS ask_agent peer has a separate live Space and appears in the parent panel")
+            if not single_space:
+                member_name = json.dumps(member["space"])
+                independent = await open_fixture(member_name)
+                assert "生产vpc-20" in independent
+                state = await api("GET", base + "state", params=scope)
+                assert state["session"]["session_id"] == s["session_id"]
+                assert [m["agent_id"] for m in state["members"]] == [reviewer]
+                assert state["members"][0]["session_id"] != s["session_id"]
+                await run(
+                    "const task=await useTaskSpace("
+                    + member_name
+                    + ");await task.finish({keep:[]})"
+                )
+                print(
+                    "PASS ask_agent peer has a separate live Space and appears in the parent panel"
+                )
             s = await session()
             assert s["can_handoff"], s
             (target,) = await api("GET", path + "/targets")
@@ -301,13 +308,12 @@ async def exercise(home, url):
             filtered = await run(use + "console.log(await page.snapshot())")
             assert "生产vpc-20" not in filtered and "访问" in filtered
             print("PASS same live tab, old binding rejected, new agent retains the filter")
-            button = re.search(r"@(\d+) role:button", filtered)
-            assert button, filtered[:500]
+            assert "button" in filtered
             await run(
                 use
-                + 'const popup=page.waitForEvent("popup");await page.click("@'
-                + button[1]
-                + '");await(await popup).waitForLoadState()'
+                + """const popup=page.waitForEvent("popup");
+                await page.click("loc=role:button[name='访问']");
+                await(await popup).waitForLoadState()"""
             )
             s = await session()
             assert s["state"] == "popup", s
@@ -320,16 +326,19 @@ async def exercise(home, url):
                 "PASS direct CLI snapshots, fill and click between panel previews, popup consent and canvas",
                 len(canvas),
             )
-            manual = await control(s, "take")
-            assert manual["state"] == "manual" and (await session())["state"] == "manual"
-            assert (await client.get("/api/" + path + "/frame", headers=auth)).status_code == 409
-            s = await control(manual, "release")
-            assert s["state"] == "popup", s
-            await run(use + "await task.handOff()")
-            s = await session()
-            assert s["state"] == "manual"
-            await control(s, "release")
-            print("PASS panel takeover and official handOff, hidden preview, user return")
+            if not single_space:
+                manual = await control(s, "take")
+                assert manual["state"] == "manual" and (await session())["state"] == "manual"
+                assert (
+                    await client.get("/api/" + path + "/frame", headers=auth)
+                ).status_code == 409
+                s = await control(manual, "release")
+                assert s["state"] == "popup", s
+                await run(use + "await task.handOff()")
+                s = await session()
+                assert s["state"] == "manual"
+                await control(s, "release")
+                print("PASS panel takeover and official handOff, hidden preview, user return")
             await api("PUT", base + "grants", json={**grant, "access": "deny"})
             assert (await client.get("/api/" + path + "/frame", headers=auth)).status_code == 403
             assert await session() is None
@@ -342,6 +351,13 @@ async def exercise(home, url):
 
 
 if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument(
+        "--single-space",
+        action="store_true",
+        help="Check handoff in one live space without opening a peer space or taking manual control.",
+    )
+    args = parser.parse_args()
     with (
         tempfile.TemporaryDirectory() as tmp,
         ThreadingHTTPServer(("127.0.0.1", 0), Fixture) as http,
@@ -349,7 +365,13 @@ if __name__ == "__main__":
         os.environ.update(OCTOP_HOME=tmp, OCTOP_PORTAL_ORIGIN="")
         threading.Thread(target=http.serve_forever, daemon=True).start()
         try:
-            asyncio.run(exercise(Path(tmp), f"http://127.0.0.1:{http.server_port}/"))
+            asyncio.run(
+                exercise(
+                    Path(tmp),
+                    f"http://localhost:{http.server_port}/",
+                    single_space=args.single_space,
+                )
+            )
         finally:
             http.shutdown()
             logging.shutdown()

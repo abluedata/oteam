@@ -57,4 +57,11 @@ $env:PYTHONPATH = "$PWD;$PWD\src;$PWD\plugins\plugin-ego-lite"
 uv run --no-sync python -P plugins/plugin-ego-lite/verify_oteam.py
 ```
 
+仅验证单个浏览器空间时，在上述命令末尾加 `--single-space`。仍会检查成员权限隔离、同页转交、弹窗授权和撤权，不会打开第二个空间或切换人工控制。macOS 可在 `octop-bot` 目录执行以下命令。
+
+```sh
+uv run --no-sync python plugins/plugin-ego-lite/build.py
+PYTHONPATH="$PWD:$PWD/src:$PWD/plugins/plugin-ego-lite" uv run --no-sync python -P plugins/plugin-ego-lite/verify_oteam.py --single-space
+```
+
 当前 ZIP 只包含 `plugin.yaml`、`main.py` 和 `panel.js`。`tests/fixtures/legacy` 下的源码仅供旧版回归及升级测试使用。升级测试在内存中生成旧版 ZIP，清理历史安装包不影响测试。
