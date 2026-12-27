@@ -81,6 +81,21 @@ export function useChatCoordination({
         return true;
       } catch (error) {
         const reason = parseApiError(error)?.details?.reason;
+        const clarification =
+          reason === "dispatch_declined"
+            ? t("chat.publishTask.manualDeclined")
+            : reason === "clarify_missing_material"
+            ? t("chat.publishTask.manualMissingMaterial")
+            : reason === "assistant_required"
+            ? t("chat.publishTask.manualNeedsExpert")
+            : reason === "clarification_required"
+            ? t("chat.publishTask.manualNeedsTask")
+            : "";
+        if (clarification) {
+          retries.current.delete(key);
+          antMessage.warning(clarification);
+          return false;
+        }
         if (
           typeof reason === "string" &&
           /^(external_|workspace_|model_unavailable$|expert_unavailable$|expert_not_running$)/.test(
@@ -150,6 +165,10 @@ export function useChatCoordination({
               reason,
             )
             ? explainPersonalStepError(reason, t)
+            : reason === "dispatch_declined"
+            ? t("chat.publishTask.manualDeclined")
+            : reason === "assistant_required"
+            ? t("dispatchProposal.needTarget")
             : reason === "task_completed"
             ? t("dispatchProposal.taskCompleted")
             : status && status < 500

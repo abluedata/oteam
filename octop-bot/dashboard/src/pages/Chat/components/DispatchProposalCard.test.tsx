@@ -1,5 +1,11 @@
 import { describe, expect, it, vi, beforeEach } from "vitest";
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import {
+  act,
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+} from "@testing-library/react";
 import DispatchProposalCard from "./DispatchProposalCard";
 import {
   separateDispatchProposals,
@@ -358,4 +364,253 @@ it("keeps a legacy follow-up with a technical title readable and blocked until a
   screen.getAllByText(/old-id/).forEach((row) => expect(row).not.toBeVisible());
   expect(screen.getByText(/单独授权/)).toBeVisible();
   expect(screen.getByRole("button", { name: "确认续聊" })).toBeDisabled();
+});
+
+const review = vi.hoisted(() => vi.fn());
+vi.mock("../../../api/modules/organizationMessages", () => ({
+  organizationMessagesApi: { reviewProposal: review },
+}));
+
+describe("private draft review", () => {
+  const proposal = { ...sampleProposal, workspaces: [], proposal_id: "review" };
+  const pending = {
+    state: "pending",
+    proposal_id: proposal.proposal_id,
+    version: 1,
+    instruction: proposal.original_text,
+    experts: proposal.experts,
+    questions: proposal.questions,
+  };
+  const page = (onConfirm: () => Promise<boolean>) =>
+    render(
+      <DispatchProposalCard
+        proposal={proposal}
+        sourceId="chief"
+        onConfirm={onConfirm}
+      />,
+    );
+  beforeEach(() => {
+    localStorage.clear();
+    sessionStorage.clear();
+    review.mockReset().mockResolvedValue(pending);
+  });
+
+  it("issues a fresh draft for new instructions, expert and custom answer, then confirms only that version", async () => {
+    const confirm = vi.fn().mockResolvedValue(true);
+    const first = page(confirm);
+    const edit = await screen.findByRole("button", { name: "修改或补充" });
+    await waitFor(() => expect(edit).toBeEnabled());
+    fireEvent.click(edit);
+    const instruction = "保留登录，先整理权限范围。";
+    const change = (name: string, value: string) =>
+      fireEvent.change(screen.getByRole("textbox", { name }), {
+        target: { value },
+      });
+    change("修改或补充要求", instruction);
+    change("改派给", "质量专家");
+    change("凭据形态", "仅数据库");
+    expect(screen.getByRole("button", { name: "确认派活" })).toBeDisabled();
+    const updated = {
+      ...pending,
+      proposal_id: "new-version",
+      version: 2,
+      instruction,
+      experts: [{ agent_id: "qa", name: "质量专家" }],
+      questions: [
+        {
+          ...proposal.questions[0],
+          options: ["仅数据库", ...proposal.questions[0].options],
+          default: "仅数据库",
+        },
+      ],
+    };
+    review.mockResolvedValue(updated);
+    const save = screen.getByRole("button", { name: "更新草案" });
+    fireEvent.click(save);
+    fireEvent.click(save);
+    expect(await screen.findByText("更新后的要求")).toBeVisible();
+    expect(screen.getByText(instruction)).toBeVisible();
+    expect(screen.getByText(/质量专家.*qa/)).toBeVisible();
+    expect(review).toHaveBeenCalledTimes(2);
+    expect(review).toHaveBeenLastCalledWith({
+      source_id: "chief",
+      proposal_id: "review",
+      version: 1,
+      action: "revise",
+      instruction,
+      assistant: "质量专家",
+      answers: { cred: "仅数据库" },
+    });
+    expect(confirm).not.toHaveBeenCalled();
+    first.unmount();
+    expect(JSON.stringify(localStorage)).not.toContain(instruction);
+    page(confirm);
+    expect(await screen.findByText("更新后的要求")).toBeVisible();
+    expect(screen.getByText(instruction)).toBeVisible();
+    fireEvent.click(screen.getByRole("button", { name: "确认派活" }));
+    await screen.findByText("已受理");
+    expect(confirm).toHaveBeenCalledExactlyOnceWith({
+      proposal_id: "new-version",
+      version: 2,
+      answers: { cred: "仅数据库" },
+      workspace_modes: {},
+    });
+  });
+
+  it("lets the user stop without granting a workspace, and restores the stopped state", async () => {
+    const confirm = vi.fn();
+    const view = render(
+      <DispatchProposalCard
+        proposal={{ ...proposal, workspaces: sampleProposal.workspaces }}
+        sourceId="chief"
+        onConfirm={confirm}
+      />,
+    );
+    const stop = await screen.findByRole("button", { name: "先不执行" });
+    await waitFor(() => expect(stop).toBeEnabled());
+    review.mockResolvedValue({ ...pending, state: "stopped" });
+    fireEvent.click(stop);
+    expect(await screen.findByText("已取消本次草案")).toBeVisible();
+    expect(review).toHaveBeenLastCalledWith({
+      source_id: "chief",
+      proposal_id: "review",
+      version: 1,
+      action: "stop",
+    });
+    expect(screen.queryByRole("button", { name: "确认派活" })).toBeNull();
+    expect(screen.queryByText("已受理")).toBeNull();
+    view.unmount();
+    page(confirm);
+    expect(await screen.findByText("已取消本次草案")).toBeVisible();
+    expect(confirm).not.toHaveBeenCalled();
+  });
+
+  it("keeps the change after a failed request and never confirms a typed refusal", async () => {
+    const confirm = vi.fn();
+    page(confirm);
+    const edit = await screen.findByRole("button", { name: "修改或补充" });
+    await waitFor(() => expect(edit).toBeEnabled());
+    fireEvent.click(edit);
+    const input = screen.getByRole("textbox", { name: "修改或补充要求" });
+    fireEvent.change(input, { target: { value: "先别执行" } });
+    review
+      .mockRejectedValueOnce(new Error("offline"))
+      .mockResolvedValue({ ...pending, state: "stopped" });
+    const save = screen.getByRole("button", { name: "更新草案" });
+    fireEvent.click(save);
+    await screen.findByRole("alert");
+    expect(input).toHaveValue("先别执行");
+    expect(screen.getByRole("button", { name: "确认派活" })).toBeDisabled();
+    fireEvent.click(save);
+    expect(await screen.findByText("已取消本次草案")).toBeVisible();
+    expect(confirm).not.toHaveBeenCalled();
+  });
+
+  it("reloads the real decision after a stale or uncertain confirmation", async () => {
+    const confirm = vi.fn().mockResolvedValue(false);
+    review
+      .mockResolvedValueOnce(pending)
+      .mockResolvedValue({ ...pending, state: "stopped" });
+    page(confirm);
+    const submit = screen.getByRole("button", { name: "确认派活" });
+    await waitFor(() => expect(submit).toBeEnabled());
+    fireEvent.click(submit);
+    await waitFor(
+      () => expect(screen.getByText("已取消本次草案")).toBeVisible(),
+      { timeout: 500 },
+    );
+    expect(confirm).toHaveBeenCalledOnce();
+    expect(review).toHaveBeenCalledTimes(2);
+  });
+
+  it("requests a new explicit workspace decision after every edit", async () => {
+    const confirm = vi.fn().mockResolvedValue(true);
+    render(
+      <DispatchProposalCard
+        sourceId="chief"
+        proposal={{
+          ...proposal,
+          workspaces: sampleProposal.workspaces.slice(0, 1),
+        }}
+        onConfirm={confirm}
+      />,
+    );
+    const box = screen.getByRole("checkbox");
+    await waitFor(() => expect(box).toBeEnabled());
+    fireEvent.click(box);
+    fireEvent.click(screen.getByRole("radio", { name: "可写" }));
+    fireEvent.click(screen.getByRole("button", { name: "修改或补充" }));
+    fireEvent.change(screen.getByRole("textbox", { name: "修改或补充要求" }), {
+      target: { value: "补充用例" },
+    });
+    review.mockResolvedValue({
+      ...pending,
+      proposal_id: "other",
+      version: 2,
+      instruction: "补充用例",
+    });
+    fireEvent.click(screen.getByRole("button", { name: "更新草案" }));
+    await screen.findByText("更新后的要求");
+    expect(screen.getByRole("checkbox")).not.toBeChecked();
+    expect(screen.getByRole("button", { name: "确认派活" })).toBeDisabled();
+    expect(
+      screen.getByRole("radio", { name: "只读", checked: true }),
+    ).toBeDisabled();
+    expect(confirm).not.toHaveBeenCalled();
+  });
+
+  it("does not leak a revised draft when the account changes before reloading", async () => {
+    const confirm = vi.fn();
+    review
+      .mockResolvedValueOnce({
+        ...pending,
+        proposal_id: "other",
+        version: 2,
+        instruction: "敏感修订内容",
+      })
+      .mockRejectedValueOnce(new Error("forbidden"));
+    const view = page(confirm);
+    await screen.findByText("敏感修订内容");
+    identity.id = 13;
+    try {
+      view.rerender(
+        <DispatchProposalCard
+          proposal={proposal}
+          sourceId="chief"
+          onConfirm={confirm}
+        />,
+      );
+      expect(screen.queryByText("敏感修订内容")).toBeNull();
+      await screen.findByRole("alert");
+      expect(screen.getByRole("button", { name: "确认派活" })).toBeDisabled();
+      fireEvent.click(screen.getByRole("button", { name: "重新读取草案" }));
+      await waitFor(() =>
+        expect(screen.getByRole("button", { name: "确认派活" })).toBeEnabled(),
+      );
+    } finally {
+      identity.id = 12;
+    }
+  });
+
+  it("expires while the user is reading the draft", () => {
+    vi.useFakeTimers();
+    try {
+      const confirm = vi.fn();
+      render(
+        <DispatchProposalCard
+          proposal={{ ...proposal, expires_at: Date.now() / 1000 + 2 }}
+          onConfirm={confirm}
+        />,
+      );
+      expect(screen.getByRole("button", { name: "确认派活" })).toBeEnabled();
+      act(() => {
+        vi.advanceTimersByTime(2100);
+      });
+      expect(screen.getByRole("button", { name: "确认派活" })).toBeDisabled();
+      expect(screen.getByText(/草案已失效/)).toBeVisible();
+      expect(confirm).not.toHaveBeenCalled();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
 });

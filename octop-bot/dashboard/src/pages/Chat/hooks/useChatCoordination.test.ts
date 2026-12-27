@@ -9,6 +9,10 @@ import {
   useChatCoordination,
 } from "./useChatCoordination";
 
+vi.mock("react-i18next", () => ({
+  useTranslation: () => ({ t: (key: string) => key }),
+}));
+
 vi.mock("@/utils/antdMessage", () => ({
   message: {
     info: vi.fn(),
@@ -183,3 +187,40 @@ describe("personal assistant coordination", () => {
     expect(accepted).toHaveBeenCalledTimes(1);
   });
 });
+
+it.each([
+  ["派活：请勿派发任务，比较 A/B", "dispatch_declined", "manualDeclined"],
+  [
+    "/delegate 比较 A/B，只提供 A：旧版",
+    "clarify_missing_material",
+    "manualMissingMaterial",
+  ],
+  [
+    "派活：请安排「功能规划助手」整理需求",
+    "assistant_required",
+    "manualNeedsExpert",
+  ],
+  ["派活：只读", "clarification_required", "manualNeedsTask"],
+])(
+  "shows a specific clarification without accepting %s",
+  async (text, reason, key) => {
+    const { message } = await import("@/utils/antdMessage");
+    vi.spyOn(organizationMessagesApi, "coordinate").mockRejectedValue(
+      new Error(JSON.stringify({ error: { details: { reason } } })),
+    );
+    const accepted = vi.fn();
+    const { result } = renderHook(() =>
+      useChatCoordination({
+        enabled: true,
+        sourceId: "chat",
+        onConfigure: vi.fn(),
+        onAccepted: accepted,
+      }),
+    );
+    await expect(result.current.tryCoordinate(text, false)).resolves.toBe(
+      false,
+    );
+    expect(accepted).not.toHaveBeenCalled();
+    expect(message.warning).toHaveBeenLastCalledWith("chat.publishTask." + key);
+  },
+);

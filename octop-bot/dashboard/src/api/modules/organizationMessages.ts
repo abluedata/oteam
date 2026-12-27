@@ -17,6 +17,30 @@ export interface DispatchProposalConfirmPayload {
   workspace_modes: Record<string, WorkspaceMountMode>;
 }
 
+export interface DispatchReviewRequest {
+  source_id: string;
+  proposal_id: string;
+  version: number;
+  action: "inspect" | "revise" | "stop";
+  instruction?: string;
+  assistant?: string;
+  answers?: Record<string, string>;
+}
+
+export interface DispatchReviewResult {
+  state: "pending" | "accepted" | "stopped";
+  proposal_id: string;
+  version: number;
+  instruction: string;
+  experts: { agent_id: string; name: string; runner?: string }[];
+  questions: {
+    id: string;
+    label: string;
+    options: string[];
+    default: string;
+  }[];
+}
+
 export interface WorkspaceBinding {
   workspace_id: string;
   alias?: string;
@@ -161,6 +185,11 @@ export const organizationMessagesApi = {
     }[];
   }) =>
     request<LinkedTaskMessage>("/organization/chat-coordination/continue", {
+      method: "POST",
+      body: JSON.stringify(body),
+    }),
+  reviewProposal: (body: DispatchReviewRequest) =>
+    request<DispatchReviewResult>("/organization/chat-coordination/proposal", {
       method: "POST",
       body: JSON.stringify(body),
     }),

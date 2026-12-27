@@ -5,10 +5,11 @@ from __future__ import annotations
 import asyncio
 import json
 import time
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
+from octop.infra.agents.bot_dispatch import ProposedQuestion
 from octop.infra.agents.settings.execution_engine import get_execution_engine
 from octop.infra.db.pool import DatabasePool
 from octop.infra.db.repos.settings import SettingsRepo
@@ -24,26 +25,57 @@ from octop.infra.workspaces.delegation import (
     workspace_grant,
 )
 
-from .goals import Goal, IntakeTransaction
-from .personal_actions import fingerprint, parent_material, reserve_proposal
-from .personal_experts import chief_runner, personal_experts, private_chief_thread, resolve_experts
+from .goals import Goal, IntakeTransaction, module_allowed
+from .manual_dispatch import declines_dispatch, requests_reassignment
+from .personal_actions import action_key, fingerprint, parent_material, reserve_proposal
+from .personal_experts import (
+    ExpertRef,
+    chief_runner,
+    personal_experts,
+    private_chief_thread,
+    resolve_experts,
+)
 from .personal_materials import check_budget, verify_source
 from .personal_routing import TaskOptions
+from .research_context import authorize_sources
 
 if TYPE_CHECKING:
     from .message_links import LinkedTaskMessage, MessageLinks
 
 
-class DispatchConfirmation(BaseModel):
+class _ProposalRef(BaseModel):
     model_config = ConfigDict(extra="forbid", strict=True)
     source_id: str = Field(min_length=1, max_length=256)
     proposal_id: str = Field(min_length=1, max_length=128)
     version: int = Field(gt=0)
+
+
+class DispatchConfirmation(_ProposalRef):
     answers: dict[str, str] = Field(default_factory=dict, max_length=5)
     workspace_modes: dict[str, WorkspaceMode] = Field(default_factory=dict, max_length=8)
 
 
+class DispatchReview(_ProposalRef):
+    action: Literal["inspect", "revise", "stop"]
+    instruction: str | None = Field(default=None, min_length=1, max_length=4000)
+    assistant: str = Field(default="", max_length=256)
+    answers: dict[str, str] = Field(default_factory=dict, max_length=5)
+
+
+class DispatchReviewResult(BaseModel):
+    state: Literal["pending", "accepted", "stopped"]
+    proposal_id: str
+    version: int
+    instruction: str
+    experts: list[ExpertRef]
+    questions: list[ProposedQuestion]
+
+
 class _Draft(BaseModel):
+    initial_id: str = ""
+    initial_version: int = 0
+    last_revision: str = ""
+    revised_text: str = ""
     owner: int
     chief: str
     thread: str
@@ -53,6 +85,10 @@ class _Draft(BaseModel):
     grants: list[WorkspaceGrant]
     engine_digest: str
     card: dict[str, Any]
+
+    @property
+    def instruction(self) -> str:
+        return self.revised_text or str(self.card["original_text"])
 
 
 def _key(owner: int, proposal_id: str) -> str:
@@ -90,7 +126,7 @@ def prior_acceptance(
             or saved.engine_digest != fingerprint(get_execution_engine(repo).to_dict())
             or card.get("action") != ("reopen" if plan.parent_task_id else "create")
             or card.get("parent_task_id") != plan.parent_task_id
-            or card.get("original_text") != text
+            or saved.instruction != text
             or card.get("workspaces")
             or card.get("experts") != [ref.model_dump() for ref in plan.experts]
         ):
@@ -122,7 +158,7 @@ def _grants(db: DatabasePool, owner: int, card: dict[str, Any]) -> list[Workspac
 
 
 def _experts(
-    db: DatabasePool, owner: int, options: TaskOptions, workspace: bool
+    db: DatabasePool, owner: int, options: TaskOptions, workspace: bool, *, allow_name: bool = False
 ) -> list[dict[str, Any]]:
     targets = [options.assistant] if options.assistant else options.assistant_ids
     if not targets:
@@ -132,7 +168,7 @@ def _experts(
         db, owner, bound=bound, default_runner=chief_runner(db) if bound else None
     )
     refs = resolve_experts(options, roster)
-    if [ref.agent_id for ref in refs] != targets:
+    if not allow_name and [ref.agent_id for ref in refs] != targets:
         raise ControlError("expert_unavailable")
     return [ref.model_dump() for ref in refs]
 
@@ -238,7 +274,7 @@ def propose(
     return frozen.card
 
 
-def _load(db: DatabasePool, owner: int, tid: str, proposal_id: str) -> _Draft:
+def _read_slot(db: DatabasePool, owner: int, tid: str, proposal_id: str) -> _Draft:
     raw = SettingsRepo(db).get(_key(owner, proposal_id))
     if not raw:
         raise ControlError("proposal_stale")
@@ -246,9 +282,19 @@ def _load(db: DatabasePool, owner: int, tid: str, proposal_id: str) -> _Draft:
     if (
         draft.owner != owner
         or draft.thread != tid
-        or draft.card["proposal_id"] != proposal_id
+        or not module_allowed(db, owner)
         or draft.chief != private_chief_thread(db, owner, tid).agent_id
         or draft.card["expires_at"] <= time.time()
+    ):
+        raise ControlError("proposal_stale")
+    return draft
+
+
+def _load(db: DatabasePool, owner: int, tid: str, proposal_id: str) -> _Draft:
+    draft = _read_slot(db, owner, tid, proposal_id)
+    if (
+        draft.card["proposal_id"] != proposal_id
+        or SettingsRepo(db).get(action_key(owner, tid, draft.message)) == "stopped:" + proposal_id
     ):
         raise ControlError("proposal_stale")
     return draft
@@ -300,11 +346,15 @@ def _selection(draft: _Draft, body: DispatchConfirmation) -> tuple[TaskOptions, 
         answer = body.answers[q["id"]]
         if answer not in q["options"]:
             raise ControlError("invalid")
+        if declines_dispatch(answer, creating=card["creates_new_task"]):
+            raise ControlError("dispatch_declined")
+        if requests_reassignment(answer):
+            raise ControlError("assistant_required")
         choices.append({"question": q["label"], "answer": answer})
     materials = str(card["materials"])
     if choices:
         materials += "\n" + json.dumps({"confirmed_choices": choices}, ensure_ascii=False)
-        check_budget(card["original_text"], materials)
+        check_budget(draft.instruction, materials)
     bindings = []
     try:
         for ws in card["workspaces"]:
@@ -324,6 +374,8 @@ def _selection(draft: _Draft, body: DispatchConfirmation) -> tuple[TaskOptions, 
 async def confirm(links: MessageLinks, owner: int, body: DispatchConfirmation) -> LinkedTaskMessage:
     draft = await asyncio.to_thread(_load, links.db, owner, body.source_id, body.proposal_id)
     options, materials = _selection(draft, body)
+    if declines_dispatch(draft.instruction, creating=draft.card["creates_new_task"]):
+        raise ControlError("dispatch_declined")
     card = draft.card
     if options.has_workspace:
         # Do not probe an external engine for a stale or re-authorized directory.
@@ -334,7 +386,7 @@ async def confirm(links: MessageLinks, owner: int, body: DispatchConfirmation) -
         return await links.guide_turn(
             owner,
             draft.thread,
-            card["original_text"],
+            draft.instruction,
             draft.message,
             task_id=card["task_id"],
             question_id=card["question_id"],
@@ -346,7 +398,7 @@ async def confirm(links: MessageLinks, owner: int, body: DispatchConfirmation) -
     return await links.coordinate(
         owner,
         draft.thread,
-        card["original_text"],
+        draft.instruction,
         body.proposal_id,
         options,
         require_experts=True,
@@ -355,3 +407,115 @@ async def confirm(links: MessageLinks, owner: int, body: DispatchConfirmation) -
         proposal_id=body.proposal_id,
         parent_task_id=card["task_id"],
     )
+
+
+def _revise(db: DatabasePool, draft: _Draft, body: DispatchReview) -> None:
+    """Issue a distinct immutable draft. Keep source, expiry and all permission caps."""
+    card = draft.card
+    if body.instruction is not None:
+        authorize_sources(draft.options.public_sources, body.instruction, card["materials"])
+        check_budget(body.instruction, card["materials"], card["parent_result"])
+        draft.revised_text = body.instruction
+    if body.assistant:
+        if card["action"] != "create":
+            raise ControlError("invalid")
+        options = TaskOptions.model_validate(
+            {
+                **draft.options.model_dump(),
+                "assistant": body.assistant.strip(),
+                "assistant_ids": [],
+                "collaboration": "single",
+            }
+        )
+        experts = _experts(db, draft.owner, options, bool(card["workspaces"]), allow_name=True)
+        draft.options = options.model_copy(update={"assistant": experts[0]["agent_id"]})
+        card.update(experts=experts, collaboration="single")
+    questions = {q["id"]: q for q in card["questions"]}
+    for key, value in body.answers.items():
+        answer = value.strip()
+        q = questions[key]
+        q["default"] = answer
+        if answer not in q["options"]:
+            q["options"] = [answer, *q["options"][:5]]
+    if not draft.initial_id:
+        draft.initial_id, draft.initial_version = body.proposal_id, body.version
+    draft.last_revision = fingerprint(body.model_dump())
+    card["proposal_id"] = body.proposal_id.partition(".")[0] + "." + new_ulid()
+    card["version"] += 1
+
+
+def _withdrawal(card: dict[str, Any], body: DispatchReview) -> bool:
+    if body.action != "revise":
+        if body.instruction is not None or body.assistant or body.answers:
+            raise ControlError("invalid")
+        return body.action == "stop"
+    if (
+        not (body.instruction is not None or body.assistant or body.answers)
+        or (body.instruction is not None and not body.instruction.strip())
+        or (body.assistant and not body.assistant.strip())
+        or not body.answers.keys() <= {q["id"] for q in card["questions"]}
+        or any(not value.strip() or len(value) > 200 for value in body.answers.values())
+    ):
+        raise ControlError("invalid")
+    if any(
+        declines_dispatch(value, creating=card["creates_new_task"])
+        for value in (body.instruction or "", *body.answers.values())
+    ):
+        return True
+    if (not body.assistant and requests_reassignment(body.instruction or "")) or any(
+        requests_reassignment(value) for value in body.answers.values()
+    ):
+        raise ControlError("assistant_required")
+    return False
+
+
+def review(db: DatabasePool, owner: int, body: DispatchReview) -> DispatchReviewResult:
+    """Edit or withdraw the pending turn, never accept work on this endpoint."""
+    tid = body.source_id
+    with db.transaction() as conn:
+        tx = IntakeTransaction(db.dialect, conn)
+        repo = SettingsRepo(tx)
+        draft = _read_slot(tx, owner, tid, body.proposal_id)
+        card = draft.card
+        current = (card["proposal_id"], card["version"])
+        requested = (body.proposal_id, body.version)
+        # History retains the first card. It can recover the latest revision for
+        # display, but only the exact current pair can authorize a new mutation.
+        replay = body.action == "revise" and draft.last_revision == fingerprint(body.model_dump())
+        original = requested == (draft.initial_id, draft.initial_version)
+        if requested != current and not (replay or (original and body.action == "inspect")):
+            raise ControlError("proposal_stale")
+        key = action_key(owner, tid, draft.message)
+        pending = "proposed:" + current[0]
+        stopped = "stopped:" + current[0]
+        receipt = repo.get(key)
+        cancel = _withdrawal(card, body)
+        if receipt == stopped and (cancel or body.action == "inspect"):
+            state: Literal["pending", "accepted", "stopped"] = "stopped"
+        elif receipt and receipt.startswith("accepted:") and body.action == "inspect":
+            state = "accepted"
+        elif receipt != pending:
+            raise ControlError("proposal_stale")
+        elif cancel:
+            if not repo.replace_if_current(key, pending, stopped):
+                raise ControlError("proposal_stale")
+            state = "stopped"
+        else:
+            state = "pending"
+            if body.action == "revise" and not replay:
+                _revise(tx, draft, body)
+                if not repo.replace_if_current(key, pending, "proposed:" + card["proposal_id"]):
+                    raise ControlError("proposal_stale")
+                repo.set(
+                    _key(owner, card["proposal_id"]),
+                    f"{card['expires_at']:012d}\n{draft.model_dump_json()}",
+                )
+                check_proposal(tx, owner, tid, draft.message, card["proposal_id"])
+        return DispatchReviewResult(
+            state=state,
+            proposal_id=card["proposal_id"],
+            version=card["version"],
+            instruction=draft.instruction,
+            experts=card["experts"],
+            questions=card["questions"],
+        )

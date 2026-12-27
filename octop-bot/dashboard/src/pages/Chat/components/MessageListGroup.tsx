@@ -119,6 +119,7 @@ export function renderMessageGroup(
         onAcpPermissionSelect={ctx.onAcpPermissionSelect}
         onHitlDecision={ctx.onHitlDecision}
         onConfirmDispatchProposal={ctx.onConfirmDispatchProposal}
+        dispatchSourceId={ctx.dispatchSourceId}
         onOpenBrowser={openBrowserHandler}
         onEditFile={ctx.onEditFile}
         onRunShellCommand={ctx.onRunShellCommand}

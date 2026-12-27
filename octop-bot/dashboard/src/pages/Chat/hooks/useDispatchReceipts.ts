@@ -59,10 +59,13 @@ export function useDispatchReceipts(active = true) {
   );
   const entries = useMemo(() => new Set(parse(raw)), [raw]);
 
-  function record(p: DispatchProposal) {
+  function record(
+    p: DispatchProposal,
+    outcome: "accepted" | "stopped" = "accepted",
+  ) {
     if (!p.version) return;
     const next = new Set(parse(read(key)));
-    const id = keyFor(p);
+    const id = (outcome === "stopped" ? "stopped:" : "") + keyFor(p);
     if (next.has(id)) return;
     next.add(id);
     const value = JSON.stringify([...next].slice(-100));
@@ -76,6 +79,7 @@ export function useDispatchReceipts(active = true) {
   }
   return {
     accepted: (p: DispatchProposal) => entries.has(keyFor(p)),
+    stopped: (p: DispatchProposal) => entries.has("stopped:" + keyFor(p)),
     // Previous builds stored only the server-issued, single-use ID in this tab.
     legacy: (p: DispatchProposal) => parse(read(event)).includes(p.proposal_id),
     record,

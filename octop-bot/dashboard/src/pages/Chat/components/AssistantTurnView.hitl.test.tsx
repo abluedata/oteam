@@ -341,3 +341,60 @@ it("stops asking for a click after the actual card is accepted, even on reopenin
   expect(confirm).toHaveBeenCalledTimes(1);
   localStorage.clear();
 });
+
+it("withdraws a draft in its original chat and removes the pending click instruction", async () => {
+  const { organizationMessagesApi } = await import(
+    "../../../api/modules/organizationMessages"
+  );
+  const ref = { proposal_id: "withdraw-source", version: 4 };
+  const draft = { ...ref, instruction: "核对需求", questions: [], experts: [] };
+  const inspect = vi
+    .spyOn(organizationMessagesApi, "reviewProposal")
+    .mockResolvedValueOnce({ ...draft, state: "pending" })
+    .mockResolvedValueOnce({ ...draft, state: "stopped" });
+  const confirm = vi.fn();
+  try {
+    render(
+      <AssistantTurnView
+        dispatchSourceId="my-chief-thread"
+        onConfirmDispatchProposal={confirm}
+        messages={[
+          message({
+            id: "proposal",
+            toolData: {
+              name: "octop_bot_propose_dispatch",
+              output: JSON.stringify({
+                ...ref,
+                type: "dispatch_proposal",
+                title: "核对需求",
+                summary: "逐一核对",
+                expires_at: 4000000000,
+                action: "create",
+                original_text: "核对需求",
+                workspaces: [],
+                questions: [],
+              }),
+            },
+          }),
+          message({ id: "answer", content: "请点击「确认派活」完成确认。" }),
+        ]}
+      />,
+    );
+    const stop = screen.getByRole("button", { name: "先不执行" });
+    await waitFor(() => expect(stop).toBeEnabled());
+    expect(screen.getByText(/请点击「确认派活」/)).toBeVisible();
+    fireEvent.click(stop);
+    await waitFor(() =>
+      expect(screen.queryByText(/请点击「确认派活」/)).toBeNull(),
+    );
+    expect(inspect).toHaveBeenLastCalledWith({
+      ...ref,
+      source_id: "my-chief-thread",
+      action: "stop",
+    });
+    expect(confirm).not.toHaveBeenCalled();
+    expect(screen.queryByText(/已受理/)).toBeNull();
+  } finally {
+    inspect.mockRestore();
+  }
+});

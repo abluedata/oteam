@@ -1,5 +1,7 @@
-import { useEffect, useMemo, useState } from "react";
-import { useDispatchReceipts } from "../hooks/useDispatchReceipts";
+import { useMemo, useState } from "react";
+import { useCurrentUser } from "../../../hooks/useCurrentUser";
+import { useProposalReview } from "../hooks/useProposalReview";
+import { ReviewControls } from "./DispatchProposalReview";
 import {
   AlertTriangle,
   CheckCircle2,
@@ -29,6 +31,7 @@ import styles from "./DispatchProposalCard.module.less";
 
 interface DispatchProposalCardProps {
   proposal: DispatchProposal;
+  sourceId?: string | null;
   onConfirm?: (payload: DispatchProposalConfirmPayload) => Promise<boolean>;
 }
 
@@ -36,39 +39,58 @@ function statusTag(
   status: DispatchProposalWorkspace["status"],
   t: ReturnType<typeof useTranslation>["t"],
 ) {
-  const pillStyle = { margin: 0, borderRadius: 999, fontSize: 11 };
-  if (status === "authorized") {
-    return (
-      <Tag color="green" style={pillStyle}>
-        {t("dispatchProposal.authorized", "已授权")}
-      </Tag>
-    );
-  }
-  if (status === "needs_grant") {
-    return (
-      <Tag color="gold" style={pillStyle}>
-        {t("dispatchProposal.needsGrant", "待授权")}
-      </Tag>
-    );
-  }
-  if (status === "unregistered") {
-    return (
-      <Tag color="blue" style={pillStyle}>
-        {t("dispatchProposal.unregistered", "待登记并授权")}
-      </Tag>
-    );
-  }
+  const [color, label] = {
+    authorized: ["green", t("dispatchProposal.authorized", "已授权")],
+    needs_grant: ["gold", t("dispatchProposal.needsGrant", "待授权")],
+    unregistered: ["blue", t("dispatchProposal.unregistered", "待登记并授权")],
+    invalid: ["red", t("dispatchProposal.invalid", "目录无效")],
+  }[status];
   return (
-    <Tag color="red" style={pillStyle}>
-      {t("dispatchProposal.invalid", "目录无效")}
+    <Tag color={color} style={{ margin: 0, borderRadius: 999, fontSize: 11 }}>
+      {label}
     </Tag>
   );
 }
 
-export default function DispatchProposalCard({
+export default function DispatchProposalCard(props: DispatchProposalCardProps) {
+  const { sourceId, proposal } = props;
+  const owner = useCurrentUser()?.id;
+  return (
+    <ReviewCard
+      key={JSON.stringify([
+        owner,
+        sourceId,
+        proposal.proposal_id,
+        proposal.version,
+      ])}
+      {...props}
+    />
+  );
+}
+
+function ReviewCard({
   proposal,
+  sourceId,
   onConfirm,
 }: DispatchProposalCardProps) {
+  const review = useProposalReview(proposal, onConfirm && sourceId);
+  return (
+    <CardBody
+      key={review.proposal.proposal_id}
+      review={review}
+      onConfirm={onConfirm}
+    />
+  );
+}
+
+function CardBody({
+  review,
+  onConfirm,
+}: {
+  review: ReturnType<typeof useProposalReview>;
+  onConfirm: DispatchProposalCardProps["onConfirm"];
+}) {
+  const { proposal, dispatched, fromSession, stale } = review;
   const { t } = useTranslation();
   const timezone = useServerTimezone();
   const items = proposal.workspaces;
@@ -79,22 +101,16 @@ export default function DispatchProposalCard({
   );
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState("");
-  const receipts = useDispatchReceipts();
-  const dispatched = receipts.accepted(proposal);
-  const fromSession = !dispatched && receipts.legacy(proposal);
-  useEffect(() => {
-    if (fromSession) receipts.record(proposal);
-  }, [fromSession, proposal, receipts]);
   const [collapsed, setCollapsed] = useState(dispatched || fromSession);
 
-  const stale =
-    !proposal.version ||
-    !proposal.action ||
-    !proposal.original_text ||
-    !proposal.expires_at ||
-    proposal.expires_at <= Date.now() / 1000;
   const needsAuth = items.some((ws) => ws.status !== "authorized");
-  const disabled = !onConfirm || submitting || dispatched || stale || needsAuth;
+  const disabled =
+    review.locked ||
+    !onConfirm ||
+    submitting ||
+    dispatched ||
+    stale ||
+    needsAuth;
   const canConfirm = !disabled && items.every((ws) => modes[ws.workspace_id]);
   const action = confirmationLabel(proposal, t);
 
@@ -168,14 +184,24 @@ export default function DispatchProposalCard({
         answers,
       });
       if (ok) {
-        receipts.record(proposal);
+        review.record();
         setCollapsed(true);
-      }
+      } else await review.load();
     } catch {
       setError(t("chat.publishTask.coordinationUnconfirmed"));
+      await review.load();
     } finally {
       setSubmitting(false);
     }
+  }
+
+  if (review.stopped) {
+    return (
+      <section className={styles.card} data-stale="true" role="status">
+        <span className={styles.title}>{title}</span>
+        <span>{t("dispatchProposal.stopped", "已取消本次草案")}</span>
+      </section>
+    );
   }
 
   if (collapsed) {
@@ -248,7 +274,7 @@ export default function DispatchProposalCard({
                 )
               : t(
                   "dispatchProposal.subtitle",
-                  "确认后按原话和所选选项执行。若要更改范围，请重新生成草案。",
+                  "确认后按当前草案执行。修改后需要重新确认。",
                 )}
           </span>
         </div>
@@ -266,7 +292,9 @@ export default function DispatchProposalCard({
 
       <div className={styles.section}>
         <span className={styles.sectionLabel}>
-          {followUp
+          {review.revised
+            ? t("dispatchProposal.revision", "更新后的要求")
+            : followUp
             ? t("dispatchProposal.followUpRequest", "本轮补充")
             : t("dispatchProposal.brief", "任务摘要")}
         </span>
@@ -524,6 +552,11 @@ export default function DispatchProposalCard({
                 )
               : null)}
         </span>
+        <ReviewControls
+          review={review}
+          answers={answers}
+          submitting={submitting}
+        />
         {dispatched ? (
           <Tag
             icon={<CheckCircle2 size={13} />}

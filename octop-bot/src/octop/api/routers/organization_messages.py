@@ -7,7 +7,14 @@ import asyncio
 from fastapi import APIRouter, Response
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
-from octop.infra.organization.dispatch_proposals import DispatchConfirmation, confirm
+from octop.infra.organization.dispatch_proposals import (
+    DispatchConfirmation,
+    DispatchReview,
+    DispatchReviewResult,
+    confirm,
+    review,
+)
+from octop.infra.organization.manual_dispatch import check_manual
 from octop.infra.organization.message_links import (
     LinkedTaskMessage,
     LinkedTaskMessageList,
@@ -63,6 +70,9 @@ async def coordinate_chat(
     body: CoordinateChatRequest, user: Owner, runs: Runs
 ) -> LinkedTaskMessage:
     with control_errors():
+        await asyncio.to_thread(
+            check_manual, runs.org.db, user.id, body.source_id, body.instruction, body.execution
+        )
         return await MessageLinks(runs).coordinate(
             user.id,
             body.source_id,
@@ -71,6 +81,18 @@ async def coordinate_chat(
             body.execution,
             source_message_id=body.source_message_id,
         )
+
+
+@router.post(
+    "/chat-coordination/proposal",
+    summary="Inspect, revise or withdraw an unconfirmed private dispatch draft",
+    response_model=DispatchReviewResult,
+)
+async def review_chat_proposal(
+    body: DispatchReview, user: Owner, runs: Runs
+) -> DispatchReviewResult:
+    with control_errors():
+        return await asyncio.to_thread(review, runs.org.db, user.id, body)
 
 
 @router.post(

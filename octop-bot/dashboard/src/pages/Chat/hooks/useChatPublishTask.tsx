@@ -586,7 +586,10 @@ export function useChatPublishTask({
           }
         : {}),
       ...(isCoordinationChat
-        ? { onConfirmDispatchProposal: confirmDispatchProposal }
+        ? {
+            onConfirmDispatchProposal: confirmDispatchProposal,
+            dispatchSourceId: sourceId,
+          }
         : {}),
     },
     taskResultsRevision,

@@ -460,3 +460,25 @@
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+
+.editor,
+.reviewError {
+  flex: 1 0 100%;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 9px;
+}
+
+.editor label {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  color: var(--fn-text-secondary);
+  font-size: 12px;
+}
+
+.reviewError {
+  color: var(--fn-text-danger);
+  align-items: flex-start;
+}

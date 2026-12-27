@@ -110,12 +110,15 @@ export function proposalGuidance(
   proposals: DispatchProposal[],
   t: TFunction,
   accepted: (proposal: DispatchProposal) => boolean,
+  stopped?: (proposal: DispatchProposal) => boolean,
 ) {
   if (proposals.length !== 1) return message;
   const p = proposals[0];
   const label = confirmationLabel(p, t);
   const replacement = accepted(p)
     ? t("dispatchProposal.alreadyAccepted", "本次请求已受理")
+    : stopped?.(p)
+    ? t("dispatchProposal.stopped", "已取消本次草案")
     : p.expires_at != null && p.expires_at <= Date.now() / 1000
     ? t("dispatchProposal.expiredDraft", "该草案已失效")
     : "";

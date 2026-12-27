@@ -63,6 +63,7 @@ interface AssistantTurnViewProps {
   forkDisabledHint?: string;
   onAcpPermissionSelect?: (message: string) => void;
   onHitlDecision?: HitlDecisionHandler;
+  dispatchSourceId?: string | null;
   onConfirmDispatchProposal?: (
     payload: DispatchProposalConfirmPayload,
   ) => Promise<boolean>;
@@ -113,6 +114,7 @@ export default function AssistantTurnView({
   onAcpPermissionSelect,
   onHitlDecision,
   onConfirmDispatchProposal,
+  dispatchSourceId,
   onOpenBrowser,
   onEditFile,
   onRunShellCommand,
@@ -174,7 +176,7 @@ export default function AssistantTurnView({
     created: trailingCreations,
     proposals: trailingProposals,
   } = trailing;
-  const { accepted } = useDispatchReceipts(
+  const { accepted, stopped } = useDispatchReceipts(
     trailingProposals.length > 0 ||
       segmentProcess.some((seg) => seg.proposals.length > 0),
   );
@@ -317,6 +319,7 @@ export default function AssistantTurnView({
       <DispatchProposalCard
         proposal={proposal}
         onConfirm={onConfirmDispatchProposal}
+        sourceId={dispatchSourceId}
       />
     </div>
   );
@@ -390,6 +393,7 @@ export default function AssistantTurnView({
               trailingProposals,
               t,
               accepted,
+              stopped,
             )}
             showAvatar={firstSummaryIdx < 0 && !trailingHasSummary}
             isLatestAssistant={isLatestAssistantTurn && !turnStreaming}
@@ -489,6 +493,7 @@ export default function AssistantTurnView({
                     proposals,
                     t,
                     accepted,
+                    stopped,
                   )}
                   showAvatar={!showProcess}
                 />
