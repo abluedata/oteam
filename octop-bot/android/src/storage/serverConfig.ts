@@ -1,4 +1,6 @@
+import { parsePhoneLink } from "@dashboard/api/modules/remote/cloud";
 const SERVER_URL_KEY = "oteam.android.serverUrl";
+export const relayOrigin = "https://oteam.ablue.top";
 const OFFICIAL_SERVER_URL = "https://ablue.top";
 
 export const DEFAULT_SERVER_URL = normalizeServerUrl(
@@ -15,6 +17,7 @@ export function readServerUrl(): string {
   if (
     typeof window !== "undefined" &&
     /^https?:\/\//i.test(window.location.origin) &&
+    window.location.origin !== relayOrigin &&
     !window.location.hostname.includes("localhost")
   ) {
     return normalizeServerUrl(window.location.origin);
@@ -58,28 +61,22 @@ export function buildRemoteWsUrl(serverUrl: string): string | undefined {
 export function parseInviteInput(raw: string): {
   serverUrl?: string;
   code?: string;
+  route?: string;
 } {
   const text = raw.trim();
-  if (!text) return {};
+  if (/^[A-Z2-9]{0,12}$/i.test(text)) return { code: text.toUpperCase() };
   try {
-    if (/^https?:\/\//i.test(text)) {
-      const url = new URL(text);
-      const hashCode = url.hash
-        .replace(/^#/, "")
-        .toUpperCase()
-        .replace(/[^A-Z2-9]/g, "")
-        .slice(0, 12);
-      return {
-        serverUrl: url.origin,
-        code: hashCode || undefined,
-      };
+    const url = new URL(text);
+    if (url.username || url.password || url.search || url.pathname !== "/phone")
+      return {};
+    if (url.origin === relayOrigin) {
+      const link = parsePhoneLink(url.hash.slice(1));
+      return link ? { ...link, serverUrl: relayOrigin } : {};
     }
+    if (url.protocol === "https:" && /^#[A-Z2-9]{12}$/.test(url.hash))
+      return { serverUrl: url.origin, code: url.hash.slice(1) };
   } catch {
-    // fall through to plain code extraction
+    // A partial URL is not a short invitation code.
   }
-  const plain = text
-    .toUpperCase()
-    .replace(/[^A-Z2-9]/g, "")
-    .slice(0, 12);
-  return { code: plain || undefined };
+  return {};
 }

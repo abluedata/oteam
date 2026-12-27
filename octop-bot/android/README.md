@@ -1,6 +1,16 @@
 # Oteam Android App (`v1.0`)
 
-公网互联使用 [Oteam 互联原生客户端](phone-native/README.md)，可从[下载页](https://oteam.ablue.top/android)安装。下文介绍原有 Capacitor 工程。
+本目录的五栏客户端支持扫码配对和账号登录。公网[下载页](https://oteam.ablue.top/android)仍提供[独立原生客户端](phone-native/README.md)，五栏体验版需单独构建。
+
+## 扫码配对
+
+在电脑「手机互联」生成邀请，手机选择「扫码配对」，扫码或粘贴完整链接并核对两端校验码。公网配对必须保留完整链接。默认个人设备会同步可访问的会话、助手和任务。受限设备只显示共享项目。
+
+- 在「消息 → 助手」选择助手，发送首条消息后自动进入新会话。在「会话」继续已有个人对话。群聊只读。
+- 「看板」处理获准的任务操作，「更多」管理设备。浏览工作区文件和 Git 差异需使用账号登录，扫码配对不包含文件权限。
+- 构建 Android 网页资源后，在 octop-bot 下运行 `OTEAM_MOBILE_BROWSER=chrome uv run pytest tests/integration/test_mobile_shell.py -q`，验证隔离账号配对、助手新聊、续聊及导航。
+
+## 账号登录
 
 基于 **Capacitor 7 + React 18 + Vite + TypeScript** 的 Oteam 手机协同 Android 客户端，已与 `1.0` 桌面端四层架构完全对齐：
 
@@ -22,7 +32,7 @@ npm run dev
 
 ## 同步原生工程与打包 APK
 
-本地需安装 **JDK 17+** 与 **Android SDK**：
+Capacitor 7 默认构建需安装 **JDK 21** 与 **Android SDK**：
 
 ```bash
 cd octop-bot/android

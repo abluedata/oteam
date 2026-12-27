@@ -235,7 +235,7 @@ export function MobileWorkspacesTab({
           <div>
             <strong>账号登录后可浏览电脑端工作区文件与 Git 变更</strong>
             <br />
-            当前为配对码直连模式，仅用于审批受控目标；切换为账号登录后，可直接查看代码目录与改动差异。
+            扫码配对可同步会话、助手和任务。浏览目录和代码差异需要登录电脑端账号。
           </div>
         </div>
       </div>

@@ -1,0 +1,59 @@
+.chat {
+  > div:first-child {
+    display: none;
+  }
+  > div:nth-child(2) {
+    padding: 20px 16px;
+  }
+  article[data-self] {
+    gap: 6px;
+    h3 {
+      margin: 0;
+      font-size: 12px;
+      color: var(--ot-muted);
+    }
+    p {
+      margin: 0;
+      border-radius: 4px 16px 16px;
+      background: var(--ot-brand-soft);
+      color: var(--ot-ink);
+      padding: 10px 14px;
+      max-width: 88%;
+      overflow-wrap: anywhere;
+    }
+    &[data-self="true"] {
+      justify-items: end;
+      p {
+        border-radius: 16px 4px 16px 16px;
+        color: white;
+        background: var(--ot-brand);
+      }
+    }
+  }
+  footer {
+    padding: 10px 14px calc(14px + var(--safe-area-bottom));
+    form {
+      border: 1px solid var(--ot-brand-edge);
+      align-items: center;
+    }
+    textarea {
+      color: inherit;
+      background: transparent;
+      font: inherit;
+    }
+    button[type="submit"] {
+      background: var(--ot-brand);
+      color: white;
+      display: flex;
+      align-items: center;
+      gap: 5px;
+      padding: 10px 14px;
+      border: 0;
+      border-radius: 12px;
+      font-size: 14px;
+      &:disabled {
+        opacity: 0.5;
+      }
+    }
+  }
+}
