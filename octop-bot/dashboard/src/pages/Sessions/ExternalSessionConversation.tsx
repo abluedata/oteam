@@ -18,7 +18,7 @@ import {
 } from "../../api/modules/localSessions";
 import { apiErrorMessage } from "../../utils/apiError";
 import { message } from "../../utils/antdMessage";
-import { rememberSessionImage } from "./sessionCaches";
+import { rememberAcceptedTurn } from "./sessionCaches";
 import { useSessionImages } from "./useSessionImages";
 import { useCreateSessionWithImages } from "./prepareOteamImageDraft";
 import { useSessionAgent } from "./useSessionAgent";
@@ -211,6 +211,7 @@ export function ExternalSessionConversation({
     resetLive,
   } = useExternalSessionDetail({
     sessionKey,
+    pendingSessionKey: session?.pending_session_key,
     nativeRunning,
     activeProvider: turnProvider,
     sessionTurnActive: Boolean(session?.is_turn_active),
@@ -305,7 +306,7 @@ export function ExternalSessionConversation({
           model: selectedModel || null,
           effort: selectedEffort || null,
         });
-        rememberSessionImage(
+        rememberAcceptedTurn(
           { session: accepted.session, messages: [], has_more: false },
           sent,
         );
@@ -323,7 +324,7 @@ export function ExternalSessionConversation({
           model: selectedModel || null,
           effort: selectedEffort || null,
         });
-        rememberSessionImage(
+        rememberAcceptedTurn(
           { session: accepted.session, messages, has_more: false },
           sent,
         );

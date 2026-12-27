@@ -19,8 +19,8 @@ import { ExternalSessionConversation } from "./ExternalSessionConversation";
 import { sessionDraftStore } from "./NewSessionHero";
 import {
   clearSessionCaches,
-  rememberSessionImage,
-  restoreSessionImages,
+  rememberAcceptedTurn,
+  restoreSessionHistory,
 } from "./sessionCaches";
 
 const session: LocalSessionSummary = {
@@ -478,7 +478,7 @@ it.each([
       provider: "codex" as const,
     };
     const images = [{ name: "test.png", mime_type: "image/png", data: "eA==" }];
-    rememberSessionImage(
+    rememberAcceptedTurn(
       {
         session: { ...session, provider: "antigravity" },
         messages: [user, assistant],
@@ -486,7 +486,7 @@ it.each([
       },
       { ...user, message_id: "optimistic", content: sent, images },
     );
-    const detail = restoreSessionImages(session.session_key, {
+    const detail = restoreSessionHistory(session.session_key, {
       session,
       has_more: false,
       messages: [

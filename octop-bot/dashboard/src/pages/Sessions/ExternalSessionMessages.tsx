@@ -191,18 +191,8 @@ export const ExternalSessionMessages = memo(function ExternalSessionMessages({
                     ? providerLabel
                     : undefined
                 }
-                model={
-                  msg.model ||
-                  (!msg.provider || msg.provider === provider
-                    ? sessionModel
-                    : undefined)
-                }
-                effort={
-                  msg.effort ||
-                  (!msg.provider || msg.provider === provider
-                    ? sessionEffort
-                    : undefined)
-                }
+                model={msg.model}
+                effort={msg.effort}
                 timeText={timeText}
               />
             )}
