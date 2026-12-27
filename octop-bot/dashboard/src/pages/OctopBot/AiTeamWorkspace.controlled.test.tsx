@@ -96,6 +96,9 @@ it("opens the unified publish modal with controlled mode ON via ?new=controlled 
     decider_id: 1,
     intent: {
       goal: "整理采购撤回规则",
+      allow_delegate: true,
+      independent_inputs: false,
+      independent_review: true,
       mode: "auto",
       agents: [],
       visibility: "workspace",

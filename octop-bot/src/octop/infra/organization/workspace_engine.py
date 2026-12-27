@@ -21,33 +21,40 @@ if TYPE_CHECKING:
     from octop.infra.db.repos.providers import ProviderRow
 
 
+async def check_external_engine(db: DatabasePool, runner: External) -> WorkspaceEngine:
+    """Verify only the chosen runner, in an empty workspace without task content."""
+    if not await asyncio.to_thread(external_allowed, db):
+        raise ControlError("external_forbidden")
+    engine = await asyncio.to_thread(get_execution_engine, SettingsRepo(db))
+    if not engine.is_external or engine.runner != runner:
+        raise ControlError("workspace_engine_changed")
+    selection = WorkspaceEngine(runner=runner, revision=engine.revision, model=engine.model)
+    observed: list[ExecutionBinding] = []
+    signal = Cancellation(observed.append)
+    signal.workspace_engine = selection
+    try:
+        async with asyncio.timeout(35):
+            reply = await run_external(
+                db,
+                runner,
+                "Reply with OK only. Do not use any tools.",
+                False,
+                "",
+                signal,
+            )
+    except TimeoutError:
+        raise ControlError("external_timeout") from None
+    if not observed or reply.strip().rstrip(".。").casefold() != "ok":
+        raise ControlError("model_unavailable")
+    return selection.model_copy(update={"model": observed[0].model})
+
+
 async def check_workspace_engine(
     db: DatabasePool, owner: int, registry: AgentManager
 ) -> WorkspaceEngine:
     engine = await asyncio.to_thread(get_execution_engine, SettingsRepo(db))
     if engine.is_external:
-        if not await asyncio.to_thread(external_allowed, db):
-            raise ControlError("external_forbidden")
-        runner = cast(External, engine.runner)
-        selection = WorkspaceEngine(runner=runner, revision=engine.revision, model=engine.model)
-        observed: list[ExecutionBinding] = []
-        signal = Cancellation(observed.append)
-        signal.workspace_engine = selection
-        try:
-            async with asyncio.timeout(35):
-                reply = await run_external(
-                    db,
-                    runner,
-                    "Reply with OK only. Do not use any tools.",
-                    False,
-                    "",
-                    signal,
-                )
-        except TimeoutError:
-            raise ControlError("external_timeout") from None
-        if not observed or reply.strip().rstrip(".。").casefold() != "ok":
-            raise ControlError("model_unavailable")
-        return selection.model_copy(update={"model": observed[0].model})
+        return await check_external_engine(db, cast(External, engine.runner))
 
     def resolve() -> tuple[ProviderRow, str, str]:
         ref = (

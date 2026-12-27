@@ -14,6 +14,7 @@ from octop.infra.bot_groups.ai_team_domain.review_contract import REVIEW_FORMAT
 from octop.infra.db.pool import DatabasePool
 from octop.infra.db.repos.settings import SettingsRepo
 from octop.infra.db.repos.users import UserRepo
+from octop.infra.gateway.media.private_text import TextUpload
 from octop.infra.run_control import ControlError
 from octop.infra.workspaces.delegation import WorkspaceBinding
 
@@ -40,6 +41,20 @@ class WorkspaceEngine(BaseModel):
             raise ControlError("external_forbidden")
 
 
+class RoundModel(BaseModel):
+    """Optional model within this expert's existing runner, for one new turn."""
+
+    model_config = ConfigDict(extra="forbid", frozen=True, strict=True, str_strip_whitespace=True)
+    model: str = Field(default="", max_length=256)
+    effort: str = Field(default="", max_length=64)
+
+    @model_validator(mode="after")
+    def has_choice(self) -> Self:
+        if not self.model and not self.effort:
+            raise ValueError("choose a model or effort")
+        return self
+
+
 class TaskOptions(BaseModel):
     model_config = ConfigDict(extra="forbid")
     mode: Literal["auto", "direct"] | External = "auto"
@@ -54,6 +69,8 @@ class TaskOptions(BaseModel):
         default_factory=list, max_length=8, exclude_if=lambda value: not value
     )
 
+    round_model: RoundModel | None = Field(default=None, exclude_if=lambda v: v is None)
+    text_file: TextUpload | None = Field(default=None, exclude_if=lambda v: v is None)
     images: list[PersonalImage] = Field(
         default_factory=list, max_length=4, exclude_if=lambda v: not v
     )
@@ -63,7 +80,11 @@ class TaskOptions(BaseModel):
 
     @model_validator(mode="after")
     def valid(self) -> Self:
-        if self.images or self.public_sources:
+        if self.round_model and (self.has_workspace or self.public_sources):
+            raise ValueError("round choices require a private task")
+        if self.text_file and self.images:
+            raise ValueError("do not combine text files and images")
+        if self.images or self.text_file or self.public_sources or self.round_model:
             if (
                 self.collaboration != "single"
                 or not self.assistant

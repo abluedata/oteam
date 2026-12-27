@@ -264,3 +264,23 @@ describe("DefaultToolRenderer details", () => {
     );
   });
 });
+
+it.each([
+  ["mcp__octop-agents__octop_bot_delegate", false, "未派出", "declined"],
+  ["octop_bot_tell_task", true, "已受理", "accepted"],
+  ["other_tool", false, "Done", "done"],
+] as const)(
+  "distinguishes call completion and dispatch for %s",
+  (toolName, accepted, label, expected) => {
+    render(
+      <DefaultToolRenderer
+        {...base}
+        toolName={toolName}
+        status="done"
+        isStreaming={false}
+        output={JSON.stringify({ accepted })}
+      />,
+    );
+    expect(screen.getByText(label)).toHaveAttribute("data-status", expected);
+  },
+);

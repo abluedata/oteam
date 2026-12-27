@@ -27,9 +27,36 @@ export type HandoffInput = HandoffUpload & {
   placeholder: string;
 };
 
+async function canTransferText(file: File, media: string) {
+  if (
+    file.size > 16 * 1024 ||
+    !file.name.toLowerCase().endsWith(".txt") ||
+    media.split(";")[0] !== "text/plain"
+  )
+    return false;
+  try {
+    const bytes = await new Promise<ArrayBuffer>((resolve, reject) => {
+      const reader = new FileReader();
+      reader.onload = () => resolve(reader.result as ArrayBuffer);
+      reader.onerror = () => reject(reader.error);
+      reader.readAsArrayBuffer(file);
+    });
+    const text = new TextDecoder("utf-8", { fatal: true }).decode(bytes);
+    return (
+      !!text.trim() &&
+      !Array.from(text).some(
+        (c) => c.charCodeAt(0) < 32 && !"\n\r\t".includes(c),
+      )
+    );
+  } catch {
+    return false;
+  }
+}
+
 export function useChatAttachments(
   agentId: string | null | undefined,
   handoff?: HandoffInput,
+  chief = false,
 ) {
   const { t } = useTranslation();
   const { maxUploadBytes, maxUploadMb } = useServerUploadLimit();
@@ -111,6 +138,11 @@ export function useChatAttachments(
                 : "");
             return {
               url: previewUrl,
+              ...(chief &&
+              !handoff &&
+              (await canTransferText(file, res.media_type))
+                ? { textHandoff: true }
+                : {}),
               ...(handoff
                 ? { uploadId: res.upload_id, uploadTaskId: handoff.task_id }
                 : {}),
@@ -130,7 +162,15 @@ export function useChatAttachments(
         setUploading(false);
       }
     },
-    [agentId, maxUploadBytes, maxUploadMb, t, handoff, attachments.length],
+    [
+      agentId,
+      maxUploadBytes,
+      maxUploadMb,
+      t,
+      handoff,
+      attachments.length,
+      chief,
+    ],
   );
 
   const handleFileSelect = useCallback(() => {

@@ -743,3 +743,26 @@ async def test_antigravity_workspace_execute_envelope(tmp_path, tool, args):
         options=[NS(kind="allow_once", option_id="once")],
     )
     assert reply.outcome.option_id == "once"
+
+
+async def test_live_tool_activity_is_scoped_to_running_step(job):
+    engines.set_external_execution_engine(job.services.settings_repo, "codex", model="selected")
+    disable_direct(job)
+    await job.manager.on_execution_engine_changed()
+    seen = []
+
+    def inspect_progress(has_workspace):
+        if has_workspace:
+            [card] = job.tasks.personal_progress(job.owner, job.tid)
+            [step] = card.execution_steps
+            seen.append(step.model_dump().get("workspace_activity"))
+
+    job.after_response = inspect_progress
+    assert (await job.delegate())["accepted"]
+    [card] = job.tasks.personal_progress(job.owner, job.tid)
+    org = job.tasks.runs.org
+    snap = await org.drain(org.principal(job.owner), card.run_id)
+    assert snap.status == "completed"
+    assert seen == [{"count": 2, "last_tool": "edit_file"}]
+    [done] = job.tasks.personal_progress(job.owner, job.tid)
+    assert "workspace_activity" not in done.execution_steps[0].model_dump()

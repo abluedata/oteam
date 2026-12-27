@@ -102,8 +102,8 @@ async def test_resolve_preview_uses_workspace_rel_when_abs_denied() -> None:
 
 @pytest.mark.asyncio
 async def test_ensure_workspace_media_host_fallback_when_abs_denied() -> None:
-    with tempfile.TemporaryDirectory() as ws:
-        external = Path(tempfile.mkdtemp()) / "shot.png"
+    with tempfile.TemporaryDirectory() as ws, tempfile.TemporaryDirectory() as ext_dir:
+        external = Path(ext_dir) / "shot.png"
         external.write_bytes(b"\x89PNG\r\n")
         workspace = _workspace(ws)
         _deny_host_absolute_downloads(workspace)

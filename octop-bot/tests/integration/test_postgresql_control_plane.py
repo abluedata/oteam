@@ -59,7 +59,7 @@ def test_pg_migrate_and_user_roundtrip() -> None:
         _reset_public_schema(pool)
         run_migrations(pool)
         with pool.connect() as conn:
-            assert conn.execute("SELECT version FROM _schema_version").fetchone()["version"] == 41
+            assert conn.execute("SELECT version FROM _schema_version").fetchone()["version"] == 42
         repo = UserRepo(pool)
         username = f"pg_tester_{uuid.uuid4().hex[:8]}"
         uid = repo.create(username=username, password_hash="x", role="user")
@@ -363,5 +363,47 @@ def test_pg_knowledge_base_max_documents_schema_and_crud() -> None:
         fetched = repo.get_base(kb_custom.id)
         assert fetched is not None
         assert fetched.max_documents == 200
+    finally:
+        pool.close()
+
+
+@requires_postgresql
+@pytest.mark.postgresql
+def test_pg_visible_thread_and_metric_snapshot_across_fetch_batches() -> None:
+    from octop.infra.db.migrate import run_migrations
+    from octop.infra.db.pool import PostgresPool
+    from octop.infra.db.repos.agents import AgentRepo
+    from octop.infra.db.repos.threads import ThreadRepo
+    from octop.infra.db.repos.trajectory_events import TrajectoryEventRepo
+    from octop.infra.db.repos.users import UserRepo
+
+    pool = PostgresPool(_conninfo())
+    try:
+        _reset_public_schema(pool)
+        run_migrations(pool)
+        uid = UserRepo(pool).create(username="reader", password_hash="x", role="user")
+        AgentRepo(pool).create(agent_id="a", user_id=uid, name="agent")
+        threads = ThreadRepo(pool)
+        threads.insert(
+            thread_id="a:t", agent_id="a", user_id=uid, channel_type="dashboard", session_key="s"
+        )
+        assert threads.list_visible(agent_id="a", user_id=uid, thread_id="a:t") == [
+            threads.get("a:t")
+        ]
+        assert not threads.list_visible(agent_id="a", user_id=uid + 1, thread_id="a:t")
+        with pool.transaction() as conn:
+            conn.executemany(
+                "INSERT INTO trajectory_events(event_id, agent_id, thread_id, seq, ts, kind) "
+                "VALUES (?, 'a', 'a:t', ?, 1, 'assistant')",
+                [(f"e{seq}", seq) for seq in range(130)],
+            )
+        repo = TrajectoryEventRepo(pool)
+        with repo.metric_rows("a:t") as rows:
+            assert next(rows).kind == "assistant"
+            with pool.transaction() as conn:
+                conn.execute("UPDATE trajectory_events SET kind = 'user' WHERE event_id = 'e129'")
+            assert [row.kind for row in rows] == ["assistant"] * 129
+        with repo.metric_rows("a:t") as rows:
+            assert list(rows)[-1].kind == "user"
     finally:
         pool.close()

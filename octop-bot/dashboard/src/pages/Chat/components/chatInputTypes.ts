@@ -103,5 +103,7 @@ export interface ChatInputProps extends ComposerOptions {
   contextMaxTokens?: number;
   decisionSaved?: number;
   managed?: boolean;
-  leading?: ReactNode;
+  leading?:
+    | ReactNode
+    | ((submit: (send: ChatInputProps["onSend"]) => void) => ReactNode);
 }

@@ -3,8 +3,9 @@
 from __future__ import annotations
 
 from collections.abc import Iterator
+from contextlib import AbstractContextManager
 
-from octop.infra.db.repos.trajectory_events import TrajectoryEventRepo
+from octop.infra.db.repos.trajectory_events import TrajectoryEventRepo, TrajectoryMetricRow
 from octop.infra.history.trajectory.settings import clip_persisted_event
 from octop.infra.history.trajectory.types import TrajectoryEvent
 
@@ -58,6 +59,9 @@ class TrajectoryStore:
 
     def delete_for_thread(self, thread_id: str) -> int:
         return self._repo.delete_for_thread(thread_id)
+
+    def metric_rows(self, thread_id: str) -> AbstractContextManager[Iterator[TrajectoryMetricRow]]:
+        return self._repo.metric_rows(thread_id)
 
     def iter_for_export(self, thread_id: str) -> Iterator[TrajectoryEvent]:
         return self._repo.iter_for_export(thread_id)

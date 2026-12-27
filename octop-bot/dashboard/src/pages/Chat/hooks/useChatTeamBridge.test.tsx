@@ -356,7 +356,7 @@ describe("useChatTeamBridge", () => {
       );
       fireEvent.click(screen.getByText("发送派活指令"));
       const modal = within(await screen.findByRole("dialog"));
-      await waitFor(() => expect(modal.getByText("给小 O 派活")).toBeVisible());
+      await waitFor(() => expect(modal.getByText("给小o 派活")).toBeVisible());
       expect(modal.queryByRole("button", { name: /发布/ })).toBeNull();
       expect(coordinate).not.toHaveBeenCalled();
       const publish = modal.getByText("确认派活").closest("button");
@@ -597,25 +597,7 @@ describe("useChatTeamBridge", () => {
       const create = vi.spyOn(controlledGoalsApi, "create").mockResolvedValue({
         target_id: "controlled-task",
       });
-      const link = vi.spyOn(organizationMessagesApi, "link").mockResolvedValue({
-        link_id: 1,
-        group_id: "controlled-task",
-        source_kind: "chat_thread",
-        source_id: "th-chat-1",
-        agent_id: "chief",
-        title: "核对登录流程",
-        workspace_id: "",
-        project_id: "default",
-        status: "draft",
-        run_id: "run-1",
-        can_stop: true,
-        generation: 1,
-        requirements_version: 1,
-        decider_id: 1,
-        revoked: false,
-        pending: [],
-        created_at: 0,
-      });
+      const link = vi.spyOn(organizationMessagesApi, "link");
       const goal =
         entry === "composer"
           ? "核对登录流程"
@@ -646,20 +628,94 @@ describe("useChatTeamBridge", () => {
       expect(coordinate).not.toHaveBeenCalled();
 
       await waitFor(() =>
-        expect(link).toHaveBeenCalledExactlyOnceWith({
-          group_id: "controlled-task",
-          source_kind: "chat_thread",
-          source_id: "th-chat-1",
-          agent_id: "chief",
-        }),
+        expect(create).toHaveBeenCalledExactlyOnceWith(
+          expect.objectContaining({
+            intent: expect.objectContaining({ goal }),
+            chat_source: { source_id: "th-chat-1", agent_id: "chief" },
+          }),
+        ),
       );
-      expect(create).toHaveBeenCalledExactlyOnceWith(
-        expect.objectContaining({ intent: expect.objectContaining({ goal }) }),
-      );
+      expect(link).not.toHaveBeenCalled();
       await waitFor(() =>
         expect(screen.queryByRole("dialog")).not.toBeInTheDocument(),
       );
       expect(clearComposer).toHaveBeenCalledTimes(entry === "composer" ? 1 : 0);
+    },
+  );
+
+  it("publishes an ordinary task with its chat origin in one request", async () => {
+    const clear = vi.fn();
+    const create = vi.spyOn(aiTeamApi, "createTask").mockResolvedValue({
+      group: { group_id: "ordinary-1" },
+    } as Awaited<ReturnType<typeof aiTeamApi.createTask>>);
+    const link = vi.spyOn(organizationMessagesApi, "link");
+    renderHarness({ onClearComposer: clear });
+    fireEvent.click(screen.getByRole("button", { name: "发布任务" }));
+    const dialog = within(await screen.findByRole("dialog"));
+    fireEvent.click(dialog.getByRole("switch", { name: "关键步骤需审批" }));
+    fireEvent.change(dialog.getByPlaceholderText(/说说要做什么/), {
+      target: { value: "请起草撤回说明，说明已付款和未付款规则" },
+    });
+    fireEvent.click(dialog.getByRole("button", { name: "发布任务" }));
+    await waitFor(() =>
+      expect(create).toHaveBeenCalledExactlyOnceWith(
+        expect.objectContaining({
+          chat_source: { source_id: "th-chat-1", agent_id: "chief" },
+        }),
+      ),
+    );
+    expect(link).not.toHaveBeenCalled();
+    expect(clear).toHaveBeenCalledTimes(1);
+  });
+
+  it.each([1, 2])(
+    "retries the card read after %i service failures without creating a duplicate",
+    async (failures) => {
+      const list = vi.mocked(organizationMessagesApi.list);
+      const task: LinkedTaskMessage = {
+        link_id: 1,
+        group_id: "task-saved",
+        source_kind: "chat_thread",
+        source_id: "th-chat-1",
+        agent_id: "chief",
+        title: "已创建的任务",
+        workspace_id: "",
+        project_id: "default",
+        generation: 1,
+        requirements_version: 1,
+        decider_id: 1,
+        revoked: false,
+        can_stop: true,
+        run_id: "run-saved",
+        status: "running",
+        pending: [],
+        created_at: 0,
+      };
+      const create = vi
+        .spyOn(controlledGoalsApi, "create")
+        .mockImplementation(async () => {
+          list.mockReset();
+          for (let i = 0; i < failures; i++)
+            list.mockRejectedValueOnce(new Error("503"));
+          list.mockResolvedValue({ items: [task] });
+          return { target_id: task.group_id };
+        });
+      renderHarness();
+      fireEvent.click(screen.getByRole("button", { name: "发布任务" }));
+      const dialog = within(await screen.findByRole("dialog"));
+      fireEvent.change(dialog.getByPlaceholderText(/说说要做什么/), {
+        target: { value: "核实是否可恢复" },
+      });
+      fireEvent.click(dialog.getByRole("button", { name: "发布任务" }));
+      if (failures === 1) {
+        expect(await screen.findByText(/已发布任务并同步到看板/)).toBeVisible();
+        expect(screen.queryByText(/无需重复发布/)).toBeNull();
+      } else {
+        expect(await screen.findByText(/无需重复发布/)).toBeVisible();
+        expect(screen.queryByText(/已发布任务并同步到看板/)).toBeNull();
+      }
+      expect(list).toHaveBeenCalledTimes(2);
+      expect(create).toHaveBeenCalledOnce();
     },
   );
 

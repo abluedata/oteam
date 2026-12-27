@@ -139,7 +139,7 @@ export function ExpertConversationCard({
       (text) =>
         text && text !== root.title.trim() && text !== item.title.trim(),
     );
-  const source = t("chat.workspace.handoffSource", "小 O 替你交过来的");
+  const source = t("chat.workspace.handoffSource", "小o 替你交过来的");
   return (
     <article
       className={styles.assignment}

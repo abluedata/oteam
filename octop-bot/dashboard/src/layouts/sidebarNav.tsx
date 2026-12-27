@@ -2,6 +2,7 @@ import type { ReactNode } from "react";
 import {
   Award,
   Monitor,
+  Smartphone,
   MessageSquareText,
   Timer,
   SlidersHorizontal,
@@ -23,6 +24,7 @@ import {
   TerminalSquare,
 } from "lucide-react";
 import type { OctopUser } from "../api/modules/auth";
+import { isDesktopShell } from "../utils/desktopBridge";
 import { navAllowed, userCan } from "../utils/permissions";
 
 export const EXPANDED_WIDTH = 220;
@@ -80,6 +82,7 @@ export const SIDEBAR_NAV_KEYS = [
   "skill-packages",
   "knowledge-bases",
   "bridge",
+  "phone-settings",
   "workbench",
   "remote-desktop",
   "acp",
@@ -135,6 +138,7 @@ export const SIDEBAR_GROUPED_NAV_KEYS = [
   "connectors",
   "skill-packages",
   "bridge",
+  "phone-settings",
   "workbench",
   "remote-desktop",
   "acp",
@@ -248,6 +252,14 @@ export function buildNavSections(
       path: "/bridge",
       icon: <Cloudy size={iconSize} strokeWidth={iconStroke} />,
       labelKey: "nav.bridge",
+    });
+  }
+  if (isDesktopShell() && navAllowed(user, "phone-settings")) {
+    settingsItems.push({
+      key: "phone-settings",
+      path: "/settings/phone",
+      icon: <Smartphone size={iconSize} strokeWidth={iconStroke} />,
+      labelKey: "remote.phoneSettings",
     });
   }
   if (settingsItems.length > 0) {

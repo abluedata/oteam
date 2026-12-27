@@ -7,6 +7,7 @@ import contextlib
 import json
 import logging
 import os
+import re
 import signal
 import tempfile
 from pathlib import Path
@@ -40,6 +41,10 @@ if TYPE_CHECKING:
     from .execution import Cancellation
 
 logger = logging.getLogger(__name__)
+_CODEX_METADATA_NOTICE = re.compile(
+    r"Warning: Model metadata for \x60[^\x60\n]{1,256}\x60 not found\. Defaulting to fallback "
+    r"metadata; this can degrade performance and cause issues\.\s*"
+)
 _AGY_SCHEMA_FILES = frozenset({f"{t}.json" for t in FILE_TOOLS} | {"instructions.md"})
 _AGY_READ_KEYS = frozenset({"Path", "StartLine", "EndLine", "ByteOffset"})
 
@@ -226,9 +231,8 @@ class TextClient:
     async def session_update(self, session_id: str, update: Any, **kwargs: Any) -> None:
         from acp.schema import AgentMessageChunk, TextContentBlock, ToolCallProgress, ToolCallStart
 
-        if isinstance(update, (ToolCallStart, ToolCallProgress)) or getattr(
-            update, "tool_call_id", None
-        ):
+        call_id = getattr(update, "tool_call_id", None)
+        if isinstance(update, (ToolCallStart, ToolCallProgress)) or call_id:
             if self.workspace_calls is not None and self.turn and session_id == self.session_id:
                 if (
                     isinstance(update, ToolCallStart)
@@ -253,14 +257,11 @@ class TextClient:
                         self.pending_approvals[update.tool_call_id] = update
                     self.text = ""
                     return
-                if (
-                    isinstance(update, ToolCallProgress)
-                    and update.tool_call_id in self.workspace_calls
-                ):
-                    pending = self.pending_approvals.get(update.tool_call_id)
+                if isinstance(update, ToolCallProgress) and call_id in self.workspace_calls:
+                    pending = self.pending_approvals.get(call_id)
                     if update.status in {"completed", "failed"}:
-                        self.pending_approvals.pop(update.tool_call_id, None)
-                        self.workspace_calls.discard(update.tool_call_id)
+                        self.pending_approvals.pop(call_id, None)
+                        self.workspace_calls.discard(call_id)
                     elif pending and not _matches_call(pending, update):
                         self.refuse("external_tool_blocked")
                     return
@@ -283,6 +284,9 @@ class TextClient:
                 self.refuse("external_protocol_error")
                 return
             part = update.content.text
+            if self.runner == "codex" and not self.text and _CODEX_METADATA_NOTICE.fullmatch(part):
+                logger.warning("Codex is using fallback model metadata")
+                return
             self.text = part if self.text and part.startswith(self.text) else self.text + part
             if len(self.text.encode()) > 32768:
                 self.refuse("context_budget")
@@ -454,14 +458,19 @@ async def exchange(
         await asyncio.to_thread(selection.check, db)
         if not active or selection.runner != runner:
             raise ControlError("workspace_engine_changed")
+    choice = cancel.round_model
+    selected = selection.model if selection else engine.model if active else ""
+    thought = engine.thought_level if active else ""
     model, effort = await configure(
         conn,
         session,
         runner,
-        simple and not selection,
-        selected=selection.model if selection else engine.model if active else "",
-        thought=engine.thought_level if active else "",
+        simple and not selection and not choice,
+        selected=choice.model if choice and choice.model else selected,
+        thought=choice.effort if choice and choice.effort else thought,
     )
+    if choice and choice.effort and effort != choice.effort:
+        raise ControlError("model_unavailable")
     if not cancel.record or not await asyncio.to_thread(external_allowed, db):
         raise ControlError("external_forbidden")
     await asyncio.to_thread(

@@ -199,7 +199,7 @@ export function normalizeDefaultMainAgent<
       name: agent.is_main
         ? isEn
           ? "Personal Assistant O"
-          : "个人助手小 O"
+          : "个人助手小o"
         : isEn
         ? "General Assistant"
         : "通用助手",

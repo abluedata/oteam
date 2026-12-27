@@ -68,7 +68,11 @@ export function ExecutorHandoffCard({
       : "";
 
   return (
-    <div className={styles.executorHandoffCard}>
+    <div
+      className={styles.executorHandoffCard}
+      role="group"
+      aria-label={statusText || text}
+    >
       <div className={styles.executorHandoffTop}>
         <span className={styles.executorHandoffTitle}>{text}</span>
         {statusText && (
@@ -93,7 +97,7 @@ export function ExecutorHandoffCard({
               : ""}
             {rightCollapsed
               ? "（右侧成果栏当前已收起，点击下方按钮可展开查看）"
-              : "，已在右侧「成果审阅」栏展示"}
+              : "，可在右侧「成果审阅」栏查看"}
           </div>
           {headings.length > 0 && (
             <div className={styles.executorOutlineRow}>

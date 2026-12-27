@@ -33,6 +33,7 @@ export interface DispatchProposal {
   original_text?: string;
   materials?: string;
   image_count?: number;
+  text_filename?: string;
   public_sources?: string[];
   experts?: { agent_id: string; name: string; runner?: string }[];
   runner?: string;
@@ -192,6 +193,8 @@ export function extractDispatchProposal(
       typeof data.question_text === "string" ? data.question_text : undefined,
     original_text:
       typeof data.original_text === "string" ? data.original_text : undefined,
+    text_filename:
+      typeof data.text_filename === "string" ? data.text_filename : undefined,
     image_count:
       typeof data.image_count === "number" &&
       Number.isInteger(data.image_count) &&

@@ -124,6 +124,7 @@ export const NAV_PERMISSIONS = {
   "skill-packages": PERM.skillPackages,
   "knowledge-bases": PERM.knowledgeBasesPage,
   bridge: PERM.bridge,
+  "phone-settings": PERM.octopBotGroups,
   workbench: PERM.workbench,
   "remote-desktop": ["desktop", "mobile"],
   "remote-phone": PERM.mobile,
@@ -383,7 +384,11 @@ export function pathPermissionKeys(rawPathname: string): PermissionKeys | null {
   ) {
     return PERM.octopBotShared;
   }
-  if (pathname === "/remote" || pathname === "/remote/replay")
+  if (
+    pathname === "/remote" ||
+    pathname === "/remote/replay" ||
+    pathname === "/settings/phone"
+  )
     return PERM.octopBotGroups;
   if (
     pathname === "/team-tasks" ||

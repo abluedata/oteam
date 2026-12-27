@@ -239,6 +239,7 @@ async def create_task(
         name=body.name,
         project_id=body.project_id,
         goal=body.goal,
+        chat_source=body.chat_source,
         input_doc_name=body.input_doc_name,
         input_content=body.input_content,
         acceptance_criteria=body.acceptance_criteria,

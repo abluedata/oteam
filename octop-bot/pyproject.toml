@@ -181,6 +181,8 @@ disable_error_code = ["attr-defined"]
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 asyncio_mode = "auto"
+tmp_path_retention_policy = "failed"
+tmp_path_retention_count = 2
 markers = [
     "live: tests that hit real LLM / external services (skipped by default)",
     "slow: expensive tests (integration boot, real harness, browser); skipped by make test-fast",

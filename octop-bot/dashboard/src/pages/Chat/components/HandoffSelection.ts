@@ -3,6 +3,7 @@ import type { LinkedTaskMessage } from "../../../api/modules/organizationMessage
 import type { OpenDetail } from "./ExpertConversationCard";
 
 export const HandoffReceipts = createContext<{
+  roundNumbers?: ReadonlyMap<string, number>;
   byMessage: ReadonlyMap<string, LinkedTaskMessage>;
   openDetail: OpenDetail;
 } | null>(null);

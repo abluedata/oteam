@@ -16,6 +16,7 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import os
+from collections import deque
 from collections.abc import AsyncIterator
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -37,6 +38,7 @@ from .task_workspace_sync import (
     lock_task_workspace_scope,
     persist_workspace_meta,
     persist_workspace_outcome,
+    read_deliverable_text,
     safe_workspace_segment,
     stat_deliverable_file,
     sync_workspace_deliverable_draft,
@@ -49,7 +51,6 @@ _SKIP_SCAN_DIRS = frozenset(
     {".git", "node_modules", ".venv", "venv", "__pycache__", ".mypy_cache", ".ruff_cache", "dist"}
 )
 _MAX_SCAN_FILES = 4000
-_MAX_DELIVERABLE_BYTES = 512 * 1024
 _safe_segment = safe_workspace_segment
 _workspaces_base = workspaces_base_dir
 _persist_workspace_meta = persist_workspace_meta
@@ -115,15 +116,15 @@ def _snapshot_files(root: Path) -> dict[str, tuple[int, int]]:
     count = 0
     for dirpath, dirnames, filenames in os.walk(root):
         dirnames[:] = [d for d in dirnames if d not in _SKIP_SCAN_DIRS]
+        relative_dir = Path(dirpath).relative_to(root).as_posix()
+        prefix = "" if relative_dir == "." else relative_dir + "/"
         for fname in filenames:
             count += 1
             if count > _MAX_SCAN_FILES:
                 return snap
-            full = Path(dirpath) / fname
             try:
-                st = full.stat()
-                rel = full.relative_to(root).as_posix()
-                snap[rel] = (st.st_mtime_ns, st.st_size)
+                st = os.stat(os.path.join(dirpath, fname))
+                snap[prefix + fname] = (st.st_mtime_ns, st.st_size)
             except OSError:
                 continue
     return snap
@@ -371,20 +372,18 @@ def read_workspace_deliverable_draft(
     """Read updated Markdown deliverable from a document workspace when present."""
     if ws.mode != "documents":
         return fallback_text
-    after_files = _snapshot_files(ws.work_dir)
-    changed = {rel for rel, meta in after_files.items() if ws.baseline_files.get(rel) != meta}
     fallback_trimmed = fallback_text.strip()
     prefer_disk = not fallback_trimmed or fallback_trimmed == "已完成工作区执行。"
+    changed: set[str] = set()
+    if not prefer_disk:
+        after_files = _snapshot_files(ws.work_dir)
+        changed = {rel for rel, meta in after_files.items() if ws.baseline_files.get(rel) != meta}
     candidate = ws.deliverable_path
     if candidate is not None and candidate.is_file():
         rel = candidate.relative_to(ws.work_dir).as_posix()
         if rel in changed or prefer_disk:
             with contextlib.suppress(OSError):
-                text = (
-                    candidate.read_bytes()[:_MAX_DELIVERABLE_BYTES]
-                    .decode("utf-8", errors="replace")
-                    .strip()
-                )
+                text = read_deliverable_text(candidate)
                 if text:
                     return text
     deliv_dir = ws.work_dir / "deliverables"
@@ -398,11 +397,7 @@ def read_workspace_deliverable_draft(
             rel = md.relative_to(ws.work_dir).as_posix()
             if rel in changed or prefer_disk:
                 with contextlib.suppress(OSError):
-                    text = (
-                        md.read_bytes()[:_MAX_DELIVERABLE_BYTES]
-                        .decode("utf-8", errors="replace")
-                        .strip()
-                    )
+                    text = read_deliverable_text(md)
                     if text:
                         return text
     return fallback_text
@@ -416,6 +411,7 @@ async def collect_workspace_outcome(
 ) -> WorkspaceOutcome:
     """Collect modified files, git diff summary, and final deliverable markdown after execution."""
     changed_files: list[str] = []
+    git_paths: set[str] = set()
     diff_stat = ""
     head_commit = ws.baseline_commit
     artifacts: list[dict[str, Any]] = []
@@ -430,9 +426,13 @@ async def collect_workspace_outcome(
                     binary, ["status", "--porcelain"], cwd=git_root, timeout=10.0
                 )
                 if c_st == 0 and out_st.strip():
-                    for line in out_st.splitlines():
+                    # Release raw status lines as normalized paths enter the index.
+                    pending = deque(out_st.splitlines())
+                    while pending:
+                        line = pending.popleft()
                         entry = line[3:].strip() if len(line) > 3 else line.strip()
-                        if entry and entry not in changed_files:
+                        if entry and entry not in git_paths:
+                            git_paths.add(entry)
                             changed_files.append(entry)
                 c_df, out_df, _ = await _run_git_cmd(
                     binary, ["diff", "--stat"], cwd=git_root, timeout=10.0
@@ -453,6 +453,7 @@ async def collect_workspace_outcome(
                     )
                     if c_ch == 0:
                         changed_files = [ln.strip() for ln in out_ch.splitlines() if ln.strip()]
+                        git_paths.update(changed_files)
                     c_ds, out_ds, _ = await _run_git_cmd(
                         binary,
                         ["diff", "--stat", f"{ws.baseline_commit}..{head_commit}"],
@@ -464,12 +465,14 @@ async def collect_workspace_outcome(
 
     # Always also compare directory snapshot so untracked/document outputs are captured.
     after_files = await asyncio.to_thread(_snapshot_files, ws.work_dir)
-    for rel, meta in sorted(after_files.items()):
-        if rel not in ws.baseline_files or ws.baseline_files[rel] != meta:
-            if rel not in changed_files:
-                changed_files.append(rel)
-            if not rel.startswith("inbound/"):
-                artifacts.append({"path": rel, "size": meta[1]})
+    # Snapshot keys are unique. Only Git can have reported the same path already.
+    for rel in sorted(
+        rel for rel, meta in after_files.items() if ws.baseline_files.get(rel) != meta
+    ):
+        if rel not in git_paths:
+            changed_files.append(rel)
+        if len(artifacts) < 50 and not rel.startswith("inbound/"):
+            artifacts.append({"path": rel, "size": after_files[rel][1]})
 
     deliverable_markdown = ""
     if ws.mode == "documents":
@@ -505,7 +508,7 @@ async def collect_workspace_outcome(
         diff_stat=diff_stat,
         head_commit=head_commit,
         deliverable_markdown=deliverable_markdown,
-        artifacts=artifacts[:50],
+        artifacts=artifacts,
     )
 
 

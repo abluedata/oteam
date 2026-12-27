@@ -48,6 +48,7 @@ export interface HitlRequestData {
 }
 
 export interface ChatAttachment {
+  textHandoff?: boolean;
   uploadId?: string;
   uploadTaskId?: string;
   url: string;

@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import {
   localSessionsApi,
@@ -176,8 +176,18 @@ export function useLocalSessionsStream(statusFilter: "all" | "running") {
     [],
   );
 
+  const allSessions = useMemo(() => {
+    const map = new Map<string, LocalSessionSummary>();
+    for (const s of overview?.recent ?? []) map.set(s.session_key, s);
+    for (const g of overview?.workspaces ?? []) {
+      for (const s of g.sessions) map.set(s.session_key, s);
+    }
+    return [...map.values()];
+  }, [overview]);
+
   return {
     overview,
+    allSessions,
     loading,
     error,
     load,

@@ -30,6 +30,7 @@ class Intent(BaseModel):
     conflicting_writes: bool = Field(default=False, exclude_if=lambda x: not x)
     decision: str = Field(default="", max_length=1500)
     independent_review: bool = False
+    project_runner: External | None = Field(default=None, exclude_if=lambda v: v is None)
     allow_delegate: bool = False
     independent_inputs: bool = False
     action_budget: int = Field(default=16, ge=1, le=64)
@@ -79,6 +80,12 @@ class Node(BaseModel):
     children: list[Node] = Field(default_factory=list)
 
 
+class ProjectEngine(WorkspaceEngine):
+    """The exact active text engine and roles covered by a project-specific grant."""
+
+    agents: tuple[str, ...]
+
+
 class Plan(BaseModel):
     version: Literal[1] = 1
     personal_chat: bool = Field(default=False, exclude_if=lambda value: not value)
@@ -87,6 +94,7 @@ class Plan(BaseModel):
     experts: list[ExpertRef] = Field(default_factory=list, exclude_if=lambda refs: not refs)
     chief_runner: External | None = Field(default=None, exclude_if=lambda v: v is None)
     execution: TaskOptions | None = Field(default=None, exclude_if=lambda v: v is None)
+    project_engine: ProjectEngine | None = Field(default=None, exclude_if=lambda v: v is None)
     workspace_engine: WorkspaceEngine | None = Field(default=None, exclude_if=lambda v: v is None)
     workspace_grant: WorkspaceGrant | None = Field(default=None, exclude_if=lambda v: v is None)
     workspace_grants: list[WorkspaceGrant] = Field(default_factory=list, exclude_if=lambda v: not v)
@@ -98,7 +106,7 @@ class Plan(BaseModel):
     visibility: str
     context_limit: int
     estimate: int
-    strategy: Literal["single", "explicit", "partition"]
+    strategy: Literal["single", "explicit", "partition", "sequential"]
     reasons: list[str] = Field(default_factory=list)
     missing_tools: list[str] = Field(default_factory=list)
 
@@ -111,6 +119,8 @@ class Plan(BaseModel):
     @property
     def external_runners(self) -> list[str]:
         """Accounts that may receive this plan's text, including later instructions."""
+        if self.project_engine and self.project_engine.runner:
+            return [self.project_engine.runner]
         if not self.execution:
             return []
         runners = [*self.execution.external, self.chief_runner, *(r.runner for r in self.experts)]
@@ -182,7 +192,22 @@ def route(
             and not pressure
         )
     )
-    agents = intent.agents or (["ai-planner", "ai-executor"] if split else ["ai-executor"])
+    # A shared brief can be planned and drafted in sequence. Never split its
+    # materials between roles without an explicit independent-input contract.
+    sequential = (
+        not personal_chat
+        and intent.allow_delegate
+        and not intent.agents
+        and not intent.independent_inputs
+        and not intent.independent_deliverables
+        and not intent.conflicting_writes
+        and not missing
+        and not pressure
+    )
+    reasons["sequential_handoff"] = sequential
+    agents = intent.agents or (
+        ["ai-planner", "ai-executor"] if split or sequential else ["ai-executor"]
+    )
     if personal_chat:
         execution = execution or TaskOptions()
         experts = resolve_experts(execution, experts or [])
@@ -197,7 +222,9 @@ def route(
         reasons["personal_decomposition"] = split
         reasons["adaptive_decomposition"] = split
     reasons["synthesis"] = split
-    reasons["single_agent"] = not split and not intent.agents and not intent.independent_review
+    reasons["single_agent"] = not (
+        split or sequential or intent.agents or intent.independent_review
+    )
     lead = agents[0] if personal_chat else agents[-1]
     if intent.independent_review and "ai-checker" in agents:
         raise ValueError("independent reviewer unavailable")
@@ -253,6 +280,9 @@ def route(
     if not personal_chat:
         handover.append(Node(node_id="delivery", kind="Human", action="delivery"))
     nodes.append(Node(node_id="handover", kind="Workflow", action="handover", children=handover))
+    required = sum(n.kind in {"Agent", "Tool", "Condition"} for n in (*nodes, *handover))
+    if not personal_chat and intent.action_budget < required:
+        raise ValueError("action budget cannot cover the selected team workflow")
     return Plan(
         personal_chat=personal_chat,
         execution=execution,
@@ -267,7 +297,13 @@ def route(
         estimate=estimate,
         missing_tools=missing,
         reasons=[k for k, enabled in reasons.items() if enabled],
-        strategy="explicit" if intent.agents else "partition" if split else "single",
+        strategy="explicit"
+        if intent.agents
+        else "partition"
+        if split
+        else "sequential"
+        if sequential
+        else "single",
     )
 
 

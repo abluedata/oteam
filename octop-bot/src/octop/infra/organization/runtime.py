@@ -23,6 +23,7 @@ from .goals import Goal, Goals, IntakeTransaction, NewGoal
 from .personal_actions import PersonalAction
 from .personal_experts import verify_bound_runner
 from .personal_questions import expert_question
+from .project_engines import prepare_project_engine
 from .prototype import generate, parse
 from .recovery import Recovery, Resolution
 from .routing import Node
@@ -142,8 +143,15 @@ class Organization:
         *,
         bind_personal_chat: Callable[[DatabasePool, Goal], None] | None = None,
     ) -> Snapshot:
+        engine = None
+        if bind_personal_chat is None and isinstance(self.executor, DraftExecutor):
+            engine = await prepare_project_engine(self.db, uid, request)
         snap = await asyncio.to_thread(
-            self.goals.intake, self.principal(uid), request, bind_personal_chat=bind_personal_chat
+            self.goals.intake,
+            self.principal(uid),
+            request,
+            bind_personal_chat=bind_personal_chat,
+            project_engine=engine,
         )
         self._notify(snap)
         return snap
@@ -199,11 +207,18 @@ class Organization:
                     await self._cancel(snap.run_id, before_revision=snap.requirements_version)
                 except Exception:
                     # The new version has committed. Keep the old step running until exit is known.
-                    logger.warning(
-                        "Unconfirmed interruption for run %s", snap.run_id, exc_info=True
-                    )
+                    logger.warning("Run %s interruption unconfirmed", snap.run_id, exc_info=True)
             self._notify(snap)
         return receipt
+
+    def workspace_activity(self, rid: str) -> dict[str, tuple[int, str]]:
+        # Each worker replaces its tuple under the workspace lock. Readers
+        # can snapshot the counts without retaining tool arguments or results.
+        return {
+            signal.step_id: signal.workspace_activity
+            for signal in self._cancellations.get(rid, [])
+            if not signal.is_set() and signal.workspace_activity[0]
+        }
 
     async def _cancel(self, rid: str, *, before_revision: int | None = None) -> None:
         active = [
@@ -437,9 +452,10 @@ class Organization:
                 self.control.bind_execution(actor, rid, step_id, binding)
 
             signal = Cancellation(bind)
+            signal.step_id = step_id
             if grants := goal.plan.active_workspace_grants:
                 signal.workspace = open_assignment(self.db, goal.owner_id, grants, snap)
-            if node.kind == "Agent" and goal.plan.execution:
+            if node.kind == "Agent" and (goal.plan.execution or goal.plan.project_engine):
                 signal.external_revision = snap.requirements_version
             return signal
 
@@ -503,7 +519,7 @@ class Organization:
                     if signal.is_set():
                         raise ControlError("stale")
                     # Keep partial or invalid decisions out of the transcript.
-                    decision = node.node_id in {"decompose", *REVIEWS}
+                    decision = node.node_id in {"decompose", "review", *REVIEWS}
                     writer = chunks.append if decision else emit
                     text = await self.executor(goal, node, prompt, writer, signal)
                     body = "".join(chunks) if chunks else text

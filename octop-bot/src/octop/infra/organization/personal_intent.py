@@ -4,12 +4,13 @@ from __future__ import annotations
 
 from typing import Any, Literal
 
+from octop.i18n import tr
 from octop.infra.db.pool import DatabasePool
 from octop.infra.db.repos.settings import SettingsRepo
 from octop.infra.run_control import ControlError
 
 from .goals import module_allowed
-from .personal_actions import action_key, reject_target
+from .personal_actions import action_key, reject_target, unstarted_reference
 from .personal_experts import expert_by_id_or_name, personal_experts, private_chief_thread
 from .personal_routing import TaskOptions
 
@@ -82,7 +83,9 @@ def selected_options(
     return TaskOptions(assistant=assistant, assistant_ids=ids, collaboration=collaboration)
 
 
-def distinct_jobs(text: str, assignments: list[str] | None) -> tuple[str, ...]:
+def distinct_jobs(
+    text: str, assignments: list[str] | None, *, paired: bool = False
+) -> tuple[str, ...]:
     """Only split an explicitly delimited list if it preserves every substantive character."""
     if assignments is None:
         return (text,)
@@ -92,6 +95,123 @@ def distinct_jobs(text: str, assignments: list[str] | None) -> tuple[str, ...]:
     if any(not part or part not in text for part in parts):
         raise ControlError("requires_verbatim_requests")
     original = tuple(line for line in text.splitlines() if line.strip())
-    if tuple(line.strip() for line in original) != parts:
+    if tuple(line.strip() for line in original) == parts:
+        return original
+    if not paired:
         raise ControlError("requires_intact_text")
-    return original
+    # In a prose list only the separators can be discarded. The surrounding
+    # instructions (budget, access limits, etc.) belong to every recipient.
+    separators = " \t\r\n,，;；。.!！?？、"
+    start = text.index(parts[0])
+    end = start
+    for part in parts:
+        pos = text.find(part, end)
+        if pos < 0 or text[end:pos].strip(separators) or text.count(part) != 1:
+            raise ControlError("requires_intact_text")
+        end = pos + len(part)
+    # The final item may include its period. Keep shared limits separate
+    # from the previous item's text (especially a trailing number).
+    suffix = text[end:]
+    return tuple(
+        text[:start]
+        + part
+        + ("\n" if suffix and suffix[0] not in separators and part[-1] not in separators else "")
+        + suffix
+        for part in parts
+    )
+
+
+class UnresolvedAssignments(ControlError):
+    """Only the one-based positions are needed for a targeted clarification."""
+
+    def __init__(self, code: str, positions: list[int]):
+        super().__init__(code)
+        self.positions = positions
+
+
+def _prior_assignments(
+    db: DatabasePool,
+    owner: int,
+    tid: str,
+    mid: str,
+    materials: str,
+    assignments: list[str],
+) -> tuple[str, ...]:
+    """Split one validated, not-yet-dispatched user reference. Keep its source metadata."""
+    text = unstarted_reference(db, owner, tid, mid, materials)
+    metadata = materials.removesuffix(text)
+    pieces = distinct_jobs(text, assignments, paired=True)
+    return tuple(metadata + piece for piece in pieces)
+
+
+def independent_options(
+    db: DatabasePool,
+    owner: int,
+    tid: str,
+    turn: dict[str, Any],
+    assistant: str,
+    assistant_ids: list[str] | None,
+    assignments: list[str],
+    materials: str,
+    locale: str,
+) -> tuple[tuple[str, ...], list[TaskOptions], tuple[str, ...]]:
+    """Validate all bindings before any job is started. Names never grant dispatch."""
+    if assistant_ids is not None and (assistant or len(assistant_ids) != len(assignments)):
+        raise ControlError("assignment_target_mismatch")
+    excerpts: tuple[str, ...] = ()
+    try:
+        parts = distinct_jobs(turn["text"], assignments, paired=bool(assistant_ids))
+    except ControlError as exc:
+        if not materials or not assistant_ids or exc.code != "requires_verbatim_requests":
+            raise
+        excerpts = _prior_assignments(db, owner, tid, turn["message_id"], materials, assignments)
+        # The current turn is the instruction. Prior words are reference data
+        # and must not become a fresh command or a change of authorization.
+        parts = tuple(
+            tr("octop_bot.referenced_job", locale, index=i, request=turn["text"])
+            for i in range(1, len(excerpts) + 1)
+        )
+        if any(len(part) > 4000 for part in parts):
+            raise ControlError("context_budget") from exc
+    keys = assistant_ids or [assistant] * len(parts)
+    runs = []
+    missing: list[int] = []
+    reason = "assistant_required"
+    for position, key in enumerate(keys, start=1):
+        try:
+            runs.append(selected_options(db, owner, tid, turn, key, None, "single", False))
+        except ControlError as exc:
+            if exc.code not in {"assistant_required", "expert_unavailable"}:
+                raise
+            if exc.code == "expert_unavailable":
+                reason = exc.code
+            missing.append(position)
+    if missing:
+        raise UnresolvedAssignments(reason, missing)
+    # A conflicting name may be a mention, not an addressee. Never silently
+    # redirect a named job or broadcast another person's instructions.
+    roster = personal_experts(db, owner, bound=True)
+    mentions = [
+        {ref.agent_id for ref in roster if ref.name and ref.name in part} for part in assignments
+    ]
+    if excerpts or len(set.union(*mentions)) > 1:
+        revised = {
+            ref.agent_id for ref in roster if excerpts and ref.name and ref.name in turn["text"]
+        }
+        # A replacement for an unknown recipient does not also supersede
+        # a different, unambiguously named expert in another job.
+        replacements = {
+            choice.assistant
+            for names, choice in zip(mentions, runs, strict=True)
+            if not names and excerpts
+        }
+        mismatch = [
+            i
+            for i, (names, choice) in enumerate(zip(mentions, runs, strict=True), start=1)
+            if (len(names) == 1 or excerpts)
+            and choice.assistant not in names
+            and (choice.assistant not in revised or (names and choice.assistant in replacements))
+        ]
+        if mismatch:
+            raise UnresolvedAssignments("assignment_target_mismatch", mismatch)
+    return parts, runs, excerpts

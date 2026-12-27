@@ -9,11 +9,13 @@ export type Target = Scope & {
   status: string;
   capabilities: string[];
   pending_count?: number;
+  updated_at?: number | string | null;
   is_follow_up?: boolean;
   parent_task_id?: string;
 };
 
 export type Pending = {
+  node_id?: string;
   pending_id: string;
   kind: "prototype" | "execution" | "decision" | "delivery";
   seat_id: string;

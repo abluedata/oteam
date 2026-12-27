@@ -91,7 +91,7 @@ describe("expert handoffs inside direct chat", () => {
     );
     expect(
       screen.getByRole("button", { name: "收起任务卡片" }),
-    ).toHaveTextContent("小 O 移交 · 2");
+    ).toHaveTextContent("小o 移交 · 2");
     expect(screen.queryByText("单独对话")).toBeNull();
     expect(screen.getAllByRole("article")).toHaveLength(2);
     const topic = screen.getByText(original.title);
@@ -138,9 +138,7 @@ describe("expert handoffs inside direct chat", () => {
     view.rerender(<ExpertInbox {...props} loading />);
     expect(screen.getByRole("button", { name: "刷新状态" })).toBeDisabled();
     view.rerender(<ExpertInbox {...props} error />);
-    expect(screen.getByRole("alert")).toHaveTextContent(
-      "暂时无法读取小 O 任务",
-    );
+    expect(screen.getByRole("alert")).toHaveTextContent("暂时无法读取小o 任务");
     fireEvent.click(screen.getByRole("button", { name: "刷新状态" }));
     expect(props.onRefresh).toHaveBeenCalledOnce();
   });

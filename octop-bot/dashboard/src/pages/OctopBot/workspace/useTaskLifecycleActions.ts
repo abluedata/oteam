@@ -206,7 +206,7 @@ export function useTaskLifecycleActions(params: UseTaskLifecycleActionsParams) {
       onCloseApproveModal();
       markTourStepDone("confirm_approve");
       await loadBundle(gid);
-      toast("已批准！8 秒后由 AI 开始执行，点错可立即撤销", "warn", {
+      toast("8 秒后核对并保存验收结果，期间可撤销", "warn", {
         label: "立即撤销",
         onClick: () => {
           void handleCancelExecCountdown(gid);
@@ -234,7 +234,7 @@ export function useTaskLifecycleActions(params: UseTaskLifecycleActionsParams) {
     try {
       await aiTeamApi.stopExecution(activeGroup.group_id);
       await loadBundle(activeGroup.group_id);
-      toast("已紧急停止 AI 执行，后续未执行步骤已全部拦截", "warn");
+      toast("已停止验收，剩余步骤已取消", "warn");
     } catch (err) {
       toast(err instanceof Error ? err.message : "停止失败", "error");
     }

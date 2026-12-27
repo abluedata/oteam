@@ -208,6 +208,32 @@ def batch_collaborator_rows(conn: Any, group_ids: list[str]) -> dict[str, list[A
     return out
 
 
+def handoff_versions(messages: list[Any], versions: list[Any]) -> dict[str, int]:
+    """Prefer committed turn IDs. Older tasks can be matched only when the whole sequence agrees."""
+    known: dict[str, int] = {}
+    legacy: dict[str, int] = {}
+    for row in messages:
+        if not row["slot"].endswith(":executor"):
+            continue
+        request_id = str(row["request_id"])
+        if row["handoff_version"] is not None:
+            known[request_id] = int(row["handoff_version"])
+        elif row["finished"]:
+            legacy[request_id] = int(row["created_at"])
+    bound = set(known.values())
+    remaining = [v for v in reversed(versions) if v["version"] not in bound]
+    if len(legacy) != len(remaining):
+        return known
+    inferred: dict[str, int] = {}
+    previous = 0
+    for (request_id, created_at), version in zip(legacy.items(), remaining, strict=True):
+        if not previous <= created_at <= int(version["created_at"]):
+            return known
+        previous = int(version["created_at"])
+        inferred[request_id] = int(version["version"])
+    return {**known, **inferred}
+
+
 def load_task_detail_parts(
     conn: Any,
     selected_gid: str,
@@ -267,9 +293,14 @@ def load_task_detail_parts(
         return ver_list, [], citations, []
 
     m_rows = conn.execute(
-        "SELECT * FROM bot_group_messages WHERE group_id = ? ORDER BY id ASC",
+        """SELECT m.*, h.version AS handoff_version, t.finished, t.lease_until
+           FROM bot_group_messages m
+           JOIN bot_group_turns t ON t.group_id=m.group_id AND t.request_id=m.request_id
+           LEFT JOIN deliverable_handoffs h ON h.group_id=m.group_id AND h.request_id=m.request_id
+           WHERE m.group_id=? ORDER BY m.id ASC""",
         (selected_gid,),
     ).fetchall()
+    handoffs = handoff_versions(m_rows, v_rows)
     msg_list: list[dict[str, Any]] = []
     for m in m_rows:
         aid = str(m["agent_id"] or "")
@@ -306,6 +337,13 @@ def load_task_detail_parts(
                 ),
             }
         )
+
+        if slot.endswith(":executor"):
+            number = handoffs.get(str(m["request_id"]))
+            if number is not None:
+                msg_list[-1]["handoff_version"] = number
+            elif not m["finished"] and m["lease_until"] > _now():
+                msg_list[-1]["handoff_active"] = True
 
     cite_list, stale_req_ids = legacy_citations(conn, selected_gid)
     return ver_list, msg_list, cite_list, stale_req_ids

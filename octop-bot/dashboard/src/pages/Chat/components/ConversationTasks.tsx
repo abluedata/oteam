@@ -292,12 +292,12 @@ function ConversationTasks({
           </label>
           <DirectConversationCard contact={contact} />
           <h3 className={styles.handoff}>
-            {t("chat.workspace.fromChief", "小 O 移交")}
+            {t("chat.workspace.fromChief", "小o 移交")}
             <span>{visible.length}</span>
           </h3>
           {error && (
             <p role="alert">
-              {t("chat.publishTask.spaceError", "暂时无法读取小 O 任务")}
+              {t("chat.publishTask.spaceError", "暂时无法读取小o 任务")}
             </p>
           )}
           {groups.length && !visible.length ? (
@@ -326,7 +326,7 @@ function ConversationTasks({
                     <span>
                       {t(
                         "chat.workspace.expertCardHint",
-                        "小 O 派给这位专家的任务会显示在这里。",
+                        "小o 派给这位专家的任务会显示在这里。",
                       )}
                     </span>
                   </>

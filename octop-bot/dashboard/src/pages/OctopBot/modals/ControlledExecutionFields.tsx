@@ -1,4 +1,13 @@
 import { useTranslation } from "react-i18next";
+import type { TFunction } from "i18next";
+import { parseApiError } from "../../../utils/apiError";
+import {
+  isExternalAgentId,
+  externalAgentLabels,
+  type ExternalAgentId,
+} from "../../../api/modules/externalAgents";
+import type { ExecutionEnginePayload } from "../../../api/modules/executionEngine";
+import { resolveEffectiveRoleEngineSummary } from "./roleEngineHelpers";
 import {
   Alert,
   Checkbox,
@@ -28,6 +37,7 @@ export interface ControlledDraftOptions {
   build_contract: boolean;
   independent_review: boolean;
   allow_delegate: boolean;
+  project_runner?: ExternalAgentId;
   decision: string;
   action_budget: number;
   source_ids: string[];
@@ -43,8 +53,8 @@ export function createDefaultControlledOptions(
     agents: [],
     prototype_first: true,
     build_contract: false,
-    independent_review: false,
-    allow_delegate: false,
+    independent_review: true,
+    allow_delegate: true,
     decision: "",
     action_budget: 16,
     source_ids: [],
@@ -54,6 +64,7 @@ export function createDefaultControlledOptions(
 
 export async function submitControlledGoalFromModal({
   goalText,
+  chatSource,
   projectId,
   materials,
   teamId,
@@ -65,6 +76,7 @@ export async function submitControlledGoalFromModal({
   failedMsg,
 }: {
   goalText: string;
+  chatSource?: NewGoal["chat_source"];
   projectId: string;
   materials: string;
   teamId: string | null;
@@ -90,6 +102,7 @@ export async function submitControlledGoalFromModal({
     (p) => p === "write",
   );
   const input: Omit<NewGoal, "command_id"> = {
+    chat_source: chatSource,
     team_id: teamId,
     project_id: projectId.trim() || "default",
     decider_id: personal ? ownerId : deciderId || ownerId,
@@ -97,14 +110,15 @@ export async function submitControlledGoalFromModal({
       goal: goalText.trim(),
       mode: options.mode,
       visibility: options.visibility,
-      agents: options.agents,
+      agents: options.mode === "auto" ? [] : options.agents,
       prototype_first: options.prototype_first,
       build_contract:
         options.prototype_first && options.build_contract ? true : undefined,
       decision: options.decision.trim(),
       independent_review: options.independent_review,
-      allow_delegate: options.allow_delegate,
-      independent_inputs: options.allow_delegate,
+      allow_delegate: options.mode !== "fixed" && options.allow_delegate,
+      independent_inputs: false,
+      project_runner: options.project_runner,
       action_budget: options.action_budget,
       source_ids: options.source_ids,
       ...(hasExplicitPermissions
@@ -131,7 +145,56 @@ export async function submitControlledGoalFromModal({
   return res;
 }
 
+function draftRoles(o: ControlledDraftOptions) {
+  if (o.mode !== "auto" && o.agents.length) return [...o.agents];
+  if (o.mode !== "fixed" && o.allow_delegate)
+    return ["ai-planner", "ai-executor"];
+  return ["ai-executor"];
+}
+
+export function minimumProjectActions(o: ControlledDraftOptions) {
+  const prototype = o.prototype_first ? (o.build_contract ? 2 : 1) : 0;
+  return draftRoles(o).length + 2 + Number(o.independent_review) + prototype;
+}
+
+export function projectRunnerFor(
+  catalog: ExecutionEnginePayload | null,
+  options: ControlledDraftOptions,
+  roles: AiTeamAvailableRole[],
+): ExternalAgentId | undefined {
+  const engine = catalog?.engine;
+  if (engine?.kind !== "external_agent" || !isExternalAgentId(engine.runner))
+    return;
+  const ids = draftRoles(options);
+  if (options.independent_review) ids.push("ai-checker");
+  return ids.some(
+    (id) =>
+      resolveEffectiveRoleEngineSummary(
+        roles.find((r) => r.agent_id === id),
+        engine,
+      ).kind === "external",
+  )
+    ? engine.runner
+    : undefined;
+}
+
+export function controlledFailure(error: unknown, t: TFunction) {
+  const reason = parseApiError(error)?.details?.reason;
+  if (reason === "external_auth_required")
+    return t("controlledGoal.engineLogin");
+  if (reason === "model_unavailable") return t("controlledGoal.engineMissing");
+  if (reason === "uncontrolled_engine")
+    return t("controlledGoal.engineMismatch");
+  if (
+    typeof reason === "string" &&
+    (reason.startsWith("external_") || reason === "workspace_engine_changed")
+  )
+    return t("controlledGoal.externalCheckFailed");
+  return error instanceof Error ? error.message : t("controlledGoal.failed");
+}
+
 interface Props {
+  projectRunner?: ExternalAgentId;
   enabled: boolean;
   onToggle: (next: boolean) => void;
   options: ControlledDraftOptions;
@@ -141,11 +204,8 @@ interface Props {
   codeSources?: AiTeamCodeSource[];
 }
 
-/**
- * Controlled execution section embedded inside the unified Publish Task modal.
- * Uses stock Ant Design controls only — no stylesheet edits.
- */
 export function ControlledExecutionFields({
+  projectRunner,
   enabled,
   onToggle,
   options,
@@ -208,6 +268,22 @@ export function ControlledExecutionFields({
           size={10}
           style={{ width: "100%", marginTop: 12 }}
         >
+          {projectRunner && (
+            <Checkbox
+              checked={options.project_runner === projectRunner}
+              onChange={(e) =>
+                onChange({
+                  project_runner: e.target.checked ? projectRunner : undefined,
+                })
+              }
+            >
+              {t("controlledGoal.externalConsent", {
+                runner: externalAgentLabels[projectRunner],
+                defaultValue:
+                  "允许 {{runner}} 接收本任务目标、资料、规则、审批及后续补充，仅生成文本。发布前将先发送无业务内容的检测请求。",
+              })}
+            </Checkbox>
+          )}
           <div style={{ display: "flex", flexWrap: "wrap", gap: 12 }}>
             <div style={{ flex: "1 1 220px" }}>
               <Typography.Text type="secondary" style={{ fontSize: 12 }}>
@@ -218,7 +294,10 @@ export function ControlledExecutionFields({
                   size="small"
                   value={options.mode}
                   onChange={(e) =>
-                    onChange({ mode: e.target.value as GoalIntent["mode"] })
+                    onChange({
+                      mode: e.target.value as GoalIntent["mode"],
+                      ...(e.target.value === "auto" ? { agents: [] } : {}),
+                    })
                   }
                 >
                   <Radio.Button value="auto">
@@ -255,6 +334,13 @@ export function ControlledExecutionFields({
                   }
                   style={{ width: "100%" }}
                 />
+                {options.action_budget < minimumProjectActions(options) && (
+                  <Typography.Text type="danger" role="alert">
+                    {t("controlledGoal.budgetTooLow", {
+                      count: minimumProjectActions(options),
+                    })}
+                  </Typography.Text>
+                )}
               </div>
             </div>
           </div>
@@ -308,11 +394,26 @@ export function ControlledExecutionFields({
                   options={availableRoles.map((role) => ({
                     value: role.agent_id,
                     label: role.name,
+                    disabled:
+                      role.agent_id === "ai-checker" &&
+                      options.independent_review,
                   }))}
                 />
               </div>
             )}
           </div>
+
+          {options.allow_delegate &&
+            (options.mode === "auto" ||
+              (options.mode === "hybrid" && !options.agents.length)) && (
+              <Typography.Text type="secondary">
+                {t(
+                  options.independent_review
+                    ? "controlledGoal.teamWithReview"
+                    : "controlledGoal.teamDraft",
+                )}
+              </Typography.Text>
+            )}
 
           <Space wrap size={12}>
             <Checkbox
@@ -329,6 +430,9 @@ export function ControlledExecutionFields({
               {t("controlledGoal.prototypeFirst")}
             </Checkbox>
             <Checkbox
+              disabled={
+                options.mode !== "auto" && options.agents.includes("ai-checker")
+              }
               checked={options.independent_review}
               onChange={(e) =>
                 onChange({ independent_review: e.target.checked })

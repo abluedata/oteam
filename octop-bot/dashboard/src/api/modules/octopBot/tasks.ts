@@ -4,6 +4,7 @@ import {
   requestRawResponse,
   requestUpload,
 } from "../../request";
+import type { TaskChatSource } from "./controlledGoals";
 import type {
   AiTeamExecutionState,
   AiTeamOverview,
@@ -175,6 +176,7 @@ export const aiTeamTasksApi = {
     }>(root + "/ai-team/parse-file", form);
   },
   createTask: (payload: {
+    chat_source?: TaskChatSource;
     name?: string;
     project_id?: string;
     goal?: string;

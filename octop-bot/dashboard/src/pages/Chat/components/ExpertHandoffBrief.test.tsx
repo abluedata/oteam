@@ -85,7 +85,7 @@ it("shows the selected expert's original request and instructions in order, with
   );
   fireEvent.click(
     screen.getByRole("button", {
-      name: /小 O 替你交过来的.*来自与小 O 的对话/,
+      name: /小o 替你交过来的.*来自与小o 的对话/,
     }),
   );
   expect(
@@ -178,7 +178,7 @@ it("only shows generic provenance for absent, ambiguous, mismatched, or revoked 
   ];
   for (const scenario of cases) {
     view.rerender(scenario);
-    expect(screen.getByText("小 O 替你交过来的")).toBeVisible();
+    expect(screen.getByText("小o 替你交过来的")).toBeVisible();
     expect(screen.queryByRole("button")).toBeNull();
     expect(view.container.textContent).not.toMatch(
       /用户原话|分工|答复|补充要求|private-group|internal-/,

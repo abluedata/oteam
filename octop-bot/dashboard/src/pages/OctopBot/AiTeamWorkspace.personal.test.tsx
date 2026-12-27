@@ -69,9 +69,9 @@ it("switches between project tasks and private Xiao O tasks on the same board", 
   fireEvent.click(await screen.findByRole("button", { name: "进行中" }));
   expect((await screen.findAllByText("季度项目汇总"))[0]).toBeVisible();
   expect(list).not.toHaveBeenCalled();
-  fireEvent.click(screen.getByRole("button", { name: "小 O 任务" }));
+  fireEvent.click(screen.getByRole("button", { name: "小o 任务" }));
   expect(await screen.findByText("今日晨会清单")).toBeVisible();
-  expect(screen.getByRole("link", { name: "去小 O 派活" })).toHaveAttribute(
+  expect(screen.getByRole("link", { name: "去小o 派活" })).toHaveAttribute(
     "href",
     "/chat/assistant",
   );

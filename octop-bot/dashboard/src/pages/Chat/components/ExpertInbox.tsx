@@ -97,7 +97,7 @@ export function ExpertInbox({
           onClick={() => setOpen(!open)}
         >
           <Toggle size={15} aria-hidden />
-          <strong>{t("chat.workspace.fromChief", "小 O 移交")}</strong>
+          <strong>{t("chat.workspace.fromChief", "小o 移交")}</strong>
           <span> · {groups.length}</span>
         </button>
         {open && groups.length > 0 && (
@@ -131,7 +131,7 @@ export function ExpertInbox({
       </header>
       {open && error && (
         <p role="alert">
-          {t("chat.publishTask.spaceError", "暂时无法读取小 O 任务")}
+          {t("chat.publishTask.spaceError", "暂时无法读取小o 任务")}
         </p>
       )}
       {open && groups.length > 0 && (

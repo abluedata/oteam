@@ -10,6 +10,7 @@ from typing import TYPE_CHECKING, Any
 
 from octop.infra.db.pool import DatabasePool
 from octop.infra.db.repos.settings import SettingsRepo
+from octop.infra.gateway.media.private_text import TextUpload
 from octop.infra.run_control import Command, ControlError, Snapshot
 
 from .goals import Goal, Goals
@@ -42,6 +43,64 @@ def reject_target(db: DatabasePool, owner: int, tid: str, mid: str) -> None:
     SettingsRepo(db).get_or_insert(action_key(owner, tid, mid), "expert_unavailable")
 
 
+def unstarted_reference(
+    db: DatabasePool, owner: int, tid: str, mid: str, materials: str, *, claim: bool = False
+) -> str:
+    """Bind one unstarted batch to its correcting turn when its first job is accepted."""
+    header, _, payload = materials.partition("\n")
+    try:
+        refs = json.loads(header)
+    except ValueError as exc:
+        raise ControlError("clarify_missing_material") from exc
+    if not isinstance(refs, dict) or len(refs) != 1:
+        raise ControlError("clarify_missing_material")
+    ref = next(iter(refs))
+    repo = SettingsRepo(db)
+    key = action_key(owner, tid, ref)
+    value = "corrected:" + fingerprint(tid, mid)
+    if claim:
+        # Share the receipt transaction. Retries of this turn can still resume
+        # remaining jobs, but a second correction must not start them again.
+        current = repo.get_or_insert(key, value)
+        if current == "expert_unavailable":
+            repo.replace_if_current(key, current, value)
+            current = repo.get(key) or ""
+        if current != value:
+            raise ControlError("conflict")
+    elif repo.get(key) not in (None, "expert_unavailable", value):
+        raise ControlError("conflict")
+    return payload.partition("\n")[2]
+
+
+@dataclass(frozen=True)
+class AssignmentBatch:
+    """Each receipt covers the ordered batch. Each worker sees only its own slice."""
+
+    requests: tuple[str, ...] = ()
+    recipients: tuple[str, ...] = ()
+    excerpts: tuple[str, ...] = ()
+
+    def digest(self, original: str) -> str:
+        if self.excerpts:
+            return fingerprint(original, self.requests, self.recipients, self.excerpts)
+        if self.recipients:
+            return fingerprint(original, self.requests, self.recipients)
+        return fingerprint(original, self.requests) if len(self.requests) > 1 else ""
+
+    def memory(self, instruction: str, materials: str, parent: str) -> str:
+        if not self.excerpts:
+            return materials + parent
+        if (
+            parent
+            or not materials
+            or not self.recipients
+            or len(self.excerpts) != len(self.requests)
+            or self.requests.count(instruction) != 1
+        ):
+            raise ControlError("invalid")
+        return self.excerpts[self.requests.index(instruction)]
+
+
 @dataclass(frozen=True)
 class PersonalAction:
     owner: int
@@ -63,6 +122,7 @@ class PersonalAction:
         *,
         creating: bool = False,
         images: list[PersonalImage] | None = None,
+        text_file: TextUpload | None = None,
     ) -> bool:
         """Called within the same transaction as the new goal or control receipt."""
         private_chief_thread(db, self.owner, self.tid)
@@ -86,7 +146,9 @@ class PersonalAction:
         else:
             if self.require_confirmation and self.require_confirmation(db):
                 raise ControlError("confirmation_required")
-            verify_source(db, self.owner, self.tid, self.mid, self.text, self.materials, images)
+            verify_source(
+                db, self.owner, self.tid, self.mid, self.text, self.materials, images, text_file
+            )
         if current == value:
             return False
         if not repo.replace_if_current(key, pending, value) and repo.get(key) != value:
@@ -98,7 +160,7 @@ class PersonalAction:
         db: DatabasePool,
         goal: Goal,
         execution: TaskOptions,
-        batch: tuple[str, ...],
+        batch: AssignmentBatch,
         instruction: str,
         parent: str,
     ) -> None:
@@ -112,23 +174,39 @@ class PersonalAction:
         ):
             raise ControlError("stale")
         if self.continuation:
-            if batch or self.text != instruction:
+            if batch.requests or self.text != instruction:
                 raise ControlError("invalid")
             self.continuation.check(db, self, child=goal)
+        binding = execution.model_dump()
+        if batch.recipients:
+            if (
+                len(batch.recipients) != len(batch.requests)
+                or batch.requests.count(instruction) != 1
+                or batch.recipients[batch.requests.index(instruction)] != execution.assistant
+                or execution.collaboration != "single"
+            ):
+                raise ControlError("assignment_target_mismatch")
+            binding["assistant"] = batch.recipients
+        if batch.excerpts:
+            # Recheck the entire source under the same transaction as the receipt.
+            # The current message is the only turn allowed to authorize new work.
+            unstarted_reference(db, self.owner, self.tid, self.mid, self.materials, claim=True)
+            binding["excerpts"] = batch.excerpts
         self.accept(
             db,
             fingerprint(
                 "create",
                 self.text,
-                batch or (instruction,),
-                execution.model_dump(),
+                batch.requests or (instruction,),
+                binding,
                 self.materials,
                 parent,
             ),
             creating=True,
             images=execution.images,
+            text_file=execution.text_file,
         )
-        remember_scope(db, goal, self, self.materials + parent)
+        remember_scope(db, goal, self, batch.memory(instruction, self.materials, parent))
 
     def validate_change(self, db: DatabasePool, snap: Snapshot, cmd: Command) -> None:
         chief = private_chief_thread(db, self.owner, self.tid)

@@ -1,39 +1,31 @@
-import { useState } from "react";
-import { AlertTriangle, CheckCircle2, FolderGit2, Send } from "lucide-react";
+import { useEffect, useMemo, useState } from "react";
+import { useDispatchReceipts } from "../hooks/useDispatchReceipts";
+import {
+  AlertTriangle,
+  CheckCircle2,
+  ChevronDown,
+  ChevronRight,
+  ChevronUp,
+  Clock,
+  FolderGit2,
+  Send,
+} from "lucide-react";
 import { Button, Checkbox, Tag } from "antd";
+import { confirmationLabel } from "../utils/dispatchOutcome";
 import { useTranslation } from "react-i18next";
 import type { DispatchProposalConfirmPayload } from "../../../api/modules/organizationMessages";
 export type { DispatchProposalConfirmPayload } from "../../../api/modules/organizationMessages";
+import { useServerTimezone } from "../../../hooks/useServerTimezone";
+import {
+  jumpToMessageAnchor,
+  parseMaterialCitations,
+} from "../utils/dispatchProposalCitations";
 import type {
   DispatchProposal,
   DispatchProposalWorkspace,
   WorkspaceMountMode,
 } from "../utils/dispatchProposal";
 import styles from "./DispatchProposalCard.module.less";
-
-const DISPATCHED_KEY = "oteam:dispatched-proposals";
-
-function readDispatched(proposalId: string): boolean {
-  try {
-    const raw = sessionStorage.getItem(DISPATCHED_KEY);
-    if (!raw) return false;
-    const list = JSON.parse(raw);
-    return Array.isArray(list) && list.includes(proposalId);
-  } catch {
-    return false;
-  }
-}
-
-function markDispatched(proposalId: string): void {
-  try {
-    const raw = sessionStorage.getItem(DISPATCHED_KEY);
-    const list: string[] = raw ? JSON.parse(raw) : [];
-    const next = Array.from(new Set([...list.slice(-100), proposalId]));
-    sessionStorage.setItem(DISPATCHED_KEY, JSON.stringify(next));
-  } catch {
-    // Ignore storage failures in restricted webviews.
-  }
-}
 
 interface DispatchProposalCardProps {
   proposal: DispatchProposal;
@@ -44,29 +36,30 @@ function statusTag(
   status: DispatchProposalWorkspace["status"],
   t: ReturnType<typeof useTranslation>["t"],
 ) {
+  const pillStyle = { margin: 0, borderRadius: 999, fontSize: 11 };
   if (status === "authorized") {
     return (
-      <Tag color="green" style={{ margin: 0 }}>
+      <Tag color="green" style={pillStyle}>
         {t("dispatchProposal.authorized", "已授权")}
       </Tag>
     );
   }
   if (status === "needs_grant") {
     return (
-      <Tag color="gold" style={{ margin: 0 }}>
+      <Tag color="gold" style={pillStyle}>
         {t("dispatchProposal.needsGrant", "待授权")}
       </Tag>
     );
   }
   if (status === "unregistered") {
     return (
-      <Tag color="blue" style={{ margin: 0 }}>
+      <Tag color="blue" style={pillStyle}>
         {t("dispatchProposal.unregistered", "待登记并授权")}
       </Tag>
     );
   }
   return (
-    <Tag color="red" style={{ margin: 0 }}>
+    <Tag color="red" style={pillStyle}>
       {t("dispatchProposal.invalid", "目录无效")}
     </Tag>
   );
@@ -77,6 +70,7 @@ export default function DispatchProposalCard({
   onConfirm,
 }: DispatchProposalCardProps) {
   const { t } = useTranslation();
+  const timezone = useServerTimezone();
   const items = proposal.workspaces;
   const followUp = proposal.action === "reopen";
   const [modes, setModes] = useState<Record<string, WorkspaceMountMode>>({});
@@ -85,9 +79,14 @@ export default function DispatchProposalCard({
   );
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState("");
-  const [dispatched, setDispatched] = useState(() =>
-    readDispatched(proposal.proposal_id),
-  );
+  const receipts = useDispatchReceipts();
+  const dispatched = receipts.accepted(proposal);
+  const fromSession = !dispatched && receipts.legacy(proposal);
+  useEffect(() => {
+    if (fromSession) receipts.record(proposal);
+  }, [fromSession, proposal, receipts]);
+  const [collapsed, setCollapsed] = useState(dispatched || fromSession);
+
   const stale =
     !proposal.version ||
     !proposal.action ||
@@ -97,37 +96,34 @@ export default function DispatchProposalCard({
   const needsAuth = items.some((ws) => ws.status !== "authorized");
   const disabled = !onConfirm || submitting || dispatched || stale || needsAuth;
   const canConfirm = !disabled && items.every((ws) => modes[ws.workspace_id]);
-  const action = proposal.interrupt
-    ? t("dispatchProposal.interrupt", "请求打断并追加")
-    : proposal.action === "append"
-    ? t("dispatchProposal.append", "确认追加")
-    : proposal.action === "reply"
-    ? t("dispatchProposal.reply", "确认回答")
-    : followUp
-    ? t("dispatchProposal.reopen", "确认续聊")
-    : t("dispatchProposal.confirmDispatch", "确认派活");
+  const action = confirmationLabel(proposal, t);
+
+  const citations = useMemo(
+    () => parseMaterialCitations(proposal.materials, timezone),
+    [proposal.materials, timezone],
+  );
 
   const originLabel = t("dispatchProposal.origin", "原任务");
-  // Keep the exact identifiers and source text in the expandable audit details.
   const preview = (text: string) =>
     proposal.task_id ? text.split(proposal.task_id).join(originLabel) : text;
   const title = followUp
     ? preview(proposal.task_title?.trim() || originLabel)
     : proposal.title;
   const request = followUp ? preview(proposal.summary) : proposal.summary;
+
   const details = (
-    <>
+    <div className={styles.metaRow}>
       {proposal.task_id && (
-        <span className={styles.title}>
+        <span className={styles.metaPill}>
           {followUp ? originLabel : t("dispatchProposal.task", "关联任务")} ·{" "}
           {proposal.task_title} ({proposal.task_id})
         </span>
       )}
       {proposal.question_text && (
-        <span className={styles.title}>{proposal.question_text}</span>
+        <span className={styles.metaPill}>{proposal.question_text}</span>
       )}
       {Boolean(proposal.experts?.length) && (
-        <span className={styles.title}>
+        <span className={styles.metaPill}>
           {t("dispatchProposal.experts", "执行专家")} ·{" "}
           {proposal.experts
             ?.map(({ name, agent_id, runner }) =>
@@ -138,23 +134,26 @@ export default function DispatchProposalCard({
             .join(", ")}
         </span>
       )}
+      {proposal.runner && (
+        <span className={styles.metaPill}>
+          {t("dispatchProposal.runner", "执行引擎")} · {proposal.runner}
+        </span>
+      )}
+      {proposal.text_filename && (
+        <span className={styles.metaPill}>{proposal.text_filename}</span>
+      )}
       {proposal.image_count && (
-        <span className={styles.title}>
+        <span className={styles.metaPill}>
           {t("dispatchProposal.images", "本轮图片")} · {proposal.image_count}
         </span>
       )}
       {Boolean(proposal.public_sources?.length) && (
-        <span className={styles.bodyText}>
+        <span className={styles.metaPill}>
           {t("dispatchProposal.publicSources", "公开资料只读查询")} ·{" "}
           {proposal.public_sources?.join(" · ")}
         </span>
       )}
-      {proposal.runner && (
-        <span className={styles.title}>
-          {t("dispatchProposal.runner", "执行引擎")} · {proposal.runner}
-        </span>
-      )}
-    </>
+    </div>
   );
 
   async function handleConfirm() {
@@ -169,8 +168,8 @@ export default function DispatchProposalCard({
         answers,
       });
       if (ok) {
-        markDispatched(proposal.proposal_id);
-        setDispatched(true);
+        receipts.record(proposal);
+        setCollapsed(true);
       }
     } catch {
       setError(t("chat.publishTask.coordinationUnconfirmed"));
@@ -179,15 +178,65 @@ export default function DispatchProposalCard({
     }
   }
 
+  if (collapsed) {
+    return (
+      <section
+        className={styles.card}
+        data-stale={stale ? "true" : undefined}
+        style={{ padding: "9px 14px" }}
+        data-testid={`dispatch-proposal-card-${proposal.proposal_id}`}
+        aria-label={t("dispatchProposal.title", "派活确认草案")}
+      >
+        <button
+          type="button"
+          className={styles.compactBar}
+          aria-expanded={false}
+          onClick={() => setCollapsed(false)}
+        >
+          {dispatched ? (
+            <CheckCircle2
+              size={15}
+              style={{
+                color: "var(--fn-color-success, #16a34a)",
+                flexShrink: 0,
+              }}
+            />
+          ) : (
+            <Clock
+              size={15}
+              style={{ color: "var(--fn-text-tertiary)", flexShrink: 0 }}
+            />
+          )}
+          <span className={styles.compactTitle} title={title}>
+            {title}
+          </span>
+          {dispatched ? (
+            <Tag color="success" style={{ margin: 0, borderRadius: 999 }}>
+              {followUp
+                ? t("dispatchProposal.followUpAccepted", "续聊已受理")
+                : t("dispatchProposal.dispatched", "已受理")}
+            </Tag>
+          ) : stale ? (
+            <Tag style={{ margin: 0, borderRadius: 999 }}>
+              {t("dispatchProposal.closed", "已结束")}
+            </Tag>
+          ) : null}
+          <ChevronDown size={14} style={{ flexShrink: 0, opacity: 0.65 }} />
+        </button>
+      </section>
+    );
+  }
+
   return (
     <section
       className={styles.card}
+      data-stale={stale ? "true" : undefined}
       data-testid={`dispatch-proposal-card-${proposal.proposal_id}`}
       aria-label={t("dispatchProposal.title", "派活确认草案")}
     >
       <div className={styles.header}>
         <span className={styles.icon} aria-hidden>
-          <FolderGit2 size={18} />
+          <FolderGit2 size={16} />
         </span>
         <div className={styles.titleWrap}>
           <span className={styles.title}>{title}</span>
@@ -203,6 +252,16 @@ export default function DispatchProposalCard({
                 )}
           </span>
         </div>
+        {(dispatched || stale) && (
+          <button
+            type="button"
+            className={styles.foldBtn}
+            aria-label={t("common.close", "收起")}
+            onClick={() => setCollapsed(true)}
+          >
+            <ChevronUp size={15} />
+          </button>
+        )}
       </div>
 
       <div className={styles.section}>
@@ -211,21 +270,32 @@ export default function DispatchProposalCard({
             ? t("dispatchProposal.followUpRequest", "本轮补充")
             : t("dispatchProposal.brief", "任务摘要")}
         </span>
-        <div className={styles.bodyText}>{request}</div>
+        <div className={styles.briefBox}>{request}</div>
         {followUp ? (
           <>
             {Boolean(proposal.experts?.length) && (
-              <span className={styles.title}>
-                {t("dispatchProposal.originalExpert", "原专家")} ·{" "}
-                {proposal.experts?.map(({ name }) => name).join(", ")}
-              </span>
+              <div className={styles.metaRow}>
+                <span className={styles.metaPill}>
+                  {t("dispatchProposal.originalExpert", "原专家")} ·{" "}
+                  {proposal.experts?.map(({ name }) => name).join(", ")}
+                </span>
+              </div>
             )}
-            <details>
-              <summary>
-                {t("dispatchProposal.followUpDetails", "查看原话与任务详情")}
+            <details className={styles.disclosure}>
+              <summary className={styles.disclosureSummary}>
+                <ChevronRight
+                  size={13}
+                  className={styles.disclosureChevron}
+                  aria-hidden
+                />
+                <span>
+                  {t("dispatchProposal.followUpDetails", "查看原话与任务详情")}
+                </span>
               </summary>
-              <div className={styles.section}>
-                <div className={styles.bodyText}>{proposal.original_text}</div>
+              <div className={styles.section} style={{ marginTop: 6 }}>
+                <div className={styles.quoteBlock}>
+                  {proposal.original_text}
+                </div>
                 {details}
               </div>
             </details>
@@ -234,19 +304,60 @@ export default function DispatchProposalCard({
           <>
             {details}
             {proposal.original_text && (
-              <details>
-                <summary>{t("dispatchProposal.original", "查看原话")}</summary>
-                <div className={styles.bodyText}>{proposal.original_text}</div>
+              <details className={styles.disclosure}>
+                <summary className={styles.disclosureSummary}>
+                  <ChevronRight
+                    size={13}
+                    className={styles.disclosureChevron}
+                    aria-hidden
+                  />
+                  <span>{t("dispatchProposal.original", "查看原话")}</span>
+                </summary>
+                <div className={styles.quoteBlock}>
+                  {proposal.original_text}
+                </div>
               </details>
             )}
           </>
         )}
-        {proposal.materials && (
-          <details>
-            <summary>
-              {t("dispatchProposal.materials", "查看引用来源和原文")}
+        {citations.length > 0 && (
+          <details className={styles.disclosure}>
+            <summary className={styles.disclosureSummary}>
+              <ChevronRight
+                size={13}
+                className={styles.disclosureChevron}
+                aria-hidden
+              />
+              <span>
+                {t("dispatchProposal.materials", "查看引用来源和原文")}
+              </span>
             </summary>
-            <div className={styles.bodyText}>{proposal.materials}</div>
+            <div className={styles.citationList}>
+              {citations.map((item, idx) => (
+                <div
+                  key={`${item.id}-${idx}`}
+                  className={styles.citationItem}
+                  data-source-message-id={item.id || undefined}
+                >
+                  <div className={styles.citationMeta}>
+                    <span>
+                      引用 {idx + 1}
+                      {item.timeLabel ? ` · ${item.timeLabel}` : ""}
+                    </span>
+                    {item.id && (
+                      <button
+                        type="button"
+                        className={styles.citationJump}
+                        onClick={() => jumpToMessageAnchor(item.id)}
+                      >
+                        定位原消息
+                      </button>
+                    )}
+                  </div>
+                  <div>{item.body}</div>
+                </div>
+              ))}
+            </div>
           </details>
         )}
       </div>
@@ -259,11 +370,16 @@ export default function DispatchProposalCard({
           <div className={styles.wsList}>
             {items.map((ws, idx) => {
               const id = ws.workspace_id;
+              const checked = Boolean(modes[id]);
               return (
-                <div className={styles.wsRow} key={`${ws.alias}-${idx}`}>
+                <div
+                  className={styles.wsRow}
+                  data-checked={checked ? "true" : undefined}
+                  key={`${ws.alias}-${idx}`}
+                >
                   <div className={styles.wsMain}>
                     <Checkbox
-                      checked={Boolean(modes[id])}
+                      checked={checked}
                       disabled={disabled}
                       onChange={(e) => {
                         const next = { ...modes };
@@ -378,7 +494,7 @@ export default function DispatchProposalCard({
                           setAnswers((prev) => ({ ...prev, [q.id]: opt }))
                         }
                       >
-                        {opt}
+                        {active ? `✓ ${opt}` : opt}
                       </button>
                     );
                   })}
@@ -414,6 +530,7 @@ export default function DispatchProposalCard({
             color="success"
             style={{
               margin: 0,
+              borderRadius: 999,
               display: "inline-flex",
               alignItems: "center",
               gap: 4,
@@ -427,7 +544,8 @@ export default function DispatchProposalCard({
           <Button
             type="primary"
             size="small"
-            icon={<Send size={14} />}
+            className={styles.confirmBtn}
+            icon={<Send size={13} />}
             loading={submitting}
             disabled={!canConfirm}
             onClick={() => void handleConfirm()}

@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import {
   SIDEBAR_GROUPED_NAV_KEYS,
   SIDEBAR_NAV_KEYS,
@@ -44,7 +44,11 @@ describe("sidebarNav", () => {
     }
   });
 
-  it("covers every catalog key from the admin nav", () => {
+  it("covers every catalog key from the desktop admin nav", ({
+    onTestFinished,
+  }) => {
+    vi.stubGlobal("octopDesktop", { isDesktop: true });
+    onTestFinished(() => vi.unstubAllGlobals());
     const keys = buildNavSections(adminUser, { mobileEnabled: true }).flatMap(
       (section) => section.items.map((item) => item.key),
     );

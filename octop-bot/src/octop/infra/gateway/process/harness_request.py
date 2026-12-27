@@ -23,6 +23,7 @@ from octop.infra.gateway.media.attachment_hints import (
     materialize_image_part,
 )
 from octop.infra.gateway.media.ingress import AgentBackedMediaBackend
+from octop.infra.gateway.media.private_text import inline_text, text_attachment
 from octop.infra.gateway.process.message_keys import INBOUND_ATTACHMENTS_KEY, images_from_message
 from octop.infra.utils.anydoc_convert import (
     extract_markdown,
@@ -86,15 +87,20 @@ def stamp_dashboard_tools(
     if meta.get("_resume_of") or meta.get("target_agent_ids") or not request.get("messages"):
         return
     message = request["messages"][-1]
+    client_id = meta.get("client_message_id")
+    mid = message.id or (client_id.strip() if isinstance(client_id, str) else "") or new_ulid()
     attachments = []
     if has_attachments:
-        if read_only or not (attachments := _private_images(msg, message)):
+        if read_only:
+            return
+        attachments = _private_images(msg, message) or text_attachment(
+            msg, message, mid, INBOUND_ATTACHMENTS_KEY
+        )
+        if not attachments:
             return
     elif any(not isinstance(part, TextContent) for part in getattr(msg, "content", ())):
         return
-    if not message.id:
-        client_id = meta.get("client_message_id")
-        message.id = (client_id.strip() if isinstance(client_id, str) else "") or new_ulid()
+    message.id = mid
     request.setdefault("configurable", {})["personal_request"] = {
         "text": msg.text,
         "message_id": message.id,
@@ -215,6 +221,8 @@ async def build_content_from_message(
     Images within :data:`VISION_MAX_COUNT` / size limits become ``image_url``
     blocks; excess / oversized / non-image attachments become path-hint text.
     """
+    if quoted := await inline_text(msg, media_backend):
+        return quoted
     workspace = _workspace_from_media_backend(media_backend)
     images = images_from_message(msg)
 

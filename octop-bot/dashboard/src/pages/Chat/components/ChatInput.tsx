@@ -7,6 +7,7 @@ import {
   forwardRef,
   useImperativeHandle,
 } from "react";
+import { TransferHint } from "./HandoffMaterial";
 import { useTranslation } from "react-i18next";
 import { useEmbeddedChat } from "../ChatRouteContext";
 import { App } from "antd";
@@ -222,7 +223,7 @@ const ChatInput = forwardRef<ChatInputHandle, ChatInputProps>(
       handleDragLeave,
       handleDragOver,
       handleDrop,
-    } = useChatAttachments(agentId, handoff);
+    } = useChatAttachments(agentId, handoff, chiefChat);
     const attachmentsRef = useRef(attachments);
     attachmentsRef.current = attachments;
 
@@ -562,111 +563,118 @@ const ChatInput = forwardRef<ChatInputHandle, ChatInputProps>(
       ],
     );
 
-    const submitMessage = useCallback(async () => {
-      if (submittingKey === composerKey || (handoff && uploading)) return;
-      const trimmed = text.trim();
-      if ((!trimmed && attachments.length === 0) || disabled) return;
-      const wireText = materializeSkillSlashes(trimmed, skillTokenRefs).trim();
-      if (
-        onSideChat &&
-        /^\/side(?:\s|$)/i.test(wireText) &&
-        !attachments.length
-      ) {
-        onSideChat(wireText.slice(5).trim());
-        resetComposerAfterSubmit(0, trimmed);
-        return;
-      }
-      const slashItem = handoff ? null : matchSlashCommand(wireText);
-      if (slashItem && slashItem.spec.client_action !== "none") {
-        // Slash actions are never queued — run immediately or leave input alone.
-        if (isStreaming || holdSend) return;
-        runSlashCommand(slashItem);
-        return;
-      }
-      const ta = textareaRef.current;
-      const prevHeight = ta ? ta.getBoundingClientRect().height : 0;
-
-      const key = prevComposerKeyRef.current;
-      let accepted;
-      if ((isStreaming && !isTeam) || holdSend) {
-        if (!onQueue) return;
-        const result = onQueue({
-          text: wireText,
-          attachments: attachments.length > 0 ? attachments : undefined,
-          composerContext: buildComposerContext({
-            skills: selectedSkillSlugs,
-            connectors: selectedConnectors,
-            knowledgeBaseIds: selectedKnowledgeBaseIds,
-            selectedModel,
-            reasoningMode,
-            reasoningEffort,
-          }),
-          modelRef: resolveTurnModelRef(selectedModel, defaultModel),
-        });
-        if (result === "full") {
-          antMessage.warning(t("chat.queue.full"));
-          return;
-        }
-        if (result === "empty") return;
-        accepted = result;
-      } else {
-        accepted = onSend(
-          wireText,
-          attachments.length > 0 ? attachments : undefined,
-        );
-      }
-      if (accepted === false) return;
-      if (accepted instanceof Promise) {
-        setSubmittingKey(key);
-        try {
-          if (!(await accepted)) return;
-        } finally {
-          setSubmittingKey((current) => (current === key ? null : current));
-        }
-        if (prevComposerKeyRef.current !== key) {
-          if (readInputDraft(agentId, threadId) === text)
-            writeInputDraft(agentId, threadId, "");
-          return;
-        }
-        const current = attachmentsRef.current;
+    const pendingUpload = (handoff || chiefChat) && uploading;
+    const submitMessage = useCallback(
+      async (send = onSend) => {
+        if (submittingKey === composerKey || pendingUpload) return;
+        const trimmed = text.trim();
+        if ((!trimmed && attachments.length === 0) || disabled) return;
+        const wireText = materializeSkillSlashes(
+          trimmed,
+          skillTokenRefs,
+        ).trim();
         if (
-          textRef.current !== text ||
-          current.length !== attachments.length ||
-          current.some((item, index) => item !== attachments[index])
-        )
+          onSideChat &&
+          /^\/side(?:\s|$)/i.test(wireText) &&
+          !attachments.length
+        ) {
+          onSideChat(wireText.slice(5).trim());
+          resetComposerAfterSubmit(0, trimmed);
           return;
-      }
-      resetComposerAfterSubmit(prevHeight, trimmed);
-    }, [
-      agentId,
-      threadId,
-      submittingKey,
-      handoff,
-      uploading,
-      antMessage,
-      composerKey,
-      text,
-      attachments,
-      onSend,
-      onSideChat,
-      onQueue,
-      disabled,
-      isStreaming,
-      holdSend,
-      isTeam,
-      matchSlashCommand,
-      runSlashCommand,
-      resetComposerAfterSubmit,
-      selectedConnectors,
-      selectedKnowledgeBaseIds,
-      selectedSkillSlugs,
-      skillTokenRefs,
-      selectedModel,
-      reasoningMode,
-      reasoningEffort,
-      defaultModel,
-      t,
-    ]);
+        }
+        const slashItem = handoff ? null : matchSlashCommand(wireText);
+        if (slashItem && slashItem.spec.client_action !== "none") {
+          // Slash actions are never queued — run immediately or leave input alone.
+          if (isStreaming || holdSend) return;
+          runSlashCommand(slashItem);
+          return;
+        }
+        const ta = textareaRef.current;
+        const prevHeight = ta ? ta.getBoundingClientRect().height : 0;
+
+        const key = prevComposerKeyRef.current;
+        let accepted;
+        if ((isStreaming && !isTeam) || holdSend) {
+          if (!onQueue) return;
+          const result = onQueue({
+            text: wireText,
+            attachments: attachments.length > 0 ? attachments : undefined,
+            composerContext: buildComposerContext({
+              skills: selectedSkillSlugs,
+              connectors: selectedConnectors,
+              knowledgeBaseIds: selectedKnowledgeBaseIds,
+              selectedModel,
+              reasoningMode,
+              reasoningEffort,
+            }),
+            modelRef: resolveTurnModelRef(selectedModel, defaultModel),
+          });
+          if (result === "full") {
+            antMessage.warning(t("chat.queue.full"));
+            return;
+          }
+          if (result === "empty") return;
+          accepted = result;
+        } else {
+          accepted = send(
+            wireText,
+            attachments.length > 0 ? attachments : undefined,
+          );
+        }
+        if (accepted === false) return;
+        if (accepted instanceof Promise) {
+          setSubmittingKey(key);
+          try {
+            if (!(await accepted)) return;
+          } finally {
+            setSubmittingKey((current) => (current === key ? null : current));
+          }
+          if (prevComposerKeyRef.current !== key) {
+            if (readInputDraft(agentId, threadId) === text)
+              writeInputDraft(agentId, threadId, "");
+            return;
+          }
+          const current = attachmentsRef.current;
+          if (
+            textRef.current !== text ||
+            current.length !== attachments.length ||
+            current.some((item, index) => item !== attachments[index])
+          )
+            return;
+        }
+        resetComposerAfterSubmit(prevHeight, trimmed);
+      },
+      [
+        agentId,
+        threadId,
+        submittingKey,
+        pendingUpload,
+        handoff,
+        antMessage,
+        composerKey,
+        text,
+        attachments,
+        onSend,
+        onSideChat,
+        onQueue,
+        disabled,
+        isStreaming,
+        holdSend,
+        isTeam,
+        matchSlashCommand,
+        runSlashCommand,
+        resetComposerAfterSubmit,
+        selectedConnectors,
+        selectedKnowledgeBaseIds,
+        selectedSkillSlugs,
+        skillTokenRefs,
+        selectedModel,
+        reasoningMode,
+        reasoningEffort,
+        defaultModel,
+        t,
+      ],
+    );
 
     submitRef.current = submitMessage;
 
@@ -860,7 +868,7 @@ const ChatInput = forwardRef<ChatInputHandle, ChatInputProps>(
     const canSend = Boolean(
       (text.trim() || attachments.length > 0) &&
         !disabled &&
-        !(handoff && uploading) &&
+        !pendingUpload &&
         submittingKey !== composerKey,
     );
     const showDrop = dragOver || nativeDropActive;
@@ -887,7 +895,9 @@ const ChatInput = forwardRef<ChatInputHandle, ChatInputProps>(
           />
         )}
         {leading ? (
-          <div className={styles.composerLeading}>{leading}</div>
+          <div className={styles.composerLeading}>
+            {typeof leading === "function" ? leading(submitMessage) : leading}
+          </div>
         ) : null}
         <div
           data-tour-target={handoff ? undefined : "chat-composer"}
@@ -906,6 +916,7 @@ const ChatInput = forwardRef<ChatInputHandle, ChatInputProps>(
               onSteer={onSteerQueued}
             />
           )}
+          {chiefChat && !handoff && <TransferHint items={attachments} />}
           <ChatInputPreviewBar
             attachments={attachments}
             uploading={uploading}
@@ -1123,7 +1134,7 @@ const ChatInput = forwardRef<ChatInputHandle, ChatInputProps>(
             onPolish={() => void handlePolish()}
             onToggleVoice={() => toggleVoice()}
             onCancel={onCancel}
-            onSubmit={submitMessage}
+            onSubmit={() => void submitMessage()}
           />
 
           <input

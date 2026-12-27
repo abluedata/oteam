@@ -2,7 +2,10 @@ import { render, screen, within, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { MemoryRouter } from "react-router-dom";
 import { describe, expect, it, vi } from "vitest";
+import { localSessionsApi } from "../../../api/modules/localSessions";
+import { octopBotApi } from "../../../api/modules/octopBot/botWorkspace";
 import { octopThreadsApi } from "../../../api/modules/octopThreads";
+import { clearSessionCaches } from "../../Sessions/sessionCaches";
 import type { WorkspaceBot } from "../../../api/modules/octopBot";
 import type { OctopAgent } from "../../../context/AgentContext";
 import { toSession } from "../hooks/useSessions";
@@ -160,6 +163,77 @@ function setupDirectory(
 }
 
 describe("the conversation workspace", () => {
+  it("opens the shared panorama on demand and closes its stream on navigation", async () => {
+    const user = userEvent.setup();
+    const unsubscribe = vi.fn();
+    clearSessionCaches();
+    const list = vi.spyOn(localSessionsApi, "list").mockResolvedValue({
+      recent: [
+        {
+          session_key: "oteam:expert-0:remote",
+          provider: "oteam",
+          provider_label: "Oteam",
+          native_id: "remote",
+          agent_id: "expert-0",
+          thread_id: "remote",
+          workspace_id: "ws",
+          workspace_name: "工作区",
+          workspace_path: "ws",
+          cwd: "ws",
+          branch: null,
+          title: "本地复核",
+          preview: "",
+          model: "",
+          status: "idle",
+          is_turn_active: false,
+          live_draft_preview: "",
+          updated_at: Date.now() / 1000,
+          can_resume: true,
+          can_cancel: false,
+        },
+      ],
+      workspaces: [],
+      engines: [],
+      total_sessions: 1,
+      running_sessions: 0,
+    });
+    const subscribe = vi
+      .spyOn(localSessionsApi, "subscribe")
+      .mockReturnValue(unsubscribe);
+    const workspace = vi.spyOn(octopBotApi, "workspace").mockResolvedValue({
+      revision: 1,
+      pinned: [],
+      sections: [],
+      chief_id: "expert-0",
+      groups: [],
+      bots: [bots[0]],
+    });
+    try {
+      setupDirectory();
+      expect(list).not.toHaveBeenCalled();
+      await user.click(screen.getByRole("button", { name: "会话全景" }));
+      const dialog = within(await screen.findByRole("dialog"));
+      const original = await dialog.findByRole("link", { name: "原对话" });
+      expect(original).toHaveAttribute("href", "/chat/expert-0/remote");
+      expect(list).toHaveBeenCalledOnce();
+      expect(subscribe).toHaveBeenCalledOnce();
+      await user.click(dialog.getByRole("button", { name: "助手全景" }));
+      const session = dialog.getByRole("link", { name: /本地复核/ });
+      expect(session).toHaveAttribute(
+        "href",
+        "/sessions/s/oteam%3Aexpert-0%3Aremote",
+      );
+      await user.click(session);
+      expect(unsubscribe).toHaveBeenCalledOnce();
+      expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+    } finally {
+      list.mockRestore();
+      subscribe.mockRestore();
+      workspace.mockRestore();
+      clearSessionCaches();
+    }
+  });
+
   it("opens each owned local expert directly while shared and bridge experts keep histories and new chat", async () => {
     const user = userEvent.setup();
     const roster = [

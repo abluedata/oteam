@@ -315,3 +315,20 @@ describe("thinking display preference", () => {
     ).not.toBeChecked();
   });
 });
+
+it.each([
+  [{ accepted: false, reason: "assistant_required" }, "未派出"],
+  [{ accepted: true, task_ids: ["one"] }, "已受理"],
+  [{ accepted: false, started: 1, task_ids: ["one"] }, "部分受理"],
+  [{ type: "dispatch_proposal", proposal_id: "draft" }, "待确认"],
+] as const)("shows the actual delegation outcome for %o", (output, label) => {
+  const split = runningToolSplit("octop_bot_delegate");
+  split.tools[0].status = "done";
+  split.tools[0].toolData!.output = JSON.stringify(output);
+  const { container } = render(
+    <AssistantProcessSummary split={split} isStreaming={false} />,
+  );
+  expect(screen.getByRole("button")).toHaveTextContent(label);
+  if (label !== "已受理")
+    expect(container.querySelector(".lucide-check")).toBeNull();
+});

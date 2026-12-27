@@ -17,6 +17,7 @@ from langchain_core.runnables import RunnableConfig
 from octop.api.common.agent_workspace import resolve_agent_workspace_dir
 from octop.i18n.domains.attachment import attachment_empty_image
 from octop.infra.agents.threads.context_breakdown import usage_dict_from_message
+from octop.infra.gateway.media.private_text import history_caption
 from octop.infra.gateway.media.tool_media import (
     OUTBOUND_ATTACHMENTS_KEY,
     history_attachments_from_message,
@@ -935,6 +936,9 @@ def _serialize_history_message(
         return _apply_history_timestamp(entry, msg, fallback_created_at)
 
     content = _msg_attr(msg, "content", "")
+    raw_att = additional_kwargs.get(INBOUND_ATTACHMENTS_KEY)
+    if role == "user" and isinstance(raw_att, list):
+        content = history_caption(content, raw_att)
     blocks = _content_blocks_from_raw(content, additional_kwargs)
     if role == "assistant":
         blocks.extend(_tool_use_blocks(_msg_attr(msg, "tool_calls")))
@@ -942,11 +946,6 @@ def _serialize_history_message(
         if isinstance(stored, list):
             _append_history_attachments(blocks, stored)
 
-    raw_att = (
-        additional_kwargs.get(INBOUND_ATTACHMENTS_KEY)
-        if isinstance(additional_kwargs, dict)
-        else None
-    )
     synthesized: list[dict[str, str]] = []
     if role == "user":
         # Path-only vision refs (plan B) must become inbound_attachments for the

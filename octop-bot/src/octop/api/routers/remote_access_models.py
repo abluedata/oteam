@@ -16,8 +16,20 @@ class RemotePairingRequest(Input):
 class RemotePairing(BaseModel):
     code: str
     pairing_id: str
+    device_id: str
     expires_at: int
     phone_origin: str | None = None
+    phone_route: str | None = None
+
+
+class PhoneCloudSetting(Input):
+    enabled: bool
+
+
+class PhoneCloudStatus(BaseModel):
+    available: bool
+    enabled: bool
+    online: bool
 
 
 class RemoteApproval(Input):

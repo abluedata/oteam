@@ -7,6 +7,11 @@ import {
 } from "../utils/dispatchProposal";
 import { workspacesApi } from "../../../api/modules/workspaces";
 
+const identity = vi.hoisted(() => ({ id: 12 }));
+vi.mock("../../../hooks/useCurrentUser", () => ({
+  useCurrentUser: () => identity,
+}));
+
 vi.mock("react-i18next", () => ({
   useTranslation: () => ({
     t: (_key: string, fallback?: string) => fallback ?? _key,
@@ -155,7 +160,46 @@ describe("separateDispatchProposals", () => {
 describe("DispatchProposalCard", () => {
   beforeEach(() => {
     sessionStorage.clear();
+    localStorage.clear();
     vi.clearAllMocks();
+  });
+
+  it("uses only a positive receipt for the same account, proposal and version", async () => {
+    const onConfirm = vi
+      .fn()
+      .mockResolvedValueOnce(false)
+      .mockResolvedValue(true);
+    const card = (version: number) =>
+      render(
+        <DispatchProposalCard
+          proposal={{
+            ...sampleProposal,
+            questions: [],
+            workspaces: [],
+            version,
+          }}
+          onConfirm={onConfirm}
+        />,
+      );
+    const attempt = card(77);
+    const submit = screen.getByRole("button", { name: "确认派活" });
+    fireEvent.click(submit);
+    await waitFor(() => expect(submit).toBeEnabled());
+    expect(screen.queryByText("已受理")).toBeNull();
+    fireEvent.click(submit);
+    expect(await screen.findByText("已受理")).toBeVisible();
+    attempt.unmount();
+    sessionStorage.clear();
+    identity.id = 13;
+    const other = card(77);
+    expect(screen.getByRole("button", { name: "确认派活" })).toBeEnabled();
+    other.unmount();
+    identity.id = 12;
+    const fresh = card(78);
+    expect(screen.getByRole("button", { name: "确认派活" })).toBeEnabled();
+    fresh.unmount();
+    card(77);
+    expect(screen.getByText("已受理")).toBeVisible();
   });
 
   it("requires separate workspace authorization before dispatch", () => {
@@ -186,7 +230,8 @@ describe("DispatchProposalCard", () => {
     fireEvent.click(screen.getByText("查看原话"));
     fireEvent.click(screen.getByText("查看引用来源和原文"));
     expect(screen.getByText("用户原话")).toBeVisible();
-    expect(screen.getByText(/source_message_id=prior/)).toBeVisible();
+    expect(screen.getByText("参考原文")).toBeVisible();
+    expect(screen.queryByText(/source_message_id=/)).toBeNull();
     const submit = screen.getByRole("button", { name: "确认派活" });
     expect(submit).toBeDisabled();
     for (const box of screen.getAllByRole("checkbox")) {
@@ -199,7 +244,7 @@ describe("DispatchProposalCard", () => {
     const writable = screen.getAllByRole("radio", { name: "可写" });
     expect(writable[1]).toBeDisabled();
     fireEvent.click(writable[0]);
-    fireEvent.click(screen.getByRole("radio", { name: "允许同时配置" }));
+    fireEvent.click(screen.getByRole("radio", { name: /允许同时配置/ }));
     fireEvent.click(submit);
     await waitFor(() => expect(onConfirm).toHaveBeenCalledTimes(1));
     expect(onConfirm).toHaveBeenCalledWith({
@@ -280,9 +325,10 @@ it("previews the original task, expert and new request and preserves the signed 
   expect(screen.getByText(original)).toBeVisible();
   expect(screen.getByText(/原任务.*group_01mar/)).toBeVisible();
   expect(screen.getByText(/doc.*codex/)).toBeVisible();
-  expect(screen.getByText(/执行引擎.*agt/)).toBeVisible();
+  expect(screen.getByText(/执行引擎[\s\S]*agt/)).toBeVisible();
   fireEvent.click(screen.getByText("查看引用来源和原文"));
-  expect(screen.getByText(/source_message_id=prior/)).toBeVisible();
+  expect(screen.getByText("参考原文")).toBeVisible();
+  expect(screen.queryByText(/source_message_id=/)).toBeNull();
   fireEvent.click(screen.getByRole("button", { name: "确认续聊" }));
   expect(await screen.findByText("续聊已受理")).toBeVisible();
   expect(confirm).toHaveBeenCalledOnce();

@@ -453,6 +453,47 @@ describe("AiTeamWorkspace deliverables, Markdown/table diffs, live progress & po
     view.unmount();
   });
 
+  it("keeps every handoff pinned while selecting and opening different deliverable versions", async () => {
+    const ov = buildOverview();
+    ov.group_messages = [1, 2].map((n) => ({
+      ...ov.group_messages[0],
+      message_id: "handoff-" + n,
+      handoff_version: n,
+      text: "执行 AI已完成交付物正文。",
+    }));
+    ov.deliverable_versions[0].content_md = "# 第二稿 PAY-409\n\n仅第二稿";
+    ov.deliverable_versions[1].content_md = "# 第一稿\n\n原始规则";
+    vi.spyOn(aiTeamApi, "overview").mockResolvedValue(ov);
+    const view = renderWorkspace({ urlGroupId: "g1" });
+    const select = await screen.findByLabelText("选择成果版本");
+    const previews = await screen.findAllByRole("button", {
+      name: "在此处展开正文",
+    });
+    expect(previews).toHaveLength(2);
+    for (const n of ["2", "1", "2"]) {
+      fireEvent.change(select, { target: { value: n } });
+      expect(screen.getAllByText("第 1 版已生成")).toHaveLength(1);
+      expect(screen.getAllByText("第 2 版已生成")).toHaveLength(1);
+    }
+    fireEvent.click(previews[0]);
+    const first = within(screen.getByRole("group", { name: "第 1 版已生成" }));
+    expect(await first.findByText("原始规则")).toBeInTheDocument();
+    expect(first.queryByText(/PAY-409/)).toBeNull();
+    fireEvent.click(previews[1]);
+    const second = within(screen.getByRole("group", { name: "第 2 版已生成" }));
+    expect(await second.findByText("仅第二稿")).toBeInTheDocument();
+    expect(second.queryByText("原始规则")).toBeNull();
+    fireEvent.click(
+      screen.getAllByRole("button", { name: "在右侧查看正文" })[0],
+    );
+    await waitFor(() => expect(select).toHaveValue("1"));
+    fireEvent.click(
+      screen.getAllByRole("button", { name: "在右侧查看正文" })[1],
+    );
+    await waitFor(() => expect(select).toHaveValue("2"));
+    view.unmount();
+  });
+
   it("defaults to read-only Q&A after report generation, removes right-panel revise button, and supports adopting answer as revision", async () => {
     const taskWithReport = buildTaskSummary({
       group_id: "g_qa_report",
@@ -485,6 +526,7 @@ describe("AiTeamWorkspace deliverables, Markdown/table diffs, live progress & po
       group_messages: [
         {
           message_id: "m_done",
+          handoff_version: 1,
           role: "assistant",
           agent_id: "ai-executor",
           slot: "stage-2:executor",

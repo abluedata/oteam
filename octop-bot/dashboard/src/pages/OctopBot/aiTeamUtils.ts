@@ -660,7 +660,7 @@ export const TOUR_STEPS: readonly TourStepDef[] = [
     actLabel: "一起把关",
     title: "同事核对，负责人确认",
     why: "先核对方案，再决定是否执行。",
-    todo: "同事点「我负责的部分没问题」。负责人点「确认并交给 AI 执行」，核对操作清单后再确认。",
+    todo: "同事点「我负责的部分没问题」。负责人点「验收并保存交付物」，核对操作清单后再确认。",
     expect: "确认后有 8 秒可点「撤销审批」。",
     targetNav: "tasks",
     requiresDetail: true,

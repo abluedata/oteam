@@ -394,54 +394,10 @@ describe("AiTeamWorkspace board panorama, multi-human collaboration, team rules 
     await waitFor(() => expect(citeSpy).toHaveBeenCalledWith(402));
   });
 
-  it("manages unified Team Rules, New Task modal without budget fields, updates member duties, streams SSE draft_delta, and guards IME Enter", async () => {
+  it("opens the board publish dialog in ordinary mode with advanced settings collapsed", async () => {
     const ov = buildOverview();
     vi.spyOn(aiTeamApi, "overview").mockResolvedValue(ov);
     vi.spyOn(aiTeamApi, "roles").mockResolvedValue(ov.available_roles);
-    const disableExpSpy = vi
-      .spyOn(aiTeamApi, "disableExperience")
-      .mockResolvedValue({ exp_id: "E-12", status: "disabled" });
-    const publishExpSpy = vi
-      .spyOn(aiTeamApi, "publishExperience")
-      .mockResolvedValue({ ...ov.team_experiences[0], status: "published" });
-    const dutySpy = vi.spyOn(aiTeamApi, "updateMemberDuty").mockResolvedValue({
-      team_id: "ug_ai_team_default",
-      user_id: 1,
-      role_title: "产品负责人",
-      responsibility: "负责核心场景验收与最终范围确认",
-    });
-    const createTeamSpy = vi.spyOn(userGroupsApi, "create").mockResolvedValue({
-      user_group_id: "ug_new",
-      name: "增长组",
-      description: null,
-      enabled: true,
-      member_count: 1,
-      created_at: 1,
-      updated_at: 1,
-    });
-    const inviteSpy = vi.spyOn(invitesApi, "create").mockResolvedValue({
-      id: 9,
-      code: "INVTEAM99",
-      note: null,
-      created_by: 1,
-      created_at: 1,
-      expires_at: 2,
-      used_at: null,
-      used_by_user_id: null,
-      revoked_at: null,
-      status: "pending",
-      invite_path: "/invite?code=INVTEAM99",
-      invite_url: "http://localhost/invite?code=INVTEAM99",
-      user_group_id: "ug_ai_team_default",
-    });
-    const updateRoleSpy = vi
-      .spyOn(octopAgentsApi, "updateRole")
-      .mockResolvedValue(
-        {} as Awaited<ReturnType<typeof octopAgentsApi.updateRole>>,
-      );
-    const postMsgSpy = vi.spyOn(aiTeamApi, "postTaskMessage");
-
-    // 1. Unified Publish Task modal defaults controlled switch OFF and keeps advanced settings collapsed
     const boardView = renderWorkspace({ activeNav: "tasks" });
     fireEvent.click(
       (await screen.findAllByRole("button", { name: /发布任务/ }))[0],
@@ -460,8 +416,18 @@ describe("AiTeamWorkspace board panorama, multi-human collaboration, team rules 
     fireEvent.click(advToggle);
     expect(advToggle).toHaveAttribute("aria-expanded", "true");
     boardView.unmount();
+  }, 15000);
 
-    // 2. Unified Team Rules ("团队要求"): top-bar CTA + filter + 1-click disable + Undo toast
+  it("disables and restores a team rule without showing a task action", async () => {
+    const ov = buildOverview();
+    vi.spyOn(aiTeamApi, "overview").mockResolvedValue(ov);
+    vi.spyOn(aiTeamApi, "roles").mockResolvedValue(ov.available_roles);
+    const disableExpSpy = vi
+      .spyOn(aiTeamApi, "disableExperience")
+      .mockResolvedValue({ exp_id: "E-12", status: "disabled" });
+    const publishExpSpy = vi
+      .spyOn(aiTeamApi, "publishExperience")
+      .mockResolvedValue({ ...ov.team_experiences[0], status: "published" });
     const expView = renderWorkspace({ activeNav: "exp" });
     expect(
       await screen.findByRole("button", { name: /新增要求/ }),
@@ -477,8 +443,12 @@ describe("AiTeamWorkspace board panorama, multi-human collaboration, team rules 
     fireEvent.click(await screen.findByRole("button", { name: "撤销" }));
     await waitFor(() => expect(publishExpSpy).toHaveBeenCalledWith("E-12", {}));
     expView.unmount();
+  }, 15000);
 
-    // 3. Team modal duties + Role drawer + SSE draft_delta + IME guard
+  it("shows live delivery sections from a draft event", async () => {
+    const ov = buildOverview();
+    vi.spyOn(aiTeamApi, "overview").mockResolvedValue(ov);
+    vi.spyOn(aiTeamApi, "roles").mockResolvedValue(ov.available_roles);
     const runningTask = buildTaskSummary({
       group_id: "g_sse",
       pipeline_stage: "executing",
@@ -514,8 +484,48 @@ describe("AiTeamWorkspace board panorama, multi-human collaboration, team rules 
     expect(
       await screen.findByText("实时流式生成的章节标题"),
     ).toBeInTheDocument();
+  }, 15000);
 
-    // Team Management Modal: edit member duty & save + create team + invite
+  it("updates team duties, creates a team, invites a member, and saves AI roles", async () => {
+    const ov = buildOverview();
+    vi.spyOn(aiTeamApi, "overview").mockResolvedValue(ov);
+    vi.spyOn(aiTeamApi, "roles").mockResolvedValue(ov.available_roles);
+    const dutySpy = vi.spyOn(aiTeamApi, "updateMemberDuty").mockResolvedValue({
+      team_id: "ug_ai_team_default",
+      user_id: 1,
+      role_title: "产品负责人",
+      responsibility: "负责核心场景验收与最终范围确认",
+    });
+    const createTeamSpy = vi.spyOn(userGroupsApi, "create").mockResolvedValue({
+      user_group_id: "ug_new",
+      name: "增长组",
+      description: null,
+      enabled: true,
+      member_count: 1,
+      created_at: 1,
+      updated_at: 1,
+    });
+    const inviteSpy = vi.spyOn(invitesApi, "create").mockResolvedValue({
+      id: 9,
+      code: "INVTEAM99",
+      note: null,
+      created_by: 1,
+      created_at: 1,
+      expires_at: 2,
+      used_at: null,
+      used_by_user_id: null,
+      revoked_at: null,
+      status: "pending",
+      invite_path: "/invite?code=INVTEAM99",
+      invite_url: "http://localhost/invite?code=INVTEAM99",
+      user_group_id: "ug_ai_team_default",
+    });
+    const updateRoleSpy = vi
+      .spyOn(octopAgentsApi, "updateRole")
+      .mockResolvedValue(
+        {} as Awaited<ReturnType<typeof octopAgentsApi.updateRole>>,
+      );
+    renderWorkspace({ activeNav: "tasks" });
     fireEvent.click(screen.getByRole("button", { name: /产品研发团队 ▾/ }));
     const dutyInputs = await screen.findAllByPlaceholderText(/负责范围/);
     fireEvent.change(dutyInputs[0], {
@@ -558,8 +568,14 @@ describe("AiTeamWorkspace board panorama, multi-human collaboration, team rules 
         expect.objectContaining({ system_prompt: "重点拆解岗位职责与风险项" }),
       ),
     );
+  }, 15000);
 
-    // IME guard check on a non-working task
+  it("does not submit a question or task message during IME composition", async () => {
+    const ov = buildOverview();
+    vi.spyOn(aiTeamApi, "overview").mockResolvedValue(ov);
+    vi.spyOn(aiTeamApi, "roles").mockResolvedValue(ov.available_roles);
+    const postMsgSpy = vi.spyOn(aiTeamApi, "postTaskMessage");
+
     vi.spyOn(aiTeamApi, "overview").mockResolvedValue(buildOverview());
     const askSpy = vi.spyOn(aiTeamApi, "askTaskQuestion");
     renderWorkspace({ urlGroupId: "g1" });

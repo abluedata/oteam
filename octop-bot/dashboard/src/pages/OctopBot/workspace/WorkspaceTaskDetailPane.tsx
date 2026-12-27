@@ -80,7 +80,8 @@ export function WorkspaceTaskDetailPane({
     [openTaskFile, rightCollapsed, toggleRightCollapsed],
   );
 
-  const focusDeliverablePanel = () => {
+  const focusDeliverablePanel = (version?: number) => {
+    if (version) runtime.selectVersion(version);
     setRightDockTab("deliverable");
     if (rightCollapsed) {
       toggleRightCollapsed(false);
@@ -88,7 +89,7 @@ export function WorkspaceTaskDetailPane({
     window.setTimeout(() => {
       document
         .getElementById("ai-team-deliverable-view")
-        ?.scrollIntoView({ behavior: "smooth", block: "nearest" });
+        ?.scrollIntoView?.({ behavior: "smooth", block: "nearest" });
     }, 50);
   };
 
@@ -116,6 +117,7 @@ export function WorkspaceTaskDetailPane({
         users={users}
         activeGroup={taskCtx.activeGroup}
         activeRoles={deliverable.activeRoles}
+        versions={versions}
         curVer={deliverable.curVer}
         streamingDraft={runtime.streamingDraft}
         canChannels={permissions.canChannels}

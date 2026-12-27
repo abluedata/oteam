@@ -1,12 +1,8 @@
 import { useEffect, useState } from "react";
 import { QRCodeSVG } from "qrcode.react";
 import { useTranslation } from "react-i18next";
-import { Smartphone, ShieldCheck } from "lucide-react";
-import {
-  devicesApi,
-  type Device,
-  type Invitation,
-} from "../../api/modules/remote/desktop";
+import { RefreshCw, Smartphone, ShieldCheck } from "lucide-react";
+import { devicesApi, type Invitation } from "../../api/modules/remote/desktop";
 import {
   sameScope,
   type Target,
@@ -15,63 +11,64 @@ import {
 import { useServerTimezone } from "../../hooks/useServerTimezone";
 import { formatServerDateTime } from "../../utils/formatMessageTime";
 import { publicUrl } from "../../utils/publicUrl";
+import { PhoneScope, PhoneSelection } from "./PhoneScope";
+import { useDeviceDirectory } from "./useDeviceDirectory";
 import styles from "./Remote.module.less";
 
+type ActiveInvite = Invitation & { scopes: Target[] };
+
 export function DeviceManager({
-  targets,
+  targets: supplied,
   selected,
 }: {
-  targets: Target[];
+  targets?: Target[];
   selected?: Target;
 }) {
   const { t } = useTranslation();
   const timezone = useServerTimezone();
   const [choice, setChoice] = useState(selected ? [selected] : []);
-  const [devices, setDevices] = useState<Device[]>([]);
-  const [invitation, setInvitation] = useState<Invitation>();
+  const [invitation, setInvitation] = useState<ActiveInvite>();
   const [issue, setIssue] = useState("");
   const [busy, setBusy] = useState(false);
-  const [refresh, setRefresh] = useState(0);
+  const [copied, setCopied] = useState(false);
+  const [confirmId, setConfirmId] = useState("");
   const [now, setNow] = useState(() => Date.now() / 1000);
+  const { devices, cloud, setCloud, refresh, targets, loading, listError } =
+    useDeviceDirectory(supplied, !!invitation, busy);
   const allowed = targets.filter((item) => item.capabilities.includes("pair"));
   const checked = allowed.filter((item) =>
     choice.some((c) => sameScope(c, item)),
   );
+  const off = cloud?.available && !cloud.enabled;
+  const connecting = cloud?.enabled && !cloud.online;
   const link = new URL(
-    publicUrl("phone"),
+    invitation?.phone_route ? "/phone" : publicUrl("phone"),
     invitation?.phone_origin || window.location.href,
   );
+  const inviteUrl = invitation
+    ? link.href +
+      "#" +
+      encodeURIComponent(invitation.code) +
+      (invitation.phone_route ? "." + invitation.phone_route : "")
+    : "";
   const reachable =
     link.protocol === "https:" &&
     !["localhost", "127.0.0.1", "[::1]"].includes(link.hostname);
 
-  useEffect(() => {
-    let current = true;
-    let timer: number;
-    async function update() {
-      try {
-        const result = await devicesApi.list();
-        if (current) {
-          setDevices(result.devices);
-          setIssue((prev) => (prev === "listError" ? "" : prev));
-        }
-      } catch {
-        if (current) setIssue("listError");
-      } finally {
-        if (current) timer = window.setTimeout(update, 1800);
-      }
-    }
-    void update();
-    return () => {
-      current = false;
-      window.clearTimeout(timer);
-    };
-  }, [refresh]);
+  // Two open windows can invite different phones. Only retire our own QR.
+  const claimed =
+    !!invitation?.device_id &&
+    devices.some((device) => device.device_id === invitation.device_id);
   useEffect(() => {
     if (!invitation) return;
-    const timer = window.setInterval(() => setNow(Date.now() / 1000), 1000);
-    return () => window.clearInterval(timer);
-  }, [invitation]);
+    if (claimed || off || invitation.expires_at <= now) {
+      setInvitation(undefined);
+      setChoice([]);
+      return;
+    }
+    const timer = window.setTimeout(() => setNow(Date.now() / 1000), 1000);
+    return () => window.clearTimeout(timer);
+  }, [invitation, claimed, off, now]);
 
   async function perform(action: () => Promise<unknown>) {
     if (busy) return;
@@ -79,7 +76,6 @@ export function DeviceManager({
     setIssue("");
     try {
       await action();
-      setRefresh((r) => r + 1);
     } catch (error) {
       setIssue(statusOf(error) === 403 ? "denied" : "deviceError");
     } finally {
@@ -94,25 +90,85 @@ export function DeviceManager({
           <Smartphone size={19} />
           {t("remote.connectPhone")}
         </h3>
-        {!allowed.length ? (
-          <p>{t("remote.disabled")}</p>
-        ) : invitation && invitation.expires_at > now ? (
+        {(cloud?.available || cloud?.enabled) && (
+          <div className={styles.host} data-online={cloud.online}>
+            {cloud.available && (
+              <label>
+                <input
+                  type="checkbox"
+                  checked={cloud.enabled}
+                  disabled={busy}
+                  onChange={(e) => {
+                    const next = e.target.checked;
+                    void perform(async () => {
+                      setCloud(await devicesApi.cloud(next));
+                      if (!next) {
+                        setChoice([]);
+                        setInvitation(undefined);
+                        if (invitation)
+                          await devicesApi.cancel(invitation.pairing_id);
+                      }
+                    });
+                  }}
+                />
+                {t("remote.cloudToggle")}
+              </label>
+            )}
+            <p role="status">
+              {t(
+                !cloud.enabled
+                  ? "remote.cloudHint"
+                  : cloud.online
+                  ? "remote.cloudOnline"
+                  : "remote.cloudConnecting",
+              )}
+            </p>
+            {cloud.enabled && cloud.available && (
+              <small>{t("remote.offNote")}</small>
+            )}
+          </div>
+        )}
+        {off ? (
+          <ol className={styles.phoneSteps}>
+            <li>{t("remote.stepScope")}</li>
+            <li>{t("remote.stepScan")}</li>
+            <li>{t("remote.stepVerify")}</li>
+          </ol>
+        ) : invitation && !claimed && invitation.expires_at > now ? (
           <div className={styles.invite}>
+            <PhoneSelection scopes={invitation.scopes} targets={targets} />
             {reachable ? (
               <QRCodeSVG
-                size={164}
-                marginSize={3}
-                value={link.href + "#" + encodeURIComponent(invitation.code)}
+                size={216}
+                marginSize={4}
+                value={inviteUrl}
+                title={t("remote.stepScan")}
               />
             ) : (
               <p>{t("remote.localOnly")}</p>
             )}
             <span>{link.href}</span>
-            <strong>{invitation.code}</strong>
+            {invitation.phone_route ? (
+              <button
+                type="button"
+                disabled={busy || connecting}
+                onClick={() =>
+                  void perform(async () => {
+                    await navigator.clipboard.writeText(inviteUrl);
+                    setCopied(true);
+                  })
+                }
+              >
+                {t(copied ? "remote.linkCopied" : "remote.cloudCopy")}
+              </button>
+            ) : (
+              <strong>{invitation.code}</strong>
+            )}
             <small>
               {t("remote.ttl", { n: Math.ceil(invitation.expires_at - now) })}
             </small>
             <button
+              type="button"
               disabled={busy}
               onClick={() =>
                 void perform(async () => {
@@ -124,42 +180,34 @@ export function DeviceManager({
               {t("remote.cancelInvite")}
             </button>
           </div>
+        ) : loading ? (
+          <p>{t("common.loading")}</p>
+        ) : !allowed.length ? (
+          <p>
+            {t(
+              cloud && !cloud.enabled && !cloud.available
+                ? "remote.askAdmin"
+                : "remote.disabled",
+            )}
+          </p>
         ) : (
           <>
-            <p>{t("remote.choose")}</p>
-            <div className={styles.scope}>
-              {allowed.map((item) => {
-                const active = checked.includes(item);
-                return (
-                  <label
-                    key={JSON.stringify([item.target_type, item.target_id])}
-                  >
-                    <input
-                      type="checkbox"
-                      checked={active}
-                      disabled={!active && checked.length >= 64}
-                      onChange={() =>
-                        setChoice(
-                          active
-                            ? checked.filter((entry) => entry !== item)
-                            : [...checked, item],
-                        )
-                      }
-                    />
-                    <span>
-                      {item.title} · {t("remote.kind." + item.target_type)}
-                    </span>
-                  </label>
-                );
-              })}
-            </div>
+            <PhoneScope
+              allowed={allowed}
+              checked={checked}
+              onChange={setChoice}
+              busy={busy}
+            />
             <button
-              disabled={!checked.length || busy}
+              type="button"
+              disabled={!checked.length || busy || connecting || listError}
               className={styles.primary}
               onClick={() =>
                 void perform(async () => {
+                  const issued = await devicesApi.invite(checked);
                   setNow(Date.now() / 1000);
-                  setInvitation(await devicesApi.invite(checked));
+                  setCopied(false);
+                  setInvitation({ ...issued, scopes: checked });
                 })
               }
             >
@@ -169,28 +217,45 @@ export function DeviceManager({
         )}
       </section>
       <section>
-        {issue && <p role="alert">{t("remote." + issue)}</p>}
-        <h3>
-          <ShieldCheck size={19} />
-          {t("remote.myDevices")}
-        </h3>
-        <p>{t("remote.verify")}</p>
-        {!devices.length && <small>{t("remote.noDevices")}</small>}
+        <div className={styles.deviceHeading}>
+          <h3>
+            <ShieldCheck size={19} />
+            {t("remote.myDevices")}
+          </h3>
+          <button
+            type="button"
+            disabled={busy}
+            onClick={refresh}
+            title={t("remote.refreshDevices")}
+            aria-label={t("remote.refreshDevices")}
+          >
+            <RefreshCw size={15} />
+          </button>
+        </div>
+        {(issue || listError) && (
+          <p role="alert">{t("remote." + (issue || "listError"))}</p>
+        )}
+        {devices.some((device) => device.status === "pending") && (
+          <p>{t("remote.verify")}</p>
+        )}
+        {!devices.length && !listError && (
+          <div className={styles.emptyDevices}>
+            <ShieldCheck size={28} />
+            <strong>{t("remote.noDevices")}</strong>
+            <small>{t("remote.firstPair")}</small>
+          </div>
+        )}
         {devices.map((device) => (
-          <div className={styles.device} key={device.device_id}>
+          <div
+            className={styles.device}
+            key={device.device_id}
+            data-status={device.status}
+          >
             <strong>
               {device.name} · {t("remote.device." + device.status)}
             </strong>
-            <small>
-              {device.targets
-                .map(
-                  (scope) =>
-                    targets.find((item) => sameScope(scope, item))?.title ??
-                    t("remote.unavailable"),
-                )
-                .join(" · ")}
-            </small>
-            {device.last_seen_at && (
+            <PhoneSelection scopes={device.targets} targets={targets} />
+            {!!device.last_seen_at && (
               <small>
                 {t("remote.lastSeen", {
                   time: formatServerDateTime(device.last_seen_at, timezone),
@@ -203,33 +268,62 @@ export function DeviceManager({
                   {device.verification_code}
                 </strong>
                 <button
+                  type="button"
                   className={styles.primary}
-                  disabled={busy}
-                  onClick={() =>
-                    void perform(async () => {
-                      await devicesApi.approve(device);
-                      setInvitation(undefined);
-                    })
+                  disabled={
+                    busy ||
+                    off ||
+                    connecting ||
+                    listError ||
+                    !device.targets.every((scope) =>
+                      allowed.some((item) => sameScope(scope, item)),
+                    )
                   }
+                  onClick={() => void perform(() => devicesApi.approve(device))}
                 >
                   {t("remote.approve")}
                 </button>
               </>
             )}
-            {device.status !== "revoked" && (
-              <button
-                className={styles.stop}
-                disabled={busy}
-                onClick={() =>
-                  void perform(() => devicesApi.revoke(device.device_id))
-                }
-              >
-                {t("remote.revoke")}
-              </button>
-            )}
+            {device.status !== "revoked" &&
+              (confirmId === device.device_id ? (
+                <>
+                  <p>{t("remote.revokeNote")}</p>
+                  <div className={styles.selection}>
+                    <button
+                      type="button"
+                      disabled={busy}
+                      onClick={() => setConfirmId("")}
+                    >
+                      {t("common.cancel")}
+                    </button>
+                    <button
+                      type="button"
+                      className={styles.stop}
+                      disabled={busy}
+                      onClick={() =>
+                        void perform(async () => {
+                          await devicesApi.revoke(device.device_id);
+                          setConfirmId("");
+                        })
+                      }
+                    >
+                      {t("remote.confirmRevoke")}
+                    </button>
+                  </div>
+                </>
+              ) : (
+                <button
+                  type="button"
+                  className={styles.stop}
+                  disabled={busy}
+                  onClick={() => setConfirmId(device.device_id)}
+                >
+                  {t("remote.revoke")}
+                </button>
+              ))}
           </div>
         ))}
-        <small>{t("remote.revokeNote")}</small>
       </section>
     </div>
   );

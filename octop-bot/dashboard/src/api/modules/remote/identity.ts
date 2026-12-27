@@ -1,11 +1,13 @@
 // IndexedDB stores the non-extractable CryptoKey via structured cloning. A
 // browser without secure key storage must pair from a supported secure origin.
 export type Identity = {
+  route?: string;
   device_id: string;
   privateKey: CryptoKey;
   verification_code?: string;
 };
 export type Claim = {
+  route?: string;
   keys: CryptoKeyPair;
   name: string;
   code: string;

@@ -1,4 +1,4 @@
-import { request } from "../request";
+import { request, requestBlob } from "../request";
 import type { ExternalAgentId } from "./externalAgents";
 import type { Pending } from "./remote/types";
 
@@ -39,6 +39,7 @@ export interface PersonalExecution {
 }
 
 export interface PersonalStep {
+  workspace_activity?: { count: number; last_tool: string };
   node: string;
   agent: string;
   expert_name?: string;
@@ -67,6 +68,7 @@ export interface LinkedTaskMessage {
   parent_task_id?: string;
   request_text?: string;
   image_count?: number;
+  text_filename?: string;
   question_text?: string;
   question_id?: string;
   question_expired?: boolean;
@@ -81,6 +83,7 @@ export interface LinkedTaskMessage {
   workspace_mounts?: WorkspaceMountSummary[];
   external_runners?: PersonalRunner[];
   link_id: number;
+  ordinary?: boolean;
   group_id: string;
   source_kind: TaskMessageSourceKind;
   source_id: string;
@@ -100,8 +103,10 @@ export interface LinkedTaskMessage {
   can_guide?: boolean;
   guidance?: string | null;
   guidance_history?: string[];
+  question_history?: string[];
+  failure_reason?: string;
   result_excerpt?: string | null;
-  strategy?: "single" | "explicit" | "partition";
+  strategy?: "single" | "explicit" | "partition" | "sequential";
   pending: LinkedTaskPending[];
   created_at: number;
 }
@@ -119,6 +124,21 @@ export interface LinkGoalMessageInput {
 }
 
 export const organizationMessagesApi = {
+  material: (
+    source: string,
+    task: string,
+    index: number,
+    signal: AbortSignal,
+  ) =>
+    requestBlob(
+      "/organization/chat-coordination/" +
+        encodeURIComponent(task) +
+        "/materials/" +
+        index +
+        "?source_id=" +
+        encodeURIComponent(source),
+      { signal, cache: "no-store" },
+    ),
   personalTasks: () =>
     request<LinkedTaskMessageList>("/organization/personal-tasks", {
       cache: "no-store",
@@ -133,6 +153,7 @@ export const organizationMessagesApi = {
     generation: number;
     requirements_version: number;
     question_id?: string;
+    round_model?: { model: string; effort: string };
     attachments?: {
       workspace_path: string;
       media_type: string;

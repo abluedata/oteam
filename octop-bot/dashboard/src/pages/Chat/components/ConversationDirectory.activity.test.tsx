@@ -117,7 +117,7 @@ describe("message directory preview", () => {
         <Rows />
       </DirectoryActivityProvider>,
     );
-    expect(screen.getByText(/小 O 移交.*优化聊天目录/)).toBeVisible();
+    expect(screen.getByText(/小o 移交.*优化聊天目录/)).toBeVisible();
     rerender(
       <DirectoryActivityProvider
         ownerId={1}
@@ -127,7 +127,7 @@ describe("message directory preview", () => {
         <Rows />
       </DirectoryActivityProvider>,
     );
-    expect(screen.queryByText(/小 O 移交/)).toBeNull();
+    expect(screen.queryByText(/小o 移交/)).toBeNull();
     expect(screen.getByText(message.content)).toBeVisible();
   });
 
@@ -145,7 +145,7 @@ describe("message directory preview", () => {
     );
     expect(
       within(screen.getByRole("button", { name: "产品研发" })).getByText(
-        /小 O 移交.*优化聊天目录/,
+        /小o 移交.*优化聊天目录/,
       ),
     ).toBeVisible();
     expect(screen.queryByText(message.content)).toBeNull();

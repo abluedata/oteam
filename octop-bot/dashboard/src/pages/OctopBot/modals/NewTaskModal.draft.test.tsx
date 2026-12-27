@@ -407,3 +407,85 @@ describe("NewTaskModal draft preservation & reset guards", () => {
     ).toBe("我的未提交草稿");
   });
 });
+
+it("requires named approval for controlled external text and keeps drafts on preflight failure", async () => {
+  const { executionEngineApi } = await import(
+    "../../../api/modules/executionEngine"
+  );
+  const { controlledGoalsApi } = await import(
+    "../../../api/modules/octopBot/controlledGoals"
+  );
+  const { ApiResponseError } = await import("../../../api/responseError");
+  vi.spyOn(executionEngineApi, "get").mockResolvedValue({
+    engine: {
+      kind: "external_agent",
+      runner: "codex",
+      model: "",
+      activated_by: 1,
+      activated_at: 1,
+      provider_name: "",
+    },
+    label: "Codex",
+    ready: true,
+    policy_allowed: true,
+    regular_model_available: false,
+    external_agents: [],
+    can_manage: true,
+    is_admin: true,
+    multi_user_allowed: true,
+    multi_user_server: false,
+    background_assist_mode: "degraded",
+  });
+  const submit = vi
+    .spyOn(controlledGoalsApi, "create")
+    .mockRejectedValue(
+      new ApiResponseError(
+        409,
+        { details: { reason: "model_unavailable" } },
+        null,
+      ),
+    );
+  const toast = vi.fn();
+  const close = vi.fn();
+  render(
+    <NewTaskModal
+      open
+      defaultControlled
+      onClose={close}
+      currentUserId={1}
+      users={makeUsers()}
+      availableRoles={makeRoles()}
+      activeTeamId="team_1"
+      onCreated={vi.fn()}
+      toast={toast}
+    />,
+  );
+  const text = screen.getByPlaceholderText(/说说要做什么/);
+  fireEvent.change(text, { target: { value: "保留的任务内容" } });
+  const grant = await screen.findByRole("checkbox", { name: /Codex/ });
+  const button = screen.getByRole("button", { name: /发布任务/ });
+  expect(button).toBeDisabled();
+  expect(grant).not.toBeChecked();
+  fireEvent.click(grant);
+  const budget = screen.getByRole("spinbutton", {
+    name: /controlledGoal.budget/,
+  });
+  fireEvent.change(budget, { target: { value: "5" } });
+  expect(button).toBeDisabled();
+  await waitFor(() =>
+    expect(screen.getByText(/controlledGoal.budgetTooLow/)).toBeVisible(),
+  );
+  fireEvent.change(budget, { target: { value: "6" } });
+  expect(button).toBeEnabled();
+  fireEvent.click(button);
+  await waitFor(() =>
+    expect(submit).toHaveBeenCalledWith(
+      expect.objectContaining({
+        intent: expect.objectContaining({ project_runner: "codex" }),
+      }),
+    ),
+  );
+  expect(close).not.toHaveBeenCalled();
+  expect(text).toHaveValue("保留的任务内容");
+  expect(toast).toHaveBeenCalledWith("controlledGoal.engineMissing", "error");
+});

@@ -13,6 +13,8 @@ from starlette.websockets import WebSocketState
 
 from octop.api.deps import current_user, get_server
 from octop.api.routers.remote_access_models import (
+    PhoneCloudSetting,
+    PhoneCloudStatus,
     RemoteApproval,
     RemoteDevices,
     RemoteOk,
@@ -73,17 +75,49 @@ Devices = Annotated[DeviceAccess, Depends(_devices)]
 Runs = Annotated[RemoteRuns, Depends(_runs)]
 
 
+def _cloud_status(request: Request, user: User) -> PhoneCloudStatus:
+    link = request.app.state.phone_host
+    return PhoneCloudStatus(
+        available=bool(link and link.available and user.is_admin),
+        enabled=bool(link and link.job),
+        online=bool(link and link.online.is_set()),
+    )
+
+
+@router.get("/cloud", summary="Show the desktop phone connection")
+async def cloud_status(request: Request, user: User = Depends(current_user)) -> PhoneCloudStatus:
+    return _cloud_status(request, user)
+
+
+@router.post("/cloud", summary="Enable or disable phone access for this desktop")
+async def cloud_toggle(
+    request: Request, body: PhoneCloudSetting, user: User = Depends(current_user)
+) -> PhoneCloudStatus:
+    if not _cloud_status(request, user).available:
+        raise OctopError(ErrorCode.FORBIDDEN, "desktop administrator required")
+    link = request.app.state.phone_host
+    if body.enabled:
+        await link.enable()
+    else:
+        await link.stop(disable=True)
+    return _cloud_status(request, user)
+
+
 @router.post(
     "/pairings",
     response_model_exclude_none=True,
     summary="Invite one phone to selected conversations",
 )
 async def invite(
-    body: RemotePairingRequest, uid: Owner, runs: Runs, devices: Devices
+    request: Request, body: RemotePairingRequest, uid: Owner, runs: Runs, devices: Devices
 ) -> RemotePairing:
     targets = [target.model_dump() for target in body.targets]
     await verify_scope(runs, uid, targets)
-    return RemotePairing.model_validate(await asyncio.to_thread(devices.invite, uid, targets))
+    data = await asyncio.to_thread(devices.invite, uid, targets)
+    link = request.app.state.phone_host
+    if link and link.route:
+        data["phone_route"] = link.route
+    return RemotePairing.model_validate(data)
 
 
 @router.delete("/pairings/{pairing_id}", summary="Cancel an unused or unapproved invitation")

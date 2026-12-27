@@ -103,6 +103,7 @@ def test_waiting_expert_requires_the_real_question_id(chat, monkeypatch):
     assert chat.client.post(URL, json=body).status_code == 200
     chat.drain()
     [answered] = chat.items()
+    assert answered.question_history == ["哪个季度？"]
     assert answered.guidance_history == ["第三季度"] and "第三季度" in chat.inputs[-1].text
     assert chat.client.post(URL, json=body).status_code == 200 and len(chat.inputs) == 2
 

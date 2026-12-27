@@ -23,6 +23,7 @@ const errors: Record<string, string> = {
   external_timeout: "等待外接智能体响应超时。",
   external_forbidden: "外接智能体授权已失效。",
   external_isolation_unavailable: "当前系统无法确认外接进程退出。",
+  model_failed: "模型调用失败，请检查服务连接和模型配置后重新发布。",
   model_unavailable: "没有可用模型，请检查模型配置。",
   image_unavailable: "图片无法读取或内容已变化，请在原对话重新上传。",
   image_not_supported:

@@ -20,6 +20,7 @@ from octop.infra.bot_groups.ai_team_domain.isolation import (
     same_team_user_ids,
     task_scope_visible,
 )
+from octop.infra.bot_groups.task_origin import TaskOrigin
 from octop.infra.db.pool import DatabasePool
 from octop.infra.db.repos.run_control import ControlRepo
 from octop.infra.db.repos.users import UserRepo
@@ -34,13 +35,14 @@ from octop.infra.workspaces.delegation import assign_mount_grants, workspace_gra
 from .adaptive import control_outputs, resolve_nodes
 from .personal_experts import chief_runner, personal_experts
 from .personal_routing import TaskOptions, WorkspaceEngine, external_allowed
-from .routing import Intent, Plan, route
+from .routing import Intent, Plan, ProjectEngine, route
 
 
 class NewGoal(BaseModel):
     model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
     command_id: str = Field(min_length=1, max_length=128)
     intent: Intent
+    chat_source: TaskOrigin | None = Field(default=None, exclude_if=lambda v: v is None)
     team_id: str | None = Field(default=None, min_length=1, max_length=120)
     project_id: str = Field(default="default", min_length=1, max_length=120)
     materials: str = Field(default="", max_length=60000)
@@ -228,6 +230,7 @@ class Goals:
         request: NewGoal,
         *,
         bind_personal_chat: Callable[[DatabasePool, Goal], None] | None = None,
+        project_engine: ProjectEngine | None = None,
     ) -> Snapshot:
         """Desktop-only intake. A receipt conflict must also roll back the new goal."""
         if actor.device_id or actor.computer_id != "local":
@@ -237,7 +240,10 @@ class Goals:
             goals = Goals(pool)
             # Only a server-validated assistant thread can opt into personal delivery.
             goal = goals.create(
-                actor.user_id, request, personal_chat=bind_personal_chat is not None
+                actor.user_id,
+                request,
+                personal_chat=bind_personal_chat is not None,
+                project_engine=project_engine,
             )
 
             def allows(caller: Principal, typ: str, gid: str, action: str) -> bool:
@@ -258,9 +264,18 @@ class Goals:
             )
             if bind_personal_chat is not None:
                 bind_personal_chat(pool, goal)
+            elif request.chat_source is not None:
+                request.chat_source.bind(conn, actor.user_id, goal.group_id, controlled=True)
             return snap
 
-    def create(self, user_id: int, request: NewGoal, *, personal_chat: bool = False) -> Goal:
+    def create(
+        self,
+        user_id: int,
+        request: NewGoal,
+        *,
+        personal_chat: bool = False,
+        project_engine: ProjectEngine | None = None,
+    ) -> Goal:
         if not module_allowed(self.db, user_id):
             raise _forbidden()
         db = self.db
@@ -359,6 +374,11 @@ class Goals:
                     raise OctopError(ErrorCode.THREAD_TURN_ACTIVE, "Conflicting goal", status=409)
                 assert_group_team_access(db, user_id, prior)
                 return _goal(prior)
+            if project_engine:
+                project_engine.check(db)
+                if personal_chat or project_engine.runner != request.intent.project_runner:
+                    raise ControlError("external_forbidden")
+                plan.project_engine = project_engine
             conn.execute(
                 """INSERT INTO organization_workspaces(workspace_id,scope_key,project_id,created_at)
                          VALUES(?,?,?,?) ON CONFLICT(scope_key,project_id) DO NOTHING""",

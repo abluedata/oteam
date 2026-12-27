@@ -172,7 +172,7 @@ def propose(
     )
     check_budget(text, materials, parent)
     chief = private_chief_thread(db, owner, tid).agent_id
-    verify_source(db, owner, tid, mid, text, materials, options.images)
+    verify_source(db, owner, tid, mid, text, materials, options.images, options.text_file)
     engine = get_execution_engine(SettingsRepo(db))
     experts = (
         _experts(db, owner, options, workspace)
@@ -183,6 +183,7 @@ def propose(
         **card,
         "source_message_id": mid,
         "original_text": text,
+        **({"text_filename": options.text_file.filename} if options.text_file else {}),
         **({"image_count": len(options.images)} if options.images else {}),
         **({"public_sources": options.public_sources} if options.public_sources else {}),
         "materials": materials,
@@ -262,7 +263,14 @@ def check_proposal(db: DatabasePool, owner: int, tid: str, mid: str, proposal_id
     ):
         raise ControlError("proposal_stale")
     verify_source(
-        db, owner, tid, mid, card["original_text"], card["materials"], draft.options.images
+        db,
+        owner,
+        tid,
+        mid,
+        card["original_text"],
+        card["materials"],
+        draft.options.images,
+        draft.options.text_file,
     )
     if card["action"] == "reopen" and card["parent_result"] != parent_material(
         db, owner, tid, card["task_id"], draft.options.assistant

@@ -11,6 +11,7 @@ results — there is no fallback to another locale.
 
 from __future__ import annotations
 
+import copy
 import json
 import logging
 import re
@@ -24,11 +25,7 @@ from octop.infra.utils.locale import DEFAULT_LOCALE, SUPPORTED_LOCALES, Locale, 
 logger = logging.getLogger(__name__)
 
 FALLBACK_LOCALE: Locale = "en"
-# Sentinel stored in the YAML ``name`` field of freshly-generated zh
-# placeholder files. The catalog treats entries with this name as
-# "not yet translated" and excludes them from the in-memory catalog so
-# they don't collide on the same ``TODO_TRANSLATE`` slug. Translators
-# replace the name with the real Chinese agent name once they finish.
+# Untranslated zh placeholder files use this sentinel name and are skipped.
 TRANSLATION_PLACEHOLDER_NAME: str = "TODO_TRANSLATE"
 
 
@@ -189,6 +186,14 @@ class SubagentCatalog:
         if not self._library_root.exists():
             return
 
+        cache_key = _default_catalog_cache_key(self._root)
+        if cache_key is not None and cache_key in _DEFAULT_CATALOG_CACHE:
+            snap_div, snap_sub, snap_div_loc = _DEFAULT_CATALOG_CACHE[cache_key]
+            self._divisions = copy.deepcopy(snap_div)
+            self._subagents = copy.deepcopy(snap_sub)
+            self._divisions_by_locale = copy.deepcopy(snap_div_loc)
+            return
+
         # Per-locale discovery ------------------------------------------------
         per_locale_subagents: dict[Locale, dict[str, SubagentDefinition]] = {}
         per_locale_divisions: dict[Locale, dict[str, DivisionMeta]] = {}
@@ -220,33 +225,18 @@ class SubagentCatalog:
         self._divisions_by_locale = per_locale_divisions
         self._divisions = _merge_divisions(per_locale_divisions)
 
-        # Merge subagents ----------------------------------------------------
-        # Authoritative locale order: default first, then alphabetical.
-        priority = [
-            DEFAULT_LOCALE,
-            *(loc for loc in locales_present if loc != DEFAULT_LOCALE),
-        ]
-        # Re-order to honor priority.
+        # Merge subagents (default locale first, then alphabetical).
+        priority = [DEFAULT_LOCALE, *(loc for loc in locales_present if loc != DEFAULT_LOCALE)]
         ordered_locales = [loc for loc in priority if loc in locales_present]
 
         merged: dict[str, SubagentDefinition] = {}
-        # First pass: seed the catalog with the authoritative locale so
-        # ``name`` / ``description`` / ``content`` carry a stable value.
         for locale in ordered_locales:
             if locale == DEFAULT_LOCALE:
                 merged.update(per_locale_subagents.get(locale, {}))
                 break
         if not merged and ordered_locales:
-            # Default locale missing — fall back to the first available
-            # locale for the headline fields, then merge the rest as
-            # locale-specific overrides.
-            first = ordered_locales[0]
-            merged.update(per_locale_subagents[first])
+            merged.update(per_locale_subagents[ordered_locales[0]])
 
-        # Second pass: for every locale, attach the per-locale body /
-        # frontmatter text to each known slug. New slugs (only present in
-        # a non-default locale) are added too.
-        # Track which locales each slug appears in while iterating.
         locales_per_slug: dict[str, set[Locale]] = {}
         for locale in ordered_locales:
             for slug, defn in per_locale_subagents.get(locale, {}).items():
@@ -285,6 +275,13 @@ class SubagentCatalog:
                 descriptions=dict(defn.descriptions),
             )
         self._subagents = rebuilt
+        if cache_key is not None:
+            _DEFAULT_CATALOG_CACHE.clear()
+            _DEFAULT_CATALOG_CACHE[cache_key] = (
+                copy.deepcopy(self._divisions),
+                copy.deepcopy(self._subagents),
+                copy.deepcopy(self._divisions_by_locale),
+            )
 
         logger.info(
             "subagent catalog loaded: %d agents across %d divisions (locales: %s)",
@@ -555,3 +552,38 @@ class SubagentCatalog:
 def default_package_root() -> Path:
     """Return the in-package subagents directory."""
     return Path(__file__).parent
+
+
+_CatalogCacheKey = tuple[str, Locale, tuple[Locale, ...], int, int]
+_DEFAULT_CATALOG_CACHE: dict[
+    _CatalogCacheKey,
+    tuple[
+        dict[str, DivisionMeta],
+        dict[str, SubagentDefinition],
+        dict[Locale, dict[str, DivisionMeta]],
+    ],
+] = {}
+
+
+def _default_catalog_cache_key(root: Path) -> _CatalogCacheKey | None:
+    default_root = default_package_root().resolve()
+    if root.resolve() != default_root:
+        return None
+    lib = default_root / "library"
+    count = 0
+    max_mtime = 0
+    for candidate in (default_root / "divisions.json", *(lib.rglob("*") if lib.is_dir() else ())):
+        try:
+            st = candidate.stat()
+        except OSError:
+            continue
+        if candidate.is_file():
+            count += 1
+            if st.st_mtime_ns > max_mtime:
+                max_mtime = st.st_mtime_ns
+    return (str(default_root), DEFAULT_LOCALE, tuple(SUPPORTED_LOCALES), count, max_mtime)
+
+
+def clear_default_subagent_catalog_cache() -> None:
+    """Reset the in-process bundled subagent catalog snapshot."""
+    _DEFAULT_CATALOG_CACHE.clear()

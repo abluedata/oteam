@@ -3,11 +3,13 @@
 from __future__ import annotations
 
 import asyncio
+import base64
 import secrets
 import time
 
 from pydantic import BaseModel, ConfigDict, Field
 
+from octop.infra.agents.settings.execution_engine import quick_external_agent_snapshot
 from octop.infra.db.pool import DatabasePool
 from octop.infra.db.repos.settings import SettingsRepo
 from octop.infra.run_control import ControlError
@@ -17,8 +19,8 @@ from .message_links import LinkedTaskMessage, MessageLinks
 from .personal_actions import fingerprint
 from .personal_continuation import single_text_task
 from .personal_experts import assigned_expert, private_chief_thread
-from .personal_images import PersonalImage, verified_images
-from .personal_routing import TaskOptions
+from .personal_images import PersonalImage, load_task_images, load_task_text, verified_images
+from .personal_routing import RoundModel, TaskOptions
 
 
 class PanelImageUpload(BaseModel):
@@ -85,6 +87,7 @@ class ContinuePrivateTask(PanelTarget):
     requirements_version: int = Field(ge=1)
     question_id: str = Field(default="", max_length=256)
 
+    round_model: RoundModel | None = Field(default=None, exclude_if=lambda v: v is None)
     attachments: list[PanelImageUpload] = Field(
         default_factory=list, max_length=4, exclude_if=lambda v: not v
     )
@@ -186,6 +189,29 @@ def authorize_upload(
     return target
 
 
+def _check_model(links: MessageLinks, owner: int, target: PanelTarget, choice: RoundModel) -> None:
+    goal = links.runs.org.goals.read(owner, target.task_id)
+    runner = goal.plan.experts[0].runner
+    if runner:
+        catalog = quick_external_agent_snapshot(runner, settings_repo=SettingsRepo(links.db))
+        models = set(catalog["available_models"]) | {o["id"] for o in catalog["model_options"]}
+        efforts = {o["id"] for o in catalog["thought_level_options"]}
+        if (
+            choice.model and (choice.model not in models or "orchestrator" in choice.model.lower())
+        ) or (choice.effort and choice.effort not in efforts):
+            raise ControlError("model_unavailable")
+    else:
+        sessions = links.runs.org.sessions
+        if (
+            not sessions
+            or choice.effort
+            or not choice.model
+            or not sessions.registry.model_ref_allowed_for_user(owner, choice.model)
+            or not sessions.registry.is_auto_route_model_available(choice.model)
+        ):
+            raise ControlError("model_unavailable")
+
+
 def _prepare(links: MessageLinks, owner: int, body: ContinuePrivateTask) -> str | LinkedTaskMessage:
     if not body.text.strip() or not body.command_id.strip():
         raise ControlError("invalid")
@@ -202,6 +228,10 @@ def _prepare(links: MessageLinks, owner: int, body: ContinuePrivateTask) -> str 
         item.requirements_version,
     ):
         raise ControlError("stale")
+    if body.round_model:
+        if item.status != "completed":
+            raise ControlError("stale")
+        _check_model(links, owner, body, body.round_model)
     if body.attachments:
         _image_access(links, owner, body, item)
     if body.question_id:
@@ -223,13 +253,20 @@ async def continue_private_task(
         return action
     mid = body.message_id(owner)
     inputs = None
+    images: list[PersonalImage] = []
     if body.attachments:
         sessions = links.runs.org.sessions
         if not sessions:
             raise ControlError("expert_unavailable")
         images = await asyncio.to_thread(body.images, links.db, owner, mid)
         await verified_images(sessions.registry, body.expert_id, images)
-        inputs = TaskOptions(assistant=body.expert_id, collaboration="single", images=images)
+    if images or body.round_model:
+        inputs = TaskOptions(
+            assistant=body.expert_id,
+            collaboration="single",
+            images=images,
+            round_model=body.round_model,
+        )
     return await links.continue_turn(
         owner,
         body.source_id,
@@ -242,3 +279,39 @@ async def continue_private_task(
         question_id=body.question_id,
         on_accept=body.record,
     )
+
+
+async def preview_material(
+    links: MessageLinks, owner: int, source_id: str, task_id: str, index: int
+) -> tuple[bytes, str]:
+    """Serve a frozen input by ordinal only, never a caller-provided workspace path."""
+
+    def check() -> Goal:
+        chief = private_chief_thread(links.db, owner, source_id)
+        item = links.read_link(owner, task_id, "chat_thread", source_id)
+        goal = links.runs.org.goals.read(owner, task_id)
+        if (
+            item.agent_id != chief.agent_id
+            or goal.revoked
+            or goal.owner_id != owner
+            or not goal.plan.personal_chat
+            or not goal.plan.execution
+        ):
+            raise ControlError("forbidden")
+        return goal
+
+    goal = await asyncio.to_thread(check)
+    sessions = links.runs.org.sessions
+    inputs = goal.plan.execution
+    if not sessions or not inputs or index < 0:
+        raise ControlError("forbidden")
+    if inputs.text_file and index == 0:
+        body = await load_task_text(links.db, sessions.registry, goal)
+        return body.encode(), "text/plain"
+    if index >= len(inputs.images):
+        raise ControlError("forbidden")
+    images = await load_task_images(links.db, sessions.registry, goal)
+    image = images[index]
+    if not image.data or image.mime_type not in ("image/jpeg", "image/png", "image/webp"):
+        raise ControlError("image_unavailable")
+    return base64.b64decode(image.data, validate=True), image.mime_type

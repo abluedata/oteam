@@ -2,12 +2,15 @@
 
 from __future__ import annotations
 
+import heapq
 import json
 import math
 import sqlite3
 import struct
-from collections.abc import Collection, Sequence
+from collections.abc import Collection, Iterator, Sequence
+from contextlib import closing
 from dataclasses import dataclass
+from operator import itemgetter, mul
 from pathlib import Path
 
 from octop.infra.utils.paths import PathLayout
@@ -21,6 +24,13 @@ class Hit:
     text: str
     score: float
     metadata: dict[str, object]
+
+
+class _UnorderedScore(Exception):
+    """A NaN requires the legacy stable sort instead of heap comparisons."""
+
+
+_ScoredChunk = tuple[float, str, str, int, str, dict[str, object]]
 
 
 class KnowledgeIndex:
@@ -142,32 +152,46 @@ class KnowledgeIndex:
         query_norm = math.sqrt(sum(value * value for value in query))
         if query_norm == 0:
             raise ValueError("query vector cannot be zero")
-        with self._connect() as conn:
-            rows = conn.execute(
-                "SELECT chunk_id, doc_id, ordinal, text, embedding, meta_json FROM chunks"
-            ).fetchall()
-        hits: list[Hit] = []
-        for chunk_id, doc_id, ordinal, text, blob, meta_json in rows:
-            if allowed is not None and doc_id not in allowed:
-                continue
-            embedding = struct.unpack(f"<{len(blob) // 4}f", blob)
-            if len(embedding) != len(query):
-                continue
-            norm = math.sqrt(sum(value * value for value in embedding))
-            score = (
-                0.0
-                if norm == 0
-                else sum(a * b for a, b in zip(query, embedding, strict=True)) / (query_norm * norm)
-            )
-            decoded = json.loads(meta_json)
-            hits.append(
-                Hit(
-                    chunk_id=chunk_id,
-                    doc_id=doc_id,
-                    ordinal=ordinal,
-                    text=text,
-                    score=score,
-                    metadata=decoded if isinstance(decoded, dict) else {},
+        sql = "SELECT chunk_id, doc_id, ordinal, text, embedding, meta_json FROM chunks"
+        params: tuple[str, ...] = ()
+        if allowed is not None and len(allowed) == 1:
+            sql += " WHERE doc_id = ?"
+            params = tuple(allowed)
+        # Match the original table scan's tie order even with a document index.
+        sql += " ORDER BY rowid"
+
+        def scored(conn: sqlite3.Connection, *, reject_nan: bool) -> Iterator[_ScoredChunk]:
+            for chunk_id, doc_id, ordinal, text, blob, meta_json in conn.execute(sql, params):
+                if allowed is not None and doc_id not in allowed:
+                    continue
+                embedding = struct.unpack(f"<{len(blob) // 4}f", blob)
+                if len(embedding) != len(query):
+                    continue
+                norm = math.sqrt(sum(map(mul, embedding, embedding)))
+                score = 0.0 if norm == 0 else sum(map(mul, query, embedding)) / (query_norm * norm)
+                if reject_nan and math.isnan(score):
+                    raise _UnorderedScore
+                # Keep surfacing corrupt metadata, even for a non-winning row.
+                decoded = json.loads(meta_json) if meta_json != "{}" else {}
+                yield (
+                    score,
+                    chunk_id,
+                    doc_id,
+                    ordinal,
+                    text,
+                    decoded if isinstance(decoded, dict) else {},
                 )
-            )
-        return sorted(hits, key=lambda hit: hit.score, reverse=True)[:k]
+
+        with closing(self._connect()) as conn:
+            conn.execute("BEGIN")
+            try:
+                winners = heapq.nlargest(k, scored(conn, reject_nan=True), key=itemgetter(0))
+            except _UnorderedScore:
+                # Repeat under the same read snapshot for legacy non-finite vectors.
+                winners = sorted(scored(conn, reject_nan=False), key=itemgetter(0), reverse=True)[
+                    :k
+                ]
+        return [
+            Hit(chunk_id, doc_id, ordinal, text, score, metadata)
+            for score, chunk_id, doc_id, ordinal, text, metadata in winners
+        ]

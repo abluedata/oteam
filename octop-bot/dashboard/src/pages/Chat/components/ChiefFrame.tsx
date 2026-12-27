@@ -6,16 +6,31 @@ import {
   handoffMessageId,
   taskConversations,
 } from "../utils/taskConversations";
+import {
+  queueGroups,
+  isTeamTask,
+  TEAM_SUMMARY,
+} from "../utils/miraTaskHelpers";
 import type { OpenDetail } from "./ExpertConversationCard";
 import {
   HandoffReceipts,
   HandoffSelection,
   SelectedHandoff,
 } from "./HandoffSelection";
+import type { ChatAttachment } from "../hooks/useChat";
 import { HandoffConversation } from "./HandoffConversation";
+import {
+  MiraRightUtilityRail,
+  type MiraRailLaunchers,
+} from "./MiraRightUtilityRail";
 import styles from "./HandoffConversation.module.less";
 
-type Selection = { scope: string; task: string; expert: string };
+type Selection = {
+  scope: string;
+  task: string;
+  expert: string;
+  historical?: boolean;
+};
 interface Props {
   chief?: string | null;
   messages?: readonly ChatMessage[];
@@ -35,6 +50,13 @@ interface Props {
   openDetail: OpenDetail;
   refreshLinks: () => Promise<void>;
   rememberLinkedTask: (item: LinkedTaskMessage) => void;
+  onDelegateFollowUp?: (
+    text: string,
+    files?: ChatAttachment[],
+  ) => void | boolean | Promise<boolean>;
+  railLaunchers?: MiraRailLaunchers;
+  showUtilityRail?: boolean;
+  dockSlot?: ReactNode;
   children: ReactNode;
 }
 
@@ -43,7 +65,12 @@ function restored(scope: string): Selection | null {
   try {
     const value = JSON.parse(sessionStorage.getItem(scope) || "null");
     if (typeof value?.task === "string" && typeof value?.expert === "string")
-      return { scope, task: value.task, expert: value.expert };
+      return {
+        scope,
+        task: value.task,
+        expert: value.expert,
+        historical: value.historical === true,
+      };
   } catch {
     // The panel can still be used without session storage.
   }
@@ -61,6 +88,10 @@ export function ChiefFrame({
   className,
   dockOpen,
   onCloseDock,
+  onDelegateFollowUp,
+  railLaunchers,
+  showUtilityRail = false,
+  dockSlot,
   ...actions
 }: Props) {
   const user = useCurrentUser();
@@ -115,10 +146,26 @@ export function ChiefFrame({
       )
         byMessage.set(id, item);
     }
-    return { byMessage, openDetail: actions.openDetail };
+    const roundNumbers = new Map<string, number>();
+    for (const group of queueGroups(visible)) {
+      group.rounds.forEach((round, index) =>
+        roundNumbers.set(round.group_id, index + 1),
+      );
+    }
+    return { byMessage, roundNumbers, openDetail: actions.openDetail };
   }, [visible, messages, scope, chief, expertBoard, actions.openDetail]);
   const conversation = useMemo(() => {
     if (!current || !scope || (expert && current.expert !== expert)) return;
+    if (current.expert === TEAM_SUMMARY && !expert) {
+      const team = visible.find(
+        (item) =>
+          item.group_id === current.task &&
+          item.personal_chat &&
+          !item.revoked &&
+          isTeamTask(item),
+      );
+      return team ? { root: team, latest: team, rounds: [team] } : undefined;
+    }
     return taskConversations(visible, current.expert).find((group) =>
       group.rounds.some((item) => item.group_id === current.task),
     );
@@ -136,9 +183,19 @@ export function ChiefFrame({
   };
   const open = (task: string, expert: string) => {
     if (dockOpen) onCloseDock();
-    change({ scope, task, expert });
+    // A live conversation advances as new rounds arrive. Pin a round only when
+    // the user deliberately opens an older source message or delivery.
+    const historical = taskConversations(visible, expert).some(
+      (group) =>
+        group.latest.group_id !== task &&
+        group.rounds.some((round) => round.group_id === task),
+    );
+    change({ scope, task, expert, historical });
   };
   const split = !dockOpen && current && conversation;
+  const focused = current?.historical
+    ? conversation?.rounds.find((item) => item.group_id === current.task)
+    : conversation?.latest;
   return (
     <HandoffSelection.Provider value={scope ? open : null}>
       <div
@@ -155,7 +212,7 @@ export function ChiefFrame({
           </HandoffReceipts.Provider>
         </SelectedHandoff.Provider>
       </div>
-      {split && (
+      {split && focused && (
         <aside
           className={styles.panel}
           data-expanded={expanded || undefined}
@@ -168,10 +225,34 @@ export function ChiefFrame({
               conversation.root.group_id,
             ])}
             conversation={conversation}
+            previous={
+              focused !== conversation.latest
+                ? {
+                    item: focused,
+                    onLatest: () =>
+                      open(conversation.latest.group_id, current.expert),
+                  }
+                : undefined
+            }
+            report={
+              focused.status === "completed" &&
+              receipts?.byMessage.get(handoffMessageId(focused))?.group_id ===
+                focused.group_id
+                ? messages?.find(
+                    (message) =>
+                      message.id === handoffMessageId(focused) &&
+                      message.role === "assistant",
+                  )?.content
+                : undefined
+            }
             expert={current.expert}
+            onSelectParticipant={
+              expert ? undefined : (target) => open(current.task, target)
+            }
             expanded={expanded}
             onClose={() => change(null)}
             onExpand={() => setExpanded((value) => !value)}
+            onDelegateFollowUp={onDelegateFollowUp}
             {...actions}
             refreshLinks={expertBoard?.refresh ?? actions.refreshLinks}
             rememberLinkedTask={
@@ -179,6 +260,16 @@ export function ChiefFrame({
             }
           />
         </aside>
+      )}
+      {dockSlot}
+      {showUtilityRail && (
+        <MiraRightUtilityRail
+          tasks={visible}
+          selectedGroupId={split ? focused?.group_id : undefined}
+          onSelectTask={open}
+          onOpenDetail={actions.openDetail}
+          launchers={railLaunchers}
+        />
       )}
     </HandoffSelection.Provider>
   );

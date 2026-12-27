@@ -323,8 +323,9 @@ class ThreadRepo:
         user_id: int,
         limit: int = 50,
         include_bot_groups: bool = False,
+        thread_id: str | None = None,
     ) -> list[ThreadRow]:
-        """Own threads plus conversations contributed to this shared expert."""
+        """List visible threads, optionally restricted to one exact thread key."""
         if include_bot_groups:
             visibility = (
                 "AND (user_id = ? OR (contributed = 1 AND channel_type <> 'octop_bot_group')) "
@@ -333,15 +334,19 @@ class ThreadRepo:
             visibility = (
                 "AND (user_id = ? OR contributed = 1) AND channel_type <> 'octop_bot_group' "
             )
-        with self._db.connect() as conn:
-            rows = conn.execute(
-                "SELECT * FROM threads WHERE agent_id = ? "
-                f"{visibility}"
+        sql = f"SELECT * FROM threads WHERE agent_id = ? {visibility}"
+        params: tuple[str | int, ...] = (agent_id, user_id)
+        if thread_id is not None:
+            sql += "AND thread_id = ? "
+            params += (thread_id,)
+        else:
+            sql += (
                 "ORDER BY pinned DESC, "
                 "CASE WHEN last_active > 0 THEN last_active ELSE created_at END DESC, "
-                "thread_id DESC LIMIT ?",
-                (agent_id, user_id, limit),
-            ).fetchall()
+                "thread_id DESC "
+            )
+        with self._db.connect() as conn:
+            rows = conn.execute(sql + "LIMIT ?", (*params, limit)).fetchall()
         return map_rows(rows, ThreadRow)
 
     def set_contributed(self, thread_id: str, contributed: bool) -> None:

@@ -104,7 +104,18 @@ def review(text: str) -> CodeReview:
         raise ControlError("invalid_review") from exc
 
 
+def passed_project_review(text: str) -> CodeReview:
+    result = review(text)
+    if result.verdict != "passed":
+        raise ControlError("review_unresolved")
+    if not result.summary:
+        raise ControlError("invalid_review")
+    return result
+
+
 def validate_output(plan: Plan, node_id: str, text: str) -> None:
+    if node_id == "review" and plan.intent.independent_review:
+        passed_project_review(text)
     if node_id == "decompose":
         if "adaptive_decomposition" in plan.reasons and plan.execution:
             _plan_breakdown(text, plan)

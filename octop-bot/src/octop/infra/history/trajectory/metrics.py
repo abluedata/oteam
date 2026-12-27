@@ -2,10 +2,11 @@
 
 from __future__ import annotations
 
-from collections.abc import Sequence
+import math
+from collections.abc import Iterable
 from dataclasses import dataclass
 
-from octop.infra.history.trajectory.types import TrajectoryEvent
+from octop.infra.db.repos.trajectory_events import TrajectoryEvent, TrajectoryMetricRow
 
 
 @dataclass(frozen=True)
@@ -37,42 +38,36 @@ def _int_value(value: object) -> int | None:
     return int(number)
 
 
-def _sum_payload(events: Sequence[TrajectoryEvent], key: str) -> float | None:
-    total = 0.0
-    found = False
-    for event in events:
-        value = _numeric(event.payload.get(key))
+@dataclass(slots=True)
+class _Average:
+    """Streaming compensated float sum, matching Python 3.12+ sum(values)."""
+
+    total: float = 0.0
+    correction: float = 0.0
+    count: int = 0
+
+    def add(self, raw: object) -> None:
+        value = _numeric(raw)
         if value is None:
-            continue
-        total += value
-        found = True
-    return total if found else None
+            return
+        updated = self.total + value
+        if abs(self.total) >= abs(value):
+            self.correction += (self.total - updated) + value
+        else:
+            self.correction += (value - updated) + self.total
+        self.total = updated
+        self.count += 1
+
+    def mean(self) -> float | None:
+        if not self.count:
+            return None
+        total = self.total
+        if self.correction and math.isfinite(self.correction):
+            total += self.correction
+        return total / self.count
 
 
-def _sum_payload_int(events: Sequence[TrajectoryEvent], key: str) -> int | None:
-    total = 0
-    found = False
-    for event in events:
-        value = _int_value(event.payload.get(key))
-        if value is None:
-            continue
-        total += value
-        found = True
-    return total if found else None
-
-
-def _avg_payload(events: Sequence[TrajectoryEvent], key: str) -> float | None:
-    values: list[float] = []
-    for event in events:
-        value = _numeric(event.payload.get(key))
-        if value is not None:
-            values.append(value)
-    if not values:
-        return None
-    return sum(values) / len(values)
-
-
-def aggregate_metrics(events: Sequence[TrajectoryEvent]) -> TrajectoryMetrics:
+def aggregate_metrics(events: Iterable[TrajectoryEvent | TrajectoryMetricRow]) -> TrajectoryMetrics:
     """Roll up session metrics from trajectory events.
 
     Each user event counts as one turn. Lifecycle updates such as retries
@@ -81,12 +76,33 @@ def aggregate_metrics(events: Sequence[TrajectoryEvent]) -> TrajectoryMetrics:
     ``cache_hit_ratio`` is ``cache_read / (input + cache_read)`` when both sums
     exist. Missing numeric inputs stay ``None``.
     """
-    assistant_events = [event for event in events if event.kind == "assistant"]
-    tool_events = [event for event in events if event.kind == "tool"]
-
-    input_tokens = _sum_payload_int(events, "input_tokens")
-    output_tokens = _sum_payload_int(events, "output_tokens")
-    cache_read_tokens = _sum_payload_int(events, "cache_read_tokens")
+    turns = steps = 0
+    llm_duration: float | None = None
+    tool_duration: float | None = None
+    input_tokens: int | None = None
+    output_tokens: int | None = None
+    cache_read_tokens: int | None = None
+    ttft = _Average()
+    throughput = _Average()
+    for event in events:
+        kind, payload = event.kind, event.payload
+        if kind != "turn":
+            steps += 1
+        if kind == "user":
+            turns += 1
+        elif kind == "assistant":
+            if (duration := _numeric(payload.get("llm_duration_ms"))) is not None:
+                llm_duration = (llm_duration or 0.0) + duration
+            ttft.add(payload.get("ttft_ms"))
+            throughput.add(payload.get("tok_per_s"))
+        elif kind == "tool" and (duration := _numeric(payload.get("tool_duration_ms"))) is not None:
+            tool_duration = (tool_duration or 0.0) + duration
+        if (tokens := _int_value(payload.get("input_tokens"))) is not None:
+            input_tokens = (input_tokens or 0) + tokens
+        if (tokens := _int_value(payload.get("output_tokens"))) is not None:
+            output_tokens = (output_tokens or 0) + tokens
+        if (tokens := _int_value(payload.get("cache_read_tokens"))) is not None:
+            cache_read_tokens = (cache_read_tokens or 0) + tokens
 
     cache_hit_ratio: float | None = None
     if input_tokens is not None and cache_read_tokens is not None:
@@ -95,12 +111,12 @@ def aggregate_metrics(events: Sequence[TrajectoryEvent]) -> TrajectoryMetrics:
             cache_hit_ratio = cache_read_tokens / denom
 
     return TrajectoryMetrics(
-        turns=sum(1 for event in events if event.kind == "user"),
-        steps=sum(event.kind != "turn" for event in events),
-        llm_duration_ms=_sum_payload(assistant_events, "llm_duration_ms"),
-        tool_duration_ms=_sum_payload(tool_events, "tool_duration_ms"),
-        ttft_avg_ms=_avg_payload(assistant_events, "ttft_ms"),
-        tok_per_s=_avg_payload(assistant_events, "tok_per_s"),
+        turns=turns,
+        steps=steps,
+        llm_duration_ms=llm_duration,
+        tool_duration_ms=tool_duration,
+        ttft_avg_ms=ttft.mean(),
+        tok_per_s=throughput.mean(),
         cache_hit_ratio=cache_hit_ratio,
         input_tokens=input_tokens,
         output_tokens=output_tokens,

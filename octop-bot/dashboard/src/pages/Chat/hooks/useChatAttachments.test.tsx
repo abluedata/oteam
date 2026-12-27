@@ -45,6 +45,23 @@ describe("useChatAttachments drop", () => {
     }));
   });
 
+  it.each([
+    [new File(["17个 25个"], "cups.txt", { type: "text/plain" }), true],
+    [new File(["abc\x00bad"], "binary.txt", { type: "text/plain" }), false],
+    [new File(["other"], "other.csv", { type: "text/csv" }), false],
+  ] as const)(
+    "distinguishes small UTF-8 material from unsupported attachments before sending %#",
+    async (file, expected) => {
+      const { result } = renderHook(() =>
+        useChatAttachments("chief", undefined, true),
+      );
+      await act(async () => {
+        await result.current.processFiles([file]);
+      });
+      expect(Boolean(result.current.attachments[0].textHandoff)).toBe(expected);
+    },
+  );
+
   it("uploads every file from one drop", async () => {
     const { result } = renderHook(() => useChatAttachments("agent-1"));
     const first = new File(["a"], "a.txt", { type: "text/plain" });

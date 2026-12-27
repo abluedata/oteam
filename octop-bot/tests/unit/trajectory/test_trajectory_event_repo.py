@@ -158,3 +158,39 @@ def test_list_from_seq_and_prune_older_than_user_turns(tmp_path: Path) -> None:
     assert deleted > 0
     remaining = repo.list_before("T1", before_seq=None, limit=20, kinds=None)
     assert [event.seq for event in remaining] == [4, 5, 6]
+
+
+def test_metric_read_allows_writes_with_a_consistent_snapshot(tmp_path: Path) -> None:
+    from concurrent.futures import ThreadPoolExecutor
+
+    repo = _repo(tmp_path)
+    for seq in range(1, 41):
+        assert repo.append(_event(event_id=f"e{seq}", seq=seq, payload={"n": seq}))
+    with ThreadPoolExecutor(max_workers=1) as writer, repo.metric_rows("T1") as rows:
+        assert next(rows).payload == {"n": 1}
+        update = _event(event_id="e40", seq=40, payload={"n": -1})
+        assert writer.submit(repo.upsert, update).result(timeout=5)
+        assert [row.payload["n"] for row in rows] == list(range(2, 41))
+    with repo.metric_rows("T1") as rows:
+        assert list(rows)[-1].payload == {"n": -1}
+
+
+def test_metric_read_respects_enclosing_transaction_and_closes_early(tmp_path: Path) -> None:
+    db = SqlitePool(tmp_path / "with space #1.db")
+    try:
+        run_migrations(db)
+        _seed_threads(db, "T1")
+        repo = TrajectoryEventRepo(db)
+        for seq in range(1, 21):
+            assert repo.append(_event(event_id=f"e{seq}", seq=seq, payload={"n": seq}))
+        with db.transaction() as conn:
+            conn.execute("UPDATE trajectory_events SET payload_json = '[]' WHERE seq = 1")
+            with repo.metric_rows("T1") as rows:
+                assert next(rows).payload == {}
+        with repo.metric_rows("T1") as rows:
+            assert next(rows).kind == "user"
+        assert repo.delete_for_thread("T1") == 20
+        with db.connect() as conn:
+            assert conn.execute("PRAGMA wal_checkpoint(TRUNCATE)").fetchone()[0] == 0
+    finally:
+        db.close()

@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import asyncio
 
-from fastapi import APIRouter
+from fastapi import APIRouter, Response
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 from octop.infra.organization.dispatch_proposals import DispatchConfirmation, confirm
@@ -14,7 +14,11 @@ from octop.infra.organization.message_links import (
     MessageLinks,
     MessageSourceKind,
 )
-from octop.infra.organization.personal_panel import ContinuePrivateTask, continue_private_task
+from octop.infra.organization.personal_panel import (
+    ContinuePrivateTask,
+    continue_private_task,
+    preview_material,
+)
 from octop.infra.organization.personal_routing import TaskOptions
 from octop.infra.remote_access.adapter import control_errors
 
@@ -81,6 +85,22 @@ async def confirm_chat_proposal(
         return await confirm(MessageLinks(runs), user.id, body)
 
 
+@router.get(
+    "/chat-coordination/{task_id}/materials/{index}",
+    summary="Preview a material from this private task",
+)
+async def private_material(
+    task_id: str, index: int, source_id: str, user: Owner, runs: Runs
+) -> Response:
+    with control_errors(private_turn=True):
+        data, mime = await preview_material(MessageLinks(runs), user.id, source_id, task_id, index)
+    return Response(
+        content=data,
+        media_type=mime,
+        headers={"Cache-Control": "private, no-store", "X-Content-Type-Options": "nosniff"},
+    )
+
+
 @router.post(
     "/chat-coordination/continue",
     summary="Continue the current private assignment with its original expert",
@@ -89,7 +109,7 @@ async def confirm_chat_proposal(
 async def continue_chat_assignment(
     body: ContinuePrivateTask, user: Owner, runs: Runs
 ) -> LinkedTaskMessage:
-    with control_errors():
+    with control_errors(private_turn=True):
         return await continue_private_task(MessageLinks(runs), user.id, body)
 
 

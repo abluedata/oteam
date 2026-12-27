@@ -1,3 +1,4 @@
+import type { ExternalAgentId } from "../externalAgents";
 import { request } from "../../request";
 
 export interface GoalIntent {
@@ -10,13 +11,21 @@ export interface GoalIntent {
   decision: string;
   independent_review: boolean;
   allow_delegate: boolean;
+  project_runner?: ExternalAgentId;
   independent_inputs: boolean;
   action_budget: number;
   source_ids: string[];
   source_permissions?: Record<string, "read" | "write">;
 }
 
+export interface TaskChatSource {
+  source_id: string;
+  agent_id: string;
+  source_message_id?: string;
+}
+
 export interface NewGoal {
+  chat_source?: TaskChatSource;
   command_id: string;
   team_id: string | null;
   project_id: string;
@@ -53,7 +62,7 @@ export interface ControlledGoal {
     agents: string[];
     nodes: GoalNode[];
     visibility: GoalIntent["visibility"];
-    strategy: "single" | "explicit" | "partition";
+    strategy: "single" | "explicit" | "partition" | "sequential";
   };
 }
 

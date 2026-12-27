@@ -80,7 +80,7 @@ export function XiaoOTaskSpace({
           </button>
           <Bot size={18} />
           <span className={styles.stageBrand}>
-            {t("chat.publishTask.space", "小 O 任务空间")}
+            {t("chat.publishTask.space", "小o 任务空间")}
           </span>
         </div>
         {assistantId && (
@@ -88,7 +88,7 @@ export function XiaoOTaskSpace({
             className={styles.stageBtn}
             to={`/chat/${encodeURIComponent(assistantId)}`}
           >
-            {t("chat.publishTask.goToAssistant", "去小 O 派活")}
+            {t("chat.publishTask.goToAssistant", "去小o 派活")}
           </Link>
         )}
       </header>
@@ -119,7 +119,7 @@ export function XiaoOTaskSpace({
           <Alert
             type="error"
             showIcon
-            message={t("chat.publishTask.spaceError", "暂时无法读取小 O 任务")}
+            message={t("chat.publishTask.spaceError", "暂时无法读取小o 任务")}
             action={
               <Button onClick={refresh}>
                 {t("chat.publishTask.refresh", "刷新状态")}

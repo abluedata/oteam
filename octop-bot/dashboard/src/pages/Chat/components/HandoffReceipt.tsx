@@ -1,6 +1,7 @@
 import { useContext, type ReactNode } from "react";
 import { ArrowRight } from "lucide-react";
 import { useTranslation } from "react-i18next";
+import { taskParticipants } from "../utils/miraTaskHelpers";
 import { HandoffReceipts } from "./HandoffSelection";
 import {
   describePersonalStep,
@@ -27,13 +28,30 @@ export function HandoffReceipt({
       {request}
     </div>
   );
-  if (task.status === "completed")
+  if (task.status === "completed") {
+    const participants = taskParticipants(task).map((p) => p.name);
+    const authors = participants.length
+      ? participants
+      : task.selected_experts ?? [];
+    const number = receipts.roundNumbers?.get(task.group_id) ?? 1;
+    const credit = [
+      authors.join(" · ") || t("handoffPane.contributor", "执行专家"),
+      t("handoffPane.roundNumber", {
+        count: number,
+        defaultValue: `第 ${number} 轮`,
+      }),
+      authors.length > 1
+        ? t("handoffPane.synthesized", "小o汇总")
+        : t("handoffPane.delivered", "小o转交"),
+    ].join(" · ");
     return (
       <>
+        <div className={styles.credit}>{credit}</div>
         {quote}
         {children}
       </>
     );
+  }
 
   const steps = task.execution_steps ?? [];
   const failures = steps.filter((step) => step.status === "failed");

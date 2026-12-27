@@ -397,3 +397,34 @@ def test_purge_stale_logs_still_removes_legacy_names(tmp_path: Path):
     assert not old.exists()
     assert not old_gz.exists()
     assert new.exists()
+
+
+@pytest.mark.asyncio
+async def test_repeated_server_start_stop_does_not_accumulate_log_handlers(tmp_path: Path):
+    target_names = ("", "uvicorn", "uvicorn.access", "uvicorn.error")
+
+    def count_rotating_handlers() -> int:
+        return sum(
+            isinstance(h, SizeTimedRotatingFileHandler)
+            for name in target_names
+            for h in logging.getLogger(name).handlers
+        )
+
+    baseline = count_rotating_handlers()
+    for idx in range(5):
+        srv = OctopServer(home=tmp_path / f"home-{idx}" / ".octop")
+        await srv.start()
+        assert count_rotating_handlers() == baseline + 4
+        await srv.stop()
+        assert count_rotating_handlers() == baseline
+
+    shared_home = tmp_path / "shared-home" / ".octop"
+    first = OctopServer(home=shared_home)
+    second = OctopServer(home=shared_home)
+    await first.start()
+    second._setup_logging()
+    assert count_rotating_handlers() == baseline + 4
+    await first.stop()
+    assert count_rotating_handlers() == baseline + 4
+    await second.stop()
+    assert count_rotating_handlers() == baseline

@@ -7,7 +7,7 @@ import re
 import sqlite3
 import threading
 from collections.abc import Iterator, Mapping, Sequence
-from contextlib import contextmanager, suppress
+from contextlib import closing, contextmanager, suppress
 from pathlib import Path
 from typing import Any, Protocol, runtime_checkable
 
@@ -33,7 +33,7 @@ class DatabasePool(Protocol):
 
 
 class SqlitePool:
-    """Single shared SQLite connection guarded by an RLock."""
+    """One locked shared connection and on-demand WAL readers for streaming queries."""
 
     dialect: str = "sqlite"
 
@@ -58,6 +58,7 @@ class SqlitePool:
         if os.name == "nt":
             conn.execute("PRAGMA synchronous = NORMAL")
         self._conn: sqlite3.Connection | None = conn
+        self._idle_reader: sqlite3.Connection | None = None
         self._lock = threading.RLock()
         if first_create and os.name == "posix":
             os.chmod(self.path, 0o600)
@@ -72,6 +73,46 @@ class SqlitePool:
     def connect(self) -> Iterator[sqlite3.Connection]:
         with self._lock:
             yield self._live_connection()
+
+    @contextmanager
+    def read_stream(self, sql: str, params: Sequence[object]) -> Iterator[sqlite3.Cursor]:
+        """Stream a SELECT on a WAL snapshot without holding the writer lock."""
+        with self._lock:
+            shared = self._live_connection()
+            reader = self._idle_reader
+            new_reader = reader is None
+            if reader is None or shared.in_transaction:
+                filename = shared.execute("PRAGMA database_list").fetchone()[2]
+                if shared.in_transaction or not filename:
+                    # Nested reads must see uncommitted changes. In-memory DBs
+                    # cannot be reopened by name.
+                    with closing(shared.execute(sql, params)) as cursor:
+                        yield cursor
+                    return
+                reader = sqlite3.connect(
+                    Path(filename).as_uri() + "?mode=ro",
+                    uri=True,
+                    timeout=SQLITE_BUSY_TIMEOUT_MS / 1000,
+                    check_same_thread=False,
+                    isolation_level=None,
+                )
+                reader.row_factory = sqlite3.Row
+            self._idle_reader = None
+        try:
+            if new_reader:
+                # A sequential scan gets little reuse from a large page cache.
+                # The negative value is a per-reader target in KiB.
+                reader.execute("PRAGMA cache_size = -256")
+            with closing(reader.execute(sql, params)) as cursor:
+                yield cursor
+        finally:
+            # Close the cursor before taking the lock to release the WAL
+            # snapshot even if close() is waiting for a checkpoint.
+            with self._lock:
+                if self._conn is not None and self._idle_reader is None:
+                    self._idle_reader = reader
+                else:
+                    reader.close()
 
     @contextmanager
     def transaction(self) -> Iterator[sqlite3.Connection]:
@@ -98,6 +139,9 @@ class SqlitePool:
         with self._lock:
             conn = self._conn
             self._conn = None
+            if self._idle_reader is not None:
+                self._idle_reader.close()
+                self._idle_reader = None
             if conn is not None:
                 if not conn.in_transaction:
                     with suppress(sqlite3.Error):

@@ -6,14 +6,46 @@ import json
 import time
 from typing import Any, Literal, cast
 
+from octop.infra.bot_groups.ai_team_domain.review_contract import CodeReview
 from octop.infra.db.pool import DatabasePool
 from octop.infra.run_control import ControlError, Pending, Principal, RunControl, Snapshot
 
-from .adaptive import resolve_nodes
+from .adaptive import passed_project_review, resolve_nodes
 from .execution import digest, draft, finished
 from .goals import Goal
 from .policy import RULE_NODE, resource_refs, rules_for
 from .routing import Node
+
+
+def business_decision(goal: Goal, snap: Snapshot) -> str:
+    """A rejected proposal is replaced by the new brief, never re-approved verbatim."""
+    rejected_version = max(
+        (
+            r.requirements_version
+            for r in snap.rejections
+            if r.kind == "decision" and r.node_id != RULE_NODE
+        ),
+        default=0,
+    )
+    terms = [] if rejected_version else [goal.plan.intent.decision]
+    terms.extend(
+        a.text.strip()
+        for a in snap.appends
+        if rejected_version < a.requirements_version <= snap.requirements_version
+    )
+    if not terms:
+        raise ControlError("stale")
+    return "\n\n".join(terms)
+
+
+def delivery_review(goal: Goal, snap: Snapshot) -> CodeReview | None:
+    if not goal.plan.intent.independent_review:
+        return None
+    key = finished(snap).get("review")
+    text = next(
+        (m.text for m in snap.messages if m.message_id == key and m.speaker_id == "ai-checker"), ""
+    )
+    return passed_project_review(text)
 
 
 def validate_decision(conn: Any, goal: Goal, before: Snapshot, item: Pending) -> None:
@@ -25,6 +57,10 @@ def validate_decision(conn: Any, goal: Goal, before: Snapshot, item: Pending) ->
             raise ControlError("stale")
     else:
         rules.ensure_current()
+        if item.kind == "decision" and item.summary != business_decision(goal, before):
+            raise ControlError("stale")
+        if item.kind == "delivery" and item.confirmed_at:
+            delivery_review(goal, before)
 
 
 def record(conn: Any, goal: Goal, snapshot: Snapshot) -> None:
@@ -105,7 +141,12 @@ def publish(conn: Any, goal: Goal, snapshot: Snapshot) -> None:
             raise ControlError("stale")
         return
     ticket = next((x for x in snapshot.confirmations if x.kind == "delivery"), None)
-    if not ticket or digest(body) not in ticket.summary:
+    review = delivery_review(goal, snapshot)
+    if (
+        not ticket
+        or ticket.requirements_version != snapshot.requirements_version
+        or digest(body) not in ticket.summary
+    ):
         raise ControlError("stale")
     drafts = {step for key, step in finished(snapshot).items() if key != "review"}
     author = next(
@@ -115,9 +156,10 @@ def publish(conn: Any, goal: Goal, snapshot: Snapshot) -> None:
     )
     conn.execute(
         """INSERT INTO deliverable_versions(group_id,version,title,content_md,content_hash,
-               page_summary,input_doc_name,author_agent_id,checker_verdict,human_status,
-               human_reviewer_id,created_at,reviewed_at,citations_json)
-               VALUES(?,1,?,?,?,?,'',?,'pending','approved',?,?,?,?)""",
+               page_summary,input_doc_name,author_agent_id,checker_verdict,checker_agent_id,
+               checker_summary,check_attention,human_status,human_reviewer_id,created_at,
+               reviewed_at,citations_json)
+               VALUES(?,1,?,?,?,?,'',?,?,?,?,?,'approved',?,?,?,?)""",
         (
             goal.group_id,
             goal.name,
@@ -125,6 +167,10 @@ def publish(conn: Any, goal: Goal, snapshot: Snapshot) -> None:
             digest(body),
             body[:120],
             author,
+            "passed" if review else "pending",
+            "ai-checker" if review else None,
+            review.summary if review else "",
+            review.attention if review else "",
             ticket.assignee_id,
             int(time.time()),
             ticket.confirmed_at,
@@ -158,10 +204,12 @@ def ask_for_decision(
     kind = cast(Literal["prototype", "delivery", "decision", "execution"], node.action)
     text = draft(snap)
     summary = (
-        goal.plan.intent.decision
+        business_decision(goal, snap)
         if kind == "decision"
         else (f"{kind} · v{snap.requirements_version} · SHA256 {digest(text)}\n{text[:280]}")
     )
+    if kind == "delivery":
+        delivery_review(goal, snap)
     if kind != "decision" and not text:
         raise ControlError("blocked")
     with control.pool.transaction() as conn:

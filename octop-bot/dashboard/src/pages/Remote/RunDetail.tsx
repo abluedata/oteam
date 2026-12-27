@@ -13,6 +13,7 @@ import { explainPersonalStepError } from "../Chat/components/personalStepHelpers
 import { StepName } from "./TicketSummary";
 import { ConfirmButton, DecisionCards } from "./DecisionCards";
 import { needsRevision, canRepeat, expired } from "./decisionAccess";
+import { ReviewResult } from "./ReviewResult";
 import { PrototypePreview } from "./PrototypePreview";
 import { useRemoteRun } from "./useRemoteRun";
 import styles from "./Remote.module.less";
@@ -269,22 +270,30 @@ export function RunDetail({
           {isStart && (
             <div className={styles.empty}>{t("remote.startHint")}</div>
           )}
-          {snapshot?.messages.map((m) => (
-            <article key={JSON.stringify([m.message_id, m.speaker_id])}>
-              <h3>{formatRemoteSpeaker(m.speaker_id, speakerNames, t)}</h3>
-              {snapshot.steps.some(
-                (step) =>
-                  step.node_id === "prototype-draft" &&
-                  step.step_id === m.message_id &&
-                  step.status === "completed" &&
-                  step.requirements_version === snapshot.requirements_version,
-              ) ? (
-                <PrototypePreview text={m.text} />
-              ) : (
-                <p>{m.text}</p>
-              )}
-            </article>
-          ))}
+          {snapshot?.messages.map((m) => {
+            const review = snapshot.steps.find(
+              (step) =>
+                step.node_id === "review" && step.step_id === m.message_id,
+            );
+            return (
+              <article key={JSON.stringify([m.message_id, m.speaker_id])}>
+                <h3>{formatRemoteSpeaker(m.speaker_id, speakerNames, t)}</h3>
+                {snapshot.steps.some(
+                  (step) =>
+                    step.node_id === "prototype-draft" &&
+                    step.step_id === m.message_id &&
+                    step.status === "completed" &&
+                    step.requirements_version === snapshot.requirements_version,
+                ) ? (
+                  <PrototypePreview text={m.text} />
+                ) : review ? (
+                  <ReviewResult text={m.text} status={review.status} />
+                ) : (
+                  <p>{m.text}</p>
+                )}
+              </article>
+            );
+          })}
           {snapshot?.steps.map((step) => (
             <div key={step.step_id} className={styles.step}>
               <div>

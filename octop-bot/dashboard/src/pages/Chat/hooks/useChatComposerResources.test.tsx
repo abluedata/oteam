@@ -7,6 +7,7 @@
  * Selection is now persisted per expert (chatStorage) and restored on switch.
  */
 
+import { EXECUTION_ENGINE_CHANGED_EVENT } from "../utils/executionEngineEvents";
 import { renderHook, waitFor, act } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -37,6 +38,9 @@ vi.mock("../../../api/modules/provider", () => ({
     listResolvedModels: vi.fn().mockResolvedValue([]),
     getActiveModel: vi.fn().mockResolvedValue(null),
   },
+}));
+vi.mock("../../../api/modules/executionEngine", () => ({
+  executionEngineApi: { get: vi.fn().mockResolvedValue(null) },
 }));
 vi.mock("../../../api/modules/preferences", () => ({
   preferencesApi: {
@@ -85,6 +89,10 @@ import { connectorsApi } from "../../../api/modules/connectors";
 import { knowledgeBasesApi } from "../../../api/modules/knowledgeBases";
 import { preferencesApi } from "../../../api/modules/preferences";
 import { providerApi } from "../../../api/modules/provider";
+import {
+  executionEngineApi,
+  type ExecutionEnginePayload,
+} from "../../../api/modules/executionEngine";
 import { octopThreadsApi } from "../../../api/modules/octopThreads";
 import type { ResolvedModel } from "../../../api/types";
 import { useChatComposerResources } from "./useChatComposerResources";
@@ -704,5 +712,167 @@ describe("useChatComposerResources — disabled model recovery (#2316)", () => {
     await waitFor(() => expect(result.current.modelsReady).toBe(true));
     expect(result.current.selectedModel).toBe("prov/other");
     expect(octopThreadsApi.patch).not.toHaveBeenCalled();
+  });
+});
+
+describe("useChatComposerResources — returning from model settings", () => {
+  function engine(external: boolean): ExecutionEnginePayload {
+    return {
+      engine: {
+        kind: external ? "external_agent" : "model",
+        runner: external ? "codex" : "",
+        provider_name: external ? "" : "prov",
+        model: external ? "cli" : "local",
+        activated_at: 1,
+        activated_by: 7,
+      },
+      label: external ? "Codex" : "Local",
+      ready: true,
+      regular_model_available: !external,
+      background_assist_mode: external ? "degraded" : "regular_model",
+      multi_user_server: false,
+      multi_user_allowed: false,
+      policy_allowed: true,
+      can_manage: true,
+      is_admin: true,
+      external_agents: [],
+    };
+  }
+
+  function useKeptChat({ visible }: { visible: boolean }) {
+    return useChatComposerResources(
+      "expertA",
+      "same-thread",
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      true,
+      true,
+      visible,
+    );
+  }
+
+  const globalEngine = vi.mocked(executionEngineApi.get);
+  const activeModel = vi.mocked(providerApi.getActiveModel);
+  const catalog = vi.mocked(providerApi.listResolvedModels);
+
+  beforeEach(() => {
+    globalEngine.mockResolvedValue(engine(false));
+    activeModel.mockResolvedValue({ provider_name: "", model: "" });
+    catalog.mockResolvedValue([]);
+  });
+
+  it("updates the engine and model list both ways without a window focus or expert change", async () => {
+    const { result, rerender } = renderHook(useKeptChat, {
+      initialProps: { visible: true },
+    });
+    await waitFor(() => expect(result.current.modelsReady).toBe(true));
+    expect(result.current.activeExternalEngine).toBeNull();
+    expect(result.current.availableModels).toEqual([]);
+    rerender({ visible: false });
+    globalEngine.mockResolvedValue(engine(true));
+    rerender({ visible: true });
+    await waitFor(() =>
+      expect(result.current.activeExternalEngine?.label).toBe("Codex"),
+    );
+
+    rerender({ visible: false });
+    globalEngine.mockResolvedValue(engine(false));
+    activeModel.mockResolvedValue({ provider_name: "prov", model: "local" });
+    catalog.mockResolvedValue([model("local")]);
+    rerender({ visible: true });
+    await waitFor(() => expect(result.current.activeExternalEngine).toBeNull());
+    expect(result.current.availableModels).toEqual([model("local")]);
+    expect(result.current.activeModelRef).toBe("prov/local");
+    expect(octopThreadsApi.patch).not.toHaveBeenCalled();
+  });
+
+  it("refreshes once on a chat engine switch and stops listening while hidden", async () => {
+    const { result, rerender } = renderHook(useKeptChat, {
+      initialProps: { visible: true },
+    });
+    await waitFor(() => expect(result.current.modelsReady).toBe(true));
+    globalEngine.mockResolvedValue(engine(true));
+    act(() => window.dispatchEvent(new Event(EXECUTION_ENGINE_CHANGED_EVENT)));
+    await waitFor(() =>
+      expect(result.current.activeExternalEngine?.label).toBe("Codex"),
+    );
+
+    rerender({ visible: false });
+    act(() => window.dispatchEvent(new Event(EXECUTION_ENGINE_CHANGED_EVENT)));
+    for (const method of [globalEngine, activeModel, catalog]) {
+      expect(method).toHaveBeenCalledTimes(2);
+    }
+  });
+
+  it("does not issue hidden focus requests and does not clear a choice on a failed refresh", async () => {
+    catalog.mockResolvedValue([model("sticky")]);
+    const { result, rerender } = renderHook(useKeptChat, {
+      initialProps: { visible: true },
+    });
+    await waitFor(() => expect(result.current.modelsReady).toBe(true));
+    act(() => result.current.setSelectedModel("prov/sticky"));
+    vi.mocked(octopThreadsApi.patch).mockClear();
+    rerender({ visible: false });
+    await act(async () => window.dispatchEvent(new Event("focus")));
+    for (const method of [globalEngine, activeModel, catalog]) {
+      expect(method).toHaveBeenCalledTimes(1);
+    }
+    catalog.mockRejectedValueOnce(new Error("offline"));
+    rerender({ visible: true });
+    await waitFor(() => expect(catalog).toHaveBeenCalledTimes(2));
+    expect(result.current.selectedModel).toBe("prov/sticky");
+    expect(octopThreadsApi.patch).not.toHaveBeenCalled();
+  });
+
+  it("ignores stale engine and active-model replies after a more recent refresh", async () => {
+    let resolveEngine!: (v: ExecutionEnginePayload) => void;
+    let resolveModel!: (v: { provider_name: string; model: string }) => void;
+    globalEngine.mockReturnValueOnce(
+      new Promise((done) => {
+        resolveEngine = done;
+      }),
+    );
+    activeModel.mockReturnValueOnce(
+      new Promise((done) => {
+        resolveModel = done;
+      }),
+    );
+    const { result } = renderHook(useKeptChat, {
+      initialProps: { visible: true },
+    });
+    activeModel.mockResolvedValue({ provider_name: "prov", model: "local" });
+    catalog.mockResolvedValue([model("local")]);
+    act(() => window.dispatchEvent(new Event("focus")));
+    await waitFor(() =>
+      expect(result.current.activeModelRef).toBe("prov/local"),
+    );
+    await act(async () => {
+      resolveEngine(engine(true));
+      resolveModel({ provider_name: "prov", model: "stale" });
+    });
+    expect(result.current.activeExternalEngine).toBeNull();
+    expect(result.current.activeModelRef).toBe("prov/local");
+    expect(result.current.availableModels).toEqual([model("local")]);
+  });
+
+  it("does not announce an empty catalog while the external engine is still loading", async () => {
+    let resolve!: (v: ExecutionEnginePayload) => void;
+    globalEngine.mockReturnValueOnce(
+      new Promise((done) => {
+        resolve = done;
+      }),
+    );
+    const { result } = renderHook(useKeptChat, {
+      initialProps: { visible: true },
+    });
+    await act(async () => {});
+    expect(result.current.modelsReady).toBe(false);
+    await act(async () => resolve(engine(true)));
+    expect(result.current.activeExternalEngine?.runner).toBe("codex");
+    expect(result.current.modelsReady).toBe(true);
   });
 });

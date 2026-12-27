@@ -6,6 +6,8 @@ from typing import Literal
 
 from pydantic import BaseModel, Field
 
+from octop.infra.bot_groups.task_origin import TaskOrigin
+
 
 class ThreadVisibilityPatch(BaseModel):
     visibility: Literal["private", "public"]
@@ -25,6 +27,7 @@ class AiTeamRoleEngineUpdateInput(AiTeamRoleEngineSpecInput):
 
 
 class CreateTaskInput(BaseModel):
+    chat_source: TaskOrigin | None = None
     name: str = Field(default="", max_length=200)
     project_id: str = Field(default="default", min_length=1, max_length=120)
     goal: str = Field(default="", max_length=4000)

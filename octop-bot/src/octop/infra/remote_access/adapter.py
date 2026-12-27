@@ -31,13 +31,31 @@ from .views import visible_rules
 
 
 @contextmanager
-def control_errors() -> Iterator[None]:
+def control_errors(*, private_turn: bool = False) -> Iterator[None]:
     try:
         yield
     except ControlError as exc:
         if exc.code in {"forbidden", "not_found"}:
             raise denied() from exc
+        engine_error = {
+            "model_unavailable": ErrorCode.TASK_MODEL_UNAVAILABLE,
+            "external_auth_required": ErrorCode.EXTERNAL_AGENT_AUTH_REQUIRED,
+            "external_forbidden": ErrorCode.EXTERNAL_AGENT_POLICY_BLOCKED,
+            "uncontrolled_engine": ErrorCode.EXTERNAL_AGENT_UNAVAILABLE,
+            "workspace_engine_changed": ErrorCode.EXTERNAL_AGENT_UNAVAILABLE,
+        }.get(exc.code)
+        if not private_turn and (engine_error or exc.code.startswith("external_")):
+            raise OctopError.localized(
+                engine_error or ErrorCode.EXTERNAL_AGENT_UNAVAILABLE,
+                status=409,
+                details={"reason": exc.code},
+            ) from exc
         error = ErrorCode.SLASH_BAD_ARGS if exc.code == "invalid" else ErrorCode.THREAD_TURN_ACTIVE
+        if private_turn and exc.code != "invalid":
+            error = {
+                "confirmation_required": ErrorCode.PRIVATE_TASK_CONFIRMATION_REQUIRED,
+                "model_unavailable": ErrorCode.PRIVATE_TASK_MODEL_UNAVAILABLE,
+            }.get(exc.code, ErrorCode.PRIVATE_TASK_CHANGED)
         raise OctopError(
             error,
             exc.code,
@@ -183,15 +201,38 @@ class ControlAdapter:
                 "appends": {"__all__": {"materials", "question", "interrupt_targets"}},
             }
         )
-        if not goal.revoked and goal.plan.personal_chat:
-            for step in data["steps"]:
-                if step["status"] == "failed" and step["evidence"] in {
+        if not goal.revoked:
+            # Never expose arbitrary evidence or provider diagnostics to remote clients.
+            visible = (
+                {
                     "expert_not_running",
                     "expert_unavailable",
                     "external_region_unsupported",
                     "image_unavailable",
                     "image_not_supported",
-                }:
+                }
+                if goal.plan.personal_chat
+                else {
+                    "review_unresolved",
+                    "invalid_review",
+                    "model_unavailable",
+                    "model_failed",
+                    "external_region_unsupported",
+                    "external_unavailable",
+                    "external_forbidden",
+                    "external_auth_required",
+                    "external_timeout",
+                    "external_quota_limited",
+                    "external_network_error",
+                    "external_protocol_error",
+                    "external_tool_blocked",
+                    "external_approval_unverified",
+                    "workspace_engine_changed",
+                    "incomplete_output",
+                }
+            )
+            for step in data["steps"]:
+                if step["status"] == "failed" and step["evidence"] in visible:
                     step["error"] = step["evidence"]
         actions = _capabilities(goal, uid, snap)
         for item in data["rejections"]:

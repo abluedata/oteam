@@ -1,0 +1,38 @@
+.materials {
+  margin: 2px 0 8px;
+  button {
+    display: inline-flex;
+    max-width: calc(100% - 4px);
+    white-space: normal;
+    align-items: center;
+    gap: 4px;
+    border: 1px solid var(--fn-border-primary);
+    background: var(--fn-bg-elevated);
+    border-radius: 7px;
+    margin-right: 4px;
+    padding: 4px 7px;
+    cursor: pointer;
+    font-size: 12px;
+    color: var(--fn-text-primary);
+    overflow-wrap: anywhere;
+  }
+  pre {
+    max-height: 220px;
+    overflow: auto;
+    white-space: pre-wrap;
+    word-break: break-word;
+    font: inherit;
+  }
+  img {
+    max-height: 220px;
+    object-fit: contain;
+  }
+}
+.transferHint {
+  margin: 0 8px 5px;
+  color: var(--fn-text-secondary);
+  font-size: 12px;
+  &[data-warning] {
+    color: var(--fn-color-warning, #a15c05);
+  }
+}

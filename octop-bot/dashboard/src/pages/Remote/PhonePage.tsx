@@ -1,6 +1,7 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { MonitorSmartphone, ShieldCheck } from "lucide-react";
 import { useTranslation } from "react-i18next";
+import { canResumePhone, parsePhoneLink } from "../../api/modules/remote/cloud";
 import { connectPhone } from "../../api/modules/remote/phone";
 import {
   createKeys,
@@ -28,6 +29,12 @@ type Session = {
 export default function PhonePage() {
   const { t } = useTranslation();
   const [name, setName] = useState("");
+  const cloud = Boolean(import.meta.env.OTEAM_CLOUD_ONLY);
+  const [invitation, setInvitation] = useState(() =>
+    window.location.hash.slice(1),
+  );
+  const initialLink = useRef(invitation);
+  const link = parsePhoneLink(invitation);
   const [code, setCode] = useState(() =>
     window.location.hash
       .slice(1)
@@ -39,6 +46,7 @@ export default function PhonePage() {
   const [credentials, setCredentials] = useState<Claim | Identity>();
   const [session, setSession] = useState<Session>();
   const [retry, setRetry] = useState(0);
+  const backoff = useRef(2000);
   const [paused, setPaused] = useState(false);
 
   useEffect(() => {
@@ -65,7 +73,8 @@ export default function PhonePage() {
         .read()
         .then((device) => {
           if (!current) return;
-          if (device) setCredentials(device);
+          if (device && canResumePhone(device.route, initialLink.current))
+            setCredentials(device);
           else setStatus("pair");
         })
         .catch(() => setStatus("storage"));
@@ -101,8 +110,13 @@ export default function PhonePage() {
       setSession((value) => (value ? { ...value, api: undefined } : undefined));
       setRetry((r) => r + 1);
     };
-    const later = () => {
-      timer = window.setTimeout(reconnect, 2000);
+    const later = (offline = false) => {
+      const delay = offline ? backoff.current : 2000;
+      if (offline) backoff.current = Math.min(60000, delay * 2);
+      timer = window.setTimeout(
+        reconnect,
+        delay + (offline ? Math.random() * 600 : 0),
+      );
     };
     if (device) {
       window.addEventListener("online", reconnect);
@@ -113,6 +127,7 @@ export default function PhonePage() {
       setStatus(state.type);
       if (state.type === "claimed") {
         setCode("");
+        setInvitation("");
         void identityStore
           .save(state.identity)
           .then(() => {
@@ -122,6 +137,7 @@ export default function PhonePage() {
             if (active) setStatus("storage");
           });
       } else if (state.type === "ready" && device) {
+        backoff.current = 2000;
         setSession({
           identity: device,
           targets: state.targets,
@@ -145,7 +161,7 @@ export default function PhonePage() {
         setSession((value) =>
           value ? { ...value, api: undefined } : undefined,
         );
-        later();
+        later(true);
       } else {
         setCredentials(undefined);
       }
@@ -163,7 +179,7 @@ export default function PhonePage() {
     setStatus("connecting");
     try {
       const keys = await createKeys();
-      setCredentials({ name: name.trim(), code, keys });
+      setCredentials({ name: name.trim(), code, keys, ...(link || {}) });
     } catch {
       setStatus("storage");
     }
@@ -203,7 +219,13 @@ export default function PhonePage() {
           <MonitorSmartphone size={25} /> Oteam
         </div>
         <h1>{t("remote.connectPhone")}</h1>
-        <p role="status">{t("remote." + status)}</p>
+        <p role="status">
+          {t(
+            cloud && status === "pair"
+              ? "remote.cloudPair"
+              : "remote." + status,
+          )}
+        </p>
         {existing && credentials.verification_code && (
           <strong className={styles.code}>
             {credentials.verification_code}
@@ -217,20 +239,22 @@ export default function PhonePage() {
             }}
           >
             <label>
-              {t("remote.invitation")}
+              {t(cloud ? "remote.cloudLink" : "remote.invitation")}
               <input
                 required
-                maxLength={12}
+                maxLength={cloud ? 512 : 12}
                 type="text"
                 autoComplete="one-time-code"
                 autoCapitalize="characters"
                 spellCheck={false}
-                value={code}
-                placeholder="ABCD2345EFGH"
+                value={cloud ? invitation : code}
+                placeholder={cloud ? t("remote.cloudPaste") : "ABCD2345EFGH"}
                 onChange={(e) =>
-                  setCode(
-                    e.target.value.toUpperCase().replace(/[^A-Z2-9]/g, ""),
-                  )
+                  cloud
+                    ? setInvitation(e.target.value)
+                    : setCode(
+                        e.target.value.toUpperCase().replace(/[^A-Z2-9]/g, ""),
+                      )
                 }
               />
             </label>
@@ -246,7 +270,7 @@ export default function PhonePage() {
             </label>
             <button
               className={styles.primary}
-              disabled={code.length !== 12 || !name.trim()}
+              disabled={(cloud ? !link : code.length !== 12) || !name.trim()}
             >
               <ShieldCheck size={18} />
               {t("remote.request")}

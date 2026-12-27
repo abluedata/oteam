@@ -92,3 +92,26 @@ def test_aggregate_metrics_counts_user_turns() -> None:
     assert metrics.input_tokens is None
     assert metrics.output_tokens is None
     assert metrics.cache_read_tokens is None
+
+
+def test_metrics_stream_once_and_keep_numeric_semantics() -> None:
+    events = [
+        _event(seq=1, kind="user", payload={"input_tokens": True, "output_tokens": "5"}),
+        _event(seq=2, kind="turn", payload={"input_tokens": 4.9, "cache_read_tokens": 1}),
+        _event(seq=3, kind="tool", payload={"tool_duration_ms": 0, "ttft_ms": 8}),
+        _event(seq=4, kind="assistant", payload={"ttft_ms": 1e16, "tok_per_s": False}),
+        _event(seq=5, kind="assistant", payload={"ttft_ms": 1, "tok_per_s": 0.0}),
+        _event(seq=6, kind="assistant", payload={"ttft_ms": -1e16, "output_tokens": 0}),
+    ]
+    assert aggregate_metrics(iter(events)) == TrajectoryMetrics(
+        turns=1,
+        steps=5,
+        llm_duration_ms=None,
+        tool_duration_ms=0.0,
+        ttft_avg_ms=sum([1e16, 1.0, -1e16]) / 3,
+        tok_per_s=0.0,
+        cache_hit_ratio=0.2,
+        input_tokens=4,
+        output_tokens=0,
+        cache_read_tokens=1,
+    )

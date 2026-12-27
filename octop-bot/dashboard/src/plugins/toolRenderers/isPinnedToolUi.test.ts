@@ -1,6 +1,7 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { parseOctopToolOutput } from "./parseToolOutput";
 import { isPinnedToolUiMessage, partitionPinnedTools } from "./isPinnedToolUi";
+import { registerToolRenderer, unregisterPluginRenderers } from "./registry";
 import type { ChatMessage } from "../../pages/Chat/hooks/useChat";
 import {
   countProcessStats,
@@ -20,6 +21,70 @@ describe("parseOctopToolOutput object input", () => {
 });
 
 describe("isPinnedToolUiMessage", () => {
+  it("does not parse ordinary text or arrays when looking for an object envelope", () => {
+    const parse = vi.spyOn(JSON, "parse");
+    try {
+      for (const output of [
+        "file content",
+        ' [ {"octop_ui": {}} ]',
+        '"text"',
+        "42",
+      ]) {
+        const msg = { toolData: { name: "plain", output } } as ChatMessage;
+        expect(isPinnedToolUiMessage(msg)).toBe(false);
+        expect(parse).not.toHaveBeenCalledWith(output);
+      }
+    } finally {
+      parse.mockRestore();
+    }
+  });
+
+  it("parses an unchanged output once and respects changes to the same tool", () => {
+    const output =
+      ' \n\t{"octop_ui":{"renderer":"chart"},"data":{"items":[1]}}';
+    const toolData = { name: "statistics", output };
+    const msg = { toolData } as ChatMessage;
+    const parse = vi.spyOn(JSON, "parse");
+    try {
+      expect(isPinnedToolUiMessage(msg)).toBe(true);
+      expect(isPinnedToolUiMessage({ ...msg })).toBe(true);
+      expect(parse.mock.calls.filter(([text]) => text === output)).toHaveLength(
+        1,
+      );
+      toolData.output = output.replace("[1]", "[]");
+      expect(isPinnedToolUiMessage(msg)).toBe(false);
+      toolData.output = "{incomplete";
+      expect(isPinnedToolUiMessage(msg)).toBe(false);
+      toolData.output = output;
+      expect(isPinnedToolUiMessage(msg)).toBe(true);
+    } finally {
+      parse.mockRestore();
+    }
+  });
+
+  it("consults the live registry when cached JSON has no renderer hint", () => {
+    const name = "test_dynamic_panel";
+    const toolData = { name, output: '{"data":{"count":1}}' };
+    const msg = { toolData } as ChatMessage;
+    expect(isPinnedToolUiMessage(msg)).toBe(false);
+    try {
+      registerToolRenderer({
+        pluginId: name,
+        id: "dynamic_panel",
+        tools: [name],
+        component: () => null,
+      });
+      expect(isPinnedToolUiMessage(msg)).toBe(true);
+      toolData.name = "other";
+      expect(isPinnedToolUiMessage(msg)).toBe(false);
+      toolData.name = name;
+      expect(isPinnedToolUiMessage(msg)).toBe(true);
+    } finally {
+      unregisterPluginRenderers(name);
+    }
+    expect(isPinnedToolUiMessage(msg)).toBe(false);
+  });
+
   it("pins messages whose output has octop_ui", () => {
     const msg = {
       id: "1",

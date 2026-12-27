@@ -2,7 +2,7 @@ import { readFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 
 import { macPrivacyExtendInfo, writeMacPrivacyLocalizations } from "./mac-privacy-plist";
-import { APP_ID, DESKTOP_ARTIFACT_PREFIX, PRODUCT_NAME } from "./shared/product";
+import { APP_ID, DESKTOP_ARTIFACT_PREFIX, PHONE_PREVIEW_NAME, PRODUCT_NAME } from "./shared/product";
 
 // The Python release version is authoritative. electron-builder needs SemVer in
 // package metadata, while bundled runtime names keep the original PEP 440 value
@@ -22,12 +22,16 @@ if (!/^\d+\.\d+\.\d+(?:-(?:alpha|beta|rc)\.\d+)?$/.test(electronVersion)) {
 const artifactName = process.env.OCTOP_PLATFORM
   ? `${DESKTOP_ARTIFACT_PREFIX}-${process.env.OCTOP_PLATFORM}-${productVersion}.\${ext}`
   : `${DESKTOP_ARTIFACT_PREFIX}-\${os}-\${arch}-\${version}.\${ext}`;
-const productName = PRODUCT_NAME;
+const preview = process.platform === "darwin" && process.env.OTEAM_PHONE_PREVIEW === "1";
+const productName = preview ? PHONE_PREVIEW_NAME : PRODUCT_NAME;
 
 export default {
-  extraMetadata: { version: electronVersion },
+  extraMetadata: {
+    version: electronVersion,
+    ...(preview ? { name: "oteam-phone-preview", productName } : {}),
+  },
   artifactName,
-  appId: APP_ID,
+  appId: preview ? APP_ID + ".phone-preview" : APP_ID,
   productName,
   // extraResources places the portable tree outside asar. The shell reads
   // Dashboard from portable/packages/octop/dashboard, so it is not copied again.

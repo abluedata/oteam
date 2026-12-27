@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import { providerApi } from "../api/modules/provider";
+import { executionEngineApi } from "../api/modules/executionEngine";
 import { request } from "../api/request";
 import { isAgentResolvableStorageKind } from "../pages/Admin/Storage/useStorageBackends";
 import type { ModelPickerOption } from "../utils/modelOptions";
@@ -16,6 +17,9 @@ export interface AgentStorageBackend {
 export interface AgentFormResources {
   models: ModelPickerOption[];
   modelsLoading: boolean;
+  externalDefault: string;
+  modelLookupFailed: boolean;
+  retryModels: () => void;
   backends: AgentStorageBackend[];
   backendsLoading: boolean;
 }
@@ -27,34 +31,60 @@ export interface AgentFormResources {
 export function useAgentFormResources(
   enabled: boolean,
   agentId?: string | null,
+  ordinaryCreate = false,
 ): AgentFormResources {
   const [models, setModels] = useState<ModelPickerOption[]>([]);
-  const [modelsLoading, setModelsLoading] = useState(false);
+  const [modelsLoading, setModelsLoading] = useState(enabled);
+  const [modelLookupFailed, setModelLookupFailed] = useState(false);
+  const [externalDefault, setExternalDefault] = useState("");
+  const [attempt, retry] = useState(0);
   const [backends, setBackends] = useState<AgentStorageBackend[]>([]);
   const [backendsLoading, setBackendsLoading] = useState(false);
 
   useEffect(() => {
+    setModels([]);
+    setModelLookupFailed(false);
+    setExternalDefault("");
+    setModelsLoading(enabled);
+    if (!enabled) return;
+    let cancelled = false;
+    // Only ordinary local experts inherit the host's active runner. Teams and
+    // Bridge agents have their own model-selection rules.
+    const inherit = ordinaryCreate && !agentId;
+    void Promise.allSettled([
+      providerApi.listResolvedModels(agentId),
+      inherit ? executionEngineApi.get() : Promise.resolve(null),
+    ]).then(([providers, engine]) => {
+      if (cancelled) return;
+      if (providers.status === "fulfilled") setModels(providers.value);
+      if (engine.status === "fulfilled") {
+        const info = engine.value;
+        if (
+          info?.policy_allowed &&
+          info.ready &&
+          info.engine.kind === "external_agent" &&
+          info.engine.runner
+        ) {
+          setExternalDefault(info.label || info.engine.runner);
+        }
+      }
+      setModelLookupFailed(
+        providers.status === "rejected" || engine.status === "rejected",
+      );
+      setModelsLoading(false);
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [enabled, agentId, ordinaryCreate, attempt]);
+
+  useEffect(() => {
     if (!enabled) {
-      setModels([]);
       setBackends([]);
       return;
     }
-
     let cancelled = false;
-    setModelsLoading(true);
     setBackendsLoading(true);
-
-    void providerApi
-      .listResolvedModels(agentId)
-      .then((data) => {
-        if (!cancelled) setModels(data as ModelPickerOption[]);
-      })
-      .catch(() => {
-        if (!cancelled) setModels([]);
-      })
-      .finally(() => {
-        if (!cancelled) setModelsLoading(false);
-      });
 
     // Storage backends are not in the Bridge tunnel allowlist.
     if (isBridgeAgentId(agentId)) {
@@ -84,5 +114,13 @@ export function useAgentFormResources(
     };
   }, [enabled, agentId]);
 
-  return { models, modelsLoading, backends, backendsLoading };
+  return {
+    models,
+    modelsLoading,
+    modelLookupFailed,
+    externalDefault,
+    retryModels: () => retry((i) => i + 1),
+    backends,
+    backendsLoading,
+  };
 }

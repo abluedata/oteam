@@ -355,7 +355,9 @@ function toolUiDockLabel(
   return toolData.displayName?.trim() || toolData.name?.trim() || "Tool";
 }
 
-export function ToolDetailsInline({
+// chatStore replaces toolData on updates. A new answer token can reuse every
+// unchanged tool while renderer subscriptions and dock context stay live.
+export const ToolDetailsInline = memo(function ToolDetailsInline({
   toolData,
   isStreaming,
   onAcpPermissionSelect,
@@ -538,7 +540,7 @@ export function ToolDetailsInline({
       <DefaultToolRenderer {...props} />
     </div>
   );
-}
+});
 
 function MessageBubble({
   message,

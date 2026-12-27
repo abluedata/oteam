@@ -70,6 +70,12 @@ export function unregisterPluginRenderers(pluginId: string): void {
   if (changed) bump();
 }
 
+export function resolveToolRendererByName(
+  toolName?: string,
+): ToolRendererRegistration | null {
+  return toolName ? byToolName.get(toolName) ?? null : null;
+}
+
 export function resolveToolRenderer(opts: {
   toolName?: string;
   pluginId?: string | null;
@@ -86,11 +92,7 @@ export function resolveToolRenderer(opts: {
       if (reg.id === hint.renderer) return reg;
     }
   }
-  if (toolName) {
-    const byTool = byToolName.get(toolName);
-    if (byTool) return byTool;
-  }
-  return null;
+  return resolveToolRendererByName(toolName);
 }
 
 export function listRegisteredRenderers(): ToolRendererRegistration[] {

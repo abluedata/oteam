@@ -52,6 +52,8 @@ import {
   type HitlSessionPolicy,
 } from "../utils/hitlSessionPolicy";
 
+import { EXECUTION_ENGINE_CHANGED_EVENT } from "../utils/executionEngineEvents";
+
 const EMPTY_MODELS: ResolvedModel[] = [];
 
 type ChatConnectorOption = {
@@ -79,6 +81,7 @@ export function useChatComposerResources(
   stickySessionMode?: string | null,
   persistThreadSettings = true,
   personalChief = false,
+  isVisible = true,
 ) {
   const user = useCurrentUser();
   const currentUserId = user?.id ?? null;
@@ -141,8 +144,11 @@ export function useChatComposerResources(
     agentId: string | null | undefined;
     models: ResolvedModel[];
   } | null>(null);
+  const [refreshingSources, setRefreshingSources] = useState(true);
   const modelsReady =
-    modelCatalog !== null && modelCatalog.agentId === resolvedAgentId;
+    !refreshingSources &&
+    modelCatalog !== null &&
+    modelCatalog.agentId === resolvedAgentId;
   const availableModels =
     modelCatalog && modelCatalog.agentId === resolvedAgentId
       ? modelCatalog.models
@@ -499,29 +505,41 @@ export function useChatComposerResources(
   ]);
 
   useEffect(() => {
-    let cancelled = false;
+    // MainLayout hides chat while settings is open. Returning to the same
+    // thread need not change the expert or fire a window focus event.
+    setRefreshingSources(true);
+    if (!isVisible) return;
     let latestRequest = 0;
-    setModelCatalog(null);
-    const loadModels = () => {
+    const refresh = () => {
       const request = ++latestRequest;
-      void providerApi
-        .listResolvedModels(resolvedAgentId)
-        .then((data) => {
-          if (!cancelled && request === latestRequest) {
-            setModelCatalog({ agentId: resolvedAgentId, models: data });
-          }
-        })
-        // An unavailable catalog is not proof that a saved model was disabled.
-        .catch(() => undefined);
+      // Apply the catalog and engine together. An empty catalog alone does
+      // not mean chat is unavailable when an external runner is configured.
+      void Promise.allSettled([
+        providerApi.listResolvedModels(resolvedAgentId),
+        executionEngineApi.get(),
+        providerApi.getActiveModel(resolvedAgentId),
+      ]).then(([catalog, engine, active]) => {
+        if (request !== latestRequest) return;
+        // Failed queries cannot invalidate a saved thread model.
+        if (catalog.status === "fulfilled") {
+          setModelCatalog({ agentId: resolvedAgentId, models: catalog.value });
+        }
+        if (engine.status === "fulfilled") setExecutionEngine(engine.value);
+        setActiveModelRef(
+          active.status === "fulfilled" ? activeModelToRef(active.value) : null,
+        );
+        setRefreshingSources(false);
+      });
     };
-    loadModels();
-    const onFocus = () => loadModels();
-    window.addEventListener("focus", onFocus);
+    refresh();
+    window.addEventListener("focus", refresh);
+    window.addEventListener(EXECUTION_ENGINE_CHANGED_EVENT, refresh);
     return () => {
-      cancelled = true;
-      window.removeEventListener("focus", onFocus);
+      latestRequest++;
+      window.removeEventListener("focus", refresh);
+      window.removeEventListener(EXECUTION_ENGINE_CHANGED_EVENT, refresh);
     };
-  }, [resolvedAgentId]);
+  }, [resolvedAgentId, isVisible]);
 
   useEffect(() => {
     let cancelled = false;
@@ -537,33 +555,6 @@ export function useChatComposerResources(
       cancelled = true;
     };
   }, []);
-
-  useEffect(() => {
-    let cancelled = false;
-    const loadActiveModel = () => {
-      void providerApi
-        .getActiveModel(resolvedAgentId)
-        .then((active) => {
-          if (!cancelled) setActiveModelRef(activeModelToRef(active));
-        })
-        .catch(() => {
-          if (!cancelled) setActiveModelRef(null);
-        });
-      void executionEngineApi
-        .get()
-        .then((engine) => {
-          if (!cancelled) setExecutionEngine(engine);
-        })
-        .catch(() => undefined);
-    };
-    loadActiveModel();
-    const onFocus = () => loadActiveModel();
-    window.addEventListener("focus", onFocus);
-    return () => {
-      cancelled = true;
-      window.removeEventListener("focus", onFocus);
-    };
-  }, [resolvedAgentId]);
 
   const handleConnectorsChange = useCallback(
     (names: string[]) => {
@@ -725,8 +716,11 @@ export function useChatComposerResources(
     chatKnowledgeBases,
     availableModels,
     modelsReady,
-    activeModelRef,
-    activeExternalEngine,
+    activeModelRef: refreshingSources ? null : activeModelRef,
+    activeExternalEngine:
+      refreshingSources && !activeExternalEngine?.bound
+        ? null
+        : activeExternalEngine,
     preferredModel,
     handleConnectorsChange,
     handleKnowledgeBaseIdsChange,

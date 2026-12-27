@@ -189,6 +189,7 @@ async def test_single_use_and_desktop_confirmation(remote):
     assert sorted(frame["type"] for frame in results) == ["claimed", "error"]
     grant = next(frame for frame in results if frame["type"] == "claimed")
     device_id = grant["device_id"]
+    assert issued["device_id"] == device_id
     async with ws_for(c) as ws:
         await login(ws, key, device_id)
         assert (await ws.receive_json())["type"] == "pending"

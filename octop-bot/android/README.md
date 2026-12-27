@@ -1,5 +1,7 @@
 # Oteam Android App (`v1.0`)
 
+公网互联使用 [Oteam 互联原生客户端](phone-native/README.md)，可从[下载页](https://oteam.ablue.top/android)安装。下文介绍原有 Capacitor 工程。
+
 基于 **Capacitor 7 + React 18 + Vite + TypeScript** 的 Oteam 手机协同 Android 客户端，已与 `1.0` 桌面端四层架构完全对齐：
 
 - **消息**：协调层，同步个人助手小 O、协作群聊与带审批态的发布任务消息；支持快捷发布受控任务。

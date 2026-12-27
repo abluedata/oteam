@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import type { ChatMessage } from "../hooks/useChat";
 import {
   findSpeakerTextToContinue,
@@ -472,5 +472,100 @@ describe("stripHeartbeatTags", () => {
       "<oai-mem-citation> <citation_entries> MEMORY.md:42-45 </citation_entries> <rollout_ids> abc </rollout_ids> </oai-mem-citation>",
     ].join("\n");
     expect(stripHeartbeatTags(raw)).toBe("正常回复内容。");
+  });
+});
+
+describe("long assistant turns", () => {
+  it("copies each turn without repeatedly normalizing identical speaker IDs", () => {
+    const rows = Array.from({ length: 128 }, (_, i) =>
+      msg(i % 2 ? "assistant" : "tool", String(i), {
+        speakerAgentId: " host ",
+      }),
+    );
+    Object.freeze(rows);
+    const trim = vi.spyOn(String.prototype, "trim");
+    try {
+      const groups = groupConsecutiveAssistantMessages(rows, "host");
+      const trimCount = trim.mock.calls.length;
+      expect(trimCount).toBeLessThanOrEqual(2);
+      expect(groups).toHaveLength(1);
+      expect(groups[0].messages).not.toBe(rows);
+      expect(groups[0].messages).toHaveLength(rows.length);
+      expect(groups[0].messages[0]).toBe(rows[0]);
+      groups[0].messages.pop();
+      expect(rows).toHaveLength(128);
+    } finally {
+      trim.mockRestore();
+    }
+  });
+
+  it("does not scan the list of resumable tools for every in-flight call", () => {
+    const names = ["first", "second", "last"];
+    let reads = 0;
+    Object.defineProperty(names, 0, {
+      get() {
+        reads++;
+        return "first";
+      },
+    });
+    const messages = [
+      msg("assistant", "reply"),
+      ...Array.from({ length: 100 }, (_, i) =>
+        msg("assistant", String(i), {
+          toolData: { name: "last", arguments: "{}" },
+        }),
+      ),
+    ];
+    expect(
+      findSpeakerTextToContinue(messages, undefined, undefined, {
+        continueThroughTools: names,
+      }),
+    ).toBe(0);
+    expect(reads).toBeLessThanOrEqual(1);
+  });
+
+  it("checks each wrap-up boundary without rescanning the group", () => {
+    let reads = 0;
+    const messages = Array.from({ length: 128 }, (_, i) =>
+      Object.defineProperty(
+        msg(i % 2 ? "assistant" : "tool", String(i)),
+        "teamWrapup",
+        {
+          get() {
+            reads++;
+            return i >= 100 && i < 120;
+          },
+        },
+      ),
+    );
+    const groups = groupConsecutiveAssistantMessages(messages);
+    expect(groups.map((group) => group.messages.length)).toEqual([100, 20, 8]);
+    expect(reads).toBeLessThanOrEqual(2 * messages.length);
+  });
+
+  it("stops at the most recent matching text or blocking tool", () => {
+    let reads = 0;
+    const older = Object.defineProperty(msg("assistant", "earlier"), "role", {
+      get() {
+        reads++;
+        return "assistant";
+      },
+    });
+    const reply = msg("assistant", "answer");
+    const other = msg("assistant", "side", { speakerAgentId: "other" });
+    const tool = msg("assistant", "tool", {
+      toolData: { name: "ask_agent", arguments: "{}", output: "done" },
+    });
+    const options = { continueThroughTools: ["ask_agent"] };
+    expect(findSpeakerTextToContinue([older, reply, other])).toBe(1);
+    expect(
+      findSpeakerTextToContinue(
+        [older, tool, other],
+        undefined,
+        undefined,
+        options,
+      ),
+    ).toBe(-1);
+    expect(reads).toBe(0);
   });
 });

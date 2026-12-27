@@ -1,16 +1,7 @@
 // dashboard/src/pages/Experts/components/CreateFromExpertDrawer.tsx
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
-import {
-  Alert,
-  Button,
-  Collapse,
-  Drawer,
-  Form,
-  Input,
-  Select,
-  Spin,
-} from "antd";
+import { Button, Collapse, Drawer, Form, Input, Select, Spin } from "antd";
 import { message } from "@/utils/antdMessage";
 
 import { request } from "../../../api/request";
@@ -48,6 +39,7 @@ import {
   emptyAgentRuntimeFormValues,
   type AgentRuntimeFormValues,
 } from "../../../utils/agentRuntimeConfig";
+import { useCreationModels, ModelStatus } from "./ModelStatus";
 import { useAgentFormResources } from "../../../hooks/useAgentFormResources";
 import { useCurrentUser } from "../../../hooks/useCurrentUser";
 import { pickLocale } from "../../../utils/localizedText";
@@ -256,8 +248,8 @@ export default function CreateFromExpertDrawer({
   >();
   const [submitting, setSubmitting] = useState(false);
 
-  const { models, modelsLoading, backends, backendsLoading } =
-    useAgentFormResources(open && !!source);
+  const resources = useAgentFormResources(open && !!source, undefined, true);
+  const { models, modelsLoading, backends, backendsLoading } = resources;
 
   const [pathMappings, setPathMappings] = useState<PathMapping[]>([]);
 
@@ -626,12 +618,9 @@ export default function CreateFromExpertDrawer({
       prev.map((m, i) => (i === index ? { ...m, [field]: value } : m)),
     );
 
-  const hasNoModels = !modelsLoading && models.length === 0;
-  const modelOptions = buildModelSelectOptions(
-    models,
-    t("experts.defaultModelAuto"),
-  );
-  const createBlocked = submitting || hasNoModels;
+  const access = useCreationModels(resources, backendChoice);
+  const modelOptions = buildModelSelectOptions(models, access.label);
+  const createBlocked = submitting || access.blocked;
 
   const { configFiles, skillGroups, subagentFiles } =
     groupExpertFiles(fileContents);
@@ -707,26 +696,14 @@ export default function CreateFromExpertDrawer({
             className={styles.drawerSaveBtn}
             onClick={() => void handleCreate()}
             disabled={createBlocked}
-            title={hasNoModels ? t("experts.noModelsWarning") : undefined}
+            title={access.message || undefined}
           >
             {submitting ? t("experts.creating") : t("common.create")}
           </button>
         </div>
       }
     >
-      {hasNoModels && (
-        <Alert
-          type="warning"
-          showIcon
-          message={t("experts.noModelsWarning")}
-          action={
-            <a href="/admin/models" style={{ whiteSpace: "nowrap" }}>
-              {t("experts.goToAdmin")}
-            </a>
-          }
-          style={{ marginBottom: 16 }}
-        />
-      )}
+      <ModelStatus access={access} />
 
       <Form form={form} layout="vertical" size="middle">
         <Form.Item

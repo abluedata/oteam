@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 from typing import Any
 
+from octop.infra.bot_groups.task_origin import TaskOrigin
 from octop.infra.db.pool import DatabasePool
 from octop.infra.errors import ErrorCode, OctopError
 from octop.infra.utils.ulid import new_ulid
@@ -46,10 +47,7 @@ from .pipeline_controls import (
     resume_paused_task_async,
     retry_failed_task_async,
 )
-from .pipeline_execution import (
-    execute_pipeline_stages,
-    launch_pipeline_task,
-)
+from .pipeline_execution import execute_pipeline_stages, launch_pipeline_task
 from .pipeline_guards import (
     DRAFT_STAGES,
     EXEC_STAGES,
@@ -85,6 +83,7 @@ async def create_task_and_run_pipeline_async(
     *,
     caller_user_id: int,
     name: str = "",
+    chat_source: TaskOrigin | None = None,
     project_id: str = "default",
     goal: str = "",
     input_doc_name: str = "任务输入资料.md",
@@ -200,6 +199,8 @@ async def create_task_and_run_pipeline_async(
                 json.dumps(bound_code_ctx, ensure_ascii=False) if bound_code_ctx else None,
             ),
         )
+        if chat_source:
+            chat_source.bind(conn, caller_user_id, gid, controlled=False)
         if bound_source_id:
             touch_code_source_used(conn, bound_source_id)
         for user in matched.collaborators:

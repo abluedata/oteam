@@ -138,7 +138,17 @@ export function DecisionCards({
           <TicketSummary item={item} />
         </article>
       ))}
-      {blocked && <div className={styles.hint}>{t("remote.revisionHint")}</div>}
+      {blocked && (
+        <div className={styles.hint}>
+          {t("remote.revisionHint")}
+          {snapshot.rejections?.some(
+            (item) =>
+              item.kind === "decision" &&
+              item.node_id !== "rule-selection" &&
+              item.requirements_version === snapshot.requirements_version,
+          ) && <p>{t("remote.replaceDecision")}</p>}
+        </div>
+      )}
       {!blocked &&
         !inactive &&
         snapshot.pending.map((item) => {

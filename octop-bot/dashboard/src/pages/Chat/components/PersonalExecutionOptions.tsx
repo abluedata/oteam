@@ -227,7 +227,7 @@ export function PersonalExecutionOptions({
           </div>
           {t(
             "chat.publishTask.execution.workspaceHint",
-            "派活前会检查当前模型，可能消耗少量额度。点名一位专家即可独立执行。所选引擎会收到任务和读取的文件内容，小 O 负责合并副本并报告冲突。",
+            "派活前会检查当前模型，可能消耗少量额度。点名一位专家即可独立执行。所选引擎会收到任务和读取的文件内容，小o 负责合并副本并报告冲突。",
           )}
         </div>
       ) : (

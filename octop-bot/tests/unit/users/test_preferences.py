@@ -131,6 +131,13 @@ def test_sidebar_nav_roundtrip_preserves_other_keys() -> None:
     assert '"foo": 1' in merged or '"foo":1' in merged
 
 
+def test_sidebar_phone_settings_can_be_explicitly_hidden() -> None:
+    layout = {"groups": [], "items": [{"key": "phone-settings", "hidden": True}]}
+    saved = get_sidebar_nav_from_json(merge_sidebar_nav_json("{}", layout))
+    assert saved and saved["items"][0]["key"] == "phone-settings"
+    assert saved["items"][0]["hidden"] is True
+
+
 def test_sidebar_nav_rejects_unknown_item_and_dangling_group() -> None:
     with pytest.raises(OctopError) as ei:
         validate_sidebar_nav({"groups": [], "items": [{"key": "not-a-nav"}]})

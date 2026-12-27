@@ -3,6 +3,10 @@ import { Image, Button } from "antd";
 import { ChevronRight } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import cx from "classnames";
+import {
+  dispatchLabel,
+  dispatchOutcome,
+} from "../../../pages/Chat/utils/dispatchOutcome";
 import { builtinToolIcon } from "../../../utils/builtinToolIcons";
 import {
   collectToolMediaFromToolData,
@@ -64,6 +68,7 @@ function ImageGallery({
  */
 export function DefaultToolRenderer({
   toolName,
+  pluginId,
   displayName: displayNameProp,
   args,
   output,
@@ -153,16 +158,21 @@ export function DefaultToolRenderer({
   );
   const hasDetails = showArgsSection || showResultSection || showAcpPermission;
   const isExpanded = hasDetails && expanded;
-  const statusLabel =
-    status === "error"
-      ? t("chat.toolFailed", "Failed")
-      : stopped
-      ? t("chat.toolStopped", "Stopped")
-      : completed
-      ? t("common.done", "Done")
-      : running
-      ? t("common.running", "Running")
-      : t("common.pending", "Pending");
+  const outcome =
+    status === "done"
+      ? dispatchOutcome({ ...toolData, pluginId })?.state
+      : undefined;
+  const statusLabel = outcome
+    ? dispatchLabel(outcome, t)
+    : status === "error"
+    ? t("chat.toolFailed", "Failed")
+    : stopped
+    ? t("chat.toolStopped", "Stopped")
+    : completed
+    ? t("common.done", "Done")
+    : running
+    ? t("common.running", "Running")
+    : t("common.pending", "Pending");
   const deferredLabel = resolveDeferredToolLabel(toolName, args, displayName);
   const deferredTarget = deferredCallTargetName(args);
   const ToolIcon = builtinToolIcon(
@@ -190,7 +200,7 @@ export function DefaultToolRenderer({
       ) : null}
       <span
         className={styles.inlineToolStatus}
-        data-status={status}
+        data-status={outcome ?? status}
         aria-live="polite"
       >
         {statusLabel}

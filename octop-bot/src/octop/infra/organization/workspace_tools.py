@@ -49,6 +49,8 @@ async def workspace_tools(
                     return f"Error: {exc.code}"
                 except Exception:
                     return "Error: workspace operation failed"
+                if not result.startswith("Error:"):
+                    cancel.workspace_activity = (cancel.workspace_activity[0] + 1, name)
                 if len(result) > 64000:
                     return result[:64000] + "\n[truncated]"
                 return result

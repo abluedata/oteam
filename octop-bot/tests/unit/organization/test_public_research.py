@@ -53,9 +53,9 @@ class Web:
 @pytest.fixture
 async def web(monkeypatch):
     fake = Web()
-    # A host proxy would route GitHub requests around the fake transport.
-    monkeypatch.setattr(research.net, "active", None)
     monkeypatch.setattr(asyncio.get_running_loop(), "getaddrinfo", fake.resolve)
+    # An earlier server may have activated a proxy, which would skip our fake.
+    monkeypatch.setattr(research.net, "active", None)
     monkeypatch.setattr(research, "PinnedIPTransport", fake.transport)
     monkeypatch.setenv("HTTPS_PROXY", "http://invalid.proxy:8080")
     monkeypatch.setenv("GITHUB_TOKEN", "should-never-be-used")

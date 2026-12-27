@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import json
+import os
 import re
 import sys
 from collections.abc import AsyncIterator
@@ -122,6 +123,18 @@ def stat_deliverable_file(ws: Any | None) -> tuple[int, int] | None:
         return None
 
 
+def read_deliverable_text(path: Path) -> str:
+    """Apply the byte limit before decoding, even for large or growing files."""
+    with path.open("rb") as stream:
+        # Request one extra byte to detect growth without allocating the
+        # entire budget for a small, stable document.
+        size = min(os.fstat(stream.fileno()).st_size + 1, _MAX_DELIVERABLE_BYTES)
+        data = stream.read(size)
+        if len(data) == size and size < _MAX_DELIVERABLE_BYTES:
+            data += stream.read(_MAX_DELIVERABLE_BYTES - size)
+    return data.decode("utf-8", errors="replace").strip()
+
+
 def sync_workspace_deliverable_draft(
     ws: Any | None,
     *,
@@ -143,11 +156,7 @@ def sync_workspace_deliverable_draft(
     )
     if prefer_disk and deliverable_path.is_file():
         with contextlib.suppress(OSError):
-            disk_text = (
-                deliverable_path.read_bytes()[:_MAX_DELIVERABLE_BYTES]
-                .decode("utf-8", errors="replace")
-                .strip()
-            )
+            disk_text = read_deliverable_text(deliverable_path)
             if disk_text:
                 return disk_text
     if trimmed:

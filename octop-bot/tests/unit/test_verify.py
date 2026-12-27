@@ -129,3 +129,58 @@ def test_empty_cli_does_not_launch_a_full_run(monkeypatch: pytest.MonkeyPatch) -
     monkeypatch.setattr(sys, "argv", ["verify.py"])
     with pytest.raises(SystemExit, match="2"):
         verify.main()
+
+
+def test_fast_mode_resolves_transitive_repo_and_router_tests_without_full_suite(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(verify, "ROOT", tmp_path)
+    (tmp_path / "src/octop/infra/db/repos").mkdir(parents=True)
+    (tmp_path / "src/octop/infra/run_control").mkdir(parents=True)
+    (tmp_path / "src/octop/api/routers").mkdir(parents=True)
+    (tmp_path / "tests/integration").mkdir(parents=True)
+
+    (tmp_path / "src/octop/infra/db/repos/run_control.py").write_text(
+        "class ControlRepo: pass\n", encoding="utf-8"
+    )
+    (tmp_path / "src/octop/infra/run_control/dispatch.py").write_text(
+        "from octop.infra.db.repos.run_control import ControlRepo\n", encoding="utf-8"
+    )
+    (tmp_path / "src/octop/api/routers/network_settings.py").write_text(
+        "router = object()\n", encoding="utf-8"
+    )
+    (tmp_path / "tests/integration/test_run_control.py").write_text(
+        "from octop.infra.run_control import dispatch\n", encoding="utf-8"
+    )
+    (tmp_path / "tests/integration/test_network_settings.py").write_text(
+        "def test_net(): pass\n", encoding="utf-8"
+    )
+
+    repo_checks = verify.checks({"src/octop/infra/db/repos/run_control.py"}, fast=True)
+    assert repo_checks[-1][1] == [
+        *verify.PYTEST,
+        "-q",
+        "tests/integration/test_run_control.py",
+    ]
+
+    router_checks = verify.checks({"src/octop/api/routers/network_settings.py"}, fast=True)
+    assert router_checks[-1][1] == [
+        *verify.PYTEST,
+        "-q",
+        "tests/integration/test_network_settings.py",
+    ]
+
+
+def test_import_index_cache_refreshes_when_test_file_changes(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(verify, "ROOT", tmp_path)
+    (tmp_path / "tests").mkdir()
+    test_file = tmp_path / "tests/test_alpha.py"
+    test_file.write_text("import octop.alpha\n", encoding="utf-8")
+    assert verify.importing_tests({"octop.alpha"}) == {"tests/test_alpha.py"}
+    assert (tmp_path / ".pytest_cache/verify_import_index.json").is_file()
+
+    test_file.write_text("import octop.beta_updated\n", encoding="utf-8")
+    assert verify.importing_tests({"octop.alpha"}) == set()
+    assert verify.importing_tests({"octop.beta_updated"}) == {"tests/test_alpha.py"}

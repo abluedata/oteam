@@ -1,4 +1,4 @@
-import { fireEvent, render, screen } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 import type { ChatMessage } from "../hooks/useChat";
 import { COLLAPSE_THINKING_TEAM_KEY } from "../hooks/useCollapseThinking";
@@ -25,7 +25,7 @@ vi.mock("../../../hooks/useServerTimezone", () => ({
 }));
 
 vi.mock("../../../hooks/useCurrentUser", () => ({
-  useCurrentUser: () => ({ username: "ada", display_name: "Ada" }),
+  useCurrentUser: () => ({ id: 18, username: "ada", display_name: "Ada" }),
 }));
 
 vi.mock("../../../context/VoiceOutputContext", () => ({
@@ -255,4 +255,89 @@ describe("AssistantTurnView approval", () => {
     fireEvent.click(summary);
     expect(screen.getByText(/决策模型/)).toBeInTheDocument();
   });
+});
+
+it("uses the actual proposal button instead of a second publishing flow", () => {
+  render(
+    <AssistantTurnView
+      messages={[
+        message({
+          id: "proposal",
+          toolData: {
+            name: "octop_bot_propose_dispatch",
+            output: JSON.stringify({
+              type: "dispatch_proposal",
+              proposal_id: "task",
+              title: "双人核对",
+              summary: "核对",
+              collaboration: "team",
+              workspaces: [],
+              questions: [],
+            }),
+          },
+        }),
+        message({ id: "answer", content: "请点击「发布任务」完成确认。" }),
+      ]}
+    />,
+  );
+  expect(screen.queryByText(/请点击「发布任务」/)).toBeNull();
+  expect(screen.getByText(/请点击「确认派活」/)).toBeVisible();
+});
+
+it("stops asking for a click after the actual card is accepted, even on reopening the app", async () => {
+  const confirm = vi.fn().mockResolvedValue(true);
+  const renderTurn = (id: string, expires_at = 4000000000) =>
+    render(
+      <AssistantTurnView
+        onConfirmDispatchProposal={confirm}
+        messages={[
+          message({
+            id: "team",
+            toolData: {
+              name: "octop_bot_propose_dispatch",
+              output: JSON.stringify({
+                type: "dispatch_proposal",
+                proposal_id: id,
+                title: "同名任务",
+                summary: "核对",
+                version: 3,
+                expires_at,
+                action: "create",
+                original_text: "两人核对",
+                collaboration: "team",
+                workspaces: [],
+                questions: [],
+              }),
+            },
+          }),
+          message({
+            id: "answer",
+            content:
+              "草案已生成，请点击卡片上的「确认派活」，由两位专家共同完成。原话「请点击发布任务」保留。",
+          }),
+        ]}
+      />,
+    );
+  const first = renderTurn("team-id");
+  expect(screen.getByText(/请点击卡片上的/)).toBeVisible();
+  fireEvent.click(screen.getByRole("button", { name: "确认派活" }));
+  await waitFor(() => expect(screen.queryByText(/请点击卡片上的/)).toBeNull());
+  expect(
+    screen.getByText(/由两位专家共同完成。原话「请点击发布任务」保留/),
+  ).toBeVisible();
+  first.unmount();
+  sessionStorage.clear();
+  const next = renderTurn("team-id", 1);
+  expect(screen.getByText("已受理")).toBeVisible();
+  expect(screen.queryByText(/请点击卡片上的|草案已失效/)).toBeNull();
+  next.unmount();
+  const replaced = renderTurn("team-replacement");
+  expect(screen.getByRole("button", { name: "确认派活" })).toBeEnabled();
+  expect(screen.getByText(/请点击卡片上的/)).toBeVisible();
+  replaced.unmount();
+  renderTurn("team-expired", 1);
+  expect(screen.getByText(/草案已失效，请重新生成/)).toBeVisible();
+  expect(screen.queryByText(/请点击卡片上的/)).toBeNull();
+  expect(confirm).toHaveBeenCalledTimes(1);
+  localStorage.clear();
 });

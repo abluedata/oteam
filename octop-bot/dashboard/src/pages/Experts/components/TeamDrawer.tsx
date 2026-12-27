@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { Alert, Collapse, Drawer, Form, Input, Select, Spin } from "antd";
+import { Collapse, Drawer, Form, Input, Select, Spin } from "antd";
 import { message } from "@/utils/antdMessage";
 
 import { request } from "../../../api/request";
@@ -22,6 +22,7 @@ import { TextAssistBar } from "../../../components/TextAssistBar";
 import { ResourceVisibilityFormItem } from "../../../components/ResourceVisibilityFields";
 import type { ResourceVisibilityMode } from "../../../api/modules/userGroups";
 import type { OctopAgent } from "../../../context/AgentContext";
+import { useCreationModels, ModelStatus } from "./ModelStatus";
 import { useAgentFormResources } from "../../../hooks/useAgentFormResources";
 import { useCurrentUser } from "../../../hooks/useCurrentUser";
 import { apiErrorMessage } from "../../../utils/apiError";
@@ -116,8 +117,8 @@ export default function TeamDrawer({
   viewerIdRef.current = currentUser?.id;
   const createBackendChoice = defaultCreateBackendChoice(allowedBackendTypes);
   const [form] = Form.useForm<TeamFormValues>();
-  const { models, modelsLoading, backends, backendsLoading } =
-    useAgentFormResources(open);
+  const resources = useAgentFormResources(open);
+  const { models, modelsLoading, backends, backendsLoading } = resources;
   const [submitting, setSubmitting] = useState(false);
   const [pathMappings, setPathMappings] = useState<PathMapping[]>([]);
   const [templateFiles, setTemplateFiles] = useState<TeamTemplateFile[]>([]);
@@ -266,8 +267,8 @@ export default function TeamDrawer({
     };
   }, [open]);
 
-  const hasNoModels = !modelsLoading && models.length === 0;
-  const blocked = submitting || hasNoModels;
+  const access = useCreationModels(resources, backendChoice);
+  const blocked = submitting || access.blocked;
   const { imageUrl, presetId } = splitExpertAvatarUrl(iconUrl);
 
   const addPathMapping = () =>
@@ -436,7 +437,7 @@ export default function TeamDrawer({
             className={styles.drawerSaveBtn}
             onClick={() => void handleSubmit()}
             disabled={blocked}
-            title={hasNoModels ? t("experts.noModelsWarning") : undefined}
+            title={access.message || undefined}
           >
             {submitting
               ? t("experts.creating")
@@ -447,19 +448,7 @@ export default function TeamDrawer({
         </div>
       }
     >
-      {hasNoModels && (
-        <Alert
-          type="warning"
-          showIcon
-          message={t("experts.noModelsWarning")}
-          action={
-            <a href="/admin/models" style={{ whiteSpace: "nowrap" }}>
-              {t("experts.goToAdmin")}
-            </a>
-          }
-          style={{ marginBottom: 16 }}
-        />
-      )}
+      <ModelStatus access={access} />
 
       <Form form={form} layout="vertical" size="middle">
         <Form.Item
@@ -626,10 +615,7 @@ export default function TeamDrawer({
         <Form.Item name="default_model" label={t("experts.defaultModelLabel")}>
           <Select
             loading={modelsLoading}
-            options={buildModelSelectOptions(
-              models,
-              t("experts.defaultModelAuto"),
-            )}
+            options={buildModelSelectOptions(models, access.label)}
             placeholder={t("experts.defaultModelPlaceholder")}
             showSearch
             optionFilterProp="label"

@@ -1,3 +1,4 @@
+import { explainPersonalStepError } from "./personalStepHelpers";
 import { rememberTask } from "./taskReturn";
 import styles from "./TaskMessages.module.less";
 import { PersonalExecutionProgress } from "./PersonalExecutionProgress";
@@ -161,7 +162,7 @@ export function PublishedTaskMessagesBar({
           <ListChecks size={16} aria-hidden />
           <span>
             {personalSpace
-              ? t("chat.publishTask.personal", "小 O 任务")
+              ? t("chat.publishTask.personal", "小o 任务")
               : t("chat.publishTask.sectionTitle", "本对话的任务")}
           </span>
           <span className={styles.count}>{items.length}</span>
@@ -190,8 +191,14 @@ export function PublishedTaskMessagesBar({
             ? `/octop-bot?space=xiao-o&task=${groupId}`
             : `/octop-bot/groups/${groupId}`;
           const conflicts = !!item.workspace_conflicts?.length && !item.revoked;
-          const openDetail = () => onOpenDetail(item.group_id);
-          const openResult = () => onOpenDetail(item.group_id, undefined, true);
+          const openBoard = () =>
+            navigate(boardPath, { state: { taskOrigin: item.group_id } });
+          const openDetail = item.ordinary
+            ? openBoard
+            : () => onOpenDetail(item.group_id);
+          const openResult = item.ordinary
+            ? openBoard
+            : () => onOpenDetail(item.group_id, undefined, true);
           const detailLabel = t("chat.publishTask.openDetail", "查看进度");
           const originLabel = t("chat.publishTask.origin", "回原对话");
           const boardLabel = t("chat.publishTask.openBoard", "去看板");
@@ -236,16 +243,18 @@ export function PublishedTaskMessagesBar({
                   onClick={onRefresh}
                 />
               )}
-              <Button
-                size="small"
-                type="text"
-                title={detailLabel}
-                aria-label={detailLabel}
-                icon={<FileText size={15} aria-hidden />}
-                onClick={openDetail}
-              >
-                <span className={styles.actionLabel}>{detailLabel}</span>
-              </Button>
+              {!item.ordinary && (
+                <Button
+                  size="small"
+                  type="text"
+                  title={detailLabel}
+                  aria-label={detailLabel}
+                  icon={<FileText size={15} aria-hidden />}
+                  onClick={openDetail}
+                >
+                  <span className={styles.actionLabel}>{detailLabel}</span>
+                </Button>
+              )}
               {personalSpace ? (
                 item.agent_id && (
                   <Button
@@ -407,13 +416,24 @@ export function PublishedTaskMessagesBar({
                         </span>
                       </span>
                     )}
-                    <TaskTopologyProgress
-                      item={item}
-                      onSelectStep={(id) => onOpenDetail(item.group_id, id)}
-                    />
+                    {!item.ordinary && (
+                      <TaskTopologyProgress
+                        item={item}
+                        onSelectStep={(id) => onOpenDetail(item.group_id, id)}
+                      />
+                    )}
                   </>
                 )}
               </div>
+              {!item.revoked &&
+                item.status === "failed" &&
+                item.failure_reason && (
+                  <span role="alert">
+                    {item.failure_reason === "review_unresolved"
+                      ? t("remote.reviewFailed", "独立复核未通过，已阻止交付")
+                      : explainPersonalStepError(item.failure_reason, t)}
+                  </span>
+                )}
               {item.personal_chat ? (
                 <PersonalExecutionProgress
                   item={item}

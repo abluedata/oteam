@@ -1,3 +1,4 @@
+import { cloudSocket } from "./cloud";
 import { SnapshotReader, type SnapshotFrame } from "./snapshotReader";
 import { getWsUrl } from "../../config";
 import { prove, type Claim, type Identity } from "./identity";
@@ -53,7 +54,18 @@ export function connectPhone(
   change: (state: Change) => void,
   wsUrlOverride?: string,
 ) {
-  const ws = new WebSocket(wsUrlOverride || getWsUrl("/remote/connect"));
+  const url = wsUrlOverride || getWsUrl("/remote/connect");
+  const [room, publicKey] = (identity.route || "").split(".");
+  if (import.meta.env.OTEAM_CLOUD_ONLY && !publicKey) {
+    queueMicrotask(() => change({ type: "invalid_pairing" }));
+    return () => {};
+  }
+  const ws = publicKey
+    ? cloudSocket(
+        url + "/" + room,
+        publicKey.replace(/-/g, "+").replace(/_/g, "/") + "=",
+      )
+    : new WebSocket(url);
   const requests = new Map<string, Listener>();
   let closed = false;
   let ready = false;
@@ -203,7 +215,7 @@ export function connectPhone(
   };
 
   ws.onclose = ws.onerror = () => finish({ type: "offline" });
-  ws.onmessage = async (message) => {
+  ws.onmessage = async (message: { data: string }) => {
     if (closed) return;
     try {
       const frame = JSON.parse(message.data) as Frame;
@@ -236,6 +248,7 @@ export function connectPhone(
             device_id: frame.device_id,
             verification_code: frame.verification_code,
             privateKey: identity.keys.privateKey,
+            ...(identity.route ? { route: identity.route } : {}),
           },
         });
         return;

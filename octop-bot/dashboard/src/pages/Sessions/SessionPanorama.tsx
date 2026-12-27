@@ -106,9 +106,11 @@ function Identity({
 
 export function SessionPanorama({
   sessions,
+  localStatus,
   onClose,
 }: {
   sessions: LocalSessionSummary[];
+  localStatus?: string;
   onClose: () => void;
 }) {
   const [tab, setTab] = useState<"sessions" | "assistants">("sessions");
@@ -427,6 +429,11 @@ export function SessionPanorama({
             setShowIdle,
           }}
         />
+        {localStatus && (
+          <div className={styles.notice} role="status">
+            {localStatus}
+          </div>
+        )}
         {(loading || partial) && (
           <div className={styles.notice} role="status">
             {loading ? (
@@ -481,7 +488,7 @@ export function SessionPanorama({
             drag.current = null;
           }}
         >
-          {!buckets.length && !loading ? (
+          {!buckets.length && !loading && !localStatus ? (
             <div className={styles.empty}>
               <GitFork size={23} />
               <strong>没有符合条件的会话</strong>

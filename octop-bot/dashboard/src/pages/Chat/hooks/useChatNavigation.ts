@@ -98,14 +98,20 @@ export function useChatNavigation({
       .catch(() => {});
   }, [isVisible, resolvedAgentId, unreadCount, refreshAgents]);
 
+  const wasVisible = useRef(isVisible);
   useEffect(() => {
+    const returning = !wasVisible.current && isVisible;
+    wasVisible.current = isVisible;
     if (!isVisible) return;
-    const refreshBadges = () => void refreshAgents({ silent: true });
+    const refreshRuntime = () => void refreshAgents({ silent: true });
+    // A model change can restart a failed expert while chat is hidden.
+    // Read its new state before the next unread-badge poll.
+    if (returning) refreshRuntime();
     const intervalId = window.setInterval(() => {
-      if (document.visibilityState === "visible") refreshBadges();
+      if (document.visibilityState === "visible") refreshRuntime();
     }, 10_000);
     const onVisibility = () => {
-      if (document.visibilityState === "visible") refreshBadges();
+      if (document.visibilityState === "visible") refreshRuntime();
     };
     document.addEventListener("visibilitychange", onVisibility);
     return () => {

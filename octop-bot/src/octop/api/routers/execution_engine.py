@@ -217,7 +217,7 @@ async def put_global_execution_engine(
             # Updating model/thought_level on the already active external runner applies
             # dynamically on the next turn without tearing down active ACP sessions.
             needs_agent_reload = False
-        set_external_execution_engine(
+        updated = set_external_execution_engine(
             services.settings_repo,
             runner,
             model=body.model,
@@ -225,14 +225,18 @@ async def put_global_execution_engine(
             activated_by=getattr(user, "id", None),
         )
     else:
-        set_model_execution_engine(
+        updated = set_model_execution_engine(
             services.settings_repo,
             provider_name=body.provider_name,
             model=body.model or "",
             activated_by=getattr(user, "id", None),
         )
 
-    if needs_agent_reload and server.app_runtime is not None:
+    if (
+        needs_agent_reload
+        and updated.revision != previous_engine.revision
+        and server.app_runtime is not None
+    ):
         handler = getattr(server.app_runtime.agent_registry, "on_execution_engine_changed", None)
         if callable(handler):
             await handler()

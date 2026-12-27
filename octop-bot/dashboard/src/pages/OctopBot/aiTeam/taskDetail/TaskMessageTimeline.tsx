@@ -35,13 +35,14 @@ export interface TaskMessageTimelineProps {
   canSaveAsRule: boolean;
   rightCollapsed: boolean;
   sendingMsg: boolean;
+  versions: AiTeamDeliverableVersion[];
   messages: AiTeamGroupMessage[];
   groupCitations: AiTeamGroupCitation[];
   taskPendingReqs: AiTeamHumanRequest[];
   qaStreaming: QaStreamingState | null;
   onOpenNewTask?: () => void;
   onOpenCiteDrawer: (msgPk: number) => void;
-  onFocusDeliverable?: () => void;
+  onFocusDeliverable?: (version?: number) => void;
   onOpenTaskFile?: (path?: string | null) => void;
   onAdoptQaAsRevision?: (answerText: string) => void;
   onChangeComposerMode?: (mode: "ask" | "revise") => void;
@@ -73,6 +74,7 @@ export function TaskMessageTimeline({
   canSaveAsRule,
   rightCollapsed,
   sendingMsg,
+  versions,
   messages,
   groupCitations,
   taskPendingReqs,
@@ -118,6 +120,11 @@ export function TaskMessageTimeline({
     ));
   };
 
+  // A pre-upgrade stream can be shown unambiguously only for the first, sole handoff.
+  const firstDraft =
+    versions.length === 0 &&
+    (stage === "executing" || stage === "checking") &&
+    messages.filter((m) => m.slot.endsWith(":executor")).length === 1;
   return (
     <div className={styles.feed}>
       {!activeGroup ? (
@@ -155,6 +162,10 @@ export function TaskMessageTimeline({
               !isErrorMsg &&
               msg.slot.endsWith(":executor") &&
               msg.text.includes("已完成交付物正文");
+            const handoff = isExecutorHandoff
+              ? versions.find((v) => v.version === msg.handoff_version)
+              : undefined;
+            const live = !handoff && (msg.handoff_active ?? firstDraft);
             const isMe =
               isHuman &&
               (msg.sender_user_id === currentUserId ||
@@ -238,14 +249,23 @@ export function TaskMessageTimeline({
                     ) : isExecutorHandoff ? (
                       <ExecutorHandoffCard
                         text={msg.text}
-                        stage={stage}
-                        curVer={curVer}
-                        streamingDraft={streamingDraft}
+                        stage={live ? stage : undefined}
+                        curVer={handoff ?? null}
+                        streamingDraft={live ? streamingDraft : ""}
                         rightCollapsed={rightCollapsed}
                         groupCitations={groupCitations}
                         onOpenCiteDrawer={onOpenCiteDrawer}
-                        onFocusDeliverable={onFocusDeliverable}
-                        onOpenTaskFile={onOpenTaskFile}
+                        onFocusDeliverable={
+                          onFocusDeliverable &&
+                          (() => onFocusDeliverable(handoff?.version))
+                        }
+                        onOpenTaskFile={
+                          handoff &&
+                          handoff.version === activeGroup?.current_version &&
+                          !isWorking
+                            ? onOpenTaskFile
+                            : undefined
+                        }
                       />
                     ) : (
                       <>

@@ -10,6 +10,7 @@ import {
 import { useTranslation } from "react-i18next";
 import type { OctopAgent } from "../../../context/AgentContext";
 import type { BotGroup, WorkspaceBot } from "../../../api/modules/octopBot";
+import { SessionPanoramaButton } from "../../Sessions/SessionPanoramaButton";
 import type { Session } from "../hooks/useSessions";
 import { isAgentChatReady } from "../../../utils/agentError";
 import { isTeamAgent } from "../../../utils/teamAgent";
@@ -317,6 +318,7 @@ export default function ConversationDirectory({
     >
       <header className={styles.heading}>
         <h2>{title}</h2>
+        <SessionPanoramaButton />
         {newItems.length > 0 && (
           <Dropdown
             menu={{ items: newItems }}

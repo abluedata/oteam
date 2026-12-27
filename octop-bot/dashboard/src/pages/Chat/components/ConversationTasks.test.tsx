@@ -11,6 +11,11 @@ import {
   organizationMessagesApi,
   type LinkedTaskMessage,
 } from "../../../api/modules/organizationMessages";
+import {
+  executionEngineApi,
+  type ExecutionEnginePayload,
+} from "../../../api/modules/executionEngine";
+import { HandoffComposer } from "./HandoffComposer";
 import { ChiefFrame } from "./ChiefFrame";
 import { useConversationTasks } from "./ConversationTasks";
 import { useChatPublishTask } from "../hooks/useChatPublishTask";
@@ -170,7 +175,7 @@ it("separates direct chat from real assignments and opens only the associated ex
   expect(await screen.findByText("任务 2")).toBeVisible();
   expect(screen.queryByText("任务 1")).toBeNull();
   expect(screen.queryByText("任务 3")).toBeNull();
-  expect(screen.getByText("小 O 移交")).toBeVisible();
+  expect(screen.getByText("小o 移交")).toBeVisible();
   const direct = screen.getByRole("button", { name: /单独对话.*doc/ });
   expect(direct).toHaveAttribute("aria-current", "true");
   fireEvent.click(screen.getByText("任务 2"));
@@ -212,7 +217,9 @@ it("keeps the chief as chat only, with proposal handling and no task gallery", a
     "data-can-confirm",
     "true",
   );
-  expect(await screen.findAllByText("排队中")).toHaveLength(2);
+  // The task is already running before its first step arrives.
+  expect(await screen.findAllByText("正在处理")).toHaveLength(2);
+  expect(screen.queryByText("排队中")).toBeNull();
   expect(screen.queryByTestId("published-task-messages-bar")).toBeNull();
 });
 it("fails closed across non-personal views, even with pending requests", async () => {
@@ -239,7 +246,7 @@ it("offers a retry after an unavailable board and can collapse back to chat", as
     .mockRejectedValueOnce(new Error("internal"))
     .mockResolvedValue({ items: [item(2, "doc")] });
   render(page("doc"));
-  expect(await screen.findByText("暂时无法读取小 O 任务")).toBeVisible();
+  expect(await screen.findByText("暂时无法读取小o 任务")).toBeVisible();
   fireEvent.click(screen.getByRole("button", { name: "刷新状态" }));
   expect(await screen.findByText("任务 2")).toBeVisible();
   fireEvent.click(screen.getByRole("button", { name: "收起任务卡片" }));
@@ -443,7 +450,7 @@ it("shows origin, time and the latest summary, prioritizing a pending question o
   ]);
   render(threadAt("thr_2"));
   const card = (await screen.findByText("导出权限方案")).closest("article")!;
-  expect(card).toHaveTextContent("小 O 替你交过来的");
+  expect(card).toHaveTextContent("小o 替你交过来的");
   expect(card).not.toHaveTextContent("同名");
   expect(card.querySelector("time")).toBeVisible();
   expect(card).toHaveTextContent("需要回溯多久？");
@@ -474,7 +481,7 @@ it("shows the source on a single handoff without duplicating the task title", as
   render(threadAt("direct", false));
   const card = await screen.findByRole("article");
   expect(card.textContent?.split("任务 1")).toHaveLength(2);
-  expect(card).toHaveTextContent("小 O 替你交过来的");
+  expect(card).toHaveTextContent("小o 替你交过来的");
   expect(card).not.toHaveTextContent("同名");
   expect(card).not.toHaveTextContent("共 1 轮");
 });
@@ -641,4 +648,113 @@ it("opens the selected expert handoff beside the direct conversation, sends only
   );
   expect(screen.queryByTestId("handoff-pane")).toBeNull();
   expect(screen.queryByText("第一次请求")).toBeNull();
+});
+
+function modelPanel() {
+  const current: LinkedTaskMessage = {
+    ...item(19, "doc"),
+    strategy: "single",
+    status: "completed",
+    execution_steps: [
+      {
+        agent: "doc",
+        node: "doc",
+        expert_name: "文档专家",
+        runner: "codex",
+        model: "old-model",
+        effort: "high",
+        status: "completed",
+      },
+    ],
+  };
+  const next = {
+    ...current,
+    group_id: "next",
+    parent_task_id: current.group_id,
+  };
+  const get = vi.spyOn(executionEngineApi, "get").mockResolvedValue({
+    engine: {
+      runner: "codex",
+      kind: "external_agent",
+      model: "old-model",
+      thought_level: "high",
+    },
+    external_agents: [
+      {
+        runner: "codex",
+        ready: true,
+        label: "Codex",
+        available_models: ["old-model", "new-model"],
+        thought_level_options: [
+          { id: "high", name: "high" },
+          { id: "medium", name: "medium" },
+        ],
+      },
+      { runner: "pi", ready: true, label: "Other engine" },
+    ],
+  } as ExecutionEnginePayload);
+  const set = vi
+    .spyOn(executionEngineApi, "set")
+    .mockResolvedValue({} as ExecutionEnginePayload);
+  const send = vi
+    .spyOn(organizationMessagesApi, "continueTask")
+    .mockResolvedValue(next);
+  const chief = vi.fn().mockResolvedValue(true);
+  const { container } = render(
+    <MemoryRouter>
+      <HandoffComposer
+        expert="doc"
+        conversation={{ root: current, latest: current, rounds: [current] }}
+        refreshLinks={vi.fn()}
+        rememberLinkedTask={vi.fn()}
+        onDelegateFollowUp={chief}
+      />
+    </MemoryRouter>,
+  );
+  const input = container.querySelector("textarea")!;
+  return { get, set, send, input, chief };
+}
+
+it("chooses a model only for this expert's next turn, without writing global settings", async () => {
+  const { set, send, input } = modelPanel();
+  fireEvent.click(screen.getByRole("button", { name: /Codex.*old-model/ }));
+  const menuItem = await screen.findByRole("button", { name: /new-model/ });
+  expect(screen.queryByText("Other engine")).toBeNull();
+  fireEvent.click(menuItem);
+  expect(set).not.toHaveBeenCalled();
+  fireEvent.change(input, { target: { value: "接着写" } });
+  fireEvent.keyDown(input, { key: "Enter" });
+  await waitFor(() =>
+    expect(send).toHaveBeenCalledWith(
+      expect.objectContaining({
+        expert_id: "doc",
+        task_id: "g19",
+        round_model: { model: "new-model", effort: "high" },
+      }),
+    ),
+  );
+});
+
+it("keeps a rejected draft and offers explicit coordinator confirmation", async () => {
+  const { send, input, chief } = modelPanel();
+  send.mockRejectedValueOnce(
+    new Error(
+      JSON.stringify({
+        error: {
+          code: "PRIVATE_TASK_CONFIRMATION_REQUIRED",
+          details: { reason: "confirmation_required" },
+        },
+      }),
+    ),
+  );
+  fireEvent.change(input, { target: { value: "仅核对文字" } });
+  fireEvent.keyDown(input, { key: "Enter" });
+  const retry = await screen.findByRole("button", { name: /重新确认/ });
+  expect(input).toHaveValue("仅核对文字");
+  expect(chief).not.toHaveBeenCalled();
+  fireEvent.change(input, { target: { value: "仅核对文字（已修改）" } });
+  fireEvent.click(retry);
+  await waitFor(() => expect(chief).toHaveBeenCalledTimes(1));
+  expect(chief.mock.calls[0][0]).toContain("仅核对文字（已修改）");
+  expect(chief.mock.calls[0][0]).toContain("文档专家");
 });

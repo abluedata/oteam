@@ -7,6 +7,7 @@ import {
   nativeImage,
   net,
   protocol,
+  safeStorage,
   screen,
   shell,
   Tray,
@@ -31,10 +32,10 @@ import {
 import { resolveAppVersion } from "./app-version";
 import { PRODUCT_NAME } from "../shared/product";
 import { desktopLog, installDesktopLog } from "./log/desktop-log";
-import { DeviceCredentialStore } from "./session/device-credential";
 import { DeviceSessionClient } from "./session/device-session";
-import { safeStorageCipher, warnIfKeychainUnavailable } from "./session/safe-storage-cipher";
+import { openDeviceCredentials } from "./session/safe-storage-cipher";
 import { ClientSettingsStore, defaultClientSettingsPath } from "./storage/client-settings";
+import { phonePreview, profileIssue } from "./supervisor/phone-preview";
 import { readLoginShellEnv, resolveOctopHome } from "./supervisor/shell-env";
 import { reserveRandomPort } from "./supervisor/random-port";
 import {
@@ -881,6 +882,18 @@ async function boot(): Promise<void> {
   const loginShellEnv =
     process.platform === "win32" ? {} : await readLoginShellEnv(process.env.SHELL);
   const octopHome = resolveOctopHome(process.env, loginShellEnv);
+  const preview = phonePreview(app.isPackaged, app.getName(), process.platform);
+  if (preview) {
+    const issue = await profileIssue(octopHome);
+    if (issue) {
+      early.showError({
+        message: issue === "in-use"
+          ? "另一份 Oteam 正在使用这台电脑的数据。请先在原窗口按 ⌘Q 完全退出，再重新启动互联测试版。"
+          : "无法确认 Oteam 数据是否正在使用。请关闭其他 Oteam 窗口后重试。",
+      });
+      return;
+    }
+  }
   installDesktopLog(octopHome);
   desktopLog().info(`desktop ${appVersion} home=${octopHome}`);
   await installSystemTray();
@@ -956,16 +969,10 @@ async function boot(): Promise<void> {
 
   // §7 accounts: the device credential lives in the data root, next to the
   // database it unlocks, and only the main process ever sees it.
-  const cipher = safeStorageCipher();
-  await warnIfKeychainUnavailable(cipher);
-  const credentialStore = new DeviceCredentialStore(octopHome, cipher);
-  try {
-    // v1 could leave a plaintext credential behind; this is the only place that
-    // adopts it — re-encrypting when a keychain exists, deleting it otherwise.
-    await credentialStore.migrate();
-  } catch (err) {
-    desktopLog().warn(`[desktop] device credential migration failed: ${String(err)}`);
-  }
+  const credentialStore = await openDeviceCredentials(
+    preview ? app.getPath("userData") : octopHome,
+    safeStorage,
+  );
   deviceSession = new DeviceSessionClient({
     store: credentialStore,
     baseUrl: () => (apiAdmissionClosed || !backendPort ? null : `http://127.0.0.1:${backendPort}`),

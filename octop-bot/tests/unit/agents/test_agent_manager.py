@@ -11,7 +11,7 @@ from collections.abc import AsyncIterator
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
-from unittest.mock import AsyncMock, MagicMock
+from unittest.mock import AsyncMock, MagicMock, patch
 
 import httpx
 import pytest
@@ -1704,25 +1704,23 @@ async def test_delete_keeps_caller_workspace_and_removes_managed_dirs(
 
 @pytest.mark.asyncio
 async def test_delete_still_removes_db_row_when_workspace_rmtree_fails(
-    manager: AgentManager, monkeypatch: Any
+    manager: AgentManager,
 ) -> None:
     """A failed workspace rmtree must not abort agent deletion (mirrors user removal)."""
-    import shutil
-
     agent_id = "AGT_DELETE_ERR"
     manager._repos.agent_repo.create(agent_id=agent_id, user_id=None, name="delete-err")
-
-    def _fail_rmtree(path: object) -> None:
-        raise OSError("permission denied")
-
-    monkeypatch.setattr(shutil, "rmtree", _fail_rmtree)
+    workspace = manager._paths.ensure_agent_workspace(agent_id)
 
     harness_manager = MagicMock()
     harness_manager.aremove_agent = AsyncMock()
     manager._harness_manager = harness_manager
 
-    await manager.delete(agent_id)
+    # Restore rmtree before the per-test HOME fixture cleans up its own directory.
+    with patch("shutil.rmtree", side_effect=PermissionError("permission denied")) as remove:
+        await manager.delete(agent_id)
 
+    remove.assert_any_call(workspace)
+    assert workspace.exists()
     assert manager.get_row(agent_id) is None
 
 

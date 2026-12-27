@@ -917,14 +917,14 @@ def test_034_upgrade_preserves_prior_database(tmp_path, monkeypatch):
         run_migrations(db)
         run_migrations(db)
         with db.connect() as conn:
-            assert conn.execute("SELECT version FROM _schema_version").fetchone()[0] == 41
+            assert conn.execute("SELECT version FROM _schema_version").fetchone()[0] == 42
             assert conn.execute("SELECT COUNT(*) FROM browser_grants").fetchone()[0] == 0
             assert conn.execute("SELECT COUNT(*) FROM browser_pages").fetchone()[0] == 0
             assert conn.execute("SELECT COUNT(*) FROM control_runs").fetchone()[0] == 0
             assert conn.execute("PRAGMA foreign_key_check").fetchall() == []
         assert UserRepo(db).get(user_id).username == "existing"
         assert any(v == 34 for v, _ in _discover_migrations("postgresql"))
-        assert max(v for v, _ in _discover_migrations("postgresql")) == 41
+        assert max(v for v, _ in _discover_migrations("postgresql")) == 42
     finally:
         db.close()
 
@@ -976,3 +976,20 @@ def test_037_renames_only_legacy_personal_assistants(tmp_path, monkeypatch):
         assert agents.get("renamed").name == "自定义助手"
     finally:
         db.close()
+
+
+def test_read_stream_limits_its_own_cache_and_leaves_writer_untouched(db: SqlitePool) -> None:
+    with db.connect() as writer:
+        cache_size = writer.execute("PRAGMA cache_size").fetchone()[0]
+    with db.read_stream("SELECT version FROM _schema_version", ()) as cursor:
+        assert cursor.fetchone()[0] > 0
+        reader = cursor.connection
+        assert reader is not writer
+        assert reader.execute("PRAGMA cache_size").fetchone()[0] == -256
+        with pytest.raises(sqlite3.OperationalError):
+            reader.execute("UPDATE _schema_version SET version = version")
+    with db.connect() as writer:
+        assert writer.execute("PRAGMA cache_size").fetchone()[0] == cache_size
+    db.close()
+    with pytest.raises(sqlite3.ProgrammingError):
+        reader.execute("SELECT 1")

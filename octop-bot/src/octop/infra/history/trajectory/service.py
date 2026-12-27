@@ -43,10 +43,10 @@ class _ThreadInFlight:
     last_publish_at: dict[str, float] = field(default_factory=dict)
 
 
-@dataclass(frozen=True)
+@dataclass(frozen=True, slots=True)
 class _CachedMetrics:
-    value: TrajectoryMetrics
-    expires_at: float
+    value: TrajectoryMetrics | None = None
+    expires_at: float = 0.0
 
 
 class TrajectoryService:
@@ -158,13 +158,25 @@ class TrajectoryService:
     def metrics(self, thread_id: str, *, refresh: bool = False) -> TrajectoryMetrics:
         now = time.monotonic()
         cached = self._metrics_cache.get(thread_id)
-        if not refresh and cached is not None and cached.expires_at > now:
+        if not refresh and cached and cached.expires_at > now and cached.value is not None:
             return cached.value
-        value = aggregate_metrics(list(self._store.iter_for_export(thread_id)))
-        self._metrics_cache[thread_id] = _CachedMetrics(
-            value=value,
-            expires_at=now + _METRICS_CACHE_TTL_S,
-        )
+        with self._write_lock:
+            entry = self._metrics_cache.setdefault(thread_id, _CachedMetrics())
+            store = self._store
+        try:
+            with store.metric_rows(thread_id) as rows:
+                value = aggregate_metrics(rows)
+        except BaseException:
+            # No per-thread placeholder should outlive a failed first read.
+            with self._write_lock:
+                if entry.value is None and self._metrics_cache.get(thread_id) is entry:
+                    del self._metrics_cache[thread_id]
+            raise
+        with self._write_lock:
+            # A concurrent write or store replacement detaches this cache entry.
+            # Never reinsert it after the scan or we could mask a newer event.
+            if self._metrics_cache.get(thread_id) is entry:
+                self._metrics_cache[thread_id] = _CachedMetrics(value, now + _METRICS_CACHE_TTL_S)
         return value
 
     def has_kind(self, thread_id: str, kind: str) -> bool:

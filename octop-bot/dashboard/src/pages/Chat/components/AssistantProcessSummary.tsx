@@ -8,7 +8,8 @@ import {
   useState,
   type ReactNode,
 } from "react";
-import { ChevronRight, Scale } from "lucide-react";
+import { combinedOutcome, dispatchLabel } from "../utils/dispatchOutcome";
+import { CircleAlert, Check, ChevronRight, Scale } from "lucide-react";
 import type { TFunction } from "i18next";
 import { useTranslation } from "react-i18next";
 import cx from "classnames";
@@ -305,6 +306,8 @@ function AssistantProcessSummary({
     ) : null;
   }
 
+  const outcome = combinedOutcome(split.tools);
+  const attention = outcome && outcome !== "accepted";
   const summaryText =
     toolCount > 0 && thinkingCount > 0
       ? t("chat.processSummary", {
@@ -323,7 +326,10 @@ function AssistantProcessSummary({
         });
 
   return (
-    <div className={styles.processSummary}>
+    <div
+      className={styles.processSummary}
+      data-expanded={expanded ? "true" : undefined}
+    >
       <button
         type="button"
         className={cx(
@@ -345,7 +351,31 @@ function AssistantProcessSummary({
               </span>
             </span>
           ) : (
-            summaryText
+            <span
+              style={{
+                display: "inline-flex",
+                alignItems: "center",
+                gap: 5,
+              }}
+            >
+              {attention ? (
+                <CircleAlert size={13} aria-hidden />
+              ) : (
+                <Check
+                  size={13}
+                  strokeWidth={2.2}
+                  style={{
+                    color: "var(--fn-color-success, #16a34a)",
+                    flexShrink: 0,
+                  }}
+                  aria-hidden
+                />
+              )}
+              <span data-dispatch={outcome}>
+                {summaryText}
+                {outcome && " · " + dispatchLabel(outcome, t)}
+              </span>
+            </span>
           )}
         </span>
         <ChevronRight

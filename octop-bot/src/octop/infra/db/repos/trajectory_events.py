@@ -3,11 +3,12 @@
 from __future__ import annotations
 
 import json
-from collections.abc import Iterator
+from collections.abc import Iterable, Iterator
+from contextlib import contextmanager
 from dataclasses import dataclass
-from typing import Any, Literal, cast
+from typing import Any, Literal, NamedTuple, cast
 
-from octop.infra.db.pool import DatabasePool
+from octop.infra.db.pool import DatabasePool, SqlitePool, qmark_to_pyformat
 from octop.infra.db.repos._base import DbRow, bool_int, sql_in_placeholders
 
 TrajectoryKind = Literal[
@@ -43,10 +44,22 @@ _SELECT_COLS = (
 )
 
 
-def _event_from_row(row: DbRow) -> TrajectoryEvent:
-    raw = row["payload_json"]
+class TrajectoryMetricRow(NamedTuple):
+    kind: str
+    payload: dict[str, Any]
+
+
+def _payload(raw: object) -> dict[str, Any]:
     loaded: Any = json.loads(str(raw)) if raw else {}
-    payload: dict[str, Any] = loaded if isinstance(loaded, dict) else {}
+    return loaded if isinstance(loaded, dict) else {}
+
+
+def _metric_rows(rows: Iterable[Any]) -> Iterator[TrajectoryMetricRow]:
+    for row in rows:
+        yield TrajectoryMetricRow(str(row[0]), _payload(row[1]))
+
+
+def _event_from_row(row: DbRow) -> TrajectoryEvent:
     turn_id = row["turn_id"]
     request_seq = row["request_seq"]
     return TrajectoryEvent(
@@ -60,7 +73,7 @@ def _event_from_row(row: DbRow) -> TrajectoryEvent:
         request_seq=int(request_seq) if request_seq is not None else None,
         is_error=bool(row["is_error"]),
         summary=str(row["summary"] or ""),
-        payload=payload,
+        payload=_payload(row["payload_json"]),
     )
 
 
@@ -209,6 +222,25 @@ class TrajectoryEventRepo:
                 (thread_id,),
             )
         return int(cursor.rowcount or 0)
+
+    @contextmanager
+    def metric_rows(self, thread_id: str) -> Iterator[Iterator[TrajectoryMetricRow]]:
+        """Keep one ordered snapshot open only for the local aggregation."""
+        sql = "SELECT kind, payload_json FROM trajectory_events WHERE thread_id = ? ORDER BY seq"
+        params = (thread_id,)
+        if isinstance(self._db, SqlitePool):
+            with self._db.read_stream(sql, params) as cursor:
+                yield _metric_rows(cursor)
+            return
+        with self._db.connect() as conn:
+            if self._db.dialect == "postgresql":
+                # A regular psycopg cursor buffers the entire result on the client.
+                with conn.cursor(name="trajectory_metrics") as cursor:
+                    cursor.itersize = 64
+                    cursor.execute(qmark_to_pyformat(sql), params)
+                    yield _metric_rows(cursor)
+            else:
+                yield _metric_rows(conn.execute(sql, params))
 
     def iter_for_export(self, thread_id: str) -> Iterator[TrajectoryEvent]:
         with self._db.connect() as conn:

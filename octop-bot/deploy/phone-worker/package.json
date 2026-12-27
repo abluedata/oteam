@@ -1,0 +1,16 @@
+{
+  "name": "oteam-phone-worker",
+  "private": true,
+  "type": "module",
+  "devDependencies": {
+    "wrangler": "4.177.0",
+    "ws": "^8.23.1"
+  },
+  "scripts": {
+    "build": "node build.mjs",
+    "dev": "npm run build && wrangler dev --local --port 8799",
+    "deploy": "node build.mjs --release && wrangler deploy --domain oteam.ablue.top",
+    "test": "node smoke.mjs",
+    "test:android": "node android.test.mjs"
+  }
+}

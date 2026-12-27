@@ -2,12 +2,18 @@
 
 from __future__ import annotations
 
+import logging
+import os
+import shutil
 from collections.abc import Iterator
+from contextlib import suppress
 from pathlib import Path
 from tempfile import mkdtemp
 from typing import Any
 
 import pytest
+
+from tests.support.fast_sqlite import begin_test_scope, end_test_scope
 
 _REPO_ROOT = Path(__file__).resolve().parents[1]
 
@@ -70,6 +76,36 @@ def _suspend_proactive_care_loops(
     monkeypatch.setattr(ProactiveCareScheduler, "_schedule", lambda self, _id: None)
 
 
+@pytest.fixture(scope="session", autouse=True)
+def _fast_test_argon2_hasher() -> Iterator[None]:
+    """Use minimum-cost genuine Argon2id parameters during automated tests.
+
+    Preserves real ``$argon2id$`` encoding, salt randomness, and error handling
+    while cutting per-hash CPU from ~35 ms (64 MiB, 4 threads) to <0.1 ms.
+    """
+    from argon2 import PasswordHasher
+
+    from octop.infra.users import password as pw_mod
+
+    saved = pw_mod._HASHER
+    pw_mod._HASHER = PasswordHasher(time_cost=1, memory_cost=8, parallelism=1)
+    try:
+        yield
+    finally:
+        pw_mod._HASHER = saved
+
+
+@pytest.hookimpl(hookwrapper=True, tryfirst=True)
+def pytest_runtest_makereport(item: pytest.Item, call: pytest.CallInfo[None]) -> Iterator[None]:
+    outcome = yield
+    rep = outcome.get_result()
+    if rep.failed:
+        item.stash[_TEST_FAILED_KEY] = True
+
+
+_TEST_FAILED_KEY = pytest.StashKey[bool]()
+
+
 @pytest.fixture(scope="session")
 def _user_homes(tmp_path_factory: pytest.TempPathFactory) -> Path:
     # Keep per-test homes out of pytest's numbered tmp_path directory scans.
@@ -78,15 +114,18 @@ def _user_homes(tmp_path_factory: pytest.TempPathFactory) -> Path:
 
 @pytest.fixture(autouse=True)
 def _isolated_user_home(
+    request: pytest.FixtureRequest,
     _user_homes: Path,
     monkeypatch: pytest.MonkeyPatch,
-) -> Path:
+) -> Iterator[Path]:
     """Per-test HOME outside the test's ``tmp_path``.
 
     Keeping HOME off ``tmp_path`` avoids polluting directory listings and
     colliding with tests that create ``tmp_path / \"home\"`` themselves.
     Required for xdist so workers never share ``~/.octop`` / CLI state.
     """
+    module = _module_path(request.node.nodeid)
+    begin_test_scope(module)
     home = Path(mkdtemp(dir=_user_homes, prefix=""))
     monkeypatch.setenv("HOME", str(home))
     monkeypatch.setenv("USERPROFILE", str(home))
@@ -97,7 +136,21 @@ def _isolated_user_home(
         "OCTOP_CAPTCHA_V3_MIN_SCORE",
     ):
         monkeypatch.delenv(key, raising=False)
-    return home
+    try:
+        yield home
+    finally:
+        end_test_scope()
+        home_prefix = os.path.abspath(str(home)) + os.sep
+        for logger_name in ("", "uvicorn", "uvicorn.access", "uvicorn.error"):
+            lg = logging.getLogger(logger_name)
+            for handler in list(lg.handlers):
+                base = getattr(handler, "baseFilename", None)
+                if isinstance(base, str) and os.path.abspath(base).startswith(home_prefix):
+                    lg.removeHandler(handler)
+                    with suppress(Exception):
+                        handler.close()
+        if not request.node.stash.get(_TEST_FAILED_KEY, False):
+            shutil.rmtree(home, ignore_errors=True)
 
 
 @pytest.fixture

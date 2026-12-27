@@ -5,7 +5,6 @@ import {
   ChevronsDownUp,
   ChevronsUpDown,
   Columns2,
-  GitFork,
   ListFilter,
   MoreHorizontal,
   Maximize2,
@@ -36,6 +35,7 @@ import type { SessionViewMode } from "./useSessionPanes";
 import { isMacPlatform } from "../../utils/railShortcuts";
 import styles from "./SessionsRail.module.less";
 import { SessionAgentSettings } from "./SessionAgentSettings";
+import { SessionPanoramaButton } from "./SessionPanoramaButton";
 
 interface Props {
   overview: LocalSessionsOverview | null;
@@ -49,7 +49,7 @@ interface Props {
   paneCount: number;
   onQueryChange: (next: string) => void;
   onStatusFilterChange: (next: "all" | "running") => void;
-  onOpenPanorama?: () => void;
+  panoramaSessions: LocalSessionSummary[];
   onOpenQuickSwitcher?: () => void;
   onOpenInitModal?: () => void;
   onToggleViewMode: () => void;
@@ -76,7 +76,7 @@ export function LocalSessionsRail({
   paneCount,
   onQueryChange,
   onStatusFilterChange,
-  onOpenPanorama,
+  panoramaSessions,
   onOpenQuickSwitcher,
   onOpenInitModal,
   onToggleViewMode,
@@ -192,18 +192,10 @@ export function LocalSessionsRail({
           </span>
         </div>
         <div className={styles.railHeaderActions}>
-          {onOpenPanorama && (
-            <Tooltip title={t("workspaceSessions.panorama", "会话全景")}>
-              <button
-                type="button"
-                className={styles.iconBtn}
-                aria-label={t("workspaceSessions.panorama", "会话全景")}
-                onClick={onOpenPanorama}
-              >
-                <GitFork size={15} />
-              </button>
-            </Tooltip>
-          )}
+          <SessionPanoramaButton
+            className={styles.iconBtn}
+            sessions={panoramaSessions}
+          />
           <Tooltip title={t("workspaceSessions.newSession", "新建会话")}>
             <button
               type="button"

@@ -16,7 +16,6 @@ import { WorkspaceReference, type AddReference } from "./WorkspaceReference";
 import { SessionPaneContent } from "./SessionPaneContent";
 import { SessionSinglePaneView } from "./SessionSinglePaneView";
 import { revealSessionInRail } from "./SessionMoreActionsPopover";
-import { SessionPanorama } from "./SessionPanorama";
 import { describeSessionTabs } from "./describeSessionTabs";
 import {
   SessionScopeModal,
@@ -52,7 +51,6 @@ export default function SessionsPage() {
   const [query, setQuery] = useState("");
   const [drawerOpen, setDrawerOpen] = useState(false);
   const [drawerTab, setDrawerTab] = useState<CompanionDrawerTab>("files");
-  const [panoramaOpen, setPanoramaOpen] = useState(false);
   const [quickOpen, setQuickOpen] = useState(false);
   const [initModalOpen, setInitModalOpen] = useState(false);
   const [terminalMode, setTerminalMode] = useState(false);
@@ -60,17 +58,9 @@ export default function SessionsPage() {
     "horizontal" | "vertical"
   >("horizontal");
 
-  const { overview, loading, error, load, applyUpdatedSession } =
+  const { overview, allSessions, loading, error, load, applyUpdatedSession } =
     useLocalSessionsStream("all");
 
-  const allSessions = useMemo(() => {
-    const map = new Map<string, LocalSessionSummary>();
-    for (const s of overview?.recent ?? []) map.set(s.session_key, s);
-    for (const g of overview?.workspaces ?? []) {
-      for (const s of g.sessions) map.set(s.session_key, s);
-    }
-    return [...map.values()];
-  }, [overview]);
   const defaultSession = overview?.recent?.[0] ?? allSessions[0] ?? null;
   const {
     routeSessionKey,
@@ -438,7 +428,7 @@ export default function SessionsPage() {
             paneCount={panes.length}
             onQueryChange={setQuery}
             onStatusFilterChange={setStatusFilter}
-            onOpenPanorama={() => setPanoramaOpen(true)}
+            panoramaSessions={allSessions}
             onOpenQuickSwitcher={() => setQuickOpen(true)}
             onOpenInitModal={() => setInitModalOpen(true)}
             onToggleViewMode={handleToggleViewMode}
@@ -544,12 +534,6 @@ export default function SessionsPage() {
           </section>
         )}
       </SessionAssistantDock>
-      {visible && panoramaOpen && (
-        <SessionPanorama
-          sessions={allSessions}
-          onClose={() => setPanoramaOpen(false)}
-        />
-      )}
       {visible && (
         <SessionsWorkbenchOverlays
           narrow={narrow}

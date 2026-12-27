@@ -7,6 +7,7 @@ const ROUTE_PREFETCHERS: Record<string, () => Promise<unknown>> = {
   "/octop-bot": () => import("../pages/OctopBot"),
   "/experts": () => import("../pages/Experts"),
   "/tasks": () => import("../pages/Control/CronJobs"),
+  "/settings/phone": () => import("../pages/Settings/PhoneSettings"),
   "/connectors": () => import("../pages/Agent/Connectors"),
   "/skill-packages": () => import("../pages/SkillPackages"),
   "/knowledge-bases": () => import("../pages/KnowledgeBases"),

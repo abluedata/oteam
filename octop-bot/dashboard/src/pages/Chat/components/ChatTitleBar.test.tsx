@@ -67,7 +67,7 @@ describe("ChatTitleBar", () => {
       { initialProps: "doc:dashboard:1:assignment-thr_a" },
     );
     expect(result.current.activeSessionTitle).toBe(
-      "小 O 移交 · 文档专家 · 复核权限",
+      "小o 移交 · 文档专家 · 复核权限",
     );
     const continued = renderHook(() =>
       useConversationTitle(
@@ -79,7 +79,7 @@ describe("ChatTitleBar", () => {
       ),
     );
     expect(continued.result.current.activeSessionTitle).toBe(
-      "小 O 移交 · 文档专家 · 整理版本",
+      "小o 移交 · 文档专家 · 整理版本",
     );
     rerender("doc:dashboard:1:dm");
     expect(result.current.activeSessionTitle).toBe("文档专家");

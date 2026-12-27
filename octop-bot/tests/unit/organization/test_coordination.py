@@ -16,6 +16,7 @@ from octop.infra.bot_groups.ai_team_domain.threads import (
 from octop.infra.db.migrate import run_migrations
 from octop.infra.db.pool import SqlitePool
 from octop.infra.db.repos.settings import SettingsRepo
+from octop.infra.errors import OctopError
 from octop.infra.organization.coordination import Coordination, RouterInbox
 from octop.infra.organization.goals import NewGoal
 from octop.infra.organization.routing import Intent
@@ -42,6 +43,8 @@ class Writer:
 
     async def __call__(self, goal, node, prompt, write, cancel):
         self.calls.append(json.loads(prompt))
+        if node.action == "review":
+            return '{"verdict":"passed","summary":"逐项核对一致"}'
         return f"草稿 {node.node_id}"
 
 
@@ -102,9 +105,10 @@ async def test_draft_only_records_provider_reported_usage(db, monkeypatch, repor
 async def test_external_global_default_does_not_authorize_a_controlled_draft(db, monkeypatch):
     execution_engine.set_external_execution_engine(SettingsRepo(db), "antigravity")
     monkeypatch.setattr(execution_engine, "external_agent_policy_allowed_strict", lambda *_: True)
-    snap = await start(Organization(db), visibility="private")
-    assert snap.status == "failed"
-    assert snap.steps[-1].evidence == "uncontrolled_engine"
+    with pytest.raises(ControlError, match="uncontrolled_engine"):
+        await start(Organization(db), visibility="private")
+    with db.connect() as conn:
+        assert not conn.execute("SELECT 1 FROM organization_goals").fetchone()
 
 
 async def test_distinct_routers_consultation_and_approval_cycle(db):
@@ -522,3 +526,196 @@ async def test_rule_rejection_is_personal_and_never_exposes_a_withdrawn_candidat
         assert not c.execute(
             "SELECT 1 FROM organization_decisions WHERE group_id=?", (s.target_id,)
         ).fetchone()
+
+
+async def test_rejected_business_decision_is_replaced_by_revision(db):
+    writer = Writer()
+    org = Organization(db, executor=writer)
+    before = await start(org, decision="留样 7 天？", decider_id=2)
+    stale = cmd(before, "confirm_decision")
+    await org.submit(org.principal(2), stale.model_copy(update={"kind": "reject"}))
+    rejected = await org.drain(org.principal(1), before.run_id)
+    assert rejected.rejected and not writer.calls
+    new = await apply(org, rejected, "append", "改为留样 14 天")
+    assert new.requirements_version == 2
+    assert new.rejections[0].summary == "留样 7 天？"
+    assert new.pending[0].summary == "改为留样 14 天"
+    with pytest.raises(ControlError):
+        await org.submit(org.principal(2), cmd(before, "confirm_decision"))
+    await apply(org, new, "confirm_decision", user=2)
+    assert writer.calls[0]["confirmed"] == ["改为留样 14 天"]
+    with db.connect() as c:
+        assert tuple(
+            c.execute(
+                "SELECT requirements_version,summary,confirmed_by FROM organization_decisions WHERE group_id=?",
+                (before.target_id,),
+            ).fetchone()
+        ) == (2, "改为留样 14 天", 2)
+
+
+async def test_reissued_decision_shows_current_amendment_and_checks_stale_receipt(db):
+    org = Organization(db, executor=Writer())
+    initial = await start(org, decision="确认交付日")
+    amended = await apply(org, initial, "append", "交付日改为周三")
+    assert "交付日改为周三" in amended.pending[0].summary
+    org.control.request(
+        org.principal(1),
+        amended.run_id,
+        kind="decision",
+        node_id="decision",
+        summary="确认交付日",
+        pending_id=amended.pending[0].pending_id,
+        assignee_id=1,
+    )
+    stale = org.control.snapshot(org.principal(1), amended.run_id)
+    with pytest.raises(ControlError, match="stale"):
+        await apply(org, stale, "confirm_decision")
+
+
+@pytest.mark.parametrize("mode", ["auto", "hybrid"])
+async def test_project_team_has_planner_executor_and_review_with_versioned_verdict(db, mode):
+    writer = Writer()
+    org = Organization(db, executor=writer)
+    s = await start(org, mode=mode, allow_delegate=True, independent_review=True)
+    assert s.status == "waiting" and s.pending[0].kind == "delivery"
+    assert [m.speaker_id for m in s.messages[1:]] == ["ai-planner", "ai-executor", "ai-checker"]
+    assert writer.calls[1]["previous"] == ["草稿 draft-0"]
+    assert writer.calls[2]["previous"] == ["草稿 draft-0", "草稿 draft-1"]
+    assert writer.calls[0]["assigned_deliverable"] != writer.calls[1]["assigned_deliverable"]
+    assert "第 1 位" in writer.calls[0]["assigned_deliverable"]
+    assert "第 2 位" in writer.calls[1]["assigned_deliverable"]
+    assert "最终正文" in writer.calls[1]["assigned_deliverable"]
+    s = await apply(org, s, "accept_delivery")
+    assert s.status == "completed"
+    with db.connect() as c:
+        result = c.execute(
+            "SELECT content_md,author_agent_id,checker_agent_id,checker_verdict,checker_summary FROM deliverable_versions WHERE group_id=?",
+            (s.target_id,),
+        ).fetchone()
+        assert tuple(result) == (
+            "草稿 draft-1",
+            "ai-executor",
+            "ai-checker",
+            "passed",
+            "逐项核对一致",
+        )
+
+
+@pytest.mark.parametrize(
+    ("reply", "reason"),
+    [
+        (
+            '{"verdict":"needs_fix","summary":"不通过","fixed_gap":"25-8 应为 17，原稿为 19"}',
+            "review_unresolved",
+        ),
+        ("复核结论：不通过，原稿为 19", "invalid_review"),
+        ('{"verdict":"passed","fixed_gap":"仍有错误"}', "invalid_review"),
+        ('{"verdict":"passed"}', "invalid_review"),
+    ],
+)
+async def test_project_review_must_pass_before_human_acceptance(db, reply, reason):
+    async def generate(goal, node, prompt, write, cancel):
+        return reply if node.action == "review" else "25-8=19"
+
+    org = Organization(db, executor=generate)
+    s = await start(org, independent_review=True)
+    assert s.status == "failed" and not s.pending
+    assert s.steps[-1].node_id == "review" and s.steps[-1].evidence == reason
+    if reason == "review_unresolved":
+        assert "应为 17" in s.messages[-1].text
+    with db.connect() as c:
+        assert not c.execute(
+            "SELECT 1 FROM deliverable_versions WHERE group_id=?", (s.target_id,)
+        ).fetchone()
+
+
+async def test_missing_model_blocks_goal_without_persisting_a_failed_card(db):
+    with pytest.raises(ControlError, match="model_unavailable"):
+        await start(Organization(db), prototype_first=True)
+    with db.connect() as conn:
+        assert not conn.execute("SELECT 1 FROM organization_goals").fetchone()
+
+
+@pytest.mark.parametrize("change_engine", [False, True])
+async def test_explicit_controlled_external_probes_without_data_and_pins_engine(
+    db, monkeypatch, change_engine
+):
+    from octop.infra.run_control.contracts import ExecutionBinding
+
+    settings = SettingsRepo(db)
+    execution_engine.set_external_execution_engine(settings, "codex")
+    monkeypatch.setattr(execution_engine, "external_agent_policy_allowed_strict", lambda *_: True)
+    sent = []
+
+    async def model(db, runner, prompt, simple, assignment, cancel):
+        assert runner == "codex" and cancel.workspace is None
+        cancel.record(ExecutionBinding(runner=runner, model="qa-model"))
+        sent.append(prompt)
+        if len(sent) == 1:
+            assert "核查" not in prompt and "OK" in prompt
+            return "OK"
+        assert cancel.workspace_engine.model == "qa-model"
+        if "verdict" in prompt:
+            return '{"verdict":"passed","summary":"已核对"}'
+        return "按第 1 步执行"
+
+    monkeypatch.setattr("octop.infra.organization.workspace_engine.run_external", model)
+    monkeypatch.setattr("octop.infra.organization.execution.run_external", model)
+    org = Organization(db)
+    request = NewGoal(
+        command_id="approved",
+        intent=Intent(
+            goal="核查",
+            decision="确认后开始",
+            project_runner="codex",
+            allow_delegate=True,
+            independent_review=True,
+        ),
+    )
+    initial = await org.create(1, request)
+    s = await org.drain(org.principal(1), initial.run_id)
+    assert len(sent) == 1 and s.pending[0].kind == "decision"
+    if change_engine:
+        execution_engine.set_external_execution_engine(settings, "antigravity")
+    assert (await org.create(1, request)).run_id == s.run_id
+    assert len(sent) == 1
+    out = await apply(org, s, "confirm_decision")
+    if change_engine:
+        assert out.status == "failed" and len(sent) == 1
+        assert out.steps[0].evidence == "workspace_engine_changed"
+    else:
+        assert out.status == "waiting" and len(sent) == 4
+        assert all("核查" in prompt for prompt in sent[1:])
+        assert (await apply(org, out, "accept_delivery")).status == "completed"
+
+
+async def test_failed_project_account_probe_never_publishes_business_data(db, monkeypatch):
+    execution_engine.set_external_execution_engine(SettingsRepo(db), "codex")
+    monkeypatch.setattr(execution_engine, "external_agent_policy_allowed_strict", lambda *_: True)
+
+    async def unavailable(db, runner, prompt, *args):
+        assert "核查" not in prompt
+        raise ControlError("external_auth_required")
+
+    monkeypatch.setattr("octop.infra.organization.workspace_engine.run_external", unavailable)
+    with pytest.raises(ControlError, match="external_auth_required"):
+        await start(Organization(db), project_runner="codex")
+    with db.connect() as conn:
+        assert not conn.execute("SELECT 1 FROM organization_goals").fetchone()
+
+
+@pytest.mark.parametrize("agents", [[], ["ai-planner", "ai-executor"]])
+async def test_budget_covers_all_selected_roles_before_creating_project(db, agents):
+    org = Organization(db, executor=Writer())
+    with pytest.raises(OctopError, match="action budget"):
+        await start(
+            org,
+            agents=agents,
+            mode="fixed" if agents else "auto",
+            allow_delegate=not agents,
+            prototype_first=True,
+            independent_review=True,
+            action_budget=5,
+        )
+    with db.connect() as c:
+        assert not c.execute("SELECT 1 FROM organization_goals").fetchone()

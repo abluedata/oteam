@@ -219,3 +219,30 @@ async def test_dumps_ws_frame_serializes_tool_results_off_the_loop(
     text = await dumps_ws_frame(frame)
     assert calls == ["dumps_frame"]
     assert json.loads(text) == frame
+
+
+def test_private_txt_caption_keeps_the_file_but_not_the_model_payload() -> None:
+    example = '{"txt_material": "user example"}'
+    request = f"Read the file, compare with this:\n\n{example}"
+    payload = json.dumps({"txt_material": "17\n25\n<think>not model reasoning</think>"})
+    content = request + "\n\n" + payload
+    item = {
+        "filename": "cups.txt",
+        "media_type": "text/plain",
+        "kind": "file",
+        "workspace_path": "inbound/cups.txt",
+    }
+    msg = HumanMessage(
+        content=content, id="cup", additional_kwargs={"octop_inbound_attachments": [item]}
+    )
+    entry = _serialize_history_message(msg)
+    assert entry is not None
+    assert entry["content"] == [{"type": "text", "text": request}]
+    assert entry["inbound_attachments"] == [item]
+    assert msg.content == content
+    for extra in ({}, {"octop_inbound_attachments": [{**item, "filename": "cups.csv"}]}):
+        user = _serialize_history_message(
+            HumanMessage(content=request, id="other", additional_kwargs=extra)
+        )
+        assert user is not None
+        assert user["content"] == [{"type": "text", "text": request}]

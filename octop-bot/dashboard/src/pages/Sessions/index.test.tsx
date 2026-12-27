@@ -11,6 +11,7 @@ import {
   localSessionsApi,
   type LocalSessionsOverview,
 } from "../../api/modules/localSessions";
+import { octopBotApi } from "../../api/modules/octopBot/botWorkspace";
 import { workspacesApi } from "../../api/modules/workspaces";
 import { useEmbeddedChat, type ChatPageProps } from "../Chat/ChatRouteContext";
 import { clearSessionCaches } from "./sessionCaches";
@@ -269,6 +270,27 @@ describe("SessionsPage (Multi-Agent Session Hub)", () => {
     finish(sampleOverview);
     await screen.findAllByText("排查前端导航高亮");
     expect(localSessionsApi.detail).toHaveBeenCalledTimes(1);
+  });
+
+  it("reuses the sessions stream and shows each local session once in the panorama", async () => {
+    vi.spyOn(octopBotApi, "workspace").mockResolvedValue({
+      revision: 1,
+      pinned: [],
+      sections: [],
+      chief_id: "chief",
+      groups: [],
+      bots: [],
+    });
+    renderPage();
+    await screen.findByTestId("sessions-running-section");
+    fireEvent.click(screen.getByRole("button", { name: "会话全景" }));
+    const dialog = within(await screen.findByRole("dialog"));
+    expect(dialog.getAllByRole("link")).toHaveLength(3);
+    const local = dialog.getByRole("link", { name: /排查前端导航高亮/ });
+    expect(local).toHaveAttribute("href", "/sessions/s/antigravity%3Aag-1");
+    expect(localSessionsApi.subscribe).toHaveBeenCalledOnce();
+    fireEvent.click(dialog.getByRole("button", { name: "关闭全景" }));
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
   });
 
   it("aggregates sessions across Codex, Antigravity, and Oteam under workspaces with zero approval controls", async () => {

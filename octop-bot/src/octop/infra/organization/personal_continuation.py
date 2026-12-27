@@ -116,6 +116,8 @@ class Continuation:
             TaskOptions(
                 assistant=goal.plan.experts[0].agent_id,
                 collaboration="single",
+                round_model=self.inputs.round_model if self.inputs else None,
+                text_file=self.inputs.text_file if self.inputs else None,
                 images=self.inputs.images if self.inputs else [],
                 public_sources=self.inputs.public_sources if self.inputs else [],
             ),

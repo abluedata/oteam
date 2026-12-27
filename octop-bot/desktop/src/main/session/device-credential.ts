@@ -122,17 +122,14 @@ export class DeviceCredentialStore {
       return;
     }
 
-    if (await this.cipher.available()) {
-      await this.write(secret);
+    // Use the same fallback as a new registration if the keychain stalls
+    // between the availability probe and encryption.
+    await this.write(secret);
+    if (this.inMemory === null) {
       desktopLog().info("[desktop] re-encrypted the plaintext device credential");
-      return;
+    } else {
+      desktopLog().warn("[desktop] migrated the legacy device credential to memory for this launch");
     }
-
-    await this.clear();
-    this.inMemory = secret;
-    desktopLog().warn(
-      "[desktop] deleted the plaintext device credential — no OS keychain here, so this install is remembered for this launch only",
-    );
   }
 
   async getOrCreate(): Promise<LoadedCredential> {
@@ -145,7 +142,16 @@ export class DeviceCredentialStore {
   }
 
   async write(secret: string): Promise<void> {
-    if (!(await this.cipher.available())) {
+    let encrypted: string | undefined;
+    if (await this.cipher.available()) {
+      try {
+        encrypted = await this.cipher.encrypt(secret);
+      } catch {
+        // OS errors can contain sensitive input. Never log the error or the secret.
+        desktopLog().warn("[desktop] device credential encryption failed; using memory for this launch");
+      }
+    }
+    if (!encrypted) {
       // No keychain: the secret never touches the disk. Whatever is still there
       // is either v1 plaintext, which must not survive, or ciphertext we cannot
       // read right now — kept, because a locked keychain comes back.
@@ -157,7 +163,7 @@ export class DeviceCredentialStore {
     const payload: StoredCredential = {
       v: 1,
       encrypted: true,
-      secret: await this.cipher.encrypt(secret),
+      secret: encrypted,
     };
     await fs.mkdir(this.home, { recursive: true });
     await fs.writeFile(this.path, `${JSON.stringify(payload, null, 2)}\n`, {

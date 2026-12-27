@@ -41,7 +41,7 @@ export function TaskExecutionGuardBanners({
             <span>
               {countdownLeft > 0 ? (
                 <>
-                  <strong>秒后 AI 开始执行已批准的操作</strong>
+                  <strong>秒后核对并保存验收结果</strong>
                   （点错可随时撤销，不会改动任何外部数据）
                 </>
               ) : (
@@ -90,7 +90,7 @@ export function TaskExecutionGuardBanners({
                       activeGroup.execution.current_step_idx ?? 0
                     ].label
                   }」，发现问题可随时紧急叫停`
-                : "AI 正在按清单分步执行，发现问题可随时紧急叫停"}
+                : "正在核对并保存验收结果，发现问题可随时紧急叫停"}
             </span>
           </div>
           <button

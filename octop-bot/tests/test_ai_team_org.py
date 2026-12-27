@@ -806,27 +806,9 @@ async def test_execution_countdown_stop_rollback_and_finish(workspace, monkeypat
     assert rolled["reverted_count"] >= 1 and rolled["irreversible_count"] == 0
     assert rolled["execution"]["rolled_back"]
 
-    await approve(confirmed_high_risk=True)
-    async with ai_team.task_event_hub.subscribe(gid) as queue:
-        changed = await ai_team.change_task_execution(
-            pool, caller_user_id=li, group_id=gid, action="start-now"
-        )
-        assert changed["execution"]["steps"][0]["status"] == "running"
-        async with asyncio.timeout(3):
-            while True:
-                event = await queue.get()
-                execution = event.get("execution") or {}
-                if any(
-                    s["status"] == "done" and not s["reversible"]
-                    for s in execution.get("steps", [])
-                ):
-                    break
-        await ai_team.change_task_execution(pool, caller_user_id=li, group_id=gid, action="stop")
-    rolled = await ai_team.change_task_execution(
-        pool, caller_user_id=li, group_id=gid, action="rollback"
-    )
-    assert rolled["irreversible_count"] == 1
-    assert any(s["status"] == "done" and not s["reversible"] for s in rolled["execution"]["steps"])
+    # Approval can never attest to an external action, even after the warning is acknowledged.
+    assert all(step["reversible"] for step in approved["execution"]["steps"])
+    assert "external" not in {step["id"] for step in approved["execution"]["steps"]}
 
     monkeypatch.setattr(deliverables, "_EXEC_COUNTDOWN_SECONDS", 0.02)
     await approve(confirmed_high_risk=True)
@@ -835,6 +817,9 @@ async def test_execution_countdown_stop_rollback_and_finish(workspace, monkeypat
     assert detail["group"]["pipeline_stage"] == "approved"
     assert all(s["status"] == "done" for s in detail["group"]["execution"]["steps"])
     assert detail["deliverable_versions"][0]["human_status"] == "approved"
+    assert detail["group"]["execution"]["content_hash"] == approved["content_hash"]
+    assert detail["group"]["execution"]["version"] == version
+    assert detail["group"]["execution"]["verified_at"] > 0
 
 
 @pytest.mark.parametrize("raw_sql", [False, True])

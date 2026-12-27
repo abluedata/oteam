@@ -1,3 +1,4 @@
+import { useTranslation } from "react-i18next";
 import { useEffect, useState } from "react";
 import { Input, Modal } from "antd";
 import {
@@ -28,6 +29,7 @@ export function ApproveExecutionModal({
   onClose,
   onConfirm,
 }: ApproveExecutionModalProps) {
+  const { t } = useTranslation();
   const [checkedHighRisk, setCheckedHighRisk] = useState(false);
   const requiresCheck = Boolean(
     plan && (plan.has_high_risk || plan.steps.some((s) => !s.reversible)),
@@ -47,7 +49,7 @@ export function ApproveExecutionModal({
     <Modal
       open={open}
       onCancel={onClose}
-      title="确认交由 AI 执行"
+      title={t("controlledGoal.acceptDocument", "确认验收交付物")}
       width={640}
       footer={
         <div style={{ display: "flex", justifyContent: "flex-end", gap: 8 }}>
@@ -56,7 +58,7 @@ export function ApproveExecutionModal({
             className={styles.btnSecondary}
             onClick={onClose}
           >
-            先不执行，回去再看
+            先不验收，回去再看
           </button>
           <button
             type="button"
@@ -71,8 +73,11 @@ export function ApproveExecutionModal({
     >
       <div style={{ display: "flex", flexDirection: "column", gap: 14 }}>
         <div style={{ fontSize: 13, color: "var(--fn-text-secondary)" }}>
-          批准《<strong>{taskName}</strong>》后，AI
-          将按顺序执行以下动作，请先核对影响范围：
+          <strong>{taskName}</strong> ·{" "}
+          {t(
+            "controlledGoal.acceptScope",
+            "仅核对并保存当前交付版本，不执行外部操作。",
+          )}
         </div>
 
         <div className={styles.execActionList}>
@@ -132,7 +137,12 @@ export function ApproveExecutionModal({
               checked={checkedHighRisk}
               onChange={(e) => setCheckedHighRisk(e.target.checked)}
             />
-            <span>我已核对以上动作和影响范围，确认由 AI 执行</span>
+            <span>
+              {t(
+                "controlledGoal.riskNotice",
+                "我已核对高风险内容，知悉本次只保存验收结果，不执行外部操作",
+              )}
+            </span>
           </label>
         )}
 

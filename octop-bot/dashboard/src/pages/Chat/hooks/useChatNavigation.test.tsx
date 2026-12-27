@@ -74,6 +74,41 @@ describe("useChatNavigation stale thread", () => {
     vi.clearAllMocks();
   });
 
+  it("resyncs agent readiness on return from settings without waiting for polling", () => {
+    const refreshAgents = vi.fn().mockResolvedValue(undefined);
+    const { rerender } = renderHook(
+      (isVisible: boolean) =>
+        useChatNavigation({
+          routeAgentId: "chief",
+          resolvedAgentId: "chief",
+          personalAssistant: true,
+          threadId: "same",
+          activeThreadId: "same",
+          unreadCount: 0,
+          sessions: [session("same")],
+          sessionsLoading: false,
+          prefillInputRef: { current: "" },
+          loadHistory: vi.fn(),
+          clearMessages: vi.fn(),
+          ensureThreadInList: vi.fn(),
+          fetchSessions: vi.fn(),
+          refreshAgents,
+          isVisible,
+        }),
+      { wrapper, initialProps: true },
+    );
+
+    rerender(false);
+    expect(refreshAgents).not.toHaveBeenCalled();
+    rerender(true);
+    expect(refreshAgents).toHaveBeenCalledWith({ silent: true });
+    rerender(true);
+    rerender(false);
+    expect(refreshAgents).toHaveBeenCalledTimes(1);
+    rerender(true);
+    expect(refreshAgents).toHaveBeenCalledTimes(2);
+  });
+
   it.each([undefined, "missing"])(
     "never rebinds a personal entry to arbitrary history (%s)",
     async (threadId) => {

@@ -72,7 +72,7 @@ export function ExpertHandoffBrief({
 }: Props) {
   const { t } = useTranslation();
   const navigate = useChatNavigate();
-  const source = t("chat.workspace.handoffSource", "小 O 替你交过来的");
+  const source = t("chat.workspace.handoffSource", "小o 替你交过来的");
   const match = boundRound(conversation, expertId, threadId);
   if (!match || !match.item.agent_id || !match.item.source_id)
     return (
@@ -105,7 +105,7 @@ export function ExpertHandoffBrief({
               navigate(sourcePath, { state: { focusTask: current.group_id } })
             }
           >
-            {source} · {t("chat.workspace.handoffChat", "来自与小 O 的对话")}{" "}
+            {source} · {t("chat.workspace.handoffChat", "来自与小o 的对话")}{" "}
             <ArrowUpRight size={13} aria-hidden />
           </button>
           {match.index < chain.rounds.length - 1 && (

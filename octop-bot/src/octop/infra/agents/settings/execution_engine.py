@@ -157,6 +157,12 @@ def set_external_execution_engine(
         if thought_level is not None
         else (current.thought_level if same_runner else "")
     )
+    if (
+        same_runner
+        and current.model == resolved_model
+        and current.thought_level == resolved_thought
+    ):
+        return current
     updated = ActiveExecutionEngine(
         version=1,
         kind="external_agent",
@@ -189,6 +195,12 @@ def set_model_execution_engine(
         settings_repo.set_active_model(clean_provider, clean_model)
     else:
         clean_provider, clean_model = settings_repo.get_active_model()
+    if (
+        not current.is_external
+        and current.provider_name == clean_provider
+        and current.model == clean_model
+    ):
+        return current
     updated = ActiveExecutionEngine(
         version=1,
         kind="model",

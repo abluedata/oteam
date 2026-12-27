@@ -168,11 +168,11 @@ export function WorkspaceStageHeader({
               type="button"
               className={styles.stageBtn}
               onClick={onOpenPersonalSpace}
-              aria-label={t("chat.publishTask.personal", "小 O 任务")}
+              aria-label={t("chat.publishTask.personal", "小o 任务")}
               style={{ flexShrink: 0 }}
             >
               <Bot size={15} />
-              {!mobile && t("chat.publishTask.personal", "小 O 任务")}
+              {!mobile && t("chat.publishTask.personal", "小o 任务")}
             </button>
           )}
 

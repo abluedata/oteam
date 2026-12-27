@@ -339,7 +339,7 @@ describe("AiTeamWorkspace pause/resume, task AI role assignment & attachments", 
       screen.getByRole("button", { name: /发送并生成新版/ }),
     ).toBeInTheDocument();
     expect(
-      screen.queryByRole("button", { name: /确认并交给 AI 执行/ }),
+      screen.queryByRole("button", { name: /验收并保存交付物/ }),
     ).not.toBeInTheDocument();
     expect(screen.getAllByRole("button", { name: /^继续任务$/ })).toHaveLength(
       1,

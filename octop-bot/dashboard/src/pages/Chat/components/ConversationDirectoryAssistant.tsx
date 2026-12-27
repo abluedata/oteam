@@ -57,7 +57,7 @@ export function DirectoryIdentity({
     ? t("chat.workspace.personalAssistant", "个人助手")
     : "";
   const text = preview?.handoff
-    ? t("chat.workspace.fromChief", "小 O 移交") + " · " + preview.text
+    ? t("chat.workspace.fromChief", "小o 移交") + " · " + preview.text
     : preview?.text ||
       agent.description?.trim() ||
       bot?.description?.trim() ||

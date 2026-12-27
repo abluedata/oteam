@@ -10,6 +10,7 @@ import { useAgent } from "../../../context/AgentContext";
 import { SharedAgentAvatar } from "./SharedAgentAvatar";
 import { useChatAgentProfile } from "../ChatAgentProfileContext";
 import { useChatNavigate } from "../ChatRouteContext";
+import { isTeamTask, TEAM_SUMMARY } from "../utils/miraTaskHelpers";
 import { assignedSteps, handoffMessageId } from "../utils/taskConversations";
 import { PublishedTaskMessagesBar } from "./PublishedTaskMessagesBar";
 import {
@@ -44,6 +45,7 @@ function HandoffLine({
     item.selected_experts?.length === 1
       ? item.selected_experts[0]
       : undefined;
+  const unassignedTeam = !step && !team && isTeamTask(item);
   const expert = team || step?.expert_name || candidate;
   const actorId =
     step?.agent || (candidate ? item.selected_expert_ids?.[0] : undefined);
@@ -51,7 +53,7 @@ function HandoffLine({
   const faces = useChatAgentProfile()?.appearanceBots;
   const status =
     item.status === "running"
-      ? step?.status ?? "accepted"
+      ? step?.status ?? item.status
       : item.status === "failed" && step?.status === "completed"
       ? step.status
       : item.status;
@@ -63,7 +65,7 @@ function HandoffLine({
       : status === "waiting" && item.question_text
       ? item.question_expired
         ? t("privateHandoff.questionExpired")
-        : t("chat.workspace.waitingAnswer", "等你回答")
+        : t("chat.workspace.waitingAnswer", "待回答")
       : status === "completed" && step?.executor_ack === "responded"
       ? t("chat.workspace.replied", "已回复")
       : t("remote.status." + status, status);
@@ -87,7 +89,9 @@ function HandoffLine({
     ? t("privateHandoff.failedStep", "查看失败步骤")
     : t("chat.workspace.handoffProgress", "查看进度");
   const open = () =>
-    actorId && select
+    (team || unassignedTeam) && select
+      ? select(item.group_id, TEAM_SUMMARY)
+      : actorId && select
       ? select(item.group_id, actorId)
       : thread && step
       ? navigate(
@@ -132,7 +136,11 @@ function HandoffLine({
           </>
         ) : (
           <strong>
-            {(compact && item.title) ||
+            {(unassignedTeam &&
+              (status === "running"
+                ? t("mira.teamPlanning", "团队分工中")
+                : t("mira.teamSummary", "团队汇总"))) ||
+              (compact && item.title) ||
               t("chat.workspace.handoffTopic", "事项")}
           </strong>
         )}

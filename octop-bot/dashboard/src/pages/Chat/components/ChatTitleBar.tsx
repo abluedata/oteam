@@ -102,7 +102,7 @@ export function useConversationTitle(
     assistantName !== null
       ? session?.assignment
         ? [
-            t("chat.workspace.fromChief", "小 O 移交"),
+            t("chat.workspace.fromChief", "小o 移交"),
             assignmentTitle ? assistantName : null,
             assignmentTitle ||
               (name && name !== "New Chat" ? name : assistantName),

@@ -9,6 +9,7 @@ from __future__ import annotations
 import asyncio
 import base64
 import hashlib
+import json
 import os
 import re
 import socket
@@ -23,6 +24,30 @@ from cryptography.hazmat.primitives import serialization
 
 from tests.integration.test_remote_control_sync import LocalModel, wait_for_status
 from tests.integration.test_remote_relay_site import BROWSER, ROOT, build, site
+
+
+class PublishedTaskModel(LocalModel):
+    """Keep each handoff distinguishable when both screens follow the default plan."""
+
+    def __init__(self, *, malformed_review: bool):
+        super().__init__()
+        self.malformed_review = malformed_review
+
+    async def __call__(self, goal, node, prompt, write, cancel):
+        if node.action == "prototype_draft":
+            return await super().__call__(goal, node, prompt, write, cancel)
+        self.calls.append((node.action, prompt))
+        text = {
+            "ai-planner": "先核对审批状态，再说明撤回条件。",
+            "ai-executor": "仅未审批的采购计划可撤回。",
+            "ai-checker": (
+                "采购撤回方案"
+                if self.malformed_review
+                else '{"verdict":"passed","summary":"交付范围与修改后的原型一致。"}'
+            ),
+        }[node.agent]
+        write(text)
+        return text
 
 
 @asynccontextmanager
@@ -85,7 +110,7 @@ async def capture(page, name, *, desktop=False):
 @pytest.mark.skipif(
     not BROWSER, reason="build the dashboard and set OTEAM_PHONE_BROWSER=chrome for dual UI smoke"
 )
-@pytest.mark.parametrize("choice", ["stop", "accept", "reject"])
+@pytest.mark.parametrize("choice", ["stop", "accept", "reject", "invalid_review"])
 async def test_desktop_goal_and_phone_share_one_run(env, monkeypatch, tmp_path, choice):
     from playwright.async_api import async_playwright, expect
 
@@ -98,7 +123,7 @@ async def test_desktop_goal_and_phone_share_one_run(env, monkeypatch, tmp_path, 
         desktop_site(client._octop_app) as origin,
         async_playwright() as pw,
     ):
-        model = LocalModel()
+        model = PublishedTaskModel(malformed_review=choice == "invalid_review")
         client._octop_app.state.remote_runs.org.executor = model
         response = await client.patch(
             "/api/preferences", headers=auth, json={"locale": "zh", "onboarding_completed": True}
@@ -225,6 +250,7 @@ async def test_desktop_goal_and_phone_share_one_run(env, monkeypatch, tmp_path, 
             await capture(desktop, "04-desktop-stopped", desktop=True)
             await desktop.get_by_role("button", name="手机管理").click()
             await desktop.get_by_role("button", name="撤销授权", exact=True).click()
+            await desktop.get_by_role("button", name="确认撤销", exact=True).click()
             await expect(phone.get_by_text("设备授权已失效。请重新配对。")).to_be_visible()
             await expect(phone.get_by_text("采购撤回方案", exact=True)).to_have_count(0)
             await capture(phone, "05-phone-revoked")
@@ -262,6 +288,14 @@ async def decide(choice, client, auth, run, updated, desktop, phone, model):
 
     await click(phone, "确认原型")
     await click(phone, "确认提交")
+    if choice == "invalid_review":
+        failed = await wait_for_status(client, auth, run, "failed")
+        assert not failed["pending"] and "accept_delivery" not in failed["capabilities"]
+        assert model.calls[-1][0] == "review"
+        for page in (phone, desktop):
+            await expect(page.locator('strong[data-state="failed"]').first).to_be_visible()
+            await expect(page.get_by_role("button", name="验收交付")).to_have_count(0)
+        return
     for page in (phone, desktop):
         await expect(page.get_by_role("button", name="验收交付")).to_be_enabled()
     delivery = await wait_for_status(client, auth, run, "waiting")
@@ -272,7 +306,15 @@ async def decide(choice, client, auth, run, updated, desktop, phone, model):
     await click(desktop, "确认提交")
     complete = await wait_for_status(client, auth, run, "completed")
     assert [t["kind"] for t in complete["confirmations"]] == ["prototype", "delivery"]
-    assert [action for action, _ in model.calls] == ["prototype_draft", "prototype_draft", "draft"]
+    assert [action for action, _ in model.calls] == [
+        "prototype_draft",
+        "prototype_draft",
+        "draft",
+        "draft",
+        "review",
+    ]
+    assert json.loads(model.calls[3][1])["previous"][-1] == "先核对审批状态，再说明撤回条件。"
+    assert json.loads(model.calls[4][1])["previous"][-1] == "仅未审批的采购计划可撤回。"
     for page in (phone, desktop):
         await expect(page.locator('strong[data-state="completed"]').first).to_be_visible()
         await expect(page.get_by_role("button", name="验收交付")).to_have_count(0)

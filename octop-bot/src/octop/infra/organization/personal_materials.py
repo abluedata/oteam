@@ -8,10 +8,11 @@ from typing import Any
 
 from octop.infra.db.pool import DatabasePool
 from octop.infra.db.repos.thread_messages import ThreadMessageRepo, ThreadMessageRow
+from octop.infra.gateway.media.private_text import TextUpload
 from octop.infra.run_control import ControlError
 
 from .personal_experts import private_chief_thread
-from .personal_images import PersonalImage, matches_image_turn
+from .personal_images import PersonalImage, matches_upload_turn
 
 
 def owned_text(row: ThreadMessageRow, owner: int) -> str:
@@ -30,7 +31,7 @@ def owned_text(row: ThreadMessageRow, owner: int) -> str:
 
 def matches_source(row: ThreadMessageRow, owner: int, turn: dict[str, Any]) -> bool:
     if attachments := turn.get("attachments"):
-        return matches_image_turn(row, owner, turn["text"], attachments)
+        return matches_upload_turn(row, owner, turn["text"], attachments)
     return bool(owned_text(row, owner) == turn["text"])
 
 
@@ -81,6 +82,7 @@ def verify_source(
     text: str,
     materials: str,
     images: list[PersonalImage] | None = None,
+    text_file: TextUpload | None = None,
 ) -> None:
     """Re-read the exact frozen sources under the intake transaction."""
     try:
@@ -93,7 +95,9 @@ def verify_source(
         "message_id": mid,
         "text": text,
         "refs": sources,
-        "attachments": [image.model_dump() for image in images or []],
+        "attachments": [text_file.model_dump()]
+        if text_file
+        else [image.model_dump() for image in images or []],
         "history_ready": True,
         "history_end": ThreadMessageRepo(db).head(tid),
     }

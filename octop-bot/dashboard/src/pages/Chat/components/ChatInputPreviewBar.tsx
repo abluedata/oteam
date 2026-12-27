@@ -106,6 +106,12 @@ export default function ChatInputPreviewBar({
   availableModels,
   onModelChange,
 }: ChatInputPreviewBarProps) {
+  const { t } = useTranslation();
+  const removeLabel = (item: ChatAttachment, idx: number) =>
+    t("chat.removeStagedFile", "移除附件 {{name}}", {
+      name: item.filename || String(idx + 1),
+    });
+
   // Show the chip whenever a model is explicitly selected, mirroring how
   // connectors behave — not only when it differs from the
   // agent default (that was the old "override" behavior).
@@ -151,6 +157,7 @@ export default function ChatInputPreviewBar({
                 />
                 <button
                   className={styles.imagePreviewRemove}
+                  aria-label={removeLabel(attachment, idx)}
                   onClick={() => onRemoveAttachment(idx)}
                   type="button"
                 >
@@ -188,6 +195,7 @@ export default function ChatInputPreviewBar({
               />
               <button
                 className={styles.imagePreviewRemove}
+                aria-label={removeLabel(attachment, idx)}
                 onClick={() => onRemoveAttachment(idx)}
                 type="button"
               >
@@ -209,6 +217,7 @@ export default function ChatInputPreviewBar({
             </div>
             <button
               className={styles.imagePreviewRemove}
+              aria-label={removeLabel(attachment, idx)}
               onClick={() => onRemoveAttachment(idx)}
               type="button"
             >

@@ -131,7 +131,7 @@ export function useChatPublishTask({
       )
         return origin.id;
       creating ??= createSession().resolvedId;
-      const id = await creating;
+      const id = await creating.catch(() => "");
       if (!id) creating = undefined;
       return id;
     };
@@ -339,53 +339,56 @@ export function useChatPublishTask({
     }
   };
 
-  const handleControlledCreated = useCallback(
-    async ({ target_id }: { target_id: string; goal: string }) => {
-      const targetSourceId = await resolveSource();
-      if (targetSourceId) {
-        try {
-          const linked = await organizationMessagesApi.link({
-            group_id: target_id,
-            source_kind: sourceKind,
-            source_id: targetSourceId,
-            ...(latestMessageId ? { source_message_id: latestMessageId } : {}),
-            agent_id: activeAgentId ?? null,
-          });
-          rememberLinkedTask(linked);
-          requestAnimationFrame(() => {
-            (
-              document.querySelector(
-                `[data-testid="published-task-card-${linked.group_id}"]`,
-              ) ??
-              document.querySelector(
-                '[data-testid="published-task-messages-bar"]',
-              )
-            )?.scrollIntoView({ behavior: "smooth", block: "nearest" });
-          });
-        } catch {
-          // Goal still exists on Board even if conversation link fails
-        }
-        openNewSource(targetSourceId);
+  const chatPublication = {
+    async source() {
+      const id = await resolveSource().catch(() => null);
+      if (!id || !activeAgentId || origin !== source.current) {
+        throw new Error(
+          t(
+            "chat.publishTask.sourceUnavailable",
+            "无法确认原对话，任务未发布。请刷新对话后重试。",
+          ),
+        );
       }
+      return {
+        source_id: id,
+        agent_id: activeAgentId,
+        ...(latestMessageId ? { source_message_id: latestMessageId } : {}),
+      };
+    },
+    async created({ source_id }: { source_id: string }, targetId?: string) {
       if (source.current === origin) finishPublish();
+      openNewSource(source_id);
+      // Creation already persisted the link. Only retry the read, never create a second task.
+      for (let attempt = 0; targetId && attempt < 2; attempt++) {
+        const page = await organizationMessagesApi
+          .list("chat_thread", source_id)
+          .catch(() => null);
+        const item = page?.items.find((task) => task.group_id === targetId);
+        if (!item) continue;
+        rememberLinkedTask(item);
+        toast(
+          t("chat.publishTask.publishedToast", "已发布任务并同步到看板"),
+          "success",
+        );
+        requestAnimationFrame(() => {
+          document
+            .querySelector(
+              '[data-testid="published-task-card-' + item.group_id + '"]',
+            )
+            ?.scrollIntoView?.({ behavior: "smooth", block: "nearest" });
+        });
+        return;
+      }
       toast(
-        t("chat.publishTask.publishedToast", "已发布任务并同步到看板"),
-        "success",
+        t(
+          "chat.publishTask.refreshFailed",
+          "任务已创建，暂时无法显示原对话卡片。请刷新对话或前往看板查看，无需重复发布。",
+        ),
+        "warn",
       );
     },
-    [
-      activeAgentId,
-      latestMessageId,
-      resolveSource,
-      openNewSource,
-      origin,
-      rememberLinkedTask,
-      finishPublish,
-      sourceKind,
-      t,
-      toast,
-    ],
-  );
+  };
 
   const board = useConversationTasks(
     canPublish &&
@@ -468,7 +471,7 @@ export function useChatPublishTask({
   const overlays = canPublish ? (
     <>
       <Modal
-        title={t("chat.publishTask.handoff", "给小 O 派活")}
+        title={t("chat.publishTask.handoff", "给小o 派活")}
         centered
         classNames={{
           content: styles.dialog,
@@ -497,7 +500,7 @@ export function useChatPublishTask({
           <LockKeyhole size={14} aria-hidden />
           {t(
             "chat.publishTask.personalHint",
-            "仅自己可见。小o会在这里回报结果，也可在看板的「小 O 任务」中查看。",
+            "仅自己可见。小o会在这里回报结果，也可在看板的「小o 任务」中查看。",
           )}
         </p>
         <Input.TextArea
@@ -505,12 +508,12 @@ export function useChatPublishTask({
           autoFocus
           allowClear
           disabled={submitting}
-          placeholder={t("chat.publishTask.taskPrompt", "希望小 O 完成什么？")}
+          placeholder={t("chat.publishTask.taskPrompt", "希望小o 完成什么？")}
           onChange={(event) => {
             setAuthorized(false);
             setPersonalDraft(event.target.value);
           }}
-          aria-label={t("chat.publishTask.taskPrompt", "希望小 O 完成什么？")}
+          aria-label={t("chat.publishTask.taskPrompt", "希望小o 完成什么？")}
           rows={4}
           maxLength={4000}
           showCount
@@ -537,15 +540,7 @@ export function useChatPublishTask({
         projects={projects}
         prefill={draft.prefill}
         defaultControlled
-        onControlledCreated={handleControlledCreated}
-        onCreated={(res) => {
-          finishPublish();
-          if (res.group?.group_id) {
-            navigate(
-              "/octop-bot/groups/" + encodeURIComponent(res.group.group_id),
-            );
-          }
-        }}
+        chatPublication={chatPublication}
         toast={toast}
       />
       <PublishedTaskDetailDrawer

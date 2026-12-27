@@ -202,7 +202,15 @@ def _snapshot(
     ]
     return {
         "can_dispatch": can_dispatch,
-        **({"image_count": len(turn["attachments"])} if turn.get("attachments") else {}),
+        **(
+            (
+                {"text_filename": turn["attachments"][0]["filename"]}
+                if turn["attachments"][0].get("kind") == "file"
+                else {"image_count": len(turn["attachments"])}
+            )
+            if turn.get("attachments")
+            else {}
+        ),
         "experts": experts,
         "experts_complete": len(experts) == len(roster),
         "tasks": previews,

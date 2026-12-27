@@ -21,6 +21,34 @@
     padding-top: 6px;
     padding-bottom: 10px;
   }
+
+  &:has(> [data-testid="mira-right-utility-rail"]) {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    grid-template-rows: minmax(0, 1fr) auto auto;
+
+    > .chatMain {
+      grid-column: 1;
+      grid-row: 1;
+      min-width: 0;
+      min-height: 0;
+    }
+
+    > .panelResizer.vertical {
+      grid-column: 1;
+      grid-row: 2;
+    }
+
+    [data-dock-panel] {
+      grid-column: 1;
+      grid-row: 3;
+    }
+
+    > [data-testid="mira-right-utility-rail"] {
+      grid-column: 2;
+      grid-row: 1 / -1;
+    }
+  }
 }
 
 /* Legacy alias — prefer chatPageWithBottomDock on the page shell. */

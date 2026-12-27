@@ -33,7 +33,10 @@ const bundle = await build({
   envFile: false,
   publicDir: false,
   logLevel: "error",
-  define: { BASE_URL: JSON.stringify("") },
+  define: {
+    BASE_URL: JSON.stringify(""),
+    "import.meta.env.OTEAM_CLOUD_ONLY": JSON.stringify(process.env.OTEAM_CLOUD_ONLY === "1"),
+  },
   esbuild: { jsx: "automatic" },
   plugins: [
     {

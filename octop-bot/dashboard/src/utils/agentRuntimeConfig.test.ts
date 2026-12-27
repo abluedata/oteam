@@ -1,11 +1,26 @@
 import { describe, expect, it } from "vitest";
 import {
   buildAgentRuntimeRequest,
+  normalizeDefaultMainAgent,
   omitAgentRuntimeConfig,
   readAgentRuntimeFormValues,
 } from "./agentRuntimeConfig";
+import { UI_LOCALE_STORAGE_KEY } from "./localePrefs";
 
 describe("agentRuntimeConfig", () => {
+  it("localizes only legacy names, leaving a custom chief name intact", () => {
+    const before = localStorage.getItem(UI_LOCALE_STORAGE_KEY);
+    try {
+      localStorage.setItem(UI_LOCALE_STORAGE_KEY, "zh");
+      const legacy = { agent_id: "main", name: "main", is_main: true };
+      expect(normalizeDefaultMainAgent(legacy).name).toBe("个人助手小o");
+      const custom = { ...legacy, name: "小 O 工作室" };
+      expect(normalizeDefaultMainAgent(custom)).toBe(custom);
+    } finally {
+      if (before === null) localStorage.removeItem(UI_LOCALE_STORAGE_KEY);
+      else localStorage.setItem(UI_LOCALE_STORAGE_KEY, before);
+    }
+  });
   it("readAgentRuntimeFormValues parses numeric config keys", () => {
     expect(
       readAgentRuntimeFormValues({

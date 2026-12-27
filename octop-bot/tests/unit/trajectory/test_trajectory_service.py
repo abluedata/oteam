@@ -184,8 +184,8 @@ def test_finish_turn_attaches_usage_when_tools_follow_assistant(tmp_path: Path) 
 def test_metrics_reuses_short_lived_cache(tmp_path: Path) -> None:
     service, _bus = _service(tmp_path)
     service.observe_chunk("A1", "T1", {"type": "user", "content": "hello"})
-    iterate = MagicMock(side_effect=service._store.iter_for_export)  # noqa: SLF001
-    service._store.iter_for_export = iterate  # type: ignore[method-assign]  # noqa: SLF001
+    iterate = MagicMock(side_effect=service._store.metric_rows)  # noqa: SLF001
+    service._store.metric_rows = iterate  # type: ignore[method-assign]  # noqa: SLF001
 
     service.metrics("T1")
     service.metrics("T1")
@@ -431,3 +431,58 @@ def test_record_model_system_prompt_stores_full_text_once_per_turn(tmp_path: Pat
     listed = service.list_events("T1", before_seq=None, limit=20, kinds=["context"])
     prompts = [event for event in listed if event.payload.get("source") == "model_system"]
     assert [event.payload["content"] for event in prompts] == [prompt, "second turn prompt"]
+
+
+def test_metrics_do_not_construct_an_export(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    service, _ = _service(tmp_path)
+    service.observe_chunk("A1", "T1", {"type": "user", "content": "first"})
+    monkeypatch.setattr(service._store, "iter_for_export", MagicMock(side_effect=AssertionError))
+    assert service.metrics("T1").turns == 1
+
+
+def test_failed_metrics_reads_release_empty_entries_and_keep_valid_cache(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    service, _ = _service(tmp_path)
+    cached = service.metrics("T1")
+    broken = MagicMock(side_effect=ValueError("failed to decode"))
+    monkeypatch.setattr(service._store, "metric_rows", broken)
+    for tid in ("T1", "T2"):
+        with pytest.raises(ValueError, match="failed to decode"):
+            service.metrics(tid, refresh=True)
+    assert "T2" not in service._metrics_cache
+    assert service.metrics("T1") == cached
+
+
+def test_write_during_metrics_cannot_restore_stale_cache(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from octop.infra.history.trajectory import service as module
+
+    service, _ = _service(tmp_path)
+    service.observe_chunk("A1", "T1", {"type": "user", "content": "first"})
+    aggregate = module.aggregate_metrics
+
+    def write_after_scan(rows):
+        snapshot = aggregate(rows)
+        service.observe_chunk("A1", "T1", {"type": "user", "content": "second"})
+        return snapshot
+
+    with monkeypatch.context() as scoped:
+        scoped.setattr(module, "aggregate_metrics", write_after_scan)
+        assert service.metrics("T1").turns == 1
+    assert service.metrics("T1").turns == 2
+
+
+def test_cached_metrics_do_not_wait_for_unrelated_writers(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    service, _ = _service(tmp_path)
+    service.observe_chunk("A1", "T1", {"type": "user", "content": "first"})
+    current = service.metrics("T1")
+    writer = MagicMock()
+    writer.__enter__.side_effect = AssertionError("cache hit tried to acquire the write lock")
+    monkeypatch.setattr(service, "_write_lock", writer)
+    assert service.metrics("T1") == current

@@ -19,13 +19,21 @@ from octop.infra.db.repos._base import now_ts
 from octop.infra.db.repos.remote_devices import DeviceRow, RemoteDeviceRepo
 from octop.infra.errors import ErrorCode, OctopError
 
+# A desktop process owns one control plane. The old local test switch remains independent.
+_cloud_origin: str | None = None
+
+
+def set_cloud_origin(value: str | None) -> None:
+    global _cloud_origin
+    _cloud_origin = value
+
 
 def enabled() -> bool:
-    return os.environ.get("OCTOP_REMOTE_ACCESS") == "1"
+    return _cloud_origin is not None or os.environ.get("OCTOP_REMOTE_ACCESS") == "1"
 
 
 def phone_origin() -> str | None:
-    raw = os.environ.get("OCTOP_REMOTE_ORIGIN", "")
+    raw = _cloud_origin or os.environ.get("OCTOP_REMOTE_ORIGIN", "")
     try:
         url = urlsplit(raw)
         if url.hostname and not any(c.isspace() or c == "\\" for c in raw):
@@ -88,14 +96,16 @@ class DeviceAccess:
             raise denied("disabled")
         code = "".join(secrets.choice("ABCDEFGHJKLMNPQRSTUVWXYZ23456789") for _ in range(12))
         now = now_ts()
+        device_id = secrets.token_urlsafe(24)
         pairing_id = secrets.token_urlsafe(24)
         expires = now + 300
         if not self.repo.invite(
-            user_id, secrets.token_urlsafe(24), pairing_id, targets, _digest(code), expires, now
+            user_id, device_id, pairing_id, targets, _digest(code), expires, now
         ):
             raise denied()
         return {
             "pairing_id": pairing_id,
+            "device_id": device_id,
             "code": code,
             "expires_at": expires,
             "phone_origin": phone_origin(),

@@ -3,11 +3,10 @@ import { useTranslation } from "react-i18next";
 import { Modal, Space } from "antd";
 import {
   aiTeamApi,
-  type AiTeamAvailableRole,
-  type AiTeamCodeSource,
   type AiTeamRoleEngineSpec,
-  type AiTeamUser,
 } from "../../../api/modules/octopBot";
+import type { NewTaskModalPrefill, NewTaskModalProps } from "./newTaskProps";
+export type { NewTaskModalPrefill, NewTaskModalProps } from "./newTaskProps";
 import type { CodeSourceSelection } from "../aiTeam/CodeSourcePicker";
 import { extractTaskTitle } from "../aiTeamUtils";
 import {
@@ -25,7 +24,6 @@ import {
   writeNewTaskDraft,
   type NewTaskDraft,
   type TaskUploadedDoc,
-  type ToastFn,
 } from "./modalHelpers";
 import { NewTaskComposerSection } from "./NewTaskComposerSection";
 import { NewTaskMetaFields } from "./NewTaskMetaFields";
@@ -34,6 +32,9 @@ import { buildTaskRoleEnginesMap } from "./roleEngineHelpers";
 import { NewTaskAdvancedRolesSection } from "./TaskRolesAssignmentSection";
 import {
   ControlledExecutionFields,
+  controlledFailure,
+  minimumProjectActions,
+  projectRunnerFor,
   createDefaultControlledOptions,
   submitControlledGoalFromModal,
   type ControlledDraftOptions,
@@ -50,33 +51,6 @@ function hasNewTaskPrefill(prefill?: NewTaskModalPrefill | null): boolean {
   return Boolean(prefill?.goal || prefill?.input_content || prefill?.name);
 }
 
-export interface NewTaskModalPrefill {
-  project_id?: string;
-  name?: string;
-  goal?: string;
-  input_content?: string;
-}
-
-export interface NewTaskModalProps {
-  open: boolean;
-  onClose: () => void;
-  currentUserId?: number;
-  users?: AiTeamUser[];
-  availableRoles: AiTeamAvailableRole[];
-  codeSources?: AiTeamCodeSource[];
-  onCodeSourcesChanged?: (items: AiTeamCodeSource[]) => void;
-  activeTeamId?: string | null;
-  projects?: string[];
-  prefill?: NewTaskModalPrefill | null;
-  defaultControlled?: boolean;
-  onControlledCreated?: (result: {
-    target_id: string;
-    goal: string;
-  }) => void | Promise<void>;
-  onCreated: (bundle: Awaited<ReturnType<typeof aiTeamApi.createTask>>) => void;
-  toast: ToastFn;
-}
-
 export function NewTaskModal({
   open,
   onClose,
@@ -89,6 +63,7 @@ export function NewTaskModal({
   projects = [],
   prefill,
   defaultControlled = false,
+  chatPublication,
   onControlledCreated,
   onCreated,
   toast,
@@ -360,7 +335,18 @@ export function NewTaskModal({
     }
   };
 
+  const runner = projectRunnerFor(
+    engineCatalog,
+    controlledOpts,
+    availableRoles,
+  );
+  const underBudget =
+    controlledMode &&
+    controlledOpts.action_budget < minimumProjectActions(controlledOpts);
+  const needsConsent =
+    controlledMode && !!runner && controlledOpts.project_runner !== runner;
   const handleSubmit = async () => {
+    if (underBudget || needsConsent || submitting) return;
     const raw = promptText.trim();
     if (!raw && attachFiles.length === 0) {
       toast(
@@ -407,23 +393,27 @@ export function NewTaskModal({
     };
     setSubmitting(true);
     try {
+      const origin = await chatPublication?.source();
       if (controlledMode) {
         const res = await submitControlledGoalFromModal({
+          chatSource: origin,
           goalText: raw,
           projectId,
           materials: combinedAttachmentText,
           teamId: activeTeamId || null,
           deciderId: approverId || currentUserId || users[0]?.id || 0,
           ownerId: currentUserId || users[0]?.id || 0,
-          options: controlledOpts,
+          options: { ...controlledOpts, project_runner: runner },
           commandRef: controlledCmdRef,
           requiredMsg: t("controlledGoal.required"),
           failedMsg: t("controlledGoal.failed"),
         });
         resetLocalDraft();
-        await (onControlledCreated
-          ? onControlledCreated({ target_id: res.target_id, goal: raw })
-          : toast(`已发布受控任务「${title}」`, "success"));
+        if (origin) await chatPublication?.created(origin, res.target_id);
+        else
+          await (onControlledCreated
+            ? onControlledCreated({ target_id: res.target_id, goal: raw })
+            : toast(`已发布受控任务「${title}」`, "success"));
         onClose();
         return;
       }
@@ -433,6 +423,7 @@ export function NewTaskModal({
         false,
       );
       const res = await aiTeamApi.createTask({
+        chat_source: origin,
         name: title,
         goal: raw,
         input_doc_name: inputDocName,
@@ -448,14 +439,21 @@ export function NewTaskModal({
         code_subdirectory: codeSelection?.subdirectory || undefined,
       });
       resetLocalDraft();
-      toast(`已交给 AI 团队处理「${title}」`, "success");
-      onCreated(res);
+      if (origin) await chatPublication?.created(origin, res.group?.group_id);
+      else {
+        toast(`已交给 AI 团队处理「${title}」`, "success");
+        onCreated?.(res);
+      }
       onClose();
     } catch (err) {
-      const fallback = controlledMode
-        ? t("controlledGoal.failed")
-        : "创建任务失败";
-      toast(err instanceof Error ? err.message : fallback, "error");
+      toast(
+        controlledMode
+          ? controlledFailure(err, t)
+          : err instanceof Error
+          ? err.message
+          : "创建任务失败",
+        "error",
+      );
     } finally {
       setSubmitting(false);
     }
@@ -470,7 +468,10 @@ export function NewTaskModal({
       maskClosable={false}
       onCancel={onClose}
       onOk={() => void handleSubmit()}
-      okButtonProps={{ disabled: uploadingFiles || overCharLimit }}
+      okButtonProps={{
+        disabled:
+          uploadingFiles || overCharLimit || needsConsent || underBudget,
+      }}
       confirmLoading={submitting}
       title={t("controlledGoal.publishTask", "发布任务")}
       okText={t("controlledGoal.publishTask", "发布任务")}
@@ -528,6 +529,7 @@ export function NewTaskModal({
         />
 
         <ControlledExecutionFields
+          projectRunner={runner}
           enabled={controlledMode}
           onToggle={(next) => {
             setControlledMode(next);

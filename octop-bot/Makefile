@@ -60,6 +60,9 @@ help:
 	@echo "  run-online       Start octop run from .venv-online"
 	@echo ""
 	@echo "Quality targets:"
+	@echo "  fast             100x fast incremental checks on changed files (or FILES='a.py b.tsx')"
+	@echo "  test-cool        Low-temp full backend + frontend regression (Apple Silicon E-cores)"
+	@echo "  typecheck-fast   Incremental mypy daemon (dmypy) + incremental tsc -b"
 	@echo "  all              format-all + lint + typecheck + test (backend lint/typecheck/test)"
 	@echo "  precommit        check staged paths with scripts/verify.py"
 	@echo "  test-affected    explicit testmon run (can be full on a cold cache)"
@@ -241,9 +244,26 @@ test-live:
 precommit:
 	uv run --no-sync python scripts/verify.py --staged
 
+.PHONY: fast
+fast:
+ifdef FILES
+	uv run --no-sync python scripts/verify.py --fast $(FILES)
+else
+	uv run --no-sync python scripts/verify.py --changed --fast
+endif
+
 .PHONY: test-full
 test-full:
 	uv run --no-sync python scripts/verify.py --full
+
+.PHONY: test-cool
+test-cool:
+	OCTOP_TEST_PROFILE=cool uv run --no-sync python scripts/verify.py --full --cool
+
+.PHONY: typecheck-fast
+typecheck-fast:
+	uv run --no-sync dmypy run -- src/octop
+	cd $(DASHBOARD_DIR) && npx tsc -b
 
 # A cold or invalidated testmon database can select the whole backend.
 # Force selection alongside the non-live marker. Keep this out of the hook.

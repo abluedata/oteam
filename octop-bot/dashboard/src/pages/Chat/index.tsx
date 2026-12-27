@@ -115,7 +115,14 @@ import {
   ChatToolDockProvider,
   dockTabIdForToolCall,
 } from "./ChatToolDockContext";
+import { projectDeliveries } from "./utils/receiptProjection";
+import { searchAssistant } from "./utils/assistantSearch";
 import { ChiefFrame } from "./components/ChiefFrame";
+import {
+  MiraBubbleHoverActions,
+  MiraInlineSearch,
+  MiraLeftHeaderBar,
+} from "./components/MiraChromeControls";
 import { ChatDirectoryRail } from "./components/ChatDirectoryRail";
 import ChatTitleBar, {
   useConversationTitle,
@@ -664,6 +671,7 @@ export default function ChatPage(props: ChatPageProps = {}) {
     composerSession?.sessionMode,
     composerSession?.owned !== false,
     Boolean(privateAssistant),
+    isVisible,
   );
 
   const isEffectiveManagedChat = isManagedChat || Boolean(activeExternalEngine);
@@ -1609,6 +1617,111 @@ export default function ChatPage(props: ChatPageProps = {}) {
     />
   ) : null;
 
+  const [miraSearchOpen, setMiraSearchOpen] = useState(false);
+  const [miraSearchQuery, setMiraSearchQuery] = useState("");
+  useEffect(() => {
+    setMiraSearchOpen(false);
+    setMiraSearchQuery("");
+  }, [activeThreadId, resolvedAgentId]);
+
+  const miraTasks = useMemo(
+    () =>
+      expertBoard?.items ??
+      (publishTask.inlineResults.linkedTasks ?? []).filter(
+        (item) =>
+          item.agent_id === privateAssistant &&
+          item.source_id === activeThreadId &&
+          item.source_kind === "chat_thread",
+      ),
+    [
+      expertBoard?.items,
+      publishTask.inlineResults.linkedTasks,
+      privateAssistant,
+      activeThreadId,
+    ],
+  );
+
+  const searchText = chiefChat && miraSearchOpen ? miraSearchQuery.trim() : "";
+  const presented = useMemo(
+    () => (chiefChat ? projectDeliveries(messages, miraTasks) : messages),
+    [chiefChat, messages, miraTasks],
+  );
+  const searchView = useMemo(
+    () => searchAssistant(presented, miraTasks, searchText),
+    [presented, miraTasks, searchText],
+  );
+
+  const teamBridgeRenderRef = useRef(teamBridge.renderMessageActions);
+  teamBridgeRenderRef.current = teamBridge.renderMessageActions;
+  const teamBridgeActive = teamBridge.active;
+
+  const messageActionsContextValue = useMemo(() => {
+    if (chiefChat) {
+      return {
+        renderMessageActions: (
+          meta: import("./ChatRouteContext").EmbeddedMessageSlotMeta,
+        ) => (
+          <MiraBubbleHoverActions
+            meta={meta}
+            getTasks={() => searchView.tasks}
+            onQuote={(q) => chatInputRef.current?.insertQuote(q)}
+            onOpenDetail={publishTask.handoff.openDetail}
+            extra={
+              teamBridgeActive ? teamBridgeRenderRef.current(meta) : undefined
+            }
+          />
+        ),
+      };
+    }
+    if (teamBridgeActive) {
+      return {
+        renderMessageActions: (
+          meta: import("./ChatRouteContext").EmbeddedMessageSlotMeta,
+        ) => teamBridgeRenderRef.current(meta),
+      };
+    }
+    return null;
+  }, [
+    chiefChat,
+    teamBridgeActive,
+    searchView.tasks,
+    publishTask.handoff.openDetail,
+  ]);
+
+  const miraRailLaunchers = useMemo(
+    () => ({
+      dockOpen,
+      onOpenWorkspace:
+        !sharedExpertViewer && agentChatReady
+          ? toggleWorkspacePanel
+          : undefined,
+      onOpenBrowser: () => void handleToggleBrowserPanel(),
+      onOpenTerminal: canTerminal ? openTerminalTab : undefined,
+      onOpenFiles: !sharedExpertViewer ? () => openFileList() : undefined,
+      onOpenGit: () => openGitTab(),
+      modifiedCount: sharedExpertViewer ? 0 : panelFilePaths.length,
+      onRefreshAll: () => {
+        refreshHistory();
+        void (expertBoard?.refresh ?? publishTask.handoff.refreshLinks)();
+      },
+    }),
+    [
+      dockOpen,
+      sharedExpertViewer,
+      agentChatReady,
+      toggleWorkspacePanel,
+      handleToggleBrowserPanel,
+      canTerminal,
+      openTerminalTab,
+      openFileList,
+      openGitTab,
+      panelFilePaths.length,
+      refreshHistory,
+      expertBoard?.refresh,
+      publishTask.handoff.refreshLinks,
+    ],
+  );
+
   return (
     <ChatFilePreviewProvider
       openFilePreview={openFileAt}
@@ -1653,6 +1766,40 @@ export default function ChatPage(props: ChatPageProps = {}) {
             items={publishTask.inlineResults.linkedTasks}
             dockOpen={dockOpen}
             onCloseDock={handleDockClose}
+            onDelegateFollowUp={chiefChat ? wrappedHandleSend : undefined}
+            railLaunchers={miraRailLaunchers}
+            showUtilityRail={
+              !embedded && !inFreeGroup && !isMobile && chiefChat
+            }
+            dockSlot={
+              !inFreeGroup ? (
+                <ChatDockPanels
+                  ego={isVisible ? ego : undefined}
+                  isMobile={isMobile}
+                  dockOpen={dockOpen}
+                  dockMode={dockMode}
+                  isResizing={dockIsResizing}
+                  panelSizes={dockPanelSizes}
+                  agentId={resolvedAgentId ?? ""}
+                  filePaths={sharedExpertViewer ? [] : panelFilePaths}
+                  agentNameById={dockAgentNameById}
+                  openTabs={openTabs}
+                  activeTabId={activeTabId}
+                  onSelectTab={setDockActiveTab}
+                  onCloseTab={closeDockTab}
+                  onOpenFile={openFileAt}
+                  onOpenGitHistory={openGitHistoryTab}
+                  browserEnvironment={browserEnvironment}
+                  bridgeConnectionId={bridgeConnectionId}
+                  threadId={activeThreadId}
+                  isStreamingTurn={isStreaming}
+                  onModeChange={handleDockModeChange}
+                  onClose={handleDockClose}
+                  onResizeStart={dockHandleResizeStart}
+                  addTab={dockAddTab}
+                />
+              ) : null
+            }
             {...publishTask.handoff}
             className={cx(
               styles.chatMain,
@@ -1906,9 +2053,25 @@ export default function ChatPage(props: ChatPageProps = {}) {
                       isTeam={isTeamChat}
                       agent={activeAgent}
                       extraActions={
-                        hasMessages ? teamBridge.titleBarAction : null
+                        chiefChat ? (
+                          <MiraLeftHeaderBar
+                            tasks={miraTasks}
+                            searchOpen={miraSearchOpen}
+                            onToggleSearch={() =>
+                              setMiraSearchOpen((open) => !open)
+                            }
+                            profileLabel={profileOpenLabel}
+                            onOpenProfile={() => setAgentProfileOpen(true)}
+                            onOpenDetail={publishTask.handoff.openDetail}
+                            teamBridgeAction={
+                              hasMessages ? teamBridge.titleBarAction : null
+                            }
+                          />
+                        ) : hasMessages ? (
+                          teamBridge.titleBarAction
+                        ) : null
                       }
-                      sideSlot={sidePanelToggle}
+                      sideSlot={chiefChat ? null : sidePanelToggle}
                     />
                   ) : (
                     <div className={styles.chatTitleBarEmpty}>
@@ -1922,6 +2085,18 @@ export default function ChatPage(props: ChatPageProps = {}) {
                       {sidePanelToggle}
                     </div>
                   ))}
+                {chiefChat && (
+                  <MiraInlineSearch
+                    open={miraSearchOpen}
+                    query={miraSearchQuery}
+                    matchCount={searchView.count}
+                    onChange={setMiraSearchQuery}
+                    onClose={() => {
+                      setMiraSearchQuery("");
+                      setMiraSearchOpen(false);
+                    }}
+                  />
+                )}
                 {expertBoard?.inbox}
                 {(() => {
                   void forkBannerTick;
@@ -2079,20 +2254,19 @@ export default function ChatPage(props: ChatPageProps = {}) {
                         appearanceAgentId={resolvedAgentId}
                       >
                         <ChatMessageActionsContext.Provider
-                          value={
-                            teamBridge.active
-                              ? {
-                                  renderMessageActions:
-                                    teamBridge.renderMessageActions,
-                                }
-                              : null
-                          }
+                          value={messageActionsContextValue}
                         >
                           <MessageList
-                            messages={messages}
+                            messages={searchView.messages}
                             agentId={resolvedAgentId}
                             composerLookups={composerLookups}
                             {...publishTask.inlineResults}
+                            linkedTasks={
+                              searchText
+                                ? searchView.tasks
+                                : publishTask.inlineResults.linkedTasks
+                            }
+                            strictAnchors={!!searchText}
                             loading={awaitingThreadHistory}
                             historyHasMore={historyHasMore}
                             historyLoadingMore={historyLoadingMore}
@@ -2248,6 +2422,7 @@ export default function ChatPage(props: ChatPageProps = {}) {
                           name: activeExternalEngine.label,
                           model: activeExternalEngine.model,
                           effort: activeExternalEngine.effort,
+                          inlineSwitch: !activeExternalEngine.bound,
                           onOpen: activeExternalEngine.bound
                             ? undefined
                             : () => navigate("/admin/models?presetTab=local"),
@@ -2314,34 +2489,6 @@ export default function ChatPage(props: ChatPageProps = {}) {
               </>
             )}
           </ChiefFrame>
-
-          {!inFreeGroup ? (
-            <ChatDockPanels
-              ego={isVisible ? ego : undefined}
-              isMobile={isMobile}
-              dockOpen={dockOpen}
-              dockMode={dockMode}
-              isResizing={dockIsResizing}
-              panelSizes={dockPanelSizes}
-              agentId={resolvedAgentId ?? ""}
-              filePaths={sharedExpertViewer ? [] : panelFilePaths}
-              agentNameById={dockAgentNameById}
-              openTabs={openTabs}
-              activeTabId={activeTabId}
-              onSelectTab={setDockActiveTab}
-              onCloseTab={closeDockTab}
-              onOpenFile={openFileAt}
-              onOpenGitHistory={openGitHistoryTab}
-              browserEnvironment={browserEnvironment}
-              bridgeConnectionId={bridgeConnectionId}
-              threadId={activeThreadId}
-              isStreamingTurn={isStreaming}
-              onModeChange={handleDockModeChange}
-              onClose={handleDockClose}
-              onResizeStart={dockHandleResizeStart}
-              addTab={dockAddTab}
-            />
-          ) : null}
 
           {!inFreeGroup && !sharedExpertViewer && (
             <AgentProfileDrawer

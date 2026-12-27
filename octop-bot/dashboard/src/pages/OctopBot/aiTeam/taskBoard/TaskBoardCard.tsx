@@ -169,7 +169,7 @@ export function PendingOwnerWaitingCard({
     stage === "exec_stopped"
       ? `已由${
           task.execution?.stopped_by_name || "成员"
-        }紧急停止 AI 执行，等你撤回并退回修改`
+        }停止验收，等你撤回并退回修改`
       : stage === "exec_countdown"
       ? `AI 将在 ${
           task.execution?.countdown_left ?? 8
@@ -190,7 +190,7 @@ export function PendingOwnerWaitingCard({
         : `AI 未能生成方案（${
             task.error_message || "模型连接失败"
           }），请联系管理员检查模型连接，完成后进入重试`
-      : `参与人都已确认，第 ${verNum} 版等你确认并交给 AI 执行`;
+      : `参与人都已确认，第 ${verNum} 版等你验收并保存交付物`;
   const isRed =
     stage === "error" || stage === "exec_stopped" || Boolean(task.conflict);
 

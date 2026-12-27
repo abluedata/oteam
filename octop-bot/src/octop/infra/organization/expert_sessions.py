@@ -158,7 +158,9 @@ class ExpertSessions:
         model = ""
         if not expert.runner:
             model = (
-                cancel.workspace_engine.model
+                cancel.round_model.model
+                if cancel.round_model
+                else cancel.workspace_engine.model
                 if cancel.workspace_engine
                 else (
                     self.registry.providers.resolve_explicit_default_model(
@@ -172,7 +174,7 @@ class ExpertSessions:
                 not model
                 or not self.registry.model_ref_allowed_for_user(owner, model)
                 or (
-                    cancel.workspace_engine
+                    (cancel.workspace_engine or cancel.round_model)
                     and not self.registry.is_auto_route_model_available(model)
                 )
             ):

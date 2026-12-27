@@ -127,6 +127,15 @@ export function editorFromCatalog(
       if (idx >= 0) insertAfter = idx;
     }
   }
+  // Add the desktop item once for existing layouts. Honor a saved position or explicit hide.
+  if (catalogKeys.has("phone-settings") && !seen.has("phone-settings")) {
+    if (!itemsByGroup.settings) {
+      groups.push({ id: "settings" });
+      itemsByGroup.settings = [];
+    }
+    itemsByGroup.settings.push("phone-settings");
+    seen.add("phone-settings");
+  }
   for (const key of defaultKeyOrder(base)) {
     if (!seen.has(key)) hidden.push(key);
   }

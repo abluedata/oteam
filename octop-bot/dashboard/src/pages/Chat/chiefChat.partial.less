@@ -1,4 +1,14 @@
 /* The private coordinator and its task pane share a 64px header and 16px inset. */
+[data-oteam-workspace="conversations"]:has(> .chatMain[data-chief-chat]) {
+  --fn-chat-chrome-height: 64px;
+}
+
+[data-oteam-workspace="conversations"]:has(
+    > [data-testid="mira-right-utility-rail"]
+  ) {
+  --chat-right-rail-width: 42px;
+}
+
 .chatMain[data-chief-chat],
 [data-handoff-input] {
   --fn-chat-chrome-height: 64px;
@@ -204,6 +214,17 @@
   }
   .assistantTurn {
     gap: 6px;
+  }
+  .processSummary:not([data-expanded="true"]) {
+    width: fit-content;
+    max-width: 100%;
+    padding: 4px 10px;
+    border-radius: 999px;
+    background: color-mix(
+      in srgb,
+      var(--fn-text-primary) 4%,
+      var(--chief-surface)
+    );
   }
   .msgMetaRow {
     justify-content: flex-start;

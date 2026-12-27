@@ -3,14 +3,9 @@
 from __future__ import annotations
 
 import asyncio
-import gzip
 import logging
 import os
-import re
-import shutil
-import time
 import uuid
-from collections.abc import Iterator
 from contextlib import suppress
 from dataclasses import dataclass
 from logging.handlers import TimedRotatingFileHandler
@@ -34,6 +29,25 @@ from octop.infra.db.services import SharedServices, build_shared_services
 from octop.infra.gateway.gateway import Gateway
 from octop.infra.proactive.scheduler import ProactiveCareScheduler
 from octop.infra.proactive.service import ProactiveCareService
+from octop.infra.server_logging import (
+    DEFAULT_LOG_MAX_BYTES,
+    DEFAULT_LOG_RETENTION_DAYS,
+    SizeTimedRotatingFileHandler,
+    _attach_log_handler,
+    _build_log_handler,
+    _dated_log_namer,
+    _iter_rotated_logs,
+    _migrate_legacy_rotated_logs,
+    _OctopLogFormatter,
+    _parse_log_compress,
+    _parse_log_max_bytes,
+    _parse_log_retention_days,
+    _purge_stale_logs,
+    acquire_server_log_handler,
+    delaycompress_rotated_logs,
+    gzip_rotated_log,
+    release_server_log_handler,
+)
 from octop.infra.setup import password_file as _wizard_pw
 from octop.infra.setup.wizard_tokens import WizardTokenStore
 from octop.infra.users.manager import UserManager
@@ -49,237 +63,25 @@ if TYPE_CHECKING:
 
 logger = logging.getLogger(__name__)
 
-# Default 100 MiB per active log file before size-triggered rollover (in addition to daily).
-DEFAULT_LOG_MAX_BYTES = 100 * 1024 * 1024
-DEFAULT_LOG_RETENTION_DAYS = 14
-
-
-class SizeTimedRotatingFileHandler(TimedRotatingFileHandler):
-    """Daily rotation with an optional per-file byte cap (whichever triggers first)."""
-
-    def __init__(
-        self,
-        filename: str | os.PathLike[str],
-        *,
-        max_bytes: int = 0,
-        compress_rotated: bool = True,
-        **kwargs: object,
-    ) -> None:
-        super().__init__(filename, **kwargs)  # type: ignore[arg-type]
-        self.max_bytes = max(0, max_bytes)
-        self.compress_rotated = compress_rotated
-
-    def shouldRollover(self, record: logging.LogRecord) -> bool:
-        if super().shouldRollover(record):
-            return True
-        if self.max_bytes <= 0:
-            return False
-        if self.stream is None:
-            self.stream = self._open()
-        self.stream.flush()
-        return self.stream.tell() >= self.max_bytes
-
-    def rotate(self, source: str, dest: str) -> None:
-        super().rotate(source, dest)
-        if self.compress_rotated:
-            # logrotate delaycompress: leave this cycle's dest plain; gzip prior plains.
-            delaycompress_rotated_logs(Path(dest).parent, enabled=True, keep=Path(dest))
-
-    def rotation_filename(self, default_name: str) -> str:
-        """Place the date before ``.log``, and avoid clobbering an existing backup.
-
-        A second size-triggered roll the same day becomes ``octop.YYYY-MM-DD.log.001``.
-        """
-        named = super().rotation_filename(default_name)
-        if not os.path.exists(named) and not os.path.exists(f"{named}.gz"):
-            return named
-        index = 1
-        while True:
-            candidate = f"{named}.{index:03d}"
-            if not os.path.exists(candidate) and not os.path.exists(f"{candidate}.gz"):
-                return candidate
-            index += 1
-
-
-def _dated_log_namer(default_name: str) -> str:
-    """Turn ``octop.log.2026-10-16`` into ``octop.2026-10-16.log``."""
-    directory, filename = os.path.split(default_name)
-    if "." not in filename:
-        return default_name
-    base, date = filename.rsplit(".", 1)
-    stem, ext = os.path.splitext(base)
-    if not ext or not date:
-        return default_name
-    renamed = f"{stem}.{date}{ext}"
-    return os.path.join(directory, renamed) if directory else renamed
-
-
-# ``octop.log.2026-10-16``, ``octop.log.2026-10-16-001``, and their ``.gz`` forms.
-_LEGACY_ROTATED_LOG = re.compile(r"^octop\.log\.(\d{4}-\d{2}-\d{2})(?:-(\d+))?(\.gz)?$")
-# New names plus any legacy file a rename could not move.
-_ROTATED_LOG_NAME = re.compile(
-    r"^octop\.(?:"
-    r"\d{4}-\d{2}-\d{2}\.log(?:\.\d+)?"
-    r"|"
-    r"log\.\d{4}-\d{2}-\d{2}(?:-\d+)?"
-    r")(?:\.gz)?$"
-)
-
-
-def _migrate_legacy_rotated_logs(log_dir: Path) -> None:
-    """Rename ``octop.log.YYYY-MM-DD`` to ``octop.YYYY-MM-DD.log``."""
-    if not log_dir.is_dir():
-        return
-    for entry in list(log_dir.iterdir()):
-        match = _LEGACY_ROTATED_LOG.fullmatch(entry.name)
-        if match is None or not entry.is_file():
-            continue
-        date, index, gz = match.group(1), match.group(2), match.group(3) or ""
-        index_part = f".{index}" if index else ""
-        dest = log_dir / f"octop.{date}.log{index_part}{gz}"
-        if dest.exists():
-            continue
-        with suppress(OSError):
-            entry.rename(dest)
-
-
-def _iter_rotated_logs(log_dir: Path) -> Iterator[Path]:
-    if not log_dir.is_dir():
-        return
-    for entry in log_dir.iterdir():
-        if entry.is_file() and _ROTATED_LOG_NAME.fullmatch(entry.name):
-            yield entry
-
-
-def gzip_rotated_log(path: Path) -> None:
-    """Compress a rotated log file to ``{name}.gz`` and remove the plain file."""
-    if not path.is_file() or path.suffix == ".gz":
-        return
-    gz_path = path.with_name(f"{path.name}.gz")
-    if gz_path.exists():
-        return
-    try:
-        with path.open("rb") as src, gzip.open(gz_path, "wb", compresslevel=6) as dst:
-            shutil.copyfileobj(src, dst)
-        path.unlink()
-    except OSError:
-        with suppress(OSError):
-            if gz_path.exists():
-                gz_path.unlink()
-
-
-def _parse_log_compress() -> bool:
-    raw = (os.environ.get("OCTOP_LOG_COMPRESS", "1") or "1").strip().lower()
-    return raw not in ("0", "false", "no", "off")
-
-
-def delaycompress_rotated_logs(
-    log_dir: Path,
-    *,
-    enabled: bool,
-    keep: Path | None = None,
-) -> None:
-    """Gzip older rotated plains; leave ``keep`` (or the newest) uncompressed.
-
-    Matches logrotate ``compress`` + ``delaycompress``: postpone compression of the
-    previous log file until the next rotation cycle
-    (https://github.com/logrotate/logrotate).
-    """
-    if not enabled or not log_dir.is_dir():
-        return
-    plains = [entry for entry in _iter_rotated_logs(log_dir) if not entry.name.endswith(".gz")]
-    if not plains:
-        return
-    keep_path = max(plains, key=lambda p: p.stat().st_mtime) if keep is None else keep
-    keep_resolved = keep_path.resolve()
-    for entry in plains:
-        if entry.resolve() == keep_resolved:
-            continue
-        gzip_rotated_log(entry)
-
-
-def _parse_log_retention_days() -> int:
-    raw = os.environ.get("OCTOP_LOG_RETENTION_DAYS", str(DEFAULT_LOG_RETENTION_DAYS)) or str(
-        DEFAULT_LOG_RETENTION_DAYS
-    )
-    try:
-        return int(raw)
-    except ValueError:
-        return DEFAULT_LOG_RETENTION_DAYS
-
-
-def _parse_log_max_bytes() -> int:
-    raw = os.environ.get("OCTOP_LOG_MAX_BYTES", str(DEFAULT_LOG_MAX_BYTES)) or str(
-        DEFAULT_LOG_MAX_BYTES
-    )
-    try:
-        return max(0, int(raw))
-    except ValueError:
-        return DEFAULT_LOG_MAX_BYTES
-
-
-class _OctopLogFormatter(logging.Formatter):
-    """Process log line, with the active harness agent id when one is in scope."""
-
-    def format(self, record: logging.LogRecord) -> str:
-        text = super().format(record)
-        agent = getattr(record, "agent", None)
-        if not agent:
-            from octop_harness.observability.logging import current_log_agent_id
-
-            agent = current_log_agent_id()
-        if not agent:
-            return text
-        return f"{text} [agent={agent}]"
-
-
-def _build_log_handler(
-    log_path: Path,
-    retention_days: int,
-    *,
-    max_bytes: int = DEFAULT_LOG_MAX_BYTES,
-    compress_rotated: bool = True,
-) -> SizeTimedRotatingFileHandler:
-    """Create a daily + size-capped rotating file handler with retention."""
-    handler = SizeTimedRotatingFileHandler(
-        log_path,
-        when="midnight",
-        interval=1,
-        backupCount=retention_days,
-        encoding="utf-8",
-        max_bytes=max_bytes,
-        compress_rotated=compress_rotated,
-    )
-    # Rotated files are ``octop.YYYY-MM-DD.log`` (date before the extension).
-    handler.suffix = "%Y-%m-%d"
-    handler.namer = _dated_log_namer
-    handler.setFormatter(_OctopLogFormatter("%(asctime)s %(levelname)-5s %(name)s — %(message)s"))
-    return handler
-
-
-def _purge_stale_logs(log_dir: Path, retention_days: int) -> None:
-    """Delete rotated octop log files older than ``retention_days`` (mtime based).
-
-    ``TimedRotatingFileHandler`` only trims by count at rollover time, so a service
-    that is offline for a long stretch can accumulate stale files. This purges them
-    on startup as a safety net.
-    """
-    if retention_days <= 0:
-        return
-    cutoff = time.time() - retention_days * 86400
-    for entry in _iter_rotated_logs(log_dir):
-        if entry.stat().st_mtime < cutoff:
-            with suppress(OSError):
-                entry.unlink()
-
-
-def _attach_log_handler(target: logging.Logger, handler: TimedRotatingFileHandler) -> None:
-    """Add ``handler`` to ``target`` only if an equivalent one is not present yet."""
-    if not any(
-        isinstance(h, TimedRotatingFileHandler) and h.baseFilename == handler.baseFilename
-        for h in target.handlers
-    ):
-        target.addHandler(handler)
+__all__ = [
+    "AppRuntime",
+    "DEFAULT_LOG_MAX_BYTES",
+    "DEFAULT_LOG_RETENTION_DAYS",
+    "OctopServer",
+    "SizeTimedRotatingFileHandler",
+    "_OctopLogFormatter",
+    "_attach_log_handler",
+    "_build_log_handler",
+    "_dated_log_namer",
+    "_iter_rotated_logs",
+    "_migrate_legacy_rotated_logs",
+    "_parse_log_compress",
+    "_parse_log_max_bytes",
+    "_parse_log_retention_days",
+    "_purge_stale_logs",
+    "delaycompress_rotated_logs",
+    "gzip_rotated_log",
+]
 
 
 @dataclass
@@ -336,6 +138,7 @@ class OctopServer:
         self._ldap_service: LdapAuthService | None = None
         self._ldap_bind_throttle: LdapBindThrottle | None = None
         self._ldap_bind_throttle_services: SharedServices | None = None
+        self._owned_log_handler: TimedRotatingFileHandler | None = None
 
     # Backward compat: expose user_manager directly
     @property
@@ -412,51 +215,57 @@ class OctopServer:
 
         apply_env_file(env_file_path(self.paths.root))
         self._setup_logging()
-        ensure_nofile_limit()
-        from octop.infra.backend.grep_safety import install_safe_grep_fallback  # noqa: PLC0415
-        from octop.infra.backend.shell_output import install_shell_output_decoding  # noqa: PLC0415
+        try:
+            ensure_nofile_limit()
+            from octop.infra.backend.grep_safety import install_safe_grep_fallback  # noqa: PLC0415
+            from octop.infra.backend.shell_output import (
+                install_shell_output_decoding,  # noqa: PLC0415
+            )
 
-        install_safe_grep_fallback()
-        install_shell_output_decoding()
-        config = ensure_mobile_capabilities_probed(self.paths.config)
-        self.config = config
+            install_safe_grep_fallback()
+            install_shell_output_decoding()
+            config = ensure_mobile_capabilities_probed(self.paths.config)
+            self.config = config
 
-        self.expert_catalog = ExpertCatalog(
-            default_library_root(),
-            extra_roots=[self.paths.expert_market_dir],
-        )
-        self.expert_catalog.refresh()
-        self.subagent_catalog = SubagentCatalog(default_package_root())
-        self.subagent_catalog.refresh()
+            self.expert_catalog = ExpertCatalog(
+                default_library_root(),
+                extra_roots=[self.paths.expert_market_dir],
+            )
+            self.expert_catalog.refresh()
+            self.subagent_catalog = SubagentCatalog(default_package_root())
+            self.subagent_catalog.refresh()
 
-        self.plugin_manager = PluginManager(
-            plugins_dir=self.paths.plugins_dir,
-            config_path=self.paths.config,
-        )
-        self.plugin_manager.seed_bundled()
-        self.plugin_manager.load_installed(install_deps=True)
-        self._apply_plugin_channels()
+            self.plugin_manager = PluginManager(
+                plugins_dir=self.paths.plugins_dir,
+                config_path=self.paths.config,
+            )
+            self.plugin_manager.seed_bundled()
+            self.plugin_manager.load_installed(install_deps=True)
+            self._apply_plugin_channels()
 
-        import time  # noqa: PLC0415
+            import time  # noqa: PLC0415
 
-        self._started_at = int(time.time())
+            self._started_at = int(time.time())
 
-        if should_defer_control_plane_db(config, self.paths):
-            from octop.infra.history.retire_v2 import has_history_v2  # noqa: PLC0415
+            if should_defer_control_plane_db(config, self.paths):
+                from octop.infra.history.retire_v2 import has_history_v2  # noqa: PLC0415
 
-            if has_history_v2(self.paths):
-                raise ValueError(
-                    "Cannot migrate history v2 without its original control-plane database"
-                )
+                if has_history_v2(self.paths):
+                    raise ValueError(
+                        "Cannot migrate history v2 without its original control-plane database"
+                    )
+                self._started = True
+                self._emit_wizard_password(user_count=0)
+                logger.info("control-plane database deferred until setup wizard chooses a backend")
+                return
+
+            await self._open_control_plane(config)
             self._started = True
-            self._emit_wizard_password(user_count=0)
-            logger.info("control-plane database deferred until setup wizard chooses a backend")
-            return
-
-        await self._open_control_plane(config)
-        self._started = True
-        assert self.user_manager is not None
-        self._emit_wizard_password(user_count=self.user_manager.count())
+            assert self.user_manager is not None
+            self._emit_wizard_password(user_count=self.user_manager.count())
+        except BaseException:
+            self._teardown_logging()
+            raise
 
     async def bind_control_plane(self) -> None:
         """Open the configured control-plane DB and boot runtime (first-run wizard).
@@ -480,11 +289,17 @@ class OctopServer:
             self.services = build_shared_services(db=db, paths=self.paths, config=config)
             from octop.infra.auth.captcha import boot_from_services  # noqa: PLC0415
 
-            await asyncio.to_thread(network.configure, self.services)
+            cfg_task = asyncio.create_task(asyncio.to_thread(network.configure, self.services))
+            try:
+                await asyncio.shield(cfg_task)
+            except asyncio.CancelledError:
+                with suppress(Exception):
+                    await cfg_task
+                raise
             boot_from_services(self.services.settings_repo, self.services.secret_repo)
             self._ensure_jwt_secret()
             await self._boot_runtime(config)
-        except Exception:
+        except BaseException:
             if self.services is None:
                 db.close()
             else:
@@ -806,12 +621,14 @@ class OctopServer:
 
     async def stop(self) -> None:
         if not self._started:
+            self._teardown_logging()
             return
         try:
             await self._teardown_runtime()
         finally:
             self._started = False
             logger.info("octop server stopped")
+            self._teardown_logging()
 
     async def _teardown_runtime(self) -> None:
         """Stop extensions and the runtime, close the DB, and clear both handles."""
@@ -848,7 +665,12 @@ class OctopServer:
 
     # ----- helpers -----
 
+    def _teardown_logging(self) -> None:
+        handler, self._owned_log_handler = self._owned_log_handler, None
+        release_server_log_handler(handler)
+
     def _setup_logging(self) -> None:
+        self._teardown_logging()
         log_dir = self.paths.logs_dir
         log_dir.mkdir(parents=True, exist_ok=True)
         log_path = self.paths.log
@@ -863,21 +685,17 @@ class OctopServer:
         max_bytes = _parse_log_max_bytes()
         compress_rotated = _parse_log_compress()
         _migrate_legacy_rotated_logs(log_dir)
-        handler = _build_log_handler(
-            log_path,
-            retention_days,
-            max_bytes=max_bytes,
-            compress_rotated=compress_rotated,
-        )
         _purge_stale_logs(log_dir, retention_days)
         # Catch up: gzip older plains, leave the newest rotated file plain (delaycompress).
         delaycompress_rotated_logs(log_dir, enabled=compress_rotated)
 
         root = logging.getLogger()
-        _attach_log_handler(root, handler)
-        # Persist framework (uvicorn) request/error logs into the same file too.
-        for name in ("uvicorn", "uvicorn.access", "uvicorn.error"):
-            _attach_log_handler(logging.getLogger(name), handler)
+        self._owned_log_handler = acquire_server_log_handler(
+            log_path,
+            retention_days,
+            max_bytes=max_bytes,
+            compress_rotated=compress_rotated,
+        )
 
         level = os.environ.get("OCTOP_LOG_LEVEL", "info").upper()
         root.setLevel(getattr(logging, level, logging.INFO))

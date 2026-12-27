@@ -282,7 +282,8 @@ def _add_oteam(
     key: str | None,
 ) -> None:
     for row, cwd in workspace_agents(services, user, policy):
-        if key and not key.startswith(f"oteam:{row.agent_id}:"):
+        prefix = f"oteam:{row.agent_id}:"
+        if key and not key.startswith(prefix):
             continue
         space = match_workspace(spaces, cwd)
         owned = user.is_admin or row.user_id == user.id
@@ -291,19 +292,17 @@ def _add_oteam(
                 continue
             space = local_workspace(cwd)
         group = space.group
+        tid = key[len(prefix) :] if key else None
         threads = services.thread_repo.list_visible(
-            agent_id=row.agent_id, user_id=user.id, limit=sys.maxsize
+            agent_id=row.agent_id, user_id=user.id, thread_id=tid, limit=sys.maxsize
         )
         for thread in threads:
-            sid = f"oteam:{row.agent_id}:{thread.thread_id}"
-            if key and key != sid:
-                continue
             active = hub.is_turn_active(thread.thread_id)
             draft = hub.public_draft(thread.thread_id) if active else None
             index.add(
                 space,
                 LocalSessionSummary(
-                    session_key=sid,
+                    session_key=prefix + thread.thread_id,
                     provider="oteam",
                     provider_label="Oteam",
                     native_id=thread.thread_id,

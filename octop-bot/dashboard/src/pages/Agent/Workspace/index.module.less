@@ -17,15 +17,12 @@
 
 .splitMobile {
   flex-direction: column;
-
   .treePane {
     flex: 1;
     width: 100% !important;
     border-radius: 0;
-    border-left: none;
-    border-right: none;
+    border-inline: none;
   }
-
   .viewerPane {
     flex: 1;
     border-left: 1px solid var(--fn-border-secondary);
@@ -40,14 +37,13 @@
   min-height: 0;
   height: 100%;
   overflow: hidden;
-  padding-right: 12px;
   box-sizing: border-box;
   container: workspace-embed / inline-size;
 }
 
 .embeddedHeader {
   flex-shrink: 0;
-  padding: 8px 20px 8px 12px;
+  padding: 8px 12px;
   border-bottom: 1px solid var(--fn-border-secondary);
   overflow-x: auto;
   overflow-y: hidden;
@@ -56,6 +52,7 @@
   .drawerTitleRow {
     width: max-content;
     min-width: 100%;
+    padding-right: 0;
   }
 }
 
@@ -75,6 +72,8 @@
   flex-direction: column;
   flex: 1;
   min-height: 0;
+  padding: 10px 12px 12px;
+  box-sizing: border-box;
   overflow: hidden;
 }
 
@@ -285,6 +284,12 @@
   width: 0;
   margin: 0;
   background: transparent;
+
+  .splitToggleBtn {
+    left: 0;
+    border-radius: 0 8px 8px 0;
+    transform: translateY(-50%);
+  }
 }
 
 .splitToggleBtn {

@@ -38,6 +38,8 @@ import {
   separateDispatchProposals,
   type DispatchProposal,
 } from "../utils/dispatchProposal";
+import { useDispatchReceipts } from "../hooks/useDispatchReceipts";
+import { proposalGuidance } from "../utils/dispatchOutcome";
 import { separateCreations } from "../../OctopBot/creationEvents";
 
 interface AssistantTurnViewProps {
@@ -172,6 +174,10 @@ export default function AssistantTurnView({
     created: trailingCreations,
     proposals: trailingProposals,
   } = trailing;
+  const { accepted } = useDispatchReceipts(
+    trailingProposals.length > 0 ||
+      segmentProcess.some((seg) => seg.proposals.length > 0),
+  );
 
   const fullSplit = useMemo(
     () => splitAssistantTurn(messages, splitOpts),
@@ -379,7 +385,12 @@ export default function AssistantTurnView({
         <div className={styles.assistantTurnAnswer}>
           <MessageBubble
             {...bubbleProps}
-            message={toAnswerOnlyMessage(trailingSplit.answerMessage)}
+            message={proposalGuidance(
+              toAnswerOnlyMessage(trailingSplit.answerMessage),
+              trailingProposals,
+              t,
+              accepted,
+            )}
             showAvatar={firstSummaryIdx < 0 && !trailingHasSummary}
             isLatestAssistant={isLatestAssistantTurn && !turnStreaming}
           />
@@ -473,7 +484,12 @@ export default function AssistantTurnView({
               <div className={styles.assistantTurnAnswer}>
                 <MessageBubble
                   {...bubbleProps}
-                  message={toAnswerOnlyMessage(split.answerMessage)}
+                  message={proposalGuidance(
+                    toAnswerOnlyMessage(split.answerMessage),
+                    proposals,
+                    t,
+                    accepted,
+                  )}
                   showAvatar={!showProcess}
                 />
               </div>

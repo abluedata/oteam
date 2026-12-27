@@ -1,0 +1,24 @@
+<manifest xmlns:tools="http://schemas.android.com/tools" xmlns:android="http://schemas.android.com/apk/res/android">
+    <uses-permission android:name="android.permission.INTERNET"/>
+    <uses-permission android:name="android.permission.CAMERA"/>
+    <uses-feature android:name="android.hardware.camera" android:required="false"/>
+    <uses-feature android:name="android.hardware.camera.autofocus" android:required="false"/>
+    <application android:allowBackup="false" android:dataExtractionRules="@xml/extraction" android:usesCleartextTraffic="false"
+        android:label="Oteam 互联" android:theme="@style/AppTheme" android:icon="@mipmap/ic_launcher">
+        <activity android:name="com.journeyapps.barcodescanner.CaptureActivity" android:exported="false"
+            tools:remove="android:screenOrientation"/>
+        <activity android:name=".MainActivity" android:exported="true" android:launchMode="singleTop"
+            android:windowSoftInputMode="adjustResize">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN"/>
+                <category android:name="android.intent.category.LAUNCHER"/>
+            </intent-filter>
+            <intent-filter android:autoVerify="true">
+                <action android:name="android.intent.action.VIEW"/>
+                <category android:name="android.intent.category.DEFAULT"/>
+                <category android:name="android.intent.category.BROWSABLE"/>
+                <data android:scheme="https" android:host="oteam.ablue.top" android:path="/phone"/>
+            </intent-filter>
+        </activity>
+    </application>
+</manifest>

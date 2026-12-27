@@ -426,8 +426,8 @@ export function DeliverableRightPanel({
                         {stage === "exec_countdown"
                           ? "⏳ 即将执行的动作清单（8 秒内可撤销）"
                           : stage === "executing_actions"
-                          ? "⚡ AI 正在分步执行（可随时紧急停止）"
-                          : "⛔ AI 执行已紧急停止"}
+                          ? "⚡ 正在保存验收结果（可随时紧急停止）"
+                          : "⛔ 验收已停止"}
                       </strong>
                       <span
                         className={`${styles.riskTag} ${
@@ -666,7 +666,7 @@ export function DeliverableRightPanel({
                       color: "var(--accent-blue)",
                     }}
                   >
-                    ⚡ AI 正在执行第{" "}
+                    ⚡ 正在处理验收第{" "}
                     {Math.min(
                       (activeGroup.execution.current_step_idx ?? 0) + 1,
                       activeGroup.execution.steps.length,
@@ -790,7 +790,7 @@ export function DeliverableRightPanel({
                     ? "先统一意见"
                     : blockedByCollabs
                     ? `等 ${waitNames} 确认后完成`
-                    : "确认并交给 AI 执行";
+                    : "验收并保存交付物";
 
                   return (
                     <>

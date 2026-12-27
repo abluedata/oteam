@@ -1,8 +1,7 @@
 import type { ChatMessage } from "../../pages/Chat/hooks/useChat";
 import type { AssistantTurnSplit } from "../../pages/Chat/utils/messageContent";
 import { parseOctopToolOutput } from "./parseToolOutput";
-import { resolveToolRenderer } from "./registry";
-import { lookupPluginIdForTool } from "./toolPluginIndex";
+import { resolveToolRendererByName } from "./registry";
 
 export function isSilentPluginUiData(data: unknown): boolean {
   if (!data || typeof data !== "object" || Array.isArray(data)) return false;
@@ -10,6 +9,33 @@ export function isSilentPluginUiData(data: unknown): boolean {
   if (rec.silent === true) return true;
   if (Array.isArray(rec.items) && rec.items.length === 0) return true;
   return false;
+}
+
+type ToolData = NonNullable<ChatMessage["toolData"]>;
+
+// A turn is inspected several times per token. Keep only the envelope decision
+// for a live tool, never its decoded result or the dynamic renderer lookup.
+const envelopePins = new WeakMap<
+  ToolData,
+  { output: string; pinned: boolean | undefined }
+>();
+
+function envelopePin(tool: ToolData): boolean | undefined {
+  const output = tool.output;
+  const cached = envelopePins.get(tool);
+  if (cached && cached.output === output) return cached.pinned;
+  if (cached) envelopePins.delete(tool);
+  // Only a top-level object can contain octop_ui. Already-decoded objects
+  // remain supported and can change in place, so only cache strings.
+  if (!output || (typeof output === "string" && !/^\s*\{/.test(output))) {
+    return undefined;
+  }
+  const parsed = parseOctopToolOutput(output);
+  const pinned = parsed.octopUi
+    ? !isSilentPluginUiData(parsed.data)
+    : undefined;
+  if (typeof output === "string") envelopePins.set(tool, { output, pinned });
+  return pinned;
 }
 
 /**
@@ -20,18 +46,9 @@ export function isSilentPluginUiData(data: unknown): boolean {
 export function isPinnedToolUiMessage(message: ChatMessage): boolean {
   const toolData = message.toolData;
   if (!toolData) return false;
-  const parsed = parseOctopToolOutput(toolData.output);
-  if (parsed.octopUi) {
-    if (isSilentPluginUiData(parsed.data)) return false;
-    return true;
-  }
-  const pluginId =
-    toolData.pluginId ?? lookupPluginIdForTool(toolData.name) ?? null;
-  const reg = resolveToolRenderer({
-    toolName: toolData.name,
-    pluginId,
-    parsed,
-  });
+  const pinned = envelopePin(toolData);
+  if (pinned !== undefined) return pinned;
+  const reg = resolveToolRendererByName(toolData.name);
   return reg != null && reg.id !== "default" && reg.pluginId !== "builtin";
 }
 

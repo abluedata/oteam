@@ -2,6 +2,9 @@
 
 from __future__ import annotations
 
+import atexit
+import itertools
+import shutil
 import tempfile
 from collections.abc import AsyncIterator
 from datetime import UTC, datetime
@@ -20,6 +23,21 @@ from deepagents.backends.protocol import (
 from octop_gateway.channel import BaseChannel
 from octop_gateway.models import InboundMessage, MessageEvent
 from octop_harness.backends.workspace import BackendWorkspace
+
+_FAKE_WS_ROOT: Path | None = None
+_FAKE_WS_COUNTER = itertools.count(1)
+
+
+def _alloc_fake_workspace_dir() -> Path:
+    """Allocate an isolated fake workspace directory cleaned up at process exit."""
+    global _FAKE_WS_ROOT
+    if _FAKE_WS_ROOT is None or not _FAKE_WS_ROOT.exists():
+        root = Path(tempfile.mkdtemp(prefix="octop-fake-ws-root-"))
+        _FAKE_WS_ROOT = root
+        atexit.register(shutil.rmtree, root, True)
+    child = _FAKE_WS_ROOT / f"ws-{next(_FAKE_WS_COUNTER)}"
+    child.mkdir(parents=True, exist_ok=True)
+    return child
 
 
 def fake_bin_path(name: str) -> str:
@@ -59,7 +77,7 @@ class FakeHarnessAgent:
                 system_files_path=system_files_path,
             )
         else:
-            self._workspace_dir = Path(tempfile.mkdtemp(prefix="octop-fake-ws-"))
+            self._workspace_dir = _alloc_fake_workspace_dir()
             self._backend = _FakeBackend()
             self._workspace = BackendWorkspace(self._backend, self._workspace_dir)
         self.config = SimpleNamespace(

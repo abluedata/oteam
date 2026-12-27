@@ -89,12 +89,12 @@ describe("AiTeamWorkspace execution guardrails, role-gated LLM errors & model se
     );
     const view1 = renderWorkspace({ urlGroupId: "g1" });
     const readyApproveBtn = await screen.findByRole("button", {
-      name: /确认并交给 AI 执行/,
+      name: /验收并保存交付物/,
     });
     expect(readyApproveBtn).toBeEnabled();
     fireEvent.click(readyApproveBtn);
 
-    expect(await screen.findByText("确认交由 AI 执行")).toBeInTheDocument();
+    expect(await screen.findByText("确认验收交付物")).toBeInTheDocument();
     expect(screen.getByText("高风险 · 不可自动撤回")).toBeInTheDocument();
     const confirmStartBtn = screen.getByRole("button", {
       name: "确认并开始（8 秒内可撤回）",
@@ -102,7 +102,9 @@ describe("AiTeamWorkspace execution guardrails, role-gated LLM errors & model se
     expect(confirmStartBtn).toBeDisabled();
 
     fireEvent.click(
-      screen.getByLabelText("我已核对以上动作和影响范围，确认由 AI 执行"),
+      screen.getByLabelText(
+        "我已核对高风险内容，知悉本次只保存验收结果，不执行外部操作",
+      ),
     );
     expect(confirmStartBtn).toBeEnabled();
     fireEvent.click(confirmStartBtn);
@@ -140,7 +142,7 @@ describe("AiTeamWorkspace execution guardrails, role-gated LLM errors & model se
     );
     const view2 = renderWorkspace({ urlGroupId: "g1" });
     expect(
-      await screen.findByText(/秒后 AI 开始执行已批准的操作/),
+      await screen.findByText(/秒后核对并保存验收结果/),
     ).toBeInTheDocument();
     fireEvent.click(screen.getAllByRole("button", { name: "撤销审批" })[0]);
     await waitFor(() => expect(cancelExecSpy).toHaveBeenCalledWith("g1"));
@@ -428,7 +430,7 @@ describe("AiTeamWorkspace execution guardrails, role-gated LLM errors & model se
     currentDetailTask = taskConfirmed;
     detailOnEvent?.({ type: "collaborators_updated", group_id: "g_sync" });
     const approveBtn = await screen.findByRole("button", {
-      name: /确认并交给 AI 执行/,
+      name: /验收并保存交付物/,
     });
     expect(approveBtn).not.toBeDisabled();
     expect(draftBox).toHaveValue("保留我的未发送草稿");

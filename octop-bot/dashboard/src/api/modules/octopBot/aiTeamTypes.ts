@@ -328,6 +328,8 @@ export interface AiTeamTaskSummary {
 }
 
 export interface AiTeamGroupMessage {
+  handoff_version?: number;
+  handoff_active?: boolean;
   message_id: string;
   role: string;
   agent_id: string;

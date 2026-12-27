@@ -11,7 +11,9 @@ import {
 export interface Invitation {
   code: string;
   pairing_id: string;
+  device_id?: string;
   phone_origin?: string;
+  phone_route?: string;
   expires_at: number;
 }
 export interface Device {
@@ -93,7 +95,16 @@ export const desktopApi: RemoteApi = {
   },
 };
 
+export interface CloudStatus {
+  available: boolean;
+  enabled: boolean;
+  online: boolean;
+}
 export const devicesApi = {
+  cloud: (enabled?: boolean) =>
+    enabled === undefined
+      ? call<CloudStatus>("/cloud")
+      : call<CloudStatus>("/cloud", "POST", { enabled }),
   targets: () => call<{ items: Target[] }>("/targets"),
   list: () => call<{ devices: Device[] }>("/devices"),
   invite: (targets: Scope[]) =>

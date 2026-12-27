@@ -63,8 +63,8 @@ function _refreshSwReady(): void {
   });
 }
 
-// Capture the event synchronously as early as possible.
-if (typeof window !== "undefined") {
+// The desktop shell serves octop://app, which has no browser SW registration.
+if (typeof window !== "undefined" && !window.octopDesktop) {
   window.addEventListener("beforeinstallprompt", (e) => {
     e.preventDefault();
     _deferredPrompt = e as BeforeInstallPromptEvent;

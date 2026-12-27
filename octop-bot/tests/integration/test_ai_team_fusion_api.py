@@ -246,6 +246,10 @@ async def test_ai_team_fusion_full_http_lifecycle(env_with_provider, monkeypatch
     assert msg_b.json()["async_running"]
     await ai_team.drain_background_tasks()
 
+    history = (await c.get(detail_url, headers=admin_auth)).json()
+    handoffs = [m for m in history["group_messages"] if m["slot"].endswith(":executor")]
+    assert [m["handoff_version"] for m in handoffs] == [1, 2]
+
     files_b = await c.get(f"/api/octop-bot/groups/{task_gid}/files", headers=b_auth)
     assert files_b.status_code == 200
     mem_b = await c.get(f"/api/octop-bot/groups/{task_gid}/memory", headers=b_auth)

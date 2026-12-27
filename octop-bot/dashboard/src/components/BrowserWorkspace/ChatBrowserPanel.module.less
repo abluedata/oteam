@@ -21,7 +21,13 @@
        --chat-main-min; never drop under the title bar. */
     flex-shrink: 1;
     min-width: 0;
-    max-width: max(0px, calc(100% - var(--chat-main-min, 320px) - 6px));
+    max-width: max(
+      0px,
+      calc(
+        100% - var(--chat-main-min, 320px) - 6px -
+          var(--chat-right-rail-width, 0px)
+      )
+    );
     padding-top: var(--octop-caption-top, 0px);
     box-sizing: border-box;
     border-left: none;

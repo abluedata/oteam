@@ -53,6 +53,7 @@ export function sameGroupedSpeaker(
   incomingSpeakerId: string | undefined,
   hostAgentId?: string,
 ): boolean {
+  if (currentSpeakerId === incomingSpeakerId) return true;
   if (sameStreamingSpeaker(currentSpeakerId, incomingSpeakerId, hostAgentId)) {
     return true;
   }
@@ -81,14 +82,12 @@ export function findSpeakerTextToContinue(
   hostAgentId?: string,
   options?: { continueThroughTools?: string[]; teamRoom?: boolean },
 ): number {
-  const skipTools = new Set(options?.continueThroughTools ?? []);
+  let skipTools: Set<string> | undefined;
   const teamRoom = Boolean(options?.teamRoom);
   const memberContinuesThroughTools =
     teamRoom &&
     Boolean((speakerId || "").trim()) &&
     !isRoomHostSpeaker(speakerId, hostAgentId);
-  let lastTool = -1;
-  let lastText = -1;
   for (let i = messages.length - 1; i >= 0; i--) {
     const message = messages[i];
     if (message.role === "user") break;
@@ -107,16 +106,16 @@ export function findSpeakerTextToContinue(
     // because the card renders instead of message content.
     if (message.hitlData) continue;
     if (message.toolData) {
-      const name = message.toolData.name || "";
-      const inFlight = skipTools.has(name) && !message.toolData.output;
-      if (inFlight || memberContinuesThroughTools) continue;
-      if (lastTool < 0) lastTool = i;
-      continue;
+      if (memberContinuesThroughTools) continue;
+      if (!message.toolData.output && options?.continueThroughTools?.length) {
+        skipTools ??= new Set(options.continueThroughTools);
+        if (skipTools.has(message.toolData.name || "")) continue;
+      }
+      return -1;
     }
-    if (lastText < 0) lastText = i;
+    return i;
   }
-  if (lastText < 0 || lastTool > lastText) return -1;
-  return lastText;
+  return -1;
 }
 
 /** True when a later visible reply from another speaker follows *targetIdx*. */
@@ -158,50 +157,42 @@ export function groupConsecutiveAssistantMessages(
   hostAgentId?: string,
 ): MessageGroup[] {
   const groups: MessageGroup[] = [];
-  let currentGroup: ChatMessage[] = [];
+  // Keep the open turn as a range. Copy its references once at the boundary
+  // instead of growing a new array on every row of a long assistant reply.
+  let start = 0;
+  for (let i = 0; i < messages.length; i++) {
+    const msg = messages[i];
+    const isGroup = isAssistantTurnRole(msg.role);
+    // Background reports are standalone replies even without a user turn.
+    if (
+      !isGroup ||
+      (msg.role === "assistant" && msg.id.startsWith("handoff:"))
+    ) {
+      if (start < i) {
+        groups.push({ isGroup: true, messages: messages.slice(start, i) });
+      }
+      groups.push({ isGroup, messages: [msg] });
+      start = i + 1;
+      continue;
+    }
+    if (i === start) continue;
 
-  for (const msg of messages) {
-    if (isAssistantTurnRole(msg.role)) {
-      // A background report is its own reply even when the user hasn't spoken again.
-      if (msg.role === "assistant" && msg.id.startsWith("handoff:")) {
-        if (currentGroup.length)
-          groups.push({ isGroup: true, messages: currentGroup });
-        currentGroup = [];
-        groups.push({ isGroup: true, messages: [msg] });
-        continue;
-      }
-      if (
-        currentGroup.length > 0 &&
-        !sameGroupedSpeaker(
-          currentGroup[currentGroup.length - 1].speakerAgentId,
-          msg.speakerAgentId,
-          hostAgentId,
-        )
-      ) {
-        groups.push({ isGroup: true, messages: currentGroup });
-        currentGroup = [];
-      }
-      if (
-        currentGroup.length > 0 &&
-        Boolean(msg.teamWrapup) !==
-          currentGroup.some((item) => Boolean(item.teamWrapup))
-      ) {
-        groups.push({ isGroup: true, messages: currentGroup });
-        currentGroup = [];
-      }
-      currentGroup.push(msg);
-    } else {
-      if (currentGroup.length > 0) {
-        groups.push({ isGroup: true, messages: currentGroup });
-        currentGroup = [];
-      }
-      groups.push({ isGroup: false, messages: [msg] });
+    // Every wrap-up transition starts a group, so the last row represents it.
+    const previous = messages[i - 1];
+    if (
+      Boolean(previous.teamWrapup) !== Boolean(msg.teamWrapup) ||
+      !sameGroupedSpeaker(
+        previous.speakerAgentId,
+        msg.speakerAgentId,
+        hostAgentId,
+      )
+    ) {
+      groups.push({ isGroup: true, messages: messages.slice(start, i) });
+      start = i;
     }
   }
-
-  if (currentGroup.length > 0) {
-    groups.push({ isGroup: true, messages: currentGroup });
+  if (start < messages.length) {
+    groups.push({ isGroup: true, messages: messages.slice(start) });
   }
-
   return groups;
 }

@@ -23,12 +23,14 @@ from octop.infra.workspaces.assignment_copy import open_assignment
 from octop.infra.workspaces.delegation import assign_mount_grants, workspace_grant
 
 from .goals import Goal, PersonalChatGoal, module_allowed
-from .personal_actions import PersonalAction, fingerprint, parent_material
+from .personal_actions import AssignmentBatch, PersonalAction, parent_material
 from .personal_continuation import Continuation
 from .personal_experts import live_expert, private_chief_thread
 from .personal_materials import check_budget
-from .personal_receipts import ExecutionStep, execution_steps, interruption_status
+from .personal_receipts import ExecutionStep, execution_steps, interruption_status, personal_request
+from .personal_receipts import result_excerpt as result_excerpt
 from .personal_routing import TaskOptions
+from .project_messages import ordinary_messages, project_failure_reason
 from .routing import Intent
 from .workspace_engine import check_workspace_engine
 
@@ -49,6 +51,8 @@ class WorkspaceMountSummary(BaseModel):
 
 
 class LinkedTaskMessage(BaseModel):
+    ordinary: bool = Field(default=False, exclude_if=lambda v: not v)
+    failure_reason: str = Field(default="", exclude_if=lambda v: not v)
     request_text: str = Field(default="", exclude_if=lambda v: not v)
     image_count: int = Field(default=0, exclude_if=lambda v: not v)
     parent_task_id: str = Field(default="", exclude_if=lambda v: not v)
@@ -89,11 +93,13 @@ class LinkedTaskMessage(BaseModel):
     personal_chat: bool
     can_guide: bool
     guidance: str | None
+    text_filename: str = Field(default="", exclude_if=lambda v: not v)
+    question_history: list[str] = Field(default_factory=list, exclude_if=lambda v: not any(v))
     guidance_history: list[str] = Field(default_factory=list, exclude_if=lambda v: not v)
     pending: list[LinkedTaskPending]
     created_at: int
     result_excerpt: str | None = None
-    strategy: Literal["single", "explicit", "partition"] = "single"
+    strategy: Literal["single", "explicit", "partition", "sequential"] = "single"
 
     def version_snapshot(self) -> dict[str, Any]:
         return self.model_dump(include={"run_id", "generation", "requirements_version"})
@@ -101,39 +107,6 @@ class LinkedTaskMessage(BaseModel):
 
 class LinkedTaskMessageList(BaseModel):
     items: list[LinkedTaskMessage]
-
-
-def result_excerpt(db: DatabasePool, view: RemoteSnapshot, *, merged: bool = False) -> str | None:
-    """Only expose the present revision's finished draft, not chat or tool logs."""
-    delivery_ready = any(
-        p.kind == "delivery" and p.requirements_version == view.requirements_version
-        for p in view.pending
-    )
-    if view.status != "completed" and not (view.status == "waiting" and delivery_ready):
-        return None
-    ready = {
-        step.step_id
-        for step in view.steps
-        if step.status == "completed"
-        and step.generation == view.generation
-        and step.requirements_version == view.requirements_version
-        and (
-            step.node_id in {"synthesis", "revision"}
-            or (not merged and step.node_id.startswith("draft-"))
-        )
-    }
-    if not ready:
-        return None
-    placeholders = ", ".join("?" for _ in ready)
-    with db.connect() as conn:
-        row = conn.execute(
-            f"""SELECT SUBSTR(content, 1, 601) AS excerpt FROM control_messages
-                WHERE run_id=? AND message_id IN ({placeholders})
-                ORDER BY id DESC LIMIT 1""",
-            (view.run_id, *sorted(ready)),
-        ).fetchone()
-    text = row["excerpt"].strip() if row is not None else ""
-    return (text[:597].rstrip() + "…" if len(text) > 600 else text) or None
 
 
 class MessageLinks:
@@ -159,12 +132,22 @@ class MessageLinks:
         materials: str = "",
         proposal_id: str = "",
         parent_task_id: str = "",
-        batch: tuple[str, ...] = (),
+        batch: AssignmentBatch | None = None,
         original: str = "",
         require_confirmation: Callable[[DatabasePool], bool] | None = None,
         continuation: Continuation | None = None,
     ) -> LinkedTaskMessage:
-        if execution and (execution.images or execution.public_sources) and not require_experts:
+        if (
+            execution
+            and execution.round_model
+            and not (continuation and parent_task_id and require_experts)
+        ):
+            raise ControlError("forbidden")
+        if (
+            execution
+            and (execution.images or execution.text_file or execution.public_sources)
+            and not require_experts
+        ):
             raise ControlError("forbidden")
         action = None
         parent = ""
@@ -192,7 +175,9 @@ class MessageLinks:
             parent = await asyncio.to_thread(
                 parent_material, self.db, user_id, source_id, parent_task_id, execution.assistant
             )
-        check_budget(instruction, materials, parent)
+        assignments = batch or AssignmentBatch()
+        memory = assignments.memory(instruction, materials, parent)
+        check_budget(instruction, memory)
         grants = None
 
         def bind(db: DatabasePool, goal: Goal) -> None:
@@ -210,7 +195,7 @@ class MessageLinks:
             for ref in goal.plan.experts:
                 self._check_expert_runtime(ref.agent_id)
             if action and execution:
-                action.bind_creation(db, goal, execution, batch, instruction, parent)
+                action.bind_creation(db, goal, execution, assignments, instruction, parent)
             self._insert(
                 db,
                 user_id,
@@ -222,8 +207,8 @@ class MessageLinks:
             )
 
         goal = PersonalChatGoal(
-            materials=materials + parent,
-            batch_digest=fingerprint(original, batch) if len(batch) > 1 else "",
+            materials=memory,
+            batch_digest=assignments.digest(original),
             original_text=instruction if instruction != instruction.strip() else "",
             parent_task_id=parent_task_id,
             execution=execution or TaskOptions(),
@@ -433,7 +418,12 @@ class MessageLinks:
                    ORDER BY created_at, id""",
                 (source_kind, source_id),
             ).fetchall()
-        return self._messages(user_id, rows)
+        page = self._messages(user_id, rows)
+        if source_kind == "chat_thread":
+            for item in ordinary_messages(self.db, user_id, source_id):
+                page.items.append(LinkedTaskMessage.model_validate(item))
+            page.items.sort(key=lambda item: item.created_at)
+        return page
 
     def list_personal(self, user_id: int) -> LinkedTaskMessageList:
         with self.db.connect() as conn:
@@ -535,12 +525,15 @@ class MessageLinks:
                 reason = "personal_decomposition"
         question = snap.question if not goal.revoked and snap.status == "waiting" else None
         own_chat = personal and goal.owner_id == user_id and link["source_kind"] == "chat_thread"
+        title, request = personal_request(self.db, goal) if own_chat else (goal.name, "")
         inputs = goal.plan.execution if own_chat else None
         history = [entry.text for entry in view.appends] if own_chat else []
         return LinkedTaskMessage(
-            request_text=(goal.plan.original_text or goal.plan.intent.goal) if own_chat else "",
+            request_text=request,
+            text_filename=inputs.text_file.filename if inputs and inputs.text_file else "",
             image_count=len(inputs.images) if inputs else 0,
             guidance_history=history,
+            question_history=[entry.question for entry in snap.appends] if own_chat else [],
             question_expired=bool(question and question.expires_at <= now),
             question_id=question.id if question and question.expires_at > now else "",
             interruption=interruption_status(snap) if personal else "",
@@ -560,10 +553,11 @@ class MessageLinks:
             source_id=link["source_id"],
             source_message_id=link["source_message_id"] or None,
             agent_id=link["agent_id"],
-            title=goal.name,
+            title=title,
             workspace_id=goal.workspace_id,
             project_id=goal.project_id,
             status=view.status,
+            failure_reason="" if personal else project_failure_reason(view),
             generation=view.generation,
             requirements_version=view.requirements_version,
             decider_id=goal.plan.decider,
@@ -589,7 +583,9 @@ class MessageLinks:
                 and ticket.requirements_version == view.requirements_version
             ],
             created_at=link["created_at"],
-            execution_steps=execution_steps(goal, snap, self.db),
+            execution_steps=execution_steps(
+                goal, snap, self.db, self.runs.org.workspace_activity(snap.run_id), request=request
+            ),
             external_runners=goal.plan.external_runners if not goal.revoked else [],
             result_excerpt=excerpt,
             strategy=goal.plan.strategy,

@@ -84,7 +84,7 @@ function turnEndIndex(
 export function anchorTasksToMessageGroups(
   groups: ReadonlyArray<MessageGroup>,
   tasks: ReadonlyArray<LinkedTaskMessage>,
-  options?: { historyHasMore?: boolean },
+  options?: { historyHasMore?: boolean; strictAnchors?: boolean },
 ): AnchoredTaskBuckets {
   const byGroupIndex = new Map<number, LinkedTaskMessage[]>();
   const unanchored: LinkedTaskMessage[] = [];
@@ -117,6 +117,13 @@ export function anchorTasksToMessageGroups(
       : undefined;
     if (exactIndex !== undefined) {
       attach(turnEndIndex(groups, exactIndex), task);
+      continue;
+    }
+
+    if (options?.strictAnchors) {
+      const report = idToGroup.get(handoffMessageId(task));
+      if (report !== undefined) attach(report, task);
+      else unanchored.push(task);
       continue;
     }
 
@@ -177,6 +184,7 @@ type RenderLinkedTasks = (
   inline: boolean,
 ) => ReactNode;
 export interface TaskSlotProps {
+  strictAnchors?: boolean;
   linkedTasks?: LinkedTaskMessage[];
   renderLinkedTasks?: RenderLinkedTasks;
   returnGroup?: string;
@@ -185,6 +193,7 @@ export interface TaskSlotProps {
 export function useAnchoredTaskSlots(
   groups: ReadonlyArray<MessageGroup>,
   {
+    strictAnchors,
     linkedTasks: tasks,
     renderLinkedTasks,
     returnGroup,
@@ -196,8 +205,12 @@ export function useAnchoredTaskSlots(
   } | null,
 ) {
   const buckets = useMemo(
-    () => anchorTasksToMessageGroups(groups, tasks ?? [], { historyHasMore }),
-    [groups, tasks, historyHasMore],
+    () =>
+      anchorTasksToMessageGroups(groups, tasks ?? [], {
+        historyHasMore,
+        strictAnchors,
+      }),
+    [groups, tasks, historyHasMore, strictAnchors],
   );
   const located = useRef<string | undefined>(undefined);
   useEffect(() => {

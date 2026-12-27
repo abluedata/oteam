@@ -38,6 +38,7 @@ export interface TaskDetailMiddleProps {
   canChannels: boolean;
   canManageLlm: boolean;
   rightCollapsed: boolean;
+  versions: AiTeamDeliverableVersion[];
   messages: AiTeamGroupMessage[];
   groupCitations: AiTeamGroupCitation[];
   requirements: AiTeamRequirement[];
@@ -60,7 +61,7 @@ export interface TaskDetailMiddleProps {
   onArchiveToggle: (archived: boolean) => Promise<void>;
   onDeleteTask: () => Promise<void>;
   onOpenTaskDrawer: (drawer: "files" | "channels") => void;
-  onFocusDeliverable?: () => void;
+  onFocusDeliverable?: (version?: number) => void;
   onOpenTaskFile?: (path?: string | null) => void;
   onInviteCollaborator: (userId: number) => Promise<void>;
   onRemoveCollaborator: (userId: number) => Promise<void>;
@@ -110,6 +111,7 @@ export function TaskDetailMiddle({
   canChannels,
   canManageLlm,
   rightCollapsed,
+  versions,
   messages,
   groupCitations,
   requirements,
@@ -259,6 +261,7 @@ export function TaskDetailMiddle({
         canSaveAsRule={canSaveAsRule}
         rightCollapsed={rightCollapsed}
         sendingMsg={sendingMsg}
+        versions={versions}
         messages={messages}
         groupCitations={groupCitations}
         taskPendingReqs={derived.taskPendingReqs}

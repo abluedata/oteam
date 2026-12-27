@@ -26,7 +26,7 @@ from .common import (
     server_zoneinfo,
 )
 from .conflict_detector import member_title as _member_title
-from .deliverables import build_execution_plan
+from .deliverables import build_execution_plan, visible_execution
 from .events import task_event_hub
 from .experiences import list_team_experiences
 from .isolation import (
@@ -101,7 +101,7 @@ def _format_task_summary(
     stage = str(task["pipeline_stage"])
     controlled = bool(task["control_scope"])
     latest = task if not controlled and task["content_md"] is not None else None
-    execution = _json_object(task["execution_json"]) or None
+    execution = visible_execution(task["execution_json"])
     if execution and stage == "exec_countdown":
         execution["countdown_left"] = min(
             int(execution["countdown_seconds"]),

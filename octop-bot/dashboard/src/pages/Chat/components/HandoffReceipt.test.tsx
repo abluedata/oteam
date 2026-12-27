@@ -209,8 +209,17 @@ it("keeps one task entry for a completed team and leaves the final answer free o
     receipt("handoff:run2:1:1").getByText(task.request_text),
   ).toBeVisible();
   expect(receipt("handoff:run2:1:1").getByText("整理完成。")).toBeVisible();
+  expect(
+    receipt("handoff:run2:1:1").getByText(/文档专家.*第 1 轮.*小o汇总/),
+  ).toBeVisible();
   fireEvent.click(origin.getByRole("button"));
-  expect(openDetail).toHaveBeenLastCalledWith("case-1", undefined);
+  const panel = within(screen.getByTestId("handoff-pane"));
+  expect(panel.getByText("整理完成。")).toBeVisible();
+  expect(panel.getByRole("button", { name: "团队汇总" })).toHaveAttribute(
+    "aria-pressed",
+    "true",
+  );
+  expect(panel.getByRole("button", { name: "文档专家" })).toBeVisible();
 });
 
 it("does not suggest changing workspace scope for an unverified approval", () => {
@@ -363,4 +372,42 @@ it("shows only the original reply when the association is missing or no longer v
   }
   view.rerender(chat([failed], ""));
   expect(screen.queryByText(failed.request_text!)).toBeNull();
+});
+
+it("refreshes live workspace activity and replaces it with the final result", () => {
+  const step = { ...failed.execution_steps![0], status: "running", error: "" };
+  const task = {
+    ...failed,
+    source_message_id: "ordinary",
+    status: "running",
+    execution_steps: [step],
+  };
+  const show = (item: LinkedTaskMessage) =>
+    chat([item], "chief", messages.slice(0, 2), true);
+  const view = render(show(task));
+  fireEvent.click(
+    within(
+      document.querySelector<HTMLElement>('[data-task-origin="case-1"]')!,
+    ).getByRole("button", { name: /交给.*项目专家/ }),
+  );
+  const pane = screen.getByTestId("handoff-pane");
+  expect(pane).toHaveTextContent("running");
+  const active = {
+    ...step,
+    workspace_activity: { count: 58, last_tool: "grep" },
+  };
+  view.rerender(show({ ...task, execution_steps: [active] }));
+  expect(pane).toHaveTextContent("58");
+  expect(pane).toHaveTextContent("grep");
+  view.rerender(
+    show({
+      ...task,
+      status: "completed",
+      strategy: "single",
+      result_excerpt: "已完成调整",
+      execution_steps: [{ ...step, status: "completed" }],
+    }),
+  );
+  expect(pane).toHaveTextContent("已完成调整");
+  expect(pane).not.toHaveTextContent("grep");
 });

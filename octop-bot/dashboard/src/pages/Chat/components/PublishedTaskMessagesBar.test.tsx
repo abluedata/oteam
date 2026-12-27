@@ -52,6 +52,32 @@ describe("PublishedTaskMessagesBar", () => {
     vi.restoreAllMocks();
   });
 
+  it("explains blocked project delivery in its source chat without quoting the rejected text", () => {
+    const view = (revoked = false) => (
+      <MemoryRouter>
+        <PublishedTaskMessagesBar
+          items={[
+            {
+              ...sampleTask,
+              status: "failed",
+              revoked,
+              failure_reason: "review_unresolved",
+              pending: [],
+              can_stop: false,
+            },
+          ]}
+          loading={false}
+          onRefresh={vi.fn()}
+          onOpenDetail={vi.fn()}
+        />
+      </MemoryRouter>
+    );
+    const { rerender } = render(view());
+    expect(screen.getByText(/独立复核未通过，已阻止交付/)).toBeVisible();
+    rerender(view(true));
+    expect(screen.queryByText(/独立复核未通过/)).toBeNull();
+  });
+
   it("keeps conflicts visible above folded results and hides them on task revocation", () => {
     const view = (revoked: boolean) => (
       <MemoryRouter>

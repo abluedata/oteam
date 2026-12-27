@@ -29,6 +29,7 @@ const TokenUsagePage = lazy(() => import("../pages/Control/TokenUsage"));
 const RemoteDesktopPage = lazy(() => import("../pages/Control/RemoteDesktop"));
 
 // Lazy-loaded pages — Settings
+const PhoneSettingsPage = lazy(() => import("../pages/Settings/PhoneSettings"));
 const ModelsPage = lazy(() => import("../pages/Settings/Models"));
 
 // Lazy-loaded pages — Admin
@@ -109,6 +110,7 @@ export const pathToKey: Record<string, string> = {
   "/skill-packages": "skill-packages",
   "/knowledge-bases": "knowledge-bases",
   "/bridge": "bridge",
+  "/settings/phone": "phone-settings",
   "/personalization": "personalization",
   "/personalization/skills": "personalization",
   "/personalization/tools": "personalization",
@@ -265,6 +267,7 @@ export const routeConfigs: RouteConfig[] = [
   { path: "/skill-packages", element: <SkillPackagesPage /> },
   { path: "/knowledge-bases", element: <KnowledgeBasesPage /> },
   { path: "/bridge", element: <BridgePage /> },
+  { path: "/settings/phone", element: <PhoneSettingsPage /> },
   {
     path: "/personalization/acp",
     element: <RedirectPreserveSearch to="/acp" />,

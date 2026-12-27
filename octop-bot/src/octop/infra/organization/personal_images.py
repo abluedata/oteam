@@ -27,6 +27,7 @@ from octop.infra.gateway.media.inbound_store import (
     read_inbound_bytes,
     validate_inbound_size,
 )
+from octop.infra.gateway.media.private_text import TextUpload, bind_text, decode_text
 from octop.infra.gateway.process.message_keys import AUTHOR_USER_ID_KEY, INBOUND_ATTACHMENTS_KEY
 from octop.infra.run_control import ControlError
 
@@ -114,6 +115,27 @@ def matches_image_turn(
         return False
 
 
+def matches_upload_turn(
+    row: ThreadMessageRow, owner: int, text: str, attachments: list[dict[str, str]]
+) -> bool:
+    if (
+        len(attachments) != 1
+        or not isinstance(attachments[0], dict)
+        or attachments[0].get("kind") != "file"
+    ):
+        return matches_image_turn(row, owner, text, attachments)
+    try:
+        data = json.loads(row.message_json)["data"]
+        kwargs = data["additional_kwargs"]
+        author = kwargs[AUTHOR_USER_ID_KEY]
+        if row.role != "human" or not row.message_id or type(author) is not int or author != owner:
+            return False
+        entry = bind_text(row.message_id, text, data["content"], kwargs[INBOUND_ATTACHMENTS_KEY])
+        return bool(entry and entry.model_dump() == attachments[0])
+    except (TypeError, KeyError, ValueError):
+        return False
+
+
 def _verify_source(
     db: DatabasePool,
     owner: int,
@@ -138,7 +160,7 @@ def _verify_source(
                 text = json.loads(row.message_json)["data"]["content"][0]["text"]
             except (ValueError, KeyError, IndexError, TypeError) as exc:
                 raise ControlError("source_conflict") from exc
-        if not isinstance(text, str) or not matches_image_turn(row, owner, text, attachments):
+        if not isinstance(text, str) or not matches_upload_turn(row, owner, text, attachments):
             raise ControlError("source_conflict")
 
 
@@ -222,7 +244,9 @@ async def freeze_images(
     return result
 
 
-def _task_source(db: DatabasePool, goal: Goal, images: list[PersonalImage]) -> str:
+def _task_source(
+    db: DatabasePool, goal: Goal, images: list[PersonalImage], text_file: TextUpload | None = None
+) -> str:
     from .goals import Goals
 
     goals = Goals(db)
@@ -235,6 +259,7 @@ def _task_source(db: DatabasePool, goal: Goal, images: list[PersonalImage]) -> s
         or saved.revoked
         or not saved.plan.execution
         or saved.plan.execution.images != images
+        or saved.plan.execution.text_file != text_file
         or saved.plan.experts != goal.plan.experts
     ):
         raise ControlError("forbidden")
@@ -248,6 +273,7 @@ def _task_source(db: DatabasePool, goal: Goal, images: list[PersonalImage]) -> s
         not link
         or link["source_kind"] != "chat_thread"
         or link["created_by"] != goal.owner_id
+        or (text_file and text_file.message_id != link["source_message_id"])
         or any(image.message_id != link["source_message_id"] for image in images)
     ):
         raise ControlError("forbidden")
@@ -258,7 +284,7 @@ def _task_source(db: DatabasePool, goal: Goal, images: list[PersonalImage]) -> s
         chief,
         link["source_id"],
         link["source_message_id"],
-        [image.model_dump() for image in images],
+        [text_file.model_dump()] if text_file else [image.model_dump() for image in images],
         saved.plan.original_text or saved.plan.intent.goal,
     )
     if any(image.expert_id for image in images):
@@ -298,3 +324,26 @@ async def verified_images(
             raise ControlError("image_unavailable")
         result.append(image)
     return result
+
+
+async def read_text_upload(registry: AgentManager, agent: str, item: TextUpload) -> str:
+    from octop.infra.gateway.process.agent_resolve import harness_workspace_for_agent
+
+    workspace = harness_workspace_for_agent(registry, agent)
+    if workspace is None:
+        raise ControlError("attachment_unavailable")
+    try:
+        data = await read_inbound_bytes(workspace, item.workspace_path)
+        if hashlib.sha256(data).hexdigest() != item.sha256:
+            raise ControlError("attachment_unavailable")
+        return decode_text(data)
+    except Exception as exc:
+        raise ControlError("attachment_unavailable") from exc
+
+
+async def load_task_text(db: DatabasePool, registry: AgentManager, goal: Goal) -> str:
+    upload = goal.plan.execution.text_file if goal.plan.execution else None
+    if not upload:
+        raise ControlError("forbidden")
+    agent = await asyncio.to_thread(_task_source, db, goal, [], upload)
+    return await read_text_upload(registry, agent, upload)

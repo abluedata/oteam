@@ -84,8 +84,8 @@ async def test_workspace_roundtrip() -> None:
 
 @pytest.mark.asyncio
 async def test_import_external_file_via_workspace() -> None:
-    with tempfile.TemporaryDirectory() as ws:
-        external = Path(tempfile.mkdtemp()) / "shot.png"
+    with tempfile.TemporaryDirectory() as ws, tempfile.TemporaryDirectory() as ext_dir:
+        external = Path(ext_dir) / "shot.png"
         external.write_bytes(b"\x89PNG\r\n")
         workspace = _workspace(ws)
         rel = await ensure_workspace_media_path(
@@ -102,8 +102,8 @@ async def test_import_external_file_via_workspace() -> None:
 
 @pytest.mark.asyncio
 async def test_import_external_file_virtual_mode() -> None:
-    with tempfile.TemporaryDirectory() as ws:
-        external = Path(tempfile.mkdtemp()) / "harness-browser.png"
+    with tempfile.TemporaryDirectory() as ws, tempfile.TemporaryDirectory() as ext_dir:
+        external = Path(ext_dir) / "harness-browser.png"
         external.write_bytes(b"\x89PNG\r\n")
         workspace = _default_virtual_workspace(ws)
         rel = await ensure_workspace_media_path(
@@ -120,8 +120,8 @@ async def test_import_external_file_virtual_mode() -> None:
 
 @pytest.mark.asyncio
 async def test_attachment_frame_virtual_mode_uses_download_url() -> None:
-    with tempfile.TemporaryDirectory() as ws:
-        external = Path(tempfile.mkdtemp()) / "harness.png"
+    with tempfile.TemporaryDirectory() as ws, tempfile.TemporaryDirectory() as ext_dir:
+        external = Path(ext_dir) / "harness.png"
         external.write_bytes(b"IMG")
         workspace = _workspace(ws, virtual_mode=True)
         chunk = {
@@ -172,8 +172,8 @@ async def test_attachment_frame_virtual_mode_uses_download_url() -> None:
 
 @pytest.mark.asyncio
 async def test_attachment_frame_uses_workspace_download_url() -> None:
-    with tempfile.TemporaryDirectory() as ws:
-        external = Path(tempfile.mkdtemp()) / "harness.png"
+    with tempfile.TemporaryDirectory() as ws, tempfile.TemporaryDirectory() as ext_dir:
+        external = Path(ext_dir) / "harness.png"
         external.write_bytes(b"IMG")
         workspace = _workspace(ws, virtual_mode=False)
         chunk = {
