@@ -153,7 +153,26 @@ export interface LinkGoalMessageInput {
   agent_id?: string | null;
 }
 
+export interface ParallelReply {
+  kind: "answer" | "clarify" | "accepted" | "proposal" | "inactive";
+  message_id: string;
+  text?: string;
+  tool?: string;
+  receipt?: Record<string, unknown> | null;
+}
+
 export const organizationMessagesApi = {
+  parallel: (body: {
+    source_id: string;
+    command_id: string;
+    text: string;
+    read_only: boolean;
+    model_ref?: string | null;
+  }) =>
+    request<ParallelReply>("/organization/chat-coordination/parallel", {
+      method: "POST",
+      body: JSON.stringify(body),
+    }),
   material: (
     source: string,
     task: string,

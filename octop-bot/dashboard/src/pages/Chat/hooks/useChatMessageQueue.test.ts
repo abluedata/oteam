@@ -16,6 +16,33 @@ describe("useChatMessageQueue", () => {
 
   const idleStreaming = () => false;
 
+  it("flushes a late idle response once on the original thread after streamEnd", () => {
+    const onFlush = vi.fn();
+    const { result, rerender } = renderHook(
+      ({ threadId }) =>
+        useChatMessageQueue({
+          agentId: "chief",
+          threadId,
+          isStreaming: false,
+          onFlush,
+          subscribeStreamEnd: () => () => undefined,
+          isThreadStreaming: idleStreaming,
+        }),
+      { initialProps: { threadId: "one" } },
+    );
+    const enqueue = result.current.enqueue;
+    rerender({ threadId: "two" });
+    act(() => {
+      enqueue({ text: "稍晚返回", botBrowser: true }, true);
+    });
+    act(() => {
+      vi.runAllTimers();
+    });
+    expect(onFlush).toHaveBeenCalledTimes(1);
+    expect(onFlush.mock.calls[0][1].threadId).toBe("one");
+    expect(result.current.items).toEqual([]);
+  });
+
   it("enqueues FIFO and enforces the max size", () => {
     const onFlush = vi.fn();
     const { result } = renderHook(() =>

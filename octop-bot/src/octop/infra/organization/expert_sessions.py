@@ -43,6 +43,9 @@ logger = logging.getLogger(__name__)
 
 class ExpertSessions:
     def __init__(self, gateway: Gateway, registry: AgentManager):
+        from .parallel_chat import ParallelChat
+
+        self.parallel_chat = ParallelChat(self)
         self.gateway = gateway
         self.registry = registry
         self._delivery: dict[str, str] = {}
@@ -73,18 +76,18 @@ class ExpertSessions:
         self._delivery[key] = "pending"
         owner = goal.owner_id
 
-        def destination() -> tuple[str, str, str]:
+        def destination() -> tuple[str, str, str, str]:
             # A later link or the user's currently selected chat is never a reply address.
             with db.connect() as conn:
                 link = conn.execute(
-                    """SELECT source_id, agent_id, source_kind, created_by
+                    """SELECT source_id, agent_id, source_kind, created_by, source_message_id
                        FROM organization_message_links WHERE group_id=? ORDER BY id LIMIT 1""",
                     (goal.group_id,),
                 ).fetchone()
             if not link or link["source_kind"] != "chat_thread" or link["created_by"] != owner:
                 raise ControlError("forbidden")
             text = result or self._failure_report(db, goal, snap)
-            return link["agent_id"], link["source_id"], text
+            return link["agent_id"], link["source_id"], link["source_message_id"] or "", text
 
         def authorize() -> None:
             if private_chief_thread(db, owner, tid).agent_id != chief or not Goals(db).allows(
@@ -93,7 +96,8 @@ class ExpertSessions:
                 raise ControlError("forbidden")
 
         try:
-            chief, tid, text = await asyncio.to_thread(destination)
+            chief, tid, mid, text = await asyncio.to_thread(destination)
+            await self.parallel_chat.wait_for_source(owner, tid, mid, goal.group_id)
             await self.registry.append_background_message(chief, tid, key, text, authorize)
         except Exception:
             self._delivery[key] = "append_failed"

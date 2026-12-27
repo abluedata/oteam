@@ -51,6 +51,7 @@ import * as chatStore from "./hooks/chatStore";
 import { assistantTurnsFromEnd } from "./utils/chatMessages";
 import { useChatSidebarState } from "./hooks/useChatSidebarState";
 import { useChatDockPanel } from "./hooks/useChatDockPanel";
+import { useParallelChat } from "./hooks/useParallelChat";
 import { useChatSend, type ChatSendOverrides } from "./hooks/useChatSend";
 import {
   useChatMessageQueue,
@@ -1042,30 +1043,26 @@ export default function ChatPage(props: ChatPageProps = {}) {
     shouldDeferFlush: shouldDeferQueueFlush,
   });
 
-  // While streaming, Enter/Send parks a local chip; ↑ Steer on the chip row
-  // commits sendSteerWhileBusy. The click always acts: the
-  // server routes delivery=auto (busy → steer queue, idle → new turn); a
-  // dead socket degrades to the normal send path — never a silent no-op.
-  const enqueueUnlessSharedBusy = useCallback(
-    (input: Parameters<typeof enqueueQueued>[0]) => {
-      if (sharedTurnBusy(activeThreadId)) {
-        antMessage.warning(t("chat.sharedTurnBusy"));
-        return "empty" as const;
-      }
-      return (
-        tryCoordinate(input.text, Boolean(input.attachments?.length)) ??
-        enqueueQueued({ ...input, botBrowser: Boolean(privateAssistant) })
-      );
-    },
-    [
-      activeThreadId,
-      enqueueQueued,
-      sharedTurnBusy,
-      tryCoordinate,
-      privateAssistant,
-      t,
-    ],
-  );
+  const parallel = useParallelChat({
+    enabled:
+      publishTask.isCoordinationChat &&
+      !isTeamChat &&
+      !membersStillTalking &&
+      !browserRecordingId,
+    privateChat: Boolean(privateAssistant),
+    userId: user?.id,
+    agentId: resolvedAgentId,
+    threadId: activeThreadId,
+    messages,
+    pending: hasPendingHitlPause,
+    readOnly: [conversationMode, sessionMode].some(
+      (mode) => mode === "ask" || mode === "plan",
+    ),
+    sharedTurnBusy,
+    tryCoordinate,
+    enqueue: enqueueQueued,
+    refresh: expertBoard?.refresh ?? publishTask.handoff.refreshLinks,
+  });
 
   const handleSteerQueued = useCallback(
     (id: string) => {
@@ -1674,8 +1671,9 @@ export default function ChatPage(props: ChatPageProps = {}) {
 
   const searchText = chiefChat && miraSearchOpen ? miraSearchQuery.trim() : "";
   const presented = useMemo(
-    () => (chiefChat ? projectDeliveries(messages, miraTasks) : messages),
-    [chiefChat, messages, miraTasks],
+    () =>
+      chiefChat ? projectDeliveries(parallel.messages, miraTasks) : messages,
+    [chiefChat, messages, miraTasks, parallel.messages],
   );
   const searchView = useMemo(
     () => searchAssistant(presented, miraTasks, searchText),
@@ -2425,7 +2423,8 @@ export default function ChatPage(props: ChatPageProps = {}) {
                   onSideChat={embedded?.openSide}
                   isCoordinationChat={publishTask.isCoordinationChat}
                   onPublishTask={publishTask.openFromComposer}
-                  onQueue={enqueueUnlessSharedBusy}
+                  parallelChat={parallel.active}
+                  onQueue={parallel.send}
                   queuedItems={displayQueuedItems}
                   onRemoveQueued={removeQueued}
                   onReclaimQueued={reclaimQueued}

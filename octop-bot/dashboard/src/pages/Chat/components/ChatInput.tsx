@@ -36,6 +36,10 @@ import { useChatAttachments } from "../hooks/useChatAttachments";
 import { onSteerRestore } from "../hooks/chatStore";
 import { useSlashMentionInput } from "../hooks/useSlashMentionInput";
 import { ContextNotice } from "./ContextNotice";
+import {
+  coordinationCommand,
+  isParallelText,
+} from "../utils/coordinationCommands";
 import { isSlashCommandText } from "../utils/slashText";
 import {
   ensureExpertMentions,
@@ -49,10 +53,8 @@ import {
 } from "../utils/skillSlash";
 import { useSkillDisplayName } from "../../Agent/Skills/skillDisplayNames";
 import { readInputDraft, writeInputDraft } from "../hooks/chatStore";
-import {
-  buildComposerContext,
-  resolveTurnModelRef,
-} from "../utils/chatMessages";
+import { resolveTurnModelRef } from "../utils/chatMessages";
+import { useBusyInput } from "../hooks/useChatMessageQueue";
 import type { ChatInputHandle, ChatInputProps } from "./chatInputTypes";
 import styles from "../index.module.less";
 
@@ -69,6 +71,7 @@ const ChatInput = forwardRef<ChatInputHandle, ChatInputProps>(
       workspaceModel,
       onSend,
       onQueue,
+      parallelChat,
       queuedItems = [],
       onRemoveQueued,
       onReclaimQueued,
@@ -565,8 +568,24 @@ const ChatInput = forwardRef<ChatInputHandle, ChatInputProps>(
     );
 
     const pendingUpload = (handoff || chiefChat) && uploading;
+    const busyInput = useBusyInput({
+      attachments,
+      selectedSkillSlugs,
+      selectedConnectors,
+      selectedKnowledgeBaseIds,
+      selectedModel,
+      reasoningMode,
+      reasoningEffort,
+      defaultModel,
+    });
+    const parallel =
+      parallelChat &&
+      isStreaming &&
+      !holdSend &&
+      !isTeam &&
+      isParallelText({ ...busyInput, text });
     const submitMessage = useCallback(
-      async (send = onSend) => {
+      async (send = onSend, defer = false) => {
         if (submittingKey === composerKey || pendingUpload) return;
         const trimmed = text.trim();
         if ((!trimmed && attachments.length === 0) || disabled) return;
@@ -597,19 +616,7 @@ const ChatInput = forwardRef<ChatInputHandle, ChatInputProps>(
         let accepted;
         if ((isStreaming && !isTeam) || holdSend) {
           if (!onQueue) return;
-          const result = onQueue({
-            text: wireText,
-            attachments: attachments.length > 0 ? attachments : undefined,
-            composerContext: buildComposerContext({
-              skills: selectedSkillSlugs,
-              connectors: selectedConnectors,
-              knowledgeBaseIds: selectedKnowledgeBaseIds,
-              selectedModel,
-              reasoningMode,
-              reasoningEffort,
-            }),
-            modelRef: resolveTurnModelRef(selectedModel, defaultModel),
-          });
+          const result = onQueue({ ...busyInput, text: wireText }, defer);
           if (result === "full") {
             antMessage.warning(t("chat.queue.full"));
             return;
@@ -665,14 +672,8 @@ const ChatInput = forwardRef<ChatInputHandle, ChatInputProps>(
         matchSlashCommand,
         runSlashCommand,
         resetComposerAfterSubmit,
-        selectedConnectors,
-        selectedKnowledgeBaseIds,
-        selectedSkillSlugs,
+        busyInput,
         skillTokenRefs,
-        selectedModel,
-        reasoningMode,
-        reasoningEffort,
-        defaultModel,
         t,
       ],
     );
@@ -956,11 +957,10 @@ const ChatInput = forwardRef<ChatInputHandle, ChatInputProps>(
               }
               placeholder={
                 handoff?.placeholder ??
-                (isStreaming || holdSend
-                  ? t(
-                      "chat.steer.placeholder",
-                      "Keep typing to queue a mid-turn steer…",
-                    )
+                (parallel
+                  ? t("chat.parallel.placeholder")
+                  : isStreaming || holdSend
+                  ? t("chat.steer.placeholder")
                   : botName
                   ? t("botClient.messageTo", { name: botName })
                   : isCoordinationChat
@@ -972,12 +972,6 @@ const ChatInput = forwardRef<ChatInputHandle, ChatInputProps>(
               enterKeyHint={isMobile ? "enter" : undefined}
             />
             <ComposerTypingEffect />
-            {/*
-            Slash badge (plan §14.5): octop's HarnessProcessor handles slash
-            commands server-side. The composer doesn't intercept them — it
-            just surfaces a small inline pill so the user sees they're
-            issuing a command, not a regular message.
-          */}
             {!handoff && isSlashCommandText(text) && (
               <span
                 data-testid="slash-badge"
@@ -1136,6 +1130,12 @@ const ChatInput = forwardRef<ChatInputHandle, ChatInputProps>(
             onPolish={() => void handlePolish()}
             onToggleVoice={() => toggleVoice()}
             onCancel={onCancel}
+            busyShortcut={Boolean(
+              isStreaming && isCoordinationChat && coordinationCommand(text),
+            )}
+            onDefer={
+              parallel ? () => void submitMessage(onSend, true) : undefined
+            }
             onSubmit={() => void submitMessage()}
           />
 

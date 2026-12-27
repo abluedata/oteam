@@ -15,6 +15,7 @@ from dataclasses import dataclass, field, fields, replace
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, cast
 
+from langchain_core.messages import AIMessage, BaseMessage, HumanMessage
 from octop_harness import HarnessAgent, HarnessAgentConfig, HarnessAgentManager
 from octop_harness.registry import AgentEntry
 from octop_harness.security.models import SecurityPolicy
@@ -2192,10 +2193,9 @@ class AgentManager:
         check: Callable[[], None],
         *,
         assignment: bool = False,
+        exchange: Sequence[BaseMessage] = (),
     ) -> None:
         """Order background messages after any turn still writing this conversation."""
-        from langchain_core.messages import AIMessage, HumanMessage
-
         from octop.infra.history.projection import message_inputs
 
         async with (
@@ -2205,7 +2205,7 @@ class AgentManager:
             await asyncio.to_thread(check)
             kind = HumanMessage if assignment else AIMessage
             appended = await self.get_agent(agent_id).aappend_messages(
-                thread_id, [kind(content=text, id=message_id)]
+                thread_id, [*exchange, kind(content=text, id=message_id)]
             )
             await asyncio.to_thread(
                 self._repos.thread_message_repo.append_if_ready,

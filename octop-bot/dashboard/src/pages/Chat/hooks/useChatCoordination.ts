@@ -10,15 +10,11 @@ import {
 import { parseApiError } from "../../../utils/apiError";
 import { explainPersonalStepError } from "../components/personalStepHelpers";
 import { newId } from "../../../api/modules/remote/types";
-
-const HANDOFF =
-  /^(?:(?:小\s*[OoＯｏ][，,：:\s]+)?派活(?:[：:]\s*|$)|\/delegate(?:\s+|$))/i;
-const TEAM_REQUEST = /^(?:小\s*[OoＯｏ][，,：:\s]+)?交给团队[：:]/i;
+import { coordinationCommand } from "../utils/coordinationCommands";
 
 export function coordinationInstruction(text: string): string | null {
-  const normalized = text.trim();
-  const prefix = normalized.match(HANDOFF);
-  return prefix ? normalized.slice(prefix[0].length).trim() : null;
+  const command = coordinationCommand(text);
+  return command?.kind === "delegate" ? command.instruction : null;
 }
 
 type Props = {
@@ -126,12 +122,13 @@ export function useChatCoordination({
   const tryCoordinate = useCallback(
     (text: string, hasAttachments: boolean) => {
       if (!enabled) return null;
-      if (TEAM_REQUEST.test(text.trim())) {
+      const command = coordinationCommand(text);
+      if (!command) return null;
+      if (command.kind === "team") {
         antMessage.info(t("chat.publishTask.useTeamButton"));
         return Promise.resolve(false);
       }
-      const instruction = coordinationInstruction(text);
-      if (instruction === null) return null;
+      const { instruction } = command;
       if (!instruction && !hasAttachments) {
         onConfigure();
         return Promise.resolve(false);

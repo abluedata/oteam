@@ -1,4 +1,8 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import {
+  buildComposerContext,
+  resolveTurnModelRef,
+} from "../utils/chatMessages";
 import { generateId } from "../../../utils/messageParser";
 import type { ConversationMode } from "../utils/conversationMode";
 import type { ChatAttachment, UserComposerContext } from "./sseHelpers";
@@ -29,6 +33,52 @@ export type EnqueueChatItemInput = {
   composerContext?: UserComposerContext;
   modelRef?: string | null;
 };
+
+/** The send buttons and submission must inspect the same composer snapshot. */
+export function useBusyInput({
+  attachments,
+  selectedSkillSlugs,
+  selectedConnectors,
+  selectedKnowledgeBaseIds,
+  selectedModel,
+  reasoningMode,
+  reasoningEffort,
+  defaultModel,
+}: {
+  attachments: ChatAttachment[];
+  selectedSkillSlugs: string[];
+  selectedConnectors: string[];
+  selectedKnowledgeBaseIds: string[];
+  selectedModel?: string | null;
+  reasoningMode?: UserComposerContext["reasoningMode"];
+  reasoningEffort?: string | null;
+  defaultModel?: string | null;
+}) {
+  return useMemo(
+    () => ({
+      attachments: attachments.length > 0 ? attachments : undefined,
+      composerContext: buildComposerContext({
+        skills: selectedSkillSlugs,
+        connectors: selectedConnectors,
+        knowledgeBaseIds: selectedKnowledgeBaseIds,
+        selectedModel,
+        reasoningMode,
+        reasoningEffort,
+      }),
+      modelRef: resolveTurnModelRef(selectedModel, defaultModel),
+    }),
+    [
+      attachments,
+      selectedSkillSlugs,
+      selectedConnectors,
+      selectedKnowledgeBaseIds,
+      selectedModel,
+      reasoningMode,
+      reasoningEffort,
+      defaultModel,
+    ],
+  );
+}
 
 export type ChatQueueFlushContext = {
   agentId: string;
@@ -328,9 +378,19 @@ export function useChatMessageQueue({
     });
   }, [subscribeStreamEnd, scheduleFlush]);
 
+  const enqueueAndCheck = useCallback(
+    (input: EnqueueChatItemInput, checkIdle = false) => {
+      const result = enqueue(input);
+      // A parallel request can learn the server was idle after the streamEnd event.
+      if (checkIdle && result === "ok") scheduleFlush(key);
+      return result;
+    },
+    [enqueue, key, scheduleFlush],
+  );
+
   return {
     items,
-    enqueue,
+    enqueue: enqueueAndCheck,
     remove,
     reclaim,
   };

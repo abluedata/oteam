@@ -739,3 +739,36 @@ it("does not read preferences again when the chat already owns them", () => {
   );
   expect(preferenceMocks.get).not.toHaveBeenCalled();
 });
+
+it("offers parallel send and an explicit queue choice only with a private busy handler", () => {
+  const onSubmit = vi.fn();
+  const onDefer = vi.fn();
+  const page = render(
+    <Actions
+      isStreaming
+      canSend
+      text="提问"
+      onSubmit={onSubmit}
+      onDefer={onDefer}
+    />,
+  );
+  fireEvent.click(screen.getByRole("button", { name: "chat.parallel.action" }));
+  expect(onSubmit).toHaveBeenCalledTimes(1);
+  fireEvent.click(screen.getByRole("button", { name: "chat.queue.action" }));
+  expect(onDefer).toHaveBeenCalledTimes(1);
+  expect(onSubmit).toHaveBeenCalledTimes(1);
+  page.rerender(<Actions isStreaming canSend text="带附件" />);
+  expect(
+    screen.queryByRole("button", { name: "chat.parallel.action" }),
+  ).toBeNull();
+  expect(
+    screen.getByRole("button", { name: "chat.queue.action" }),
+  ).toBeVisible();
+  page.rerender(
+    <Actions isStreaming canSend text="派活：写清单" busyShortcut />,
+  );
+  expect(
+    screen.queryByRole("button", { name: "chat.queue.action" }),
+  ).toBeNull();
+  expect(screen.getByRole("button", { name: "chat.send" })).toBeVisible();
+});

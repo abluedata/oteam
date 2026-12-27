@@ -1,0 +1,477 @@
+"""Independent, plain-text chief turns. Only the final history write shares the turn lock."""
+
+from __future__ import annotations
+
+import asyncio
+import json
+import logging
+from collections import OrderedDict
+from typing import TYPE_CHECKING, Any, Literal
+
+from langchain_core.messages import AIMessage, BaseMessage, HumanMessage, ToolMessage
+from pydantic import BaseModel, ConfigDict, Field, TypeAdapter, ValidationError
+
+from octop.i18n import tr
+from octop.infra.agents.bot_side import invoke_text_model, snapshot
+from octop.infra.agents.personal_tools import personal_tools
+from octop.infra.agents.private_context import prepare_private_context
+from octop.infra.agents.settings.execution_engine import get_execution_engine
+from octop.infra.errors import ErrorCode, OctopError
+from octop.infra.run_control import ControlError
+from octop.infra.users.resource_policy import assert_token_quota_available
+
+from .goals import module_allowed
+from .manual_dispatch import declines_dispatch
+from .personal_acp import run_external
+from .personal_actions import action_key, fingerprint
+from .personal_experts import chief_runner, private_chief_thread, text_runners
+from .personal_routing import external_allowed
+
+if TYPE_CHECKING:
+    from octop.infra.db.repos.threads import ThreadRow
+    from octop.infra.db.services import SharedServices
+    from octop.infra.users.identity import User
+
+    from .expert_sessions import ExpertSessions
+
+logger = logging.getLogger(__name__)
+
+
+class ParallelRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True, frozen=True)
+    source_id: str = Field(min_length=1, max_length=256)
+    command_id: str = Field(pattern=r"^[0-9a-f]{32}$")
+    text: str = Field(min_length=1, max_length=4000)
+    read_only: bool = False
+    model_ref: str | None = Field(default=None, max_length=256)
+
+    @property
+    def message_id(self) -> str:
+        return "parallel-" + self.command_id
+
+
+class ParallelReply(BaseModel):
+    kind: Literal["answer", "accepted", "proposal", "clarify", "inactive"]
+    message_id: str
+    text: str = ""
+    tool: str = ""
+    receipt: dict[str, Any] | None = None
+
+
+class _Decision(BaseModel):
+    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True, strict=True)
+
+
+class _Answer(_Decision):
+    action: Literal["answer", "clarify"]
+    text: str = Field(min_length=1, max_length=12000)
+
+
+class _Delegate(_Decision):
+    action: Literal["delegate"]
+    assistant: str = Field(min_length=1, max_length=256)
+    refs: list[str] = Field(default_factory=list, max_length=24)
+
+
+class _FollowUp(_Decision):
+    action: Literal["append", "reply", "reopen"]
+    task_id: str = Field(min_length=1, max_length=256)
+    question_id: str = Field(default="", max_length=256)
+    refs: list[str] = Field(default_factory=list, max_length=24)
+
+
+_DECISION: TypeAdapter[_Answer | _Delegate | _FollowUp] = TypeAdapter(
+    _Answer | _Delegate | _FollowUp
+)
+
+
+def _messages(owner: int, body: ParallelRequest, result: ParallelReply) -> list[BaseMessage]:
+    mid = body.message_id
+    messages: list[BaseMessage] = [
+        HumanMessage(id=mid, content=body.text, additional_kwargs={"octop_author_user_id": owner})
+    ]
+    if result.tool and result.receipt:
+        call = mid + "-call"
+        messages.extend(
+            [
+                AIMessage(
+                    id=mid + "-action",
+                    content="",
+                    tool_calls=[{"id": call, "name": result.tool, "args": {}}],
+                ),
+                ToolMessage(
+                    id=mid + "-result",
+                    tool_call_id=call,
+                    name=result.tool,
+                    content=json.dumps(result.receipt, ensure_ascii=False),
+                ),
+            ]
+        )
+    return messages
+
+
+class ParallelChat:
+    """Bound outstanding work and coalesce transport retries per authenticated source."""
+
+    def __init__(self, sessions: ExpertSessions):
+        self.sessions = sessions
+        self._turns: OrderedDict[
+            tuple[int, str, str], tuple[ParallelRequest, asyncio.Task[ParallelReply]]
+        ] = OrderedDict()
+        self._writes: dict[tuple[int, str, str], asyncio.Task[None]] = {}
+        self._followups: dict[tuple[int, str, str], str] = {}
+        self._closing = False
+
+    async def wait_for_source(self, owner: int, tid: str, mid: str, task_id: str) -> None:
+        """A fast expert may finish before its originating instruction reaches history."""
+        for key in reversed(self._writes):
+            if key[:2] != (owner, tid):
+                continue
+            if self._turns[key][0].message_id == mid or self._followups.get(key) == task_id:
+                await asyncio.shield(self._writes[key])
+                return
+
+    async def shutdown(self) -> None:
+        self._closing = True
+        jobs = [t for _, t in self._turns.values() if not t.done()]
+        writes = list(self._writes.values())
+        for job in [*jobs, *writes]:
+            job.cancel()
+        await asyncio.gather(*jobs, *writes, return_exceptions=True)
+
+    def _authorize(self, services: SharedServices, owner: int, tid: str, chief: str) -> ThreadRow:
+        thread = private_chief_thread(services.db, owner, tid)
+        if thread.agent_id != chief or not module_allowed(services.db, owner):
+            raise OctopError.localized(ErrorCode.FORBIDDEN)
+        row = self.sessions.registry.get_row(chief)
+        if not row or row.user_id != owner or not row.enabled or row.kind == "team":
+            raise OctopError.localized(ErrorCode.FORBIDDEN)
+        return thread
+
+    def _paused(self, owner: int, tid: str, chief: str) -> bool:
+        store = self.sessions.gateway.processor.hitl_coordinator.store
+        return store.resolve_pending_for_thread(tid, agent_id=chief, user_id=owner) is not None
+
+    async def submit(
+        self, services: SharedServices, user: User, body: ParallelRequest
+    ) -> ParallelReply:
+        owner, tid = user.id, body.source_id
+        thread = await asyncio.to_thread(private_chief_thread, services.db, owner, tid)
+        chief = thread.agent_id
+        await asyncio.to_thread(self._authorize, services, owner, tid, chief)
+        if self._closing:
+            raise ControlError("blocked")
+        key = (owner, tid, body.command_id)
+        cached = self._turns.get(key)
+        if cached:
+            original, task = cached
+            if original != body:
+                raise ControlError("source_conflict")
+            return await asyncio.shield(task)
+        if self._paused(owner, tid, chief):
+            raise ControlError("blocked")
+        if not self.sessions.gateway.ws_hub.is_turn_active(tid):
+            return ParallelReply(kind="inactive", message_id=body.message_id)
+        if sum(k[0] == owner and not t.done() for k, (_, t) in self._turns.items()) >= 8:
+            raise ControlError("busy")
+        if len(self._turns) >= 128:
+            oldest = next((k for k in self._turns if k not in self._writes), None)
+            if not oldest:
+                raise ControlError("busy")
+            del self._turns[oldest]
+        previous = next((self._writes[k] for k in reversed(self._writes) if k[:2] == key[:2]), None)
+        task = asyncio.create_task(self._run(services, owner, thread, body))
+        self._turns[key] = (body, task)
+
+        async def persist() -> None:
+            # Only history is serialized. A slow question cannot delay later replies.
+            try:
+                if previous:
+                    await previous
+                try:
+                    result = await task
+                except Exception:
+                    self._turns.pop(key, None)
+                    return
+                await self._write(services, owner, thread, body, result)
+            finally:
+                self._writes.pop(key, None)
+                self._followups.pop(key, None)
+
+        self._writes[key] = asyncio.create_task(persist())
+        return await asyncio.shield(task)
+
+    def _read_only(self, thread: ThreadRow, body: ParallelRequest) -> bool:
+        meta = self.sessions.gateway.steer.continuation_metadata(thread.thread_id)
+        return (
+            body.read_only
+            or thread.conversation_mode in ("ask", "plan")
+            or meta.get("conversation_mode") in ("ask", "plan")
+        )
+
+    def _recent_answers(self, owner: int, body: ParallelRequest) -> list[dict[str, str]]:
+        # Some replies are already visible to the user but still waiting for the
+        # original socket to finish. They are context, never new reference IDs.
+        answers = []
+        for key in self._writes:
+            if key[:2] != (owner, body.source_id):
+                continue
+            if key[2] == body.command_id:
+                break
+            previous, task = self._turns[key]
+            if task.done() and not task.cancelled() and not task.exception():
+                answers.append({"question": previous.text[:800], "reply": task.result().text[:800]})
+        return answers[-6:]
+
+    def _context(
+        self, services: SharedServices, owner: int, thread: ThreadRow, body: ParallelRequest
+    ) -> tuple[dict[str, Any], dict[str, Any], str, str | None]:
+        tid, chief, mid = thread.thread_id, thread.agent_id, body.message_id
+        registry = self.sessions.registry
+        if services.thread_message_repo.anchored_message(
+            tid, None, mid
+        ) or services.settings_repo.get(action_key(owner, tid, mid)):
+            raise ControlError("source_conflict")
+        assert_token_quota_available(services.user_policy_repo, services.usage_repo, owner)
+        row = registry.get_row(chief)
+        if not row or not registry.get_agent(chief):
+            raise ControlError("model_unavailable")
+        runner = registry.effective_managed_runner(row)
+        model = (
+            ""
+            if runner
+            else (
+                body.model_ref
+                or registry.get_thread_model(chief, tid)
+                or thread.model_ref
+                or row.default_model
+            )
+        )
+        cfg: dict[str, Any] = {
+            "octop_bot_browser": True,
+            "thread_id": tid,
+            "octop_bot_read_only": self._read_only(thread, body),
+            # Auto and role aliases are not proof of an approved provider/model.
+            "octop_auto_route": not model or "/" not in model,
+            "personal_request": {"message_id": mid, "text": body.text},
+        }
+        briefing = prepare_private_context(
+            registry,
+            chief,
+            {
+                "user": str(owner),
+                "agent_id": chief,
+                "thread_id": tid,
+                "configurable": cfg,
+                "model": model,
+                "messages": [body.text],
+            },
+        )
+        if services.thread_message_repo.projection_status(tid) == "ready":
+            _, conversation = snapshot(services, owner, chief, tid, None, owned_only=True)
+            briefing["conversation"] = conversation[-12:]
+        return cfg, briefing, model or "", runner
+
+    async def _infer(
+        self,
+        services: SharedServices,
+        owner: int,
+        thread: ThreadRow,
+        instruction: str,
+        prompt: str,
+        model: str,
+        runner: str | None,
+    ) -> str:
+        registry = self.sessions.registry
+        chief = thread.agent_id
+        row = await asyncio.to_thread(registry.get_row, chief)
+        if runner != await asyncio.to_thread(registry.effective_managed_runner, row):
+            raise ControlError("stale")
+        if not runner:
+            return await invoke_text_model(
+                services,
+                registry,
+                owner,
+                chief,
+                thread.thread_id,
+                model,
+                instruction,
+                prompt,
+                source="parallel_chat",
+            )
+        from .execution import Cancellation
+
+        if row and row.kind == "managed":
+            allowed = await asyncio.to_thread(text_runners, services.db, owner)
+            selected = next((r for r in allowed if r == runner), None)
+        else:
+            selected = await asyncio.to_thread(chief_runner, services.db)
+        if (
+            not selected
+            or selected != runner
+            or not await asyncio.to_thread(external_allowed, services.db)
+        ):
+            raise ControlError("external_forbidden")
+
+        def verify(_: object) -> None:
+            self._authorize(services, owner, thread.thread_id, chief)
+            if registry.effective_managed_runner(registry.get_row(chief)) != selected:
+                raise ControlError("stale")
+
+        signal = Cancellation(verify)
+        try:
+            return await run_external(
+                services.db, selected, instruction + "\n" + prompt, False, "parallel_chat", signal
+            )
+        except asyncio.CancelledError:
+            await asyncio.to_thread(signal.abort)
+            raise
+
+    async def _run(
+        self, services: SharedServices, owner: int, thread: ThreadRow, body: ParallelRequest
+    ) -> ParallelReply:
+        tid, chief = thread.thread_id, thread.agent_id
+        cfg, briefing, model, runner = await asyncio.to_thread(
+            self._context, services, owner, thread, body
+        )
+        if recent := self._recent_answers(owner, body):
+            briefing["recent_answers"] = recent
+        locale = cfg["locale"]
+        draft = self.sessions.gateway.ws_hub.public_draft(tid)
+        if draft:
+            briefing["in_progress"] = {"question": draft[1][:4000], "partial": draft[2][-4000:]}
+        prompt = json.dumps({"context": briefing, "request": body.text}, ensure_ascii=False)
+        try:
+            raw = await self._infer(
+                services,
+                owner,
+                thread,
+                tr("octop_bot.parallel_prompt", locale),
+                prompt,
+                model,
+                runner,
+            )
+        except (ControlError, OctopError):
+            raise
+        except Exception as exc:
+            raise ControlError("model_unavailable") from exc
+
+        def recheck() -> ThreadRow:
+            current = self._authorize(services, owner, tid, chief)
+            registry = self.sessions.registry
+            if (
+                registry.effective_managed_runner(registry.get_row(chief)) != runner
+                or fingerprint(get_execution_engine(services.settings_repo).to_dict())
+                != cfg["personal_request"]["dispatch_engine"]
+            ):
+                raise ControlError("stale")
+            return current
+
+        current = await asyncio.to_thread(recheck)
+        if self._paused(owner, tid, chief) or self._closing:
+            raise ControlError("blocked")
+        return await self._apply(services, owner, current, body, cfg, briefing, raw)
+
+    async def _apply(
+        self,
+        services: SharedServices,
+        owner: int,
+        thread: ThreadRow,
+        body: ParallelRequest,
+        cfg: dict[str, Any],
+        briefing: dict[str, Any],
+        raw: str,
+    ) -> ParallelReply:
+        mid, locale = body.message_id, cfg["locale"]
+        clarify = ParallelReply(
+            kind="clarify", message_id=mid, text=tr("octop_bot.parallel_clarify", locale)
+        )
+        try:
+            decision = _DECISION.validate_json(raw)
+        except ValidationError:
+            return clarify
+        if isinstance(decision, _Answer):
+            return ParallelReply(kind=decision.action, message_id=mid, text=decision.text)
+        if (
+            not briefing["can_dispatch"]
+            or self._read_only(thread, body)
+            or declines_dispatch(body.text, creating=decision.action in ("delegate", "reopen"))
+        ):
+            return clarify
+        args: dict[str, Any] = {"refs": decision.refs}
+        if isinstance(decision, _Delegate):
+            if decision.assistant not in cfg["personal_request"]["assistant_ids"]:
+                return clarify
+            tool = "octop_bot_delegate"
+            args["assistant"] = decision.assistant
+        else:
+            item = next((t for t in briefing["tasks"] if t["task_id"] == decision.task_id), None)
+            if not item or decision.action not in item["actions"]:
+                return clarify
+            self._followups[owner, thread.thread_id, body.command_id] = decision.task_id
+            args["task_id"] = decision.task_id
+            if decision.action == "reply":
+                if not decision.question_id or item.get("question_id") != decision.question_id:
+                    return clarify
+                tool = "octop_bot_reply_task"
+                args["question_id"] = decision.question_id
+            else:
+                if decision.question_id:
+                    return clarify
+                tool = "octop_bot_tell_task"
+                args["mode"] = decision.action
+
+        def authorize() -> None:
+            self._authorize(services, owner, thread.thread_id, thread.agent_id)
+
+        tools = personal_tools(self.sessions.registry, services, owner, authorize, lambda: cfg)
+        receipt = await next(t for t in tools if t.name == tool).ainvoke(args)
+        key: Literal["accepted", "proposal"]
+        if receipt.get("type") == "dispatch_proposal":
+            key = "proposal"
+        elif receipt.get("accepted") is True:
+            key = "accepted"
+        else:
+            return clarify
+        return ParallelReply(
+            kind=key,
+            message_id=mid,
+            tool=tool,
+            receipt=receipt,
+            text=tr("octop_bot.parallel_" + key, locale),
+        )
+
+    async def _write(
+        self,
+        services: SharedServices,
+        owner: int,
+        thread: ThreadRow,
+        body: ParallelRequest,
+        result: ParallelReply,
+    ) -> None:
+        tid, chief = thread.thread_id, thread.agent_id
+        reply_id = body.message_id + "-reply"
+
+        def authorize() -> None:
+            self._authorize(services, owner, tid, chief)
+
+        try:
+            while True:
+                await self.sessions.gateway.ws_hub.wait_for_turn_idle(tid)
+                if not self._paused(owner, tid, chief):
+                    break
+                # Pending approvals can resume over SSE without a new socket event.
+                await asyncio.sleep(1)
+            await self.sessions.registry.append_background_message(
+                chief,
+                tid,
+                reply_id,
+                result.text,
+                authorize,
+                exchange=_messages(owner, body, result),
+            )
+            await self.sessions.gateway.notify_dashboard_push(
+                thread, chief, result.text, message_id=reply_id
+            )
+        except Exception:
+            logger.warning("Could not persist or notify parallel reply %s", reply_id, exc_info=True)

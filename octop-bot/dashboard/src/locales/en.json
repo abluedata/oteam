@@ -3564,6 +3564,14 @@
     "sharedTurnBusy": "The previous reply has not finished yet.",
     "stop": "Stop",
     "composerHint": "Enter to send / Shift+Enter for a new line",
+    "parallel": {
+      "action": "Send in parallel",
+      "defer": "Queue for later or steer the current reply from the queue",
+      "placeholder": "Ask or assign a task without interrupting this reply",
+      "pending": "Working on this message…",
+      "unconfirmed": "No receipt yet. Check tasks and chat history before resending.",
+      "readOnly": "This mode allows questions only. Assignments are disabled."
+    },
     "steer": {
       "action": "Steer",
       "hint": "Send a mid-turn correction without stopping the current reply",

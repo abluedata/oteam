@@ -29,6 +29,24 @@ describe("parseDashboardPushFrame", () => {
       handoffInOpenChat({ ...report, message_id: undefined }, "/chat/chief/t1"),
     ).toBe(false);
   });
+  it("refreshes parallel replies without another toast exclusively in their visible chat", () => {
+    const reply = {
+      type: "dashboard_push" as const,
+      message_id: "parallel-" + "a".repeat(32) + "-reply",
+      agent_id: "chief",
+      thread_id: "original",
+      text: "answer",
+    };
+    expect(handoffInOpenChat(reply, "/chat/chief/original")).toBe(true);
+    expect(handoffInOpenChat(reply, "/chat/chief/another")).toBe(false);
+    expect(handoffInOpenChat(reply, "/chat/other/original")).toBe(false);
+    expect(
+      handoffInOpenChat(
+        { ...reply, message_id: "cron:42" },
+        "/chat/chief/original",
+      ),
+    ).toBe(false);
+  });
   it("accepts a dashboard_push frame", () => {
     expect(
       parseDashboardPushFrame({

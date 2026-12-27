@@ -52,6 +52,7 @@ class WebSocketHub:
         self._user_conns: dict[int, set[str]] = {}
         self._conn_user: dict[str, int] = {}
         self._active_turns: set[str] = set()
+        self._idle: dict[str, asyncio.Event] = {}
         self._draft_lock = Lock()
         self._drafts: dict[str, _Draft] = {}
 
@@ -127,6 +128,19 @@ class WebSocketHub:
         with self._draft_lock:
             self._active_turns.discard(tid)
             self._drafts.pop(tid, None)
+            idle = self._idle.pop(tid, None)
+        if idle:
+            idle.set()
+
+    async def wait_for_turn_idle(self, thread_id: str) -> None:
+        """The history projection finishes after the agent releases its stream lock."""
+        tid = thread_id.strip()
+        while True:
+            with self._draft_lock:
+                if tid not in self._active_turns:
+                    return
+                idle = self._idle.setdefault(tid, asyncio.Event())
+            await idle.wait()
 
     def public_draft(self, thread_id: str) -> tuple[str, str, str] | None:
         """Only the current question and visible token text, never raw frames or tool data."""

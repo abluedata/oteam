@@ -55,6 +55,8 @@ async def stop(app: FastAPI) -> None:
         await phone.stop()
     runs = app.state.remote_runs
     if isinstance(runs, ControlAdapter):
+        if runs.org.sessions:
+            await runs.org.sessions.parallel_chat.shutdown()
         await runs.org.shutdown()
 
 

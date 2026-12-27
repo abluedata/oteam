@@ -1,0 +1,236 @@
+import { act, renderHook, waitFor } from "@testing-library/react";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import {
+  organizationMessagesApi,
+  type ParallelReply,
+} from "../../../api/modules/organizationMessages";
+import type { ChatMessage } from "./sseHelpers";
+import { useParallelChat } from "./useParallelChat";
+import { extractDispatchProposal } from "../utils/dispatchProposal";
+
+vi.mock("react-i18next", () => ({
+  useTranslation: () => ({ t: (key: string) => key }),
+}));
+vi.mock("@/utils/antdMessage", () => ({
+  message: { warning: vi.fn(), error: vi.fn() },
+}));
+
+function setup() {
+  const submit = vi.spyOn(organizationMessagesApi, "parallel");
+  const props = {
+    enabled: true,
+    threadId: "t1",
+    agentId: "chief",
+    userId: 5,
+    privateChat: true,
+    pending: false,
+    readOnly: false,
+    messages: [
+      {
+        id: "m1",
+        role: "assistant",
+        content: "正在整理",
+        status: "streaming",
+        timestamp: 1,
+      },
+    ] as ChatMessage[],
+    sharedTurnBusy: vi.fn(() => false),
+    tryCoordinate: vi.fn((): Promise<boolean> | null => null),
+    enqueue: vi.fn<Parameters<typeof useParallelChat>[0]["enqueue"]>(
+      () => "ok",
+    ),
+    refresh: vi.fn(),
+  };
+  return {
+    ...renderHook(useParallelChat, { initialProps: props }),
+    props,
+    submit,
+  };
+}
+
+afterEach(() => vi.restoreAllMocks());
+
+describe("private messages during an active turn", () => {
+  it("starts a question and independent job immediately, with out-of-order receipts and the original stream untouched", async () => {
+    const { props, result, submit } = setup();
+    let finish!: (r: ParallelReply) => void;
+    submit
+      .mockImplementationOnce(
+        () =>
+          new Promise((resolve) => {
+            finish = resolve;
+          }),
+      )
+      .mockImplementationOnce(async (body) => ({
+        kind: "accepted",
+        message_id: "parallel-" + body.command_id,
+        text: "已受理",
+        tool: "octop_bot_delegate",
+        receipt: { accepted: true, task_ids: ["test"] },
+      }));
+    act(() => {
+      expect(result.current.send({ text: "刚才那是什么意思？" })).toBe("ok");
+      expect(result.current.send({ text: "另开一个任务，检查文档" })).toBe(
+        "ok",
+      );
+    });
+    expect(props.enqueue).not.toHaveBeenCalled();
+    expect(submit).toHaveBeenCalledTimes(2);
+    const [first, second] = submit.mock.calls.map(([body]) => body);
+    expect(first.command_id).not.toBe(second.command_id);
+    expect(first.source_id).toBe("t1");
+    await waitFor(() => expect(props.refresh).toHaveBeenCalledTimes(1));
+    expect(result.current.messages.map((m) => m.content)).toContain("已受理");
+    await act(async () =>
+      finish({
+        kind: "answer",
+        message_id: "parallel-" + first.command_id,
+        text: "解释",
+      }),
+    );
+    expect(
+      result.current.messages.map((m) => m.content).filter(Boolean),
+    ).toEqual([
+      "正在整理",
+      "刚才那是什么意思？",
+      "解释",
+      "另开一个任务，检查文档",
+      "已受理",
+    ]);
+    expect(props.messages).toHaveLength(1);
+    expect(props.messages[0].status).toBe("streaming");
+  });
+
+  it("keeps the receipt with its owner and thread and retires the local copy on history refresh", async () => {
+    const { props, result, submit, rerender } = setup();
+    let finish!: (r: ParallelReply) => void;
+    submit.mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          finish = resolve;
+        }),
+    );
+    act(() => {
+      result.current.send({ text: "请解释" });
+    });
+    const mid = "parallel-" + submit.mock.calls[0][0].command_id;
+    rerender({ ...props, threadId: "t2" });
+    await act(async () =>
+      finish({ kind: "answer", message_id: mid, text: "答复" }),
+    );
+    expect(result.current.messages).toEqual(props.messages);
+    rerender({ ...props, userId: 6 });
+    expect(result.current.messages).toEqual(props.messages);
+    rerender(props);
+    expect(result.current.messages.at(-1)?.content).toBe("答复");
+    const saved = result.current.messages;
+    rerender({ ...props, messages: saved });
+    expect(result.current.messages).toEqual(saved);
+    rerender(props);
+    expect(result.current.messages).toEqual(props.messages);
+  });
+
+  it("uses the existing confirmation card with an anchored source", async () => {
+    const { result, submit } = setup();
+    submit.mockImplementationOnce(async (body) => ({
+      kind: "proposal",
+      message_id: "parallel-" + body.command_id,
+      text: "确认",
+      tool: "octop_bot_delegate",
+      receipt: {
+        type: "dispatch_proposal",
+        proposal_id: "p",
+        version: 1,
+        title: "待确认",
+        summary: "请确认",
+      },
+    }));
+    act(() => {
+      result.current.send({ text: "请检查" });
+    });
+    await waitFor(() =>
+      expect(result.current.messages.at(-1)?.content).toBe("确认"),
+    );
+    expect(
+      extractDispatchProposal(result.current.messages[2])?.proposal_id,
+    ).toBe("p");
+  });
+
+  it("preserves FIFO and explicit shortcuts for unsupported inputs and honors a deliberate defer", async () => {
+    const { props, result, submit, rerender } = setup();
+    props.tryCoordinate.mockResolvedValueOnce(true);
+    await expect(result.current.send({ text: "派活：写清单" })).resolves.toBe(
+      true,
+    );
+    result.current.send({ text: "等前面结束" }, true);
+    result.current.send({
+      text: "看附件",
+      attachments: [{ name: "a" } as never],
+    });
+    result.current.send({ text: "/compact" });
+    result.current.send({
+      text: "带技能",
+      composerContext: { skills: ["doc"] },
+    });
+    result.current.send({
+      text: "带连接器",
+      composerContext: { connectors: ["drive"] },
+    });
+    result.current.send({
+      text: "知识库",
+      composerContext: { knowledgeBaseIds: ["k"] },
+    });
+    rerender({ ...props, privateChat: false });
+    expect(result.current.active).toBe(false);
+    result.current.send({ text: "另一个会话" });
+    expect(props.enqueue).toHaveBeenCalledTimes(7);
+    expect(props.enqueue.mock.calls.at(-1)?.[0]).toMatchObject({
+      botBrowser: false,
+    });
+    props.sharedTurnBusy.mockReturnValue(true);
+    expect(result.current.send({ text: "共享会话" })).toBe("empty");
+    expect(submit).not.toHaveBeenCalled();
+  });
+
+  it("blocks pending approvals before shortcuts, and sends read-only requests with their restriction", async () => {
+    const { props, result, submit, rerender } = setup();
+    rerender({ ...props, pending: true });
+    expect(result.current.send({ text: "派活：整理" })).toBe("empty");
+    expect(props.tryCoordinate).not.toHaveBeenCalled();
+    rerender({ ...props, readOnly: true });
+    submit.mockImplementationOnce(async (b) => ({
+      kind: "answer",
+      message_id: "parallel-" + b.command_id,
+      text: "答复",
+    }));
+    await act(async () => {
+      result.current.send({ text: "普通问题", modelRef: "stub/test" });
+    });
+    expect(submit).toHaveBeenCalledWith(
+      expect.objectContaining({ read_only: true, model_ref: "stub/test" }),
+    );
+  });
+
+  it("queues only a confirmed idle race, never retries a lost acknowledgement as a new job", async () => {
+    const { props, result, submit } = setup();
+    submit
+      .mockImplementationOnce(async (b) => ({
+        kind: "inactive",
+        message_id: "parallel-" + b.command_id,
+      }))
+      .mockRejectedValueOnce(new Error("offline"));
+    await act(async () => {
+      result.current.send({ text: "刚好结束" });
+    });
+    expect(props.enqueue).toHaveBeenCalledWith(
+      expect.objectContaining({ text: "刚好结束", botBrowser: true }),
+      true,
+    );
+    await act(async () => {
+      result.current.send({ text: "发出去了吗" });
+    });
+    expect(props.enqueue).toHaveBeenCalledTimes(1);
+    expect(result.current.messages.at(-2)?.content).toBe("发出去了吗");
+    expect(result.current.messages.at(-1)?.status).toBe("error");
+  });
+});

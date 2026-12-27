@@ -69,8 +69,10 @@ export interface ChatInputProps extends ComposerOptions {
     text: string,
     attachments?: ChatAttachment[],
   ) => void | boolean | Promise<boolean>;
+  parallelChat?: boolean;
   onQueue?: (
     item: EnqueueChatItemInput,
+    defer?: boolean,
   ) => "ok" | "empty" | "full" | Promise<boolean>;
   queuedItems?: QueuedChatItem[];
   onRemoveQueued?: (id: string) => void;

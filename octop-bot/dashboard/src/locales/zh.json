@@ -3564,6 +3564,14 @@
     "sharedTurnBusy": "上一次对话尚未结束。",
     "stop": "停止",
     "composerHint": "Enter 发送 / Shift+Enter 换行",
+    "parallel": {
+      "action": "并行发送",
+      "defer": "排队，等当前回复结束后发送，也可在队列里选择插话",
+      "placeholder": "继续提问或交办新任务，不打断当前回复",
+      "pending": "正在处理这条消息…",
+      "unconfirmed": "未收到回执，请先核对任务和聊天记录，避免重复派活。",
+      "readOnly": "当前模式仅限问答，暂不能派活。"
+    },
     "steer": {
       "action": "Steer",
       "hint": "在不打断当前回复的情况下投递纠正指令",

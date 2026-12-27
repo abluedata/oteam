@@ -35,7 +35,12 @@ export function handoffInOpenChat(
   event: DashboardPushEvent,
   path: string,
 ): boolean {
-  if (!event.message_id?.startsWith("handoff:")) return false;
+  const id = event.message_id;
+  if (
+    !id?.startsWith("handoff:") &&
+    !(id?.startsWith("parallel-") && id.endsWith("-reply"))
+  )
+    return false;
   const chat = `/${encodeURIComponent(event.agent_id)}/${encodeURIComponent(
     event.thread_id,
   )}`;

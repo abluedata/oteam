@@ -18,6 +18,8 @@ from octop.infra.users.resource_policy import assert_token_quota_available
 from octop.infra.utils.llm_text import llm_text_content
 
 if TYPE_CHECKING:
+    from octop_harness.llm.access import ModelAccess
+
     from octop.infra.agents.manager import AgentManager
     from octop.infra.db.services import SharedServices
     from octop.infra.users.identity import User
@@ -160,8 +162,16 @@ def own_chat_tool(services: SharedServices, agent_id: str, owner: int) -> Struct
 
 
 def snapshot(
-    services: SharedServices, user_id: int, agent_id: str, thread_id: str, through: int | None
+    services: SharedServices,
+    user_id: int,
+    agent_id: str,
+    thread_id: str,
+    through: int | None,
+    *,
+    owned_only: bool = False,
 ) -> tuple[int, list[dict[str, str]]]:
+    from octop.infra.organization.personal_materials import owned_text
+
     thread = services.thread_repo.get(thread_id)
     if thread is None or thread.agent_id != agent_id or thread.user_id != user_id:
         raise OctopError(ErrorCode.NOT_FOUND, "conversation not found")
@@ -175,7 +185,11 @@ def snapshot(
     for row in reversed(repo.range_rows(thread_id, max(0, end - 80), end)):
         if row.role not in {"human", "ai", "user", "assistant"}:
             continue
-        text = visible_text(row.message_json, row.role)
+        text = (
+            owned_text(row, user_id)
+            if owned_only and row.role in {"human", "user"}
+            else visible_text(row.message_json, row.role)
+        )
         if text:
             excerpt = text[-available:]
             entries.append({"role": row.role, "text": excerpt})
@@ -208,24 +222,58 @@ async def answer_side(
     prompt = json.dumps(
         {"conversation": history, "side_chat": turns, "question": question}, ensure_ascii=False
     )
-    model = registry.get_thread_model(agent_id, thread_id) or row.default_model
-    if not model or model == "auto":
-        candidates = registry.providers.list_auto_route_candidates(needs_multimodal=False)
-        model = next(
-            (c.ref for c in candidates if registry.model_ref_allowed_for_user(user.id, c.ref)),
-            None,
-        )
-    if not model:
-        raise OctopError(ErrorCode.AGENT_NOT_RUNNING, "no configured model")
-    if not registry.model_ref_allowed_for_user(user.id, model):
-        raise OctopError(ErrorCode.FORBIDDEN, "model not available")
-    access = await asyncio.to_thread(registry.host_models.get, model)
+    answer = await invoke_text_model(
+        services,
+        registry,
+        user.id,
+        agent_id,
+        thread_id,
+        registry.get_thread_model(agent_id, thread_id) or row.default_model,
+        tr("octop_bot.side_prompt", user.locale),
+        prompt,
+    )
+    return {"answer": answer, "snapshot_seq": seq}
+
+
+async def invoke_text_model(
+    services: SharedServices,
+    registry: AgentManager,
+    owner: int,
+    agent_id: str,
+    thread_id: str,
+    model: str | None,
+    instruction: str,
+    prompt: str,
+    *,
+    source: str = "side_chat",
+) -> str:
+    """Use the user's approved model without touching the agent's active stream."""
+
+    def resolve(ref: str | None) -> ModelAccess:
+        if not ref or ref.lower() == "auto":
+            candidates = registry.providers.list_auto_route_candidates(needs_multimodal=False)
+            ref = next(
+                (c.ref for c in candidates if registry.model_ref_allowed_for_user(owner, c.ref)),
+                None,
+            )
+        if not ref:
+            raise OctopError(ErrorCode.AGENT_NOT_RUNNING, "no configured model")
+        if not registry.model_ref_allowed_for_user(owner, ref):
+            raise OctopError(ErrorCode.FORBIDDEN, "model not available")
+        access = registry.host_models.get(ref)
+        if ref != access.model_ref and (
+            "/" in ref or not registry.model_ref_allowed_for_user(owner, access.model_ref)
+        ):
+            raise OctopError(ErrorCode.FORBIDDEN, "model not available")
+        return access
+
+    access = await asyncio.to_thread(resolve, model)
     chat = access.chat_model
     model = access.model_ref
     reply = await asyncio.wait_for(
         chat.ainvoke(
             [
-                SystemMessage(content=tr("octop_bot.side_prompt", user.locale)),
+                SystemMessage(content=instruction),
                 HumanMessage(content=prompt),
             ]
         ),
@@ -237,10 +285,10 @@ async def answer_side(
     await asyncio.to_thread(
         services.usage_repo.record,
         agent_id=agent_id,
-        user_id=user.id,
+        user_id=owner,
         thread_id=thread_id,
         model=model,
-        source="side_chat",
+        source=source,
         **usage,
     )
-    return {"answer": llm_text_content(reply), "snapshot_seq": seq}
+    return llm_text_content(reply)

@@ -4,9 +4,10 @@ from __future__ import annotations
 
 import asyncio
 
-from fastapi import APIRouter, Response
+from fastapi import APIRouter, Depends, Response
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
+from octop.api.deps import get_server
 from octop.infra.organization.dispatch_proposals import (
     DispatchConfirmation,
     DispatchReview,
@@ -21,6 +22,7 @@ from octop.infra.organization.message_links import (
     MessageLinks,
     MessageSourceKind,
 )
+from octop.infra.organization.parallel_chat import ParallelReply, ParallelRequest
 from octop.infra.organization.personal_archive import PrivateArchiveRequest, archive_private_task
 from octop.infra.organization.personal_panel import (
     ContinuePrivateTask,
@@ -29,6 +31,8 @@ from octop.infra.organization.personal_panel import (
 )
 from octop.infra.organization.personal_routing import TaskOptions
 from octop.infra.remote_access.adapter import control_errors
+from octop.infra.run_control import ControlError
+from octop.infra.server import OctopServer
 
 from .organization import Owner, Runs
 
@@ -60,6 +64,21 @@ class CoordinateChatRequest(BaseModel):
         if value.startswith(("prop_", "turn-")):
             raise ValueError("reserved_command_id")
         return value
+
+
+@router.post(
+    "/chat-coordination/parallel",
+    summary="Answer or route an independent text message while the private chief is streaming",
+    response_model=ParallelReply,
+)
+async def parallel_chat(
+    body: ParallelRequest, user: Owner, runs: Runs, server: OctopServer = Depends(get_server)
+) -> ParallelReply:
+    with control_errors(private_turn=True):
+        sessions = runs.org.sessions
+        if not sessions or server.services is None:
+            raise ControlError("blocked")
+        return await sessions.parallel_chat.submit(server.services, user, body)
 
 
 @router.post(

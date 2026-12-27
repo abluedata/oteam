@@ -82,6 +82,7 @@ import {
   WritingTools,
 } from "./chatInputActionsHelpers";
 import { PublishTaskShortcutBtn } from "./PublishedTaskMessagesBar";
+import { BusySendButtons } from "./BusySendButtons";
 import styles from "../index.module.less";
 
 /** Picker opened from the composer plus menu. */
@@ -155,6 +156,8 @@ interface ChatInputActionsRowProps extends ComposerOptions {
   onToggleVoice: () => void;
   onCancel: () => void;
   onSubmit: () => void;
+  busyShortcut?: boolean;
+  onDefer?: () => void;
 }
 
 export default function ChatInputActionsRow({
@@ -228,6 +231,8 @@ export default function ChatInputActionsRow({
   onToggleVoice,
   onCancel,
   onSubmit,
+  busyShortcut,
+  onDefer,
 }: ChatInputActionsRowProps) {
   const { t, i18n } = useTranslation();
   const settingsLockedHint = lockThreadSettings
@@ -1643,18 +1648,11 @@ export default function ChatInputActionsRow({
           )}
         {isStreaming ? (
           canSend ? (
-            // Queue into the chip bar; ↵ Steer lives on the chip row.
-            <Tooltip title={t("chat.queue.action")} mouseEnterDelay={0.4}>
-              <button
-                className={styles.sendBtn}
-                onClick={onSubmit}
-                title={t("chat.queue.action")}
-                type="button"
-                aria-label={t("chat.queue.action")}
-              >
-                <Send size={18} />
-              </button>
-            </Tooltip>
+            <BusySendButtons
+              onSubmit={onSubmit}
+              onDefer={onDefer}
+              shortcut={busyShortcut}
+            />
           ) : (
             <Tooltip
               title={

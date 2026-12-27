@@ -259,7 +259,9 @@ def prepare_dashboard_context(manager: AgentManager, agent_id: str, req: dict[st
         req["configurable"] = cfg
 
 
-def prepare_private_context(manager: AgentManager, agent_id: str, req: dict[str, Any]) -> None:
+def prepare_private_context(
+    manager: AgentManager, agent_id: str, req: dict[str, Any]
+) -> dict[str, Any]:
     """Attach a bounded data briefing. Keep the full text and digests out of the prompt."""
     cfg = req["configurable"]
     uid = str(req.get("user") or "")
@@ -321,6 +323,7 @@ def prepare_private_context(manager: AgentManager, agent_id: str, req: dict[str,
         briefing.append(json.dumps(data, ensure_ascii=False, separators=(",", ":")))
     if any(briefing):
         cfg[CONFIG_KEY] = "\n\n".join(filter(None, briefing))
+    return data
 
 
 class PrivateHandoffGuard(AgentMiddleware[Any, Any]):
