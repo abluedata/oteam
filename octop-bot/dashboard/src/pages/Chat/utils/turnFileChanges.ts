@@ -225,7 +225,7 @@ function pathFromTool(raw: unknown): string {
   return "";
 }
 
-function toolFailed(message: ChatMessage): boolean {
+export function fileToolFailed(message: ChatMessage): boolean {
   if (message.status === "streaming") return false;
   if (message.status === "error") return true;
   if (message.toolData?.errorCode) return true;
@@ -309,7 +309,7 @@ export function summarizeTurnFileChanges(
       const path = pathFromTool(message.toolData.arguments);
       const owner = ownerId(message, agentId, path);
       const pending = message.status === "streaming";
-      const failed = toolFailed(message);
+      const failed = fileToolFailed(message);
       if (path && !failed) {
         const acc = ensure(path, owner);
         if (isWrite || isEdit) acc.pending = pending;

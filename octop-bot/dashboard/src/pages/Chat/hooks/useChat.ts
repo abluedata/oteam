@@ -829,7 +829,8 @@ function messagesWithInflightCache(
   sessionId: string,
   messages: ChatMessage[],
   loaded: ChatMessage[],
-  turnActive = false,
+  turnActive: boolean,
+  lastTurn?: TurnOutcome | null,
 ): ChatMessage[] {
   const cached = readInflightTail(sessionId);
   // A reloaded cache's streaming flag cannot establish that a turn is active.
@@ -845,6 +846,7 @@ function messagesWithInflightCache(
     preferLocalTranscript(base, tail),
     tail,
     turnActive,
+    lastTurn?.status === "running" ? lastTurn.id : undefined,
   );
 }
 
@@ -1047,6 +1049,7 @@ export function useChat(
           current.messages,
           loaded.messages,
           loaded.turnActive,
+          loaded.lastTurn,
         );
         const keptOlder =
           retainedHistoryPrefix(loaded.messages, current.messages).length > 0;
@@ -1221,6 +1224,7 @@ export function useChat(
           current.messages,
           latest,
           turnActive,
+          lastTurn,
         );
         const keptOlder =
           retainedHistoryPrefix(latest, current.messages).length > 0;

@@ -86,11 +86,9 @@ export default function GeneratingIndicator({
   const elapsedAnchor =
     startedAt != null && startedAt > 0 ? startedAt : Date.now();
   const elapsed = useElapsedSince(elapsedAnchor);
-  const showTimer = Boolean(
-    !membersOnly && showElapsed && startedAt != null && startedAt > 0,
-  );
-
+  const canTime = !membersOnly && startedAt != null && startedAt > 0;
   const named = speakerNames.filter((n) => n.trim());
+  const showTimer = canTime && showElapsed && named.length === 0;
   let label: string;
   if (membersOnly || named.length > 0) {
     if (named.length === 1) {
@@ -127,7 +125,18 @@ export default function GeneratingIndicator({
           role="status"
           aria-live="polite"
         >
-          <span className={styles.generatingText}>{label}</span>
+          <span className={styles.generatingText}>
+            {label}
+            {canTime && !showTimer && (
+              <span aria-hidden="true">
+                {" · "}
+                {t("chatUsage.elapsed", {
+                  seconds: elapsed,
+                  defaultValue: "{{seconds}} 秒",
+                })}
+              </span>
+            )}
+          </span>
           <span className={styles.generatingDots} aria-hidden="true">
             <span className={styles.thinkingDot} />
             <span className={styles.thinkingDot} />

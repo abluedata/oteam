@@ -641,7 +641,9 @@ def test_private_turn_guides_only_explicit_task(personal_chat):
         with pytest.raises(ControlError, match="clarification_required"):
             client.portal.call(links.guide_turn, *args, "把刚才那个继续做", "m1")
         text = f"继续任务 {two.group_id}，只读，只返回文字"
-        updated = client.portal.call(links.guide_turn, *args, text, "m2")
+        updated = client.portal.call(
+            lambda: links.guide_turn(*args, text, "m2", task_id=two.group_id)
+        )
         assert updated.run_id == two.run_id and updated.guidance == text
         items = {i.group_id: i for i in links.personal_progress(*args)}
         assert len(items) == 2 and items[one.group_id].guidance is None
@@ -650,20 +652,25 @@ def test_private_turn_guides_only_explicit_task(personal_chat):
 
 
 @pytest.mark.parametrize(
-    ("instruction", "reason"),
+    "instruction",
     [
-        ("请勿派发任务，比较 A/B", "not_a_personal_request"),
-        ("请不要安排任何助手，直接汇总", "not_a_personal_request"),
-        ("比较 A/B，只提供 A：旧版", "clarify_missing_material"),
-        ("请安排对应已配置的助手比较 A/B，汇总差异，只返回文字。", "clarify_missing_material"),
-        ("请安排「功能规划助手」整理需求", "expert_unavailable"),
+        "请勿派发任务，比较 A/B",
+        "只读",
+        "比较 A/B，只提供 A：旧版",
+        "请安排对应已配置的助手比较 A/B，汇总差异，只返回文字。",
+        "请安排「功能规划助手」整理需求",
     ],
 )
-def test_coordination_rejects_before_intake(personal_chat, instruction, reason):
+def test_manual_target_must_exist_regardless_of_wording(personal_chat, instruction):
     client, runs, _, users = personal_chat
     response = client.post(
         "/api/organization/chat-coordination",
-        json={"source_id": "chief-thread", "command_id": "guard", "instruction": instruction},
+        json={
+            "source_id": "chief-thread",
+            "command_id": "guard",
+            "instruction": instruction,
+            "execution": {"assistant": "absent-id"},
+        },
     )
-    assert response.status_code == 409 and reason in response.text
+    assert response.status_code == 409 and "expert_unavailable" in response.text
     assert not runs.org.goals.list_for(users["xiaoli"])

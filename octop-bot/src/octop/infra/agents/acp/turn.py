@@ -403,14 +403,21 @@ async def managed_mcp_specs(
         note, agents = None, None
     if agents is not None:
         specs[_AGENTS_NAME] = agents
-    send_enabled = bool(_enabled(disabled, MANAGED_FILE_TOOLS))
+    text_only = cfg.get("octop_bot_text_only") is True
+    send_enabled = not text_only and bool(_enabled(disabled, MANAGED_FILE_TOOLS))
     from octop.infra.agents.acp.turn_workspace import (
         shared_chief_workspace_note,
         team_workspace_note,
     )
 
     workspace_note = team_workspace_note(manager, cfg, locale, deliver=send_enabled)
-    if workspace_note is None and user_id is not None:
+    if cfg.get("octop_bot_private_chat"):
+        from octop.infra.agents.acp import smart_approval
+
+        smart_approval.prepare_shared_roots(_thread_id(request, cfg), ())
+        specs.pop(_TEAM_WORKSPACE_NAME, None)
+        specs.pop(_FILES_NAME, None)
+    elif workspace_note is None and user_id is not None:
         workspace_note = shared_chief_workspace_note(
             manager,
             agent_id=agent_id,

@@ -208,6 +208,22 @@
   padding: 16px 24px;
   border-bottom: 1px solid var(--fn-border-secondary);
 }
+.relatedTasks {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  padding: 8px 14px;
+  max-height: 25%;
+  overflow: auto;
+  border-bottom: 1px solid var(--fn-border-secondary);
+  button {
+    max-width: 100%;
+    overflow-wrap: anywhere;
+  }
+}
+.taskNumber {
+  font: 12px/1.5 var(--fn-font-mono, monospace);
+}
 .taskName {
   min-width: 0;
   flex: 1;

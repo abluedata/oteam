@@ -27,7 +27,11 @@ from octop.infra.db.repos.settings import SettingsRepo
 from octop.infra.run_control import ControlError
 from octop.infra.run_control.contracts import ExecutionBinding
 from octop.infra.utils.posix_compat import killpg, sigkill
-from octop.infra.workspaces.assignment_copy import FILE_TOOLS
+from octop.infra.workspaces.assignment_copy import (
+    FILE_TOOLS,
+    READ_FILE_TOOLS,
+    assignment_file_tools,
+)
 
 from .personal_routing import External, external_allowed, select_model
 from .windows_job import WindowsJob
@@ -87,31 +91,78 @@ def _is_isolated_agy_read(raw: Any, kind: Any, state_dir: Path | None) -> bool:
 
 
 def _workspace_tool(
-    raw: Any, title: str, *, kind: Any = None, state_dir: Path | None = None
+    raw: Any, title: str, *, tools: frozenset[str], kind: Any = None, state_dir: Path | None = None
 ) -> bool:
     if isinstance(raw, dict):
+        if "ServerName" in raw and "server" in raw:
+            return False
         if "server" in raw:
             tool = raw.get("tool")
-            return raw["server"] == SERVER_NAME and isinstance(tool, str) and tool in FILE_TOOLS
+            return raw["server"] == SERVER_NAME and isinstance(tool, str) and tool in tools
         if "ServerName" in raw:
             tool = raw.get("ToolName")
-            return raw["ServerName"] == SERVER_NAME and isinstance(tool, str) and tool in FILE_TOOLS
+            return raw["ServerName"] == SERVER_NAME and isinstance(tool, str) and tool in tools
     if _is_isolated_agy_read(raw, kind, state_dir):
         return True
     return any(
         title in {f"{SERVER_NAME}: {t}", f"{SERVER_NAME}/{t}", f"mcp__{SERVER_NAME}__{t}"}
-        for t in FILE_TOOLS
+        for t in tools
     )
 
 
+def _matches_call(start: Any, update: Any) -> bool:
+    """ACP updates can omit fields. Never approve changed inputs under the original ID."""
+    raw = getattr(update, "raw_input", None)
+    return raw is None or raw == start.raw_input
+
+
+def _agy_approval_error(start: Any, call: Any) -> str | None:
+    # The structured start and unchanged input bind the tool. ACP display labels
+    # may use the short tool name even when the start included the server.
+    raw = start.raw_input
+    if set(raw) != {"ServerName", "ToolName", "Arguments"} or raw["ServerName"] != SERVER_NAME:
+        return "server_or_fields"
+    if not isinstance(raw["Arguments"], dict):
+        return "arguments"
+    tool = raw["ToolName"]
+    # A generic MCP invocation may be classified as execute/fetch. Only the
+    # exact scoped file envelope above, already checked against file_tools,
+    # qualifies. A native command or an unrelated tool name must never match.
+    if start.kind in ("execute", "fetch"):
+        if start.name not in (None, "call_mcp_tool", tool, f"mcp__{SERVER_NAME}__{tool}"):
+            return "start_name"
+    elif start.kind not in (None, "read", "search", "other", "edit", "delete"):
+        return "start_kind"
+    kind = getattr(call, "kind", None)
+    if kind not in (None, "other", start.kind) and not (
+        start.kind in (None, "other") and tool in READ_FILE_TOOLS and kind in ("read", "search")
+    ):
+        return "request_kind"
+    if getattr(call, "title", None) not in (
+        None,
+        start.title,
+        tool,
+        f"MCP Tool {tool}",
+        f"{SERVER_NAME}: {tool}",
+        f"{SERVER_NAME}/{tool}",
+    ):
+        return "title"
+    if getattr(call, "name", None) not in (None, start.name, tool, "call_mcp_tool"):
+        return "name"
+    return None
+
+
 class TextClient:
-    def __init__(self, *, state_dir: Path | None = None) -> None:
+    def __init__(self, *, runner: External | None = None, state_dir: Path | None = None) -> None:
+        self.runner = runner
         self.session_id = ""
         self.text = ""
         self.error = ""
         self.turn: asyncio.Task[Any] | None = None
         self.workspace_calls: set[str] | None = None
-        self.pending_approvals: set[str] = set()
+        self.pending_approvals: dict[str, Any] = {}
+        self.seen_calls: set[str] = set()
+        self.file_tools = READ_FILE_TOOLS
         self.state_dir = state_dir
 
     def on_connect(self, conn: Any) -> None:
@@ -125,29 +176,51 @@ class TextClient:
     async def request_permission(self, *args: Any, **kwargs: Any) -> Any:
         from acp.schema import AllowedOutcome, DeniedOutcome, RequestPermissionResponse
 
-        # Codex sends a separate approval with only the ID of the preceding MCP start.
-        call_id = getattr(kwargs.get("tool_call"), "tool_call_id", None)
-        if (
+        call = kwargs.get("tool_call")
+        call_id = getattr(call, "tool_call_id", None)
+        start = self.pending_approvals.get(call_id) if isinstance(call_id, str) else None
+        flag = kwargs.get("is_mcp_tool_approval")
+        matched = (
             self.turn
             and not self.error
             and kwargs.get("session_id") == self.session_id
-            and kwargs.get("is_mcp_tool_approval") is True
-            and isinstance(call_id, str)
-            and call_id in self.pending_approvals
-        ):
-            self.pending_approvals.remove(call_id)
+            and start is not None
+            and self.workspace_calls is not None
+            and call_id in self.workspace_calls
+            and getattr(call, "status", None) not in ("completed", "failed")
+            and _matches_call(start, call)
+        )
+        reason = None
+        if not matched:
+            reason = "call_mismatch"
+        elif self.runner == "antigravity":
+            if flag is not None and flag is not True:
+                reason = "mcp_flag"
+            elif self.state_dir is None:
+                reason = "isolation"
+            else:
+                reason = _agy_approval_error(start, call)
+        elif flag is not True:
+            reason = "mcp_flag"
+        if reason is None and isinstance(call_id, str):
+            reason = "no_allow_once"
+            del self.pending_approvals[call_id]
             for option in kwargs.get("options") or []:
                 if option.kind == "allow_once":
                     return RequestPermissionResponse(
                         outcome=AllowedOutcome(outcome="selected", option_id=option.option_id)
                     )
         logger.warning(
-            "external request_permission blocked: session_match=%s is_mcp=%r in_pending=%s",
+            "external request_permission blocked: session_match=%s is_mcp=%r in_pending=%s tool=%s reason=%s start_kind=%s request_kind=%s",
             kwargs.get("session_id") == self.session_id,
-            kwargs.get("is_mcp_tool_approval"),
-            isinstance(call_id, str) and call_id in self.pending_approvals,
+            flag,
+            start is not None,
+            (start.raw_input.get("tool") or start.raw_input.get("ToolName")) if start else None,
+            reason,
+            getattr(start, "kind", None),
+            getattr(call, "kind", None),
         )
-        self.refuse("external_tool_blocked")
+        self.refuse("external_approval_unverified" if matched else "external_tool_blocked")
         return RequestPermissionResponse(outcome=DeniedOutcome(outcome="cancelled"))
 
     async def session_update(self, session_id: str, update: Any, **kwargs: Any) -> None:
@@ -157,28 +230,39 @@ class TextClient:
             update, "tool_call_id", None
         ):
             if self.workspace_calls is not None and self.turn and session_id == self.session_id:
-                if isinstance(update, ToolCallStart) and _workspace_tool(
-                    update.raw_input,
-                    update.title,
-                    kind=getattr(update, "kind", None),
-                    state_dir=self.state_dir,
+                if (
+                    isinstance(update, ToolCallStart)
+                    and update.tool_call_id
+                    and update.tool_call_id not in self.seen_calls
+                    and update.status not in {"completed", "failed"}
+                    and _workspace_tool(
+                        update.raw_input,
+                        update.title,
+                        tools=self.file_tools,
+                        kind=update.kind,
+                        state_dir=self.state_dir,
+                    )
                 ):
+                    self.seen_calls.add(update.tool_call_id)
                     raw = update.raw_input
                     self.workspace_calls.add(update.tool_call_id)
                     if isinstance(raw, dict) and SERVER_NAME in (
                         raw.get("server"),
                         raw.get("ServerName"),
                     ):
-                        self.pending_approvals.add(update.tool_call_id)
+                        self.pending_approvals[update.tool_call_id] = update
                     self.text = ""
                     return
                 if (
                     isinstance(update, ToolCallProgress)
                     and update.tool_call_id in self.workspace_calls
                 ):
+                    pending = self.pending_approvals.get(update.tool_call_id)
                     if update.status in {"completed", "failed"}:
-                        self.pending_approvals.discard(update.tool_call_id)
+                        self.pending_approvals.pop(update.tool_call_id, None)
                         self.workspace_calls.discard(update.tool_call_id)
+                    elif pending and not _matches_call(pending, update):
+                        self.refuse("external_tool_blocked")
                     return
             raw = getattr(update, "raw_input", None)
             logger.warning(
@@ -326,18 +410,40 @@ async def exchange(
     cancel: Cancellation,
 ) -> str:
     import acp
-    from acp.schema import ClientCapabilities, HttpMcpServer, Implementation, TextContentBlock
+    from acp.schema import (
+        ClientCapabilities,
+        HttpMcpServer,
+        ImageContentBlock,
+        Implementation,
+        TextContentBlock,
+    )
 
-    await conn.initialize(
+    initialized = await conn.initialize(
         protocol_version=acp.PROTOCOL_VERSION,
         client_capabilities=ClientCapabilities(),
         client_info=Implementation(name="oteam", version="1.0"),
     )
+    blocks: list[TextContentBlock | ImageContentBlock] = [
+        TextContentBlock(type="text", text=prompt)
+    ]
+    if cancel.images:
+        capabilities = getattr(initialized, "agent_capabilities", None)
+        if getattr(getattr(capabilities, "prompt_capabilities", None), "image", None) is not True:
+            raise ControlError("image_not_supported")
+        for image in cancel.images:
+            if not image.data or not image.mime_type:
+                raise ControlError("image_unavailable")
+            blocks.append(
+                ImageContentBlock(type="image", data=image.data, mime_type=image.mime_type)
+            )
     servers = []
     if cancel.workspace_mcp_url:
         servers.append(
             HttpMcpServer(type="http", name=SERVER_NAME, url=cancel.workspace_mcp_url, headers=[])
         )
+        if not cancel.workspace:
+            raise ControlError("workspace_revoked")
+        client.file_tools = assignment_file_tools(cancel.workspace)
         client.workspace_calls = set()
     session = await conn.new_session(cwd=str(cwd), mcp_servers=servers)
     sid = client.session_id = session.session_id
@@ -374,9 +480,7 @@ async def exchange(
         await asyncio.to_thread(cancel.workspace.root)
     if cancel.is_set() or client.error:
         raise ControlError(client.error or "stale")
-    client.turn = asyncio.create_task(
-        conn.prompt(session_id=sid, prompt=[TextContentBlock(type="text", text=prompt)])
-    )
+    client.turn = asyncio.create_task(conn.prompt(session_id=sid, prompt=blocks))
     cancel.workspace_mcp_active = bool(servers)
     try:
         try:
@@ -448,7 +552,7 @@ async def run_external(
                 state_dir = (
                     root / "state" if runner == "antigravity" and cancel.workspace_mcp_url else None
                 )
-                client = TextClient(state_dir=state_dir)
+                client = TextClient(runner=runner, state_dir=state_dir)
                 conn = acp.connect_to_agent(cast(Any, client), proc.stdin, proc.stdout)
                 loop = asyncio.get_running_loop()
                 job = asyncio.create_task(

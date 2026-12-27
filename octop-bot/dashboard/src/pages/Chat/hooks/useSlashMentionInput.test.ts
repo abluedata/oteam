@@ -32,6 +32,39 @@ function skill(over: Partial<SkillSpec> = {}): SkillSpec {
 }
 
 describe("useSlashMentionInput skills", () => {
+  it("keeps normal commands but removes session creation and switching in a fixed chat", () => {
+    const { result } = renderHook(() =>
+      useSlashMentionInput({
+        text: "",
+        setText: vi.fn(),
+        textareaRef: { current: null },
+        slashCommands: [
+          stopCommand,
+          {
+            ...stopCommand,
+            name: "new",
+            aliases: ["clear"],
+            client_action: "new_chat",
+          },
+          { ...stopCommand, name: "switch" },
+          { ...stopCommand, name: "list" },
+          { ...stopCommand, name: "resume" },
+        ],
+        labelFor: (spec) => spec.label_en,
+        locale: "en",
+        availableExperts: [],
+        selectedConnectors: [],
+        onSend: vi.fn(),
+        onCancel: vi.fn(),
+        isStreaming: false,
+        onSubmitRef: { current: vi.fn() },
+      }),
+    );
+    expect(result.current.slashMenuItems.map((item) => item.spec.name)).toEqual(
+      ["stop"],
+    );
+  });
+
   it("lists enabled skills with friendly labels and skips reserved slash names", () => {
     const { result } = renderHook(() =>
       useSlashMentionInput({

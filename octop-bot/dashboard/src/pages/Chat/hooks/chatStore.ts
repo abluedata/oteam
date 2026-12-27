@@ -2281,6 +2281,7 @@ function upsertToolCall(
     promoteAskUserToolMessage({
       id: msgId,
       role: "assistant",
+      turnId: chunkTurnId(chunk) || undefined,
       content: "",
       toolData: {
         name: chunk.name,
@@ -4144,6 +4145,17 @@ function applySteerProtocolFrame(
     }
     if (!state.isStreaming && sessionId) {
       beginStream(state, sessionId);
+    }
+    const last = state.lastTurn;
+    if (
+      type === "turn.resumed" &&
+      last?.status === "running" &&
+      last.id === turnId &&
+      typeof last.started_at === "number" &&
+      last.started_at > 0 &&
+      last.started_at * 1000 <= Date.now()
+    ) {
+      state.thinkingStartedAt = Math.round(last.started_at * 1000);
     }
     return true;
   }

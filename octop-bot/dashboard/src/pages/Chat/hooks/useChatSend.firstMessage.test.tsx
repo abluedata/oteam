@@ -5,6 +5,8 @@ import i18n from "i18next";
 import * as chatStore from "./chatStore";
 import { useSendMessage } from "./useSendMessage";
 import { useChatSend } from "./useChatSend";
+import { useChatMessageQueue } from "./useChatMessageQueue";
+import type { ConversationMode } from "../utils/conversationMode";
 import { PENDING_THREAD_ID } from "../constants";
 import { bindPrivateChatBrowser } from "../../../utils/browserProfile";
 
@@ -54,6 +56,86 @@ describe("first chat message", () => {
     chatStore.removeSession("thread-1");
     chatStore.removeSession("thread-2");
   });
+
+  it.each([
+    ["ask", "", false],
+    ["plan", "", true],
+    ["craft", "plan", true],
+  ] as const)(
+    "keeps queued private turns restricted after switching modes (%s/%s)",
+    (mode, acpMode, image) => {
+      vi.useFakeTimers();
+      try {
+        const { result, rerender } = renderHook(
+          ({ streaming }: { streaming: boolean }) => {
+            const conversationMode: ConversationMode = streaming
+              ? mode
+              : "craft";
+            const sessionMode = streaming ? acpMode : "default";
+            const { handleSend } = useChatSend({
+              resolvedAgentId: "chief",
+              activeThreadId: "thread-1",
+              selectedModel: null,
+              selectedConnectors: [],
+              selectedKnowledgeBaseIds: [],
+              reasoningMode: "auto",
+              reasoningEffort: null,
+              conversationMode,
+              sessionMode,
+              sendMessage: useSendMessage(),
+              createSession: vi.fn(),
+              t: i18n.t,
+            });
+            return useChatMessageQueue({
+              agentId: "chief",
+              threadId: "thread-1",
+              isStreaming: streaming,
+              isThreadStreaming: () => false,
+              conversationMode,
+              sessionMode,
+              onFlush(item, ctx) {
+                return (
+                  handleSend(item.text, item.attachments, {
+                    threadId: ctx.threadId,
+                    agentId: ctx.agentId,
+                    botBrowser: item.botBrowser,
+                    ...item.restrictions,
+                  }) === true
+                );
+              },
+            });
+          },
+          { wrapper: MemoryRouter, initialProps: { streaming: true } },
+        );
+        act(() => {
+          result.current.enqueue({
+            botBrowser: true,
+            text: "@专家 看一下",
+            attachments: image
+              ? [
+                  {
+                    kind: "image",
+                    url: "preview",
+                    workspacePath: "inbound/a.png",
+                  },
+                ]
+              : undefined,
+          });
+        });
+        rerender({ streaming: false });
+        act(() => {
+          vi.runAllTimers();
+        });
+        expect(chatStore.sendTurn).toHaveBeenCalledTimes(1);
+        const sent = vi.mocked(chatStore.sendTurn).mock.calls[0];
+        expect(sent[17]).toBe(true);
+        expect(sent[13]).toBe(acpMode || mode);
+        expect(sent[16]).toBe(acpMode);
+      } finally {
+        vi.useRealTimers();
+      }
+    },
+  );
 
   it("does not share pending messages across two new chats", async () => {
     const create = vi

@@ -20,6 +20,7 @@ from typing import TYPE_CHECKING, Any
 from octop_harness.plugins.registry import PluginRegistry
 
 from octop.config import OctopConfig, load_config
+from octop.infra import network
 from octop.infra.agents.experts.catalog import ExpertCatalog, default_library_root
 from octop.infra.agents.manager import AgentManager
 from octop.infra.agents.plugins.manager import PluginManager
@@ -469,10 +470,7 @@ class OctopServer:
         config = load_config(self.paths.config)
         self.config = config
         await self._open_control_plane(config)
-        logger.info(
-            "control-plane database bound driver=%s",
-            config.database.driver,
-        )
+        logger.info("control-plane database bound driver=%s", config.database.driver)
 
     async def _open_control_plane(self, config: OctopConfig) -> None:
         """Open the DB and boot the runtime; on failure, undo it so a retry starts clean."""
@@ -482,6 +480,7 @@ class OctopServer:
             self.services = build_shared_services(db=db, paths=self.paths, config=config)
             from octop.infra.auth.captcha import boot_from_services  # noqa: PLC0415
 
+            await asyncio.to_thread(network.configure, self.services)
             boot_from_services(self.services.settings_repo, self.services.secret_repo)
             self._ensure_jwt_secret()
             await self._boot_runtime(config)
@@ -544,12 +543,8 @@ class OctopServer:
 
         from octop.infra.history.retire_v2 import migrate_history_v2  # noqa: PLC0415
 
-        try:
-            await asyncio.to_thread(migrate_history_v2, self.paths, self.services.db, registry)
-        except Exception:
-            self.services.db.close()
-            self.services = None
-            raise
+        # Keep services attached so _open_control_plane can release the host policy and DB.
+        await asyncio.to_thread(migrate_history_v2, self.paths, self.services.db, registry)
 
         from octop.infra.history.trajectory.live import TrajectoryLiveBus  # noqa: PLC0415
         from octop.infra.history.trajectory.service import TrajectoryService  # noqa: PLC0415
@@ -846,6 +841,7 @@ class OctopServer:
             dispose_all_browse_sessions()
         finally:
             if self.services is not None:
+                network.release(self.services)
                 self.services.db.close()
             self.services = None
             self.app_runtime = None

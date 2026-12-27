@@ -44,9 +44,7 @@ export function TaskGuidanceInput({
       await desktopApi.command(command);
       retry.current = null;
       setDraft("");
-      message.success(
-        t("chat.publishTask.guideReceived", "已收到引导，将按新要求继续执行。"),
-      );
+      message.success(t("chat.publishTask.guideReceived", "追加要求已受理。"));
       onRefresh();
     } catch (error) {
       message.error(

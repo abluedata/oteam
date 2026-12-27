@@ -1,4 +1,4 @@
-import { render, screen, within } from "@testing-library/react";
+import { render, screen, within, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { MemoryRouter } from "react-router-dom";
 import { describe, expect, it, vi } from "vitest";
@@ -71,26 +71,34 @@ const offline = {
   state: "stopped",
 };
 
-function setupDirectory(historyAgents = agents) {
-  vi.spyOn(octopThreadsApi, "list").mockImplementation(async (agentId) => [
-    agentId === "offline"
-      ? {
-          ...history,
-          thread_id: "retained",
-          title: "离线时仍可读",
-          has_messages: false,
-          last_active: 0,
-        }
-      : agentId === "expert-2"
-      ? {
-          ...history,
-          thread_id: "team-chat",
-          title: "小组协作记录",
-          pinned: false,
-        }
-      : { ...history, thread_id: "remote", title: "合规复核", pinned: false },
-  ]);
-  const onSelect = vi.fn(),
+function setupDirectory(
+  historyAgents: OctopAgent[] = agents,
+  mainId?: string,
+  roster: OctopAgent[] = agents,
+) {
+  vi.spyOn(octopThreadsApi, "list")
+    .mockClear()
+    .mockImplementation(async (agentId) => [
+      agentId === "offline"
+        ? {
+            ...history,
+            thread_id: "retained",
+            title: "离线时仍可读",
+            has_messages: false,
+            last_active: 0,
+          }
+        : agentId === "expert-2"
+        ? {
+            ...history,
+            thread_id: "team-chat",
+            title: "小组协作记录",
+            pinned: false,
+          }
+        : { ...history, thread_id: "remote", title: "合规复核", pinned: false },
+    ]);
+  const onAgentSelect = vi.fn(),
+    onFetchAllSessions = vi.fn(),
+    onSelect = vi.fn(),
     onSelectGroup = vi.fn(),
     onCreateGroup = vi.fn(),
     onNewChat = vi.fn();
@@ -98,17 +106,21 @@ function setupDirectory(historyAgents = agents) {
     <MemoryRouter>
       <SessionList
         workspaceDirectory
-        agents={agents}
+        agents={roster.map((a) =>
+          a.agent_id === mainId ? { ...a, is_main: true } : a,
+        )}
         historyAgents={historyAgents}
         activeAgentId="expert-0"
         activeId="handoff"
-        sessions={[toSession(history)]}
-        hasMore={false}
+        sessions={[
+          toSession({ ...history, turn_active: true, unread_count: 2 }),
+        ]}
+        hasMore={!!mainId}
         loadingMore={false}
         onLoadMore={vi.fn()}
-        onFetchAllSessions={vi.fn()}
+        onFetchAllSessions={onFetchAllSessions}
         onSelect={onSelect}
-        onAgentSelect={vi.fn()}
+        onAgentSelect={onAgentSelect}
         onNewChat={onNewChat}
         onDelete={vi.fn()}
         onRename={vi.fn()}
@@ -137,10 +149,172 @@ function setupDirectory(historyAgents = agents) {
       />
     </MemoryRouter>,
   );
-  return { onSelect, onSelectGroup, onCreateGroup, onNewChat };
+  return {
+    onSelect,
+    onSelectGroup,
+    onCreateGroup,
+    onNewChat,
+    onAgentSelect,
+    onFetchAllSessions,
+  };
 }
 
 describe("the conversation workspace", () => {
+  it("opens each owned local expert directly while shared and bridge experts keep histories and new chat", async () => {
+    const user = userEvent.setup();
+    const roster = [
+      { ...agents[0], is_owner: true },
+      {
+        ...agents[1],
+        is_owner: true,
+        kind: "managed",
+        config: { managed_runner: "codex" },
+      },
+      { ...agents[2], is_owner: true },
+      { ...agents[0], agent_id: "chief", name: "小 O" },
+      {
+        ...agents[1],
+        agent_id: "peer",
+        name: "共享同事",
+        is_owner: false,
+        is_shared: true,
+      },
+      {
+        ...agents[1],
+        agent_id: "bridge:peer:coder",
+        name: "云端同事",
+        is_owner: true,
+        bridge: true,
+      },
+    ];
+    const { onAgentSelect, onSelect, onFetchAllSessions, onNewChat } =
+      setupDirectory(
+        [...roster, { ...offline, is_owner: true }],
+        "chief",
+        roster,
+      );
+    await screen.findByText("小组协作记录");
+    expect(screen.queryByText("加载更多消息")).toBeNull();
+    expect(
+      screen.queryByRole("button", { name: /展开 (规划|审核)专家/ }),
+    ).toBeNull();
+    await user.click(screen.getByText("规划专家"));
+    await user.click(screen.getByText("审核专家"));
+    await user.click(screen.getByText("离线专家"));
+    expect(onAgentSelect.mock.calls).toEqual([
+      ["expert-0"],
+      ["expert-1"],
+      ["offline"],
+    ]);
+    expect(onSelect).not.toHaveBeenCalled();
+    await user.type(screen.getByRole("searchbox"), "发版");
+    expect(screen.queryByText("规划专家")).toBeNull();
+    expect(screen.queryByText("发版交接")).toBeNull();
+    expect(onFetchAllSessions).not.toHaveBeenCalled();
+    await user.clear(screen.getByRole("searchbox"));
+    for (const name of ["共享同事", "云端同事"])
+      expect(
+        screen.getByRole("button", { name: "展开 " + name + " 的对话历史" }),
+      ).toBeVisible();
+    await user.click(screen.getByRole("button", { name: "新建消息" }));
+    await user.click(await screen.findByText("新建单聊"));
+    await waitFor(() =>
+      expect(screen.getByRole("menuitem", { name: "云端同事" })).toBeVisible(),
+    );
+    expect(
+      screen.queryByRole("menuitem", { name: /规划专家|审核专家|小 O/ }),
+    ).toBeNull();
+    await user.click(screen.getByRole("menuitem", { name: "共享同事" }));
+    expect(onNewChat).toHaveBeenCalledWith("peer");
+    expect(
+      vi.mocked(octopThreadsApi.list).mock.calls.map(([id]) => id),
+    ).not.toContain("expert-1");
+  });
+
+  it("keeps expert management without exposing new chat or old threads in the expert list", async () => {
+    const user = userEvent.setup();
+    const roster = agents.map((a) => ({ ...a, is_owner: true }));
+    const { onAgentSelect } = setupDirectory(roster, "expert-1", roster);
+    await user.click(screen.getByTitle("按专家浏览"));
+    await user.click(
+      await screen.findByRole("menuitem", { name: "按专家浏览" }),
+    );
+    expect(screen.queryByText("发版交接")).toBeNull();
+    expect(
+      screen.queryByRole("button", { name: "chatWelcome.newChat" }),
+    ).toBeNull();
+    await user.click(screen.getByText("规划专家"));
+    expect(onAgentSelect).toHaveBeenCalledWith("expert-0");
+    await user.click(screen.getByRole("button", { name: "common.more" }));
+    await waitFor(() => expect(screen.getByText("编辑专家")).toBeVisible());
+    expect(screen.getByText("chat.expertPin")).toBeVisible();
+  });
+
+  it("keeps the main assistant when its directory history is not present", async () => {
+    const user = userEvent.setup();
+    const { onAgentSelect } = setupDirectory(agents.slice(1), "expert-0");
+    await user.click(screen.getByRole("button", { name: /规划专家 个人助手/ }));
+    expect(onAgentSelect).toHaveBeenCalledWith("expert-0");
+  });
+
+  it("skips history lookups when only the history roster identifies the main assistant", async () => {
+    const user = userEvent.setup();
+    const historyRoster = agents.map((a) =>
+      a.agent_id === "expert-1" ? { ...a, is_main: true } : a,
+    );
+    const { onAgentSelect } = setupDirectory(historyRoster);
+    await user.click(screen.getByRole("button", { name: /审核专家 个人助手/ }));
+    expect(onAgentSelect).toHaveBeenCalledWith("expert-1");
+    expect(
+      vi.mocked(octopThreadsApi.list).mock.calls.map(([id]) => id),
+    ).not.toContain("expert-1");
+  });
+
+  it("excludes the main assistant from new chats and directory history fetches", async () => {
+    const user = userEvent.setup();
+    const { onNewChat } = setupDirectory(agents, "expert-1");
+    expect(await screen.findByText("小组协作记录")).toBeVisible();
+    expect(
+      vi.mocked(octopThreadsApi.list).mock.calls.map(([id]) => id),
+    ).not.toContain("expert-1");
+    await user.click(screen.getByRole("button", { name: "新建消息" }));
+    await user.click(await screen.findByText("新建单聊"));
+    const expert = await screen.findByRole("menuitem", { name: "规划专家" });
+    expect(
+      screen.queryByRole("menuitem", { name: "审核专家" }),
+    ).not.toBeInTheDocument();
+    await user.click(expert);
+    expect(onNewChat).toHaveBeenCalledWith("expert-0");
+  });
+
+  it("keeps one live assistant row when browsing experts, without exposing or paging old sessions", async () => {
+    const user = userEvent.setup();
+    const { onAgentSelect, onFetchAllSessions, onSelect } = setupDirectory(
+      agents,
+      "expert-0",
+    );
+    const assistant = () =>
+      screen.getByRole("button", { name: /规划专家 个人助手/ });
+    expect(
+      within(assistant()).getByLabelText("chat.sessionWorking"),
+    ).toBeVisible();
+    expect(within(assistant()).getByText("2")).toBeVisible();
+    expect(screen.queryByText("加载更多消息")).not.toBeInTheDocument();
+    await user.click(assistant());
+    await user.click(screen.getByTitle("按专家浏览"));
+    await user.click(
+      await screen.findByRole("menuitem", { name: "按专家浏览" }),
+    );
+    await user.click(assistant());
+    expect(onAgentSelect.mock.calls).toEqual([["expert-0"], ["expert-0"]]);
+    expect(screen.queryByText("发版交接")).not.toBeInTheDocument();
+    await user.type(screen.getByRole("searchbox"), "发版");
+    expect(screen.queryByText("发版交接")).not.toBeInTheDocument();
+    expect(screen.queryByText("规划专家")).not.toBeInTheDocument();
+    expect(onFetchAllSessions).not.toHaveBeenCalled();
+    expect(onSelect).not.toHaveBeenCalled();
+  });
+
   it("opens an unavailable expert's named empty history without offering that expert for a new chat", async () => {
     const user = userEvent.setup();
     const { onSelect } = setupDirectory([...agents, offline]);

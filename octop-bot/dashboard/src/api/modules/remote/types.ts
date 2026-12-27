@@ -9,6 +9,8 @@ export type Target = Scope & {
   status: string;
   capabilities: string[];
   pending_count?: number;
+  is_follow_up?: boolean;
+  parent_task_id?: string;
 };
 
 export type Pending = {
@@ -72,6 +74,7 @@ export type Snapshot = Stream & {
   steps: {
     step_id: string;
     node_id: string;
+    error?: string;
     status: string;
     generation: number;
     requirements_version: number;
@@ -103,6 +106,13 @@ export type RemoteApi = {
 
 export function scopeOf({ target_type, target_id }: Scope): Scope {
   return { target_type, target_id };
+}
+
+export function isFollowUp(target: Target) {
+  return (
+    target.target_type === "team_task" &&
+    !!(target.is_follow_up || target.parent_task_id)
+  );
 }
 
 export function sameScope(a: Scope, b: Scope) {

@@ -88,7 +88,7 @@ export function useChatTeamBridge({
   const navigate = useNavigate();
 
   const canTeamTasks =
-    enabled && Boolean(user && navAllowed(user, "octop-bot"));
+    enabled && !!onOpenTask && Boolean(user && navAllowed(user, "octop-bot"));
   const canTeamRules =
     enabled && Boolean(user && navAllowed(user, "octop-bot-exp"));
   const active = canTeamTasks || canTeamRules;
@@ -718,7 +718,7 @@ export function useChatTeamBridge({
         )}
       >
         <ListChecks size={13} />
-        <span>{t("chat.teamBridge.multi", "多选流转")}</span>
+        <span>{t("chat.teamBridge.multi", "团队流转")}</span>
       </button>
     ) : null;
 

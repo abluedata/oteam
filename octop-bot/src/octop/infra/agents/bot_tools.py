@@ -3,44 +3,24 @@
 from __future__ import annotations
 
 import asyncio
-import logging
-import re
 from typing import TYPE_CHECKING, Any, Literal
 
 from langchain_core.tools import StructuredTool
 from langgraph.config import get_config
-from pydantic import BaseModel, ConfigDict, Field
 
 from octop.infra.agents.bot_appearance import Character, bot_appearance, set_character
-from octop.infra.agents.bot_dispatch import (
-    ProposedQuestion,
-    ProposedWorkspace,
-    build_dispatch_proposal,
-    owned_workspace_candidates,
-)
+from octop.infra.agents.bot_dispatch import owned_workspace_candidates
 from octop.infra.agents.bot_sections import SectionAction, SectionName, read_layout, section_action
 from octop.infra.agents.bot_workspace import chief_key, is_private_bot, list_bot_cards
+from octop.infra.agents.personal_tools import personal_tools
 from octop.infra.errors import ErrorCode, OctopError
-from octop.infra.organization.personal_experts import personal_experts, requested_experts
-from octop.infra.organization.personal_intent import READ_ONLY, decide, dispatch_block, intact_split
-from octop.infra.organization.personal_routing import TaskOptions
-from octop.infra.run_control import ControlError
-from octop.infra.workspaces.delegation import (
-    WorkspaceBinding,
-    WorkspaceMode,
-    authorized_workspaces,
-)
+from octop.infra.organization.personal_actions import action_key
+from octop.infra.organization.personal_experts import live_expert, personal_experts
+from octop.infra.workspaces.delegation import authorized_workspaces
 
 if TYPE_CHECKING:
     from octop.infra.agents.manager import AgentManager
     from octop.infra.db.services import SharedServices
-
-
-class DelegateWorkspace(BaseModel):
-    model_config = ConfigDict(extra="forbid")
-    workspace: str = Field(min_length=1, max_length=128)
-    alias: str = Field(default="", max_length=64)
-    mode: WorkspaceMode = "write"
 
 
 def chief_tools(
@@ -56,267 +36,14 @@ def chief_tools(
         ):
             raise OctopError(ErrorCode.FORBIDDEN, "chief tools require the owner")
 
-    async def octop_bot_delegate(
-        assignments: list[str] | None = None,
-        workspace: str = "",
-        workspaces: list[DelegateWorkspace] | None = None,
-    ) -> dict[str, Any]:
-        """Delegate the current concrete request to the owner's private experts, once.
-
-        用户让你派活、找几位专家一起把关、分头处理后汇总时直接调用本工具，无需口令。
-        Never split or attach a workspace to a read-only text request. To append constraints
-        use this tool without arguments only for an explicit "继续任务 ID" in the original turn.
-        For clarification_required ask which task ID, never start another job.
-        Normally omit assignments, even for multiple experts. Only if the user wants several
-        separate jobs with separate reports, copy each job verbatim in order into assignments.
-        For single-repo work on local files, set workspace to an authorized name or ID from
-        octop_bot_roster. For multi-repo linked work where all workspaces are already authorized,
-        pass workspaces=[{"workspace": "<name|id>", "alias": "<short>", "mode": "read"|"write"}].
-        Never pass both workspace and workspaces. Never propose authorizing a common parent folder.
-        If any workspace is missing/unauthorized, or multiple turns/images need summarizing, or
-        requirements need user choice, call octop_bot_propose_dispatch instead and stop.
-        Use this instead of task/call_agent for personal handoffs. The service chooses experts,
-        tracks their independent chats and returns the merged answer here automatically.
-        Workspace jobs use the global engine and check the model before acceptance. When rejected,
-        report the reason (model availability, login, quota or policy) and stop. Never retry using
-        another engine or without the requested workspace. A running status includes preparation.
-        Acknowledge acceptance briefly. Do not invent assignments, receipts or a final answer.
-        Keep a named expert's entire request together, including development and testing.
-        For expert_unavailable ask the user to check the requested private experts. Never create them
-        without permission. Only the current text is sent, so ask for missing material first.
-        Never use for questions about capabilities, quotes, negations, progress or team publishing.
-        To publish a team task, direct the user to the 发布任务 button.
-        """
-        await asyncio.to_thread(require_owner)
-        ctx = get_config().get("configurable") or {}
-        tasks, tid = registry.personal_tasks, ctx.get("thread_id")
-        turn = ctx.get("personal_request") or {}
-        text = (turn.get("text") or "").strip()
-        if not tasks or not tid or not turn.get("message_id") or not 0 < len(text) <= 4000:
-            return {"accepted": False, "reason": "requires_private_text_turn"}
-        intent = decide(text)
-        log = logging.getLogger(__name__)
-        mid = str(turn["message_id"])
-        log.info("chief request=%s intent=%s", mid, intent)
-        if intent in {"restricted", "question"}:
-            return {"accepted": False, "reason": "not_a_personal_request"}
-        if intent == "follow_up":
-            if workspace or workspaces or assignments:
-                return {"accepted": False, "reason": "clarification_required"}
-            try:
-                linked = await tasks.guide_turn(owner, tid, text, mid)
-            except ControlError as exc:
-                return {"accepted": False, "reason": exc.code}
-            log.info("chief request=%s append=%s status=%s", mid, linked.group_id, linked.status)
-            return {
-                "accepted": True,
-                "task_id": linked.group_id,
-                "status": linked.status,
-                "route": "append",
-            }
-        blocked = dispatch_block(
-            text, workspace=bool(workspace or workspaces), split=assignments is not None
-        )
-        if blocked:
-            if blocked == "clarify_missing_material":
-                roster = await asyncio.to_thread(personal_experts, tasks.db, owner, bound=True)
-                try:
-                    requested_experts(text, roster)
-                except ControlError as exc:
-                    blocked = exc.code
-            return {"accepted": False, "reason": blocked}
-        if workspace and workspaces:
-            return {"accepted": False, "reason": "conflicting_workspace_options"}
-        parts = [s.strip() for s in assignments] if assignments is not None else [text]
-        omitted = []
-        cursor = 0
-        if assignments is not None and len(parts) < 2:
-            return {"accepted": False, "reason": "requires_distinct_requests"}
-        for part in parts:
-            start = text.find(part, cursor)
-            if not part or start < 0:
-                return {"accepted": False, "reason": "requires_verbatim_requests"}
-            omitted.append(text[cursor:start])
-            cursor = start + len(part)
-        omitted.append(text[cursor:])
-        if any(
-            re.match(
-                r"^(?:小\s*o[，,：:\s]*)?(?:请|帮我|请帮我)?(?:发布(?:团队)?任务|交给团队|"
-                r"不要派活|别派活|(?:please )?publish (?:a |the )?(?:team )?task\b)",
-                request,
-                re.I,
-            )
-            for request in [text, *parts]
-        ):
-            return {"accepted": False, "reason": "not_a_personal_request"}
-        workspace_id = ""
-        bindings: list[WorkspaceBinding] = []
-        if workspaces:
-            grants = await asyncio.to_thread(authorized_workspaces, tasks.db, owner)
-            seen_ids: set[str] = set()
-            for entry in workspaces:
-                matches = [g for g in grants if entry.workspace in (g.workspace_id, g.name)]
-                if len(matches) != 1 or matches[0].workspace_id in seen_ids:
-                    return {"accepted": False, "reason": "workspace_not_authorized"}
-                seen_ids.add(matches[0].workspace_id)
-                try:
-                    bindings.append(
-                        WorkspaceBinding(
-                            workspace_id=matches[0].workspace_id,
-                            alias=entry.alias,
-                            mode=entry.mode,
-                        )
-                    )
-                except ValueError:
-                    return {"accepted": False, "reason": "invalid_workspace_alias"}
-            options = TaskOptions(workspace_bindings=bindings)
-        elif workspace:
-            grants = await asyncio.to_thread(authorized_workspaces, tasks.db, owner)
-            matches = [g for g in grants if workspace in (g.workspace_id, g.name)]
-            if len(matches) != 1:
-                return {"accepted": False, "reason": "workspace_not_authorized"}
-            workspace_id = matches[0].workspace_id
-            options = TaskOptions(workspace_id=workspace_id)
-        else:
-            options = TaskOptions()
-        accepted = []
-        task_ids = []
-        selections = []
-        try:
-            if assignments is not None:
-                # A model-generated list of fragments must not drop the user's addressee.
-                roster = await asyncio.to_thread(
-                    personal_experts, tasks.db, owner, bound=not options.has_workspace
-                )
-                if len(requested_experts(text, roster)) == 1:
-                    parts = [text]
-                elif not intact_split(omitted, workspace):
-                    return {"accepted": False, "reason": "requires_intact_text"}
-                else:
-                    for fragment in parts:
-                        requested_experts(fragment, roster)
-            for i, part in enumerate(parts):
-                item = await tasks.coordinate(
-                    owner,
-                    tid,
-                    part,
-                    f"turn-{turn['message_id']}:{i}",
-                    options,
-                    require_experts=True,
-                    source_message_id=str(turn["message_id"]),
-                )
-                log.info(
-                    "chief request=%s task=%s route=%s status=%s",
-                    mid,
-                    item.group_id,
-                    item.strategy,
-                    item.status,
-                )
-                selections.append(
-                    {
-                        "task_id": item.group_id,
-                        "selected": item.selected_experts,
-                        "reason": item.selection_reason,
-                    }
-                )
-                task_ids.append(item.group_id)
-                accepted.append(item.status)
-        except ControlError as exc:
-            log.info("chief request=%s rejected=%s", mid, exc.code)
-            return {
-                "accepted": False,
-                "reason": exc.code,
-                **(
-                    {"started": len(accepted), "task_ids": task_ids, "statuses": accepted}
-                    if accepted
-                    else {}
-                ),
-            }
-        return {
-            "accepted": True,
-            "count": len(accepted),
-            "selections": selections,
-            "statuses": accepted,
-            "task_ids": task_ids,
-        }
-
-    async def octop_bot_progress() -> dict[str, Any]:
-        """查本私聊各项派活的进度和回执。Use for follow-ups. Report actual executors and selection_reason. Never claim delivery if delivery_error or unconfirmed. Never re-dispatch."""
-        await asyncio.to_thread(require_owner)
-        ctx = get_config().get("configurable") or {}
-        tasks, tid = registry.personal_tasks, ctx.get("thread_id")
-        if not tasks or not tid or not ctx.get("personal_request"):
-            return {"status": "requires_private_chat"}
-        items = await asyncio.to_thread(tasks.personal_progress, owner, tid)
-        if not items:
-            return {"status": "no_personal_task"}
-        return {
-            "assignments": [
-                {
-                    "task_id": item.group_id,
-                    "title": item.title,
-                    "workspace": item.workspace_name,
-                    "conflicts": item.workspace_conflicts,
-                    "status": item.status,
-                    "delivery_status": item.delivery_status,
-                    "delivery_error": item.delivery_error,
-                    "selection_reason": item.selection_reason,
-                    "selected": item.selected_experts,
-                    "executors": list(
-                        dict.fromkeys(s.expert_name for s in item.execution_steps if s.expert_name)
-                    ),
-                    "steps": [
-                        {
-                            "name": s.expert_name,
-                            "runner": s.runner,
-                            "step": s.node,
-                            "task": s.assignment,
-                            "status": s.status,
-                        }
-                        for s in item.execution_steps
-                    ],
-                    "result": item.result_excerpt,
-                }
-                for item in items
-            ]
-        }
-
-    def octop_bot_propose_dispatch(
-        title: str,
-        summary: str,
-        workspaces: list[ProposedWorkspace] | None = None,
-        questions: list[ProposedQuestion] | None = None,
-        collaboration: Literal["auto", "single", "team"] = "auto",
-    ) -> dict[str, Any]:
-        """Build a read-only dispatch confirmation card for the user to review and confirm once.
-
-        当派活需要用户授权或登记工作区、绑定多个仓库（read/write）、汇总多轮对话或截图要点、
-        或拍板少量关键需求选项时调用本工具。本工具只读、不会自动授权或派活。
-        把多轮上下文整理进 summary，把每个仓库作为独立条目放进 workspaces（绝不要合并成共同父目录）。
-        调用后简短提示用户在卡片上确认，立即停止，不要继续深挖代码。
-        """
+    def require_management_turn() -> None:
         require_owner()
-        turn = (get_config().get("configurable") or {}).get("personal_request") or {}
-        if decide(turn.get("text") or "") in {"restricted", "question", "follow_up"}:
-            return {"accepted": False, "reason": "not_a_personal_request"}
-        original_text = (turn.get("text") or "").strip()
-        for original in (original_text, summary):
-            blocked = dispatch_block(original, workspace=bool(workspaces))
-            if blocked:
-                return {"accepted": False, "reason": blocked}
-        if original_text:
-            roster = personal_experts(services.db, owner, bound=not workspaces)
-            try:
-                named = requested_experts(original_text, roster)
-                if named and named != requested_experts(summary[:4000], roster):
-                    return {"accepted": False, "reason": "requires_intact_text"}
-            except ControlError as exc:
-                return {"accepted": False, "reason": exc.code}
-            if READ_ONLY.search(original_text) and original_text not in summary.strip()[:4000]:
-                return {"accepted": False, "reason": "readonly_requires_intact_text"}
-        return build_dispatch_proposal(
-            services, owner, title, summary, workspaces, questions, collaboration
-        )
+        ctx = get_config().get("configurable") or {}
+        turn = ctx.get("personal_request") or {}
+        if turn.get("message_id"):
+            key = action_key(owner, ctx.get("thread_id", ""), turn["message_id"])
+            if turn.get("can_dispatch") is False or services.settings_repo.get(key):
+                raise OctopError.localized(ErrorCode.FORBIDDEN)
 
     def octop_bot_roster() -> dict[str, Any]:
         """List the owner's bots, group chats, authorized workspaces and owned candidates."""
@@ -329,6 +56,11 @@ def chief_tools(
         }
         bots = list_bot_cards(services, owner, chief_id, include_private=False)
         groups = list_groups(services, owner)
+        available = {
+            ref.agent_id
+            for ref in personal_experts(services.db, owner, bound=True)
+            if live_expert(registry.get_agent, ref.agent_id)
+        }
         cfg = get_config().get("configurable") or {}
         return {
             "workspaces": [
@@ -340,7 +72,14 @@ def chief_tools(
             "workspace_candidates": owned_workspace_candidates(services, owner)
             if cfg.get("octop_bot_browser") is True
             else [],
-            "bots": [{**b, "section": memberships.get(f"bot:{b['agent_id']}")} for b in bots],
+            "bots": [
+                {
+                    **b,
+                    "available_for_dispatch": b["agent_id"] in available,
+                    "section": memberships.get(f"bot:{b['agent_id']}"),
+                }
+                for b in bots
+            ],
             "groups": [
                 {**g.model_dump(), "section": memberships.get(f"group:{g.group_id}")}
                 for g in groups
@@ -407,7 +146,7 @@ def chief_tools(
         """
         from octop.infra.agents.manager import AgentCreateSpec
 
-        require_owner()
+        await asyncio.to_thread(require_management_turn)
         if not name.strip() or not instructions.strip():
             raise OctopError(ErrorCode.SLASH_BAD_ARGS, "name and instructions are required")
         # A successful tool result makes the new expert immediately selectable in chat.
@@ -485,7 +224,7 @@ def chief_tools(
         """Create a group chat with a bot administrator and roster; optionally file it in a named sidebar section."""
         from octop.infra.bot_groups.service import create_group
 
-        require_owner()
+        await asyncio.to_thread(require_management_turn)
         group = await asyncio.to_thread(
             create_group,
             services,
@@ -552,9 +291,9 @@ def chief_tools(
         return resource_id
 
     return [
-        StructuredTool.from_function(coroutine=octop_bot_delegate),
-        StructuredTool.from_function(func=octop_bot_propose_dispatch),
-        StructuredTool.from_function(coroutine=octop_bot_progress),
+        *personal_tools(
+            registry, services, owner, require_owner, lambda: get_config().get("configurable") or {}
+        ),
         StructuredTool.from_function(func=octop_bot_roster),
         StructuredTool.from_function(func=octop_bot_sections),
         StructuredTool.from_function(coroutine=octop_bot_create),

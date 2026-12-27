@@ -4,6 +4,7 @@ import {
   Activity,
   Archive,
   FileJson,
+  Globe2,
   KeyRound,
   Lock,
   RefreshCw,
@@ -15,6 +16,7 @@ import { ObservabilitySettingsPanel } from "../Observability";
 import BackupRestorePanel from "../BackupRestore";
 import { HttpsSettingsPanel } from "../HttpsSettings";
 import UpdateConfig from "./UpdateConfig";
+import NetworkSettings from "./NetworkSettings";
 import CaptchaSettingsPanel from "./CaptchaSettings";
 import WebauthnSettingsPanel from "./WebauthnSettings";
 import AppConfigPanel from "./AppConfigPanel";
@@ -26,6 +28,7 @@ import { useGatedSearchTabs } from "../../../hooks/useGatedSearchTabs";
 import { ADVANCED_TAB_PERMISSIONS } from "../../../utils/permissions";
 
 type TabKey =
+  | "network"
   | "env-vars"
   | "observability"
   | "backup"
@@ -37,6 +40,7 @@ type TabKey =
 
 const TABS: TabBarItem<TabKey>[] = [
   { key: "env-vars", labelKey: "nav.environments", icon: Variable },
+  { key: "network", labelKey: "advancedSettings.network.tab", icon: Globe2 },
   { key: "observability", labelKey: "nav.observability", icon: Activity },
   { key: "backup", labelKey: "nav.backupRestore", icon: Archive },
   { key: "https", labelKey: "nav.https", icon: Lock },
@@ -48,6 +52,7 @@ const TABS: TabBarItem<TabKey>[] = [
 
 function parseTab(raw: string | null): TabKey {
   if (
+    raw === "network" ||
     raw === "observability" ||
     raw === "backup" ||
     raw === "https" ||
@@ -83,6 +88,8 @@ export default function AdvancedSettingsPage() {
 
   const renderTab = () => {
     switch (activeTab) {
+      case "network":
+        return <NetworkSettings />;
       case "env-vars":
         return <EnvironmentsPage />;
       case "observability":

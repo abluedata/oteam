@@ -232,6 +232,11 @@ class PhoneChannel:
             if {"target_type": item["target_type"], "target_id": item["target_id"]}
             in self.session.targets
         ]
+        # A phone may be paired with the follow-up alone.
+        visible = {item["target_id"] for item in targets if item["target_type"] == "team_task"}
+        for item in targets:
+            if item.get("parent_task_id") not in visible:
+                item.pop("parent_task_id", None)
         if targets != self.summary:
             await self.check()
             await _send(

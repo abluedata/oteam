@@ -74,6 +74,65 @@ describe("useChatNavigation stale thread", () => {
     vi.clearAllMocks();
   });
 
+  it.each([undefined, "missing"])(
+    "never rebinds a personal entry to arbitrary history (%s)",
+    async (threadId) => {
+      const ensureThreadInList = vi.fn().mockResolvedValue("missing");
+      renderHook(
+        () =>
+          useChatNavigation({
+            routeAgentId: "chief",
+            resolvedAgentId: "chief",
+            personalAssistant: true,
+            threadId,
+            activeThreadId: threadId ?? null,
+            sessions: [session("old")],
+            sessionsLoading: false,
+            prefillInputRef: { current: "" },
+            loadHistory: vi.fn(),
+            clearMessages: vi.fn(),
+            ensureThreadInList,
+            fetchSessions: vi.fn(),
+            refreshAgents: vi.fn(),
+          }),
+        { wrapper },
+      );
+      if (threadId)
+        await waitFor(() =>
+          expect(navigateMock).toHaveBeenCalledWith("/chat/chief", {
+            replace: true,
+          }),
+        );
+      else expect(navigateMock).not.toHaveBeenCalled();
+      expect(rebindMock).not.toHaveBeenCalled();
+    },
+  );
+
+  it("opens an explicit legacy task link in the original personal history", () => {
+    const loadHistory = vi.fn();
+    renderHook(
+      () =>
+        useChatNavigation({
+          routeAgentId: "chief",
+          resolvedAgentId: "chief",
+          personalAssistant: true,
+          threadId: "legacy",
+          activeThreadId: "legacy",
+          sessions: [session("legacy")],
+          sessionsLoading: false,
+          prefillInputRef: { current: "" },
+          loadHistory,
+          clearMessages: vi.fn(),
+          ensureThreadInList: vi.fn(),
+          fetchSessions: vi.fn(),
+          refreshAgents: vi.fn(),
+        }),
+      { wrapper },
+    );
+    expect(loadHistory).toHaveBeenCalledWith("legacy");
+    expect(navigateMock).not.toHaveBeenCalled();
+  });
+
   it("rewrites URL only after ensureThreadInList confirms missing", async () => {
     const ensureThreadInList = vi.fn().mockResolvedValue("missing");
     const prefillInputRef = { current: "" };

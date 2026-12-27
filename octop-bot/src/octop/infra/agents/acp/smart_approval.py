@@ -159,7 +159,7 @@ def safe_read(call: Any, cwd: str, extra_roots: tuple[str, ...] = ()) -> bool:
         return False
 
 
-def guarded_runner(config: Any) -> Any:
+def guarded_runner(config: Any, *, text_only: bool = False) -> Any:
     """Use a dedicated ACP profile: default agy trusts writes inside its cwd."""
     import json
     from dataclasses import replace
@@ -167,6 +167,8 @@ def guarded_runner(config: Any) -> Any:
     args = list(config.args)
     if "--dangerously-skip-permissions" in args or args.count("--gemini-dir") != 1:
         raise ValueError("Smart approval requires an isolated Antigravity profile")
+    if text_only and "--sandbox" not in args:
+        args.append("--sandbox")
     index = args.index("--gemini-dir") + 1
     home = Path(args[index]).with_name("antigravity-smart")
     settings = home / "antigravity-cli" / "settings.json"

@@ -150,6 +150,7 @@ export const USERS_TAB_PERMISSIONS = {
 } as const;
 
 export const ADVANCED_TAB_PERMISSIONS = {
+  network: [], // Host-wide route and CA trust are admin-only.
   "env-vars": "envs",
   observability: "observability",
   backup: "backup",

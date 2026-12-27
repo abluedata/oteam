@@ -34,7 +34,10 @@ import BotCreationEvents from "../../OctopBot/BotCreationEvents";
 import DispatchProposalCard, {
   type DispatchProposalConfirmPayload,
 } from "./DispatchProposalCard";
-import { separateDispatchProposals } from "../utils/dispatchProposal";
+import {
+  separateDispatchProposals,
+  type DispatchProposal,
+} from "../utils/dispatchProposal";
 import { separateCreations } from "../../OctopBot/creationEvents";
 
 interface AssistantTurnViewProps {
@@ -78,62 +81,6 @@ function hasProcessContent(
   deferLoneDecision = false,
 ): boolean {
   return turnHasVisibleProcess(split, { deferLoneDecision });
-}
-
-function TurnErrorBubbles({
-  messages,
-  agentId,
-  showAvatar,
-  onRegenerate,
-  onDisableStreamUsage,
-  onEditUserMessage,
-  onForkAssistantMessage,
-  forkDisabled,
-  forkDisabledHint,
-  onRunShellCommand,
-  shellCommandDisabled,
-  shellCommandDisabledTitle,
-  readAloud = true,
-}: {
-  messages: ChatMessage[] | undefined;
-  agentId?: string | null;
-  showAvatar: boolean;
-  onRegenerate?: (messageId: string) => void;
-  onDisableStreamUsage?: () => Promise<boolean>;
-  onEditUserMessage?: (messageId: string, newText: string) => void;
-  onForkAssistantMessage?: (messageId: string) => void;
-  forkDisabled?: boolean;
-  forkDisabledHint?: string;
-  onRunShellCommand?: (code: string) => void;
-  shellCommandDisabled?: boolean;
-  shellCommandDisabledTitle?: string;
-  readAloud?: boolean;
-}) {
-  if (!messages?.length) return null;
-  return (
-    <>
-      {messages.map((message, index) => (
-        <div key={message.id} className={styles.assistantTurnAnswer}>
-          <MessageBubble
-            message={message}
-            agentId={agentId}
-            showAvatar={showAvatar && index === 0}
-            groupPosition="only"
-            onRegenerate={onRegenerate}
-            onDisableStreamUsage={onDisableStreamUsage}
-            onEditUserMessage={onEditUserMessage}
-            onForkAssistantMessage={onForkAssistantMessage}
-            forkDisabled={forkDisabled}
-            forkDisabledHint={forkDisabledHint}
-            onRunShellCommand={onRunShellCommand}
-            shellCommandDisabled={shellCommandDisabled}
-            shellCommandDisabledTitle={shellCommandDisabledTitle}
-            readAloud={readAloud}
-          />
-        </div>
-      ))}
-    </>
-  );
 }
 
 /** True when any message in this turn belongs to a still-live speaker. */
@@ -199,38 +146,32 @@ export default function AssistantTurnView({
     [turnStreaming],
   );
 
-  const segmentProcess = useMemo(
-    () =>
-      hitlLayout.segments.map((seg) => {
-        const { remaining: withoutCreations, created } = separateCreations(
-          seg.processMessages,
-          false,
-        );
-        const { remaining, proposals } =
-          separateDispatchProposals(withoutCreations);
-        return {
-          split: splitAssistantTurn(remaining, splitOpts),
-          hitl: seg.hitlMessage,
-          created,
-          proposals,
-        };
-      }),
-    [hitlLayout, splitOpts],
-  );
-  const { trailingSplit, trailingCreations, trailingProposals } =
-    useMemo(() => {
-      const { remaining: withoutCreations, created } = separateCreations(
-        hitlLayout.trailingMessages,
+  const { segmentProcess, trailing } = useMemo(() => {
+    function splitSegment(messages: ChatMessage[]) {
+      const { remaining: process, created } = separateCreations(
+        messages,
         false,
       );
-      const { remaining, proposals } =
-        separateDispatchProposals(withoutCreations);
+      const { remaining, proposals } = separateDispatchProposals(process);
       return {
-        trailingSplit: splitAssistantTurn(remaining, splitOpts),
-        trailingCreations: created,
-        trailingProposals: proposals,
+        split: splitAssistantTurn(remaining, splitOpts),
+        created,
+        proposals,
       };
-    }, [hitlLayout, splitOpts]);
+    }
+    return {
+      segmentProcess: hitlLayout.segments.map((seg) => ({
+        ...splitSegment(seg.processMessages),
+        hitl: seg.hitlMessage,
+      })),
+      trailing: splitSegment(hitlLayout.trailingMessages),
+    };
+  }, [hitlLayout, splitOpts]);
+  const {
+    split: trailingSplit,
+    created: trailingCreations,
+    proposals: trailingProposals,
+  } = trailing;
 
   const fullSplit = useMemo(
     () => splitAssistantTurn(messages, splitOpts),
@@ -348,6 +289,7 @@ export default function AssistantTurnView({
   const hasVisibleTurn =
     Boolean(todoAtTop) ||
     trailingCreations.length > 0 ||
+    trailingProposals.length > 0 ||
     anyProcessShown ||
     segmentProcess.some(
       ({ split }) =>
@@ -363,6 +305,44 @@ export default function AssistantTurnView({
   // A decision-only placeholder has no row yet. Rendering an empty turn
   // would shift the layout before the avatar and the first status settle.
   if (!hasVisibleTurn) return null;
+
+  const renderProposal = (proposal: DispatchProposal) => (
+    <div key={proposal.proposal_id} className={styles.turnInset}>
+      <DispatchProposalCard
+        proposal={proposal}
+        onConfirm={onConfirmDispatchProposal}
+      />
+    </div>
+  );
+
+  const bubbleProps = {
+    agentId,
+    onRegenerate,
+    onDisableStreamUsage,
+    onEditUserMessage,
+    onForkAssistantMessage,
+    forkDisabled,
+    forkDisabledHint,
+    onRunShellCommand,
+    shellCommandDisabled,
+    shellCommandDisabledTitle,
+    readAloud,
+    groupPosition: "only" as const,
+  };
+  function renderErrors(
+    messages: ChatMessage[] | undefined,
+    showAvatar: boolean,
+  ) {
+    return messages?.map((message, index) => (
+      <div key={message.id} className={styles.assistantTurnAnswer}>
+        <MessageBubble
+          {...bubbleProps}
+          message={message}
+          showAvatar={showAvatar && index === 0}
+        />
+      </div>
+    ));
+  }
 
   const trailingBody = (
     <>
@@ -394,53 +374,23 @@ export default function AssistantTurnView({
       {trailingCreations.length > 0 && (
         <BotCreationEvents items={trailingCreations} />
       )}
-      {trailingProposals.map((proposal) => (
-        <DispatchProposalCard
-          key={proposal.proposal_id}
-          proposal={proposal}
-          onConfirm={onConfirmDispatchProposal}
-        />
-      ))}
+      {trailingProposals.map(renderProposal)}
       {trailingSplit.answerMessage ? (
         <div className={styles.assistantTurnAnswer}>
           <MessageBubble
+            {...bubbleProps}
             message={toAnswerOnlyMessage(trailingSplit.answerMessage)}
-            agentId={agentId}
             showAvatar={firstSummaryIdx < 0 && !trailingHasSummary}
-            onRegenerate={onRegenerate}
-            onDisableStreamUsage={onDisableStreamUsage}
-            onEditUserMessage={onEditUserMessage}
-            onForkAssistantMessage={onForkAssistantMessage}
-            forkDisabled={forkDisabled}
-            forkDisabledHint={forkDisabledHint}
-            groupPosition="only"
             isLatestAssistant={isLatestAssistantTurn && !turnStreaming}
-            onRunShellCommand={onRunShellCommand}
-            shellCommandDisabled={shellCommandDisabled}
-            shellCommandDisabledTitle={shellCommandDisabledTitle}
-            readAloud={readAloud}
           />
         </div>
       ) : null}
-      <TurnErrorBubbles
-        messages={errors}
-        agentId={agentId}
-        showAvatar={
-          firstSummaryIdx < 0 &&
+      {renderErrors(
+        errors,
+        firstSummaryIdx < 0 &&
           !trailingHasSummary &&
-          !trailingSplit.answerMessage
-        }
-        onRegenerate={onRegenerate}
-        onDisableStreamUsage={onDisableStreamUsage}
-        onEditUserMessage={onEditUserMessage}
-        onForkAssistantMessage={onForkAssistantMessage}
-        forkDisabled={forkDisabled}
-        forkDisabledHint={forkDisabledHint}
-        onRunShellCommand={onRunShellCommand}
-        shellCommandDisabled={shellCommandDisabled}
-        shellCommandDisabledTitle={shellCommandDisabledTitle}
-        readAloud={readAloud}
-      />
+          !trailingSplit.answerMessage,
+      )}
       {knowledgeCitations.length > 0 ? (
         <div className={styles.turnInset}>
           <KnowledgeCitationsStrip citations={knowledgeCitations} />
@@ -518,48 +468,20 @@ export default function AssistantTurnView({
               </>
             ) : null}
             {created.length > 0 && <BotCreationEvents items={created} />}
-            {proposals.map((proposal) => (
-              <DispatchProposalCard
-                key={proposal.proposal_id}
-                proposal={proposal}
-                onConfirm={onConfirmDispatchProposal}
-              />
-            ))}
+            {proposals.map(renderProposal)}
             {split.answerMessage ? (
               <div className={styles.assistantTurnAnswer}>
                 <MessageBubble
+                  {...bubbleProps}
                   message={toAnswerOnlyMessage(split.answerMessage)}
-                  agentId={agentId}
                   showAvatar={!showProcess}
-                  groupPosition="only"
-                  onRegenerate={onRegenerate}
-                  onDisableStreamUsage={onDisableStreamUsage}
-                  onEditUserMessage={onEditUserMessage}
-                  onForkAssistantMessage={onForkAssistantMessage}
-                  forkDisabled={forkDisabled}
-                  forkDisabledHint={forkDisabledHint}
-                  onRunShellCommand={onRunShellCommand}
-                  shellCommandDisabled={shellCommandDisabled}
-                  shellCommandDisabledTitle={shellCommandDisabledTitle}
-                  readAloud={readAloud}
                 />
               </div>
             ) : null}
-            <TurnErrorBubbles
-              messages={split.errorMessages}
-              agentId={agentId}
-              showAvatar={!showProcess && !split.answerMessage}
-              onRegenerate={onRegenerate}
-              onDisableStreamUsage={onDisableStreamUsage}
-              onEditUserMessage={onEditUserMessage}
-              onForkAssistantMessage={onForkAssistantMessage}
-              forkDisabled={forkDisabled}
-              forkDisabledHint={forkDisabledHint}
-              onRunShellCommand={onRunShellCommand}
-              shellCommandDisabled={shellCommandDisabled}
-              shellCommandDisabledTitle={shellCommandDisabledTitle}
-              readAloud={readAloud}
-            />
+            {renderErrors(
+              split.errorMessages,
+              !showProcess && !split.answerMessage,
+            )}
             <MessageBubble
               message={hitl}
               agentId={agentId}

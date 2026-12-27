@@ -5,14 +5,16 @@ from __future__ import annotations
 import asyncio
 
 from fastapi import APIRouter
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, field_validator
 
+from octop.infra.organization.dispatch_proposals import DispatchConfirmation, confirm
 from octop.infra.organization.message_links import (
     LinkedTaskMessage,
     LinkedTaskMessageList,
     MessageLinks,
     MessageSourceKind,
 )
+from octop.infra.organization.personal_panel import ContinuePrivateTask, continue_private_task
 from octop.infra.organization.personal_routing import TaskOptions
 from octop.infra.remote_access.adapter import control_errors
 
@@ -40,6 +42,13 @@ class CoordinateChatRequest(BaseModel):
     command_id: str = Field(min_length=1, max_length=128)
     source_message_id: str | None = Field(default=None, max_length=256)
 
+    @field_validator("command_id")
+    @classmethod
+    def manual_command_id(cls, value: str) -> str:
+        if value.startswith(("prop_", "turn-")):
+            raise ValueError("reserved_command_id")
+        return value
+
 
 @router.post(
     "/chat-coordination",
@@ -58,6 +67,30 @@ async def coordinate_chat(
             body.execution,
             source_message_id=body.source_message_id,
         )
+
+
+@router.post(
+    "/chat-coordination/confirm",
+    summary="Confirm a private draft with its original request, experts and allowed choices",
+    response_model=LinkedTaskMessage,
+)
+async def confirm_chat_proposal(
+    body: DispatchConfirmation, user: Owner, runs: Runs
+) -> LinkedTaskMessage:
+    with control_errors():
+        return await confirm(MessageLinks(runs), user.id, body)
+
+
+@router.post(
+    "/chat-coordination/continue",
+    summary="Continue the current private assignment with its original expert",
+    response_model=LinkedTaskMessage,
+)
+async def continue_chat_assignment(
+    body: ContinuePrivateTask, user: Owner, runs: Runs
+) -> LinkedTaskMessage:
+    with control_errors():
+        return await continue_private_task(MessageLinks(runs), user.id, body)
 
 
 @router.get(

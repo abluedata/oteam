@@ -38,13 +38,13 @@ import HiddenExpertsToggle from "./HiddenExpertsToggle";
 import { useExpertSort } from "../hooks/useExpertSort";
 import { useChatNavDrawers } from "./ChatNavDrawers";
 import { usePinnedExperts } from "../hooks/usePinnedExperts";
+import {
+  SingleConversationRow,
+  useConversationContacts,
+} from "./ConversationDirectoryAssistant";
 import { useSessionWorkIds } from "../hooks/useSessionWorkIds";
 import { sortExpertsByPin } from "../utils/pinnedExpertsPrefs";
-import {
-  initialChatNavScope,
-  matchesChatNavScope,
-  type ChatNavScope,
-} from "../utils/chatNavScope";
+import { matchesChatNavScope } from "../utils/chatNavScope";
 import AgentUnreadBadge from "./AgentUnreadBadge";
 import ChatNavScopeTabs, { ChatNavScopeEmpty } from "./ChatNavScopeTabs";
 import ChatFreeGroupList from "./ChatFreeGroupList";
@@ -107,6 +107,7 @@ function saveCollapsedFolders(collapsed: Set<string>) {
 }
 
 interface MinimalAgentSessionNavProps {
+  personalAssistantId?: string;
   agents: OctopAgent[];
   activeId: string | null;
   activeAgentId: string | null;
@@ -358,7 +359,8 @@ const PreviewSessionRow = memo(function PreviewSessionRow({
 });
 
 export default function MinimalAgentSessionNav({
-  agents,
+  agents: roster,
+  personalAssistantId,
   activeId,
   activeAgentId,
   activeSessions,
@@ -395,33 +397,36 @@ export default function MinimalAgentSessionNav({
   const loadingMoreRef = useRef<Set<string>>(new Set());
   const rosterRef = useRef("");
   const liveWorkingIds = useSessionWorkIds();
+  const [searchQuery, setSearchQuery] = useState("");
+  const { singleIds, agents, entry, activity, navScope, setNavScope } =
+    useConversationContacts({
+      roster,
+      bots: freeGroupBots,
+      personalAssistantId,
+      activeAgentId,
+      activeGroupId,
+      activeId,
+      sessions: activeSessions,
+      liveWorkingIds,
+      onAgentSelect,
+      searchQuery,
+    });
   const [loading, setLoading] = useState(false);
-  const [collapsedFolders, setCollapsedFolders] = useState<Set<string>>(() =>
-    loadCollapsedFolders(),
-  );
+  const [collapsedFolders, setCollapsedFolders] =
+    useState(loadCollapsedFolders);
   const agentKey = useMemo(
     () =>
-      [...agents]
+      agents
+        .filter((a) => !singleIds.has(a.agent_id))
         .map((a) => a.agent_id)
         .sort()
         .join(","),
-    [agents],
+    [agents, singleIds],
   );
 
-  const [searchQuery, setSearchQuery] = useState("");
   const [editAgent, setEditAgent] = useState<OctopAgent | null>(null);
   const [showingHidden, setShowingHidden] = useState(false);
-  const [navScope, setNavScope] = useState<ChatNavScope>(() =>
-    initialChatNavScope(
-      agents.find((agent) => agent.agent_id === activeAgentId),
-      activeGroupId,
-    ),
-  );
-  useEffect(() => {
-    if (activeGroupId) {
-      setNavScope("groups");
-    }
-  }, [activeGroupId]);
+
   const { pinnedIds, isPinned, togglePin } = usePinnedExperts();
   const { mode: sortMode, setMode: setSortMode } = useExpertSort();
   const navCreate = useChatNavDrawers();
@@ -441,11 +446,16 @@ export default function MinimalAgentSessionNav({
     );
   }, [agents, filterVisible, pinnedIds, navScope, sortMode]);
   const searching = searchQuery.trim().length > 0;
-  const catalog = useExpertSessionCatalog(sortedAgents, searching);
+  const catalog = useExpertSessionCatalog(
+    sortedAgents.filter((a) => !singleIds.has(a.agent_id)),
+    searching,
+  );
   const { patch: patchCatalog } = catalog;
   const visibleAgents = useMemo(() => {
     if (!searching) return sortedAgents;
     return sortedAgents.filter((agent) => {
+      if (singleIds.has(agent.agent_id))
+        return matchesNavQuery(agent.name, searchQuery);
       const own =
         agent.agent_id === activeAgentId && activeSessions.length > 0
           ? activeSessions
@@ -464,6 +474,7 @@ export default function MinimalAgentSessionNav({
     searchQuery,
     searching,
     sortedAgents,
+    singleIds,
   ]);
   const listedHiddenAgents = useMemo(() => {
     if (!showingHidden) return [];
@@ -474,43 +485,18 @@ export default function MinimalAgentSessionNav({
       return matchesNavQuery(agent.name, searchQuery);
     });
   }, [hiddenAgents, searchQuery, searching, showingHidden, visibleAgents]);
-  const navBlocks = useMemo(() => {
-    const blocks: Array<
-      | { kind: "agent"; agent: OctopAgent; key: string }
-      | { kind: "toggle"; key: string }
-    > = visibleAgents.map((agent) => ({
-      kind: "agent",
+  const navBlocks = [
+    ...visibleAgents.map((agent) => ({ agent, key: agent.agent_id })),
+    ...(hiddenAgents.length ? [{ agent: null, key: "hidden-toggle" }] : []),
+    ...listedHiddenAgents.map((agent) => ({
       agent,
-      key: agent.agent_id,
-    }));
-    if (hiddenAgents.length === 0) return blocks;
-    blocks.push({ kind: "toggle", key: "hidden-toggle" });
-    if (showingHidden) {
-      for (const agent of listedHiddenAgents) {
-        blocks.push({
-          kind: "agent",
-          agent,
-          key: `hidden-${agent.agent_id}`,
-        });
-      }
-    }
-    return blocks;
-  }, [hiddenAgents.length, listedHiddenAgents, showingHidden, visibleAgents]);
+      key: "hidden-" + agent.agent_id,
+    })),
+  ];
 
-  // Ensure the active expert folder stays open.
-  useEffect(() => {
-    if (!activeAgentId) return;
+  const toggleFolder = useCallback((agentId: string, ensureOpen = false) => {
     setCollapsedFolders((prev) => {
-      if (!prev.has(activeAgentId)) return prev;
-      const next = new Set(prev);
-      next.delete(activeAgentId);
-      saveCollapsedFolders(next);
-      return next;
-    });
-  }, [activeAgentId]);
-
-  const toggleFolder = useCallback((agentId: string) => {
-    setCollapsedFolders((prev) => {
+      if (ensureOpen && !prev.has(agentId)) return prev;
       const next = new Set(prev);
       if (next.has(agentId)) next.delete(agentId);
       else next.add(agentId);
@@ -519,19 +505,10 @@ export default function MinimalAgentSessionNav({
     });
   }, []);
 
-  const openFolderAndSelect = useCallback(
-    (agentId: string) => {
-      setCollapsedFolders((prev) => {
-        if (!prev.has(agentId)) return prev;
-        const next = new Set(prev);
-        next.delete(agentId);
-        saveCollapsedFolders(next);
-        return next;
-      });
-      onAgentSelect(agentId);
-    },
-    [onAgentSelect],
-  );
+  useEffect(() => {
+    if (activeAgentId && !singleIds.has(activeAgentId))
+      toggleFolder(activeAgentId, true);
+  }, [activeAgentId, singleIds, toggleFolder]);
 
   const applyPreview = useCallback(
     (
@@ -548,7 +525,7 @@ export default function MinimalAgentSessionNav({
 
   const refreshAgentPreview = useCallback(
     async (agentId: string, limit?: number) => {
-      if (!agentId) return;
+      if (!agentId || !rosterRef.current.split(",").includes(agentId)) return;
       const pageSize =
         limit ??
         requestedLimitsRef.current[agentId] ??
@@ -630,7 +607,12 @@ export default function MinimalAgentSessionNav({
   // when the user selects a session. Merge instead of replacing so an
   // expanded page is not clipped back to the live first page.
   useEffect(() => {
-    if (!activeAgentId || activeSessions.length === 0) return;
+    if (
+      !activeAgentId ||
+      singleIds.has(activeAgentId) ||
+      activeSessions.length === 0
+    )
+      return;
     const agentId = activeAgentId;
     setByAgent((prev) => {
       const limit = storedPreviewLimit(limitsRef.current, agentId);
@@ -643,7 +625,7 @@ export default function MinimalAgentSessionNav({
         [agentId]: sortSessions([...merged.values()]).slice(0, limit),
       };
     });
-  }, [activeAgentId, activeSessions]);
+  }, [activeAgentId, activeSessions, singleIds]);
 
   useEffect(() => {
     return onSessionEvent((event) => {
@@ -790,7 +772,9 @@ export default function MinimalAgentSessionNav({
         />
       ) : (
         <>
-          {visibleAgents.length === 0 &&
+          {entry}
+          {!entry &&
+          visibleAgents.length === 0 &&
           (searching || loading || hiddenAgents.length === 0) ? (
             searching ? (
               <div className={styles.minimalAgentEmpty}>
@@ -806,7 +790,7 @@ export default function MinimalAgentSessionNav({
             )
           ) : null}
           {navBlocks.map((block) => {
-            if (block.kind === "toggle") {
+            if (!block.agent) {
               return (
                 <HiddenExpertsToggle
                   key={block.key}
@@ -817,6 +801,41 @@ export default function MinimalAgentSessionNav({
               );
             }
             const agent = block.agent;
+            const id = agent.agent_id;
+            const single = singleIds.has(id);
+            const hidden = hiddenAgents.some((row) => row.agent_id === id);
+            const actions = (
+              <ExpertNavActions
+                variant="minimal"
+                pinned={isPinned(id)}
+                onTogglePin={() => togglePin(id)}
+                onNewChat={single ? undefined : () => onNewChat(id)}
+                onEdit={
+                  canEditExpertFromChat(agent)
+                    ? () => setEditAgent(agent)
+                    : undefined
+                }
+                editingTeam={isTeamAgent(agent)}
+                onHide={canHide(agent) && !hidden ? () => hide(id) : undefined}
+                onUnhide={hidden ? () => unhide(id) : undefined}
+              />
+            );
+            if (single)
+              return (
+                <section key={block.key} className={styles.minimalAgentSection}>
+                  <SingleConversationRow
+                    pinned={isPinned(id)}
+                    agent={agent}
+                    bot={freeGroupBots.find((b) => b.agent_id === id)}
+                    active={id === activeAgentId && !activeGroupId}
+                    onOpen={onAgentSelect}
+                    activity={activity}
+                    className={styles.minimalAgentHeader}
+                  >
+                    {actions}
+                  </SingleConversationRow>
+                </section>
+              );
             const preview = byAgent[agent.agent_id] ?? [];
             const catalogList = catalog.byAgent[agent.agent_id] ?? [];
             const live =
@@ -869,7 +888,10 @@ export default function MinimalAgentSessionNav({
                   <button
                     type="button"
                     className={styles.minimalAgentFolderBtn}
-                    onClick={() => openFolderAndSelect(agent.agent_id)}
+                    onClick={() => {
+                      toggleFolder(agent.agent_id, true);
+                      onAgentSelect(agent.agent_id);
+                    }}
                   >
                     <span className={styles.agentNameCluster}>
                       <ExpertNameLabel
@@ -888,33 +910,7 @@ export default function MinimalAgentSessionNav({
                       void openAgentUnread(agent.agent_id, list, onSelect);
                     }}
                   />
-                  <ExpertNavActions
-                    variant="minimal"
-                    pinned={isPinned(agent.agent_id)}
-                    onTogglePin={() => togglePin(agent.agent_id)}
-                    onNewChat={() => onNewChat(agent.agent_id)}
-                    onEdit={
-                      canEditExpertFromChat(agent)
-                        ? () => setEditAgent(agent)
-                        : undefined
-                    }
-                    editingTeam={isTeamAgent(agent)}
-                    onHide={
-                      canHide(agent) &&
-                      !hiddenAgents.some(
-                        (row) => row.agent_id === agent.agent_id,
-                      )
-                        ? () => hide(agent.agent_id)
-                        : undefined
-                    }
-                    onUnhide={
-                      hiddenAgents.some(
-                        (row) => row.agent_id === agent.agent_id,
-                      )
-                        ? () => unhide(agent.agent_id)
-                        : undefined
-                    }
-                  />
+                  {actions}
                 </div>
 
                 {expanded ? (

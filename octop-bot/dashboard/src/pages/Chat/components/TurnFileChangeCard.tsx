@@ -9,6 +9,7 @@ import type { ChatMessage } from "../hooks/useChat";
 import {
   checkpointMatchesGroup,
   fileChangeChipLabel,
+  fileToolFailed,
   summarizeTurnFileChanges,
   type TurnFileChange,
 } from "../utils/turnFileChanges";
@@ -103,8 +104,8 @@ export default function TurnFileChangeCard({
     }
     // The two signals count different units (paths vs calls); take the
     // stronger one instead of summing.
-    const writeCalls = messages.filter((m) =>
-      isWriteToolName(m.toolData?.name),
+    const writeCalls = messages.filter(
+      (m) => isWriteToolName(m.toolData?.name) && !fileToolFailed(m),
     ).length;
     return Math.max(edited.size, writeCalls);
   }, [messages]);

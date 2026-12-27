@@ -9,6 +9,7 @@ import { deleteConversation } from "../pages/Chat/utils/deleteConversation";
 import MinimalAgentSessionNav from "../pages/Chat/components/MinimalAgentSessionNav";
 import ShareConversationDialog from "../pages/Chat/components/ShareConversationDialog";
 import { publicShareAvailable } from "../pages/Chat/utils/publicShareHost";
+import { isSingleConversation } from "../pages/Chat/utils/singleConversation";
 import { emitSessionEvent } from "../pages/Chat/hooks/chatStore";
 import { formatThreadTitle } from "../pages/Chat/utils/threadTitle";
 
@@ -41,6 +42,15 @@ export default function MinimalRecordsHost() {
     [location.pathname],
   );
   const resolvedAgentId = pathAgentId ?? activeAgentId;
+  const personalAssistantId = agents.find((agent) => agent.is_main)?.agent_id;
+  const opensFixedChat = useCallback(
+    (id: string) =>
+      isSingleConversation(
+        agents.find((agent) => agent.agent_id === id),
+        personalAssistantId,
+      ),
+    [agents, personalAssistantId],
+  );
 
   // Match the chat page sidebar: only "enabled" (running) experts show in
   // the records pane. A disabled expert (including one stored in
@@ -70,10 +80,11 @@ export default function MinimalRecordsHost() {
 
   const handleNewChat = useCallback(
     (agentId: string) => {
+      if (opensFixedChat(agentId)) return handleAgentSelect(agentId);
       setActiveAgent(agentId);
       navigate(`/chat/${agentId}`, { state: { newChat: true } });
     },
-    [navigate, setActiveAgent],
+    [handleAgentSelect, navigate, opensFixedChat, setActiveAgent],
   );
 
   const handleDeleteActive = useCallback(
@@ -121,6 +132,7 @@ export default function MinimalRecordsHost() {
     async (threadId: string, agentId?: string | null) => {
       const agent = agentId || resolvedAgentId;
       if (!agent || !threadId) return;
+      if (opensFixedChat(agent)) return handleAgentSelect(agent);
       try {
         const created = await octopThreadsApi.fork(agent, threadId, {
           assistant_turns_from_end: 1,
@@ -131,13 +143,21 @@ export default function MinimalRecordsHost() {
         antMessage.error(apiErrorMessage(error, t("chat.forkFailed"), t));
       }
     },
-    [navigate, resolvedAgentId, setActiveAgent, t],
+    [
+      handleAgentSelect,
+      navigate,
+      opensFixedChat,
+      resolvedAgentId,
+      setActiveAgent,
+      t,
+    ],
   );
 
   return (
     <>
       <MinimalAgentSessionNav
         agents={enabledAgents}
+        personalAssistantId={personalAssistantId}
         activeId={pathThreadId}
         activeAgentId={resolvedAgentId}
         activeSessions={[]}

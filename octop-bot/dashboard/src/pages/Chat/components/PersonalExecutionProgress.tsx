@@ -71,15 +71,24 @@ export function ExpertThreadButton({
   );
 }
 
+const interruptionLabels = {
+  requested: "打断请求已受理，上一次执行仍在运行。",
+  stopped: "上一次执行已结束。",
+  unconfirmed: "尚未确认上一次执行是否已结束，暂不重复派工。",
+  not_running: "受理打断请求时，没有正在运行的步骤。",
+};
+
 export function PersonalExecutionProgress({
   item,
   onOpenDetail,
   onOpenResult,
+  onOpenTask,
   onOpenThread,
   onRefresh,
 }: {
   item: LinkedTaskMessage;
   onOpenResult?: () => void;
+  onOpenTask?: (groupId: string) => void;
   onOpenThread?: () => void;
   onOpenDetail?: () => void;
   onRefresh?: () => void;
@@ -96,7 +105,9 @@ export function PersonalExecutionProgress({
       : running
   ).filter(hasExpertThread);
   const runners = item.external_runners ?? [];
+  const hasQuestion = Boolean(item.question_text || item.question_expired);
   const guide =
+    !hasQuestion &&
     item.run_id &&
     item.can_guide &&
     ["accepted", "running"].includes(item.status) &&
@@ -105,6 +116,9 @@ export function PersonalExecutionProgress({
   const problem = !!conflicts?.length || !!failures.length;
   const guidance = item.status === "completed" && item.guidance;
   if (
+    !item.parent_task_id &&
+    !item.interruption &&
+    !hasQuestion &&
     !problem &&
     !experts.length &&
     !running.length &&
@@ -126,6 +140,53 @@ export function PersonalExecutionProgress({
       }
       onClick={(e) => e.stopPropagation()}
     >
+      {item.parent_task_id && (
+        <div className={styles.experts}>
+          <strong>
+            {t("dispatchProposal.followUp", "续做任务")} · {item.group_id}
+          </strong>
+          {onOpenTask ? (
+            <button
+              type="button"
+              className={styles.expertLink}
+              onClick={() =>
+                item.parent_task_id && onOpenTask(item.parent_task_id)
+              }
+            >
+              {t("dispatchProposal.parentTask", "查看原任务")} ·{" "}
+              {item.parent_task_id}
+            </button>
+          ) : (
+            <span>
+              {t("dispatchProposal.origin", "原任务")} · {item.parent_task_id}
+            </span>
+          )}
+        </div>
+      )}
+      {item.interruption && (
+        <div role="status">
+          {t(
+            `privateHandoff.interruption.${item.interruption}`,
+            interruptionLabels[item.interruption],
+          )}
+        </div>
+      )}
+      {hasQuestion && (
+        <div>
+          {item.question_text && <div>{item.question_text}</div>}
+          <small>
+            {item.question_expired
+              ? t(
+                  "privateHandoff.questionExpired",
+                  "专家提问已过期，无法再回答。",
+                )
+              : t(
+                  "dispatchProposal.answerInChat",
+                  "请在主聊中回答专家提问。回答仅用于本任务，不代表授权或审批。",
+                )}
+          </small>
+        </div>
+      )}
       {(problem || report) && (
         <button
           type="button"
@@ -208,7 +269,7 @@ export function PersonalExecutionProgress({
           onRefresh={guide}
         />
       )}
-      {item.can_guide && runners.length > 0 && (
+      {!hasQuestion && item.can_guide && runners.length > 0 && (
         <small>
           {t(
             "chat.publishTask.execution.shared",

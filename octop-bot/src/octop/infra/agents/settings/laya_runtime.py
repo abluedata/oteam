@@ -22,6 +22,7 @@ from pathlib import Path
 from typing import Any
 
 from octop.i18n import tr
+from octop.infra.utils.network_policy import child_network
 from octop.infra.utils.paths import PathLayout
 from octop.infra.utils.posix_compat import killpg
 
@@ -122,7 +123,8 @@ def _default_port_busy() -> bool:
 
 def _default_health() -> bool:
     try:
-        with urllib.request.urlopen(_HEALTH_URL, timeout=1) as response:
+        local = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+        with local.open(_HEALTH_URL, timeout=1) as response:
             return int(response.status) == 200
     except (OSError, urllib.error.URLError, TimeoutError, ValueError):
         return False
@@ -167,7 +169,7 @@ def child_env(root: Path) -> dict[str, str]:
     env["LAYA_MODELS"] = "multilingual"
     env["LAYA_PRELOAD"] = "1"
     env["LAYA_THREADS"] = str(min(4, os.cpu_count() or 1))
-    return env
+    return child_network(env) or env
 
 
 async def _stream_command(
@@ -373,7 +375,7 @@ class LayaRuntime:
             1: tr("laya.install_torch", locale),
             2: tr("laya.install_package", locale, version=LAYA_VERSION),
         }
-        env = child_env(self.root)
+        env = await asyncio.to_thread(child_env, self.root)
         for index, argv in enumerate(commands):
             note = notes.get(index if skip_venv else index - 1)
             if note:
@@ -431,7 +433,7 @@ class LayaRuntime:
         log_path = self.root / "serve.log"
         log_path.parent.mkdir(parents=True, exist_ok=True)
         handle = log_path.open("ab", buffering=0)
-        env = child_env(self.root)
+        env = await asyncio.to_thread(child_env, self.root)
         bin_dir = str(self.server_path.parent)
         env["PATH"] = bin_dir + os.pathsep + env.get("PATH", "")
         try:

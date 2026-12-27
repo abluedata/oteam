@@ -218,6 +218,14 @@ describe("useChatTeamBridge", () => {
     );
     expect(result.current.taskResultsRevision).not.toBe(revision);
     expect(list).toHaveBeenCalledTimes(3);
+    for (const toolName of [
+      "octop_bot_tell_task",
+      "MCP Tool octop_bot_reply_task",
+      "mcp__octop-agents__octop_bot_tell_task",
+    ]) {
+      await act(async () => emitToolEvent({ ...event, toolName }));
+    }
+    expect(list).toHaveBeenCalledTimes(6);
     expect(coordinate).not.toHaveBeenCalled();
     expect(publish).not.toHaveBeenCalled();
   });
@@ -524,7 +532,7 @@ describe("useChatTeamBridge", () => {
     expect(await screen.findByText("已记为团队要求")).toBeInTheDocument();
 
     // Enter multi-select via header toggle and merge 2 messages into a team task
-    fireEvent.click(screen.getByRole("button", { name: /多选流转/ }));
+    fireEvent.click(screen.getByRole("button", { name: /团队流转/ }));
     const checkButtons = screen.getAllByRole("button", {
       name: "勾选此条消息",
     });

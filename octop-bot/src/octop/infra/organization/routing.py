@@ -9,8 +9,8 @@ from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from octop.infra.workspaces.delegation import WorkspaceGrant
 
-from .personal_experts import ExpertRef, requested_experts, select_expert
-from .personal_routing import External, TaskOptions, WorkspaceEngine, personal_agents
+from .personal_experts import ExpertRef, resolve_experts
+from .personal_routing import External, TaskOptions, WorkspaceEngine
 
 
 class Intent(BaseModel):
@@ -82,6 +82,8 @@ class Node(BaseModel):
 class Plan(BaseModel):
     version: Literal[1] = 1
     personal_chat: bool = Field(default=False, exclude_if=lambda value: not value)
+    parent_task_id: str = Field(default="", exclude_if=lambda v: not v)
+    original_text: str = Field(default="", exclude_if=lambda v: not v)
     experts: list[ExpertRef] = Field(default_factory=list, exclude_if=lambda refs: not refs)
     chief_runner: External | None = Field(default=None, exclude_if=lambda v: v is None)
     execution: TaskOptions | None = Field(default=None, exclude_if=lambda v: v is None)
@@ -183,34 +185,15 @@ def route(
     agents = intent.agents or (["ai-planner", "ai-executor"] if split else ["ai-executor"])
     if personal_chat:
         execution = execution or TaskOptions()
-        named = [] if execution.external else requested_experts(intent.goal, experts or [])
-        if execution.collaboration == "single" and len(named) > 1:
-            raise ValueError("single execution cannot select multiple experts")
-        if named:
-            experts = named
-        elif execution.collaboration == "single":
-            experts = []
-        # Preserve the requested options on the plan. A named expert takes the entire goal
-        # even when a legacy client sent "team" just because a workspace was selected.
-        agents = (
-            [named[0].agent_id]
-            if len(named) == 1
-            else personal_agents(intent.goal, execution, expert_count=len(experts or []))
-        )
-        if len(named) > 1:
+        experts = resolve_experts(execution, experts or [])
+        split = execution.collaboration == "team"
+        if split:
             agents = ["ai-planner", "ai-executor", "ai-checker"]
-        split = len(agents) > 1
-        if not split and experts:
-            if named:
-                reason = "explicit_expert"
-                if re.search(r"[一1][位名个]专家(?![：:])", intent.goal):
-                    _, reason = select_expert(intent.goal, experts)
-            else:
-                best, reason = select_expert(intent.goal, experts)
-                experts = [best]
+            reasons["distinct_experts"] = bool(experts)
+        elif experts:
             agents = [experts[0].agent_id]
-            reasons[reason] = True
-        reasons["delegation_disabled"] = execution.collaboration == "single" or len(named) == 1
+            reasons["explicit_expert" if execution.assistant else "roster_default"] = True
+        reasons["delegation_disabled"] = not split
         reasons["personal_decomposition"] = split
         reasons["adaptive_decomposition"] = split
     reasons["synthesis"] = split

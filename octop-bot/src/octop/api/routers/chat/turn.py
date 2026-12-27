@@ -68,7 +68,14 @@ async def resolve_thread_id(
     session_key: str | None,
     bot_browser: bool = False,
 ) -> tuple[str, str]:
-    sk = session_key or ThreadRegistry.dashboard_key(agent_id=agent_id, user_id=user_id)
+    dashboard = ThreadRegistry.dashboard_key(agent_id=agent_id, user_id=user_id)
+    sk = session_key or dashboard
+    if not thread_id:
+        # A client tab key does not opt an OTeam assistant out of its DM.
+        # Panels, assignments and historic links supply their actual thread id.
+        primary = await thread_registry.personal_thread(agent_id, user_id, dashboard)
+        if primary:
+            return primary, dashboard
     target = thread_id or thread_registry.get_bound_thread_id(sk)
     if target:
         if not thread_id and not bot_browser:
@@ -93,6 +100,7 @@ async def resolve_thread_id(
             thread_id=thread_id,
             agent_id=agent_id,
             acting_user_id=user_id,
+            dashboard_navigation=True,
         )
         return thread_id, sk
     tid = await thread_registry.get_or_create_by_key(

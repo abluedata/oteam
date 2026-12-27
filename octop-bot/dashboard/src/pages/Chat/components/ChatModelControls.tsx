@@ -1,6 +1,6 @@
-import type { ReactNode } from "react";
+import { useState, type ReactNode } from "react";
 import { Popover, Tooltip } from "antd";
-import { ChevronDown, Gauge, X } from "lucide-react";
+import { ChevronDown, Gauge, Info, X } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { ModelIcon } from "../../../components/ModelIcon";
 import styles from "./ChatModelControls.module.less";
@@ -21,39 +21,111 @@ export function WorkspaceModelButton({
   onOpen,
 }: WorkspaceModelAction) {
   const { t } = useTranslation();
+  const [open, setOpen] = useState(false);
+  const identity = [name, model, effort].filter(Boolean).join(" · ");
+  const trigger = (
+    <button
+      type="button"
+      className={styles.workspace}
+      title={onOpen ? undefined : identity}
+      onClick={onOpen}
+      aria-expanded={onOpen ? undefined : open}
+    >
+      <ModelIcon model={name} />
+      <span className={styles.engine}>{name}</span>
+      {model && (
+        <>
+          <ModelIcon model={model} beside={name} />
+          <span className={styles.modelName}>{model}</span>
+        </>
+      )}
+      {effort && (
+        <>
+          <Gauge size={14} />
+          <span className={styles.effort}>{effort}</span>
+        </>
+      )}
+      {!onOpen && <Info size={13} aria-hidden />}
+    </button>
+  );
   return (
     <div className={styles.controls}>
-      <Tooltip
-        title={
-          title ||
-          (onOpen
-            ? `${t("models.externalAgents.title", "外部智能体")} · ${name}`
-            : t("chat.boundRunnerHint", { name }))
-        }
-      >
-        <button
-          type="button"
-          className={styles.workspace}
-          onClick={onOpen}
-          disabled={!onOpen}
+      {onOpen ? (
+        <Tooltip
+          title={
+            (title || t("models.externalAgents.title", "外部智能体")) +
+            " · " +
+            identity
+          }
         >
-          <ModelIcon model={name} />
-          <span>{name}</span>
-          {model && (
-            <>
-              <ModelIcon model={model} beside={name} />
-              <span className={styles.modelName}>{model}</span>
-            </>
-          )}
-          {effort && (
-            <>
-              <Gauge size={14} />
-              <span>{effort}</span>
-            </>
-          )}
-        </button>
-      </Tooltip>
+          {trigger}
+        </Tooltip>
+      ) : (
+        <Popover
+          trigger="click"
+          placement="topLeft"
+          open={open}
+          onOpenChange={setOpen}
+          destroyOnHidden
+          content={
+            <div className={styles.details}>
+              <strong>{name}</strong>
+              {model && (
+                <span>
+                  {t("chat.selectModel", "Model")} · {model}
+                </span>
+              )}
+              {effort && (
+                <span>
+                  {t("chat.reasoningEffort", "思考强度")} · {effort}
+                </span>
+              )}
+              <span>
+                {title ||
+                  t("chat.boundRunnerHint", {
+                    name,
+                    defaultValue:
+                      "这位专家已绑定 {{name}}，切换全局智能体不会改变这项绑定。",
+                  })}
+              </span>
+            </div>
+          }
+        >
+          {trigger}
+        </Popover>
+      )}
     </div>
+  );
+}
+
+export function FixedComposerModel({
+  action,
+  handoff,
+  lockedHint,
+}: {
+  action?: WorkspaceModelAction;
+  handoff: boolean;
+  lockedHint?: string;
+}) {
+  const { t } = useTranslation();
+  const hint = handoff ? t("handoffPane.scope") : lockedHint;
+  return (
+    <WorkspaceModelButton
+      name={action?.name || t("chat.selectModel", "Model")}
+      model={action?.model}
+      effort={action?.effort}
+      title={
+        action?.title ||
+        hint ||
+        (!action
+          ? t(
+              "models.noModelsAvailable",
+              "暂无可用模型，请先授权至少一个提供商并配置模型。",
+            )
+          : undefined)
+      }
+      onOpen={handoff || lockedHint ? undefined : action?.onOpen}
+    />
   );
 }
 

@@ -192,6 +192,44 @@ describe("history failures", () => {
     ).toEqual(["之前的回复", "继续做"]);
   });
 
+  it.each([
+    ["current", "done", true],
+    ["other", "streaming", false],
+  ] as const)(
+    "restores only the live turn between tool calls (%s, %s)",
+    async (turnId, status, restore) => {
+      flushInflightTail(thread, [
+        { id: "q", role: "user", content: "检查进度", timestamp: 5000 },
+        {
+          id: "tool",
+          role: "assistant",
+          content: "",
+          timestamp: 5100,
+          toolData: { name: "read_file", callId: "one" },
+          status,
+          turnId,
+        },
+      ]);
+      vi.spyOn(octopThreadsApi, "history").mockResolvedValue({
+        thread_id: thread,
+        turn_active: true,
+        last_turn: {
+          id: "current",
+          status: "running",
+          phase: "started",
+          resume_count: 0,
+        },
+        messages: [{ id: "old", role: "assistant", content: "上轮的答案" }],
+      });
+      const { result, unmount } = renderHook(() => useChat(thread, "agent"));
+      await act(async () => result.current.loadHistory(thread));
+      expect(result.current.messages.map((row) => row.id)).toEqual(
+        restore ? ["old", "q", "tool"] : ["old"],
+      );
+      unmount();
+    },
+  );
+
   it("shows a cached turn that history has not stored while the server turn is still active", async () => {
     flushInflightTail(thread, [
       {

@@ -118,6 +118,109 @@ describe("minimal expert conversation pagination", () => {
     );
   });
 
+  it.each(["agent", "bot"])(
+    "opens a single assistant from the %s flag without fetching previews or matching old titles",
+    async (source) => {
+      const onAgentSelect = vi.fn();
+      const { onSelect } = renderNav({
+        agents: [
+          agents[0],
+          { ...agents[1], is_main: source === "agent", unread_count: 4 },
+        ],
+        freeGroupBots:
+          source === "bot"
+            ? [
+                {
+                  agent_id: "other",
+                  name: "其他专家",
+                  is_private: true,
+                  is_main: true,
+                },
+              ]
+            : [],
+        activeId: "other-1",
+        activeAgentId: "other",
+        activeSessions: pageFor("other").map(asSession),
+        onAgentSelect,
+      });
+      await screen.findByText("shared 会话 10");
+      const assistant = screen.getByRole("button", {
+        name: /其他专家 个人助手/,
+      });
+      expect(assistant).toHaveAttribute("aria-current", "true");
+      expect(within(assistant).getByText("4")).toBeVisible();
+      fireEvent.click(assistant);
+      expect(onAgentSelect).toHaveBeenCalledWith("other");
+      expect(onSelect).not.toHaveBeenCalled();
+      expect(screen.queryByText("other 会话 1")).toBeNull();
+      act(() =>
+        emitSessionEvent({
+          kind: "sessionsChanged",
+          sessionId: "other-1",
+          agentId: "other",
+        }),
+      );
+      fireEvent.change(screen.getByRole("searchbox"), {
+        target: { value: "会话" },
+      });
+      await screen.findByText("shared 会话 23");
+      expect(screen.queryByText("其他专家")).toBeNull();
+      expect(list.mock.calls.map(([id]) => id)).not.toContain("other");
+    },
+  );
+
+  it("keeps managed experts as one contact without prefetch, history, or new chat while shared experts keep folders", async () => {
+    const onAgentSelect = vi.fn();
+    localStorage.setItem("octop:pinned-experts", JSON.stringify(["other"]));
+    renderNav({
+      agents: [
+        { ...agents[0], is_owner: false, is_shared: true },
+        {
+          ...agents[1],
+          is_owner: true,
+          is_shared: true,
+          kind: "managed",
+          config: { managed_runner: "codex" },
+        },
+      ],
+      personalAssistantId: "chief",
+      activeId: "other-1",
+      activeAgentId: "other",
+      activeSessions: pageFor("other").map(asSession),
+      onAgentSelect,
+    });
+    await screen.findByText("shared 会话 10");
+    const owned = screen.getByText("其他专家").closest("section")!;
+    expect(within(owned).queryByText("other 会话 1")).toBeNull();
+    expect(
+      within(owned).queryByRole("button", { name: "chatWelcome.newChat" }),
+    ).toBeNull();
+    expect(owned.querySelector("[aria-expanded]")).toBeNull();
+    expect(within(owned).getByTitle("chat.expertPin")).toBeVisible();
+    expect(within(owned).getByLabelText("已共享")).toBeVisible();
+    expect(
+      within(owned).getByRole("button", { name: "common.more" }),
+    ).toBeVisible();
+    expect(
+      owned.querySelector("[data-managed-avatar-mark]"),
+    ).toBeInTheDocument();
+    fireEvent.click(screen.getByText("其他专家"));
+    expect(onAgentSelect).toHaveBeenCalledWith("other");
+    act(() =>
+      emitSessionEvent({
+        kind: "sessionsChanged",
+        sessionId: "other-1",
+        agentId: "other",
+      }),
+    );
+    fireEvent.change(screen.getByRole("searchbox"), {
+      target: { value: "会话" },
+    });
+    await screen.findByText("shared 会话 23");
+    expect(screen.queryByText("其他专家")).toBeNull();
+    expect(list.mock.calls.map(([id]) => id)).not.toContain("other");
+  });
+
   it("loads older sessions per expert and keeps them when the live page is shorter", async () => {
     const { onSelect, rerender } = renderNav();
     await screen.findByText("shared 会话 10");

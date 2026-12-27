@@ -43,6 +43,22 @@
   overflow: auto;
   overflow-wrap: anywhere;
 }
+// In an expert chat, details replace the cards and keep the chat on the right.
+@media (min-width: 768px) {
+  :global(div[data-expert-task]):has(> .panel) {
+    --card-width: min(44%, 300px);
+    padding-inline: var(--card-width) 0;
+    > .panel {
+      inset-inline: 0 auto;
+      border-inline: none;
+      border-inline-end: 1px solid var(--fn-border-secondary);
+      &:not([data-expanded="true"]) {
+        width: var(--card-width);
+      }
+    }
+  }
+}
+
 @media (max-width: 767px) {
   :global(div):has(> .panel) {
     padding-inline-end: 0;

@@ -19,7 +19,11 @@ JOBS = [
 ]
 FIX = '{"verdict":"needs_fix","fixed_gap":"withdraw.py:8 拒绝重复撤回"}'
 PASS = '{"verdict":"passed","summary":"已核对重复撤回"}'
-REQUEST = {**personal.CASE, "instruction": "实现一个采购撤回函数，提供代码示例", "execution": {}}
+REQUEST = {
+    **personal.CASE,
+    "instruction": "实现一个采购撤回函数，提供代码示例",
+    "execution": {"collaboration": "team"},
+}
 
 
 def test_personal_planner_selects_workers_scopes_dependencies_and_rechecks(
@@ -32,7 +36,9 @@ def test_personal_planner_selects_workers_scopes_dependencies_and_rechecks(
         job["task"]: text
         for job, text in zip(JOBS, ["契约内容", "后端实现", "测试建议"], strict=True)
     }
-    answers = iter([json.dumps({"tasks": JOBS}), "初稿代码", FIX, "修订代码", PASS])
+    answers = iter(
+        [json.dumps({"tasks": JOBS, "review_code": True}), "初稿代码", FIX, "修订代码", PASS]
+    )
 
     async def run(db, runner, prompt, simple, assignment, cancel):
         cancel.record(ExecutionBinding(runner=runner, model="test", assignment=assignment))
@@ -56,7 +62,7 @@ def test_personal_planner_selects_workers_scopes_dependencies_and_rechecks(
         "evidence",
         "verify",
     ]
-    assert sorted(r for r, _ in seen[1:4]) == ["antigravity", "codex", "codex"]
+    assert sorted(r for r, _ in seen[1:4]) == ["antigravity", "antigravity", "codex"]
     assert seen[3][1]["previous"] == ["契约内容"]
     assert {s["assigned_deliverable"] for _, s in seen[1:3]} == {JOBS[0]["task"], JOBS[2]["task"]}
     assert all(not s["previous"] for _, s in seen[1:3])
@@ -108,8 +114,17 @@ def test_plan_cannot_expand_access_or_reference_missing_inputs(personal_chat, ba
 def test_review_requires_explicit_pass_after_at_most_one_fix(personal_chat, verdict, expected):
     async def executor(goal, node, *args):
         return {
-            "decompose": json.dumps({"tasks": [{"role": "executor", "task": "编写示例"}]}),
+            "decompose": json.dumps(
+                {
+                    "review_code": True,
+                    "tasks": [
+                        {"role": "executor", "task": "编写示例"},
+                        {"role": "executor", "task": "写说明"},
+                    ],
+                }
+            ),
             "draft-0": "草稿",
+            "draft-1": "说明",
             "synthesis": "正文",
             "code-review": verdict,
             "revision": "改写",
@@ -163,7 +178,7 @@ def test_changed_request_replans_and_replays_only_latest_assignments(personal_ch
             replanned.append(node.node_id)
             assert "过期" not in prompt
             if node.node_id == "decompose":
-                return '{"tasks":[{"role":"executor","task":"只列一条"}]}'
+                return '{"tasks":[{"role":"executor","task":"只列一条"},{"role":"checker","task":"核对"}]}'
             return "新稿"
         if node.node_id == "decompose":
             return '{"tasks":[{"role":"executor","task":"过期工作"},{"role":"checker","task":"检查过期工作"}]}'
@@ -193,7 +208,12 @@ def test_changed_request_replans_and_replays_only_latest_assignments(personal_ch
     finally:
         client.portal.call(release.set)
     snap = client.portal.call(runs.org.drain, actor, card["run_id"])
-    assert snap.status == "completed" and replanned == ["decompose", "draft-0", "synthesis"]
+    assert snap.status == "completed" and replanned == [
+        "decompose",
+        "draft-0",
+        "draft-1",
+        "synthesis",
+    ]
     latest = client.get(personal.PERSONAL).json()["items"][0]
     assert latest["result_excerpt"] == "新稿"
     assert "过期" not in str(latest["execution_steps"])
@@ -206,19 +226,56 @@ def test_changed_request_replans_and_replays_only_latest_assignments(personal_ch
 
 
 @pytest.mark.parametrize(
-    ("text", "is_code"),
+    "text",
     [
-        ("写个Python脚本", True),
-        ("帮我写SQL查询", True),
-        ("写一个Java类", True),
-        ("请翻译 zipcode 对应的文字", False),
-        ("整理公司统一社会信用代码", False),
+        "写个Python脚本",
+        "帮我写SQL查询",
+        "写一个Java类",
+        "请翻译 zipcode 对应的文字",
+        "整理公司统一社会信用代码",
     ],
 )
-def test_code_detection_in_short_requests(text, is_code):
-    from octop.infra.organization.personal_routing import code_task
+@pytest.mark.parametrize("flag", [True, False])
+def test_only_the_structured_review_flag_enables_code_review(text, flag):
+    from types import SimpleNamespace
 
-    assert code_task(text) is is_code
+    from octop.infra.organization.adaptive import resolve_nodes
+    from octop.infra.organization.personal_routing import TaskOptions
+    from octop.infra.organization.routing import Intent, route
+
+    plan = route(
+        Intent(goal=text, visibility="private"),
+        owner=1,
+        team=None,
+        context_bytes=0,
+        personal_chat=True,
+        execution=TaskOptions(collaboration="team"),
+    )
+    output = json.dumps(
+        {
+            "tasks": [{"role": "executor", "task": text}, {"role": "checker", "task": "核查"}],
+            "review_code": flag,
+        }
+    )
+    nodes = resolve_nodes(plan, SimpleNamespace(steps=[]), {"decompose": output})
+    assert ("code-review" in {n.node_id for n in nodes}) is flag
+
+
+def test_explicit_team_cannot_omit_a_selected_expert_or_use_legacy_slots():
+    from octop.infra.organization.adaptive import breakdown
+    from octop.infra.organization.personal_routing import TaskOptions
+    from octop.infra.run_control import ControlError
+
+    options = TaskOptions(collaboration="team", assistant_ids=["a", "b", "c"])
+    tasks = [{"role": "executor", "task": str(i), "expert": i} for i in range(1, 4)]
+    for body, count in [
+        (personal.SPLIT, 0),
+        (json.dumps({"tasks": tasks[:2]}), 2),
+        (json.dumps({"tasks": tasks[:2]}), 3),
+    ]:
+        with pytest.raises(ControlError, match="invalid_decomposition"):
+            breakdown(body, options, expert_count=count)
+    assert len(breakdown(json.dumps({"tasks": tasks}), options, expert_count=3).tasks) == 3
 
 
 def test_explicit_team_requires_multiple_jobs():
@@ -230,3 +287,57 @@ def test_explicit_team_requires_multiple_jobs():
         breakdown(
             '{"tasks":[{"role":"executor","task":"只有一项"}]}', TaskOptions(collaboration="team")
         )
+
+
+def test_replay_keeps_legacy_review_for_the_same_generation_and_revision_only():
+    from types import SimpleNamespace
+
+    from octop.infra.organization.adaptive import resolve_nodes
+    from octop.infra.organization.personal_routing import TaskOptions
+    from octop.infra.organization.routing import Intent, route
+
+    plan = route(
+        Intent(goal="复核", visibility="private"),
+        owner=1,
+        team=None,
+        context_bytes=0,
+        personal_chat=True,
+        execution=TaskOptions(collaboration="team"),
+    )
+    step = SimpleNamespace(
+        node_id="code-review", status="completed", generation=1, requirements_version=1
+    )
+    snap = SimpleNamespace(steps=[step], generation=1, requirements_version=1)
+    outputs = {"decompose": personal.SPLIT, "code-review": FIX}
+    ids = [n.node_id for n in resolve_nodes(plan, snap, outputs)]
+    assert ids[ids.index("code-review") :][:3] == ["code-review", "revision", "recheck"]
+    for snap.generation, snap.requirements_version in [(1, 2), (2, 1)]:
+        assert "code-review" not in {n.node_id for n in resolve_nodes(plan, snap, outputs)}
+
+
+def test_unavailable_planner_choice_never_runs_on_another_authorized_engine(
+    personal_chat, monkeypatch
+):
+    ee.set_multi_user_external_agents_allowed(SettingsRepo(personal_chat[2]), True)
+    monkeypatch.setattr(
+        "octop.infra.organization.personal_routing.available",
+        lambda runner: runner == "antigravity",
+    )
+    seen = []
+
+    async def run(db, runner, prompt, simple, assignment, cancel):
+        seen.append((runner, assignment))
+        return json.dumps(
+            {
+                "tasks": [
+                    {"role": "executor", "task": "草稿", "runner": "codex"},
+                    {"role": "checker", "task": "校对", "after": [1]},
+                ]
+            }
+        )
+
+    monkeypatch.setattr(execution, "run_external", run)
+    snap, card = personal.collect(personal_chat)
+    assert snap.status == "failed"
+    assert snap.steps[-1].evidence == "external_unavailable"
+    assert seen == [("antigravity", "")] and not card["result_excerpt"]

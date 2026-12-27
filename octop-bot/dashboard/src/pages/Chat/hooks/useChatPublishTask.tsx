@@ -1,3 +1,7 @@
+import { ChatHandoffs } from "../components/ChatHandoffs";
+import { ExpertHandoffBrief } from "../components/ExpertHandoffBrief";
+import type { ExpertContact } from "../components/ExpertConversationCard";
+import { useConversationTasks } from "../components/ConversationTasks";
 import { useTaskReturn } from "../components/taskReturn";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
@@ -28,11 +32,8 @@ import { NewTaskModal } from "../../OctopBot/modals/NewTaskModal";
 import type { ToastFn } from "../../OctopBot/modals/modalHelpers";
 import { useChatCoordination } from "./useChatCoordination";
 import { onSessionEvent, onToolEvent } from "./chatStore";
-import {
-  PublishedTaskDetailDrawer,
-  PublishedTaskMessagesBar,
-} from "../components/PublishedTaskMessagesBar";
-import type { DispatchProposalConfirmPayload } from "../components/DispatchProposalCard";
+import { PublishedTaskDetailDrawer } from "../components/PublishedTaskMessagesBar";
+import { isTaskMutationTool } from "../utils/dispatchProposal";
 
 export interface ChatTaskPublishOptions {
   preserveComposer?: boolean;
@@ -46,27 +47,9 @@ interface UseChatPublishTaskParams {
   latestMessageId?: string | null;
   activeAgentId?: string | null;
   personalAssistantId?: string | null;
+  directView?: "chief" | ExpertContact;
   createSession?: () => { resolvedId: Promise<string> };
   onClearComposer?: () => void;
-}
-
-export function appendCreateTaskQuickCard<T extends { title: string }>(
-  cards: T[],
-  onOpenNewTask: (() => void) | undefined,
-  title: string,
-  description: string,
-): T[] {
-  if (!onOpenNewTask) return cards;
-  const card = {
-    title,
-    description,
-    prompt: "",
-    color: "#fff1f0",
-    icon_name: "list-todo",
-    onAction: onOpenNewTask,
-  } as unknown as T;
-  const idx = Math.min(2, cards.length);
-  return [...cards.slice(0, idx), card, ...cards.slice(idx)];
 }
 
 export function useChatPublishTask({
@@ -76,6 +59,7 @@ export function useChatPublishTask({
   latestMessageId,
   activeAgentId,
   personalAssistantId,
+  directView,
   createSession,
   onClearComposer,
 }: UseChatPublishTaskParams) {
@@ -102,6 +86,7 @@ export function useChatPublishTask({
   const [submitting, setSubmitting] = useState(false);
   useEffect(() => {
     setPersonalDraft(null);
+    setModalOpen(false);
   }, [sourceId, activeAgentId, sourceKind]);
   const [draft, setDraft] = useState<{
     prefill?: { goal: string };
@@ -180,21 +165,22 @@ export function useChatPublishTask({
     ]);
   }, []);
 
-  const { tryCoordinate, submit } = useChatCoordination({
-    enabled: isCoordinationChat,
-    sourceId,
-    latestMessageId,
-    resolveSource,
-    onConfigure: () => {
-      setExecution(defaultExecution);
-      setAuthorized(false);
-      setPersonalDraft("");
-    },
-    onAccepted: (task) => {
-      rememberLinkedTask(task);
-      openNewSource(task.source_id);
-    },
-  });
+  const { tryCoordinate, submit, confirmDispatchProposal } =
+    useChatCoordination({
+      enabled: isCoordinationChat,
+      sourceId,
+      latestMessageId,
+      resolveSource,
+      onConfigure: () => {
+        setExecution(defaultExecution);
+        setAuthorized(false);
+        setPersonalDraft("");
+      },
+      onAccepted: (task) => {
+        rememberLinkedTask(task);
+        openNewSource(task.source_id);
+      },
+    });
 
   const refreshLinks = useCallback(async () => {
     const request = ++requestVersion.current;
@@ -230,7 +216,7 @@ export function useChatPublishTask({
       if (
         sessionId === sourceId &&
         kind === "toolDone" &&
-        toolName === "octop_bot_delegate"
+        isTaskMutationTool(toolName)
       ) {
         void refreshLinks();
       }
@@ -266,15 +252,18 @@ export function useChatPublishTask({
   const taskResultsRevision = useMemo(
     () =>
       JSON.stringify(
-        visibleItems.map(
-          ({ group_id, status, revoked, result_excerpt, execution_steps }) => [
-            group_id,
-            status,
-            revoked,
-            result_excerpt,
-            execution_steps,
-          ],
-        ),
+        visibleItems.map((item) => [
+          item.group_id,
+          item.status,
+          item.revoked,
+          item.result_excerpt,
+          item.execution_steps,
+          item.requirements_version,
+          item.question_text,
+          item.question_expired,
+          item.interruption,
+          item.delivery_status,
+        ]),
       ),
     [visibleItems],
   );
@@ -321,12 +310,12 @@ export function useChatPublishTask({
 
   const openFromComposer = useCallback(
     (draftText = "", options?: ChatTaskPublishOptions) => {
-      if (!canPublish) return;
+      if (!isCoordinationChat) return;
       const goal = draftText.trim();
       setDraft({ prefill: goal ? { goal } : undefined, options });
       setModalOpen(true);
     },
-    [canPublish],
+    [isCoordinationChat],
   );
 
   const finishPublish = useCallback(() => {
@@ -398,10 +387,48 @@ export function useChatPublishTask({
     ],
   );
 
-  const hasLinkedTasks = canPublish && visibleItems.length > 0;
+  const board = useConversationTasks(
+    canPublish &&
+      typeof directView === "object" &&
+      activeAgentId &&
+      !isCoordinationChat &&
+      sourceId &&
+      sourceKind === "chat_thread"
+      ? { ...directView, id: activeAgentId, threadId: sourceId }
+      : null,
+    user?.id,
+    openDetail,
+  );
+  const chief = directView === "chief" && isCoordinationChat;
+  const assignmentBrief =
+    canPublish &&
+    typeof directView === "object" &&
+    directView.assignment &&
+    activeAgentId &&
+    sourceId ? (
+      <ExpertHandoffBrief
+        conversation={board.selected}
+        expertId={activeAgentId}
+        threadId={sourceId}
+        onOpenDetail={openDetail}
+      />
+    ) : undefined;
+  const threadCards = useMemo(
+    () =>
+      directView
+        ? visibleItems.filter(
+            (item) =>
+              !item.personal_chat ||
+              (chief && !item.revoked && item.agent_id === activeAgentId),
+          )
+        : visibleItems,
+    [visibleItems, directView, chief, activeAgentId],
+  );
+  const hasLinkedTasks = canPublish && threadCards.length > 0;
   const renderLinkedTasks = useCallback(
     (slotItems: LinkedTaskMessage[], inline = false) => (
-      <PublishedTaskMessagesBar
+      <ChatHandoffs
+        chief={chief}
         items={slotItems}
         loading={loading}
         inline={inline}
@@ -413,14 +440,14 @@ export function useChatPublishTask({
         }
       />
     ),
-    [loading, refreshLinks, panel, openDetail, setPanel],
+    [chief, loading, refreshLinks, panel, openDetail, setPanel],
   );
-  const selectedTask = visibleItems.find(
+  const selectedTask = [...visibleItems, ...board.items].find(
     (item) => item.group_id === detailGroupId,
   );
-  const cards = hasLinkedTasks ? renderLinkedTasks(visibleItems, false) : null;
+  const cards = hasLinkedTasks ? renderLinkedTasks(threadCards, false) : null;
 
-  const headerButton = canPublish ? (
+  const headerButton = isCoordinationChat ? (
     <Button
       size="small"
       icon={<Target size={14} />}
@@ -500,7 +527,7 @@ export function useChatPublishTask({
         />
       </Modal>
       <NewTaskModal
-        open={modalOpen}
+        open={isCoordinationChat && modalOpen}
         onClose={() => setModalOpen(false)}
         currentUserId={user?.id}
         users={overview?.users ?? []}
@@ -532,65 +559,41 @@ export function useChatPublishTask({
         onClose={() => {
           setPanel({ result: false });
           void refreshLinks();
+          void board.refresh();
         }}
       />
     </>
   ) : null;
-
-  const confirmDispatchProposal = useCallback(
-    async ({
-      instruction,
-      bindings,
-      collaboration,
-    }: DispatchProposalConfirmPayload) => {
-      if (!isCoordinationChat) return false;
-      const nextExecution: PersonalExecution =
-        bindings.length === 0
-          ? { mode: "auto", collaboration, allowed_runners: [] }
-          : bindings.length === 1 && (bindings[0].mode ?? "write") === "write"
-          ? {
-              mode: "auto",
-              collaboration,
-              allowed_runners: [],
-              workspace_id: bindings[0].workspace_id,
-            }
-          : {
-              mode: "auto",
-              collaboration,
-              allowed_runners: [],
-              workspace_bindings: bindings,
-            };
-      return await submit(instruction, false, nextExecution);
-    },
-    [isCoordinationChat, submit],
-  );
 
   return {
     canPublish,
     isCoordinationChat,
     tryCoordinate,
     modalOpen: modalOpen || personalDraft !== null,
-    openFromComposer: canPublish ? openFromComposer : undefined,
+    openFromComposer: isCoordinationChat ? openFromComposer : undefined,
     headerButton,
+    assignmentTitle: board.selected?.root.title,
+    handoff: { openDetail, refreshLinks, rememberLinkedTask },
+    expertBoard: board.inbox ? board : undefined,
+    taskBoard: selectedTask ? null : board.lane,
     cards: isCoordinationChat ? null : cards,
     detailOpen: canPublish && Boolean(selectedTask),
+    expertDetailOpen: !!(board.lane && selectedTask?.personal_chat),
     hasInlineTasks: isCoordinationChat && hasLinkedTasks,
-    inlineResults:
-      hasLinkedTasks || isCoordinationChat
+    inlineResults: {
+      assignmentBrief,
+      ...(hasLinkedTasks
         ? {
-            ...(hasLinkedTasks
-              ? {
-                  linkedTasks: visibleItems,
-                  returnGroup,
-                  renderLinkedTasks,
-                  taskResultsRevision,
-                }
-              : {}),
-            ...(isCoordinationChat
-              ? { onConfirmDispatchProposal: confirmDispatchProposal }
-              : {}),
+            linkedTasks: threadCards,
+            returnGroup,
+            renderLinkedTasks,
+            taskResultsRevision,
           }
-        : {},
+        : {}),
+      ...(isCoordinationChat
+        ? { onConfirmDispatchProposal: confirmDispatchProposal }
+        : {}),
+    },
     taskResultsRevision,
     overlays,
   };

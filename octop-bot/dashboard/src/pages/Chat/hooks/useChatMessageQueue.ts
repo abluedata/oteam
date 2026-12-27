@@ -1,11 +1,18 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { generateId } from "../../../utils/messageParser";
+import type { ConversationMode } from "../utils/conversationMode";
 import type { ChatAttachment, UserComposerContext } from "./sseHelpers";
 import * as chatStore from "./chatStore";
 
 export const CHAT_QUEUE_MAX_ITEMS = 10;
 
+type RestrictedMode = "ask" | "plan";
+
 export type QueuedChatItem = {
+  restrictions?: {
+    conversationMode: RestrictedMode;
+    sessionMode: RestrictedMode | "";
+  };
   id: string;
   botBrowser?: boolean;
   text: string;
@@ -85,6 +92,8 @@ function defaultIsThreadStreaming(threadId: string): boolean {
 }
 
 interface UseChatMessageQueueParams {
+  conversationMode?: ConversationMode;
+  sessionMode?: string;
   agentId: string | null | undefined;
   threadId: string | null | undefined;
   isStreaming: boolean;
@@ -107,6 +116,8 @@ interface UseChatMessageQueueParams {
  * when returning to an idle thread that still has items.
  */
 export function useChatMessageQueue({
+  conversationMode,
+  sessionMode,
   agentId,
   threadId,
   isStreaming,
@@ -148,7 +159,22 @@ export function useChatMessageQueue({
       const latest = queuesRef.current[key] ?? [];
       if (latest.length >= CHAT_QUEUE_MAX_ITEMS) return "full";
 
+      // Background flushes use the newest view's send callback. A private
+      // ask/plan turn must not inherit craft mode from that other view.
+      const restrictedSession =
+        sessionMode === "ask" || sessionMode === "plan" ? sessionMode : "";
+      const restrictedMode =
+        conversationMode === "ask" || conversationMode === "plan"
+          ? conversationMode
+          : restrictedSession;
       const item: QueuedChatItem = {
+        restrictions:
+          input.botBrowser && restrictedMode
+            ? {
+                conversationMode: restrictedMode,
+                sessionMode: restrictedSession,
+              }
+            : undefined,
         id: generateId(),
         botBrowser: input.botBrowser,
         text: trimmed,
@@ -165,7 +191,7 @@ export function useChatMessageQueue({
       writeQueues({ ...queuesRef.current, [key]: [...latest, item] });
       return "ok";
     },
-    [key, writeQueues],
+    [key, writeQueues, conversationMode, sessionMode],
   );
 
   const remove = useCallback(

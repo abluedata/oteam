@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import ipaddress
 import socket
+import ssl
 import typing
 from urllib.parse import urlparse, urlunparse
 
@@ -150,8 +151,9 @@ class _PinnedNetworkBackend(AutoBackend):
     validation is unaffected by the IP pinning.
     """
 
-    def __init__(self, target_host: str, pin_ip: str) -> None:
+    def __init__(self, target_host: str, pin_ip: str, proxy: str = "") -> None:
         super().__init__()
+        self._proxy = proxy
         self._target_host = target_host
         self._pin_ip = pin_ip
 
@@ -163,6 +165,26 @@ class _PinnedNetworkBackend(AutoBackend):
         local_address: str | None = None,
         socket_options: typing.Iterable[SOCKET_OPTION] | None = None,
     ) -> AsyncNetworkStream:
+        if self._proxy:
+            from anyio.abc import SocketStream
+            from httpcore._backends.anyio import AnyIOStream
+            from python_socks import ProxyError
+            from python_socks.async_.asyncio import Proxy
+
+            # Only the prevalidated IP goes to the tunnel. httpcore retains the
+            # original origin for TLS (SNI, certificate check) and the Host header.
+            if host != self._target_host or port != 443:
+                raise httpx.ProxyError("unexpected tunnel destination")
+            try:
+                proxy = Proxy.from_url(self._proxy.replace("socks5h://", "socks5://", 1))
+                sock = await proxy.connect(dest_host=self._pin_ip, dest_port=port, timeout=timeout)
+            except (ValueError, OSError, ProxyError) as exc:
+                raise httpx.ProxyError("proxy unavailable") from exc
+            try:
+                return AnyIOStream(await SocketStream.from_socket(sock))
+            except BaseException:
+                sock.close()
+                raise
         if host == self._target_host:
             return await super().connect_tcp(
                 self._pin_ip,
@@ -188,9 +210,16 @@ class PinnedIPTransport(httpx.AsyncHTTPTransport):
     validation and the actual TCP connection (CWE-918).
     """
 
-    def __init__(self, target_host: str, pin_ip: str) -> None:
-        super().__init__()
-        self._pool._network_backend = _PinnedNetworkBackend(target_host, pin_ip)
+    def __init__(
+        self,
+        target_host: str,
+        pin_ip: str,
+        *,
+        proxy: str = "",
+        verify: ssl.SSLContext | bool = True,
+    ) -> None:
+        super().__init__(verify=verify)
+        self._pool._network_backend = _PinnedNetworkBackend(target_host, pin_ip, proxy)
 
 
 async def safe_request(

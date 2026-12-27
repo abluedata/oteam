@@ -4,10 +4,9 @@ from __future__ import annotations
 
 import asyncio
 import hashlib
-import logging
 import time
-from collections.abc import Iterable
-from typing import Literal
+from collections.abc import Callable, Iterable
+from typing import Any, Literal
 
 from pydantic import BaseModel, Field
 
@@ -18,15 +17,17 @@ from octop.infra.remote_access.adapter import ControlAdapter
 from octop.infra.remote_access.views import RemotePending, RemoteSnapshot
 from octop.infra.run_control import ControlError
 from octop.infra.run_control.commands import APPROVAL
-from octop.infra.run_control.contracts import Command, Snapshot
+from octop.infra.run_control.contracts import Command
 from octop.infra.run_control.journal import State
 from octop.infra.workspaces.assignment_copy import open_assignment
 from octop.infra.workspaces.delegation import assign_mount_grants, workspace_grant
 
-from .adaptive import REVIEWS, Assignment, control_outputs, resolve_nodes, review
 from .goals import Goal, PersonalChatGoal, module_allowed
-from .personal_experts import private_chief_thread
-from .personal_intent import check_target, dispatch_block
+from .personal_actions import PersonalAction, fingerprint, parent_material
+from .personal_continuation import Continuation
+from .personal_experts import live_expert, private_chief_thread
+from .personal_materials import check_budget
+from .personal_receipts import ExecutionStep, execution_steps, interruption_status
 from .personal_routing import TaskOptions
 from .routing import Intent
 from .workspace_engine import check_workspace_engine
@@ -36,57 +37,6 @@ MessageSourceKind = Literal["chat_thread", "bot_group"]
 
 class LinkedTaskPending(RemotePending):
     can_act: bool
-
-
-class ExecutionStep(BaseModel):
-    node: str
-    agent: str
-    expert_name: str = Field(default="", exclude_if=lambda name: not name)
-    role: str = Field(default="", exclude_if=lambda role: not role)
-    status: str
-    runner: str = ""
-    model: str = ""
-    session_id: str = ""
-    effort: str = ""
-    assignment: str = ""
-    error: str = ""
-    after: list[int] = Field(default_factory=list, exclude_if=lambda x: not x)
-    feedback: str = Field(default="", exclude_if=lambda x: not x)
-
-
-def execution_steps(goal: Goal, snap: Snapshot, db: DatabasePool) -> list[ExecutionStep]:
-    if goal.revoked or not goal.plan.personal_chat:
-        return []
-    with db.connect() as conn:
-        outputs = control_outputs(snap, conn)
-    nodes = {n.node_id: n for n in resolve_nodes(goal.plan, snap, outputs) if n.kind == "Agent"}
-    experts = {r.agent_id: r.name for r in goal.plan.experts}
-    result = []
-    for step in snap.steps:
-        node = nodes.get(step.node_id)
-        if (
-            not node
-            or step.generation != snap.generation
-            or step.requirements_version != snap.requirements_version
-        ):
-            continue
-        info = ExecutionStep(
-            node=step.node_id,
-            agent=node.agent,
-            expert_name=experts.get(node.agent, ""),
-            status=step.status,
-            error=step.evidence if step.status == "failed" and step.evidence.isidentifier() else "",
-            **(step.execution.model_dump() if step.execution else {}),
-        )
-        if isinstance(node, Assignment) and node.job:
-            info.role = node.job.role
-            info.after = node.job.after
-            info.assignment = node.job.task
-        if step.node_id in REVIEWS and step.node_id in outputs:
-            verdict = review(outputs[step.node_id])
-            info.feedback = verdict.fixed_gap or verdict.summary
-        result.append(info)
-    return result
 
 
 class WorkspaceMountSummary(BaseModel):
@@ -99,9 +49,17 @@ class WorkspaceMountSummary(BaseModel):
 
 
 class LinkedTaskMessage(BaseModel):
+    request_text: str = Field(default="", exclude_if=lambda v: not v)
+    image_count: int = Field(default=0, exclude_if=lambda v: not v)
+    parent_task_id: str = Field(default="", exclude_if=lambda v: not v)
+    question_expired: bool = Field(default=False, exclude_if=lambda v: not v)
+    interruption: str = Field(default="", exclude_if=lambda v: not v)
+    question_id: str = Field(default="", exclude_if=lambda v: not v)
+    question_text: str = Field(default="", exclude_if=lambda v: not v)
     delivery_status: str = Field(default="", exclude_if=lambda v: not v)
     delivery_error: str = Field(default="", exclude_if=lambda v: not v)
     selection_reason: str = Field(default="", exclude_if=lambda v: not v)
+    selected_expert_ids: list[str] = Field(default_factory=list, exclude_if=lambda v: not v)
     selected_experts: list[str] = Field(default_factory=list, exclude_if=lambda v: not v)
     workspace_name: str = Field(default="", exclude_if=lambda value: not value)
     workspace_conflicts: list[str] = Field(default_factory=list, exclude_if=lambda value: not value)
@@ -131,10 +89,14 @@ class LinkedTaskMessage(BaseModel):
     personal_chat: bool
     can_guide: bool
     guidance: str | None
+    guidance_history: list[str] = Field(default_factory=list, exclude_if=lambda v: not v)
     pending: list[LinkedTaskPending]
     created_at: int
     result_excerpt: str | None = None
     strategy: Literal["single", "explicit", "partition"] = "single"
+
+    def version_snapshot(self) -> dict[str, Any]:
+        return self.model_dump(include={"run_id", "generation", "requirements_version"})
 
 
 class LinkedTaskMessageList(BaseModel):
@@ -179,6 +141,11 @@ class MessageLinks:
         self.runs = runs
         self.db = runs.org.db
 
+    def _check_expert_runtime(self, agent_id: str) -> None:
+        sessions = self.runs.org.sessions
+        if sessions and not live_expert(sessions.registry.get_agent, agent_id):
+            raise ControlError("expert_unavailable")
+
     async def coordinate(
         self,
         user_id: int,
@@ -189,28 +156,61 @@ class MessageLinks:
         *,
         require_experts: bool = False,
         source_message_id: str | None = None,
+        materials: str = "",
+        proposal_id: str = "",
+        parent_task_id: str = "",
+        batch: tuple[str, ...] = (),
+        original: str = "",
+        require_confirmation: Callable[[DatabasePool], bool] | None = None,
+        continuation: Continuation | None = None,
     ) -> LinkedTaskMessage:
-        blocked = dispatch_block(instruction, workspace=bool(execution and execution.has_workspace))
-        if blocked:
-            raise ControlError(blocked)
+        if execution and (execution.images or execution.public_sources) and not require_experts:
+            raise ControlError("forbidden")
+        action = None
+        parent = ""
+        if require_experts:
+            if not source_message_id or not execution:
+                raise ControlError("requires_private_text_turn")
+            action = PersonalAction(
+                user_id,
+                source_id,
+                source_message_id,
+                original or instruction,
+                materials,
+                proposal_id,
+                require_confirmation=require_confirmation,
+                continuation=continuation,
+            )
+        if parent_task_id:
+            if (
+                not action
+                or not (proposal_id or continuation)
+                or not execution
+                or execution.has_workspace
+            ):
+                raise ControlError("forbidden")
+            parent = await asyncio.to_thread(
+                parent_material, self.db, user_id, source_id, parent_task_id, execution.assistant
+            )
+        check_budget(instruction, materials, parent)
         grants = None
 
         def bind(db: DatabasePool, goal: Goal) -> None:
             if grants is not None and grants != goal.plan.active_workspace_grants:
                 raise ControlError("workspace_revoked")
             chief_id = private_chief_thread(db, user_id, source_id).agent_id
-            logging.getLogger(__name__).info(
-                "chief request=%s candidate_task=%s experts=%s reasons=%s",
-                source_message_id,
-                goal.group_id,
-                [ref.agent_id for ref in goal.plan.experts],
-                goal.plan.reasons,
+            # Fail closed when the caller explicitly requested multiple people.
+            multi = (
+                execution and execution.collaboration == "team" and goal.plan.strategy != "single"
             )
-            minimum = 1 if goal.plan.strategy == "single" else 2
-            if (require_experts or goal.plan.active_workspace_grants) and len(
-                goal.plan.experts
-            ) < minimum:
+            if (require_experts or goal.plan.active_workspace_grants) and len(goal.plan.experts) < (
+                2 if multi else 1
+            ):
                 raise ControlError("expert_unavailable")
+            for ref in goal.plan.experts:
+                self._check_expert_runtime(ref.agent_id)
+            if action and execution:
+                action.bind_creation(db, goal, execution, batch, instruction, parent)
             self._insert(
                 db,
                 user_id,
@@ -222,6 +222,10 @@ class MessageLinks:
             )
 
         goal = PersonalChatGoal(
+            materials=materials + parent,
+            batch_digest=fingerprint(original, batch) if len(batch) > 1 else "",
+            original_text=instruction if instruction != instruction.strip() else "",
+            parent_task_id=parent_task_id,
             execution=execution or TaskOptions(),
             require_experts=require_experts,
             command_id="chat:" + hashlib.sha256(f"{source_id}\0{command_id}".encode()).hexdigest(),
@@ -230,18 +234,19 @@ class MessageLinks:
             if execution and execution.has_workspace
             else "先写结论或交付内容，再简要说明做了什么、哪些未核实。不要声称执行过外部操作。",
         )
-        if goal.execution.has_workspace:
+        if goal.execution.has_workspace or require_experts:
             # Never hold the intake transaction across a provider call.
             await asyncio.to_thread(private_chief_thread, self.db, user_id, source_id)
             if not await asyncio.to_thread(module_allowed, self.db, user_id):
                 raise ControlError("forbidden")
             prior = await asyncio.to_thread(
-                self.runs.org.goals.previous_workspace_job, user_id, goal
+                self.runs.org.goals.previous_personal_job, user_id, goal
             )
             if prior:
                 return await asyncio.to_thread(
-                    self._read_link, user_id, prior, "chat_thread", source_id
+                    self.read_link, user_id, prior, "chat_thread", source_id
                 )
+        if goal.execution.has_workspace:
             resolved = await asyncio.to_thread(
                 lambda: [
                     (workspace_grant(self.db, user_id, b.workspace_id), b)
@@ -257,37 +262,104 @@ class MessageLinks:
             )
         snap = await self.runs.org.create(user_id, goal, bind_personal_chat=bind)
         return await asyncio.to_thread(
-            self._read_link, user_id, snap.target_id, "chat_thread", source_id
+            self.read_link, user_id, snap.target_id, "chat_thread", source_id
+        )
+
+    async def continue_turn(
+        self,
+        owner: int,
+        source_id: str,
+        text: str,
+        message_id: str,
+        *,
+        task_id: str,
+        expected: dict[str, Any] | None,
+        action: str,
+        question_id: str,
+        inputs: TaskOptions | None = None,
+        on_accept: Callable[[DatabasePool, Goal], None] | None = None,
+    ) -> LinkedTaskMessage:
+        return await Continuation(task_id, expected, inputs, on_accept).execute(
+            self, owner, source_id, text, message_id, action, question_id
         )
 
     async def guide_turn(
-        self, owner: int, source_id: str, text: str, message_id: str
+        self,
+        owner: int,
+        source_id: str,
+        text: str,
+        message_id: str,
+        *,
+        task_id: str = "",
+        materials: str = "",
+        proposal_id: str = "",
+        question_id: str = "",
+        expected: dict[str, Any] | None = None,
+        interrupt: bool = False,
+        require_confirmation: Callable[[DatabasePool], bool] | None = None,
+        continuation: Continuation | None = None,
     ) -> LinkedTaskMessage:
-        items = await asyncio.to_thread(self.personal_progress, owner, source_id)
-        gid = check_target(text, [item.group_id for item in items])
-        item = next(i for i in items if i.group_id == gid)
-        if not item.can_guide or item.workspace_mounts or item.workspace_name:
+        if not task_id or not message_id or not text.strip() or len(text) > 4000:
             raise ControlError("clarification_required")
+        item = next(
+            (
+                i
+                for i in await asyncio.to_thread(self.personal_progress, owner, source_id)
+                if i.group_id == task_id
+            ),
+            None,
+        )
+        if not item:
+            raise ControlError("clarification_required")
+        action = PersonalAction(
+            owner,
+            source_id,
+            message_id,
+            text,
+            materials,
+            proposal_id,
+            expected,
+            interrupt,
+            require_confirmation,
+            check_expert_runtime=self._check_expert_runtime,
+            continuation=continuation,
+        )
         cmd = Command(
             command_id="guide-" + hashlib.sha256(f"{source_id}\0{message_id}".encode()).hexdigest(),
             kind="append",
+            question_id=question_id,
             text=text,
             target_type="team_task",
-            target_id=gid,
+            target_id=task_id,
             run_id=item.run_id,
-            generation=item.generation,
-            requirements_version=item.requirements_version,
+            generation=expected["generation"] if expected else item.generation,
         )
-        await self.runs.org.submit(self.runs.org.principal(owner), cmd)
-        return await asyncio.to_thread(self._read_link, owner, gid, "chat_thread", source_id)
+        await self.runs.org.submit(self.runs.org.principal(owner), cmd, action=action)
+        return await asyncio.to_thread(self.read_link, owner, task_id, "chat_thread", source_id)
 
-    def personal_progress(self, owner: int, source_id: str) -> list[LinkedTaskMessage]:
+    def personal_progress(
+        self, owner: int, source_id: str, *, limit: int | None = None
+    ) -> list[LinkedTaskMessage]:
         chief = private_chief_thread(self.db, owner, source_id).agent_id
-        items = self.list_for_source(owner, "chat_thread", source_id).items
-        private = [
+        if limit is not None:
+            with self.db.connect() as conn:
+                rows = conn.execute(
+                    """SELECT l.id, l.group_id, l.source_kind, l.source_id, l.agent_id,
+                              l.source_message_id, l.created_at FROM organization_message_links l
+                       JOIN organization_goals o ON o.group_id=l.group_id
+                       JOIN organization_workspaces w ON w.workspace_id=o.workspace_id
+                       JOIN bot_groups g ON g.group_id=o.group_id
+                       WHERE l.source_kind='chat_thread' AND l.source_id=? AND l.agent_id=?
+                         AND o.owner_id=? AND w.scope_key=? AND o.revoked_at IS NULL
+                         AND g.archived_at IS NULL ORDER BY l.created_at DESC, l.id DESC LIMIT ?""",
+                    (source_id, chief, owner, f"xiao-o:{owner}", limit),
+                ).fetchall()
+            items = self._messages(owner, reversed(rows)).items
+        else:
+            items = self.list_for_source(owner, "chat_thread", source_id).items
+        return [
             m for m in reversed(items) if m.personal_chat and not m.revoked and m.agent_id == chief
         ]
-        return private
 
     def link(
         self,
@@ -314,7 +386,7 @@ class MessageLinks:
                 agent_id,
                 source_message_id=source_message_id,
             )
-            return self._read_link(user_id, group_id, source_kind, source_id)
+            return self.read_link(user_id, group_id, source_kind, source_id)
 
     @staticmethod
     def _insert(
@@ -337,7 +409,7 @@ class MessageLinks:
                 (group_id, kind, source_id, agent_id, anchor, user_id, int(time.time())),
             )
 
-    def _read_link(
+    def read_link(
         self, user_id: int, group_id: str, source_kind: MessageSourceKind, source_id: str
     ) -> LinkedTaskMessage:
         with self.db.connect() as conn:
@@ -444,7 +516,8 @@ class MessageLinks:
         delivery = ""
         reason = ""
         selected = []
-        if goal.plan.personal_chat and not goal.revoked:
+        personal = goal.plan.personal_chat and not goal.revoked
+        if personal:
             if self.runs.org.sessions and snap.status in {"completed", "failed"}:
                 delivery = self.runs.org.sessions.delivery_status(self.db, link["source_id"], snap)
             if goal.plan.strategy == "single":
@@ -458,8 +531,22 @@ class MessageLinks:
                     "",
                 )
             elif goal.plan.experts:
+                selected = [ref.name for ref in goal.plan.experts]
                 reason = "personal_decomposition"
+        question = snap.question if not goal.revoked and snap.status == "waiting" else None
+        own_chat = personal and goal.owner_id == user_id and link["source_kind"] == "chat_thread"
+        inputs = goal.plan.execution if own_chat else None
+        history = [entry.text for entry in view.appends] if own_chat else []
         return LinkedTaskMessage(
+            request_text=(goal.plan.original_text or goal.plan.intent.goal) if own_chat else "",
+            image_count=len(inputs.images) if inputs else 0,
+            guidance_history=history,
+            question_expired=bool(question and question.expires_at <= now),
+            question_id=question.id if question and question.expires_at > now else "",
+            interruption=interruption_status(snap) if personal else "",
+            question_text=question.text if question else "",
+            parent_task_id=goal.plan.parent_task_id if not goal.revoked else "",
+            selected_expert_ids=[ref.agent_id for ref in goal.plan.experts] if selected else [],
             selected_experts=selected,
             selection_reason=reason,
             delivery_status=delivery,
@@ -484,13 +571,8 @@ class MessageLinks:
             run_id=view.run_id,
             can_stop="stop" in actions,
             personal_chat=goal.plan.personal_chat,
-            can_guide=goal.plan.personal_chat
-            and not goal.revoked
-            and "append" in actions
-            and view.status in {"accepted", "running"},
-            guidance=view.appends[-1].text
-            if goal.plan.personal_chat and not goal.revoked and view.appends
-            else None,
+            can_guide=personal and "append" in actions and view.status in {"accepted", "running"},
+            guidance=history[-1] if history else None,
             pending=[
                 LinkedTaskPending(
                     **ticket.model_dump(),

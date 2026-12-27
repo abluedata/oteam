@@ -5,7 +5,10 @@ import type { ChatMessage } from "../hooks/useChat";
 import MessageList from "./MessageList";
 
 vi.mock("../../../context/AgentContext", () => ({
-  useAgent: () => ({ agents: [], activeAgent: null }),
+  useAgent: () => ({
+    agents: [{ agent_id: "expert", name: "项目专家" }],
+    activeAgent: { agent_id: "expert", name: "项目专家" },
+  }),
 }));
 vi.mock("./MessageBubble", () => ({
   default: ({ message }: { message: { content: string } }) => (
@@ -13,6 +16,40 @@ vi.mock("./MessageBubble", () => ({
   ),
 }));
 vi.mock("./TurnTimelineRail", () => ({ default: () => null }));
+
+it("shows elapsed time for a live expert after the preceding reply and clears it on end", () => {
+  const messages: ChatMessage[] = [
+    { id: "old", role: "user", content: "上轮", timestamp: 1 },
+    {
+      id: "prior",
+      role: "assistant",
+      content: "上轮回复",
+      timestamp: 2,
+      status: "done",
+    },
+  ];
+  const { rerender } = render(
+    <MessageList
+      messages={messages}
+      agentId="expert"
+      isStreaming
+      liveSpeakers={["expert"]}
+      thinkingStartedAt={Date.now() - 324000}
+    />,
+  );
+  expect(screen.getByRole("status")).toHaveTextContent(/项目专家.*324/);
+  rerender(
+    <MessageList
+      messages={messages}
+      agentId="expert"
+      isStreaming
+      thinkingStartedAt={Date.now() - 324000}
+    />,
+  );
+  expect(screen.getByRole("status")).toHaveTextContent(/324/);
+  rerender(<MessageList messages={messages} agentId="expert" />);
+  expect(screen.queryByRole("status")).toBeNull();
+});
 
 it("keeps task results in the scrollable transcript below chat messages", () => {
   const user = {
@@ -96,4 +133,30 @@ it("anchors linked tasks inline under their originating turn instead of pinning 
   expect(
     card.compareDocumentPosition(turn2) & Node.DOCUMENT_POSITION_FOLLOWING,
   ).toBeTruthy();
+});
+
+it("replaces only the verified assignment's initial execution envelope, never a later user message", () => {
+  const messages: ChatMessage[] = [
+    { id: "turn:request", role: "user", content: "模型内部指令", timestamp: 1 },
+    { id: "more", role: "user", content: "腾讯的那个", timestamp: 2 },
+  ];
+  const { rerender } = render(
+    <MessageList
+      messages={messages}
+      assignmentBrief={<span>小 O 替你交过来的</span>}
+    />,
+  );
+  expect(screen.queryByText("模型内部指令")).toBeNull();
+  expect(screen.getByText("小 O 替你交过来的")).toBeVisible();
+  expect(screen.getByText("腾讯的那个")).toBeVisible();
+  rerender(<MessageList messages={messages} />);
+  expect(screen.getByText("模型内部指令")).toBeVisible();
+  rerender(
+    <MessageList
+      messages={messages.slice(1)}
+      historyHasMore
+      assignmentBrief={<span>小 O 替你交过来的</span>}
+    />,
+  );
+  expect(screen.getByText("腾讯的那个")).toBeVisible();
 });

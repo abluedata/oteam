@@ -48,7 +48,10 @@ const histories: Record<string, Session[]> = {
     session("other-pinned", "置顶的其他历史", true),
   ],
   code: [session("code-old", "代码历史", true)],
-  "personal-chief": [session("chief-old", "登录问题历史")],
+  "personal-chief": [
+    session("chief-old", "登录问题历史"),
+    session("chief-pinned", "置顶的个人记录", true),
+  ],
 };
 
 function Fixture({ onOpenExpert }: { onOpenExpert: (id: string) => void }) {
@@ -133,6 +136,21 @@ describe("ConversationDirectory fixed chats", () => {
     ).not.toBeInTheDocument();
   });
 
+  it("opens only one personal chat even with several matching and pinned threads", () => {
+    const open = vi.fn();
+    render(<Fixture onOpenExpert={open} />);
+    expect(
+      screen.queryByRole("button", { name: /展开 小 O/ }),
+    ).not.toBeInTheDocument();
+    fireEvent.change(screen.getByRole("searchbox"), {
+      target: { value: "小 O" },
+    });
+    expect(screen.queryByText("登录问题历史")).not.toBeInTheDocument();
+    expect(screen.queryByText("置顶的个人记录")).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: /小 O 个人助手/ }));
+    expect(open).toHaveBeenCalledWith("personal-chief");
+  });
+
   it("keeps every ordinary expert on one row and expands only that expert's history", () => {
     const open = vi.fn();
     render(<Fixture onOpenExpert={open} />);
@@ -183,7 +201,8 @@ describe("ConversationDirectory fixed chats", () => {
       screen.queryByRole("button", { name: "其他历史" }),
     ).not.toBeInTheDocument();
     fireEvent.change(search, { target: { value: "登录问题" } });
-    expect(screen.getByRole("button", { name: "登录问题历史" })).toBeVisible();
+    expect(screen.queryByText("登录问题历史")).not.toBeInTheDocument();
+    expect(screen.queryByText("小 O")).not.toBeInTheDocument();
     expect(
       screen.queryByRole("button", { name: "其他历史" }),
     ).not.toBeInTheDocument();

@@ -1,15 +1,9 @@
 import { useState } from "react";
-import {
-  AlertTriangle,
-  CheckCircle2,
-  FolderGit2,
-  Send,
-  ShieldCheck,
-} from "lucide-react";
-import { Button, Checkbox, Input, Tag } from "antd";
+import { AlertTriangle, CheckCircle2, FolderGit2, Send } from "lucide-react";
+import { Button, Checkbox, Tag } from "antd";
 import { useTranslation } from "react-i18next";
-import { type WorkspaceBinding } from "../../../api/modules/organizationMessages";
-import { workspacesApi } from "../../../api/modules/workspaces";
+import type { DispatchProposalConfirmPayload } from "../../../api/modules/organizationMessages";
+export type { DispatchProposalConfirmPayload } from "../../../api/modules/organizationMessages";
 import type {
   DispatchProposal,
   DispatchProposalWorkspace,
@@ -39,12 +33,6 @@ function markDispatched(proposalId: string): void {
   } catch {
     // Ignore storage failures in restricted webviews.
   }
-}
-
-export interface DispatchProposalConfirmPayload {
-  instruction: string;
-  bindings: WorkspaceBinding[];
-  collaboration: "auto" | "single" | "team";
 }
 
 interface DispatchProposalCardProps {
@@ -89,118 +77,103 @@ export default function DispatchProposalCard({
   onConfirm,
 }: DispatchProposalCardProps) {
   const { t } = useTranslation();
-  const [summary, setSummary] = useState(proposal.summary);
-  const [items, setItems] = useState<DispatchProposalWorkspace[]>(
-    proposal.workspaces,
+  const items = proposal.workspaces;
+  const followUp = proposal.action === "reopen";
+  const [modes, setModes] = useState<Record<string, WorkspaceMountMode>>({});
+  const [answers, setAnswers] = useState<Record<string, string>>(() =>
+    Object.fromEntries(proposal.questions.map((q) => [q.id, q.default])),
   );
-  const [selected, setSelected] = useState<Record<number, boolean>>(() => {
-    const init: Record<number, boolean> = {};
-    proposal.workspaces.forEach((ws, idx) => {
-      init[idx] = ws.status !== "invalid" && ws.warning !== "parent_directory";
-    });
-    return init;
-  });
-  const [modes, setModes] = useState<Record<number, WorkspaceMountMode>>(() => {
-    const init: Record<number, WorkspaceMountMode> = {};
-    proposal.workspaces.forEach((ws, idx) => {
-      init[idx] = ws.mode;
-    });
-    return init;
-  });
-  const [answers, setAnswers] = useState<Record<string, string>>(() => {
-    const init: Record<string, string> = {};
-    proposal.questions.forEach((q) => {
-      init[q.id] = q.default;
-    });
-    return init;
-  });
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState("");
   const [dispatched, setDispatched] = useState(() =>
     readDispatched(proposal.proposal_id),
   );
+  const stale =
+    !proposal.version ||
+    !proposal.action ||
+    !proposal.original_text ||
+    !proposal.expires_at ||
+    proposal.expires_at <= Date.now() / 1000;
+  const needsAuth = items.some((ws) => ws.status !== "authorized");
+  const disabled = !onConfirm || submitting || dispatched || stale || needsAuth;
+  const canConfirm = !disabled && items.every((ws) => modes[ws.workspace_id]);
+  const action = proposal.interrupt
+    ? t("dispatchProposal.interrupt", "请求打断并追加")
+    : proposal.action === "append"
+    ? t("dispatchProposal.append", "确认追加")
+    : proposal.action === "reply"
+    ? t("dispatchProposal.reply", "确认回答")
+    : followUp
+    ? t("dispatchProposal.reopen", "确认续聊")
+    : t("dispatchProposal.confirmDispatch", "确认派活");
 
-  const chosen = items
-    .map((ws, idx) => ({ ws, idx }))
-    .filter(({ ws, idx }) => selected[idx] && ws.status !== "invalid");
-  const needsAuth = chosen.some(
-    ({ ws }) => ws.status === "needs_grant" || ws.status === "unregistered",
+  const originLabel = t("dispatchProposal.origin", "原任务");
+  // Keep the exact identifiers and source text in the expandable audit details.
+  const preview = (text: string) =>
+    proposal.task_id ? text.split(proposal.task_id).join(originLabel) : text;
+  const title = followUp
+    ? preview(proposal.task_title?.trim() || originLabel)
+    : proposal.title;
+  const request = followUp ? preview(proposal.summary) : proposal.summary;
+  const details = (
+    <>
+      {proposal.task_id && (
+        <span className={styles.title}>
+          {followUp ? originLabel : t("dispatchProposal.task", "关联任务")} ·{" "}
+          {proposal.task_title} ({proposal.task_id})
+        </span>
+      )}
+      {proposal.question_text && (
+        <span className={styles.title}>{proposal.question_text}</span>
+      )}
+      {Boolean(proposal.experts?.length) && (
+        <span className={styles.title}>
+          {t("dispatchProposal.experts", "执行专家")} ·{" "}
+          {proposal.experts
+            ?.map(({ name, agent_id, runner }) =>
+              [name + " (" + agent_id + ")", runner]
+                .filter(Boolean)
+                .join(" · "),
+            )
+            .join(", ")}
+        </span>
+      )}
+      {proposal.image_count && (
+        <span className={styles.title}>
+          {t("dispatchProposal.images", "本轮图片")} · {proposal.image_count}
+        </span>
+      )}
+      {Boolean(proposal.public_sources?.length) && (
+        <span className={styles.bodyText}>
+          {t("dispatchProposal.publicSources", "公开资料只读查询")} ·{" "}
+          {proposal.public_sources?.join(" · ")}
+        </span>
+      )}
+      {proposal.runner && (
+        <span className={styles.title}>
+          {t("dispatchProposal.runner", "执行引擎")} · {proposal.runner}
+        </span>
+      )}
+    </>
   );
-  const canConfirm =
-    Boolean(onConfirm) && !dispatched && summary.trim().length > 0;
 
   async function handleConfirm() {
-    if (!onConfirm || submitting || dispatched) return;
+    if (!canConfirm || !onConfirm || !proposal.version) return;
     setError("");
     setSubmitting(true);
     try {
-      const updated = [...items];
-      const bindings: WorkspaceBinding[] = [];
-      for (const { ws, idx } of chosen) {
-        let workspaceId = ws.workspace_id;
-        if (ws.status === "unregistered") {
-          const created = await workspacesApi.create({
-            location: ws.location,
-            name: ws.name || undefined,
-          });
-          workspaceId = created.id;
-          updated[idx] = {
-            ...ws,
-            workspace_id: workspaceId,
-            status: "needs_grant",
-            exists: true,
-          };
-          setItems([...updated]);
-        }
-        if (updated[idx].status === "needs_grant") {
-          await workspacesApi.setDelegation(workspaceId, true);
-          updated[idx] = {
-            ...updated[idx],
-            workspace_id: workspaceId,
-            status: "authorized",
-          };
-          setItems([...updated]);
-        }
-        bindings.push({
-          workspace_id: workspaceId,
-          ...(ws.alias && chosen.length > 1 ? { alias: ws.alias } : {}),
-          mode: modes[idx] ?? ws.mode,
-        });
-      }
-      const answerLines = proposal.questions
-        .map((q) => {
-          const pick = answers[q.id];
-          return pick ? `- ${q.label}：${pick}` : "";
-        })
-        .filter(Boolean);
-      const instruction = [
-        summary.trim(),
-        answerLines.length
-          ? `\n${t(
-              "dispatchProposal.confirmedChoices",
-              "已确认选项：",
-            )}\n${answerLines.join("\n")}`
-          : "",
-      ]
-        .filter(Boolean)
-        .join("\n")
-        .slice(0, 4000);
       const ok = await onConfirm({
-        instruction,
-        bindings,
-        collaboration: proposal.collaboration,
+        proposal_id: proposal.proposal_id,
+        version: proposal.version,
+        workspace_modes: modes,
+        answers,
       });
       if (ok) {
         markDispatched(proposal.proposal_id);
         setDispatched(true);
       }
     } catch {
-      setError(
-        t(
-          "dispatchProposal.authFailed",
-          "未能完成工作区登记或授权，请检查目录路径与权限后重试。",
-        ),
-      );
+      setError(t("chat.publishTask.coordinationUnconfirmed"));
     } finally {
       setSubmitting(false);
     }
@@ -217,28 +190,65 @@ export default function DispatchProposalCard({
           <FolderGit2 size={18} />
         </span>
         <div className={styles.titleWrap}>
-          <span className={styles.title}>{proposal.title}</span>
+          <span className={styles.title}>{title}</span>
           <span className={styles.subtitle}>
-            {t(
-              "dispatchProposal.subtitle",
-              "确认后按以下独立挂载创建任务副本，完成后逐仓合并并报告冲突。",
-            )}
+            {followUp
+              ? t(
+                  "dispatchProposal.followUpHint",
+                  "原专家将在原对话中继续。本轮单独记录，保留此前结果。",
+                )
+              : t(
+                  "dispatchProposal.subtitle",
+                  "确认后按原话和所选选项执行。若要更改范围，请重新生成草案。",
+                )}
           </span>
         </div>
       </div>
 
       <div className={styles.section}>
         <span className={styles.sectionLabel}>
-          {t("dispatchProposal.brief", "任务摘要（可微调）")}
+          {followUp
+            ? t("dispatchProposal.followUpRequest", "本轮补充")
+            : t("dispatchProposal.brief", "任务摘要")}
         </span>
-        <Input.TextArea
-          value={summary}
-          disabled={submitting || dispatched || !onConfirm}
-          autoSize={{ minRows: 2, maxRows: 6 }}
-          maxLength={4000}
-          onChange={(e) => setSummary(e.target.value)}
-          aria-label={t("dispatchProposal.brief", "任务摘要（可微调）")}
-        />
+        <div className={styles.bodyText}>{request}</div>
+        {followUp ? (
+          <>
+            {Boolean(proposal.experts?.length) && (
+              <span className={styles.title}>
+                {t("dispatchProposal.originalExpert", "原专家")} ·{" "}
+                {proposal.experts?.map(({ name }) => name).join(", ")}
+              </span>
+            )}
+            <details>
+              <summary>
+                {t("dispatchProposal.followUpDetails", "查看原话与任务详情")}
+              </summary>
+              <div className={styles.section}>
+                <div className={styles.bodyText}>{proposal.original_text}</div>
+                {details}
+              </div>
+            </details>
+          </>
+        ) : (
+          <>
+            {details}
+            {proposal.original_text && (
+              <details>
+                <summary>{t("dispatchProposal.original", "查看原话")}</summary>
+                <div className={styles.bodyText}>{proposal.original_text}</div>
+              </details>
+            )}
+          </>
+        )}
+        {proposal.materials && (
+          <details>
+            <summary>
+              {t("dispatchProposal.materials", "查看引用来源和原文")}
+            </summary>
+            <div className={styles.bodyText}>{proposal.materials}</div>
+          </details>
+        )}
       </div>
 
       {items.length > 0 && (
@@ -248,47 +258,43 @@ export default function DispatchProposalCard({
           </span>
           <div className={styles.wsList}>
             {items.map((ws, idx) => {
-              const disabled =
-                submitting ||
-                dispatched ||
-                !onConfirm ||
-                ws.status === "invalid";
+              const id = ws.workspace_id;
               return (
                 <div className={styles.wsRow} key={`${ws.alias}-${idx}`}>
                   <div className={styles.wsMain}>
                     <Checkbox
-                      checked={
-                        Boolean(selected[idx]) && ws.status !== "invalid"
-                      }
+                      checked={Boolean(modes[id])}
                       disabled={disabled}
-                      onChange={(e) =>
-                        setSelected((prev) => ({
-                          ...prev,
-                          [idx]: e.target.checked,
-                        }))
-                      }
+                      onChange={(e) => {
+                        const next = { ...modes };
+                        if (e.target.checked) next[id] = "read";
+                        else delete next[id];
+                        setModes(next);
+                      }}
                       aria-label={ws.name || ws.location}
                     />
                     <div className={styles.wsMeta}>
                       <div className={styles.wsNameRow}>
                         <strong>{ws.name || ws.alias}</strong>
-                        {items.length > 1 && ws.alias && (
-                          <span className={styles.wsAlias}>{ws.alias}/</span>
-                        )}
+                        {items.length > 1 &&
+                          ws.alias &&
+                          ws.alias !== ws.name && (
+                            <span className={styles.wsAlias}>{ws.alias}/</span>
+                          )}
                         {statusTag(ws.status, t)}
                       </div>
                       <span
                         className={styles.wsPath}
                         title={ws.location || ws.display_path}
                       >
-                        {ws.display_path || ws.location}
+                        {ws.location || ws.display_path}
                       </span>
                       {ws.warning === "parent_directory" && (
                         <span className={styles.wsWarning}>
                           <AlertTriangle size={12} aria-hidden />
                           {t(
                             "dispatchProposal.parentWarning",
-                            "该目录包含多个子仓库，建议仅勾选具体子仓库以遵循最小权限。",
+                            "该目录包含多个子仓库。若只需部分仓库，请重新生成草案。",
                           )}
                         </span>
                       )}
@@ -298,17 +304,24 @@ export default function DispatchProposalCard({
                     <div
                       className={styles.wsControls}
                       role="radiogroup"
-                      aria-label={`${ws.name || ws.alias} 权限`}
+                      aria-label={`${ws.name || ws.alias} ${t(
+                        "dispatchProposal.permissions",
+                        "权限",
+                      )}`}
                     >
-                      {(["write", "read"] as const).map((modeVal) => {
-                        const active = (modes[idx] ?? ws.mode) === modeVal;
+                      {(["read", "write"] as const).map((modeVal) => {
+                        const active = (modes[id] ?? "read") === modeVal;
                         return (
                           <button
                             key={modeVal}
                             type="button"
                             role="radio"
                             aria-checked={active}
-                            disabled={disabled || !selected[idx]}
+                            disabled={
+                              disabled ||
+                              !modes[id] ||
+                              (modeVal === "write" && ws.mode !== "write")
+                            }
                             className={`${styles.modeBtn} ${
                               active
                                 ? modeVal === "write"
@@ -317,7 +330,7 @@ export default function DispatchProposalCard({
                                 : ""
                             }`}
                             onClick={() =>
-                              setModes((prev) => ({ ...prev, [idx]: modeVal }))
+                              setModes((prev) => ({ ...prev, [id]: modeVal }))
                             }
                           >
                             {modeVal === "write"
@@ -357,7 +370,7 @@ export default function DispatchProposalCard({
                         type="button"
                         role="radio"
                         aria-checked={active}
-                        disabled={submitting || dispatched || !onConfirm}
+                        disabled={disabled}
                         className={`${styles.optionChip} ${
                           active ? styles.optionChipSelected : ""
                         }`}
@@ -380,15 +393,20 @@ export default function DispatchProposalCard({
 
       <div className={styles.footer}>
         <span className={styles.hint}>
-          {needsAuth
-            ? t(
-                "dispatchProposal.authHint",
-                "点击后将登记/长期授权所选工作区（可随时在工作区页撤回）。",
-              )
-            : t(
-                "dispatchProposal.readyHint",
-                "派活前会校验全局执行引擎模型可用性。",
-              )}
+          {!dispatched &&
+            (stale
+              ? t("dispatchProposal.stale", "草案已失效，请重新生成。")
+              : needsAuth
+              ? t(
+                  "dispatchProposal.authHint",
+                  "请先在工作区页面登记目录并单独授权，然后重新生成草案。",
+                )
+              : items.length > 0
+              ? t(
+                  "dispatchProposal.readyHint",
+                  "请逐项确认工作区。默认只读，选择可写将允许回写。",
+                )
+              : null)}
         </span>
         {dispatched ? (
           <Tag
@@ -401,20 +419,20 @@ export default function DispatchProposalCard({
               gap: 4,
             }}
           >
-            {t("dispatchProposal.dispatched", "已派活")}
+            {followUp
+              ? t("dispatchProposal.followUpAccepted", "续聊已受理")
+              : t("dispatchProposal.dispatched", "已受理")}
           </Tag>
         ) : (
           <Button
             type="primary"
             size="small"
-            icon={needsAuth ? <ShieldCheck size={14} /> : <Send size={14} />}
+            icon={<Send size={14} />}
             loading={submitting}
             disabled={!canConfirm}
             onClick={() => void handleConfirm()}
           >
-            {needsAuth
-              ? t("dispatchProposal.authorizeAndDispatch", "授权并派活")
-              : t("dispatchProposal.confirmDispatch", "确认派活")}
+            {action}
           </Button>
         )}
       </div>

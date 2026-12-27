@@ -1,0 +1,121 @@
+.rows {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  margin-bottom: 14px;
+  color: var(--fn-text-secondary);
+  font-size: 13px;
+  line-height: 20px;
+  container: handoff / inline-size;
+}
+.line,
+.line button {
+  display: flex;
+  min-width: 0;
+  align-items: center;
+  gap: 6px;
+}
+.line button {
+  border: 0;
+  padding: 5px 6px;
+  border-radius: 8px;
+  background: transparent;
+  font: inherit;
+  color: inherit;
+  cursor: pointer;
+  &:hover {
+    background: var(--fn-bg-secondary);
+    color: var(--fn-color-brand);
+  }
+  &:focus-visible {
+    outline: 2px solid var(--fn-color-brand);
+  }
+  svg {
+    flex: none;
+  }
+}
+.open {
+  text-align: start;
+  white-space: nowrap;
+  strong {
+    color: var(--fn-text-primary);
+    font-weight: 600;
+    max-width: 35%;
+  }
+  strong,
+  .subject {
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  .subject {
+    flex: 1 3 auto;
+    max-width: 32em;
+  }
+}
+.status {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  &:before {
+    content: "";
+    width: 6px;
+    height: 6px;
+    border-radius: 50%;
+    background: currentColor;
+  }
+  &[data-tone="running"] {
+    color: var(--fn-color-brand);
+  }
+  &[data-tone="success"] {
+    color: color-mix(
+      in srgb,
+      var(--fn-color-success) 57%,
+      var(--fn-text-primary)
+    );
+  }
+  &[data-tone="error"] {
+    color: var(--fn-color-danger);
+  }
+  &[data-tone="warning"] {
+    color: var(--fn-color-warning-text);
+  }
+}
+.progress {
+  flex: none;
+  span {
+    color: var(--fn-text-link);
+  }
+}
+.line[data-compact] .open {
+  flex-wrap: nowrap;
+  strong {
+    max-width: none;
+    min-width: 0;
+  }
+  svg:last-child {
+    display: block;
+  }
+}
+@container handoff (max-width: 420px) {
+  .line:has(.progress span) {
+    flex-wrap: wrap;
+    gap: 0;
+    .progress {
+      margin-inline-start: 20px;
+    }
+    .subject {
+      white-space: normal;
+      overflow-wrap: anywhere;
+    }
+  }
+  .open {
+    flex-wrap: wrap;
+    .subject {
+      flex-basis: 100%;
+      padding-inline-start: 20px;
+    }
+    svg:last-child {
+      display: none;
+    }
+  }
+}

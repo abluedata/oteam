@@ -15,6 +15,7 @@ import { EMPTY_CHAT_SESSION_KEY } from "../constants";
 
 interface UseChatNavigationParams {
   routeAgentId: string | undefined;
+  personalAssistant?: boolean;
   unreadCount?: number;
   threadId: string | undefined;
   resolvedAgentId: string | null | undefined;
@@ -35,6 +36,7 @@ interface UseChatNavigationParams {
 
 export function useChatNavigation({
   routeAgentId,
+  personalAssistant = false,
   unreadCount,
   threadId,
   resolvedAgentId,
@@ -59,9 +61,15 @@ export function useChatNavigation({
   useLayoutEffect(() => {
     if (!isVisible) return;
     if (!(location.state as { newChat?: boolean } | null)?.newChat) return;
-    preferEmptyChatRef.current = true;
+    preferEmptyChatRef.current = !personalAssistant;
     navigate(location.pathname, { replace: true, state: null });
-  }, [isVisible, location.state, navigate, location.pathname]);
+  }, [
+    isVisible,
+    personalAssistant,
+    location.state,
+    navigate,
+    location.pathname,
+  ]);
 
   useEffect(() => {
     if (!isVisible || !resolvedAgentId) return;
@@ -158,7 +166,13 @@ export function useChatNavigation({
   }, [isVisible, routeAgentId, threadId, navigate, clearMessages]);
 
   useEffect(() => {
-    if (!isVisible || skipAutoNav || sessionsLoading || prefillInputRef.current)
+    if (
+      !isVisible ||
+      skipAutoNav ||
+      personalAssistant ||
+      sessionsLoading ||
+      prefillInputRef.current
+    )
       return;
     const agent = resolvedAgentId;
     if (!agent) return;
@@ -184,6 +198,7 @@ export function useChatNavigation({
   }, [
     isVisible,
     skipAutoNav,
+    personalAssistant,
     sessions,
     sessionsLoading,
     threadId,
@@ -224,6 +239,10 @@ export function useChatNavigation({
       if (result !== "missing") return;
       // A task tab must never rebind to an unrelated recent conversation.
       if (onBoundThreadMissing) return onBoundThreadMissing();
+      if (personalAssistant) {
+        navigate(`/chat/${resolvedAgentId}`, { replace: true });
+        return;
+      }
       const preferred = pickPreferredSession(sessions);
       if (preferred) {
         void octopThreadsApi
@@ -242,6 +261,7 @@ export function useChatNavigation({
     sessionsLoading,
     navigate,
     ensureThreadInList,
+    personalAssistant,
     onBoundThreadMissing,
   ]);
 

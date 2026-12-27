@@ -38,19 +38,97 @@
 }
 
 .workspace {
+  max-width: 100%;
   padding-left: 0;
-  > span:not(.modelName) {
+  .effort {
     flex: none;
   }
 
-  > span:first-of-type {
+  .engine {
     font-weight: 500;
-    margin-right: 6px;
+    min-width: min(3.5em, 30%);
+    max-width: 150px;
   }
 
   .modelName {
-    margin-right: 8px;
     max-width: 220px;
+  }
+}
+
+.details {
+  display: grid;
+  gap: 4px;
+  max-width: min(300px, calc(100vw - 64px));
+  font-size: 13px;
+  overflow-wrap: anywhere;
+  white-space: normal;
+  > span:last-child {
+    color: var(--fn-text-secondary);
+  }
+}
+
+.imageAction {
+  display: inline-flex;
+  > button:disabled {
+    pointer-events: none;
+  }
+}
+
+// The model stays in the toolbar, including when the right chat pane is narrow.
+div.chiefRow {
+  display: grid;
+  grid-template-columns: minmax(0, max-content) max-content minmax(0, 1fr) max-content;
+  > p:first-of-type {
+    order: 2;
+    margin-inline-start: 0;
+  }
+  > :last-child {
+    grid-column: -2;
+  }
+  .controls {
+    padding-right: 0;
+  }
+}
+
+@container chat-actions (max-width: 560px) {
+  div.chiefRow {
+    .workspace,
+    .trigger {
+      font-size: 12px;
+      gap: 4px;
+    }
+    .workspace > img ~ img {
+      display: none;
+    }
+  }
+}
+
+@container chat-actions (320px <= width <= 440px) {
+  div.chiefRow {
+    .controls {
+      gap: 1px;
+    }
+    .trigger,
+    .workspace {
+      padding-inline: 2px;
+      gap: 3px;
+    }
+    .trigger > :first-child,
+    .workspace > img,
+    .workspace > svg:not(:last-child) {
+      display: none;
+    }
+  }
+}
+
+@container chat-actions (width < 320px) {
+  div.chiefRow {
+    grid-template-columns: minmax(0, 1fr) max-content;
+    > .controls,
+    > p:first-of-type {
+      grid-column: 1 / -1;
+      order: 0;
+    }
   }
 }
 

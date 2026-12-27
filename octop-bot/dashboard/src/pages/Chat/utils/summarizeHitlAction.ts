@@ -1,3 +1,4 @@
+import { chiefToolName } from "./dispatchProposal";
 import { CHIEF_DELETE_TOOL } from "./hitlSessionPolicy";
 
 /**
@@ -58,6 +59,9 @@ const chiefSummaries = new Map([
   ["octop_bot_create", "chat.hitl.summaries.chiefCreate"],
   ["octop_bot_create_group", "chat.hitl.summaries.chiefGroup"],
   ["octop_bot_delegate", "chat.hitl.summaries.chiefDelegate"],
+  ["octop_bot_tell_task", "chat.hitl.summaries.chiefTell"],
+  ["octop_bot_reply_task", "chat.hitl.summaries.chiefReply"],
+  ["octop_bot_propose_dispatch", "chat.hitl.summaries.chiefPropose"],
   ["octop_bot_progress", "chat.hitl.summaries.chiefProgress"],
 ]);
 
@@ -290,7 +294,18 @@ export function summarizeHitlAction(
       ],
     };
   }
-  const summary = buildSummary(name, safeArgs, t, toolLabel, description);
+  const followUp =
+    chiefToolName(name) === "octop_bot_tell_task" && safeArgs.mode === "reopen";
+  const label = followUp
+    ? resolve(t, "dispatchProposal.reopen", "Confirm follow-up")
+    : toolLabel;
+  const summary = followUp
+    ? resolve(
+        t,
+        "dispatchProposal.followUpHint",
+        "The same expert will continue in the original conversation. This round is recorded separately and previous results are kept.",
+      )
+    : buildSummary(name, safeArgs, t, toolLabel, description);
   const shown = new Set([name.trim(), toolLabel.trim(), summary.trim()]);
   const rows: HitlArgRow[] = [];
   for (const [key, value] of Object.entries(safeArgs)) {
@@ -309,5 +324,5 @@ export function summarizeHitlAction(
       ...(MONO_KEYS.has(key) ? { mono: true } : {}),
     });
   }
-  return { toolLabel, summary, rows };
+  return { toolLabel: label, summary, rows };
 }

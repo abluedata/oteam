@@ -71,6 +71,7 @@ export type ChatSendOverrides = {
   /** Send as this agent instead of the active one (queued flush). */
   agentId?: string | null;
   botBrowser?: boolean;
+  sessionMode?: string;
   conversationMode?: "ask" | "plan" | "craft";
   hitlPolicy?: HitlSessionPolicy;
 };
@@ -176,7 +177,7 @@ export function useChatSend({
           composerContext?.reasoningEffort ?? reasoningEffort,
           mode,
           policy,
-          sessionMode,
+          overrides?.sessionMode ?? sessionMode,
           botBrowser,
         );
       };

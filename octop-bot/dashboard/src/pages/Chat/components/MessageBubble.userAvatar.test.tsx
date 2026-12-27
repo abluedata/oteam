@@ -112,6 +112,8 @@ describe("MessageBubble user avatar", () => {
       />,
     );
 
+    const byline = document.querySelector('[data-sender-name="Bob"]');
+    expect(byline?.getAttribute("data-sender-time")).toBeTruthy();
     const sender = screen.getByLabelText("Bob");
     expect(sender.querySelector("img")).toHaveAttribute(
       "src",

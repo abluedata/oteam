@@ -4,6 +4,7 @@ import { message as antMessage } from "@/utils/antdMessage";
 import {
   organizationMessagesApi,
   type LinkedTaskMessage,
+  type DispatchProposalConfirmPayload,
   type PersonalExecution,
 } from "../../../api/modules/organizationMessages";
 import { parseApiError } from "../../../utils/apiError";
@@ -82,7 +83,7 @@ export function useChatCoordination({
         const reason = parseApiError(error)?.details?.reason;
         if (
           typeof reason === "string" &&
-          /^(external_|workspace_|model_unavailable$|expert_unavailable$)/.test(
+          /^(external_|workspace_|model_unavailable$|expert_unavailable$|expert_not_running$)/.test(
             reason,
           )
         ) {
@@ -124,5 +125,43 @@ export function useChatCoordination({
     },
     [enabled, onConfigure, submit, t],
   );
-  return { tryCoordinate, submit };
+  const confirmDispatchProposal = useCallback(
+    async (payload: DispatchProposalConfirmPayload) => {
+      if (!enabled || !sourceId) return false;
+      const key = payload.proposal_id;
+      if (pending.current.has(key)) return false;
+      pending.current.add(key);
+      try {
+        const task = await organizationMessagesApi.confirmProposal({
+          source_id: sourceId,
+          proposal_id: payload.proposal_id,
+          version: payload.version,
+          answers: payload.answers,
+          workspace_modes: payload.workspace_modes,
+        });
+        onAccepted(task);
+        return true;
+      } catch (error) {
+        const reason = parseApiError(error)?.details?.reason;
+        const status = (error as { status?: number } | undefined)?.status;
+        antMessage.error(
+          typeof reason === "string" &&
+            /^(external_|workspace_|model_unavailable$|expert_unavailable$|expert_not_running$)/.test(
+              reason,
+            )
+            ? explainPersonalStepError(reason, t)
+            : reason === "task_completed"
+            ? t("dispatchProposal.taskCompleted")
+            : status && status < 500
+            ? t("dispatchProposal.stale")
+            : t("chat.publishTask.coordinationUnconfirmed"),
+        );
+        return false;
+      } finally {
+        pending.current.delete(key);
+      }
+    },
+    [enabled, sourceId, onAccepted, t],
+  );
+  return { tryCoordinate, submit, confirmDispatchProposal };
 }

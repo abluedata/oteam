@@ -72,6 +72,7 @@ class Command(Target):
     generation: int = Field(ge=1)
     requirements_version: int | None = Field(default=None, ge=1)
     text: str = Field(default="", max_length=65536)
+    question_id: str = Field(default="", max_length=256, exclude_if=lambda x: not x)
     pending_id: str = ""
     revision: int | None = Field(default=None, ge=1)
     seat_id: str = ""
@@ -144,6 +145,9 @@ class Step(BaseModel):
 
 
 class Append(BaseModel):
+    interrupt_targets: list[str] | None = Field(default=None, exclude_if=lambda x: x is None)
+    materials: str = Field(default="", exclude_if=lambda x: not x)
+    question: str = Field(default="", exclude_if=lambda x: not x)
     command_id: Identifier
     text: str
     requirements_version: int
@@ -155,7 +159,19 @@ class StreamVersion(RunVersion):
     epoch: int = 1
 
 
+class ExpertQuestion(BaseModel):
+    id: str = Field(default_factory=new_ulid)
+    text: str
+    step_id: str
+    agent_id: str
+    owner: int
+    expires_at: int
+    generation: int
+    requirements_version: int
+
+
 class Snapshot(StreamVersion):
+    question: ExpertQuestion | None = Field(default=None, exclude_if=lambda x: x is None)
     review_required: bool = False
     review_append_ids: list[Identifier] = Field(default_factory=list)
     through_seq: int = 0

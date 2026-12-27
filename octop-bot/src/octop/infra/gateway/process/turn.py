@@ -74,6 +74,7 @@ class ChatTurn:
         config = request.setdefault("configurable", {})
         if meta.get("_resume_of"):
             request["messages"] = []
+            config.pop("personal_request", None)
             # Preserve the original private delegation key for idempotent 小 O tasks.
             if meta.get("octop_bot_browser") and self.recovery.get("personal_request"):
                 config["personal_request"] = self.recovery["personal_request"]
@@ -252,10 +253,18 @@ class ChatTurns:
             previous = resumable_result(row, agent_id, user_id, resume)
             if not previous or request is None or model_scope(request) != previous.get("_scope"):
                 raise ResumeRejected
+            private = previous.get("_personal_request")
+            if (
+                private
+                and private.get("version") == 2
+                and (private.get("owner_id"), private.get("chief_id"), private.get("thread_id"))
+                != (user_id, agent_id, thread_id)
+            ):
+                raise ResumeRejected
             turn.recovery.update(
                 resume_checkpoint=previous["_checkpoint"],
                 resume_scope=previous.get("_scope"),
-                personal_request=previous.get("_personal_request"),
+                personal_request=private,
             )
             turn.usage.explicit_only = True
             turn.result["resume_of_turn_id"] = resume

@@ -303,7 +303,7 @@ async def run_external_agent_stage(
         on_delta=on_delta,
         on_event=on_event,
     )
-    proc_env = build_safe_stage_env(cfg.env)
+    proc_env = await asyncio.to_thread(build_safe_stage_env, cfg.env)
     process_args = list(cfg.args)
     if runner == "pi":
         process_args.extend(["--profile", "team-write" if stage == "executing" else "team-read"])

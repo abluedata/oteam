@@ -296,7 +296,8 @@ export function PublishedTaskMessagesBar({
           const executors = [
             ...new Set(
               item.execution_steps
-                ?.map((step) => step.expert_name)
+                ?.filter((step) => step.executor_ack === "responded")
+                .map((step) => step.expert_name)
                 .filter(Boolean),
             ),
           ];
@@ -326,20 +327,11 @@ export function PublishedTaskMessagesBar({
                   }
                 >
                   <i />
-                  {delivery &&
-                  item.status === "completed" &&
-                  delivery !== "delivered"
-                    ? t("privateHandoff." + delivery)
-                    : conflicts
+                  {conflicts
                     ? t("workspaceDelegation.conflicts", "合并有冲突")
                     : t(`remote.status.${item.status}`)}
                 </span>
-                {delivery &&
-                  (item.status !== "completed" ||
-                    delivery === "delivered" ||
-                    conflicts) && (
-                    <span>{t("privateHandoff." + delivery)}</span>
-                  )}
+                {delivery && <span>{t("privateHandoff." + delivery)}</span>}
                 {!item.revoked && names.length > 0 && (
                   <span>
                     {t(
@@ -426,6 +418,7 @@ export function PublishedTaskMessagesBar({
                 <PersonalExecutionProgress
                   item={item}
                   onOpenDetail={openDetail}
+                  onOpenTask={onOpenDetail}
                   onOpenResult={openResult}
                   onOpenThread={onOpenThread}
                   onRefresh={onRefresh}

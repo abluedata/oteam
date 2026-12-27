@@ -10,7 +10,9 @@ from typing import Any
 
 from pydantic import ValidationError
 
+from octop.i18n import tr
 from octop.infra.db.pool import DatabasePool
+from octop.infra.db.repos.users import UserRepo
 from octop.infra.errors import ErrorCode, OctopError
 from octop.infra.organization.conversations import Conversations
 from octop.infra.organization.expert_sessions import ExpertSessions
@@ -21,6 +23,7 @@ from octop.infra.organization.transaction import RunPool
 from octop.infra.run_control import Command, ControlError, Snapshot
 from octop.infra.run_control.commands import APPROVAL
 from octop.infra.run_control.journal import State
+from octop.infra.utils.locale import resolve_user_locale
 
 from .contracts import Payload
 from .devices import DeviceAccess, denied, enabled
@@ -47,6 +50,9 @@ def _capabilities(goal: Goal, uid: int, snap: Snapshot) -> list[str]:
     actions = ["pair"] if enabled() else []
     if goal.revoked or snap.status in ("failed", "completed"):
         return actions
+    if snap.question:
+        # Only the originating private turn may answer an expert's question.
+        return [*actions, "stop"] if uid == goal.owner_id else actions
     if uid == goal.owner_id:
         actions.append("append")
         if snap.status not in ("stopping", "stopped", "stop_unconfirmed"):
@@ -96,6 +102,15 @@ class ControlAdapter:
     def _targets(self, uid: int) -> Payload:
         items: list[Payload] = []
         goals = self.org.goals.list_for(uid)
+        private = {
+            g.group_id
+            for g in goals
+            if g.owner_id == uid and g.plan.personal_chat and not g.revoked
+        }
+        follow_up_title = ""
+        if any(g.plan.parent_task_id for g in goals):
+            locale = resolve_user_locale(user_repo=UserRepo(self.org.db), user_id=uid)
+            follow_up_title = tr("octop_bot.follow_up_title", locale)
         with self.org.db.connect() as conn:
             for goal in goals:
                 # Summaries never load the message bodies or acquire the run's write lock.
@@ -107,11 +122,19 @@ class ControlAdapter:
                 if not row:
                     continue
                 snap = State.model_validate_json(row["state_json"]).view
+                parent = goal.plan.parent_task_id
                 items.append(
                     {
+                        **(
+                            {"parent_task_id": parent}
+                            if goal.group_id in private and parent in private
+                            else {}
+                        ),
                         "target_type": snap.target_type,
                         "target_id": snap.target_id,
-                        "title": goal.name,
+                        # Previous titles can contain a parent ID outside the device grant.
+                        **({"is_follow_up": True} if parent else {}),
+                        "title": follow_up_title if parent else goal.name,
                         "run_id": snap.run_id,
                         "status": snap.status,
                         "capabilities": _capabilities(goal, uid, snap),
@@ -154,7 +177,22 @@ class ControlAdapter:
 
     def view(self, uid: int, snap: Snapshot) -> Payload:
         goal = self.org.goals.read(uid, snap.target_id)
-        data = snap.model_dump()
+        data = snap.model_dump(
+            exclude={
+                "question": True,
+                "appends": {"__all__": {"materials", "question", "interrupt_targets"}},
+            }
+        )
+        if not goal.revoked and goal.plan.personal_chat:
+            for step in data["steps"]:
+                if step["status"] == "failed" and step["evidence"] in {
+                    "expert_not_running",
+                    "expert_unavailable",
+                    "external_region_unsupported",
+                    "image_unavailable",
+                    "image_not_supported",
+                }:
+                    step["error"] = step["evidence"]
         actions = _capabilities(goal, uid, snap)
         for item in data["rejections"]:
             # Historical refusals are not active rule proposals. Do not send their text,
@@ -280,6 +318,8 @@ class ControlAdapter:
             cmd = Command.model_validate(command)
         except ValidationError as exc:
             raise OctopError(ErrorCode.SLASH_BAD_ARGS, "invalid", status=422) from exc
+        if cmd.question_id or cmd.command_id.startswith("guide-"):
+            raise denied()
         if (cmd.target_type, cmd.target_id, cmd.run_id) != (target_type, target_id, run_id):
             raise denied()
         with control_errors():

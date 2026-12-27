@@ -1,6 +1,11 @@
 import { useState } from "react";
 import { useTranslation } from "react-i18next";
+import type { WorkspaceBot } from "../../../api/modules/octopBot/botWorkspace";
+import type { OctopAgent } from "../../../context/AgentContext";
+import { appearanceOf, octopCharacter } from "../../OctopBot/BotCharacter";
+import { useEmbeddedChat } from "../ChatRouteContext";
 import { useWelcomeQuickCardsLayout } from "../hooks/useWelcomeQuickCardsLayout";
+import { SharedAgentAvatar } from "./SharedAgentAvatar";
 import WelcomeQuickCards, { WelcomeQuickCardProbe } from "./WelcomeQuickCards";
 import styles from "../index.module.less";
 
@@ -32,7 +37,11 @@ export interface WelcomeQuickCard {
 
 interface WelcomeScreenProps {
   onPromptClick: (text: string, options?: { prefill?: boolean }) => void;
-  agentName?: string | null;
+  agent: Pick<
+    OctopAgent,
+    "agent_id" | "name" | "is_main" | "icon_url" | "icon_name" | "color"
+  > | null;
+  bot?: WorkspaceBot;
   welcomeSuffix?: string | null;
   quickCards: WelcomeQuickCard[];
   hideMascot?: boolean;
@@ -41,13 +50,16 @@ interface WelcomeScreenProps {
 
 export default function WelcomeScreen({
   onPromptClick,
-  agentName,
+  agent,
+  bot,
   welcomeSuffix,
   quickCards,
   hideMascot = false,
   isTeam = false,
 }: WelcomeScreenProps) {
   const { t } = useTranslation();
+  const embedded = useEmbeddedChat();
+  const agentName = agent?.name;
   const [mascotSrc, setMascotSrc] = useState(MASCOT_PEEK);
   const {
     welcomeRef,
@@ -58,6 +70,7 @@ export default function WelcomeScreen({
     setExpanded,
     cards,
     showToggle,
+    isMobile,
     autoHideMascot,
   } = useWelcomeQuickCardsLayout(quickCards);
 
@@ -65,13 +78,38 @@ export default function WelcomeScreen({
     setMascotSrc((prev) => getRandomMascot(prev));
   };
 
-  const showMascot = !hideMascot && !autoHideMascot;
+  const showPortrait = !hideMascot && !autoHideMascot;
+  const avatarSize = isMobile ? 80 : 120;
+  const chiefLook = bot?.is_main ? appearanceOf(bot) : null;
+  const defaultChief = chiefLook
+    ? chiefLook.source === "character" &&
+      chiefLook.shape === octopCharacter.shape
+    : agent?.is_main && !agent.icon_url && !embedded?.renderAvatar;
+  const showAgentAvatar = agent && !isTeam && !defaultChief;
 
   return (
     <div className={styles.welcome} ref={welcomeRef}>
       <div className={styles.welcomeInner}>
         <div className={styles.welcomeHeading} ref={headingRef}>
-          {showMascot && (
+          {showPortrait && showAgentAvatar && (
+            <span
+              key={agent.agent_id}
+              className={styles.welcomeAvatar}
+              role="img"
+              aria-label={agent.name}
+            >
+              {embedded?.renderAvatar?.(agent.agent_id, avatarSize, false) ?? (
+                <SharedAgentAvatar
+                  bot={bot}
+                  size={avatarSize}
+                  iconName={agent.icon_name}
+                  iconUrl={agent.icon_url}
+                  color={agent.color}
+                />
+              )}
+            </span>
+          )}
+          {showPortrait && !showAgentAvatar && (
             <img
               className={styles.welcomeMascot}
               src={mascotSrc}

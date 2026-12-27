@@ -1,11 +1,21 @@
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import {
+  fireEvent,
+  render,
+  renderHook,
+  screen,
+  waitFor,
+} from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import type { ReactNode } from "react";
 import { describe, expect, it, vi } from "vitest";
 import { modal } from "../../../utils/antdModal";
-import ChatTitleBar, { ChatSidePanelToggle } from "./ChatTitleBar";
+import { toSession } from "../hooks/sessionHelpers";
+import ChatTitleBar, {
+  ChatSidePanelToggle,
+  useConversationTitle,
+} from "./ChatTitleBar";
 import type { Session } from "../hooks/useSessions";
 import styles from "../index.module.less";
 
@@ -24,6 +34,58 @@ const session: Session = {
 const noop = vi.fn();
 
 describe("ChatTitleBar", () => {
+  it("keeps the coordinator avatar, subtitle and menu together on its fixed chat", () => {
+    render(
+      <ChatTitleBar
+        session={session}
+        title="小 O"
+        chiefChat
+        agent={{ agent_id: "chief" }}
+        singleConversation
+        onRename={noop}
+        onPin={noop}
+        onFork={noop}
+        onDelete={noop}
+      />,
+    );
+    expect(screen.getByRole("heading", { name: "小 O" })).toBeVisible();
+    expect(screen.getByText(/你的协调助手/)).toBeVisible();
+    expect(screen.getByLabelText("小 O")).toBeVisible();
+    expect(screen.getByRole("button", { name: "更多" })).toBeVisible();
+  });
+  it("labels the assigned conversation by its exact session key and preserves the direct contact name", () => {
+    const title = (key: string) =>
+      toSession({
+        thread_id: "thr_a",
+        last_active: 1,
+        title: "文档专家 · 复核权限",
+        session_key: key,
+      });
+    const { result, rerender } = renderHook(
+      (key: string) =>
+        useConversationTitle("thr_a", title(key), false, "文档专家"),
+      { initialProps: "doc:dashboard:1:assignment-thr_a" },
+    );
+    expect(result.current.activeSessionTitle).toBe(
+      "小 O 移交 · 文档专家 · 复核权限",
+    );
+    const continued = renderHook(() =>
+      useConversationTitle(
+        "thr_a",
+        title("doc:dashboard:1:assignment-thr_a"),
+        false,
+        "文档专家",
+        "整理版本",
+      ),
+    );
+    expect(continued.result.current.activeSessionTitle).toBe(
+      "小 O 移交 · 文档专家 · 整理版本",
+    );
+    rerender("doc:dashboard:1:dm");
+    expect(result.current.activeSessionTitle).toBe("文档专家");
+    rerender("doc:dashboard:1:assignment-thr_other");
+    expect(result.current.activeSessionTitle).toBe("文档专家");
+  });
   it.each([
     [false, "单聊"],
     [true, "群聊"],
@@ -85,6 +147,32 @@ describe("ChatTitleBar", () => {
     expect(edit).toBeVisible();
     expect(more).toBeVisible();
     expect(toggle).toHaveAttribute("aria-expanded", "false");
+  });
+
+  it("keeps trajectory in the fixed assistant menu without a floating toolbar", async () => {
+    const onOpenTrajectory = vi.fn();
+    render(
+      <ChatTitleBar
+        session={session}
+        title="小 O"
+        singleConversation
+        onRename={noop}
+        onPin={noop}
+        onFork={noop}
+        onDelete={noop}
+        onShare={noop}
+        onOpenTrajectory={onOpenTrajectory}
+      />,
+    );
+    expect(screen.getByRole("heading", { name: "小 O" })).toBeVisible();
+    expect(screen.queryByRole("button", { name: "编辑" })).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "更多" }));
+    await screen.findByRole("menuitem", { name: "分享链接" });
+    for (const item of ["分叉", "置顶", "重命名", "删除"]) {
+      expect(screen.queryByRole("menuitem", { name: item })).toBeNull();
+    }
+    fireEvent.click(screen.getByRole("menuitem", { name: "运行轨迹" }));
+    expect(onOpenTrajectory).toHaveBeenCalledOnce();
   });
 
   it("通过样式约束让标题旁操作默认隐藏、悬停显示，并省略过长标题", () => {

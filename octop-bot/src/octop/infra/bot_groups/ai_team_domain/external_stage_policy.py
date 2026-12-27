@@ -14,6 +14,8 @@ from collections.abc import Mapping
 from pathlib import Path
 from typing import Any, Literal
 
+from octop.infra.utils.network_policy import child_network
+
 logger = logging.getLogger(__name__)
 
 StageKind = Literal["planning", "executing", "checking"]
@@ -215,7 +217,7 @@ def build_safe_stage_env(cfg_env: Mapping[str, str]) -> dict[str, str]:
         if isinstance(val, str):
             env[key] = val
     env.setdefault("PYTHONUTF8", "1")
-    return env
+    return child_network(env) or env
 
 
 def pick_permission_option(options: Any, *, allow: bool) -> str | None:

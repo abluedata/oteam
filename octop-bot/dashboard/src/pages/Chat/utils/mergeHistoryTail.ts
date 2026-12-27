@@ -98,6 +98,7 @@ export function restoreUnpersistedTurn(
   folded: ChatMessage[],
   cached: ChatMessage[] | null | undefined,
   turnActive: boolean,
+  activeTurnId?: string,
 ): ChatMessage[] {
   if (!turnActive || !cached || cached.length === 0) return folded;
   const tail = inFlightTail(cached);
@@ -106,10 +107,13 @@ export function restoreUnpersistedTurn(
   const user = tail[userIdx];
   if (folded.some((message) => message.id === user.id)) return folded;
   const reply = tail.slice(userIdx + 1);
-  // A finished tail whose user row is not on this page is an older turn.
-  // Only the turn still streaming (or a question with no reply yet) belongs
-  // on the latest page.
+  // A tool can finish while the model is still working. Trust the server's
+  // live turn id over individual bubble states, including a stale spinner.
+  const cachedTurnId = reply.findLast((message) => message.turnId)?.turnId;
+  if (activeTurnId && cachedTurnId && activeTurnId !== cachedTurnId)
+    return folded;
   const stillRunning =
+    (activeTurnId && activeTurnId === cachedTurnId) ||
     reply.length === 0 ||
     reply.some((message) => message.status === "streaming");
   if (!stillRunning) return folded;

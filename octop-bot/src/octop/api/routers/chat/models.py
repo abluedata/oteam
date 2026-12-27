@@ -185,6 +185,10 @@ class PolishBody(BaseModel):
     default_model: str | None = None
 
 
+class PersonalThreadResponse(BaseModel):
+    thread_id: str
+
+
 class RebindSessionBody(BaseModel):
     thread_id: str
 

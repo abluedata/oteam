@@ -23,7 +23,7 @@ export function ExpertPinMark({ pinned }: { pinned: boolean }) {
   );
 }
 
-/** New-chat button plus a more menu for pin and hide on an expert nav row. */
+/** Expert management actions, with a new-chat button for multi-chat agents. */
 export default function ExpertNavActions({
   variant,
   pinned,
@@ -37,7 +37,7 @@ export default function ExpertNavActions({
   variant: "classic" | "minimal";
   pinned: boolean;
   onTogglePin: () => void;
-  onNewChat: () => void;
+  onNewChat?: () => void;
   onEdit?: () => void;
   /** Team hosts use the team editor; solo experts use the expert editor. */
   editingTeam?: boolean;
@@ -102,18 +102,20 @@ export default function ExpertNavActions({
       className={styles.expertNavActions}
       onClick={(e) => e.stopPropagation()}
     >
-      <button
-        type="button"
-        className={newChatClass}
-        aria-label={t("chatWelcome.newChat")}
-        title={t("chatWelcome.newChat")}
-        onClick={(e) => {
-          e.stopPropagation();
-          onNewChat();
-        }}
-      >
-        <MessageSquarePlus size={14} strokeWidth={1.75} aria-hidden />
-      </button>
+      {onNewChat && (
+        <button
+          type="button"
+          className={newChatClass}
+          aria-label={t("chatWelcome.newChat")}
+          title={t("chatWelcome.newChat")}
+          onClick={(e) => {
+            e.stopPropagation();
+            onNewChat();
+          }}
+        >
+          <MessageSquarePlus size={14} strokeWidth={1.75} aria-hidden />
+        </button>
+      )}
       <Dropdown menu={{ items }} trigger={["click"]} placement="bottomRight">
         <button
           type="button"

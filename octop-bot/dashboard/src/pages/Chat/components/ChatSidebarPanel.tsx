@@ -135,6 +135,7 @@ export default function ChatSidebarPanel({
   const sessionList =
     navEmbedded && !workspaceDirectory ? (
       <MinimalAgentSessionNav
+        personalAssistantId={personalAssistantId}
         agents={agents}
         activeId={activeThreadId}
         activeAgentId={resolvedAgentId ?? null}

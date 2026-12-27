@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-import re
+from collections.abc import Callable
 from typing import TYPE_CHECKING
 
 from pydantic import BaseModel, ConfigDict, Field
@@ -21,7 +21,7 @@ from octop.infra.errors import ErrorCode, OctopError
 from octop.infra.gateway.threads import ThreadRegistry
 from octop.infra.run_control import ControlError
 
-from .personal_routing import External, external_allowed
+from .personal_routing import External, TaskOptions, external_allowed
 
 if TYPE_CHECKING:
     from .goals import Goal
@@ -52,74 +52,36 @@ class ExpertRef(BaseModel):
     description: str = Field(default="", exclude=True)
 
 
-_ASSIGNEE = re.compile(
-    r"(?P<verb>安排|指派|指定|派给|交给|委托|分配给|只用|仅用|仅限|找|让|请|由|派|^|[@＠])"
-    r"\s*(?:给我|帮我)?\s*(?P<one>[一1](?:位|名|个))?\s*[@＠]?\s*"
-    r"|(?:\bassign(?:\s+to)?|\bdelegate\s+to)\s+(?:(?:one|a)\s+)?@?",
-    re.I,
-)
-_NEXT_ASSIGNEE = re.compile(r"\s*(?:、|和|与|以及|及|跟|&|\band\b)\s*[@＠]?\s*", re.I)
+def expert_by_id_or_name(key: str, roster: list[ExpertRef]) -> ExpertRef:
+    """Prefer a stable ID. Legacy names must resolve exactly once in the eligible roster."""
+    matches = [ref for ref in roster if ref.agent_id == key]
+    if not matches:
+        matches = [ref for ref in roster if ref.name == key]
+    if not key.strip() or len(matches) != 1:
+        raise ControlError("expert_unavailable")
+    return matches[0]
 
 
-def requested_experts(text: str, roster: list[ExpertRef]) -> list[ExpertRef]:
-    """Bind explicit addressees in the owner's request, never names in a planner reply."""
-    selected: dict[str, ExpertRef] = {}
-    one_requested = False
-    for match in _ASSIGNEE.finditer(text):
-        if re.search(r"(?:不|不要|不再|不用|别|无需|不必)\s*$", text[: match.start()]):
-            continue
-        tail = text[match.end() :]
-        if match["one"] and tail.startswith("专家"):
-            one_requested = True
-            # Allow both "安排一位专家" and "指定一位专家：工程专家".
-            tail = re.sub(r"^专家\s*[：:]\s*[@＠「“【]?", "", tail)
-        while tail:
-            quoted = (
-                re.match(r'[「“【"‘]([^」”】"’]+)[」”】"’]', tail)
-                if tail.startswith(("「", "“", "【", '"', "‘"))
-                else None
-            )
-            if quoted:
-                tail = tail[1:]
-            matches = [
-                ref
-                for ref in roster
-                if ref.name and (ref.name == quoted[1] if quoted else tail.startswith(ref.name))
-            ]
-            if not matches and (quoted or re.search(r"[@＠]\s*$", match[0])):
-                raise ControlError("expert_unavailable")
-            if not matches:
-                if (
-                    re.match(r"[^，,。；;、\s]{1,20}(?:专家|助手)", tail)
-                    and not re.match(r"(?:对应(?:已配置的|的)?|合适的|可用的|已配置的)助手", tail)
-                ) and (
-                    match["one"]
-                    or re.search(r"[@＠「“【]|指定", match[0])
-                    or selected
-                    or (
-                        match["verb"]
-                        in {"安排", "指派", "交给", "让", "由", "派给", "委托", "分配给"}
-                        and not re.match(r"[几多二两三四五2-5][位名个]", tail)
-                    )
-                ):
-                    raise ControlError("expert_unavailable")
-                break
-            longest = max(len(ref.name) for ref in matches)
-            choices = [ref for ref in matches if len(ref.name) == longest]
-            if len(choices) != 1:
-                raise ControlError("expert_unavailable")
-            ref = choices[0]
-            selected[ref.agent_id] = ref
-            tail = tail[longest:].lstrip('」”】"’')
-            separator = _NEXT_ASSIGNEE.match(tail)
-            if not separator:
-                break
-            tail = tail[separator.end() :]
-    if one_requested and not selected:
-        if not roster:
+def resolve_experts(options: TaskOptions, roster: list[ExpertRef]) -> list[ExpertRef]:
+    """Resolve the submitted target independently of the user's wording or materials."""
+    if options.assistant:
+        # Reject conflicting new requests here. Old stored plans may contain both fields.
+        if options.collaboration == "team" or options.external or options.assistant_ids:
             raise ControlError("expert_unavailable")
-        return [select_expert(text, roster)[0]]
-    return list(selected.values())
+        return [expert_by_id_or_name(options.assistant, roster)]
+    if options.assistant_ids:
+        by_id = {ref.agent_id: ref for ref in roster}
+        if any(key not in by_id for key in options.assistant_ids):
+            raise ControlError("expert_unavailable")
+        return [by_id[key] for key in options.assistant_ids]
+    if options.external:
+        return []
+    if options.collaboration == "team":
+        if len(roster) == 1:
+            raise ControlError("expert_unavailable")
+        return roster
+    # Older manual requests without a target prefer a local expert, in roster order.
+    return [next((ref for ref in roster if not ref.runner), roster[0])] if roster else []
 
 
 def chief_runner(db: DatabasePool) -> External | None:
@@ -140,11 +102,26 @@ def _eligible(row: AgentRow, owner: int, chief: str) -> bool:
     return (
         row.user_id == owner
         and bool(row.enabled)
+        and row.last_state == "running"
         and not row.agent_id.startswith("bridge:")
         and row.agent_id != chief
         and row.agent_id not in _PRESETS
         and can_join_bot_group(row)
     )
+
+
+def live_expert(lookup: Callable[[str], object], agent_id: str) -> bool:
+    """Confirm the current runtime has a handle. A persisted running flag can be stale."""
+    try:
+        return lookup(agent_id) is not None
+    except OctopError as exc:
+        if exc.code not in {
+            ErrorCode.AGENT_NOT_FOUND,
+            ErrorCode.AGENT_NOT_RUNNING,
+            ErrorCode.AGENT_FAILED,
+        }:
+            raise
+        return False
 
 
 def personal_experts(
@@ -191,6 +168,8 @@ def _assigned_rows(db: DatabasePool, owner: int, refs: list[ExpertRef]) -> list[
     result: list[AgentRow] = []
     for ref in refs:
         row = available.get(ref.agent_id) if len(refs) > 1 else repo.get(ref.agent_id)
+        if row and row.user_id == owner and row.enabled and row.last_state != "running":
+            raise ControlError("expert_not_running")
         if not row or not chief or not _eligible(row, owner, chief):
             raise ControlError("expert_unavailable")
         configured = parse_config_json(row.config_json).get("managed_runner")
@@ -229,28 +208,3 @@ def planner_roster(
         {"expert": i, "name": row.name, "description": (row.description or "")[:240]}
         for i, row in enumerate(_assigned_rows(db, owner, refs), 1)
     ]
-
-
-def select_expert(text: str, roster: list[ExpertRef]) -> tuple[ExpertRef, str]:
-    """Score declared responsibilities before role names, preserve order on ties."""
-    topics = (
-        (
-            r"比较|对比|比对|冲突|差异|compare|diff",
-            r"版本|对比|比较|比对|差异|冲突|需求分析|compare|diff",
-        ),
-        (r"需求|产品|进度页", r"需求|产品"),
-        (r"复核|核查|测试|审阅|review", r"质量|测试|复核|核查|审阅|review"),
-        (r"实现|代码|开发|编程", r"研发|开发|代码|编程"),
-    )
-    active = [pattern for trigger, pattern in topics if re.search(trigger, text, re.I)]
-
-    def score(ref: ExpertRef) -> tuple[int, bool]:
-        points = sum(
-            2 * bool(re.search(pattern, ref.description, re.I))
-            + bool(re.search(pattern, ref.name, re.I))
-            for pattern in active
-        )
-        return points, not ref.runner
-
-    best = max(roster, key=score)
-    return best, "capability_match" if score(best)[0] else "roster_default"

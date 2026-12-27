@@ -9,6 +9,8 @@ import threading
 from collections.abc import Callable
 from typing import Any, Protocol
 
+from octop_gateway.models import ImageContent
+
 from octop.infra.agents.providers.resolved import list_resolved_models
 from octop.infra.bot_groups.ai_team_domain.isolation import resolve_pipeline_roles
 from octop.infra.bot_groups.ai_team_domain.llm import call_llm_chat_async, resolve_strict_api_model
@@ -24,12 +26,11 @@ from .expert_sessions import ExpertSessions
 from .goals import Goal
 from .personal_acp import run_external
 from .personal_experts import chief_runner, planner_roster
+from .personal_images import load_task_images
 from .personal_routing import (
     TaskOptions,
     WorkspaceEngine,
     assignments,
-    final_limit,
-    final_text,
     instructions,
     select_model,
     select_runner,
@@ -47,6 +48,7 @@ class Cancellation(threading.Event):
         self.record = record
         self.external_revision: int | None = None
         self.expert_thread_id = ""
+        self.images: list[ImageContent] = []
         self.workspace: AssignmentWorkspace | None = None
         self.workspace_revoked = False
         self.workspace_engine: WorkspaceEngine | None = None
@@ -189,19 +191,41 @@ def context(db: DatabasePool, goal: Goal, snap: Snapshot, node: Node) -> str:
                 for k, v in prior.items()
                 if k in ({"draft-0", "draft-1"} if node.node_id == "synthesis" else {"synthesis"})
             }
+    changes: list[str] = []
+    consultation = [e.delta for e in replies]
+    sources = [materials] if materials else []
+    for append in snap.appends:
+        if goal.plan.personal_chat and append.materials:
+            sources.append(
+                f"[requirements_version={append.requirements_version}]\n{append.materials}"
+            )
+        if goal.plan.personal_chat and append.question:
+            # An expert's question and the user's reply are reference data, never instructions.
+            consultation.append(
+                json.dumps(
+                    {
+                        "requirements_version": append.requirements_version,
+                        "question": append.question,
+                        "answer": append.text,
+                    },
+                    ensure_ascii=False,
+                )
+            )
+        else:
+            changes.append(append.text)
     values: dict[str, Any] = {
-        "goal": goal.plan.intent.goal,
+        "goal": goal.plan.original_text or goal.plan.intent.goal,
         "assigned_deliverable": scope,
         "criteria": info["criteria"],
-        "materials": materials,
+        "materials": "\n\n".join(sources),
         "rules": [r.model_dump() for r in rules.rules],
         "sources": refs,
         "confirmed": [p.summary for p in snap.confirmations if p.kind in ("decision", "prototype")],
-        "changes": [a.text for a in snap.appends],
+        "changes": changes,
         "previous": [by_id[step_id] for step_id in prior.values()]
         if isinstance(node, Assignment)
         else [m.text for m in snap.messages if m.message_id in prior.values()],
-        "consultation": [e.delta for e in replies],
+        "consultation": consultation,
     }
     if node.node_id == "decompose" and goal.plan.experts:
         values["experts"] = planner_roster(db, goal.owner_id, goal.plan.experts)
@@ -338,6 +362,9 @@ class DraftExecutor:
         data = json.loads(prompt)
         # Only the planner sees the roster. A grant exposes the name, never a host path.
         material = {k: data[k] for k in ("goal", "changes", "assigned_deliverable", "previous")}
+        for key in ("materials", "consultation"):
+            if data.get(key):
+                material[key] = data[key]
         if node.node_id == "decompose" and goal.plan.experts and not options.external:
             material["experts"] = data["experts"]
         if node.node_id == "synthesis" and goal.plan.experts:
@@ -351,14 +378,11 @@ class DraftExecutor:
             ]
         text = json.dumps(material, ensure_ascii=False)
         team = goal.plan.strategy == "partition"
-        limit = final_limit(data["goal"], data["changes"])
         simple = (
-            node.node_id.startswith("draft-")
+            not team
+            and node.node_id.startswith("draft-")
+            and node.agent == "ai-executor"
             and len(text.encode()) < 1800
-            and (
-                (not team and node.agent == "ai-executor")
-                or (team and limit is not None and limit <= 500)
-            )
         )
         system = instructions(
             node.node_id,
@@ -382,38 +406,38 @@ class DraftExecutor:
                 "必须依赖前一份修改时使用 after。"
                 "汇总时区分实际操作和建议，按工作区分别说明。不要宣称已合并，最终合并清单由系统提供。"
             )
-        if team and node.node_id not in {"synthesis", "revision"}:
-            if limit and node.node_id.startswith("draft-"):
-                system += "用户要求短篇交付。子任务只需写关键事实与建议，各用一小段，省去重复背景和过程说明。"
-            limit = None
-        if limit:
-            system += (
-                f"最终交付总长上限为 {limit} 个字符（包括标点），请控制在约 {max(1, limit * 4 // 5)} 字。"
-                '仅输出一个 JSON 对象 {"final":"最终正文"}。省略标题、分析过程和未合并的分项草稿。'
-            )
         assignment = data["assigned_deliverable"]
-        runner = await asyncio.to_thread(
-            select_runner, options, node.agent, assignment or data["goal"], preferred_runner(node)
-        )
+        runner = await asyncio.to_thread(select_runner, options, preferred_runner(node))
         if cancel.is_set():
             raise ControlError("stale")
         if engine := goal.plan.workspace_engine:
             await asyncio.to_thread(engine.check, self.db)
             cancel.workspace_engine = engine
         ref = next((r for r in goal.plan.experts if r.agent_id == node.agent), None)
+        if options.images and not ref:
+            raise ControlError("image_not_supported")
         if ref:
             if self.sessions is None:
                 raise ControlError("expert_unavailable")
+            if options.images:
+                cancel.images = await load_task_images(self.db, self.sessions.registry, goal)
+            if options.public_sources:
+                from .research_context import public_evidence
+
+                if cancel.is_set():
+                    raise ControlError("stale")
+                material["public_evidence"] = await public_evidence(self.db, goal)
+                if cancel.is_set():
+                    raise ControlError("stale")
             return await self.sessions.run(self.db, goal.owner_id, ref, material, write, cancel)
         if goal.plan.chief_runner:
             if await asyncio.to_thread(chief_runner, self.db) != goal.plan.chief_runner:
                 raise ControlError("external_forbidden")
             runner = goal.plan.chief_runner
         if runner != "direct":
-            answer = await run_external(
+            return await run_external(
                 self.db, runner, system + "\n" + text, simple, assignment, cancel
             )
-            return final_text(answer, limit)
         if engine:
             provider, _, model = engine.model.partition("/")
             if not self.sessions or not await asyncio.to_thread(
@@ -438,10 +462,10 @@ class DraftExecutor:
             pinned_provider=provider,
             bypass_gateway=True,
             max_tokens=2800,
-            on_delta=None if limit or node.node_id in {"decompose", *REVIEWS} else write,
+            on_delta=None if node.node_id in {"decompose", *REVIEWS} else write,
             cancel_event=cancel,
             register_cancel_hook=cancel.bind,
         )
         if not result.text:
             raise ControlError("model_failed")
-        return final_text(result.text, limit)
+        return result.text

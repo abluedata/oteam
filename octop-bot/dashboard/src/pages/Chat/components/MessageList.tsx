@@ -10,14 +10,12 @@ import {
 import { Spin, Button } from "antd";
 import { Virtuoso, type VirtuosoHandle } from "react-virtuoso";
 import { useTranslation } from "react-i18next";
-import type { HitlDecisionHandler } from "../../../api/types/hitl";
 import type { ChatMessage } from "../hooks/useChat";
 import { useAnchoredTaskSlots, type TaskSlotProps } from "./taskMessageAnchors";
-import type { ComposerTagLookups } from "./UserMessageComposerTags";
-import type { DispatchProposalConfirmPayload } from "./DispatchProposalCard";
 import {
   renderMessageGroup,
   type GroupRenderContext,
+  type MessageDisplayProps,
 } from "./MessageListGroup";
 import ScrollToBottomButton from "./ScrollToBottomButton";
 import GeneratingIndicator from "./GeneratingIndicator";
@@ -52,42 +50,19 @@ const VIRTUALIZE_THRESHOLD = 30;
 /** Virtuoso prepend anchor — count down when older pages are prepended. */
 const VIRTUOSO_START_INDEX = 1_000_000;
 
-interface MessageListProps extends TaskSlotProps {
+interface MessageListProps extends TaskSlotProps, MessageDisplayProps {
   introduction?: ReactNode;
   taskResults?: ReactNode;
   taskResultsRevision?: string;
   messages: ChatMessage[];
-  agentId?: string | null;
-  composerLookups?: ComposerTagLookups;
   loading?: boolean;
   historyLoadingMore?: boolean;
   historyRefreshing?: boolean;
   /** Return false when the load did not start (caller must release any latch). */
   onLoadMoreHistory?: () => boolean | void | Promise<boolean | void>;
   onRefreshHistory?: () => void;
-  isStreaming?: boolean;
-  /** Speakers still generating (tool gaps after composer unlock). */
-  liveSpeakers?: ReadonlyArray<string>;
   thinkingStartedAt?: number | null;
   sessionKey?: string;
-  onRegenerate?: (messageId: string) => void;
-  onDisableStreamUsage?: () => Promise<boolean>;
-  onEditUserMessage?: (messageId: string, newText: string) => void;
-  onWithdrawSteer?: (messageId: string) => void;
-  onForkAssistantMessage?: (messageId: string) => void;
-  forkDisabled?: boolean;
-  forkDisabledHint?: string;
-  onAcpPermissionSelect?: (message: string) => void;
-  onHitlDecision?: HitlDecisionHandler;
-  onConfirmDispatchProposal?: (
-    payload: DispatchProposalConfirmPayload,
-  ) => Promise<boolean>;
-  onOpenBrowser?: () => void;
-  onEditFile?: () => void;
-  onRunShellCommand?: (code: string) => void;
-  shellCommandDisabled?: boolean;
-  shellCommandDisabledTitle?: string;
-  compactProcess?: boolean;
   appendFooter?: ReactNode;
   /** Notify chat chrome when the in-thread turn rail is shown (for gutter align). */
   onTurnRailVisibilityChange?: (visible: boolean) => void;
@@ -668,6 +643,7 @@ export default function MessageList(props: MessageListProps) {
       renderMessageFooter: embeddedChat?.renderMessageActions
         ? undefined
         : embeddedChat?.renderMessageFooter,
+      assignmentBrief: historyHasMore ? undefined : props.assignmentBrief,
       renderAfterGroup,
     }),
     [
@@ -698,6 +674,8 @@ export default function MessageList(props: MessageListProps) {
       embeddedChat?.renderMessageBadge,
       embeddedChat?.renderMessageActions,
       embeddedChat?.renderMessageFooter,
+      props.assignmentBrief,
+      historyHasMore,
       renderAfterGroup,
     ],
   );

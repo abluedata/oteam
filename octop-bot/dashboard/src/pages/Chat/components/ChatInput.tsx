@@ -63,6 +63,8 @@ const ChatInput = forwardRef<ChatInputHandle, ChatInputProps>(
       botName,
       messages,
       isCoordinationChat,
+      chiefChat = false,
+      handoff,
       workspaceModel,
       onSend,
       onQueue,
@@ -220,7 +222,7 @@ const ChatInput = forwardRef<ChatInputHandle, ChatInputProps>(
       handleDragLeave,
       handleDragOver,
       handleDrop,
-    } = useChatAttachments(agentId);
+    } = useChatAttachments(agentId, handoff);
     const attachmentsRef = useRef(attachments);
     attachmentsRef.current = attachments;
 
@@ -336,6 +338,7 @@ const ChatInput = forwardRef<ChatInputHandle, ChatInputProps>(
     }, [agentId, threadId, composerKey, clearAttachments]);
 
     useEffect(() => {
+      if (handoff) return;
       return onSteerRestore((event) => {
         if (threadId && event.sessionId && event.sessionId !== threadId) {
           return;
@@ -388,7 +391,16 @@ const ChatInput = forwardRef<ChatInputHandle, ChatInputProps>(
         }
         apply();
       });
-    }, [threadId, text, attachments, t, antMessage, modal, restoreAttachments]);
+    }, [
+      threadId,
+      text,
+      attachments,
+      t,
+      antMessage,
+      modal,
+      restoreAttachments,
+      handoff,
+    ]);
 
     // Persist draft while typing so leaving /chat and returning keeps content.
     useEffect(() => {
@@ -404,7 +416,7 @@ const ChatInput = forwardRef<ChatInputHandle, ChatInputProps>(
     }, [text, agentId, threadId]);
     const submitRef = useRef<() => void>(() => {});
 
-    const MIN_TEXTAREA_HEIGHT = isMobile ? 42 : 78;
+    const MIN_TEXTAREA_HEIGHT = chiefChat ? 28 : isMobile ? 42 : 78;
 
     const {
       slashMenuOpen,
@@ -433,14 +445,14 @@ const ChatInput = forwardRef<ChatInputHandle, ChatInputProps>(
       text,
       setText: setComposerText,
       textareaRef,
-      slashCommands,
+      slashCommands: handoff ? [] : slashCommands,
       labelFor,
       locale: i18n.language,
       availableSkills,
       availableConnectors,
       availableExperts,
       availableSubagents,
-      agentId,
+      agentId: handoff ? undefined : agentId,
       selectedConnectors,
       onConnectorsChange,
       onSend,
@@ -551,7 +563,7 @@ const ChatInput = forwardRef<ChatInputHandle, ChatInputProps>(
     );
 
     const submitMessage = useCallback(async () => {
-      if (submittingKey === composerKey) return;
+      if (submittingKey === composerKey || (handoff && uploading)) return;
       const trimmed = text.trim();
       if ((!trimmed && attachments.length === 0) || disabled) return;
       const wireText = materializeSkillSlashes(trimmed, skillTokenRefs).trim();
@@ -564,7 +576,7 @@ const ChatInput = forwardRef<ChatInputHandle, ChatInputProps>(
         resetComposerAfterSubmit(0, trimmed);
         return;
       }
-      const slashItem = matchSlashCommand(wireText);
+      const slashItem = handoff ? null : matchSlashCommand(wireText);
       if (slashItem && slashItem.spec.client_action !== "none") {
         // Slash actions are never queued — run immediately or leave input alone.
         if (isStreaming || holdSend) return;
@@ -629,6 +641,9 @@ const ChatInput = forwardRef<ChatInputHandle, ChatInputProps>(
       agentId,
       threadId,
       submittingKey,
+      handoff,
+      uploading,
+      antMessage,
       composerKey,
       text,
       attachments,
@@ -713,6 +728,7 @@ const ChatInput = forwardRef<ChatInputHandle, ChatInputProps>(
       },
       [
         onReclaimQueued,
+        modal,
         restoreAttachments,
         text,
         attachments.length,
@@ -735,6 +751,11 @@ const ChatInput = forwardRef<ChatInputHandle, ChatInputProps>(
     const adjustHeight = useCallback(() => {
       const ta = textareaRef.current;
       if (!ta) return;
+      if (chiefChat && !ta.value) {
+        // Never measure wrapping placeholder text in the hidden split pane.
+        ta.style.height = MIN_TEXTAREA_HEIGHT + "px";
+        return;
+      }
       // Measure the content height on a detached clone instead of collapsing
       // the live textarea to height:"auto". That transient shrink reflows the
       // flex layout and makes the message list viewport (a sibling above the
@@ -757,6 +778,12 @@ const ChatInput = forwardRef<ChatInputHandle, ChatInputProps>(
           "transition:none",
           `width:${rect.width}px`,
         ].join(";");
+        if (chiefChat) {
+          // The measuring clone lives outside the scoped coordinator layout.
+          const style = getComputedStyle(ta);
+          clone.style.font = style.font;
+          clone.style.padding = style.padding;
+        }
         document.body.appendChild(clone);
         const h = clone.scrollHeight;
         document.body.removeChild(clone);
@@ -770,11 +797,24 @@ const ChatInput = forwardRef<ChatInputHandle, ChatInputProps>(
       // eslint-disable-next-line @typescript-eslint/no-unused-expressions
       ta.offsetHeight; // force reflow
       ta.style.transition = "";
-    }, [MIN_TEXTAREA_HEIGHT]);
+    }, [MIN_TEXTAREA_HEIGHT, chiefChat]);
 
     useEffect(() => {
       adjustHeight();
     }, [text, adjustHeight]);
+
+    useEffect(() => {
+      const input = textareaRef.current;
+      if (!chiefChat || !input || typeof ResizeObserver === "undefined") return;
+      let width = 0;
+      const observer = new ResizeObserver(([entry]) => {
+        if (width === entry.contentRect.width) return;
+        width = entry.contentRect.width;
+        if (width && input.value) adjustHeight();
+      });
+      observer.observe(input);
+      return () => observer.disconnect();
+    }, [chiefChat, adjustHeight]);
 
     const { polish: handlePolish, polishing } = usePromptPolish({
       scope: composerKey,
@@ -820,6 +860,7 @@ const ChatInput = forwardRef<ChatInputHandle, ChatInputProps>(
     const canSend = Boolean(
       (text.trim() || attachments.length > 0) &&
         !disabled &&
+        !(handoff && uploading) &&
         submittingKey !== composerKey,
     );
     const showDrop = dragOver || nativeDropActive;
@@ -827,7 +868,7 @@ const ChatInput = forwardRef<ChatInputHandle, ChatInputProps>(
     return (
       <div
         ref={shellRef}
-        id="octop-chat-file-drop"
+        id={handoff ? "octop-handoff-file-drop" : "octop-chat-file-drop"}
         data-file-drop-target=""
         data-octop-chat-drop="1"
         className={cx(styles.chatInput, showDrop && styles.dropActive)}
@@ -848,7 +889,10 @@ const ChatInput = forwardRef<ChatInputHandle, ChatInputProps>(
         {leading ? (
           <div className={styles.composerLeading}>{leading}</div>
         ) : null}
-        <div data-tour-target="chat-composer" className={styles.inputWrapper}>
+        <div
+          data-tour-target={handoff ? undefined : "chat-composer"}
+          className={styles.inputWrapper}
+        >
           {showDrop && (
             <div className={styles.dropOverlay} data-testid="chat-drop-overlay">
               {t("upload.dropHint", "Drop files or a folder to upload")}
@@ -899,7 +943,8 @@ const ChatInput = forwardRef<ChatInputHandle, ChatInputProps>(
                   : undefined
               }
               placeholder={
-                isStreaming || holdSend
+                handoff?.placeholder ??
+                (isStreaming || holdSend
                   ? t(
                       "chat.steer.placeholder",
                       "Keep typing to queue a mid-turn steer…",
@@ -908,7 +953,7 @@ const ChatInput = forwardRef<ChatInputHandle, ChatInputProps>(
                   ? t("botClient.messageTo", { name: botName })
                   : isCoordinationChat
                   ? t("chat.publishTask.handoffPlaceholder")
-                  : t("chatWelcome.inputPlaceholder", "Message Octop...")
+                  : t("chatWelcome.inputPlaceholder", "Message Octop..."))
               }
               rows={1}
               disabled={disabled}
@@ -921,7 +966,7 @@ const ChatInput = forwardRef<ChatInputHandle, ChatInputProps>(
             just surfaces a small inline pill so the user sees they're
             issuing a command, not a regular message.
           */}
-            {isSlashCommandText(text) && (
+            {!handoff && isSlashCommandText(text) && (
               <span
                 data-testid="slash-badge"
                 style={{
@@ -995,6 +1040,8 @@ const ChatInput = forwardRef<ChatInputHandle, ChatInputProps>(
           )}
 
           <ChatInputActionsRow
+            chiefChat={chiefChat}
+            handoffImages={handoff?.allowImages}
             workspaceModel={workspaceModel}
             isMobile={isMobile}
             isStreaming={isStreaming || holdSend}
@@ -1081,6 +1128,7 @@ const ChatInput = forwardRef<ChatInputHandle, ChatInputProps>(
 
           <input
             ref={fileInputRef}
+            accept={handoff ? "image/png,image/jpeg,image/webp" : undefined}
             type="file"
             multiple
             style={{ display: "none" }}

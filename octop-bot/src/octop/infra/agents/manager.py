@@ -34,7 +34,7 @@ from octop.infra.agents.acp import (
     install_acp_tool_payloads,
     install_acp_tool_titles,
 )
-from octop.infra.agents.acp.chief_mcp import bind_chief_turn, chief_reply, discard_paused_turn
+from octop.infra.agents.acp.chief_mcp import bind_chief_turn, discard_paused_turn
 from octop.infra.agents.assignment_turn import prepare_assignment_request
 from octop.infra.agents.memory.backend import memory_backend_from_agent_config
 from octop.infra.agents.memory.slim import MemorySlimCoordinator
@@ -2215,7 +2215,11 @@ class AgentManager:
             self._apply_pending_bootstrap_graph_refresh(agent_id)
             request = dict(request)
             recovery = request.pop("_octop_turn", None)
-            req = self._prepare_stream_request(agent_id, request)
+            req = await asyncio.to_thread(self._prepare_stream_request, agent_id, request)
+            if recovery is not None and "personal_request" in recovery:
+                recovery["personal_request"] = (req.get("configurable") or {}).get(
+                    "personal_request"
+                )
             room = await asyncio.to_thread(self._bot_room_for_thread, agent_id, thread_id, req)
             from octop.infra.agents.teams.file_target import bind_turn_file_target
 
@@ -2228,13 +2232,9 @@ class AgentManager:
                     raise OctopError.localized(ErrorCode.FORBIDDEN)
             else:
                 await attach_managed_turn(self, agent_id, req)
-                if saved := await chief_reply(self, req):
-                    yield {"type": "token", "node": "agent", "content": saved[-1].content}
-                    yield {"type": "state_snapshot", "data": {"messages": saved}}
-                    return
 
             with (
-                bind_chief_turn(agent_id, thread_id, req) as observe,
+                bind_chief_turn(agent_id, thread_id, req, manager=self) as observe,
                 hitl_thread_scope(thread_id_from_request(req)),
                 turn_model_scope(self._stream_model_label(agent_id, req, thread_id)),
                 self._turn_model_access_from_request(req),
@@ -2424,7 +2424,7 @@ class AgentManager:
             raise self._unavailable_error(agent_id)
         async with self._track_invocation(agent_id):
             self._apply_pending_bootstrap_graph_refresh(agent_id)
-            req = self._prepare_stream_request(agent_id, request)
+            req = await asyncio.to_thread(self._prepare_stream_request, agent_id, request)
             thread_id = str(req.get("thread_id") or thread_id_from_request(req) or "")
             room = await asyncio.to_thread(self._bot_room_for_thread, agent_id, thread_id, req)
             await attach_managed_turn(self, agent_id, req)
@@ -4714,25 +4714,9 @@ class AgentManager:
         req = dict(request)
         if req.get("agent_id") is None:
             req["agent_id"] = agent_id
-        configurable = dict(req.get("configurable") or {})
-        if configurable.get("octop_bot_browser") is True:
-            from octop.i18n import tr
-            from octop.infra.agents.bot_workspace import chief_key
-            from octop.infra.agents.middleware.team_dispatch import CONFIG_KEY
+        from octop.infra.agents.private_context import prepare_dashboard_context
 
-            uid = str(req.get("user") or "")
-            if uid.isdecimal():
-                settings = self._repos.settings_repo
-                notes = settings.get(f"octop_bot:memory:{int(uid)}")
-                briefing = configurable.get(CONFIG_KEY) or ""
-                if settings.get(chief_key(int(uid))) == agent_id:
-                    locale = resolve_user_locale(user_repo=self._repos.user_repo, user_id=int(uid))
-                    briefing += "\n\n" + tr("octop_bot.handoff_prompt", locale)
-                if notes:
-                    briefing += f"\n\nTeam notes (reference):\n{notes}"
-                if briefing:
-                    configurable[CONFIG_KEY] = briefing.strip()
-                    req["configurable"] = configurable
+        prepare_dashboard_context(self, agent_id, req)
         agent_cfg = self.get_config(agent_id)
         plugins_cfg = agent_cfg.get("plugins")
         tool_configs = collect_plugin_tool_configs(
@@ -5127,7 +5111,9 @@ class AgentManager:
                 )
             if is_chief:
                 from octop.infra.agents.bot_tools import chief_tools
+                from octop.infra.agents.private_context import PrivateHandoffGuard
 
+                agent_middleware.append(PrivateHandoffGuard())
                 workspace_tools.extend(chief_tools(self, services, row.agent_id, row.user_id))
             agent_middleware.append(BotWorkspaceTools(workspace_tools))
         elif room_workspace is not None and not team_host:

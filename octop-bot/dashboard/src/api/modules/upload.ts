@@ -1,6 +1,9 @@
 import { requestUpload } from "../request";
 
+export type HandoffUpload = { source_id: string; task_id: string };
+
 export interface UploadResponse {
+  upload_id?: string;
   path: string;
   workspace_path: string;
   filename: string;
@@ -15,10 +18,21 @@ export interface UploadResponse {
 export async function uploadFile(
   agentId: string,
   file: File,
+  handoff?: HandoffUpload,
 ): Promise<UploadResponse> {
   const formData = new FormData();
   formData.append("file", file);
-  return requestUpload<UploadResponse>(`/agents/${agentId}/upload`, formData);
+  const suffix = handoff
+    ? "?" +
+      new URLSearchParams({
+        source_id: handoff.source_id,
+        task_id: handoff.task_id,
+      })
+    : "";
+  return requestUpload<UploadResponse>(
+    `/agents/${agentId}/upload${suffix}`,
+    formData,
+  );
 }
 
 export const uploadImage = uploadFile;

@@ -151,3 +151,89 @@ it("offers the result and completed expert threads without conflicts, removing t
     screen.queryByRole("button", { name: "打开开发专家的独立会话" }),
   ).toBeNull();
 });
+
+it("links to the original task and routes questions to the chat without showing guidance or approval", () => {
+  const open = vi.fn();
+  const item = {
+    status: "waiting",
+    run_id: "run",
+    group_id: "follow-up",
+    parent_task_id: "first",
+    question_text: "选哪版？",
+    can_guide: true,
+  } as LinkedTaskMessage;
+  render(
+    <PersonalExecutionProgress
+      item={item}
+      onOpenTask={open}
+      onRefresh={vi.fn()}
+    />,
+  );
+  expect(screen.getByText(/续做任务.*follow-up/)).toBeVisible();
+  expect(screen.getByText("选哪版？")).toBeVisible();
+  expect(screen.getByText(/主聊中回答/)).toBeVisible();
+  expect(screen.queryByRole("textbox")).toBeNull();
+  fireEvent.click(screen.getByRole("button", { name: /查看原任务.*first/ }));
+  expect(open).toHaveBeenCalledWith("first");
+});
+
+it.each([
+  ["requested", "打断请求已受理，上一次执行仍在运行。"],
+  ["stopped", "上一次执行已结束。"],
+  ["unconfirmed", "尚未确认上一次执行是否已结束，暂不重复派工。"],
+  ["not_running", "受理打断请求时，没有正在运行的步骤。"],
+] as const)(
+  "reports %s without inferring a forced interruption",
+  (interruption, text) => {
+    const item = { status: "accepted", interruption } as LinkedTaskMessage;
+    const { rerender } = render(<PersonalExecutionProgress item={item} />);
+    expect(screen.getByRole("status").textContent).toBe(text);
+    rerender(<PersonalExecutionProgress item={{ ...item, revoked: true }} />);
+    expect(screen.queryByRole("status")).toBeNull();
+  },
+);
+
+it.each(["选哪版？", undefined])(
+  "hides reply and guidance prompts for an expired question (%s)",
+  (question_text) => {
+    const item = {
+      status: "running",
+      run_id: "run",
+      can_guide: true,
+      question_text,
+      question_expired: true,
+      external_runners: ["codex"],
+    } as LinkedTaskMessage;
+    render(<PersonalExecutionProgress item={item} onRefresh={vi.fn()} />);
+    if (question_text) expect(screen.getByText(question_text)).toBeVisible();
+    expect(screen.getByText(/专家提问已过期/)).toBeVisible();
+    expect(screen.queryByText(/主聊中回答|后续引导将发送/)).toBeNull();
+    expect(screen.queryByRole("textbox")).toBeNull();
+  },
+);
+
+it.each([
+  ["expert_not_running", "专家未运行"],
+  ["external_approval_unverified", "无法核对执行器的审批请求"],
+  ["external_tool_blocked", "已拦截任务授权范围外的工具调用"],
+])(
+  "explains %s without leaking the internal error code",
+  (error, explanation) => {
+    const item = {
+      personal_chat: true,
+      status: "failed",
+      execution_steps: [
+        {
+          node: "draft-0",
+          agent: "doc",
+          expert_name: "文档专家",
+          status: "failed",
+          error,
+        },
+      ],
+    } as LinkedTaskMessage;
+    render(<PersonalExecutionProgress item={item} onOpenDetail={vi.fn()} />);
+    expect(screen.getByText(explanation, { exact: false })).toBeVisible();
+    expect(screen.queryByText(error, { exact: false })).toBeNull();
+  },
+);

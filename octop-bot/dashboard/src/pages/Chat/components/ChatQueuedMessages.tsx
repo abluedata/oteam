@@ -41,7 +41,8 @@ export default function ChatQueuedMessages({
                 count: attachmentCount,
               })
             : t("chat.queue.emptyItem"));
-        const canSteer = Boolean(onSteer);
+        // Steering shares the running turn’s permissions.
+        const canSteer = Boolean(onSteer) && !item.restrictions;
 
         return (
           <div

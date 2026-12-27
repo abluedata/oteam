@@ -36,7 +36,8 @@ from .delegation import WorkspaceGrant, authorized_root
 from .explorer import SKIP_SEARCH_DIRS
 from .text_edit import save_workspace_text
 
-FILE_TOOLS = frozenset({"ls", "read_file", "glob", "grep", "write_file", "edit_file", "delete"})
+READ_FILE_TOOLS = frozenset({"ls", "read_file", "glob", "grep"})
+FILE_TOOLS = READ_FILE_TOOLS | {"write_file", "edit_file", "delete"}
 ASSIGNMENT_KEY = "octop_assignment_workspace"
 
 
@@ -407,6 +408,12 @@ class AssignmentMounts:
 
 
 AssignmentWorkspace = AssignmentCopy | AssignmentMounts
+
+
+def assignment_file_tools(workspace: AssignmentWorkspace) -> frozenset[str]:
+    """Advertise edits only if at least one mount is writable. Each path is checked again."""
+    grants = workspace.grants if isinstance(workspace, AssignmentMounts) else (workspace.grant,)
+    return FILE_TOOLS if any(g.mode == "write" for g in grants) else READ_FILE_TOOLS
 
 
 def open_assignment(

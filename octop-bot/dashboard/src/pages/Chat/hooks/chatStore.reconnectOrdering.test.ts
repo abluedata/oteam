@@ -44,6 +44,47 @@ afterEach(() => {
   vi.useRealTimers();
 });
 
+it("keeps a resumed tool-only turn timed and clears it on the matching end", async () => {
+  const start = Math.floor(Date.now() / 1000) - 350;
+  const outcome = {
+    id: "current",
+    status: "running" as const,
+    phase: "started",
+    resume_count: 0,
+    started_at: start,
+  };
+  store.hydrateTurn(session, outcome, true);
+  await store.attachThread(session, "agent", session);
+  const socket = Socket.instances[0];
+  socket.frame({ type: "turn_status", active: true });
+  socket.frame({ type: "turn.resumed", turn_id: "current" });
+  socket.frame({
+    type: "tool_call_chunk",
+    turn_id: "current",
+    id: "one",
+    name: "read_file",
+    args: "{}",
+  });
+  socket.frame({
+    type: "tool_result",
+    turn_id: "current",
+    messages: [{ tool_call_id: "one", content: "ok" }],
+  });
+  expect(store.getSnapshot(session).messages.at(-1)).toMatchObject({
+    status: "done",
+    turnId: "current",
+  });
+  expect(store.getSnapshot(session).thinkingStartedAt).toBe(start * 1000);
+  socket.frame({ type: "turn.ended", turn_id: "other" });
+  expect(store.getSnapshot(session).isStreaming).toBe(true);
+  socket.frame({ type: "turn.ended", turn_id: "current" });
+  expect(store.getSnapshot(session)).toMatchObject({
+    isStreaming: false,
+    liveSpeakers: [],
+    thinkingStartedAt: null,
+  });
+});
+
 it("sends one socket cancellation and publishes a single end before queued turns run", async () => {
   const cancel = vi
     .spyOn(octopThreadsApi, "cancel")

@@ -13,6 +13,7 @@ export interface Session {
   threadId: string;
   updatedAt: string | null;
   channelType: string;
+  assignment?: boolean;
   isActive?: boolean;
   hasActivity?: boolean;
   pinned?: boolean;
@@ -39,6 +40,7 @@ export function toSession(row: {
   last_active: number;
   created_at?: number;
   channel_type?: string;
+  session_key?: string;
   is_active?: boolean;
   has_messages?: boolean;
   pinned?: boolean;
@@ -74,6 +76,9 @@ export function toSession(row: {
     threadId: row.thread_id,
     updatedAt: sortTs > 0 ? new Date(sortTs * 1000).toISOString() : null,
     channelType: row.channel_type ?? "dashboard",
+    ...(row.session_key?.endsWith(":assignment-" + row.thread_id)
+      ? { assignment: true }
+      : {}),
     isActive: row.is_active ?? false,
     hasActivity,
     pinned: Boolean(row.pinned),

@@ -14,6 +14,13 @@ import type { Session } from "../hooks/useSessions";
 import { isAgentChatReady } from "../../../utils/agentError";
 import { isTeamAgent } from "../../../utils/teamAgent";
 import { matchesNavQuery } from "../utils/navSessionSearch";
+import type { AssistantActivity } from "./ConversationDirectoryAssistant";
+import { isSingleConversation } from "../utils/singleConversation";
+import {
+  DirectoryIdentity,
+  SingleConversationRow,
+  assistantId,
+} from "./ConversationDirectoryAssistant";
 import { SharedAgentAvatar } from "./SharedAgentAvatar";
 import ChatFreeGroupList from "./ChatFreeGroupList";
 import styles from "./ConversationWorkspace.module.less";
@@ -25,6 +32,7 @@ interface DirectoryProps {
   availableAgents: OctopAgent[];
   pinnedExpertIds?: readonly string[];
   personalAssistantId?: string;
+  assistantActivity?: AssistantActivity;
   activeAgentId?: string | null;
   onOpenExpert?: (agentId: string) => void;
   sessionsFor: (agentId: string) => Session[];
@@ -53,6 +61,7 @@ export default function ConversationDirectory({
   availableAgents,
   pinnedExpertIds = [],
   personalAssistantId,
+  assistantActivity,
   activeAgentId,
   onOpenExpert,
   sessionsFor,
@@ -89,15 +98,32 @@ export default function ConversationDirectory({
   const search = t("chat.workspace.search", "搜索消息");
   const create = t("chat.workspace.new", "新建消息");
   const browse = t("chat.workspace.browseExperts", "按专家浏览");
-  const soloAgents = availableAgents.filter(
-    (agent) => !isTeamAgent(agent) && isAgentChatReady(agent.state, agent),
+  const mainId = assistantId(
+    personalAssistantId,
+    bots,
+    availableAgents,
+    agents,
   );
-  const newItems: MenuProps["items"] = [
-    {
+  const mainAgent =
+    availableAgents.find((agent) => agent.agent_id === mainId) ??
+    agents.find((agent) => agent.agent_id === mainId);
+  const showAssistant =
+    mainAgent && filter !== "group" && matchesNavQuery(mainAgent.name, query);
+  const soloAgents = availableAgents.filter(
+    (agent) =>
+      agent.agent_id !== mainId &&
+      !isTeamAgent(agent) &&
+      isAgentChatReady(agent.state, agent),
+  );
+  const multiAgents = soloAgents.filter(
+    (agent) => !isSingleConversation(agent, mainId),
+  );
+  const newItems: MenuProps["items"] = [];
+  if (multiAgents.length)
+    newItems.push({
       key: "direct",
       label: t("chat.workspace.newDirect", "新建单聊"),
-      disabled: !soloAgents.length,
-      children: soloAgents.map((agent) => ({
+      children: multiAgents.map((agent) => ({
         key: "direct-" + agent.agent_id,
         label: agent.name,
         onClick: () => {
@@ -105,31 +131,23 @@ export default function ConversationDirectory({
           onNewDirect(agent.agent_id);
         },
       })),
-    },
-    ...(onNewGroup
-      ? [
-          {
-            key: "group",
-            label: t("chat.navCreateGroup", "新建群聊"),
-            onClick: () => {
-              if (filter === "direct") setFilter("group");
-              onNewGroup();
-            },
-          },
-        ]
-      : []),
-  ];
-  const mainId =
-    personalAssistantId ?? bots.find((bot) => bot.is_main)?.agent_id;
+    });
+  if (onNewGroup)
+    newItems.push({
+      key: "group",
+      label: t("chat.navCreateGroup", "新建群聊"),
+      onClick: () => {
+        if (filter === "direct") setFilter("group");
+        onNewGroup();
+      },
+    });
   const readyExpertIds = new Set(soloAgents.map((agent) => agent.agent_id));
   const directAgents = new Map(
     [...agents, ...soloAgents]
-      .filter((agent) => !isTeamAgent(agent))
+      .filter((agent) => agent.agent_id !== mainId && !isTeamAgent(agent))
       .map((agent) => [agent.agent_id, agent]),
   );
-  const fixedContactIds = [
-    ...new Set(mainId ? [mainId, ...pinnedExpertIds] : pinnedExpertIds),
-  ];
+  const fixedContactIds = [...new Set(pinnedExpertIds)];
   const fixedRanks = new Map(fixedContactIds.map((id, rank) => [id, rank]));
   const matches = (agent: OctopAgent, session: Session) =>
     matchesNavQuery(session.name, query) || matchesNavQuery(agent.name, query);
@@ -139,10 +157,13 @@ export default function ConversationDirectory({
       ? []
       : [...directAgents.values()].flatMap((agent) => {
           const id = agent.agent_id;
-          const history = sessionsFor(id).filter((session) =>
-            matches(agent, session),
-          );
-          const canOpen = readyExpertIds.has(id) || id === mainId;
+          const single = isSingleConversation(agent, mainId);
+          const history = single
+            ? []
+            : sessionsFor(id).filter((session) => matches(agent, session));
+          const canOpen =
+            readyExpertIds.has(id) ||
+            (single && !isAgentChatReady(agent.state, agent));
           if (
             !history.length &&
             !(canOpen && matchesNavQuery(agent.name, query))
@@ -153,6 +174,7 @@ export default function ConversationDirectory({
             {
               agent,
               canOpen,
+              single,
               history: [...history].sort(
                 (a, b) => Number(Boolean(b.pinned)) - Number(Boolean(a.pinned)),
               ),
@@ -175,7 +197,7 @@ export default function ConversationDirectory({
     filter === "direct"
       ? []
       : agents
-          .filter(isTeamAgent)
+          .filter((agent) => agent.agent_id !== mainId && isTeamAgent(agent))
           .flatMap((agent) =>
             sessionsFor(agent.agent_id)
               .filter((session) => matches(agent, session))
@@ -201,13 +223,28 @@ export default function ConversationDirectory({
         );
   const pinnedGroups = new Set(pinnedGroupIds);
 
-  const renderExpertSection = (label: string, rows: typeof expertRows) =>
-    rows.length > 0 && (
+  const renderExpertSection = (
+    label: string,
+    rows: typeof expertRows,
+    first?: ReactNode,
+  ) =>
+    (first || rows.length > 0) && (
       <section aria-label={label}>
         <h3>{label}</h3>
-        {rows.map(({ agent, canOpen, history }) => {
+        {first}
+        {rows.map(({ agent, canOpen, history, single }) => {
           const id = agent.agent_id;
-          const isMain = id === mainId;
+          if (single)
+            return (
+              <SingleConversationRow
+                key={id}
+                agent={agent}
+                bot={botsById.get(id)}
+                active={activeAgentId === id}
+                activity={assistantActivity}
+                onOpen={onOpenExpert}
+              />
+            );
           const expanded = searching || openHistories.has(id);
           const historyLabel = t(
             expanded
@@ -236,16 +273,11 @@ export default function ConversationDirectory({
                       iconName={agent.icon_name}
                       iconUrl={agent.icon_url}
                       color={agent.color}
-                      size={22}
-                      iconSize={14}
+                      size={32}
+                      iconSize={19}
                     />
                   </span>
-                  <span className={styles.directoryName}>{agent.name}</span>
-                  {isMain && (
-                    <small>
-                      {t("chat.workspace.personalAssistant", "个人助手")}
-                    </small>
-                  )}
+                  <DirectoryIdentity agent={agent} bot={botsById.get(id)} />
                 </button>
                 {!searching && history.length > 0 && (
                   <button
@@ -285,20 +317,22 @@ export default function ConversationDirectory({
     >
       <header className={styles.heading}>
         <h2>{title}</h2>
-        <Dropdown
-          menu={{ items: newItems }}
-          trigger={["click"]}
-          placement="bottomLeft"
-        >
-          <button
-            type="button"
-            aria-label={create}
-            title={create}
-            aria-haspopup="menu"
+        {newItems.length > 0 && (
+          <Dropdown
+            menu={{ items: newItems }}
+            trigger={["click"]}
+            placement="bottomLeft"
           >
-            <Plus size={17} />
-          </button>
-        </Dropdown>
+            <button
+              type="button"
+              aria-label={create}
+              title={create}
+              aria-haspopup="menu"
+            >
+              <Plus size={17} />
+            </button>
+          </Dropdown>
+        )}
         <Dropdown
           menu={{
             items: [
@@ -352,6 +386,16 @@ export default function ConversationDirectory({
         {renderExpertSection(
           t("chat.workspace.fixedExperts", "固定对话"),
           fixedExperts,
+          showAssistant && (
+            <SingleConversationRow
+              personal
+              agent={mainAgent}
+              bot={botsById.get(mainAgent.agent_id)}
+              active={mainAgent.agent_id === activeAgentId}
+              activity={assistantActivity}
+              onOpen={onOpenExpert}
+            />
+          ),
         )}
         {renderExpertSection(t("nav.experts", "专家"), otherExperts)}
         {[true, false].map((pinned) => {
@@ -403,15 +447,18 @@ export default function ConversationDirectory({
               : t("chat.workspace.loadMore", "加载更多消息")}
           </button>
         )}
-        {!threadRows.length && !groupRows.length && !expertRows.length && (
-          <p className={styles.empty} role="status">
-            {loading
-              ? t("common.loading", "加载中…")
-              : query.trim()
-              ? t("chat.noSearchResults", "没有匹配的消息")
-              : t("chat.workspace.empty", "暂无消息")}
-          </p>
-        )}
+        {!showAssistant &&
+          !threadRows.length &&
+          !groupRows.length &&
+          !expertRows.length && (
+            <p className={styles.empty} role="status">
+              {loading
+                ? t("common.loading", "加载中…")
+                : query.trim()
+                ? t("chat.noSearchResults", "没有匹配的消息")
+                : t("chat.workspace.empty", "暂无消息")}
+            </p>
+          )}
       </div>
     </section>
   );

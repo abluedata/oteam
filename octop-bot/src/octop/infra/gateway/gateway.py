@@ -129,8 +129,7 @@ class Gateway:
         self._instance_id = instance_id or uuid.uuid4().hex
         self._trajectory_service = trajectory_service
         self._thread_registry = ThreadRegistry(
-            session_repo=repos.session_repo,
-            thread_repo=repos.thread_repo,
+            session_repo=repos.session_repo, thread_repo=repos.thread_repo, db=repos.db
         )
         self._channel_manager: ChannelManager | None = None
         self._processor: GlobalProcessor | None = None
@@ -151,8 +150,7 @@ class Gateway:
         """Point channel/thread persistence at a rebound control-plane pool."""
         self._repos = repos
         self._thread_registry.replace_repos(
-            session_repo=repos.session_repo,
-            thread_repo=repos.thread_repo,
+            session_repo=repos.session_repo, thread_repo=repos.thread_repo, db=repos.db
         )
         if self._processor is not None:
             self._processor.replace_thread_message_repo(repos.thread_message_repo)
@@ -583,14 +581,14 @@ class Gateway:
 
     async def notify_dashboard_push(
         self, session: SessionRow | ThreadRow, agent_id: str, text: str, *, message_id: str = ""
-    ) -> None:
-        """Fan out a toast payload to the owner's dashboard notification sockets."""
+    ) -> bool | None:
+        """Return the socket callback outcome. Client receipt remains unconfirmed."""
         if not text.strip():
-            return
+            return None
         row = self._agent_manager.get_row(agent_id)
         name = getattr(row, "name", None) if row is not None else None
         agent_name = str(name).strip() if isinstance(name, str) and name.strip() else agent_id
-        await self._ws_hub.push_to_user(
+        return await self._ws_hub.push_to_user(
             session.user_id,
             {
                 "type": "dashboard_push",

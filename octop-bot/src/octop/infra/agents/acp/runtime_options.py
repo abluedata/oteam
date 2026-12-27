@@ -31,6 +31,7 @@ from octop.infra.gateway.media.attachment_hints import (
 )
 from octop.infra.gateway.media.inbound_store import inbound_rel_path
 from octop.infra.gateway.process.message_keys import INBOUND_ATTACHMENTS_KEY
+from octop.infra.utils.network_policy import child_network
 
 logger = logging.getLogger(__name__)
 
@@ -468,6 +469,7 @@ def install_acp_runtime_options() -> None:
                 for k, v in os.environ.items()
                 if k == "OCTOP_HOME" or not k.startswith("OCTOP_")
             }
+        effective_env = await asyncio.to_thread(child_network, effective_env)
         async with (
             adapter_launch_dir(command, args, effective_cwd) as launch_dir,
             original_spawn(

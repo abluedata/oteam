@@ -188,15 +188,18 @@ class WebSocketHub:
         tid = thread_id.strip()
         return bool(tid and self._thread_subscribers.get(tid))
 
-    async def push(self, connection_id: str, frame: dict[str, Any]) -> None:
+    async def push(self, connection_id: str, frame: dict[str, Any]) -> bool | None:
+        """Report whether the send callback returned normally, or None if absent."""
         send_fn = self._connections.get(connection_id)
         if send_fn is None:
             logger.debug("ws hub: connection %s not found", connection_id)
-            return
+            return None
         try:
             await send_fn(frame)
         except Exception:
             logger.exception("ws hub: push failed for %s", connection_id)
+            return False
+        return True
 
     async def push_to_thread(self, thread_id: str, frame: dict[str, Any]) -> None:
         tid = thread_id.strip()
@@ -212,16 +215,19 @@ class WebSocketHub:
             return
         await asyncio.gather(*(self.push(conn_id, outbound) for conn_id in targets))
 
-    async def push_to_user(self, user_id: int, frame: dict[str, Any]) -> None:
+    async def push_to_user(self, user_id: int, frame: dict[str, Any]) -> bool | None:
+        """Return False for any callback error, None for no attempts, otherwise True."""
         conns = self._user_conns.get(user_id)
         if not conns:
             logger.debug("ws hub: no subscriber for user %s", user_id)
-            return
+            return None
         targets = list(conns)
         if len(targets) == 1:
-            await self.push(targets[0], frame)
-            return
-        await asyncio.gather(*(self.push(conn_id, frame) for conn_id in targets))
+            return await self.push(targets[0], frame)
+        results = await asyncio.gather(*(self.push(conn_id, frame) for conn_id in targets))
+        if False in results:
+            return False
+        return True if any(results) else None
 
     async def push_json(self, connection_id: str, payload: str) -> None:
         try:

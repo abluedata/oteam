@@ -49,6 +49,11 @@ class NewGoal(BaseModel):
 
 
 class PersonalChatGoal(NewGoal):
+    model_config = ConfigDict(extra="forbid", str_strip_whitespace=False)
+    original_text: str = Field(default="", exclude_if=lambda v: not v)
+    parent_task_id: str = Field(default="", exclude_if=lambda v: not v)
+    # Bind each child receipt to the full batch without sending sibling jobs to the worker.
+    batch_digest: str = Field(default="", exclude_if=lambda v: not v)
     # Set by MessageLinks only. The receipt digest covers the original request.
     workspace_engine: WorkspaceEngine | None = Field(default=None, exclude=True)
     require_experts: bool = Field(default=False, exclude_if=lambda value: not value)
@@ -205,7 +210,7 @@ class Goals:
             "contract",
         }
 
-    def previous_workspace_job(self, owner: int, request: PersonalChatGoal) -> str | None:
+    def previous_personal_job(self, owner: int, request: PersonalChatGoal) -> str | None:
         """Receipt retries must not probe or charge a second time."""
         with self.db.connect() as conn:
             prior = conn.execute(
@@ -317,6 +322,9 @@ class Goals:
             )
         except ValueError as exc:
             raise OctopError(ErrorCode.SLASH_BAD_ARGS, str(exc), status=400) from exc
+        if isinstance(request, PersonalChatGoal):
+            plan.parent_task_id = request.parent_task_id
+            plan.original_text = request.original_text
         plan.chief_runner = leader
         plan.workspace_engine = workspace_engine
         if execution and execution.has_workspace:

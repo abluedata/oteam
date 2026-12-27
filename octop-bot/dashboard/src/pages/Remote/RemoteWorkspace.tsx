@@ -10,6 +10,7 @@ import {
 import { useTranslation } from "react-i18next";
 import {
   sameScope,
+  isFollowUp,
   scopeOf,
   type Scope,
   type Target,
@@ -86,6 +87,27 @@ export function RemoteWorkspace({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [api, identity]);
   const phone = !onManage;
+  function select(target: Target) {
+    setPick(scopeOf(target));
+    setShowList(false);
+  }
+  // A phone may have permission for only one of the two tasks.
+  const tasks = targets.filter((row) => row.target_type === "team_task");
+  const byId = new Map(tasks.map((row) => [row.target_id, row]));
+  const originals = new Set(tasks.map((row) => row.parent_task_id));
+  function visibleOrigin(row: Target) {
+    if (row.target_type !== "team_task") return undefined;
+    if (row.parent_task_id) return byId.get(row.parent_task_id)?.target_id;
+    return originals.has(row.target_id) ? row.target_id : undefined;
+  }
+  const parent =
+    selected?.target_type === "team_task" && selected.parent_task_id
+      ? byId.get(selected.parent_task_id)
+      : undefined;
+  const children =
+    selected?.target_type === "team_task"
+      ? tasks.filter((row) => row.parent_task_id === selected.target_id)
+      : [];
   useEffect(() => {
     if (api) clearPrivateData(identity, targets);
   }, [api, identity, targets]);
@@ -153,12 +175,21 @@ export function RemoteWorkspace({
             <button
               key={JSON.stringify([item.target_type, item.target_id])}
               aria-current={selected === item ? "page" : undefined}
-              onClick={() => {
-                setPick(scopeOf(item));
-                setShowList(false);
-              }}
+              onClick={() => select(item)}
             >
-              <strong>{item.title || item.target_id}</strong>
+              <strong>
+                {isFollowUp(item)
+                  ? t("dispatchProposal.followUp", "续做任务") +
+                    " · " +
+                    item.target_id
+                  : item.title || item.target_id}
+              </strong>
+              {visibleOrigin(item) && (
+                <small>
+                  {t("dispatchProposal.origin", "原任务")} ·{" "}
+                  {visibleOrigin(item)}
+                </small>
+              )}
               <small>
                 {t("remote.kind." + item.target_type)} ·{" "}
                 {t("remote.status." + item.status, {
@@ -193,6 +224,28 @@ export function RemoteWorkspace({
               identity={identity}
               onDenied={onDenied}
               speakerNames={speakerNames}
+              relatedTasks={
+                parent || children.length ? (
+                  <div className={styles.relatedTasks}>
+                    {parent && (
+                      <button type="button" onClick={() => select(parent)}>
+                        {t("dispatchProposal.parentTask", "查看原任务")} ·{" "}
+                        {parent.target_id}
+                      </button>
+                    )}
+                    {children.map((child) => (
+                      <button
+                        type="button"
+                        key={child.target_id}
+                        onClick={() => select(child)}
+                      >
+                        {t("remote.viewFollowUp", "查看续做任务")} ·{" "}
+                        {child.target_id}
+                      </button>
+                    ))}
+                  </div>
+                ) : null
+              }
               taskPicker={
                 targets.length > 1 ? (
                   <button

@@ -10,7 +10,16 @@ from octop.infra.db.repos.run_control import ControlRepo
 from octop.infra.utils.ulid import new_ulid
 
 from .commands import FROZEN, TERMINAL, Commands, cancel_claims, refresh_status
-from .contracts import ControlError, Event, ExecutionBinding, Outcome, Principal, Snapshot, Step
+from .contracts import (
+    ControlError,
+    Event,
+    ExecutionBinding,
+    ExpertQuestion,
+    Outcome,
+    Principal,
+    Snapshot,
+    Step,
+)
 from .journal import State
 
 
@@ -59,7 +68,12 @@ class RunControl(Commands):
         self, state: State, node_id: str | None, generation: int, requirements_version: int
     ) -> None:
         snap = state.view
-        if snap.review_required or snap.rejected or snap.status in FROZEN | TERMINAL | {"paused"}:
+        if (
+            snap.question
+            or snap.review_required
+            or snap.rejected
+            or snap.status in FROZEN | TERMINAL | {"paused"}
+        ):
             raise ControlError("blocked")
         if snap.generation != generation or snap.requirements_version != requirements_version:
             raise ControlError("stale")
@@ -217,6 +231,7 @@ class RunControl(Commands):
         message_id: str,
         speaker_id: str,
         delta: str,
+        requirements_version: int | None = None,
         conn: Any = None,
     ) -> Event:
         with self.transaction(conn) as db:
@@ -224,6 +239,7 @@ class RunControl(Commands):
             step = _find(state.view, step_id)
             if (
                 step.status != "running"
+                or requirements_version not in (None, state.view.requirements_version)
                 or step.generation != state.view.generation
                 or (step.lease_until and step.lease_until <= self.lease_time(db))
             ):
@@ -247,6 +263,7 @@ class RunControl(Commands):
         *,
         outcome: Outcome = "completed",
         evidence: str = "",
+        question: ExpertQuestion | None = None,
         conn: Any = None,
     ) -> Snapshot:
         """Late reports may add evidence. Only reconciliation clears an unknown result."""
@@ -270,6 +287,14 @@ class RunControl(Commands):
                 outcome = "unknown"
             step.claim_id = ""
             step.lease_until = 0
+            if (
+                question
+                and outcome == "completed"
+                and step.generation == snap.generation
+                and step.requirements_version == snap.requirements_version
+                and snap.status == "running"
+            ):
+                snap.question = question
             step.status = outcome
             step.evidence = evidence
             if outcome == "unknown":

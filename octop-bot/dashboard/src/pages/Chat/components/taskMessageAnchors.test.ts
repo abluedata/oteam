@@ -183,3 +183,22 @@ it("reveals the task's message group once when returning to virtual history", as
   rerender();
   expect(pause).toHaveBeenCalledOnce();
 });
+
+it("anchors pane continuations to the previous delivery even if a different user message arrives", () => {
+  const groups = groupConsecutiveAssistantMessages([
+    msg("original", "user", 5),
+    msg("handoff:r1:1:1", "assistant", 9),
+    msg("unrelated", "user", 13),
+    msg("handoff:r2:1:1", "assistant", 20),
+  ]);
+  const first = task("a", 5, { run_id: "r1", source_message_id: "original" });
+  const next = task("b", 15, {
+    run_id: "r2",
+    source_message_id: "panel-abc",
+    parent_task_id: "a",
+  });
+  const result = anchorTasksToMessageGroups(groups, [first, next]);
+  expect(result.byGroupIndex.get(0)).toEqual([first]);
+  expect(result.byGroupIndex.get(1)).toEqual([next]);
+  expect(result.byGroupIndex.has(2)).toBe(false);
+});

@@ -114,6 +114,50 @@ describe("personal assistant coordination", () => {
     await waitFor(() => expect(accepted).toHaveBeenLastCalledWith(finished));
   });
 
+  it("confirms the same draft after a later message or lost receipt", async () => {
+    const accepted = vi.fn();
+    const manual = vi.spyOn(organizationMessagesApi, "coordinate");
+    const confirm = vi
+      .spyOn(organizationMessagesApi, "confirmProposal")
+      .mockRejectedValueOnce(new Error("timeout"))
+      .mockResolvedValue({
+        group_id: "task",
+        source_message_id: "first",
+      } as LinkedTaskMessage);
+    const { result, rerender } = renderHook(
+      (latestMessageId: string) =>
+        useChatCoordination({
+          enabled: true,
+          sourceId: "chat-1",
+          latestMessageId,
+          onConfigure: vi.fn(),
+          onAccepted: accepted,
+        }),
+      { initialProps: "later" },
+    );
+    const payload = {
+      proposal_id: "p",
+      version: 9,
+      answers: {},
+      workspace_modes: {},
+    };
+    await act(async () => {
+      expect(await result.current.confirmDispatchProposal(payload)).toBe(false);
+    });
+    rerender("next");
+    await act(async () => {
+      expect(await result.current.confirmDispatchProposal(payload)).toBe(true);
+    });
+    expect(confirm).toHaveBeenCalledTimes(2);
+    expect(confirm.mock.calls[0][0]).toEqual({
+      ...payload,
+      source_id: "chat-1",
+    });
+    expect(confirm.mock.calls[1][0]).toEqual(confirm.mock.calls[0][0]);
+    expect(accepted).toHaveBeenCalledTimes(1);
+    expect(manual).not.toHaveBeenCalled();
+  });
+
   it("reuses the command id after an uncertain handoff", async () => {
     const submit = vi
       .spyOn(organizationMessagesApi, "coordinate")

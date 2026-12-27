@@ -266,10 +266,11 @@ async def test_multi_mount_routing_readonly_conflicts_and_revocation(env, tmp_pa
 
 
 async def test_propose_dispatch_resolves_statuses_and_flags_parent_dir(env, tmp_path, monkeypatch):  # noqa: F811
-    from types import SimpleNamespace
-
-    from octop.infra.agents.bot_tools import chief_tools
-    from octop.infra.agents.bot_workspace import chief_key
+    from octop.infra.agents.bot_dispatch import (
+        ProposedQuestion,
+        ProposedWorkspace,
+        build_dispatch_proposal,
+    )
 
     _, runs, _, users = env
     db, owner = runs.org.db, users["xiaoli"]
@@ -288,46 +289,19 @@ async def test_propose_dispatch_resolves_statuses_and_flags_parent_dir(env, tmp_
     )["id"]
     set_delegation(db, owner, wid_a, True)
 
-    chief_id = "chief1"
-    from octop.infra.db.repos.settings import SettingsRepo
-
-    SettingsRepo(db).set(chief_key(owner), chief_id)
-    services = SimpleNamespace(db=db, settings_repo=SettingsRepo(db))
-    registry = SimpleNamespace(personal_tasks=None)
-    tools = {t.name: t for t in chief_tools(registry, services, chief_id, owner)}
-    propose = tools["octop_bot_propose_dispatch"]
-
-    from langgraph.config import get_config
-
-    cfg = {
-        "configurable": {
-            "octop_bot_browser": True,
-            "user": str(owner),
-            "agent_id": chief_id,
-            "thread_id": "thr_x",
-        }
-    }
-    monkeypatch.setattr("octop.infra.agents.bot_tools.get_config", lambda: cfg)
-    del get_config
-    result = propose.invoke(
-        {
-            "title": "新增数据库凭据类型",
-            "summary": "保留网页登录，新增数据库账号密码并支持 VNC 自动填入。",
-            "workspaces": [
-                {"path_or_id": str(child_a), "mode": "write"},
-                {"path_or_id": str(child_b), "mode": "read"},
-                {"path_or_id": str(child_c), "mode": "write"},
-                {"path_or_id": str(parent), "mode": "write"},
-            ],
-            "questions": [
-                {
-                    "id": "vnc",
-                    "label": "凭据形态",
-                    "options": ["按类型二选一", "允许同时配置"],
-                    "default": "按类型二选一",
-                }
-            ],
-        }
+    result = build_dispatch_proposal(
+        SimpleNamespace(db=db),
+        owner,
+        "新增数据库凭据类型",
+        "保留网页登录，新增数据库账号密码并支持 VNC 自动填入。",
+        [
+            ProposedWorkspace(path_or_id=str(child_a), mode="write"),
+            ProposedWorkspace(path_or_id=str(child_b)),
+            ProposedWorkspace(path_or_id=str(child_c), mode="write"),
+            ProposedWorkspace(path_or_id=str(parent), mode="write"),
+        ],
+        [ProposedQuestion(id="vnc", label="凭据形态", options=["按类型二选一", "允许同时配置"])],
+        "single",
     )
     assert result["type"] == "dispatch_proposal"
     by_name = {w["name"]: w for w in result["workspaces"]}

@@ -2,19 +2,16 @@
 
 import asyncio
 import json
-from urllib.parse import urlsplit
 
 import pytest
 
 from octop.infra.agents.acp.chief_mcp import bind_chief_turn
-from octop.infra.agents.acp.turn import attach_managed_turn
 from octop.infra.agents.settings.execution_engine import set_external_execution_engine
 from octop.infra.organization import execution, expert_sessions
 from octop.infra.organization.personal_experts import assigned_expert, personal_experts
 from octop.infra.run_control import ControlError
 from octop.infra.run_control.contracts import ExecutionBinding
-from tests.support.app import octop_client, write_octop_config
-from tests.support.auth import auth_header, bootstrap_admin
+from tests.integration.test_private_matching_handoff import managed_chat, rpc, turn
 
 REQUEST = "虚构餐券两张，每人限领一张，三人同时抢。请开发专家和检查专家分头把关，最后汇总。"
 ANSWERS = {"codex": "用事务锁防止超发", "antigravity": "核对两人成功一人失败"}
@@ -22,24 +19,8 @@ ANSWERS = {"codex": "用事务锁防止超发", "antigravity": "核对两人成�
 
 @pytest.fixture
 async def mixed(tmp_path, monkeypatch):
-    home = tmp_path / "home"
-    for key in ("HOME", "USERPROFILE", "OCTOP_HOME"):
-        monkeypatch.setenv(key, str(home))
-    monkeypatch.setenv("OCTOP_DISABLE_EXTERNAL_ACP_PROBE", "1")
-    monkeypatch.setenv("OCTOP_IN_CONTAINER", "0")
-    write_octop_config(home, bind_host="127.0.0.1")
-    async with octop_client(home, patch_llm=False) as (client, server):
-        await bootstrap_admin(client, home)
-        auth = await auth_header(client)
-        manager = server.app_runtime.agent_registry
-        set_external_execution_engine(
-            server.services.settings_repo, "antigravity", activated_by=None
-        )
-        chief = (await client.get("/api/octop-bot/workspace", headers=auth)).json()["chief_id"]
-        owner = manager.get_row(chief).user_id
-        tid = server.app_runtime.gateway.thread_registry.create_thread(
-            agent_id=chief, user_id=owner, channel_type="dashboard", session_key="private"
-        )
+    async with managed_chat(tmp_path, monkeypatch) as env:
+        client, server, auth, manager, chief, owner, tid = env
         set_external_execution_engine(server.services.settings_repo, "codex", activated_by=owner)
         await manager.on_execution_engine_changed()
         repo = server.services.agent_repo
@@ -108,33 +89,30 @@ async def test_private_mcp_delegates_in_parallel_and_reports_back(mixed, failure
 
     monkeypatch.setattr(execution, "run_external", external)
     monkeypatch.setattr(expert_sessions, "run_external", external)
-    req = manager._prepare_stream_request(
-        chief,
-        {
-            "agent_id": chief,
-            "user": str(owner),
-            "thread_id": tid,
-            "configurable": {
-                "locale": "zh",
-                "octop_bot_browser": True,
-                "personal_request": {"text": REQUEST, "message_id": "mix"},
-            },
-        },
-    )
-    await attach_managed_turn(manager, chief, req)
-    url = urlsplit(req["configurable"]["acp_mcp_servers"]["octop-agents"]["url"])
+    req = await turn(manager, chief, owner, tid, "mix", REQUEST)
+    roster = {e.name: e.agent_id for e in personal_experts(tasks.db, owner, bound=True)}
+    ids = [roster["开发专家"], roster["检查专家"]]
+    assert set(req["configurable"]["personal_request"]["assistant_ids"]) == set(ids)
+    assert all(aid in req["configurable"]["acp_prompt_note"] for aid in ids)
     with bind_chief_turn(chief, tid, req):
-        rpc = await client.post(
-            f"{url.path}?{url.query}",
-            json={
-                "id": 1,
-                "jsonrpc": "2.0",
-                "method": "tools/call",
-                "params": {"name": "octop_bot_delegate", "arguments": {}},
-            },
+        body = await rpc(
+            client,
+            req,
+            "octop_bot_propose_dispatch",
+            title="餐券规则",
+            summary="两名专家分别分析并汇总",
+            collaboration="team",
+            assistant_ids=ids,
         )
-        body = json.loads(rpc.json()["result"]["content"][0]["text"])
-        assert body["accepted"] and body["count"] == 1
+        assert body["type"] == "dispatch_proposal"
+        assert [expert["agent_id"] for expert in body["experts"]] == ids
+        assert not tasks.personal_progress(owner, tid) and not calls
+    response = await client.post(
+        "/api/organization/chat-coordination/confirm",
+        headers=auth,
+        json={"source_id": tid, "proposal_id": body["proposal_id"], "version": body["version"]},
+    )
+    assert response.status_code == 200, response.text
     org = tasks.runs.org
     [card] = tasks.personal_progress(owner, tid)
     snap = await asyncio.wait_for(org.drain(org.principal(owner), card.run_id), 15)

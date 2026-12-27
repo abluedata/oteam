@@ -20,6 +20,8 @@ from __future__ import annotations
 from ipaddress import IPv4Network, IPv6Network, ip_address, ip_network
 from typing import Any
 
+from . import network_policy
+
 _PATCHED_ATTR = "_octop_cidr_no_proxy"
 
 # macOS System Configuration / Windows Internet Settings often enable an HTTP
@@ -98,7 +100,10 @@ def get_environment_proxies() -> dict[str, str | None]:
     """httpx ``get_environment_proxies`` with CIDR and ``;``-separated NO_PROXY."""
     import httpx._utils as utils
 
-    proxy_info = utils.getproxies()  # type: ignore[attr-defined]
+    if network_policy.active is None:
+        proxy_info = utils.getproxies()  # type: ignore[attr-defined]
+    else:
+        proxy_info = network_policy.proxy_map(network_policy.active)
     mounts: dict[str, str | None] = {}
     for scheme in ("http", "https", "all"):
         value = proxy_info.get(scheme)

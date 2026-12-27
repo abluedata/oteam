@@ -10,6 +10,8 @@ from octop.infra.remote_access.devices import denied
 
 
 class RemoteTarget(BaseModel):
+    parent_task_id: str | None = None
+    is_follow_up: bool | None = None
     target_type: TargetType
     target_id: str
     title: str
@@ -51,6 +53,7 @@ class RemoteMessage(BaseModel):
 
 
 class RemoteStep(BaseModel):
+    error: str | None = None
     step_id: str
     node_id: str
     status: str

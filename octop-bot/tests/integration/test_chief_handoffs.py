@@ -1,8 +1,8 @@
 """Private language turns through the chat socket, graph, dispatcher and history."""
 
 import asyncio
+import hashlib
 import json
-from unittest.mock import AsyncMock
 from urllib.parse import urlsplit
 
 import pytest
@@ -12,8 +12,11 @@ from langchain_core.messages import AIMessage, ToolMessage
 from octop_harness.request import ChatRequest
 
 from octop.infra.agents.middleware.bot_workspace import BotWorkspaceTools
+from octop.infra.agents.middleware.team_dispatch import CONFIG_KEY
 from octop.infra.agents.middleware.team_file_target import TeamFileTargetMiddleware
 from octop.infra.bot_groups.ai_team_domain.llm import LLMCallResult
+from octop.infra.db.repos.thread_messages import ThreadMessageInput
+from octop.infra.errors import OctopError
 from octop.infra.organization import execution
 from octop.infra.workspaces.assignment_copy import FILE_TOOLS, current_target
 from tests.support.auth import create_agent
@@ -26,7 +29,13 @@ REPORT = "结论：每人限领一张。三人并发领取应有两人成功，�
 class ToolModel(FakeMessagesListChatModel):
     def bind_tools(self, tools, **kwargs):
         names = {t.name if hasattr(t, "name") else t.get("name") for t in tools}
-        assert {"octop_bot_delegate", "octop_bot_progress"} <= names
+        assert {
+            "octop_bot_delegate",
+            "octop_bot_progress",
+            "octop_bot_tell_task",
+            "octop_bot_reply_task",
+            "octop_bot_propose_dispatch",
+        } <= names
         assert not any("publish" in name for name in names)
         return self
 
@@ -64,6 +73,9 @@ async def test_real_private_turn_parallel_expert_threads_and_automatic_reply(chi
     assert tasks.runs is app.state.remote_runs
     pm = await create_agent(client, auth, name="需求专家")
     qa = await create_agent(client, auth, name="质量专家")
+    server.services.settings_repo.set(
+        f"octop_bot:auto_dispatch_models:{owner}", '["openai/gpt-4o"]'
+    )
     calls, progress, deliveries, pushes, planning = [], [], [], [], []
     started = {pm: asyncio.Event(), qa: asyncio.Event()}
     release = asyncio.Event()
@@ -92,7 +104,16 @@ async def test_real_private_turn_parallel_expert_threads_and_automatic_reply(chi
         agent = request["agent_id"]
         if agent == chief_id:
             current.update(request)
-            calls.extend(await invoke(middleware, request, "octop_bot_delegate", 2))
+            calls.extend(
+                await invoke(
+                    middleware,
+                    request,
+                    "octop_bot_delegate",
+                    2,
+                    collaboration="team",
+                    assistant_ids=[pm, qa],
+                )
+            )
             answer = "我来分工，完成后会在这里汇总。"
         else:
             assert agent in started and agent not in inputs
@@ -123,6 +144,7 @@ async def test_real_private_turn_parallel_expert_threads_and_automatic_reply(chi
             {
                 "type": "user_turn",
                 "text": REQUEST,
+                "model": "openai/gpt-4o",
                 "bot_browser": True,
                 "messages": [{"role": "user", "id": "one-turn", "content": REQUEST}],
             }
@@ -130,6 +152,10 @@ async def test_real_private_turn_parallel_expert_threads_and_automatic_reply(chi
         frames = await ws.drain_turn()
     assert len(calls) == 2 and all(c["accepted"] for c in calls), frames
     tid = current["thread_id"]
+    turn = current["configurable"]["personal_request"]
+    assert turn["message_id"] == current["messages"][-1].id == "one-turn"
+    assert turn["model"] == "openai/gpt-4o"
+    assert {pm, qa} <= set(turn["assistant_ids"])
     items = tasks.list_for_source(owner, "chat_thread", tid).items
     assert len(items) == 1 and items[0].personal_chat and items[0].title == REQUEST
     org = tasks.runs.org
@@ -137,6 +163,16 @@ async def test_real_private_turn_parallel_expert_threads_and_automatic_reply(chi
         await asyncio.wait_for(asyncio.gather(*(e.wait() for e in started.values())), 5)
         progress.extend(await invoke(middleware, current, "octop_bot_progress"))
         assert not deliveries and len(planning) == 1
+        addition = prepare_turn(manager, row, tid, "add", "补充要求")
+        snapshot = addition["configurable"]["personal_request"]
+        assert snapshot["tasks"] == {
+            items[0].group_id: {
+                "run_id": items[0].run_id,
+                "generation": items[0].generation,
+                "requirements_version": items[0].requirements_version,
+            }
+        }
+        assert "append" in context_data(addition)["tasks"][0]["actions"]
         assert {
             s["name"] for s in progress[0]["assignments"][0]["steps"] if s["status"] == "running"
         } == {
@@ -150,6 +186,8 @@ async def test_real_private_turn_parallel_expert_threads_and_automatic_reply(chi
             session_key=current["configurable"]["session_key"],
         )
         assert not tasks.personal_progress(owner, other)
+        isolated = prepare_turn(manager, row, other, "different", "补充要求")
+        assert not context_data(isolated)["tasks"]
     finally:
         release.set()
         snap = await org.drain(org.principal(owner), items[0].run_id)
@@ -178,47 +216,240 @@ async def test_real_private_turn_parallel_expert_threads_and_automatic_reply(chi
             assert history.json()["messages"][-1]["id"].startswith("handoff:")
 
 
+def prepare_turn(manager, row, tid, mid, text, **overrides):
+    return manager._prepare_stream_request(
+        row.agent_id,
+        {
+            "thread_id": tid,
+            "agent_id": row.agent_id,
+            "user": str(row.user_id),
+            "messages": [{"role": "user", "content": text, "id": mid}],
+            "model": "openai/gpt-4o",
+            "configurable": {
+                "octop_bot_browser": True,
+                "personal_request": {"text": text, "message_id": mid},
+            },
+            **overrides,
+        },
+    )
+
+
+def context_data(request):
+    return json.loads(request["configurable"][CONFIG_KEY].split("\n\n")[-1])
+
+
 async def test_delegation_needs_real_experts_and_cannot_publish(chief):
     client, server, auth, manager, row, middleware = chief
     tid = server.app_runtime.gateway.thread_registry.create_thread(
         agent_id=row.agent_id, user_id=row.user_id, channel_type="dashboard", session_key="local"
     )
-    for text, reason in [
-        (REQUEST, "expert_unavailable"),
-        ("请勿派发任务，比较 A/B", "not_a_personal_request"),
-        ("请不要安排任何助手，比较 A/B", "not_a_personal_request"),
-        ("请安排「功能规划专家」整理清单", "expert_unavailable"),
-        ("任务进度页的状态是什么意思？", "not_a_personal_request"),
-        ("只回答，不派发任务：任务进度页应展示什么？", "not_a_personal_request"),
-        ("请安排功能规划助手比较 A/B", "expert_unavailable"),
-        ("把刚才那个继续做", "clarification_required"),
-        ("帮我发布任务：组织大家开会", "not_a_personal_request"),
-        ("不要派活，只说一下怎么用", "not_a_personal_request"),
-    ]:
-        request = {
-            "thread_id": tid,
-            "agent_id": row.agent_id,
-            "user": str(row.user_id),
-            "messages": [{"role": "user", "content": text}],
-            "configurable": {
-                "octop_bot_browser": True,
-                "personal_request": {"text": text, "message_id": "test"},
-            },
-        }
-        assert await invoke(middleware, request, "octop_bot_delegate") == [
-            {"accepted": False, "reason": reason}
+    expert = await create_agent(client, auth, name="文档专家")
+    for index, (text, options, reason) in enumerate(
+        [
+            (
+                REQUEST,
+                {"collaboration": "team", "assistant_ids": [expert, "missing"]},
+                "expert_unavailable",
+            ),
+            ("请安排「功能规划专家」整理清单", {"assistant": "功能规划专家"}, "expert_unavailable"),
+            ("请安排功能规划助手比较 A/B", {"assistant": "功能规划助手"}, "expert_unavailable"),
+            (
+                "安排两位专家",
+                {"collaboration": "team", "assistant_ids": [expert, expert]},
+                "requires_distinct_experts",
+            ),
+            ("把刚才那个继续做", {}, "assistant_required"),
+            (
+                "请安排一位专家",
+                {"assistant": expert, "collaboration": "team"},
+                "requires_distinct_experts",
+            ),
+            ("帮我发布任务：组织大家开会", {}, "assistant_required"),
         ]
-    for raw, reason in [
-        ("仅输出文本，禁止写文件。比较 A。汇总 B。", "readonly_requires_intact_text"),
-        ("背景说明：保留三十天。比较 A。汇总 B。", "requires_intact_text"),
-    ]:
-        request["configurable"]["personal_request"]["text"] = raw
-        request["messages"][0]["content"] = raw
-        reply = await invoke(
-            middleware, request, "octop_bot_delegate", assignments=["比较 A", "汇总 B"]
+    ):
+        request = prepare_turn(manager, row, tid, f"invalid-{index}", text)
+        [reply] = await invoke(middleware, request, "octop_bot_delegate", **options)
+        assert reply["accepted"] is False and reply["reason"] == reason
+    for index, text in enumerate(
+        [
+            "请勿派发任务，比较 A/B",
+            "请不要安排任何助手，比较 A/B",
+            "任务进度页的状态是什么意思？",
+            "只回答，不派发任务：任务进度页应展示什么？",
+            "不要派活，只说一下怎么用",
+            "安排文档专家整理清单",
+        ]
+    ):
+        request = prepare_turn(manager, row, tid, f"ask-{index}", text, conversation_mode="ask")
+        assert context_data(request)["can_dispatch"] is False
+        [reply] = await invoke(middleware, request, "octop_bot_delegate", assistant=expert)
+        assert reply == {"accepted": False, "reason": "dispatch_disabled"}
+    for index, text in enumerate(
+        [
+            "仅输出文本，禁止写文件。比较 A。汇总 B。",
+            "背景说明：保留三十天。比较 A。汇总 B。",
+        ]
+    ):
+        request = prepare_turn(manager, row, tid, f"split-{index}", text)
+        [reply] = await invoke(
+            middleware,
+            request,
+            "octop_bot_delegate",
+            assistant=expert,
+            assignments=["比较 A", "汇总 B"],
         )
-        assert reply == [{"accepted": False, "reason": reason}]
+        assert reply["accepted"] is False and reply["reason"] == "requires_intact_text"
     assert manager.personal_tasks.runs.org.goals.list_for(row.user_id) == []
+
+
+async def test_private_snapshot_freezes_only_prior_owned_text_and_scopes_recovery(
+    chief, monkeypatch
+):
+    client, server, auth, manager, row, _ = chief
+    uid = row.user_id
+    registry = server.app_runtime.gateway.thread_registry
+    tid, other = [
+        registry.create_thread(
+            agent_id=row.agent_id, user_id=uid, channel_type="dashboard", session_key="local"
+        )
+        for _ in range(2)
+    ]
+    expert = await create_agent(client, auth, name="文档专家")
+    server.services.agent_repo.update_config(expert, description="只负责文档整理")
+    disabled = await create_agent(client, auth, name="停用专家")
+    server.services.agent_repo.set_enabled(disabled, False)
+    repo = server.services.thread_message_repo
+
+    def entry(mid, body, author=uid, role="human", **extra):
+        kwargs = {"octop_author_user_id": author, **extra}
+        data = json.dumps({"data": {"content": body, "additional_kwargs": kwargs}})
+        return ThreadMessageInput(mid, role, data, 1)
+
+    original = " 材料甲" + "内容" * 200 + "全文结尾 "
+    entries = [
+        entry("old", original),
+        entry("attachment", "文件路径", octop_inbound_attachments=[{"path": "inbound/a"}]),
+        entry("other", "其他用户内容", uid + 1),
+        entry("reply", "助手回复", role="ai"),
+        entry("recent", "材料乙"),
+        entry("now", "请比较"),
+        entry("future", "后续消息"),
+    ]
+    repo.replace_all(tid, entries)
+    repo.replace_all(other, [entry("leak", "另一会话内容")])
+    req = prepare_turn(manager, row, tid, "now", "请比较")
+    turn = req["configurable"]["personal_request"]
+    assert (turn["owner_id"], turn["chief_id"], turn["thread_id"]) == (uid, row.agent_id, tid)
+    assert turn["refs"] == {
+        "old": hashlib.sha256(original.encode()).hexdigest(),
+        "recent": hashlib.sha256("材料乙".encode()).hexdigest(),
+    }
+    assert turn["history_end"] == 5 and turn["history_ready"]
+    assert req["configurable"]["team_peers"] == []
+    data = context_data(req)
+    assert data["history"] == [
+        {"message_id": "old", "preview": original[:160]},
+        {"message_id": "recent", "preview": "材料乙"},
+    ]
+    assert any(
+        e["agent_id"] == expert and e["description"] == "只负责文档整理" for e in data["experts"]
+    )
+    assert turn["assistant_names"][expert] == "文档专家"
+    assert disabled not in turn["assistant_ids"] and row.agent_id not in turn["assistant_ids"]
+    for mid in ("old", "reply", "other", "attachment"):
+        with pytest.raises(OctopError):
+            prepare_turn(manager, row, tid, mid, "不同原文")
+    with pytest.raises(OctopError):
+        prepare_turn(manager, row, tid, "now", "请比较", user=str(uid + 1))
+    for key in ("agent_id", "thread_id", "user"):
+        mismatched = {"octop_bot_browser": True, key: "different"}
+        with pytest.raises(OctopError):
+            prepare_turn(manager, row, tid, "now", "请比较", configurable=mismatched)
+    for route in [{"model": "other/model"}, {"octop_auto_route": True}]:
+        override = {
+            "octop_bot_browser": True,
+            "personal_request": {"text": "请比较", "message_id": "now"},
+            **route,
+        }
+        checked = prepare_turn(manager, row, tid, "now", "请比较", configurable=override)
+        assert checked["configurable"]["personal_request"]["model"] == ""
+    frozen = {"octop_bot_browser": True, "personal_request": turn}
+    with pytest.raises(OctopError):
+        prepare_turn(manager, row, other, "now", "请比较", configurable=frozen)
+    changed = prepare_turn(
+        manager, row, tid, "now", "请比较", configurable=frozen, messages=[], model="other/model"
+    )
+    assert changed["configurable"]["personal_request"]["model"] == ""
+    repo.replace_all(tid, [entry("old", "被替换的材料"), *entries[1:]])
+    resumed = prepare_turn(manager, row, tid, "now", "请比较", configurable=frozen, messages=[])
+    assert resumed["configurable"]["personal_request"] == turn
+    assert context_data(resumed)["history"] == [{"message_id": "recent", "preview": "材料乙"}]
+    monkeypatch.setattr("octop.infra.agents.private_context._MAX_REFS", 1)
+    limited = prepare_turn(manager, row, tid, "now", "请比较")
+    assert not context_data(limited)["history_complete"]
+    assert list(limited["configurable"]["personal_request"]["refs"]) == ["recent"]
+    repo.mark_projection(tid, "pending")
+    delayed = prepare_turn(manager, row, tid, "new", "请比较")
+    assert not delayed["configurable"]["personal_request"]["history_ready"]
+    assert not context_data(delayed)["history"]
+
+
+async def test_native_handoff_cannot_bypass_private_tools(chief):
+    from octop.infra.agents.private_context import PrivateHandoffGuard
+
+    _, server, _, manager, row, middleware = chief
+    tid = server.app_runtime.gateway.thread_registry.create_thread(
+        agent_id=row.agent_id, user_id=row.user_id, channel_type="dashboard", session_key="local"
+    )
+    stack = manager._build_harness_config(row).middleware
+    guard = next(m for m in stack if isinstance(m, PrivateHandoffGuard))
+
+    def ask_agent(message: str) -> str:
+        """Forbidden alternate handoff."""
+        pytest.fail("peer call escaped private chief scope")
+
+    class Forced(ToolModel):
+        def bind_tools(self, tools, **kwargs):
+            names = {t.name if hasattr(t, "name") else t.get("name") for t in tools}
+            assert not names.intersection({"task", "ask_agent", "agent_list", "acp_runner"})
+            if readonly:
+                assert {n for n in names if n.startswith("octop_bot_")} == {
+                    "octop_bot_roster",
+                    "octop_bot_progress",
+                }
+                return self
+            assert {"octop_bot_roster", "octop_bot_create"} <= names
+            return super().bind_tools(tools, **kwargs)
+
+    for mode in ("craft", "ask", "plan", "disabled"):
+        readonly = mode != "craft"
+        config = {"octop_bot_browser": True}
+        if mode in ("craft", "disabled"):
+            config["personal_request"] = {
+                "text": "请 @专家 整理",
+                "message_id": mode,
+                "can_dispatch": not readonly,
+            }
+        else:
+            config["conversation_mode"] = mode  # e.g. attachment without a personal_request
+        request = prepare_turn(manager, row, tid, mode, "请 @专家 整理", configurable=config)
+        if readonly:
+            extra = request["configurable"]["conversation_mode_extra_read_tools"]
+            assert {"octop_bot_roster", "octop_bot_progress"} <= set(extra)
+        call = {"name": "ask_agent", "args": {"message": "代发"}, "id": "bypass"}
+        if readonly:
+            call.update(name="octop_bot_team_memory", args={"text": "禁止修改"})
+        model = Forced(
+            responses=[AIMessage(content="", tool_calls=[call]), AIMessage(content="OK")]
+        )
+        graph = create_deep_agent(model=model, tools=[ask_agent], middleware=[guard, middleware])
+        chat = ChatRequest.coerce(request)
+        result = await graph.ainvoke(
+            {"messages": chat.normalize_messages()}, chat.to_runnable_config()
+        )
+        [response] = [m for m in result["messages"] if isinstance(m, ToolMessage)]
+        assert response.status == "error" and response.tool_call_id == "bypass"
+    assert not manager.personal_tasks.personal_progress(row.user_id, tid)
 
 
 async def test_external_chief_tools_are_bound_to_owner_and_current_turn(chief, monkeypatch):
@@ -231,11 +462,10 @@ async def test_external_chief_tools_are_bound_to_owner_and_current_turn(chief, m
         agent_id=aid, user_id=uid, channel_type="dashboard", session_key="local"
     )
     monkeypatch.setattr(
-        manager, "effective_managed_runner", lambda r: "codex" if r and r.agent_id == aid else None
+        manager, "effective_managed_runner", lambda r, *_: "codex" if r.agent_id == aid else None
     )
-    monkeypatch.setattr(manager._harness_manager.team, "list_peers", lambda *a, **k: [])
 
-    async def prepare(**overrides):
+    async def prepare(mid="sample", text="发布任务", **overrides):
         request = {
             "agent_id": aid,
             "user": str(uid),
@@ -243,7 +473,7 @@ async def test_external_chief_tools_are_bound_to_owner_and_current_turn(chief, m
             "configurable": {
                 "locale": "zh",
                 "octop_bot_browser": True,
-                "personal_request": {"text": "发布任务", "message_id": "sample"},
+                "personal_request": {"text": text, "message_id": mid},
             },
             **overrides,
         }
@@ -255,9 +485,10 @@ async def test_external_chief_tools_are_bound_to_owner_and_current_turn(chief, m
         {"user": str(uid + 1)},
         {"thread_id": "other"},
         {"source": "octop_bot_group/octop-bot"},
-        {"configurable": {}},
-        {"allowed_tools": []},
     ):
+        with pytest.raises(OctopError):
+            await prepare(**denied)
+    for denied in ({"configurable": {}}, {"allowed_tools": []}):
         assert (await prepare(**denied))[1] is None
     req, spec = await prepare()
     assert "octop_bot_create" in req["configurable"]["acp_prompt_note"]
@@ -285,6 +516,8 @@ async def test_external_chief_tools_are_bound_to_owner_and_current_turn(chief, m
             "octop_bot_create_group",
             "octop_bot_roster",
             "octop_bot_delegate",
+            "octop_bot_tell_task",
+            "octop_bot_reply_task",
             "octop_bot_propose_dispatch",
             "octop_bot_progress",
         }
@@ -305,72 +538,97 @@ async def test_external_chief_tools_are_bound_to_owner_and_current_turn(chief, m
         assert set(ids) <= {bot["agent_id"] for bot in roster["bots"]}
         assert roster["groups"][0]["name"] == "研发"
         reply = await rpc("octop_bot_delegate", user=999, personal_request={"text": REQUEST})
-        assert "not_a_personal_request" in reply["content"][0]["text"]
+        assert reply.get("isError") or not json.loads(reply["content"][0]["text"])["accepted"]
         assert not manager.personal_tasks.runs.org.goals.list_for(uid)
     assert (await rpc("octop_bot_create", name="Late", instructions="late"))["isError"]
 
-    req, spec = await prepare()
-    url = urlsplit(spec["url"])
-    req["configurable"]["personal_request"]["text"] = "请安排「功能规划专家」整理清单"
+    for options in (
+        {"conversation_mode": "ask"},
+        {"configurable": {"octop_bot_browser": True, "acp_session_mode": "plan"}},
+    ):
+        req, spec = await prepare("readonly", "请勿修改", **options)
+        url = urlsplit(spec["url"])
+        with bind_chief_turn(aid, tid, req):
+            assert {tool["name"] for tool in (await rpc())["tools"]} == {
+                "octop_bot_progress",
+                "octop_bot_roster",
+            }
+            assert (await rpc("octop_bot_delegate", assistant=ids[0]))["isError"]
+            assert (await rpc("octop_bot_create", name="禁用", instructions="禁用"))["isError"]
 
-    tasks = manager.personal_tasks
-    coordinate = AsyncMock(wraps=tasks.coordinate)
-    monkeypatch.setattr(tasks, "coordinate", coordinate)
+    req, spec = await prepare("missing", "请安排「功能规划专家」整理清单")
+    url = urlsplit(spec["url"])
+    assert set(ids) <= set(req["configurable"]["personal_request"]["assistant_ids"])
     with bind_chief_turn(aid, tid, req):
         replies = await asyncio.gather(
-            rpc("octop_bot_delegate"), rpc("octop_bot_delegate", agent_id=ids[0])
+            rpc("octop_bot_delegate", assistant="功能规划专家"),
+            rpc("octop_bot_delegate", assistant="功能规划专家"),
         )
         for reply in replies:
             result = json.loads(reply["content"][0]["text"])
             assert result["reason"] == "expert_unavailable"
-            assert result["retryable"] is False and result["message"]
-        assert coordinate.await_count == 1
+        alternate = await rpc("octop_bot_delegate", assistant=ids[0])
+        assert json.loads(alternate["content"][0]["text"])["reason"] == "expert_unavailable"
+        assert (await rpc("ask_agent", expert="开发专家", message="整理"))["isError"]
+        assert (await rpc("octop_bot_create", name="代替原人选", instructions="整理"))["isError"]
+        assert (await rpc("octop_bot_create_group", name="代派", admin_id=ids[0], member_ids=ids))[
+            "isError"
+        ]
         assert (await rpc("octop_bot_progress"))["content"]
-    req, spec = await prepare()
+        assert not manager.personal_tasks.personal_progress(uid, tid)
+    req, spec = await prepare("next", "请开发专家整理")
     url = urlsplit(spec["url"])
     with bind_chief_turn(aid, tid, req):
-        assert "not_a_personal_request" in (await rpc("octop_bot_delegate"))["content"][0]["text"]
+        assert "ask_agent" not in {card["name"] for card in (await rpc())["tools"]}
+        proposal = await rpc(
+            "octop_bot_propose_dispatch", title="清单", summary="整理", assistant=ids[0]
+        )
+        card = json.loads(proposal["content"][0]["text"])
+        assert card["type"] == "dispatch_proposal" and card["original_text"] == "请开发专家整理"
+        assert not manager.personal_tasks.personal_progress(uid, tid)
 
 
-async def test_missing_expert_stops_managed_turn_before_model(chief, monkeypatch):
+async def test_managed_turn_reaches_model_and_uses_one_id_even_when_expert_is_missing(
+    chief, monkeypatch
+):
     client, server, auth, manager, row, _ = chief
     aid = row.agent_id
-    await create_agent(client, auth, name="产品研发助手")
+    expert = await create_agent(client, auth, name="产品研发助手")
     monkeypatch.setattr(
         manager,
         "effective_managed_runner",
         lambda r: "antigravity" if r and r.agent_id == aid else None,
     )
-    monkeypatch.setattr(manager._harness_manager.team, "list_peers", lambda *a, **k: [])
-    saved = []
-
-    async def append(tid, messages):
-        saved.extend(messages)
-        return messages
-
     agent = manager.get_agent(aid)
-    monkeypatch.setattr(agent, "aappend_messages", append, raising=False)
+    seen = []
+    answer = "当前没有功能规划专家，请指定其他人。"
+
+    async def stream(req):
+        seen.append(req)
+        yield {"type": "token", "node": "agent", "content": answer}
+        yield {"type": "state_snapshot", "data": {"messages": [AIMessage(content=answer)]}}
+
+    monkeypatch.setattr(agent, "stream", stream)
     text = "请安排「功能规划专家」比较 A/B，只返回文字。A v1：管理员。B v2：全员。"
     tid = (await client.post(f"/api/agents/{aid}/threads", headers=auth)).json()["thread_id"]
     async with ws_connect(client._octop_app, chat_ws_path(aid, auth)) as ws:
         await ws.send_json(
-            {
-                "type": "user_turn",
-                "thread_id": tid,
-                "text": text,
-                "bot_browser": True,
-                "messages": [{"role": "user", "content": text, "id": "missing-one"}],
-            }
+            {"type": "user_turn", "thread_id": tid, "text": text, "bot_browser": True}
         )
         frames = await ws.drain_turn()
-    assert agent.last_request is None, frames
-    assert len(saved) == 2 and saved[0].content == text
-    assert any(f.get("content") == saved[1].content for f in frames), frames
-    assert "专家" in saved[1].content or "expert" in saved[1].content
+    [request] = seen
+    cfg = request["configurable"]
+    turn = cfg["personal_request"]
+    assert turn["text"] == request["messages"][-1].content == text
+    assert turn["message_id"] and turn["message_id"] == request["messages"][-1].id
+    assert expert in cfg["acp_prompt_note"] and cfg[CONFIG_KEY] in cfg["acp_prompt_note"]
+    assert not turn["model"]
+    assert any(f.get("content") == answer for f in frames), frames
     history = (await client.get(f"/api/agents/{aid}/threads/{tid}/history", headers=auth)).json()
     assert [m["content"] for m in history["messages"]] == [
-        [{"type": "text", "text": value}] for value in (text, saved[1].content)
+        [{"type": "text", "text": value}] for value in (text, answer)
     ]
+    assert history["messages"][0]["id"] == turn["message_id"]
     assert not manager.personal_tasks.personal_progress(row.user_id, tid)
 
 
@@ -408,6 +666,7 @@ async def test_multi_job_grant_crosses_chats_but_copies_and_receipts_do_not(
     tasks = manager.personal_tasks
     org = tasks.runs.org
     gateway = server.app_runtime.gateway
+    monkeypatch.setattr("octop.infra.agents.personal_tools.needs_confirmation", lambda *a: False)
     parts = ["write Alpha", "write Beta"]
     started, deliveries, receipts = {}, [], []
     ready = asyncio.Event()
@@ -441,7 +700,7 @@ async def test_multi_job_grant_crosses_chats_but_copies_and_receipts_do_not(
         assert set(request["allowed_tools"]) == FILE_TOOLS
         job = next(part for part in parts if part in str(request["messages"]))
         started[job, agent] = target
-        if len(started) == 4:
+        if len(started) == 2:
             ready.set()
         await asyncio.wait_for(release[job].wait(), 15)
         if agent == pm:
@@ -478,22 +737,18 @@ async def test_multi_job_grant_crosses_chats_but_copies_and_receipts_do_not(
         tid = gateway.thread_registry.create_thread(
             agent_id=row.agent_id, user_id=owner, channel_type="dashboard", session_key="local"
         )
-        text = "In example, send back separate reports. " + ". ".join(parts)
-        return {
-            "thread_id": tid,
-            "agent_id": row.agent_id,
-            "user": str(owner),
-            "messages": [{"role": "user", "content": text}],
-            "configurable": {
-                "octop_bot_browser": True,
-                "personal_request": {"text": text, "message_id": "jobs"},
-            },
-        }
+        return prepare_turn(manager, row, tid, "jobs", "\n".join(parts))
 
     async def dispatch(request):
         return (
             await invoke(
-                middleware, request, "octop_bot_delegate", assignments=parts, workspace="example"
+                middleware,
+                request,
+                "octop_bot_delegate",
+                assignments=parts,
+                workspaces=[{"workspace": "example", "mode": "write"}],
+                collaboration="team",
+                assistant_ids=[pm, qa],
             )
         )[0]
 
@@ -513,7 +768,14 @@ async def test_multi_job_grant_crosses_chats_but_copies_and_receipts_do_not(
     assert len(items) == 2 and not tasks.personal_progress(owner, first["thread_id"])
     try:
         await asyncio.wait_for(ready.wait(), 8)
-        assert len({t.thread_id for t in started.values()}) == 4
+        monkeypatch.setattr("octop.infra.agents.private_context._MAX_TASKS", 1)
+        limited = prepare_turn(manager, row, tid, "follow-up", "现在哪个任务正在执行？")
+        preview = context_data(limited)
+        assert not preview["tasks_complete"] and len(preview["tasks"]) == 1
+        assert preview["tasks"][0]["actions"] == ["progress"]
+        # Independent jobs can overlap, but writes to each copy must be serial.
+        assert set(started) == {(p, pm) for p in parts}
+        assert len({t.thread_id for t in started.values()}) == 2
         assert len({t.copy.work for t in started.values()}) == 2
         assert (root / "shared.md").read_bytes() == b"before"
         if failure == "workspace_revoked":
@@ -540,6 +802,7 @@ async def test_multi_job_grant_crosses_chats_but_copies_and_receipts_do_not(
             if s.status == "failed"
         )
         return
+    assert len({t.thread_id for t in started.values()}) == 4
     assert (root / "shared.md").read_text() == parts[0], receipts
     assert all((root / f"{p}.md").read_text() == "checked" for p in parts)
     assert len(deliveries) == 2 and {chat_id for chat_id, _ in deliveries} == {tid}
@@ -639,24 +902,29 @@ async def test_single_workspace_handoff_under_direct_engine(
         yield {"type": "state_snapshot", "data": {"messages": [AIMessage(content="Done")]}}
 
     monkeypatch.setattr(type(direct), "stream", stream)
-    request = {
-        "thread_id": tid,
-        "agent_id": row.agent_id,
-        "user": str(row.user_id),
-        "messages": [{"role": "user", "content": text}],
-        "configurable": {
-            "octop_bot_browser": True,
-            "personal_request": {"text": text, "message_id": "one"},
-        },
-    }
-    [result] = await invoke(
+    request = prepare_turn(manager, row, tid, "one", text)
+    [card] = await invoke(
         middleware,
         request,
-        "octop_bot_delegate",
-        workspace="example",
-        assignments=["实现新功能", "完成开发和单元测试"],
+        "octop_bot_propose_dispatch",
+        title="工程需求",
+        summary="实现功能和单元测试",
+        assistant=agent,
+        workspaces=[{"path_or_id": "example", "mode": "write"}],
     )
-    assert result["accepted"], result
+    assert card["type"] == "dispatch_proposal", card
+    assert not manager.personal_tasks.personal_progress(row.user_id, tid)
+    confirmed = await client.post(
+        "/api/organization/chat-coordination/confirm",
+        headers=auth,
+        json={
+            "source_id": tid,
+            "proposal_id": card["proposal_id"],
+            "version": card["version"],
+            "workspace_modes": {wid: "write"},
+        },
+    )
+    assert confirmed.status_code == 200, confirmed.text
     tasks = manager.personal_tasks
     [item] = tasks.personal_progress(row.user_id, tid)
     org = tasks.runs.org
@@ -671,7 +939,7 @@ async def test_single_workspace_handoff_under_direct_engine(
 
 @pytest.mark.parametrize(
     ("fault", "generic"),
-    [("append_failed", False), ("push_failed", False), ("delivered", False), ("delivered", True)],
+    [("append_failed", False), ("push_failed", False), ("appended", False), ("appended", True)],
 )
 async def test_execution_and_origin_receipt_are_independent(chief, monkeypatch, fault, generic):
     client, server, auth, manager, row, middleware = chief
@@ -680,7 +948,7 @@ async def test_execution_and_origin_receipt_are_independent(chief, monkeypatch, 
     tid = gateway.thread_registry.create_thread(
         agent_id=row.agent_id, user_id=row.user_id, channel_type="dashboard", session_key="local"
     )
-    text = "请安排「产品研发助手」整理清单，只返回文字。"
+    text = "这次整理清单的人选是产品研发助手，只返回文字。"
     if generic:
         server.services.agent_repo.update_config(pm, description="需求版本对比和冲突分析")
         text = (
@@ -688,16 +956,10 @@ async def test_execution_and_origin_receipt_are_independent(chief, monkeypatch, 
             "只读，禁止写文件，仅返回文字。A v1：仅管理员导出，保留7天。"
             "B v2：全员导出，保留30天，仍要求仅管理员导出。"
         )
-    request = {
-        "thread_id": tid,
-        "agent_id": row.agent_id,
-        "user": str(row.user_id),
-        "messages": [{"role": "user", "content": text}],
-        "configurable": {
-            "octop_bot_browser": True,
-            "personal_request": {"text": text, "message_id": "receipt"},
-        },
-    }
+    server.services.settings_repo.set(
+        f"octop_bot:auto_dispatch_models:{row.user_id}", '["openai/gpt-4o"]'
+    )
+    request = prepare_turn(manager, row, tid, "receipt", text)
     appended = []
 
     async def stream(req):
@@ -720,11 +982,11 @@ async def test_execution_and_origin_receipt_are_independent(chief, monkeypatch, 
     monkeypatch.setattr(manager.get_agent(pm), "stream", stream)
     monkeypatch.setattr(manager.get_agent(row.agent_id), "aappend_messages", append, raising=False)
     monkeypatch.setattr(gateway, "notify_dashboard_push", push)
-    (reply,) = await invoke(middleware, request, "octop_bot_delegate")
-    assert reply["accepted"]
-    assert reply["selections"][0]["reason"] == (
-        "capability_match" if generic else "explicit_expert"
+    (reply,) = await invoke(
+        middleware, request, "octop_bot_delegate", assistant=pm if generic else "产品研发助手"
     )
+    assert reply["accepted"]
+    assert reply["selections"][0]["reason"] == "explicit_expert"
     tasks = manager.personal_tasks
     (item,) = tasks.personal_progress(row.user_id, tid)
     org = tasks.runs.org
@@ -732,6 +994,6 @@ async def test_execution_and_origin_receipt_are_independent(chief, monkeypatch, 
     (progress,) = await invoke(middleware, request, "octop_bot_progress")
     (result,) = progress["assignments"]
     assert result["status"] == "completed" and result["delivery_status"] == fault
-    assert result["delivery_error"] == ("" if fault == "delivered" else fault)
+    assert result["delivery_error"] == ("" if fault == "appended" else fault)
     assert result["executors"] == ["产品研发助手"]
     assert appended == ([] if fault == "append_failed" else [tid])

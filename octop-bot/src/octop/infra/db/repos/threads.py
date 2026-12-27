@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 from collections.abc import Sequence
+from contextlib import nullcontext
 from dataclasses import dataclass, field
 from typing import Any
 
@@ -189,9 +190,10 @@ class ThreadRepo:
         title: str | None = None,
         last_active: int | None = None,
         model_ref: str | None = None,
+        connection: Any | None = None,
     ) -> None:
         ts = now_ts()
-        with self._db.transaction() as conn:
+        with self._db.transaction() if connection is None else nullcontext(connection) as conn:
             conn.execute(
                 "INSERT INTO threads(thread_id, agent_id, user_id, channel_type, "
                 "session_key, title, last_active, created_at, model_ref) "

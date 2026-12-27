@@ -60,7 +60,7 @@ interface UseSlashMentionInputParams {
   selectedConnectors: string[];
   onConnectorsChange?: (names: string[]) => void;
   onSend: (text: string) => void;
-  onNewChat: () => void;
+  onNewChat?: () => void;
   onCancel: () => void;
   isStreaming: boolean;
   onSubmitRef: React.MutableRefObject<() => void>;
@@ -161,13 +161,20 @@ export function useSlashMentionInput({
   }, [slashCommands]);
 
   const slashMenuItems = useMemo<SlashMenuItem[]>(() => {
-    const commands = slashCommands.map((spec) => ({
-      command: spec.usage || `/${spec.name}`,
-      label: labelFor(spec),
-      icon: resolveSlashIcon(spec.icon),
-      tone: spec.tone,
-      spec,
-    }));
+    const commands = slashCommands
+      .filter(
+        (spec) =>
+          onNewChat ||
+          (spec.client_action !== "new_chat" &&
+            !["list", "switch", "resume"].includes(spec.name)),
+      )
+      .map((spec) => ({
+        command: spec.usage || `/${spec.name}`,
+        label: labelFor(spec),
+        icon: resolveSlashIcon(spec.icon),
+        tone: spec.tone,
+        spec,
+      }));
     const skills = (availableSkills ?? [])
       .filter((skill) => skill.enabled && !reservedSlashNames.has(skill.slug))
       .map((skill) => {
@@ -203,6 +210,7 @@ export function useSlashMentionInput({
     return [...commands, ...skills];
   }, [
     slashCommands,
+    onNewChat,
     labelFor,
     availableSkills,
     reservedSlashNames,
@@ -266,7 +274,7 @@ export function useSlashMentionInput({
     (item: SlashMenuItem) => {
       setSlashMenuOpen(false);
       if (item.spec.client_action === "new_chat") {
-        onNewChat();
+        onNewChat?.();
         setText("");
       } else if (item.spec.client_action === "cancel_stream") {
         onCancel();

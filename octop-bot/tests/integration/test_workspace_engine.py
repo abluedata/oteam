@@ -21,7 +21,7 @@ from octop.infra.workspaces.assignment_copy import (
     bind_assignment,
 )
 from octop.infra.workspaces.delegation import set_delegation
-from tests.integration.test_chief_handoffs import chief, invoke  # noqa: F401
+from tests.integration.test_chief_handoffs import chief, invoke, prepare_turn  # noqa: F401
 from tests.support.auth import create_agent
 
 TEXT = "安排工程专家在 example 中修改 start.md 并编写测试。"
@@ -63,6 +63,7 @@ async def workspace_job(chief, tmp_path, monkeypatch):  # noqa: F811
         model="selected",
         after_response=None,
         team=False,
+        readonly=False,
         early_reads=[],
     )
 
@@ -70,16 +71,9 @@ async def workspace_job(chief, tmp_path, monkeypatch):  # noqa: F811
         return messages
 
     monkeypatch.setattr(type(manager.get_agent(expert)), "aappend_messages", append, raising=False)
-    request = {
-        "thread_id": tid,
-        "agent_id": row.agent_id,
-        "user": str(row.user_id),
-        "messages": [{"role": "user", "content": TEXT}],
-        "configurable": {
-            "octop_bot_browser": True,
-            "personal_request": {"text": TEXT, "message_id": "one"},
-        },
-    }
+    # Exercise probe, intake, retries and executor isolation after the confirmation policy.
+    monkeypatch.setattr("octop.infra.agents.personal_tools.needs_confirmation", lambda *a: False)
+    request = prepare_turn(manager, row, tid, "one", TEXT)
 
     async def delegate():
         return (
@@ -87,8 +81,8 @@ async def workspace_job(chief, tmp_path, monkeypatch):  # noqa: F811
                 middleware,
                 request,
                 "octop_bot_delegate",
-                workspace="example",
-                assignments=["修改 start.md", "编写测试"],
+                assistant=expert,
+                workspaces=[{"workspace": "example", "mode": "read" if data.readonly else "write"}],
             )
         )[0]
 
@@ -194,7 +188,15 @@ def job(workspace_job, monkeypatch):
                     resp.raise_for_status()
                     return resp.json()["result"]
 
-                assert {tool["name"] for tool in (await rpc("tools/list"))["tools"]} == FILE_TOOLS
+                advertised = {tool["name"] for tool in (await rpc("tools/list"))["tools"]}
+                if data.readonly:
+                    assert advertised == {"ls", "grep", "glob", "read_file"}
+                    denied = await rpc(
+                        "tools/call", name="delete", arguments={"file_path": "start.md"}
+                    )
+                    assert denied["isError"]
+                else:
+                    assert advertised == FILE_TOOLS
                 for name in ["execute", "send_file_to_user", "read_file"]:
                     blocked = await rpc(
                         "tools/call", name=name, arguments={"file_path": "../outside"}
@@ -207,15 +209,27 @@ def job(workspace_job, monkeypatch):
                         {"file_path": "start.md", "old_string": "before", "new_string": "after"},
                     ),
                 ]:
+                    if data.readonly and name == "edit_file":
+                        break
+                    raw = {"server": server.name, "tool": name, "arguments": args}
+                    if data.readonly:
+                        raw = {"ServerName": server.name, "ToolName": name, "Arguments": args}
                     await self.agent.session_update(
                         session_id,
                         ToolCallStart(
                             session_update="tool_call",
                             tool_call_id=name,
                             title=f"{server.name}: {name}",
-                            raw_input={"server": server.name, "tool": name, "arguments": args},
+                            raw_input=raw,
                         ),
                     )
+                    if data.readonly:
+                        approval = await self.agent.request_permission(
+                            session_id=session_id,
+                            tool_call=acp.schema.ToolCallUpdate(tool_call_id=name),
+                            options=[NS(kind="allow_once", option_id="once")],
+                        )
+                        assert approval.outcome.option_id == "once"
                     result = await rpc("tools/call", name=name, arguments=args)
                     assert not result.get("isError"), result
                     if name == "read_file":
@@ -227,7 +241,8 @@ def job(workspace_job, monkeypatch):
                         ),
                     )
                 assert (root / "start.md").read_bytes() == b"before"
-                assert (data.copies[0].work / "start.md").read_bytes() == b"after"
+                expected = b"before" if data.readonly else b"after"
+                assert (data.copies[0].work / "start.md").read_bytes() == expected
                 text = "Done"
             if data.after_response:
                 data.after_response(bool(self.servers))
@@ -287,8 +302,9 @@ async def test_workspace_team_uses_global_model_and_scopes_files_to_experts(job)
         job.tid,
         "安排工程专家和质量专家分别整理文件与核对清单",
         "multi",
-        TaskOptions(workspace_id=job.wid, collaboration="team"),
+        TaskOptions(workspace_id=job.wid, collaboration="team", assistant_ids=[job.expert, qa]),
         require_experts=True,
+        source_message_id="multi",
     )
     org = job.tasks.runs.org
     snap = await org.drain(org.principal(job.owner), card.run_id)
@@ -450,6 +466,8 @@ async def test_only_current_file_call_can_receive_single_approval(case):
         assert (await client.request_permission(**params)).outcome.outcome == "cancelled"
     else:
         assert reply.outcome.outcome == "cancelled"
+        if case in {"missing_flag", "remember"}:
+            assert client.error == "external_approval_unverified"
 
 
 async def test_antigravity_mcp_format_and_isolated_state_reads(tmp_path):
@@ -547,3 +565,181 @@ async def test_antigravity_mcp_format_and_isolated_state_reads(tmp_path):
         ),
     )
     assert client3.error == "external_tool_blocked"
+
+
+async def test_antigravity_readonly_workspace_approval_through_handoff(job):
+    job.readonly = True
+    engines.set_external_execution_engine(
+        job.services.settings_repo, "antigravity", model="selected"
+    )
+    disable_direct(job)
+    await job.manager.on_execution_engine_changed()
+    result = await job.delegate()
+    assert result["accepted"], result
+    [card] = job.tasks.personal_progress(job.owner, job.tid)
+    org = job.tasks.runs.org
+    snap = await org.drain(org.principal(job.owner), card.run_id)
+    assert snap.status == "completed", snap.steps
+    assert (job.root / "start.md").read_bytes() == b"before"
+    assert (await job.client.post(job.rpc_urls[0], json={"method": "tools/list"})).is_error
+
+
+@pytest.mark.parametrize(
+    "case",
+    [
+        "match",
+        "id_only",
+        "mcp_title",
+        "tool_title",
+        "different_tool_title",
+        "read_kind",
+        "empty_ls",
+        "execute_mcp",
+        "fetch_mcp",
+        "shell_name",
+        "shell_payload",
+        "switch_mode",
+        "wrong_session",
+        "other_call",
+        "foreign",
+        "mismatch",
+        "changed_args",
+        "shell",
+        "explicit_false",
+        "remember",
+        "completed",
+        "failed",
+        "no_mount",
+        "title_only",
+        "reused",
+        "write",
+        "conflicting_title",
+        "changed_update",
+        "wrong_runner",
+        "finished_request",
+    ],
+)
+async def test_antigravity_scoped_approval(tmp_path, case):
+    from unittest.mock import Mock
+
+    from octop.infra.agents.teams.file_target import SERVER_NAME
+
+    client = personal_acp.TextClient(
+        runner="codex" if case == "wrong_runner" else "antigravity", state_dir=tmp_path
+    )
+    client.session_id = "s"
+    if case != "no_mount":
+        client.workspace_calls = set()
+    client.turn = Mock()
+    raw = {"ServerName": SERVER_NAME, "ToolName": "ls", "Arguments": {"path": "."}}
+    if case == "shell_payload":
+        raw["CommandLine"] = "ls"
+    if case == "empty_ls":
+        raw["Arguments"] = None
+    if case == "foreign":
+        raw["ServerName"] = "other"
+    if case == "write":
+        raw["ToolName"] = "write_file"
+    start = ToolCallStart(
+        session_update="tool_call",
+        tool_call_id="id",
+        title=f"{SERVER_NAME}: ls",
+        kind={
+            "execute_mcp": "execute",
+            "fetch_mcp": "fetch",
+            "shell_name": "execute",
+            "shell_payload": "execute",
+            "switch_mode": "switch_mode",
+        }.get(case),
+        name="run_command" if case == "shell_name" else None,
+        raw_input=None if case == "title_only" else raw,
+    )
+    await client.session_update("s", start)
+    if case == "reused":
+        await client.session_update("s", start)
+    if case in {"completed", "failed", "changed_update"}:
+        await client.session_update(
+            "s",
+            ToolCallProgress(
+                session_update="tool_call_update",
+                tool_call_id="id",
+                status=case if case != "changed_update" else "pending",
+                raw_input={**raw, "ToolName": "delete"} if case == "changed_update" else None,
+            ),
+        )
+    request = {**raw}
+    if case == "mismatch":
+        request["ToolName"] = "delete"
+    if case == "changed_args":
+        request["Arguments"] = {"path": "other"}
+    params = {
+        "session_id": "other" if case == "wrong_session" else "s",
+        "tool_call": acp.schema.ToolCallUpdate(
+            tool_call_id="other" if case == "other_call" else "id",
+            raw_input=None if case == "id_only" else request,
+            kind={"shell": "execute", "read_kind": "read", "execute_mcp": "execute"}.get(
+                case, "other"
+            ),
+            title={
+                "conflicting_title": "Shell",
+                "mcp_title": "MCP Tool ls",
+                "tool_title": "ls",
+                "different_tool_title": "MCP Tool delete",
+            }.get(case),
+            status="completed" if case == "finished_request" else "pending",
+        ),
+        "options": [NS(kind="allow_always", option_id="always")],
+    }
+    if case == "explicit_false":
+        params["is_mcp_tool_approval"] = False
+    if case != "remember":
+        params["options"].append(NS(kind="allow_once", option_id="once"))
+    reply = await client.request_permission(**params)
+    if case in {
+        "match",
+        "id_only",
+        "mcp_title",
+        "tool_title",
+        "read_kind",
+        "execute_mcp",
+        "fetch_mcp",
+    }:
+        assert reply.outcome.option_id == "once"
+        assert (await client.request_permission(**params)).outcome.outcome == "cancelled"
+    else:
+        assert reply.outcome.outcome == "cancelled"
+
+
+@pytest.mark.parametrize(
+    ("tool", "args"),
+    [
+        ("ls", {"path": "."}),
+        ("read_file", {"file_path": "start.md"}),
+        ("edit_file", {"file_path": "start.md", "old_string": "before", "new_string": "after"}),
+    ],
+)
+async def test_antigravity_workspace_execute_envelope(tmp_path, tool, args):
+    """Antigravity 1.6.4 reports even file reads as execute on both ACP events."""
+    from unittest.mock import Mock
+
+    from octop.infra.agents.teams.file_target import SERVER_NAME
+
+    client = personal_acp.TextClient(runner="antigravity", state_dir=tmp_path)
+    client.session_id = "s"
+    client.workspace_calls = set()
+    client.file_tools = FILE_TOOLS
+    client.turn = Mock()
+    fields = {
+        "tool_call_id": "id",
+        "kind": "execute",
+        "name": "call_mcp_tool",
+        "title": f"MCP Tool {tool}",
+        "raw_input": {"ServerName": SERVER_NAME, "ToolName": tool, "Arguments": args},
+    }
+    await client.session_update("s", ToolCallStart(session_update="tool_call", **fields))
+    reply = await client.request_permission(
+        session_id="s",
+        tool_call=acp.schema.ToolCallUpdate(**fields),
+        options=[NS(kind="allow_once", option_id="once")],
+    )
+    assert reply.outcome.option_id == "once"

@@ -53,6 +53,29 @@ def apply_smart_approval(
     """Attach smart-approval overrides and return the updated prompt note."""
     from octop.infra.agents.acp import smart_approval
 
+    if configurable.get("octop_bot_text_only"):
+        from octop.infra.agents.acp.session_modes import ask_session_mode_id, session_modes
+
+        # Clear a previous turn's smart-read intent. Keep stricter planning modes.
+        smart_approval.prepare(tid, False)
+        planning = "plan" in (
+            request.get("conversation_mode"),
+            configurable.get("conversation_mode"),
+            configurable.get("acp_session_mode"),
+        )
+        # Keep native tools sandboxed. Only the current chief MCP scope may
+        # consume the user's unattended setting.
+        configurable["chief_scoped_yolo"] = (
+            not planning and configurable.get("acp_permission_mode") == "yolo"
+        )
+        configurable["acp_permission_mode"] = "ask"
+        configurable["acp_session_mode"] = (
+            "plan"
+            if planning and any(mode.id == "plan" for mode in session_modes(runner))
+            else ask_session_mode_id(runner)
+        )
+        return note
+
     supported = runner in {"antigravity", "codex"} or (
         runner == "pi" and getattr(manager.get_row(agent_id), "kind", None) == "expert"
     )

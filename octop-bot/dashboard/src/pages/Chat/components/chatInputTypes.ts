@@ -6,7 +6,7 @@ import type { KnowledgeBase } from "../../../api/modules/knowledgeBases";
 import type { SkillSpec } from "../../Agent/Skills/useSkills";
 import type { ChatAgentOption } from "./ExpertAgentAvatar";
 import type { AgentSubagentSummary } from "../../../api/modules/subagents";
-import type { WorkspaceModelAction } from "./ChatInputActionsRow";
+import type { WorkspaceModelAction } from "./ChatModelControls";
 import type {
   EnqueueChatItemInput,
   QueuedChatItem,
@@ -20,39 +20,7 @@ export interface ChatInputHandle {
   focusComposer: () => void;
 }
 
-export interface ChatInputProps {
-  messages?: ChatMessage[];
-  botName?: string;
-  isCoordinationChat?: boolean;
-  workspaceModel?: WorkspaceModelAction;
-  onSideChat?: (question: string) => void;
-  onPublishTask?: (draftText: string) => void;
-  onSend: (
-    text: string,
-    attachments?: ChatAttachment[],
-  ) => void | boolean | Promise<boolean>;
-  onQueue?: (
-    item: EnqueueChatItemInput,
-  ) => "ok" | "empty" | "full" | Promise<boolean>;
-  queuedItems?: QueuedChatItem[];
-  onRemoveQueued?: (id: string) => void;
-  onReclaimQueued?: (id: string) => QueuedChatItem | null;
-  onSteerQueued?: (id: string) => void;
-  onCancel: () => void;
-  onNewChat: () => void;
-  onUserInput?: () => void;
-  browserRecording?: boolean;
-  browserReplayBusy?: boolean;
-  browserLastRecordingId?: string | null;
-  onStartBrowserRecording?: () => void;
-  onStopBrowserRecording?: () => void;
-  onReplayBrowserRecording?: () => void;
-  isStreaming: boolean;
-  holdSend?: boolean;
-  isTeam?: boolean;
-  disabled?: boolean;
-  initialText?: string;
-  onComposerCleared?: () => void;
+export interface ComposerOptions {
   availableModels?: ResolvedModel[];
   selectedModel?: string | null;
   onModelChange?: (model: string | null) => void;
@@ -82,6 +50,43 @@ export interface ChatInputProps {
   selectedKnowledgeBaseIds?: string[];
   onKnowledgeBaseIdsChange?: (ids: string[]) => void;
   availableSkills?: SkillSpec[];
+}
+
+export interface ChatInputProps extends ComposerOptions {
+  messages?: ChatMessage[];
+  botName?: string;
+  isCoordinationChat?: boolean;
+  chiefChat?: boolean;
+  handoff?: import("../hooks/useChatAttachments").HandoffInput;
+  workspaceModel?: WorkspaceModelAction;
+  onSideChat?: (question: string) => void;
+  onPublishTask?: (draftText: string) => void;
+  onSend: (
+    text: string,
+    attachments?: ChatAttachment[],
+  ) => void | boolean | Promise<boolean>;
+  onQueue?: (
+    item: EnqueueChatItemInput,
+  ) => "ok" | "empty" | "full" | Promise<boolean>;
+  queuedItems?: QueuedChatItem[];
+  onRemoveQueued?: (id: string) => void;
+  onReclaimQueued?: (id: string) => QueuedChatItem | null;
+  onSteerQueued?: (id: string) => void;
+  onCancel: () => void;
+  onNewChat?: () => void;
+  onUserInput?: () => void;
+  browserRecording?: boolean;
+  browserReplayBusy?: boolean;
+  browserLastRecordingId?: string | null;
+  onStartBrowserRecording?: () => void;
+  onStopBrowserRecording?: () => void;
+  onReplayBrowserRecording?: () => void;
+  isStreaming: boolean;
+  holdSend?: boolean;
+  isTeam?: boolean;
+  disabled?: boolean;
+  initialText?: string;
+  onComposerCleared?: () => void;
   availableAgents?: ChatAgentOption[];
   availableExperts?: ChatAgentOption[];
   availableSubagents?: AgentSubagentSummary[];

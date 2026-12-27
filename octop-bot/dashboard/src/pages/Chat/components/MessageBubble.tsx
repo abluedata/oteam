@@ -11,6 +11,7 @@ import {
 } from "react";
 import { Image, Tooltip } from "antd";
 import { CopyButton, QuoteButton } from "./MessageTextActions";
+import { HandoffReceipt } from "./HandoffReceipt";
 import {
   QuoteMessageContext,
   useChatMessageActions,
@@ -825,6 +826,7 @@ function MessageBubble({
   const showSender =
     (isUser || groupPosition === "first" || groupPosition === "only") &&
     (isUser || showAvatar);
+  const sentAt = formatMessageTime(message.timestamp, serverTimezone);
   const senderAvatar = !showSender ? null : isUser ? (
     <Tooltip title={userName || undefined} mouseEnterDelay={0.35}>
       <MessageSender
@@ -853,6 +855,47 @@ function MessageBubble({
     />
   ) : null;
 
+  const attachmentList = attachments.length > 0 && (
+    <>
+      {" "}
+      {imageAttachments.length > 0 && (
+        <ImageGallery images={imageAttachments} agentId={agentId} />
+      )}
+      {(["video", "audio"] as const).map((kind) => {
+        const media = kind === "video" ? videoAttachments : audioAttachments;
+        return (
+          media.length > 0 && (
+            <div key={kind} className={styles.messageMediaList}>
+              {media.map((attachment, idx) => (
+                <ChatMediaPlayer
+                  key={`${attachment.url}-${idx}`}
+                  url={attachment.url}
+                  filename={attachment.filename}
+                  workspacePath={attachment.workspacePath}
+                  mediaType={attachment.mediaType}
+                  kind={kind}
+                  agentId={agentId}
+                />
+              ))}
+            </div>
+          )
+        );
+      })}
+      {fileAttachments.length > 0 && (
+        <FileAttachmentList files={fileAttachments} agentId={agentId} />
+      )}
+    </>
+  );
+  const answer = !isUser && textContent && (
+    <Markdown
+      content={textContent}
+      isStreaming={isStreaming}
+      onRunShellCommand={onRunShellCommand}
+      shellCommandDisabled={shellCommandDisabled}
+      shellCommandDisabledTitle={shellCommandDisabledTitle}
+      renderCustomLink={renderWorkspaceLink}
+    />
+  );
   return (
     <div
       data-quotable-message=""
@@ -873,7 +916,11 @@ function MessageBubble({
           lookups={composerLookups}
         />
       ) : null}
-      <div className={styles.bubbleContent}>
+      <div
+        className={styles.bubbleContent}
+        data-sender-name={isUser ? userName : faceName}
+        data-sender-time={sentAt}
+      >
         {isUser ? (
           <div className={styles.userMsgRow}>
             <div className={styles.userMsgColumn}>
@@ -923,45 +970,7 @@ function MessageBubble({
                 </div>
               ) : (
                 <div className={styles.userText} data-quote-body="">
-                  {imageAttachments.length > 0 && (
-                    <ImageGallery images={imageAttachments} agentId={agentId} />
-                  )}
-                  {videoAttachments.length > 0 && (
-                    <div className={styles.messageMediaList}>
-                      {videoAttachments.map((attachment, idx) => (
-                        <ChatMediaPlayer
-                          key={`${attachment.url}-${idx}`}
-                          url={attachment.url}
-                          filename={attachment.filename}
-                          workspacePath={attachment.workspacePath}
-                          mediaType={attachment.mediaType}
-                          kind="video"
-                          agentId={agentId}
-                        />
-                      ))}
-                    </div>
-                  )}
-                  {audioAttachments.length > 0 && (
-                    <div className={styles.messageMediaList}>
-                      {audioAttachments.map((attachment, idx) => (
-                        <ChatMediaPlayer
-                          key={`${attachment.url}-${idx}`}
-                          url={attachment.url}
-                          filename={attachment.filename}
-                          workspacePath={attachment.workspacePath}
-                          mediaType={attachment.mediaType}
-                          kind="audio"
-                          agentId={agentId}
-                        />
-                      ))}
-                    </div>
-                  )}
-                  {fileAttachments.length > 0 && (
-                    <FileAttachmentList
-                      files={fileAttachments}
-                      agentId={agentId}
-                    />
-                  )}
+                  {attachmentList}
                   {message.content && <div>{message.content}</div>}
                 </div>
               )}
@@ -983,54 +992,14 @@ function MessageBubble({
                 className={cx(styles.assistantText, groupCls)}
                 data-quote-body=""
               >
-                {imageAttachments.length > 0 && (
-                  <ImageGallery images={imageAttachments} agentId={agentId} />
-                )}
-                {videoAttachments.length > 0 && (
-                  <div className={styles.messageMediaList}>
-                    {videoAttachments.map((attachment, idx) => (
-                      <ChatMediaPlayer
-                        key={`${attachment.url}-${idx}`}
-                        url={attachment.url}
-                        filename={attachment.filename}
-                        workspacePath={attachment.workspacePath}
-                        mediaType={attachment.mediaType}
-                        kind="video"
-                        agentId={agentId}
-                      />
-                    ))}
-                  </div>
-                )}
-                {audioAttachments.length > 0 && (
-                  <div className={styles.messageMediaList}>
-                    {audioAttachments.map((attachment, idx) => (
-                      <ChatMediaPlayer
-                        key={`${attachment.url}-${idx}`}
-                        url={attachment.url}
-                        filename={attachment.filename}
-                        workspacePath={attachment.workspacePath}
-                        mediaType={attachment.mediaType}
-                        kind="audio"
-                        agentId={agentId}
-                      />
-                    ))}
-                  </div>
-                )}
-                {fileAttachments.length > 0 && (
-                  <FileAttachmentList
-                    files={fileAttachments}
-                    agentId={agentId}
-                  />
-                )}
-                {textContent && (
-                  <Markdown
-                    content={textContent}
-                    isStreaming={isStreaming}
-                    onRunShellCommand={onRunShellCommand}
-                    shellCommandDisabled={shellCommandDisabled}
-                    shellCommandDisabledTitle={shellCommandDisabledTitle}
-                    renderCustomLink={renderWorkspaceLink}
-                  />
+                {attachmentList}
+                {message.role === "assistant" &&
+                message.id.startsWith("handoff:") ? (
+                  <HandoffReceipt messageId={message.id}>
+                    {answer}
+                  </HandoffReceipt>
+                ) : (
+                  answer
                 )}
               </div>
             )}
@@ -1119,7 +1088,7 @@ function MessageBubble({
                 <div
                   className={cx(styles.msgTime, isUser && styles.msgTimeRight)}
                 >
-                  {formatMessageTime(message.timestamp, serverTimezone)}
+                  <span className={styles.msgTimeValue}>{sentAt}</span>
                   {!isUser && !isStreaming && textContent && (
                     <CopyButton text={textContent} />
                   )}

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+from contextlib import nullcontext
 from dataclasses import dataclass
 from typing import Any
 
@@ -137,6 +138,7 @@ class SessionRepo:
         channel_chat_type: str | None = None,
         channel_metadata: dict[str, Any] | None = None,
         channel_id: str | None = None,
+        connection: Any | None = None,
     ) -> None:
         subject_id, resolved_chat, metadata = _backfill_channel_fields(
             session_key=session_key,
@@ -148,7 +150,7 @@ class SessionRepo:
             channel_metadata=channel_metadata,
         )
         ts = now_ts()
-        with self._db.transaction() as conn:
+        with self._db.transaction() if connection is None else nullcontext(connection) as conn:
             current = conn.execute(
                 "SELECT channel_metadata FROM sessions WHERE session_key = ?",
                 (session_key,),

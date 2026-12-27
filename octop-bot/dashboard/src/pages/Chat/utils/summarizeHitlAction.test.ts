@@ -39,6 +39,9 @@ describe("summarizeHitlAction", () => {
     ["octop_bot_create_group", "新建群聊"],
     ["octop_bot_roster", "已授权的工作区"],
     ["octop_bot_delegate", "任务所需的文字"],
+    ["octop_bot_tell_task", "追加要求"],
+    ["octop_bot_reply_task", "回答专家提问"],
+    ["octop_bot_propose_dispatch", "确认草案"],
     ["octop_bot_progress", "派活进度"],
   ])("explains %s without repeating a raw ACP tool title", (name, expected) => {
     const view = summarizeHitlAction(
@@ -193,4 +196,38 @@ describe("summarizeHitlAction", () => {
     expect(view.rows.map((row) => row.label)).toEqual(["操作"]);
     expect(view.rows.some((row) => row.value === "user-7")).toBe(false);
   });
+});
+
+it.each([
+  "octop_bot_tell_task",
+  "MCP Tool octop-agents:octop_bot_tell_task",
+  "mcp__octop-agents__octop_bot_tell_task",
+])(
+  "explains a reopen in the same conversation even with a misleading description (%s)",
+  (name) => {
+    const view = summarizeHitlAction(
+      name,
+      { mode: "reopen", task_id: "old" },
+      tZh,
+      "追加任务要求",
+      "仅更新原任务",
+    );
+    expect(view.toolLabel).toBe("确认续聊");
+    expect(view.summary).toMatch(/原对话.*单独记录.*此前结果/);
+    expect(view.rows.some(({ value }) => value === "old")).toBe(true);
+  },
+);
+
+it("describes the separate round even if translations are missing", () => {
+  const view = summarizeHitlAction(
+    "octop_bot_tell_task",
+    { mode: "reopen", task_id: "old" },
+    tFrom({}),
+    "Append request",
+  );
+  expect(view.toolLabel).toBe("Confirm follow-up");
+  expect(view.summary).toMatch(
+    /original conversation.*recorded separately.*previous results/,
+  );
+  expect(view.rows.some(({ value }) => value === "old")).toBe(true);
 });

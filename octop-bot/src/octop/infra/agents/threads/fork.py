@@ -190,6 +190,13 @@ async def fork_dashboard_thread(
     thread_message_repo: Any | None = None,
 ) -> dict[str, Any]:
     """Create a dashboard thread seeded through the selected assistant reply."""
+    if (
+        not source.contributed
+        and source.session_key
+        == ThreadRegistry.dashboard_key(agent_id=source.agent_id, user_id=user_id)
+        and await thread_registry.uses_single_dashboard_thread(source.agent_id, user_id)
+    ):
+        raise OctopError.localized(ErrorCode.FORBIDDEN)
     messages = await load_checkpoint_messages(harness, source.thread_id)
     idx = find_assistant_fork_index(
         messages,

@@ -6,7 +6,6 @@ import asyncio
 import logging
 import time
 from collections.abc import Callable
-from typing import Literal, cast
 
 from octop.infra.db.lease import RECONCILE_SECONDS
 from octop.infra.db.pool import DatabasePool
@@ -17,12 +16,13 @@ from octop.infra.workspaces.assignment_copy import AssignmentWorkspace, open_ass
 from octop.infra.workspaces.delegation import set_delegation
 
 from .adaptive import REVIEWS, ready_batch, resolve_nodes, validate_output
-from .decisions import hold_for_rules, project, publish, record, validate_decision
+from .decisions import ask_for_decision, hold_for_rules, project, publish, record, validate_decision
 from .execution import Cancellation, DraftExecutor, Executor, context, digest, draft, finished
 from .expert_sessions import ExpertSessions
-from .goals import Goal, Goals, NewGoal
+from .goals import Goal, Goals, IntakeTransaction, NewGoal
+from .personal_actions import PersonalAction
 from .personal_experts import verify_bound_runner
-from .personal_routing import final_limit
+from .personal_questions import expert_question
 from .prototype import generate, parse
 from .recovery import Recovery, Resolution
 from .routing import Node
@@ -148,10 +148,20 @@ class Organization:
         self._notify(snap)
         return snap
 
-    def _apply(self, actor: Principal, cmd: Command) -> tuple[Receipt, Snapshot, bool]:
+    def _apply(
+        self, actor: Principal, cmd: Command, action: PersonalAction | None = None
+    ) -> tuple[Receipt, Snapshot, bool]:
         with self.db.transaction() as conn:
             before = self.control.snapshot(actor, cmd.run_id, conn=conn)
-            receipt = self.control.submit(actor, cmd, conn=conn)
+            if action:
+                action.validate_change(IntakeTransaction(self.db.dialect, conn), before, cmd)
+            receipt = self.control.submit(
+                actor,
+                cmd,
+                conn=conn,
+                materials=action.materials if action else "",
+                interrupt=bool(action and action.interrupt),
+            )
             if receipt.seq <= before.through_seq:
                 return receipt, before, False
             goal = self.goals.read(actor.user_id, cmd.target_id)
@@ -176,14 +186,22 @@ class Organization:
             receipt.status = after.status
             return receipt, after, True
 
-    async def submit(self, actor: Principal, cmd: Command) -> Receipt:
-        receipt, snap, new = await asyncio.to_thread(self._apply, actor, cmd)
+    async def submit(
+        self, actor: Principal, cmd: Command, *, action: PersonalAction | None = None
+    ) -> Receipt:
+        receipt, snap, new = await asyncio.to_thread(self._apply, actor, cmd, action)
         if new:
             if cmd.kind in ("stop", "pause"):
                 await self._cancel(snap.run_id)
-            elif cmd.kind == "append":
+            elif cmd.kind == "append" and (not action or action.interrupt):
                 # Interrupt only the outgoing revision. A new worker may already hold the run.
-                await self._cancel(snap.run_id, before_revision=snap.requirements_version)
+                try:
+                    await self._cancel(snap.run_id, before_revision=snap.requirements_version)
+                except Exception:
+                    # The new version has committed. Keep the old step running until exit is known.
+                    logger.warning(
+                        "Unconfirmed interruption for run %s", snap.run_id, exc_info=True
+                    )
             self._notify(snap)
         return receipt
 
@@ -341,34 +359,6 @@ class Organization:
             project(conn, end, reason)
             return copy.merge() if copy else ""
 
-    def _ask(self, actor: Principal, goal: Goal, snap: Snapshot, node: Node) -> None:
-        kind = cast(Literal["prototype", "delivery", "decision", "execution"], node.action)
-        text = draft(snap)
-        summary = (
-            goal.plan.intent.decision
-            if kind == "decision"
-            else (f"{kind} · v{snap.requirements_version} · SHA256 {digest(text)}\n{text[:280]}")
-        )
-        if kind != "decision" and not text:
-            raise ControlError("blocked")
-        with self.db.transaction() as conn:
-            latest = self.control.snapshot(actor, snap.run_id, conn=conn)
-            if latest.through_seq != snap.through_seq:
-                raise ControlError("stale")
-            # The approval guards the NEXT action rather than the message that requested it.
-            self.control.request(
-                actor,
-                snap.run_id,
-                kind=kind,
-                assignee_id=goal.owner_id if kind == "execution" else goal.plan.decider,
-                pending_id=f"{snap.run_id}:{node.node_id}",
-                summary=summary,
-                generation=snap.generation,
-                requirements_version=snap.requirements_version,
-                conn=conn,
-            )
-            project(conn, self.control.snapshot(actor, snap.run_id, conn=conn))
-
     async def _advance(self, actor: Principal, goal: Goal, rid: str) -> None:
         while not self._closing:
             snap = await asyncio.to_thread(self._recovery.checkpoint, actor, rid)
@@ -400,6 +390,8 @@ class Organization:
                     and f"{rid}:{n.node_id}" not in approved
                 ]
                 batch = ready_batch(pending, done)
+                if any(g.mode == "write" for g in goal.plan.active_workspace_grants):
+                    batch = batch[:1]
             except ControlError as exc:
                 await self._finish(actor, goal, snap, exc.code)
                 return
@@ -407,7 +399,7 @@ class Organization:
                 await self._finish(actor, goal, snap)
                 return
             if batch[0].kind == "Human":
-                await asyncio.to_thread(self._ask, actor, goal, snap, batch[0])
+                await asyncio.to_thread(ask_for_decision, self.control, actor, goal, snap, batch[0])
                 return
             if len(snap.steps) + len(batch) > goal.plan.intent.action_budget:
                 await self._finish(actor, goal, snap, "action_budget")
@@ -447,11 +439,7 @@ class Organization:
             signal = Cancellation(bind)
             if grants := goal.plan.active_workspace_grants:
                 signal.workspace = open_assignment(self.db, goal.owner_id, grants, snap)
-            if (
-                node.kind == "Agent"
-                and goal.plan.execution
-                and (goal.plan.external_runners or signal.workspace)
-            ):
+            if node.kind == "Agent" and goal.plan.execution:
                 signal.external_revision = snap.requirements_version
             return signal
 
@@ -506,6 +494,9 @@ class Organization:
                                 message_id=step_id,
                                 speaker_id=node.agent,
                                 delta=piece,
+                                requirements_version=snap.requirements_version
+                                if goal.plan.personal_chat
+                                else None,
                             )
                             chunks.append(piece)
 
@@ -515,12 +506,6 @@ class Organization:
                     decision = node.node_id in {"decompose", *REVIEWS}
                     writer = chunks.append if decision else emit
                     text = await self.executor(goal, node, prompt, writer, signal)
-                    if goal.plan.execution and (
-                        node.node_id in {"synthesis", "revision"} or goal.plan.strategy == "single"
-                    ):
-                        limit = final_limit(goal.plan.intent.goal, [a.text for a in snap.appends])
-                        if limit and len(text.strip()) > limit:
-                            raise ControlError("result_too_long")
                     body = "".join(chunks) if chunks else text
                     if not body.strip() or body.strip() != text.strip():
                         raise ControlError("incomplete_output")
@@ -572,10 +557,16 @@ class Organization:
                     uncertain = problem == "external_exit_unconfirmed" or (
                         cancelled and (self._closing or not stopped)
                     )
+                    question = (
+                        expert_question(goal, snap, step_id, node, body)
+                        if not (stopped or problem or cancelled or node.kind != "Agent")
+                        else None
+                    )
                     result = self.control.finish(
                         actor,
                         rid,
                         step_id,
+                        question=question,
                         outcome="unknown"
                         if uncertain
                         else ("cancelled" if stopped else ("failed" if problem else "completed")),

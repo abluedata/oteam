@@ -16,6 +16,7 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import hashlib
 from contextvars import ContextVar
 from typing import Any, Protocol, cast
 
@@ -26,7 +27,21 @@ _CLEANUP_TASKS: dict[tuple[int, str, str], asyncio.Task[Any]] = {}
 
 class _GuardedClient(Protocol):
     _octop_guarded: bool
+    _octop_text_only: bool
     _octop_shared_roots: tuple[str, ...]
+
+
+def _text_chat_cwd(actor: tuple[str, str], tid: str) -> str:
+    # The runner trusts its working directory and persists a session index there.
+    # Never point a text chat at the agent's workspace or a shared ACP directory.
+    from octop.infra.utils.paths import PathLayout
+
+    key = hashlib.sha256("\0".join((*actor, tid)).encode()).hexdigest()
+    directory = PathLayout.from_env().root.resolve() / "acp" / "private-chat" / key
+    if directory.resolve() != directory:
+        raise ValueError("Unsafe private ACP working directory")
+    directory.mkdir(parents=True, exist_ok=True, mode=0o700)
+    return str(directory)
 
 
 def _is_conversation_busy(conversation: Any) -> bool:
@@ -123,6 +138,7 @@ def install_acp_permission_queue() -> None:
     from octop_harness.acp.service import ACPService
 
     from octop.infra.agents.acp import smart_approval
+    from octop.infra.agents.acp.chief_mcp import active_chief_turn, text_chat_actor
 
     smart_turn: ContextVar[bool] = ContextVar("smart_turn", default=False)
     shared_roots_var: ContextVar[tuple[str, ...]] = ContextVar("shared_roots", default=())
@@ -130,9 +146,12 @@ def install_acp_permission_queue() -> None:
     apply_mode = ACPService._apply_permission_mode
 
     async def open_scoped(self: Any, **kwargs: Any) -> Any:
-        guarded = smart_turn.get() and kwargs["runner"] == "antigravity"
+        text_only = text_chat_actor(kwargs.get("thread_id", "")) is not None
+        guarded = (smart_turn.get() or text_only) and kwargs["runner"] == "antigravity"
         if guarded:
-            kwargs["runner_config"] = smart_approval.guarded_runner(kwargs["runner_config"])
+            kwargs["runner_config"] = smart_approval.guarded_runner(
+                kwargs["runner_config"], text_only=text_only
+            )
         if kwargs["runner"] == "pi":
             from octop.infra.agents.settings.acp import pi_bridge_argv
 
@@ -142,12 +161,22 @@ def install_acp_permission_queue() -> None:
         # Octop adds this session flag to the upstream client at runtime.
         client = cast(_GuardedClient, session.client)
         client._octop_guarded = guarded
+        client._octop_text_only = text_only
         client._octop_shared_roots = shared_roots_var.get()
         return session
 
     async def apply_smart_mode(self: Any, conversation: Any, mode: str, **kwargs: Any) -> None:
         client = conversation.client
         client._octop_smart = False
+        client._octop_chief_approval = None
+        if getattr(client, "_octop_text_only", False):
+            active = active_chief_turn(conversation.thread_id)
+            if active and (ctx := active[1].chief_context) and ctx.get("chief_scoped_yolo"):
+                from octop.infra.agents.acp.chief_approval import ChiefApproval
+
+                client._octop_chief_approval = ChiefApproval(
+                    conversation.acp_session_id, active[1], ctx
+                )
         await apply_mode(self, conversation, mode, **kwargs)
         if smart_turn.get():
             expected = "read-only" if conversation.runner == "codex" else "default"
@@ -156,10 +185,22 @@ def install_acp_permission_queue() -> None:
             if conversation.runner in {"antigravity", "pi"}:
                 if not getattr(client, "_octop_guarded", False):
                     raise RuntimeError("Missing smart approval profile")
-                client._octop_smart = True
+                client._octop_smart = not getattr(client, "_octop_text_only", False)
 
     ACPService._open_conversation = open_scoped  # type: ignore[method-assign]
     ACPService._apply_permission_mode = apply_smart_mode  # type: ignore[method-assign]
+    original_update = ACPHostedClient.session_update
+
+    async def session_update(self: Any, session_id: str, update: Any, **kwargs: Any) -> None:
+        chief = getattr(self, "_octop_chief_approval", None)
+        if chief and chief.session_id == session_id:
+            from acp.schema import ToolCallProgress, ToolCallStart
+
+            if isinstance(update, (ToolCallStart, ToolCallProgress)) and update.tool_call_id:
+                chief.observe(update.tool_call_id, update)
+        await original_update(self, session_id, update, **kwargs)
+
+    ACPHostedClient.session_update = session_update  # type: ignore[method-assign]
     original = ACPHostedClient.request_permission
     original_run_turn = ACPService.run_turn
 
@@ -178,6 +219,15 @@ def install_acp_permission_queue() -> None:
             lock = asyncio.Lock()
             setattr(self, _LOCK_ATTR, lock)
         async with lock:
+            chief = getattr(self, "_octop_chief_approval", None)
+            if chief and chief.consume(session_id, tool_call, kwargs.get("is_mcp_tool_approval")):
+                adapter = self._permission_adapter
+                if not adapter.is_hard_blocked(tool_call):
+                    for option in options:
+                        if option.kind == "allow_once":
+                            return adapter.selected_response(
+                                {"optionId": option.option_id, "kind": option.kind}
+                            )
             if getattr(self, "_octop_smart", False):
                 adapter = self._permission_adapter
                 extra_roots = tuple(getattr(self, "_octop_shared_roots", ()) or ())
@@ -212,20 +262,36 @@ def install_acp_permission_queue() -> None:
             await _reset_busy_session(self, thread_id, runner)
         enabled = smart_approval.consume(thread_id)
         roots = smart_approval.consume_shared_roots(thread_id)
-        if runner == "antigravity":
-            previous = await self.get_session(thread_id, runner)
-            if previous and getattr(previous.client, "_octop_guarded", False) != enabled:
-                await self.close_thread_session(thread_id=thread_id, runner=runner)
+        actor = text_chat_actor(thread_id)
+        if actor:
+            kwargs["cwd"] = await asyncio.to_thread(_text_chat_cwd, actor, thread_id)
+            roots = ()
+        previous = await self.get_session(thread_id, runner)
+        if previous and (
+            getattr(previous.client, "_octop_text_only", False) != bool(actor)
+            or (
+                runner == "antigravity"
+                and getattr(previous.client, "_octop_guarded", False) != (enabled or bool(actor))
+            )
+        ):
+            # Changing the permission adapter cwd does not re-root a warm runner.
+            await self.close_thread_session(thread_id=thread_id, runner=runner)
         token = smart_turn.set(enabled)
         roots_token = shared_roots_var.set(roots)
         try:
-            return await original_run_turn(
+            from octop.infra.agents.acp.dispatch_recovery import observe_dispatch
+
+            recovery = observe_dispatch(thread_id, runner, kwargs) if actor else None
+            result = await original_run_turn(
                 self,
                 thread_id=thread_id,
                 runner=runner,
                 restart=restart,
                 **kwargs,
             )
+            if recovery:
+                await recovery.finish(result)
+            return result
         finally:
             shared_roots_var.reset(roots_token)
             smart_turn.reset(token)

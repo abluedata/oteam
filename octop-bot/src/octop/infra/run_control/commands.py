@@ -113,7 +113,9 @@ def refresh_status(snap: Snapshot) -> None:
         snap.status = "stopping" if running else "stopped"
     elif snap.status != "paused" and snap.status not in TERMINAL:
         snap.status = (
-            "running" if running else ("waiting" if snap.pending or snap.rejected else "accepted")
+            "running"
+            if running
+            else ("waiting" if snap.pending or snap.rejected or snap.question else "accepted")
         )
 
 
@@ -360,13 +362,25 @@ class Commands(Journal):
             state.emit(db, "invalidated")
             return state.output(db)
 
-    def submit(self, actor: Principal, command: Command, *, conn: Any = None) -> Receipt:
+    def submit(
+        self,
+        actor: Principal,
+        command: Command,
+        *,
+        conn: Any = None,
+        materials: str = "",
+        interrupt: bool = False,
+    ) -> Receipt:
         with self.transaction(conn) as db:
             state = self.load(db, actor, command.run_id, command.kind)
             snap = state.view
             if (command.target_type, command.target_id) != (snap.target_type, snap.target_id):
                 raise ControlError("forbidden")
-            digest = _digest(command.model_dump())
+            digest = _digest(
+                [command.model_dump(), materials] if materials else command.model_dump()
+            )
+            if interrupt:
+                digest = _digest([digest, "interrupt"])
             if prior := _existing(db, actor, command.command_id, digest):
                 if command.kind == "reject":
                     prior_item = next(
@@ -399,6 +413,25 @@ class Commands(Journal):
             pending = None
             if snap.rejected and kind not in {"append", "stop", "reply"}:
                 raise ControlError("blocked")
+            question = snap.question
+            if command.question_id:
+                if (
+                    not question
+                    or kind != "append"
+                    or question.id != command.question_id
+                    or snap.status != "waiting"
+                    or snap.pending
+                    or question.owner != actor.user_id
+                    or question.expires_at <= now_ts()
+                    or question.generation != snap.generation
+                    or question.requirements_version != snap.requirements_version
+                ):
+                    raise ControlError("stale")
+                snap.question = None
+            elif question:
+                if kind != "stop":
+                    raise ControlError("blocked")
+                snap.question = None
             if kind == "append":
                 # Reissue a fresh ticket for a generic run. The organization scheduler
                 # invalidates these copies when replacing a draft in the same transaction.
@@ -412,6 +445,11 @@ class Commands(Journal):
                     Append(
                         command_id=command.command_id,
                         text=command.text,
+                        materials=materials,
+                        interrupt_targets=[s.step_id for s in snap.steps if s.status == "running"]
+                        if interrupt
+                        else None,
+                        question=question.text if question else "",
                         requirements_version=snap.requirements_version,
                     )
                 )

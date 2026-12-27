@@ -2,6 +2,7 @@ import { useRef, useEffect, useCallback, useMemo, type ReactNode } from "react";
 import type { LinkedTaskMessage } from "../../../api/modules/organizationMessages";
 import type { ChatMessage } from "../hooks/sseHelpers";
 import type { MessageGroup } from "../utils/messageGrouping";
+import { handoffMessageId } from "../utils/taskConversations";
 
 const REAL_EPOCH_MS = 1e11;
 const CLOCK_SKEW_MS = 2500;
@@ -116,6 +117,28 @@ export function anchorTasksToMessageGroups(
       : undefined;
     if (exactIndex !== undefined) {
       attach(turnEndIndex(groups, exactIndex), task);
+      continue;
+    }
+
+    // A reply typed in the task pane belongs after its parent report.
+    // The pane command ID is deliberately not a human message in the main chat.
+    if (task.parent_task_id && task.source_message_id?.startsWith("panel-")) {
+      const parent = tasks.find(
+        (item) =>
+          item.group_id === task.parent_task_id &&
+          item.agent_id === task.agent_id &&
+          item.source_id === task.source_id &&
+          !item.revoked,
+      );
+      if (parent) {
+        const report = idToGroup.get(handoffMessageId(parent));
+        if (report !== undefined) {
+          attach(report, task);
+          continue;
+        }
+      }
+      if (!historyHasMore || ACTIVE_STATUSES.has(task.status))
+        unanchored.push(task);
       continue;
     }
 

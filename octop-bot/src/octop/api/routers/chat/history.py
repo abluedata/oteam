@@ -28,6 +28,7 @@ from octop.infra.agents.threads.fork import fork_dashboard_thread
 from octop.infra.agents.workspace.dir import agent_facing_workspace_dir_from_config
 from octop.infra.errors import ErrorCode, OctopError
 from octop.infra.gateway.hitl.coordinator import pending_hitl_payload
+from octop.infra.gateway.personal_threads import open_dashboard_thread
 from octop.infra.gateway.threads import ThreadRegistry, thread_row_has_messages, thread_visible_to
 from octop.infra.history.trajectory.service import TrajectoryService
 from octop.infra.utils.locale import resolve_request_locale
@@ -376,30 +377,16 @@ async def create_thread(
     user: Any = Depends(current_user),
     server: Any = Depends(get_server),
 ) -> dict[str, Any]:
-    """Start a new conversation (/new equivalent for dashboard).
+    """Open an owned OTeam assistant DM or start a new conversation.
 
     ``rebind=false`` inserts a thread without moving the agent's current
     dashboard session, so an embedded panel can keep its own conversation.
     """
     require_agent_row(agent_id, user=user, as_user=as_user, server=server)
     effective_uid = as_user if as_user is not None else user.id
-    sk = ThreadRegistry.dashboard_key(agent_id=agent_id, user_id=effective_uid)
-    registry = server.app_runtime.gateway.thread_registry
-    if rebind:
-        tid = await registry.reset(
-            agent_id=agent_id,
-            user_id=effective_uid,
-            channel_type=ThreadRegistry.CHANNEL_DASHBOARD,
-            channel_subject_id=str(effective_uid),
-        )
-    else:
-        tid = registry.create_thread(
-            agent_id=agent_id,
-            user_id=effective_uid,
-            channel_type=ThreadRegistry.CHANNEL_DASHBOARD,
-            session_key=sk,
-        )
-    return {"thread_id": tid, "session_key": sk}
+    return await open_dashboard_thread(
+        server.app_runtime.gateway.thread_registry, agent_id, effective_uid, rebind=rebind
+    )
 
 
 def _parse_csv_query(raw: str | None) -> list[str] | None:
@@ -644,6 +631,7 @@ async def rebind_session(
         thread_id=body.thread_id,
         agent_id=agent_id,
         acting_user_id=user.id,
+        dashboard_navigation=True,
     )
     return {"session_key": sk, "thread_id": body.thread_id}
 

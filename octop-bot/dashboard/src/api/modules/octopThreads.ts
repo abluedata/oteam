@@ -44,6 +44,8 @@ export function normalizeThreadArtifacts(
 
 export interface TurnOutcome {
   id: string;
+  /** Server start time in Unix seconds. */
+  started_at?: number;
   status: "running" | "done" | "failed" | "limit_reached" | "aborted";
   phase: string;
   resume_count: number;
@@ -225,6 +227,12 @@ export function fetchPublicShare(shareId: string): Promise<PublicShareView> {
 }
 
 export const octopThreadsApi = {
+  personal: (agentId: string) =>
+    request<{ thread_id: string }>(
+      `/agents/${encodeURIComponent(agentId)}/personal-thread`,
+      { method: "PUT" },
+    ),
+
   list: (agentId: string, limit = 50) =>
     request<OctopThread[]>(
       `/agents/${encodeURIComponent(agentId)}/threads?limit=${limit}`,

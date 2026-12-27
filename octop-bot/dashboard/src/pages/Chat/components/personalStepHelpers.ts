@@ -14,6 +14,8 @@ const errors: Record<string, string> = {
   external_auth_required: "外接账号需要重新登录。",
   external_unavailable: "未找到可用的外接智能体或本地适配器。",
   external_mode_unavailable: "智能体未提供受限执行模式。",
+  external_approval_unverified:
+    "无法核对执行器的审批请求，已停止本次调用。无需重新授权工作区。",
   external_tool_blocked: "已拦截任务授权范围外的工具调用。",
   external_quota_limited: "外接账号额度不足或已限流。",
   external_network_error: "外接服务连接失败，请检查网络。",
@@ -22,6 +24,10 @@ const errors: Record<string, string> = {
   external_forbidden: "外接智能体授权已失效。",
   external_isolation_unavailable: "当前系统无法确认外接进程退出。",
   model_unavailable: "没有可用模型，请检查模型配置。",
+  image_unavailable: "图片无法读取或内容已变化，请在原对话重新上传。",
+  image_not_supported:
+    "这位专家当前使用的模型不支持图片。请换用支持图片的模型。",
+  expert_not_running: "专家未运行，请启动该专家后重新派发。",
   expert_unavailable: "参与分工的专家已不可用，请检查专家状态后重新派活。",
   invalid_decomposition: "分工无效，请明确交付要求后重试。",
   review_unresolved: "复审仍有问题，未交付。请查看审阅意见。",
@@ -32,13 +38,22 @@ const errors: Record<string, string> = {
 };
 
 // Only known evidence codes may become user-facing messages.
+export function isKnownPersonalStepError(
+  error: string | undefined,
+): error is string {
+  return (
+    !!error &&
+    (error === "external_region_unsupported" || Object.hasOwn(errors, error))
+  );
+}
+
 export function explainPersonalStepError(
   error: string | undefined,
   t: TFunction,
 ) {
   if (error === "external_region_unsupported")
     return t("stream_errors.external_region_unsupported");
-  return error && Object.hasOwn(errors, error)
+  return isKnownPersonalStepError(error)
     ? t("chat.publishTask.execution." + error, errors[error])
     : t("chat.publishTask.execution.failed", "该步骤未完成，请查看任务详情。");
 }

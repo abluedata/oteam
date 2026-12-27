@@ -49,6 +49,23 @@ vi.mock("../../../api/modules/fileCheckpoints", () => ({
   fileCheckpointsApi: checkpoints,
 }));
 
+function fileSummary(reverted = false) {
+  return {
+    files: [
+      {
+        path: "src/app.py",
+        added: 2,
+        removed: 0,
+        write_count: 1,
+        tool_names: reverted ? [] : ["write_file"],
+      },
+    ],
+    additions: 2,
+    deletions: 0,
+    reverted,
+  };
+}
+
 function writeMessage(): ChatMessage {
   return {
     id: "assistant-1",
@@ -104,20 +121,7 @@ describe("TurnFileChangeCard", () => {
   });
 
   it("Review opens the turn diff in the right-side dock", async () => {
-    checkpoints.turnSummary.mockResolvedValue({
-      files: [
-        {
-          path: "src/app.py",
-          added: 2,
-          removed: 0,
-          write_count: 1,
-          tool_names: ["write_file"],
-        },
-      ],
-      additions: 2,
-      deletions: 0,
-      reverted: false,
-    });
+    checkpoints.turnSummary.mockResolvedValue(fileSummary());
     const { openTurnDiff } = renderCard([writeMessage()]);
     fireEvent.click(screen.getByRole("button", { name: /1 个文件变更/ }));
     await waitFor(() =>
@@ -145,20 +149,7 @@ describe("TurnFileChangeCard", () => {
   });
 
   it("Undo previews and applies rewind when the preview is safe", async () => {
-    checkpoints.turnSummary.mockResolvedValue({
-      files: [
-        {
-          path: "src/app.py",
-          added: 2,
-          removed: 0,
-          write_count: 1,
-          tool_names: ["write_file"],
-        },
-      ],
-      additions: 2,
-      deletions: 0,
-      reverted: false,
-    });
+    checkpoints.turnSummary.mockResolvedValue(fileSummary());
     checkpoints.rewindPreview.mockResolvedValue({
       safe: [{ path: "src/app.py", before: null, after: "one\ntwo\n" }],
       unsafe: [],
@@ -189,20 +180,7 @@ describe("TurnFileChangeCard", () => {
   });
 
   it("blocks undo when any file is unsafe (all-or-nothing)", async () => {
-    checkpoints.turnSummary.mockResolvedValue({
-      files: [
-        {
-          path: "src/app.py",
-          added: 2,
-          removed: 0,
-          write_count: 1,
-          tool_names: ["write_file"],
-        },
-      ],
-      additions: 2,
-      deletions: 0,
-      reverted: false,
-    });
+    checkpoints.turnSummary.mockResolvedValue(fileSummary());
     checkpoints.rewindPreview.mockResolvedValue({
       safe: [{ path: "src/app.py", before: null, after: "one\ntwo\n" }],
       unsafe: [{ path: "other.md", reason: "external_modified" }],
@@ -225,20 +203,7 @@ describe("TurnFileChangeCard", () => {
   });
 
   it("marks rewound turns and hides undo", async () => {
-    checkpoints.turnSummary.mockResolvedValue({
-      files: [
-        {
-          path: "src/app.py",
-          added: 2,
-          removed: 0,
-          write_count: 1,
-          tool_names: [],
-        },
-      ],
-      additions: 2,
-      deletions: 0,
-      reverted: true,
-    });
+    checkpoints.turnSummary.mockResolvedValue(fileSummary(true));
     renderCard([writeMessage()]);
     expect(
       await screen.findByTestId("turn-change-reverted"),
@@ -393,6 +358,24 @@ describe("TurnFileChangeCard", () => {
     await waitFor(() => {
       expect(checkpoints.turnSummary).toHaveBeenCalledTimes(2);
     });
+  });
+
+  it("does not count a rejected edit as a changed file without a checkpoint", () => {
+    const { container } = renderCard(
+      [
+        {
+          ...writeMessage(),
+          status: "error",
+          toolData: {
+            name: "edit_file",
+            arguments: "{}",
+            errorCode: "tool_error",
+          },
+        },
+      ],
+      null,
+    );
+    expect(container).not.toHaveTextContent("编辑了1个文件");
   });
 
   it("renders nothing when no source knows about files", async () => {

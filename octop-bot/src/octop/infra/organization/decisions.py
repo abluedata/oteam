@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import json
 import time
-from typing import Any
+from typing import Any, Literal, cast
 
 from octop.infra.db.pool import DatabasePool
 from octop.infra.run_control import ControlError, Pending, Principal, RunControl, Snapshot
@@ -13,6 +13,7 @@ from .adaptive import resolve_nodes
 from .execution import digest, draft, finished
 from .goals import Goal
 from .policy import RULE_NODE, resource_refs, rules_for
+from .routing import Node
 
 
 def validate_decision(conn: Any, goal: Goal, before: Snapshot, item: Pending) -> None:
@@ -149,3 +150,34 @@ def project(conn: Any, snapshot: Snapshot, reason: str = "") -> None:
         "UPDATE bot_groups SET pipeline_stage=?,error_message=? WHERE group_id=? AND control_scope<>''",
         (stage, reason, snapshot.target_id),
     )
+
+
+def ask_for_decision(
+    control: RunControl, actor: Principal, goal: Goal, snap: Snapshot, node: Node
+) -> None:
+    kind = cast(Literal["prototype", "delivery", "decision", "execution"], node.action)
+    text = draft(snap)
+    summary = (
+        goal.plan.intent.decision
+        if kind == "decision"
+        else (f"{kind} · v{snap.requirements_version} · SHA256 {digest(text)}\n{text[:280]}")
+    )
+    if kind != "decision" and not text:
+        raise ControlError("blocked")
+    with control.pool.transaction() as conn:
+        latest = control.snapshot(actor, snap.run_id, conn=conn)
+        if latest.through_seq != snap.through_seq:
+            raise ControlError("stale")
+        # The approval guards the NEXT action rather than the message that requested it.
+        control.request(
+            actor,
+            snap.run_id,
+            kind=kind,
+            assignee_id=goal.owner_id if kind == "execution" else goal.plan.decider,
+            pending_id=f"{snap.run_id}:{node.node_id}",
+            summary=summary,
+            generation=snap.generation,
+            requirements_version=snap.requirements_version,
+            conn=conn,
+        )
+        project(conn, control.snapshot(actor, snap.run_id, conn=conn))

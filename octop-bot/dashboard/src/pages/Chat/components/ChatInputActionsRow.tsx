@@ -1,3 +1,4 @@
+import type { ComposerOptions } from "./chatInputTypes";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { useNavigate } from "react-router-dom";
@@ -32,15 +33,10 @@ import {
 import { Tooltip, Popover } from "antd";
 import cx from "classnames";
 import { message } from "@/utils/antdMessage";
-import {
-  catalogOffersUnattendedMode,
-  type AcpSessionMode,
-} from "../../../api/modules/acp";
+import { catalogOffersUnattendedMode } from "../../../api/modules/acp";
 import { acpSessionModeText } from "../../../api/modules/acp";
 import { preferencesApi } from "../../../api/modules/preferences";
 import type { ResolvedModel } from "../../../api/types";
-import type { KnowledgeBase } from "../../../api/modules/knowledgeBases";
-import type { SkillSpec } from "../../Agent/Skills/useSkills";
 import type { ChatAgentOption } from "./ExpertAgentAvatar";
 import type { AgentSubagentSummary } from "../../../api/modules/subagents";
 import {
@@ -51,9 +47,11 @@ import {
 } from "../../../utils/modelOptions";
 import { ModelIcon } from "../../../components/ModelIcon";
 import ChatModelControls, {
-  WorkspaceModelButton,
+  FixedComposerModel,
   type WorkspaceModelAction,
 } from "./ChatModelControls";
+import { AttachmentButton, HandoffScopeButton } from "./ChatInputActionButtons";
+import modelStyles from "./ChatModelControls.module.less";
 import ContextWindowRing from "./ContextWindowRing";
 import SkillPickerPopover from "./SkillPickerPopover";
 import ExpertPickerPopover from "./ExpertPickerPopover";
@@ -70,7 +68,6 @@ import ManagedApprovalPicker from "./ManagedApprovalPicker";
 import SlashCommandMenu from "./SlashCommandMenu";
 import type { SlashMenuGroup } from "../../../utils/slashCategories";
 import type { SlashMenuItem } from "../hooks/useSlashMentionInput";
-import type { HitlSessionPolicy } from "../utils/hitlSessionPolicy";
 import { SHORTCUT_ICON_TONE_CLASS } from "../utils/slashShortcutStyles";
 import { isSttAvailable } from "../../../hooks/useVoiceInput";
 import { parseSkillSlugsInText } from "../utils/skillSlash";
@@ -106,7 +103,9 @@ const _sttAvailable = isSttAvailable();
 
 export type { WorkspaceModelAction } from "./ChatModelControls";
 
-interface ChatInputActionsRowProps {
+interface ChatInputActionsRowProps extends ComposerOptions {
+  chiefChat?: boolean;
+  handoffImages?: boolean;
   workspaceModel?: WorkspaceModelAction;
   onReference?: () => void;
   isMobile: boolean;
@@ -137,36 +136,7 @@ interface ChatInputActionsRowProps {
   compactDisabled?: boolean;
   contextMaxTokens?: number;
   decisionSaved?: number;
-  availableModels?: ResolvedModel[];
-  selectedModel?: string | null;
   defaultModel?: string | null;
-  onModelChange?: (model: string | null) => void;
-  reasoningMode?: "auto" | "enabled" | "disabled";
-  reasoningEffort?: string | null;
-  onReasoningChange?: (
-    mode: "auto" | "enabled" | "disabled",
-    effort: string | null,
-  ) => void;
-  conversationMode?: "ask" | "plan" | "craft";
-  onConversationModeChange?: (mode: "ask" | "plan" | "craft") => void;
-  sessionModes?: AcpSessionMode[];
-  sessionMode?: string;
-  onSessionModeChange?: (modeId: string) => void;
-  smartAvailable?: boolean;
-  hitlPolicy?: HitlSessionPolicy;
-  onHitlPolicyChange?: (policy: HitlSessionPolicy) => void;
-  lockThreadSettings?: boolean;
-  availableConnectors?: {
-    mcp_server_name: string;
-    label: string;
-    kind: string;
-  }[];
-  selectedConnectors?: string[];
-  onConnectorsChange?: (names: string[]) => void;
-  availableKnowledgeBases?: KnowledgeBase[];
-  selectedKnowledgeBaseIds?: string[];
-  onKnowledgeBaseIdsChange?: (ids: string[]) => void;
-  availableSkills?: SkillSpec[];
   onInsertSkillCommand?: (slug: string) => void;
   availableExperts?: ChatAgentOption[];
   onInsertExpertMention?: (agent: ChatAgentOption) => void;
@@ -179,7 +149,7 @@ interface ChatInputActionsRowProps {
   managed?: boolean;
   onFileSelect: () => void;
   onFolderSelect: () => void;
-  onNewChat: () => void;
+  onNewChat?: () => void;
   onPublishTask?: () => void;
   onPolish: () => void;
   onToggleVoice: () => void;
@@ -188,6 +158,8 @@ interface ChatInputActionsRowProps {
 }
 
 export default function ChatInputActionsRow({
+  chiefChat = false,
+  handoffImages,
   workspaceModel,
   onReference,
   isMobile,
@@ -282,7 +254,6 @@ export default function ChatInputActionsRow({
   const [preferredBusy, setPreferredBusy] = useState(false);
   const [isCompact, setIsCompact] = useState(false);
   const [shortcutOpen, setShortcutOpen] = useState(false);
-  const [uploadOpen, setUploadOpen] = useState(false);
   const [reasoningModelRef, setReasoningModelRef] = useState<string | null>(
     null,
   );
@@ -310,7 +281,8 @@ export default function ChatInputActionsRow({
     CompactPickerKey | "effort" | null
   >(null);
 
-  const useCompactControls = isMobile || isCompact;
+  const handoff = handoffImages !== undefined;
+  const useCompactControls = chiefChat || handoff || isMobile || isCompact;
 
   useLayoutEffect(() => {
     if (!plusMenuEl || isMobile) {
@@ -363,6 +335,8 @@ export default function ChatInputActionsRow({
 
   const showModelPicker =
     !managed &&
+    !handoff &&
+    !(chiefChat && workspaceModel) &&
     Boolean(availableModels && availableModels.length > 0 && onModelChange);
 
   useEffect(() => {
@@ -920,7 +894,7 @@ export default function ChatInputActionsRow({
           </span>
         </button>
       )}
-      {showModelPicker && (
+      {showModelPicker && !chiefChat && (
         <button
           type="button"
           className={cx(
@@ -1048,7 +1022,7 @@ export default function ChatInputActionsRow({
           </span>
         </button>
       )}
-      {useCompactControls && (
+      {useCompactControls && !chiefChat && (
         <button
           type="button"
           className={cx(
@@ -1315,46 +1289,32 @@ export default function ChatInputActionsRow({
 
     return (
       <>
-        <Tooltip title={t("chatWelcome.newChat")} mouseEnterDelay={0.4}>
-          <button
-            className={styles.newChatBtn}
-            onClick={onNewChat}
-            type="button"
-            aria-label={t("chatWelcome.newChat")}
-          >
-            <MessageSquarePlus size={16} strokeWidth={1.75} />
-          </button>
-        </Tooltip>
-        {onPublishTask && (
+        {!handoff && onNewChat && (
+          <Tooltip title={t("chatWelcome.newChat")} mouseEnterDelay={0.4}>
+            <button
+              className={styles.newChatBtn}
+              onClick={onNewChat}
+              type="button"
+              aria-label={t("chatWelcome.newChat")}
+            >
+              <MessageSquarePlus size={16} strokeWidth={1.75} />
+            </button>
+          </Tooltip>
+        )}
+        {!handoff && onPublishTask && (
           <PublishTaskShortcutBtn
             compact={useCompactControls}
             onClick={onPublishTask}
           />
         )}
-        {!useCompactControls && (
-          <Popover
-            trigger="click"
-            placement="topLeft"
-            open={uploadOpen}
-            onOpenChange={setUploadOpen}
-            overlayClassName={styles.skillPickerPopover}
-            content={renderUploadMenu(() => setUploadOpen(false))}
-          >
-            <Tooltip
-              title={t("upload.tooltip", "Upload")}
-              mouseEnterDelay={0.4}
-            >
-              <button
-                className={styles.secondaryBtn}
-                type="button"
-                disabled={uploading}
-                aria-label={t("upload.tooltip", "Upload")}
-                aria-haspopup="menu"
-              >
-                <Paperclip size={16} />
-              </button>
-            </Tooltip>
-          </Popover>
+        {(!useCompactControls || chiefChat || handoff) && (
+          <AttachmentButton
+            handoffImages={handoffImages}
+            uploading={uploading}
+            disabled={disabled}
+            onFileSelect={onFileSelect}
+            menu={renderUploadMenu}
+          />
         )}
         {!useCompactControls && !managed && (
           <Popover
@@ -1415,7 +1375,16 @@ export default function ChatInputActionsRow({
               <div className={styles.plusFlyout}>
                 {!isMobile || !compactPicker ? (
                   <div ref={setPlusMenuEl} className={styles.plusFlyoutMenu}>
-                    {renderPlusMenu()}
+                    {handoff ? (
+                      <WritingTools
+                        disabled={polishDisabled}
+                        polishing={polishing}
+                        polish={onPolish}
+                        close={closePlusMenu}
+                      />
+                    ) : (
+                      renderPlusMenu()
+                    )}
                   </div>
                 ) : null}
                 {compactPicker ? (
@@ -1466,7 +1435,7 @@ export default function ChatInputActionsRow({
             </Tooltip>
           </Popover>
         )}
-        {approvalPicker}
+        {handoff ? <HandoffScopeButton /> : approvalPicker}
       </>
     );
   };
@@ -1529,6 +1498,7 @@ export default function ChatInputActionsRow({
       className={cx(
         styles.actionsRow,
         useCompactControls && styles.actionsRowCompact,
+        (chiefChat || handoff) && modelStyles.chiefRow,
       )}
     >
       {showModelPicker && (
@@ -1564,9 +1534,14 @@ export default function ChatInputActionsRow({
           }
         />
       )}
-      {managed && workspaceModel && (
-        <WorkspaceModelButton {...workspaceModel} />
-      )}
+      {!showModelPicker &&
+        (chiefChat || handoff || (managed && workspaceModel)) && (
+          <FixedComposerModel
+            action={workspaceModel}
+            handoff={handoff}
+            lockedHint={settingsLockedHint}
+          />
+        )}
       <div className={styles.secondaryActions}>{renderSecondaryActions()}</div>
       {conversationMode !== "craft" && !isCompact ? (
         <p className={styles.modeHint} data-testid="conversation-mode-hint">

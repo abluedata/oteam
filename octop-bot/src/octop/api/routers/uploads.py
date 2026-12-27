@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import mimetypes
 from pathlib import Path
 from typing import Any
@@ -19,6 +20,9 @@ from octop.api.deps import current_user, get_server
 from octop.config import DEFAULT_MAX_UPLOAD_MB, upload_mb_to_bytes
 from octop.infra.gateway.media.attachment_hints import sniff_image_media_type
 from octop.infra.gateway.media.inbound_store import INBOUND_EXTENSION_MEDIA_TYPES
+from octop.infra.organization.personal_images import validated_image_digest
+from octop.infra.organization.personal_panel import authorize_upload
+from octop.infra.remote_access.adapter import control_errors
 
 router = APIRouter()
 
@@ -61,10 +65,26 @@ async def upload_attachment(
     agent_id: str,
     file: UploadFile = File(...),  # noqa: B008
     as_user: int | None = None,
+    source_id: str | None = None,
+    task_id: str | None = None,
     user: Any = Depends(current_user),
     server: Any = Depends(get_server),
 ) -> dict[str, str]:
-    ws = await require_running_workspace(agent_id, user=user, as_user=as_user, server=server)
+    target = None
+    if source_id is not None or task_id is not None:
+        with control_errors():
+            target = await asyncio.to_thread(
+                authorize_upload,
+                server.app_runtime.agent_registry.personal_tasks,
+                user.id,
+                agent_id,
+                source_id,
+                task_id,
+                as_user,
+            )
+    ws = await require_running_workspace(
+        agent_id, user=user, as_user=as_user, server=server, owner_only=bool(target)
+    )
     max_bytes = (
         int(server.services.config.max_upload_bytes) if server.services is not None else None
     )
@@ -72,6 +92,9 @@ async def upload_attachment(
     data = await read_upload_capped(file, max_bytes=max_bytes or fallback)
     filename = file.filename or "upload.bin"
     media_type = _resolve_media_type(filename, file.content_type, data)
+    if target:
+        with control_errors():
+            digest = await asyncio.to_thread(validated_image_digest, data, media_type)
     stored = await save_attachment(
         ws,
         owner_id=user.id,
@@ -80,4 +103,9 @@ async def upload_attachment(
         data=data,
         max_bytes=max_bytes,
     )
-    return _attachment_payload(agent_id, stored)
+    payload = _attachment_payload(agent_id, stored)
+    if target:
+        payload["upload_id"] = await asyncio.to_thread(
+            target.issue, server.services.db, user.id, stored.data_path, stored.media_type, digest
+        )
+    return payload

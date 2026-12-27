@@ -18,10 +18,12 @@ from octop.infra.gateway.media.attachment_hints import (
     VISION_MAX_COUNT,
     content_blocks_need_vision,
     hints_from_content_parts,
+    inbound_attachments_from_parts,
+    make_workspace_image_ref,
     materialize_image_part,
 )
 from octop.infra.gateway.media.ingress import AgentBackedMediaBackend
-from octop.infra.gateway.process.message_keys import images_from_message
+from octop.infra.gateway.process.message_keys import INBOUND_ATTACHMENTS_KEY, images_from_message
 from octop.infra.utils.anydoc_convert import (
     extract_markdown,
     prefers_anydoc,
@@ -32,6 +34,36 @@ from octop.infra.utils.ulid import new_ulid
 from octop.infra.workspaces.assignment_copy import ASSIGNMENT_KEY, current_target
 
 
+def _private_images(msg: InboundMessage, message: Any) -> list[dict[str, str]]:
+    """Only hand off the complete, local image set delivered on this human turn."""
+    if msg.channel_type != "dashboard" or not msg.text.strip():
+        return []
+    images = [part for part in msg.content if not isinstance(part, TextContent)]
+    if not 0 < len(images) <= VISION_MAX_COUNT:
+        return []
+    expected = [{"type": "text", "text": msg.text}]
+    for part in images:
+        if not isinstance(part, ImageContent) or part.data or part.url:
+            return []
+        path = part.local_path or ""
+        folder, _, name = path.partition("/")
+        if folder != "inbound" or name in ("", ".", "..") or "/" in name or "\\" in name:
+            return []
+        mime = part.mime_type or ""
+        if not mime.startswith("image/"):
+            return []
+        expected.append(make_workspace_image_ref(workspace_path=path, mime_type=mime))
+    # Missing/oversize images degrade to text hints. Never send a partial set,
+    # a different upload from the same chat, or a caller-provided preview URL.
+    attachments = inbound_attachments_from_parts(msg.content)
+    if (
+        message.content != expected
+        or message.additional_kwargs.get(INBOUND_ATTACHMENTS_KEY) != attachments
+    ):
+        return []
+    return attachments
+
+
 def stamp_dashboard_tools(
     request: dict[str, Any], msg: InboundMessage, *, has_attachments: bool
 ) -> None:
@@ -40,17 +72,35 @@ def stamp_dashboard_tools(
     target = current_target()
     if target and target.thread_id == request["thread_id"]:
         request.setdefault("configurable", {})[ASSIGNMENT_KEY] = target.thread_id
+    if has_attachments:
+        request.setdefault("configurable", {})["octop_bot_attachment"] = True
     meta = msg.metadata
-    if (
-        meta.get("octop_bot_browser") is True
-        and not meta.get("_resume_of")
-        and not has_attachments
-        and not meta.get("target_agent_ids")
-    ):
-        request.setdefault("configurable", {})["personal_request"] = {
-            "text": msg.text,
-            "message_id": meta.get("client_message_id") or new_ulid(),
-        }
+    if meta.get("octop_bot_browser") is not True:
+        return
+    read_only = meta.get("conversation_mode") in ("ask", "plan") or meta.get("session_mode") in (
+        "ask",
+        "plan",
+    )
+    if read_only:
+        request.setdefault("configurable", {})["octop_bot_read_only"] = True
+    if meta.get("_resume_of") or meta.get("target_agent_ids") or not request.get("messages"):
+        return
+    message = request["messages"][-1]
+    attachments = []
+    if has_attachments:
+        if read_only or not (attachments := _private_images(msg, message)):
+            return
+    elif any(not isinstance(part, TextContent) for part in getattr(msg, "content", ())):
+        return
+    if not message.id:
+        client_id = meta.get("client_message_id")
+        message.id = (client_id.strip() if isinstance(client_id, str) else "") or new_ulid()
+    request.setdefault("configurable", {})["personal_request"] = {
+        "text": msg.text,
+        "message_id": message.id,
+        "can_dispatch": not read_only,
+        **({"attachments": attachments} if attachments else {}),
+    }
 
 
 def _workspace_from_media_backend(media_backend: MediaBackend | None) -> Any:

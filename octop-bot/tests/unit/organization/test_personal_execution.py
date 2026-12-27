@@ -26,7 +26,11 @@ CASE = {
     "source_id": "chief-thread",
     "command_id": "demo",
     "instruction": "虚构演练。周五拟发布，18 个测试用例中 16 个通过，登录超时和导出乱码两个失败，尚未回归。请分别整理发布风险和修复复测计划，最后合并为 180 字以内的中文发布建议。不要执行任何操作。",
-    "execution": {"mode": "auto", "allowed_runners": ["antigravity", "codex"]},
+    "execution": {
+        "collaboration": "team",
+        "mode": "auto",
+        "allowed_runners": ["antigravity", "codex"],
+    },
 }
 SPLIT = '{"ai-executor":"制定复测计划","ai-checker":"判断风险"}'
 
@@ -41,7 +45,7 @@ def collect(fixture, request=CASE):
     return snap, card
 
 
-def test_auto_split_verifies_separate_worker_inputs_and_merged_delivery(personal_chat):
+def test_requested_split_verifies_separate_worker_inputs_and_merged_delivery(personal_chat):
     client, runs, _, _ = personal_chat
     seen = {}
 
@@ -55,7 +59,7 @@ def test_auto_split_verifies_separate_worker_inputs_and_merged_delivery(personal
         }[node.node_id]
 
     runs.org.executor = executor
-    data = {**CASE, "execution": {"mode": "direct"}}
+    data = {**CASE, "execution": {"mode": "direct", "collaboration": "team"}}
     snap, card = collect(personal_chat, data)
     assert {k: v[0] for k, v in seen.items()} == {
         "decompose": "ai-planner",
@@ -79,7 +83,7 @@ def test_invalid_split_cannot_be_published(personal_chat):
         return '{"ai-executor":"one","ai-checker":"one","tools":["shell"]}'
 
     personal_chat[1].org.executor = executor
-    snap, card = collect(personal_chat, {**CASE, "execution": {}})
+    snap, card = collect(personal_chat, {**CASE, "execution": {"collaboration": "team"}})
     assert snap.status == "failed" and snap.steps[-1].evidence == "invalid_decomposition"
     assert not card["result_excerpt"] and len(snap.steps) == 1
 
@@ -145,7 +149,7 @@ def test_live_external_collaboration(personal_chat, monkeypatch, tmp_path):
     assert len(card["result_excerpt"]) <= 180 and "导出" in card["result_excerpt"]
 
 
-def test_oversized_merge_does_not_hide_the_answer_past_the_excerpt(personal_chat):
+def test_length_in_text_does_not_reject_or_truncate_the_actual_delivery(personal_chat):
     async def executor(goal, node, *args):
         return (
             SPLIT
@@ -156,9 +160,10 @@ def test_oversized_merge_does_not_hide_the_answer_past_the_excerpt(personal_chat
         )
 
     personal_chat[1].org.executor = executor
-    snap, card = collect(personal_chat, {**CASE, "execution": {}})
-    assert snap.status == "failed" and snap.steps[-1].evidence == "result_too_long"
-    assert not card["result_excerpt"]
+    snap, card = collect(personal_chat, {**CASE, "execution": {"collaboration": "team"}})
+    assert snap.status == "completed"
+    assert card["result_excerpt"].endswith("…") and len(card["result_excerpt"]) <= 600
+    assert any(m.text == "冗长的过程" * 150 for m in snap.messages)
 
 
 def steer(fixture, kind):
@@ -267,31 +272,51 @@ def test_automatic_choice_never_expands_authorization(monkeypatch):
 
     opts = route.TaskOptions.model_validate(CASE["execution"])
     monkeypatch.setattr(route, "available", lambda runner: True)
-    assert route.select_runner(opts, "ai-checker", "独立检查") == "codex"
-    assert route.select_runner(opts, "ai-planner", "拆解") == "antigravity"
-    assert route.select_runner(opts, "ai-executor", "分析 Python 代码") == "codex"
-    assert route.select_runner(route.TaskOptions(), "ai-checker", "复核") == "direct"
-    assert (
-        route.select_runner(route.TaskOptions(mode="antigravity"), "ai-checker", "复核")
-        == "antigravity"
-    )
+    assert route.select_runner(opts) == "antigravity"
+    assert route.select_runner(opts, "codex") == "codex"
+    assert route.select_runner(route.TaskOptions()) == "direct"
+    assert route.select_runner(route.TaskOptions(mode="antigravity")) == "antigravity"
     monkeypatch.setattr(route, "available", lambda runner: runner == "codex")
-    assert route.select_runner(opts, "ai-planner", "计划") == "codex"
+    assert route.select_runner(opts) == "codex"
     with pytest.raises(ControlError, match="external_unavailable"):
-        route.select_runner(route.TaskOptions(mode="antigravity"), "ai-checker", "复核")
+        route.select_runner(route.TaskOptions(mode="antigravity"))
+    with pytest.raises(ControlError, match="external_unavailable"):
+        route.select_runner(opts, "antigravity")
     assert route.select_model(["large", "mini"], "large", simple=True) == "mini"
     assert route.select_model(["large", "mini"], "large", simple=False) == "large"
     assert (
         route.select_model(["gemini-pro", "gemini-flash"], "gemini-pro", simple=True)
         == "gemini-flash"
     )
-    assert len(route.personal_agents("整理发布风险和复测计划", route.TaskOptions())) == 3
     with pytest.raises(ControlError, match="model_unavailable"):
         route.select_model(["orchestrator"], "absent", simple=True)
-    assert route.personal_agents(
-        "请分别评估并制定方案", route.TaskOptions(collaboration="single")
-    ) == ["ai-planner"]
-    assert route.personal_agents("请校对内容", route.TaskOptions()) == ["ai-checker"]
+
+
+@pytest.mark.parametrize(
+    "text", ["整理发布风险和复测计划", "请分别评估并制定方案", "请校对内容", "分析 Python 代码"]
+)
+def test_planning_and_runner_are_independent_of_request_text(personal_chat, monkeypatch, text):
+    from types import SimpleNamespace
+
+    from octop.infra.organization import execution
+
+    ee.set_multi_user_external_agents_allowed(SettingsRepo(personal_chat[2]), True)
+    monkeypatch.setattr("octop.infra.organization.personal_routing.available", lambda runner: True)
+    monkeypatch.setattr(execution, "consultations", lambda *a: [SimpleNamespace(delta="参考回复")])
+    seen = []
+
+    async def run(db, runner, prompt, simple, assignment, cancel):
+        seen.append((runner, json.loads(prompt.splitlines()[-1])))
+        return "结果"
+
+    monkeypatch.setattr(execution, "run_external", run)
+    options = {**CASE["execution"], "collaboration": "single"}
+    snap, card = collect(personal_chat, {**CASE, "instruction": text, "execution": options})
+    assert snap.status == "completed"
+    assert [s["agent"] for s in card["execution_steps"]] == ["ai-executor"]
+    ((runner, data),) = seen
+    assert runner == "antigravity"
+    assert data["consultation"] == ["参考回复"] and data["goal"] == text
 
 
 def test_direct_stays_on_internal_api_and_records_model(personal_chat, monkeypatch):
@@ -340,18 +365,13 @@ def test_auto_routing_uses_fresh_sessions_and_validated_assignments(personal_cha
         )
         if assignment:
             return {"制定复测计划": "复测", "判断风险": "延期"}[assignment]
-        return SPLIT if len(calls) == 1 else '{"final":"暂缓发布"}'
+        return SPLIT if len(calls) == 1 else "暂缓发布"
 
     monkeypatch.setattr(execution, "run_external", complete)
     snap, card = collect(personal_chat)
     assert snap.status == "completed"
     assert card["result_excerpt"] == "暂缓发布"
-    assert [s["runner"] for s in card["execution_steps"]] == [
-        "antigravity",
-        "antigravity",
-        "codex",
-        "antigravity",
-    ]
+    assert [s["runner"] for s in card["execution_steps"]] == ["antigravity"] * 4
     assert {c[1] for c in calls[1:3]} == {"制定复测计划", "判断风险"}
     assert all(
         set(m) == {"goal", "changes", "assigned_deliverable", "previous"} for _, _, m in calls
@@ -419,16 +439,32 @@ async def test_client_denies_permissions_and_ignores_thoughts():
     assert client.error == "external_tool_blocked"
 
 
-def test_final_contract_is_scoped_and_respects_new_requirements():
-    from octop.infra.organization.personal_routing import assignments, final_limit, final_text
+@pytest.mark.parametrize(
+    "text",
+    ["调整排序，控制在 80 字以内", "字数不限", "全文不超过100字", "材料中原有180字的标题"],
+)
+def test_length_mentions_do_not_change_output_protocol(personal_chat, monkeypatch, text):
+    from octop.infra.organization import execution
 
-    assert final_limit(CASE["instruction"], ["调整排序", "控制在 80 字以内"]) == 80
-    assert final_limit(CASE["instruction"], ["字数不限"]) is None
-    assert final_limit(CASE["instruction"], ["全文不超过100字"]) == 100
-    assert final_limit("材料中原有180字的标题", []) is None
-    assert final_text('{"final":"结论"}', 80) == "结论"
-    with pytest.raises(ControlError):
-        final_text('{"final":"结论","reason":"不要交付的过程"}', 80)
+    ee.set_multi_user_external_agents_allowed(SettingsRepo(personal_chat[2]), True)
+    monkeypatch.setattr("octop.infra.organization.personal_routing.available", lambda runner: True)
+    answer = '{"final":"结论","reason":"正文"}'
+
+    async def run(db, runner, prompt, simple, assignment, cancel):
+        assert json.loads(prompt.splitlines()[-1])["goal"] == text
+        assert "最终交付总长上限" not in prompt
+        return answer
+
+    monkeypatch.setattr(execution, "run_external", run)
+    snap, card = collect(
+        personal_chat, {**CASE, "instruction": text, "execution": {"mode": "codex"}}
+    )
+    assert snap.status == "completed" and card["result_excerpt"] == answer
+
+
+def test_legacy_decomposition_output_contract():
+    from octop.infra.organization.personal_routing import assignments
+
     assert assignments("\x60\x60\x60json\n" + SPLIT + "\n\x60\x60\x60") == json.loads(SPLIT)
     with pytest.raises(ControlError):
         assignments('{"ai-executor":"x","ai-checker":"x"}')
@@ -538,18 +574,18 @@ def test_pi_is_selected_only_with_authorization(monkeypatch):
     opts = route.TaskOptions(mode="pi")
     assert opts.external == ["pi"]
     monkeypatch.setattr(route, "available", lambda runner: runner == "pi")
-    assert route.select_runner(opts, "ai-checker", "复核") == "pi"
-    assert route.select_runner(route.TaskOptions(), "ai-executor", "编码") == "direct"
+    assert route.select_runner(opts) == "pi"
+    assert route.select_runner(route.TaskOptions()) == "direct"
     auto = route.TaskOptions(allowed_runners=["antigravity", "codex", "pi"])
-    assert route.select_runner(auto, "ai-planner", "计划") == "pi"
-    assert route.select_runner(auto, "ai-executor", "实现代码", "pi") == "pi"
+    assert route.select_runner(auto) == "pi"
+    assert route.select_runner(auto, "pi") == "pi"
     plan = json.dumps({"tasks": [{"role": "executor", "task": "code", "runner": "pi"}]})
     assert adaptive.breakdown(plan, auto).tasks[0].runner == "pi"
     limited = route.TaskOptions(allowed_runners=["codex", "antigravity"])
     with pytest.raises(ControlError, match="invalid_decomposition"):
         adaptive.breakdown(plan, limited)
     with pytest.raises(ControlError, match="external_forbidden"):
-        route.select_runner(limited, "ai-executor", "编码", "pi")
+        route.select_runner(limited, "pi")
     with pytest.raises(ValueError):
         route.TaskOptions(allowed_runners=["pi", "pi"])
     with pytest.raises(ValueError):

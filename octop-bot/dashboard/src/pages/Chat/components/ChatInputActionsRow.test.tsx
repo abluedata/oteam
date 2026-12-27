@@ -1,3 +1,4 @@
+import type { ComponentProps } from "react";
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { MemoryRouter } from "react-router-dom";
 import { describe, expect, it, vi } from "vitest";
@@ -70,14 +71,80 @@ const baseProps = {
   onSubmit: vi.fn(),
 };
 
+function Actions(props: Partial<ComponentProps<typeof ChatInputActionsRow>>) {
+  return (
+    <MemoryRouter>
+      <ChatInputActionsRow {...baseProps} {...props} />
+    </MemoryRouter>
+  );
+}
+
 describe("ChatInputActionsRow plus menu", () => {
-  it("keeps the active model and effort accessible beside the full tools menu", async () => {
-    const onReasoningChange = vi.fn();
-    const onModelChange = vi.fn();
+  it.each([true, false])(
+    "keeps model selection directly available in chief chat (mobile %s)",
+    async (isMobile) => {
+      const onModelChange = vi.fn();
+      render(
+        <Actions
+          chiefChat
+          isMobile={isMobile}
+          onModelChange={onModelChange}
+          onNewChat={undefined}
+        />,
+      );
+      fireEvent.click(screen.getByLabelText("Model"));
+      fireEvent.click(await screen.findByText("Provider / Compact Model"));
+      expect(onModelChange).toHaveBeenCalledWith("Provider/compact-model");
+      fireEvent.click(screen.getByTestId("composer-plus"));
+      await waitFor(() =>
+        expect(screen.getByText("chat.polish.tooltip")).toBeVisible(),
+      );
+      expect(screen.queryByText("Model")).toBeNull();
+    },
+  );
+
+  it("opens the configurable managed chief engine directly from the toolbar", async () => {
+    const onOpen = vi.fn();
     render(
-      <MemoryRouter>
-        <ChatInputActionsRow
-          {...baseProps}
+      <Actions
+        managed
+        chiefChat
+        workspaceModel={{
+          name: "Codex",
+          model: "Astra",
+          effort: "high",
+          onOpen,
+        }}
+      />,
+    );
+    fireEvent.click(screen.getByRole("button", { name: /Codex.*Astra.*high/ }));
+    expect(onOpen).toHaveBeenCalledOnce();
+    fireEvent.click(screen.getByTestId("composer-plus"));
+    await waitFor(() =>
+      expect(screen.getByText("chat.polish.tooltip")).toBeVisible(),
+    );
+    expect(screen.getAllByText("Codex")).toHaveLength(1);
+  });
+
+  it("omits the new conversation button for the personal assistant", () => {
+    const { rerender } = render(<Actions />);
+    expect(
+      screen.getByRole("button", { name: "chatWelcome.newChat" }),
+    ).toBeVisible();
+    rerender(<Actions onNewChat={undefined} />);
+    expect(
+      screen.queryByRole("button", { name: "chatWelcome.newChat" }),
+    ).toBeNull();
+  });
+
+  it.each([false, true])(
+    "keeps model and effort accessible beside the tools menu (chief %s)",
+    async (chiefChat) => {
+      const onReasoningChange = vi.fn();
+      const onModelChange = vi.fn();
+      render(
+        <Actions
+          chiefChat={chiefChat}
           availableConnectors={[]}
           onConnectorsChange={vi.fn()}
           availableModels={[
@@ -99,31 +166,25 @@ describe("ChatInputActionsRow plus menu", () => {
           onModelChange={onModelChange}
           reasoningEffort="high"
           onReasoningChange={onReasoningChange}
-        />
-      </MemoryRouter>,
-    );
-    expect(screen.getByTestId("composer-plus")).toBeInTheDocument();
-    const model = screen.getByLabelText("Model");
-    expect(model).toHaveTextContent("GPT Astra");
-    expect(model.querySelector("img")).toHaveAttribute("src", openai);
-    fireEvent.click(screen.getByText("high"));
-    fireEvent.click(await screen.findByText("medium"));
-    expect(onReasoningChange).toHaveBeenCalledWith("auto", "medium");
-    expect(onModelChange).not.toHaveBeenCalled();
-    fireEvent.click(model);
-    fireEvent.click(await screen.findByText("Auto"));
-    expect(onModelChange).toHaveBeenCalledWith(null);
-  });
+        />,
+      );
+      expect(screen.getByTestId("composer-plus")).toBeInTheDocument();
+      const model = screen.getByLabelText("Model");
+      expect(model).toHaveTextContent("GPT Astra");
+      expect(model.querySelector("img")).toHaveAttribute("src", openai);
+      fireEvent.click(screen.getByText("high"));
+      fireEvent.click(await screen.findByText("medium"));
+      expect(onReasoningChange).toHaveBeenCalledWith("auto", "medium");
+      expect(onModelChange).not.toHaveBeenCalled();
+      fireEvent.click(model);
+      fireEvent.click(await screen.findByText("Auto"));
+      expect(onModelChange).toHaveBeenCalledWith(null);
+    },
+  );
 
   it("shows a shared thread's selected model without enabling changes", () => {
     render(
-      <MemoryRouter>
-        <ChatInputActionsRow
-          {...baseProps}
-          lockThreadSettings
-          selectedModel="Provider/compact-model"
-        />
-      </MemoryRouter>,
+      <Actions lockThreadSettings selectedModel="Provider/compact-model" />,
     );
     expect(screen.getByLabelText("Model")).toHaveTextContent("Compact Model");
     expect(screen.getByLabelText("Model")).toBeDisabled();
@@ -132,18 +193,15 @@ describe("ChatInputActionsRow plus menu", () => {
   it("shows the workspace engine's own model and effort with one settings action", () => {
     const onOpen = vi.fn();
     render(
-      <MemoryRouter>
-        <ChatInputActionsRow
-          {...baseProps}
-          managed
-          workspaceModel={{
-            name: "Codex",
-            model: "gpt-6.2-astra",
-            effort: "high",
-            onOpen,
-          }}
-        />
-      </MemoryRouter>,
+      <Actions
+        managed
+        workspaceModel={{
+          name: "Codex",
+          model: "gpt-6.2-astra",
+          effort: "high",
+          onOpen,
+        }}
+      />,
     );
     const engine = screen.getByRole("button", {
       name: /Codex.*gpt-6\.2-astra.*high/,
@@ -154,19 +212,69 @@ describe("ChatInputActionsRow plus menu", () => {
     expect(screen.queryByLabelText("Model")).not.toBeInTheDocument();
   });
 
-  it("shows a bound expert without linking to an unrelated global switch", () => {
-    render(
-      <MemoryRouter>
-        <ChatInputActionsRow
-          {...baseProps}
-          managed
-          workspaceModel={{ name: "Antigravity" }}
-        />
-      </MemoryRouter>,
+  it("explains a bound expert on click without linking to an unrelated global switch", async () => {
+    render(<Actions managed workspaceModel={{ name: "Antigravity" }} />);
+    fireEvent.click(screen.getByRole("button", { name: /Antigravity/ }));
+    await waitFor(() =>
+      expect(screen.getByText(/已绑定 Antigravity/)).toBeVisible(),
     );
-    expect(screen.getByRole("button", { name: /Antigravity/ })).toBeDisabled();
     expect(screen.queryByLabelText("Model")).not.toBeInTheDocument();
   });
+
+  it.each([true, false])(
+    "keeps the handoff scope fixed with image permission %s",
+    async (handoffImages) => {
+      const onOpen = vi.fn();
+      const onFileSelect = vi.fn();
+      const onPolish = vi.fn();
+      render(
+        <Actions
+          chiefChat
+          managed
+          handoffImages={handoffImages}
+          isMobile
+          agentId="dev"
+          text="润色这句话"
+          onFileSelect={onFileSelect}
+          onPolish={onPolish}
+          workspaceModel={{
+            name: "Codex",
+            model: "GPT Astra",
+            effort: "ultra",
+            title: "本轮沿用原专家和模型",
+            onOpen,
+          }}
+        />,
+      );
+      const binding = screen.getByRole("button", {
+        name: /Codex.*GPT Astra.*ultra/,
+      });
+      expect(binding).toHaveAttribute("title", "Codex · GPT Astra · ultra");
+      fireEvent.click(binding);
+      await waitFor(() =>
+        expect(screen.getByText("本轮沿用原专家和模型")).toBeVisible(),
+      );
+      expect(onOpen).not.toHaveBeenCalled();
+      expect(screen.queryByTestId("managed-approval-picker")).toBeNull();
+      expect(
+        screen.queryByRole("button", { name: "chatWelcome.newChat" }),
+      ).toBeNull();
+      fireEvent.click(screen.getByRole("button", { name: "权限" }));
+      await waitFor(() =>
+        expect(screen.getByText("handoffPane.scope")).toBeVisible(),
+      );
+      const attach = screen.getByRole("button", { name: "本轮图片" });
+      if (handoffImages) expect(attach).toBeEnabled();
+      else expect(attach).toBeDisabled();
+      fireEvent.click(attach);
+      expect(onFileSelect).toHaveBeenCalledTimes(handoffImages ? 1 : 0);
+      expect(screen.queryByText("Folders")).toBeNull();
+      fireEvent.click(screen.getByTestId("composer-plus"));
+      fireEvent.click(await screen.findByText("chat.polish.tooltip"));
+      expect(onPolish).toHaveBeenCalledOnce();
+      expect(screen.queryByText("Folders")).toBeNull();
+    },
+  );
 
   it("saves an auto priority model from the model menu", async () => {
     preferenceMocks.get.mockResolvedValue({
@@ -179,11 +287,7 @@ describe("ChatInputActionsRow plus menu", () => {
       preferred_model: "Provider/compact-model",
     });
 
-    render(
-      <MemoryRouter>
-        <ChatInputActionsRow {...baseProps} />
-      </MemoryRouter>,
-    );
+    render(<Actions />);
 
     fireEvent.click(screen.getByLabelText("Model"));
     fireEvent.click(await screen.findByLabelText("models.setAsPreferred"));
@@ -196,11 +300,7 @@ describe("ChatInputActionsRow plus menu", () => {
   });
 
   it("keeps approval, shortcuts, and attachments on the toolbar", () => {
-    render(
-      <MemoryRouter>
-        <ChatInputActionsRow {...baseProps} />
-      </MemoryRouter>,
-    );
+    render(<Actions />);
 
     expect(screen.queryByTestId("composer-plus")).not.toBeInTheDocument();
     expect(screen.getByLabelText("Model")).toBeInTheDocument();
@@ -221,27 +321,14 @@ describe("ChatInputActionsRow plus menu", () => {
   });
 
   it("shows smart approval for a supported personal chat", () => {
-    render(
-      <MemoryRouter>
-        <ChatInputActionsRow
-          {...baseProps}
-          managed
-          smartAvailable
-          hitlPolicy={{ mode: "smart" }}
-        />
-      </MemoryRouter>,
-    );
+    render(<Actions managed smartAvailable hitlPolicy={{ mode: "smart" }} />);
     expect(screen.getByTestId("managed-approval-picker")).toHaveAccessibleName(
       /chat.managedApproval.smart/,
     );
   });
 
   it("hides context usage for a managed expert", () => {
-    render(
-      <MemoryRouter>
-        <ChatInputActionsRow {...baseProps} managed />
-      </MemoryRouter>,
-    );
+    render(<Actions managed />);
 
     expect(screen.queryByTestId("context-window-ring")).not.toBeInTheDocument();
     expect(screen.getByTestId("managed-approval-picker")).toBeInTheDocument();
@@ -250,30 +337,27 @@ describe("ChatInputActionsRow plus menu", () => {
 
   it("keeps approval when the managed agent has no unattended mode", () => {
     render(
-      <MemoryRouter>
-        <ChatInputActionsRow
-          {...baseProps}
-          managed
-          sessionMode="build"
-          onSessionModeChange={() => undefined}
-          sessionModes={[
-            {
-              id: "build",
-              name_zh: "构建",
-              name_en: "Build",
-              hint_zh: "",
-              hint_en: "",
-            },
-            {
-              id: "plan",
-              name_zh: "规划",
-              name_en: "Plan",
-              hint_zh: "",
-              hint_en: "",
-            },
-          ]}
-        />
-      </MemoryRouter>,
+      <Actions
+        managed
+        sessionMode="build"
+        onSessionModeChange={() => undefined}
+        sessionModes={[
+          {
+            id: "build",
+            name_zh: "构建",
+            name_en: "Build",
+            hint_zh: "",
+            hint_en: "",
+          },
+          {
+            id: "plan",
+            name_zh: "规划",
+            name_en: "Plan",
+            hint_zh: "",
+            hint_en: "",
+          },
+        ]}
+      />,
     );
 
     expect(screen.getByTestId("managed-approval-picker")).toBeInTheDocument();
@@ -284,30 +368,27 @@ describe("ChatInputActionsRow plus menu", () => {
 
   it("hides approval when a session mode already skips it", () => {
     render(
-      <MemoryRouter>
-        <ChatInputActionsRow
-          {...baseProps}
-          managed
-          sessionMode="default"
-          onSessionModeChange={() => undefined}
-          sessionModes={[
-            {
-              id: "default",
-              name_zh: "默认",
-              name_en: "Default",
-              hint_zh: "",
-              hint_en: "",
-            },
-            {
-              id: "bypassPermissions",
-              name_zh: "YOLO",
-              name_en: "YOLO",
-              hint_zh: "",
-              hint_en: "",
-            },
-          ]}
-        />
-      </MemoryRouter>,
+      <Actions
+        managed
+        sessionMode="default"
+        onSessionModeChange={() => undefined}
+        sessionModes={[
+          {
+            id: "default",
+            name_zh: "默认",
+            name_en: "Default",
+            hint_zh: "",
+            hint_en: "",
+          },
+          {
+            id: "bypassPermissions",
+            name_zh: "YOLO",
+            name_en: "YOLO",
+            hint_zh: "",
+            hint_en: "",
+          },
+        ]}
+      />,
     );
 
     expect(
@@ -317,36 +398,33 @@ describe("ChatInputActionsRow plus menu", () => {
 
   it("keeps connector and knowledge pickers for a managed expert", () => {
     render(
-      <MemoryRouter>
-        <ChatInputActionsRow
-          {...baseProps}
-          managed
-          availableConnectors={[
-            { mcp_server_name: "notes", label: "Notes", kind: "custom" },
-          ]}
-          selectedConnectors={[]}
-          onConnectorsChange={() => undefined}
-          availableKnowledgeBases={[
-            {
-              id: "kb1",
-              owner_user_id: 1,
-              name: "手册",
-              description: "",
-              default_open: false,
-              shared: false,
-              icon_name: "book",
-              embedding_model: "",
-              embedding_dim: 0,
-              doc_count: 0,
-              max_documents: 1,
-              created_at: 0,
-              updated_at: 0,
-            },
-          ]}
-          selectedKnowledgeBaseIds={[]}
-          onKnowledgeBaseIdsChange={() => undefined}
-        />
-      </MemoryRouter>,
+      <Actions
+        managed
+        availableConnectors={[
+          { mcp_server_name: "notes", label: "Notes", kind: "custom" },
+        ]}
+        selectedConnectors={[]}
+        onConnectorsChange={() => undefined}
+        availableKnowledgeBases={[
+          {
+            id: "kb1",
+            owner_user_id: 1,
+            name: "手册",
+            description: "",
+            default_open: false,
+            shared: false,
+            icon_name: "book",
+            embedding_model: "",
+            embedding_dim: 0,
+            doc_count: 0,
+            max_documents: 1,
+            created_at: 0,
+            updated_at: 0,
+          },
+        ]}
+        selectedKnowledgeBaseIds={[]}
+        onKnowledgeBaseIdsChange={() => undefined}
+      />,
     );
 
     expect(screen.getByLabelText("connectors.chatPicker")).toBeInTheDocument();
@@ -356,22 +434,19 @@ describe("ChatInputActionsRow plus menu", () => {
 
   it("keeps the expert picker for a managed expert", () => {
     render(
-      <MemoryRouter>
-        <ChatInputActionsRow
-          {...baseProps}
-          managed
-          availableExperts={[
-            {
-              agent_id: "other",
-              name: "分析师",
-              description: "",
-              avatar_url: null,
-              kind: "expert",
-            },
-          ]}
-          onInsertExpertMention={() => undefined}
-        />
-      </MemoryRouter>,
+      <Actions
+        managed
+        availableExperts={[
+          {
+            agent_id: "other",
+            name: "分析师",
+            description: "",
+            avatar_url: null,
+            kind: "expert",
+          },
+        ]}
+        onInsertExpertMention={() => undefined}
+      />,
     );
 
     expect(screen.getByLabelText("chat.expertPicker")).toBeInTheDocument();
@@ -414,11 +489,7 @@ describe("ChatInputActionsRow plus menu", () => {
     vi.stubGlobal("ResizeObserver", NarrowObserver);
     try {
       const onFileSelect = vi.fn();
-      render(
-        <MemoryRouter>
-          <ChatInputActionsRow {...baseProps} onFileSelect={onFileSelect} />
-        </MemoryRouter>,
-      );
+      render(<Actions onFileSelect={onFileSelect} />);
 
       await waitFor(() => {
         expect(screen.queryByLabelText("快捷指令")).not.toBeInTheDocument();
@@ -447,11 +518,7 @@ describe("ChatInputActionsRow plus menu", () => {
 
   it("starts a folder upload from the toolbar", () => {
     const onFolderSelect = vi.fn();
-    render(
-      <MemoryRouter>
-        <ChatInputActionsRow {...baseProps} onFolderSelect={onFolderSelect} />
-      </MemoryRouter>,
-    );
+    render(<Actions onFolderSelect={onFolderSelect} />);
 
     fireEvent.click(screen.getByLabelText("Upload"));
     fireEvent.click(screen.getByRole("menuitem", { name: "Folder" }));
@@ -460,11 +527,7 @@ describe("ChatInputActionsRow plus menu", () => {
 
   it("starts a file upload from the same menu", () => {
     const onFileSelect = vi.fn();
-    render(
-      <MemoryRouter>
-        <ChatInputActionsRow {...baseProps} onFileSelect={onFileSelect} />
-      </MemoryRouter>,
-    );
+    render(<Actions onFileSelect={onFileSelect} />);
 
     fireEvent.click(screen.getByLabelText("Upload"));
     fireEvent.click(screen.getByRole("menuitem", { name: "Files" }));
@@ -472,11 +535,7 @@ describe("ChatInputActionsRow plus menu", () => {
   });
 
   it("shows a non-interactive Ask/Plan reminder in the toolbar gap", () => {
-    render(
-      <MemoryRouter>
-        <ChatInputActionsRow {...baseProps} conversationMode="plan" />
-      </MemoryRouter>,
-    );
+    render(<Actions conversationMode="plan" />);
 
     const hint = screen.getByTestId("conversation-mode-hint");
     expect(hint).toHaveTextContent("chat.conversationMode.planReminder");
@@ -487,11 +546,7 @@ describe("ChatInputActionsRow plus menu", () => {
   });
 
   it("keeps the Ask/Plan reminder on mobile without a toolbar button", () => {
-    render(
-      <MemoryRouter>
-        <ChatInputActionsRow {...baseProps} isMobile conversationMode="ask" />
-      </MemoryRouter>,
-    );
+    render(<Actions isMobile conversationMode="ask" />);
 
     const hint = screen.getByTestId("conversation-mode-hint");
     expect(hint).toHaveTextContent("chat.conversationMode.askReminder");
@@ -502,26 +557,14 @@ describe("ChatInputActionsRow plus menu", () => {
   });
 
   it("hides the approval picker when HITL policy cannot be changed", () => {
-    render(
-      <MemoryRouter>
-        <ChatInputActionsRow {...baseProps} onHitlPolicyChange={undefined} />
-      </MemoryRouter>,
-    );
+    render(<Actions onHitlPolicyChange={undefined} />);
 
     expect(screen.queryByTestId("hitl-policy-picker")).not.toBeInTheDocument();
     expect(screen.getByLabelText("快捷指令")).toBeInTheDocument();
   });
 
   it("opens a flyout beside the plus menu instead of a window drawer", async () => {
-    render(
-      <MemoryRouter>
-        <ChatInputActionsRow
-          {...baseProps}
-          availableConnectors={[]}
-          onConnectorsChange={vi.fn()}
-        />
-      </MemoryRouter>,
-    );
+    render(<Actions availableConnectors={[]} onConnectorsChange={vi.fn()} />);
 
     fireEvent.click(screen.getByTestId("composer-plus"));
 
@@ -561,14 +604,11 @@ describe("ChatInputActionsRow plus menu", () => {
       },
     ];
     render(
-      <MemoryRouter>
-        <ChatInputActionsRow
-          {...baseProps}
-          availableModels={extraModels}
-          availableConnectors={[]}
-          onConnectorsChange={vi.fn()}
-        />
-      </MemoryRouter>,
+      <Actions
+        availableModels={extraModels}
+        availableConnectors={[]}
+        onConnectorsChange={vi.fn()}
+      />,
     );
 
     fireEvent.click(screen.getByTestId("composer-plus"));
@@ -587,21 +627,18 @@ describe("ChatInputActionsRow plus menu", () => {
 
   it("shows a search box in the skill picker", async () => {
     render(
-      <MemoryRouter>
-        <ChatInputActionsRow
-          {...baseProps}
-          availableSkills={[
-            {
-              slug: "demo",
-              name: "Demo skill",
-              description: "A demo skill",
-              enabled: true,
-              kind: "builtin",
-            },
-          ]}
-          onInsertSkillCommand={vi.fn()}
-        />
-      </MemoryRouter>,
+      <Actions
+        availableSkills={[
+          {
+            slug: "demo",
+            name: "Demo skill",
+            description: "A demo skill",
+            enabled: true,
+            kind: "builtin",
+          },
+        ]}
+        onInsertSkillCommand={vi.fn()}
+      />,
     );
 
     fireEvent.click(screen.getByTestId("composer-plus"));

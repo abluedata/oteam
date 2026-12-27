@@ -397,14 +397,24 @@ async def create_local_session(
                 agent_id = await asyncio.to_thread(find_agent)
                 if agent_id is None:
                     raise
+        from octop.infra.gateway.personal_threads import uses_single_dashboard_thread
+
         thread_id = "thr_" + new_ulid()
+        session_key = ThreadRegistry.dashboard_key(agent_id=agent_id, user_id=user.id)
+        if await asyncio.to_thread(uses_single_dashboard_thread, services.db, agent_id, user.id):
+            session_key = ThreadRegistry.make_key(
+                agent_id=agent_id,
+                channel_type="dashboard",
+                channel_subject_id=str(user.id),
+                channel_chat_type=f"workspace-{thread_id}",
+            )
         await asyncio.to_thread(
             services.thread_repo.insert,
             agent_id=agent_id,
             thread_id=thread_id,
             user_id=user.id,
             channel_type=ThreadRegistry.CHANNEL_DASHBOARD,
-            session_key=ThreadRegistry.dashboard_key(agent_id=agent_id, user_id=user.id),
+            session_key=session_key,
             title=body.prompt.strip()[:80] or None,
             last_active=0,
             model_ref=model_ref or None,

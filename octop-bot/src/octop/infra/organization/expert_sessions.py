@@ -14,14 +14,15 @@ from octop.infra.db.pool import DatabasePool
 from octop.infra.db.repos.thread_messages import ThreadMessageRepo
 from octop.infra.db.repos.threads import clip_thread_title
 from octop.infra.db.repos.users import UserRepo
+from octop.infra.errors import ErrorCode, OctopError
 from octop.infra.gateway.threads import ThreadRegistry
 from octop.infra.run_control import ControlError, Snapshot
 from octop.infra.run_control.contracts import ExecutionBinding
 from octop.infra.utils.locale import resolve_user_locale
 from octop.infra.utils.ulid import new_ulid
 from octop.infra.workspaces.assignment_copy import (
-    FILE_TOOLS,
     AssignmentMounts,
+    assignment_file_tools,
     bind_assignment,
 )
 
@@ -35,6 +36,9 @@ if TYPE_CHECKING:
     from octop.infra.gateway.gateway import Gateway
 
     from .execution import Cancellation
+
+
+logger = logging.getLogger(__name__)
 
 
 class ExpertSessions:
@@ -54,29 +58,19 @@ class ExpertSessions:
             return known
         # Projection may be unavailable after restart. Never infer success from execution alone.
         return (
-            "delivered" if ThreadMessageRepo(db).anchored_message(tid, None, key) else "unconfirmed"
+            "appended" if ThreadMessageRepo(db).anchored_message(tid, None, key) else "unconfirmed"
         )
 
     async def report(
         self, db: DatabasePool, goal: Goal, snap: Snapshot, result: str | None
     ) -> None:
         key = self.receipt_key(snap)
+        logger.info(
+            "task=%s handoff=%s result=%s", goal.group_id, key, "completed" if result else "failed"
+        )
         if len(self._delivery) >= 2048:
             self._delivery.pop(next(iter(self._delivery)))
         self._delivery[key] = "pending"
-        try:
-            await self._send_report(db, goal, snap, result)
-        except Exception:
-            self._delivery[key] = (
-                "push_failed" if self._delivery.get(key) == "appended" else "append_failed"
-            )
-            logging.getLogger(__name__).warning("handoff %s %s", key, self._delivery[key])
-        else:
-            self._delivery[key] = "delivered"
-
-    async def _send_report(
-        self, db: DatabasePool, goal: Goal, snap: Snapshot, result: str | None
-    ) -> None:
         owner = goal.owner_id
 
         def destination() -> tuple[str, str, str]:
@@ -92,19 +86,33 @@ class ExpertSessions:
             text = result or self._failure_report(db, goal, snap)
             return link["agent_id"], link["source_id"], text
 
-        chief, tid, text = await asyncio.to_thread(destination)
-
         def authorize() -> None:
             if private_chief_thread(db, owner, tid).agent_id != chief or not Goals(db).allows(
                 owner, goal.group_id, "execute"
             ):
                 raise ControlError("forbidden")
 
-        key = self.receipt_key(snap)
-        await self.registry.append_background_message(chief, tid, key, text, authorize)
+        try:
+            chief, tid, text = await asyncio.to_thread(destination)
+            await self.registry.append_background_message(chief, tid, key, text, authorize)
+        except Exception:
+            self._delivery[key] = "append_failed"
+            logger.warning("handoff %s append_failed", key)
+            return
+
         self._delivery[key] = "appended"
-        thread = await asyncio.to_thread(private_chief_thread, db, owner, tid)
-        await self.gateway.notify_dashboard_push(thread, chief, text, message_id=key)
+        logger.info("handoff %s appended", key)
+        # A completed callback or a legacy None result provides no client acknowledgement.
+        try:
+            thread = await asyncio.to_thread(private_chief_thread, db, owner, tid)
+            pushed = await self.gateway.notify_dashboard_push(thread, chief, text, message_id=key)
+        except Exception:
+            pushed = False
+        if pushed is False:
+            self._delivery[key] = "push_failed"
+            logger.warning("handoff %s push_failed", key)
+        elif pushed is True:
+            logger.info("handoff %s push_attempted", key)
 
     @staticmethod
     def _failure_report(db: DatabasePool, goal: Goal, snap: Snapshot) -> str:
@@ -117,8 +125,15 @@ class ExpertSessions:
             if step.generation == snap.generation
             and step.requirements_version == snap.requirements_version
         }
+        if any(s.evidence == "expert_not_running" for s in steps.values()):
+            parts.append(tr("octop_bot.expert_not_running", locale))
+        elif any(s.evidence == "expert_unavailable" for s in steps.values()):
+            parts.append(tr("octop_bot.expert_unavailable", locale))
         if any(s.evidence == "external_region_unsupported" for s in steps.values()):
             parts.append(tr("octop_bot.external_region", locale))
+        for key in ("image_not_supported", "image_unavailable"):
+            if any(s.evidence == key for s in steps.values()):
+                parts.append(tr("octop_bot." + key, locale))
         for message in snap.messages:
             step = steps.get(message.message_id)
             name = names.get(message.speaker_id)
@@ -162,6 +177,8 @@ class ExpertSessions:
                 )
             ):
                 raise ControlError("model_unavailable")
+            if cancel.images and not self.registry.providers.is_model_ref_multimodal(model):
+                raise ControlError("image_not_supported")
         locale = resolve_user_locale(user_repo=UserRepo(db), user_id=owner)
         task = material["assigned_deliverable"] or material["goal"]
         if cancel.workspace:
@@ -196,6 +213,14 @@ class ExpertSessions:
                     text += "\n" + tr("octop_bot.workspace_readonly_note", locale)
         else:
             text = tr("octop_bot.assignment", locale, task=task, goal=material["goal"])
+        if not cancel.workspace and not material["assigned_deliverable"]:
+            text += "\n" + tr("octop_bot.expert_question_protocol", locale).format()
+        if material.get("consultation"):
+            text += tr("octop_bot.inputs", locale, inputs="\n\n".join(material["consultation"]))
+        if material.get("public_evidence"):
+            text += tr("octop_bot.public_evidence", locale, evidence=material["public_evidence"])
+        if material.get("materials"):
+            text += tr("octop_bot.referenced_material", locale, materials=material["materials"])
         if material["changes"]:
             text += tr("octop_bot.guidance", locale, changes="\n".join(material["changes"]))
         if material["previous"]:
@@ -231,8 +256,10 @@ class ExpertSessions:
             channel_type=ThreadRegistry.CHANNEL_DASHBOARD,
             channel_session_id=key,
             channel_subject=ChannelSubject(subject_id=str(owner)),
-            content=[TextContent(text=text)],
-            allowed_tools=sorted(FILE_TOOLS) if cancel.workspace else [],
+            content=[TextContent(text=text), *cancel.images],
+            allowed_tools=sorted(assignment_file_tools(cancel.workspace))
+            if cancel.workspace
+            else [],
             metadata={
                 "session_key": key,
                 "thread_id": tid,
@@ -266,6 +293,7 @@ class ExpertSessions:
         await self.registry.append_background_message(
             expert.agent_id, tid, f"{turn}:request", msg.text, authorize, assignment=True
         )
+        logger.info("expert session=%s turn=%s request_appended", tid, turn)
         locale = await asyncio.to_thread(resolve_user_locale, user_repo=UserRepo(db), user_id=owner)
         role = tr("octop_bot.expert_role", locale, name=expert.name)
         try:
@@ -282,11 +310,11 @@ class ExpertSessions:
                 )
         except ControlError as exc:
             if not cancel.is_set():
-                key = (
-                    "external_region"
-                    if exc.code == "external_region_unsupported"
-                    else "expert_failed"
-                )
+                key = {
+                    "external_region_unsupported": "external_region",
+                    "image_not_supported": "image_not_supported",
+                    "image_unavailable": "image_unavailable",
+                }.get(exc.code, "expert_failed")
                 await self.registry.append_background_message(
                     expert.agent_id,
                     tid,
@@ -321,6 +349,13 @@ class ExpertSessions:
         answer: list[str] = []
         completed = failed = False
         turn = new_ulid()
+        logger.info(
+            "expert session=%s turn=%s agent=%s dispatching changes=%d",
+            tid,
+            turn,
+            expert.agent_id,
+            len(material["changes"]),
+        )
         hub.mark_turn_active(tid)
         try:
             await hub.push_to_thread(
@@ -340,11 +375,23 @@ class ExpertSessions:
                     cancel,
                 )
                 await hub.push_to_thread(tid, {"type": "token", "content": reply, "turn_id": turn})
+                logger.info("expert session=%s turn=%s responded", tid, turn)
                 await asyncio.to_thread(write, reply)
                 return reply
             with bind_assignment(cancel.workspace, tid, expert.agent_id) as target:
+                first = True
                 async for chunk in processor.iter_turn_chunks(msg):
                     kind = chunk.get("type")
+                    if first:
+                        first = False
+                        event = (
+                            kind
+                            if kind in {"error", "hitl_required", "token", "delta", "done"}
+                            else "other"
+                        )
+                        logger.info(
+                            "expert session=%s turn=%s processor_first_event=%s", tid, turn, event
+                        )
                     if kind == "done":
                         completed = True
                     if kind in {"error", "hitl_required"}:
@@ -373,8 +420,16 @@ class ExpertSessions:
             reply = "".join(answer).strip()
             if not completed or not reply:
                 raise ControlError("incomplete_output")
+            logger.info("expert session=%s turn=%s responded", tid, turn)
             await asyncio.to_thread(write, reply)
             return reply
+        except OctopError as exc:
+            # The executor may stop between intake and saving the request/response.
+            if exc.code in {ErrorCode.AGENT_NOT_RUNNING, ErrorCode.AGENT_FAILED}:
+                raise ControlError("expert_not_running") from exc
+            if exc.code == ErrorCode.AGENT_NOT_FOUND:
+                raise ControlError("expert_unavailable") from exc
+            raise
         finally:
             unbind()
             hub.mark_turn_idle(tid)

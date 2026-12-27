@@ -9,7 +9,7 @@ from pydantic import BaseModel, ConfigDict, Field
 from octop.infra.bot_groups.ai_team_domain.review_contract import CodeReview, structured_result
 from octop.infra.run_control import ControlError, Snapshot
 
-from .personal_routing import External, TaskOptions, assignments, code_task
+from .personal_routing import External, TaskOptions, assignments
 from .routing import Node, Plan, flatten
 
 REVIEWS = {"code-review", "recheck"}
@@ -35,8 +35,12 @@ class Assignment(Node):
     inputs: tuple[str, ...] = ()
 
 
-def breakdown(text: str, options: TaskOptions, *, expert_count: int = 0) -> Breakdown:
+def breakdown(
+    text: str, options: TaskOptions, *, expert_count: int = 0, distinct_experts: bool = True
+) -> Breakdown:
     try:
+        if options.assistant_ids and expert_count != len(options.assistant_ids):
+            raise ValueError("expert roster does not match selected IDs")
         raw = structured_result(text)
         if not expert_count and isinstance(raw, dict) and set(raw) == {"ai-executor", "ai-checker"}:
             # A running v1 planner can finish after the server has upgraded.
@@ -51,10 +55,14 @@ def breakdown(text: str, options: TaskOptions, *, expert_count: int = 0) -> Brea
         if options.collaboration == "team" and len(plan.tasks) < 2:
             raise ValueError("team needs two jobs")
         slots = {job.expert for job in plan.tasks if job.expert is not None}
-        if any(slot > expert_count for slot in slots) or len(slots) < min(2, expert_count):
+        if any(slot > expert_count for slot in slots):
             raise ValueError("invalid expert selection")
         if expert_count and any(job.expert is None for job in plan.tasks):
             raise ValueError("missing expert assignment")
+        if options.assistant_ids and len(slots) != expert_count:
+            raise ValueError("every selected expert needs an assignment")
+        if distinct_experts and options.collaboration == "team" and expert_count and len(slots) < 2:
+            raise ValueError("team needs two different experts")
         seen = set()
         for number, job in enumerate(plan.tasks, 1):
             if (
@@ -71,6 +79,21 @@ def breakdown(text: str, options: TaskOptions, *, expert_count: int = 0) -> Brea
         raise ControlError("invalid_decomposition") from exc
 
 
+def _plan_breakdown(text: str, plan: Plan) -> Breakdown:
+    assert plan.execution is not None
+    if plan.execution.assistant_ids and plan.execution.assistant_ids != [
+        ref.agent_id for ref in plan.experts
+    ]:
+        raise ControlError("invalid_decomposition")
+    # Previously accepted, unbound plans allowed multiple jobs on one expert.
+    return breakdown(
+        text,
+        plan.execution,
+        expert_count=len(plan.experts),
+        distinct_experts="distinct_experts" in plan.reasons,
+    )
+
+
 def review(text: str) -> CodeReview:
     try:
         result = CodeReview.model_validate(structured_result(text))
@@ -84,7 +107,7 @@ def review(text: str) -> CodeReview:
 def validate_output(plan: Plan, node_id: str, text: str) -> None:
     if node_id == "decompose":
         if "adaptive_decomposition" in plan.reasons and plan.execution:
-            breakdown(text, plan.execution, expert_count=len(plan.experts))
+            _plan_breakdown(text, plan)
         else:
             assignments(text)
     if node_id in REVIEWS:
@@ -135,15 +158,18 @@ def resolve_nodes(plan: Plan, snap: Snapshot, outputs: dict[str, str] | None = N
         ):
             raise ControlError("incomplete_output")
         return start
-    work = breakdown(outputs["decompose"], plan.execution, expert_count=len(plan.experts))
+    work = _plan_breakdown(outputs["decompose"], plan)
+    review_required = work.review_code
     for step in snap.steps:
         if (
             step.node_id in REVIEWS
             and step.generation == snap.generation
             and step.requirements_version == snap.requirements_version
-            and step.status == "completed"
         ):
-            validate_output(plan, step.node_id, outputs.get(step.node_id, ""))
+            # Older planners could start a review without setting the flag.
+            review_required = True
+            if step.status == "completed":
+                validate_output(plan, step.node_id, outputs.get(step.node_id, ""))
     for i, job in enumerate(work.tasks):
         start.append(
             Assignment(
@@ -164,9 +190,7 @@ def resolve_nodes(plan: Plan, snap: Snapshot, outputs: dict[str, str] | None = N
             inputs=tuple(f"draft-{i}" for i in range(len(work.tasks))),
         )
     )
-    if work.review_code or code_task(
-        "\n".join([plan.intent.goal, *(a.text for a in snap.appends)])
-    ):
+    if review_required:
         start.append(
             Assignment(
                 node_id="code-review",

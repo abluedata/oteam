@@ -106,6 +106,57 @@ def test_build_harness_request_stores_dashboard_message_id() -> None:
     assert message.additional_kwargs["octop_author_user_id"] == 1
 
 
+@pytest.mark.parametrize("client_id", [None, "existing-id"])
+def test_private_turn_uses_the_history_message_identity(client_id):
+    from types import SimpleNamespace
+
+    from octop.infra.gateway.process.harness_request import stamp_dashboard_tools
+
+    metadata = {
+        "client_message_id": client_id,
+        "octop_bot_browser": True,
+        "conversation_mode": "ask",
+    }
+    msg = SimpleNamespace(allowed_tools=None, text="同一条消息", metadata=metadata)
+    req = build_harness_request(
+        thread_id="t1",
+        user_id=1,
+        source="dashboard/ws",
+        text=msg.text,
+        message_id=client_id,
+    )
+    stamp_dashboard_tools(req, msg, has_attachments=False)
+    saved_id = req["messages"][0].id
+    assert saved_id and (client_id is None or saved_id == client_id)
+    assert req["configurable"]["personal_request"] == {
+        "text": msg.text,
+        "message_id": saved_id,
+        "can_dispatch": False,
+    }
+    stamp_dashboard_tools(req, msg, has_attachments=False)
+    assert req["configurable"]["personal_request"]["message_id"] == saved_id
+
+
+@pytest.mark.parametrize(
+    ("meta", "attachments"),
+    [({"_resume_of": "earlier"}, False), ({"target_agent_ids": ["expert"]}, False), ({}, True)],
+)
+def test_no_private_text_context_for_resume_targeted_or_attachment_turn(meta, attachments):
+    from types import SimpleNamespace
+
+    from octop.infra.gateway.process.harness_request import stamp_dashboard_tools
+
+    req = build_harness_request(thread_id="t1", user_id=1, source="dashboard/ws", text="text")
+    msg = SimpleNamespace(
+        allowed_tools=None,
+        text="text",
+        metadata={"octop_bot_browser": True, "conversation_mode": "ask", **meta},
+    )
+    stamp_dashboard_tools(req, msg, has_attachments=attachments)
+    assert "personal_request" not in req.get("configurable", {})
+    assert req["configurable"]["octop_bot_read_only"] is True
+
+
 def test_overwrite_last_user_text_keeps_message_id() -> None:
     from langchain_core.messages import HumanMessage
 
@@ -150,3 +201,83 @@ async def test_block_to_content_part_base64_image():
     assert isinstance(part, ImageContent)
     assert part.data == "aGVsbG8="
     assert part.mime_type == "image/png"
+
+
+@pytest.mark.parametrize(
+    "case",
+    [
+        "mixed",
+        "degraded",
+        "overflow",
+        "metadata_mismatch",
+        "content_mismatch",
+        "outbound",
+        "traversal",
+        "no_text",
+        "inline",
+        "ordinary",
+        "targeted",
+        "resume",
+        "ask",
+        "plan",
+        "managed_plan",
+    ],
+)
+def test_private_image_turn_requires_an_unambiguous_current_upload(case):
+    from octop_gateway.models import ChannelSubject, FileContent, InboundMessage
+
+    from octop.infra.gateway.media.attachment_hints import (
+        VISION_MAX_COUNT,
+        inbound_attachments_from_parts,
+        make_workspace_image_ref,
+    )
+    from octop.infra.gateway.process.harness_request import stamp_dashboard_tools
+    from octop.infra.gateway.process.message_keys import INBOUND_ATTACHMENTS_KEY
+
+    text = "" if case == "no_text" else "@专家 校对截图"
+    meta = {"octop_bot_browser": case != "ordinary"}
+    meta.update(
+        {
+            "targeted": {"target_agent_ids": ["another"]},
+            "resume": {"_resume_of": "old"},
+            "ask": {"conversation_mode": "ask"},
+            "plan": {"conversation_mode": "plan"},
+            "managed_plan": {"session_mode": "plan"},
+        }.get(case, {})
+    )
+    path = {"outbound": "outbound/a.png", "traversal": "inbound/../other.png"}.get(
+        case, "inbound/a.png"
+    )
+    count = VISION_MAX_COUNT + 1 if case == "overflow" else 1
+    msg = InboundMessage(
+        channel_id="ws",
+        channel_type="dashboard",
+        tenant_id="agent-1",
+        channel_subject=ChannelSubject(subject_id="1"),
+        content=[TextContent(text=text)]
+        + [ImageContent(local_path=path, mime_type="image/png") for _ in range(count)],
+        metadata=meta,
+    )
+    blocks = [{"type": "text", "text": text}] + [
+        make_workspace_image_ref(workspace_path=path, mime_type="image/png") for _ in range(count)
+    ]
+    if case == "mixed":
+        msg.content.append(FileContent(local_path="inbound/notes.txt", filename="notes.txt"))
+    if case == "inline":
+        msg.content.append(ImageContent(data="YQ==", mime_type="image/png"))
+    if case == "content_mismatch":
+        blocks[1] = make_workspace_image_ref(workspace_path="inbound/b.png", mime_type="image/png")
+    images = inbound_attachments_from_parts(msg.content)
+    if case == "metadata_mismatch":
+        images[0]["workspace_path"] = "inbound/b.png"
+    req = build_harness_request(
+        thread_id="t1",
+        user_id=1,
+        source="dashboard/ws",
+        content="path hint" if case == "degraded" else blocks,
+        message_kwargs={INBOUND_ATTACHMENTS_KEY: images},
+    )
+    stamp_dashboard_tools(req, msg, has_attachments=bool(images))
+    assert "personal_request" not in req["configurable"]
+    if case in {"ask", "plan", "managed_plan"}:
+        assert req["configurable"]["octop_bot_read_only"] is True

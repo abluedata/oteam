@@ -11,7 +11,7 @@ from octop.infra.agents.acp.team_workspace_mcp import assignment_scope
 from octop.infra.agents.middleware.team_file_target import run_assignment_tool
 from octop.infra.connectors.builder import team_workspace_mcp_url
 from octop.infra.run_control import ControlError
-from octop.infra.workspaces.assignment_copy import bind_assignment
+from octop.infra.workspaces.assignment_copy import assignment_file_tools, bind_assignment
 
 if TYPE_CHECKING:
     from octop.infra.agents.manager import AgentManager
@@ -53,7 +53,7 @@ async def workspace_tools(
                     return result[:64000] + "\n[truncated]"
                 return result
 
-        with assignment_scope(call) as token:
+        with assignment_scope(call, tools=assignment_file_tools(copy)) as token:
             cancel.workspace_mcp_url = team_workspace_mcp_url(
                 config=registry.octop_config, token=token
             )

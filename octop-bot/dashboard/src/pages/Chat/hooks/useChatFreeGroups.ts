@@ -1,4 +1,5 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import type { OctopAgent } from "../../../context/AgentContext";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   octopBotApi,
   type BotGroup,
@@ -26,6 +27,7 @@ export interface ChatFreeGroupsState {
 export function useChatFreeGroups(
   enabled: boolean,
   refreshAgents: (options: { silent: boolean }) => Promise<void>,
+  agents: OctopAgent[] = [],
 ): ChatFreeGroupsState {
   const [loading, setLoading] = useState(false);
   const [loaded, setLoaded] = useState(false);
@@ -76,6 +78,29 @@ export function useChatFreeGroups(
       mountedRef.current = false;
     };
   }, [enabled, refresh]);
+
+  const freeGroupAgentKey = useMemo(
+    () =>
+      agents
+        .map(
+          (a) => `${a.agent_id}:${a.state ?? ""}:${a.name}:${a.icon_url ?? ""}`,
+        )
+        .sort()
+        .join(","),
+    [agents],
+  );
+  const prevFreeGroupAgentKeyRef = useRef<string | null>(null);
+  useEffect(() => {
+    if (!enabled) return;
+    if (prevFreeGroupAgentKeyRef.current === null) {
+      prevFreeGroupAgentKeyRef.current = freeGroupAgentKey;
+      return;
+    }
+    if (prevFreeGroupAgentKeyRef.current !== freeGroupAgentKey) {
+      prevFreeGroupAgentKeyRef.current = freeGroupAgentKey;
+      void refresh();
+    }
+  }, [enabled, freeGroupAgentKey, refresh]);
 
   useEffect(() => {
     if (!enabled) return;

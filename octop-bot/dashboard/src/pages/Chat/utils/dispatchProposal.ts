@@ -23,6 +23,19 @@ export interface DispatchProposalQuestion {
 
 export interface DispatchProposal {
   proposal_id: string;
+  version?: number;
+  expires_at?: number;
+  action?: "create" | "append" | "reply" | "reopen";
+  task_id?: string;
+  task_title?: string;
+  question_text?: string;
+  interrupt?: boolean;
+  original_text?: string;
+  materials?: string;
+  image_count?: number;
+  public_sources?: string[];
+  experts?: { agent_id: string; name: string; runner?: string }[];
+  runner?: string;
   title: string;
   summary: string;
   collaboration: "auto" | "single" | "team";
@@ -39,24 +52,21 @@ function parseJson(text?: string): unknown {
   }
 }
 
-function isDispatchProposalToolName(name?: string): boolean {
-  if (!name) return false;
-  const trimmed = name.trim();
-  for (const prefix of [
-    "",
-    "MCP Tool ",
-    "octop-agents:",
-    "octop-agents/",
-    "mcp__octop-agents__",
-  ]) {
-    if (
-      trimmed.startsWith(prefix) &&
-      trimmed.slice(prefix.length).trim() === "octop_bot_propose_dispatch"
-    ) {
-      return true;
-    }
-  }
-  return false;
+export function chiefToolName(name?: string) {
+  return name
+    ?.trim()
+    .replace(
+      /^(?:MCP Tool\s+)?(?:octop-agents[:/]|mcp__octop-agents__)?\s*/,
+      "",
+    );
+}
+
+export function isTaskMutationTool(name?: string): boolean {
+  return [
+    "octop_bot_delegate",
+    "octop_bot_tell_task",
+    "octop_bot_reply_task",
+  ].includes(chiefToolName(name) ?? "");
 }
 
 export function extractDispatchProposal(
@@ -65,7 +75,8 @@ export function extractDispatchProposal(
   const tool = message.toolData;
   if (
     message.status !== "done" ||
-    !isDispatchProposalToolName(tool?.name) ||
+    (chiefToolName(tool?.name) !== "octop_bot_propose_dispatch" &&
+      !isTaskMutationTool(tool?.name)) ||
     !tool?.output ||
     tool.errorCode ||
     message.errorInfo ||
@@ -99,7 +110,7 @@ export function extractDispatchProposal(
     ) {
       continue;
     }
-    const mode = entry.mode === "read" ? "read" : "write";
+    const mode = entry.mode === "write" ? "write" : "read";
     workspaces.push({
       workspace_id:
         typeof entry.workspace_id === "string" ? entry.workspace_id : "",
@@ -144,8 +155,65 @@ export function extractDispatchProposal(
     data.collaboration === "single" || data.collaboration === "team"
       ? data.collaboration
       : "auto";
+  const experts = Array.isArray(data.experts)
+    ? data.experts.flatMap((item) => {
+        if (
+          !item ||
+          typeof item.agent_id !== "string" ||
+          typeof item.name !== "string"
+        )
+          return [];
+        return [
+          {
+            agent_id: item.agent_id,
+            name: item.name,
+            runner: typeof item.runner === "string" ? item.runner : "",
+          },
+        ];
+      })
+    : [];
   return {
     proposal_id: data.proposal_id,
+    version: typeof data.version === "number" ? data.version : undefined,
+    expires_at:
+      typeof data.expires_at === "number" ? data.expires_at : undefined,
+    action:
+      data.action === "create" ||
+      data.action === "append" ||
+      data.action === "reply" ||
+      data.action === "reopen"
+        ? data.action
+        : undefined,
+    interrupt: data.interrupt === true,
+    task_id: typeof data.task_id === "string" ? data.task_id : undefined,
+    task_title:
+      typeof data.task_title === "string" ? data.task_title : undefined,
+    question_text:
+      typeof data.question_text === "string" ? data.question_text : undefined,
+    original_text:
+      typeof data.original_text === "string" ? data.original_text : undefined,
+    image_count:
+      typeof data.image_count === "number" &&
+      Number.isInteger(data.image_count) &&
+      data.image_count > 0 &&
+      data.image_count <= 4
+        ? data.image_count
+        : undefined,
+    public_sources: Array.isArray(data.public_sources)
+      ? data.public_sources
+          .filter((target): target is string => typeof target === "string")
+          .slice(0, 3)
+      : undefined,
+    materials: [
+      typeof data.materials === "string"
+        ? data.materials.replace(/^\{[^\n]*\}\n/, "")
+        : "",
+      typeof data.parent_result === "string" ? data.parent_result : "",
+    ]
+      .filter(Boolean)
+      .join("\n"),
+    runner: typeof data.runner === "string" ? data.runner : undefined,
+    experts,
     title: data.title,
     summary: data.summary,
     collaboration: collab,

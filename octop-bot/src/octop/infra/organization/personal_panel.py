@@ -1,0 +1,244 @@
+"""Owner-authenticated turns in an existing private task conversation."""
+
+from __future__ import annotations
+
+import asyncio
+import secrets
+import time
+
+from pydantic import BaseModel, ConfigDict, Field
+
+from octop.infra.db.pool import DatabasePool
+from octop.infra.db.repos.settings import SettingsRepo
+from octop.infra.run_control import ControlError
+
+from .goals import Goal
+from .message_links import LinkedTaskMessage, MessageLinks
+from .personal_actions import fingerprint
+from .personal_continuation import single_text_task
+from .personal_experts import assigned_expert, private_chief_thread
+from .personal_images import PersonalImage, verified_images
+from .personal_routing import TaskOptions
+
+
+class PanelImageUpload(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True, frozen=True)
+    workspace_path: str = Field(min_length=1, max_length=512)
+    media_type: str = Field(min_length=1, max_length=100)
+    upload_id: str = Field(min_length=1, max_length=128)
+
+
+class PanelTarget(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True, frozen=True)
+
+    source_id: str = Field(min_length=1, max_length=256)
+    task_id: str = Field(min_length=1, max_length=256)
+    expert_id: str = Field(min_length=1, max_length=256)
+
+    def upload_key(self, owner: int, image: PanelImageUpload) -> str:
+        binding = fingerprint(
+            owner, self.source_id, self.task_id, self.expert_id, image.model_dump()
+        )
+        return "private-upload:" + binding
+
+    def issue(self, db: DatabasePool, owner: int, path: str, media_type: str, digest: str) -> str:
+        """Only called with the server-generated path from the authenticated upload."""
+        upload_id = secrets.token_urlsafe(24)
+        image = PanelImageUpload(workspace_path=path, media_type=media_type, upload_id=upload_id)
+        now = int(time.time())
+        with db.transaction() as conn:
+            conn.execute(
+                "DELETE FROM settings WHERE key LIKE 'private-upload:%' AND value < ?",
+                (f"{now + 1:012d}",),
+            )
+            conn.execute(
+                "INSERT INTO settings(key,value) VALUES(?,?)",
+                (self.upload_key(owner, image), f"{now + 1800:012d}\n{digest}"),
+            )
+        return upload_id
+
+    def check_latest(self, db: DatabasePool, owner: int, child: str = "") -> None:
+        # The original run stays completed even after a continuation. Reject two
+        # clients replying to that same old result, including after a chief turn.
+        parent = (
+            "o.plan_json::jsonb ->> 'parent_task_id'"
+            if db.dialect == "postgresql"
+            else "json_extract(o.plan_json, '$.parent_task_id')"
+        )
+        with db.connect() as conn:
+            prior = conn.execute(
+                f"""SELECT 1 FROM organization_message_links l
+                    JOIN organization_goals o ON o.group_id=l.group_id
+                    WHERE l.source_kind='chat_thread' AND l.source_id=? AND o.owner_id=?
+                    AND o.group_id<>? AND {parent}=? LIMIT 1""",
+                (self.source_id, owner, child, self.task_id),
+            ).fetchone()
+        if prior:
+            raise ControlError("stale")
+
+
+class ContinuePrivateTask(PanelTarget):
+    command_id: str = Field(min_length=1, max_length=128)
+    text: str = Field(min_length=1, max_length=4000)
+    run_id: str = Field(min_length=1, max_length=256)
+    generation: int = Field(ge=1)
+    requirements_version: int = Field(ge=1)
+    question_id: str = Field(default="", max_length=256)
+
+    attachments: list[PanelImageUpload] = Field(
+        default_factory=list, max_length=4, exclude_if=lambda v: not v
+    )
+
+    def images(
+        self, db: DatabasePool, owner: int, mid: str, *, claim: bool = False
+    ) -> list[PersonalImage]:
+        repo = SettingsRepo(db)
+        images = []
+        for upload in self.attachments:
+            key = self.upload_key(owner, upload)
+            value = repo.get(key) or ""
+            expires, _, data = value.partition("\n")
+            digest, _, used = data.partition("\n")
+            if not expires.isdigit() or int(expires) <= time.time() or (used and used != mid):
+                raise ControlError("image_unavailable")
+            if claim and not used and not repo.replace_if_current(key, value, value + "\n" + mid):
+                raise ControlError("conflict")
+            images.append(
+                PersonalImage(
+                    message_id=mid,
+                    expert_id=self.expert_id,
+                    workspace_path=upload.workspace_path,
+                    mime_type=upload.media_type,
+                    sha256=digest,
+                )
+            )
+        return images
+
+    def message_id(self, owner: int) -> str:
+        return "panel-" + fingerprint(owner, self.model_dump())
+
+    def receipt_key(self, owner: int) -> str:
+        return "private-panel:" + fingerprint(owner, self.command_id)
+
+    def record(self, db: DatabasePool, result: Goal) -> None:
+        """Bind the command and the returned task in the same transaction as acceptance."""
+        if [ref.agent_id for ref in result.plan.experts] != [self.expert_id]:
+            raise ControlError("forbidden")
+        if self.attachments:
+            frozen = self.images(db, result.owner_id, self.message_id(result.owner_id), claim=True)
+            if not result.plan.execution or result.plan.execution.images != frozen:
+                raise ControlError("conflict")
+        value = fingerprint(self.model_dump()) + ":" + result.group_id
+        if SettingsRepo(db).get_or_insert(self.receipt_key(result.owner_id), value) != value:
+            raise ControlError("conflict")
+        if result.group_id == self.task_id:
+            return
+        self.check_latest(db, result.owner_id, result.group_id)
+
+
+def _linked(links: MessageLinks, owner: int, body: PanelTarget, gid: str) -> LinkedTaskMessage:
+    chief = private_chief_thread(links.db, owner, body.source_id)
+    goal = links.runs.org.goals.read(owner, gid)
+    if (
+        goal.owner_id != owner
+        or not single_text_task(goal)
+        or goal.plan.experts[0].agent_id != body.expert_id
+        or (gid != body.task_id and goal.plan.parent_task_id != body.task_id)
+    ):
+        raise ControlError("forbidden")
+    item = links.read_link(owner, gid, "chat_thread", body.source_id)
+    if item.agent_id != chief.agent_id:
+        raise ControlError("forbidden")
+    return item
+
+
+def _image_access(
+    links: MessageLinks, owner: int, target: PanelTarget, item: LinkedTaskMessage
+) -> None:
+    if item.status != "completed":
+        raise ControlError("image_not_supported")
+    with links.db.connect() as conn:
+        source = conn.execute(
+            "SELECT created_by FROM organization_message_links WHERE id=?", (item.link_id,)
+        ).fetchone()
+    if not source or source["created_by"] != owner:
+        raise ControlError("forbidden")
+    goal = links.runs.org.goals.read(owner, target.task_id)
+    assigned_expert(links.db, owner, goal.plan.experts[0])
+
+
+def authorize_upload(
+    links: MessageLinks | None,
+    owner: int,
+    expert: str,
+    source: str | None,
+    task: str | None,
+    as_user: int | None,
+) -> PanelTarget:
+    if not links or as_user is not None:
+        raise ControlError("forbidden")
+    if not source or not task or max(len(source), len(task), len(expert)) > 256:
+        raise ControlError("invalid")
+    target = PanelTarget(source_id=source, task_id=task, expert_id=expert)
+    item = _linked(links, owner, target, task)
+    _image_access(links, owner, target, item)
+    target.check_latest(links.db, owner)
+    return target
+
+
+def _prepare(links: MessageLinks, owner: int, body: ContinuePrivateTask) -> str | LinkedTaskMessage:
+    if not body.text.strip() or not body.command_id.strip():
+        raise ControlError("invalid")
+    item = _linked(links, owner, body, body.task_id)
+    receipt = SettingsRepo(links.db).get(body.receipt_key(owner))
+    if receipt:
+        digest, _, gid = receipt.partition(":")
+        if digest != fingerprint(body.model_dump()):
+            raise ControlError("conflict")
+        return item if gid == body.task_id else _linked(links, owner, body, gid)
+    if (body.run_id, body.generation, body.requirements_version) != (
+        item.run_id,
+        item.generation,
+        item.requirements_version,
+    ):
+        raise ControlError("stale")
+    if body.attachments:
+        _image_access(links, owner, body, item)
+    if body.question_id:
+        if item.status != "waiting" or body.question_id != item.question_id:
+            raise ControlError("stale")
+        return "reply"
+    if item.status == "completed":
+        return "reopen"
+    if item.can_guide:
+        return "append"
+    raise ControlError("blocked")
+
+
+async def continue_private_task(
+    links: MessageLinks, owner: int, body: ContinuePrivateTask
+) -> LinkedTaskMessage:
+    action = await asyncio.to_thread(_prepare, links, owner, body)
+    if isinstance(action, LinkedTaskMessage):
+        return action
+    mid = body.message_id(owner)
+    inputs = None
+    if body.attachments:
+        sessions = links.runs.org.sessions
+        if not sessions:
+            raise ControlError("expert_unavailable")
+        images = await asyncio.to_thread(body.images, links.db, owner, mid)
+        await verified_images(sessions.registry, body.expert_id, images)
+        inputs = TaskOptions(assistant=body.expert_id, collaboration="single", images=images)
+    return await links.continue_turn(
+        owner,
+        body.source_id,
+        body.text,
+        mid,
+        inputs=inputs,
+        task_id=body.task_id,
+        expected=body.model_dump(include={"run_id", "generation", "requirements_version"}),
+        action=action,
+        question_id=body.question_id,
+        on_accept=body.record,
+    )

@@ -11,7 +11,7 @@ from fastapi.responses import StreamingResponse
 
 from octop.api.common.agent import assert_agent_access
 from octop.api.deps import current_user, get_server
-from octop.api.routers.chat.models import HitlResumeBody, PolishBody
+from octop.api.routers.chat.models import HitlResumeBody, PersonalThreadResponse, PolishBody
 from octop.api.routers.chat.sse import format_sse
 from octop.i18n.domains.stream import format_stream_error
 from octop.infra.agents.experts.catalog import (
@@ -32,11 +32,29 @@ from octop.infra.gateway.hitl.coordinator import (
 )
 from octop.infra.gateway.hitl.format import normalize_hitl_request
 from octop.infra.gateway.hitl.store import HitlPendingRecord
+from octop.infra.gateway.personal_threads import open_dashboard_thread
 from octop.infra.text_assist import require_host_models, run_text_assist
 from octop.infra.utils.locale import resolve_request_locale
 
 router = APIRouter()
 logger = logging.getLogger(__name__)
+
+
+@router.put(
+    "/agents/{agent_id}/personal-thread",
+    summary="Open the current user's private OTeam assistant conversation",
+    response_model=PersonalThreadResponse,
+)
+async def open_personal_thread(
+    agent_id: str,
+    user: Any = Depends(current_user),
+    server: Any = Depends(get_server),
+) -> PersonalThreadResponse:
+    assert_agent_access(server, agent_id, user)
+    opened = await open_dashboard_thread(
+        server.app_runtime.gateway.thread_registry, agent_id, user.id, personal_only=True
+    )
+    return PersonalThreadResponse(thread_id=opened["thread_id"])
 
 
 @router.get("/agents/{agent_id}/chat/welcome", summary="Chat welcome quick cards")

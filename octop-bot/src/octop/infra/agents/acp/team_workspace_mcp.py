@@ -50,14 +50,19 @@ class TeamWorkspaceScope:
     member_agent_id: str = ""
     mounts: tuple[str, ...] = ()
     shared_owners: tuple[tuple[str, str], ...] = ()
+    assignment_tools: frozenset[str] = frozenset()
     assignment_call: Callable[[str, dict[str, Any]], Awaitable[str]] | None = None
 
 
 @contextmanager
-def assignment_scope(call: Callable[[str, dict[str, Any]], Awaitable[str]]) -> Iterator[str]:
+def assignment_scope(
+    call: Callable[[str, dict[str, Any]], Awaitable[str]], *, tools: frozenset[str]
+) -> Iterator[str]:
     """Never reuse a private assignment capability across turns, even for the same expert."""
     token = secrets.token_urlsafe(32)
-    _SCOPES[token] = TeamWorkspaceScope("", ".", execute=False, deliver=False, assignment_call=call)
+    _SCOPES[token] = TeamWorkspaceScope(
+        "", ".", execute=False, deliver=False, assignment_call=call, assignment_tools=tools
+    )
     try:
         yield token
     finally:
@@ -157,6 +162,8 @@ def _tools(scope: TeamWorkspaceScope) -> list[dict[str, Any]]:
             "inputSchema": _schema({"file_path": path}, ["file_path"]),
         },
     ]
+    if scope.assignment_call:
+        return [tool for tool in tools if tool["name"] in scope.assignment_tools]
     if scope.deliver:
         tools.append(
             {
@@ -241,6 +248,8 @@ async def handle_team_workspace_mcp(
     name = str(params.get("name") or "") if isinstance(params, dict) else ""
     args = mcp_arguments(params)
     if scope.assignment_call:
+        if name not in scope.assignment_tools:
+            return mcp_text_result(req_id, "Error: workspace_forbidden", failed=True)
         text = await scope.assignment_call(name, args)
         return mcp_text_result(req_id, text, failed=text.startswith("Error:"))
     try:

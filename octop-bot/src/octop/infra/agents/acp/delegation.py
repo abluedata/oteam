@@ -196,25 +196,35 @@ async def prepare_managed_delegation(
     locale = str(cfg.get("locale") or "en")
     thread_id = str(request.get("thread_id") or cfg.get("thread_id") or "").strip()
     session_key = str(cfg.get("session_key") or "").strip()
-    harness = getattr(manager, "_harness_manager", None)
-    team = getattr(harness, "team", None)
-    experts = (
-        _peer_rows(team, user_id=user_id, agent_id=agent_id)
-        if team is not None and user_id is not None
-        else []
-    )
-    enabled = tuple(name for name in ("agent_list", "ask_agent") if experts and name in tools)
-    text = user_text(request)
-    subagents = await _subagent_rows(manager, agent_id) if "@" in text else []
-    note = delegation_note_for(
-        text,
-        experts=experts if "ask_agent" in enabled else [],
-        subagents=subagents,
-        locale=locale,
-    )
+    chief: tuple[str, ...] = ()
+    prompt = ""
+    if user_id is not None:
+        chief, prompt = await chief_capabilities(
+            manager, request, agent_id, user_id, thread_id, tools
+        )
+    # Private handoffs have their own scoped tools. Do not inject @mention
+    # instructions or expose a second peer channel on the same turn.
+    enabled: tuple[str, ...] = ()
+    note: str | None = prompt or None
+    if not chief and cfg.get("team_peers") != []:
+        harness = getattr(manager, "_harness_manager", None)
+        team = getattr(harness, "team", None)
+        experts = (
+            _peer_rows(team, user_id=user_id, agent_id=agent_id)
+            if team is not None and user_id is not None
+            else []
+        )
+        enabled = tuple(name for name in ("agent_list", "ask_agent") if experts and name in tools)
+        text = user_text(request)
+        subagents = await _subagent_rows(manager, agent_id) if "@" in text else []
+        note = delegation_note_for(
+            text,
+            experts=experts if "ask_agent" in enabled else [],
+            subagents=subagents,
+            locale=locale,
+        )
     if user_id is None:
         return note, None
-    chief, prompt = await chief_capabilities(manager, request, agent_id, user_id, thread_id, tools)
     if not enabled and not chief:
         return note, None
     scope = AgentScope(
@@ -226,6 +236,5 @@ async def prepare_managed_delegation(
     )
     if chief:
         request["_chief_mcp_scope"] = scope
-        note = f"{prompt}\n{note}" if note else prompt
     url = agents_mcp_url(config=manager._config, token=retain_agent_scope(scope))
     return note, {"transport": "http", "url": url}

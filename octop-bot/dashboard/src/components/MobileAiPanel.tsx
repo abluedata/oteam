@@ -3,10 +3,11 @@ import { Button, Spin, Tooltip } from "antd";
 import { Bot, Send, Square, X } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import cx from "classnames";
-import type { OctopAgent } from "../context/AgentContext";
+import { useAgent, type OctopAgent } from "../context/AgentContext";
 import AgentSelector from "./AgentSelector";
 import { useAgentThreadChat } from "../hooks/useAgentThreadChat";
 import MessageList from "../pages/Chat/components/MessageList";
+import { isSingleConversation } from "../pages/Chat/utils/singleConversation";
 import chatStyles from "../pages/Chat/index.module.less";
 import styles from "./BrowserAiPanel.module.less";
 
@@ -41,6 +42,10 @@ export default function MobileAiPanel({
   const imeComposingRef = useRef(false);
 
   const agentId = activeAgent?.agent_id ?? null;
+  const { agents } = useAgent();
+  const chiefId = activeAgent?.is_main
+    ? activeAgent.agent_id
+    : agents.find((agent) => agent.is_main)?.agent_id;
   const {
     threadId,
     booting,
@@ -49,7 +54,12 @@ export default function MobileAiPanel({
     isStreaming,
     send,
     cancelStream,
-  } = useAgentThreadChat(agentId);
+  } = useAgentThreadChat(agentId, {
+    // Keep phone tool approvals separate from each fixed direct chat.
+    pinKey: isSingleConversation(activeAgent, chiefId)
+      ? "octop:remote-android:ai-thread"
+      : undefined,
+  });
 
   const handleSend = useCallback(() => {
     const text = inputValue.trim();

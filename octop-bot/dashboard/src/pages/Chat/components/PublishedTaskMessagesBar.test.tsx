@@ -66,6 +66,7 @@ describe("PublishedTaskMessagesBar", () => {
               pending: [],
               workspace_name: "演练目录",
               workspace_conflicts: ["docs/guide.md"],
+              delivery_status: "appended",
               result_excerpt: "已完成汇总",
               execution_steps: [
                 {
@@ -88,6 +89,7 @@ describe("PublishedTaskMessagesBar", () => {
     );
     const { rerender } = render(view(false));
     expect(screen.getByText("合并有冲突")).toBeVisible();
+    expect(screen.getByText("privateHandoff.appended")).toBeVisible();
     expect(screen.getByText(/docs\/guide.md/)).toBeVisible();
     expect(
       screen.getByRole("button", { name: "打开产品专家的独立会话" }),
@@ -95,6 +97,7 @@ describe("PublishedTaskMessagesBar", () => {
     expect(screen.queryByText("修改说明")).toBeNull();
     rerender(view(true));
     expect(screen.queryByText("合并有冲突")).toBeNull();
+    expect(screen.queryByText("privateHandoff.appended")).toBeNull();
     expect(screen.queryByText(/docs\/guide.md/)).toBeNull();
     expect(screen.queryByText(/演练目录/)).toBeNull();
   });
@@ -623,6 +626,7 @@ it("separates execution, selected role and a failed origin receipt", () => {
         node: "draft-0",
         agent: "pm",
         expert_name: "产品研发助手",
+        executor_ack: "responded",
         status: "completed",
       },
     ],

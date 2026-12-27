@@ -22,6 +22,10 @@ import { isTeamAgent } from "../../../utils/teamAgent";
 import { useExpertSessionCatalog } from "../hooks/useExpertSessionCatalog";
 import { useExpertSort } from "../hooks/useExpertSort";
 import { usePinnedExperts } from "../hooks/usePinnedExperts";
+import {
+  SingleConversationRow,
+  useConversationContacts,
+} from "./ConversationDirectoryAssistant";
 import { useSessionWorkIds } from "../hooks/useSessionWorkIds";
 import { octopThreadsApi } from "../../../api/modules/octopThreads";
 import { formatThreadTitle } from "../utils/threadTitle";
@@ -30,11 +34,7 @@ import {
   matchesNavQuery,
 } from "../utils/navSessionSearch";
 import { sortExpertsByPin } from "../utils/pinnedExpertsPrefs";
-import {
-  initialChatNavScope,
-  matchesChatNavScope,
-  type ChatNavScope,
-} from "../utils/chatNavScope";
+import { matchesChatNavScope } from "../utils/chatNavScope";
 import ChatNavScopeTabs, { ChatNavScopeEmpty } from "./ChatNavScopeTabs";
 import ChatFreeGroupList from "./ChatFreeGroupList";
 import SessionItem from "./SessionItem";
@@ -390,8 +390,8 @@ export default function SessionList({
   workspaceDirectory = false,
   pinnedGroupIds = [],
   personalAssistantId,
-  agents,
-  historyAgents = agents,
+  agents: roster,
+  historyAgents = roster,
   unreadyExperts = 0,
   sessions,
   activeId,
@@ -423,22 +423,27 @@ export default function SessionList({
   const navigate = useNavigate();
   const liveWorkingIds = useSessionWorkIds();
   const [searchQuery, setSearchQuery] = useState("");
+  const { mainId, agents, singleIds, entry, activity, navScope, setNavScope } =
+    useConversationContacts({
+      roster,
+      historyAgents,
+      bots: freeGroupBots,
+      personalAssistantId,
+      activeAgentId,
+      activeGroupId,
+      activeId,
+      sessions,
+      liveWorkingIds,
+      onAgentSelect,
+      searchQuery,
+    });
+  const singleActive = !!activeAgentId && singleIds.has(activeAgentId);
   const [directoryLimit, setDirectoryLimit] = useState(15);
   const [browseExperts, setBrowseExperts] = useState(false);
   const directoryOpen = workspaceDirectory && !browseExperts;
   const [showingHidden, setShowingHidden] = useState(false);
   const [editAgent, setEditAgent] = useState<OctopAgent | null>(null);
-  const [navScope, setNavScope] = useState<ChatNavScope>(() =>
-    initialChatNavScope(
-      agents.find((agent) => agent.agent_id === activeAgentId),
-      activeGroupId,
-    ),
-  );
-  useEffect(() => {
-    if (activeGroupId) {
-      setNavScope("groups");
-    }
-  }, [activeGroupId]);
+
   const { filterVisible, pickHidden, hide, unhide, canHide } =
     useHiddenSharedExperts();
   const { pinnedIds, isPinned, togglePin } = usePinnedExperts();
@@ -472,20 +477,22 @@ export default function SessionList({
   const searching = searchQuery.trim().length > 0;
   const fetchAllRequestedRef = useRef(false);
   useEffect(() => {
-    if (!searching) {
+    if (!searching || singleActive) {
       fetchAllRequestedRef.current = false;
       return;
     }
     if (fetchAllRequestedRef.current) return;
     fetchAllRequestedRef.current = true;
     onFetchAllSessions();
-  }, [onFetchAllSessions, searching]);
+  }, [singleActive, onFetchAllSessions, searching]);
   const availableAgents = useMemo(
-    () => filterVisible(agents),
-    [agents, filterVisible],
+    () => filterVisible(roster, { keepAgentIds: mainId ? [mainId] : [] }),
+    [roster, mainId, filterVisible],
   );
   const catalog = useExpertSessionCatalog(
-    directoryOpen ? historyAgents : sortedAgents,
+    (directoryOpen ? historyAgents : sortedAgents).filter(
+      (a) => !singleIds.has(a.agent_id),
+    ),
     directoryOpen || searching,
     directoryOpen ? activeAgentId : null,
     directoryOpen ? Math.max(directoryLimit, searching ? 100 : 0) : undefined,
@@ -493,6 +500,7 @@ export default function SessionList({
   );
   const sessionsFor = useCallback(
     (agentId: string): Session[] => {
+      if (singleIds.has(agentId)) return [];
       const catalogList = catalog.byAgent[agentId] ?? [];
       if (agentId === activeAgentId && sessions.length >= catalogList.length) {
         return sessions;
@@ -503,7 +511,7 @@ export default function SessionList({
         ? sessions
         : [];
     },
-    [activeAgentId, catalog.byAgent, sessions],
+    [activeAgentId, catalog.byAgent, sessions, singleIds],
   );
   const listedAgents = useMemo(() => {
     if (!searching) return sortedAgents;
@@ -587,6 +595,31 @@ export default function SessionList({
    */
   const renderAgentRow = (agent: OctopAgent, hiddenRow: boolean) => {
     const isActive = agent.agent_id === activeAgentId;
+    const management = {
+      pinned: isPinned(agent.agent_id),
+      onTogglePin: () => togglePin(agent.agent_id),
+      onEdit: canEditExpertFromChat(agent)
+        ? () => setEditAgent(agent)
+        : undefined,
+      onHide:
+        !hiddenRow && canHide(agent) ? () => hide(agent.agent_id) : undefined,
+      onUnhide: hiddenRow ? () => unhide(agent.agent_id) : undefined,
+    };
+    if (singleIds.has(agent.agent_id))
+      return (
+        <SingleConversationRow
+          pinned={management.pinned}
+          key={agent.agent_id}
+          agent={agent}
+          bot={freeGroupBots.find((b) => b.agent_id === agent.agent_id)}
+          active={isActive && !activeGroupId}
+          activity={activity}
+          onOpen={onAgentSelect}
+          className={styles.agentRow}
+        >
+          <ExpertNavActions variant="classic" {...management} />
+        </SingleConversationRow>
+      );
     const hits = searching
       ? sessionsFor(agent.agent_id).filter((session) =>
           matchesNavQuery(session.name, searchQuery),
@@ -633,17 +666,7 @@ export default function SessionList({
           onFork={onFork}
           activeForkDisabled={activeForkDisabled}
           activeForkDisabledHint={activeForkDisabledHint}
-          onHide={
-            !hiddenRow && canHide(agent)
-              ? () => hide(agent.agent_id)
-              : undefined
-          }
-          onUnhide={hiddenRow ? () => unhide(agent.agent_id) : undefined}
-          pinned={isPinned(agent.agent_id)}
-          onTogglePin={() => togglePin(agent.agent_id)}
-          onEdit={
-            canEditExpertFromChat(agent) ? () => setEditAgent(agent) : undefined
-          }
+          {...management}
           liveWorkingIds={liveWorkingIds}
         />
       );
@@ -654,15 +677,7 @@ export default function SessionList({
         agent={agent}
         onSelect={() => onAgentSelect(agent.agent_id)}
         onNewChat={() => onNewChat(agent.agent_id)}
-        onHide={
-          !hiddenRow && canHide(agent) ? () => hide(agent.agent_id) : undefined
-        }
-        onUnhide={hiddenRow ? () => unhide(agent.agent_id) : undefined}
-        pinned={isPinned(agent.agent_id)}
-        onTogglePin={() => togglePin(agent.agent_id)}
-        onEdit={
-          canEditExpertFromChat(agent) ? () => setEditAgent(agent) : undefined
-        }
+        {...management}
         onOpenUnread={() => {
           void openAgentUnread(
             agent.agent_id,
@@ -688,7 +703,8 @@ export default function SessionList({
         groups={freeGroups}
         bots={freeGroupBots}
         pinnedGroupIds={pinnedGroupIds}
-        personalAssistantId={personalAssistantId}
+        personalAssistantId={mainId}
+        assistantActivity={activity}
         activeGroupId={activeGroupId}
         query={searchQuery}
         onQuery={setSearchQuery}
@@ -696,10 +712,10 @@ export default function SessionList({
         onBrowseExperts={() => setBrowseExperts(true)}
         onNewDirect={onNewChat}
         onNewGroup={onCreateGroup}
-        hasMore={hasMore || catalog.hasMore}
-        loadingMore={loadingMore || catalog.loading}
+        hasMore={(!singleActive && hasMore) || catalog.hasMore}
+        loadingMore={(!singleActive && loadingMore) || catalog.loading}
         onLoadMore={() => {
-          if (hasMore) onLoadMore();
+          if (!singleActive && hasMore) onLoadMore();
           if (catalog.hasMore)
             setDirectoryLimit((n) => Math.max(n, searching ? 100 : 0) + 15);
         }}
@@ -765,7 +781,7 @@ export default function SessionList({
         agent={editAgent}
         onClose={() => setEditAgent(null)}
       />
-      {agents.length > 0 || freeGroups.length > 0 ? (
+      {roster.length > 0 || freeGroups.length > 0 ? (
         <div className={styles.sessionHeaderRow}>
           <div className={styles.sessionSearchWrap} data-octop-no-drag>
             <Search
@@ -812,7 +828,9 @@ export default function SessionList({
           />
         ) : (
           <>
-            {listedAgents.length === 0 &&
+            {entry}
+            {!entry &&
+            listedAgents.length === 0 &&
             (searching || catalog.loading || hiddenAgents.length === 0) ? (
               searching || catalog.loading ? (
                 <div className={styles.agentCardSessionsEmpty}>

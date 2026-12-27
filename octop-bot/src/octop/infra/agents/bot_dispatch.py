@@ -15,7 +15,6 @@ from octop.infra.users.resource_policy import (
 )
 from octop.infra.utils.host_dirs import assert_safe_host_path
 from octop.infra.utils.paths import PathLayout
-from octop.infra.utils.ulid import new_ulid
 from octop.infra.workspaces.delegation import (
     WorkspaceMode,
     authorized_workspaces,
@@ -31,7 +30,7 @@ class ProposedWorkspace(BaseModel):
     path_or_id: str = Field(min_length=1, max_length=512)
     name: str = Field(default="", max_length=120)
     alias: str = Field(default="", max_length=64)
-    mode: WorkspaceMode = "write"
+    mode: WorkspaceMode = "read"
 
 
 class ProposedQuestion(BaseModel):
@@ -95,7 +94,7 @@ def build_dispatch_proposal(
     policy = UserPolicyRepo(services.db).get(owner, POLICY_WORKSPACE_ROOT_DIR)
     allowed_root = effective_workspace_root_dir(policy)
     home_root = PathLayout.from_env().root.resolve()
-    candidates = owned_workspace_candidates(services, owner)
+    candidates = owned_workspace_candidates(services, owner) if workspaces else []
     resolved_items: list[dict[str, Any]] = []
     used_aliases: set[str] = set()
     seen_paths: set[str] = set()
@@ -132,7 +131,7 @@ def build_dispatch_proposal(
                 cand_path = None
             dedupe_key = match["id"]
             if dedupe_key in seen_paths:
-                continue
+                return {"ok": False, "reason": "invalid"}
             seen_paths.add(dedupe_key)
             status = (
                 "authorized"
@@ -169,7 +168,7 @@ def build_dispatch_proposal(
                     path_ok = False
             dedupe_key = display.casefold()
             if dedupe_key in seen_paths:
-                continue
+                return {"ok": False, "reason": "invalid"}
             seen_paths.add(dedupe_key)
             entry = {
                 "workspace_id": "",
@@ -213,21 +212,33 @@ def build_dispatch_proposal(
             continue
         if any(other != cur and other.is_relative_to(cur) for other in resolved_paths):
             entry["warning"] = "parent_directory"
-    clean_questions = [
-        {
-            "id": q.id.strip()[:64],
-            "label": q.label.strip()[:200],
-            "options": [opt.strip()[:120] for opt in q.options if opt.strip()],
-            "default": q.default.strip()[:120]
-            if q.default.strip() in [opt.strip() for opt in q.options]
-            else q.options[0].strip()[:120],
-        }
-        for q in (questions or [])[:5]
-        if len([opt for opt in q.options if opt.strip()]) >= 2
-    ]
+    if len(resolved_items) > 8 or len(questions or []) > 5:
+        return {"ok": False, "reason": "invalid"}
+    clean_questions: list[dict[str, Any]] = []
+    seen_questions: set[str] = set()
+    for q in questions or []:
+        options = [option.strip() for option in q.options]
+        key = q.id.strip()
+        if (
+            not key
+            or key in seen_questions
+            or not q.label.strip()
+            or any(not opt or len(opt) > 200 for opt in options)
+            or len(set(options)) != len(options)
+            or (q.default.strip() and q.default.strip() not in options)
+        ):
+            return {"ok": False, "reason": "invalid"}
+        seen_questions.add(key)
+        clean_questions.append(
+            {
+                "id": key,
+                "label": q.label.strip(),
+                "options": options,
+                "default": q.default.strip() or options[0],
+            }
+        )
     return {
         "type": "dispatch_proposal",
-        "proposal_id": "prop_" + new_ulid(),
         "title": clean_title,
         "summary": clean_summary,
         "collaboration": collaboration,

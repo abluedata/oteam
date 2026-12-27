@@ -93,6 +93,24 @@ async def test_reject_changed_scope_before_consuming_checkpoint(key):
     assert not turns.active
 
 
+@pytest.mark.parametrize("field", ["owner_id", "chief_id", "thread_id"])
+async def test_resume_rejects_private_snapshot_from_another_conversation(field):
+    thread = _failed_thread()
+    previous = json.loads(thread.last_turn_json)
+    previous["_personal_request"].update(
+        version=2, owner_id=7, chief_id="chief", thread_id="thread"
+    )
+    previous["_personal_request"][field] = "foreign"
+    thread.last_turn_json = json.dumps(previous)
+    registry = Mock()
+    registry.get_thread.return_value = thread
+    turns = ChatTurns(registry, None, AsyncMock())
+    with pytest.raises(ResumeRejected):
+        await turns.begin("chief", "thread", 7, resume="prior", request=_request())
+    registry.save_turn.assert_not_called()
+    assert not turns.active
+
+
 async def test_resume_uses_original_delegation_key_and_no_new_message():
     registry = Mock()
     registry.get_thread.return_value = _failed_thread()

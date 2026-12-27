@@ -3,11 +3,13 @@ import { useTranslation } from "react-i18next";
 import { ArrowDown, CirclePause, CircleStop, Send } from "lucide-react";
 import {
   newId,
+  isFollowUp,
   scopeOf,
   type RemoteApi,
   type Target,
   type Pending,
 } from "../../api/modules/remote/types";
+import { explainPersonalStepError } from "../Chat/components/personalStepHelpers";
 import { StepName } from "./TicketSummary";
 import { ConfirmButton, DecisionCards } from "./DecisionCards";
 import { needsRevision, canRepeat, expired } from "./decisionAccess";
@@ -80,6 +82,7 @@ export function RunDetail({
   api,
   onDenied,
   taskPicker,
+  relatedTasks,
   speakerNames,
 }: {
   target: Target;
@@ -87,6 +90,7 @@ export function RunDetail({
   api?: RemoteApi;
   onDenied: (target: Target) => void;
   taskPicker: ReactNode;
+  relatedTasks?: ReactNode;
   speakerNames?: Record<string, string>;
 }) {
   const { t } = useTranslation();
@@ -141,6 +145,7 @@ export function RunDetail({
   const canWrite = !!api && !syncing && (isStart || !!snapshot);
   const locked = !canWrite || unsettled.length > 0;
   const status = snapshot?.status ?? target.status;
+  const followUp = isFollowUp(target);
   const ended = [status, target.status].some((state) =>
     ["completed", "failed"].includes(state),
   );
@@ -206,7 +211,14 @@ export function RunDetail({
       <div className={styles.taskHeader}>
         {taskPicker}
         <div className={styles.taskName}>
-          <h2>{target.title || target.target_id}</h2>
+          <h2>
+            {followUp
+              ? t("dispatchProposal.followUp", "续做任务")
+              : target.title || target.target_id}
+          </h2>
+          {(followUp || relatedTasks) && (
+            <div className={styles.taskNumber}>{target.target_id}</div>
+          )}
           <small>
             {t("remote.kind." + target.target_type)}{" "}
             {snapshot &&
@@ -234,6 +246,7 @@ export function RunDetail({
           </button>
         )}
       </div>
+      {relatedTasks}
       <div
         ref={body}
         className={styles.scroll}
@@ -274,9 +287,14 @@ export function RunDetail({
           ))}
           {snapshot?.steps.map((step) => (
             <div key={step.step_id} className={styles.step}>
-              <strong>
-                <StepName id={step.node_id} />
-              </strong>
+              <div>
+                <strong>
+                  <StepName id={step.node_id} />
+                </strong>
+                {step.status === "failed" && step.error && (
+                  <p role="alert">{explainPersonalStepError(step.error, t)}</p>
+                )}
+              </div>
               <small>
                 {t("remote.status." + step.status, {
                   defaultValue: step.status,

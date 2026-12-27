@@ -10,6 +10,13 @@ export interface LinkedTaskPending extends Pending {
 
 export type PersonalRunner = ExternalAgentId;
 export type WorkspaceMountMode = "read" | "write";
+export interface DispatchProposalConfirmPayload {
+  proposal_id: string;
+  version: number;
+  answers: Record<string, string>;
+  workspace_modes: Record<string, WorkspaceMountMode>;
+}
+
 export interface WorkspaceBinding {
   workspace_id: string;
   alias?: string;
@@ -35,6 +42,7 @@ export interface PersonalStep {
   node: string;
   agent: string;
   expert_name?: string;
+  executor_ack?: "responded" | "unconfirmed";
   role?: "executor" | "checker";
   status: string;
   runner: "" | "direct" | PersonalRunner;
@@ -56,9 +64,17 @@ export function hasExpertThread(
 
 export interface LinkedTaskMessage {
   execution_steps?: PersonalStep[];
+  parent_task_id?: string;
+  request_text?: string;
+  image_count?: number;
+  question_text?: string;
+  question_id?: string;
+  question_expired?: boolean;
+  interruption?: "requested" | "stopped" | "unconfirmed" | "not_running";
   delivery_status?: string;
   delivery_error?: string;
   selection_reason?: string;
+  selected_expert_ids?: string[];
   selected_experts?: string[];
   workspace_name?: string;
   workspace_conflicts?: string[];
@@ -83,6 +99,7 @@ export interface LinkedTaskMessage {
   personal_chat?: boolean;
   can_guide?: boolean;
   guidance?: string | null;
+  guidance_history?: string[];
   result_excerpt?: string | null;
   strategy?: "single" | "explicit" | "partition";
   pending: LinkedTaskPending[];
@@ -105,6 +122,33 @@ export const organizationMessagesApi = {
   personalTasks: () =>
     request<LinkedTaskMessageList>("/organization/personal-tasks", {
       cache: "no-store",
+    }),
+  continueTask: (body: {
+    source_id: string;
+    task_id: string;
+    expert_id: string;
+    command_id: string;
+    text: string;
+    run_id: string;
+    generation: number;
+    requirements_version: number;
+    question_id?: string;
+    attachments?: {
+      workspace_path: string;
+      media_type: string;
+      upload_id: string;
+    }[];
+  }) =>
+    request<LinkedTaskMessage>("/organization/chat-coordination/continue", {
+      method: "POST",
+      body: JSON.stringify(body),
+    }),
+  confirmProposal: (
+    body: DispatchProposalConfirmPayload & { source_id: string },
+  ) =>
+    request<LinkedTaskMessage>("/organization/chat-coordination/confirm", {
+      method: "POST",
+      body: JSON.stringify(body),
     }),
   coordinate: (body: {
     source_id: string;

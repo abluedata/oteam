@@ -3,27 +3,20 @@
 from __future__ import annotations
 
 import asyncio
-import json
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager
+from contextvars import ContextVar
 from typing import TYPE_CHECKING, Any
 
 from octop.i18n import tr
 from octop.infra.agents.acp.mcp_tools import dispatch, tool_card
 from octop.infra.db.services import SharedServices
-from octop.infra.errors import OctopError
-from octop.infra.organization.personal_experts import (
-    personal_experts,
-    private_chief_thread,
-    requested_experts,
-)
-from octop.infra.organization.personal_intent import decide
-from octop.infra.run_control import ControlError
+from octop.infra.errors import ErrorCode, OctopError
+from octop.infra.organization.goals import module_allowed
+from octop.infra.organization.personal_experts import private_chief_thread
 from octop.infra.utils.mcp_jsonrpc import mcp_text_result
 
 if TYPE_CHECKING:
-    from langchain_core.messages import BaseMessage
-
     from .delegation import AgentScope
 
 CHIEF_TOOLS = (
@@ -31,15 +24,43 @@ CHIEF_TOOLS = (
     "octop_bot_create",
     "octop_bot_create_group",
     "octop_bot_delegate",
+    "octop_bot_tell_task",
+    "octop_bot_reply_task",
     "octop_bot_propose_dispatch",
     "octop_bot_progress",
 )
 _PAUSED: dict[tuple[str, str], tuple[AgentScope, dict[str, Any]]] = {}
 
 
+_ACTIVE: ContextVar[tuple[Any, AgentScope] | None] = ContextVar("chief_turn", default=None)
+
+
+def active_chief_turn(tid: str) -> tuple[Any, AgentScope] | None:
+    active = _ACTIVE.get()
+    if active and active[1].thread_id == tid and active[1].chief_context is not None:
+        return active
+    return None
+
+
+_TEXT_CHAT: ContextVar[tuple[str, str, str] | None] = ContextVar("chief_text_chat", default=None)
+
+
+def text_chat_actor(tid: str) -> tuple[str, str] | None:
+    chat = _TEXT_CHAT.get()
+    return (chat[0], chat[1]) if chat and chat[2] == tid else None
+
+
 def owns_thread(manager: Any, owner: int, agent: str, tid: str) -> bool:
     try:
-        return private_chief_thread(manager._repos.db, owner, tid).agent_id == agent
+        db = manager._repos.db
+        chief = manager.get_row(agent)
+        return bool(
+            chief
+            and chief.enabled
+            and chief.user_id == owner
+            and private_chief_thread(db, owner, tid).agent_id == agent
+            and module_allowed(db, owner)
+        )
     except OctopError:
         return False
 
@@ -53,54 +74,25 @@ async def chief_capabilities(
     enabled: tuple[str, ...],
 ) -> tuple[tuple[str, ...], str]:
     from octop.infra.agents.middleware.team_dispatch import CONFIG_KEY
+    from octop.infra.agents.private_context import private_tool_allowed
 
     cfg = request.get("configurable") or {}
     if not tid or cfg.get("octop_bot_browser") is not True:
         return (), ""
     if not await asyncio.to_thread(owns_thread, manager, owner, agent, tid):
         return (), ""
-    allowed = request.get("allowed_tools")
-    tools = tuple(t for t in CHIEF_TOOLS if t in enabled and (allowed is None or t in allowed))
+    limits = (request.get("allowed_tools"), cfg.get("allowed_tools"))
+    tools = tuple(
+        t
+        for t in CHIEF_TOOLS
+        if t in enabled
+        and private_tool_allowed(cfg, t)
+        and all(names is None or t in names for names in limits)
+    )
     if not tools:
         return (), ""
     prompt = tr("octop_bot.managed_prompt", cfg.get("locale") or "en")
     return tools, "\n".join(filter(None, (prompt, cfg.get(CONFIG_KEY))))
-
-
-async def chief_reply(manager: Any, request: dict[str, Any]) -> list[BaseMessage] | None:
-    """Resolve an unavailable addressee before starting a managed private chat."""
-    scope: AgentScope | None = request.get("_chief_mcp_scope")
-    if not scope or "octop_bot_delegate" not in scope.tools or not request.get("messages"):
-        return None
-    cfg = request["configurable"]
-    turn = cfg.get("personal_request") or {}
-    text = (turn.get("text") or "").strip()
-    if not turn.get("message_id") or decide(text) != "execute":
-        return None
-    roster = await asyncio.to_thread(
-        personal_experts, manager.personal_tasks.db, scope.user_id, bound=True
-    )
-    try:
-        requested_experts(text, roster)
-    except ControlError as exc:
-        if exc.code != "expert_unavailable":
-            raise
-    else:
-        return None
-
-    from langchain_core.messages import AIMessage, HumanMessage
-    from octop_harness.request import ChatRequest
-
-    last = ChatRequest(messages=request["messages"]).normalize_messages()[-1]
-    if not isinstance(last, HumanMessage):
-        return None
-    reply = AIMessage(
-        content=tr("octop_bot.expert_unavailable", cfg.get("locale") or "en"),
-        id=f"unavailable:{turn['message_id']}",
-    )
-    agent = manager.get_agent(scope.from_agent_id)
-    saved: list[BaseMessage] = await agent.aappend_messages(scope.thread_id, [last, reply])
-    return saved
 
 
 def discard_paused_turn(agent: str, tid: str) -> None:
@@ -109,18 +101,24 @@ def discard_paused_turn(agent: str, tid: str) -> None:
 
 @contextmanager
 def bind_chief_turn(
-    agent: str, tid: str, request: dict[str, Any] | None = None
+    agent: str, tid: str, request: dict[str, Any] | None = None, *, manager: Any = None
 ) -> Iterator[Callable[[Any], None]]:
     # The adapter reuses its MCP URL between turns. Never keep an old message
     # on a retained scope or accept an identity or a task from MCP arguments.
     key = (agent, tid)
     paused = _PAUSED.pop(key, None)
     scope: AgentScope | None = None
+    cfg: dict[str, Any] = {}
     if request is not None:
+        cfg = request.get("configurable") or {}
         scope = request.pop("_chief_mcp_scope", None)
+        if scope and (scope.from_agent_id, scope.thread_id) != key:
+            raise OctopError.localized(ErrorCode.FORBIDDEN)
         if scope:
             scope.chief_context = {
                 "octop_bot_browser": True,
+                "octop_bot_text_only": cfg.get("octop_bot_text_only"),
+                "chief_scoped_yolo": cfg.get("chief_scoped_yolo") is True,
                 "user": scope.user_id,
                 "agent_id": scope.from_agent_id,
                 "thread_id": scope.thread_id,
@@ -130,6 +128,7 @@ def bind_chief_turn(
     elif paused:
         scope, ctx = paused
         scope.chief_context = ctx
+        cfg = ctx
 
     def observe(chunk: Any) -> None:
         if (
@@ -140,9 +139,15 @@ def bind_chief_turn(
         ):
             _PAUSED[key] = (scope, scope.chief_context)
 
+    owner = str(request.get("user") if request else cfg.get("user"))
+    identity = (owner, agent, tid) if cfg.get("octop_bot_text_only") else None
+    active_token = _ACTIVE.set((manager, scope) if manager and scope and identity else None)
+    token = _TEXT_CHAT.set(identity)
     try:
         yield observe
     finally:
+        _ACTIVE.reset(active_token)
+        _TEXT_CHAT.reset(token)
         if scope:
             scope.chief_context = None
 
@@ -153,8 +158,14 @@ async def chief_rpc(
     from octop.infra.agents.bot_tools import chief_tools
 
     ctx = scope.chief_context
-    if ctx is None or not await asyncio.to_thread(
-        owns_thread, manager, scope.user_id, scope.from_agent_id, scope.thread_id
+    if ctx is not None and body.get("method") == "tools/call":
+        ctx["chief_rpc_received"] = True
+    if (
+        ctx is None
+        or not await asyncio.to_thread(
+            owns_thread, manager, scope.user_id, scope.from_agent_id, scope.thread_id
+        )
+        or ctx is not scope.chief_context
     ):
         return mcp_text_result(body.get("id"), "Private turn unavailable", failed=True)
     tools = [
@@ -164,21 +175,4 @@ async def chief_rpc(
     ]
     if body.get("method") == "tools/list":
         return {"tools": [tool_card(t) for t in tools]}
-    if (body.get("params") or {}).get("name") != "octop_bot_delegate":
-        return await dispatch(body, server_name="octop-agents", tools=tools, config=ctx)
-
-    # Concurrent retries share the rejection only within this bound turn.
-    async with ctx.setdefault("delegate_lock", asyncio.Lock()):
-        if "delegate_rejection" in ctx:
-            return mcp_text_result(body.get("id"), ctx["delegate_rejection"])
-        response = await dispatch(body, server_name="octop-agents", tools=tools, config=ctx)
-        result = response["result"]
-        if not result.get("isError"):
-            payload = json.loads(result["content"][0]["text"])
-            if payload.get("reason") == "expert_unavailable" and not payload.get("started"):
-                payload.update(
-                    retryable=False, message=tr("octop_bot.expert_unavailable", ctx["locale"])
-                )
-                ctx["delegate_rejection"] = json.dumps(payload, ensure_ascii=False)
-                return mcp_text_result(body.get("id"), ctx["delegate_rejection"])
-        return response
+    return await dispatch(body, server_name="octop-agents", tools=tools, config=ctx)

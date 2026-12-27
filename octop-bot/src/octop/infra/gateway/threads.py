@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 from typing import Any
 
+from octop.infra.db.pool import DatabasePool
 from octop.infra.db.repos.sessions import SessionRepo, SessionRow
 from octop.infra.db.repos.threads import ThreadRepo, ThreadRow
 from octop.infra.utils.ulid import new_ulid
@@ -113,15 +114,35 @@ class ThreadRegistry:
             channel_chat_type=f"call-{call_id}",
         )
 
-    def __init__(self, *, session_repo: SessionRepo, thread_repo: ThreadRepo) -> None:
+    def __init__(
+        self, *, session_repo: SessionRepo, thread_repo: ThreadRepo, db: DatabasePool | None = None
+    ) -> None:
         self._sessions = session_repo
         self._threads = thread_repo
+        self._db = db
         self._lock = asyncio.Lock()
 
-    def replace_repos(self, *, session_repo: SessionRepo, thread_repo: ThreadRepo) -> None:
+    def replace_repos(
+        self, *, session_repo: SessionRepo, thread_repo: ThreadRepo, db: DatabasePool | None = None
+    ) -> None:
         """Point at repos from a rebound control-plane pool."""
         self._sessions = session_repo
         self._threads = thread_repo
+        self._db = db
+
+    async def uses_single_dashboard_thread(self, agent: str, owner: int) -> bool:
+        from octop.infra.gateway.personal_threads import uses_single_dashboard_thread
+
+        return self._db is not None and await asyncio.to_thread(
+            uses_single_dashboard_thread, self._db, agent, owner
+        )
+
+    async def personal_thread(self, agent: str, owner: int, sk: str) -> str | None:
+        from octop.infra.gateway.personal_threads import resolve_personal_thread
+
+        if self._db is None or sk != self.dashboard_key(agent_id=agent, user_id=owner):
+            return None
+        return await asyncio.to_thread(resolve_personal_thread, self._db, agent, owner, sk)
 
     def _refresh_session_if_needed(
         self,
@@ -279,6 +300,7 @@ class ThreadRegistry:
         thread_id: str,
         agent_id: str,
         acting_user_id: int | None = None,
+        dashboard_navigation: bool = False,
     ) -> None:
         row = self._threads.get(thread_id)
         if row is None:
@@ -287,6 +309,15 @@ class ThreadRegistry:
         if row.agent_id != agent_id:
             msg = f"thread {thread_id!r} does not belong to agent {agent_id!r}"
             raise ValueError(msg)
+        # Explicit legacy links retain the original id without replacing the
+        # assistant's default dashboard destination.
+        if (
+            dashboard_navigation
+            and acting_user_id is not None
+            and session_key == self.dashboard_key(agent_id=agent_id, user_id=acting_user_id)
+            and await self.uses_single_dashboard_thread(agent_id, acting_user_id)
+        ):
+            return
         async with self._lock:
             session = self._sessions.get(session_key)
             ref = self._sessions.get(row.session_key)

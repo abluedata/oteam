@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { ChangeEvent, ClipboardEvent, DragEvent } from "react";
 import { useTranslation } from "react-i18next";
-import { uploadFile } from "../../../api/modules/upload";
+import { uploadFile, type HandoffUpload } from "../../../api/modules/upload";
 import { agentAttachmentAccessUrl } from "../../../utils/toolMediaBlocks";
 import type { ChatAttachment } from "./useChat";
 import { message as antMessage } from "@/utils/antdMessage";
@@ -22,7 +22,15 @@ import {
 } from "../utils/droppedFiles";
 import { useServerUploadLimit } from "../../../hooks/useServerUploadLimit";
 
-export function useChatAttachments(agentId: string | null | undefined) {
+export type HandoffInput = HandoffUpload & {
+  allowImages: boolean;
+  placeholder: string;
+};
+
+export function useChatAttachments(
+  agentId: string | null | undefined,
+  handoff?: HandoffInput,
+) {
   const { t } = useTranslation();
   const { maxUploadBytes, maxUploadMb } = useServerUploadLimit();
   const [attachments, setAttachments] = useState<ChatAttachment[]>([]);
@@ -34,6 +42,21 @@ export function useChatAttachments(agentId: string | null | undefined) {
   const processFiles = useCallback(
     async (files: FileList | File[]) => {
       const incoming = Array.from(files);
+      if (handoff) {
+        if (!handoff.allowImages) {
+          antMessage.warning(t("handoffPane.imagesUnavailable"));
+          return;
+        }
+        if (
+          incoming.length + attachments.length > 4 ||
+          incoming.some(
+            (f) => !["image/png", "image/jpeg", "image/webp"].includes(f.type),
+          )
+        ) {
+          antMessage.warning(t("handoffPane.imagesOnly"));
+          return;
+        }
+      }
       const capped =
         incoming.length > MAX_CHAT_UPLOAD_FILES
           ? incoming.slice(0, MAX_CHAT_UPLOAD_FILES)
@@ -71,7 +94,10 @@ export function useChatAttachments(agentId: string | null | undefined) {
       try {
         const results = await Promise.all(
           fileArr.map(async (file) => {
-            const res = await uploadFile(agentId, file);
+            const res = handoff
+              ? await uploadFile(agentId, file, handoff)
+              : await uploadFile(agentId, file);
+            if (handoff && !res.upload_id) throw new Error("missing_upload_id");
             const workspacePath = res.path || res.workspace_path;
             const previewUrl =
               res.access_url ||
@@ -85,6 +111,9 @@ export function useChatAttachments(agentId: string | null | undefined) {
                 : "");
             return {
               url: previewUrl,
+              ...(handoff
+                ? { uploadId: res.upload_id, uploadTaskId: handoff.task_id }
+                : {}),
               filename: res.filename,
               mediaType: res.media_type,
               workspacePath,
@@ -101,7 +130,7 @@ export function useChatAttachments(agentId: string | null | undefined) {
         setUploading(false);
       }
     },
-    [agentId, maxUploadBytes, maxUploadMb, t],
+    [agentId, maxUploadBytes, maxUploadMb, t, handoff, attachments.length],
   );
 
   const handleFileSelect = useCallback(() => {
@@ -215,7 +244,25 @@ export function useChatAttachments(agentId: string | null | undefined) {
   );
 
   useEffect(() => {
+    // Legacy desktop broadcasts have no target ID. Never deliver a drop
+    // twice or to a different composer in the split view.
     const onDesktopDrop = (event: Event) => {
+      const panel = document.querySelector("[data-handoff-input]");
+      if (panel) {
+        const active = document.activeElement;
+        const marked = document.querySelector(".file-drop-target-active");
+        const target =
+          (event.target instanceof Element
+            ? event.target.closest("[data-octop-chat-drop]")
+            : null) ??
+          marked ??
+          active?.closest("[data-octop-chat-drop]");
+        if (
+          !target ||
+          target.closest("[data-handoff-input]") !== (handoff ? panel : null)
+        )
+          return;
+      }
       const detail = (event as CustomEvent<DesktopFileDropDetail>).detail;
       setDragOver(false);
       void (async () => {
@@ -243,7 +290,7 @@ export function useChatAttachments(agentId: string | null | undefined) {
     window.addEventListener(DESKTOP_FILE_DROP_EVENT, onDesktopDrop);
     return () =>
       window.removeEventListener(DESKTOP_FILE_DROP_EVENT, onDesktopDrop);
-  }, [processFiles, t]);
+  }, [processFiles, t, handoff]);
 
   return {
     attachments,

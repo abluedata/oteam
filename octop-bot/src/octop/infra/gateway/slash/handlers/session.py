@@ -26,6 +26,15 @@ if TYPE_CHECKING:
 
 
 async def cmd_new(d: SlashDispatcher, cmd: SlashCommand, ctx: SlashCtx, sink: SlashSink) -> None:
+    if ctx.channel_type == "dashboard":
+        primary = await ctx.thread_registry.personal_thread(
+            ctx.agent_id, ctx.user_id, ctx.session_key
+        )
+        if primary:
+            if hasattr(sink, "action"):
+                await sink.action("rebind_thread", thread_id=primary)
+            await sink.text(tr("resume.done", lang_of(ctx), short=primary[-6:]))
+            return
     new_tid = await ctx.thread_registry.reset(
         agent_id=ctx.agent_id,
         user_id=ctx.user_id,

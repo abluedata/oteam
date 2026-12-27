@@ -2,6 +2,7 @@ import { fireEvent, render, screen } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 import type { ChatMessage } from "../hooks/useChat";
 import { COLLAPSE_THINKING_TEAM_KEY } from "../hooks/useCollapseThinking";
+import styles from "../index.module.less";
 import AssistantTurnView from "./AssistantTurnView";
 
 vi.mock("react-i18next", () => ({
@@ -142,7 +143,7 @@ describe("AssistantTurnView approval", () => {
           }),
         },
       });
-    render(
+    const { rerender } = render(
       <AssistantTurnView
         messages={[
           proposal("before", "审批前的派活"),
@@ -161,6 +162,8 @@ describe("AssistantTurnView approval", () => {
     const before = screen.getByTestId("dispatch-proposal-card-before");
     const approval = screen.getByText("Confirm this action");
     const after = screen.getByTestId("dispatch-proposal-card-after");
+    expect(before.parentElement).toHaveClass(styles.turnInset);
+    expect(after.parentElement).toHaveClass(styles.turnInset);
     expect(before).toHaveTextContent("审批前的派活");
     expect(after).toHaveTextContent("审批后的派活");
     expect(
@@ -171,6 +174,11 @@ describe("AssistantTurnView approval", () => {
       approval.compareDocumentPosition(after) &
         Node.DOCUMENT_POSITION_FOLLOWING,
     ).toBeTruthy();
+
+    // The proposal may arrive before any summary or final answer.
+    rerender(<AssistantTurnView messages={[proposal("only", "等待确认")]} />);
+    const only = screen.getByTestId("dispatch-proposal-card-only");
+    expect(only.parentElement).toHaveClass(styles.turnInset);
   });
 
   it("keeps host wrap-up below the divider and leaves the decision collapsed", () => {

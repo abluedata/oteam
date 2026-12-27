@@ -919,3 +919,82 @@ it("blocks resending an unreceived rejection if approval for that type was remov
   expect(screen.getByRole("button", { name: "remote.resend" })).toBeDisabled();
   expect(api.command).not.toHaveBeenCalled();
 });
+
+it("keeps a completed follow-up distinct and navigates only between authorized tasks", async () => {
+  const api = channel();
+  const parent = { ...target, status: "completed", capabilities: [] };
+  const child = {
+    ...parent,
+    target_id: "T2",
+    run_id: "R4",
+    parent_task_id: "T1",
+    title: "Continue T1",
+  };
+  api.snapshot.mockImplementation(async (row) => ({
+    ...snapshot,
+    ...row,
+    generation: 1,
+    requirements_version: 1,
+    pending: [],
+    messages: [{ ...snapshot.messages[0], text: "Result of " + row.target_id }],
+  }));
+  const hidden = { ...child, parent_task_id: undefined, is_follow_up: true };
+  const view = (allowParent: boolean) => (
+    <RemoteWorkspace
+      api={api}
+      identity="phone:review"
+      targets={allowParent ? [child, parent] : [hidden]}
+      onDenied={vi.fn()}
+    />
+  );
+  const { rerender } = render(view(true));
+  expect(await screen.findByText("Result of T2")).toBeVisible();
+  expect(screen.getByRole("button", { name: /续做任务.*T2/ })).toHaveAttribute(
+    "aria-current",
+    "page",
+  );
+  fireEvent.click(screen.getByRole("button", { name: /查看原任务.*T1/ }));
+  expect(await screen.findByText("Result of T1")).toBeVisible();
+  expect(
+    screen.getByRole("button", { name: /Spring review.*原任务.*T1/ }),
+  ).toHaveAttribute("aria-current", "page");
+  expect(screen.getByText("T1")).toBeVisible();
+  expect(screen.queryByText("Result of T2")).toBeNull();
+  fireEvent.click(screen.getByRole("button", { name: /查看续做.*T2/ }));
+  expect(await screen.findByText("Result of T2")).toBeVisible();
+  expect(api.command).not.toHaveBeenCalled();
+  rerender(view(false));
+  expect(screen.queryByText(/T1/)).toBeNull();
+  expect(screen.getByText("T2")).toBeVisible();
+  expect(screen.getByText("Result of T2")).toBeVisible();
+});
+
+it("only explains a failed step with a safe known reason", async () => {
+  const api = channel();
+  const step = {
+    step_id: "x",
+    node_id: "draft",
+    status: "failed",
+    generation: 7,
+    requirements_version: 2,
+  };
+  api.snapshot.mockResolvedValue({
+    ...snapshot,
+    status: "failed",
+    pending: [],
+    steps: [
+      { ...step, error: "expert_unavailable" },
+      { ...step, step_id: "y", error: "private-file-path" },
+    ],
+  });
+  const { container } = render(
+    <RemoteWorkspace
+      api={api}
+      identity="phone:fail"
+      targets={[target]}
+      onDenied={vi.fn()}
+    />,
+  );
+  expect(await screen.findByText(/专家已不可用/)).toBeVisible();
+  expect(container).not.toHaveTextContent("private-file-path");
+});

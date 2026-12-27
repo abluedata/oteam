@@ -201,4 +201,102 @@ describe("useChatAttachments drop", () => {
     expect(result.current.dragOver).toBe(false);
     vi.unstubAllGlobals();
   });
+
+  it("binds a right pane photo to its source and task and rejects unsupported uploads before sending", async () => {
+    const target = {
+      source_id: "chief-thread",
+      task_id: "linked-task",
+      allowImages: true,
+      placeholder: "",
+    };
+    const { result, rerender } = renderHook(
+      (allowImages: boolean) =>
+        useChatAttachments("expert", { ...target, allowImages }),
+      { initialProps: true },
+    );
+    const image = new File(["sample"], "shot.png", { type: "image/png" });
+    const wrong = new File(["text"], "note.txt", { type: "text/plain" });
+    await act(async () => {
+      await result.current.processFiles([image, wrong]);
+    });
+    await act(async () => {
+      await result.current.processFiles(Array(5).fill(image));
+    });
+    expect(uploadFile).not.toHaveBeenCalled();
+    vi.mocked(uploadFile).mockResolvedValueOnce({
+      path: "inbound/shot.png",
+      workspace_path: "inbound/shot.png",
+      filename: "shot.png",
+      media_type: "image/png",
+      url: "",
+      access_url: "/image",
+      upload_id: "one-use",
+    });
+    await act(async () => {
+      await result.current.processFiles([image]);
+    });
+    expect(uploadFile).toHaveBeenCalledWith(
+      "expert",
+      image,
+      expect.objectContaining({
+        source_id: "chief-thread",
+        task_id: "linked-task",
+      }),
+    );
+    expect(result.current.attachments[0]).toMatchObject({
+      uploadId: "one-use",
+      uploadTaskId: "linked-task",
+      kind: "image",
+    });
+    rerender(false);
+    await act(async () => {
+      await result.current.processFiles([image]);
+    });
+    expect(uploadFile).toHaveBeenCalledTimes(1);
+  });
+
+  it("does not fan out a single native desktop drop to both composers", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () => new Response("photo", { status: 200 })),
+    );
+    const panel = document.createElement("footer");
+    panel.setAttribute("data-handoff-input", "");
+    const field = document.createElement("textarea");
+    field.setAttribute("data-octop-chat-drop", "1");
+    panel.append(field);
+    document.body.append(panel);
+    try {
+      renderHook(() => useChatAttachments("chief"));
+      renderHook(() =>
+        useChatAttachments("doc", {
+          source_id: "source",
+          task_id: "current",
+          allowImages: true,
+          placeholder: "",
+        }),
+      );
+      field.focus();
+      await act(async () => {
+        window.dispatchEvent(
+          new CustomEvent(DESKTOP_FILE_DROP_EVENT, {
+            detail: {
+              files: [
+                {
+                  name: "photo.png",
+                  type: "image/png",
+                  url: "http://127.0.0.1:9/drop",
+                },
+              ],
+            },
+          }),
+        );
+      });
+      await waitFor(() => expect(uploadFile).toHaveBeenCalledTimes(1));
+      expect(vi.mocked(uploadFile).mock.calls[0][0]).toBe("doc");
+    } finally {
+      panel.remove();
+      vi.unstubAllGlobals();
+    }
+  });
 });
