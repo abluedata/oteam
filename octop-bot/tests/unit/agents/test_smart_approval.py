@@ -163,17 +163,19 @@ def test_safe_read_allows_shared_roots(tmp_path):
     (shared / "notes.md").write_text("hi")
     (outside / "secret.md").write_text("no")
 
-    ok = NS(
-        kind="execute",
-        raw_input={"CommandLine": f"/usr/bin/head {shared / 'notes.md'}", "Cwd": str(shared)},
-    )
-    assert smart.safe_read(ok, str(own), extra_roots=(str(shared),))
+    def read_request(path):
+        return NS(
+            kind="execute",
+            raw_input={"CommandLine": f"/usr/bin/head {path}", "Cwd": str(shared)},
+        )
 
-    bad = NS(
-        kind="execute",
-        raw_input={"CommandLine": f"/usr/bin/head {outside / 'secret.md'}", "Cwd": str(shared)},
-    )
-    assert not smart.safe_read(bad, str(own), extra_roots=(str(shared),))
+    roots = (str(shared),)
+    assert not smart.safe_read(read_request("notes.md"), str(own))
+    assert smart.safe_read(read_request("notes.md"), str(own), extra_roots=roots)
+    assert not smart.safe_read(read_request("../outside/secret.md"), str(own), extra_roots=roots)
+    if sys.platform != "win32":
+        assert smart.safe_read(read_request(shared / "notes.md"), str(own), extra_roots=roots)
+    assert not smart.safe_read(read_request(outside / "secret.md"), str(own), extra_roots=roots)
 
 
 @pytest.mark.asyncio

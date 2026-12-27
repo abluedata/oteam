@@ -3,14 +3,13 @@
 from __future__ import annotations
 
 import asyncio
-import mimetypes
 from typing import Any
 
 from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Query
 from fastapi.responses import Response
 from pydantic import BaseModel, Field
 
-from octop.api.common.content_disposition import content_disposition
+from octop.api.common.workspace_files import workspace_file_response
 from octop.api.deps import get_server, require_any_permission
 from octop.api.routers.ai_team.deps import allowed_workspace_root, configured_git_binary
 from octop.infra.users.identity import User
@@ -22,7 +21,6 @@ from octop.infra.workspaces import (
     list_workspace_files,
     list_workspace_memories,
     list_workspaces_async,
-    read_workspace_file,
     remove_local_workspace,
     resolve_workspace_root,
     resolve_workspace_write_root,
@@ -169,7 +167,9 @@ class WorkspaceGitDiffResponseModel(BaseModel):
 
 
 def _octop_home(server: Any) -> Any:
-    return getattr(getattr(server, "paths", None), "root", None)
+    return getattr(
+        getattr(server, "paths", None) or getattr(server.services, "paths", None), "root", None
+    )
 
 
 @router.get(
@@ -188,6 +188,7 @@ async def get_workspaces(
         octop_home=_octop_home(server),
         allowed_root=allowed_workspace_root(server, user),
         configured_git=configured_git_binary(server),
+        locale=user.locale,
     )
 
 
@@ -294,6 +295,7 @@ async def post_workspace_folder(
         server.services.db,
         user.id,
         workspace_id,
+        octop_home=_octop_home(server),
         allowed_root=allowed_workspace_root(server, user),
     )
     return await asyncio.to_thread(
@@ -326,25 +328,7 @@ async def get_workspace_file(
         octop_home=_octop_home(server),
         allowed_root=allowed_workspace_root(server, user),
     )
-    name, data, _rel, size, modified_ms = await asyncio.to_thread(
-        read_workspace_file, root, path=path
-    )
-    media_type = (
-        (mimetypes.guess_type(name)[0] or "application/octet-stream")
-        if inline
-        else "application/octet-stream"
-    )
-    disposition = "inline" if inline else "attachment"
-    return Response(
-        content=data,
-        media_type=media_type,
-        headers={
-            "Content-Disposition": content_disposition(name, disposition=disposition),
-            "X-File-Size": str(size),
-            "X-File-Mtime": str(modified_ms),
-            "Cache-Control": "no-store",
-        },
-    )
+    return await workspace_file_response(root, path, inline=inline)
 
 
 @router.put(
@@ -364,6 +348,7 @@ async def put_workspace_text(
         server.services.db,
         user.id,
         workspace_id,
+        octop_home=_octop_home(server),
         allowed_root=allowed_workspace_root(server, user),
     )
     saved = await asyncio.to_thread(save_workspace_text, root, path=path, **body.model_dump())
@@ -388,6 +373,7 @@ async def post_workspace_action(
         server.services.db,
         user.id,
         workspace_id,
+        octop_home=_octop_home(server),
         allowed_root=allowed_workspace_root(server, user),
     )
     await asyncio.to_thread(apply_workspace_action, root, **body.model_dump())

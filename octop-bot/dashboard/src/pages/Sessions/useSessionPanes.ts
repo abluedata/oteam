@@ -1,5 +1,7 @@
 import { useCallback, useMemo, useState } from "react";
 import type { LocalSessionSummary } from "../../api/modules/localSessions";
+import type { AppReference } from "../../api/modules/workspaceApps";
+import { sessionDraftStore } from "./NewSessionHero";
 
 export const MAX_SESSION_PANES = 3;
 export const MAX_OPEN_TABS = 8;
@@ -11,6 +13,13 @@ export interface SessionPane {
   mode: "session" | "new";
   sessionKey: string | null;
   newWorkspaceId: string | null;
+  app?: AppReference;
+}
+
+export function canReuseNewPane(pane: SessionPane) {
+  if (pane.mode !== "new") return false;
+  const saved = sessionDraftStore.get(`new:${pane.id}`);
+  return !saved?.draft && !saved?.images?.length;
 }
 
 interface PaneState {
@@ -212,7 +221,7 @@ export function useSessionPanes(initialSessionKey: string | null) {
           ...prev,
           panes: hydrated.map((p) =>
             p.id === targetId
-              ? { ...p, mode: "session", sessionKey, newWorkspaceId: null }
+              ? { id: p.id, mode: "session", sessionKey, newWorkspaceId: null }
               : p,
           ),
           activePaneId: targetId,
@@ -248,7 +257,7 @@ export function useSessionPanes(initialSessionKey: string | null) {
               ...prev,
               panes: hydrated.map((p) =>
                 p.id === existingOteam.id
-                  ? { ...p, sessionKey: session.session_key }
+                  ? { ...p, sessionKey: session.session_key, app: undefined }
                   : p,
               ),
               activePaneId: existingOteam.id,
@@ -264,7 +273,7 @@ export function useSessionPanes(initialSessionKey: string | null) {
             panes: hydrated.map((p) =>
               p.id === targetId
                 ? {
-                    ...p,
+                    id: p.id,
                     mode: "session",
                     sessionKey: session.session_key,
                     newWorkspaceId: null,
@@ -289,6 +298,40 @@ export function useSessionPanes(initialSessionKey: string | null) {
       });
     },
     [],
+  );
+
+  const openDraftInPane = useCallback(
+    (
+      workspaceId: string,
+      draft: string,
+      app: AppReference,
+      defaultKey: string | null,
+    ) => {
+      if (state.panes.length >= MAX_OPEN_TABS) return false;
+      const id = nextPaneId();
+      sessionDraftStore.set(`new:${id}`, { draft, workspaceId });
+      setState((prev) => {
+        const panes = hydratePrimary(prev.panes, defaultKey);
+        const placeholder =
+          panes.length === 1 &&
+          panes[0].mode === "session" &&
+          !panes[0].sessionKey;
+        const next: SessionPane = {
+          id,
+          mode: "new",
+          sessionKey: null,
+          newWorkspaceId: workspaceId,
+          app,
+        };
+        return {
+          panes: placeholder ? [next] : [...panes, next],
+          activePaneId: id,
+          viewMode: "single",
+        };
+      });
+      return true;
+    },
+    [state.panes.length],
   );
 
   const openNewInPane = useCallback(
@@ -320,11 +363,13 @@ export function useSessionPanes(initialSessionKey: string | null) {
         }
         if (options?.newTab) {
           const active = hydrated.find((p) => p.id === prev.activePaneId);
-          if (active?.mode === "new") {
+          if (active && canReuseNewPane(active)) {
             return {
               ...prev,
               panes: hydrated.map((p) =>
-                p.id === active.id ? { ...p, newWorkspaceId: workspaceId } : p,
+                p.id === active.id
+                  ? { ...p, newWorkspaceId: workspaceId, app: undefined }
+                  : p,
               ),
               activePaneId: active.id,
               viewMode: "single",
@@ -343,6 +388,7 @@ export function useSessionPanes(initialSessionKey: string | null) {
               viewMode: "single",
             };
           }
+          return prev;
         }
         const targetId = hydrated.some((p) => p.id === prev.activePaneId)
           ? prev.activePaneId
@@ -365,7 +411,7 @@ export function useSessionPanes(initialSessionKey: string | null) {
           panes: hydrated.map((p) =>
             p.id === targetId
               ? {
-                  ...p,
+                  id: p.id,
                   mode: "new",
                   sessionKey: null,
                   newWorkspaceId: workspaceId,
@@ -388,7 +434,13 @@ export function useSessionPanes(initialSessionKey: string | null) {
           ...prev,
           panes: prev.panes.map((p) =>
             p.id === paneId
-              ? { ...p, mode: "session", sessionKey, newWorkspaceId: null }
+              ? {
+                  id: p.id,
+                  mode: "session",
+                  sessionKey,
+                  newWorkspaceId: null,
+                  app: fromCreation ? p.app : undefined,
+                }
               : p,
           ),
           activePaneId: fromCreation ? prev.activePaneId : paneId,
@@ -458,6 +510,7 @@ export function useSessionPanes(initialSessionKey: string | null) {
     setViewMode,
     openSessionInActivePane,
     openSessionInSplit,
+    openDraftInPane,
     openNewInPane,
     assignPaneSession,
     updatePaneWorkspace,

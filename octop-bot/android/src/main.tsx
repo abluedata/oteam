@@ -19,8 +19,18 @@ void i18n
   .use(initReactI18next)
   .init({
     resources: {
-      zh: { translation: { remote: zhLocale.remote } },
-      en: { translation: { remote: enLocale.remote } },
+      zh: {
+        translation: {
+          remote: zhLocale.remote,
+          workspaceApps: zhLocale.workspaceApps,
+        },
+      },
+      en: {
+        translation: {
+          remote: enLocale.remote,
+          workspaceApps: enLocale.workspaceApps,
+        },
+      },
     },
     lng,
     fallbackLng: "en",

@@ -1,3 +1,4 @@
+import { createDemoWorkspaceApps } from "./demoWorkspaceApps";
 import type {
   Command,
   Receipt,
@@ -427,6 +428,7 @@ export function createDemoV1Api(): MobileV1Api {
   };
 
   return {
+    apps: createDemoWorkspaceApps(),
     async listLocalSessions(status = "all") {
       if (status !== "running") return structuredClone(sessionsOverview);
       const copy = structuredClone(sessionsOverview);

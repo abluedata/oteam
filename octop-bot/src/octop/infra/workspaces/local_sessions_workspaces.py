@@ -12,6 +12,7 @@ from functools import lru_cache
 from hashlib import sha256
 from pathlib import Path
 
+from octop.i18n import tr
 from octop.infra.agents.bot_workspace import chief_key
 from octop.infra.agents.experts.default_agent import SETUP_DEFAULT_AGENT_ID
 from octop.infra.agents.settings.profile import parse_config_json
@@ -31,6 +32,7 @@ from octop.infra.users.resource_policy import (
     effective_workspace_root_dir,
 )
 from octop.infra.utils.host_dirs import assert_safe_host_path
+from octop.infra.workspaces.app_directory import app_workspace_id, existing_app_workspace
 from octop.infra.workspaces.explorer import (
     DEFAULT_WORKSPACE_ID,
     add_local_workspace,
@@ -111,6 +113,10 @@ def registered_workspaces(
     services: SharedServices, user: User, policy: str | None
 ) -> list[Workspace]:
     sources = [(DEFAULT_WORKSPACE_ID, "Default Workspace", "", user.is_admin, False)]
+    if existing_app_workspace(user.id, services.paths.root, policy):
+        sources.append(
+            (app_workspace_id(user.id), tr("workspace_apps.name", user.locale), "", True, True)
+        )
     sources.extend(
         (
             source["source_id"],

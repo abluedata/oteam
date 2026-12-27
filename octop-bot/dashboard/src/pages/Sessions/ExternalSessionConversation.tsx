@@ -55,6 +55,7 @@ interface Props {
   drawerOpen?: boolean;
   onBack: () => void;
   onOpenWorkspace: (workspaceId: string) => void;
+  onSelectAppWorkspace?: () => void;
   onToggleDrawer?: (tab?: "files" | "git") => void;
   onMaximizePane?: () => void;
   onSplitNew?: () => void;
@@ -88,6 +89,7 @@ export function ExternalSessionConversation({
   drawerOpen = false,
   onBack,
   onOpenWorkspace,
+  onSelectAppWorkspace,
   onToggleDrawer,
   onMaximizePane,
   onSplitNew,
@@ -130,7 +132,7 @@ export function ExternalSessionConversation({
   const preferredWorkspace = useMemo(() => {
     if (initialWorkspaceId) {
       const hit = workspaces.find((w) => w.workspace_id === initialWorkspaceId);
-      if (hit) return hit;
+      return hit ?? null;
     }
     return (
       workspaces.find((w) => w.is_registered && w.workspace_id !== "default") ??
@@ -472,6 +474,7 @@ export function ExternalSessionConversation({
               directWorkspace={directWorkspace}
               compact={isSplit}
               onOpenWorkspace={onOpenWorkspace}
+              onSelectAppWorkspace={onSelectAppWorkspace}
             />
           ) : detailLoading && messages.length === 0 ? (
             <div style={{ padding: 32, textAlign: "center" }}>

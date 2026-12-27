@@ -51,6 +51,7 @@ from octop.infra.db.repos.user_totp import UserTotpRepo
 from octop.infra.db.repos.user_webauthn import UserWebauthnRepo
 from octop.infra.db.repos.users import UserRepo
 from octop.infra.db.repos.voice_providers import VoiceProviderRepo
+from octop.infra.db.repos.workspace_apps import WorkspaceAppRepo
 from octop.infra.utils.paths import PathLayout
 
 
@@ -96,6 +97,7 @@ class RepoBundle:
     auth_challenge_repo: AuthChallengeRepo
     profile_avatar_repo: ProfileAvatarRepo
     control_file_repo: ControlFileRepo
+    workspace_app_repo: WorkspaceAppRepo
 
     @property
     def browser_access(self) -> BrowserAccess:
@@ -144,6 +146,7 @@ class RepoBundle:
             auth_challenge_repo=AuthChallengeRepo(db),
             profile_avatar_repo=ProfileAvatarRepo(db),
             control_file_repo=ControlFileRepo(db),
+            workspace_app_repo=WorkspaceAppRepo(db),
         )
 
 
@@ -160,6 +163,10 @@ class SharedServices:
     @property
     def db(self) -> DatabasePool:
         return self.repos.db
+
+    @property
+    def workspace_app_repo(self) -> WorkspaceAppRepo:
+        return self.repos.workspace_app_repo
 
     @property
     def user_repo(self) -> UserRepo:

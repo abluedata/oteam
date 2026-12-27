@@ -397,6 +397,7 @@ def test_pi_discovery_uses_the_desktop_search_path(hub, tmp_path, monkeypatch):
     from octop.infra.workspaces import local_sessions_discovery as discovery
 
     monkeypatch.setenv("HOME", str(tmp_path))
+    monkeypatch.setenv("USERPROFILE", str(tmp_path))
     monkeypatch.setenv("PATH", "")
     tool = tmp_path / ".pi" / "bin" / "pi"
     tool.parent.mkdir(parents=True)

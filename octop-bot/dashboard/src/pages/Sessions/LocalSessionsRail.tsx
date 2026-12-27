@@ -1,3 +1,4 @@
+import { MobileAppButton } from "./SessionApps";
 import { useEffect, useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Button, Dropdown, Empty, Spin, Tooltip } from "antd";
@@ -192,6 +193,7 @@ export function LocalSessionsRail({
           </span>
         </div>
         <div className={styles.railHeaderActions}>
+          <MobileAppButton />
           <SessionPanoramaButton
             className={styles.iconBtn}
             sessions={panoramaSessions}

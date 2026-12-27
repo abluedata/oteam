@@ -27,6 +27,7 @@ interface Props {
   directWorkspace: boolean;
   compact: boolean;
   onOpenWorkspace: (workspaceId: string) => void;
+  onSelectAppWorkspace?: () => void;
 }
 
 /**
@@ -41,6 +42,7 @@ export function NewSessionHero({
   directWorkspace,
   compact,
   onOpenWorkspace,
+  onSelectAppWorkspace,
 }: Props) {
   const { t } = useTranslation();
 
@@ -68,6 +70,15 @@ export function NewSessionHero({
       {workspacePath && (
         <div className={styles.newSessionPath}>{workspacePath}</div>
       )}
+      {onSelectAppWorkspace &&
+        (selectedProvider === "codex" || selectedProvider === "pi") && (
+          <p className={styles.newSessionSub}>
+            {t("workspaceApps.scopeHint")}
+            <Button type="link" size="small" onClick={onSelectAppWorkspace}>
+              {t("workspaceApps.selectScope")}
+            </Button>
+          </p>
+        )}
       {workspaceId && (
         <div className={styles.newSessionActions}>
           <Button

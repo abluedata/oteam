@@ -1,0 +1,278 @@
+import { useEffect, useRef, useState } from "react";
+import { Grid2X2 } from "lucide-react";
+import { useTranslation } from "react-i18next";
+import type {
+  AppCatalog,
+  AppDraft,
+  AppReference,
+  WorkspaceApp,
+  WorkspaceAppsApi,
+} from "../../api/modules/workspaceApps";
+import { apiErrorMessage } from "../../utils/apiError";
+import { AppLibrary } from "./AppLibrary";
+import { AppViewer } from "./AppViewer";
+import { appPrompt } from "./templates";
+import styles from "./library.module.less";
+
+export type AppMode =
+  | "open"
+  | "draft"
+  | "manage"
+  | "about"
+  | "submit"
+  | "remove";
+interface Selection {
+  app: WorkspaceApp;
+  mode: AppMode;
+  key: number;
+  warning?: string;
+}
+
+interface Props {
+  api: WorkspaceAppsApi;
+  visible: boolean;
+  narrow: boolean;
+  inlineTrigger?: boolean;
+  requestedId?: string;
+  activeAppId?: string;
+  open: boolean;
+  setOpen: (value: boolean) => void;
+  runningWorkspace?: string;
+  onShareToChat?: (title: string, url: string) => Promise<void>;
+  onCompose: (
+    workspaceId: string,
+    draft: string,
+    app: AppReference,
+  ) => Promise<void>;
+}
+
+export function WorkspaceAppsHost({
+  api,
+  visible,
+  narrow,
+  inlineTrigger,
+  requestedId,
+  activeAppId,
+  open,
+  setOpen,
+  runningWorkspace,
+  onShareToChat,
+  onCompose,
+}: Props) {
+  const { t } = useTranslation();
+  const [catalog, setCatalog] = useState<AppCatalog>();
+  const [error, setError] = useState("");
+  const [refresh, setRefresh] = useState(0);
+  const [selection, setSelection] = useState<Selection>();
+  const [dirty, setDirty] = useState(false);
+  const lastKey = useRef(0);
+  const previousApp = useRef(activeAppId);
+  const shown = visible && open;
+
+  useEffect(() => {
+    if (!visible || (!shown && narrow)) return;
+    let current = true;
+    setError("");
+    api.list().then(
+      (result) => {
+        if (!current) return;
+        setCatalog(result);
+      },
+      (err) => {
+        if (current)
+          setError(apiErrorMessage(err, t("workspaceApps.failed"), t));
+      },
+    );
+    return () => {
+      current = false;
+    };
+  }, [api, visible, shown, narrow, refresh, t]);
+
+  useEffect(() => {
+    if (!shown || !requestedId || !catalog || dirty) return;
+    const item = catalog.apps.find((app) => app.id === requestedId);
+    if (item?.version && !item.paused) {
+      setSelection({ app: item, mode: "open", key: ++lastKey.current });
+      setOpen(false);
+    } else if (!error) {
+      setError(t("workspaceApps.linkUnavailable"));
+    }
+  }, [catalog, shown, requestedId, dirty, setOpen, error, t]);
+
+  useEffect(() => {
+    if (previousApp.current === activeAppId) return;
+    previousApp.current = activeAppId;
+    if (
+      !activeAppId ||
+      !selection ||
+      selection.app.id === activeAppId ||
+      !visible ||
+      narrow ||
+      shown ||
+      dirty
+    )
+      return;
+    const app = catalog?.apps.find(
+      (item) => item.id === activeAppId && item.mine,
+    );
+    if (app) setSelection({ app, mode: "draft", key: ++lastKey.current });
+  }, [activeAppId, catalog, selection, visible, narrow, shown, dirty]);
+
+  const discard = () => !dirty || window.confirm(t("workspaceApps.discard"));
+  function view(app: WorkspaceApp, mode: AppMode = "open", warning?: string) {
+    if (!discard()) return;
+    setDirty(false);
+    setSelection({ app, mode, key: ++lastKey.current, warning });
+    setOpen(false);
+  }
+  function close() {
+    if (!discard()) return;
+    setDirty(false);
+    setSelection(undefined);
+  }
+  async function compose(app: WorkspaceApp, useInChat: boolean) {
+    const ready = await api.prepare(app.id);
+    const draft = useInChat
+      ? t("workspaceApps.chatInstruction", {
+          title: ready.title,
+          file: ready.file,
+        })
+      : appPrompt(t, ready, true);
+    await onCompose(ready.workspace_id!, draft, {
+      id: ready.id,
+      title: ready.title,
+    });
+    if (narrow) {
+      setOpen(false);
+      setSelection(undefined);
+    } else view(ready, "draft");
+  }
+  async function create(draft: AppDraft) {
+    const created = await api.create(draft);
+    setCatalog((prev) => prev && { ...prev, apps: [created, ...prev.apps] });
+    try {
+      await onCompose(created.workspace_id!, appPrompt(t, created, false), {
+        id: created.id,
+        title: created.title,
+      });
+      if (narrow) {
+        setOpen(false);
+        setSelection(undefined);
+      } else view(created, "draft");
+    } catch (err) {
+      view(
+        created,
+        "draft",
+        apiErrorMessage(err, t("workspaceApps.workspaceFailed"), t),
+      );
+    }
+  }
+  const pins =
+    catalog?.pins
+      .map((id) => catalog.apps.find((app) => app.id === id))
+      .filter((item): item is WorkspaceApp => !!item) ?? [];
+  const trigger = (
+    <button
+      type="button"
+      className={styles.trigger}
+      data-active={shown || undefined}
+      aria-haspopup="dialog"
+      aria-expanded={shown}
+      aria-label={t("workspaceApps.title")}
+      title={t("workspaceApps.title")}
+      onClick={() => setOpen(!open)}
+    >
+      <Grid2X2 size={18} strokeWidth={1.8} />
+    </button>
+  );
+  return (
+    <>
+      {selection && (
+        <AppViewer
+          key={selection.key}
+          app={selection.app}
+          initial={selection.mode}
+          warning={selection.warning}
+          api={api}
+          catalog={catalog!}
+          active={visible}
+          narrow={narrow}
+          running={
+            runningWorkspace === selection.app.workspace_id &&
+            (!activeAppId || activeAppId === selection.app.id)
+          }
+          onDirty={setDirty}
+          onClose={close}
+          onCompose={compose}
+          onRefresh={async () => {
+            const latest = await api.list();
+            const app = latest.apps.find(
+              (item) => item.id === selection.app.id,
+            );
+            setCatalog(latest);
+            if (app)
+              setSelection((current) =>
+                current?.key === selection.key ? { ...current, app } : current,
+              );
+            return app;
+          }}
+          onChange={(app) => {
+            setRefresh((n) => n + 1);
+            setCatalog(
+              (current) =>
+                current && {
+                  ...current,
+                  apps: current.apps.flatMap((item) =>
+                    item.id !== selection.app.id ? [item] : app ? [app] : [],
+                  ),
+                },
+            );
+            setSelection((current) =>
+              current?.key !== selection.key
+                ? current
+                : app
+                ? { ...current, app, warning: undefined }
+                : undefined,
+            );
+          }}
+        />
+      )}
+      {!narrow ? (
+        <aside aria-label={t("workspaceApps.title")} className={styles.rail}>
+          {trigger}
+          {pins.map((app) => (
+            <button
+              type="button"
+              key={app.id}
+              title={app.title}
+              aria-label={app.title}
+              data-active={selection?.app.id === app.id || undefined}
+              className={styles.pinned}
+              onClick={() => view(app)}
+            >
+              {Array.from(app.title)[0]}
+            </button>
+          ))}
+        </aside>
+      ) : (
+        inlineTrigger && trigger
+      )}
+      {shown && (!requestedId || error || dirty) && (
+        <AppLibrary
+          api={api}
+          catalog={catalog}
+          error={error}
+          narrow={narrow}
+          onRefresh={() => setRefresh((n) => n + 1)}
+          onClose={() => setOpen(false)}
+          onUpdate={setCatalog}
+          onOpen={view}
+          onShareToChat={onShareToChat}
+          onCompose={compose}
+          onCreate={create}
+          editing={dirty}
+        />
+      )}
+    </>
+  );
+}

@@ -1,6 +1,6 @@
 import { useSessionVisible } from "./sessionVisibility";
 import { useEffect, useMemo, useRef, useState } from "react";
-import { useNavigate, useSearchParams } from "react-router-dom";
+import { useNavigate } from "react-router-dom";
 import { useTranslation } from "react-i18next";
 import { Alert, Button } from "antd";
 import type { LocalSessionSummary } from "../../api/modules/localSessions";
@@ -9,6 +9,7 @@ import { useIsMobile } from "../../hooks/useIsMobile";
 import { message } from "../../utils/antdMessage";
 import chatStyles from "../Chat/index.module.less";
 import { SessionAssistantDock } from "./SessionAssistantDock";
+import { SessionApps } from "./SessionApps";
 import { LocalSessionsRail } from "./LocalSessionsRail";
 import { ResizableSessionPanes } from "./ResizableSessionPanes";
 import { SessionInitPanel } from "./SessionInitPanel";
@@ -27,6 +28,7 @@ import { useSessionNavigation } from "./useSessionNavigation";
 import {
   MAX_OPEN_TABS,
   MAX_SESSION_PANES,
+  canReuseNewPane,
   resolvePaneSession,
   selectSplitVisiblePanes,
   type SessionPane,
@@ -45,7 +47,6 @@ export default function SessionsPage() {
   const { t } = useTranslation();
   const navigate = useNavigate();
   const { refresh: refreshAgents } = useAgent();
-  const [searchParams, setSearchParams] = useSearchParams();
   const narrow = useIsMobile();
   const [statusFilter, setStatusFilter] = useState<"all" | "running">("all");
   const [query, setQuery] = useState("");
@@ -78,6 +79,7 @@ export default function SessionsPage() {
     setViewMode,
     openSessionInActivePane,
     openSessionInSplit,
+    openDraft,
     openNewInPane,
     assignPaneSession,
     updatePaneWorkspace,
@@ -87,26 +89,6 @@ export default function SessionsPage() {
     defaultSession?.session_key ?? null,
     narrow,
   );
-
-  useEffect(() => {
-    if (!visible || searchParams.get("create") !== "1") return;
-    openNewInPane(searchParams.get("workspace"), {
-      newTab: true,
-      fallbackPrimaryKey: defaultSession?.session_key ?? null,
-    });
-    setMobileDetailOpen(true);
-    const next = new URLSearchParams(searchParams);
-    next.delete("create");
-    next.delete("workspace");
-    setSearchParams(next, { replace: true });
-  }, [
-    visible,
-    defaultSession?.session_key,
-    openNewInPane,
-    setMobileDetailOpen,
-    searchParams,
-    setSearchParams,
-  ]);
 
   const resolveSessionForPane = (
     pane: SessionPane,
@@ -233,7 +215,7 @@ export default function SessionsPage() {
     const wantNewTab = options?.newTab ?? !wantSplit;
     if (
       wantNewTab &&
-      activePane.mode !== "new" &&
+      !canReuseNewPane(activePane) &&
       panes.length >= MAX_OPEN_TABS
     ) {
       message.info(
@@ -354,6 +336,12 @@ export default function SessionsPage() {
         resolved={resolveSessionForPane(pane, isPrimary)}
         allSessions={allSessions}
         workspaces={overview?.workspaces ?? []}
+        onSelectAppWorkspace={
+          pane.newWorkspaceId?.startsWith("apps-") &&
+          !overview?.selected_workspace_ids?.includes(pane.newWorkspaceId)
+            ? () => setInitModalOpen(true)
+            : undefined
+        }
         engines={overview?.engines ?? []}
         loading={loading}
         hasOverview={Boolean(overview)}
@@ -534,6 +522,13 @@ export default function SessionsPage() {
           </section>
         )}
       </SessionAssistantDock>
+      <SessionApps
+        narrow={narrow}
+        session={activeResolved}
+        activeAppId={activePane.app?.id}
+        load={load}
+        openDraft={openDraft}
+      />
       {visible && (
         <SessionsWorkbenchOverlays
           narrow={narrow}

@@ -593,6 +593,9 @@
     "TLS_ISSUE_IN_PROGRESS": "A certificate issuance task is already running.",
     "TLS_DOMAIN_MISMATCH": "The domain does not match the existing certificate.",
     "WORKSPACE_OP_UNSUPPORTED": "This workspace backend does not support that file operation.",
+    "WORKSPACE_APP_CHANGED": "The app has changed. Refresh and try again.",
+    "WORKSPACE_APP_INVALID": "The app needs a non-empty UTF-8 HTML file of up to 1 MB.",
+    "WORKSPACE_APP_INBOX_FULL": "The app inbox is full. Resolve pending submissions first.",
     "SKILL_IMPORT_UNSUPPORTED_URL": "This skill URL source is not supported.",
     "SKILL_IMPORT_FAILED": "Skill import failed: {reason}",
     "SKILL_ALREADY_EXISTS": "Skill {name} already exists. Enable overwrite to replace it.",
@@ -1382,6 +1385,9 @@
     "summary_dry_run": "{migrated} to migrate, {skipped} skipped, {failed} failed.",
     "dry_run_hint": "Dry run: nothing was written. Run again without --dry-run to apply.",
     "restart_hint": "If `octop run` is running, restart it to load the migrated providers and channels."
+  },
+  "workspace_apps": {
+    "name": "Apps"
   },
   "workspace_archive": {
     "skipped_sqlite_shm": "Skipped {count} SQLite shared-memory file(s). SQLite rebuilds them from the database and WAL."

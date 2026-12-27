@@ -1,3 +1,4 @@
+import { MobileAppButton } from "./SessionApps";
 import { useState } from "react";
 import { SessionAssistantButton } from "./SessionAssistantDock";
 import { TabContextMenu } from "./TabContextMenu";
@@ -261,6 +262,7 @@ export function SessionTabStrip({
       </div>
 
       <div className={styles.tabRightActions}>
+        <MobileAppButton />
         {!narrow && <SessionAssistantButton />}
         {activeWorkspaceId && onToggleDrawer && (
           <Tooltip

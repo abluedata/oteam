@@ -117,15 +117,20 @@ def _ensure_column(db: DatabasePool, table: str, column: str, definition: str) -
         conn.execute(f"ALTER TABLE {table} ADD COLUMN {column} {definition}")
 
 
+def _apply_migration_prefix(db: DatabasePool, number: int, stop: str = "ALTER TABLE") -> None:
+    """Replay idempotent DDL without column changes or a version update."""
+    path = next(p for version, p in _discover(db.dialect) if version == number)
+    ddl = path.read_text(encoding="utf-8").split(stop, 1)[0]
+    with db.transaction() as conn:
+        for statement in _split_pg_sql(ddl):
+            conn.execute(statement)
+
+
 def _ensure_bot_group_calls_schema(db: DatabasePool) -> None:
     """v32: group delegation records and hop limits. Idempotent, also after a v26 repair."""
     if not _table_exists(db, "bot_groups"):
         return
-    path = next(p for version, p in _discover(db.dialect) if version == 32)
-    ddl = path.read_text(encoding="utf-8").split("ALTER TABLE", 1)[0]
-    with db.transaction() as conn:
-        for statement in _split_pg_sql(ddl):
-            conn.execute(statement)
+    _apply_migration_prefix(db, 32)
     _ensure_column(db, "bot_groups", "max_hops", "INTEGER NOT NULL DEFAULT 8")
     _ensure_column(db, "bot_group_turns", "hops", "INTEGER NOT NULL DEFAULT 0")
     _ensure_column(db, "bot_group_turns", "paused", "TEXT")
@@ -135,11 +140,7 @@ def _ensure_ai_team_code_sources_schema(db: DatabasePool) -> None:
     """v33: team code sources registry and per-task code binding columns."""
     if not _table_exists(db, "bot_groups"):
         return
-    path = next(p for version, p in _discover(db.dialect) if version == 33)
-    ddl = path.read_text(encoding="utf-8").split("ALTER TABLE", 1)[0]
-    with db.transaction() as conn:
-        for statement in _split_pg_sql(ddl):
-            conn.execute(statement)
+    _apply_migration_prefix(db, 33)
     _ensure_column(db, "bot_groups", "code_source_id", "TEXT")
     _ensure_column(db, "bot_groups", "code_branch", "TEXT NOT NULL DEFAULT ''")
     _ensure_column(db, "bot_groups", "code_subdirectory", "TEXT NOT NULL DEFAULT ''")
@@ -2976,18 +2977,19 @@ def run_migrations(db: DatabasePool) -> None:
     for version, path in _discover(db.dialect):
         if version <= _current_version(db):
             continue
-        # v18 touches optional ``user_invites``; use the idempotent helper for both
-        # dialects so restores from pre-invite physical schemas do not fail.
-        if version == 18:
-            _ensure_user_role_schema(db)
-            with db.connect() as conn:
-                if db.dialect == "postgresql":
-                    conn.execute("UPDATE _schema_version SET version = %s", (version,))
-                else:
-                    conn.execute("UPDATE _schema_version SET version = ?", (version,))
-            continue
-        if version == 31 and db.dialect in ("postgres", "postgresql"):
-            _ensure_ai_team_collab_org_schema(db)
+        if version == 43:
+            # Parallel builds used v39 for turn results and v42 for apps. Repair the
+            # skipped anchor and publication tables before advancing the watermark.
+            if _table_exists(db, "organization_message_links"):
+                _ensure_column(db, "organization_message_links", "source_message_id", "TEXT")
+            if _table_exists(db, "workspace_apps"):
+                _apply_migration_prefix(db, 42, "UPDATE _schema_version")
+        # v18 can lack user_invites. v31 uses the PostgreSQL-specific schema helper.
+        if version == 18 or (version == 31 and db.dialect in ("postgres", "postgresql")):
+            if version == 18:
+                _ensure_user_role_schema(db)
+            else:
+                _ensure_ai_team_collab_org_schema(db)
             with db.connect() as conn:
                 conn.execute("UPDATE _schema_version SET version = ?", (version,))
             continue

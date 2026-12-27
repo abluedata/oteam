@@ -20,6 +20,24 @@ const sections = [
 ];
 
 describe("workspace navigation menu", () => {
+  it("offers Apps when Sessions is available, including when Sessions is pinned", () => {
+    const navigate = vi.fn();
+    render(
+      <WorkspaceMoreMenu
+        sections={[{ items: [item("sessions")] }]}
+        excludeKeys={["sessions"]}
+        selectedKey="sessions"
+        onNavigate={navigate}
+        onCustomize={vi.fn()}
+      />,
+    );
+    fireEvent.click(screen.getByRole("button", { name: "common.more" }));
+    fireEvent.click(
+      screen.getByRole("menuitem", { name: "workspaceApps.title" }),
+    );
+    expect(navigate).toHaveBeenCalledWith("/sessions?apps=1");
+  });
+
   it("keeps accessible business items in More and routes admin destinations to the account menu", async () => {
     const user = userEvent.setup(),
       navigate = vi.fn(),
@@ -37,6 +55,9 @@ describe("workspace navigation menu", () => {
     await user.click(trigger);
     expect(screen.queryByRole("menuitem", { name: "nav.models" })).toBeNull();
     expect(screen.queryByRole("menuitem", { name: "nav.chat" })).toBeNull();
+    expect(
+      screen.queryByRole("menuitem", { name: "workspaceApps.title" }),
+    ).toBeNull();
     expect(
       screen.queryByRole("menuitem", { name: "nav.admin-plugins" }),
     ).toBeNull();

@@ -12,6 +12,7 @@ from typing import Literal
 from send2trash import send2trash
 
 from octop.infra.errors import ErrorCode, OctopError
+from octop.infra.workspaces.app_directory import APP_DIRECTORY
 from octop.infra.workspaces.content_search import invalidate_search
 
 WorkspaceAction = Literal["create", "move", "copy", "trash"]
@@ -39,7 +40,7 @@ def _entry(root: Path, path: str) -> Path:
 def _check_children(directory: str, names: list[str]) -> set[str]:
     for name in names:
         child = Path(directory, name)
-        if child.is_symlink() or child.is_junction() or name.casefold() == ".git":
+        if child.is_symlink() or child.is_junction() or name.casefold() in {".git", APP_DIRECTORY}:
             raise OctopError.localized(ErrorCode.FORBIDDEN)
     return set()
 

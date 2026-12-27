@@ -7,6 +7,7 @@ import contextlib
 from pathlib import Path
 from typing import Any
 
+from octop.i18n import tr
 from octop.infra.bot_groups.ai_team_domain.code_sources import (
     create_code_source,
     delete_code_source,
@@ -27,6 +28,13 @@ from octop.infra.utils.host_dirs import (
     running_in_container,
 )
 from octop.infra.utils.paths import PathLayout
+from octop.infra.workspaces.app_directory import (
+    APP_DIRECTORY,
+    app_workspace_id,
+    app_workspace_root,
+    existing_app_workspace,
+    is_app_directory,
+)
 from octop.infra.workspaces.content_search import (
     SKIP_SEARCH_DIRS as SKIP_SEARCH_DIRS,
 )
@@ -38,7 +46,7 @@ from octop.infra.workspaces.content_search import (
 DEFAULT_WORKSPACE_ID = "default"
 _MAX_FILE_BYTES = 20 * 1024 * 1024
 _MAX_LIST_ENTRIES = 500
-_SKIP_DIRECT_DIRS = frozenset({".git"})
+_SKIP_DIRECT_DIRS = frozenset({".git", APP_DIRECTORY})
 _MEMORY_CANDIDATES: tuple[tuple[str, str], ...] = (
     ("AGENTS.md", "instruction"),
     ("CLAUDE.md", "instruction"),
@@ -99,7 +107,10 @@ def _resolve_under_root(root: Path, rel_str: str) -> Path:
     if not target.is_relative_to(root_resolved):
         raise OctopError(ErrorCode.FORBIDDEN, "Path escapes workspace root")
     if target != root_resolved:
-        rel_parts = target.relative_to(root_resolved).parts
+        relative = target.relative_to(root_resolved)
+        if is_app_directory(relative):
+            raise OctopError.localized(ErrorCode.FORBIDDEN)
+        rel_parts = relative.parts
         if rel_parts and rel_parts[0] == ".git":
             raise OctopError(ErrorCode.FORBIDDEN, "Internal .git directory is not accessible")
     return target
@@ -118,6 +129,8 @@ def resolve_workspace_root(
     ws_id = (workspace_id or "").strip()
     if not ws_id or ws_id == DEFAULT_WORKSPACE_ID:
         return _default_workspace_root(octop_home=octop_home, allowed_root=allowed_root)
+    if ws_id == app_workspace_id(caller_user_id):
+        return app_workspace_root(caller_user_id, octop_home, allowed_root)
 
     row = get_code_source_row(db, caller_user_id, ws_id)
     source_type = str(row["source_type"] or "")
@@ -143,7 +156,10 @@ def resolve_workspace_root(
     if not resolved.is_dir():
         raise OctopError(ErrorCode.NOT_FOUND, "Workspace directory does not exist")
     subdir = str(row["subdirectory"] or "")
-    return _apply_subdir(resolved, subdir)
+    root = _apply_subdir(resolved, subdir)
+    if is_app_directory(root):
+        raise OctopError.localized(ErrorCode.FORBIDDEN)
+    return root
 
 
 def _read_git_branch(root: Path) -> tuple[bool, str | None]:
@@ -181,6 +197,7 @@ async def list_workspaces_async(
     octop_home: Path | None = None,
     allowed_root: str | None = None,
     configured_git: str | None = None,
+    locale: str = "en",
 ) -> dict[str, Any]:
     """List Default Workspace plus all user-accessible local/server workspaces."""
     from .delegation import authorized_workspaces
@@ -220,6 +237,23 @@ async def list_workspaces_async(
     )
 
     seen_paths: set[str] = {str(default_root).lower()}
+    app_dir = await asyncio.to_thread(
+        existing_app_workspace, caller_user_id, octop_home, allowed_root
+    )
+    if app_dir is not None:
+        items.append(
+            {
+                "id": app_workspace_id(caller_user_id),
+                "name": tr("workspace_apps.name", locale),
+                "display_path": app_dir.as_posix(),
+                "root_path": app_dir.as_posix(),
+                "kind": "local_dir",
+                "is_git_repo": False,
+                "can_write": True,
+                "can_remove": False,
+            }
+        )
+        seen_paths.add(str(app_dir).lower())
     for src in dir_sources:
         raw_loc = str(src.get("location") or "").strip()
         sub = str(src.get("subdirectory") or "").strip()
@@ -234,6 +268,8 @@ async def list_workspaces_async(
                 if cand.is_dir():
                     resolved_dir = _apply_subdir(cand, sub)
         if resolved_dir is not None:
+            if is_app_directory(resolved_dir):
+                continue
             norm_key = str(resolved_dir).lower()
             if norm_key in seen_paths:
                 continue
@@ -283,6 +319,8 @@ def add_local_workspace(
     allowed_root: str | None = None,
 ) -> dict[str, Any]:
     """Register a local host folder as a reusable workspace."""
+    if is_app_directory(Path(location)):
+        raise OctopError.localized(ErrorCode.FORBIDDEN)
     created = create_code_source(
         db,
         caller_user_id,
@@ -325,7 +363,9 @@ def remove_local_workspace(
 def _entry_dict(root_resolved: Path, child: Path) -> dict[str, Any] | None:
     try:
         resolved = child.resolve()
-        if not resolved.is_relative_to(root_resolved):
+        if not resolved.is_relative_to(root_resolved) or is_app_directory(
+            resolved.relative_to(root_resolved)
+        ):
             return None
         st = child.stat()
     except OSError:
@@ -365,7 +405,7 @@ def list_workspace_files(
                 key=lambda p: (not p.is_dir(), p.name.lower()),
             )
             for child in children:
-                if child.name in _SKIP_DIRECT_DIRS:
+                if child.name.casefold() in _SKIP_DIRECT_DIRS:
                     continue
                 item = _entry_dict(root_resolved, child)
                 if item is None:
@@ -390,7 +430,8 @@ def create_workspace_subfolder(
     folder_name = (name or "").strip()
     if (
         not folder_name
-        or folder_name in {".", "..", ".git"}
+        or folder_name in {".", ".."}
+        or folder_name.casefold() in _SKIP_DIRECT_DIRS
         or "/" in folder_name
         or "\\" in folder_name
         or ":" in folder_name

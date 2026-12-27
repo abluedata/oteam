@@ -4,20 +4,18 @@ from __future__ import annotations
 
 import asyncio
 import json
-import mimetypes
 from collections.abc import AsyncIterator
 from typing import Any, Literal
 
 from fastapi import APIRouter, Depends, Query, Request
 from fastapi.responses import Response, StreamingResponse
 
-from octop.api.common.content_disposition import content_disposition
+from octop.api.common.workspace_files import workspace_file_response
 from octop.api.deps import get_server, require_any_permission
 from octop.infra.db.services import SharedServices
 from octop.infra.errors import ErrorCode, OctopError
 from octop.infra.server import AppRuntime, OctopServer
 from octop.infra.users.identity import User
-from octop.infra.workspaces.explorer import read_workspace_file
 from octop.infra.workspaces.local_sessions_acp import wait_antigravity_update
 from octop.infra.workspaces.local_sessions_discovery import (
     SessionIndex,
@@ -311,20 +309,7 @@ async def media(
         raise OctopError(ErrorCode.FORBIDDEN, str(exc)) from exc
     if not root.is_dir():
         raise OctopError(ErrorCode.NOT_FOUND, "Session workspace directory does not exist")
-    name, data, _rel, size, modified_ms = await asyncio.to_thread(
-        read_workspace_file, root, path=path
-    )
-    media_type = mimetypes.guess_type(name)[0] or "application/octet-stream"
-    return Response(
-        content=data,
-        media_type=media_type,
-        headers={
-            "Content-Disposition": content_disposition(name, disposition="inline"),
-            "X-File-Size": str(size),
-            "X-File-Mtime": str(modified_ms),
-            "Cache-Control": "no-store",
-        },
-    )
+    return await workspace_file_response(root, path)
 
 
 @router.post(

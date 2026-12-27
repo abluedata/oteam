@@ -59,7 +59,7 @@ def test_pg_migrate_and_user_roundtrip() -> None:
         _reset_public_schema(pool)
         run_migrations(pool)
         with pool.connect() as conn:
-            assert conn.execute("SELECT version FROM _schema_version").fetchone()["version"] == 42
+            assert conn.execute("SELECT version FROM _schema_version").fetchone()["version"] == 43
         repo = UserRepo(pool)
         username = f"pg_tester_{uuid.uuid4().hex[:8]}"
         uid = repo.create(username=username, password_hash="x", role="user")
@@ -405,5 +405,53 @@ def test_pg_visible_thread_and_metric_snapshot_across_fetch_batches() -> None:
             assert [row.kind for row in rows] == ["assistant"] * 129
         with repo.metric_rows("a:t") as rows:
             assert list(rows)[-1].kind == "user"
+    finally:
+        pool.close()
+
+
+@requires_postgresql
+@pytest.mark.postgresql
+@pytest.mark.parametrize("previous", [39, 42])
+def test_pg_parallel_schema_upgrade(previous: int, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Turn-result v39 and workspace-app v42 used the same numbers as other features."""
+    from octop.infra.db import migrate
+    from octop.infra.db.pool import PostgresPool
+    from octop.infra.db.repos.users import UserRepo
+
+    pool = PostgresPool(_conninfo())
+    try:
+        _reset_public_schema(pool)
+        paths = dict(migrate._discover(pool.dialect))
+        with monkeypatch.context() as patch:
+            earlier = [(v, path) for v, path in paths.items() if v < previous]
+            patch.setattr(migrate, "_discover", lambda dialect: earlier)
+            migrate.run_migrations(pool)
+        uid = UserRepo(pool).create(username="before", password_hash="x", role="user")
+        with pool.transaction() as conn:
+            fork = 41 if previous == 39 else 43
+            migrate._apply_postgresql_migration(conn, paths[fork].read_text(encoding="utf-8"))
+            conn.execute("UPDATE _schema_version SET version = ?", (previous,))
+            if previous == 42:
+                conn.execute(
+                    """INSERT INTO workspace_apps
+                       (app_id, owner_id, title, brief, audience, template, created_at, updated_at)
+                       VALUES ('existing', ?, 'saved', 'previous', 'internal', 'list', 1, 1)""",
+                    (uid,),
+                )
+        migrate.run_migrations(pool)
+        migrate.run_migrations(pool)
+        assert migrate._current_version(pool) == max(paths)
+        assert UserRepo(pool).get(uid).username == "before"
+        with pool.connect() as conn:
+            conn.execute("SELECT source_message_id FROM organization_message_links LIMIT 0")
+            conn.execute("SELECT last_turn_id, last_turn_json FROM threads LIMIT 0")
+            conn.execute("SELECT source_id, source_message_id FROM task_chat_sources LIMIT 0")
+            conn.execute("SELECT group_id, version FROM deliverable_handoffs LIMIT 0")
+            conn.execute("SELECT app_id FROM workspace_app_events LIMIT 0")
+            if previous == 42:
+                row = conn.execute(
+                    "SELECT title FROM workspace_apps WHERE owner_id = ?", (uid,)
+                ).fetchone()
+                assert row["title"] == "saved"
     finally:
         pool.close()

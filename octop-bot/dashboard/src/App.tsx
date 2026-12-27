@@ -28,6 +28,7 @@ const SetupPage = lazy(() => import("./pages/Setup"));
 const InvitePage = lazy(() => import("./pages/Invite"));
 const PhonePage = lazy(() => import("./pages/Remote/PhonePage"));
 const SharePage = lazy(() => import("./pages/Share"));
+const PublicAppPage = lazy(() => import("./pages/WorkspaceApps/PublicAppPage"));
 import { AntdAppProvider } from "./components/AntdAppProvider";
 import GlobalErrorBoundary from "./components/ErrorBoundary";
 import { ThemeProvider, useTheme } from "./context/ThemeContext";
@@ -154,6 +155,7 @@ function ThemedApp() {
               <Route path="/invite" element={<InvitePage />} />
               <Route path="/phone" element={<PhonePage />} />
               <Route path="/share/:shareId" element={<SharePage />} />
+              <Route path="/share/apps/:appId" element={<PublicAppPage />} />
               <Route
                 path="/*"
                 element={
