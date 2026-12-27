@@ -173,6 +173,71 @@ def test_two_independent_jobs_to_one_expert_do_not_block_another_question(chat, 
     assert len(chat.inputs) == len(chat.reports) == 2
 
 
+def test_busy_batch_keeps_each_job_and_its_shared_limits_with_the_right_expert(chat, busy):
+    jobs = ["请功能文档梳理专家整理导出规则", "请质量专家列出扫码用例"]
+    text = "分开交办。" + "；".join(jobs) + "。每项限八十字。"
+    choice = {"action": "batch", "assistant_ids": ["doc", "qa"], "assignments": jobs}
+    for invalid in [
+        {"assistant_ids": ["doc", "other"]},
+        {"assistant_ids": ["qa", "doc"]},
+        {"assignments": [jobs[0], "改写第二项"]},
+        {"assistant_ids": ["doc"]},
+    ]:
+        assert busy.post(text, {**choice, **invalid}).json()["kind"] == "clarify"
+        assert not chat.items()
+    key = "e" * 32
+    response = busy.post(text, choice, key=key).json()
+    assert response["kind"] == "accepted" and response["receipt"]["count"] == 2
+    assert busy.post(text, key=key).json() == response
+    assert busy.hub.is_turn_active(TID)
+    chat.client.portal.call(busy.hub.mark_turn_idle, TID)
+    chat.drain()
+    assert len(chat.inputs) == len(chat.reports) == len(chat.items()) == 2
+    assert {item.source_message_id for item in chat.items()} == {response["message_id"]}
+    for msg in chat.inputs:
+        expected = 0 if msg.tenant_id == "doc" else 1
+        assert jobs[expected] in msg.text and jobs[1 - expected] not in msg.text
+        assert "每项限八十字" in msg.text
+
+
+def test_busy_joint_delivery_preserves_approval_and_never_splits_the_result(chat, busy):
+    busy.services.settings_repo.set(f"octop_bot:auto_dispatch_models:{chat.owner}", "[]")
+    choice = {"action": "team", "assistant_ids": ["doc", "qa"]}
+    text = "请功能文档梳理专家和质量专家共同交付一份验收报告"
+    answer = busy.post(text, choice).json()
+    assert answer["kind"] == "proposal" and not chat.items()
+    assert chat.confirm(answer["receipt"]).status_code == 200
+    [group] = chat.items()
+    assert set(group.selected_expert_ids) == {"doc", "qa"}
+
+
+def test_partial_batch_does_not_claim_nothing_started_or_resubmit_first_job(
+    chat, busy, monkeypatch
+):
+    tasks = busy.registry.personal_tasks
+    coordinate = tasks.coordinate
+
+    async def retract(*args, **kwargs):
+        accepted = await coordinate(*args, **kwargs)
+        chat.history(("prior", "human", "已撤回", chat.owner))
+        return accepted
+
+    chat.history(("prior", "human", "共同依据", chat.owner))
+    monkeypatch.setattr(tasks, "coordinate", retract)
+    jobs = ["第一项", "第二项"]
+    choice = {
+        "action": "batch",
+        "assistant_ids": ["doc", "qa"],
+        "assignments": jobs,
+        "refs": ["prior"],
+    }
+    key = "f" * 32
+    result = busy.post("\n".join(jobs), choice, key=key).json()
+    assert result["receipt"]["started"] == 1 and "1" in result["text"]
+    assert busy.post("\n".join(jobs), key=key).json() == result
+    assert len(chat.items()) == 1
+
+
 @pytest.mark.parametrize(
     "text,choice",
     [

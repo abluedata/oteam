@@ -91,6 +91,13 @@ class _Delegate(_Decision):
     refs: list[str] = Field(default_factory=list, max_length=24)
 
 
+class _Multi(_Decision):
+    action: Literal["batch", "team"]
+    assistant_ids: list[str] = Field(min_length=2, max_length=5)
+    assignments: list[str] = Field(default_factory=list, max_length=5)
+    refs: list[str] = Field(default_factory=list, max_length=24)
+
+
 class _FollowUp(_Decision):
     action: Literal["append", "reply", "reopen"]
     task_id: str = Field(min_length=1, max_length=256)
@@ -98,8 +105,8 @@ class _FollowUp(_Decision):
     refs: list[str] = Field(default_factory=list, max_length=24)
 
 
-_DECISION: TypeAdapter[_Answer | _Delegate | _FollowUp] = TypeAdapter(
-    _Answer | _Delegate | _FollowUp
+_DECISION: TypeAdapter[_Answer | _Delegate | _Multi | _FollowUp] = TypeAdapter(
+    _Answer | _Delegate | _Multi | _FollowUp
 )
 
 
@@ -437,15 +444,28 @@ class ParallelChat:
         if (
             not briefing["can_dispatch"]
             or self._read_only(thread, body)
-            or declines_dispatch(body.text, creating=decision.action in ("delegate", "reopen"))
+            or declines_dispatch(body.text, creating=decision.action not in ("append", "reply"))
         ):
             return clarify
         args: dict[str, Any] = {"refs": decision.refs}
-        if isinstance(decision, _Delegate):
-            if decision.assistant not in cfg["personal_request"]["assistant_ids"]:
+        if isinstance(decision, (_Delegate, _Multi)):
+            ids = (
+                [decision.assistant] if isinstance(decision, _Delegate) else decision.assistant_ids
+            )
+            if not set(ids).issubset(cfg["personal_request"]["assistant_ids"]):
                 return clarify
             tool = "octop_bot_delegate"
-            args["assistant"] = decision.assistant
+            if isinstance(decision, _Delegate):
+                args["assistant"] = decision.assistant
+            elif decision.action == "batch":
+                if len(decision.assignments) != len(ids):
+                    return clarify
+                # The existing tool verifies the exact slices and restores shared constraints.
+                args.update(assistant_ids=ids, assignments=decision.assignments)
+            elif not decision.assignments:
+                args.update(assistant_ids=ids, collaboration="team")
+            else:
+                return clarify
         else:
             item = next((t for t in briefing["tasks"] if t["task_id"] == decision.task_id), None)
             if not item or decision.action not in item["actions"]:
@@ -471,8 +491,16 @@ class ParallelChat:
         key: Literal["accepted", "proposal"]
         if receipt.get("type") == "dispatch_proposal":
             key = "proposal"
+            text = tr("octop_bot.parallel_proposal", locale)
+        elif receipt.get("started") and not receipt.get("accepted"):
+            # A later item can lose its permission after an earlier one was accepted.
+            key = "accepted"
+            text = tr("octop_bot.parallel_partial", locale, count=receipt["started"])
         elif receipt.get("accepted") is True:
             key = "accepted"
+            text = tr("octop_bot.parallel_accepted", locale)
+            if decision.action == "batch":
+                text = tr("octop_bot.parallel_batch", locale, count=receipt["count"])
         else:
             return clarify
         return ParallelReply(
@@ -480,7 +508,7 @@ class ParallelChat:
             message_id=mid,
             tool=tool,
             receipt=receipt,
-            text=tr("octop_bot.parallel_" + key, locale),
+            text=text,
         )
 
     async def _write(
