@@ -1,10 +1,10 @@
 # Oteam 手机公网互联试用与容量记录
 
-2026-12-27 · [下载 Android 安装包](https://oteam.ablue.top/Oteam-Phone-1.0.0.apk) · [手机网页版](https://oteam.ablue.top/phone) · Cloudflare Workers Free · 发布版本 `312cce67-3f98-43d5-af50-e663c66eb53c`
+2026-12-27 · [下载 Android 安装包](https://oteam.ablue.top/android) · [手机网页版](https://oteam.ablue.top/phone) · Cloudflare Workers Free · 发布版本 `9a2fb09d-6269-4336-956e-59a2ef3a9e0d`
 
-## 新版个人手机配对（待发布）
+## 五栏版 1.1.0 个人手机配对
 
-以下功能需要配套的新版电脑端和手机端。下文 1.0.0 下载链接仍对应旧版。
+[五栏版 1.1.0](https://oteam.ablue.top/Oteam-Mobile-1.1.0.apk) 已提供下载。以下功能需要配套的新版电脑端。下文 1.0.0 下载链接仍对应旧版。
 
 1. 在电脑端「设置 → 手机互联」开启互联，直接生成邀请码。默认共享当前账号可访问的任务、个人会话、自由群聊和已启用的个人助手，以后新增的内容会自动出现。仅在自己的手机上使用此模式。
 2. 在安卓应用或手机网页配对，核对设备名、访问范围和六位校验码。旧配对保留原范围，需要重新配对才能切换为个人手机。临时共享可勾选「仅共享指定项目」。

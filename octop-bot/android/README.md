@@ -1,6 +1,6 @@
-# Oteam Android App (`v1.0`)
+# Oteam Android App (`v1.1.0`)
 
-本目录的五栏客户端支持扫码配对和账号登录。公网[下载页](https://oteam.ablue.top/android)仍提供[独立原生客户端](phone-native/README.md)，五栏体验版需单独构建。
+本目录的五栏客户端支持扫码配对和账号登录。公网[下载页](https://oteam.ablue.top/android)默认提供[五栏版 1.1.0](https://oteam.ablue.top/Oteam-Mobile-1.1.0.apk)，同时保留[原生任务客户端](phone-native/README.md)。
 
 ## 扫码配对
 
@@ -41,3 +41,7 @@ cd android && .\gradlew.bat assembleDebug
 ```
 
 编译后的测试安装包输出至 `octop-bot/android/android/app/build/outputs/apk/debug/app-debug.apk`。
+
+## 五栏版发布
+
+使用 Release 构建并以项目发行证书签名。核对签名和版本后，将已签名文件保存在 `android/app/build/distributions/Oteam-Mobile-1.1.0.apk` 或设置 `OTEAM_MOBILE_APK`。下载页构建时按 `deploy/phone-worker/mobile.json` 校验五栏版，按 `android.json` 校验原生任务版。两者包名分别为 `com.oteam.mobile` 和 `com.oteam.phone`，可同时安装。

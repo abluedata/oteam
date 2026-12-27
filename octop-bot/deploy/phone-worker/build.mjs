@@ -17,26 +17,32 @@ try {
     env: { ...process.env, OTEAM_CLOUD_ONLY: "1" },
     stdio: "inherit",
   });
-  const info = JSON.parse(readFileSync("android.json", "utf8"));
-  const name = "Oteam-Phone-" + info.version + ".apk";
-  const apk =
-    process.env.OTEAM_SIGNED_APK ||
-    join("../../android/phone-native/build/distributions", name);
-  if (existsSync(apk)) {
+  for (const [metadata, prefix, override, folder] of [
+    [
+      "android.json",
+      "Oteam-Phone-",
+      process.env.OTEAM_SIGNED_APK,
+      "phone-native/build/distributions",
+    ],
+    [
+      "mobile.json",
+      "Oteam-Mobile-",
+      process.env.OTEAM_MOBILE_APK,
+      "android/app/build/distributions",
+    ],
+  ]) {
+    const info = JSON.parse(readFileSync(metadata, "utf8"));
+    const name = prefix + info.version + ".apk";
+    const apk = override || join("../../android", folder, name);
+    if (!existsSync(apk) && !override && !process.argv.includes("--release"))
+      continue;
     const data = readFileSync(apk);
     if (
       data.length !== info.size ||
       createHash("sha256").update(data).digest("hex") !== info.sha256
     )
-      throw Error("APK does not match the reviewed android.json release");
+      throw Error("APK does not match " + metadata);
     copyFileSync(apk, join(temp, name));
-  } else if (
-    process.argv.includes("--release") ||
-    process.env.OTEAM_SIGNED_APK
-  ) {
-    throw Error(
-      "Provide the signed APK using OTEAM_SIGNED_APK before deployment",
-    );
   }
   mkdirSync("public", { recursive: true });
   const names = readdirSync(temp);
