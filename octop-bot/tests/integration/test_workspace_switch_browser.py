@@ -193,3 +193,75 @@ async def test_large_workspace_file_download_button_keeps_original_bytes(env, tm
         destination = await item.path()
         assert destination.stat().st_size == source.stat().st_size
         assert filecmp.cmp(source, destination, shallow=False)
+
+
+async def test_picked_workspace_retry_selects_the_one_created_project(env_with_provider, tmp_path):
+    from playwright.async_api import expect
+
+    client, _, auth = env_with_provider
+    folder = tmp_path / "retry-add"
+    folder.mkdir()
+    (folder / "saved.md").write_text("# the selected directory\n")
+    attempts = []
+    retry_response = asyncio.Event()
+    name = "重新添加的项目"
+    async with dashboard(client, auth) as (page, _, __):
+        page.set_default_timeout(12000)
+        await page.goto("/workspaces/default", wait_until="domcontentloaded")
+        await expect(page.get_by_test_id("workspace-item-default")).to_be_visible()
+        await page.evaluate(
+            "path => { window.octopDesktop = {openDirectoryPicker: async () => path} }",
+            str(folder),
+        )
+
+        async def fail_twice(route):
+            if route.request.method == "POST":
+                attempts.append(route.request.post_data_json)
+                if len(attempts) == 2:
+                    await asyncio.wait_for(retry_response.wait(), 20)
+                if len(attempts) <= 2:
+                    await route.fulfill(status=409, json={"detail": "retry"})
+                    return
+            await route.continue_()
+
+        await page.route("**/api/workspaces", fail_twice)
+        await page.get_by_label("添加工作区", exact=True).click()
+        dialog = page.get_by_role("dialog")
+        path, label = dialog.get_by_role("textbox").first, dialog.get_by_role("textbox").last
+        await expect(path).to_have_value(str(folder))
+        await label.fill(name)
+
+        def is_create(response):
+            return (
+                response.request.method == "POST"
+                and urlsplit(response.url).path == "/api/workspaces"
+            )
+
+        async with page.expect_response(is_create) as failed:
+            try:
+                await label.press("Enter")
+                await expect(label).to_be_disabled()
+            finally:
+                retry_response.set()
+        assert (await failed.value).status == 409
+        await expect(label).to_be_enabled()
+        await expect(label).to_have_value(name)
+        await expect(path).to_have_value(str(folder))
+        add = dialog.get_by_role("button", name=re.compile(r"添\s*加$"))
+        await expect(add).to_be_enabled()
+        async with page.expect_response(is_create) as completed:
+            await add.click()
+        created = await completed.value
+        assert created.ok
+        project = (await created.json())["id"]
+        await expect(dialog).to_be_hidden()
+        await expect(page).to_have_url(re.compile(r"/workspaces/" + re.escape(project) + r"$"))
+        selected = page.get_by_test_id("workspace-item-" + project)
+        await expect(selected).to_have_attribute("aria-selected", "true")
+        await page.reload(wait_until="domcontentloaded")
+        await expect(selected).to_have_attribute("aria-selected", "true")
+        await expect(page.get_by_title("saved.md", exact=True).first).to_be_visible()
+        retry = {"location": str(folder), "name": name}
+        assert attempts == [{"location": str(folder)}, retry, retry]
+        items = (await client.get("/api/workspaces", headers=auth)).json()["items"]
+        assert [row["id"] for row in items if row["name"] == name] == [project]

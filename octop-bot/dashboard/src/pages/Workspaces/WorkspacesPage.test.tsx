@@ -637,7 +637,9 @@ describe("WorkspacesPage", () => {
     const openDirectoryPicker = vi.fn().mockReturnValue(pick.promise);
     vi.stubGlobal("octopDesktop", { openDirectoryPicker });
     try {
-      const item = (await mockApi.list()).items[1];
+      const { items } = await mockApi.list();
+      const item = items[1];
+      mockApi.list.mockResolvedValueOnce({ items: items.slice(0, 1) });
       mockApi.create
         .mockRejectedValueOnce(new Error("unavailable"))
         .mockRejectedValueOnce(new Error("retry"))
@@ -653,19 +655,28 @@ describe("WorkspacesPage", () => {
       expect(path).toHaveValue(item.root_path);
       fireEvent.change(name, { target: { value: "retry name" } });
       fireEvent.keyDown(name, { key: "Enter", keyCode: 13 });
-      await waitFor(() => expect(mockApi.create).toHaveBeenCalledTimes(2));
+      await waitFor(() => {
+        expect(mockApi.create).toHaveBeenCalledTimes(2);
+        expect(name).toBeEnabled();
+      });
       expect(path).toHaveValue(item.root_path);
       expect(name).toHaveValue("retry name");
       fireEvent.click(dialog.getByRole("button", { name: /添\s*加/ }));
-      await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+      // The modal can close before the router commits its transition.
+      await waitFor(() => {
+        expect(screen.queryByRole("dialog")).toBeNull();
+        expect(screen.getByTestId("current-path")).toHaveTextContent(
+          "/workspaces/code_ai_team",
+        );
+        expect(
+          screen.getByTestId("workspace-item-code_ai_team"),
+        ).toHaveAttribute("aria-selected", "true");
+      });
       expect(mockApi.create).toHaveBeenCalledTimes(3);
       expect(mockApi.create).toHaveBeenLastCalledWith({
         location: item.root_path,
         name: "retry name",
       });
-      expect(screen.getByTestId("current-path")).toHaveTextContent(
-        "/workspaces/code_ai_team",
-      );
     } finally {
       vi.unstubAllGlobals();
     }
