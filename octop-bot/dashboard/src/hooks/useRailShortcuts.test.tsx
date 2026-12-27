@@ -46,6 +46,33 @@ describe("useRailShortcuts", () => {
     dialog.remove();
   });
 
+  it.each(["hidden", "aria-hidden", "inert", "display", "visibility"])(
+    "ignores a retained dialog hidden by %s and respects other visible dialogs",
+    (method) => {
+      const host = document.createElement("section");
+      const closed = document.createElement("div");
+      closed.setAttribute("role", "dialog");
+      host.appendChild(closed);
+      if (method === "display") host.style.display = "none";
+      else if (method === "visibility") host.style.visibility = "hidden";
+      else host.setAttribute(method, "true");
+      document.body.appendChild(host);
+      const alert = document.createElement("div");
+      alert.setAttribute("role", "alertdialog");
+      try {
+        const { onToggleHistory } = setup();
+        press({ key: "B", metaKey: true, shiftKey: true });
+        expect(onToggleHistory).toHaveBeenCalledTimes(1);
+        document.body.appendChild(alert);
+        press({ key: "B", metaKey: true, shiftKey: true });
+        expect(onToggleHistory).toHaveBeenCalledTimes(1);
+      } finally {
+        host.remove();
+        alert.remove();
+      }
+    },
+  );
+
   it("ignores key repeat", () => {
     const { onToggleNav } = setup();
     press({ key: "b", ctrlKey: true, repeat: true });

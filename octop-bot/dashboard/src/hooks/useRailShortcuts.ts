@@ -8,6 +8,27 @@ import {
 
 const DIALOG_SELECTOR = '[role="dialog"], [role="alertdialog"]';
 
+function isOpenDialog(dialog: Element): boolean {
+  // Inactive pages and closed drawers can keep the dialog mounted.
+  if (
+    dialog.closest(
+      '[hidden], [inert], [aria-hidden="true"], dialog:not([open])',
+    )
+  ) {
+    return false;
+  }
+  for (let node: Element | null = dialog; node; node = node.parentElement) {
+    const { display, visibility } = getComputedStyle(node);
+    if (
+      display === "none" ||
+      visibility === "hidden" ||
+      visibility === "collapse"
+    )
+      return false;
+  }
+  return true;
+}
+
 export interface RailShortcutHandlers {
   onToggleNav: () => void;
   onToggleHistory: () => void;
@@ -30,7 +51,9 @@ export function useRailShortcuts(handlers: RailShortcutHandlers): void {
       if (isComposingKeyEvent(event)) return;
       const action = matchRailShortcut(event);
       if (!action) return;
-      const hasOpenDialog = Boolean(document.querySelector(DIALOG_SELECTOR));
+      const hasOpenDialog = Array.from(
+        document.querySelectorAll(DIALOG_SELECTOR),
+      ).some(isOpenDialog);
       if (shouldIgnoreRailShortcut(event.target, hasOpenDialog)) return;
       event.preventDefault();
       if (action === "toggle-nav") handlersRef.current.onToggleNav();

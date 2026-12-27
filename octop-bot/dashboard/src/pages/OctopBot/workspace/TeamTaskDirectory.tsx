@@ -53,10 +53,25 @@ export function TeamTaskDirectory({
   const eligible = tasks.filter(
     (task) => task.group_kind !== "chat" && (showArchived || !task.archived_at),
   );
-  const recent = eligible.filter(
-    (task) =>
-      !task.archived_at && task.name.toLocaleLowerCase().includes(query),
-  );
+  const recent = eligible.filter((task) => !task.archived_at);
+  const statusLabel = (task: AiTeamTaskSummary) => {
+    const { tone } = taskStatusMeta(task.pipeline_stage, task);
+    if (tone === "green") return t("octopBot.done", "已完成");
+    if (tone === "brand") return t("octopBot.active", "进行中");
+    return t("teamTaskDirectory.pending", "待处理");
+  };
+  const matchesTask = (task: AiTeamTaskSummary) =>
+    [
+      task.name,
+      statusLabel(task),
+      task.archived_at && t("teamTaskDirectory.archived", "已归档"),
+      task.controlled && t("controlledGoal.title"),
+      task.pipeline_stage === "awaiting_human" &&
+        t("chat.sessionWaiting", "待确认"),
+    ].some(
+      (value) =>
+        typeof value === "string" && value.toLocaleLowerCase().includes(query),
+    );
   const projects = new Map<string, AiTeamTaskSummary[]>();
   for (const task of eligible) {
     const id = task.project_id || "default";
@@ -76,7 +91,7 @@ export function TeamTaskDirectory({
       id,
       rows:
         query && !label(id).toLocaleLowerCase().includes(query)
-          ? rows.filter((task) => task.name.toLocaleLowerCase().includes(query))
+          ? rows.filter(matchesTask)
           : rows,
     }))
     .filter((group) => group.rows.length);
@@ -86,7 +101,7 @@ export function TeamTaskDirectory({
       ? t("teamTaskDirectory.archived", "已归档")
       : task.controlled
       ? t("controlledGoal.title")
-      : status.label;
+      : statusLabel(task);
     return (
       <button
         key={task.group_id}
@@ -149,76 +164,80 @@ export function TeamTaskDirectory({
         <Search size={14} aria-hidden />
         <input
           type="search"
-          aria-label={t("teamTaskDirectory.search", "搜索任务和工作区")}
-          placeholder={t("teamTaskDirectory.search", "搜索任务和工作区")}
+          aria-label={t("teamTaskDirectory.search", "搜索任务、状态或工作区")}
+          placeholder={t("teamTaskDirectory.search", "搜索任务、状态或工作区")}
           value={search}
           onChange={(event) => setSearch(event.target.value)}
         />
       </label>
       <div className={styles.scroll}>
-        <div className={styles.group}>
-          <button
-            type="button"
-            aria-expanded={showRecent}
-            onClick={() => setShowRecent(!showRecent)}
-          >
-            {showRecent ? <ChevronDown /> : <ChevronRight />}
-            {t("teamTaskDirectory.recent", "最近任务")}
-          </button>
-        </div>
-        {showRecent && (
+        {!query && (
           <>
-            {(showAllRecent || query ? recent : recent.slice(0, 3)).map(
-              (task) => showTask(task),
-            )}
-            {!query && recent.length > 3 && (
+            <div className={styles.group}>
               <button
                 type="button"
-                className={styles.more}
-                onClick={() => setShowAllRecent(!showAllRecent)}
+                aria-expanded={showRecent}
+                onClick={() => setShowRecent(!showRecent)}
               >
-                {showAllRecent
-                  ? t("teamTaskDirectory.showLess", "收起")
-                  : t("teamTaskDirectory.showMore", "还有 {{count}} 个", {
-                      count: recent.length - 3,
-                    })}
+                {showRecent ? <ChevronDown /> : <ChevronRight />}
+                {t("teamTaskDirectory.recent", "最近任务")}
               </button>
+            </div>
+            {showRecent && (
+              <>
+                {(showAllRecent ? recent : recent.slice(0, 3)).map((task) =>
+                  showTask(task),
+                )}
+                {recent.length > 3 && (
+                  <button
+                    type="button"
+                    className={styles.more}
+                    onClick={() => setShowAllRecent(!showAllRecent)}
+                  >
+                    {showAllRecent
+                      ? t("teamTaskDirectory.showLess", "收起")
+                      : t("teamTaskDirectory.showMore", "还有 {{count}} 个", {
+                          count: recent.length - 3,
+                        })}
+                  </button>
+                )}
+              </>
             )}
+            <div className={styles.group}>
+              <button
+                type="button"
+                aria-expanded={showWorkspaces}
+                onClick={() => setShowWorkspaces(!showWorkspaces)}
+              >
+                {showWorkspaces ? <ChevronDown /> : <ChevronRight />}
+                {t("teamTaskDirectory.workspaces", "工作区")}
+              </button>
+              <button
+                type="button"
+                disabled={!projects.size}
+                aria-label={
+                  allOpen
+                    ? t("teamTaskDirectory.collapseAll", "折叠全部工作区")
+                    : t("teamTaskDirectory.expandAll", "展开全部工作区")
+                }
+                title={
+                  allOpen
+                    ? t("teamTaskDirectory.collapseAll", "折叠全部工作区")
+                    : t("teamTaskDirectory.expandAll", "展开全部工作区")
+                }
+                onClick={() => {
+                  setShowWorkspaces(true);
+                  setFolderStates(
+                    new Map([...projects.keys()].map((id) => [id, !allOpen])),
+                  );
+                }}
+              >
+                <ListCollapse />
+              </button>
+            </div>
           </>
         )}
-        <div className={styles.group}>
-          <button
-            type="button"
-            aria-expanded={showWorkspaces}
-            onClick={() => setShowWorkspaces(!showWorkspaces)}
-          >
-            {showWorkspaces ? <ChevronDown /> : <ChevronRight />}
-            {t("teamTaskDirectory.workspaces", "工作区")}
-          </button>
-          <button
-            type="button"
-            disabled={!projects.size || !!query}
-            aria-label={
-              allOpen
-                ? t("teamTaskDirectory.collapseAll", "折叠全部工作区")
-                : t("teamTaskDirectory.expandAll", "展开全部工作区")
-            }
-            title={
-              allOpen
-                ? t("teamTaskDirectory.collapseAll", "折叠全部工作区")
-                : t("teamTaskDirectory.expandAll", "展开全部工作区")
-            }
-            onClick={() => {
-              setShowWorkspaces(true);
-              setFolderStates(
-                new Map([...projects.keys()].map((id) => [id, !allOpen])),
-              );
-            }}
-          >
-            <ListCollapse />
-          </button>
-        </div>
-        {showWorkspaces &&
+        {(!!query || showWorkspaces) &&
           matching.map(({ id, rows }) => {
             const expanded = !!query || isOpen([id, rows]);
             return (

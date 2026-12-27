@@ -203,3 +203,51 @@ async def test_switch_keeps_each_draft_and_does_not_wait_for_optional_reads(
         finally:
             finish.set()
             hints.set()
+
+
+async def test_mac_caption_has_draggable_space_between_chat_title_and_actions(env_with_provider):
+    """Check actual hit targets. A full-width no-drag child can mask a draggable title bar."""
+    from playwright.async_api import expect
+
+    client, _, auth = env_with_provider
+    expert = await create_agent(client, auth, name="项目专家")
+    chief = (await client.get("/api/octop-bot/workspace", headers=auth)).json()["chief_id"]
+    failures = []
+    async with dashboard(client, auth) as (page, box, _):
+        for role, aid in (("chief", chief), ("expert", expert)):
+            await page.goto(f"/chat/{aid}", wait_until="domcontentloaded")
+            await expect(box).to_be_enabled(timeout=20000)
+            await page.evaluate('document.documentElement.dataset.octopDesktopChrome = "mac"')
+            bar = page.locator('[class*="chatTitleBar_"]:visible').first
+            await expect(bar).to_be_visible()
+            for width in (1024, 1280, 1512):
+                await page.set_viewport_size({"width": width, "height": 865})
+                result = await bar.evaluate("""async bar => {
+                  await document.fonts.ready;
+                  await new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)));
+                  const region = e => getComputedStyle(e).getPropertyValue('app-region')
+                    || getComputedStyle(e).getPropertyValue('-webkit-app-region');
+                  const heading = bar.querySelector('[class*="chatTitleHeading_"]');
+                  const actions = bar.querySelector('[class*="chatTitleActions_"]');
+                  const start = heading.getBoundingClientRect().right;
+                  const gap = actions.getBoundingClientRect().left - start;
+                  const {top, height} = bar.getBoundingClientRect();
+                  const zones = [.25, .5, .75].map(fraction => {
+                    let node = document.elementFromPoint(start + gap * fraction, top + height / 2);
+                    while (node && (!region(node) || region(node) === 'none')) {
+                      node = node.parentElement;
+                    }
+                    return node && region(node);
+                  });
+                  const controls = [heading, actions, ...bar.querySelectorAll(
+                    'button, a, input, select, [role=button]')].filter(e => e.offsetWidth);
+                  return {gap, zones, controls: controls.map(region)};
+                }""")
+                if (
+                    result["gap"] <= 30
+                    or result["zones"] != ["drag"] * 3
+                    or len(result["controls"]) < 2
+                    or set(result["controls"]) != {"no-drag"}
+                ):
+                    failures.append((role, width, result))
+        assert not failures

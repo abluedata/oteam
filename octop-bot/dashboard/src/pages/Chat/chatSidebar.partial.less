@@ -314,12 +314,16 @@
   .sessionHeader,
   .sessionHeaderRow,
   .chatTitleBar,
-  .chatTitleBarEmpty {
+  .chatTitleBarEmpty,
+  .chatTitleCluster {
     -webkit-app-region: drag;
     app-region: drag;
     user-select: none;
   }
-  .chatTitleCluster {
+  /* The cluster spans the full private-chat header. Leave its gap to macOS. */
+  .chatTitleHeading,
+  .chatTitleActions,
+  .chatTitleInput {
     -webkit-app-region: no-drag;
     app-region: no-drag;
   }

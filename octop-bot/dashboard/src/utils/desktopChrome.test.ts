@@ -308,7 +308,10 @@ describe("desktopChrome", () => {
       /:global\(html\[data-octop-desktop-chrome="mac"\]\)[\s\S]*?\.chatTitleBar[\s\S]*?-webkit-app-region:\s*drag;/,
     );
     expect(chatSidebarCss).toMatch(
-      /\.chatTitleCluster\s*\{[\s\S]*?-webkit-app-region:\s*no-drag;/,
+      /\.chatTitleCluster\s*\{[^}]*-webkit-app-region:\s*drag;/,
+    );
+    expect(chatSidebarCss).toMatch(
+      /\.chatTitleHeading,\s*\.chatTitleActions,\s*\.chatTitleInput\s*\{[^}]*-webkit-app-region:\s*no-drag;/,
     );
 
     for (const file of [
