@@ -283,7 +283,7 @@
       "relay": "Relay connection"
     },
     "reconnecting": "Reconnecting. Showing the last synced view.",
-    "tasks": "Available tasks",
+    "tasks": "Chats, assistants and tasks",
     "switch": "Tasks",
     "empty": "No tasks available. Publish a task or check access on the desktop.",
     "viewFollowUp": "View follow-up task",
@@ -324,6 +324,7 @@
     "cancel": "Cancel",
     "kind": {
       "team_task": "Team task",
+      "assistant": "Assistant",
       "thread": "Conversation",
       "group": "Group"
     },
@@ -391,12 +392,15 @@
     "listError": "Could not refresh the list. Retrying.",
     "deviceError": "Could not complete the action. Check device status.",
     "phoneSettings": "Phone connection",
-    "phoneSubtitle": "Access selected tasks over mobile data. Keep this computer awake and Oteam running.",
+    "phoneSubtitle": "Pair to sync chats, assistants and tasks. Keep your computer online.",
     "downloadAndroid": "Get the Android app",
     "downloadOnly": "Scan with your camera to install. To pair, use the app to scan the separate one-time code.",
     "offNote": "Turning this off disconnects all phones and keeps existing permissions.",
     "askAdmin": "Ask the administrator of this computer to enable phone connections.",
-    "stepScope": "Enable the connection and select tasks or conversations for this phone.",
+    "allContent": "Personal phones can access current and future chats, assistants and tasks, send messages and control permitted tasks.",
+    "limitPhone": "Limit to selected items",
+    "newChat": "Send and start a chat",
+    "stepScope": "Enable phone access and generate an invitation.",
     "stepScan": "Open Oteam Phone and scan the one-time pairing code.",
     "stepVerify": "Check the phone name, selected items and six-digit code before approving.",
     "findScope": "Search tasks or conversations",
@@ -437,7 +441,7 @@
       "revoked": "Revoked"
     },
     "connecting": "Connecting…",
-    "pair": "Create an invitation under Devices on the desktop. Enter it here, then compare the two codes.",
+    "pair": "Create an invitation on your computer, then verify the code there.",
     "pending": "Compare this code on the desktop and allow access.",
     "claimed": "Check the code on your desktop.",
     "invitation": "Invitation code",

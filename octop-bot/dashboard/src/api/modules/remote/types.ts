@@ -1,5 +1,5 @@
 export type Scope = {
-  target_type: "team_task" | "thread" | "group";
+  target_type: "team_task" | "thread" | "group" | "assistant" | "account";
   target_id: string;
 };
 

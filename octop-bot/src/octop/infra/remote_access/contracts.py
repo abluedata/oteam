@@ -6,10 +6,10 @@ from typing import Annotated, Any, Literal, Protocol
 
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints, TypeAdapter, model_validator
 
-from octop.infra.remote_access.devices import denied
+from octop.infra.remote_access.devices import ACCOUNT, denied
 
 type Payload = dict[str, Any]
-type TargetType = Literal["team_task", "thread", "group"]
+type TargetType = Literal["team_task", "thread", "group", "assistant"]
 type Identifier = Annotated[str, StringConstraints(min_length=1, max_length=256)]
 type RunId = Annotated[str, StringConstraints(max_length=256)]
 
@@ -150,6 +150,8 @@ request: TypeAdapter[Ping | Read | Subscribe | Lookup | Submit] = TypeAdapter(
 
 
 async def verify_scope(runs: RemoteRuns, uid: int, scopes: list[dict[str, str]]) -> None:
+    if scopes == [ACCOUNT]:
+        return
     available = {
         (item["target_type"], item["target_id"]) for item in (await runs.targets(uid))["items"]
     }

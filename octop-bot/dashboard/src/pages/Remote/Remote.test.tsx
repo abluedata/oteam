@@ -196,7 +196,7 @@ it("keeps stop immediately available while append is in flight", async () => {
   ).toEqual(["append", "stop"]);
 });
 
-it("scopes invitations to checked items and requires a deliberate desktop confirmation", async () => {
+it("defaults to account pairing and requires a deliberate desktop confirmation", async () => {
   const device = {
     device_id: "D7",
     name: "My phone",
@@ -210,12 +210,7 @@ it("scopes invitations to checked items and requires a deliberate desktop confir
     pairing_id: "I1",
     expires_at: Date.now() / 1000 + 90,
   });
-  render(
-    <DeviceManager
-      targets={[target, { ...target, target_id: "T2", title: "Other" }]}
-      selected={target}
-    />,
-  );
+  render(<DeviceManager targets={[target]} selected={target} />);
   expect(await screen.findByText("471009")).toBeVisible();
   expect(devicesApi.approve).not.toHaveBeenCalled();
   fireEvent.click(screen.getByRole("button", { name: "remote.approve" }));
@@ -225,7 +220,9 @@ it("scopes invitations to checked items and requires a deliberate desktop confir
   );
   fireEvent.click(screen.getByRole("button", { name: "remote.invite" }));
   expect(await screen.findByText("ABCD2345EFGH")).toBeVisible();
-  expect(devicesApi.invite).toHaveBeenCalledWith([target]);
+  expect(devicesApi.invite).toHaveBeenCalledWith([
+    expect.objectContaining({ target_type: "account", target_id: "self" }),
+  ]);
 });
 
 it("does not show login or task content before ready, clears the view and key on revocation", async () => {

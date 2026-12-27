@@ -223,6 +223,13 @@ export function RemoteWorkspace({
               api={api}
               identity={identity}
               onDenied={onDenied}
+              onStarted={(id) => {
+                const chat = targets.find(
+                  (item) =>
+                    item.target_type === "thread" && item.target_id === id,
+                );
+                if (chat) select(chat);
+              }}
               speakerNames={speakerNames}
               relatedTasks={
                 parent || children.length ? (

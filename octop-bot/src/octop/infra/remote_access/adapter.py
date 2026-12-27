@@ -27,6 +27,7 @@ from octop.infra.utils.locale import resolve_user_locale
 
 from .contracts import Payload
 from .devices import DeviceAccess, denied, enabled
+from .phone_chat import PhoneChat
 from .views import visible_rules
 
 
@@ -117,6 +118,20 @@ class ControlAdapter:
         )
         self.conversations = Conversations(db, gateway=gateway)
 
+        self.chat = PhoneChat(self.conversations)
+        self.chat_lock = asyncio.Lock()
+
+    async def phone_targets(self, uid: int) -> Payload:
+        result = await self.targets(uid)
+        if enabled() and await asyncio.to_thread(module_allowed, self.org.db, uid, "chat"):
+            assistants = await asyncio.to_thread(self.chat.assistants, uid)
+            if assistants:
+                for item in result["items"]:
+                    if item["target_type"] == "thread" and item["status"] == "completed":
+                        item["capabilities"].append("reply")
+                result["items"].extend(assistants)
+        return result
+
     def _targets(self, uid: int) -> Payload:
         items: list[Payload] = []
         goals = self.org.goals.list_for(uid)
@@ -174,6 +189,12 @@ class ControlAdapter:
             return await asyncio.to_thread(self._targets, user_id)
 
     def _authorize(self, uid: int, typ: str, tid: str, rid: str) -> bool:
+        if typ == "assistant":
+            return (
+                not rid
+                and module_allowed(self.org.db, uid, "chat")
+                and any(a["target_id"] == tid for a in self.chat.assistants(uid))
+            )
         if typ != "team_task":
             return module_allowed(self.org.db, uid, "chat") and self.conversations.authorize(
                 uid, typ, tid, rid
@@ -353,6 +374,44 @@ class ControlAdapter:
         run_id: str,
         command: Payload,
     ) -> Payload:
+        if target_type in ("thread", "assistant"):
+            async with self.chat_lock:
+                cid = command["command_id"]
+                existing = await self.lookup(
+                    user_id, device_id, target_type, target_id, run_id, cid
+                )
+                if existing:
+                    return existing
+                with control_errors():
+                    inbound = await asyncio.to_thread(
+                        self.chat.prepare,
+                        user_id,
+                        device_id,
+                        target_type,
+                        target_id,
+                        run_id,
+                        command,
+                    )
+                if not await asyncio.to_thread(
+                    DeviceAccess(self.conversations.db).account_access, device_id, user_id
+                ):
+                    raise denied()
+                self.chat.gateway.channel_manager.enqueue(inbound.channel_id, inbound)
+                receipt = {
+                    "target_type": target_type,
+                    "target_id": target_id,
+                    "run_id": run_id or inbound.metadata["thread_id"],
+                    "command_id": cid,
+                    "kind": command["kind"],
+                    "generation": 1,
+                    "requirements_version": 1,
+                    "status": "accepted",
+                    "received_at": int(time.time()),
+                }
+                if len(self.chat.receipts) >= 4096:
+                    self.chat.receipts.pop(next(iter(self.chat.receipts)))
+                self.chat.receipts[(device_id, cid)] = receipt
+                return receipt
         if target_type != "team_task":
             raise denied()
         try:
@@ -376,6 +435,19 @@ class ControlAdapter:
         run_id: str,
         command_id: str,
     ) -> Payload | None:
+        if target_type in ("thread", "assistant"):
+            if not await asyncio.to_thread(
+                DeviceAccess(self.conversations.db).account_access, device_id, user_id
+            ):
+                raise denied()
+            saved = self.chat.receipts.get((device_id, command_id))
+            if saved and (
+                saved["target_type"] != target_type
+                or saved["target_id"] != target_id
+                or (run_id and saved["run_id"] != run_id)
+            ):
+                raise denied()
+            return saved
         if target_type != "team_task":
             raise denied()
         with control_errors():

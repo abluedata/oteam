@@ -14,6 +14,18 @@ public class PhoneTest {
     private static final String ROOM = "a".repeat(64);
     private static final String PREFIX = "https://oteam.ablue.top/phone#";
 
+    @Test public void personalChatsUseTheGrantedActionsOnly() throws Exception {
+        JSONObject assistant=new JSONObject().put("target_type","assistant").put("target_id","a")
+            .put("capabilities",new org.json.JSONArray().put("start"));
+        assertTrue(Tasks.allowed(assistant,null,"start"));
+        JSONObject thread=new JSONObject().put("target_type","thread").put("target_id","t")
+            .put("run_id","h").put("status","completed")
+            .put("capabilities",new org.json.JSONArray().put("reply"));
+        assertTrue(Tasks.allowed(thread,thread,"reply"));
+        assertFalse(Tasks.allowed(thread,new JSONObject(thread.toString()).put("status","waiting"),"reply"));
+        assertFalse(Tasks.allowed(thread,new JSONObject(thread.toString()).put("capabilities",new org.json.JSONArray()),"reply"));
+    }
+
     @Test public void acceptsCompleteInvitationsOnly() throws Exception {
         String pin = Base64.getUrlEncoder().withoutPadding().encodeToString(Wire.raw(Wire.ephemeral().getPublic()));
         String good = PREFIX + CODE + "." + ROOM + "." + pin;

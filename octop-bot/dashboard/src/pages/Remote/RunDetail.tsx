@@ -82,6 +82,7 @@ export function RunDetail({
   identity,
   api,
   onDenied,
+  onStarted,
   taskPicker,
   relatedTasks,
   speakerNames,
@@ -90,6 +91,7 @@ export function RunDetail({
   identity: string;
   api?: RemoteApi;
   onDenied: (target: Target) => void;
+  onStarted?: (id: string) => void;
   taskPicker: ReactNode;
   relatedTasks?: ReactNode;
   speakerNames?: Record<string, string>;
@@ -113,6 +115,10 @@ export function RunDetail({
     setDraft("");
     onDenied(denied);
   });
+  useEffect(() => {
+    if (receipt?.target_type === "assistant" && receipt.kind === "start")
+      onStarted?.(receipt.run_id);
+  }, [receipt, onStarted]);
   const [reviewed, setReviewed] = useState("");
   const rejected = needsRevision(snapshot);
   const needsReview = !!snapshot?.review_required;
@@ -147,9 +153,11 @@ export function RunDetail({
   const locked = !canWrite || unsettled.length > 0;
   const status = snapshot?.status ?? target.status;
   const followUp = isFollowUp(target);
-  const ended = [status, target.status].some((state) =>
-    ["completed", "failed"].includes(state),
-  );
+  const ended =
+    target.target_type !== "thread" &&
+    [status, target.status].some((state) =>
+      ["completed", "failed"].includes(state),
+    );
   const canCompose = isStart || (!ended && allowed(inputKind));
   const stopped = [
     "stopping",
@@ -268,7 +276,13 @@ export function RunDetail({
             </div>
           )}
           {isStart && (
-            <div className={styles.empty}>{t("remote.startHint")}</div>
+            <div className={styles.empty}>
+              {t(
+                target.target_type === "assistant"
+                  ? "remote.newChat"
+                  : "remote.startHint",
+              )}
+            </div>
           )}
           {snapshot?.messages.map((m) => {
             const review = snapshot.steps.find(
@@ -503,8 +517,16 @@ export function RunDetail({
               rows={2}
               value={draft}
               onChange={(e) => setDraft(e.target.value)}
-              placeholder={t("remote.input." + inputKind)}
-              aria-label={t("remote.input." + inputKind)}
+              placeholder={t(
+                target.target_type === "assistant"
+                  ? "remote.newChat"
+                  : "remote.input." + inputKind,
+              )}
+              aria-label={t(
+                target.target_type === "assistant"
+                  ? "remote.newChat"
+                  : "remote.input." + inputKind,
+              )}
             />
             <button
               className={styles.primary}
@@ -512,7 +534,11 @@ export function RunDetail({
               disabled={locked || !draft.trim()}
             >
               <Send size={15} />
-              {t("remote.action." + inputKind)}
+              {t(
+                target.target_type === "assistant"
+                  ? "remote.newChat"
+                  : "remote.action." + inputKind,
+              )}
             </button>
           </form>
         )}
