@@ -51,8 +51,8 @@ class PanelTarget(BaseModel):
         now = int(time.time())
         with db.transaction() as conn:
             conn.execute(
-                "DELETE FROM settings WHERE key LIKE 'private-upload:%' AND value < ?",
-                (f"{now + 1:012d}",),
+                "DELETE FROM settings WHERE key LIKE ? AND value < ?",
+                ("private-upload:%", f"{now + 1:012d}"),
             )
             conn.execute(
                 "INSERT INTO settings(key,value) VALUES(?,?)",

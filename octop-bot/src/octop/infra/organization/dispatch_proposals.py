@@ -256,8 +256,8 @@ def propose(
         tx = IntakeTransaction(db.dialect, conn)
         # A fixed-width expiry prefix keeps cleanup portable on SQLite and PostgreSQL.
         conn.execute(
-            "DELETE FROM settings WHERE key LIKE 'dispatch:proposal:%' AND value < ?",
-            (f"{now + 1:012d}",),
+            "DELETE FROM settings WHERE key LIKE ? AND value < ?",
+            ("dispatch:proposal:%", f"{now + 1:012d}"),
         )
         raw = SettingsRepo(tx).get_or_insert(
             _key(owner, proposal_id), f"{expires:012d}\n{draft.model_dump_json()}"

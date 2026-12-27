@@ -37,7 +37,10 @@ PERSONAL = "/api/organization/personal-tasks"
 
 @pytest.fixture
 def env(tmp_path):
-    db = SqlitePool(tmp_path / "links.db")
+    yield from message_environment(tmp_path, SqlitePool(tmp_path / "links.db"))
+
+
+def message_environment(tmp_path, db):
     try:
         run_migrations(db)
         team.ensure_demo_seeded(db)
