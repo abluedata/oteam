@@ -1,6 +1,7 @@
 """Offline integration test. Run with the Oteam fixtures as documented in README."""
 
 import asyncio
+import os
 import shutil
 from pathlib import Path
 from unittest.mock import AsyncMock
@@ -8,11 +9,17 @@ from unittest.mock import AsyncMock
 import pytest
 import yaml
 
-from octop.infra.control.browser.engines import for_manager
+from octop.infra.control.browser.engines import for_manager, get_engine
 
 BASE = "/api/browser/ego"
 PLUGIN = Path(__file__).resolve().parents[1]
 VERSION = yaml.safe_load((PLUGIN / "plugin.yaml").read_text(encoding="utf-8"))["version"]
+
+
+def node_env(**scenario):
+    # Windows needs SystemRoot to initialize Node. Keep user credentials out of the fixture.
+    env = {"SystemRoot": os.environ["SYSTEMROOT"]} if os.name == "nt" else {}
+    return {**env, "OTEAM_BOT": os.environ.get("OTEAM_BOT", str(Path.cwd())), **scenario}
 
 
 @pytest.mark.asyncio
@@ -31,7 +38,11 @@ async def test_offline_plugin(env_with_provider, monkeypatch, _isolated_user_hom
     uid = registry.get_row(aid).user_id
     tid = "offline-form"
     server.services.thread_repo.insert(
-        thread_id=tid, agent_id=aid, user_id=uid, channel_type="dashboard", session_key=tid
+        thread_id=tid,
+        agent_id=aid,
+        user_id=uid,
+        channel_type="dashboard",
+        session_key=f"{aid}:dashboard:{uid}:dm",
     )
     page = (
         await client.post(
@@ -44,6 +55,8 @@ async def test_offline_plugin(env_with_provider, monkeypatch, _isolated_user_hom
     response = await client.put(BASE + "/grants", headers=auth, json=grant)
     version = response.json()["version"]
     query = {"agent_id": aid}
+    catalog = (await client.get(BASE + "/catalog", headers=auth, params=query)).json()
+    assert catalog["autofill_available"] is (os.name == "posix")
     path = BASE + "/credentials/" + page["page_id"]
     saved = await client.put(
         path,
@@ -64,22 +77,17 @@ async def test_offline_plugin(env_with_provider, monkeypatch, _isolated_user_hom
     assert node and fixture.is_file()
 
     async def offline(*args, **kwargs):
-        if args[0] == "/usr/bin/pgrep":
-            return AsyncMock(wait=AsyncMock(return_value=0))
         assert args == ("offline-cli", "nodejs")
         return await spawn(
             node,
             "--import",
-            str(fixture),
+            fixture.as_uri(),
             "--input-type=module",
-            env={
-                "FORM_CASE": "integrated",
-                "FORM_SPACE": entry["space"],
-                "OTEAM_BOT": str(Path.cwd()),
-            },
+            env=node_env(FORM_CASE="integrated", FORM_SPACE=entry["space"]),
             **kwargs,
         )
 
+    monkeypatch.setattr(get_engine(registry, aid), "running", AsyncMock(return_value=True))
     monkeypatch.setattr(shutil, "which", lambda *a, **kw: "offline-cli")
     monkeypatch.setattr(asyncio, "create_subprocess_exec", offline)
     state = await client.get(
@@ -87,7 +95,8 @@ async def test_offline_plugin(env_with_provider, monkeypatch, _isolated_user_hom
     )
     assert state.status_code == 200, state.text
     session = state.json()["session"]
-    assert session["can_fill"] and session["state"] == "paused"
+    assert session["state"] == "paused"
+    assert session["can_fill"] is (os.name == "posix")
     binding = BASE + "/bindings/" + session["session_id"]
     assert (await client.get(binding + "/frame", headers=auth)).status_code == 409
 
@@ -96,6 +105,9 @@ async def test_offline_plugin(env_with_provider, monkeypatch, _isolated_user_hom
             binding + "/autofill", headers=auth, json={"control_epoch": session["control_epoch"]}
         )
 
+    if os.name != "posix":
+        assert (await fill()).status_code == 409
+        return
     assert (await fill()).status_code == 403
     enabled = await client.put(
         path, headers=auth, params=query, json={"version": version, "enabled": True}
@@ -126,7 +138,11 @@ async def test_offline_tab_inheritance(env_with_provider, monkeypatch, _isolated
     uid = registry.get_row(aid).user_id
     tid = "offline-tab"
     server.services.thread_repo.insert(
-        thread_id=tid, agent_id=aid, user_id=uid, channel_type="dashboard", session_key=tid
+        thread_id=tid,
+        agent_id=aid,
+        user_id=uid,
+        channel_type="dashboard",
+        session_key=f"{aid}:dashboard:{uid}:dm",
     )
     page = (
         await client.post(
@@ -145,15 +161,13 @@ async def test_offline_tab_inheritance(env_with_provider, monkeypatch, _isolated
     scenario = "match"
 
     async def offline(*args, **kwargs):
-        if args[0] == "/usr/bin/pgrep":
-            return AsyncMock(wait=AsyncMock(return_value=0))
         assert args == ("offline-cli", "nodejs")
         return await spawn(
             node,
             "--import",
-            str(fixture),
+            fixture.as_uri(),
             "--input-type=module",
-            env={"TAB_CASE": scenario, "FORM_SPACE": space, "OTEAM_BOT": str(Path.cwd())},
+            env=node_env(TAB_CASE=scenario, FORM_SPACE=space),
             **kwargs,
         )
 
@@ -172,6 +186,7 @@ async def test_offline_tab_inheritance(env_with_provider, monkeypatch, _isolated
         assert entry["continuous"] == opts.get("continuous", False)
         space = entry["space"]
 
+    monkeypatch.setattr(get_engine(registry, aid), "running", AsyncMock(return_value=True))
     monkeypatch.setattr(shutil, "which", lambda *a, **kw: "offline-cli")
     monkeypatch.setattr(asyncio, "create_subprocess_exec", offline)
     await prepare()

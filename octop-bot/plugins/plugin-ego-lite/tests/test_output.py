@@ -16,8 +16,6 @@ class OutputTests(unittest.IsolatedAsyncioTestCase):
         spawn = asyncio.create_subprocess_exec
 
         async def cli(*args, **kwargs):
-            if args[0] == "/usr/bin/pgrep":
-                return AsyncMock(wait=AsyncMock(return_value=0))
             self.assertEqual(args, ("offline-cli", "nodejs"))
             code = (
                 "import sys; sys.stdin.read(); "
@@ -26,6 +24,7 @@ class OutputTests(unittest.IsolatedAsyncioTestCase):
             return await spawn(sys.executable, "-c", code, **kwargs)
 
         with (
+            patch.object(main.Panel, "running", AsyncMock(return_value=True)),
             patch.object(main.shutil, "which", return_value="offline-cli"),
             patch.object(main.asyncio, "create_subprocess_exec", cli),
         ):

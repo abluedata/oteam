@@ -15,16 +15,14 @@ class BrowserAccessRepo:
     def __init__(self, db: DatabasePool) -> None:
         self.db = db
 
-    def private_thread(self, uid: int, aid: str, tid: str) -> bool:
+    def private_session(self, uid: int, aid: str, tid: str) -> str | None:
         with self.db.connect() as conn:
-            return (
-                conn.execute(
-                    "SELECT 1 FROM threads WHERE user_id=? AND agent_id=? AND thread_id=? "
-                    "AND channel_type='dashboard' AND visibility='private'",
-                    (uid, aid, tid),
-                ).fetchone()
-                is not None
-            )
+            row = conn.execute(
+                "SELECT session_key FROM threads WHERE user_id=? AND agent_id=? AND thread_id=? "
+                "AND channel_type='dashboard' AND visibility='private' AND contributed=0",
+                (uid, aid, tid),
+            ).fetchone()
+            return str(row["session_key"]) if row else None
 
     def pages(self, uid: int, aid: str, pid: str | None = None) -> list[Row]:
         with self.db.connect() as conn:

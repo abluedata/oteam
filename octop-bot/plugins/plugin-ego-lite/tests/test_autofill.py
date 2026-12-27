@@ -25,13 +25,11 @@ class AutofillTests(unittest.IsolatedAsyncioTestCase):
         self.assertIsNotNone(node)
 
         async def fake_spawn(*args, **kwargs):
-            if args[0] == "/usr/bin/pgrep":
-                return AsyncMock(wait=AsyncMock(return_value=0))
             self.assertEqual(args, ("offline-cli", "nodejs"))
             proc = await spawn(
                 node,
                 "--import",
-                str(FIXTURE.resolve()),
+                FIXTURE.resolve().as_uri(),
                 "--input-type=module",
                 env={**os.environ, "FORM_CASE": self.scenario},
                 **kwargs,
@@ -50,6 +48,7 @@ class AutofillTests(unittest.IsolatedAsyncioTestCase):
             return proc
 
         self.enterContext(patch.object(main.shutil, "which", return_value="offline-cli"))
+        self.enterContext(patch.object(main.Panel, "running", AsyncMock(return_value=True)))
         self.enterContext(patch.object(main.asyncio, "create_subprocess_exec", fake_spawn))
 
     async def fill(self, **kwargs):

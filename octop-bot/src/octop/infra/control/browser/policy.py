@@ -19,7 +19,9 @@ if TYPE_CHECKING:
 
 Access = Literal["deny", "view", "control"]
 Row = dict[str, Any]
-_ACTIONS = frozenset({"attach", "detach", "show", "take", "release", "grant", "autofill"})
+_ACTIONS = frozenset(
+    {"attach", "detach", "show", "take", "release", "grant", "autofill", "handoff"}
+)
 _STATUSES = {"ok", "error", "denied", "paused"}
 
 
@@ -58,8 +60,8 @@ class BrowserAccess:
         user = User(row.id, row.username, row.role, row.display_name, permissions=row.permissions)
         return user_has_permission(user, "browser")
 
-    def private_thread(self, user_id: int, agent_id: str, thread_id: str) -> bool:
-        return self.repo.private_thread(user_id, agent_id, thread_id)
+    def private_session(self, user_id: int, agent_id: str, thread_id: str) -> str | None:
+        return self.repo.private_session(user_id, agent_id, thread_id)
 
     def pages(self, user_id: int, agent_id: str) -> list[Row]:
         if not self._allowed(user_id, agent_id):
@@ -72,14 +74,14 @@ class BrowserAccess:
         pages = self.repo.pages(user_id, agent_id, page_id)
         return pages[0] if pages and pages[0]["access"] != "deny" else None
 
-    def _owner(self, agent_id: str) -> int:
+    def _owner_and_coordinator(self, agent_id: str) -> tuple[int, bool]:
         agent = self.repos.agent_repo.get(agent_id)
         if not agent or agent.user_id is None:
             raise OctopError(ErrorCode.AGENT_NOT_FOUND, "agent_id", status=404)
-        return agent.user_id
+        return agent.user_id, agent.kind == "team"
 
     def catalog(self, user: User, agent_id: str) -> Row:
-        owner = self._owner(agent_id)
+        owner, coordinator = self._owner_and_coordinator(agent_id)
         if not user.is_admin and owner != user.id:
             raise OctopError(ErrorCode.FORBIDDEN, "agent_id")
         pages = self.repo.pages(owner, agent_id) if user.is_admin else self.pages(user.id, agent_id)
@@ -91,6 +93,7 @@ class BrowserAccess:
         return {
             "pages": pages,
             "can_manage": user.is_admin,
+            "coordinator": coordinator,
             "events": self.repo.events(user.id, agent_id),
         }
 
@@ -133,7 +136,8 @@ class BrowserAccess:
         actor: int | None = None,
         continuous: bool = False,
     ) -> int:
-        if user_id != self._owner(agent_id):
+        owner, coordinator = self._owner_and_coordinator(agent_id)
+        if user_id != owner or (coordinator and access != "deny"):
             raise OctopError(ErrorCode.FORBIDDEN, "agent_id")
         version = self.repo.grant(
             user_id, agent_id, page_id, access, actor or user_id, continuous=continuous
@@ -147,9 +151,8 @@ class BrowserAccess:
     def set_grant(
         self, actor: int, agent_id: str, page_id: str, access: Access, *, continuous: bool = False
     ) -> int:
-        return self.grant(
-            self._owner(agent_id), agent_id, page_id, access, actor=actor, continuous=continuous
-        )
+        owner, _ = self._owner_and_coordinator(agent_id)
+        return self.grant(owner, agent_id, page_id, access, actor=actor, continuous=continuous)
 
     def event(
         self,

@@ -221,9 +221,10 @@ export default function RemoteBrowserPage(props: RemoteBrowserPageProps) {
     if (agent && thread)
       return (
         <EgoWorkbench
-          key={JSON.stringify([agent, thread])}
+          key={JSON.stringify([agent, thread, params.get("session")])}
           agent={agent}
           thread={thread}
+          initialSession={params.get("session") ?? undefined}
         />
       );
     return (

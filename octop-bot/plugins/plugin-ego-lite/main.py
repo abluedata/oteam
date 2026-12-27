@@ -7,6 +7,7 @@ import os
 import re
 import secrets
 import shutil
+import subprocess
 import sys
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -15,10 +16,107 @@ from urllib.parse import urlsplit
 _SCRIPT = Path(__file__).with_name("panel.js").read_text(encoding="utf-8")
 
 
+def browser_cli():
+    # An already-running Oteam process won't inherit the new Windows user PATH.
+    local = "share/ego/active_version_dir" if sys.platform == "win32" else "bin"
+    return shutil.which("ego-browser") or shutil.which(
+        "ego-browser", path=str(Path.home() / ".local" / local)
+    )
+
+
+def windows_browser_running():
+    """Check for ego.exe without opening a console or launching a second CLI per frame."""
+    import ctypes
+    from ctypes.wintypes import DWORD, HANDLE, LONG, MAX_PATH, WCHAR
+
+    class ProcessEntry(ctypes.Structure):
+        _fields_ = [
+            ("dwSize", DWORD),
+            ("cntUsage", DWORD),
+            ("th32ProcessID", DWORD),
+            ("th32DefaultHeapID", ctypes.c_size_t),
+            ("th32ModuleID", DWORD),
+            ("cntThreads", DWORD),
+            ("th32ParentProcessID", DWORD),
+            ("pcPriClassBase", LONG),
+            ("dwFlags", DWORD),
+            ("szExeFile", WCHAR * MAX_PATH),
+        ]
+
+    kernel = ctypes.WinDLL("kernel32")
+    kernel.CreateToolhelp32Snapshot.restype = HANDLE
+    handle = kernel.CreateToolhelp32Snapshot(0x00000002, 0)  # TH32CS_SNAPPROCESS
+    if handle == HANDLE(-1).value:
+        return False
+    try:
+        entry = ProcessEntry()
+        entry.dwSize = ctypes.sizeof(entry)
+        more = kernel.Process32FirstW(HANDLE(handle), ctypes.byref(entry))
+        while more:
+            if entry.szExeFile.lower() == "ego.exe":
+                return True
+            more = kernel.Process32NextW(HANDLE(handle), ctypes.byref(entry))
+        return False
+    finally:
+        kernel.CloseHandle(HANDLE(handle))
+
+
+class GroupObserver:
+    """One conversation poll. Combine ready state reads, never frames or control actions."""
+
+    def __init__(self, panel):
+        self.panel = panel
+        self.pending = []
+
+    async def __call__(self, entries, space_id=None, *, approved="", frame=False, resources=None):
+        if frame:
+            raise ValueError("invalid_panel_scope")
+        request = self.panel._request("state", entries, space_id, approved, resources=resources)
+        index = len(self.pending)
+        self.pending.append(request)
+        if index == 0:
+            self.job = asyncio.create_task(self._inspect())
+        states = await self.job
+        if not isinstance(states[index], dict):
+            raise RuntimeError("panel_unavailable")
+        return states[index]
+
+    async def _inspect(self):
+        # A binding locked by an ongoing control change can join only the next read.
+        requests, self.pending = self.pending, []
+        result = await self.panel._run({"mode": "states", "requests": requests})
+        states = result.get("states")
+        if not isinstance(states, list) or len(states) != len(requests):
+            raise RuntimeError("panel_unavailable")
+        return states
+
+
 class Panel:
     protocol = 1
     continuous_protocol = 1
+    handoff_protocol = 1
     secure_fill_protocol = 1 if os.name == "posix" else None
+
+    @property
+    def cli_available(self):
+        return browser_cli() is not None
+
+    def group_observer(self):
+        return GroupObserver(self)
+
+    async def running(self):
+        if sys.platform == "win32":
+            return await asyncio.to_thread(windows_browser_running)
+        if sys.platform == "darwin":
+            check = await asyncio.create_subprocess_exec(
+                "/usr/bin/pgrep",
+                "-x",
+                "ego lite",
+                stdout=asyncio.subprocess.DEVNULL,
+                stderr=asyncio.subprocess.DEVNULL,
+            )
+            return await check.wait() == 0
+        return True
 
     async def observe(self, entries, space_id=None, *, approved="", frame=False, resources=None):
         return await self._read(
@@ -97,6 +195,12 @@ class Panel:
             raise RuntimeError("fill_unavailable")
 
     async def _read(self, mode, entries, space_id, approved, *, channel=None, resources=None):
+        return await self._run(
+            self._request(mode, entries, space_id, approved, channel=channel, resources=resources)
+        )
+
+    @staticmethod
+    def _request(mode, entries, space_id, approved, *, channel=None, resources=None):
         if (
             mode not in {"state", "frame", "take", "release", "fill"}
             or (mode == "fill") != (channel is not None)
@@ -114,29 +218,25 @@ class Panel:
             or (space_id is not None and (type(space_id) is not int or space_id < 1))
         ):
             raise ValueError("invalid_panel_scope")
-        cli = shutil.which("ego-browser") or shutil.which(
-            "ego-browser", path=str(Path.home() / ".local/bin")
-        )
-        if not cli:
-            raise RuntimeError("offline")
-        # On macOS the CLI can start the app. A passive preview must never do that.
-        if sys.platform == "darwin":
-            check = await asyncio.create_subprocess_exec(
-                "/usr/bin/pgrep",
-                "-x",
-                "ego lite",
-                stdout=asyncio.subprocess.DEVNULL,
-                stderr=asyncio.subprocess.DEVNULL,
-            )
-            if await check.wait() != 0:
-                if mode in ("take", "release", "fill"):
-                    raise RuntimeError("offline")
-                return {}
         data = {"mode": mode, "entries": entries, "spaceId": space_id, "approved": approved}
         if resources:
             data["resources"] = resources
         if channel is not None:
             data["channel"] = channel
+        return data
+
+    async def _run(self, data):
+        mode = data["mode"]
+        cli = browser_cli()
+        if not cli:
+            raise RuntimeError("offline")
+        # The official CLI can start the desktop app. A passive preview must never do that.
+        if not await self.running():
+            if mode in ("take", "release", "fill"):
+                raise RuntimeError("offline")
+            if mode == "states":
+                return {"states": [{} for _ in data["requests"]]}
+            return {}
         script = "const input = " + json.dumps(data, allow_nan=False) + ";\n" + _SCRIPT
         proc = await asyncio.create_subprocess_exec(
             cli,
@@ -144,6 +244,7 @@ class Panel:
             stdin=asyncio.subprocess.PIPE,
             stdout=asyncio.subprocess.PIPE,
             stderr=asyncio.subprocess.PIPE,
+            creationflags=subprocess.CREATE_NO_WINDOW if sys.platform == "win32" else 0,
         )
         try:
             streams = await asyncio.wait_for(proc.communicate(script.encode()), 12)

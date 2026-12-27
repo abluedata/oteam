@@ -97,3 +97,63 @@ it("does not restart an in-flight discovery on every streaming transition", asyn
   await waitFor(() => expect(state).toHaveBeenCalledTimes(2));
   await waitFor(() => expect(result.current.session).toBeNull());
 });
+
+it("only switches among verified members of this exact room and forgets stale choices", async () => {
+  const parent = data("room");
+  const peer = {
+    ...data("room~expert").session,
+    agent_id: "expert",
+    parent_agent_id: "a",
+    parent_thread_id: "room",
+  };
+  state
+    .mockResolvedValueOnce({
+      ...parent,
+      members: [
+        peer,
+        { ...peer, parent_thread_id: "other" },
+        { ...peer, parent_agent_id: "other" },
+        { ...peer, access: "deny" },
+      ],
+    })
+    .mockResolvedValueOnce(parent);
+  const open = vi.fn();
+  const { result } = renderHook(() => useEgoBrowser("a", "room", true, open));
+  await waitFor(() => expect(result.current.sessions).toHaveLength(2));
+  act(() => result.current.select(peer.session_id));
+  expect(result.current.session).toEqual(peer);
+  expect(open).toHaveBeenCalledOnce();
+  await act(async () => result.current.refresh());
+  expect(result.current.session).toEqual(parent.session);
+  expect(result.current.sessions).toEqual([parent.session]);
+});
+
+it("does not return control to a dropped member when streaming wakes the room again", async () => {
+  const host = data("main");
+  const member = {
+    ...data("child").session,
+    agent_id: "expert",
+    parent_agent_id: "a",
+    parent_thread_id: "main",
+  };
+  const room = { ...host, members: [member] };
+  state
+    .mockClear()
+    .mockResolvedValueOnce(room)
+    .mockResolvedValueOnce(host)
+    .mockResolvedValueOnce(room);
+  const { result, rerender } = renderHook(
+    (streaming: boolean) =>
+      useEgoBrowser("a", "main", true, undefined, streaming),
+    { initialProps: false },
+  );
+  await waitFor(() => expect(result.current.sessions).toHaveLength(2));
+  act(() => result.current.select(member.session_id));
+  expect(result.current.session).toEqual(member);
+  rerender(true);
+  await waitFor(() => expect(result.current.sessions).toEqual([host.session]));
+  rerender(false);
+  await waitFor(() => expect(result.current.sessions).toHaveLength(2));
+  expect(result.current.session).toEqual(host.session);
+  expect(state).toHaveBeenCalledTimes(3);
+});

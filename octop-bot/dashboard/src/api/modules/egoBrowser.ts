@@ -5,13 +5,23 @@ export interface EgoSession {
   session_id: string;
   page_id?: string;
   can_fill?: boolean;
+  can_handoff?: boolean;
+  can_continue?: boolean;
   agent_id: string;
+  agent_name?: string;
+  parent_agent_id?: string | null;
+  parent_thread_id?: string | null;
   thread_id: string;
   name: string;
   resource: string;
   control_epoch: number;
   state: "ready" | "manual" | "popup" | "paused";
   access: Exclude<Access, "deny">;
+}
+export interface EgoTarget {
+  agent_id: string;
+  name: string;
+  grant_version: number;
 }
 export type Catalog = {
   pages: {
@@ -26,6 +36,9 @@ export type Catalog = {
   }[];
   events: { action: string; status: string; created_at: string }[];
   can_manage: boolean;
+  autofill_available?: boolean;
+  coordinator?: boolean;
+  setup_issue?: "cli_missing" | "skill_missing" | "skill_disabled" | null;
 };
 export type Frame = { image: string; mime: "image/png" };
 export type Control = "take" | "release" | "show";
@@ -45,7 +58,11 @@ export const egoApi = {
     signal: AbortSignal,
     discover: boolean,
   ) =>
-    request<{ available: boolean; session: EgoSession | null }>(
+    request<{
+      available: boolean;
+      session: EgoSession | null;
+      members: EgoSession[];
+    }>(
       root +
         "/state?" +
         new URLSearchParams({
@@ -84,6 +101,17 @@ export const egoApi = {
     write<EgoSession>(binding(s.session_id) + "/control", {
       action,
       control_epoch: s.control_epoch,
+    }),
+  targets: (id: string, signal: AbortSignal) =>
+    request<EgoTarget[]>(binding(id) + "/targets", {
+      signal,
+      cache: "no-store",
+    }),
+  handoff: (s: EgoSession, target: EgoTarget) =>
+    write<EgoSession>(binding(s.session_id) + "/handoff", {
+      control_epoch: s.control_epoch,
+      target_agent_id: target.agent_id,
+      grant_version: target.grant_version,
     }),
   grant: (agent_id: string, page: Catalog["pages"][number], access: Access) =>
     write(

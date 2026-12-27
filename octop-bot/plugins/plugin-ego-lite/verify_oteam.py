@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import base64
 import json
+import logging
 import os
 import re
 import tempfile
@@ -14,6 +15,8 @@ from io import BytesIO
 from pathlib import Path
 from unittest.mock import patch
 from zipfile import ZipFile
+
+from main import browser_cli
 
 ROOT = Path(__file__).resolve().parent
 
@@ -43,8 +46,10 @@ class Fixture(BaseHTTPRequestHandler):
 
 
 async def terminal(cmd, code=""):
+    cli = browser_cli()
+    assert cli, "ego-browser is not installed"
     proc = await asyncio.create_subprocess_exec(
-        "ego-browser",
+        cli,
         cmd,
         stdin=asyncio.subprocess.PIPE,
         stdout=asyncio.subprocess.PIPE,
@@ -58,13 +63,14 @@ async def terminal(cmd, code=""):
 async def exercise(home, url):
     from octop_harness.plugins import PluginRegistry
     from tests.support.app import octop_client
-    from tests.support.auth import auth_header, bootstrap_admin, seed_openai_provider
+    from tests.support.auth import auth_header, bootstrap_admin, create_agent, seed_openai_provider
+    from tests.support.ego_browser import ask_browser_members, browser_chat_note
 
     from octop.infra.agents.acp.plugins_mcp import plugin_tools
     from octop.infra.agents.acp.turn import attach_managed_turn
     from octop.infra.agents.middleware.team_dispatch import CONFIG_KEY
 
-    async with octop_client(home) as (client, server):
+    async with octop_client(home, patch_llm=True) as (client, server):
         await bootstrap_admin(client, home)
         auth = await auth_header(client)
         await seed_openai_provider(client, auth)
@@ -96,7 +102,11 @@ async def exercise(home, url):
         uid = manager.get_row(aid).user_id
         tid = "local-check"
         server.services.thread_repo.insert(
-            thread_id=tid, agent_id=aid, user_id=uid, channel_type="dashboard", session_key=tid
+            thread_id=tid,
+            agent_id=aid,
+            user_id=uid,
+            channel_type="dashboard",
+            session_key=f"{aid}:dashboard:{uid}:dm",
         )
         base = "browser/ego/"
         page = await api(
@@ -105,6 +115,10 @@ async def exercise(home, url):
             json={"name": "本地验收", "url": url, "resource": "达梦-manager--生产vpc-2"},
         )
         grant = {**page, "agent_id": aid, "access": "control"}
+        catalog = await api("GET", base + "catalog", params={"agent_id": aid})
+        assert catalog["setup_issue"] is None
+        assert catalog["autofill_available"] is (os.name == "posix")
+        print("PASS passive CLI, Skill and platform capability checks")
         await api("PUT", base + "grants", json=grant)
         # Build the real managed runner's skill directory under the disposable home.
         runner_workspace = home / "runner-check"
@@ -154,7 +168,9 @@ async def exercise(home, url):
                 await attach_managed_turn(manager, aid, req)
             return req["configurable"]["acp_prompt_note" if runner else CONFIG_KEY]
 
-        native = await note(None)
+        native = await browser_chat_note(
+            client, auth, manager, aid, tid, "Check the test portal using ego-lite."
+        )
         acp = await note("antigravity")
         assert native.splitlines()[-1] == acp.splitlines()[-1]
         entry = json.loads(acp.splitlines()[-1])[0]
@@ -215,22 +231,82 @@ async def exercise(home, url):
             print("PASS visible password field hides the preview")
             snap = await run(use + "console.log(await page.snapshot())")
             first = await frame()
-            target = re.search(r"searchbox \[ref=(\d+)", snap)[1]
+            target = re.search(r"searchbox @(\d+)", snap)
+            assert target, snap[:500]
             filtered = await run(
                 use
                 + 'await page.fill("@'
-                + target
+                + target[1]
                 + '",'
                 + json.dumps(entry["resource"])
                 + ");console.log(await page.snapshot())"
             )
             assert "生产vpc-20" not in filtered and "访问" in filtered
-            button = re.search(r"button \[ref=(\d+)", filtered)[1]
             assert first != await frame()
+            reviewer = await create_agent(client, auth, name="Reviewer")
+            member_grant = {**grant, "agent_id": reviewer}
+            await api("PUT", base + "grants", json=member_grant)
+            reviewer_ws = manager.get_agent(reviewer).workspace
+            assert (
+                await reviewer_ws.adownload_bytes("skills/ego-browser/SKILL.md")
+                == official.read_bytes()
+            )
+            print("PASS running reviewer receives the official Skill on grant")
+            peers = await ask_browser_members(server.app_runtime, aid, tid, [reviewer])
+            _, member_note = peers[reviewer]
+            member = json.loads(member_note.splitlines()[-1])[0]
+            assert member["space"] != entry["space"]
+            member_name = json.dumps(member["space"])
+            independent = await run(
+                "const task=await createTaskSpace(" + member_name + ");"
+                'const page=task.page("p1");await page.goto(' + json.dumps(url) + ");"
+                "console.log(await page.snapshot())"
+            )
+            assert "生产vpc-20" in independent
+            state = await api("GET", base + "state", params=scope)
+            assert state["session"]["session_id"] == s["session_id"]
+            assert [m["agent_id"] for m in state["members"]] == [reviewer]
+            assert state["members"][0]["session_id"] != s["session_id"]
+            await run(
+                "const task=await useTaskSpace(" + member_name + ");await task.finish({keep:[]})"
+            )
+            print("PASS ask_agent peer has a separate live Space and appears in the parent panel")
+            s = await session()
+            assert s["can_handoff"], s
+            (target,) = await api("GET", path + "/targets")
+            assert target["agent_id"] == reviewer
+            moved = await api(
+                "POST",
+                path + "/handoff",
+                json={
+                    "target_agent_id": reviewer,
+                    "grant_version": target["grant_version"],
+                    "control_epoch": s["control_epoch"],
+                },
+            )
+            assert (await client.get("/api/" + path + "/frame", headers=auth)).status_code == 404
+            assert await session() is None
+            assert entry["space"] not in await note(None)
+            aid, tid, grant = reviewer, moved["thread_id"], member_grant
+            scope = {"agent_id": aid, "thread_id": tid, "discover": True}
+            path = base + "bindings/" + moved["session_id"]
+            resumed = json.loads((await note("antigravity")).splitlines()[-1])[0]
+            assert resumed == {**entry, "resume": True}
+            instruction = await browser_chat_note(
+                client, auth, manager, aid, tid, "Verify the selected resource in the open tab."
+            )
+            assert json.loads(instruction.splitlines()[-1]) == [resumed]
+            print("PASS chat WebSocket routes the next instruction to the new private thread")
+            assert (await session())["session_id"] == moved["session_id"]
+            filtered = await run(use + "console.log(await page.snapshot())")
+            assert "生产vpc-20" not in filtered and "访问" in filtered
+            print("PASS same live tab, old binding rejected, new agent retains the filter")
+            button = re.search(r"@(\d+) role:button", filtered)
+            assert button, filtered[:500]
             await run(
                 use
                 + 'const popup=page.waitForEvent("popup");await page.click("@'
-                + button
+                + button[1]
                 + '");await(await popup).waitForLoadState()'
             )
             s = await session()
@@ -276,3 +352,4 @@ if __name__ == "__main__":
             asyncio.run(exercise(Path(tmp), f"http://127.0.0.1:{http.server_port}/"))
         finally:
             http.shutdown()
+            logging.shutdown()

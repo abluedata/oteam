@@ -168,12 +168,12 @@ octop plugin install ./weather
 octop plugin install ./weather-0.1.0.zip
 ```
 
-## ego-lite 画面与接管插件 0.4.0
+## ego-lite 多助手预览与交接插件 0.6.2
 
-小 O 从个人对话直接使用[官方 ego-browser Skill](https://lite.ego.app/document/zh/docs/custom-agent-harness)。在桌面电脑安装 ego-lite 并确认 `ego-browser skill` 输出完整。安装 `plugin-ego-lite-0.4.0.zip`，在浏览器工作台为小 O 配置页面和资源权限，启动配套开发版。已有页面授权可以沿用。
+在 Oteam 执行器所在的桌面电脑安装 ego-lite，完成初始设置后运行 `ego-browser skill`。按照[插件说明](../plugins/plugin-ego-lite/README.md)打包并安装 `plugin-ego-lite-0.6.2.zip`，配套更新服务和客户端。在浏览器工作台分别为实际执行的助手配置页面和资源权限。已有授权保持原范围。
 
-执行器加载时，Oteam 会为有操作权限的小 O 通过工作区接口同步 `~/.agents/skills/ego-browser` 下的官方文件。私聊提示提供已获操作权限的入口、资源名和当前对话的任务名。小 O 使用自己的本机命令执行能力调用 `ego-browser skill` 和 `ego-browser nodejs`，由官方接口完成页面操作。插件通过宿主上下文提供预览和控制权切换，不注册模型工具。
+小 O、原生专家和托管助手获得操作权限时，Oteam 立即为运行中的助手同步[官方 ego-browser Skill](https://lite.ego.app/document/zh/docs/custom-agent-harness)。其余助手在启动时同步。助手使用自己的本机终端运行 `ego-browser skill` 和 `ego-browser nodejs`，插件不注册模型工具。本人私聊和私有团队中的 `ask_agent` 子任务各自使用独立授权和 TaskSpace。主持人只负责调度，右栏可切换成员预览。
 
-右栏仅连接当前用户在该对话的任务。同源新标签需要确认后才能预览。点击「人工接管」后，请在本机 ego-lite 窗口完成登录或其他操作。确认交还后，若对话已暂停，请在原对话中告知小 O 继续。撤权后面板停止访问，后续对话更新可用入口。
+要在同一页面接力，先让当前助手暂停。只有一个入口标签、地址及资源可核验时，可选择另一位同样获准操作的空闲助手，转交页面并在新私聊发送下一步说明。旧绑定失效，原聊天记录和保存的凭据不复制。新标签的自动预览取决于[连续操作授权与资源核验](ego-autofill.md)。人工接管期间隐藏预览，登录后可选择只交还控制，或向已空闲的原助手发送继续指令。撤权后面板停止访问，后续对话更新可用入口。
 
 模型通过官方 Skill 读取的内容可能进入模型服务或对话历史。页面授权管理入口清单、面板预览和接管，无法替代本机执行器的命令审批或拦截独立 Shell 命令。

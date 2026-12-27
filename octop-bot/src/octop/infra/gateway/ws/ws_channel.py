@@ -31,6 +31,7 @@ from octop.infra.gateway.process.message_keys import (
 )
 from octop.infra.gateway.steer import DiscardBundle, DrainBundle, SteerCoordinator
 from octop.infra.gateway.threads import ThreadRegistry
+from octop.infra.gateway.ws.turn_frames import turn_user_frame, with_turn_id
 from octop.infra.gateway.ws.ws_hub import WebSocketHub
 from octop.infra.utils.locale import resolve_locale
 
@@ -171,6 +172,7 @@ class WebSocketChannel(BaseChannel):
         )
         self._hub.mark_turn_active(thread_id)
         summary = None
+        host_done: dict[str, Any] | None = None
         failed = False
         stream = None
         try:
@@ -188,7 +190,7 @@ class WebSocketChannel(BaseChannel):
             if not msg_meta.get("_resume_of"):
                 await self._hub.push_to_thread(
                     thread_id,
-                    _turn_user_frame(message, thread_id, processor),
+                    turn_user_frame(message, thread_id, processor),
                 )
             current = message
             while True:
@@ -222,13 +224,19 @@ class WebSocketChannel(BaseChannel):
                             )
                             cancel(str(message.tenant_id or ""), thread_id)
                         continue
+                    # A dashboard may send the next prompt immediately on "done".
+                    # Keep member bubbles independent, but release the host only
+                    # after its last continuation and the steer state are settled.
+                    if chunk_type == "done":
+                        speaker = chunk.get("agent_id") or chunk.get("agent")
+                        if not speaker or speaker == message.tenant_id:
+                            host_done = with_turn_id(chunk, turn_id)
+                            continue
                     # Never let delivery failures abort the harness turn — otherwise a
                     # flaky client disconnect can stop generation mid-node and leave
                     # an incomplete checkpoint.
                     try:
-                        payload = (
-                            _with_turn_id(chunk, turn_id) if isinstance(chunk, dict) else chunk
-                        )
+                        payload = with_turn_id(chunk, turn_id) if isinstance(chunk, dict) else chunk
                         await self._hub.push_to_thread(thread_id, payload)
                     except Exception:
                         logger.exception(
@@ -259,6 +267,11 @@ class WebSocketChannel(BaseChannel):
                     break
                 if not isinstance(outcome, DrainBundle):  # pragma: no cover - defensive
                     raise TypeError(f"unexpected steer drain outcome: {outcome!r}")
+                # Each intermediate stream still seals its own bubble. Clients
+                # keep the socket for the next step until they see turn.ended.
+                if host_done is not None:
+                    await self._hub.push_to_thread(thread_id, host_done)
+                    host_done = None
                 seq_drained = self._steer.drained_event_seq(thread_id)
                 # Dashboard user bubble then drained (adjacent allocating seq).
                 await self._hub.push_to_thread(
@@ -304,15 +317,12 @@ class WebSocketChannel(BaseChannel):
             try:
                 await self._hub.push_to_thread(
                     thread_id,
-                    _with_turn_id(
+                    with_turn_id(
                         {"type": "error", "message": format_stream_error(exc, locale)},
                         turn_id,
                     ),
                 )
-                await self._hub.push_to_thread(
-                    thread_id,
-                    _with_turn_id({"type": "done"}, turn_id),
-                )
+                host_done = with_turn_id({"type": "done"}, turn_id)
             except Exception:
                 logger.exception("websocket failed to deliver error frame thread=%s", thread_id)
         finally:
@@ -333,6 +343,11 @@ class WebSocketChannel(BaseChannel):
                 await close_event_stream(stream)
             if discarded is not None:
                 await _push_discarded(self._hub, thread_id, discarded)
+            if host_done is not None:
+                try:
+                    await self._hub.push_to_thread(thread_id, host_done)
+                except Exception:
+                    logger.exception("websocket failed to deliver done thread=%s", thread_id)
             try:
                 # hitl_paused means the steer queue is parked server-side and
                 # survives the approval pause (drains after SSE resume) — the
@@ -397,55 +412,6 @@ class WebSocketChannel(BaseChannel):
             await self._hub.push_to_thread(thread_id, frame)
         else:
             await self._hub.push(conn_id, frame)
-
-
-def _with_turn_id(frame: dict[str, Any], turn_id: str) -> dict[str, Any]:
-    """Keep each streamed chunk tied to its turn so clients do not merge replies."""
-    if not turn_id or frame.get("turn_id"):
-        return frame
-    return {**frame, "turn_id": turn_id}
-
-
-def _turn_user_frame(message: InboundMessage, thread_id: str, processor: Any) -> dict[str, Any]:
-    """Question bubble for every subscriber, including someone who did not send it."""
-    meta = message.metadata if isinstance(message.metadata, dict) else {}
-    frame: dict[str, Any] = {
-        "type": "user",
-        "content": message.text or "",
-        "thread_id": thread_id,
-    }
-    message_id = meta.get("client_message_id")
-    if isinstance(message_id, str) and message_id.strip():
-        frame["message_id"] = message_id.strip()
-    user_id = resolve_user_id_for_message(message, agent_owner_id=None)
-    if user_id > 0:
-        author: dict[str, Any] = {
-            "user_id": user_id,
-            "display_name": "",
-            "username": "",
-            "avatar_icon": None,
-            "avatar_url": f"/api/users/{user_id}/avatar",
-        }
-        repo = getattr(processor, "_user_repo", None)
-        get = getattr(repo, "get", None)
-        if callable(get):
-            row = get(user_id)
-            username = getattr(row, "username", None)
-            if isinstance(username, str):
-                author["username"] = username
-            display_name = getattr(row, "display_name", None)
-            if isinstance(display_name, str):
-                author["display_name"] = display_name
-            icon = getattr(row, "avatar_icon", None)
-            if isinstance(icon, str) and icon.strip():
-                author["avatar_icon"] = icon.strip()
-        frame["author"] = author
-    attachments = meta.get(INBOUND_ATTACHMENTS_KEY)
-    if not isinstance(attachments, list) or not attachments:
-        attachments = inbound_attachments_from_parts(message.content)
-    if attachments:
-        frame["attachments"] = attachments
-    return frame
 
 
 def _push_discarded_frame(thread_id: str, bundle: DiscardBundle) -> dict[str, Any]:

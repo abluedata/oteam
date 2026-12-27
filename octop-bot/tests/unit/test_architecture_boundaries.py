@@ -524,7 +524,7 @@ def _pep440_to_semver(version: str) -> str:
 
 
 def test_product_versions_stay_in_sync() -> None:
-    """Keep Python, JS/Electron, Android, Helm appVersion, and FastAPI version aligned."""
+    """Check server and desktop as one release, and each Android app against its signed release."""
     import octop
 
     py_version: str = tomllib.loads(PYPROJECT.read_text(encoding="utf-8"))["project"]["version"]
@@ -534,34 +534,33 @@ def test_product_versions_stay_in_sync() -> None:
     if octop.__version__ != py_version:
         mismatches.append(f"src/octop/__init__.py: {octop.__version__!r} != {py_version!r}")
 
-    for rel_path in (
-        "dashboard/package.json",
-        "desktop/src/package.json",
-        "android/package.json",
-    ):
-        data = json.loads((REPO_ROOT / rel_path).read_text(encoding="utf-8"))
-        got = data.get("version")
-        if got != semver:
-            mismatches.append(f"{rel_path}: {got!r} != {semver!r}")
+    # com.oteam.mobile and com.oteam.phone ship side by side, on independent schedules.
+    manifests = REPO_ROOT / "deploy" / "phone-worker"
+    mobile = json.loads((manifests / "mobile.json").read_text(encoding="utf-8"))["version"]
+    native = json.loads((manifests / "android.json").read_text(encoding="utf-8"))["version"]
+    for package, expected in (("dashboard", semver), ("desktop/src", semver), ("android", mobile)):
+        rel_path = f"{package}/package.json"
+        got = json.loads((REPO_ROOT / rel_path).read_text(encoding="utf-8"))["version"]
+        if got != expected:
+            mismatches.append(f"{rel_path}: {got!r} != {expected!r}")
 
-    for rel_path in ("dashboard/package-lock.json", "android/package-lock.json"):
+    for package, expected in (("dashboard", semver), ("android", mobile)):
+        rel_path = f"{package}/package-lock.json"
         data = json.loads((REPO_ROOT / rel_path).read_text(encoding="utf-8"))
         root_ver = data.get("version")
         pkg_ver = data.get("packages", {}).get("", {}).get("version")
-        if root_ver != semver or pkg_ver != semver:
+        if root_ver != expected or pkg_ver != expected:
             mismatches.append(
-                f"{rel_path}: root={root_ver!r}, packages['']={pkg_ver!r} (expected {semver!r})"
+                f"{rel_path}: root={root_ver!r}, packages['']={pkg_ver!r} (expected {expected!r})"
             )
 
-    gradle_path = REPO_ROOT / "android" / "android" / "app" / "build.gradle"
-    gradle_match = re.search(
-        r'^\s*versionName\s+"([^"]+)"', gradle_path.read_text(encoding="utf-8"), re.M
-    )
-    gradle_ver = gradle_match.group(1) if gradle_match else None
-    if gradle_ver != semver:
-        mismatches.append(
-            f"android/android/app/build.gradle versionName: {gradle_ver!r} != {semver!r}"
-        )
+    for module, expected in (("android/app", mobile), ("phone-native", native)):
+        rel_path = f"android/{module}/build.gradle"
+        gradle = (REPO_ROOT / rel_path).read_text(encoding="utf-8")
+        match = re.search(r"""^\s*versionName\s+["']([^"']+)["']""", gradle, re.M)
+        got = match.group(1) if match else None
+        if got != expected:
+            mismatches.append(f"{rel_path} versionName: {got!r} != {expected!r}")
 
     chart_path = REPO_ROOT / "deploy" / "helm" / "octop" / "Chart.yaml"
     chart_match = re.search(
@@ -590,6 +589,6 @@ def test_product_versions_stay_in_sync() -> None:
         mismatches.append("src/octop/api/app.py: FastAPI(version=...) must reference __version__")
 
     assert not mismatches, (
-        "Product versions are out of sync with pyproject.toml "
+        "Product versions are out of sync with their release manifests. Core "
         f"({py_version} / SemVer {semver}):\n- " + "\n- ".join(mismatches)
     )

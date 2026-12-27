@@ -31,8 +31,9 @@ async def test_discovers_only_expected_space(panel):
     assert await hub.current(1, "a", "other", discover=True) is None
     assert await hub.current(1, "a", "t", discover=False) is None
     engine.observe.assert_not_called()
-    engine.observe.return_value["space"] = "unrelated"
-    assert await hub.current(1, "a", "t", discover=True) is None
+    for invalid in (None, [], "unrelated"):
+        engine.observe.return_value["space"] = invalid
+        assert await hub.current(1, "a", "t", discover=True) is None
     engine.observe.return_value["space"] = name
     s = await hub.current(1, "a", "t", discover=True)
     assert s.public()["state"] == "ready"

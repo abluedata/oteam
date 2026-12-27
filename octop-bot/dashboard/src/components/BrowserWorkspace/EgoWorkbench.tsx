@@ -82,11 +82,20 @@ function SettingsButton({ agent }: { agent: string }) {
 export default function EgoWorkbench({
   agent,
   thread,
+  initialSession,
 }: {
   agent: string;
   thread: string;
+  initialSession?: string;
 }) {
-  const browser = useEgoBrowser(agent, thread, true);
+  const browser = useEgoBrowser(
+    agent,
+    thread,
+    true,
+    undefined,
+    false,
+    initialSession,
+  );
   const { t } = useTranslation();
   const mobile = useIsMobile();
   const [chat, setChat] = useState(false);
@@ -150,9 +159,9 @@ export default function EgoWorkbench({
         {(!mobile || chat) && browser.session && (
           <aside className={styles.conversation}>
             <BoundBrowserChat
-              key={browser.scope}
-              agent={agent}
-              thread={thread}
+              key={browser.session.session_id}
+              agent={browser.session.agent_id}
+              thread={browser.session.thread_id}
             />
           </aside>
         )}

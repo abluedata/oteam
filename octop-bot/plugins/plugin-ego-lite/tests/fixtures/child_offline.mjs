@@ -9,7 +9,8 @@ const dashboard = process.env.OTEAM_BOT
   ? resolve(process.env.OTEAM_BOT, 'dashboard/package.json')
   : fileURLToPath(new URL('../../../../dashboard/package.json', import.meta.url));
 const {JSDOM} = createRequire(dashboard)('jsdom');
-const scenario = process.env.TAB_CASE;
+const primary = process.env.TAB_CASE.startsWith('primary-');
+const scenario = process.env.TAB_CASE.replace(/^primary-/, '');
 const entry = 'https://portal.example/app';
 const url = scenario === 'other' ? entry + '/child?private=data'
   : scenario === 'cross' ? 'https://other.example/app' : entry;
@@ -41,11 +42,20 @@ const page = {
 };
 const space = {name:process.env.FORM_SPACE || 'Oteam-'+'a'.repeat(24), id:42,
   ownership:scenario === 'manual' ? 'agentDelegatedToUser' : 'agent'};
-globalThis.listTaskSpaces = async () => [space];
-globalThis.useTaskSpace = async () => ({
-  tabs: async () => [
-    {label:'p1', openedBy:'agent', url:scenario === 'moved' ? entry+'/moved' : entry},
-    {label:'p2', active:true, openedBy:scenario === 'user' ? 'user' : 'agent', url},
-  ],
-  page: label => { assert.equal(label,'p2'); return page; },
+globalThis.listTaskSpaces = async () => scenario === 'group' ? [
+  {name:'Oteam-'+'c'.repeat(24), id:44, ownership:'agent'},
+  {name:'Oteam-'+'b'.repeat(24), id:43, ownership:'agentDelegatedToUser'},
+  space,
+] : [space];
+globalThis.useTaskSpace = async id => ({
+  tabs: async () => {
+    if (id === 44) throw new Error('offline');
+    const tabs = [{label:'p1', active:primary, openedBy:'agent',
+      url:scenario === 'moved' ? entry+'/moved' : entry}];
+    if (!primary || scenario === 'background') {
+      tabs.push({label:'p2', active:!primary, openedBy:scenario === 'user' ? 'user' : 'agent', url});
+    }
+    return tabs;
+  },
+  page: label => { assert.equal(label,primary ? 'p1' : 'p2'); return page; },
 });

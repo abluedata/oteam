@@ -502,9 +502,14 @@ export default function ChatPage(props: ChatPageProps = {}) {
     setActiveTab: setDockActiveTab,
   } = useChatDockPanel(isMobile, resolvedAgentId);
 
+  const membersStillTalking =
+    isTeamChat &&
+    liveSpeakers.some(
+      (id) => id.trim() && id !== (activeAgent?.agent_id ?? ""),
+    );
+
   const ego = useEgoBrowser(
     !inFreeGroup &&
-      !isTeamChat &&
       !sharedExpertViewer &&
       !activeAgent?.bridge &&
       userCan(user, "browser")
@@ -513,7 +518,7 @@ export default function ChatPage(props: ChatPageProps = {}) {
     activeThreadId,
     isVisible,
     openEgoTab,
-    isStreaming,
+    isStreaming || membersStillTalking,
   );
   const bridgeConnectionId =
     activeAgent?.bridge && activeAgent.bridge_connection_id
@@ -1010,12 +1015,6 @@ export default function ChatPage(props: ChatPageProps = {}) {
     },
     [handleSend, t],
   );
-
-  const membersStillTalking =
-    isTeamChat &&
-    liveSpeakers.some(
-      (id) => id.trim() && id !== (activeAgent?.agent_id ?? ""),
-    );
 
   const shouldDeferQueueFlush = useCallback(
     (threadId: string) => {

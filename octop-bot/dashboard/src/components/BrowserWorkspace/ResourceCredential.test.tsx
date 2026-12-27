@@ -19,7 +19,19 @@ const page = {
   access: "control" as const,
   autofill: { configured: false, enabled: false },
 };
-const props = { agent: "a", write: (fn: () => Promise<unknown>) => void fn() };
+const props = {
+  agent: "a",
+  write: (fn: () => Promise<unknown>) => void fn(),
+  supported: true,
+};
+it("offers manual login and removal without soliciting passwords on unsupported hosts", () => {
+  const stored = { ...page, autofill: { configured: true, enabled: false } };
+  render(<ResourceCredential {...props} supported={false} page={stored} />);
+  expect(screen.getByText("ego.manualLogin")).toBeTruthy();
+  expect(screen.getByText("ego.forgetCredential")).toBeTruthy();
+  expect(screen.queryByText("ego.replaceCredential")).toBeNull();
+  expect(screen.queryByRole("switch")).toBeNull();
+});
 it("starts off, stores once, clears the input and toggles without resending the password", async () => {
   const { rerender } = render(<ResourceCredential {...props} page={page} />);
   expect(screen.getByRole("switch").getAttribute("aria-checked")).toBe("false");

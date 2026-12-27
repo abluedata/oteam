@@ -313,6 +313,20 @@ async def test_direct_expert_ws_uses_fixed_dm_with_or_without_browser_flag(dm, m
     agent = await create_agent(client, auth, name="直接对话助手")
     key = registry.dashboard_key(agent_id=agent, user_id=row.user_id)
     seen = []
+    gateway = server.app_runtime.gateway
+    push = gateway.ws_hub.push_to_thread
+    ready = []
+
+    async def capture(thread_id, frame):
+        if frame["type"] == "done":
+            # A client may reconnect and send the next prompt as soon as it sees done.
+            ready.append(
+                not gateway.ws_hub.is_turn_active(thread_id)
+                and not gateway.steer.is_active(thread_id)
+            )
+        await push(thread_id, frame)
+
+    monkeypatch.setattr(gateway.ws_hub, "push_to_thread", capture)
 
     async def stream(request):
         seen.append(request["thread_id"])
@@ -327,6 +341,7 @@ async def test_direct_expert_ws_uses_fixed_dm_with_or_without_browser_flag(dm, m
             )
             frames = await ws.drain_turn()
             assert not [f for f in frames if f["type"] == "error"]
+    assert ready == [True, True, True]
     assert len(set(seen)) == 1 and len(seen) == 3
     assert registry.get_bound_thread_id(key) == seen[0]
     opened = await client.put(f"/api/agents/{agent}/personal-thread", headers=auth)

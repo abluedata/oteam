@@ -41,16 +41,24 @@ export default function EgoManager({
       onCancel={close}
     >
       {error && <Alert type="error" message={error} />}
+      {catalog.setup_issue && (
+        <Alert
+          type="warning"
+          showIcon
+          message={t("ego." + catalog.setup_issue)}
+        />
+      )}
       <Alert type="info" showIcon message={t("ego.scope")} />
       <details>
         <summary style={{ cursor: "pointer" }}>{t("ego.details")}</summary>
         <ul>
           {[
             "levels",
+            "collaboration",
             "continuation",
             "duplicates",
             "limits",
-            "credentialHelp",
+            catalog.autofill_available ? "credentialHelp" : "manualLogin",
           ].map((key) => (
             <li key={key}>{t("ego." + key)}</li>
           ))}
@@ -58,8 +66,14 @@ export default function EgoManager({
       </details>
       <Spin spinning={busy}>
         <Button onClick={refresh}>{t("ego.refresh")}</Button>
-        <h4>{t("ego.grants")}</h4>
-        <PageGrants {...props} />
+        {catalog.coordinator ? (
+          <Alert type="info" message={t("ego.coordinator")} />
+        ) : (
+          <>
+            <h4>{t("ego.grants")}</h4>
+            <PageGrants {...props} />
+          </>
+        )}
         <BrowserActivity events={catalog.events} />
       </Spin>
     </Modal>

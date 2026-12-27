@@ -6,6 +6,16 @@ import main
 
 
 class PanelTests(unittest.IsolatedAsyncioTestCase):
+    def test_windows_installed_after_server_start(self):
+        with (
+            patch.object(main.sys, "platform", "win32"),
+            patch.object(main.shutil, "which", side_effect=[None, "installed.exe"]) as which,
+        ):
+            self.assertEqual(main.browser_cli(), "installed.exe")
+            which.assert_called_with(
+                "ego-browser", path=str(Path.home() / ".local/share/ego/active_version_dir")
+            )
+
     def test_no_model_tool_or_page_driver(self):
         ctx = Mock()
         main.setup(ctx)
@@ -47,8 +57,29 @@ class PanelTests(unittest.IsolatedAsyncioTestCase):
             cli.assert_not_called()
 
     async def test_cli_absent_does_not_trigger_fallback(self):
-        with patch.object(main.shutil, "which", return_value=None), self.assertRaises(RuntimeError):
-            await main.Panel().observe({"Oteam-" + "a" * 24: "https://example.com/"})
+        with (
+            patch.object(main.shutil, "which", return_value=None),
+            patch.object(main.asyncio, "create_subprocess_exec") as cli,
+        ):
+            panel = main.Panel()
+            self.assertFalse(panel.cli_available)
+            with self.assertRaises(RuntimeError):
+                await panel.observe({"Oteam-" + "a" * 24: "https://example.com/"})
+            cli.assert_not_called()
+
+    async def test_windows_closed_browser_stays_closed(self):
+        with (
+            patch.object(main.sys, "platform", "win32"),
+            patch.object(main, "browser_cli", return_value="installed.exe"),
+            patch.object(main, "windows_browser_running", return_value=False),
+            patch.object(main.asyncio, "create_subprocess_exec") as cli,
+        ):
+            panel = main.Panel()
+            name = "Oteam-" + "f" * 24
+            self.assertEqual(await panel.observe({name: "https://example.com/"}), {})
+            with self.assertRaisesRegex(RuntimeError, "offline"):
+                await panel.take(name, 42)
+            cli.assert_not_called()
 
     async def test_observation_does_not_start_the_browser(self):
         check = Mock(wait=AsyncMock(return_value=1))

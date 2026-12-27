@@ -6,6 +6,7 @@ from typing import Any
 
 from octop.infra.agents.plugins.plugin_tool_defaults import agent_plugin_enabled
 from octop.infra.control.browser.bindings import Bindings
+from octop.infra.control.browser.conversations import conversation_root, skill_enabled
 
 PLUGIN = "plugin-ego-lite"
 
@@ -30,7 +31,7 @@ def for_manager(manager: Any) -> Bindings:
     repos = manager._repos
 
     def resolve(uid: int, aid: str, tid: str) -> Any | None:
-        if not repos.browser_access.private_thread(uid, aid, tid):
+        if not conversation_root(manager, (uid, aid, tid)) or not skill_enabled(manager, aid):
             return None
         return get_engine(manager, aid)
 
