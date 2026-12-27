@@ -1,4 +1,5 @@
 import {
+  act,
   fireEvent,
   render,
   screen,
@@ -6,7 +7,7 @@ import {
   within,
 } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { MemoryRouter } from "react-router-dom";
+import { MemoryRouter, useLocation, useNavigate } from "react-router-dom";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { extractMarkdownHeadings } from "./markdownOutline";
 import WorkspacesPage from "./index";
@@ -16,6 +17,7 @@ const mockApi = vi.hoisted(() => ({
   setDelegation: vi.fn(),
   create: vi.fn(),
   remove: vi.fn(),
+  saveText: vi.fn(),
   listFiles: vi.fn(),
   createFolder: vi.fn(),
   fileAction: vi.fn(),
@@ -24,6 +26,9 @@ const mockApi = vi.hoisted(() => ({
   gitStatus: vi.fn(),
   gitDiff: vi.fn(),
 }));
+
+const saveBlobAsFile = vi.hoisted(() => vi.fn());
+vi.mock("../../utils/saveBlobAsFile", () => ({ saveBlobAsFile }));
 
 vi.mock("../Agent/Workspace/components/CodeEditor", () => ({
   default: ({
@@ -313,6 +318,409 @@ describe("WorkspacesPage", () => {
       mockApi.gitStatus.mock.calls.filter(([wsId]) => wsId === "code_ai_team")
         .length,
     ).toBe(gitCallsAfterFirst);
+  });
+
+  function pending<T>() {
+    let resolve!: (value: T) => void;
+    const promise = new Promise<T>((done) => {
+      resolve = done;
+    });
+    return { promise, resolve };
+  }
+
+  function gitResult(path: string) {
+    return {
+      path,
+      diff: "+" + path,
+      staged: false,
+      truncated: false,
+      binary: false,
+    };
+  }
+
+  async function twoProjects() {
+    const initial = await mockApi.list();
+    const project = initial.items[1];
+    mockApi.list.mockResolvedValue({
+      items: [
+        { ...project, id: "first", name: "First", root_path: "/first" },
+        { ...project, id: "second", name: "Second", root_path: "/second" },
+      ],
+    });
+    const entries = ["shared.txt", "other.txt"].map((path) => ({
+      name: path,
+      path,
+      is_dir: false,
+      size: 5,
+      modified_ms: 0,
+    }));
+    mockApi.listFiles.mockResolvedValue({ entries });
+    mockApi.gitStatus.mockResolvedValue({
+      is_repo: true,
+      files: ["shared.txt", "other.txt", "deleted.txt"].map((path) => ({
+        path,
+        staged: false,
+        status: path === "deleted.txt" ? "deleted" : "modified",
+      })),
+    });
+    mockApi.gitDiff.mockImplementation(async (_id, path) => gitResult(path));
+    mockApi.fetchFileBlob.mockImplementation(async (id) => new Blob([id]));
+    mockApi.saveText.mockResolvedValue({ saved: true });
+    localStorage.setItem("octop:standalone-workspace-id", "first");
+    render(<WorkspacesPage />);
+    const tree = () => within(screen.getByTestId("workspaces-explorer-pane"));
+    const select = (id: string) =>
+      fireEvent.click(screen.getByTestId("workspace-item-" + id));
+    const open = async (path: string) => {
+      const button = await tree().findByTitle(path);
+      await act(async () => {
+        fireEvent.click(button);
+      });
+    };
+    const git = () => fireEvent.click(tree().getByRole("tab", { name: /Git/ }));
+    await screen.findByTestId("workspace-item-first");
+    await tree().findByTitle("shared.txt");
+    return { select, open, git, tree };
+  }
+
+  it("ignores a delayed diff and its file actions after selecting another workspace", async () => {
+    const { select, open, git, tree } = await twoProjects();
+    const deferred = pending<ReturnType<typeof gitResult>>();
+    mockApi.gitDiff.mockReturnValueOnce(deferred.promise);
+    git();
+    await open("shared.txt");
+    select("second");
+    await tree().findByTitle("shared.txt");
+    await act(async () => deferred.resolve(gitResult("shared.txt")));
+    expect(screen.queryByText("全文")).toBeNull();
+    expect(screen.queryByLabelText("下载文件")).toBeNull();
+    expect(screen.queryByLabelText("file source")).toBeNull();
+    expect(mockApi.fetchFileBlob).not.toHaveBeenCalled();
+
+    await open("shared.txt");
+    const editor = await screen.findByLabelText("file source");
+    expect(editor).toHaveValue("second");
+    fireEvent.change(editor, { target: { value: "editing second" } });
+    await act(async () => {
+      fireEvent.keyDown(editor, { key: "s", ctrlKey: true });
+    });
+    expect(mockApi.saveText).toHaveBeenCalledExactlyOnceWith(
+      "second",
+      "shared.txt",
+      "editing second",
+      "second",
+    );
+  });
+
+  it("shows only the newest Git selection, including when opening full text", async () => {
+    const { open, git } = await twoProjects();
+    const deferred = pending<ReturnType<typeof gitResult>>();
+    mockApi.gitDiff.mockReturnValueOnce(deferred.promise);
+    git();
+    await open("shared.txt");
+    await open("other.txt");
+    await screen.findByText("+other.txt");
+    await act(async () => deferred.resolve(gitResult("shared.txt")));
+    expect(screen.queryByText("+shared.txt")).toBeNull();
+    fireEvent.click(screen.getByText("全文"));
+    await screen.findByLabelText("file source");
+    expect(mockApi.fetchFileBlob).toHaveBeenLastCalledWith(
+      "first",
+      "other.txt",
+      true,
+    );
+  });
+
+  it("keeps a closed file closed when a diff completes", async () => {
+    const { open, git } = await twoProjects();
+    await open("other.txt");
+    await screen.findByLabelText("file source");
+    const deferred = pending<ReturnType<typeof gitResult>>();
+    mockApi.gitDiff.mockReturnValueOnce(deferred.promise);
+    git();
+    await open("shared.txt");
+    fireEvent.click(screen.getByLabelText("关闭文件"));
+    await act(async () => deferred.resolve(gitResult("shared.txt")));
+    expect(screen.queryByLabelText("关闭文件")).toBeNull();
+    expect(mockApi.fetchFileBlob).toHaveBeenCalledTimes(1);
+  });
+
+  it("keeps deleted changes in diff mode without file actions", async () => {
+    const { open, git } = await twoProjects();
+    git();
+    await open("deleted.txt");
+    await screen.findByText("+deleted.txt");
+    expect(screen.queryByText("全文")).toBeNull();
+    expect(screen.queryByLabelText("下载文件")).toBeNull();
+    expect(mockApi.fetchFileBlob).not.toHaveBeenCalled();
+  });
+
+  it("never displays a pending file from another workspace in a cached editor", async () => {
+    const { open, select } = await twoProjects();
+    await open("shared.txt");
+    await screen.findByDisplayValue("first");
+    select("second");
+    const deferred = pending<Blob>();
+    mockApi.fetchFileBlob.mockReturnValueOnce(deferred.promise);
+    await open("other.txt");
+    select("first");
+    await act(async () => deferred.resolve(new Blob(["late from second"])));
+    await screen.findByLabelText("file source");
+    expect(screen.getByLabelText("file source")).toHaveValue("first");
+    select("second");
+    expect(await screen.findByLabelText("file source")).toHaveValue("second");
+  });
+
+  it("supersedes an in-flight preview on refresh and keeps pending downloads scoped", async () => {
+    const { open, select } = await twoProjects();
+    const old = pending<Blob>();
+    mockApi.fetchFileBlob.mockReturnValueOnce(old.promise);
+    await open("other.txt");
+    fireEvent.click(screen.getByLabelText("刷新文件树"));
+    await act(async () => old.resolve(new Blob(["obsolete"])));
+    expect(await screen.findByLabelText("file source")).toHaveValue("first");
+
+    const download = pending<Blob>();
+    mockApi.fetchFileBlob.mockReturnValueOnce(download.promise);
+    const button = screen.getByLabelText("下载文件");
+    fireEvent.click(button);
+    fireEvent.click(button);
+    expect(
+      mockApi.fetchFileBlob.mock.calls.filter(([, , inline]) => !inline),
+    ).toEqual([["first", "other.txt", false]]);
+    select("second");
+    await act(async () => download.resolve(new Blob(["previous"])));
+    expect(saveBlobAsFile).not.toHaveBeenCalled();
+  });
+
+  it("keeps drafts separate and restores the saved version on returning to the same path", async () => {
+    const { open, select } = await twoProjects();
+    const save = pending<void>();
+    let saved = "same";
+    mockApi.fetchFileBlob.mockImplementation(
+      async (id) => new Blob([id === "first" ? saved : "same"]),
+    );
+    mockApi.saveText.mockImplementationOnce(async (_id, _path, value) => {
+      await save.promise;
+      saved = value;
+    });
+    await open("shared.txt");
+    const first = await screen.findByDisplayValue("same");
+    fireEvent.change(first, { target: { value: "saved draft" } });
+    fireEvent.keyDown(first, { key: "s", ctrlKey: true });
+    expect(mockApi.saveText).toHaveBeenCalledExactlyOnceWith(
+      "first",
+      "shared.txt",
+      "saved draft",
+      "same",
+    );
+
+    select("second");
+    await open("shared.txt");
+    const second = await screen.findByDisplayValue("same");
+    fireEvent.change(second, { target: { value: "another draft" } });
+    await act(async () => save.resolve());
+    expect(second).toHaveValue("another draft");
+    select("first");
+    expect(await screen.findByLabelText("file source")).toHaveValue(
+      "saved draft",
+    );
+    select("second");
+    expect(await screen.findByLabelText("file source")).toHaveValue(
+      "another draft",
+    );
+    expect(mockApi.saveText).toHaveBeenCalledTimes(1);
+  });
+
+  function LocationProbe() {
+    const location = useLocation();
+    const navigate = useNavigate();
+    return (
+      <>
+        <output data-testid="current-path">
+          {location.pathname}
+          {location.search}
+          {location.hash}
+        </output>
+        <button onClick={() => navigate(-1)}>Go back</button>
+        <button onClick={() => navigate(1)}>Go forward</button>
+      </>
+    );
+  }
+
+  function routedPage(path: string) {
+    return render(
+      <MemoryRouter initialEntries={[path]}>
+        <LocationProbe />
+        <WorkspacesPage />
+      </MemoryRouter>,
+    );
+  }
+
+  it("reflects selection in the URL and honors back, forward and reload over stale storage", async () => {
+    const page = routedPage("/workspaces/default?view=list#pane");
+    fireEvent.click(await screen.findByTestId("workspace-item-code_ai_team"));
+    const path = screen.getByTestId("current-path");
+    expect(path).toHaveTextContent("/workspaces/code_ai_team?view=list#pane");
+    fireEvent.click(screen.getByText("Go back"));
+    expect(screen.getByTestId("workspace-item-default")).toHaveAttribute(
+      "aria-selected",
+      "true",
+    );
+    fireEvent.click(screen.getByText("Go forward"));
+    expect(screen.getByTestId("workspace-item-code_ai_team")).toHaveAttribute(
+      "aria-selected",
+      "true",
+    );
+    const selected = path.textContent!;
+    page.unmount();
+    localStorage.setItem("octop:standalone-workspace-id", "default");
+    mockApi.listFiles.mockClear();
+    routedPage(selected);
+    expect(
+      await screen.findByTestId("workspace-item-code_ai_team"),
+    ).toHaveAttribute("aria-selected", "true");
+    expect(mockApi.listFiles).toHaveBeenCalledExactlyOnceWith(
+      "code_ai_team",
+      ".",
+    );
+  });
+
+  it("escapes fullscreen without closing a file or discarding edits", async () => {
+    const { open } = await twoProjects();
+    await open("other.txt");
+    const editor = await screen.findByLabelText("file source");
+    fireEvent.change(editor, { target: { value: "draft" } });
+    fireEvent.click(screen.getByLabelText("全屏查看"));
+    expect(screen.getByLabelText("退出全屏")).toBeVisible();
+    fireEvent.keyDown(window, { key: "Escape" });
+    expect(screen.getByLabelText("全屏查看")).toBeVisible();
+    expect(editor).toHaveValue("draft");
+  });
+
+  it("asks for confirmation and submits removal once, then repairs the selected URL", async () => {
+    const initial = await mockApi.list();
+    const remove = pending<{ deleted: boolean }>();
+    mockApi.remove.mockReturnValue(remove.promise);
+    routedPage("/workspaces/code_ai_team");
+    const trigger = await screen.findByLabelText("移除工作区 ai-team");
+    fireEvent.click(trigger);
+    expect(mockApi.remove).not.toHaveBeenCalled();
+    const dialog = within(await screen.findByRole("dialog"));
+    await waitFor(() =>
+      expect(dialog.getByText(/不会删除磁盘文件/)).toBeVisible(),
+    );
+    fireEvent.click(dialog.getByRole("button", { name: /取\s*消/ }));
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    expect(mockApi.remove).not.toHaveBeenCalled();
+
+    fireEvent.click(trigger);
+    const confirm = within(await screen.findByRole("dialog")).getByRole(
+      "button",
+      { name: "确认移除" },
+    );
+    fireEvent.click(confirm);
+    fireEvent.click(confirm);
+    expect(mockApi.remove).toHaveBeenCalledExactlyOnceWith("code_ai_team");
+    mockApi.list.mockResolvedValue({ items: initial.items.slice(0, 1) });
+    await act(async () => remove.resolve({ deleted: true }));
+    await waitFor(() =>
+      expect(screen.queryByTestId("workspace-item-code_ai_team")).toBeNull(),
+    );
+    expect(screen.getByTestId("current-path")).toHaveTextContent(
+      "/workspaces/default",
+    );
+  });
+
+  it("keeps a picked directory on failed add and permits retry without duplicate requests", async () => {
+    const pick = pending<string>();
+    const openDirectoryPicker = vi.fn().mockReturnValue(pick.promise);
+    vi.stubGlobal("octopDesktop", { openDirectoryPicker });
+    try {
+      const item = (await mockApi.list()).items[1];
+      mockApi.create
+        .mockRejectedValueOnce(new Error("unavailable"))
+        .mockRejectedValueOnce(new Error("retry"))
+        .mockResolvedValueOnce(item);
+      routedPage("/workspaces/default");
+      await screen.findByTestId("workspace-item-default");
+      const buttons = screen.getAllByRole("button", { name: "添加工作区" });
+      buttons.forEach((button) => fireEvent.click(button));
+      expect(openDirectoryPicker).toHaveBeenCalledTimes(1);
+      await act(async () => pick.resolve(item.root_path));
+      const dialog = within(await screen.findByRole("dialog"));
+      const [path, name] = dialog.getAllByRole("textbox");
+      expect(path).toHaveValue(item.root_path);
+      fireEvent.change(name, { target: { value: "retry name" } });
+      fireEvent.keyDown(name, { key: "Enter", keyCode: 13 });
+      await waitFor(() => expect(mockApi.create).toHaveBeenCalledTimes(2));
+      expect(path).toHaveValue(item.root_path);
+      expect(name).toHaveValue("retry name");
+      fireEvent.click(dialog.getByRole("button", { name: /添\s*加/ }));
+      await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+      expect(mockApi.create).toHaveBeenCalledTimes(3);
+      expect(mockApi.create).toHaveBeenLastCalledWith({
+        location: item.root_path,
+        name: "retry name",
+      });
+      expect(screen.getByTestId("current-path")).toHaveTextContent(
+        "/workspaces/code_ai_team",
+      );
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it("restores a cached search without aborting the new workspace request", async () => {
+    const { tree, select } = await twoProjects();
+    fireEvent.change(tree().getByRole("textbox"), {
+      target: { value: "shared" },
+    });
+    await tree().findByTitle("shared.txt");
+    select("second");
+    await tree().findByTitle("shared.txt");
+    select("first");
+    expect(tree().getByRole("textbox")).toHaveValue("shared");
+    expect(mockApi.listFiles.mock.lastCall?.[3].aborted).toBe(false);
+    expect(await tree().findByTitle("shared.txt")).toBeVisible();
+  });
+
+  it("refetches a workspace context interrupted after the tree loaded", async () => {
+    const old = pending<unknown>();
+    mockApi.gitStatus.mockReturnValueOnce(old.promise);
+    const { tree, select, git } = await twoProjects();
+    git();
+    select("second");
+    await tree().findByTitle("shared.txt");
+    select("first");
+    await act(async () => old.resolve({ is_repo: false }));
+    expect(await tree().findByTitle("other.txt")).toBeVisible();
+    expect(
+      mockApi.gitStatus.mock.calls.filter(([id]) => id === "first"),
+    ).toHaveLength(2);
+  });
+
+  it("keeps a later user selection when a native picker completes in the background", async () => {
+    const pick = pending<string>();
+    vi.stubGlobal("octopDesktop", { openDirectoryPicker: () => pick.promise });
+    try {
+      const initial = await mockApi.list();
+      const added = { ...initial.items[1], id: "new", name: "New project" };
+      mockApi.create.mockResolvedValueOnce(added);
+      routedPage("/workspaces/default");
+      const other = await screen.findByTestId("workspace-item-code_ai_team");
+      fireEvent.click(screen.getByLabelText("添加工作区"));
+      fireEvent.click(other);
+      mockApi.list.mockResolvedValue({ items: [...initial.items, added] });
+      await act(async () => pick.resolve("/new-directory"));
+      await screen.findByTestId("workspace-item-new");
+      expect(screen.getByTestId("current-path")).toHaveTextContent(
+        "/workspaces/code_ai_team",
+      );
+      expect(other).toHaveAttribute("aria-selected", "true");
+    } finally {
+      vi.unstubAllGlobals();
+    }
   });
 
   async function writableTree() {

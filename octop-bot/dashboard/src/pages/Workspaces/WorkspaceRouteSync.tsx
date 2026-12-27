@@ -1,5 +1,5 @@
-import { useEffect } from "react";
-import { useInRouterContext, useLocation } from "react-router-dom";
+import type { ReactElement } from "react";
+import { useInRouterContext, useLocation, useNavigate } from "react-router-dom";
 
 export function parseWorkspaceIdFromPath(pathname: string): string | null {
   const match = pathname.match(/^\/workspaces\/([^/]+)\/?$/);
@@ -11,25 +11,33 @@ export function parseWorkspaceIdFromPath(pathname: string): string | null {
   }
 }
 
-function RouterWorkspaceWatcher({
-  onMatch,
-}: {
-  onMatch: (workspaceId: string) => void;
-}) {
-  const { pathname } = useLocation();
-  useEffect(() => {
-    const id = parseWorkspaceIdFromPath(pathname);
-    if (id) onMatch(id);
-  }, [onMatch, pathname]);
-  return null;
+export interface WorkspaceRoute {
+  id: string | null;
+  select: (id: string, replace?: boolean) => void;
 }
 
-export function WorkspaceRouteSync({
-  onMatch,
-}: {
-  onMatch: (workspaceId: string) => void;
-}) {
+interface Props {
+  children: (route?: WorkspaceRoute) => ReactElement;
+}
+
+function RoutedWorkspace({ children }: Props) {
+  const { pathname, search, hash } = useLocation();
+  const navigate = useNavigate();
+  if (!/^\/workspaces(?:\/|$)/.test(pathname)) return children();
+  return children({
+    id: parseWorkspaceIdFromPath(pathname),
+    select: (id, replace = false) =>
+      navigate(
+        { pathname: "/workspaces/" + encodeURIComponent(id), search, hash },
+        { replace },
+      ),
+  });
+}
+
+export function WorkspaceRouteSync({ children }: Props) {
   return useInRouterContext() ? (
-    <RouterWorkspaceWatcher onMatch={onMatch} />
-  ) : null;
+    <RoutedWorkspace>{children}</RoutedWorkspace>
+  ) : (
+    children()
+  );
 }

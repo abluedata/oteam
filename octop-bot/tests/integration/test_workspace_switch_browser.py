@@ -1,0 +1,148 @@
+"""Exercise the compiled dashboard on a loopback server with two disposable projects."""
+
+from __future__ import annotations
+
+import asyncio
+import os
+import re
+import subprocess
+from urllib.parse import parse_qs, urlsplit
+
+import pytest
+
+from tests.integration.test_chat_switch_browser import dashboard
+
+pytestmark = pytest.mark.skipif(
+    not os.environ.get("OTEAM_CHAT_BROWSER"), reason="build dashboard and set OTEAM_CHAT_BROWSER"
+)
+
+
+@pytest.mark.parametrize("matching", [False, True], ids=["different", "same"])
+async def test_switch_between_two_temp_projects(env_with_provider, tmp_path, matching):
+    from playwright.async_api import expect
+
+    client, _, auth = env_with_provider
+    requests = []
+    ids = {}
+    files = {}
+    for key in ["A", "B"]:
+        p = tmp_path / ("demo-" + key)
+        p.mkdir()
+        files[key] = file = p / "README.md"
+        assert file.resolve().is_relative_to(tmp_path.resolve())
+        if key == "A":
+
+            def git(*args, directory=p):
+                subprocess.run(
+                    ["git", "-C", str(directory), *args], check=True, capture_output=True
+                )
+
+            git("init", "--quiet")
+            file.write_text("# Original\n")
+            git("add", "README.md")
+            git(
+                "-c",
+                "user.name=Local Demo",
+                "-c",
+                "user.email=demo@invalid.test",
+                "commit",
+                "--quiet",
+                "-m",
+                "fixture",
+            )
+        file.write_text("同一份初始文字" if matching else "内容来自工作区" + key)
+        post = await client.post(
+            "/api/workspaces",
+            headers=auth,
+            json={"name": "示例工程 " + key, "location": str(p)},
+        )
+        post.raise_for_status()
+        ids[key] = post.json()["id"]
+    listing = (await client.get("/api/workspaces", headers=auth)).json()["items"]
+    for k in ids:
+        assert next(x for x in listing if x["id"] == ids[k])["can_write"]
+    started = asyncio.Event()
+    release = asyncio.Event()
+    late = asyncio.Event()
+    async with dashboard(client, auth) as (page, _, __):
+        page.set_default_timeout(12000)
+        await page.set_viewport_size({"width": 1440, "height": 850})
+
+        async def hold(route):
+            resp = await route.fetch()
+            started.set()
+            await asyncio.wait_for(release.wait(), 25)
+            await route.fulfill(response=resp)
+            late.set()
+
+        await page.route(
+            re.compile(r"/api/workspaces/" + re.escape(ids["A"]) + r"/git/diff\?"), hold
+        )
+
+        def see(r):
+            uri = urlsplit(r.url)
+            if uri.path.endswith("/file") and "/api/workspaces/" in uri.path:
+                key = next(
+                    (k for k in ids if uri.path.endswith("/" + ids[k] + "/file")),
+                    "other",
+                )
+                requests.append(
+                    [
+                        r.request.method,
+                        key,
+                        parse_qs(uri.query).get("inline", [""])[0],
+                        r.status,
+                    ]
+                )
+
+        page.on("response", see)
+        await page.goto("/workspaces/" + ids["A"], wait_until="domcontentloaded")
+        a, b = [page.get_by_test_id("workspace-item-" + ids[key]) for key in ("A", "B")]
+        await expect(a).to_have_attribute("aria-selected", "true", timeout=15000)
+        stage = page.get_by_test_id("workspaces-stage-pane")
+        tree = page.get_by_test_id("workspaces-explorer-pane")
+        await tree.get_by_role("tab", name=re.compile("Git")).click()
+        await tree.get_by_title("README.md", exact=True).first.click()
+        try:
+            await asyncio.wait_for(started.wait(), 15)
+            await b.click()
+            await expect(b).to_have_attribute("aria-selected", "true")
+        finally:
+            release.set()
+        await asyncio.wait_for(late.wait(), 15)
+        # A's late Git response must never open an editor backed by B.
+        await expect(page).to_have_url(re.compile(r"/workspaces/" + re.escape(ids["B"]) + r"$"))
+        await expect(tree.get_by_title("README.md", exact=True).first).to_be_visible()
+        await page.evaluate(
+            "() => new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)))"
+        )
+        await expect(stage.get_by_text("全文", exact=True)).to_have_count(0)
+        await expect(stage.get_by_role("button", name="下载文件", exact=True)).to_have_count(0)
+        await expect(stage.locator("[contenteditable=true]:visible")).to_have_count(0)
+        assert not requests
+        assert all("本地模拟更改" not in f.read_text() for f in files.values())
+
+        await tree.get_by_title("README.md", exact=True).first.click()
+        await expect(stage).to_contain_text(files["B"].read_text(), timeout=10000)
+        async with page.expect_download(timeout=9000) as download:
+            await stage.get_by_role("button", name="下载文件", exact=True).click()
+        item = await download.value
+        assert (await item.path()).read_bytes() == files["B"].read_bytes()
+        editable = stage.locator("[contenteditable=true]:visible").first
+        await expect(editable).to_be_visible()
+        await editable.click()
+        await page.keyboard.press("End")
+        await page.keyboard.insert_text(" 本地模拟更改")
+        save = stage.get_by_role("button", name=re.compile("保\\s*存"))
+        await expect(save).to_be_enabled()
+        async with page.expect_response(
+            lambda r: r.request.method == "PUT" and urlsplit(r.url).path.endswith("/file"),
+            timeout=9000,
+        ) as put:
+            await save.click()
+        assert (await put.value).status == 200
+        assert all(key == "B" for _, key, _, _ in requests)
+        assert any(method == "GET" and inline == "false" for method, _, inline, _ in requests)
+        assert sum(method == "PUT" for method, *_ in requests) == 1
+        assert "本地模拟更改" not in files["A"].read_text()
+        assert "本地模拟更改" in files["B"].read_text()

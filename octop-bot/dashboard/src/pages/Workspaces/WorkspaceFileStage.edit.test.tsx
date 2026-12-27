@@ -1,5 +1,6 @@
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import * as request from "../../api/request";
 import WorkspaceFileStage from "./WorkspaceFileStage";
 
 const saveText = vi.hoisted(() => vi.fn());
@@ -51,6 +52,7 @@ const before = "<p>first</p>";
 const after = "<p>second</p>";
 const onSelectFile = vi.fn();
 const onFileSaved = vi.fn();
+const onDownload = vi.fn();
 const java = { ...entry, name: "Service.java", path: "src/Service.java" };
 function stage(canWrite: boolean, fileText = before, file = entry) {
   return (
@@ -70,7 +72,7 @@ function stage(canWrite: boolean, fileText = before, file = entry) {
       fullscreen={false}
       onCloseFile={vi.fn()}
       onCopyPath={vi.fn()}
-      onDownload={vi.fn()}
+      onDownload={onDownload}
       onViewKindChange={vi.fn()}
       onSelectFile={onSelectFile}
       quickEntries={[]}
@@ -83,6 +85,22 @@ describe("session workspace editor", () => {
   });
   afterEach(() => {
     vi.resetAllMocks();
+  });
+
+  it("uses the workspace download handler inside document previews too", async () => {
+    const preview = vi
+      .spyOn(request, "requestBlob")
+      .mockReturnValue(new Promise(() => {}));
+    try {
+      render(
+        stage(true, "", { ...entry, name: "archive.doc", path: "archive.doc" }),
+      );
+      fireEvent.click(screen.getByRole("button", { name: "common.download" }));
+      expect(onDownload).toHaveBeenCalledExactlyOnceWith("archive.doc");
+      expect(preview).not.toHaveBeenCalled();
+    } finally {
+      preview.mockRestore();
+    }
   });
 
   it("edits HTML from the mode switch and stays in source after saving", async () => {

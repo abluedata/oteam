@@ -22,6 +22,7 @@ interface DocumentPreviewProps {
   /** Workspace UI paths use true; chat/tool paths use false. */
   fromWorkspace?: boolean;
   fetchUrl?: string;
+  onDownload?: () => void;
 }
 
 function documentDownloadUrl(
@@ -41,6 +42,7 @@ export default function DocumentPreview({
   kind,
   fromWorkspace = true,
   fetchUrl,
+  onDownload,
 }: DocumentPreviewProps) {
   const { t } = useTranslation();
   const { message } = App.useApp();
@@ -56,7 +58,7 @@ export default function DocumentPreview({
     [apiPath],
   );
 
-  const onDownload = useCallback(async () => {
+  const download = useCallback(async () => {
     try {
       const blob = await requestBlob(apiPath);
       await saveBlobAsFile(blob, filename);
@@ -71,7 +73,7 @@ export default function DocumentPreview({
         kind={kind}
         filename={filename}
         fetchBlob={fetchBlob}
-        onDownload={onDownload}
+        onDownload={onDownload ?? download}
       />
     </div>
   );

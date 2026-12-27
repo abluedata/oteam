@@ -1,10 +1,15 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import {
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
 import { message } from "antd";
 import {
   workspacesApi,
   type StandaloneWorkspaceFileEntry,
-  type StandaloneWorkspaceGitDiff,
-  type StandaloneWorkspaceGitFile,
   type StandaloneWorkspaceGitStatus,
   type StandaloneWorkspaceItem,
   type StandaloneWorkspaceMemoryEntry,
@@ -12,13 +17,7 @@ import {
 import { useHorizontalResize } from "../../hooks/useHorizontalResize";
 import { apiErrorMessage } from "../../utils/apiError";
 import { copyText } from "../../utils/copyText";
-import { saveBlobAsFile } from "../../utils/saveBlobAsFile";
-import { getDocKind } from "../Agent/Workspace/utils/docKind";
-import { getMediaKind } from "../Agent/Workspace/utils/mediaKind";
-import {
-  fileBasename,
-  hasKnownBinaryExt,
-} from "../OctopBot/aiTeam/taskFileProbe";
+import { useWorkspaceReader } from "./useWorkspaceReader";
 import WorkspaceExplorerPane, {
   type ExplorerTabKey,
 } from "./WorkspaceExplorerPane";
@@ -27,10 +26,10 @@ import WorkspaceListPane from "./WorkspaceListPane";
 import {
   parseWorkspaceIdFromPath,
   WorkspaceRouteSync,
+  type WorkspaceRoute,
 } from "./WorkspaceRouteSync";
 import {
   createEmptyWorkspaceSnapshot,
-  probeWorkspaceTextBlob,
   type WorkspaceViewSnapshot,
 } from "./workspaceCache";
 import {
@@ -49,6 +48,20 @@ export default function WorkspacesPage({
   active = true,
 }: {
   active?: boolean;
+}) {
+  return (
+    <WorkspaceRouteSync>
+      {(route) => <WorkspaceContent active={active} route={route} />}
+    </WorkspaceRouteSync>
+  );
+}
+
+function WorkspaceContent({
+  active,
+  route,
+}: {
+  active: boolean;
+  route?: WorkspaceRoute;
 }) {
   const { size: listWidth, onResizeStart: onListResizeStart } =
     useHorizontalResize({
@@ -80,11 +93,33 @@ export default function WorkspacesPage({
   });
 
   const [activeTab, setActiveTab] = useState<ExplorerTabKey>("files");
+  const requestedId = (active && route?.id) || selectedId;
   const activeWorkspace = useMemo(
-    () => workspaces.find((w) => w.id === selectedId) ?? workspaces[0] ?? null,
-    [workspaces, selectedId],
+    () =>
+      workspaces.find((w) => w.id === requestedId) ??
+      (listLoading ? null : workspaces[0] ?? null),
+    [workspaces, requestedId, listLoading],
   );
-  const effectiveWorkspaceId = activeWorkspace?.id ?? selectedId;
+  const effectiveWorkspaceId = activeWorkspace?.id ?? "";
+  // A native directory picker can finish after the user has navigated away.
+  const navigation = useMemo(
+    () => ({ active, requestedId }),
+    [active, requestedId],
+  );
+  const currentNavigation = useRef<typeof navigation | null>(null);
+  useLayoutEffect(() => {
+    currentNavigation.current = navigation;
+    return () => {
+      currentNavigation.current = null;
+    };
+  }, [navigation]);
+  const selectWorkspace = useCallback(
+    (id: string) => {
+      setSelectedId(id);
+      if (active && route && id !== route.id) route.select(id);
+    },
+    [active, route],
+  );
 
   const {
     searchQuery: filterQuery,
@@ -106,30 +141,19 @@ export default function WorkspacesPage({
   );
   const [memoriesLoading, setMemoriesLoading] = useState(false);
 
-  const [activeEntry, setActiveEntry] =
-    useState<StandaloneWorkspaceFileEntry | null>(null);
-  const [fileText, setFileText] = useState("");
-  const [fileLoading, setFileLoading] = useState(false);
-  const [fileError, setFileError] = useState("");
-  const [isBinary, setIsBinary] = useState(false);
-
-  const [activeGitKey, setActiveGitKey] = useState<string | null>(null);
-  const [gitDiff, setGitDiff] = useState<StandaloneWorkspaceGitDiff | null>(
-    null,
-  );
-  const [gitDiffLoading, setGitDiffLoading] = useState(false);
-  const [viewKind, setViewKind] = useState<"file" | "diff">("file");
+  const reader = useWorkspaceReader(active ? activeWorkspace?.id : undefined);
+  const { selection, setSelection } = reader;
   const [fullscreen, setFullscreen] = useState(false);
 
-  const loadSeqRef = useRef(0);
   const contextSeqRef = useRef(0);
   const currentContextIdRef = useRef<string | null>(null);
   const cacheByWorkspaceRef = useRef<Map<string, WorkspaceViewSnapshot>>(
     new Map(),
   );
-  const latestStateRef = useRef<Omit<WorkspaceViewSnapshot, "cachedAt">>(
-    createEmptyWorkspaceSnapshot(),
-  );
+  const latestStateRef = useRef<WorkspaceViewSnapshot>({
+    ...createEmptyWorkspaceSnapshot(),
+    cachedAt: 0,
+  });
   latestStateRef.current = {
     activeTab,
     filterQuery,
@@ -137,46 +161,51 @@ export default function WorkspacesPage({
     expandedDirs,
     gitStatus,
     memories,
-    activeEntry,
-    fileText,
-    fileError,
-    isBinary,
-    activeGitKey,
-    gitDiff,
-    viewKind,
+    selection,
+    cachedAt:
+      gitLoading || memoriesLoading || loadingDirs.size ? 0 : Date.now(),
   };
 
   const { dirtyPaths, onDirtyChange } =
     useWorkspaceDraftPaths(effectiveWorkspaceId);
+  const listRequest = useRef<symbol | null>(null);
   const loadWorkspaces = useCallback(async () => {
+    const request = Symbol();
+    listRequest.current = request;
     setListLoading(true);
     try {
       const res = await workspacesApi.list();
+      if (request !== listRequest.current) return;
       const items = res.items ?? [];
       setWorkspaces(items);
-      setSelectedId((prev) => {
-        if (items.some((w) => w.id === prev)) return prev;
-        return items[0]?.id ?? "default";
-      });
+      return items;
     } catch (err) {
-      message.error(apiErrorMessage(err, "加载工作区列表失败"));
+      if (request === listRequest.current)
+        message.error(apiErrorMessage(err, "加载工作区列表失败"));
     } finally {
-      setListLoading(false);
+      if (request === listRequest.current) setListLoading(false);
     }
   }, []);
 
   useEffect(() => {
     if (active) void loadWorkspaces();
+    else setListLoading(true);
+    return () => {
+      listRequest.current = null;
+    };
   }, [active, loadWorkspaces]);
 
   useEffect(() => {
-    if (!selectedId) return;
+    if (!active || listLoading || !effectiveWorkspaceId) return;
+    setSelectedId(effectiveWorkspaceId);
+    if (route && route.id !== effectiveWorkspaceId)
+      route.select(effectiveWorkspaceId, true);
     try {
-      localStorage.setItem(LAST_WORKSPACE_KEY, selectedId);
+      localStorage.setItem(LAST_WORKSPACE_KEY, effectiveWorkspaceId);
     } catch {
       // ignore storage quota errors
     }
-  }, [selectedId]);
+  }, [active, effectiveWorkspaceId, listLoading, route]);
 
   const loadDirectory = useCallback(
     async (
@@ -194,11 +223,12 @@ export default function WorkspacesPage({
           message.error(apiErrorMessage(err, "读取目录失败"));
         }
       } finally {
-        setLoadingDirs((prev) => {
-          const next = new Set(prev);
-          next.delete(dirPath);
-          return next;
-        });
+        if (seq === contextSeqRef.current)
+          setLoadingDirs((prev) => {
+            const next = new Set(prev);
+            next.delete(dirPath);
+            return next;
+          });
       }
     },
     [],
@@ -212,15 +242,9 @@ export default function WorkspacesPage({
       setExpandedDirs(new Set(snap.expandedDirs));
       setGitStatus(snap.gitStatus);
       setMemories(snap.memories);
-      setActiveEntry(snap.activeEntry);
-      setFileText(snap.fileText);
-      setFileError(snap.fileError);
-      setIsBinary(snap.isBinary);
-      setActiveGitKey(snap.activeGitKey);
-      setGitDiff(snap.gitDiff);
-      setViewKind(snap.viewKind);
+      setSelection(snap.selection);
     },
-    [setFilterQuery],
+    [setFilterQuery, setSelection],
   );
 
   const fetchWorkspaceContext = useCallback(
@@ -259,33 +283,41 @@ export default function WorkspacesPage({
     [loadDirectory],
   );
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     if (!effectiveWorkspaceId) return;
     const prevId = currentContextIdRef.current;
     if (prevId && prevId !== effectiveWorkspaceId) {
-      cacheByWorkspaceRef.current.set(prevId, {
-        ...latestStateRef.current,
-        expandedDirs: new Set(latestStateRef.current.expandedDirs),
-        cachedAt: Date.now(),
-      });
+      cacheByWorkspaceRef.current.set(prevId, latestStateRef.current);
     }
     currentContextIdRef.current = effectiveWorkspaceId;
     const seq = ++contextSeqRef.current;
 
+    setLoadingDirs(new Set());
+    setFullscreen(false);
     const cached = cacheByWorkspaceRef.current.get(effectiveWorkspaceId);
     if (cached) {
       applyWorkspaceSnapshot(cached);
       setGitLoading(false);
       setMemoriesLoading(false);
-      if (Date.now() - cached.cachedAt > 15_000) {
-        fetchWorkspaceContext(effectiveWorkspaceId, seq, true);
+      const incomplete = !cached.cachedAt || !cached.dirCache["."];
+      if (incomplete || Date.now() - cached.cachedAt > 15_000) {
+        fetchWorkspaceContext(effectiveWorkspaceId, seq, !incomplete);
+      }
+      for (const dir of cached.expandedDirs) {
+        if (!cached.dirCache[dir])
+          void loadDirectory(effectiveWorkspaceId, dir, seq);
       }
       return;
     }
 
     applyWorkspaceSnapshot(createEmptyWorkspaceSnapshot());
     fetchWorkspaceContext(effectiveWorkspaceId, seq, false);
-  }, [effectiveWorkspaceId, applyWorkspaceSnapshot, fetchWorkspaceContext]);
+  }, [
+    effectiveWorkspaceId,
+    applyWorkspaceSnapshot,
+    fetchWorkspaceContext,
+    loadDirectory,
+  ]);
 
   const handleToggleDir = useCallback(
     (dirPath: string) => {
@@ -305,147 +337,68 @@ export default function WorkspacesPage({
     [activeWorkspace, dirCache, loadDirectory],
   );
 
-  const openFileEntry = useCallback(
-    async (
-      entry: StandaloneWorkspaceFileEntry,
-      opts?: { keepDiff?: boolean },
-    ) => {
-      if (!activeWorkspace || entry.is_dir) return;
-      const seq = ++loadSeqRef.current;
-      setActiveEntry(entry);
-      if (!opts?.keepDiff) {
-        setViewKind("file");
-        setGitDiff(null);
-        setActiveGitKey(null);
-      }
-      setFileError("");
-      setIsBinary(false);
-
-      if (getMediaKind(entry.path) || getDocKind(entry.path)) {
-        setFileText("");
-        setFileLoading(false);
-        return;
-      }
-
-      if (hasKnownBinaryExt(entry.path)) {
-        setFileText("");
-        setIsBinary(true);
-        setFileLoading(false);
-        return;
-      }
-
-      setFileLoading(true);
-      try {
-        const blob = await workspacesApi.fetchFileBlob(
-          activeWorkspace.id,
-          entry.path,
-          true,
-        );
-        if (seq !== loadSeqRef.current) return;
-        const probed = await probeWorkspaceTextBlob(blob, true);
-        if (seq !== loadSeqRef.current) return;
-        setIsBinary(probed.isBinary);
-        setFileText(probed.text);
-      } catch (err) {
-        if (seq === loadSeqRef.current) {
-          setFileError(apiErrorMessage(err, "读取文件内容失败"));
-          setFileText("");
-        }
-      } finally {
-        if (seq === loadSeqRef.current) {
-          setFileLoading(false);
-        }
-      }
-    },
-    [activeWorkspace],
-  );
-
-  const handleSelectGitFile = useCallback(
-    async (file: StandaloneWorkspaceGitFile) => {
-      if (!activeWorkspace) return;
-      const key = `${file.staged ? "s" : "w"}:${file.path}`;
-      setActiveGitKey(key);
-      setViewKind("diff");
-      setGitDiffLoading(true);
-      try {
-        const diff = await workspacesApi.gitDiff(
-          activeWorkspace.id,
-          file.path,
-          file.staged,
-        );
-        setGitDiff(diff);
-      } catch (err) {
-        message.error(apiErrorMessage(err, "读取 Git 差异失败"));
-        setGitDiff(null);
-      } finally {
-        setGitDiffLoading(false);
-      }
-
-      if (file.status !== "deleted") {
-        void openFileEntry(
-          {
-            name: fileBasename(file.path),
-            path: file.path,
-            is_dir: false,
-            size: 0,
-            modified_ms: 0,
-          },
-          { keepDiff: true },
-        );
-      } else {
-        setActiveEntry(null);
-      }
-    },
-    [activeWorkspace, openFileEntry],
-  );
-
   const handleAddWorkspace = useCallback(
     async (location: string, name?: string) => {
       try {
         const created = await workspacesApi.create({ location, name });
         message.success(`已添加工作区「${created.name}」`);
-        await loadWorkspaces();
-        setSelectedId(created.id);
+        const items = await loadWorkspaces();
+        if (
+          navigation.active &&
+          currentNavigation.current === navigation &&
+          items?.some((item) => item.id === created.id)
+        ) {
+          selectWorkspace(created.id);
+        }
       } catch (err) {
         message.error(apiErrorMessage(err, "添加工作区失败"));
+        throw err;
+      }
+    },
+    [loadWorkspaces, selectWorkspace, navigation],
+  );
+
+  const handleRemoveWorkspace = useCallback(
+    async (workspaceId: string) => {
+      try {
+        const result = await workspacesApi.remove(workspaceId);
+        if (!result.deleted) throw new Error("移除工作区失败");
+        if (currentContextIdRef.current === workspaceId)
+          currentContextIdRef.current = null;
+        setWorkspaces((items) =>
+          items.filter((item) => item.id !== workspaceId),
+        );
+        cacheByWorkspaceRef.current.delete(workspaceId);
+        message.success("已从工作区列表移除");
+        await loadWorkspaces();
+      } catch (err) {
+        message.error(apiErrorMessage(err, "移除工作区失败"));
         throw err;
       }
     },
     [loadWorkspaces],
   );
 
-  const handleRemoveWorkspace = useCallback(
-    async (workspaceId: string) => {
-      try {
-        await workspacesApi.remove(workspaceId);
-        cacheByWorkspaceRef.current.delete(workspaceId);
-        message.success("已从工作区列表移除");
-        await loadWorkspaces();
-      } catch (err) {
-        message.error(apiErrorMessage(err, "移除工作区失败"));
+  useEffect(() => {
+    if (!active) setFullscreen(false);
+    if (!active || !fullscreen) return;
+    function escape(event: KeyboardEvent) {
+      if (
+        event.key === "Escape" &&
+        !event.defaultPrevented &&
+        !event.isComposing
+      ) {
+        setFullscreen(false);
       }
-    },
-    [loadWorkspaces],
-  );
+    }
+    window.addEventListener("keydown", escape);
+    return () => window.removeEventListener("keydown", escape);
+  }, [active, fullscreen]);
 
   function handleCopyPath(path: string) {
     void copyText(path).then((ok) => {
       if (ok) message.success("已复制路径");
     });
-  }
-
-  async function handleDownload(path: string) {
-    if (!activeWorkspace) return;
-    try {
-      const blob = await workspacesApi.fetchFileBlob(
-        activeWorkspace.id,
-        path,
-        false,
-      );
-      saveBlobAsFile(blob, fileBasename(path));
-    } catch (err) {
-      message.error(apiErrorMessage(err, "下载文件失败"));
-    }
   }
 
   function handleRevealFolder(dirPath: string) {
@@ -461,10 +414,7 @@ export default function WorkspacesPage({
   }
 
   function closeFile() {
-    setActiveEntry(null);
-    setGitDiff(null);
-    setActiveGitKey(null);
-    setViewKind("file");
+    setSelection(null);
     setFullscreen(false);
   }
 
@@ -476,12 +426,15 @@ export default function WorkspacesPage({
       setExpandedDirs(dirs);
       setDirCache({});
       if (
-        affected(activeEntry?.path ?? "", change.removed) ||
-        affected(gitDiff?.path ?? "", change.removed)
+        affected(reader.stage.activeEntry?.path ?? "", change.removed) ||
+        affected(reader.stage.diffPath ?? "", change.removed)
       ) {
         closeFile();
       }
+    } else {
+      reader.refresh();
     }
+    setLoadingDirs(new Set());
     const seq = ++contextSeqRef.current;
     fetchWorkspaceContext(activeWorkspace.id, seq);
     dirs.forEach((d) => void loadDirectory(activeWorkspace.id, d, seq));
@@ -492,14 +445,13 @@ export default function WorkspacesPage({
       className={`${styles.page} ${fullscreen ? styles.pageFullscreen : ""}`}
       data-testid="standalone-workspaces-page"
     >
-      <WorkspaceRouteSync onMatch={setSelectedId} />
       <WorkspaceListPane
         width={listWidth}
         workspaces={workspaces}
         loading={listLoading}
         selectedId={activeWorkspace?.id ?? selectedId}
-        onSelect={setSelectedId}
-        onRefresh={() => void loadWorkspaces()}
+        onSelect={selectWorkspace}
+        onRefresh={loadWorkspaces}
         onAddWorkspace={handleAddWorkspace}
         onRemoveWorkspace={handleRemoveWorkspace}
       />
@@ -523,19 +475,19 @@ export default function WorkspacesPage({
         dirCache={dirCache}
         expandedDirs={expandedDirs}
         loadingDirs={loadingDirs}
-        activeFilePath={activeEntry?.path ?? null}
-        activeGitPath={activeGitKey}
+        activeFilePath={reader.stage.activeEntry?.path ?? null}
+        activeGitPath={reader.gitKey}
         gitStatus={gitStatus}
         gitLoading={gitLoading}
         memories={memories}
         memoriesLoading={memoriesLoading}
         onToggleDir={handleToggleDir}
-        onSelectFile={(entry) => void openFileEntry(entry)}
-        onSelectGitFile={(file) => void handleSelectGitFile(file)}
+        onSelectFile={reader.openFile}
+        onSelectGitFile={reader.openDiff}
         onRefresh={() => handleRefreshWorkspace()}
         dirtyPaths={dirtyPaths}
         onChange={handleRefreshWorkspace}
-        onDownload={handleDownload}
+        onDownload={reader.download}
         canWrite={activeWorkspace?.can_write}
       />
       <div
@@ -548,25 +500,16 @@ export default function WorkspacesPage({
       <WorkspaceFileStage
         canWrite={activeWorkspace?.can_write}
         workspace={activeWorkspace}
-        activeEntry={activeEntry}
-        fileText={fileText}
+        {...reader.stage}
         onDirtyChange={onDirtyChange}
-        onFileSaved={setFileText}
-        fileLoading={fileLoading}
-        fileError={fileError}
-        isBinary={isBinary}
-        gitDiff={gitDiff}
-        gitDiffLoading={gitDiffLoading}
-        viewKind={viewKind}
-        onViewKindChange={setViewKind}
         fullscreen={fullscreen}
         onToggleFullscreen={() => setFullscreen((v) => !v)}
         onCloseFile={closeFile}
         onCopyPath={handleCopyPath}
-        onDownload={(p) => void handleDownload(p)}
+        onDownload={reader.download}
         onRevealFolder={handleRevealFolder}
         quickEntries={dirCache["."] ?? []}
-        onSelectFile={(entry) => void openFileEntry(entry)}
+        onSelectFile={reader.openFile}
       />
     </div>
   );

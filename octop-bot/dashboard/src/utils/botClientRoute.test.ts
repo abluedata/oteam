@@ -38,6 +38,25 @@ describe("standalone Bot navigation", () => {
     expect(loginDestination()).toBe("/octop-bot/groups/group_kb_123");
     expect(loginDestination()).toBe("/chat");
   });
+  it.each(["/workspaces", "/workspaces/default", "/workspaces/code_ai_team"])(
+    "returns to %s after login exactly once",
+    (path) => {
+      rememberBotLoginPath(path);
+      expect(loginDestination("/chat", false)).toBe(path);
+      expect(loginDestination()).toBe(path);
+      expect(loginDestination()).toBe("/chat");
+    },
+  );
+  it.each([
+    "//workspaces",
+    "/workspaces/a/b",
+    "/workspaces/..",
+    "/workspaces/%2e%2e",
+    "/workspaces/a?url=other",
+  ])("does not store the invalid workspace path %s", (path) => {
+    rememberBotLoginPath(path);
+    expect(loginDestination()).toBe("/chat");
+  });
   it("rejects external or disallowed web return paths", () => {
     expect(isWebTeamReturnPath("/octop-bot")).toBe(true);
     expect(isWebTeamReturnPath("/octop-bot/groups/g-1")).toBe(true);

@@ -35,13 +35,15 @@ export function useSessionFileEdit({
   const draft = drafts[key];
   const [pending, setPending] = useState<Set<string>>(() => new Set());
   const saving = pending.has(key);
-  const activeKey = useRef<string | null>(null);
+  const active = useRef<{ key: string; onSaved: Options["onSaved"] } | null>(
+    null,
+  );
   useLayoutEffect(() => {
-    activeKey.current = key;
+    active.current = { key, onSaved };
     return () => {
-      activeKey.current = null;
+      active.current = null;
     };
-  }, [key]);
+  }, [key, onSaved]);
 
   // A confirmed tab close discards its draft, a tab switch keeps it.
   useLayoutEffect(() => {
@@ -98,7 +100,7 @@ export function useSessionFileEdit({
         : draft.text;
       await workspacesApi.saveText(workspaceId, path, content, draft.base);
       discard();
-      if (activeKey.current === key) onSaved(content);
+      if (active.current?.key === key) active.current.onSaved(content);
       message.success(t("workspace.saved"));
     } catch (err: unknown) {
       message.error(

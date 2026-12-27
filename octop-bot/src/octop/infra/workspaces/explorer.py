@@ -5,7 +5,7 @@ from __future__ import annotations
 import asyncio
 import contextlib
 from pathlib import Path
-from typing import Any
+from typing import Any, BinaryIO
 
 from octop.i18n import tr
 from octop.infra.bot_groups.ai_team_domain.code_sources import (
@@ -42,6 +42,7 @@ from octop.infra.workspaces.content_search import (
     invalidate_search,
     search_files,
 )
+from octop.infra.workspaces.file_reader import open_regular_file
 
 DEFAULT_WORKSPACE_ID = "default"
 _MAX_FILE_BYTES = 20 * 1024 * 1024
@@ -462,29 +463,42 @@ def create_workspace_subfolder(
     return item
 
 
-def read_workspace_file(root: Path, *, path: str) -> tuple[str, bytes, str, int, int]:
-    """Read a file inside *root* and return ``(name, data, rel_path, size, modified_ms)``."""
+def open_workspace_file(root: Path, *, path: str) -> tuple[str, BinaryIO, str, int, int]:
+    """Open a regular file once. The caller owns the returned stream."""
     rel = _sanitize_rel_path(path)
     if rel == ".":
         raise OctopError(ErrorCode.SLASH_BAD_ARGS, "Cannot read a directory as a file")
-    root_resolved = root.resolve()
-    target = _resolve_under_root(root_resolved, rel)
+    # resolve_workspace_root already authorized a canonical path. Resolving
+    # it again as the trust boundary would follow a replaced workspace root.
+    root = root.absolute()
+    try:
+        target = _resolve_under_root(root, rel)
+        parts = target.relative_to(root).parts
+    except (OSError, RuntimeError, ValueError) as exc:
+        raise OctopError(ErrorCode.FORBIDDEN, "Invalid workspace path") from exc
+    if any(part.casefold() == ".git" for part in (*Path(rel).parts, *parts)):
+        raise OctopError(ErrorCode.FORBIDDEN, "Internal .git directory is not accessible")
     if not target.is_file():
         raise OctopError(ErrorCode.NOT_FOUND, f"File not found: {rel}")
-    try:
-        st = target.stat()
-    except OSError as exc:
-        raise OctopError(ErrorCode.NOT_FOUND, f"Cannot stat file: {exc}") from exc
-    if st.st_size > _MAX_FILE_BYTES:
-        raise OctopError(
-            ErrorCode.SLASH_BAD_ARGS,
-            f"File exceeds preview size limit ({_MAX_FILE_BYTES // (1024 * 1024)} MB)",
-        )
-    try:
-        data = target.read_bytes()
-    except OSError as exc:
-        raise OctopError(ErrorCode.FORBIDDEN, f"Cannot read file: {exc}") from exc
-    return target.name, data, rel, int(st.st_size), int(st.st_mtime * 1000)
+
+    stream, info = open_regular_file(root, target)
+    return target.name, stream, rel, info.st_size, int(info.st_mtime * 1000)
+
+
+def read_workspace_file(root: Path, *, path: str) -> tuple[str, bytes, str, int, int]:
+    """Read a bounded preview even if the file grows after it is opened."""
+    name, stream, rel, size, modified_ms = open_workspace_file(root, path=path)
+    with stream:
+        if size > _MAX_FILE_BYTES:
+            raise OctopError(
+                ErrorCode.SLASH_BAD_ARGS,
+                f"File exceeds preview size limit ({_MAX_FILE_BYTES // (1024 * 1024)} MB)",
+            )
+        try:
+            data = stream.read(size)
+        except OSError as exc:
+            raise OctopError(ErrorCode.FORBIDDEN, "Cannot read workspace file") from exc
+    return name, data, rel, len(data), modified_ms
 
 
 def list_workspace_memories(root: Path) -> list[dict[str, Any]]:

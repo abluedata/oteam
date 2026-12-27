@@ -5,7 +5,7 @@ from __future__ import annotations
 import asyncio
 from typing import Any
 
-from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Query
+from fastapi import APIRouter, BackgroundTasks, Depends, Header, HTTPException, Query
 from fastapi.responses import Response
 from pydantic import BaseModel, Field
 
@@ -310,12 +310,17 @@ async def post_workspace_folder(
     "/{workspace_id}/file",
     summary="Preview or download a file from a workspace",
     response_class=Response,
-    responses={200: {"content": {"application/octet-stream": {}}}},
+    responses={
+        200: {"content": {"application/octet-stream": {}}},
+        206: {"description": "Requested byte range of a download"},
+        416: {"description": "Unsatisfiable byte range"},
+    },
 )
 async def get_workspace_file(
     workspace_id: str,
     path: str = Query(...),
     inline: bool = Query(default=True),
+    byte_range: str | None = Header(default=None, alias="Range"),
     user: User = Depends(_WORKSPACE_PERM),
     server: Any = Depends(get_server),
 ) -> Response:
@@ -328,7 +333,7 @@ async def get_workspace_file(
         octop_home=_octop_home(server),
         allowed_root=allowed_workspace_root(server, user),
     )
-    return await workspace_file_response(root, path, inline=inline)
+    return await workspace_file_response(root, path, inline=inline, byte_range=byte_range)
 
 
 @router.put(

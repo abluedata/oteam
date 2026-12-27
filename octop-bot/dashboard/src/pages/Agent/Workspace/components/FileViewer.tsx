@@ -38,6 +38,7 @@ interface FileViewerProps {
   fromWorkspace?: boolean;
   /** Authenticated blob URL for media/docs (storage browse uses this). */
   fetchUrl?: string;
+  onDownload?: () => void;
   /** When true, text files render with the Monaco editor. */
   editMode: boolean;
   saving?: boolean;
@@ -62,6 +63,7 @@ export default function FileViewer({
   path,
   fromWorkspace = true,
   fetchUrl,
+  onDownload,
   editMode,
   saving = false,
   value,
@@ -102,6 +104,7 @@ export default function FileViewer({
         agentId={agentId}
         path={path}
         kind={docKind}
+        onDownload={onDownload}
         fromWorkspace={fromWorkspace}
         fetchUrl={fetchUrl}
       />

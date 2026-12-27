@@ -37,7 +37,9 @@ export function isWebTeamReturnPath(path: string): boolean {
   return (
     /^\/octop-bot(?:\/(?:groups\/[^/?#\\]+|my-ai|experiences|bots(?:\/[^/?#\\]+(?:\/[^/?#\\]+)?)?))?\/?$/.test(
       path,
-    ) || /^\/chat\/groups\/[^/?#\\]+\/?$/.test(path)
+    ) ||
+    /^\/chat\/groups\/[^/?#\\]+\/?$/.test(path) ||
+    /^\/workspaces(?:\/[A-Za-z0-9_-]+)?\/?$/.test(path)
   );
 }
 

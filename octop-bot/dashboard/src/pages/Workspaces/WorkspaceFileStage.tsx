@@ -45,6 +45,7 @@ interface WorkspaceFileStageProps {
     "id" | "name" | "root_path" | "display_path"
   > | null;
   compact?: boolean;
+  revision?: number;
   canWrite?: boolean;
   fetchUrlOverride?: string;
   highlightRange?: { startLine: number; endLine: number } | null;
@@ -76,6 +77,7 @@ interface WorkspaceFileStageProps {
 export default function WorkspaceFileStage({
   workspace,
   compact = false,
+  revision = 0,
   canWrite = false,
   fetchUrlOverride,
   highlightRange: linkRange,
@@ -118,9 +120,7 @@ export default function WorkspaceFileStage({
   const readerRef = useRef<HTMLDivElement | null>(null);
 
   const activePath =
-    viewKind === "diff" && (gitDiff || diffPath)
-      ? gitDiff?.path ?? diffPath
-      : activeEntry?.path ?? null;
+    viewKind === "diff" ? diffPath ?? gitDiff?.path : activeEntry?.path;
   const stageClass = `${styles.stagePane} ${
     compact ? styles.compactStage : ""
   }`;
@@ -316,7 +316,7 @@ export default function WorkspaceFileStage({
         </div>
 
         <div className={styles.stageToolbar}>
-          {!compact && gitDiff && (
+          {!compact && gitDiff && activeEntry && (
             <Segmented
               size="small"
               value={viewKind}
@@ -387,16 +387,18 @@ export default function WorkspaceFileStage({
               <Copy size={14} />
             </button>
           </Tooltip>
-          <Tooltip title="下载文件">
-            <button
-              type="button"
-              className={styles.iconBtn}
-              aria-label="下载文件"
-              onClick={() => onDownload(activePath)}
-            >
-              <ArrowDownToLine size={14} />
-            </button>
-          </Tooltip>
+          {(compact || activeEntry) && (
+            <Tooltip title="下载文件">
+              <button
+                type="button"
+                className={styles.iconBtn}
+                aria-label="下载文件"
+                onClick={() => onDownload(activePath)}
+              >
+                <ArrowDownToLine size={14} />
+              </button>
+            </Tooltip>
+          )}
           {onToggleFullscreen && (
             <Tooltip title={fullscreen ? "退出全景全屏" : "全景全屏查看"}>
               <button
@@ -579,6 +581,8 @@ export default function WorkspaceFileStage({
         ) : (
           <div className={needsFill ? styles.readerFill : styles.readerScroll}>
             <FileViewer
+              key={JSON.stringify([fetchUrl, revision])}
+              onDownload={() => onDownload(activePath)}
               path={activePath}
               fetchUrl={fetchUrl}
               editMode={false}

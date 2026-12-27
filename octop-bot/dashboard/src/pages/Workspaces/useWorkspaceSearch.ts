@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useLayoutEffect, useRef, useState } from "react";
 import {
   type StandaloneWorkspaceFileEntry,
   workspacesApi,
@@ -11,7 +11,7 @@ export function useWorkspaceSearch(workspaceId: string | null | undefined) {
   );
   const [searchLoading, setLoading] = useState(false);
   const pending = useRef<AbortController | null>(null);
-  useEffect(() => () => pending.current?.abort(), [workspaceId]);
+  useLayoutEffect(() => () => pending.current?.abort(), [workspaceId]);
 
   // Start the request in the input event so it overlaps React rendering.
   const setSearchQuery = useCallback(

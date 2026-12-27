@@ -5,10 +5,10 @@ import {
 } from "../OctopBot/aiTeam/taskFileProbe";
 import type {
   StandaloneWorkspaceFileEntry,
-  StandaloneWorkspaceGitDiff,
   StandaloneWorkspaceGitStatus,
   StandaloneWorkspaceMemoryEntry,
 } from "../../api/modules/workspaces";
+import type { WorkspaceSelection } from "./useWorkspaceReader";
 import type { ExplorerTabKey } from "./WorkspaceExplorerPane";
 
 export async function probeWorkspaceTextBlob(
@@ -32,13 +32,7 @@ export interface WorkspaceViewSnapshot {
   expandedDirs: Set<string>;
   gitStatus: StandaloneWorkspaceGitStatus | null;
   memories: StandaloneWorkspaceMemoryEntry[];
-  activeEntry: StandaloneWorkspaceFileEntry | null;
-  fileText: string;
-  fileError: string;
-  isBinary: boolean;
-  activeGitKey: string | null;
-  gitDiff: StandaloneWorkspaceGitDiff | null;
-  viewKind: "file" | "diff";
+  selection: WorkspaceSelection | null;
   cachedAt: number;
 }
 
@@ -53,12 +47,6 @@ export function createEmptyWorkspaceSnapshot(): Omit<
     expandedDirs: new Set(),
     gitStatus: null,
     memories: [],
-    activeEntry: null,
-    fileText: "",
-    fileError: "",
-    isBinary: false,
-    activeGitKey: null,
-    gitDiff: null,
-    viewKind: "file",
+    selection: null,
   };
 }

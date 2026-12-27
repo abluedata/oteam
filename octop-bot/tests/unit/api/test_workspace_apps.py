@@ -86,6 +86,28 @@ def test_authoring_registers_private_workspace_but_does_not_start_or_authorize_a
     assert all(ws["id"] != key for ws in c.get("/api/workspaces").json()["items"])
 
 
+def test_app_source_download_keeps_sandbox_and_owner_checks_with_ranges(store):
+    app = create(store)
+    url = f"/api/workspaces/{app['workspace_id']}/file"
+    params = {"path": app["file"], "inline": "false"}
+    headers = {"Range": "bytes=4-8"}
+    for options, code, expected in [({}, 200, HTML), (headers, 206, "draft")]:
+        result = store.client.get(url, params=params, headers=options)
+        assert result.status_code == code
+        assert result.text == expected
+        assert "sandbox" in result.headers["Content-Security-Policy"]
+        assert result.headers["X-Content-Type-Options"] == "nosniff"
+        assert result.headers["Content-Disposition"].startswith("attachment")
+    root = creation_workspace(store.services, store.owner, app["workspace_id"], None).root
+    relative = (root / app["file"]).relative_to(store.services.paths.root)
+    store.sign_in(store.other)
+    assert store.client.get(url, params=params, headers=headers).status_code == 404
+    params["path"] = relative.as_posix()
+    denied = store.client.get("/api/workspaces/default/file", params=params, headers=headers)
+    assert denied.status_code == 403
+    assert "content-range" not in denied.headers
+
+
 def test_explicit_oteam_session_uses_the_authors_draft_directory(store):
     app = create(store)
     root = app_workspace_dir(store.owner.id, store.services.paths.root, None)

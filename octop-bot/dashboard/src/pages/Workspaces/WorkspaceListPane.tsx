@@ -1,5 +1,5 @@
 import { LocalFileMenu } from "../../components/LocalFileMenu";
-import { useMemo, useState } from "react";
+import { useMemo, useRef, useState } from "react";
 import { Button, Input, Modal, Popconfirm, Tooltip, message } from "antd";
 import { useTranslation } from "react-i18next";
 import {
@@ -27,15 +27,16 @@ function WorkspaceDelegation({
   onRefresh,
 }: {
   workspace: StandaloneWorkspaceItem;
-  onRefresh: () => void;
+  onRefresh: () => Promise<unknown>;
 }) {
   const { t } = useTranslation();
   const [pending, setPending] = useState(false);
   async function toggle() {
+    if (pending) return;
     setPending(true);
     try {
       await workspacesApi.setDelegation(workspace.id, !workspace.delegated);
-      onRefresh();
+      await onRefresh();
     } catch {
       message.error(
         t("workspaceDelegation.failed", "未能更新授权，请刷新工作区后重试。"),
@@ -99,7 +100,7 @@ interface WorkspaceListPaneProps {
   loading: boolean;
   selectedId: string;
   onSelect: (workspaceId: string) => void;
-  onRefresh: () => void;
+  onRefresh: () => Promise<unknown>;
   onAddWorkspace: (location: string, name?: string) => Promise<void>;
   onRemoveWorkspace: (workspaceId: string) => Promise<void>;
 }
@@ -121,6 +122,10 @@ export default function WorkspaceListPane({
   const [locationInput, setLocationInput] = useState("");
   const [nameInput, setNameInput] = useState("");
   const [submitting, setSubmitting] = useState(false);
+  const busy = useRef(false);
+  const [removing, setRemoving] = useState<StandaloneWorkspaceItem | null>(
+    null,
+  );
 
   const filtered = useMemo(() => {
     const q = query.trim().toLowerCase();
@@ -133,44 +138,67 @@ export default function WorkspaceListPane({
     );
   }, [workspaces, query]);
 
-  const handlePickNativeOrModal = async () => {
-    const bridge = getDesktopBridge();
-    if (bridge?.openDirectoryPicker) {
-      try {
-        const picked = await bridge.openDirectoryPicker();
-        if (!picked) return;
-        setSubmitting(true);
-        try {
-          await onAddWorkspace(picked);
-        } finally {
-          setSubmitting(false);
-        }
-        return;
-      } catch {
-        // Fall through to manual path modal if native picker fails.
-      }
+  async function submit(operation: () => Promise<void>) {
+    if (busy.current) return;
+    busy.current = true;
+    setSubmitting(true);
+    try {
+      await operation();
+    } finally {
+      busy.current = false;
+      setSubmitting(false);
     }
-    setLocationInput("");
-    setNameInput("");
-    setAddOpen(true);
-  };
+  }
 
-  const handleConfirmAdd = async () => {
-    const loc = locationInput.trim();
-    if (!loc) {
+  async function add(location: string, name?: string) {
+    try {
+      await onAddWorkspace(location, name);
+      setAddOpen(false);
+    } catch {
+      // The page reports the error. Keep the picked path and any edited name.
+      setLocationInput(location);
+      setAddOpen(true);
+    }
+  }
+
+  function handlePickNativeOrModal() {
+    return submit(async () => {
+      setNameInput("");
+      setLocationInput("");
+      const bridge = getDesktopBridge();
+      if (bridge?.openDirectoryPicker) {
+        try {
+          const picked = await bridge.openDirectoryPicker();
+          if (picked) await add(picked);
+          return;
+        } catch {
+          // The manual path dialog is also available when the native picker fails.
+        }
+      }
+      setAddOpen(true);
+    });
+  }
+
+  function handleConfirmAdd() {
+    const location = locationInput.trim();
+    if (!location) {
       message.warning("请输入本地文件夹路径");
       return;
     }
-    setSubmitting(true);
-    try {
-      await onAddWorkspace(loc, nameInput.trim() || undefined);
-      setAddOpen(false);
-      setLocationInput("");
-      setNameInput("");
-    } finally {
-      setSubmitting(false);
-    }
-  };
+    void submit(() => add(location, nameInput.trim() || undefined));
+  }
+
+  function confirmRemove() {
+    if (!removing) return;
+    void submit(async () => {
+      try {
+        await onRemoveWorkspace(removing.id);
+        setRemoving(null);
+      } catch {
+        // The page reports the error. Keep the confirmation available for retry.
+      }
+    });
+  }
 
   return (
     <aside
@@ -204,6 +232,7 @@ export default function WorkspaceListPane({
               type="button"
               className={styles.iconBtn}
               aria-label="添加工作区"
+              disabled={submitting}
               onClick={() => void handlePickNativeOrModal()}
             >
               <Plus size={15} />
@@ -274,7 +303,7 @@ export default function WorkspaceListPane({
                       aria-label={`移除工作区 ${ws.name}`}
                       onClick={(e) => {
                         e.stopPropagation();
-                        void onRemoveWorkspace(ws.id);
+                        if (!submitting) setRemoving(ws);
                       }}
                     >
                       <Trash2 size={13} />
@@ -312,14 +341,26 @@ export default function WorkspaceListPane({
       </div>
 
       <Modal
+        title="移除工作区"
+        open={Boolean(removing)}
+        onCancel={() => !submitting && setRemoving(null)}
+        onOk={confirmRemove}
+        okButtonProps={{ danger: true }}
+        confirmLoading={submitting}
+        okText="确认移除"
+        cancelText="取消"
+      >
+        确认从工作区列表移除「{removing?.name}」？此操作不会删除磁盘文件。
+      </Modal>
+      <Modal
         title="添加本地工作区"
         open={addOpen}
-        onCancel={() => setAddOpen(false)}
-        onOk={() => void handleConfirmAdd()}
+        onCancel={() => !submitting && setAddOpen(false)}
+        onOk={handleConfirmAdd}
         confirmLoading={submitting}
         okText="添加"
         cancelText="取消"
-        destroyOnClose
+        destroyOnHidden
       >
         <div style={{ display: "flex", flexDirection: "column", gap: 12 }}>
           <div>
@@ -327,10 +368,13 @@ export default function WorkspaceListPane({
               本地文件夹路径
             </div>
             <Input
+              disabled={submitting}
               value={locationInput}
               onChange={(e) => setLocationInput(e.target.value)}
               placeholder="例如 D:\workspace\agent\ai-team 或 /Users/name/project"
-              onPressEnter={() => void handleConfirmAdd()}
+              onPressEnter={(event) =>
+                !event.nativeEvent.isComposing && handleConfirmAdd()
+              }
             />
           </div>
           <div>
@@ -338,19 +382,30 @@ export default function WorkspaceListPane({
               显示名称（可选）
             </div>
             <Input
+              disabled={submitting}
               value={nameInput}
               onChange={(e) => setNameInput(e.target.value)}
               placeholder="留空则自动使用目录名"
-              onPressEnter={() => void handleConfirmAdd()}
+              onPressEnter={(event) =>
+                !event.nativeEvent.isComposing && handleConfirmAdd()
+              }
             />
           </div>
           {getDesktopBridge()?.openDirectoryPicker && (
             <Button
               size="small"
-              onClick={async () => {
-                const picked = await getDesktopBridge()?.openDirectoryPicker();
-                if (picked) setLocationInput(picked);
-              }}
+              disabled={submitting}
+              onClick={() =>
+                void submit(async () => {
+                  try {
+                    const picked =
+                      await getDesktopBridge()?.openDirectoryPicker();
+                    if (picked) setLocationInput(picked);
+                  } catch {
+                    message.error("无法选择目录，请手动输入路径");
+                  }
+                })
+              }
             >
               通过系统窗口选择目录…
             </Button>
