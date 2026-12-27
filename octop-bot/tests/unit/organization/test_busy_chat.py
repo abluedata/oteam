@@ -144,6 +144,35 @@ def test_natural_dispatch_then_guide_does_not_start_another_expert(chat, busy):
     assert busy.hub.is_turn_active(TID)
 
 
+def test_two_independent_jobs_to_one_expert_do_not_block_another_question(chat, busy):
+    chat.hold()
+    delegate = {"action": "delegate", "assistant": "doc"}
+    jobs = ["请功能文档梳理专家起草导出说明", "另开一项，请功能文档梳理专家整理扫码需求"]
+    receipts = [busy.post(job, delegate).json() for job in jobs]
+    assert all(receipt["kind"] == "accepted" for receipt in receipts)
+
+    async def started():
+        async with asyncio.timeout(4):
+            while len(chat.inputs) < 2:
+                await asyncio.sleep(0.01)
+
+    chat.client.portal.call(started)
+    tasks = chat.items()
+    assert len(tasks) == 2 and all(item.status == "running" for item in tasks)
+    assert {item.source_message_id for item in tasks} == {r["message_id"] for r in receipts}
+    assert len({item.run_id for item in tasks}) == 2
+    assert len({item.execution_steps[0].session_id for item in tasks}) == 2
+    assert all(msg.tenant_id == "doc" for msg in chat.inputs)
+    assert all(sum(job in msg.text for job in jobs) == 1 for msg in chat.inputs)
+    answer = busy.post("现在进度怎么样？", {"action": "answer", "text": "两项都在执行。"})
+    assert answer.json()["kind"] == "answer" and busy.hub.is_turn_active(TID)
+    visible = json.loads(busy.prompts[-1][1].content)["context"]["tasks"]
+    assert {item["task_id"] for item in visible} == {task.group_id for task in tasks}
+    chat.client.portal.call(busy.hub.mark_turn_idle, TID)
+    chat.drain()
+    assert len(chat.inputs) == len(chat.reports) == 2
+
+
 @pytest.mark.parametrize(
     "text,choice",
     [
@@ -170,6 +199,30 @@ def test_permission_idle_and_hitl_are_checked_before_inference(chat, busy):
     busy.pause()
     assert busy.post("问").status_code == 409
     assert not busy.prompts and not chat.items()
+
+
+def test_pending_preview_is_private_read_only_and_expires_with_the_write(chat, busy):
+    question = "检查进度"
+    answer = busy.post(question, {"action": "answer", "text": "还在处理。"}).json()
+    path = URL + "?source_id=" + TID
+    assert chat.client.get(path, headers={"x-test-user": "xiaozhang_demo"}).status_code == 403
+    for _ in range(2):
+        preview = chat.client.get(path)
+        assert preview.status_code == 200
+        assert "no-store" in preview.headers["cache-control"]
+        [turn] = preview.json()
+        assert turn["message_id"] == answer["message_id"]
+        assert turn["text"] == question and turn["reply"] == answer
+    assert len(busy.prompts) == 1 and not chat.items()
+    chat.client.portal.call(busy.hub.mark_turn_idle, TID)
+
+    async def written():
+        async with asyncio.timeout(2):
+            while not busy.saved:
+                await asyncio.sleep(0.01)
+
+    chat.client.portal.call(written)
+    assert chat.client.get(path).json() == []
 
 
 def test_pause_appearing_during_inference_prevents_side_effects(chat, busy):

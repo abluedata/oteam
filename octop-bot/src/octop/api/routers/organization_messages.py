@@ -22,7 +22,7 @@ from octop.infra.organization.message_links import (
     MessageLinks,
     MessageSourceKind,
 )
-from octop.infra.organization.parallel_chat import ParallelReply, ParallelRequest
+from octop.infra.organization.parallel_chat import ParallelPreview, ParallelReply, ParallelRequest
 from octop.infra.organization.personal_archive import PrivateArchiveRequest, archive_private_task
 from octop.infra.organization.personal_panel import (
     ContinuePrivateTask,
@@ -64,6 +64,26 @@ class CoordinateChatRequest(BaseModel):
         if value.startswith(("prop_", "turn-")):
             raise ValueError("reserved_command_id")
         return value
+
+
+@router.get(
+    "/chat-coordination/parallel",
+    summary="Read pending private replies before they reach conversation history",
+    response_model=list[ParallelPreview],
+)
+async def pending_parallel_chat(
+    source_id: str,
+    response: Response,
+    user: Owner,
+    runs: Runs,
+    server: OctopServer = Depends(get_server),
+) -> list[ParallelPreview]:
+    response.headers["Cache-Control"] = "private, no-store"
+    with control_errors(private_turn=True):
+        sessions = runs.org.sessions
+        if not sessions or server.services is None:
+            raise ControlError("blocked")
+        return await sessions.parallel_chat.pending(server.services, user.id, source_id)
 
 
 @router.post(

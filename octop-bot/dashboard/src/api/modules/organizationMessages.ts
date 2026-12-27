@@ -161,7 +161,21 @@ export interface ParallelReply {
   receipt?: Record<string, unknown> | null;
 }
 
+export interface ParallelPreview {
+  message_id: string;
+  text: string;
+  timestamp: number;
+  reply: ParallelReply | null;
+}
+
 export const organizationMessagesApi = {
+  parallelPending: (source: string, signal: AbortSignal) =>
+    request<ParallelPreview[]>(
+      `/organization/chat-coordination/parallel?source_id=${encodeURIComponent(
+        source,
+      )}`,
+      { signal, cache: "no-store" },
+    ),
   parallel: (body: {
     source_id: string;
     command_id: string;

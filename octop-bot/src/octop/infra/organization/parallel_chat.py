@@ -5,7 +5,8 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
-from collections import OrderedDict
+import time
+from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any, Literal
 
 from langchain_core.messages import AIMessage, BaseMessage, HumanMessage, ToolMessage
@@ -56,6 +57,23 @@ class ParallelReply(BaseModel):
     text: str = ""
     tool: str = ""
     receipt: dict[str, Any] | None = None
+
+
+class ParallelPreview(BaseModel):
+    message_id: str
+    text: str
+    timestamp: int
+    reply: ParallelReply | None
+
+
+@dataclass(frozen=True, slots=True)
+class _Turn:
+    request: ParallelRequest
+    task: asyncio.Task[ParallelReply]
+    timestamp: int
+
+    def reply(self) -> ParallelReply | None:
+        return self.task.result() if self.task.done() else None
 
 
 class _Decision(BaseModel):
@@ -115,9 +133,7 @@ class ParallelChat:
 
     def __init__(self, sessions: ExpertSessions):
         self.sessions = sessions
-        self._turns: OrderedDict[
-            tuple[int, str, str], tuple[ParallelRequest, asyncio.Task[ParallelReply]]
-        ] = OrderedDict()
+        self._turns: dict[tuple[int, str, str], _Turn] = {}
         self._writes: dict[tuple[int, str, str], asyncio.Task[None]] = {}
         self._followups: dict[tuple[int, str, str], str] = {}
         self._closing = False
@@ -127,26 +143,52 @@ class ParallelChat:
         for key in reversed(self._writes):
             if key[:2] != (owner, tid):
                 continue
-            if self._turns[key][0].message_id == mid or self._followups.get(key) == task_id:
+            if self._turns[key].request.message_id == mid or self._followups.get(key) == task_id:
                 await asyncio.shield(self._writes[key])
                 return
 
     async def shutdown(self) -> None:
         self._closing = True
-        jobs = [t for _, t in self._turns.values() if not t.done()]
+        jobs = [t.task for t in self._turns.values() if not t.task.done()]
         writes = list(self._writes.values())
         for job in [*jobs, *writes]:
             job.cancel()
         await asyncio.gather(*jobs, *writes, return_exceptions=True)
 
-    def _authorize(self, services: SharedServices, owner: int, tid: str, chief: str) -> ThreadRow:
+    def _authorize(
+        self, services: SharedServices, owner: int, tid: str, chief: str | None = None
+    ) -> ThreadRow:
         thread = private_chief_thread(services.db, owner, tid)
-        if thread.agent_id != chief or not module_allowed(services.db, owner):
+        if (chief is not None and thread.agent_id != chief) or not module_allowed(
+            services.db, owner
+        ):
             raise OctopError.localized(ErrorCode.FORBIDDEN)
-        row = self.sessions.registry.get_row(chief)
+        row = self.sessions.registry.get_row(thread.agent_id)
         if not row or row.user_id != owner or not row.enabled or row.kind == "team":
             raise OctopError.localized(ErrorCode.FORBIDDEN)
         return thread
+
+    async def pending(
+        self, services: SharedServices, owner: int, tid: str
+    ) -> list[ParallelPreview]:
+        """Restore only unwritten turns for this private chat, never submit or await a job."""
+        await asyncio.to_thread(self._authorize, services, owner, tid)
+        previews = []
+        for key in self._writes:
+            if key[:2] != (owner, tid):
+                continue
+            turn = self._turns[key]
+            if turn.task.cancelled() or (turn.task.done() and turn.task.exception()):
+                continue
+            previews.append(
+                ParallelPreview(
+                    message_id=turn.request.message_id,
+                    text=turn.request.text,
+                    timestamp=turn.timestamp,
+                    reply=turn.reply(),
+                )
+            )
+        return previews
 
     def _paused(self, owner: int, tid: str, chief: str) -> bool:
         store = self.sessions.gateway.processor.hitl_coordinator.store
@@ -156,23 +198,21 @@ class ParallelChat:
         self, services: SharedServices, user: User, body: ParallelRequest
     ) -> ParallelReply:
         owner, tid = user.id, body.source_id
-        thread = await asyncio.to_thread(private_chief_thread, services.db, owner, tid)
+        thread = await asyncio.to_thread(self._authorize, services, owner, tid)
         chief = thread.agent_id
-        await asyncio.to_thread(self._authorize, services, owner, tid, chief)
         if self._closing:
             raise ControlError("blocked")
         key = (owner, tid, body.command_id)
         cached = self._turns.get(key)
         if cached:
-            original, task = cached
-            if original != body:
+            if cached.request != body:
                 raise ControlError("source_conflict")
-            return await asyncio.shield(task)
+            return await asyncio.shield(cached.task)
         if self._paused(owner, tid, chief):
             raise ControlError("blocked")
         if not self.sessions.gateway.ws_hub.is_turn_active(tid):
             return ParallelReply(kind="inactive", message_id=body.message_id)
-        if sum(k[0] == owner and not t.done() for k, (_, t) in self._turns.items()) >= 8:
+        if sum(k[0] == owner and not t.task.done() for k, t in self._turns.items()) >= 8:
             raise ControlError("busy")
         if len(self._turns) >= 128:
             oldest = next((k for k in self._turns if k not in self._writes), None)
@@ -181,7 +221,7 @@ class ParallelChat:
             del self._turns[oldest]
         previous = next((self._writes[k] for k in reversed(self._writes) if k[:2] == key[:2]), None)
         task = asyncio.create_task(self._run(services, owner, thread, body))
-        self._turns[key] = (body, task)
+        self._turns[key] = _Turn(body, task, time.time_ns() // 1_000_000)
 
         async def persist() -> None:
             # Only history is serialized. A slow question cannot delay later replies.
@@ -218,9 +258,11 @@ class ParallelChat:
                 continue
             if key[2] == body.command_id:
                 break
-            previous, task = self._turns[key]
-            if task.done() and not task.cancelled() and not task.exception():
-                answers.append({"question": previous.text[:800], "reply": task.result().text[:800]})
+            turn = self._turns[key]
+            if turn.task.done() and not turn.task.cancelled() and not turn.task.exception():
+                answers.append(
+                    {"question": turn.request.text[:800], "reply": turn.task.result().text[:800]}
+                )
         return answers[-6:]
 
     def _context(

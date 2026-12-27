@@ -41,6 +41,18 @@ type Exchange = {
   failed?: boolean;
 };
 
+// Only a random ID survives a reload. Text and approvals stay on the server.
+function recoveryMarker(source: string, value?: string) {
+  const key = "oteam:parallel:" + source;
+  try {
+    if (value === "") sessionStorage.removeItem(key);
+    else if (value) sessionStorage.setItem(key, value);
+    return sessionStorage.getItem(key);
+  } catch {
+    return null;
+  }
+}
+
 /** Keep extra turns separate from the live socket's streaming bubble and cancel controller. */
 export function useParallelChat({
   enabled,
@@ -71,12 +83,88 @@ export function useParallelChat({
     [messages, turns.length],
   );
   useEffect(() => {
+    if (!available || !threadId) return;
+    const marker = recoveryMarker(source);
+    if (!marker) return;
+    const controller = new AbortController();
+    let timer: number | undefined;
+    let unfinished = new Set<string>();
+    const restore = async () => {
+      const rows = await organizationMessagesApi.parallelPending(
+        threadId,
+        controller.signal,
+      );
+      if (controller.signal.aborted) return;
+      const prior = unfinished;
+      unfinished = new Set(
+        rows.filter((r) => !r.reply).map((r) => r.message_id),
+      );
+      if (rows.length || prior.size) {
+        setTurns((prev) => {
+          const old = new Map(
+            prev
+              .filter((v) => v.source === source)
+              .map((v) => [v.question.id, v]),
+          );
+          const restored: Exchange[] = rows.map((row) => {
+            const known = old.get(row.message_id);
+            old.delete(row.message_id);
+            return {
+              source,
+              question: known?.question ?? {
+                id: row.message_id,
+                role: "user",
+                content: row.text,
+                timestamp: row.timestamp,
+                status: "done",
+              },
+              reply: row.reply ?? known?.reply,
+            };
+          });
+          for (const entry of old.values()) {
+            restored.push(
+              prior.has(entry.question.id) && !entry.reply
+                ? { ...entry, failed: true }
+                : entry,
+            );
+          }
+          return [...prev.filter((v) => v.source !== source), ...restored];
+        });
+      }
+      if (!rows.length && recoveryMarker(source) === marker)
+        recoveryMarker(source, "");
+      if (unfinished.size)
+        timer = window.setTimeout(() => void restore().catch(onError), 1500);
+    };
+    const onError = () => {
+      if (!controller.signal.aborted && unfinished.size) {
+        setTurns((prev) =>
+          prev.map((turn) =>
+            turn.source === source &&
+            unfinished.has(turn.question.id) &&
+            !turn.reply
+              ? { ...turn, failed: true }
+              : turn,
+          ),
+        );
+      }
+    };
+    void restore().catch(onError);
+    return () => {
+      controller.abort();
+      window.clearTimeout(timer);
+    };
+  }, [available, source, threadId]);
+
+  useEffect(() => {
     if (
       turns.some(
         (turn) =>
           turn.source === source && saved.has(turn.question.id + "-reply"),
       )
     ) {
+      const marker = recoveryMarker(source);
+      if (marker && saved.has(marker + "-reply")) recoveryMarker(source, "");
       setTurns((prev) =>
         prev.filter(
           (turn) =>
@@ -121,6 +209,7 @@ export function useParallelChat({
       inFlight.current.add(key);
       const commandId = newId();
       const id = "parallel-" + commandId;
+      recoveryMarker(source, id);
       const question: ChatMessage = {
         id,
         role: "user",

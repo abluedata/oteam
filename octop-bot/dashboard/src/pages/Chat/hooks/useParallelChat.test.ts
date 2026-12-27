@@ -48,9 +48,100 @@ function setup() {
   };
 }
 
-afterEach(() => vi.restoreAllMocks());
+afterEach(() => {
+  sessionStorage.clear();
+  vi.useRealTimers();
+  vi.restoreAllMocks();
+});
 
 describe("private messages during an active turn", () => {
+  it("restores a pending exchange in the same tab without storing the private text or sending it twice", async () => {
+    const pending = vi.spyOn(organizationMessagesApi, "parallelPending");
+    const { props, result, submit, unmount } = setup();
+    expect(pending).not.toHaveBeenCalled();
+    const question = "验收材料在这里";
+    const text = "请指定原任务";
+    submit.mockImplementationOnce(async (body) => ({
+      kind: "clarify",
+      message_id: "parallel-" + body.command_id,
+      text,
+    }));
+    await act(async () => {
+      result.current.send({ text: question });
+    });
+    expect(JSON.stringify(sessionStorage)).not.toContain(question);
+    expect(JSON.stringify(sessionStorage)).not.toContain(text);
+    const id = "parallel-" + submit.mock.calls[0][0].command_id;
+    unmount();
+    pending.mockResolvedValueOnce([
+      {
+        message_id: id,
+        text: question,
+        timestamp: 1234,
+        reply: { kind: "clarify", message_id: id, text },
+      },
+    ]);
+    const reload = renderHook(useParallelChat, {
+      initialProps: { ...props, userId: 7 },
+    });
+    expect(pending).not.toHaveBeenCalled();
+    reload.rerender(props);
+    await waitFor(() =>
+      expect(reload.result.current.messages.at(-1)?.content).toBe(text),
+    );
+    expect(reload.result.current.messages.at(-2)?.content).toBe(question);
+    expect(submit).toHaveBeenCalledTimes(1);
+    reload.rerender({ ...props, messages: reload.result.current.messages });
+    reload.unmount();
+    renderHook(useParallelChat, { initialProps: props });
+    expect(pending).toHaveBeenCalledTimes(1);
+  });
+
+  it("checks only an unfinished reply after a reload, then stops without resubmitting", async () => {
+    vi.useFakeTimers();
+    const pending = vi.spyOn(organizationMessagesApi, "parallelPending");
+    const { props, result, submit, unmount } = setup();
+    let finish!: (value: ParallelReply) => void;
+    submit.mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          finish = resolve;
+        }),
+    );
+    act(() => {
+      result.current.send({ text: "正在处理的问题" });
+    });
+    const id = "parallel-" + submit.mock.calls[0][0].command_id;
+    const row = { message_id: id, text: "正在处理的问题", timestamp: 456 };
+    const reply: ParallelReply = {
+      kind: "answer",
+      message_id: id,
+      text: "已处理",
+    };
+    unmount();
+    pending
+      .mockResolvedValueOnce([{ ...row, reply: null }])
+      .mockResolvedValueOnce([{ ...row, reply }]);
+    const reload = renderHook(useParallelChat, { initialProps: props });
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(0);
+    });
+    expect(reload.result.current.messages.at(-1)?.content).toBe(
+      "chat.parallel.pending",
+    );
+    await act(async () => {
+      finish(reply);
+      await vi.advanceTimersByTimeAsync(5000);
+    });
+    expect(reload.result.current.messages.map((m) => m.content)).toEqual([
+      "正在整理",
+      row.text,
+      reply.text,
+    ]);
+    expect(pending).toHaveBeenCalledTimes(2);
+    expect(submit).toHaveBeenCalledTimes(1);
+  });
+
   it("starts a question and independent job immediately, with out-of-order receipts and the original stream untouched", async () => {
     const { props, result, submit } = setup();
     let finish!: (r: ParallelReply) => void;

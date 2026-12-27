@@ -87,6 +87,10 @@ async def test_concurrent_questions_reply_out_of_order_but_save_in_input_order(
                 quick = await asyncio.wait_for(client.post(URL, headers=auth, json=other), 4)
                 assert quick.status_code == 200 and quick.json()["text"] == "三项"
                 assert not slow.done() and not pushes and hub.is_turn_active(tid)
+                preview = await client.get(URL, headers=auth, params={"source_id": tid})
+                pending, finished = preview.json()
+                assert pending["text"] == question and pending["reply"] is None
+                assert finished["reply"] == quick.json()
             finally:
                 finish_slow.set()
                 first, second = await asyncio.wait_for(slow, 4)

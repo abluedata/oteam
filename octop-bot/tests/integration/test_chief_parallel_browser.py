@@ -88,6 +88,11 @@ async def test_open_chief_can_answer_and_delegate_without_cancelling_or_autoqueu
             await expect(page.get_by_role("list", name="排队中的消息")).to_be_visible()
             await page.get_by_role("button", name="取回编辑").click()
             await expect(box).to_have_value("手动等上一轮")
+            await page.reload(wait_until="domcontentloaded")
+            await expect(page.get_by_text(answer, exact=True)).to_be_visible(timeout=4500)
+            await expect(page.get_by_text(ask, exact=True)).to_be_visible()
+            await expect(page.get_by_text(job, exact=True)).to_have_count(1)
+            assert gateway.ws_hub.is_turn_active(tid)
             assert decisions == [question, job, vague] and len(sent) == 1
         finally:
             release.set()
