@@ -92,6 +92,7 @@ const ChatInput = forwardRef<ChatInputHandle, ChatInputProps>(
       onPublishTask,
       availableModels,
       selectedModel,
+      modelPreference,
       onModelChange,
       reasoningMode = "auto",
       reasoningEffort = null,
@@ -1082,6 +1083,7 @@ const ChatInput = forwardRef<ChatInputHandle, ChatInputProps>(
             decisionSaved={decisionSaved}
             availableModels={availableModels}
             selectedModel={selectedModel}
+            modelPreference={modelPreference}
             onModelChange={onModelChange}
             reasoningMode={reasoningMode}
             reasoningEffort={reasoningEffort}

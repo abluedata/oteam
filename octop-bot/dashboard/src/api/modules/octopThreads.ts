@@ -230,7 +230,7 @@ export const octopThreadsApi = {
   personal: (agentId: string) =>
     request<{ thread_id: string }>(
       `/agents/${encodeURIComponent(agentId)}/personal-thread`,
-      { method: "PUT" },
+      { method: "PUT", priority: "high" },
     ),
 
   list: (agentId: string, limit = 50) =>
@@ -246,9 +246,10 @@ export const octopThreadsApi = {
       { method: "POST" },
     ),
 
-  historyMigrationStatus: (agentId: string) =>
+  historyMigrationStatus: (agentId: string, signal?: AbortSignal) =>
     request<HistoryMigrationStatus>(
       `/agents/${encodeURIComponent(agentId)}/history-migration/status`,
+      { priority: "low", signal },
     ),
 
   startHistoryMigration: (agentId: string) =>

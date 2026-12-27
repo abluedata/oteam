@@ -109,7 +109,9 @@ def load_chain_for_key(services: SharedServices, session_key: str) -> SessionCha
     raw = services.settings_repo.get(chain_setting_key(session_key))
     if raw:
         try:
-            return SessionChain.model_validate_json(raw)
+            chain = SessionChain.model_validate_json(raw)
+            if chain.root_key == session_key:
+                return chain
         except ValueError:
             pass
     return find_chain(load_chains(services), session_key)

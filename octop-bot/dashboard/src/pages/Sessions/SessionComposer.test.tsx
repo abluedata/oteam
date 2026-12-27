@@ -127,6 +127,7 @@ it("clears the previous Pi model's thinking level on a provider change", async (
   fireEvent.click(within(card).getByTestId("session-agent-picker"));
   fireEvent.click(await screen.findByText("other/fast"));
   expect(card).toHaveTextContent("other/fast");
+  expect(screen.getByRole("textbox")).toHaveFocus();
   expect(card).not.toHaveTextContent("high");
   expect(screen.getByRole("textbox")).toHaveValue("still here");
 });
@@ -276,8 +277,8 @@ const switchEngines = [
     can_resume: true,
     provider: "antigravity" as const,
     label: "Antigravity",
-    models: ["gemini-4-carbon"],
-    default_model: "gemini-4-carbon",
+    models: ["agy-test"],
+    default_model: "agy-test",
     efforts: ["low", "high"],
   },
   {
@@ -346,9 +347,9 @@ it("switches agents inside an existing session while keeping historical turn ide
     turn_id: "turn-2",
     session: {
       ...existingCodexSession,
-      provider: "claude_code",
-      provider_label: "Claude Code",
-      model: "claude-sonnet-4-6",
+      provider: "antigravity",
+      provider_label: "Antigravity",
+      model: "agy-test",
       effort: "",
       is_turn_active: true,
       status: "running",
@@ -389,14 +390,17 @@ it("switches agents inside an existing session while keeping historical turn ide
   expect(screen.getByTestId("pick-antigravity")).toBeInTheDocument();
   expect(screen.queryByTestId("pick-oteam")).toBeNull();
 
-  fireEvent.click(screen.getByTestId("pick-claude_code"));
+  fireEvent.click(screen.getByTestId("pick-antigravity"));
   expect(await screen.findByTestId("agent-handoff-hint")).toBeInTheDocument();
   expect(screen.getByTestId("composer-provider-identity")).toHaveTextContent(
-    "Claude Code",
+    "Antigravity",
   );
-  expect(card).toHaveTextContent("claude-sonnet-4-6");
+  expect(card).toHaveTextContent("agy-test");
   expect(card).not.toHaveTextContent("gpt-6.2-astra");
   expect(input).toHaveValue("请审查刚才的登录代码");
+  expect(screen.getByTestId("handoff-destination")).toHaveTextContent(
+    "Antigravity",
+  );
   // Historical Codex reply header never flickers when switching the composer picker
   expect(screen.getByTestId("assistant-turn-identity")).toHaveTextContent(
     "Codex · gpt-6.2-astra · high",
@@ -406,17 +410,33 @@ it("switches agents inside an existing session while keeping historical turn ide
   await waitFor(() =>
     expect(sendSpy).toHaveBeenCalledWith({
       session_key: "codex:cx-1",
-      provider: "claude_code",
+      provider: "antigravity",
       prompt: "请审查刚才的登录代码",
       images: undefined,
-      model: "claude-sonnet-4-6",
+      model: "agy-test",
       effort: null,
     }),
   );
   expect(onUpdated).toHaveBeenCalled();
+  await screen.findByTestId("local-session-cancel-btn");
+  fireEvent.change(input, { target: { value: "补充一个用例" } });
+  const picker = within(card).getByTestId("session-agent-picker");
+  if (picker.getAttribute("aria-expanded") !== "true") fireEvent.click(picker);
+  fireEvent.click(await screen.findByTestId("pick-codex"));
+  expect(screen.getByTestId("handoff-destination")).toHaveTextContent("Codex");
+  const identities = screen.getAllByTestId("assistant-turn-identity");
+  expect(identities).toHaveLength(2);
+  expect(identities[1]).toHaveTextContent("Antigravity · agy-test");
+  expect(identities[1]).not.toHaveTextContent("gpt-6.2-astra");
+  expect(identities[1]).not.toHaveTextContent("high");
+  expect(input).toHaveValue("补充一个用例");
+  fireEvent.keyDown(input, { key: "Enter", code: "Enter", keyCode: 13 });
+  expect(sendSpy).toHaveBeenCalledOnce();
+  expect(screen.getByTestId("local-session-cancel-btn")).toBeEnabled();
+  expect(screen.queryByTestId("local-session-send-btn")).toBeNull();
 });
 
-it("locks agent switching while a turn is actively running", async () => {
+it("locks agent switching on a running turn opened from elsewhere", async () => {
   const activeSession: LocalSessionSummary = {
     ...existingCodexSession,
     status: "running",
@@ -526,7 +546,7 @@ it("restores the latest valid model and effort separately when returning to a pr
   fireEvent.click(within(card).getByTestId("session-agent-picker"));
   fireEvent.click(await screen.findByTestId("pick-claude_code"));
   fireEvent.click(screen.getByTestId("pick-antigravity"));
-  expect(card).toHaveTextContent("gemini-4-carbon");
+  expect(card).toHaveTextContent("agy-test");
   fireEvent.click(screen.getByTestId("pick-claude_code"));
   expect(card).toHaveTextContent("claude-opus");
   expect(card).toHaveTextContent("medium");

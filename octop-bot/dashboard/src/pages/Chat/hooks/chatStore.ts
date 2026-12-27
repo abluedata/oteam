@@ -17,7 +17,16 @@ import {
 } from "./contextCompaction";
 import type { TokenUsage } from "../../../api/types";
 import { octopThreadsApi } from "../../../api/modules/octopThreads";
-import { buildDashboardChatWsUrl } from "../../../api/modules/wsChat";
+import {
+  type LiveSocket,
+  startSocketPing,
+  stopSocketPing,
+  bindOpen,
+  isEmptyQueue,
+  preparePersonalSocket,
+  takeIdleListener,
+  tryOpenDashboardWs,
+} from "./chatSocket";
 import { rewritePeerSpeakerId } from "../../../utils/remoteExpert";
 import { generateId } from "../../../utils/messageParser";
 import {
@@ -174,15 +183,6 @@ const pendingResumeBySession = new Map<
     opts?: { afterUnexpectedDrop?: boolean };
   }
 >();
-
-/** Try to open the dashboard chat WebSocket; null if construction fails. */
-function tryOpenDashboardWs(agentId: string): WebSocket | null {
-  try {
-    return new WebSocket(buildDashboardChatWsUrl(agentId));
-  } catch {
-    return null;
-  }
-}
 
 function sealInFlightAssistantMessages(state: SessionStreamState): void {
   state.messages = state.messages.map((m) =>
@@ -347,11 +347,17 @@ export function onStreamEvent(listener: StreamEventListener): () => void {
   };
 }
 
-/** Register a listener for slash_action events (e.g. switch_agent). */
-export function onSlashAction(listener: SlashActionListener): () => void {
-  slashActionListeners.add(listener);
+/** Navigation and mode commands belong to the chat that issued them. */
+export function onSlashAction(
+  listener: SlashActionListener,
+  sessionId: string,
+): () => void {
+  const scoped: SlashActionListener = (event) => {
+    if (event.sessionId === sessionId) listener(event);
+  };
+  slashActionListeners.add(scoped);
   return () => {
-    slashActionListeners.delete(listener);
+    slashActionListeners.delete(scoped);
   };
 }
 
@@ -680,46 +686,14 @@ function clearStreamingFlags(
 
 // ── Live WebSocket bookkeeping (used by cancel / attach / send) ────────────
 
-const CHAT_WS_PING_MS = 25_000;
-
-type LiveSocket = {
-  ws: WebSocket;
-  agentId: string;
-  threadId: string;
-  /**
-   * Socket was closed on purpose (replace / done / user stop). Unexpected drop
-   * is false so auto-resume can re-subscribe.
-   */
-  intentionalClose: boolean;
-  /**
-   * User hit stop (or cancelStream). Distinct from intentional socket *replace*
-   * while the server turn should keep running.
-   */
-  userCancelled: boolean;
-  /** Subscribe-only socket — replacing it must not send `cancel` to the host. */
-  listenOnly?: boolean;
-  pingTimer?: ReturnType<typeof setInterval>;
-};
-
-function startSocketPing(live: LiveSocket): void {
-  if (live.pingTimer != null) return;
-  live.pingTimer = setInterval(() => {
-    if (live.ws.readyState !== WebSocket.OPEN) return;
-    try {
-      live.ws.send(JSON.stringify({ type: "ping" }));
-    } catch {
-      // ignore
-    }
-  }, CHAT_WS_PING_MS);
-}
-
-function stopSocketPing(live: LiveSocket): void {
-  if (live.pingTimer == null) return;
-  clearInterval(live.pingTimer);
-  live.pingTimer = undefined;
-}
-
 const liveSockets = new Map<string, LiveSocket>();
+
+export function preparePersonalChat(agentId: string) {
+  for (const [key, live] of liveSockets) {
+    if (live.agentId === agentId && isLiveSocketOpen(key)) return () => {};
+  }
+  return preparePersonalSocket(agentId);
+}
 
 /** Last stream-related activity (chunk / open / status) for sticky seals. */
 const streamActivityAt = new Map<string, number>();
@@ -2847,7 +2821,7 @@ export async function attachThread(
 
   const state = getOrCreate(sessionId);
   rememberRoomAgent(state, agentId);
-  const ws = tryOpenDashboardWs(agentId);
+  const ws = tryOpenDashboardWs(agentId, threadId);
   if (!ws) {
     if (state.isStreaming) {
       clearStreamingFlags(state);
@@ -2915,8 +2889,16 @@ export async function attachThread(
     };
     controller.signal.addEventListener("abort", onAbort, { once: true });
 
-    ws.onopen = () => {
+    const release = () => {
+      controller.signal.removeEventListener("abort", onAbort);
+      settleOpen();
+    };
+    let idle = false;
+    live.listenerStartedAt = Date.now();
+    if (!state.isTeamRoom) live.releaseListener = release;
+    bindOpen(ws, () => {
       if (liveSockets.get(sessionId)?.ws !== ws) return;
+      live.releaseListener = undefined;
       touchStreamActivity(sessionId);
       startSocketPing(live);
       try {
@@ -2925,14 +2907,19 @@ export async function attachThread(
         // ignore
       }
       settleOpen();
-    };
+    });
 
     ws.onmessage = (event) => {
       if (liveSockets.get(sessionId)?.ws !== ws) return;
+      live.releaseListener = undefined;
+      const wasIdle = idle;
+      idle = false;
       try {
         const data = JSON.parse(String(event.data)) as Record<string, unknown>;
         if (!data || typeof data !== "object") return;
         if (!frameBelongsToThread(data, live.threadId)) return;
+        if (wasIdle && isEmptyQueue(data, threadId))
+          live.releaseListener = release;
         const frameTurnId = (data as { turn_id?: unknown }).turn_id;
         if (
           (data as { type?: unknown }).type === "turn.ended" &&
@@ -2944,6 +2931,14 @@ export async function attachThread(
         if (applyThreadTitleFrame(data)) return;
 
         if (data.type === "turn_status") {
+          if (
+            data.active === false &&
+            data.thread_id === threadId &&
+            !state.isTeamRoom &&
+            !state.isStreaming
+          ) {
+            idle = true;
+          }
           if (turnStatusAction(Boolean(data.active)) === "expect_stream") {
             if (!state.isStreaming) {
               state.runUsage = null;
@@ -3151,13 +3146,12 @@ async function sendTurnWebSocket(
   const state = getOrCreate(sessionId);
   const resolvedThreadId = (threadId || sessionId).trim();
 
-  if (liveSockets.has(sessionId)) {
-    // Replace prior socket for this session without cancelling the server turn.
-    closeLiveSocket(sessionId, { intentional: true });
-  }
+  const prior = liveSockets.get(sessionId);
+  const pending = !resume && takeIdleListener(prior, agentId, resolvedThreadId);
+  if (prior && !pending) closeLiveSocket(sessionId, { intentional: true });
 
   return new Promise((resolve) => {
-    const ws = tryOpenDashboardWs(agentId);
+    const ws = pending || tryOpenDashboardWs(agentId, resolvedThreadId);
     if (!ws) {
       resolve(false);
       return;
@@ -3194,7 +3188,7 @@ async function sendTurnWebSocket(
     };
     controller.signal.addEventListener("abort", onAbort, { once: true });
 
-    ws.onopen = () => {
+    bindOpen(ws, () => {
       if (liveSockets.get(sessionId)?.ws !== ws) return;
       openedForTurn = true;
       startSocketPing(live);
@@ -3244,7 +3238,7 @@ async function sendTurnWebSocket(
       if (localDirectory) payload.local_directory = localDirectory;
       if (hitlPolicy) payload.hitl_policy = hitlPolicy;
       ws.send(JSON.stringify(payload));
-    };
+    });
 
     ws.onmessage = (event) => {
       if (liveSockets.get(sessionId)?.ws !== ws) return;
@@ -3526,7 +3520,10 @@ export async function sendTurn(
   // the host thread — a new user message should start a turn, not kill it.
   const priorLive = liveSockets.get(sessionId);
   if (priorLive?.listenOnly || !state.isStreaming) {
-    closeLiveSocket(sessionId, { intentional: true });
+    // The send path can take an idle handshake before its first subscribe.
+    if (!priorLive?.listenOnly || state.isStreaming) {
+      closeLiveSocket(sessionId, { intentional: true });
+    }
     state.abortController = null;
   } else {
     state.abortController?.abort();

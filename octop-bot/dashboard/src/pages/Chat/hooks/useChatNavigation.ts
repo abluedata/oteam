@@ -17,6 +17,7 @@ interface UseChatNavigationParams {
   routeAgentId: string | undefined;
   personalAssistant?: boolean;
   unreadCount?: number;
+  agentStarting?: boolean;
   threadId: string | undefined;
   resolvedAgentId: string | null | undefined;
   activeThreadId: string | null;
@@ -38,6 +39,7 @@ export function useChatNavigation({
   routeAgentId,
   personalAssistant = false,
   unreadCount,
+  agentStarting,
   threadId,
   resolvedAgentId,
   activeThreadId,
@@ -86,7 +88,7 @@ export function useChatNavigation({
 
   const markedAgentReadRef = useRef<string | null>(null);
   useEffect(() => {
-    if (!isVisible || !resolvedAgentId || unreadCount === 0) {
+    if (!isVisible || !resolvedAgentId || !unreadCount) {
       markedAgentReadRef.current = null;
       return;
     }
@@ -97,6 +99,38 @@ export function useChatNavigation({
       .then(() => refreshAgents({ silent: true }))
       .catch(() => {});
   }, [isVisible, resolvedAgentId, unreadCount, refreshAgents]);
+
+  // A newly created expert often finishes booting well before the next
+  // unread poll. Probe only the visible expert and stop on navigation.
+  useEffect(() => {
+    if (!isVisible || !resolvedAgentId || !agentStarting) return;
+    const controller = new AbortController();
+    const { signal } = controller;
+    const id = resolvedAgentId;
+    const delays = [250, 400, 800, 1600, 3000];
+    let attempt = 0;
+    let timer: number;
+    const check = async () => {
+      if (document.visibilityState !== "visible") return;
+      try {
+        const { state } = await octopAgentsApi.state(id, signal);
+        if (signal.aborted) return;
+        if (state !== "starting") {
+          void refreshAgents({ silent: true });
+          return;
+        }
+      } catch {
+        // The regular refresh remains available after a transient failure.
+      }
+      if (!signal.aborted && attempt < delays.length)
+        timer = window.setTimeout(check, delays[attempt++]);
+    };
+    timer = window.setTimeout(check, delays[attempt++]);
+    return () => {
+      controller.abort();
+      window.clearTimeout(timer);
+    };
+  }, [agentStarting, resolvedAgentId, isVisible, refreshAgents]);
 
   const wasVisible = useRef(isVisible);
   useEffect(() => {

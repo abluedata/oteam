@@ -3,6 +3,7 @@ import { voiceApi, type ActiveVoice } from "../api/modules/voice";
 
 let cachedActive: ActiveVoice | null = null;
 let inflight: Promise<ActiveVoice> | null = null;
+let refreshedAt = 0;
 
 /** Read the cached voice config synchronously (no network). */
 export function cachedActiveVoice(): ActiveVoice | null {
@@ -10,23 +11,27 @@ export function cachedActiveVoice(): ActiveVoice | null {
 }
 
 export async function fetchActiveVoice(force = false): Promise<ActiveVoice> {
-  if (!force && cachedActive) return cachedActive;
+  // The server-wide voice provider is the same across chat composers.
+  if (!force && cachedActive && Date.now() - refreshedAt < 30_000)
+    return cachedActive;
   if (!force && inflight) return inflight;
-  inflight = voiceApi.getActive().then((active) => {
-    cachedActive = active;
-    inflight = null;
+  const request = voiceApi.getActive();
+  inflight = request;
+  try {
+    const active = await request;
+    if (inflight === request) {
+      cachedActive = active;
+      refreshedAt = Date.now();
+    }
     return active;
-  });
-  return inflight;
+  } finally {
+    if (inflight === request) inflight = null;
+  }
 }
 
 export function invalidateVoiceConfigCache() {
   cachedActive = null;
-}
-
-/** Pre-fetch the active voice config so `cachedActiveVoice()` returns it. */
-export function prefetchVoiceConfig(): void {
-  void fetchActiveVoice();
+  inflight = null;
 }
 
 export function useVoiceConfig() {
@@ -40,10 +45,10 @@ export function useVoiceConfig() {
   );
   const [loading, setLoading] = useState(true);
 
-  const refresh = useCallback(async () => {
+  const refresh = useCallback(async (force = true) => {
     setLoading(true);
     try {
-      const next = await fetchActiveVoice(true);
+      const next = await fetchActiveVoice(force);
       setActive(next);
     } finally {
       setLoading(false);
@@ -51,7 +56,7 @@ export function useVoiceConfig() {
   }, []);
 
   useEffect(() => {
-    void refresh();
+    void refresh(false).catch(() => undefined);
   }, [refresh]);
 
   return { active, loading, refresh };

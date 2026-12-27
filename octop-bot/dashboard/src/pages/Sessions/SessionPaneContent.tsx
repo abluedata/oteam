@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Button, Empty, Space, Spin } from "antd";
 import { FolderOpen, Plus } from "lucide-react";
@@ -108,6 +108,22 @@ export function SessionPaneContent({
   const resolved =
     listed ?? (opening?.session_key === openingKey ? opening : null);
 
+  // Creating a session remounts the composer. Keep only this pane's first
+  // live turn, including the transition from its pending key to a native ID.
+  const [createdKey, setCreatedKey] = useState<string | null>(null);
+  const firstTurnHere = Boolean(
+    createdKey &&
+      resolved?.is_turn_active &&
+      resolved.can_cancel &&
+      (createdKey === resolved.session_key ||
+        createdKey === resolved.pending_session_key),
+  );
+  useEffect(() => {
+    if (createdKey && !firstTurnHere && pane.mode === "session" && resolved) {
+      setCreatedKey(null);
+    }
+  }, [createdKey, firstTurnHere, pane.mode, resolved]);
+
   const missingRoute = Boolean(
     pane.mode === "session" &&
       !loading &&
@@ -162,7 +178,11 @@ export function SessionPaneContent({
         onToggleTerminalMode={onToggleTerminalMode}
         onClosePane={() => onClosePane(pane.id)}
         onWorkspaceChange={(wsId) => onUpdatePaneWorkspace?.(pane.id, wsId)}
-        onSessionOpened={(created) => onSessionOpened(pane.id, created)}
+        onSessionOpened={(created) => {
+          if (created.is_turn_active && created.can_cancel)
+            setCreatedKey(created.session_key);
+          return onSessionOpened(pane.id, created);
+        }}
         onSessionUpdated={onSessionUpdated}
       />
     );
@@ -213,6 +233,7 @@ export function SessionPaneContent({
     return (
       <ExternalSessionConversation
         key={`session:${pane.id}`}
+        firstTurnHere={firstTurnHere}
         paneId={pane.id}
         mode="session"
         session={resolved}

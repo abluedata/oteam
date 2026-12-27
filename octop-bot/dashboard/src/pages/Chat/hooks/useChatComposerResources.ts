@@ -82,6 +82,7 @@ export function useChatComposerResources(
   persistThreadSettings = true,
   personalChief = false,
   isVisible = true,
+  openingPersonal = false,
 ) {
   const user = useCurrentUser();
   const currentUserId = user?.id ?? null;
@@ -145,14 +146,26 @@ export function useChatComposerResources(
     models: ResolvedModel[];
   } | null>(null);
   const [refreshingSources, setRefreshingSources] = useState(true);
-  const modelsReady =
-    !refreshingSources &&
-    modelCatalog !== null &&
-    modelCatalog.agentId === resolvedAgentId;
+  const [failedSource, setFailedSource] = useState<string | null>(null);
+  const [sourceAttempt, setSourceAttempt] = useState(0);
   const availableModels =
     modelCatalog && modelCatalog.agentId === resolvedAgentId
       ? modelCatalog.models
       : EMPTY_MODELS;
+  // A failed first lookup is recoverable. Don't treat it as an empty,
+  // successfully verified catalog or discard a saved model on failure.
+  const sourceUnavailable =
+    !refreshingSources &&
+    !!resolvedAgentId &&
+    failedSource === resolvedAgentId &&
+    !availableModels.length &&
+    !activeExternalEngine &&
+    expert?.kind !== "managed";
+  const modelsReady =
+    !refreshingSources &&
+    !sourceUnavailable &&
+    modelCatalog !== null &&
+    modelCatalog.agentId === resolvedAgentId;
   const [activeModelRef, setActiveModelRef] = useState<string | null>(null);
   const [selectedModel, setSelectedModel] = useState<string | null>(null);
   const [preferredModel, setPreferredModel] = useState<string | null>(null);
@@ -302,8 +315,75 @@ export function useChatComposerResources(
     expertSessionMode,
   ]);
 
+  // Only a healthy global model engine can span a burst of switches.
+  // Access to each expert's models is always checked separately.
+  const modelEngineUntil = useRef(0);
   useEffect(() => {
-    if (agentsLoading) return;
+    modelEngineUntil.current = 0;
+  }, [currentUserId, isVisible, sourceAttempt]);
+
+  useEffect(() => {
+    setRefreshingSources(true);
+    setActiveModelRef(null);
+    if (!isVisible || !resolvedAgentId) return;
+    let latestRequest = 0;
+    let hint: AbortController;
+    const refresh = (event?: Event) => {
+      if (event) modelEngineUntil.current = 0;
+      const request = ++latestRequest;
+      hint?.abort();
+      hint = new AbortController();
+      // Apply the catalog and engine together. An empty catalog alone does
+      // not mean chat is unavailable when an external runner is configured.
+      void Promise.allSettled([
+        providerApi.listResolvedModels(resolvedAgentId),
+        Date.now() < modelEngineUntil.current ? null : executionEngineApi.get(),
+      ]).then(([catalog, engine]) => {
+        if (request !== latestRequest) return;
+        // Failed queries cannot invalidate a saved thread model.
+        if (catalog.status === "fulfilled") {
+          setModelCatalog({ agentId: resolvedAgentId, models: catalog.value });
+        }
+        if (engine.status === "fulfilled" && engine.value) {
+          setExecutionEngine(engine.value);
+          if (
+            currentUserId &&
+            engine.value.ready &&
+            engine.value.engine.kind === "model"
+          )
+            modelEngineUntil.current = Date.now() + 5000;
+        }
+        setFailedSource(
+          catalog.status === "rejected" || engine.status === "rejected"
+            ? resolvedAgentId
+            : null,
+        );
+        setRefreshingSources(false);
+      });
+      // A display hint for Auto must not delay sending or override another expert.
+      void providerApi.getActiveModel(resolvedAgentId, hint.signal).then(
+        (active) => {
+          if (request === latestRequest)
+            setActiveModelRef(activeModelToRef(active));
+        },
+        () => {
+          if (request === latestRequest) setActiveModelRef(null);
+        },
+      );
+    };
+    refresh();
+    window.addEventListener("focus", refresh);
+    window.addEventListener(EXECUTION_ENGINE_CHANGED_EVENT, refresh);
+    return () => {
+      latestRequest++;
+      hint.abort();
+      window.removeEventListener("focus", refresh);
+      window.removeEventListener(EXECUTION_ENGINE_CHANGED_EVENT, refresh);
+    };
+  }, [resolvedAgentId, isVisible, sourceAttempt, currentUserId]);
+
+  useEffect(() => {
+    if (agentsLoading || openingPersonal) return;
     if (teamHost) {
       connectorCatalogRef.current = null;
       setSelectedConnectors([]);
@@ -396,10 +476,11 @@ export function useChatComposerResources(
     teamHost,
     remoteBridge,
     agentsLoading,
+    openingPersonal,
   ]);
 
   useEffect(() => {
-    if (agentsLoading) return;
+    if (agentsLoading || openingPersonal) return;
     if (teamHost) {
       knowledgeCatalogRef.current = null;
       setSelectedKnowledgeBaseIds([]);
@@ -502,46 +583,11 @@ export function useChatComposerResources(
     teamHost,
     remoteBridge,
     agentsLoading,
+    openingPersonal,
   ]);
 
   useEffect(() => {
-    // MainLayout hides chat while settings is open. Returning to the same
-    // thread need not change the expert or fire a window focus event.
-    setRefreshingSources(true);
     if (!isVisible) return;
-    let latestRequest = 0;
-    const refresh = () => {
-      const request = ++latestRequest;
-      // Apply the catalog and engine together. An empty catalog alone does
-      // not mean chat is unavailable when an external runner is configured.
-      void Promise.allSettled([
-        providerApi.listResolvedModels(resolvedAgentId),
-        executionEngineApi.get(),
-        providerApi.getActiveModel(resolvedAgentId),
-      ]).then(([catalog, engine, active]) => {
-        if (request !== latestRequest) return;
-        // Failed queries cannot invalidate a saved thread model.
-        if (catalog.status === "fulfilled") {
-          setModelCatalog({ agentId: resolvedAgentId, models: catalog.value });
-        }
-        if (engine.status === "fulfilled") setExecutionEngine(engine.value);
-        setActiveModelRef(
-          active.status === "fulfilled" ? activeModelToRef(active.value) : null,
-        );
-        setRefreshingSources(false);
-      });
-    };
-    refresh();
-    window.addEventListener("focus", refresh);
-    window.addEventListener(EXECUTION_ENGINE_CHANGED_EVENT, refresh);
-    return () => {
-      latestRequest++;
-      window.removeEventListener("focus", refresh);
-      window.removeEventListener(EXECUTION_ENGINE_CHANGED_EVENT, refresh);
-    };
-  }, [resolvedAgentId, isVisible]);
-
-  useEffect(() => {
     let cancelled = false;
     void preferencesApi
       .get()
@@ -554,7 +600,7 @@ export function useChatComposerResources(
     return () => {
       cancelled = true;
     };
-  }, []);
+  }, [isVisible, currentUserId]);
 
   const handleConnectorsChange = useCallback(
     (names: string[]) => {
@@ -716,12 +762,16 @@ export function useChatComposerResources(
     chatKnowledgeBases,
     availableModels,
     modelsReady,
+    retrySources: sourceUnavailable
+      ? () => setSourceAttempt((n) => n + 1)
+      : null,
     activeModelRef: refreshingSources ? null : activeModelRef,
     activeExternalEngine:
       refreshingSources && !activeExternalEngine?.bound
         ? null
         : activeExternalEngine,
     preferredModel,
+    setPreferredModel,
     handleConnectorsChange,
     handleKnowledgeBaseIdsChange,
   };

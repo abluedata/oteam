@@ -119,13 +119,16 @@ export function useSkills(
     setData: setSkills,
   } = useAsyncResource<SkillSpec[]>(
     [],
-    async () => {
+    async (signal) => {
       const rows = await request<ServerSummary[]>(
         `/agents/${encodeURIComponent(agentId!)}/skills`,
         {
+          signal,
+          priority: "low",
           cache: "no-store",
         },
       );
+      if (signal.aborted) return [];
       const list = rows || [];
       const corrupt = list.filter((row) => row.corrupt);
       if (corrupt.length > 0) {

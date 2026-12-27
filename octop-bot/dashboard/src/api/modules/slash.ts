@@ -31,5 +31,6 @@ export const slashApi = {
   listCommands: (origin = "ui") =>
     request<SlashCommandListResponse>(
       `/slash/commands?origin=${encodeURIComponent(origin)}`,
+      { priority: "low" },
     ),
 };

@@ -22,6 +22,10 @@ export interface ChatInputHandle {
 
 export interface ComposerOptions {
   availableModels?: ResolvedModel[];
+  modelPreference?: {
+    value: string | null;
+    onChange: (model: string | null) => void;
+  };
   selectedModel?: string | null;
   onModelChange?: (model: string | null) => void;
   reasoningMode?: "auto" | "enabled" | "disabled";

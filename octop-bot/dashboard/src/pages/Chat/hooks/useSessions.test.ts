@@ -104,6 +104,24 @@ describe("useSessions agent switch", () => {
     resetSessionStoreForTests();
   });
 
+  it("waits for private thread resolution before requesting the first list", async () => {
+    listMock.mockResolvedValueOnce([threadRow("original")]);
+    const { result, rerender } = renderHook(
+      ({ id, resolving }) => useSessions(id, true, undefined, resolving),
+      { initialProps: { id: "first", resolving: false } },
+    );
+    await waitFor(() =>
+      expect(result.current.sessions[0]?.id).toBe("original"),
+    );
+    listMock.mockClear().mockResolvedValue([threadRow("fixed")]);
+    rerender({ id: "second", resolving: true });
+    expect(result.current.sessions).toEqual([]);
+    expect(listMock).not.toHaveBeenCalled();
+    rerender({ id: "second", resolving: false });
+    await waitFor(() => expect(result.current.sessions[0]?.id).toBe("fixed"));
+    expect(listMock).toHaveBeenCalledOnce();
+  });
+
   it("keeps the chief list stable while a historical expert thread is open", async () => {
     listMock.mockResolvedValue([threadRow("thr_main")]);
     historyMock.mockResolvedValue({

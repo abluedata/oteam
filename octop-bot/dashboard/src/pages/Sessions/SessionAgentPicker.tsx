@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useRef, useState, type RefObject } from "react";
 import { Button, Input, Popover } from "antd";
 import { Check, ChevronDown, RefreshCw, Search, Settings2 } from "lucide-react";
 import { useTranslation } from "react-i18next";
@@ -16,6 +16,7 @@ import { AgentModelLabel, SessionAgentSettings } from "./SessionAgentSettings";
 import styles from "./SessionAgentPicker.module.less";
 
 interface Props {
+  composer: RefObject<HTMLDivElement>;
   engines: Engine[];
   visible: Engine[];
   locked: boolean;
@@ -30,6 +31,7 @@ interface Props {
 }
 
 export function SessionAgentPicker({
+  composer,
   engines,
   visible,
   locked,
@@ -43,6 +45,8 @@ export function SessionAgentPicker({
   onRefresh,
 }: Props) {
   const { t } = useTranslation();
+  const trigger = useRef<HTMLButtonElement>(null);
+  const [position, setPosition] = useState({ gap: 8, height: 0 });
   const [open, setOpen] = useState(false);
   const [settings, setSettings] = useState(false);
   const [query, setQuery] = useState("");
@@ -55,6 +59,14 @@ export function SessionAgentPicker({
     item.toLowerCase().includes(query.trim().toLowerCase()),
   );
   const changeOpen = (next: boolean) => {
+    // Anchor above the whole draft, including multiline and pasted images.
+    if (next && composer.current && trigger.current) {
+      const top = composer.current.getBoundingClientRect().top;
+      setPosition({
+        gap: Math.max(0, trigger.current.getBoundingClientRect().top - top) + 8,
+        height: Math.max(128, top - 24),
+      });
+    }
     setOpen(next);
     setQuery("");
   };
@@ -86,11 +98,20 @@ export function SessionAgentPicker({
       <Popover
         trigger="click"
         placement="topLeft"
-        align={{ overflow: { shiftX: 8 } }}
+        align={{ offset: [0, -position.gap], overflow: { shiftX: 8 } }}
+        transitionName=""
         arrow={false}
         open={open}
         onOpenChange={changeOpen}
-        styles={{ body: { padding: 0, overflow: "hidden", borderRadius: 14 } }}
+        styles={{
+          body: {
+            padding: 0,
+            maxHeight: position.height || undefined,
+            overflowY: "auto",
+            overflowX: "hidden",
+            borderRadius: 14,
+          },
+        }}
         destroyOnHidden
         content={
           <div className={styles.panel} role="dialog" aria-label={title}>
@@ -155,7 +176,7 @@ export function SessionAgentPicker({
               <div className={styles.search}>
                 <Input
                   type="search"
-                  autoFocus
+                  autoFocus={!window.matchMedia?.("(pointer: coarse)").matches}
                   allowClear
                   prefix={<Search size={14} />}
                   value={query}
@@ -245,11 +266,12 @@ export function SessionAgentPicker({
       >
         <button
           type="button"
+          ref={trigger}
           className={styles.trigger}
           data-testid="session-agent-picker"
           aria-expanded={open}
           aria-haspopup="dialog"
-          title={title}
+          title={locked && inSession ? t("workspaceSessions.agentBusy") : title}
         >
           <span
             data-testid={

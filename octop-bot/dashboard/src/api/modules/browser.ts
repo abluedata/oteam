@@ -188,6 +188,7 @@ export const browserApi = {
   recordReplayStatus: () =>
     request<BrowserRecordReplayStatus>(
       scopedBrowserUrl("/browser/record-replay/status"),
+      { priority: "low" },
     ),
 
   startRecording: (payload: BrowserRecordStartRequest) =>

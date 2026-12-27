@@ -11,21 +11,15 @@ export function useChatSubagents(
   const [subagents, setSubagents] = useState<AgentSubagentSummary[]>([]);
 
   useEffect(() => {
-    if (!agentId) {
-      setSubagents([]);
-      return;
-    }
-    let cancelled = false;
-    void listAgentSubagents(agentId)
+    setSubagents([]);
+    if (!agentId) return;
+    const controller = new AbortController();
+    void listAgentSubagents(agentId, controller.signal)
       .then((rows) => {
-        if (!cancelled) setSubagents(rows);
+        if (!controller.signal.aborted) setSubagents(rows);
       })
-      .catch(() => {
-        if (!cancelled) setSubagents([]);
-      });
-    return () => {
-      cancelled = true;
-    };
+      .catch(() => undefined);
+    return () => controller.abort();
   }, [agentId]);
 
   return subagents;

@@ -94,3 +94,99 @@ async def test_existing_team_gets_distinct_roles_and_owner_can_switch_appearance
     reset = await client.delete(resource, headers=auth)
     assert reset.json() == {"shape": "gem", "color": "magenta", "source": "character"}
     assert repo.get("art").icon_url == "/experts/avatars/scene-design.svg"
+
+
+async def test_new_assistants_keep_their_robot_portrait_across_chat_and_roster(env_admin_alice):
+    client, server, auth, _ = env_admin_alice
+
+    async def cards():
+        workspace = await client.get("/api/octop-bot/workspace", headers=auth)
+        workspace.raise_for_status()
+        return {bot["agent_id"]: bot for bot in workspace.json()["bots"]}
+
+    await cards()
+    expected = {}
+    for name, preset, supplied in [
+        ("测试助理", "default", {}),
+        ("视觉设计", "scene-design", {}),
+        ("会议记录员", "expert-docs", {}),
+        ("资料研究员", "karpathy-knowledge-base", {}),
+        ("内容编辑", "scene-content-creation", {}),
+        ("数据分析", "expert-git", {"icon_url": "/experts/avatars/expert-git.svg"}),
+    ]:
+        response = await client.post("/api/agents", headers=auth, json={"name": name, **supplied})
+        response.raise_for_status()
+        aid = response.json()["agent_id"]
+        expected[aid] = f"/experts/avatars/{preset}.svg"
+    roster = await cards()
+    agents = {a["agent_id"]: a for a in (await client.get("/api/agents", headers=auth)).json()}
+    for aid, path in expected.items():
+        assert agents[aid]["icon_url"] == path
+        assert roster[aid]["icon_url"] == path
+        assert roster[aid]["avatar"]["source"] == "photo"
+
+    first = next(iter(expected))
+    server.services.agent_repo.update_config(first, name="改名后的设计师")
+    assert (await cards())[first]["icon_url"] == expected[first]
+    manual = {"shape": "kitty", "color": "green"}
+    response = await client.put(
+        f"/api/octop-bot/bots/{first}/appearance", json=manual, headers=auth
+    )
+    response.raise_for_status()
+    changed = (await cards())[first]
+    assert changed["avatar"] == {**manual, "source": "character"}
+    assert changed["icon_url"] is None
+
+
+async def test_new_unnamed_roles_are_visually_distinct_in_the_same_sidebar(env_admin_alice):
+    client, _, auth, alice = env_admin_alice
+
+    async def create(name, headers):
+        result = await client.post("/api/agents", headers=headers, json={"name": name})
+        result.raise_for_status()
+        aid = result.json()["agent_id"]
+        bots = (await client.get("/api/octop-bot/workspace", headers=headers)).json()["bots"]
+        return next(bot["icon_url"] for bot in bots if bot["agent_id"] == aid)
+
+    portraits = [await create(name, auth) for name in ["星海", "远山", "溪谷"]]
+    assert len(set(portraits)) == 3
+    assert await create("星海", alice) == portraits[0]
+
+
+async def test_default_template_does_not_cover_a_chosen_icon(env):
+    client, server, auth = env
+    created = await client.post(
+        "/api/agents",
+        headers=auth,
+        json={"name": "自定义图标", "template_name": "default", "icon_name": "zap"},
+    )
+    created.raise_for_status()
+    row = server.services.agent_repo.get(created.json()["agent_id"])
+    assert row.icon_name == "zap"
+    assert not row.icon_url
+
+
+async def test_blank_expert_drawer_uses_distinct_portraits_and_keeps_an_explicit_preset(env):
+    client, _, auth = env
+
+    async def create(name):
+        result = await client.post(
+            "/api/agents/from-expert/default", headers=auth, json={"name": name}
+        )
+        result.raise_for_status()
+        return result.json()
+
+    first = await create("星海")
+    second = await create("远山")
+    assert first["icon_url"] == "/experts/avatars/default.svg"
+    assert second["icon_url"].startswith("/experts/avatars/")
+    assert second["icon_url"] != first["icon_url"]
+    # The drawer applies a preset explicitly after creation, even for "default".
+    chosen = await client.patch(
+        f"/api/agents/{second['agent_id']}", headers=auth, json={"icon_url": first["icon_url"]}
+    )
+    chosen.raise_for_status()
+    cards = (await client.get("/api/octop-bot/workspace", headers=auth)).json()["bots"]
+    bot = next(b for b in cards if b["agent_id"] == second["agent_id"])
+    assert bot["avatar"]["source"] == "photo"
+    assert bot["icon_url"] == first["icon_url"]

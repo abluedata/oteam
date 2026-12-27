@@ -28,12 +28,14 @@ export function ChatAgentProfileProvider({
   onOpen,
   isTeam = false,
   appearanceAgentId: requestedAppearanceId,
+  roster,
   children,
 }: {
   canOpen: boolean;
   onOpen: (agentId?: string) => void;
   isTeam?: boolean;
   appearanceAgentId?: string | null;
+  roster?: WorkspaceBot[];
   children: ReactNode;
 }) {
   const embedded = useEmbeddedChat();
@@ -43,7 +45,7 @@ export function ChatAgentProfileProvider({
     bots: WorkspaceBot[];
   } | null>(null);
   useEffect(() => {
-    if (!appearanceAgentId) return;
+    if (!appearanceAgentId || roster) return;
     let current = true;
     void octopBotApi.workspace().then(
       ({ bots }) => {
@@ -56,17 +58,15 @@ export function ChatAgentProfileProvider({
     return () => {
       current = false;
     };
-  }, [appearanceAgentId]);
-  const appearanceBots = useMemo(
-    () =>
-      new Map(
-        (appearances?.owner === appearanceAgentId
-          ? appearances?.bots ?? []
-          : []
-        ).map((bot) => [bot.agent_id, bot]),
-      ),
-    [appearanceAgentId, appearances],
-  );
+  }, [appearanceAgentId, roster]);
+  const appearanceBots = useMemo(() => {
+    const bots =
+      roster ??
+      (appearances?.owner === appearanceAgentId ? appearances?.bots ?? [] : []);
+    return new Map(
+      appearanceAgentId ? bots.map((bot) => [bot.agent_id, bot]) : [],
+    );
+  }, [appearanceAgentId, appearances, roster]);
   const value = useMemo(
     () => ({
       canOpen,

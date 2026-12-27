@@ -473,6 +473,7 @@ class AgentCreateSpec:
     config: dict[str, Any] = field(default_factory=dict)
     kind: str = "expert"
     member_ids: list[str] = field(default_factory=list)
+    use_roster_portrait: bool = False
 
 
 def _sanitize_bound_mcp_tools(agent: Any) -> None:
@@ -898,10 +899,8 @@ class AgentManager:
                         break
                 else:
                     raise RuntimeError("failed to allocate unique agent_id")
-            _reject_shared_memory_namespace(
-                self._repos.agent_repo.list_all(include_disabled=True),
-                agent_id,
-            )
+            existing_agents = self._repos.agent_repo.list_all(include_disabled=True)
+            _reject_shared_memory_namespace(existing_agents, agent_id)
             runtime_config = dict(spec.runtime_config)
             compaction_set = COMPACTION_CONFIG_KEY in runtime_config
             compaction_value = runtime_config.pop(COMPACTION_CONFIG_KEY, None)
@@ -1022,6 +1021,19 @@ class AgentManager:
                     spec.user_id,
                     _stored_id_list(knowledge_ids_json),
                 )
+            icon_name = spec.icon_name or profile.get("icon_name")
+            icon_url = spec.icon_url or profile.get("icon_url")
+            template = spec.template_name or profile.get("template_name")
+            published_id = spec.published_expert_id or profile.get("published_expert_id")
+            if (
+                kind == "expert"
+                and spec.user_id is not None
+                and not (icon_url or spec.icon or published_id)
+                and (spec.use_roster_portrait or (template in (None, "default") and not icon_name))
+            ):
+                from octop.infra.agents.bot_appearance import default_assistant_portrait
+
+                icon_url = default_assistant_portrait(spec.name, spec.user_id, existing_agents)
             self._repos.agent_repo.create(
                 agent_id=agent_id,
                 user_id=spec.user_id,
@@ -1032,12 +1044,12 @@ class AgentManager:
                 system_prompt=spec.system_prompt,
                 config_json=json.dumps(config) if config else None,
                 icon=spec.icon,
-                template_name=spec.template_name or profile.get("template_name"),
+                template_name=template,
                 color=spec.color or profile.get("color"),
-                icon_name=spec.icon_name or profile.get("icon_name"),
-                icon_url=spec.icon_url or profile.get("icon_url"),
+                icon_name=icon_name,
+                icon_url=icon_url,
                 skill_package_ids=package_ids_json,
-                published_expert_id=spec.published_expert_id or profile.get("published_expert_id"),
+                published_expert_id=published_id,
                 welcome_message=(
                     spec.welcome_message
                     if spec.welcome_message is not None

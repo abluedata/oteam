@@ -257,10 +257,11 @@ export default function OctopBotPage() {
   };
   const onBotCreated = async (id: string) => {
     close();
-    const choice = newLook ?? { kind: "reset" as const };
+    const choice = newLook;
     let failure = "";
     try {
-      await saveAppearance(id, choice);
+      // Untouched and reset both keep the portrait supplied at creation.
+      if (choice && choice.kind !== "reset") await saveAppearance(id, choice);
     } catch (e) {
       failure = apiErrorMessage(e, t("octopBot.failed"), t);
     }
@@ -269,7 +270,7 @@ export default function OctopBotPage() {
     void refreshAgents({ silent: true, force: true });
     await refresh();
     jump(BASE + "/bots/" + encodeURIComponent(id));
-    if (failure) {
+    if (failure && choice) {
       setError(failure);
       setRetryLook({ id, choice });
     }

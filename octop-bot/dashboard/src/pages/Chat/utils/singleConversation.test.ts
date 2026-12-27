@@ -1,6 +1,9 @@
 import { describe, expect, it } from "vitest";
 import type { OctopAgent } from "../../../context/AgentContext";
-import { isSingleConversation } from "./singleConversation";
+import {
+  isSingleConversation,
+  waitingForChatAgent,
+} from "./singleConversation";
 
 const local = { agent_id: "editor", is_owner: true } as OctopAgent;
 describe("single chat by owned local expert", () => {
@@ -18,6 +21,19 @@ describe("single chat by owned local expert", () => {
         "chief",
       ),
     ).toBe(true);
+  });
+  it("waits for an owned expert's first workspace before enabling a blank send", () => {
+    expect(waitingForChatAgent(local, false, undefined, true)).toBe(true);
+    expect(waitingForChatAgent(local, false, "chief", true)).toBe(false);
+    expect(waitingForChatAgent(local, false, undefined, false)).toBe(false);
+    expect(waitingForChatAgent(null, true, undefined, false)).toBe(true);
+    expect(waitingForChatAgent(null, false, undefined, true)).toBe(true);
+    for (const other of [
+      { ...local, is_owner: false },
+      { ...local, kind: "team" },
+      { ...local, bridge: true },
+    ])
+      expect(waitingForChatAgent(other, false, undefined, true)).toBe(false);
   });
   it("leaves missing, unowned, team and bridge agents alone", () => {
     expect(isSingleConversation(undefined, "chief")).toBe(false);

@@ -26,20 +26,28 @@ export function useEgoBrowser(
   const [nonce, bump] = useState(0);
   const refresh = useCallback(() => bump((n) => n + 1), []);
   const lastOpened = useRef("");
+  const streamingRef = useRef(streaming);
+  const wake = useRef<() => void>();
+  useEffect(() => {
+    streamingRef.current = streaming;
+    wake.current?.();
+  }, [streaming]);
   const current = scope && snapshot?.scope === scope ? snapshot : undefined;
   useEffect(() => {
     if (!scope || !agent || thread == null || !visible) return;
     const abort = new AbortController();
-    let timer: number;
+    let timer: number | undefined;
     let discover = true;
+    let enabled = true;
     async function poll() {
+      timer = undefined;
       let delay = 10000;
       try {
         const { available, session } = await egoApi.state(
           agent!,
           thread!,
           abort.signal,
-          Boolean(thread && (streaming || discover)),
+          Boolean(thread && (streamingRef.current || discover)),
         );
         if (abort.signal.aborted) return;
         const valid =
@@ -52,7 +60,8 @@ export function useEgoBrowser(
             ? session
             : null;
         discover = false;
-        if (valid || (available && streaming)) delay = 1500;
+        enabled = available;
+        if (valid || (available && streamingRef.current)) delay = 1500;
         set({ scope, available, session: valid });
       } catch (err) {
         if (abort.signal.aborted) return;
@@ -64,12 +73,21 @@ export function useEgoBrowser(
       }
       timer = window.setTimeout(poll, delay);
     }
+    // A streaming edge may wake a scheduled poll, but must not restart
+    // discovery already in flight for this exact user, agent and thread.
+    wake.current = () => {
+      if (timer === undefined || !enabled) return;
+      window.clearTimeout(timer);
+      discover = true;
+      void poll();
+    };
     void poll();
     return () => {
+      wake.current = undefined;
       abort.abort();
       window.clearTimeout(timer);
     };
-  }, [scope, visible, agent, thread, nonce, streaming]);
+  }, [scope, visible, agent, thread, nonce]);
   const session = current?.session;
   useEffect(() => {
     if (!visible || !open || !current?.available || !session) return;

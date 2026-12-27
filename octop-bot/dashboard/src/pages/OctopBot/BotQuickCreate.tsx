@@ -5,7 +5,10 @@ import { useTranslation } from "react-i18next";
 import { octopAgentsApi } from "../../api/modules/octopAgents";
 import { apiErrorMessage } from "../../utils/apiError";
 import { AppearancePicker, type AppearanceChoice } from "./AppearancePicker";
-import { BotCharacter } from "./BotCharacter";
+import {
+  expertPortraitSrc,
+  expertPresetSrc,
+} from "../../components/AvatarPicker/presets/expert";
 import styles from "./createForms.module.less";
 
 interface Fields {
@@ -14,9 +17,9 @@ interface Fields {
 }
 
 const examples = [
-  { id: "notes", shape: "acorn", color: "green" },
-  { id: "research", shape: "saucer", color: "sky" },
-  { id: "editor", shape: "moon", color: "violet" },
+  { id: "notes", portrait: "expert-docs" },
+  { id: "research", portrait: "karpathy-knowledge-base" },
+  { id: "editor", portrait: "scene-content-creation" },
 ] as const;
 type Example = (typeof examples)[number];
 
@@ -38,7 +41,6 @@ export default function BotQuickCreate({
   const [error, setError] = useState("");
   const [lastExample, setLastExample] = useState<Fields | null>(null);
   const [pending, setPending] = useState<Example | null>(null);
-  const customLook = useRef(Boolean(choice));
   const submitting = useRef(false);
   const applyExample = (example: Example, replace = false) => {
     const fields = form.getFieldsValue();
@@ -59,12 +61,6 @@ export default function BotQuickCreate({
     setPending(null);
     setLastExample(next);
     form.setFieldsValue(next);
-    if (!customLook.current)
-      onChoose({
-        kind: "character",
-        shape: example.shape,
-        color: example.color,
-      });
   };
   const save = async ({ name, role }: Fields) => {
     if (submitting.current) return;
@@ -115,14 +111,11 @@ export default function BotQuickCreate({
             className={styles.example}
             onClick={() => applyExample(example)}
           >
-            <BotCharacter
-              size={31}
-              badges={false}
-              look={{
-                shape: example.shape,
-                color: example.color,
-                source: "character",
-              }}
+            <img
+              src={expertPortraitSrc(expertPresetSrc(example.portrait))}
+              width={31}
+              height={31}
+              alt=""
             />
             <strong>{t(`botForms.${example.id}.name`)}</strong>
             <span>{t(`botForms.${example.id}.summary`)}</span>
@@ -187,13 +180,7 @@ export default function BotQuickCreate({
           disabled={saving}
           aria-label={t("botClient.chooseAppearance")}
         >
-          <AppearancePicker
-            value={choice}
-            onChange={(look) => {
-              customLook.current = true;
-              onChoose(look);
-            }}
-          />
+          <AppearancePicker value={choice} onChange={onChoose} />
         </fieldset>
       )}
       {error && <Alert showIcon type="error" message={error} />}

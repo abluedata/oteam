@@ -59,6 +59,7 @@ async def test_chief_creates_group_and_workspace_is_user_scoped(env_admin_alice)
         {"name": "文案", "instructions": "撰写自媒体文案"}, config=config
     )
     assert registry.get_row(copywriter).last_state == "running"
+    assert registry.get_row(copywriter).icon_url == "/experts/avatars/scene-content-creation.svg"
     group = await tools["octop_bot_create_group"].ainvoke(
         {"name": "自媒体群组", "admin_id": chief, "member_ids": [copywriter]}, config=config
     )

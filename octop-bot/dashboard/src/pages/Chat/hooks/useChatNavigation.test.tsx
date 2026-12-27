@@ -1,4 +1,4 @@
-import { renderHook, waitFor } from "@testing-library/react";
+import { act, renderHook, waitFor } from "@testing-library/react";
 import { MemoryRouter } from "react-router-dom";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { ReactNode } from "react";
@@ -8,6 +8,7 @@ import type { Session } from "./useSessions";
 
 const navigateMock = vi.fn();
 const rebindMock = vi.fn().mockResolvedValue({});
+const agentStateMock = vi.fn();
 
 vi.mock("react-router-dom", async () => {
   const actual = await vi.importActual<typeof import("react-router-dom")>(
@@ -28,6 +29,7 @@ vi.mock("../../../api/modules/octopThreads", () => ({
 vi.mock("../../../api/modules/octopAgents", () => ({
   octopAgentsApi: {
     markRead: vi.fn().mockResolvedValue(undefined),
+    state: (...args: unknown[]) => agentStateMock(...args),
   },
 }));
 
@@ -72,6 +74,85 @@ describe("useChatNavigation stale thread", () => {
 
   afterEach(() => {
     vi.clearAllMocks();
+  });
+
+  it("refreshes once a starting expert is ready and stops polling when switching away", async () => {
+    vi.useFakeTimers();
+    try {
+      const refreshAgents = vi.fn().mockResolvedValue(undefined);
+      agentStateMock
+        .mockResolvedValueOnce({ state: "starting" })
+        .mockResolvedValueOnce({ state: "running" });
+      const { rerender, unmount } = renderHook(
+        ({ id, starting }: { id: string; starting: boolean }) =>
+          useChatNavigation({
+            routeAgentId: id,
+            resolvedAgentId: id,
+            agentStarting: starting,
+            personalAssistant: true,
+            threadId: "same",
+            activeThreadId: "same",
+            sessions: [session("same")],
+            sessionsLoading: false,
+            prefillInputRef: { current: "" },
+            loadHistory: vi.fn(),
+            clearMessages: vi.fn(),
+            ensureThreadInList: vi.fn(),
+            fetchSessions: vi.fn(),
+            refreshAgents,
+          }),
+        { wrapper, initialProps: { id: "chief", starting: true } },
+      );
+      await act(async () => vi.advanceTimersByTimeAsync(1000));
+      expect(agentStateMock).toHaveBeenCalledTimes(2);
+      expect(refreshAgents).toHaveBeenCalledOnce();
+      let finish!: (v: { state: string }) => void;
+      agentStateMock.mockReturnValueOnce(
+        new Promise((r) => {
+          finish = r;
+        }),
+      );
+      rerender({ id: "second", starting: true });
+      await act(async () => vi.advanceTimersByTimeAsync(400));
+      rerender({ id: "third", starting: false });
+      await act(async () => finish({ state: "running" }));
+      await act(async () => vi.advanceTimersByTimeAsync(4000));
+      expect(refreshAgents).toHaveBeenCalledOnce();
+      expect(agentStateMock.mock.calls[2][1].aborted).toBe(true);
+      unmount();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("waits for a real unread badge before marking an arriving route read", async () => {
+    const refreshAgents = vi.fn().mockResolvedValue(undefined);
+    const { rerender } = renderHook(
+      (props: { unreadCount?: number }) =>
+        useChatNavigation({
+          routeAgentId: "chief",
+          resolvedAgentId: "chief",
+          personalAssistant: true,
+          threadId: "same",
+          activeThreadId: "same",
+          unreadCount: props.unreadCount,
+          sessions: [session("same")],
+          sessionsLoading: false,
+          prefillInputRef: { current: "" },
+          loadHistory: vi.fn(),
+          clearMessages: vi.fn(),
+          ensureThreadInList: vi.fn(),
+          fetchSessions: vi.fn(),
+          refreshAgents,
+        }),
+      { wrapper, initialProps: {} },
+    );
+    await Promise.resolve();
+    expect(refreshAgents).not.toHaveBeenCalled();
+    rerender({ unreadCount: 2 });
+    await waitFor(() => expect(refreshAgents).toHaveBeenCalledOnce());
+    rerender({ unreadCount: 1 });
+    expect(refreshAgents).toHaveBeenCalledOnce();
   });
 
   it("resyncs agent readiness on return from settings without waiting for polling", () => {

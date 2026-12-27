@@ -26,13 +26,14 @@ export const providerApi = {
 
   listResolvedModels: (agentId?: string | null) =>
     request<ResolvedModel[]>("/providers/resolved", {
+      priority: "high",
       headers: bridgeAgentHeaders(agentId),
     }),
 
-  getActiveModel: (agentId?: string | null) =>
+  getActiveModel: (agentId?: string | null, signal?: AbortSignal) =>
     request<{ provider_name: string; model: string }>(
       "/providers/active-model",
-      { headers: bridgeAgentHeaders(agentId) },
+      { headers: bridgeAgentHeaders(agentId), priority: "low", signal },
     ),
 
   configureProvider: (providerId: string, body: ProviderConfigRequest) =>

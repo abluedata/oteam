@@ -60,7 +60,7 @@ def test_summary_and_reloaded_history_hide_labels(tmp_path, large, prompt):
         entries.append({"type": "ignored", "padding": "x" * (600 * 1024)})
     path.write_text("\n".join(json.dumps(entry) for entry in entries) + "\n")
     stat = path.stat()
-    summary = _summary(path, "codex", stat.st_mtime_ns, stat.st_size)
+    summary = _summary(path, "codex", stat.st_mtime_ns, stat.st_size, stat.st_ctime_ns)
     for value in (summary.title, summary.preview):
         assert "<image" not in value
         assert "data:image" not in value
@@ -97,7 +97,7 @@ def test_codex_image_before_handoff_keeps_only_prompt_and_inline_image(tmp_path,
         == (prompt + "\n\n" if prompt else "") + f"![image]({content[1]['image_url']})"
     )
     stat = path.stat()
-    summary = _summary(path, "codex", stat.st_mtime_ns, stat.st_size)
+    summary = _summary(path, "codex", stat.st_mtime_ns, stat.st_size, stat.st_ctime_ns)
     assert summary.title == summary.preview == (prompt or "🖼️")
 
 

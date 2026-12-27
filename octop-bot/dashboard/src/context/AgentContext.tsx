@@ -4,6 +4,7 @@ import {
   useContext,
   useEffect,
   useMemo,
+  useRef,
   useState,
 } from "react";
 import type { ReactNode } from "react";
@@ -287,43 +288,15 @@ interface ListAgentsResponse {
   list: () => Promise<OctopAgent[]>;
 }
 
-interface FetchAgentsResult {
-  agents: OctopAgent[];
-  liveConnectionIds: Set<string>;
-  /** Connections whose remote agent list returned successfully. */
-  resolvedConnectionIds: Set<string>;
-}
-
-/**
- * Fetch ``/api/agents``. Tries the orca-flavored ``listAll`` method first,
- * falls back to a direct request if the legacy module hasn't been
- * regenerated yet.
- */
-async function fetchAgents(includeBridge: boolean): Promise<FetchAgentsResult> {
-  const candidate = legacyAgentApi as Partial<ListAgentsResponse> &
-    Record<string, unknown>;
-  let local: OctopAgent[] = [];
+async function fetchLocalAgents(): Promise<OctopAgent[]> {
+  const candidate = legacyAgentApi as Partial<ListAgentsResponse>;
   if (typeof candidate.list === "function") {
-    local = (await candidate.list()).map(normalizeDefaultMainAgent);
-  } else {
-    const { request } = await import("../api/request");
-    local = (await request<OctopAgent[]>("/agents")).map(
-      normalizeDefaultMainAgent,
-    );
+    return (await candidate.list()).map(normalizeDefaultMainAgent);
   }
-  const { remote, liveConnectionIds, resolvedConnectionIds } = includeBridge
-    ? await fetchBridgeShadowAgents()
-    : {
-        remote: [] as OctopAgent[],
-        liveConnectionIds: new Set<string>(),
-        resolvedConnectionIds: new Set<string>(),
-      };
-  const localIds = new Set(local.map((a) => a.agent_id));
-  return {
-    agents: [...local, ...remote.filter((a) => !localIds.has(a.agent_id))],
-    liveConnectionIds,
-    resolvedConnectionIds,
-  };
+  const { request } = await import("../api/request");
+  return (await request<OctopAgent[]>("/agents")).map(
+    normalizeDefaultMainAgent,
+  );
 }
 
 async function fetchBridgeShadowAgents(): Promise<{
@@ -501,55 +474,60 @@ export function AgentProvider({ children }: { children: ReactNode }) {
     });
   }, []);
 
+  const latest = useRef<symbol>();
+  const snapshot = useRef<OctopAgent[]>([]);
   const refresh = useCallback(
     async (options?: { silent?: boolean; force?: boolean }): Promise<void> => {
-      if (!options?.silent) {
-        setLoading(true);
-      }
+      const request = Symbol();
+      latest.current = request;
+      if (!options?.silent) setLoading(true);
       setError(null);
+      const publish = (list: OctopAgent[]) => {
+        if (options?.force || !agentsSnapshotEqual(snapshot.current, list)) {
+          snapshot.current = list;
+          setAgents(list);
+        }
+        // A user can select another expert while a peer is responding.
+        const stored = localStorage.getItem(STORAGE_KEY);
+        persistAndApply(
+          stored && list.some((a) => a.agent_id === stored)
+            ? stored
+            : list[0]?.agent_id ?? null,
+        );
+        setLoading(false);
+      };
       try {
-        const {
-          agents: list,
-          liveConnectionIds,
-          resolvedConnectionIds,
-        } = await fetchAgents(includeBridge);
-        // Only update state when content actually changed, to prevent
-        // unnecessary re-renders of every component subscribed to this context
-        // (the chat page polls every 10 s to refresh unread badges).
-        let merged: OctopAgent[] = list;
-        setAgents((prev) => {
-          merged = retainDisconnectedBridgeAgents(
-            prev,
-            list,
+        const localRequest = fetchLocalAgents();
+        const peers = includeBridge ? fetchBridgeShadowAgents() : null;
+        const local = await localRequest;
+        if (request !== latest.current) return;
+        if (!peers) return publish(local);
+
+        // Local startup and refresh should not wait for the peer network.
+        // Keep existing peer rows and leave unresolved pins untouched.
+        const stored = localStorage.getItem(STORAGE_KEY);
+        const localIds = new Set(local.map((a) => a.agent_id));
+        if (local.length && (!stored || localIds.has(stored))) {
+          const previousPeers = snapshot.current.filter(
+            (a) => a.bridge && !localIds.has(a.agent_id),
+          );
+          publish([...local, ...previousPeers]);
+        }
+        const { remote, liveConnectionIds, resolvedConnectionIds } =
+          await peers;
+        if (request !== latest.current) return;
+        publish(
+          retainDisconnectedBridgeAgents(
+            snapshot.current,
+            [...local, ...remote.filter((a) => !localIds.has(a.agent_id))],
             liveConnectionIds,
             resolvedConnectionIds,
-          );
-          if (!options?.force && agentsSnapshotEqual(prev, merged)) {
-            merged = prev;
-            return prev; // nothing changed — keep the same reference
-          }
-          return merged;
-        });
-
-        // Reconcile selection with what the server reports. Keep a
-        // disconnected remote pin instead of jumping to the first local expert.
-        const stored = localStorage.getItem(STORAGE_KEY);
-        const haveStored = stored && merged.some((a) => a.agent_id === stored);
-        if (haveStored) {
-          persistAndApply(stored);
-        } else if (merged.length > 0) {
-          persistAndApply(merged[0].agent_id);
-        } else {
-          persistAndApply(null);
-        }
+          ),
+        );
       } catch (err) {
+        if (request !== latest.current) return;
         setError(err instanceof Error ? err.message : "Failed to load agents");
-        // On failure, leave whatever previous state was — don't blow away
-        // a valid selection just because a fetch hiccuped.
-      } finally {
-        if (!options?.silent) {
-          setLoading(false);
-        }
+        setLoading(false);
       }
     },
     [includeBridge, persistAndApply],
@@ -560,6 +538,9 @@ export function AgentProvider({ children }: { children: ReactNode }) {
   // already in localStorage.
   useEffect(() => {
     void refresh();
+    return () => {
+      latest.current = undefined;
+    };
   }, [refresh]);
 
   // Re-sync agent runtime state when the user returns to the tab (e.g. after

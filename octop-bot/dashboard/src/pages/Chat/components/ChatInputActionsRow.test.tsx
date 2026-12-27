@@ -729,3 +729,13 @@ describe("ChatInputActionsRow voice button", () => {
     expect(mic).not.toBeDisabled();
   });
 });
+
+it("does not read preferences again when the chat already owns them", () => {
+  preferenceMocks.get.mockClear();
+  render(
+    <Actions
+      modelPreference={{ value: "Provider/compact-model", onChange: vi.fn() }}
+    />,
+  );
+  expect(preferenceMocks.get).not.toHaveBeenCalled();
+});

@@ -76,7 +76,8 @@ export interface SetExecutionEnginePayload {
 }
 
 export const executionEngineApi = {
-  get: () => request<ExecutionEnginePayload>("/execution-engine"),
+  get: () =>
+    request<ExecutionEnginePayload>("/execution-engine", { priority: "high" }),
 
   probe: (runner: string) =>
     request<ExternalAgentStatus>(

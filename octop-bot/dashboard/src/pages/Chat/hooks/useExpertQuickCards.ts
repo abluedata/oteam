@@ -28,45 +28,52 @@ function mapQuickPrompts(
   }));
 }
 
+const emptyWelcome = {
+  quickCards: [] as WelcomeQuickCard[],
+  welcomeSuffix: null,
+};
+
 export function useExpertChatWelcome(agent: OctopAgent | null): {
   quickCards: WelcomeQuickCard[];
   welcomeSuffix: string | null;
 } {
   const { i18n } = useTranslation();
-  const [fetchedCards, setFetchedCards] = useState<WelcomeQuickCard[]>([]);
-  const [welcomeSuffix, setWelcomeSuffix] = useState<string | null>(null);
+  const agentId = agent?.agent_id;
+  const locale = i18n.language.startsWith("zh") ? "zh" : "en";
+  const [welcome, setWelcome] = useState<{
+    agentId: string;
+    locale: string;
+    quickCards: WelcomeQuickCard[];
+    welcomeSuffix: string | null;
+  } | null>(null);
 
   useEffect(() => {
+    if (!agentId) return;
     let cancelled = false;
-    const locale: "zh" | "en" = i18n.language.startsWith("zh") ? "zh" : "en";
-    const agentId = agent?.agent_id;
-    if (!agentId) {
-      setFetchedCards([]);
-      setWelcomeSuffix(null);
-      return;
-    }
-
     void agentChatApi
       .welcome(agentId)
       .then((data) => {
-        if (cancelled) return;
-        setFetchedCards(mapQuickPrompts(data.quick_prompts, locale));
-        setWelcomeSuffix(
-          pickLocale(data.welcome_message, locale, { crossFallback: false }) ||
-            null,
-        );
+        if (!cancelled)
+          setWelcome({
+            agentId,
+            locale,
+            quickCards: mapQuickPrompts(data.quick_prompts, locale),
+            welcomeSuffix:
+              pickLocale(data.welcome_message, locale, {
+                crossFallback: false,
+              }) || null,
+          });
       })
       .catch(() => {
-        if (!cancelled) {
-          setFetchedCards([]);
-          setWelcomeSuffix(null);
-        }
+        if (!cancelled) setWelcome(null);
       });
 
     return () => {
       cancelled = true;
     };
-  }, [agent?.agent_id, i18n.language]);
+  }, [agentId, locale]);
 
-  return { quickCards: fetchedCards, welcomeSuffix };
+  return welcome && welcome.agentId === agentId && welcome.locale === locale
+    ? welcome
+    : emptyWelcome;
 }

@@ -87,8 +87,10 @@ export function installSubagent(
 
 export function listAgentSubagents(
   agentId: string,
+  signal?: AbortSignal,
 ): Promise<AgentSubagentSummary[]> {
   return request<AgentSubagentSummary[]>(
     `/agents/${encodeURIComponent(agentId)}/subagents`,
+    { priority: "low", signal },
   );
 }

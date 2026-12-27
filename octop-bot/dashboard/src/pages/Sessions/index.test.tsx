@@ -435,7 +435,7 @@ describe("SessionsPage (Multi-Agent Session Hub)", () => {
     await waitFor(() => expect(cancelSpy).toHaveBeenCalledWith("codex:cx-1"));
   });
 
-  it("creates a new session directly inside a workspace from the workspace + button", async () => {
+  it("creates a workspace session and prepares the next agent during the very first response", async () => {
     const createdSession = {
       ...sampleOverview.recent[1],
       session_key: "antigravity:ag-new",
@@ -443,7 +443,21 @@ describe("SessionsPage (Multi-Agent Session Hub)", () => {
       title: "检查架构边界",
       status: "running" as const,
       is_turn_active: true,
+      can_cancel: true,
     };
+    const recent = [createdSession, ...sampleOverview.recent];
+    vi.mocked(localSessionsApi.list)
+      .mockResolvedValueOnce(sampleOverview)
+      .mockResolvedValue({
+        ...sampleOverview,
+        recent,
+        workspaces: [{ ...sampleOverview.workspaces[0], sessions: recent }],
+      });
+    vi.mocked(localSessionsApi.detail).mockResolvedValue({
+      session: createdSession,
+      messages: [],
+      has_more: false,
+    });
     const createSpy = vi.spyOn(localSessionsApi, "create").mockResolvedValue({
       session_key: createdSession.session_key,
       turn_id: "turn-1",
@@ -466,6 +480,21 @@ describe("SessionsPage (Multi-Agent Session Hub)", () => {
         }),
       ),
     );
+    const send = vi.spyOn(localSessionsApi, "send");
+    await screen.findByTestId("local-session-cancel-btn");
+    const next = screen.getByRole("textbox");
+    fireEvent.change(next, { target: { value: "先写下一条" } });
+    fireEvent.click(screen.getByTestId("session-agent-picker"));
+    fireEvent.click(
+      await screen.findByTestId("pick-codex", {}, { timeout: 1000 }),
+    );
+    expect(screen.getByTestId("handoff-destination")).toHaveTextContent(
+      "Codex",
+    );
+    expect(next).toHaveValue("先写下一条");
+    fireEvent.keyDown(next, { key: "Enter", code: "Enter", keyCode: 13 });
+    expect(send).not.toHaveBeenCalled();
+    expect(createSpy).toHaveBeenCalledOnce();
   });
 
   it("keeps backward-compatible /sessions/:agentId/:threadId penetration for Messages task pills", async () => {

@@ -56,3 +56,44 @@ it("rejects a disabled engine even with a stale matching binding, and clears acc
   expect(result.current.session).toBeNull();
   expect(open).not.toHaveBeenCalled();
 });
+
+it("leaves a disabled engine on its normal poll until an explicit refresh", async () => {
+  state
+    .mockClear()
+    .mockResolvedValueOnce({ available: false, session: null })
+    .mockResolvedValue(data("b"));
+  const { rerender, result } = renderHook(
+    (streaming: boolean) => useEgoBrowser("a", "b", true, undefined, streaming),
+    { initialProps: false },
+  );
+  await waitFor(() => expect(result.current.available).toBe(false));
+  rerender(true);
+  rerender(false);
+  expect(state).toHaveBeenCalledOnce();
+  await act(async () => result.current.refresh());
+  expect(result.current.session?.thread_id).toBe("b");
+});
+
+it("does not restart an in-flight discovery on every streaming transition", async () => {
+  state.mockClear();
+  let resolve!: (value: ReturnType<typeof data>) => void;
+  state.mockReturnValueOnce(
+    new Promise((done) => {
+      resolve = done;
+    }),
+  );
+  const { rerender, result } = renderHook(
+    (streaming: boolean) => useEgoBrowser("a", "b", true, undefined, streaming),
+    { initialProps: false },
+  );
+  rerender(true);
+  rerender(false);
+  expect(state).toHaveBeenCalledOnce();
+  expect(state.mock.calls[0][2].aborted).toBe(false);
+  await act(async () => resolve(data("b")));
+  expect(result.current.session?.thread_id).toBe("b");
+  state.mockResolvedValueOnce({ available: true, session: null });
+  rerender(true);
+  await waitFor(() => expect(state).toHaveBeenCalledTimes(2));
+  await waitFor(() => expect(result.current.session).toBeNull());
+});

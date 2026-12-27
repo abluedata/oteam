@@ -19,25 +19,28 @@ export function useHistoryMigration(
       setStartFailed(false);
       return;
     }
-    let stopped = false;
+    const controller = new AbortController();
     let timer: number | null = null;
     const pull = async () => {
       let delay = 30_000;
       try {
-        const next = await octopThreadsApi.historyMigrationStatus(agentId);
-        if (!stopped) setStatus(next);
+        const next = await octopThreadsApi.historyMigrationStatus(
+          agentId,
+          controller.signal,
+        );
+        if (!controller.signal.aborted) setStatus(next);
         if (next.remaining > 0) {
           delay = next.processing || next.agent_busy ? 2000 : 10_000;
         }
       } catch {
         // A later single-flight poll retries without hiding the last known status.
       } finally {
-        if (!stopped) timer = window.setTimeout(pull, delay);
+        if (!controller.signal.aborted) timer = window.setTimeout(pull, delay);
       }
     };
     void pull();
     return () => {
-      stopped = true;
+      controller.abort();
       if (timer != null) window.clearTimeout(timer);
     };
   }, [agentId, enabled, bridgeAgent]);

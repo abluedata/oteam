@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import re
+from collections import Counter
 from typing import TYPE_CHECKING, Literal
 
 from pydantic import BaseModel, field_validator
@@ -94,6 +95,40 @@ _ROLE_LOOKS = (
     (("视觉", "美术", "设计", "design", "illustrat"), Character(shape="gem", color="magenta")),
     (("数据", "分析", "运营", "analytics", "analyst"), Character(shape="hex", color="cyan")),
 )
+
+
+def default_assistant_portrait(name: str, owner: int, existing: list[AgentRow]) -> str:
+    """Pick the bundled portrait once, at creation, before a future rename."""
+    from octop.infra.agents.experts.catalog import builtin_expert_avatar_url
+
+    title = name.casefold()
+    if "会议记录" in title or "meeting scribe" in title:
+        return builtin_expert_avatar_url("expert-docs")
+    if "研究员" in title or "researcher" in title:
+        return builtin_expert_avatar_url("karpathy-knowledge-base")
+    portraits = {
+        "star": "scene-marketing",
+        "moon": "scene-content-creation",
+        "gem": "scene-design",
+        "hex": "scene-data",
+    }
+    for terms, role in _ROLE_LOOKS:
+        if any(term in title for term in terms):
+            return builtin_expert_avatar_url(portraits[role.shape])
+    # Reuse the roster already read for creation. Other owners' choices
+    # must neither influence nor leak into this user's suggested portraits.
+    used = Counter(row.icon_url for row in existing if row.user_id == owner)
+    pool = (
+        "default",
+        "scene-default",
+        "expert-flowchart",
+        "office-automation",
+        "multi-agent-orchestrator",
+        "scene-tech",
+        "business-operations",
+        "ai-coding-coach",
+    )
+    return min((builtin_expert_avatar_url(key) for key in pool), key=lambda url: used[url])
 
 
 def _default_character(row: AgentRow, chief_id: str) -> Character:

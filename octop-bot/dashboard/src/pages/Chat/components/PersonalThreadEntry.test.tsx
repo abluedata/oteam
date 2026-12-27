@@ -27,7 +27,12 @@ function page(id: string) {
       <Routes>
         <Route
           path="/chat/:agent"
-          element={<PersonalThreadEntry agentId={id} />}
+          element={
+            <PersonalThreadEntry
+              agentId={id}
+              agentName={id === "o" ? "星海" : "远山"}
+            />
+          }
         />
         <Route path="/chat/:agent/:thread" element={null} />
       </Routes>
@@ -39,6 +44,26 @@ function page(id: string) {
 describe("PersonalThreadEntry", () => {
   beforeEach(() => {
     personal.mockReset();
+  });
+
+  it("waits for a confirmed personal chat before requesting any thread", () => {
+    render(
+      <MemoryRouter>
+        <PersonalThreadEntry agentId={null} agentName="通用助手" />
+      </MemoryRouter>,
+    );
+    expect(screen.getByText(/通用助手/)).toBeVisible();
+    expect(personal).not.toHaveBeenCalled();
+  });
+
+  it("names the latest destination while waiting for the server", () => {
+    personal.mockReturnValue(new Promise(() => {}));
+    const view = render(page("o"));
+    expect(screen.getByText(/星海/)).toBeInTheDocument();
+    view.rerender(page("other"));
+    expect(screen.getByText(/远山/)).toBeInTheDocument();
+    expect(screen.queryByText(/星海/)).toBeNull();
+    expect(screen.queryByRole("textbox")).toBeNull();
   });
 
   it("uses the server's private thread even with an old new-chat shortcut", async () => {

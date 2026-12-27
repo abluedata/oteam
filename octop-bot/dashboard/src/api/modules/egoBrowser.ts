@@ -53,7 +53,7 @@ export const egoApi = {
           thread_id,
           discover: String(discover),
         }),
-      { signal, cache: "no-store" },
+      { signal, cache: "no-store", priority: "low" },
     ),
   catalog: (agent: string) =>
     request<Catalog>(root + "/catalog" + agentQuery(agent), {

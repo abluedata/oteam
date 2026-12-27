@@ -973,6 +973,10 @@ def build_create_spec_from_expert(
     extra.pop("skill_package_ids", None)
     extra.pop("knowledge_base_ids", None)
     extra.pop("mcp_servers", None)
+    # The blank drawer's placeholder is not a chosen portrait. Leave the
+    # final choice to the owner's roster, preserving explicit overrides.
+    portrait = expert.summary.icon_url
+    blank = expert_id == "default" and portrait == builtin_expert_avatar_url("default")
     return AgentCreateSpec(
         agent_id=agent_id,
         name=resolved_name,
@@ -984,7 +988,8 @@ def build_create_spec_from_expert(
         icon=icon,
         template_name=expert_id,
         icon_name=icon_name or extra_icon_name or expert.summary.icon_name,
-        icon_url=icon_url or extra_icon_url or expert.summary.icon_url,
+        icon_url=icon_url or extra_icon_url or (None if blank else portrait),
+        use_roster_portrait=blank and not (icon_name or extra_icon_name),
         color=color or extra_color or expert.summary.color,
         skill_package_ids=skill_package_ids,
         knowledge_base_ids=knowledge_base_ids,

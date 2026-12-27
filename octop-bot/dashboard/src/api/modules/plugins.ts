@@ -91,7 +91,7 @@ export interface MarketPlugin {
 
 export const pluginsApi = {
   list(): Promise<InstalledPlugin[]> {
-    return request<InstalledPlugin[]>("/plugins");
+    return request<InstalledPlugin[]>("/plugins", { priority: "low" });
   },
 
   listMarket(): Promise<MarketPlugin[]> {

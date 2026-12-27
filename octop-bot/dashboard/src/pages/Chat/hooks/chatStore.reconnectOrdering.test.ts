@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import * as store from "./chatStore";
+import { preparePersonalSocket } from "./chatSocket";
 import { clearInflightTail } from "../utils/inflightTranscriptCache";
 import { octopThreadsApi } from "../../../api/modules/octopThreads";
 
@@ -14,9 +15,12 @@ class Socket {
   onclose: (() => void) | null = null;
   onerror: (() => void) | null = null;
   sent: string[] = [];
-  constructor() {
+  readonly url: string;
+  constructor(url: string) {
+    this.url = url;
     Socket.instances.push(this);
     queueMicrotask(() => {
+      if (this.readyState !== Socket.CONNECTING) return;
       this.readyState = 1;
       this.onopen?.();
     });
@@ -33,6 +37,15 @@ class Socket {
   }
 }
 
+const emptyQueue = {
+  type: "steer.queue_snapshot",
+  thread_id: session,
+  turn_id: null,
+  queue_length: 0,
+  continuation_count: 0,
+  items: [],
+};
+
 beforeEach(() => {
   Socket.instances = [];
   vi.stubGlobal("WebSocket", Socket);
@@ -43,6 +56,182 @@ afterEach(() => {
   vi.unstubAllGlobals();
   vi.useRealTimers();
 });
+
+it("uses a matching listener handshake once when sending before subscribe", async () => {
+  const listening = store.attachThread(session, "agent", session);
+  const turn = store.sendTurn(
+    session,
+    "hello",
+    "agent",
+    "",
+    [],
+    undefined,
+    null,
+    session,
+  );
+  await listening;
+  await Promise.resolve();
+  expect(Socket.instances).toHaveLength(1);
+  const socket = Socket.instances[0];
+  expect(socket.sent.map((frame) => JSON.parse(frame).type)).toEqual([
+    "user_turn",
+  ]);
+  socket.frame({ type: "turn.started", turn_id: "new" });
+  socket.frame({ type: "token", content: "only once" });
+  socket.frame({ type: "turn.ended", turn_id: "new" });
+  await turn;
+  expect(store.getSnapshot(session).messages.map((m) => m.content)).toEqual([
+    "only once",
+  ]);
+});
+
+it("sends exactly once on a private listener after an explicit idle acknowledgement", async () => {
+  await store.attachThread(session, "agent", session);
+  const socket = Socket.instances[0];
+  socket.frame({ type: "turn_status", thread_id: session, active: false });
+  socket.frame(emptyQueue);
+  const turn = store.sendTurn(
+    session,
+    "hello",
+    "agent",
+    "",
+    [],
+    undefined,
+    null,
+    session,
+  );
+  expect(Socket.instances).toHaveLength(1);
+  expect(socket.sent.map((frame) => JSON.parse(frame).type)).toEqual([
+    "subscribe",
+    "user_turn",
+  ]);
+  socket.frame({ type: "turn.started", turn_id: "new" });
+  socket.frame({ type: "turn.ended", turn_id: "new" });
+  await turn;
+});
+
+it.each([
+  "no acknowledgement",
+  "no queue snapshot",
+  "pending work",
+  "another turn",
+  "expired",
+])("keeps the send separate when the listener has %s", async (condition) => {
+  vi.useFakeTimers();
+  await store.attachThread(session, "agent", session);
+  const socket = Socket.instances[0];
+  if (condition !== "no acknowledgement") {
+    socket.frame({ type: "turn_status", thread_id: session, active: false });
+  }
+  if (condition === "pending work") {
+    socket.frame({ ...emptyQueue, turn_id: "in-flight" });
+  } else if (condition !== "no queue snapshot") {
+    socket.frame(emptyQueue);
+  }
+  if (condition === "another turn")
+    socket.frame({ type: "turn.started", turn_id: "old" });
+  if (condition === "expired") vi.advanceTimersByTime(10000);
+  const turn = store.sendTurn(
+    session,
+    "hello",
+    "agent",
+    "",
+    [],
+    undefined,
+    null,
+    session,
+  );
+  await Promise.resolve();
+  expect(Socket.instances).toHaveLength(2);
+  expect(socket.sent.map((frame) => JSON.parse(frame).type)).toEqual([
+    "subscribe",
+  ]);
+  Socket.instances[1].frame({ type: "turn.started", turn_id: "new" });
+  Socket.instances[1].frame({ type: "turn.ended", turn_id: "new" });
+  await turn;
+});
+
+it("holds a personal handshake without sending anything until the thread resolves", async () => {
+  localStorage.setItem("auth_token", "test-account");
+  try {
+    const bind = preparePersonalSocket("agent");
+    await Promise.resolve();
+    const socket = Socket.instances[0];
+    expect(socket.sent).toEqual([]);
+    bind(session);
+    const turn = store.sendTurn(
+      session,
+      "hello",
+      "agent",
+      "",
+      [],
+      undefined,
+      null,
+      session,
+    );
+    expect(Socket.instances).toHaveLength(1);
+    expect(socket.sent.map((frame) => JSON.parse(frame).thread_id)).toEqual([
+      session,
+    ]);
+    socket.frame({ type: "turn.ended", turn_id: "new" });
+    await turn;
+  } finally {
+    localStorage.removeItem("auth_token");
+  }
+});
+
+it("releases superseded, failed and unused personal handshakes without sending a frame", async () => {
+  vi.useFakeTimers();
+  localStorage.setItem("auth_token", "test-account");
+  try {
+    preparePersonalSocket("bridge:link:remote");
+    expect(Socket.instances).toHaveLength(0);
+    const stale = preparePersonalSocket("first");
+    const failed = preparePersonalSocket("second");
+    stale("old-thread");
+    failed();
+    preparePersonalSocket("third")("unused-thread");
+    await Promise.resolve();
+    vi.advanceTimersByTime(10000);
+    expect(Socket.instances.map((s) => s.readyState)).toEqual([3, 3, 3]);
+    expect(Socket.instances.flatMap((s) => s.sent)).toEqual([]);
+  } finally {
+    localStorage.removeItem("auth_token");
+  }
+});
+
+it.each(["agent", "thread", "account"])(
+  "discards a pending listener after changing %s",
+  async (change) => {
+    const listening = store.attachThread(session, "agent", session);
+    const token = localStorage.getItem("auth_token");
+    try {
+      if (change === "account")
+        localStorage.setItem("auth_token", "new-identity");
+      const turn = store.sendTurn(
+        session,
+        "hello",
+        change === "agent" ? "other" : "agent",
+        "",
+        [],
+        undefined,
+        null,
+        change === "thread" ? "other" : session,
+      );
+      await listening;
+      await Promise.resolve();
+      expect(Socket.instances).toHaveLength(2);
+      expect(Socket.instances[0].sent).toEqual([]);
+      expect(Socket.instances[0].readyState).toBe(3);
+      expect(Socket.instances[1].sent).toHaveLength(1);
+      Socket.instances[1].frame({ type: "turn.ended", turn_id: "new" });
+      await turn;
+    } finally {
+      if (token == null) localStorage.removeItem("auth_token");
+      else localStorage.setItem("auth_token", token);
+    }
+  },
+);
 
 it("keeps a resumed tool-only turn timed and clears it on the matching end", async () => {
   const start = Math.floor(Date.now() / 1000) - 350;
@@ -85,43 +274,62 @@ it("keeps a resumed tool-only turn timed and clears it on the matching end", asy
   });
 });
 
-it("sends one socket cancellation and publishes a single end before queued turns run", async () => {
-  const cancel = vi
-    .spyOn(octopThreadsApi, "cancel")
-    .mockResolvedValue(undefined);
-  const ended = vi.fn();
-  const unsubscribe = store.onStreamEvent((event) => {
-    if (event.sessionId === session && event.kind === "streamEnd") ended();
-  });
-  try {
-    const pending = store.sendTurn(
-      session,
-      "slow",
-      "agent",
-      "",
-      undefined,
-      undefined,
-      null,
-      session,
-    );
-    await Promise.resolve();
-    const socket = Socket.instances[0];
-    socket.frame({ type: "turn.started", turn_id: "first" });
-    socket.frame({ type: "token", content: "partial" });
-    store.cancelStream(session);
-    await pending;
-    expect(socket.sent.map((row) => JSON.parse(row).type)).toEqual([
-      "user_turn",
-      "cancel",
-    ]);
-    expect(ended).toHaveBeenCalledTimes(1);
-    expect(cancel).toHaveBeenCalledTimes(1);
-    expect(store.getSnapshot(session).isStreaming).toBe(false);
-  } finally {
-    unsubscribe();
-    cancel.mockRestore();
-  }
-});
+it.each(["new", "connecting", "idle"])(
+  "sends one cancellation and publishes one end on a %s socket",
+  async (mode) => {
+    const cancel = vi
+      .spyOn(octopThreadsApi, "cancel")
+      .mockResolvedValue(undefined);
+    const ended = vi.fn();
+    const unsubscribe = store.onStreamEvent((event) => {
+      if (event.sessionId === session && event.kind === "streamEnd") ended();
+    });
+    try {
+      if (mode === "idle") {
+        await store.attachThread(session, "agent", session);
+        Socket.instances[0].frame({
+          type: "turn_status",
+          thread_id: session,
+          active: false,
+        });
+        Socket.instances[0].frame(emptyQueue);
+      }
+      const listening =
+        mode === "connecting"
+          ? store.attachThread(session, "agent", session)
+          : undefined;
+      const pending = store.sendTurn(
+        session,
+        "slow",
+        "agent",
+        "",
+        undefined,
+        undefined,
+        null,
+        session,
+      );
+      await listening;
+      await Promise.resolve();
+      expect(Socket.instances).toHaveLength(1);
+      const socket = Socket.instances[0];
+      socket.frame({ type: "turn.started", turn_id: "first" });
+      socket.frame({ type: "token", content: "partial" });
+      store.cancelStream(session);
+      await pending;
+      expect(socket.sent.map((row) => JSON.parse(row).type)).toEqual([
+        ...(mode === "idle" ? ["subscribe"] : []),
+        "user_turn",
+        "cancel",
+      ]);
+      expect(ended).toHaveBeenCalledTimes(1);
+      expect(cancel).toHaveBeenCalledTimes(1);
+      expect(store.getSnapshot(session).isStreaming).toBe(false);
+    } finally {
+      unsubscribe();
+      cancel.mockRestore();
+    }
+  },
+);
 
 it.each(["before subscription", "after turn.started"])(
   "resubscribes once without replaying a rejected checkpoint %s",

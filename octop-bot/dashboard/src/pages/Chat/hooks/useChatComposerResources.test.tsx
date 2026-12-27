@@ -765,6 +765,117 @@ describe("useChatComposerResources — returning from model settings", () => {
     catalog.mockResolvedValue([]);
   });
 
+  it("reuses the global model engine briefly, while checking each expert and expiring on focus", async () => {
+    catalog.mockResolvedValue([model("usable")]);
+    const { result, rerender } = renderHook(
+      (id: string) => useChatComposerResources(id, "thread-" + id),
+      { initialProps: "expertA" },
+    );
+    await waitFor(() => expect(result.current.modelsReady).toBe(true));
+    rerender("expertB");
+    await waitFor(() => expect(result.current.modelsReady).toBe(true));
+    expect(globalEngine).toHaveBeenCalledOnce();
+    expect(catalog).toHaveBeenCalledTimes(2);
+    expect(catalog).toHaveBeenLastCalledWith("expertB");
+    globalEngine.mockResolvedValue(engine(true));
+    act(() => window.dispatchEvent(new Event("focus")));
+    await waitFor(() =>
+      expect(result.current.activeExternalEngine?.runner).toBe("codex"),
+    );
+    rerender("expertA");
+    await waitFor(() => expect(result.current.modelsReady).toBe(true));
+    expect(globalEngine).toHaveBeenCalledTimes(3);
+  });
+
+  it("lets the user retry a failed first load without changing the existing thread model", async () => {
+    catalog
+      .mockRejectedValueOnce(new Error("offline"))
+      .mockResolvedValue([model("saved")]);
+    const { result } = renderHook(() =>
+      useChatComposerResources("a", "saved-a", "prov/saved"),
+    );
+    await waitFor(() =>
+      expect(result.current.retrySources).toBeTypeOf("function"),
+    );
+    expect(result.current.modelsReady).toBe(false);
+    expect(result.current.selectedModel).toBe("prov/saved");
+    act(() => result.current.retrySources?.());
+    await waitFor(() => expect(result.current.modelsReady).toBe(true));
+    expect(result.current.retrySources).toBeNull();
+    expect(result.current.selectedModel).toBe("prov/saved");
+    expect(catalog).toHaveBeenCalledTimes(2);
+  });
+
+  it("does not show a configuration prompt if an empty catalog is missing its engine status", async () => {
+    globalEngine
+      .mockRejectedValueOnce(new Error("offline"))
+      .mockResolvedValue(engine(true));
+    const { result } = renderHook(() =>
+      useChatComposerResources("a", "saved-a"),
+    );
+    await waitFor(() =>
+      expect(result.current.retrySources).toBeTypeOf("function"),
+    );
+    expect(result.current.modelsReady).toBe(false);
+    act(() => result.current.retrySources?.());
+    await waitFor(() =>
+      expect(result.current.activeExternalEngine?.runner).toBe("codex"),
+    );
+    expect(result.current.retrySources).toBeNull();
+  });
+
+  it("enables sending with a verified catalog and engine before the model hint arrives", async () => {
+    let finish!: (value: { provider_name: string; model: string }) => void;
+    activeModel.mockReturnValueOnce(
+      new Promise((resolve) => {
+        finish = resolve;
+      }),
+    );
+    catalog.mockResolvedValue([model("usable")]);
+    const { result, rerender } = renderHook(
+      (id: string) => useChatComposerResources(id, "saved-" + id),
+      { initialProps: "expertA" },
+    );
+    await waitFor(() => expect(result.current.modelsReady).toBe(true));
+    expect(result.current.activeModelRef).toBeNull();
+    activeModel.mockResolvedValue({ provider_name: "prov", model: "second" });
+    rerender("expertB");
+    await waitFor(() =>
+      expect(result.current.activeModelRef).toBe("prov/second"),
+    );
+    await act(async () => finish({ provider_name: "prov", model: "late" }));
+    expect(result.current.activeModelRef).toBe("prov/second");
+  });
+
+  it("queries tools once when entering a fixed personal thread", async () => {
+    const { rerender } = renderHook(
+      (opening: boolean) =>
+        useChatComposerResources(
+          "expertA",
+          opening ? null : "personal",
+          undefined,
+          undefined,
+          undefined,
+          undefined,
+          undefined,
+          undefined,
+          true,
+          false,
+          true,
+          opening,
+        ),
+      { initialProps: true },
+    );
+    await act(async () => {});
+    expect(catalog).toHaveBeenCalledOnce();
+    expect(connectorsApi.listInstances).not.toHaveBeenCalled();
+    expect(knowledgeBasesApi.getCapability).not.toHaveBeenCalled();
+    rerender(false);
+    await waitFor(() => expect(knowledgeBasesApi.list).toHaveBeenCalledOnce());
+    expect(connectorsApi.listInstances).toHaveBeenCalledOnce();
+    expect(catalog).toHaveBeenCalledOnce();
+  });
+
   it("updates the engine and model list both ways without a window focus or expert change", async () => {
     const { result, rerender } = renderHook(useKeptChat, {
       initialProps: { visible: true },

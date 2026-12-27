@@ -11,6 +11,43 @@ vi.mock("react-i18next", () => ({
 }));
 
 describe("MessageSender", () => {
+  it("uses the roster already loaded for the sidebar and updates it on an expert switch", () => {
+    const request = vi
+      .spyOn(octopBotApi, "workspace")
+      .mockResolvedValue({ bots: [] } as never);
+    const roster = ["a", "b"].map((agent_id) => ({
+      agent_id,
+      name: agent_id,
+      is_main: false,
+      is_private: true,
+      avatar: { shape: "kitty", color: "blue", source: "character" as const },
+    }));
+    const page = (id: string) => (
+      <ChatAgentProfileProvider
+        canOpen
+        onOpen={vi.fn()}
+        appearanceAgentId={id}
+        roster={roster}
+      >
+        <ExpertMessageAvatar name={id} profileAgentId={id} />
+      </ChatAgentProfileProvider>
+    );
+    try {
+      const { rerender, container } = render(page("a"));
+      expect(
+        container.querySelector("[data-bot-avatar='a']"),
+      ).toBeInTheDocument();
+      rerender(page("b"));
+      expect(container.querySelector("[data-bot-avatar='a']")).toBeNull();
+      expect(
+        container.querySelector("[data-bot-avatar='b']"),
+      ).toBeInTheDocument();
+      expect(request).not.toHaveBeenCalled();
+    } finally {
+      request.mockRestore();
+    }
+  });
+
   it("uses the workspace appearance only for the matching chat expert", async () => {
     const workspace = vi.spyOn(octopBotApi, "workspace").mockResolvedValue({
       bots: [

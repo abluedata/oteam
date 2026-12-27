@@ -348,6 +348,7 @@ export function useSessions(
   agentId: string | null,
   isVisible = true,
   boundThread?: string,
+  resolvingThread = false,
 ) {
   // The sidebar has one owner. A parallel expert pane reads only its own
   // thread, including historical threads outside the latest session page.
@@ -511,7 +512,7 @@ export function useSessions(
 
   // Fetch only: agent switches are synced in-render via syncStoreToAgent.
   useEffect(() => {
-    if (!visible || !agentId) return;
+    if (!visible || !agentId || resolvingThread) return;
     const cached = readCachedSessionPage(agentId);
     const limit = cached?.limit ?? SESSION_PAGE_SIZE;
     if (!cached) {
@@ -533,7 +534,7 @@ export function useSessions(
         if (_storeAgentId === requestedAgent) setModuleLoading(false);
       }
     })();
-  }, [agentId, visible]);
+  }, [agentId, visible, resolvingThread]);
 
   useEffect(() => {
     if (!visible) return;

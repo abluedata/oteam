@@ -190,6 +190,7 @@ export default function ChatInputActionsRow({
   contextMaxTokens = 128_000,
   availableModels,
   selectedModel,
+  modelPreference,
   onModelChange,
   reasoningMode = "auto",
   reasoningEffort = null,
@@ -248,9 +249,11 @@ export default function ChatInputActionsRow({
   );
   const [plusPanelAlignBottom, setPlusPanelAlignBottom] = useState(false);
   const [modelQuery, setModelQuery] = useState("");
-  const [preferredModelRef, setPreferredModelRef] = useState<string | null>(
-    null,
-  );
+  const [localPreference, setLocalPreference] = useState<string | null>(null);
+  const preferredModelRef = modelPreference
+    ? modelPreference.value
+    : localPreference;
+  const setPreferredModelRef = modelPreference?.onChange ?? setLocalPreference;
   const [preferredBusy, setPreferredBusy] = useState(false);
   const [isCompact, setIsCompact] = useState(false);
   const [shortcutOpen, setShortcutOpen] = useState(false);
@@ -340,18 +343,18 @@ export default function ChatInputActionsRow({
     Boolean(availableModels && availableModels.length > 0 && onModelChange);
 
   useEffect(() => {
-    if (!showModelPicker) return;
+    if (!showModelPicker || modelPreference) return;
     let cancelled = false;
     preferencesApi
       .get()
       .then((prefs) => {
-        if (!cancelled) setPreferredModelRef(prefs.preferred_model ?? null);
+        if (!cancelled) setLocalPreference(prefs.preferred_model ?? null);
       })
       .catch(() => undefined);
     return () => {
       cancelled = true;
     };
-  }, [showModelPicker]);
+  }, [showModelPicker, modelPreference]);
   const allowWriteTools = conversationMode === "craft";
   const showConnectorPicker = Boolean(
     allowWriteTools && availableConnectors && onConnectorsChange,

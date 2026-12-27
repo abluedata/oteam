@@ -15,6 +15,7 @@ from typing import Any, Literal
 from octop.infra.agents.acp.pi_rpc import pi_model, pi_output
 from octop.infra.utils.llm_text import strip_internal_tags
 from octop.infra.workspaces.local_sessions_activity import HistoryActivities
+from octop.infra.workspaces.local_sessions_files import LogScan, direct_log, walk_logs
 from octop.infra.workspaces.local_sessions_images import (
     image_block_markdown,
     image_text_preview,
@@ -468,8 +469,9 @@ def read_claude_messages(file_path: Path) -> list[LocalSessionMessage]:
     return _read(file_path, "claude_code", history=True)[1]
 
 
-@lru_cache(maxsize=8192)
-def _summary(path: Path, provider: FileProvider, mtime_ns: int, size: int) -> ExternalSession:
+def _read_summary(
+    path: Path, provider: FileProvider, mtime_ns: int, size: int, ctime_ns: int
+) -> ExternalSession:
     meta: ExternalSession | None = None
     if provider == "pi":
         meta, _ = _read_pi(path, history=False)
@@ -482,45 +484,12 @@ def _summary(path: Path, provider: FileProvider, mtime_ns: int, size: int) -> Ex
     return meta
 
 
-def _walk_jsonl(directory: Path) -> list[tuple[Path, int, int]]:
-    if not directory.is_dir():
-        return []
-    found: list[tuple[Path, int, int]] = []
-    stack: list[Path] = [directory]
-    seen: set[Path] = set()
-    while stack:
-        current = stack.pop()
-        if current in seen:
-            continue
-        seen.add(current)
-        try:
-            with os.scandir(current) as it:
-                for entry in it:
-                    try:
-                        if entry.is_symlink():
-                            resolved = Path(entry.path).resolve()
-                            if not resolved.is_relative_to(directory):
-                                continue
-                            if resolved.is_dir():
-                                stack.append(resolved)
-                            elif resolved.is_file() and entry.name.endswith(".jsonl"):
-                                st = resolved.stat()
-                                found.append((resolved, st.st_mtime_ns, st.st_size))
-                            continue
-                        if entry.is_dir(follow_symlinks=False):
-                            stack.append(Path(entry.path))
-                        elif entry.name.endswith(".jsonl") and entry.is_file(follow_symlinks=False):
-                            st = entry.stat(follow_symlinks=False)
-                            found.append((Path(entry.path), st.st_mtime_ns, st.st_size))
-                    except (OSError, RuntimeError):
-                        continue
-        except OSError:
-            continue
-    return found
+_SUMMARY_LIMIT = 8192
+_summary = lru_cache(maxsize=_SUMMARY_LIMIT)(_read_summary)
 
 
 @lru_cache(maxsize=8192)
-def _codex_open_turn(path: Path, mtime_ns: int, size: int) -> bool:
+def _codex_open_turn(path: Path, mtime_ns: int, size: int, ctime_ns: int) -> bool:
     # A tool result can push the start marker outside the fast summary tail.
     # Scan backwards, retaining only small split lifecycle records.
     with path.open("rb") as stream:
@@ -561,13 +530,13 @@ def native_codex_running(item: ExternalSession, finished_at: int | None = None) 
             return False
         # Evaluate freshness outside the cache so crashed clients age out.
         return time.time() - stat.st_mtime < 1800 and _codex_open_turn(
-            item.file, stat.st_mtime_ns, stat.st_size
+            item.file, stat.st_mtime_ns, stat.st_size, stat.st_ctime_ns
         )
     except OSError:
         return False
 
 
-def file_sessions() -> list[ExternalSession]:
+def file_sessions(keys: set[str] | None = None) -> list[ExternalSession]:
     result: list[ExternalSession] = []
     sources: tuple[tuple[FileProvider, Path], ...] = (
         (
@@ -580,16 +549,49 @@ def file_sessions() -> list[ExternalSession]:
         ),
         ("pi", pi_session_root()),
     )
+    # Keep repeated scans larger than the LRU from evicting every hit.
+    # Leave room for recent edits and directly opened sessions.
+    cache_budget = _SUMMARY_LIMIT - 128
     for provider, directory in sources:
+        wanted = (
+            None
+            if keys is None
+            else {k.partition(":")[2] for k in keys if k.startswith(provider + ":")}
+        )
+        if wanted is not None and not wanted:
+            continue
         try:
             root = directory.resolve()
-        except OSError:
+        except (OSError, RuntimeError):
             continue
-        for path, mtime_ns, size in _walk_jsonl(root):
+        if wanted:
+            selected: list[ExternalSession] = []
+            for sid in wanted:
+                hint = direct_log(provider, root, sid)
+                if hint is None:
+                    break
+                path, mtime_ns, size, ctime_ns = hint
+                try:
+                    session = _summary(path, provider, mtime_ns, size, ctime_ns)
+                except OSError:
+                    break
+                if session.native_id != sid or not session.cwd:
+                    break
+                selected.append(session)
+            else:
+                result.extend(selected)
+                continue
+        scan = LogScan(root)
+        for path, mtime_ns, size, ctime_ns in walk_logs(root, scan.versions):
+            read = _summary if cache_budget > 0 else _read_summary
+            cache_budget -= 1
             try:
-                session = _summary(path, provider, mtime_ns, size)
-                if session.native_id and session.cwd:
-                    result.append(session)
+                session = read(path, provider, mtime_ns, size, ctime_ns)
             except OSError:
                 continue
+            if session.native_id and session.cwd:
+                scan.add(session.native_id, path)
+                if wanted is None or session.native_id in wanted:
+                    result.append(session)
+        scan.publish(provider)
     return result

@@ -337,6 +337,7 @@ def _collect(
     acp: list[ExternalSession],
     live: list[LocalSessionSummary],
     key: str | None,
+    matched_chain: SessionChain | None,
 ) -> SessionIndex:
     policy = allowed_root(services, user)
     spaces = registered_workspaces(services, user, policy)
@@ -360,17 +361,14 @@ def _collect(
             return None
         return cwd, matched or local_workspace(cwd)
 
-    chains = load_chains(services) if user.is_admin else {}
-    matched_chain = find_chain(chains, key) if key else None
+    chains = {} if key else load_chains(services)
+    if matched_chain:
+        chains[matched_chain.root_key] = matched_chain
     canonical_key = matched_chain.root_key if matched_chain else key
     allowed_keys = matched_chain.member_keys() if matched_chain else ({key} if key else None)
     member_to_root = {mkey: c.root_key for c in chains.values() for mkey in c.member_keys()}
 
-    files = (
-        []
-        if allowed_keys is not None and all(k.startswith("antigravity:") for k in allowed_keys)
-        else file_sessions()
-    )
+    files = file_sessions(allowed_keys)
     finished = {
         f"codex:{s.native_id}": s.updated_at
         for s in live
@@ -418,8 +416,6 @@ def _collect(
             index.add(space, summary)
 
     for root_key, chain in chains.items():
-        if allowed_keys is not None and root_key not in allowed_keys:
-            continue
         found = [discovered[mkey] for mkey in chain.member_keys() if mkey in discovered]
         if not found:
             continue
@@ -515,6 +511,7 @@ async def _run_discover(
 ) -> SessionIndex:
     need_ag = user.is_admin and key is None
     need_ag_wait = False
+    chain = None
     if user.is_admin and key and not key.startswith("oteam:"):
         chain = await asyncio.to_thread(load_chain_for_key, services, key)
         member_keys = chain.member_keys() if chain is not None else {key}
@@ -522,7 +519,10 @@ async def _run_discover(
         need_ag = bool(ag_ids)
         need_ag_wait = any(not has_cached_antigravity_session(aid) for aid in ag_ids)
     acp = await list_antigravity_sessions(wait=need_ag_wait) if need_ag else []
-    return await asyncio.to_thread(_collect, services, manager, hub, user, acp, live, key)
+    # A remote history refresh can outlast a handoff. Recheck its target only.
+    if need_ag_wait and key:
+        chain = await asyncio.to_thread(load_chain_for_key, services, key)
+    return await asyncio.to_thread(_collect, services, manager, hub, user, acp, live, key, chain)
 
 
 async def discover_sessions(

@@ -1,6 +1,10 @@
 import { request, requestUpload } from "../request";
 
 export const octopAgentsApi = {
+  state: (agentId: string, signal: AbortSignal) =>
+    request<{ state: string }>(`/agents/${encodeURIComponent(agentId)}`, {
+      signal,
+    }),
   createTeammate: (name: string, role: string) =>
     request<{ agent_id: string }>("/agents", {
       method: "POST",

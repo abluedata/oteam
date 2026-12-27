@@ -14,7 +14,7 @@ export interface UseAsyncResourceOptions {
 
 export function useAsyncResource<T>(
   initialValue: T,
-  fetcher: () => Promise<T>,
+  fetcher: (signal: AbortSignal) => Promise<T>,
   deps: React.DependencyList,
   options?: UseAsyncResourceOptions,
 ): {
@@ -29,15 +29,21 @@ export function useAsyncResource<T>(
   initialRef.current = initialValue;
   const enabled = options?.enabled !== false;
 
+  const pending = useRef<AbortController>();
   const refresh = useCallback(async () => {
+    pending.current?.abort();
     if (!enabled) {
-      setData(initialRef.current);
+      setLoading(false);
       return;
     }
+    const controller = new AbortController();
+    pending.current = controller;
     setLoading(true);
     try {
-      setData(await fetcher());
+      const next = await fetcher(controller.signal);
+      if (!controller.signal.aborted) setData(next);
     } catch (error) {
+      if (controller.signal.aborted) return;
       if (options?.logLabel) {
         console.error(`[${options.logLabel}]`, error);
       } else {
@@ -47,13 +53,16 @@ export function useAsyncResource<T>(
         message.error(apiErrorMessage(error, options.errorFallback, options.t));
       }
     } finally {
-      setLoading(false);
+      if (!controller.signal.aborted) setLoading(false);
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [enabled, ...deps]);
 
   useEffect(() => {
+    // Never show one expert's rows while another expert is loading.
+    setData(initialRef.current);
     void refresh();
+    return () => pending.current?.abort();
   }, [refresh]);
 
   return { data, loading, refresh, setData };

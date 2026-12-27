@@ -44,6 +44,7 @@ interface Props {
   sending: boolean;
   cancelling?: boolean;
   turnActive: boolean;
+  canPrepareNext?: boolean;
   canCreate: boolean;
   engines: LocalSessionEngineInfo[];
   visibleEngines: LocalSessionEngineInfo[];
@@ -90,6 +91,7 @@ export function ExternalSessionComposer({
   sending,
   cancelling = false,
   turnActive,
+  canPrepareNext = false,
   canCreate,
   engines,
   visibleEngines,
@@ -119,6 +121,7 @@ export function ExternalSessionComposer({
 }: Props) {
   const { t } = useTranslation();
 
+  const card = useRef<HTMLDivElement>(null);
   const input = useRef<ComponentRef<typeof Input.TextArea>>(null);
   const scope = JSON.stringify([
     draftKey,
@@ -191,6 +194,7 @@ export function ExternalSessionComposer({
         }`}
       >
         <div
+          ref={card}
           className={styles.composerCard}
           data-testid="session-composer-card"
         >
@@ -256,16 +260,23 @@ export function ExternalSessionComposer({
               }`}
             >
               <SessionAgentPicker
+                composer={card}
                 engines={engines}
                 visible={visibleEngines}
                 label={resolvedProviderLabel}
                 provider={activeProvider}
                 inSession={mode === "session"}
                 sessionProvider={sessionProvider}
-                locked={mode === "session" && (turnActive || sending)}
+                locked={
+                  mode === "session" &&
+                  (sending || cancelling || (turnActive && !canPrepareNext))
+                }
                 model={cleanSelectedModel}
                 onProvider={onProviderChange}
-                onModel={onModelChange}
+                onModel={(value) => {
+                  onModelChange(value);
+                  input.current?.focus({ preventScroll: true });
+                }}
                 onRefresh={onRefreshAgents}
               />
               {effortOptions.length > 0 && (
@@ -513,13 +524,33 @@ export function ExternalSessionComposer({
               </button>
             )}
           </div>
-          {!compact && (
-            <span className={styles.composerFooterHint}>
-              {t(
-                "workspaceSessions.composerShortcut",
-                "Enter 发送 · Shift+Enter 换行",
-              )}
+          {mode === "session" &&
+          sessionProvider &&
+          !sending &&
+          !cancelling &&
+          (sessionProvider !== activeProvider || canPrepareNext) &&
+          (!turnActive || canPrepareNext) ? (
+            <span
+              className={styles.handoffDestination}
+              role="status"
+              data-testid="handoff-destination"
+            >
+              {sessionProvider === activeProvider
+                ? t("workspaceSessions.prepareNext")
+                : t("workspaceSessions.handoffDestination", {
+                    name: resolvedProviderLabel,
+                    defaultValue: "下一条由 {{name}} 接手",
+                  })}
             </span>
+          ) : (
+            !compact && (
+              <span className={styles.composerFooterHint}>
+                {t(
+                  "workspaceSessions.composerShortcut",
+                  "Enter 发送 · Shift+Enter 换行",
+                )}
+              </span>
+            )
           )}
         </div>
       </div>

@@ -35,7 +35,8 @@ import {
   getForkLineage,
   saveForkLineage,
 } from "../../utils/forkLineage";
-import { Alert, Button, Empty, Spin } from "antd";
+import { Button, Empty, Spin } from "antd";
+import ChatLoadAlert from "./components/ChatLoadAlert";
 import cx from "classnames";
 import { message as antMessage } from "@/utils/antdMessage";
 import { useBrowserOpeners } from "./hooks/useBrowserOpeners";
@@ -56,7 +57,10 @@ import {
   type ChatQueueFlushContext,
   type QueuedChatItem,
 } from "./hooks/useChatMessageQueue";
-import { isSingleConversation } from "./utils/singleConversation";
+import {
+  isSingleConversation,
+  waitingForChatAgent,
+} from "./utils/singleConversation";
 import PersonalThreadEntry from "./components/PersonalThreadEntry";
 import { useChatNavigation } from "./hooks/useChatNavigation";
 import { useChatSessionActions } from "./hooks/useChatSessionActions";
@@ -74,7 +78,7 @@ import { providerApi } from "../../api/modules/provider";
 import { useBrowserToolDetection } from "./hooks/useBrowserToolDetection";
 import { useSkillRecordingWorkflow } from "./hooks/useSkillRecordingWorkflow";
 import { listDockFilePathsForTree } from "./utils/dockFilePath";
-import { isFileToolName } from "./constants";
+import { EMPTY_CHAT_SESSION_KEY, isFileToolName } from "./constants";
 import { browserApi } from "../../api/modules/browser";
 import { octopThreadsApi } from "../../api/modules/octopThreads";
 import type { TokenUsage } from "../../api/types";
@@ -99,7 +103,6 @@ import {
 import { useLayoutMode } from "../../context/LayoutModeContext";
 import { useEgoBrowser } from "../../hooks/useEgoBrowser";
 import { useBrowserSessionState } from "../../hooks/useBrowserSessionState";
-import { prefetchVoiceConfig } from "../../hooks/useVoiceConfig";
 import {
   canReadAgentRuntimeStatus,
   chatSkillCatalogAgentId,
@@ -171,9 +174,6 @@ export default function ChatPage(props: ChatPageProps = {}) {
   const { t } = useTranslation();
   const navigate = useChatNavigate();
   const location = useLocation();
-  useEffect(() => {
-    if (isVisible) prefetchVoiceConfig();
-  }, [isVisible]);
   const urlParams = useParams<ChatRouteParams>();
   const { agentId: routeAgentId, threadId, groupId } = routeParams ?? urlParams;
   const embedded = useEmbeddedChat();
@@ -196,7 +196,12 @@ export default function ChatPage(props: ChatPageProps = {}) {
     refresh: refreshAgents,
     loading: agentsLoading,
   } = useAgent();
-  const freeGroups = useChatFreeGroups(!embedded, refreshAgents, agents);
+  const freeGroups = useChatFreeGroups(
+    !embedded,
+    refreshAgents,
+    agents,
+    agentsLoading,
+  );
   const { refresh: refreshFreeGroups } = freeGroups;
   const personalAssistantId =
     freeGroups.chiefId || agents.find((agent) => agent.is_main)?.agent_id;
@@ -256,7 +261,6 @@ export default function ChatPage(props: ChatPageProps = {}) {
   const activeThreadId = threadId || null;
 
   const resolvedAgentId = routeAgentId || activeAgentId;
-  const hitlEnabled = useHitlEnabled(resolvedAgentId);
   const activeAgent = useMemo(
     () => agents.find((a) => a.agent_id === resolvedAgentId) ?? null,
     [agents, resolvedAgentId],
@@ -280,7 +284,13 @@ export default function ChatPage(props: ChatPageProps = {}) {
     (embedded
       ? !!embedded.isChief && !boundThread
       : isSingleConversation(activeAgent, personalAssistantId));
-  const openingPersonal = personalChat && !activeThreadId;
+  const resolvingAgent = waitingForChatAgent(
+    activeAgent,
+    agentsLoading,
+    personalAssistantId,
+    !embedded && !freeGroups.loaded,
+  );
+  const resolvingThread = !activeThreadId && (personalChat || resolvingAgent);
   const isManagedChat = activeAgent?.kind === "managed";
   const [agentProfileOpen, setAgentProfileOpen] = useState(false);
   const [profileAgentId, setProfileAgentId] = useState<string | null>(null);
@@ -315,43 +325,18 @@ export default function ChatPage(props: ChatPageProps = {}) {
 
   const unreadyExperts = Math.max(0, agents.length - sidebarAgents.length);
 
-  const {
-    status: memoryMaint,
-    visible: memoryMaintVisible,
-    blocking: memoryMaintBlocking,
-    connectionLost: memoryMaintConnectionLost,
-  } = useMemoryMaintenance(
-    resolvedAgentId,
-    agentChatReady &&
-      !noAgents &&
-      canReadAgentRuntimeStatus(activeAgent ?? {}, user),
-  );
   const historyMigration = useHistoryMigration(
     resolvedAgentId,
-    agentChatReady && !noAgents && !sharedExpertViewer,
+    !resolvingThread && agentChatReady && !noAgents && !sharedExpertViewer,
   );
 
-  const { quickCards: rawExpertQuickCards, welcomeSuffix } =
-    useExpertChatWelcome(activeAgent);
-  const expertQuickCards = useMemo(
-    () =>
-      appendCreateTaskQuickCard(
-        rawExpertQuickCards,
-        embedded?.onOpenNewTask,
-        t("chatWelcome.createTaskTitle", "新建任务"),
-        t(
-          "chatWelcome.createTaskDesc",
-          "上传文件或描述目标，交给 AI 团队协作完成",
-        ),
-      ),
-    [embedded?.onOpenNewTask, rawExpertQuickCards, t],
+  const skillAgentId = chatSkillCatalogAgentId(
+    resolvedAgentId,
+    agentChatReady && !resolvingThread,
+    agentsLoading,
   );
-  const { skills: chatSkills } = useSkills(
-    chatSkillCatalogAgentId(resolvedAgentId, agentChatReady, agentsLoading),
-  );
-  const chatSubagents = useChatSubagents(
-    chatSkillCatalogAgentId(resolvedAgentId, agentChatReady, agentsLoading),
-  );
+  const { skills: chatSkills } = useSkills(skillAgentId);
+  const chatSubagents = useChatSubagents(skillAgentId);
   const [trajectoryDrawerOpen, setTrajectoryDrawerOpen] = useState(false);
   const [turnRailVisible, setTurnRailVisible] = useState(false);
   const {
@@ -367,7 +352,12 @@ export default function ChatPage(props: ChatPageProps = {}) {
     loadMoreSessions,
     fetchAllSessions,
     ensureThreadInList,
-  } = useSessions(resolvedAgentId ?? null, isVisible, boundThread);
+  } = useSessions(
+    resolvedAgentId ?? null,
+    isVisible,
+    boundThread,
+    resolvingThread,
+  );
 
   const handleLoadMoreSessions = useCallback(() => {
     void loadMoreSessions(activeThreadId ?? undefined);
@@ -644,9 +634,11 @@ export default function ChatPage(props: ChatPageProps = {}) {
     chatKnowledgeBases,
     availableModels,
     modelsReady: sharedModelsReady,
+    retrySources,
     activeModelRef,
     activeExternalEngine,
     preferredModel,
+    setPreferredModel,
     reasoningMode,
     reasoningEffort,
     handleReasoningChange,
@@ -672,8 +664,21 @@ export default function ChatPage(props: ChatPageProps = {}) {
     composerSession?.owned !== false,
     Boolean(privateAssistant),
     isVisible,
+    resolvingThread,
   );
 
+  const hitlEnabled = useHitlEnabled(resolvedAgentId);
+  const {
+    status: memoryMaint,
+    visible: memoryMaintVisible,
+    blocking: memoryMaintBlocking,
+    connectionLost: memoryMaintConnectionLost,
+  } = useMemoryMaintenance(
+    resolvedAgentId,
+    agentChatReady &&
+      !noAgents &&
+      canReadAgentRuntimeStatus(activeAgent ?? {}, user),
+  );
   const isEffectiveManagedChat = isManagedChat || Boolean(activeExternalEngine);
   const selectedModel = sharedSelection;
   const defaultModel = activeAgent?.default_model ?? null;
@@ -728,6 +733,8 @@ export default function ChatPage(props: ChatPageProps = {}) {
   const { resetNavForAgentSwitch, markInitialNavDone } = useChatNavigation({
     routeAgentId,
     unreadCount: activeAgent?.unread_count,
+    agentStarting:
+      !inFreeGroup && !activeAgent?.bridge && activeAgent?.state === "starting",
     threadId,
     resolvedAgentId,
     activeThreadId,
@@ -740,7 +747,7 @@ export default function ChatPage(props: ChatPageProps = {}) {
     fetchSessions,
     refreshAgents,
     personalAssistant: personalChat,
-    skipAutoNav: inFreeGroup || (agentsLoading && !activeAgent),
+    skipAutoNav: inFreeGroup || resolvingAgent,
     isVisible,
   });
 
@@ -849,7 +856,7 @@ export default function ChatPage(props: ChatPageProps = {}) {
 
   const { handleSend } = useChatSend({
     resolvedAgentId,
-    acceptPending: !embedded && isVisible && !inFreeGroup && !openingPersonal,
+    acceptPending: !embedded && isVisible && !inFreeGroup && !resolvingThread,
     activeThreadId,
     selectedModel,
     selectedConnectors,
@@ -1130,7 +1137,8 @@ export default function ChatPage(props: ChatPageProps = {}) {
     markInitialNavDone,
   });
 
-  useEffect(() => {
+  useLayoutEffect(() => {
+    if (!isVisible || inFreeGroup || resolvingThread) return;
     return chatStore.onSlashAction((ev) => {
       if (ev.action === "switch_agent" && ev.agent_id) {
         navigateToAgent(ev.agent_id);
@@ -1141,8 +1149,15 @@ export default function ChatPage(props: ChatPageProps = {}) {
       ) {
         handleConversationModeChange(ev.mode);
       }
-    });
-  }, [navigateToAgent, handleConversationModeChange]);
+    }, activeThreadId ?? EMPTY_CHAT_SESSION_KEY);
+  }, [
+    activeThreadId,
+    isVisible,
+    inFreeGroup,
+    resolvingThread,
+    navigateToAgent,
+    handleConversationModeChange,
+  ]);
 
   const handlePromptClick = useCallback(
     (text: string, options?: { prefill?: boolean }) => {
@@ -1516,6 +1531,23 @@ export default function ChatPage(props: ChatPageProps = {}) {
   );
   const showWelcome = !hasMessages && !hasInlineTasks && !awaitingThreadHistory;
 
+  const { quickCards: rawExpertQuickCards, welcomeSuffix } =
+    useExpertChatWelcome(
+      !resolvingThread && !hasMessages && !hasInlineTasks ? activeAgent : null,
+    );
+  const expertQuickCards = useMemo(
+    () =>
+      appendCreateTaskQuickCard(
+        rawExpertQuickCards,
+        embedded?.onOpenNewTask,
+        t("chatWelcome.createTaskTitle", "新建任务"),
+        t(
+          "chatWelcome.createTaskDesc",
+          "上传文件或描述目标，交给 AI 团队协作完成",
+        ),
+      ),
+    [embedded?.onOpenNewTask, rawExpertQuickCards, t],
+  );
   useEffect(() => {
     if (showWelcome || !agentChatReady || noAgents) {
       setTurnRailVisible(false);
@@ -1908,8 +1940,13 @@ export default function ChatPage(props: ChatPageProps = {}) {
                   )}
                 </div>
               </>
-            ) : openingPersonal && resolvedAgentId ? (
-              isVisible && <PersonalThreadEntry agentId={resolvedAgentId} />
+            ) : resolvingThread ? (
+              isVisible && (
+                <PersonalThreadEntry
+                  agentId={personalChat ? resolvedAgentId : null}
+                  agentName={activeAgent?.name}
+                />
+              )
             ) : (
               <>
                 {/* Mobile toolbar — session list + optional title + agent profile */}
@@ -2170,23 +2207,18 @@ export default function ChatPage(props: ChatPageProps = {}) {
                 )}
 
                 {historyError && (
-                  <Alert
-                    type="error"
-                    showIcon
+                  <ChatLoadAlert
                     message={t("chat.historyLoadFailed")}
-                    action={
-                      <Button
-                        size="small"
-                        loading={
-                          historyLoading ||
-                          historyRefreshing ||
-                          historyLoadingMore
-                        }
-                        onClick={() => void retryHistory()}
-                      >
-                        {t("chat.historyRetry")}
-                      </Button>
+                    loading={
+                      historyLoading || historyRefreshing || historyLoadingMore
                     }
+                    onRetry={retryHistory}
+                  />
+                )}
+                {retrySources && (
+                  <ChatLoadAlert
+                    message={t("chat.modelLoadFailed")}
+                    onRetry={retrySources}
                   />
                 )}
                 {teamBridge.selectionBanner}
@@ -2252,6 +2284,7 @@ export default function ChatPage(props: ChatPageProps = {}) {
                         }}
                         isTeam={isTeamChat}
                         appearanceAgentId={resolvedAgentId}
+                        roster={freeGroups.bots}
                       >
                         <ChatMessageActionsContext.Provider
                           value={messageActionsContextValue}
@@ -2415,6 +2448,10 @@ export default function ChatPage(props: ChatPageProps = {}) {
                   }}
                   availableModels={availableModels}
                   selectedModel={selectedModel}
+                  modelPreference={{
+                    value: preferredModel,
+                    onChange: setPreferredModel,
+                  }}
                   onModelChange={setSelectedModel}
                   workspaceModel={
                     activeExternalEngine

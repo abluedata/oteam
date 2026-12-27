@@ -56,11 +56,10 @@ describe("Octop Bot creation dialogs", () => {
       screen.getByRole("button", { name: "botForms.applyExample" }),
     );
     expect(name).toHaveValue("botForms.notes.name");
-    expect(choose).toHaveBeenLastCalledWith({
-      kind: "character",
-      shape: "acorn",
-      color: "green",
-    });
+    expect(choose).not.toHaveBeenCalled();
+    expect(notes.querySelector("img")?.src).toContain(
+      "/experts/avatars/expert-docs.svg",
+    );
     fireEvent.click(
       screen.getByRole("button", { name: "botClient.chooseAppearance" }),
     );
@@ -73,7 +72,7 @@ describe("Octop Bot creation dialogs", () => {
     expect(choose).toHaveBeenLastCalledWith({
       kind: "character",
       shape: "kitty",
-      color: "green",
+      color: "blue",
     });
     fireEvent.click(screen.getByRole("button", { name: "common.create" }));
     await waitFor(() => expect(done).toHaveBeenCalledWith("NEW123"));

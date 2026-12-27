@@ -28,6 +28,7 @@ export function useChatFreeGroups(
   enabled: boolean,
   refreshAgents: (options: { silent: boolean }) => Promise<void>,
   agents: OctopAgent[] = [],
+  agentsLoading = false,
 ): ChatFreeGroupsState {
   const [loading, setLoading] = useState(false);
   const [loaded, setLoaded] = useState(false);
@@ -90,8 +91,20 @@ export function useChatFreeGroups(
     [agents],
   );
   const prevFreeGroupAgentKeyRef = useRef<string | null>(null);
+  const checkedChief = useRef("");
+  const hasChief = agents.some((a) => a.agent_id === chiefId);
   useEffect(() => {
-    if (!enabled) return;
+    if (!enabled || agentsLoading) return;
+    // Opening the workspace can create the chief after /agents returned.
+    // Reconcile once per identity, even if a disabled chief stays unlisted.
+    if (chiefId && checkedChief.current !== chiefId) {
+      checkedChief.current = chiefId;
+      if (!hasChief) void refreshAgents({ silent: !!agents.length });
+    }
+    if (chiefId && !agents.length) {
+      prevFreeGroupAgentKeyRef.current = null;
+      return;
+    }
     if (prevFreeGroupAgentKeyRef.current === null) {
       prevFreeGroupAgentKeyRef.current = freeGroupAgentKey;
       return;
@@ -100,7 +113,16 @@ export function useChatFreeGroups(
       prevFreeGroupAgentKeyRef.current = freeGroupAgentKey;
       void refresh();
     }
-  }, [enabled, freeGroupAgentKey, refresh]);
+  }, [
+    enabled,
+    agentsLoading,
+    agents.length,
+    chiefId,
+    hasChief,
+    freeGroupAgentKey,
+    refresh,
+    refreshAgents,
+  ]);
 
   useEffect(() => {
     if (!enabled) return;

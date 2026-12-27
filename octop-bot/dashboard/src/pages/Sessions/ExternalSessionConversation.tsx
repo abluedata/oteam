@@ -13,7 +13,6 @@ import { ArrowDown } from "lucide-react";
 import {
   localSessionsApi,
   type LocalSessionEngineInfo,
-  type LocalSessionProvider,
   type LocalSessionSummary,
   type LocalSessionWorkspaceGroup,
 } from "../../api/modules/localSessions";
@@ -40,6 +39,7 @@ interface Props {
   mode: "new" | "session";
   session: LocalSessionSummary | null;
   openingKey?: string | null;
+  firstTurnHere?: boolean;
   workspaces: LocalSessionWorkspaceGroup[];
   engines: LocalSessionEngineInfo[];
   onRefreshAgents?: () => Promise<boolean>;
@@ -72,6 +72,7 @@ export function ExternalSessionConversation({
   mode,
   session,
   openingKey,
+  firstTurnHere = false,
   workspaces,
   engines,
   onRefreshAgents,
@@ -113,9 +114,9 @@ export function ExternalSessionConversation({
   const currentBucket = useRef(draftBucketKey);
   currentBucket.current = draftBucketKey;
 
-  const [liveProvider, setLiveProvider] = useState<LocalSessionProvider | null>(
-    null,
-  );
+  // A preselection belongs to the draft. The server's accepted turn owns
+  // the streaming reply, including its model and reasoning effort.
+  const [liveTurn, setLiveTurn] = useState<LocalSessionSummary | null>(null);
   const [pending, setPending] = useState<Record<string, "send" | "cancel">>({});
   const sending = pending[draftBucketKey] === "send";
   const cancelling = pending[draftBucketKey] === "cancel";
@@ -192,7 +193,7 @@ export function ExternalSessionConversation({
     persistSnapshot({ workspaceId: w });
     if (mode === "new") onWorkspaceChange?.(w);
   };
-  const turnProvider = liveProvider ?? session?.provider;
+  const turnProvider = liveTurn?.provider ?? session?.provider;
   const nativeRunning = Boolean(session?.is_turn_active && !session.can_cancel);
   const {
     detected,
@@ -214,7 +215,7 @@ export function ExternalSessionConversation({
     activeProvider: turnProvider,
     sessionTurnActive: Boolean(session?.is_turn_active),
     onTurnEnd: (conflict) => {
-      setLiveProvider(null);
+      setLiveTurn(null);
       const pending = pendingDraft.current;
       if (!pending || pending.key !== draftBucketKey) return;
       pendingDraft.current = null;
@@ -246,7 +247,7 @@ export function ExternalSessionConversation({
   const selectedProvider = activeProvider;
 
   useEffect(() => {
-    setLiveProvider(null);
+    setLiveTurn(null);
   }, [sessionKey]);
 
   const { scrollRef, showScrollBottom, scrollToBottom, handleScroll } =
@@ -311,7 +312,6 @@ export function ExternalSessionConversation({
         sessionDraftStore.delete(draftBucketKey);
         await onSessionOpened(accepted.session);
       } else if (session) {
-        setLiveProvider(selectedProvider);
         setMessages((prev) => [...prev, sent]);
         persistSnapshot({ draft: "", provider: selectedProvider });
         resetLive();
@@ -336,12 +336,14 @@ export function ExternalSessionConversation({
           },
         };
         imageDraft.clear();
-        if (currentBucket.current === draftBucketKey) setTurnActive(true);
+        if (currentBucket.current === draftBucketKey) {
+          setLiveTurn(accepted.session);
+          setTurnActive(true);
+        }
         onSessionUpdated(accepted.session);
       }
     } catch (err) {
       if (mode === "session") {
-        setLiveProvider(null);
         if (currentBucket.current === draftBucketKey) {
           setMessages((prev) =>
             prev.filter((item) => item.message_id !== sent.message_id),
@@ -509,8 +511,8 @@ export function ExternalSessionConversation({
               terminalMode={terminalMode}
               sessionModel={session?.model}
               sessionEffort={session?.effort}
-              activeModel={selectedModel}
-              activeEffort={selectedEffort}
+              activeModel={liveTurn?.model}
+              activeEffort={liveTurn?.effort}
               messages={messages}
               turnActive={turnActive}
               liveDelta={liveDelta}
@@ -549,12 +551,15 @@ export function ExternalSessionConversation({
           sending={sending}
           cancelling={cancelling}
           turnActive={showCancel}
+          canPrepareNext={Boolean(
+            !nativeRunning && (firstTurnHere || (liveTurn && turnActive)),
+          )}
           canCreate={canCreateSelected}
           engines={engines}
           visibleEngines={visible}
           onRefreshAgents={onRefreshAgents}
           workspaces={workspaces}
-          sessionProvider={session?.provider}
+          sessionProvider={turnProvider}
           activeProvider={activeProvider}
           activeProviderLabel={
             activeProvider === session?.provider
