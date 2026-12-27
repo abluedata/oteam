@@ -24,6 +24,10 @@ import type {
   StandaloneWorkspaceListResponse,
 } from "@dashboard/api/modules/workspaces";
 import { normalizeServerUrl } from "../storage/serverConfig";
+import {
+  createWorkspaceAppsApi,
+  type WorkspaceAppsApi,
+} from "@dashboard/api/modules/workspaceApps";
 
 export type {
   CreateLocalSessionRequest,
@@ -56,6 +60,7 @@ export interface MobilePublishGoalPayload {
 }
 
 export interface MobileV1Api {
+  apps: WorkspaceAppsApi;
   listLocalSessions: (
     status?: "all" | "running",
   ) => Promise<LocalSessionsOverview>;
@@ -160,6 +165,10 @@ export function createAccountV1Api(
   token: string,
 ): MobileV1Api {
   return {
+    apps: createWorkspaceAppsApi(
+      (path, method, body) => reqJson(serverUrl, token, path, { method, body }),
+      normalizeServerUrl(serverUrl),
+    ),
     listLocalSessions: (status = "all") =>
       reqJson<LocalSessionsOverview>(
         serverUrl,

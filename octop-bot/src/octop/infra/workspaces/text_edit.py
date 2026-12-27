@@ -12,6 +12,7 @@ from pathlib import Path
 from octop.infra.bot_groups.ai_team_domain.code_sources import get_code_source_row
 from octop.infra.db.pool import DatabasePool
 from octop.infra.errors import ErrorCode, OctopError
+from octop.infra.workspaces.app_directory import app_workspace_id, app_workspace_root
 from octop.infra.workspaces.content_search import invalidate_search
 from octop.infra.workspaces.explorer import (
     DEFAULT_WORKSPACE_ID,
@@ -30,9 +31,12 @@ def resolve_workspace_write_root(
     workspace_id: str,
     *,
     allowed_root: str | None = None,
+    octop_home: Path | None = None,
 ) -> Path:
     if not workspace_id or workspace_id == DEFAULT_WORKSPACE_ID:
         raise OctopError(ErrorCode.FORBIDDEN, "Workspace is read-only")
+    if workspace_id == app_workspace_id(user_id) and octop_home is not None:
+        return app_workspace_root(user_id, octop_home, allowed_root)
     row = get_code_source_row(db, user_id, workspace_id)
     if str(row["source_type"]) != "local_dir" or int(row["created_by"]) != user_id:
         raise OctopError(ErrorCode.FORBIDDEN, "Workspace is read-only")

@@ -37,6 +37,7 @@ interface Props {
   onBack: () => void;
   onReload: () => Promise<boolean>;
   onOpenWorkspace: (workspaceId: string) => void;
+  onSelectAppWorkspace?: () => void;
   onManageWorkspaces: () => void;
   onToggleDrawer: (paneId: string, tab?: CompanionDrawerTab) => void;
   onMaximizePane: (paneId: string) => void;
@@ -79,6 +80,7 @@ export function SessionPaneContent({
   onBack,
   onReload,
   onOpenWorkspace,
+  onSelectAppWorkspace,
   onManageWorkspaces,
   onToggleDrawer,
   onMaximizePane,
@@ -141,6 +143,7 @@ export function SessionPaneContent({
         engines={engines}
         onRefreshAgents={onReload}
         initialWorkspaceId={pane.newWorkspaceId}
+        onSelectAppWorkspace={onSelectAppWorkspace}
         narrow={narrow}
         paneCount={splitMode ? visiblePaneCount : 1}
         showHeader={splitMode}

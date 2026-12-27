@@ -18,6 +18,8 @@ from typing import Any
 import stringzilla as sz
 from watchfiles import watch
 
+from octop.infra.workspaces.app_directory import APP_DIRECTORY
+
 _MAX_SEARCH_ENTRIES = 200
 _MAX_SEARCH_DEPTH = 32
 SKIP_SEARCH_DIRS = frozenset(
@@ -83,7 +85,12 @@ def _scan(root: Path, target: Path) -> Iterator[_Row]:
             continue
         prefix = directory.relative_to(root).as_posix()
         for child in children:
-            if child.name in SKIP_SEARCH_DIRS or child.is_symlink() or child.is_junction():
+            if (
+                child.name in SKIP_SEARCH_DIRS
+                or child.name.casefold() == APP_DIRECTORY
+                or child.is_symlink()
+                or child.is_junction()
+            ):
                 continue
             try:
                 info = child.stat(follow_symlinks=False)

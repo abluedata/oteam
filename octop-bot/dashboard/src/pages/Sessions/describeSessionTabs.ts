@@ -19,7 +19,7 @@ export function describeSessionTabs(
     return {
       paneId: pane.id,
       sessionKey: session?.session_key ?? pane.sessionKey,
-      title: isNew ? newTitle : session?.title || untitled,
+      title: pane.app?.title || (isNew ? newTitle : session?.title || untitled),
       isNew,
       isRunning: !isNew && Boolean(session?.is_turn_active),
     };

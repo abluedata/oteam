@@ -1,4 +1,10 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useTranslation } from "react-i18next";
+import {
+  appEngines,
+  MobileSessionCreateSheet,
+  type SessionStart,
+} from "./MobileSessionCreateSheet";
 import {
   ChevronDown,
   ChevronRight,
@@ -11,13 +17,13 @@ import {
 } from "lucide-react";
 import type {
   LocalSessionDetail,
-  LocalSessionEngineInfo,
   LocalSessionProvider,
   LocalSessionsOverview,
   LocalSessionSummary,
   MobileV1Api,
 } from "../api/mobileV1Api";
 import { cleanModelName } from "@dashboard/pages/Sessions/SessionProviderBadge";
+import { WorkspaceAppsHost } from "@dashboard/pages/WorkspaceApps/WorkspaceAppsHost";
 import { MobileSessionDetail } from "./MobileSessionDetail";
 import { tapHaptic } from "../native/capacitorBridge";
 import shellStyles from "./MobileShell.module.less";
@@ -65,11 +71,9 @@ export function MobileSessionsTab({
   const [sending, setSending] = useState(false);
   const [cancelling, setCancelling] = useState(false);
 
-  const [createOpen, setCreateOpen] = useState(false);
-  const [newWsId, setNewWsId] = useState("");
-  const [newProvider, setNewProvider] = useState<LocalSessionProvider>("codex");
-  const [newPrompt, setNewPrompt] = useState("");
-  const [creating, setCreating] = useState(false);
+  const { t } = useTranslation();
+  const [start, setStart] = useState<SessionStart>();
+  const [appsOpen, setAppsOpen] = useState(false);
 
   const loadOverview = async () => {
     if (!v1Api) return;
@@ -236,12 +240,7 @@ export function MobileSessionsTab({
     }
   };
 
-  const availableEngines = useMemo<LocalSessionEngineInfo[]>(
-    () => (overview?.engines ?? []).filter((e) => e.available && e.can_create),
-    [overview?.engines],
-  );
-
-  const openCreateModal = (workspaceId?: string) => {
+  const openCreateModal = (workspaceId?: string, prompt = "") => {
     tapHaptic();
     const fallbackWs =
       workspaceId ||
@@ -250,31 +249,7 @@ export function MobileSessionsTab({
         ?.workspace_id ||
       overview?.workspaces[0]?.workspace_id ||
       "default";
-    setNewWsId(fallbackWs);
-    setNewProvider(availableEngines[0]?.provider ?? "oteam");
-    setNewPrompt("");
-    setCreateOpen(true);
-  };
-
-  const handleCreate = async () => {
-    if (!v1Api || !newWsId || creating) return;
-    if (!newPrompt.trim() && newProvider !== "oteam") return;
-    setCreating(true);
-    try {
-      const accepted = await v1Api.createLocalSession({
-        provider: newProvider,
-        workspace_id: newWsId,
-        prompt: newPrompt.trim(),
-      });
-      setCreateOpen(false);
-      setNewPrompt("");
-      void loadOverview();
-      openSession(accepted.session);
-    } catch (err) {
-      setError(err instanceof Error ? err.message : "新建会话失败");
-    } finally {
-      setCreating(false);
-    }
+    setStart({ workspaceId: fallbackWs, prompt });
   };
 
   const q = searchQuery.trim().toLowerCase();
@@ -373,6 +348,40 @@ export function MobileSessionsTab({
           <Plus size={13} />
           新建会话
         </button>
+        <WorkspaceAppsHost
+          api={v1Api.apps}
+          narrow
+          visible
+          inlineTrigger
+          open={appsOpen}
+          setOpen={setAppsOpen}
+          onShareToChat={
+            typeof navigator.share === "function"
+              ? async (title, url) => {
+                  try {
+                    await navigator.share({ title, url });
+                  } catch (err) {
+                    if (
+                      !(err instanceof DOMException && err.name === "AbortError")
+                    )
+                      throw err;
+                  }
+                }
+              : undefined
+          }
+          onCompose={async (workspaceId, prompt) => {
+            const data = await v1Api.listLocalSessions("all");
+            if (
+              !data.workspaces.some((item) => item.workspace_id === workspaceId)
+            )
+              throw new Error(t("workspaceApps.workspaceFailed"));
+            if (!appEngines(data).length)
+              throw new Error(t("workspaceApps.noMobileEngine"));
+            setStatusFilter("all");
+            setOverview(data);
+            openCreateModal(workspaceId, prompt);
+          }}
+        />
         <button
           type="button"
           className={extra.inlineBtn}
@@ -509,82 +518,18 @@ export function MobileSessionsTab({
         </>
       )}
 
-      {createOpen && (
-        <div
-          className={shellStyles.sheetBackdrop}
-          onClick={() => setCreateOpen(false)}
-        >
-          <section
-            className={shellStyles.moreSheet}
-            aria-label="新建工作区会话"
-            onClick={(e) => e.stopPropagation()}
-          >
-            <div className={shellStyles.sheetHeader}>
-              <strong>新建会话</strong>
-              <button
-                type="button"
-                className={shellStyles.sheetAction}
-                onClick={() => setCreateOpen(false)}
-              >
-                取消
-              </button>
-            </div>
-            <div className={extra.publishForm}>
-              <label className={extra.publishField}>
-                <span>工作区</span>
-                <select
-                  value={newWsId}
-                  onChange={(e) => setNewWsId(e.target.value)}
-                >
-                  {(overview?.workspaces ?? []).map((ws) => (
-                    <option key={ws.workspace_id} value={ws.workspace_id}>
-                      {ws.workspace_name}
-                    </option>
-                  ))}
-                </select>
-              </label>
-              <label className={extra.publishField}>
-                <span>智能体引擎</span>
-                <select
-                  value={newProvider}
-                  onChange={(e) =>
-                    setNewProvider(e.target.value as LocalSessionProvider)
-                  }
-                >
-                  {(availableEngines.length > 0
-                    ? availableEngines
-                    : overview?.engines ?? []
-                  ).map((eng) => (
-                    <option key={eng.provider} value={eng.provider}>
-                      {eng.label}
-                      {eng.default_model ? ` · ${eng.default_model}` : ""}
-                    </option>
-                  ))}
-                </select>
-              </label>
-              <label className={extra.publishField}>
-                <span>首条消息</span>
-                <textarea
-                  rows={3}
-                  placeholder="输入要让智能体处理的问题或改动…"
-                  value={newPrompt}
-                  onChange={(e) => setNewPrompt(e.target.value)}
-                />
-              </label>
-              <button
-                type="button"
-                className={extra.primarySmallBtn}
-                disabled={
-                  creating || (!newPrompt.trim() && newProvider !== "oteam")
-                }
-                onClick={() => void handleCreate()}
-                style={{ justifyContent: "center", height: 42, fontSize: 14 }}
-              >
-                {creating ? "正在启动会话…" : "开始会话"}
-              </button>
-            </div>
-          </section>
-        </div>
+      {start && (
+        <MobileSessionCreateSheet
+          api={v1Api}
+          overview={overview}
+          start={start}
+          onClose={() => setStart(undefined)}
+          onCreated={(session) => {
+            setStart(undefined);
+            void loadOverview();
+            openSession(session);
+          }}
+        />
       )}
     </div>
   );

@@ -573,6 +573,9 @@
     "TLS_ISSUE_IN_PROGRESS": "已有证书申请任务正在进行。",
     "TLS_DOMAIN_MISMATCH": "域名与现有证书不一致。",
     "WORKSPACE_OP_UNSUPPORTED": "当前工作区后端不支持该文件操作。",
+    "WORKSPACE_APP_CHANGED": "应用内容或状态已更新，请刷新后再试。",
+    "WORKSPACE_APP_INVALID": "应用入口须为非空的 UTF-8 HTML 文件，最多 1 MB。",
+    "WORKSPACE_APP_INBOX_FULL": "应用的待处理记录已满，请先处理现有记录。",
     "SKILL_IMPORT_UNSUPPORTED_URL": "不支持该技能 URL 来源。",
     "SKILL_IMPORT_FAILED": "技能导入失败：{reason}",
     "SKILL_ALREADY_EXISTS": "技能 {name} 已存在，如需覆盖请启用 overwrite。",
@@ -1359,6 +1362,9 @@
     "summary_dry_run": "将迁移 {migrated} 项，跳过 {skipped} 项，失败 {failed} 项。",
     "dry_run_hint": "预演模式：没有写入任何内容。去掉 --dry-run 后再运行即可执行迁移。",
     "restart_hint": "如果 `octop run` 正在运行，请重启以加载迁移的模型供应商和通道。"
+  },
+  "workspace_apps": {
+    "name": "应用"
   },
   "workspace_archive": {
     "skipped_sqlite_shm": "已跳过 {count} 个 SQLite 共享内存文件，SQLite 会根据数据库和 WAL 重新生成。"

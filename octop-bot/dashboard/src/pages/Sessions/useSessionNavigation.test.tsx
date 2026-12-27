@@ -7,10 +7,14 @@ import {
   useLocation,
   useNavigate,
 } from "react-router-dom";
-import { expect, it } from "vitest";
+import { afterEach, expect, it } from "vitest";
 import type { LocalSessionSummary } from "../../api/modules/localSessions";
 import { useSessionNavigation } from "./useSessionNavigation";
+import { sessionDraftStore } from "./NewSessionHero";
+import { describeSessionTabs } from "./describeSessionTabs";
 import { resolvePaneSession, selectSplitVisiblePanes } from "./useSessionPanes";
+
+afterEach(() => sessionDraftStore.clear());
 
 function session(key: string, pending?: string): LocalSessionSummary {
   return {
@@ -22,6 +26,7 @@ function session(key: string, pending?: string): LocalSessionSummary {
 const a = session("codex:a");
 const b = session("codex:b");
 const chief = session("oteam:chief:one");
+const appRef = { id: "app_example", title: "Release board" };
 
 function open(path: string, sessions = [a, b], narrow = false) {
   function Wrapper({ children }: { children: ReactNode }) {
@@ -44,6 +49,72 @@ function open(path: string, sessions = [a, b], narrow = false) {
     { wrapper: Wrapper, initialProps: sessions },
   );
 }
+
+it("prepares the app session in a separate tab without overwriting a pending prompt", () => {
+  const { result } = open("/sessions/s/codex%3Aa");
+  act(() => result.current.openNewInPane("ws", { newTab: true }));
+  const first = result.current.activePaneId;
+  const original = { workspaceId: "ws", draft: "still writing" };
+  sessionDraftStore.set(`new:${first}`, original);
+  act(() => {
+    expect(result.current.openDraft("apps-7", "my app", appRef)).toBe(true);
+  });
+  const second = result.current.activePaneId;
+  expect(second).not.toBe(first);
+  expect(result.current.activePane.newWorkspaceId).toBe("apps-7");
+  expect(sessionDraftStore.get(`new:${first}`)).toEqual(original);
+  expect(sessionDraftStore.get(`new:${second}`)).toEqual({
+    workspaceId: "apps-7",
+    draft: "my app",
+  });
+  expect(result.current.path).toBe("/sessions");
+  act(() => result.current.openNewInPane("another", { newTab: true }));
+  expect(result.current.activePaneId).not.toBe(second);
+  expect(
+    result.current.panes.find((pane) => pane.id === second)?.newWorkspaceId,
+  ).toBe("apps-7");
+  const empty = result.current.activePaneId;
+  act(() => result.current.openNewInPane("chosen", { newTab: true }));
+  expect(result.current.activePaneId).toBe(empty);
+  expect(result.current.activePane.newWorkspaceId).toBe("chosen");
+  const { tabDescriptors } = describeSessionTabs(
+    result.current.panes,
+    () => null,
+    "New",
+    "Untitled",
+  );
+  expect(tabDescriptors.find((tab) => tab.paneId === second)?.title).toBe(
+    "Release board",
+  );
+  expect(tabDescriptors.find((tab) => tab.paneId === empty)?.title).toBe("New");
+  act(() => result.current.assignPaneSession(second, "codex:created", true));
+  act(() => result.current.focusPane(second));
+  expect(result.current.activePane.app).toEqual(appRef);
+  act(() => result.current.openSessionInActivePane("codex:elsewhere"));
+  expect(result.current.activePane.app).toBeUndefined();
+});
+
+it("replaces a single unused placeholder and respects the session tab limit", () => {
+  const { result } = open("/sessions", [], true);
+  act(() => {
+    expect(result.current.openDraft("apps-1", "first", appRef)).toBe(true);
+  });
+  expect(result.current.panes).toHaveLength(1);
+  expect(result.current.mobileDetailOpen).toBe(true);
+  for (let i = 1; i < 8; i++) {
+    act(() => {
+      expect(result.current.openDraft("apps-1", "another", appRef)).toBe(true);
+    });
+  }
+  act(() => {
+    expect(result.current.openDraft("apps-1", "overflow", appRef)).toBe(false);
+  });
+  expect(sessionDraftStore.size).toBe(8);
+  const active = result.current.activePaneId;
+  act(() => result.current.openNewInPane("wrong-workspace", { newTab: true }));
+  expect(result.current.activePaneId).toBe(active);
+  expect(result.current.activePane.newWorkspaceId).toBe("apps-1");
+});
 
 it("pins the initial thread across reordered snapshots and never substitutes an unrelated one", () => {
   const { result, rerender } = open("/sessions");
