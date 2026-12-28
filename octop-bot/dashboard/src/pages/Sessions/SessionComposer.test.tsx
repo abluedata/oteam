@@ -15,6 +15,7 @@ import {
   localSessionsApi,
   type LocalSessionSummary,
 } from "../../api/modules/localSessions";
+import { executionEngineApi } from "../../api/modules/executionEngine";
 import { ExternalSessionConversation } from "./ExternalSessionConversation";
 import { sessionDraftStore } from "./NewSessionHero";
 import { clearSessionCaches } from "./sessionCaches";
@@ -26,7 +27,7 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
-function openComposer() {
+function openComposer(onRefreshAgents?: () => Promise<boolean>) {
   const enabled = {
     available: true,
     can_create: true,
@@ -37,6 +38,7 @@ function openComposer() {
     <MemoryRouter>
       <ExternalSessionConversation
         mode="new"
+        onRefreshAgents={onRefreshAgents}
         session={null}
         workspaces={[]}
         engines={[
@@ -89,6 +91,35 @@ it("shows the engine and the actual model separately, including in the menu", as
   );
   fireEvent.click(option);
   expect(sources()).toEqual([antigravity, claude]);
+});
+
+it("refreshes the current agent and clears a missed search when changing agents", async () => {
+  const refresh = vi.fn().mockResolvedValue(true);
+  const probe = vi
+    .spyOn(executionEngineApi, "probe")
+    .mockResolvedValue({ version: "1.2", summary: "ready" } as Awaited<
+      ReturnType<typeof executionEngineApi.probe>
+    >);
+  const card = openComposer(refresh);
+  fireEvent.click(within(card).getByTestId("session-agent-picker"));
+  const search = await screen.findByRole("searchbox");
+  fireEvent.change(search, { target: { value: "no-match-here" } });
+  expect(screen.getByRole("status")).toHaveTextContent(
+    "workspaceSessions.noMatch",
+  );
+  fireEvent.click(screen.getByTestId("pick-codex"));
+  expect(search).toHaveValue("");
+  fireEvent.click(
+    screen.getByRole("button", { name: "workspaceSessions.refreshModels" }),
+  );
+  await waitFor(() => expect(refresh).toHaveBeenCalledOnce());
+  expect(probe).toHaveBeenCalledWith("codex");
+  expect(screen.getByRole("status")).toHaveTextContent("1.2 · ready");
+  fireEvent.keyDown(search, { key: "Escape" });
+  expect(within(card).getByTestId("session-agent-picker")).toHaveAttribute(
+    "aria-expanded",
+    "false",
+  );
 });
 
 it("switches to the new engine's model without discarding the unsent draft", async () => {

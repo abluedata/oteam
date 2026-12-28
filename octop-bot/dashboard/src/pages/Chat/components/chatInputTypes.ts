@@ -26,6 +26,7 @@ export interface ComposerOptions {
     value: string | null;
     onChange: (model: string | null) => void;
   };
+  onRefreshModels?: () => Promise<void>;
   selectedModel?: string | null;
   onModelChange?: (model: string | null) => void;
   reasoningMode?: "auto" | "enabled" | "disabled";

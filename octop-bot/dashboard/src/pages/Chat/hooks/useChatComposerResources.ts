@@ -148,10 +148,9 @@ export function useChatComposerResources(
   const [refreshingSources, setRefreshingSources] = useState(true);
   const [failedSource, setFailedSource] = useState<string | null>(null);
   const [sourceAttempt, setSourceAttempt] = useState(0);
-  const availableModels =
-    modelCatalog && modelCatalog.agentId === resolvedAgentId
-      ? modelCatalog.models
-      : EMPTY_MODELS;
+  const catalogReady =
+    modelCatalog !== null && modelCatalog.agentId === resolvedAgentId;
+  const availableModels = catalogReady ? modelCatalog.models : EMPTY_MODELS;
   // A failed first lookup is recoverable. Don't treat it as an empty,
   // successfully verified catalog or discard a saved model on failure.
   const sourceUnavailable =
@@ -161,11 +160,7 @@ export function useChatComposerResources(
     !availableModels.length &&
     !activeExternalEngine &&
     expert?.kind !== "managed";
-  const modelsReady =
-    !refreshingSources &&
-    !sourceUnavailable &&
-    modelCatalog !== null &&
-    modelCatalog.agentId === resolvedAgentId;
+  const modelsReady = !refreshingSources && !sourceUnavailable && catalogReady;
   const [activeModelRef, setActiveModelRef] = useState<string | null>(null);
   const [selectedModel, setSelectedModel] = useState<string | null>(null);
   const [preferredModel, setPreferredModel] = useState<string | null>(null);
@@ -315,8 +310,8 @@ export function useChatComposerResources(
     expertSessionMode,
   ]);
 
-  // Only a healthy global model engine can span a burst of switches.
-  // Access to each expert's models is always checked separately.
+  const manualRefresh = useRef<(() => Promise<void>) | null>(null);
+  // Cache healthy engines briefly, but always check each expert's models.
   const modelEngineUntil = useRef(0);
   useEffect(() => {
     modelEngineUntil.current = 0;
@@ -328,14 +323,13 @@ export function useChatComposerResources(
     if (!isVisible || !resolvedAgentId) return;
     let latestRequest = 0;
     let hint: AbortController;
-    const refresh = (event?: Event) => {
+    const refresh = (event?: Event | "manual") => {
       if (event) modelEngineUntil.current = 0;
       const request = ++latestRequest;
       hint?.abort();
       hint = new AbortController();
-      // Apply the catalog and engine together. An empty catalog alone does
-      // not mean chat is unavailable when an external runner is configured.
-      void Promise.allSettled([
+      // An external runner may allow chat even with an empty catalog.
+      const loading = Promise.allSettled([
         providerApi.listResolvedModels(resolvedAgentId),
         Date.now() < modelEngineUntil.current ? null : executionEngineApi.get(),
       ]).then(([catalog, engine]) => {
@@ -359,6 +353,8 @@ export function useChatComposerResources(
             : null,
         );
         setRefreshingSources(false);
+        if (event === "manual" && catalog.status === "rejected")
+          throw catalog.reason;
       });
       // A display hint for Auto must not delay sending or override another expert.
       void providerApi.getActiveModel(resolvedAgentId, hint.signal).then(
@@ -370,13 +366,16 @@ export function useChatComposerResources(
           if (request === latestRequest) setActiveModelRef(null);
         },
       );
+      return loading;
     };
-    refresh();
+    manualRefresh.current = () => refresh("manual");
+    void refresh();
     window.addEventListener("focus", refresh);
     window.addEventListener(EXECUTION_ENGINE_CHANGED_EVENT, refresh);
     return () => {
       latestRequest++;
       hint.abort();
+      manualRefresh.current = null;
       window.removeEventListener("focus", refresh);
       window.removeEventListener(EXECUTION_ENGINE_CHANGED_EVENT, refresh);
     };
@@ -761,6 +760,7 @@ export function useChatComposerResources(
     chatConnectors,
     chatKnowledgeBases,
     availableModels,
+    refreshModels: async () => manualRefresh.current?.(),
     modelsReady,
     retrySources: sourceUnavailable
       ? () => setSourceAttempt((n) => n + 1)

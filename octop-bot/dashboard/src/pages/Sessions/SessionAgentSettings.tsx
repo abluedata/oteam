@@ -14,7 +14,7 @@ import {
 } from "./sessionAgentPreferences";
 import styles from "./SessionAgentSettings.module.less";
 
-export function AgentModelLabel({ model }: { model: string }) {
+function AgentModelLabel({ model }: { model: string }) {
   return (
     <span className={styles.label}>
       <ModelIcon model={model} />

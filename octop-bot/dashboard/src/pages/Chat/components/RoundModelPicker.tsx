@@ -1,11 +1,20 @@
 import { useState } from "react";
+import { useRequest } from "ahooks";
+import {
+  ModelPickerPanel,
+  modelPopoverProps,
+} from "../../../components/ModelPickerPanel";
 import { Popover, Spin } from "antd";
-import { Check, ChevronDown } from "lucide-react";
+import { ChevronDown } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import {
   executionEngineApi,
   type ExternalAgentOption,
 } from "../../../api/modules/executionEngine";
+import {
+  modelOptionLabel,
+  modelOptionValue,
+} from "../../../utils/modelOptions";
 import { providerApi } from "../../../api/modules/provider";
 import styles from "./ChatModelControls.module.less";
 
@@ -27,8 +36,8 @@ async function loadChoices(runner: string, expert: string): Promise<Catalog> {
     const providers = await providerApi.listResolvedModels(expert);
     return {
       models: providers.map((p) => ({
-        id: p.provider_name + "/" + p.model,
-        name: p.name || p.model,
+        id: modelOptionValue(p),
+        name: modelOptionLabel(p),
       })),
       efforts: [],
       defaults: { model: "", effort: "" },
@@ -55,6 +64,58 @@ async function loadChoices(runner: string, expert: string): Promise<Catalog> {
   };
 }
 
+function RoundModelPanel({
+  round,
+  name,
+  close,
+}: {
+  round: RoundSelection;
+  name: string;
+  close: () => void;
+}) {
+  const { t } = useTranslation();
+  const { data, loading, refreshAsync } = useRequest(() =>
+    loadChoices(round.runner, round.expert),
+  );
+  const selection = round.value ?? data?.defaults;
+  function select(choice?: Choice) {
+    round.change(choice);
+    close();
+  }
+  if (!data && loading) return <Spin size="small" />;
+  return (
+    <ModelPickerPanel
+      title={t("handoffPane.roundModel") + " · " + name}
+      description={t("handoffPane.roundOnly")}
+      models={data?.models ?? []}
+      selected={selection?.model}
+      empty={!data ? t("handoffPane.loadFailed") : undefined}
+      onSelect={(model) => selection && select({ ...selection, model })}
+      onRefresh={async () => {
+        await refreshAsync();
+      }}
+      onClose={close}
+    >
+      {!!data?.efforts.length && <span>{t("handoffPane.roundEffort")}</span>}
+      {data?.efforts.map(({ id, name }) => (
+        <button
+          type="button"
+          key={id}
+          aria-pressed={selection?.effort === id}
+          onClick={() => selection && select({ ...selection, effort: id })}
+        >
+          {name || id}
+        </button>
+      ))}
+      {round.value && (
+        <button type="button" onClick={() => select()}>
+          {t("handoffPane.roundReset")}
+        </button>
+      )}
+    </ModelPickerPanel>
+  );
+}
+
 export function RoundModelPicker({
   name,
   model,
@@ -67,13 +128,7 @@ export function RoundModelPicker({
   round: RoundSelection;
 }) {
   const { t } = useTranslation();
-  const [catalog, setCatalog] = useState<Catalog | null>();
   const [open, setOpen] = useState(false);
-  const selection = round.value ?? catalog?.defaults;
-  function select(choice?: Choice) {
-    round.change(choice);
-    setOpen(false);
-  }
   const label = [
     name,
     round.value?.model || model,
@@ -81,69 +136,19 @@ export function RoundModelPicker({
   ]
     .filter(Boolean)
     .join(" · ");
-  function options(kind: keyof Choice, items: ExternalAgentOption[]) {
-    if (!items.length || !selection) return null;
-    return (
-      <>
-        <strong>
-          {t(
-            kind === "model"
-              ? "handoffPane.roundModel"
-              : "handoffPane.roundEffort",
-          )}
-        </strong>
-        {items.map(({ id, name }) => (
-          <button
-            key={id}
-            type="button"
-            title={id}
-            aria-pressed={selection[kind] === id}
-            onClick={() => select({ ...selection, [kind]: id })}
-          >
-            <span>{round.runner === "direct" ? id : name || id}</span>
-            {selection[kind] === id && <Check size={14} />}
-          </button>
-        ))}
-      </>
-    );
-  }
   return (
     <div className={styles.controls}>
       <Popover
-        placement="topLeft"
-        trigger="click"
+        {...modelPopoverProps}
         open={open}
-        destroyOnHidden
-        onOpenChange={(visible) => {
-          setOpen(visible);
-          if (visible) {
-            setCatalog(undefined);
-            void loadChoices(round.runner, round.expert).then(setCatalog, () =>
-              setCatalog(null),
-            );
-          }
-        }}
+        onOpenChange={setOpen}
         content={
-          <div className={styles.roundPicker}>
-            <span>{t("handoffPane.roundOnly")}</span>
-            {catalog === undefined ? (
-              <Spin size="small" />
-            ) : catalog === null ? (
-              <span role="alert">{t("handoffPane.loadFailed")}</span>
-            ) : !catalog.models.length && !catalog.efforts.length ? (
-              <span>{t("handoffPane.noChoice")}</span>
-            ) : (
-              <>
-                {options("model", catalog.models)}
-                {options("effort", catalog.efforts)}
-              </>
-            )}
-            {round.value && (
-              <button type="button" onClick={() => select()}>
-                {t("handoffPane.roundReset")}
-              </button>
-            )}
-          </div>
+          <RoundModelPanel
+            key={JSON.stringify([round.runner, round.expert])}
+            name={name}
+            round={round}
+            close={() => setOpen(false)}
+          />
         }
       >
         <button

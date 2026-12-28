@@ -3773,6 +3773,7 @@
     "subagentPickerEmpty": "暂无已安装的子智能体",
     "subagentPickerManage": "管理子智能体",
     "modelPickerManage": "管理模型",
+    "allModelProviders": "全部提供商",
     "modelPickerSearch": "搜索模型",
     "modelPickerEmpty": "没有匹配的模型",
     "sessionWorking": "进行中",

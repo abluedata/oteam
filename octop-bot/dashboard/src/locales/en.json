@@ -3773,6 +3773,7 @@
     "subagentPickerEmpty": "No installed subagents",
     "subagentPickerManage": "Manage subagents",
     "modelPickerManage": "Manage models",
+    "allModelProviders": "All providers",
     "modelPickerSearch": "Search models",
     "modelPickerEmpty": "No matching models",
     "sessionWorking": "In progress",

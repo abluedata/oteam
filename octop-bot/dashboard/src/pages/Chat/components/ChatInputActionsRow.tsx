@@ -1,7 +1,6 @@
 import type { ComposerOptions } from "./chatInputTypes";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { useNavigate } from "react-router-dom";
 import {
   Send,
   Square,
@@ -25,17 +24,11 @@ import {
   Check,
   ChevronLeft,
   ChevronRight,
-  Route,
-  Info,
-  Search,
-  Star,
 } from "lucide-react";
 import { Tooltip, Popover } from "antd";
 import cx from "classnames";
-import { message } from "@/utils/antdMessage";
 import { catalogOffersUnattendedMode } from "../../../api/modules/acp";
 import { acpSessionModeText } from "../../../api/modules/acp";
-import { preferencesApi } from "../../../api/modules/preferences";
 import type { ResolvedModel } from "../../../api/types";
 import type { ChatAgentOption } from "./ExpertAgentAvatar";
 import type { AgentSubagentSummary } from "../../../api/modules/subagents";
@@ -51,6 +44,7 @@ import ChatModelControls, {
   type WorkspaceModelAction,
 } from "./ChatModelControls";
 import { AttachmentButton, HandoffScopeButton } from "./ChatInputActionButtons";
+import { ChatModelPanel } from "./ChatModelPanel";
 import modelStyles from "./ChatModelControls.module.less";
 import ContextWindowRing from "./ContextWindowRing";
 import SkillPickerPopover from "./SkillPickerPopover";
@@ -192,6 +186,7 @@ export default function ChatInputActionsRow({
   decisionSaved = 0,
   contextMaxTokens = 128_000,
   availableModels,
+  onRefreshModels,
   selectedModel,
   modelPreference,
   onModelChange,
@@ -242,7 +237,6 @@ export default function ChatInputActionsRow({
   const reasoningChange = lockThreadSettings ? undefined : onReasoningChange;
   const modeChange = lockThreadSettings ? undefined : onConversationModeChange;
   const hitlChange = lockThreadSettings ? undefined : onHitlPolicyChange;
-  const navigate = useNavigate();
   const remoteManaged = Boolean(agentId?.startsWith("bridge:"));
   const skillDisplayName = useSkillDisplayName();
   const actionsRowRef = useRef<HTMLDivElement | null>(null);
@@ -253,13 +247,6 @@ export default function ChatInputActionsRow({
     null,
   );
   const [plusPanelAlignBottom, setPlusPanelAlignBottom] = useState(false);
-  const [modelQuery, setModelQuery] = useState("");
-  const [localPreference, setLocalPreference] = useState<string | null>(null);
-  const preferredModelRef = modelPreference
-    ? modelPreference.value
-    : localPreference;
-  const setPreferredModelRef = modelPreference?.onChange ?? setLocalPreference;
-  const [preferredBusy, setPreferredBusy] = useState(false);
   const [isCompact, setIsCompact] = useState(false);
   const [shortcutOpen, setShortcutOpen] = useState(false);
   const [reasoningModelRef, setReasoningModelRef] = useState<string | null>(
@@ -347,19 +334,6 @@ export default function ChatInputActionsRow({
     !(chiefChat && workspaceModel) &&
     Boolean(availableModels && availableModels.length > 0 && onModelChange);
 
-  useEffect(() => {
-    if (!showModelPicker || modelPreference) return;
-    let cancelled = false;
-    preferencesApi
-      .get()
-      .then((prefs) => {
-        if (!cancelled) setLocalPreference(prefs.preferred_model ?? null);
-      })
-      .catch(() => undefined);
-    return () => {
-      cancelled = true;
-    };
-  }, [showModelPicker, modelPreference]);
   const allowWriteTools = conversationMode === "craft";
   const showConnectorPicker = Boolean(
     allowWriteTools && availableConnectors && onConnectorsChange,
@@ -441,7 +415,6 @@ export default function ChatInputActionsRow({
   const closeCompactPicker = () => {
     setCompactPicker(null);
     setReasoningModelRef(null);
-    setModelQuery("");
   };
 
   const closePlusMenu = () => {
@@ -452,7 +425,6 @@ export default function ChatInputActionsRow({
 
   const openCompactPicker = (key: CompactPickerKey) => {
     setReasoningModelRef(null);
-    if (key !== "model") setModelQuery("");
     setCompactPicker((prev) => (prev === key ? null : key));
   };
 
@@ -502,46 +474,7 @@ export default function ChatInputActionsRow({
     ? modelRefLabel(selectedModel, availableModels)
     : t("chat.modelAuto", "Auto");
 
-  const modelQueryNormalized = modelQuery.trim().toLowerCase();
-  const filteredModels = (availableModels ?? []).filter((model) => {
-    if (!modelQueryNormalized) return true;
-    return (
-      modelOptionLabel(model).toLowerCase().includes(modelQueryNormalized) ||
-      model.model.toLowerCase().includes(modelQueryNormalized) ||
-      model.provider_name.toLowerCase().includes(modelQueryNormalized)
-    );
-  });
   const autoLabel = t("chat.modelAuto", "Auto");
-  const preferredModel = (availableModels ?? []).find(
-    (model) => modelOptionValue(model) === preferredModelRef,
-  );
-  const autoHint = preferredModel
-    ? t("chat.modelAutoPreferredHint", {
-        model: modelOptionLabel(preferredModel),
-      })
-    : t("chat.modelAutoHint", "Use agent default");
-
-  const togglePreferredModel = async (value: string, label: string) => {
-    const next = preferredModelRef === value ? null : value;
-    setPreferredBusy(true);
-    try {
-      const prefs = await preferencesApi.patch({ preferred_model: next });
-      setPreferredModelRef(prefs.preferred_model ?? null);
-      message.success(
-        next
-          ? t("models.preferredModelSet", { model: label })
-          : t("models.preferredModelCleared"),
-      );
-    } catch {
-      message.error(t("models.preferredModelFailed"));
-    } finally {
-      setPreferredBusy(false);
-    }
-  };
-  const showAutoModel = !modelQueryNormalized
-    ? true
-    : autoLabel.toLowerCase().includes(modelQueryNormalized) ||
-      autoHint.toLowerCase().includes(modelQueryNormalized);
 
   const reasoningSummary = (model: ResolvedModel, active: boolean) => {
     const capability = model.reasoning_config;
@@ -644,156 +577,19 @@ export default function ChatInputActionsRow({
     </div>
   ) : null;
 
-  const modelMenu = (
-    <div className={styles.modelPickerPanel}>
-      {!reasoningMenu && (
-        <div className={styles.modelMenuColumn}>
-          <div className={styles.skillPickerSearch}>
-            <input
-              type="search"
-              className={styles.skillPickerSearchInput}
-              placeholder={t("chat.modelPickerSearch", "Search models")}
-              value={modelQuery}
-              onChange={(event) => setModelQuery(event.target.value)}
-            />
-            <Search
-              size={15}
-              className={styles.skillPickerSearchIcon}
-              aria-hidden
-            />
-          </div>
-          <div className={styles.modelMenu}>
-            {showAutoModel ? (
-              <button
-                type="button"
-                className={cx(
-                  styles.modelMenuItem,
-                  !selectedModel && styles.modelMenuItemActive,
-                )}
-                onClick={() => {
-                  modelChange?.(null);
-                  closePlusMenu();
-                }}
-              >
-                <span className={styles.modelMenuTitle}>
-                  <Route size={16} aria-hidden />
-                  <span className={styles.modelMenuLabel}>{autoLabel}</span>
-                </span>
-                <span className={styles.modelMenuHint}>{autoHint}</span>
-              </button>
-            ) : null}
-            {filteredModels.map((model) => {
-              const value = modelOptionValue(model);
-              const active = selectedModel === value;
-              const capability = model.reasoning_config;
-              const summary = reasoningSummary(model, active);
-              return (
-                <div
-                  key={value}
-                  className={cx(
-                    styles.modelMenuRow,
-                    active && styles.modelMenuItemActive,
-                  )}
-                >
-                  <button
-                    type="button"
-                    className={styles.modelMenuSelect}
-                    onClick={() => {
-                      modelChange?.(active ? null : value);
-                      closePlusMenu();
-                    }}
-                  >
-                    <ModelIcon model={value} />
-                    <Tooltip
-                      title={modelOptionLabel(model)}
-                      mouseEnterDelay={0.4}
-                      placement="top"
-                    >
-                      <span className={styles.modelMenuLabel}>
-                        {modelOptionLabel(model)}
-                      </span>
-                    </Tooltip>
-                  </button>
-                  <button
-                    type="button"
-                    className={cx(
-                      styles.modelMenuPrefer,
-                      preferredModelRef === value && styles.modelMenuPreferOn,
-                    )}
-                    aria-label={
-                      preferredModelRef === value
-                        ? t("models.clearPreferred")
-                        : t("models.setAsPreferred")
-                    }
-                    disabled={preferredBusy}
-                    onClick={() =>
-                      void togglePreferredModel(value, modelOptionLabel(model))
-                    }
-                  >
-                    <Star
-                      size={14}
-                      fill={
-                        preferredModelRef === value ? "currentColor" : "none"
-                      }
-                    />
-                  </button>
-                  {capability && onReasoningChange && (
-                    <button
-                      type="button"
-                      className={styles.modelMenuReasoning}
-                      onClick={() => openModelReasoning(value)}
-                      aria-label={`${modelOptionLabel(model)} ${t(
-                        "chat.reasoningMode",
-                        "思考模式",
-                      )}`}
-                    >
-                      <Brain size={14} />
-                      {summary && <span>{summary}</span>}
-                      {capability.adapter !== "status_only" && (
-                        <ChevronRight size={15} />
-                      )}
-                    </button>
-                  )}
-                </div>
-              );
-            })}
-            {!showAutoModel && filteredModels.length === 0 ? (
-              <div className={styles.skillPickerEmpty}>
-                {t("chat.modelPickerEmpty", "No matching models")}
-              </div>
-            ) : null}
-          </div>
-          <div className={styles.modelMenuDivider} />
-          <button
-            type="button"
-            className={cx(
-              styles.modelMenuFooter,
-              remoteManaged && styles.modelMenuFooterMuted,
-            )}
-            onClick={() => {
-              if (remoteManaged) {
-                message.info(t("chat.remoteExpert.manageToast"));
-                return;
-              }
-              closePlusMenu();
-              navigate("/admin/models");
-            }}
-          >
-            {remoteManaged ? (
-              <Info size={15} aria-hidden />
-            ) : (
-              <Cpu size={15} aria-hidden />
-            )}
-            <span>
-              {remoteManaged
-                ? t("chat.remoteExpert.manageOnPeer")
-                : t("chat.modelPickerManage")}
-            </span>
-          </button>
-        </div>
-      )}
-      {reasoningMenu}
-    </div>
+  const modelMenu = reasoningMenu ?? (
+    <ChatModelPanel
+      models={availableModels ?? []}
+      selected={selectedModel}
+      onModelChange={modelChange}
+      modelPreference={modelPreference}
+      refresh={onRefreshModels}
+      openReasoning={reasoningChange && openModelReasoning}
+      reasoningSummary={reasoningSummary}
+      remote={remoteManaged}
+      compact={compactPicker === "model"}
+      close={closePlusMenu}
+    />
   );
 
   const shortcutMenu = (
@@ -1532,7 +1328,6 @@ export default function ChatInputActionsRow({
           }
           onOpen={(key) => {
             setInlinePicker(key);
-            setModelQuery("");
             setReasoningModelRef(
               key === "effort" ? selectedModel ?? null : null,
             );

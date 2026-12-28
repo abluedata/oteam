@@ -94,6 +94,7 @@ const ChatInput = forwardRef<ChatInputHandle, ChatInputProps>(
       onSideChat,
       onPublishTask,
       availableModels,
+      onRefreshModels,
       selectedModel,
       modelPreference,
       onModelChange,
@@ -873,6 +874,8 @@ const ChatInput = forwardRef<ChatInputHandle, ChatInputProps>(
         !pendingUpload &&
         submittingKey !== composerKey,
     );
+    const showModelChip =
+      !workspaceModel && (managed || !availableModels?.length);
     const showDrop = dragOver || nativeDropActive;
 
     return (
@@ -923,11 +926,7 @@ const ChatInput = forwardRef<ChatInputHandle, ChatInputProps>(
             attachments={attachments}
             uploading={uploading}
             selectedConnectors={selectedConnectors}
-            selectedModel={
-              !workspaceModel && (managed || !availableModels?.length)
-                ? selectedModel
-                : null
-            }
+            selectedModel={showModelChip ? selectedModel : null}
             availableModels={availableModels}
             availableConnectors={availableConnectors}
             availableKnowledgeBases={availableKnowledgeBases}
@@ -1079,6 +1078,7 @@ const ChatInput = forwardRef<ChatInputHandle, ChatInputProps>(
             selectedModel={selectedModel}
             modelPreference={modelPreference}
             onModelChange={onModelChange}
+            onRefreshModels={onRefreshModels}
             reasoningMode={reasoningMode}
             reasoningEffort={reasoningEffort}
             onReasoningChange={onReasoningChange}

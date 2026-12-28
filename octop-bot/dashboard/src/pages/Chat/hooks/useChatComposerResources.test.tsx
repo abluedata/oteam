@@ -755,6 +755,10 @@ describe("useChatComposerResources — returning from model settings", () => {
     );
   }
 
+  function renderVisibleChat() {
+    return renderHook(useKeptChat, { initialProps: { visible: true } });
+  }
+
   const globalEngine = vi.mocked(executionEngineApi.get);
   const activeModel = vi.mocked(providerApi.getActiveModel);
   const catalog = vi.mocked(providerApi.listResolvedModels);
@@ -877,9 +881,7 @@ describe("useChatComposerResources — returning from model settings", () => {
   });
 
   it("updates the engine and model list both ways without a window focus or expert change", async () => {
-    const { result, rerender } = renderHook(useKeptChat, {
-      initialProps: { visible: true },
-    });
+    const { result, rerender } = renderVisibleChat();
     await waitFor(() => expect(result.current.modelsReady).toBe(true));
     expect(result.current.activeExternalEngine).toBeNull();
     expect(result.current.availableModels).toEqual([]);
@@ -901,10 +903,22 @@ describe("useChatComposerResources — returning from model settings", () => {
     expect(octopThreadsApi.patch).not.toHaveBeenCalled();
   });
 
-  it("refreshes once on a chat engine switch and stops listening while hidden", async () => {
-    const { result, rerender } = renderHook(useKeptChat, {
-      initialProps: { visible: true },
+  it("reports manual refresh failures and keeps the last catalog until a successful retry", async () => {
+    catalog.mockResolvedValue([model("old")]);
+    const { result } = renderVisibleChat();
+    await waitFor(() => expect(result.current.modelsReady).toBe(true));
+    catalog.mockRejectedValueOnce(new Error("offline"));
+    await act(async () => {
+      await expect(result.current.refreshModels()).rejects.toThrow("offline");
     });
+    expect(result.current.availableModels).toEqual([model("old")]);
+    catalog.mockResolvedValue([model("new")]);
+    await act(async () => result.current.refreshModels());
+    expect(result.current.availableModels).toEqual([model("new")]);
+  });
+
+  it("refreshes once on a chat engine switch and stops listening while hidden", async () => {
+    const { result, rerender } = renderVisibleChat();
     await waitFor(() => expect(result.current.modelsReady).toBe(true));
     globalEngine.mockResolvedValue(engine(true));
     act(() => window.dispatchEvent(new Event(EXECUTION_ENGINE_CHANGED_EVENT)));
@@ -921,9 +935,7 @@ describe("useChatComposerResources — returning from model settings", () => {
 
   it("does not issue hidden focus requests and does not clear a choice on a failed refresh", async () => {
     catalog.mockResolvedValue([model("sticky")]);
-    const { result, rerender } = renderHook(useKeptChat, {
-      initialProps: { visible: true },
-    });
+    const { result, rerender } = renderVisibleChat();
     await waitFor(() => expect(result.current.modelsReady).toBe(true));
     act(() => result.current.setSelectedModel("prov/sticky"));
     vi.mocked(octopThreadsApi.patch).mockClear();
@@ -952,9 +964,7 @@ describe("useChatComposerResources — returning from model settings", () => {
         resolveModel = done;
       }),
     );
-    const { result } = renderHook(useKeptChat, {
-      initialProps: { visible: true },
-    });
+    const { result } = renderVisibleChat();
     activeModel.mockResolvedValue({ provider_name: "prov", model: "local" });
     catalog.mockResolvedValue([model("local")]);
     act(() => window.dispatchEvent(new Event("focus")));
@@ -977,9 +987,7 @@ describe("useChatComposerResources — returning from model settings", () => {
         resolve = done;
       }),
     );
-    const { result } = renderHook(useKeptChat, {
-      initialProps: { visible: true },
-    });
+    const { result } = renderVisibleChat();
     await act(async () => {});
     expect(result.current.modelsReady).toBe(false);
     await act(async () => resolve(engine(true)));

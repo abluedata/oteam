@@ -632,13 +632,14 @@ export default function ChatPage(props: ChatPageProps = {}) {
   }, [agents]);
 
   const {
-    selectedModel: sharedSelection,
+    selectedModel,
     setSelectedModel,
     selectedConnectors,
     selectedKnowledgeBaseIds,
     chatConnectors,
     chatKnowledgeBases,
     availableModels,
+    refreshModels,
     modelsReady: sharedModelsReady,
     retrySources,
     activeModelRef,
@@ -686,7 +687,6 @@ export default function ChatPage(props: ChatPageProps = {}) {
       canReadAgentRuntimeStatus(activeAgent ?? {}, user),
   );
   const isEffectiveManagedChat = isManagedChat || Boolean(activeExternalEngine);
-  const selectedModel = sharedSelection;
   const defaultModel = activeAgent?.default_model ?? null;
   const hasChatModel = Boolean(activeExternalEngine || availableModels.length);
   const modelsReady = Boolean(activeExternalEngine || sharedModelsReady);
@@ -2452,6 +2452,7 @@ export default function ChatPage(props: ChatPageProps = {}) {
                     onChange: setPreferredModel,
                   }}
                   onModelChange={setSelectedModel}
+                  onRefreshModels={refreshModels}
                   workspaceModel={
                     activeExternalEngine
                       ? {
