@@ -88,7 +88,7 @@ async def pending_parallel_chat(
 
 @router.post(
     "/chat-coordination/parallel",
-    summary="Answer or route an independent text message while the private chief is streaming",
+    summary="Answer or route an independent text message in a busy private assistant chat",
     response_model=ParallelReply,
 )
 async def parallel_chat(

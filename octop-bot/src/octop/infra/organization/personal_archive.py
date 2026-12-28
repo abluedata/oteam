@@ -14,7 +14,7 @@ from octop.infra.run_control import ControlError
 from octop.infra.run_control.journal import State
 
 from .personal_actions import check_latest
-from .personal_experts import private_chief_thread
+from .personal_experts import private_task_thread
 
 if TYPE_CHECKING:
     from .message_links import LinkedTaskMessage, LinkedTaskMessageList, MessageLinks
@@ -70,7 +70,7 @@ def archive_private_task(
         # archived parent or commits first, making the submitted tip stale.
         if db.dialect == "postgresql":
             conn.execute("SELECT id FROM users WHERE id=? FOR UPDATE", (owner,))
-        chief = private_chief_thread(db, owner, body.source_id).agent_id
+        chief = private_task_thread(db, owner, body.source_id).agent_id
         control = ControlRepo(conn, db.dialect)
         rounds: list[LinkedTaskMessage] = []
         task_id = body.task_id

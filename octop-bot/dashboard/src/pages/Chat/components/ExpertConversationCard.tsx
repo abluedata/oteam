@@ -12,13 +12,18 @@ import { formatMessageTime } from "../../../utils/formatMessageTime";
 import { hasExpertThread } from "../../../api/modules/organizationMessages";
 import {
   assignedSteps,
+  isExpertSource,
   type TaskConversation,
 } from "../utils/taskConversations";
 import { useChatNavigate } from "../ChatRouteContext";
 import { stepStatusTone } from "./personalStepHelpers";
 import styles from "./ConversationTasks.module.less";
 
-export type ExpertContact = { name: string; assignment?: boolean };
+export type ExpertContact = {
+  name: string;
+  assignment?: boolean;
+  chiefId?: string;
+};
 export type ExpertConversation = ExpertContact & {
   id: string;
   threadId: string;
@@ -28,6 +33,32 @@ export type OpenDetail = (
   step?: string,
   result?: boolean,
 ) => void;
+
+export function useInboxLabels(
+  groups: TaskConversation[],
+  contact: ExpertConversation,
+) {
+  const { t } = useTranslation();
+  const related = groups.some(
+    ({ root }) =>
+      root.agent_id === contact.id || isExpertSource(root, contact.chiefId),
+  );
+  return {
+    heading: related
+      ? t("chat.workspace.relatedTasks", "相关任务")
+      : t("chat.workspace.fromChief", "小o 移交"),
+    search: related
+      ? t("chat.workspace.searchRelated", "搜索相关任务")
+      : t("chat.workspace.searchHandoffs", "搜索移交任务"),
+    empty: related
+      ? t("chat.workspace.noMatchingTasks", "没有匹配的任务")
+      : t("chat.workspace.noMatchingHandoffs", "没有匹配的移交任务"),
+    unavailable:
+      contact.chiefId || related
+        ? t("chat.workspace.tasksUnavailable", "暂时无法读取任务")
+        : t("chat.publishTask.spaceError", "暂时无法读取小o 任务"),
+  };
+}
 
 export function DirectConversationCard({
   contact,
@@ -139,7 +170,9 @@ export function ExpertConversationCard({
       (text) =>
         text && text !== root.title.trim() && text !== item.title.trim(),
     );
-  const source = t("chat.workspace.handoffSource", "小o 替你交过来的");
+  const source = isExpertSource(item, contact.chiefId)
+    ? t("chat.workspace.expertTask", "专家任务")
+    : t("chat.workspace.handoffSource", "小o 替你交过来的");
   return (
     <article
       className={styles.assignment}

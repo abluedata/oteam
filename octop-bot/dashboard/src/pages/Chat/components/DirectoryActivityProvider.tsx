@@ -9,12 +9,13 @@ import {
 import type { LinkedTaskMessage } from "../../../api/modules/organizationMessages";
 import { useServerTimezone } from "../../../hooks/useServerTimezone";
 import type { ChatMessage } from "../hooks/useChat";
-import { taskConversations } from "../utils/taskConversations";
+import { isExpertSource, taskConversations } from "../utils/taskConversations";
 
-type Preview = { text: string; at: number; handoff?: boolean };
+type Preview = { text: string; at: number; handoff?: "expert" | "chief" };
 type Props = {
   children: ReactNode;
   ownerId?: number | null;
+  chiefId?: string;
   activeAgentId?: string | null;
   assignment?: boolean;
   messages?: readonly ChatMessage[] | null;
@@ -50,7 +51,7 @@ function latestMessage(messages?: readonly ChatMessage[] | null) {
   }
 }
 
-function handoffs(items: LinkedTaskMessage[]) {
+function handoffs(items: LinkedTaskMessage[], chiefId?: string) {
   const ids = new Set<string>();
   for (const item of items) {
     item.execution_steps?.forEach((step) => ids.add(step.agent));
@@ -63,7 +64,11 @@ function handoffs(items: LinkedTaskMessage[]) {
       const at = latest.created_at * 1000;
       const text = latest.title.trim() || latest.request_text?.trim();
       if (text && at >= (result.get(id)?.at ?? 0))
-        result.set(id, { text: text.slice(0, 160), at, handoff: true });
+        result.set(id, {
+          text: text.slice(0, 160),
+          at,
+          handoff: isExpertSource(latest, chiefId) ? "expert" : "chief",
+        });
     }
   }
   return result;
@@ -77,6 +82,7 @@ export function DirectoryActivityProvider(props: Props) {
 
 function AccountActivity({
   activeAgentId,
+  chiefId,
   assignment,
   messages,
   linkedTasks,
@@ -99,8 +105,8 @@ function AccountActivity({
     });
   }, [directId, text, at]);
   useEffect(() => {
-    if (linkedTasks) setTasks(handoffs(linkedTasks));
-  }, [linkedTasks]);
+    if (linkedTasks) setTasks(handoffs(linkedTasks, chiefId));
+  }, [linkedTasks, chiefId]);
   const previews = useMemo(() => {
     const next = new Map(seen);
     for (const [id, task] of tasks)

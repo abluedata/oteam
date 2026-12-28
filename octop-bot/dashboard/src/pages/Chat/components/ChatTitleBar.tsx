@@ -74,6 +74,7 @@ export function useConversationTitle(
   showWelcome: boolean,
   assistantName: string | null,
   assignmentTitle?: string,
+  expertOrigin = false,
 ) {
   const { t } = useTranslation();
   const activeSession = useMemo<Session | null>(() => {
@@ -102,7 +103,9 @@ export function useConversationTitle(
     assistantName !== null
       ? session?.assignment
         ? [
-            t("chat.workspace.fromChief", "小o 移交"),
+            expertOrigin
+              ? t("chat.workspace.expertTask", "专家任务")
+              : t("chat.workspace.fromChief", "小o 移交"),
             assignmentTitle ? assistantName : null,
             assignmentTitle ||
               (name && name !== "New Chat" ? name : assistantName),

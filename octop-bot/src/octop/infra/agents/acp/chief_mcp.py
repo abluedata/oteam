@@ -10,25 +10,24 @@ from typing import TYPE_CHECKING, Any
 
 from octop.i18n import tr
 from octop.infra.agents.acp.mcp_tools import dispatch, tool_card
+from octop.infra.agents.bot_workspace import chief_key
 from octop.infra.db.services import SharedServices
 from octop.infra.errors import ErrorCode, OctopError
 from octop.infra.organization.goals import module_allowed
-from octop.infra.organization.personal_experts import private_chief_thread
+from octop.infra.organization.personal_experts import private_task_thread
 from octop.infra.utils.mcp_jsonrpc import mcp_text_result
 
 if TYPE_CHECKING:
     from .delegation import AgentScope
 
-CHIEF_TOOLS = (
-    "octop_bot_roster",
-    "octop_bot_create",
-    "octop_bot_create_group",
+_TASK_TOOLS = (
     "octop_bot_delegate",
     "octop_bot_tell_task",
     "octop_bot_reply_task",
     "octop_bot_propose_dispatch",
     "octop_bot_progress",
 )
+CHIEF_TOOLS = ("octop_bot_roster", "octop_bot_create", "octop_bot_create_group", *_TASK_TOOLS)
 _PAUSED: dict[tuple[str, str], tuple[AgentScope, dict[str, Any]]] = {}
 
 
@@ -58,7 +57,7 @@ def owns_thread(manager: Any, owner: int, agent: str, tid: str) -> bool:
             chief
             and chief.enabled
             and chief.user_id == owner
-            and private_chief_thread(db, owner, tid).agent_id == agent
+            and private_task_thread(db, owner, tid).agent_id == agent
             and module_allowed(db, owner)
         )
     except OctopError:
@@ -81,17 +80,20 @@ async def chief_capabilities(
         return (), ""
     if not await asyncio.to_thread(owns_thread, manager, owner, agent, tid):
         return (), ""
+    chief = await asyncio.to_thread(manager._repos.settings_repo.get, chief_key(owner))
+    if agent != chief and (cfg.get("personal_request") or {}).get("version") != 2:
+        return (), ""
     limits = (request.get("allowed_tools"), cfg.get("allowed_tools"))
     tools = tuple(
         t
-        for t in CHIEF_TOOLS
+        for t in (CHIEF_TOOLS if agent == chief else _TASK_TOOLS)
         if t in enabled
         and private_tool_allowed(cfg, t)
         and all(names is None or t in names for names in limits)
     )
     if not tools:
         return (), ""
-    prompt = tr("octop_bot.managed_prompt", cfg.get("locale") or "en")
+    prompt = tr("octop_bot.managed_prompt", cfg.get("locale") or "en") if agent == chief else ""
     return tools, "\n".join(filter(None, (prompt, cfg.get(CONFIG_KEY))))
 
 
@@ -155,7 +157,7 @@ def bind_chief_turn(
 async def chief_rpc(
     body: dict[str, Any], scope: AgentScope, manager: Any, services: SharedServices
 ) -> dict[str, Any]:
-    from octop.infra.agents.bot_tools import chief_tools
+    from octop.infra.agents.bot_tools import chief_tools, expert_chat_tools
 
     ctx = scope.chief_context
     if ctx is not None and body.get("method") == "tools/call":
@@ -168,9 +170,13 @@ async def chief_rpc(
         or ctx is not scope.chief_context
     ):
         return mcp_text_result(body.get("id"), "Private turn unavailable", failed=True)
+    chief = await asyncio.to_thread(services.settings_repo.get, chief_key(scope.user_id))
+    if ctx is not scope.chief_context:
+        return mcp_text_result(body.get("id"), "Private turn unavailable", failed=True)
+    factory = chief_tools if scope.from_agent_id == chief else expert_chat_tools
     tools = [
         tool
-        for tool in chief_tools(manager, services, scope.from_agent_id, scope.user_id)
+        for tool in factory(manager, services, scope.from_agent_id, scope.user_id)
         if tool.name in scope.tools and tool.name in CHIEF_TOOLS
     ]
     if body.get("method") == "tools/list":

@@ -4,6 +4,7 @@ import {
   render,
   screen,
   waitFor,
+  within,
 } from "@testing-library/react";
 import { MemoryRouter, useLocation } from "react-router-dom";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
@@ -557,7 +558,7 @@ function ExpertSplit({ peer }: { peer: string }) {
     sourceKind: "chat_thread",
     sourceId: threadId,
     activeAgentId: peer,
-    directView: { name: peer },
+    directView: { name: peer, chiefId: "chief" },
   });
   return (
     <ChiefFrame
@@ -573,6 +574,97 @@ function ExpertSplit({ peer }: { peer: string }) {
     </ChiefFrame>
   );
 }
+
+it("keeps confirmation in the direct expert chat without enabling the chief's manual form", async () => {
+  mockTasks([]);
+  const view = render(page("doc"));
+  expect(screen.getByTestId("chat")).toHaveAttribute(
+    "data-can-confirm",
+    "true",
+  );
+  expect(view.container.querySelector("output")).toHaveAttribute(
+    "data-can-publish",
+    "false",
+  );
+  view.rerender(page("shared", false));
+  expect(screen.getByTestId("chat")).toHaveAttribute(
+    "data-can-confirm",
+    "false",
+  );
+});
+
+it("includes named outbound work only in its source and opens the actual assignee", async () => {
+  mockTasks([
+    { ...item(31, "doc"), agent_id: "doc", source_id: "dm-doc" },
+    {
+      ...item(32, "qa"),
+      agent_id: "doc",
+      source_id: "dm-doc",
+      strategy: "single",
+      status: "completed",
+      request_text: "请让测试专家复核保留期",
+    },
+    { ...item(33, "qa"), agent_id: "doc", source_id: "other-thread" },
+    { ...item(34, "qa"), agent_id: "other", source_id: "dm-doc" },
+  ]);
+  render(
+    <MemoryRouter>
+      <ExpertSplit peer="doc" />
+    </MemoryRouter>,
+  );
+  await screen.findByRole("button", { name: /任务 31/ });
+  expect(screen.getByText("相关任务")).toBeVisible();
+  expect(screen.queryByText(/小o 移交/)).toBeNull();
+  expect(screen.getAllByText("任务 31")).toHaveLength(1);
+  expect(screen.queryByText("任务 33")).toBeNull();
+  expect(screen.queryByText("任务 34")).toBeNull();
+  fireEvent.click(screen.getByRole("button", { name: /任务 32/ }));
+  expect(await screen.findByTestId("handoff-pane")).toHaveTextContent(
+    "请让测试专家复核保留期",
+  );
+  expect(screen.getByTestId("handoff-pane")).not.toHaveTextContent("小o");
+});
+
+it("keeps participant navigation inside the expert's own outgoing team task", async () => {
+  mockTasks([
+    {
+      ...item(38, "qa"),
+      agent_id: "doc",
+      source_id: "dm-doc",
+      status: "completed",
+      strategy: "partition",
+      selected_experts: ["测试专家", "开发专家"],
+      selected_expert_ids: ["qa", "dev"],
+      execution_steps: ["qa", "dev"].map((agent, i) => ({
+        agent,
+        node: "draft-" + i,
+        expert_name: i ? "开发专家" : "测试专家",
+        runner: "direct" as const,
+        model: "test",
+        status: "completed",
+        assignment: "核对导出权限",
+        session_id: "thr_" + i,
+      })),
+    },
+  ]);
+  render(
+    <MemoryRouter>
+      <ExpertSplit peer="doc" />
+    </MemoryRouter>,
+  );
+  fireEvent.click(await screen.findByRole("button", { name: /任务 38/ }));
+  const panel = within(await screen.findByTestId("handoff-pane"));
+  expect(panel.getByRole("button", { name: "团队汇总" })).toHaveAttribute(
+    "aria-pressed",
+    "true",
+  );
+  fireEvent.click(panel.getByRole("button", { name: "测试专家" }));
+  expect(panel.getByRole("button", { name: "测试专家" })).toHaveAttribute(
+    "aria-pressed",
+    "true",
+  );
+  expect(screen.getByTestId("handoff-pane")).not.toHaveTextContent("小o");
+});
 
 it("opens the selected expert handoff beside the direct conversation, sends only to its source and isolates other experts", async () => {
   const first: LinkedTaskMessage = {

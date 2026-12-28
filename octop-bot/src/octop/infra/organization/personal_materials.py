@@ -11,7 +11,7 @@ from octop.infra.db.repos.thread_messages import ThreadMessageRepo, ThreadMessag
 from octop.infra.gateway.media.private_text import TextUpload
 from octop.infra.run_control import ControlError
 
-from .personal_experts import private_chief_thread
+from .personal_experts import private_task_thread
 from .personal_images import PersonalImage, matches_upload_turn
 
 
@@ -44,7 +44,7 @@ def check_budget(*parts: str) -> None:
 def referenced_material(
     db: DatabasePool, owner: int, tid: str, turn: dict[str, Any], refs: list[str]
 ) -> str:
-    private_chief_thread(db, owner, tid)
+    private_task_thread(db, owner, tid)
     mid = str(turn["message_id"])
     repo = ThreadMessageRepo(db)
     anchor = repo.anchored_message(tid, None, mid)

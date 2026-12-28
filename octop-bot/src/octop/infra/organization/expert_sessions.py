@@ -28,7 +28,7 @@ from octop.infra.workspaces.assignment_copy import (
 
 from .goals import Goal, Goals
 from .personal_acp import run_external
-from .personal_experts import ExpertRef, assigned_expert, private_chief_thread
+from .personal_experts import ExpertRef, assigned_expert, private_task_thread
 from .workspace_tools import workspace_tools
 
 if TYPE_CHECKING:
@@ -90,7 +90,7 @@ class ExpertSessions:
             return link["agent_id"], link["source_id"], link["source_message_id"] or "", text
 
         def authorize() -> None:
-            if private_chief_thread(db, owner, tid).agent_id != chief or not Goals(db).allows(
+            if private_task_thread(db, owner, tid).agent_id != chief or not Goals(db).allows(
                 owner, goal.group_id, "execute"
             ):
                 raise ControlError("forbidden")
@@ -108,7 +108,7 @@ class ExpertSessions:
         logger.info("handoff %s appended", key)
         # A completed callback or a legacy None result provides no client acknowledgement.
         try:
-            thread = await asyncio.to_thread(private_chief_thread, db, owner, tid)
+            thread = await asyncio.to_thread(private_task_thread, db, owner, tid)
             pushed = await self.gateway.notify_dashboard_push(thread, chief, text, message_id=key)
         except Exception:
             pushed = False

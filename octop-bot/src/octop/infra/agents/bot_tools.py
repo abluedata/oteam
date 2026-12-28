@@ -15,12 +15,42 @@ from octop.infra.agents.bot_workspace import chief_key, is_private_bot, list_bot
 from octop.infra.agents.personal_tools import personal_tools
 from octop.infra.errors import ErrorCode, OctopError
 from octop.infra.organization.personal_actions import action_key
-from octop.infra.organization.personal_experts import live_expert, personal_experts
+from octop.infra.organization.personal_experts import (
+    live_expert,
+    personal_experts,
+    private_task_thread,
+)
 from octop.infra.workspaces.delegation import authorized_workspaces
 
 if TYPE_CHECKING:
     from octop.infra.agents.manager import AgentManager
     from octop.infra.db.services import SharedServices
+
+
+def expert_chat_tools(
+    registry: AgentManager, services: SharedServices, agent_id: str, owner: int
+) -> list[StructuredTool]:
+    """Expose only the five task tools in an expert's own direct conversation."""
+
+    def context() -> dict[str, Any]:
+        return get_config().get("configurable") or {}
+
+    def require_owner() -> None:
+        cfg = context()
+        turn = cfg.get("personal_request") or {}
+        if (
+            cfg.get("octop_bot_browser") is not True
+            or str(cfg.get("user")) != str(owner)
+            or cfg.get("agent_id") != agent_id
+            or turn.get("version") != 2
+            or turn.get("chief_id") != agent_id
+            or private_task_thread(services.db, owner, cfg.get("thread_id", "")).agent_id
+            != agent_id
+            or services.settings_repo.get(chief_key(owner)) == agent_id
+        ):
+            raise OctopError.localized(ErrorCode.FORBIDDEN)
+
+    return personal_tools(registry, services, owner, require_owner, context)
 
 
 def chief_tools(

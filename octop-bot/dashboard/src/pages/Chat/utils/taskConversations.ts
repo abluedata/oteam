@@ -3,6 +3,15 @@ import {
   type LinkedTaskMessage,
 } from "../../../api/modules/organizationMessages";
 
+export function isExpertSource(item?: LinkedTaskMessage, chiefId?: string) {
+  return (
+    !!item?.personal_chat &&
+    !!item.agent_id &&
+    !!chiefId &&
+    item.agent_id !== chiefId
+  );
+}
+
 export function handoffMessageId(item: LinkedTaskMessage) {
   return `handoff:${item.run_id}:${item.generation}:${item.requirements_version}`;
 }

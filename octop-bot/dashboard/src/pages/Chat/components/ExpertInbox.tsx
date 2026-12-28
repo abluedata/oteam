@@ -11,12 +11,17 @@ import type { LinkedTaskMessage } from "../../../api/modules/organizationMessage
 import { useServerTimezone } from "../../../hooks/useServerTimezone";
 import { formatMessageTime } from "../../../utils/formatMessageTime";
 import { matchesNavQuery } from "../utils/navSessionSearch";
+import { primaryExpertOfTask } from "../utils/miraTaskHelpers";
 import {
   assignedSteps,
   conversationForThread,
   type TaskConversation,
 } from "../utils/taskConversations";
-import type { ExpertConversation, OpenDetail } from "./ExpertConversationCard";
+import {
+  useInboxLabels,
+  type ExpertConversation,
+  type OpenDetail,
+} from "./ExpertConversationCard";
 import { SelectedHandoff, useHandoffSelection } from "./HandoffSelection";
 import { stepStatusTone } from "./personalStepHelpers";
 import shared from "./ChatHandoffs.module.less";
@@ -79,7 +84,10 @@ export function ExpertInbox({
   const toggle = open
     ? t("chat.workspace.hideTaskCards", "收起任务卡片")
     : t("chat.workspace.showTaskCards", "展开任务卡片");
-  const search = t("chat.workspace.searchHandoffs", "搜索移交任务");
+  const { heading, search, empty, unavailable } = useInboxLabels(
+    groups,
+    contact,
+  );
   const refresh = t("chat.publishTask.refresh", "刷新状态");
   const progress = t("chat.workspace.handoffProgress", "查看进度");
   return (
@@ -97,7 +105,7 @@ export function ExpertInbox({
           onClick={() => setOpen(!open)}
         >
           <Toggle size={15} aria-hidden />
-          <strong>{t("chat.workspace.fromChief", "小o 移交")}</strong>
+          <strong>{heading}</strong>
           <span> · {groups.length}</span>
         </button>
         {open && groups.length > 0 && (
@@ -129,20 +137,17 @@ export function ExpertInbox({
           <RefreshCw size={14} aria-hidden />
         </button>
       </header>
-      {open && error && (
-        <p role="alert">
-          {t("chat.publishTask.spaceError", "暂时无法读取小o 任务")}
-        </p>
-      )}
+      {open && error && <p role="alert">{unavailable}</p>}
       {open && groups.length > 0 && (
         <div className={styles.list}>
-          {!visible.length && (
-            <p>
-              {t("chat.workspace.noMatchingHandoffs", "没有匹配的移交任务")}
-            </p>
-          )}
+          {!visible.length && <p>{empty}</p>}
           {visible.map((group) => {
             const { root, latest, rounds } = group;
+            const recipient =
+              latest.source_id === contact.threadId &&
+              latest.agent_id === contact.id
+                ? primaryExpertOfTask(latest).agentId
+                : contact.id;
             const title = root.title.trim() || latest.title;
             const preview = excerpts(latest, contact.id)
               .map((text) => text?.trim())
@@ -161,8 +166,8 @@ export function ExpertInbox({
                   className={styles.open}
                   aria-current={current || undefined}
                   onClick={() =>
-                    select
-                      ? select(latest.group_id, contact.id)
+                    select && recipient !== undefined
+                      ? select(latest.group_id, recipient)
                       : onOpenDetail(latest.group_id)
                   }
                 >

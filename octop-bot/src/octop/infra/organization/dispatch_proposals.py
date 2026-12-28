@@ -32,7 +32,7 @@ from .personal_experts import (
     ExpertRef,
     chief_runner,
     personal_experts,
-    private_chief_thread,
+    private_task_thread,
     resolve_experts,
 )
 from .personal_materials import check_budget, verify_source
@@ -76,6 +76,7 @@ class _Draft(BaseModel):
     initial_version: int = 0
     last_revision: str = ""
     revised_text: str = ""
+    named_by_owner: str = ""
     owner: int
     chief: str
     thread: str
@@ -158,14 +159,24 @@ def _grants(db: DatabasePool, owner: int, card: dict[str, Any]) -> list[Workspac
 
 
 def _experts(
-    db: DatabasePool, owner: int, options: TaskOptions, workspace: bool, *, allow_name: bool = False
+    db: DatabasePool,
+    owner: int,
+    tid: str,
+    options: TaskOptions,
+    workspace: bool,
+    *,
+    allow_name: bool = False,
 ) -> list[dict[str, Any]]:
     targets = [options.assistant] if options.assistant else options.assistant_ids
     if not targets:
         raise ControlError("expert_unavailable")
     bound = options.mode == "auto" and not workspace
     roster = personal_experts(
-        db, owner, bound=bound, default_runner=chief_runner(db) if bound else None
+        db,
+        owner,
+        bound=bound,
+        default_runner=chief_runner(db) if bound else None,
+        source_thread=tid,
     )
     refs = resolve_experts(options, roster)
     if not allow_name and [ref.agent_id for ref in refs] != targets:
@@ -207,11 +218,11 @@ def propose(
         parent_material(db, owner, tid, task_id, options.assistant) if action == "reopen" else ""
     )
     check_budget(text, materials, parent)
-    chief = private_chief_thread(db, owner, tid).agent_id
+    chief = private_task_thread(db, owner, tid).agent_id
     verify_source(db, owner, tid, mid, text, materials, options.images, options.text_file)
     engine = get_execution_engine(SettingsRepo(db))
     experts = (
-        _experts(db, owner, options, workspace)
+        _experts(db, owner, tid, options, workspace)
         if action in {"create", "reopen"} or options.assistant or options.assistant_ids
         else []
     )
@@ -283,7 +294,7 @@ def _read_slot(db: DatabasePool, owner: int, tid: str, proposal_id: str) -> _Dra
         draft.owner != owner
         or draft.thread != tid
         or not module_allowed(db, owner)
-        or draft.chief != private_chief_thread(db, owner, tid).agent_id
+        or draft.chief != private_task_thread(db, owner, tid).agent_id
         or draft.card["expires_at"] <= time.time()
     ):
         raise ControlError("proposal_stale")
@@ -298,6 +309,14 @@ def _load(db: DatabasePool, owner: int, tid: str, proposal_id: str) -> _Draft:
     ):
         raise ControlError("proposal_stale")
     return draft
+
+
+def reviewed_recipient(db: DatabasePool, owner: int, tid: str, mid: str, proposal_id: str) -> str:
+    """Only an owner's explicit recipient edit on this immutable revision counts as a nomination."""
+    draft = _load(db, owner, tid, proposal_id)
+    if draft.message != mid or draft.card["action"] != "create":
+        raise ControlError("proposal_stale")
+    return draft.named_by_owner
 
 
 def check_proposal(db: DatabasePool, owner: int, tid: str, mid: str, proposal_id: str) -> None:
@@ -328,7 +347,7 @@ def check_proposal(db: DatabasePool, owner: int, tid: str, mid: str, proposal_id
         raise ControlError("workspace_engine_changed")
     if (
         card["experts"]
-        and _experts(db, owner, draft.options, bool(draft.grants)) != card["experts"]
+        and _experts(db, owner, tid, draft.options, bool(draft.grants)) != card["experts"]
     ):
         raise ControlError("expert_unavailable")
 
@@ -427,8 +446,11 @@ def _revise(db: DatabasePool, draft: _Draft, body: DispatchReview) -> None:
                 "collaboration": "single",
             }
         )
-        experts = _experts(db, draft.owner, options, bool(card["workspaces"]), allow_name=True)
+        experts = _experts(
+            db, draft.owner, draft.thread, options, bool(card["workspaces"]), allow_name=True
+        )
         draft.options = options.model_copy(update={"assistant": experts[0]["agent_id"]})
+        draft.named_by_owner = draft.options.assistant
         card.update(experts=experts, collaboration="single")
     questions = {q["id"]: q for q in card["questions"]}
     for key, value in body.answers.items():

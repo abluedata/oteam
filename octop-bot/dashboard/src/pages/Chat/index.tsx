@@ -587,24 +587,24 @@ export default function ChatPage(props: ChatPageProps = {}) {
     [sessions, activeThreadId],
   );
 
-  const privateAssistant =
+  const privateContact =
     isVisible &&
     !embedded &&
-    !inFreeGroup &&
-    !sharedExpertViewer &&
+    personalChat &&
     navAllowed(user, "chat") &&
-    resolvedAgentId === personalAssistantId &&
     (!activeThreadId ||
       (composerSession?.channelType === "dashboard" &&
+        !composerSession.assignment &&
         !composerSession.contributed &&
         composerSession.owned !== false))
       ? resolvedAgentId
       : null;
+  const privateAssistant =
+    privateContact === personalAssistantId ? privateContact : null;
   useLayoutEffect(() => {
-    if (privateAssistant) {
-      return bindPrivateChatBrowser(privateAssistant, activeThreadId);
-    }
-  }, [privateAssistant, activeThreadId, location.pathname]);
+    if (!privateContact) return;
+    return bindPrivateChatBrowser(privateContact, activeThreadId);
+  }, [privateContact, activeThreadId, location.pathname]);
 
   const panelFilePaths = useMemo(() => {
     const fromTabs = openTabs
@@ -771,6 +771,7 @@ export default function ChatPage(props: ChatPageProps = {}) {
           : {
               name: activeAgent?.name ?? "",
               assignment: composerSession.assignment,
+              chiefId: personalAssistantId,
             }
         : undefined,
     sourceKind: inFreeGroup ? "bot_group" : "chat_thread",
@@ -1045,11 +1046,11 @@ export default function ChatPage(props: ChatPageProps = {}) {
 
   const parallel = useParallelChat({
     enabled:
-      publishTask.isCoordinationChat &&
+      publishTask.isPrivateTaskChat &&
       !isTeamChat &&
       !membersStillTalking &&
       !browserRecordingId,
-    privateChat: Boolean(privateAssistant),
+    privateChat: Boolean(privateContact),
     userId: user?.id,
     agentId: resolvedAgentId,
     threadId: activeThreadId,
@@ -1556,6 +1557,7 @@ export default function ChatPage(props: ChatPageProps = {}) {
     showWelcome,
     personalChat ? activeAgent?.name ?? "" : null,
     publishTask.assignmentTitle,
+    publishTask.expertOrigin,
   );
 
   const openGroupDialog = useCallback(

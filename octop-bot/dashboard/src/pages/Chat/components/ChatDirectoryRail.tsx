@@ -31,6 +31,7 @@ export function ChatDirectoryRail({
       assignment={assignment}
       activeAgentId={panel.activeGroupId ? null : panel.resolvedAgentId}
       linkedTasks={linkedTasks}
+      chiefId={panel.personalAssistantId}
     >
       <ChatSidebarPanel
         {...panel}

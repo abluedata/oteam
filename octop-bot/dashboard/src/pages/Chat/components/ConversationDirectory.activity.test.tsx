@@ -62,6 +62,20 @@ afterEach(() => {
 });
 
 describe("message directory preview", () => {
+  it("credits an expert's private assignment without naming the chief", () => {
+    render(
+      <DirectoryActivityProvider
+        ownerId={1}
+        chiefId="chief"
+        linkedTasks={[{ ...handoff, agent_id: "qa" }]}
+      >
+        <Rows />
+      </DirectoryActivityProvider>,
+    );
+    expect(screen.getByText(/专家任务.*优化聊天目录/)).toBeVisible();
+    expect(screen.queryByText(/小o 移交/)).toBeNull();
+  });
+
   it("shows the last visible chat text and server-local time without exposing tool output", () => {
     vi.useFakeTimers();
     vi.setSystemTime(at + 3600000);

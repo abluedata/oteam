@@ -14,6 +14,7 @@ import {
 } from "../../../api/modules/organizationMessages";
 import { handoffMessageId } from "../utils/taskConversations";
 import { ChiefFrame } from "./ChiefFrame";
+import { HandoffReceipt } from "./HandoffReceipt";
 import { MiraBubbleHoverActions } from "./MiraChromeControls";
 
 const account = vi.hoisted(() => ({ id: 11 }));
@@ -65,6 +66,48 @@ const latest = task(2);
 const child = { ...task(3), parent_task_id: old.group_id };
 const quoted = handoffMessageId(old);
 const label = "引用回复";
+
+it.each([
+  ["doc", "自行处理"],
+  ["qa", "点名转交"],
+])(
+  "credits the real assignee %s in a direct expert receipt",
+  (recipient, credit) => {
+    const item = { ...old, agent_id: "doc", selected_expert_ids: [recipient] };
+    render(
+      <MemoryRouter>
+        <ChiefFrame
+          expertBoard={{
+            expert: "doc",
+            items: [item],
+            refresh: vi.fn(),
+            remember: vi.fn(),
+          }}
+          threadId="thread"
+          messages={[
+            {
+              id: quoted,
+              content: "已交付",
+              status: "done",
+              role: "assistant",
+              timestamp: 1,
+            },
+          ]}
+          className="main"
+          dockOpen={false}
+          onCloseDock={vi.fn()}
+          openDetail={vi.fn()}
+          refreshLinks={vi.fn()}
+          rememberLinkedTask={vi.fn()}
+        >
+          <HandoffReceipt messageId={quoted}>已交付</HandoffReceipt>
+        </ChiefFrame>
+      </MemoryRouter>,
+    );
+    expect(screen.getByText(new RegExp(credit))).toBeVisible();
+    expect(screen.queryByText(/小o转交/)).toBeNull();
+  },
+);
 
 function frame(items = [old, latest], id = quoted, source = "thread") {
   const plain = vi.fn(),

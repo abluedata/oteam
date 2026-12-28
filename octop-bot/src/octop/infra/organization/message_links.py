@@ -26,7 +26,7 @@ from .goals import Goal, PersonalChatGoal, module_allowed
 from .personal_actions import AssignmentBatch, PersonalAction, parent_material
 from .personal_archive import personal_link_rows
 from .personal_continuation import Continuation
-from .personal_experts import live_expert, private_chief_thread
+from .personal_experts import live_expert, private_task_thread
 from .personal_materials import check_budget
 from .personal_receipts import ExecutionStep, execution_steps, interruption_status, personal_request
 from .personal_receipts import result_excerpt as result_excerpt
@@ -185,8 +185,9 @@ class MessageLinks:
         def bind(db: DatabasePool, goal: Goal) -> None:
             if grants is not None and grants != goal.plan.active_workspace_grants:
                 raise ControlError("workspace_revoked")
-            chief_id = private_chief_thread(db, user_id, source_id).agent_id
-            # Fail closed when the caller explicitly requested multiple people.
+            chief_id = private_task_thread(
+                db, user_id, source_id, chief_only=not require_experts
+            ).agent_id
             multi = (
                 execution and execution.collaboration == "team" and goal.plan.strategy != "single"
             )
@@ -215,6 +216,7 @@ class MessageLinks:
             parent_task_id=parent_task_id,
             execution=execution or TaskOptions(),
             require_experts=require_experts,
+            source_thread=source_id,
             command_id="chat:" + hashlib.sha256(f"{source_id}\0{command_id}".encode()).hexdigest(),
             intent=Intent(goal=instruction, visibility="private"),
             criteria="只报告有实际依据的变更和未核实的内容。"
@@ -223,7 +225,7 @@ class MessageLinks:
         )
         if goal.execution.has_workspace or require_experts:
             # Never hold the intake transaction across a provider call.
-            await asyncio.to_thread(private_chief_thread, self.db, user_id, source_id)
+            await asyncio.to_thread(private_task_thread, self.db, user_id, source_id)
             if not await asyncio.to_thread(module_allowed, self.db, user_id):
                 raise ControlError("forbidden")
             prior = await asyncio.to_thread(
@@ -327,7 +329,7 @@ class MessageLinks:
     def personal_progress(
         self, owner: int, source_id: str, *, limit: int | None = None
     ) -> list[LinkedTaskMessage]:
-        chief = private_chief_thread(self.db, owner, source_id).agent_id
+        chief = private_task_thread(self.db, owner, source_id).agent_id
         if limit is not None:
             rows = personal_link_rows(self.db, owner, source_id=source_id, chief=chief, limit=limit)
             items = self._messages(owner, reversed(rows)).items

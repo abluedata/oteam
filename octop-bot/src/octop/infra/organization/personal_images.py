@@ -145,10 +145,10 @@ def _verify_source(
     attachments: list[dict[str, str]],
     text: str | None,
 ) -> None:
-    from .personal_experts import private_chief_thread
+    from .personal_experts import private_task_thread
 
     try:
-        if private_chief_thread(db, owner, thread_id).agent_id != chief_id:
+        if private_task_thread(db, owner, thread_id).agent_id != chief_id:
             raise ControlError("forbidden")
     except OctopError as exc:
         raise ControlError("forbidden") from exc

@@ -25,6 +25,7 @@ type Continue = Parameters<typeof organizationMessagesApi.continueTask>[0];
 
 export interface HandoffComposerProps {
   hidden?: boolean;
+  coordinator?: string;
   reply?: { quote: ReceiptQuote; valid: boolean; clear: () => void };
   report?: string;
   expert: string;
@@ -38,6 +39,7 @@ export interface HandoffComposerProps {
 }
 
 export function HandoffComposer({
+  coordinator: origin,
   hidden,
   reply,
   report,
@@ -54,8 +56,9 @@ export function HandoffComposer({
   const runner = step?.runner;
   const user = useCurrentUser();
   const summary = expert === TEAM_SUMMARY;
+  const coordinator = origin || t("handoffPane.chief", "小o");
   const name = summary
-    ? t("handoffPane.chief", "小o")
+    ? coordinator
     : step?.expert_name || item.selected_experts?.[0] || expert;
   const input = useRef<ChatInputHandle>(null);
   useLayoutEffect(() => {
@@ -134,7 +137,10 @@ export function HandoffComposer({
     if (!allowed && canBridgeViaChief && onDelegateFollowUp) {
       const topic = (root.title || item.title || "").trim();
       const recipient = summary
-        ? t("mira.teamRequest", "请小o汇总回复")
+        ? t("mira.teamRequest", {
+            coordinator,
+            defaultValue: `请${coordinator}汇总回复`,
+          })
         : `@${name}`;
       const bridged = `${recipient}（${t("mira.relatedTask", "续接")} #${
         item.link_id
@@ -272,7 +278,7 @@ export function HandoffComposer({
         workspaceModel={
           canBridgeViaChief
             ? {
-                name: t("handoffPane.chief", "小o"),
+                name: coordinator,
                 title: t("handoffPane.scope"),
               }
             : {
@@ -304,10 +310,14 @@ export function HandoffComposer({
             ? t("handoffPane.answer")
             : canBridgeViaChief
             ? summary
-              ? t("mira.teamSend", "向小o追问团队汇总")
+              ? t("mira.teamSend", {
+                  coordinator,
+                  defaultValue: `向${coordinator}追问团队汇总`,
+                })
               : t("mira.teamAskMember", {
                   name,
-                  defaultValue: `请小o转交给 ${name}`,
+                  coordinator,
+                  defaultValue: `请${coordinator}转交给 ${name}`,
                 })
             : t("handoffPane.sendTo", { name }),
         }}
@@ -330,7 +340,10 @@ export function HandoffComposer({
                     confirmation === item.group_id &&
                     onDelegateFollowUp && (
                       <button type="button" onClick={() => submit(confirm)}>
-                        {t("handoffPane.reconfirm", "交给小o重新确认")}
+                        {t("handoffPane.reconfirm", {
+                          coordinator,
+                          defaultValue: `交给${coordinator}重新确认`,
+                        })}
                       </button>
                     )}
                 </div>

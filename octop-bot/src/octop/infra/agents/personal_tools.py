@@ -63,6 +63,7 @@ def needs_confirmation(
     if options.has_workspace or options.external:
         return True
     leader = chief_runner(db)
+    tid = turn.get("thread_id", "")
     if (
         turn.get("version") == 2
         and turn.get("can_dispatch") is True
@@ -70,7 +71,7 @@ def needs_confirmation(
         and options.assistant
         and options.collaboration == "single"
     ):
-        roster = personal_experts(db, owner, bound=True, default_runner=leader)
+        roster = personal_experts(db, owner, bound=True, default_runner=leader, source_thread=tid)
         [ref] = resolve_experts(options, roster)
         if (
             turn.get("dispatch_engine")
@@ -91,7 +92,10 @@ def needs_confirmation(
     if not isinstance(allowed, list) or model not in allowed:
         return True
     return any(
-        ref.runner for ref in resolve_experts(options, personal_experts(db, owner, bound=True))
+        ref.runner
+        for ref in resolve_experts(
+            options, personal_experts(db, owner, bound=True, source_thread=tid)
+        )
     )
 
 

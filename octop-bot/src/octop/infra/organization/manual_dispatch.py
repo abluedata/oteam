@@ -7,7 +7,7 @@ import re
 from octop.infra.db.pool import DatabasePool
 from octop.infra.run_control import ControlError
 
-from .personal_experts import personal_experts, private_chief_thread, resolve_experts
+from .personal_experts import personal_experts, private_task_thread, resolve_experts
 from .personal_routing import TaskOptions
 
 # Limit vetoes to explicit clauses. Text about read-only work or a quoted example
@@ -89,9 +89,10 @@ def _clarification(text: str, options: TaskOptions) -> str:
 def check_manual(
     db: DatabasePool, owner: int, source_id: str, text: str, options: TaskOptions
 ) -> None:
+    # Manual jobs have no model turn or recipient snapshot to validate.
+    private_task_thread(db, owner, source_id, chief_only=True)
     reason = _clarification(text, options)
     if reason:
-        private_chief_thread(db, owner, source_id)
         if options.assistant or options.assistant_ids:
             # Preserve the existing unavailable-target error, even on invalid requests.
             resolve_experts(options, personal_experts(db, owner))

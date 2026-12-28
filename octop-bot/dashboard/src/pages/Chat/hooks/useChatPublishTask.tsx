@@ -1,5 +1,4 @@
 import { ChatHandoffs } from "../components/ChatHandoffs";
-import { ExpertHandoffBrief } from "../components/ExpertHandoffBrief";
 import type { ExpertContact } from "../components/ExpertConversationCard";
 import { useConversationTasks } from "../components/ConversationTasks";
 import { useTaskReturn } from "../components/taskReturn";
@@ -67,12 +66,12 @@ export function useChatPublishTask({
   const user = useCurrentUser();
   const navigate = useChatNavigate();
   const canPublish = enabled && Boolean(user && navAllowed(user, "octop-bot"));
-  const isCoordinationChat =
-    canPublish &&
-    sourceKind === "chat_thread" &&
-    Boolean(personalAssistantId) &&
-    activeAgentId === personalAssistantId;
-
+  const personal =
+    canPublish && sourceKind === "chat_thread" && !!activeAgentId;
+  const isCoordinationChat = personal && activeAgentId === personalAssistantId;
+  const isPrivateTaskChat =
+    isCoordinationChat ||
+    (personal && typeof directView === "object" && !directView.assignment);
   const [items, setItems] = useState<LinkedTaskMessage[]>([]);
   const [loading, setLoading] = useState(false);
   const [modalOpen, setModalOpen] = useState(false);
@@ -168,6 +167,7 @@ export function useChatPublishTask({
   const { tryCoordinate, submit, confirmDispatchProposal } =
     useChatCoordination({
       enabled: isCoordinationChat,
+      canConfirm: isPrivateTaskChat,
       sourceId,
       latestMessageId,
       resolveSource,
@@ -211,7 +211,7 @@ export function useChatPublishTask({
   }, [refreshLinks]);
 
   useEffect(() => {
-    if (!isCoordinationChat || !sourceId) return;
+    if (!isPrivateTaskChat || !sourceId) return;
     const offTool = onToolEvent(({ sessionId, toolName, kind }) => {
       if (
         sessionId === sourceId &&
@@ -229,7 +229,7 @@ export function useChatPublishTask({
       offTool();
       offPush();
     };
-  }, [isCoordinationChat, sourceId, refreshLinks]);
+  }, [isPrivateTaskChat, sourceId, refreshLinks]);
 
   useEffect(() => {
     if (!canPublish || !sourceId) return;
@@ -392,31 +392,16 @@ export function useChatPublishTask({
   };
 
   const board = useConversationTasks(
-    canPublish &&
+    personal &&
       typeof directView === "object" &&
-      activeAgentId &&
       !isCoordinationChat &&
-      sourceId &&
-      sourceKind === "chat_thread"
+      sourceId
       ? { ...directView, id: activeAgentId, threadId: sourceId }
       : null,
     user?.id,
     openDetail,
   );
   const chief = directView === "chief" && isCoordinationChat;
-  const assignmentBrief =
-    canPublish &&
-    typeof directView === "object" &&
-    directView.assignment &&
-    activeAgentId &&
-    sourceId ? (
-      <ExpertHandoffBrief
-        conversation={board.selected}
-        expertId={activeAgentId}
-        threadId={sourceId}
-        onOpenDetail={openDetail}
-      />
-    ) : undefined;
   const threadCards = useMemo(
     () =>
       directView
@@ -564,11 +549,13 @@ export function useChatPublishTask({
   return {
     canPublish,
     isCoordinationChat,
+    isPrivateTaskChat,
     tryCoordinate,
     modalOpen: modalOpen || personalDraft !== null,
     openFromComposer: isCoordinationChat ? openFromComposer : undefined,
     headerButton,
     assignmentTitle: board.selected?.root.title,
+    expertOrigin: board.expertOrigin,
     handoff: { openDetail, refreshLinks, rememberLinkedTask },
     expertBoard: board.inbox ? board : undefined,
     taskBoard: selectedTask ? null : board.lane,
@@ -577,7 +564,7 @@ export function useChatPublishTask({
     expertDetailOpen: !!(board.lane && selectedTask?.personal_chat),
     hasInlineTasks: isCoordinationChat && hasLinkedTasks,
     inlineResults: {
-      assignmentBrief,
+      assignmentBrief: canPublish ? board.assignmentBrief : undefined,
       ...(hasLinkedTasks
         ? {
             linkedTasks: threadCards,
@@ -586,7 +573,7 @@ export function useChatPublishTask({
             taskResultsRevision,
           }
         : {}),
-      ...(isCoordinationChat
+      ...(isPrivateTaskChat
         ? {
             onConfirmDispatchProposal: confirmDispatchProposal,
             dispatchSourceId: sourceId,

@@ -14,7 +14,8 @@ from octop.infra.gateway.media.private_text import TextUpload
 from octop.infra.run_control import Command, ControlError, Snapshot
 
 from .goals import Goal, Goals
-from .personal_experts import assigned_expert, private_chief_thread
+from .personal_addressees import check_recipients
+from .personal_experts import assigned_expert, private_task_thread
 from .personal_images import PersonalImage
 from .personal_materials import check_budget, verify_source
 
@@ -125,7 +126,7 @@ class PersonalAction:
         text_file: TextUpload | None = None,
     ) -> bool:
         """Called within the same transaction as the new goal or control receipt."""
-        private_chief_thread(db, self.owner, self.tid)
+        private_task_thread(db, self.owner, self.tid)
         repo = SettingsRepo(db)
         key = action_key(self.owner, self.tid, self.mid)
         pending = "proposed:" + self.proposal_id if self.proposal_id else "direct"
@@ -173,6 +174,16 @@ class PersonalAction:
             check_latest(db, self.owner, self.tid, parent_id, goal.group_id)
             if parent != parent_material(db, self.owner, self.tid, parent_id, execution.assistant):
                 raise ControlError("stale")
+        else:
+            words = instruction if batch.requests and not batch.excerpts else self.text
+            named = ""
+            if self.proposal_id:
+                from .dispatch_proposals import reviewed_recipient
+
+                named = reviewed_recipient(db, self.owner, self.tid, self.mid, self.proposal_id)
+            check_recipients(
+                db, self.owner, self.tid, ((words, target) for target in ids), named_by_owner=named
+            )
         if self.continuation:
             if batch.requests or self.text != instruction:
                 raise ControlError("invalid")
@@ -209,7 +220,7 @@ class PersonalAction:
         remember_scope(db, goal, self, batch.memory(instruction, self.materials, parent))
 
     def validate_change(self, db: DatabasePool, snap: Snapshot, cmd: Command) -> None:
-        chief = private_chief_thread(db, self.owner, self.tid)
+        chief = private_task_thread(db, self.owner, self.tid)
         goal = Goals(db).read(self.owner, cmd.target_id)
         with db.connect() as conn:
             link = conn.execute(
@@ -362,7 +373,7 @@ def check_latest(
 
 def parent_material(db: DatabasePool, owner: int, tid: str, gid: str, assistant: str) -> str:
     """Revalidate the lineage and carry each confirmed turn exactly once, oldest first."""
-    chief = private_chief_thread(db, owner, tid)
+    chief = private_task_thread(db, owner, tid)
     rounds = []
     seen = set()
     while gid:

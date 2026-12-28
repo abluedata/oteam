@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useSize } from "ahooks";
 import { useTranslation } from "react-i18next";
 import { Spin } from "antd";
@@ -17,17 +17,21 @@ import {
 } from "../../../api/modules/organizationMessages";
 import {
   DirectConversationCard,
+  useInboxLabels,
   ExpertConversationCard,
   type ExpertConversation,
   type OpenDetail,
 } from "./ExpertConversationCard";
 import {
   taskConversations,
+  isExpertSource,
   conversationForThread,
   type TaskConversation,
 } from "../utils/taskConversations";
 import { matchesNavQuery } from "../utils/navSessionSearch";
+import { queueGroups } from "../utils/miraTaskHelpers";
 import { onSessionEvent } from "../hooks/chatStore";
+import { ExpertHandoffBrief } from "./ExpertHandoffBrief";
 import { ExpertInbox } from "./ExpertInbox";
 import styles from "./ConversationTasks.module.less";
 
@@ -45,6 +49,27 @@ function active(task: LinkedTaskMessage) {
   );
 }
 
+function inboxGroups(
+  items: LinkedTaskMessage[],
+  expert: string,
+  source?: string,
+) {
+  const assigned = taskConversations(items, expert);
+  if (!source) return assigned;
+  const seen = new Set(
+    assigned.flatMap((g) => g.rounds.map((r) => r.group_id)),
+  );
+  const outbound = items.filter(
+    (item) =>
+      item.personal_chat &&
+      item.source_kind === "chat_thread" &&
+      item.agent_id === expert &&
+      item.source_id === source &&
+      !seen.has(item.group_id),
+  );
+  return assigned.concat(queueGroups(outbound));
+}
+
 /** Task executions stay separate from the expert's one direct conversation. */
 export function useConversationTasks(
   contact: ExpertConversation | null,
@@ -52,12 +77,11 @@ export function useConversationTasks(
   openDetail: OpenDetail,
 ) {
   const expert = contact?.id;
+  const source = contact?.assignment ? undefined : contact?.threadId;
   const [feed, setFeed] = useState<{
     owner: number;
     expert: string;
     items: LinkedTaskMessage[];
-    groups: TaskConversation[];
-    live: boolean;
   }>();
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState(false);
@@ -70,19 +94,7 @@ export function useConversationTasks(
     try {
       const data = await organizationMessagesApi.personalTasks(true);
       if (token === request.current) {
-        const groups = taskConversations(data.items, expert).sort(
-          (a, b) =>
-            Number(active(b.latest)) - Number(active(a.latest)) ||
-            b.latest.link_id - a.latest.link_id,
-        );
-        const items = groups.flatMap((group) => group.rounds);
-        setFeed({
-          owner,
-          expert,
-          items,
-          groups,
-          live: data.items.some(active),
-        });
+        setFeed({ owner, expert, items: data.items });
         setError(false);
       }
     } catch {
@@ -113,14 +125,32 @@ export function useConversationTasks(
     };
   }, [owner, expert, refresh]);
 
-  const current =
-    feed && feed.owner === owner && feed.expert === expert ? feed : undefined;
+  const current = useMemo(() => {
+    if (!feed || feed.owner !== owner || feed.expert !== expert) return;
+    const groups = inboxGroups(feed.items, expert, source).sort(
+      (a, b) =>
+        Number(active(b.latest)) - Number(active(a.latest)) ||
+        b.latest.link_id - a.latest.link_id,
+    );
+    const items = groups.flatMap((g) => g.rounds);
+    return { groups, items, live: items.some(active) };
+  }, [feed, owner, expert, source]);
   const groups = (current?.groups ?? []).filter(
     ({ latest }) => !latest.archived_at,
   );
   const selected = contact?.assignment
     ? conversationForThread(groups, contact.id, contact.threadId)
     : undefined;
+  const expertOrigin = isExpertSource(selected?.root, contact?.chiefId);
+  const assignmentBrief = contact?.assignment ? (
+    <ExpertHandoffBrief
+      conversation={selected}
+      expertOrigin={expertOrigin}
+      expertId={contact.id}
+      threadId={contact.threadId}
+      onOpenDetail={openDetail}
+    />
+  ) : undefined;
   const live = current?.live;
   useEffect(() => {
     if (!owner || !expert || loading || !live) return;
@@ -163,21 +193,18 @@ export function useConversationTasks(
         item,
         ...prev.items.filter((r) => r.group_id !== item.group_id),
       ];
-      const groups = taskConversations(items, expert);
-      return {
-        ...prev,
-        groups,
-        items: groups.flatMap((g) => g.rounds),
-        live: prev.live || active(item),
-      };
+      return { ...prev, items };
     });
   };
   return {
     items: current?.items ?? [],
     refresh,
     lane,
+    expertOrigin,
+    assignmentBrief,
     selected,
     inbox,
+    chiefId: contact?.chiefId,
     expert,
     remember,
   };
@@ -227,7 +254,10 @@ function ConversationTasks({
     ),
   );
   const pending = groups.filter((group) => active(group.latest)).length;
-  const search = t("chat.workspace.searchHandoffs", "搜索移交任务");
+  const { heading, search, empty, unavailable } = useInboxLabels(
+    groups,
+    contact,
+  );
   const Toggle = compact
     ? open
       ? ChevronUp
@@ -294,18 +324,12 @@ function ConversationTasks({
           </label>
           <DirectConversationCard contact={contact} />
           <h3 className={styles.handoff}>
-            {t("chat.workspace.fromChief", "小o 移交")}
+            {heading}
             <span>{visible.length}</span>
           </h3>
-          {error && (
-            <p role="alert">
-              {t("chat.publishTask.spaceError", "暂时无法读取小o 任务")}
-            </p>
-          )}
+          {error && <p role="alert">{unavailable}</p>}
           {groups.length && !visible.length ? (
-            <p>
-              {t("chat.workspace.noMatchingHandoffs", "没有匹配的移交任务")}
-            </p>
+            <p>{empty}</p>
           ) : visible.length ? (
             visible.map((conversation) => (
               <ExpertConversationCard
@@ -328,7 +352,7 @@ function ConversationTasks({
                     <span>
                       {t(
                         "chat.workspace.expertCardHint",
-                        "小o 派给这位专家的任务会显示在这里。",
+                        "这位专家自己处理或收到的任务会显示在这里。",
                       )}
                     </span>
                   </>

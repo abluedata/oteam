@@ -18,6 +18,7 @@ from octop.infra.db.repos.agents import AgentRepo, AgentRow
 from octop.infra.db.repos.settings import SettingsRepo
 from octop.infra.db.repos.threads import ThreadRepo, ThreadRow
 from octop.infra.errors import ErrorCode, OctopError
+from octop.infra.gateway.personal_threads import personal_binding
 from octop.infra.gateway.threads import ThreadRegistry
 from octop.infra.run_control import ControlError
 
@@ -29,17 +30,35 @@ if TYPE_CHECKING:
 _PRESETS = frozenset(r["agent_id"] for r in DEFAULT_PIPELINE_ROLES)
 
 
-def private_chief_thread(db: DatabasePool, owner: int, thread_id: str) -> ThreadRow:
+def private_task_thread(
+    db: DatabasePool, owner: int, thread_id: str, *, chief_only: bool = False
+) -> ThreadRow:
+    """Only an owned direct chat can originate work, never an expert's task session."""
     thread = ThreadRepo(db).get(thread_id)
     if (
         thread is None
         or thread.user_id != owner
         or thread.contributed
         or thread.channel_type != ThreadRegistry.CHANNEL_DASHBOARD
-        or thread.agent_id != SettingsRepo(db).get(chief_key(owner))
     ):
         raise OctopError.localized(ErrorCode.FORBIDDEN)
+    settings = SettingsRepo(db)
+    chief = settings.get(chief_key(owner))
+    if thread.agent_id == chief:
+        return thread
+    if chief_only or not chief or not is_expert_chat(db, owner, thread):
+        raise OctopError.localized(ErrorCode.FORBIDDEN)
     return thread
+
+
+def is_expert_chat(db: DatabasePool, owner: int, thread: ThreadRow) -> bool:
+    """Check both the fixed direct slot and its live binding without creating a session."""
+    agent = thread.agent_id
+    key = ThreadRegistry.dashboard_key(agent_id=agent, user_id=owner)
+    if thread.session_key != key:
+        return False
+    binding = personal_binding(db, agent, owner, key)
+    return bool(binding and binding["enabled"] and binding["thread_id"] == thread.thread_id)
 
 
 class ExpertRef(BaseModel):
@@ -50,6 +69,8 @@ class ExpertRef(BaseModel):
     name: str
     runner: External | None = Field(default=None, exclude_if=lambda v: v is None)
     description: str = Field(default="", exclude=True)
+    # Only for otherwise unlisted experts working for their owner in this exact DM.
+    own_thread: str = Field(default="", exclude_if=lambda v: not v)
 
 
 def expert_by_id_or_name(key: str, roster: list[ExpertRef]) -> ExpertRef:
@@ -98,15 +119,15 @@ def text_runners(db: DatabasePool, owner: int) -> set[External]:
     return {runner for runner in SUPPORTED_EXTERNAL_AGENTS if runner in enabled}
 
 
-def _eligible(row: AgentRow, owner: int, chief: str) -> bool:
+def _eligible(row: AgentRow, owner: int, chief: str, *, own_slot: bool = False) -> bool:
     return (
         row.user_id == owner
         and bool(row.enabled)
         and row.last_state == "running"
         and not row.agent_id.startswith("bridge:")
         and row.agent_id != chief
-        and row.agent_id not in _PRESETS
-        and can_join_bot_group(row)
+        and row.kind in {"expert", "managed"}
+        and (own_slot or (row.agent_id not in _PRESETS and can_join_bot_group(row)))
     )
 
 
@@ -125,15 +146,26 @@ def live_expert(lookup: Callable[[str], object], agent_id: str) -> bool:
 
 
 def personal_experts(
-    db: DatabasePool, owner: int, *, bound: bool = False, default_runner: External | None = None
+    db: DatabasePool,
+    owner: int,
+    *,
+    bound: bool = False,
+    default_runner: External | None = None,
+    source_thread: str = "",
 ) -> list[ExpertRef]:
     chief = SettingsRepo(db).get(chief_key(owner))
     if not chief:
         return []
     allowed = text_runners(db, owner) if bound and external_allowed(db) else set()
     result: list[ExpertRef] = []
+    # A private or shared contact may run a separate text job for its own
+    # owner. It never becomes available to another chat, team or workspace.
+    origin = (
+        private_task_thread(db, owner, source_thread).agent_id if bound and source_thread else ""
+    )
     for row in AgentRepo(db).list_by_user(owner, include_disabled=False):
-        if not _eligible(row, owner, chief):
+        own_slot = not _eligible(row, owner, chief)
+        if own_slot and (row.agent_id != origin or not _eligible(row, owner, chief, own_slot=True)):
             continue
         configured = parse_config_json(row.config_json).get("managed_runner")
         runner: External | None
@@ -151,8 +183,11 @@ def personal_experts(
                 name=row.name,
                 runner=runner,
                 description=row.description or "",
+                own_thread=source_thread if own_slot else "",
             )
         )
+        if own_slot:
+            return [result[-1]]
     return result
 
 
@@ -170,7 +205,12 @@ def _assigned_rows(db: DatabasePool, owner: int, refs: list[ExpertRef]) -> list[
         row = available.get(ref.agent_id) if len(refs) > 1 else repo.get(ref.agent_id)
         if row and row.user_id == owner and row.enabled and row.last_state != "running":
             raise ControlError("expert_not_running")
-        if not row or not chief or not _eligible(row, owner, chief):
+        if ref.own_thread and (
+            len(refs) != 1
+            or private_task_thread(db, owner, ref.own_thread).agent_id != ref.agent_id
+        ):
+            raise ControlError("expert_unavailable")
+        if not row or not chief or not _eligible(row, owner, chief, own_slot=bool(ref.own_thread)):
             raise ControlError("expert_unavailable")
         configured = parse_config_json(row.config_json).get("managed_runner")
         if row.kind == "managed":

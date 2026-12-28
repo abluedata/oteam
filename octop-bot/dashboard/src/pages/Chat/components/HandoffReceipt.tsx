@@ -40,7 +40,12 @@ export function HandoffReceipt({
         count: number,
         defaultValue: `第 ${number} 轮`,
       }),
-      authors.length > 1
+      receipts.expert
+        ? task.selected_expert_ids?.length === 1 &&
+          task.selected_expert_ids[0] === receipts.expert
+          ? t("handoffPane.selfHandled", "自行处理")
+          : t("handoffPane.namedHandoff", "点名转交")
+        : authors.length > 1
         ? t("handoffPane.synthesized", "小o汇总")
         : t("handoffPane.delivered", "小o转交"),
     ].join(" · ");

@@ -20,6 +20,7 @@ from octop.infra.bot_groups.ai_team_domain.isolation import (
     same_team_user_ids,
     task_scope_visible,
 )
+from octop.infra.bot_groups.ai_team_domain.role_engine_store import normalize_stored_role_entry
 from octop.infra.bot_groups.task_origin import TaskOrigin
 from octop.infra.db.pool import DatabasePool
 from octop.infra.db.repos.run_control import ControlRepo
@@ -58,6 +59,7 @@ class PersonalChatGoal(NewGoal):
     batch_digest: str = Field(default="", exclude_if=lambda v: not v)
     # Set by MessageLinks only. The receipt digest covers the original request.
     workspace_engine: WorkspaceEngine | None = Field(default=None, exclude=True)
+    source_thread: str = Field(default="", exclude=True)
     require_experts: bool = Field(default=False, exclude_if=lambda value: not value)
     execution: TaskOptions = Field(
         default_factory=TaskOptions, exclude_if=lambda v: v == TaskOptions()
@@ -341,7 +343,15 @@ class Goals:
                 decider=decider,
                 personal_chat=personal_chat,
                 execution=execution,
-                experts=personal_experts(db, user_id, bound=bound, default_runner=leader)
+                experts=personal_experts(
+                    db,
+                    user_id,
+                    bound=bound,
+                    default_runner=leader,
+                    source_thread=request.source_thread
+                    if isinstance(request, PersonalChatGoal)
+                    else "",
+                )
                 if personal_chat and execution and not execution.external
                 else [],
                 context_bytes=len((request.materials + request.criteria).encode()),
@@ -363,9 +373,21 @@ class Goals:
                 plan.workspace_grant = assigned[0]
             else:
                 plan.workspace_grants = assigned
-        roles = resolve_pipeline_roles(
-            db, user_id, plan.agents, team_id=team, personal_scope=personal_chat
-        )
+        if bound and len(plan.experts) == 1 and plan.experts[0].own_thread:
+            # This private self-assignment has no team role. Keep its prompt
+            # out of group metadata and never add it to the general picker.
+            expert = plan.experts[0]
+            if plan.agents != [expert.agent_id] or plan.strategy != "single":
+                raise ControlError("expert_unavailable")
+            roles = [
+                normalize_stored_role_entry(
+                    {"agent_id": expert.agent_id, "name": expert.name, "role_slot": "executor"}, 0
+                )
+            ]
+        else:
+            roles = resolve_pipeline_roles(
+                db, user_id, plan.agents, team_id=team, personal_scope=personal_chat
+            )
         digest = hashlib.sha256(request.model_dump_json().encode()).hexdigest()
         scope_key = f"team:{team}" if team else f"user:{user_id}"
         project_id = request.project_id

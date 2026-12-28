@@ -6,6 +6,7 @@ import type {
 import type { OpenDetail } from "./ExpertConversationCard";
 
 export const HandoffReceipts = createContext<{
+  expert?: string;
   replyable?: ReadonlySet<string>;
   roundNumbers?: ReadonlyMap<string, number>;
   byMessage: ReadonlyMap<string, LinkedTaskMessage>;

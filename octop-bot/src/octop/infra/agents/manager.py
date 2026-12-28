@@ -5105,28 +5105,28 @@ class AgentManager:
         from octop.infra.agents.bot_view import show_view
         from octop.infra.agents.bot_workspace import chief_key
 
-        is_chief = bool(
-            row.user_id and self._repos.settings_repo.get(chief_key(row.user_id)) == row.agent_id
-        )
-        if not team_host and row.user_id is not None and room_workspace is None:
+        owner = row.user_id
+        is_chief = bool(owner and self._repos.settings_repo.get(chief_key(owner)) == row.agent_id)
+        if not team_host and owner is not None and room_workspace is None:
             from octop.infra.agents.bot_side import own_chat_tool
             from octop.infra.agents.middleware.bot_workspace import BotWorkspaceTools
             from octop.infra.db.services import SharedServices
 
             services = SharedServices(paths=self._paths, config=self._config, repos=self._repos)
-            workspace_tools = [show_view, own_chat_tool(services, row.agent_id, row.user_id)]
+            workspace_tools = [show_view, own_chat_tool(services, row.agent_id, owner)]
             if not row.is_shared and row.kind == "expert":
                 from octop.infra.agents.bot_computer import computer_tool
 
                 workspace_tools.append(
-                    computer_tool(self.bot_computer, self._repos, row.agent_id, row.user_id)
+                    computer_tool(self.bot_computer, self._repos, row.agent_id, owner)
                 )
-            if is_chief:
-                from octop.infra.agents.bot_tools import chief_tools
+            if is_chief or row.kind in {"expert", "managed"}:
+                from octop.infra.agents.bot_tools import chief_tools, expert_chat_tools
                 from octop.infra.agents.private_context import PrivateHandoffGuard
 
+                tools = chief_tools if is_chief else expert_chat_tools
                 agent_middleware.append(PrivateHandoffGuard())
-                workspace_tools.extend(chief_tools(self, services, row.agent_id, row.user_id))
+                workspace_tools.extend(tools(self, services, row.agent_id, owner))
             agent_middleware.append(BotWorkspaceTools(workspace_tools))
         elif room_workspace is not None and not team_host:
             from octop.infra.agents.middleware.bot_workspace import BotWorkspaceTools

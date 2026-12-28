@@ -23,7 +23,13 @@ from octop.infra.agents.teams.file_target import BRIDGE_TARGET_KEY, DIR_KEY, HOS
 from octop.infra.errors import ErrorCode, OctopError
 from octop.infra.organization.goals import module_allowed
 from octop.infra.organization.personal_actions import fingerprint
-from octop.infra.organization.personal_experts import chief_runner, live_expert, personal_experts
+from octop.infra.organization.personal_addressees import addressed_experts
+from octop.infra.organization.personal_experts import (
+    chief_runner,
+    is_expert_chat,
+    live_expert,
+    personal_experts,
+)
 from octop.infra.organization.personal_materials import matches_source, owned_text
 from octop.infra.utils.locale import resolve_user_locale
 from octop.infra.workspaces.assignment_copy import FILE_TOOLS
@@ -166,8 +172,20 @@ def _snapshot(
     texts, history_complete = _recent_texts(
         repos.thread_message_repo, turn, resume=resume, locale=locale
     )
-    roster = personal_experts(repos.db, owner, bound=True, default_runner=chief_runner(repos.db))
+    roster = personal_experts(
+        repos.db, owner, bound=True, default_runner=chief_runner(repos.db), source_thread=tid
+    )
     roster = [e for e in roster if live_expert(manager.get_agent, e.agent_id)]
+    identity = {}
+    if repos.settings_repo.get(chief_key(owner)) != chief.agent_id:
+        roster = addressed_experts(chief, roster, turn["text"])
+        identity = {
+            "self": {
+                "agent_id": chief.agent_id,
+                "name": chief.name,
+                "description": (chief.description or "")[:240],
+            }
+        }
     workspace = {e.agent_id for e in personal_experts(repos.db, owner)}
     tasks = (
         manager.personal_tasks.personal_progress(owner, tid, limit=_MAX_TASKS + 1)
@@ -202,6 +220,7 @@ def _snapshot(
         if turn["tasks"].get(item.group_id) == item.version_snapshot()
     ]
     return {
+        **identity,
         "can_dispatch": can_dispatch,
         **(
             (
@@ -289,16 +308,21 @@ def prepare_private_context(
     cfg.setdefault("locale", locale)
     briefing = [cfg.get(CONFIG_KEY) or ""]
     data: dict[str, Any] = {}
-    if repos.settings_repo.get(chief_key(owner)) == agent_id:
+    chief = repos.settings_repo.get(chief_key(owner))
+    is_chief = chief == agent_id
+    if is_chief or (chief and is_expert_chat(repos.db, owner, thread)):
         # Also restrict direct ask_agent resolution in the harness, including
         # calls forced by the model without following the advertised schema.
-        _scope_private_files(cfg, agent_id, tid)
+        if is_chief:
+            _scope_private_files(cfg, agent_id, tid)
         cfg["team_peers"] = []
         if req.get("conversation_mode") in ("ask", "plan") or _read_only(cfg):
             cfg["octop_bot_read_only"] = True
             extra = cfg.get(CONFIG_EXTRA_READ_KEY) or []
             cfg[CONFIG_EXTRA_READ_KEY] = list(dict.fromkeys([*extra, *_READ_TOOLS]))
-        briefing.append(tr("octop_bot.handoff_prompt", locale))
+        briefing.append(
+            tr("octop_bot.handoff_prompt" if is_chief else "octop_bot.expert_handoff", locale)
+        )
         raw = cfg.get("personal_request")
         if req.get("messages") == [] and raw and raw.get("version") != 2:
             # Legacy checkpoints never captured the displayed candidates.

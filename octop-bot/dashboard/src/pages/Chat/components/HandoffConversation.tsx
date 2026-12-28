@@ -44,6 +44,7 @@ import {
 import styles from "./HandoffConversation.module.less";
 
 interface Props {
+  expertOrigin?: boolean;
   reply?: HandoffComposerProps["reply"];
   expert: string;
   report?: string;
@@ -78,6 +79,11 @@ export function HandoffConversation(props: Props) {
   const me = user?.display_name || user?.username || t("handoffPane.me");
   const zone = useServerTimezone();
   const { agents } = useAgent();
+  const coordinator = props.expertOrigin
+    ? props.bots?.find((bot) => bot.agent_id === latest.agent_id)?.name ||
+      agents.find((a) => a.agent_id === latest.agent_id)?.name ||
+      t("handoffPane.sourceExpert", "发起专家")
+    : t("handoffPane.chief", "小o");
   const actor = agents.find((a) => a.agent_id === expert);
   const profile = props.bots?.find((bot) => bot.agent_id === expert);
   const step = assignedSteps(latest).find((s) => s.agent === expert);
@@ -151,7 +157,11 @@ export function HandoffConversation(props: Props) {
         <div className={styles.heading}>
           <strong title={semanticTitle}>{semanticTitle}</strong>
           <div>
-            <span>{t("handoffPane.chief")}</span>
+            <span>
+              {props.expertOrigin && latest.agent_id === expert
+                ? t("handoffPane.selfHandled", "自行处理")
+                : coordinator}
+            </span>
             <ChevronRight size={12} />
             <span>{name}</span>
           </div>
@@ -530,7 +540,11 @@ export function HandoffConversation(props: Props) {
           )}
         </div>
       ) : (
-        <HandoffComposer {...props} hidden={Boolean(previous)} />
+        <HandoffComposer
+          {...props}
+          coordinator={coordinator}
+          hidden={Boolean(previous)}
+        />
       )}
     </>
   );

@@ -8,6 +8,7 @@ import { useCurrentUser } from "../../../hooks/useCurrentUser";
 import type { ChatMessage } from "../hooks/sseHelpers";
 import {
   handoffMessageId,
+  isExpertSource,
   taskConversations,
 } from "../utils/taskConversations";
 import {
@@ -42,6 +43,7 @@ interface Props {
   compactChat?: boolean;
   expertBoard?: {
     expert?: string;
+    chiefId?: string;
     items: LinkedTaskMessage[];
     refresh: () => Promise<void>;
     remember: (item: LinkedTaskMessage) => void;
@@ -142,7 +144,7 @@ export function ChiefFrame({
   );
   const visible = archive.items;
   const receipts = useMemo(() => {
-    if (!scope || !chief || expertBoard || !visible.length) return null;
+    if (!scope || !visible.length) return null;
     // A terminal task can precede its reply, or the reply may never arrive.
     const delivered = new Set<string>();
     const duplicates = new Set<string>();
@@ -164,6 +166,9 @@ export function ChiefFrame({
       const id = handoffMessageId(item);
       if (
         item.personal_chat &&
+        item.agent_id === (chief || expert) &&
+        item.source_id === threadId &&
+        item.source_kind === "chat_thread" &&
         !item.revoked &&
         item.run_id &&
         (item.status === "completed" || item.status === "failed") &&
@@ -197,6 +202,7 @@ export function ChiefFrame({
     }
     return {
       byMessage,
+      expert,
       roundNumbers,
       replyable,
       openDetail: actions.openDetail,
@@ -207,12 +213,24 @@ export function ChiefFrame({
     scope,
     chief,
     user?.id,
-    expertBoard,
+    expert,
+    threadId,
     actions.openDetail,
   ]);
   const conversation = useMemo(() => {
-    if (!current || !scope || (expert && current.expert !== expert)) return;
-    if (current.expert === TEAM_SUMMARY && !expert) {
+    if (!current || !scope) return;
+    if (
+      expert &&
+      current.expert !== expert &&
+      !visible.some(
+        (item) =>
+          item.group_id === current.task &&
+          item.agent_id === expert &&
+          item.source_id === threadId,
+      )
+    )
+      return;
+    if (current.expert === TEAM_SUMMARY) {
       const team = visible.find(
         (item) =>
           item.group_id === current.task &&
@@ -225,7 +243,7 @@ export function ChiefFrame({
     return taskConversations(visible, current.expert).find((group) =>
       group.rounds.some((item) => item.group_id === current.task),
     );
-  }, [visible, scope, current, expert]);
+  }, [visible, scope, current, expert, threadId]);
 
   const change = (next: Selection | null) => {
     setExpanded(false);
@@ -254,6 +272,11 @@ export function ChiefFrame({
     current?.historical || current?.quote
       ? conversation?.rounds.find((item) => item.group_id === current.task)
       : conversation?.latest;
+  const ownTopic =
+    !!expert &&
+    focused?.agent_id === expert &&
+    focused.source_kind === "chat_thread" &&
+    focused.source_id === threadId;
   return (
     <TaskArchiveContext.Provider value={archive}>
       <HandoffSelection.Provider value={scope ? open : null}>
@@ -326,8 +349,13 @@ export function ChiefFrame({
                 }
               }
               expert={current.expert}
+              expertOrigin={
+                ownTopic || isExpertSource(focused, expertBoard?.chiefId)
+              }
               onSelectParticipant={
-                expert ? undefined : (target) => open(current.task, target)
+                expert && !ownTopic
+                  ? undefined
+                  : (target) => open(current.task, target)
               }
               expanded={expanded}
               onClose={() => change(null)}

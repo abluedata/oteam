@@ -17,7 +17,7 @@ from octop.infra.run_control.journal import State
 from .dispatch_proposals import prior_acceptance
 from .goals import Goal, Goals
 from .personal_actions import PersonalAction, action_key, fingerprint
-from .personal_experts import assigned_expert, chief_runner, private_chief_thread
+from .personal_experts import assigned_expert, chief_runner, private_task_thread
 from .personal_routing import TaskOptions
 
 if TYPE_CHECKING:
@@ -139,7 +139,7 @@ class Continuation:
         owner, tid = action.owner, action.tid
         if action.materials or action.interrupt or action.proposal_id:
             raise ControlError("confirmation_required")
-        chief = private_chief_thread(db, owner, tid)
+        chief = private_task_thread(db, owner, tid)
         goal = Goals(db).read(owner, self.task_id)
         with db.connect() as conn:
             row = conn.execute(

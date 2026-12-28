@@ -1,4 +1,4 @@
-"""Independent, plain-text chief turns. Only the final history write shares the turn lock."""
+"""Independent private chat turns. Only the final history write shares the turn lock."""
 
 from __future__ import annotations
 
@@ -25,7 +25,7 @@ from .goals import module_allowed
 from .manual_dispatch import declines_dispatch
 from .personal_acp import run_external
 from .personal_actions import action_key, fingerprint
-from .personal_experts import chief_runner, private_chief_thread, text_runners
+from .personal_experts import chief_runner, private_task_thread, text_runners
 from .personal_routing import external_allowed
 
 if TYPE_CHECKING:
@@ -165,7 +165,7 @@ class ParallelChat:
     def _authorize(
         self, services: SharedServices, owner: int, tid: str, chief: str | None = None
     ) -> ThreadRow:
-        thread = private_chief_thread(services.db, owner, tid)
+        thread = private_task_thread(services.db, owner, tid)
         if (chief is not None and thread.agent_id != chief) or not module_allowed(
             services.db, owner
         ):
@@ -390,12 +390,15 @@ class ParallelChat:
         if draft:
             briefing["in_progress"] = {"question": draft[1][:4000], "partial": draft[2][-4000:]}
         prompt = json.dumps({"context": briefing, "request": body.text}, ensure_ascii=False)
+        instruction = tr("octop_bot.parallel_prompt", locale)
+        if "self" in briefing:
+            instruction += "\n" + tr("octop_bot.expert_parallel", locale)
         try:
             raw = await self._infer(
                 services,
                 owner,
                 thread,
-                tr("octop_bot.parallel_prompt", locale),
+                instruction,
                 prompt,
                 model,
                 runner,

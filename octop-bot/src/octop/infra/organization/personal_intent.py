@@ -11,7 +11,8 @@ from octop.infra.run_control import ControlError
 
 from .goals import module_allowed
 from .personal_actions import action_key, reject_target, unstarted_reference
-from .personal_experts import expert_by_id_or_name, personal_experts, private_chief_thread
+from .personal_addressees import check_recipients
+from .personal_experts import expert_by_id_or_name, personal_experts, private_task_thread
 from .personal_routing import TaskOptions
 
 
@@ -26,7 +27,7 @@ def validate_turn(db: DatabasePool, owner: int, tid: str, turn: dict[str, Any]) 
         or len(text) > 4000
     ):
         raise ControlError("requires_private_text_turn")
-    chief = private_chief_thread(db, owner, tid)
+    chief = private_task_thread(db, owner, tid)
     if not module_allowed(db, owner) or any(
         turn.get(k, v) != v
         for k, v in (("owner_id", owner), ("thread_id", tid), ("chief_id", chief.agent_id))
@@ -54,7 +55,7 @@ def selected_options(
             raise ControlError("requires_distinct_experts")
     elif ids or not assistant:
         raise ControlError("assistant_required")
-    roster = personal_experts(db, owner, bound=not workspace)
+    roster = personal_experts(db, owner, bound=not workspace, source_thread=tid)
     try:
         if assistant:
             if turn.get("version") == 2:
@@ -188,9 +189,11 @@ def independent_options(
             missing.append(position)
     if missing:
         raise UnresolvedAssignments(reason, missing)
+    if not excerpts:
+        check_recipients(db, owner, tid, zip(parts, (r.assistant for r in runs), strict=True))
     # A conflicting name may be a mention, not an addressee. Never silently
     # redirect a named job or broadcast another person's instructions.
-    roster = personal_experts(db, owner, bound=True)
+    roster = personal_experts(db, owner, bound=True, source_thread=tid)
     mentions = [
         {ref.agent_id for ref in roster if ref.name and ref.name in part} for part in assignments
     ]

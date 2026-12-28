@@ -16,6 +16,7 @@ import styles from "./ExpertHandoffBrief.module.less";
 
 interface Props {
   conversation?: TaskConversation;
+  expertOrigin?: boolean;
   threadId: string;
   expertId: string;
   onOpenDetail: OpenDetail;
@@ -66,13 +67,16 @@ function uniqueThread(item: LinkedTaskMessage, expertId: string) {
 
 export function ExpertHandoffBrief({
   conversation,
+  expertOrigin,
   threadId,
   expertId,
   onOpenDetail,
 }: Props) {
   const { t } = useTranslation();
   const navigate = useChatNavigate();
-  const source = t("chat.workspace.handoffSource", "小o 替你交过来的");
+  const source = expertOrigin
+    ? t("chat.workspace.expertTask", "专家任务")
+    : t("chat.workspace.handoffSource", "小o 替你交过来的");
   const match = boundRound(conversation, expertId, threadId);
   if (!match || !match.item.agent_id || !match.item.source_id)
     return (
@@ -105,7 +109,10 @@ export function ExpertHandoffBrief({
               navigate(sourcePath, { state: { focusTask: current.group_id } })
             }
           >
-            {source} · {t("chat.workspace.handoffChat", "来自与小o 的对话")}{" "}
+            {source} ·{" "}
+            {expertOrigin
+              ? t("chat.workspace.sourceChat", "返回原对话")
+              : t("chat.workspace.handoffChat", "来自与小o 的对话")}{" "}
             <ArrowUpRight size={13} aria-hidden />
           </button>
           {match.index < chain.rounds.length - 1 && (

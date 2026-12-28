@@ -8,6 +8,7 @@ from typing import TYPE_CHECKING, Any
 from octop.infra.agents.bot_workspace import chief_key
 from octop.infra.agents.security.hitl_session import parse_hitl_session_policy
 from octop.infra.db.pool import DatabasePool
+from octop.infra.db.repos._base import DbRow
 from octop.infra.db.repos.sessions import SessionRepo
 from octop.infra.db.repos.settings import SettingsRepo
 from octop.infra.db.repos.threads import ThreadRepo
@@ -71,13 +72,17 @@ def _existing(conn: Any, agent: str, owner: int, sk: str, bound: str, fixed: str
     return ""
 
 
-def resolve_personal_thread(db: DatabasePool, agent: str, owner: int, sk: str) -> str | None:
-    key = f"octop_bot:personal_thread:{owner}:{agent}"
+def _slot_key(agent: str, owner: int) -> str:
+    return f"octop_bot:personal_thread:{owner}:{agent}"
+
+
+def personal_binding(db: DatabasePool, agent: str, owner: int, sk: str) -> DbRow | None:
+    """Inspect the current fixed slot and session without opening or rebinding a thread."""
     # A normal send needs one indexed read. Validate both the assistant and
     # the destination on every open, even after the initial choice is fixed.
     with db.connect() as conn:
-        current = conn.execute(
-            "SELECT f.value AS fixed, t.thread_id "
+        binding: DbRow | None = conn.execute(
+            "SELECT f.value AS fixed, t.thread_id, a.enabled "
             + _OWNED_ASSISTANT
             + """LEFT JOIN settings f ON f.key=?
                LEFT JOIN sessions b ON b.session_key=? AND b.thread_id=f.value
@@ -86,12 +91,18 @@ def resolve_personal_thread(db: DatabasePool, agent: str, owner: int, sk: str) -
                    AND t.agent_id=a.agent_id AND t.user_id=a.user_id
                    AND t.channel_type='dashboard' AND t.contributed=0"""
             + _OWNER_FILTER,
-            (key, sk, chief_key(owner), agent, owner),
+            (_slot_key(agent, owner), sk, chief_key(owner), agent, owner),
         ).fetchone()
+        return binding
+
+
+def resolve_personal_thread(db: DatabasePool, agent: str, owner: int, sk: str) -> str | None:
+    current = personal_binding(db, agent, owner, sk)
     if current is None:
         return None
     if current["thread_id"]:
         return str(current["thread_id"])
+    key = _slot_key(agent, owner)
     if current["fixed"] is None:
         SettingsRepo(db).get_or_insert(key, "")
     # The stable slot serializes first opens across processes, including when

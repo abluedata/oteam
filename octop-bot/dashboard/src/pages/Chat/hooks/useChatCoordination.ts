@@ -19,6 +19,7 @@ export function coordinationInstruction(text: string): string | null {
 
 type Props = {
   enabled: boolean;
+  canConfirm?: boolean;
   sourceId: string | null;
   latestMessageId?: string | null;
   resolveSource?: () => Promise<string | null>;
@@ -28,6 +29,7 @@ type Props = {
 
 export function useChatCoordination({
   enabled,
+  canConfirm = enabled,
   sourceId,
   latestMessageId,
   resolveSource,
@@ -139,7 +141,7 @@ export function useChatCoordination({
   );
   const confirmDispatchProposal = useCallback(
     async (payload: DispatchProposalConfirmPayload) => {
-      if (!enabled || !sourceId) return false;
+      if (!canConfirm || !sourceId) return false;
       const key = payload.proposal_id;
       if (pending.current.has(key)) return false;
       pending.current.add(key);
@@ -177,7 +179,7 @@ export function useChatCoordination({
         pending.current.delete(key);
       }
     },
-    [enabled, sourceId, onAccepted, t],
+    [canConfirm, sourceId, onAccepted, t],
   );
   return { tryCoordinate, submit, confirmDispatchProposal };
 }

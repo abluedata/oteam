@@ -1,4 +1,4 @@
-"""A private chief turn with no provider, two managed experts, and isolated histories."""
+"""Direct chats with two managed experts and isolated execution histories."""
 
 import asyncio
 import json
@@ -44,7 +44,10 @@ async def mixed(tmp_path, monkeypatch):
 
 
 @pytest.mark.parametrize("failure", [False, True])
-async def test_private_mcp_delegates_in_parallel_and_reports_back(mixed, failure, monkeypatch):
+@pytest.mark.parametrize("from_expert", [False, True])
+async def test_private_mcp_delegates_in_parallel_and_reports_back(
+    mixed, failure, from_expert, monkeypatch
+):
     client, _, auth, manager, chief, owner, tid = mixed
     tasks = manager.personal_tasks
     entered, calls = set(), []
@@ -89,12 +92,18 @@ async def test_private_mcp_delegates_in_parallel_and_reports_back(mixed, failure
 
     monkeypatch.setattr(execution, "run_external", external)
     monkeypatch.setattr(expert_sessions, "run_external", external)
-    req = await turn(manager, chief, owner, tid, "mix", REQUEST)
     roster = {e.name: e.agent_id for e in personal_experts(tasks.db, owner, bound=True)}
     ids = [roster["开发专家"], roster["检查专家"]]
+    original = tid
+    source = ids[1] if from_expert else chief
+    if from_expert:
+        opened = await client.post(f"/api/agents/{source}/threads", headers=auth)
+        opened.raise_for_status()
+        tid = opened.json()["thread_id"]
+    req = await turn(manager, source, owner, tid, "mix", REQUEST)
     assert set(req["configurable"]["personal_request"]["assistant_ids"]) == set(ids)
     assert all(aid in req["configurable"]["acp_prompt_note"] for aid in ids)
-    with bind_chief_turn(chief, tid, req):
+    with bind_chief_turn(source, tid, req):
         body = await rpc(
             client,
             req,
@@ -139,7 +148,10 @@ async def test_private_mcp_delegates_in_parallel_and_reports_back(mixed, failure
             assert step.error == "external_region_unsupported"
         else:
             assert messages[1]["content"][0]["text"] == ANSWERS[step.runner]
-    [report] = await history(chief, tid)
+    if from_expert:
+        assert not await history(chief, original)
+        assert not tasks.personal_progress(owner, original)
+    [report] = await history(source, tid)
     text = report["content"][0]["text"]
     if failure:
         assert ANSWERS["codex"] in text and ANSWERS["antigravity"] not in text

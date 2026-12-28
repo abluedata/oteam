@@ -19,7 +19,7 @@ from .goals import Goal
 from .message_links import LinkedTaskMessage, MessageLinks
 from .personal_actions import check_latest, fingerprint
 from .personal_continuation import single_text_task
-from .personal_experts import assigned_expert, private_chief_thread
+from .personal_experts import assigned_expert, private_task_thread
 from .personal_images import PersonalImage, load_task_images, load_task_text, verified_images
 from .personal_routing import RoundModel, TaskOptions
 
@@ -146,7 +146,7 @@ class ContinuePrivateTask(PanelTarget):
 
 
 def _linked(links: MessageLinks, owner: int, body: PanelTarget, gid: str) -> LinkedTaskMessage:
-    chief = private_chief_thread(links.db, owner, body.source_id)
+    chief = private_task_thread(links.db, owner, body.source_id)
     goal = links.runs.org.goals.read(owner, gid)
     if (
         goal.owner_id != owner
@@ -297,7 +297,7 @@ async def preview_material(
     """Serve a frozen input by ordinal only, never a caller-provided workspace path."""
 
     def check() -> Goal:
-        chief = private_chief_thread(links.db, owner, source_id)
+        chief = private_task_thread(links.db, owner, source_id)
         item = links.read_link(owner, task_id, "chat_thread", source_id, include_archived=True)
         goal = links.runs.org.goals.read(owner, task_id, include_archived=True)
         if (

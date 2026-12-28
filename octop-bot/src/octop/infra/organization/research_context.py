@@ -10,7 +10,7 @@ from octop.infra.run_control import ControlError
 
 from . import public_research
 from .goals import Goal, Goals
-from .personal_experts import assigned_expert, private_chief_thread
+from .personal_experts import assigned_expert, private_task_thread
 
 # OTeam's documented public upstream is a known destination even when the
 # user refers to it by the product name alone. Never derive an arbitrary
@@ -80,7 +80,7 @@ def _targets(db: DatabasePool, goal: Goal) -> list[str]:
         or link["source_kind"] != "chat_thread"
         or link["created_by"] != goal.owner_id
         or not link["source_message_id"]
-        or private_chief_thread(db, goal.owner_id, link["source_id"]).agent_id != link["agent_id"]
+        or private_task_thread(db, goal.owner_id, link["source_id"]).agent_id != link["agent_id"]
     ):
         raise ControlError("forbidden")
     assigned_expert(db, goal.owner_id, plan.experts[0])
