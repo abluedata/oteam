@@ -591,6 +591,31 @@ describe("ChatInputActionsRow plus menu", () => {
     expect(screen.getByPlaceholderText("Search models")).toBeInTheDocument();
   });
 
+  it("filters the inline picker by provider and preserves the complete model reference", async () => {
+    const refresh = vi.fn().mockResolvedValue(undefined);
+    const change = vi.fn();
+    render(
+      <Actions
+        availableModels={[
+          ...models,
+          { ...models[0], provider_id: 2, provider_name: "Other" },
+        ]}
+        onRefreshModels={refresh}
+        onModelChange={change}
+      />,
+    );
+    fireEvent.click(screen.getByLabelText("Model"));
+    fireEvent.click(await screen.findByRole("button", { name: "Other" }));
+    expect(screen.queryByText("Provider / Compact Model")).toBeNull();
+    expect(change).not.toHaveBeenCalled();
+    fireEvent.click(
+      screen.getByRole("button", { name: "workspaceSessions.refreshModels" }),
+    );
+    await waitFor(() => expect(refresh).toHaveBeenCalledOnce());
+    fireEvent.click(screen.getByRole("button", { name: "Compact Model" }));
+    expect(change).toHaveBeenCalledWith("Other/compact-model");
+  });
+
   it("filters models from the plus-menu search box", async () => {
     const extraModels: ResolvedModel[] = [
       ...models,
@@ -623,6 +648,9 @@ describe("ChatInputActionsRow plus menu", () => {
     });
     expect(screen.getByText("Provider / Compact Model")).toBeInTheDocument();
     expect(screen.queryByText("Other / Other Model")).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Other" }));
+    expect(screen.getByPlaceholderText("Search models")).toHaveValue("");
+    expect(screen.getByText("Other Model")).toBeInTheDocument();
   });
 
   it("shows a search box in the skill picker", async () => {

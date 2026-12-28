@@ -504,42 +504,45 @@ export function useChatComposerResources(
     agentsLoading,
   ]);
 
+  const latestRequest = useRef<symbol | null>(null);
+  const refreshModels = useCallback(async () => {
+    const request = Symbol();
+    latestRequest.current = request;
+    // Apply the catalog and engine together. An empty catalog alone does
+    // not mean chat is unavailable when an external runner is configured.
+    const [catalog, engine, active] = await Promise.allSettled([
+      providerApi.listResolvedModels(resolvedAgentId),
+      executionEngineApi.get(),
+      providerApi.getActiveModel(resolvedAgentId),
+    ]);
+    if (request !== latestRequest.current) return;
+    // Failed queries cannot invalidate a saved thread model.
+    if (catalog.status === "fulfilled") {
+      setModelCatalog({ agentId: resolvedAgentId, models: catalog.value });
+    }
+    if (engine.status === "fulfilled") setExecutionEngine(engine.value);
+    setActiveModelRef(
+      active.status === "fulfilled" ? activeModelToRef(active.value) : null,
+    );
+    setRefreshingSources(false);
+    if (catalog.status === "rejected") throw catalog.reason;
+  }, [resolvedAgentId]);
+
   useEffect(() => {
     // MainLayout hides chat while settings is open. Returning to the same
     // thread need not change the expert or fire a window focus event.
     setRefreshingSources(true);
     if (!isVisible) return;
-    let latestRequest = 0;
-    const refresh = () => {
-      const request = ++latestRequest;
-      // Apply the catalog and engine together. An empty catalog alone does
-      // not mean chat is unavailable when an external runner is configured.
-      void Promise.allSettled([
-        providerApi.listResolvedModels(resolvedAgentId),
-        executionEngineApi.get(),
-        providerApi.getActiveModel(resolvedAgentId),
-      ]).then(([catalog, engine, active]) => {
-        if (request !== latestRequest) return;
-        // Failed queries cannot invalidate a saved thread model.
-        if (catalog.status === "fulfilled") {
-          setModelCatalog({ agentId: resolvedAgentId, models: catalog.value });
-        }
-        if (engine.status === "fulfilled") setExecutionEngine(engine.value);
-        setActiveModelRef(
-          active.status === "fulfilled" ? activeModelToRef(active.value) : null,
-        );
-        setRefreshingSources(false);
-      });
-    };
+    const refresh = () => void refreshModels().catch(() => undefined);
     refresh();
     window.addEventListener("focus", refresh);
     window.addEventListener(EXECUTION_ENGINE_CHANGED_EVENT, refresh);
     return () => {
-      latestRequest++;
+      latestRequest.current = null;
       window.removeEventListener("focus", refresh);
       window.removeEventListener(EXECUTION_ENGINE_CHANGED_EVENT, refresh);
     };
-  }, [resolvedAgentId, isVisible]);
+  }, [refreshModels, isVisible]);
 
   useEffect(() => {
     let cancelled = false;
@@ -715,6 +718,7 @@ export function useChatComposerResources(
     chatConnectors,
     chatKnowledgeBases,
     availableModels,
+    refreshModels,
     modelsReady,
     activeModelRef: refreshingSources ? null : activeModelRef,
     activeExternalEngine:

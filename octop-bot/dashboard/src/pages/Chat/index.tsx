@@ -643,6 +643,7 @@ export default function ChatPage(props: ChatPageProps = {}) {
     chatConnectors,
     chatKnowledgeBases,
     availableModels,
+    refreshModels,
     modelsReady: sharedModelsReady,
     activeModelRef,
     activeExternalEngine,
@@ -2416,6 +2417,7 @@ export default function ChatPage(props: ChatPageProps = {}) {
                   availableModels={availableModels}
                   selectedModel={selectedModel}
                   onModelChange={setSelectedModel}
+                  onRefreshModels={refreshModels}
                   workspaceModel={
                     activeExternalEngine
                       ? {

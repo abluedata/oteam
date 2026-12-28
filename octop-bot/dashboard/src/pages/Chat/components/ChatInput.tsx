@@ -91,6 +91,7 @@ const ChatInput = forwardRef<ChatInputHandle, ChatInputProps>(
       onSideChat,
       onPublishTask,
       availableModels,
+      onRefreshModels,
       selectedModel,
       onModelChange,
       reasoningMode = "auto",
@@ -1083,6 +1084,7 @@ const ChatInput = forwardRef<ChatInputHandle, ChatInputProps>(
             availableModels={availableModels}
             selectedModel={selectedModel}
             onModelChange={onModelChange}
+            onRefreshModels={onRefreshModels}
             reasoningMode={reasoningMode}
             reasoningEffort={reasoningEffort}
             onReasoningChange={onReasoningChange}

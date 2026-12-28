@@ -790,6 +790,22 @@ describe("useChatComposerResources — returning from model settings", () => {
     expect(octopThreadsApi.patch).not.toHaveBeenCalled();
   });
 
+  it("reports manual refresh failures and keeps the last catalog until a successful retry", async () => {
+    catalog.mockResolvedValue([model("old")]);
+    const { result } = renderHook(useKeptChat, {
+      initialProps: { visible: true },
+    });
+    await waitFor(() => expect(result.current.modelsReady).toBe(true));
+    catalog.mockRejectedValueOnce(new Error("offline"));
+    await act(async () => {
+      await expect(result.current.refreshModels()).rejects.toThrow("offline");
+    });
+    expect(result.current.availableModels).toEqual([model("old")]);
+    catalog.mockResolvedValue([model("new")]);
+    await act(async () => result.current.refreshModels());
+    expect(result.current.availableModels).toEqual([model("new")]);
+  });
+
   it("refreshes once on a chat engine switch and stops listening while hidden", async () => {
     const { result, rerender } = renderHook(useKeptChat, {
       initialProps: { visible: true },
