@@ -222,6 +222,20 @@ describe("DispatchProposalCard", () => {
     expect(onConfirm).not.toHaveBeenCalled();
   });
 
+  it("labels references to completed results and original TXT without a broken message link", () => {
+    const proposal = {
+      ...sampleProposal,
+      workspaces: [],
+      materials:
+        '[source_message_id="result:gid-a"]\n订单保留 37 天\n\n[source_message_id="file:gid-b"]\npolicy.txt\n审批门槛 300 行',
+    };
+    render(<DispatchProposalCard proposal={proposal} onConfirm={vi.fn()} />);
+    fireEvent.click(screen.getByText("查看引用来源和原文"));
+    expect(screen.getByText(/任务交付结果/)).toBeVisible();
+    expect(screen.getByText(/原始 TXT 附件/)).toBeVisible();
+    expect(screen.queryByText("定位原消息")).toBeNull();
+  });
+
   it("defaults to no mounts, enforces read caps, and sends only signed choices", async () => {
     const onConfirm = vi.fn().mockResolvedValue(true);
     const proposal: DispatchProposal = {

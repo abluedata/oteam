@@ -1,0 +1,105 @@
+.card,
+.sent {
+  margin: 8px 0;
+  padding: 14px 16px;
+  max-width: 620px;
+  box-sizing: border-box;
+  color: var(--fn-text-primary);
+  font-size: 13px;
+  line-height: 1.5;
+  border: 1px solid var(--fn-border-color);
+  border-radius: 16px;
+  background: var(--fn-bg-elevated);
+  overflow-wrap: anywhere;
+}
+.card {
+  display: grid;
+  gap: 12px;
+  strong {
+    font-size: 14px;
+  }
+  [role="alert"] {
+    color: var(--fn-text-secondary);
+  }
+}
+.options {
+  display: grid;
+  gap: 6px;
+  max-height: 250px;
+  overflow: auto;
+}
+.option {
+  display: flex;
+  gap: 10px;
+  align-items: flex-start;
+  padding: 9px 10px;
+  border: 1px solid var(--fn-border-color);
+  border-radius: 10px;
+  cursor: pointer;
+  &:hover {
+    background: var(--fn-fill-hover);
+  }
+  &[data-selected="true"] {
+    border-color: var(--fn-color-brand);
+    background: color-mix(in srgb, var(--fn-color-brand) 6%, transparent);
+  }
+  input {
+    margin: 3px 0 0;
+    accent-color: var(--fn-color-brand);
+  }
+  b {
+    font-weight: 500;
+  }
+  small {
+    display: block;
+    color: var(--fn-text-secondary);
+    font-size: 12px;
+  }
+}
+.edit {
+  display: grid;
+  gap: 4px;
+  color: var(--fn-text-secondary);
+  textarea {
+    width: 100%;
+    min-width: 0;
+    box-sizing: border-box;
+    resize: vertical;
+    font: inherit;
+    border: 1px solid var(--fn-border-color);
+    border-radius: 8px;
+    padding: 8px 10px;
+    color: var(--fn-text-primary);
+    background: transparent;
+    &:focus {
+      outline-color: var(--fn-color-brand);
+    }
+  }
+}
+.footer {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: 8px;
+  button {
+    padding: 6px 12px;
+    border-radius: 8px;
+    cursor: pointer;
+    font: inherit;
+    color: var(--fn-text-primary);
+    background: transparent;
+    border: 1px solid var(--fn-border-color);
+    &:disabled {
+      opacity: 0.5;
+      cursor: default;
+    }
+    &:not(:disabled):hover {
+      filter: brightness(0.93);
+    }
+    &.primary {
+      background: var(--fn-color-brand);
+      color: var(--fn-color-on-brand);
+      border-color: transparent;
+    }
+  }
+}

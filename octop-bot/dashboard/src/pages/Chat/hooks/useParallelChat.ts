@@ -5,15 +5,20 @@ import {
   organizationMessagesApi,
   type ParallelReply,
 } from "../../../api/modules/organizationMessages";
+import { agentAttachmentAccessUrl } from "../../../utils/toolMediaBlocks";
 import { newId } from "../../../api/modules/remote/types";
 import {
   coordinationCommand,
   isParallelText,
+  MAX_PRIVATE_TEXT,
+  parallelFile,
 } from "../utils/coordinationCommands";
 import type { EnqueueChatItemInput } from "./useChatMessageQueue";
 import type { ChatMessage } from "./sseHelpers";
+import type { ChatInputHandle } from "../components/chatInputTypes";
 
 type Props = {
+  composer?: React.RefObject<ChatInputHandle>;
   enabled: boolean;
   privateChat: boolean;
   pending: boolean;
@@ -55,6 +60,7 @@ function recoveryMarker(source: string, value?: string) {
 
 /** Keep extra turns separate from the live socket's streaming bubble and cancel controller. */
 export function useParallelChat({
+  composer,
   enabled,
   privateChat,
   pending,
@@ -93,6 +99,7 @@ export function useParallelChat({
       const rows = await organizationMessagesApi.parallelPending(
         threadId,
         controller.signal,
+        [...unfinished],
       );
       if (controller.signal.aborted) return;
       const prior = unfinished;
@@ -106,21 +113,42 @@ export function useParallelChat({
               .filter((v) => v.source === source)
               .map((v) => [v.question.id, v]),
           );
-          const restored: Exchange[] = rows.map((row) => {
-            const known = old.get(row.message_id);
-            old.delete(row.message_id);
-            return {
-              source,
-              question: known?.question ?? {
-                id: row.message_id,
-                role: "user",
-                content: row.text,
-                timestamp: row.timestamp,
-                status: "done",
-              },
-              reply: row.reply ?? known?.reply,
-            };
-          });
+          for (const row of rows) {
+            if (row.reply?.kind === "steered") old.delete(row.message_id);
+          }
+          const restored: Exchange[] = rows
+            .filter((row) => row.reply?.kind !== "steered")
+            .map((row) => {
+              const known = old.get(row.message_id);
+              old.delete(row.message_id);
+              return {
+                source,
+                question: known?.question ?? {
+                  id: row.message_id,
+                  role: "user",
+                  content: row.text,
+                  attachments:
+                    row.attachment && agentId
+                      ? [
+                          {
+                            kind: "file",
+                            filename: row.attachment.filename,
+                            mediaType: row.attachment.media_type,
+                            workspacePath: row.attachment.workspace_path,
+                            url: agentAttachmentAccessUrl(
+                              agentId,
+                              row.attachment.workspace_path,
+                              row.attachment.media_type,
+                            ),
+                          },
+                        ]
+                      : undefined,
+                  timestamp: row.timestamp,
+                  status: "done",
+                },
+                reply: row.reply ?? known?.reply,
+              };
+            });
           for (const entry of old.values()) {
             restored.push(
               prior.has(entry.question.id) && !entry.reply
@@ -154,7 +182,7 @@ export function useParallelChat({
       controller.abort();
       window.clearTimeout(timer);
     };
-  }, [available, source, threadId]);
+  }, [available, agentId, source, threadId]);
 
   useEffect(() => {
     if (
@@ -196,10 +224,24 @@ export function useParallelChat({
         );
         if (manual) return manual;
       }
-      if (!active || !threadId || defer || !isParallelText(input))
-        return enqueue(queued);
+      if (!active || !threadId || defer) return enqueue(queued);
+      if (!isParallelText(input)) {
+        const result = enqueue(queued);
+        if (result === "ok") {
+          if (Array.from(input.text).length > MAX_PRIVATE_TEXT)
+            message.info(t("chat.parallel.longQueued"));
+          else if (
+            input.attachments?.length &&
+            !parallelFile(input.attachments)
+          )
+            message.info(t("chat.parallel.fileQueued"));
+        }
+        return result;
+      }
 
+      const attachment = parallelFile(input.attachments);
       const key = JSON.stringify([
+        attachment,
         source,
         input.text,
         input.modelRef,
@@ -217,6 +259,7 @@ export function useParallelChat({
         status: "done",
         timestamp: Date.now(),
         composerContext: input.composerContext,
+        attachments: input.attachments,
       };
       setTurns((prev) => [...prev, { source, question }]);
       const complete = (reply?: ParallelReply) => {
@@ -231,12 +274,21 @@ export function useParallelChat({
           source_id: threadId,
           command_id: commandId,
           text: input.text,
+          attachment,
           read_only: readOnly,
           model_ref: input.modelRef,
         })
         .then(
           (reply) => {
             if (reply.message_id !== id) return complete();
+            if (reply.kind === "steered") {
+              setTurns((prev) =>
+                prev.filter((item) => item.question.id !== id),
+              );
+              if (source === latest.current.source && reply.text)
+                message.info(reply.text);
+              return;
+            }
             if (reply.kind === "inactive") {
               // The stream ended between Enter and HTTP intake. Nothing executed.
               if (enqueue(queued, true) !== "ok") return complete();
@@ -304,5 +356,13 @@ export function useParallelChat({
     }
     return extra.length ? [...messages, ...extra] : messages;
   }, [available, messages, saved, source, turns, t]);
-  return { send, active, messages: presented };
+  const choice = useMemo(() => {
+    if (!active || readOnly || !threadId || !composer) return null;
+    return {
+      source: threadId,
+      refresh,
+      draft: (text: string) => composer.current?.insertQuote(text),
+    };
+  }, [active, readOnly, threadId, refresh, composer]);
+  return { send, active, messages: presented, choice };
 }

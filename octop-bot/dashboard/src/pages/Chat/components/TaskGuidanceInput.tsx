@@ -2,6 +2,7 @@ import { useRef, useState } from "react";
 import { Button, Input } from "antd";
 import { Send } from "lucide-react";
 import styles from "./TaskMessages.module.less";
+import { MAX_PRIVATE_TEXT } from "../utils/coordinationCommands";
 import { useTranslation } from "react-i18next";
 import type { LinkedTaskMessage } from "../../../api/modules/organizationMessages";
 import { desktopApi } from "../../../api/modules/remote/desktop";
@@ -69,7 +70,7 @@ export function TaskGuidanceInput({
           "引导任务方向，例如只列今天的事项",
         )}
         value={draft}
-        maxLength={4000}
+        maxLength={MAX_PRIVATE_TEXT}
         disabled={sending}
         onChange={(event) => setDraft(event.target.value)}
         onKeyDown={(event) => {

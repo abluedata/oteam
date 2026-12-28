@@ -21,6 +21,7 @@ from octop.infra.workspaces.delegation import WorkspaceBinding
 from .personal_images import PersonalImage
 from .public_research import validate_research_target
 
+MAX_PRIVATE_TEXT = 12_000
 External = engines.ExternalAgentId
 type Runner = Literal["direct"] | External
 

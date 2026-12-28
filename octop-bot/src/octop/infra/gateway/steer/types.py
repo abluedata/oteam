@@ -72,6 +72,8 @@ class PendingSteer:
     preview: str
     # Image/file blocks already stored under workspace ``inbound/``.
     content_blocks: tuple[dict[str, Any], ...] = ()
+    # Only the authenticated private revision path can interrupt a text step.
+    revise: bool = False
 
 
 @dataclass

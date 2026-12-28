@@ -12,7 +12,7 @@ vi.mock("react-i18next", () => ({
   useTranslation: () => ({ t: (key: string) => key }),
 }));
 vi.mock("@/utils/antdMessage", () => ({
-  message: { warning: vi.fn(), error: vi.fn() },
+  message: { info: vi.fn(), warning: vi.fn(), error: vi.fn() },
 }));
 
 function setup() {
@@ -55,6 +55,19 @@ afterEach(() => {
 });
 
 describe("private messages during an active turn", () => {
+  it("leaves the canonical revision to the original socket without a second exchange", async () => {
+    const { result, submit, props } = setup();
+    submit.mockImplementationOnce(async (body) => ({
+      kind: "steered",
+      message_id: "parallel-" + body.command_id,
+      text: "正在改稿",
+    }));
+    await act(async () => {
+      result.current.send({ text: "改成需求稿" });
+    });
+    expect(result.current.messages).toEqual(props.messages);
+    expect(props.enqueue).not.toHaveBeenCalled();
+  });
   it("restores a pending exchange in the same tab without storing the private text or sending it twice", async () => {
     const pending = vi.spyOn(organizationMessagesApi, "parallelPending");
     const { props, result, submit, unmount } = setup();
@@ -97,50 +110,56 @@ describe("private messages during an active turn", () => {
     expect(pending).toHaveBeenCalledTimes(1);
   });
 
-  it("checks only an unfinished reply after a reload, then stops without resubmitting", async () => {
-    vi.useFakeTimers();
-    const pending = vi.spyOn(organizationMessagesApi, "parallelPending");
-    const { props, result, submit, unmount } = setup();
-    let finish!: (value: ParallelReply) => void;
-    submit.mockImplementationOnce(
-      () =>
-        new Promise((resolve) => {
-          finish = resolve;
-        }),
-    );
-    act(() => {
-      result.current.send({ text: "正在处理的问题" });
-    });
-    const id = "parallel-" + submit.mock.calls[0][0].command_id;
-    const row = { message_id: id, text: "正在处理的问题", timestamp: 456 };
-    const reply: ParallelReply = {
-      kind: "answer",
-      message_id: id,
-      text: "已处理",
-    };
-    unmount();
-    pending
-      .mockResolvedValueOnce([{ ...row, reply: null }])
-      .mockResolvedValueOnce([{ ...row, reply }]);
-    const reload = renderHook(useParallelChat, { initialProps: props });
-    await act(async () => {
-      await vi.advanceTimersByTimeAsync(0);
-    });
-    expect(reload.result.current.messages.at(-1)?.content).toBe(
-      "chat.parallel.pending",
-    );
-    await act(async () => {
-      finish(reply);
-      await vi.advanceTimersByTimeAsync(5000);
-    });
-    expect(reload.result.current.messages.map((m) => m.content)).toEqual([
-      "正在整理",
-      row.text,
-      reply.text,
-    ]);
-    expect(pending).toHaveBeenCalledTimes(2);
-    expect(submit).toHaveBeenCalledTimes(1);
-  });
+  it.each(["answer", "steered"] as const)(
+    "recovers an unfinished %s after reload without resubmitting",
+    async (kind) => {
+      vi.useFakeTimers();
+      const pending = vi.spyOn(organizationMessagesApi, "parallelPending");
+      const { props, result, submit, unmount } = setup();
+      let finish!: (value: ParallelReply) => void;
+      submit.mockImplementationOnce(
+        () =>
+          new Promise((resolve) => {
+            finish = resolve;
+          }),
+      );
+      act(() => {
+        result.current.send({ text: "正在处理的问题" });
+      });
+      const id = "parallel-" + submit.mock.calls[0][0].command_id;
+      const row = { message_id: id, text: "正在处理的问题", timestamp: 456 };
+      const reply: ParallelReply = {
+        kind,
+        message_id: id,
+        text: "已处理",
+      };
+      unmount();
+      pending
+        .mockResolvedValueOnce([{ ...row, reply: null }])
+        .mockResolvedValueOnce([{ ...row, reply }]);
+      const reload = renderHook(useParallelChat, { initialProps: props });
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(0);
+      });
+      expect(reload.result.current.messages.at(-1)?.content).toBe(
+        "chat.parallel.pending",
+      );
+      await act(async () => {
+        finish(reply);
+        await vi.advanceTimersByTimeAsync(5000);
+      });
+      expect(reload.result.current.messages.map((m) => m.content)).toEqual(
+        kind === "steered" ? ["正在整理"] : ["正在整理", row.text, reply.text],
+      );
+      expect(pending).toHaveBeenLastCalledWith(
+        props.threadId,
+        expect.anything(),
+        [id],
+      );
+      expect(pending).toHaveBeenCalledTimes(2);
+      expect(submit).toHaveBeenCalledTimes(1);
+    },
+  );
 
   it("starts a question and independent job immediately, with out-of-order receipts and the original stream untouched", async () => {
     const { props, result, submit } = setup();
@@ -245,6 +264,53 @@ describe("private messages during an active turn", () => {
     expect(
       extractDispatchProposal(result.current.messages[2])?.proposal_id,
     ).toBe("p");
+  });
+
+  it("keeps the whole question and the upload digest, and queues unsupported files", async () => {
+    const { result, props, submit } = setup();
+    submit.mockImplementation(async (body) => ({
+      message_id: "parallel-" + body.command_id,
+      kind: "answer",
+      text: "30 天",
+    }));
+    const text = "订".repeat(12000);
+    const file = {
+      kind: "file" as const,
+      url: "preview",
+      filename: "orders.txt",
+      mediaType: "text/plain",
+      workspacePath: "inbound/orders.txt",
+      textHandoff: true,
+      textDigest: "a".repeat(64),
+    };
+    await act(async () => {
+      result.current.send({ text });
+      result.current.send({ text: "查附件", attachments: [file] });
+      result.current.send({
+        text: "查附件",
+        attachments: [{ ...file, workspacePath: "inbound/copy.txt" }],
+      });
+      result.current.send({ text: text + "订" });
+      result.current.send({
+        text: "查附件",
+        attachments: [{ ...file, textHandoff: false }],
+      });
+      result.current.send({ text: "查附件", attachments: [file, file] });
+    });
+    expect(submit).toHaveBeenCalledTimes(3);
+    expect(submit.mock.calls[0][0].text).toBe(text);
+    expect(submit.mock.calls[1][0]).toMatchObject({
+      text: "查附件",
+      attachment: {
+        filename: "orders.txt",
+        workspace_path: "inbound/orders.txt",
+        sha256: file.textDigest,
+      },
+    });
+    expect(
+      result.current.messages.find((m) => m.content === "查附件")?.attachments,
+    ).toEqual([file]);
+    expect(props.enqueue).toHaveBeenCalledTimes(3);
   });
 
   it("preserves FIFO and explicit shortcuts for unsupported inputs and honors a deliberate defer", async () => {

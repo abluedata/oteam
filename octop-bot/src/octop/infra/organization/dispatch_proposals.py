@@ -35,8 +35,8 @@ from .personal_experts import (
     private_task_thread,
     resolve_experts,
 )
-from .personal_materials import check_budget, verify_source
-from .personal_routing import TaskOptions
+from .personal_materials import check_budget, check_material_scope, has_task_material, verify_source
+from .personal_routing import MAX_PRIVATE_TEXT, TaskOptions
 from .research_context import authorize_sources
 
 if TYPE_CHECKING:
@@ -57,7 +57,7 @@ class DispatchConfirmation(_ProposalRef):
 
 class DispatchReview(_ProposalRef):
     action: Literal["inspect", "revise", "stop"]
-    instruction: str | None = Field(default=None, min_length=1, max_length=4000)
+    instruction: str | None = Field(default=None, min_length=1, max_length=MAX_PRIVATE_TEXT)
     assistant: str = Field(default="", max_length=256)
     answers: dict[str, str] = Field(default_factory=dict, max_length=5)
 
@@ -201,13 +201,20 @@ def propose(
     """Reserve the turn and save its server-derived facts without changing permissions."""
     if card.get("type") != "dispatch_proposal":
         return card
-    if not mid or not text.strip() or len(text) > 4000:
+    if not mid or not text.strip() or len(text) > MAX_PRIVATE_TEXT:
         raise ControlError("requires_private_text_turn")
     if action not in {"create", "append", "reply", "reopen"} or (
         bool(task_id) != (action != "create") or bool(question_id) != (action == "reply")
     ):
         raise ControlError("invalid")
     workspace = bool(card["workspaces"])
+    if has_task_material(materials) and (
+        workspace
+        or not options.assistant
+        or options.collaboration != "single"
+        or options.public_sources
+    ):
+        raise ControlError("single_expert_required")
     if (
         options.external
         or (options.has_workspace and not workspace)
@@ -311,12 +318,14 @@ def _load(db: DatabasePool, owner: int, tid: str, proposal_id: str) -> _Draft:
     return draft
 
 
-def reviewed_recipient(db: DatabasePool, owner: int, tid: str, mid: str, proposal_id: str) -> str:
-    """Only an owner's explicit recipient edit on this immutable revision counts as a nomination."""
+def reviewed_recipient(
+    db: DatabasePool, owner: int, tid: str, mid: str, proposal_id: str
+) -> tuple[str, str]:
+    """Preserve the user's words and an explicit picker change, never a model's nomination."""
     draft = _load(db, owner, tid, proposal_id)
     if draft.message != mid or draft.card["action"] != "create":
         raise ControlError("proposal_stale")
-    return draft.named_by_owner
+    return draft.named_by_owner, draft.card["original_text"] if draft.revised_text else ""
 
 
 def check_proposal(db: DatabasePool, owner: int, tid: str, mid: str, proposal_id: str) -> None:
@@ -432,6 +441,10 @@ def _revise(db: DatabasePool, draft: _Draft, body: DispatchReview) -> None:
     """Issue a distinct immutable draft. Keep source, expiry and all permission caps."""
     card = draft.card
     if body.instruction is not None:
+        if has_task_material(card["materials"]):
+            check_material_scope(
+                body.instruction, list(json.loads(card["materials"].partition("\n")[0]))
+            )
         authorize_sources(draft.options.public_sources, body.instruction, card["materials"])
         check_budget(body.instruction, card["materials"], card["parent_result"])
         draft.revised_text = body.instruction

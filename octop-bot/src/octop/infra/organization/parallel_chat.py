@@ -9,7 +9,6 @@ import time
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any, Literal
 
-from langchain_core.messages import AIMessage, BaseMessage, HumanMessage, ToolMessage
 from pydantic import BaseModel, ConfigDict, Field, TypeAdapter, ValidationError
 
 from octop.i18n import tr
@@ -23,10 +22,14 @@ from octop.infra.users.resource_policy import assert_token_quota_available
 
 from .goals import module_allowed
 from .manual_dispatch import declines_dispatch
+from .parallel_guidance import guide_draft
+from .parallel_messages import ParallelPreview, ParallelReply, ParallelRequest, history_exchange
 from .personal_acp import run_external
 from .personal_actions import action_key, fingerprint
 from .personal_experts import chief_runner, private_task_thread, text_runners
+from .personal_images import read_text_upload
 from .personal_routing import external_allowed
+from .task_choices import task_choices
 
 if TYPE_CHECKING:
     from octop.infra.db.repos.threads import ThreadRow
@@ -36,34 +39,6 @@ if TYPE_CHECKING:
     from .expert_sessions import ExpertSessions
 
 logger = logging.getLogger(__name__)
-
-
-class ParallelRequest(BaseModel):
-    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True, frozen=True)
-    source_id: str = Field(min_length=1, max_length=256)
-    command_id: str = Field(pattern=r"^[0-9a-f]{32}$")
-    text: str = Field(min_length=1, max_length=4000)
-    read_only: bool = False
-    model_ref: str | None = Field(default=None, max_length=256)
-
-    @property
-    def message_id(self) -> str:
-        return "parallel-" + self.command_id
-
-
-class ParallelReply(BaseModel):
-    kind: Literal["answer", "accepted", "proposal", "clarify", "inactive"]
-    message_id: str
-    text: str = ""
-    tool: str = ""
-    receipt: dict[str, Any] | None = None
-
-
-class ParallelPreview(BaseModel):
-    message_id: str
-    text: str
-    timestamp: int
-    reply: ParallelReply | None
 
 
 @dataclass(frozen=True, slots=True)
@@ -81,8 +56,12 @@ class _Decision(BaseModel):
 
 
 class _Answer(_Decision):
-    action: Literal["answer", "clarify"]
+    action: Literal["answer", "clarify", "choose"]
     text: str = Field(min_length=1, max_length=12000)
+
+
+class _Steer(_Decision):
+    action: Literal["steer"]
 
 
 class _Delegate(_Decision):
@@ -105,34 +84,9 @@ class _FollowUp(_Decision):
     refs: list[str] = Field(default_factory=list, max_length=24)
 
 
-_DECISION: TypeAdapter[_Answer | _Delegate | _Multi | _FollowUp] = TypeAdapter(
-    _Answer | _Delegate | _Multi | _FollowUp
+_DECISION: TypeAdapter[_Answer | _Steer | _Delegate | _Multi | _FollowUp] = TypeAdapter(
+    _Answer | _Steer | _Delegate | _Multi | _FollowUp
 )
-
-
-def _messages(owner: int, body: ParallelRequest, result: ParallelReply) -> list[BaseMessage]:
-    mid = body.message_id
-    messages: list[BaseMessage] = [
-        HumanMessage(id=mid, content=body.text, additional_kwargs={"octop_author_user_id": owner})
-    ]
-    if result.tool and result.receipt:
-        call = mid + "-call"
-        messages.extend(
-            [
-                AIMessage(
-                    id=mid + "-action",
-                    content="",
-                    tool_calls=[{"id": call, "name": result.tool, "args": {}}],
-                ),
-                ToolMessage(
-                    id=mid + "-result",
-                    tool_call_id=call,
-                    name=result.tool,
-                    content=json.dumps(result.receipt, ensure_ascii=False),
-                ),
-            ]
-        )
-    return messages
 
 
 class ParallelChat:
@@ -176,23 +130,31 @@ class ParallelChat:
         return thread
 
     async def pending(
-        self, services: SharedServices, owner: int, tid: str
+        self, services: SharedServices, owner: int, tid: str, *, checking: list[str] | None = None
     ) -> list[ParallelPreview]:
-        """Restore only unwritten turns for this private chat, never submit or await a job."""
+        """Restore pending turns and acknowledge revisions already handed to the socket."""
         await asyncio.to_thread(self._authorize, services, owner, tid)
         previews = []
-        for key in self._writes:
+        ids = set(checking or ())
+        for key, turn in self._turns.items():
             if key[:2] != (owner, tid):
                 continue
-            turn = self._turns[key]
             if turn.task.cancelled() or (turn.task.done() and turn.task.exception()):
+                continue
+            reply = turn.reply()
+            if key not in self._writes and not (
+                turn.request.message_id in ids and reply and reply.kind == "steered"
+            ):
                 continue
             previews.append(
                 ParallelPreview(
                     message_id=turn.request.message_id,
                     text=turn.request.text,
                     timestamp=turn.timestamp,
-                    reply=turn.reply(),
+                    attachment=turn.request.attachment.model_dump(exclude={"sha256"})
+                    if turn.request.attachment
+                    else None,
+                    reply=reply,
                 )
             )
         return previews
@@ -227,7 +189,8 @@ class ParallelChat:
                 raise ControlError("busy")
             del self._turns[oldest]
         previous = next((self._writes[k] for k in reversed(self._writes) if k[:2] == key[:2]), None)
-        task = asyncio.create_task(self._run(services, owner, thread, body))
+        draft = self.sessions.gateway.ws_hub.public_draft(tid)
+        task = asyncio.create_task(self._run(services, owner, thread, body, draft))
         self._turns[key] = _Turn(body, task, time.time_ns() // 1_000_000)
 
         async def persist() -> None:
@@ -240,7 +203,9 @@ class ParallelChat:
                 except Exception:
                     self._turns.pop(key, None)
                     return
-                await self._write(services, owner, thread, body, result)
+                # The socket persists steers using the drained human message ID.
+                if result.kind != "steered":
+                    await self._write(services, owner, thread, body, result)
             finally:
                 self._writes.pop(key, None)
                 self._followups.pop(key, None)
@@ -254,6 +219,7 @@ class ParallelChat:
             body.read_only
             or thread.conversation_mode in ("ask", "plan")
             or meta.get("conversation_mode") in ("ask", "plan")
+            or meta.get("session_mode") in ("ask", "plan")
         )
 
     def _recent_answers(self, owner: int, body: ParallelRequest) -> list[dict[str, str]]:
@@ -304,6 +270,8 @@ class ParallelChat:
             "octop_auto_route": not model or "/" not in model,
             "personal_request": {"message_id": mid, "text": body.text},
         }
+        if upload := body.upload:
+            cfg["personal_request"]["attachments"] = [upload.model_dump()]
         briefing = prepare_private_context(
             registry,
             chief,
@@ -377,7 +345,12 @@ class ParallelChat:
             raise
 
     async def _run(
-        self, services: SharedServices, owner: int, thread: ThreadRow, body: ParallelRequest
+        self,
+        services: SharedServices,
+        owner: int,
+        thread: ThreadRow,
+        body: ParallelRequest,
+        draft: tuple[str, str, str] | None,
     ) -> ParallelReply:
         tid, chief = thread.thread_id, thread.agent_id
         cfg, briefing, model, runner = await asyncio.to_thread(
@@ -386,11 +359,21 @@ class ParallelChat:
         if recent := self._recent_answers(owner, body):
             briefing["recent_answers"] = recent
         locale = cfg["locale"]
-        draft = self.sessions.gateway.ws_hub.public_draft(tid)
         if draft:
             briefing["in_progress"] = {"question": draft[1][:4000], "partial": draft[2][-4000:]}
+        material = None
+        if upload := body.upload:
+            material = await read_text_upload(self.sessions.registry, chief, upload)
         prompt = json.dumps({"context": briefing, "request": body.text}, ensure_ascii=False)
         instruction = tr("octop_bot.parallel_prompt", locale)
+        if draft:
+            instruction += "\n" + tr("octop_bot.parallel_revision", locale)
+        if briefing.get("tasks"):
+            instruction += "\n" + tr("octop_bot.parallel_choose", locale)
+        if cfg["personal_request"].get("task_refs"):
+            instruction += "\n" + tr("octop_bot.task_refs_prompt", locale)
+        if material is not None:
+            instruction += "\n" + tr("octop_bot.parallel_file", locale)
         if "self" in briefing:
             instruction += "\n" + tr("octop_bot.expert_parallel", locale)
         try:
@@ -403,6 +386,24 @@ class ParallelChat:
                 model,
                 runner,
             )
+            if material is not None:
+                # Routing never sees file content. The reading pass cannot invoke a task tool.
+                try:
+                    decision = _Answer.model_validate_json(raw)
+                except ValidationError:
+                    decision = None
+                if decision and decision.action == "answer":
+                    data = {"request": body.text, "txt_material": material}
+                    answer = await self._infer(
+                        services,
+                        owner,
+                        thread,
+                        tr("octop_bot.parallel_read_file", locale),
+                        json.dumps(data, ensure_ascii=False),
+                        model,
+                        runner,
+                    )
+                    raw = json.dumps({"action": "answer", "text": answer.strip()})
         except (ControlError, OctopError):
             raise
         except Exception as exc:
@@ -422,7 +423,11 @@ class ParallelChat:
         current = await asyncio.to_thread(recheck)
         if self._paused(owner, tid, chief) or self._closing:
             raise ControlError("blocked")
-        return await self._apply(services, owner, current, body, cfg, briefing, raw)
+        result = await self._apply(
+            services, owner, current, body, cfg, briefing, raw, draft[0] if draft else ""
+        )
+        result._material = material
+        return result
 
     async def _apply(
         self,
@@ -433,6 +438,7 @@ class ParallelChat:
         cfg: dict[str, Any],
         briefing: dict[str, Any],
         raw: str,
+        turn_id: str,
     ) -> ParallelReply:
         mid, locale = body.message_id, cfg["locale"]
         clarify = ParallelReply(
@@ -443,7 +449,31 @@ class ParallelChat:
         except ValidationError:
             return clarify
         if isinstance(decision, _Answer):
-            return ParallelReply(kind=decision.action, message_id=mid, text=decision.text)
+            if decision.action == "answer":
+                return ParallelReply(kind="answer", message_id=mid, text=decision.text)
+            clarify.text = decision.text
+            links = self.sessions.registry.personal_tasks
+            if decision.action == "choose" and links and not self._read_only(thread, body):
+                clarify.receipt = await asyncio.to_thread(
+                    task_choices, links, owner, thread.thread_id, cfg["personal_request"]
+                )
+                if clarify.receipt:
+                    clarify.tool = "octop_bot_progress"
+                    clarify.text = tr("octop_bot.task_choice_notice", locale)
+            return clarify
+        if body.attachment and decision.action not in ("delegate", "reopen"):
+            clarify.text = tr("octop_bot.parallel_file_unsupported", locale)
+            return clarify
+        if isinstance(decision, _Steer):
+            if self._read_only(thread, body) or not await guide_draft(
+                self.sessions, owner, body, turn_id
+            ):
+                return ParallelReply(
+                    kind="clarify", message_id=mid, text=tr("octop_bot.revision_missed", locale)
+                )
+            return ParallelReply(
+                kind="steered", message_id=mid, text=tr("octop_bot.revision_received", locale)
+            )
         if (
             not briefing["can_dispatch"]
             or self._read_only(thread, body)
@@ -541,7 +571,7 @@ class ParallelChat:
                 reply_id,
                 result.text,
                 authorize,
-                exchange=_messages(owner, body, result),
+                exchange=history_exchange(owner, body, result),
             )
             await self.sessions.gateway.notify_dashboard_push(
                 thread, chief, result.text, message_id=reply_id

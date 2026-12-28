@@ -86,9 +86,7 @@ def _recent_texts(
     owner, tid, mid = turn["owner_id"], turn["thread_id"], turn["message_id"]
     anchor = repo.anchored_message(tid, None, mid)
     if anchor and not matches_source(anchor, owner, turn):
-        raise OctopError(
-            ErrorCode.THREAD_TURN_ACTIVE, tr("octop_bot.source_conflict", locale), status=409
-        )
+        raise OctopError.localized(ErrorCode.CHAT_MESSAGE_CONFLICT, locale)
     ready = repo.projection_status(tid) == "ready"
     if not resume:
         turn.update(
@@ -140,6 +138,10 @@ def _task_preview(item: LinkedTaskMessage, can_dispatch: bool) -> dict[str, Any]
             actions.append("append")
         elif item.status == "completed" and item.strategy == "single" and item.selected_experts:
             actions.append("reopen")
+            preview["result_ref"] = "result:" + item.group_id
+            if item.text_filename:
+                preview["file_ref"] = "file:" + item.group_id
+                preview["text_filename"] = item.text_filename
         elif item.status == "waiting" and item.question_id:
             actions.append("reply")
             preview.update(question_id=item.question_id, question_text=item.question_text[:240])
@@ -219,6 +221,13 @@ def _snapshot(
         for item in tasks
         if turn["tasks"].get(item.group_id) == item.version_snapshot()
     ]
+    if not resume:
+        turn["task_refs"] = {
+            item[key]: turn["tasks"][item["task_id"]]
+            for item in previews
+            for key in ("result_ref", "file_ref")
+            if key in item
+        }
     return {
         **identity,
         "can_dispatch": can_dispatch,
@@ -335,6 +344,9 @@ def prepare_private_context(
                 raise OctopError.localized(ErrorCode.FORBIDDEN)
             turn = {**raw, **identity}
             data = _snapshot(manager, req, turn, locale=locale)
+            if data.get("tasks") and data.get("can_dispatch"):
+                briefing.append(tr("octop_bot.task_choice_prompt", locale))
+                briefing.append(tr("octop_bot.task_refs_prompt", locale))
             cfg["personal_request"] = turn
         else:
             data["can_dispatch"] = False

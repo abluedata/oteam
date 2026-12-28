@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import asyncio
 
-from fastapi import APIRouter, Depends, Response
+from fastapi import APIRouter, Depends, Query, Response
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 from octop.api.deps import get_server
@@ -22,7 +22,11 @@ from octop.infra.organization.message_links import (
     MessageLinks,
     MessageSourceKind,
 )
-from octop.infra.organization.parallel_chat import ParallelPreview, ParallelReply, ParallelRequest
+from octop.infra.organization.parallel_messages import (
+    ParallelPreview,
+    ParallelReply,
+    ParallelRequest,
+)
 from octop.infra.organization.personal_archive import PrivateArchiveRequest, archive_private_task
 from octop.infra.organization.personal_panel import (
     ContinuePrivateTask,
@@ -76,6 +80,7 @@ async def pending_parallel_chat(
     response: Response,
     user: Owner,
     runs: Runs,
+    checking: list[str] | None = Query(default=None, max_length=128),
     server: OctopServer = Depends(get_server),
 ) -> list[ParallelPreview]:
     response.headers["Cache-Control"] = "private, no-store"
@@ -83,7 +88,9 @@ async def pending_parallel_chat(
         sessions = runs.org.sessions
         if not sessions or server.services is None:
             raise ControlError("blocked")
-        return await sessions.parallel_chat.pending(server.services, user.id, source_id)
+        return await sessions.parallel_chat.pending(
+            server.services, user.id, source_id, checking=checking
+        )
 
 
 @router.post(

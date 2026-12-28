@@ -14,6 +14,23 @@ import {
 } from "./dashboardPushToast";
 
 describe("parseDashboardPushFrame", () => {
+  it("accepts a silent refresh without forwarding any private text", () => {
+    const update = {
+      type: "dashboard_push",
+      refresh_only: true,
+      agent_id: "a1",
+      thread_id: "t1",
+    };
+    expect(parseDashboardPushFrame(update)).toEqual({ ...update, text: "" });
+    expect(parseDashboardPushFrame({ ...update, text: "private" })).toEqual({
+      ...update,
+      text: "",
+    });
+    expect(parseDashboardPushFrame({ ...update, thread_id: "" })).toBeNull();
+    expect(
+      parseDashboardPushFrame({ ...update, refresh_only: "yes" }),
+    ).toBeNull();
+  });
   it("recognizes a private report only in its own open web or desktop chat", () => {
     const report = parseDashboardPushFrame({
       type: "dashboard_push",

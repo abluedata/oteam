@@ -12,7 +12,7 @@ from fastapi.responses import StreamingResponse
 from octop.api.common.agent import assert_agent_access
 from octop.api.deps import current_user, get_server
 from octop.api.routers.chat.models import HitlResumeBody, PersonalThreadResponse, PolishBody
-from octop.api.routers.chat.sse import format_sse
+from octop.api.routers.chat.sse import ProgressResumeResponse, format_sse
 from octop.i18n.domains.stream import format_stream_error
 from octop.infra.agents.experts.catalog import (
     default_welcome_payload,
@@ -291,7 +291,7 @@ async def resume_hitl(
     if body.hitl_policy is not None and thread_row.user_id == user.id:
         hitl_coordinator.session_policies.set(body.thread_id, body.hitl_policy.model_dump())
 
-    async def gen() -> AsyncIterator[str]:
+    async def gen(is_disconnected: Callable[[], Awaitable[bool]]) -> AsyncIterator[str]:
         async for frame in iter_dashboard_hitl_resume_sse(
             server=server,
             processor=processor,
@@ -304,11 +304,49 @@ async def resume_hitl(
             session_key=session_key,
             channel_type=channel_type,
             locale=resolve_request_locale(request),
-            is_disconnected=request.is_disconnected,
+            is_disconnected=is_disconnected,
         ):
             yield frame
 
-    return StreamingResponse(gen(), media_type="text/event-stream")
+    if (
+        pending is not None
+        and not pending.resume_agent_id
+        and not thread_row.contributed
+        and pending.user_id == thread_row.user_id == user.id
+        and len(pending.action_requests) == 1
+        and pending.action_requests[0].get("name") == "octop_bot_progress"
+        and body.decisions[0].get("type") == "approve"
+    ):
+        gateway = server.app_runtime.gateway
+        parked = gateway.steer.get_state(body.thread_id)
+
+        async def refresh() -> None:
+            await gateway.ws_hub.push_to_user(
+                user.id,
+                {
+                    "type": "dashboard_push",
+                    "refresh_only": True,
+                    "agent_id": agent_id,
+                    "thread_id": body.thread_id,
+                },
+            )
+            # A reconnected listener received turn.resumed for the parked
+            # turn. Let it fetch the invalidated history on streamEnd without
+            # ending a new turn, another approval or a queued continuation.
+            if (
+                parked
+                and parked.user_id == user.id
+                and parked.phase == "hitl_paused"
+                and not parked.queue
+                and not gateway.ws_hub.is_turn_active(body.thread_id)
+                and gateway.steer.get_state(body.thread_id) is None
+            ):
+                await gateway.ws_hub.push_to_thread(
+                    body.thread_id, {"type": "turn.ended", "turn_id": parked.turn_id}
+                )
+
+        return ProgressResumeResponse(gen, refresh)
+    return StreamingResponse(gen(request.is_disconnected), media_type="text/event-stream")
 
 
 @router.post(

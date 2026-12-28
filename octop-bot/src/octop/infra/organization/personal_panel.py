@@ -6,6 +6,7 @@ import asyncio
 import base64
 import secrets
 import time
+from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field
 
@@ -21,7 +22,8 @@ from .personal_actions import check_latest, fingerprint
 from .personal_continuation import single_text_task
 from .personal_experts import assigned_expert, private_task_thread
 from .personal_images import PersonalImage, load_task_images, load_task_text, verified_images
-from .personal_routing import RoundModel, TaskOptions
+from .personal_routing import MAX_PRIVATE_TEXT, RoundModel, TaskOptions
+from .task_choices import choice_action
 
 
 class PanelImageUpload(BaseModel):
@@ -68,8 +70,11 @@ class ReceiptQuote(BaseModel):
 
 
 class ContinuePrivateTask(PanelTarget):
+    expected_action: Literal["append", "reply", "reopen"] | None = Field(
+        default=None, exclude_if=lambda v: v is None
+    )
     command_id: str = Field(min_length=1, max_length=128)
-    text: str = Field(min_length=1, max_length=4000)
+    text: str = Field(min_length=1, max_length=MAX_PRIVATE_TEXT)
     run_id: str = Field(min_length=1, max_length=256)
     generation: int = Field(ge=1)
     requirements_version: int = Field(ge=1)
@@ -232,6 +237,12 @@ def _prepare(links: MessageLinks, owner: int, body: ContinuePrivateTask) -> str 
         if digest != fingerprint(body.model_dump()):
             raise ControlError("conflict")
         return item if gid == body.task_id else _linked(links, owner, body, gid)
+    if body.expected_action and (
+        choice_action(item) != body.expected_action
+        or (body.expected_action == "reply") != bool(body.question_id)
+        or private_task_thread(links.db, owner, body.source_id).conversation_mode in ("ask", "plan")
+    ):
+        raise ControlError("stale")
     if (body.run_id, body.generation, body.requirements_version) != (
         item.run_id,
         item.generation,

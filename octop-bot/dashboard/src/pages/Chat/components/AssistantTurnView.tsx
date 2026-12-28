@@ -41,6 +41,8 @@ import {
 import { useDispatchReceipts } from "../hooks/useDispatchReceipts";
 import { proposalGuidance } from "../utils/dispatchOutcome";
 import { separateCreations } from "../../OctopBot/creationEvents";
+import { separateTaskChoices, type ChoiceCard } from "../utils/taskChoice";
+import { TaskChoiceCard } from "./TaskChoiceCard";
 
 interface AssistantTurnViewProps {
   messages: ChatMessage[];
@@ -156,9 +158,11 @@ export default function AssistantTurnView({
         messages,
         false,
       );
-      const { remaining, proposals } = separateDispatchProposals(process);
+      const { remaining: rest, proposals } = separateDispatchProposals(process);
+      const { remaining, cards } = separateTaskChoices(rest);
       return {
         split: splitAssistantTurn(remaining, splitOpts),
+        cards,
         created,
         proposals,
       };
@@ -256,6 +260,8 @@ export default function AssistantTurnView({
     !todoItems.length &&
     !trailingCreations.length &&
     !trailingProposals.length &&
+    !trailing.cards.length &&
+    !segmentProcess.some((segment) => segment.cards.length) &&
     !segmentProcess.some((segment) => segment.created.length) &&
     !segmentProcess.some((segment) => segment.proposals.length) &&
     !messages.some((message) => message.attachments?.length)
@@ -295,6 +301,8 @@ export default function AssistantTurnView({
 
   const isWrapupTurn = messages.some((item) => item.teamWrapup);
   const hasVisibleTurn =
+    trailing.cards.length > 0 ||
+    segmentProcess.some((segment) => segment.cards.length > 0) ||
     Boolean(todoAtTop) ||
     trailingCreations.length > 0 ||
     trailingProposals.length > 0 ||
@@ -314,6 +322,11 @@ export default function AssistantTurnView({
   // would shift the layout before the avatar and the first status settle.
   if (!hasVisibleTurn) return null;
 
+  const renderChoice = (card: ChoiceCard) => (
+    <div key={card.command_id} className={styles.turnInset}>
+      <TaskChoiceCard card={card} />
+    </div>
+  );
   const renderProposal = (proposal: DispatchProposal) => (
     <div key={proposal.proposal_id} className={styles.turnInset}>
       <DispatchProposalCard
@@ -384,6 +397,7 @@ export default function AssistantTurnView({
         <BotCreationEvents items={trailingCreations} />
       )}
       {trailingProposals.map(renderProposal)}
+      {trailing.cards.map(renderChoice)}
       {trailingSplit.answerMessage ? (
         <div className={styles.assistantTurnAnswer}>
           <MessageBubble
@@ -484,6 +498,7 @@ export default function AssistantTurnView({
             ) : null}
             {created.length > 0 && <BotCreationEvents items={created} />}
             {proposals.map(renderProposal)}
+            {segmentProcess[idx].cards.map(renderChoice)}
             {split.answerMessage ? (
               <div className={styles.assistantTurnAnswer}>
                 <MessageBubble

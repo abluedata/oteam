@@ -1044,12 +1044,10 @@ export default function ChatPage(props: ChatPageProps = {}) {
     shouldDeferFlush: shouldDeferQueueFlush,
   });
 
+  const holdParallel = isTeamChat || membersStillTalking || browserRecordingId;
   const parallel = useParallelChat({
-    enabled:
-      publishTask.isPrivateTaskChat &&
-      !isTeamChat &&
-      !membersStillTalking &&
-      !browserRecordingId,
+    composer: chatInputRef,
+    enabled: publishTask.isPrivateTaskChat && !holdParallel,
     privateChat: Boolean(privateContact),
     userId: user?.id,
     agentId: resolvedAgentId,
@@ -1788,6 +1786,7 @@ export default function ChatPage(props: ChatPageProps = {}) {
         >
           {!dockOpen && !expertBoard && publishTask.taskBoard}
           <ChiefFrame
+            choice={parallel.choice}
             chief={privateAssistant}
             messages={messages}
             expertBoard={expertBoard}

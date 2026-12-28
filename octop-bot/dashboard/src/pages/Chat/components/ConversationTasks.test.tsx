@@ -575,6 +575,17 @@ function ExpertSplit({ peer }: { peer: string }) {
   );
 }
 
+it("labels an empty private expert inbox before any task has a source", async () => {
+  mockTasks([]);
+  render(
+    <MemoryRouter>
+      <ExpertSplit peer="doc" />
+    </MemoryRouter>,
+  );
+  expect(await screen.findByText("相关任务")).toBeVisible();
+  expect(screen.queryByText(/小o 移交/)).toBeNull();
+});
+
 it("keeps confirmation in the direct expert chat without enabling the chief's manual form", async () => {
   mockTasks([]);
   const view = render(page("doc"));

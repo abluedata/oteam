@@ -1,5 +1,6 @@
 import { useState } from "react";
 import { Button, Input } from "antd";
+import { MAX_PRIVATE_TEXT } from "../utils/coordinationCommands";
 import { useTranslation } from "react-i18next";
 import type { useProposalReview } from "../hooks/useProposalReview";
 import styles from "./DispatchProposalCard.module.less";
@@ -45,7 +46,7 @@ function Editor({
           disabled={busy}
           value={instruction}
           rows={4}
-          maxLength={4000}
+          maxLength={MAX_PRIVATE_TEXT}
           onChange={(e) => setInstruction(e.target.value)}
         />
       </label>

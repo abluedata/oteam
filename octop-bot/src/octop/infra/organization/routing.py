@@ -10,7 +10,7 @@ from pydantic import BaseModel, ConfigDict, Field, model_validator
 from octop.infra.workspaces.delegation import WorkspaceGrant
 
 from .personal_experts import ExpertRef, resolve_experts
-from .personal_routing import External, TaskOptions, WorkspaceEngine
+from .personal_routing import MAX_PRIVATE_TEXT, External, TaskOptions, WorkspaceEngine
 
 
 class Intent(BaseModel):
@@ -66,6 +66,12 @@ class Intent(BaseModel):
         return self
 
 
+class PrivateIntent(Intent):
+    """Private chat accepts long text. The general organization API keeps its own limit."""
+
+    goal: str = Field(min_length=1, max_length=MAX_PRIVATE_TEXT)
+
+
 class Router(BaseModel):
     router_id: str
     kind: Literal["personal", "organization", "agent"]
@@ -98,7 +104,7 @@ class Plan(BaseModel):
     workspace_engine: WorkspaceEngine | None = Field(default=None, exclude_if=lambda v: v is None)
     workspace_grant: WorkspaceGrant | None = Field(default=None, exclude_if=lambda v: v is None)
     workspace_grants: list[WorkspaceGrant] = Field(default_factory=list, exclude_if=lambda v: not v)
-    intent: Intent
+    intent: Intent | PrivateIntent
     agents: list[str]
     decider: int
     routers: list[Router]
@@ -146,7 +152,7 @@ def route(
     if personal_chat and (
         team is not None
         or decider not in (None, owner)
-        or intent != Intent(goal=intent.goal, visibility="private")
+        or intent != type(intent)(goal=intent.goal, visibility="private")
     ):
         raise ValueError("personal chat only supports private text tasks")
     # Deliberately conservative capacity estimate, not a billable token count.

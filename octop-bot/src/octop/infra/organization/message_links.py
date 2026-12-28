@@ -30,9 +30,9 @@ from .personal_experts import live_expert, private_task_thread
 from .personal_materials import check_budget
 from .personal_receipts import ExecutionStep, execution_steps, interruption_status, personal_request
 from .personal_receipts import result_excerpt as result_excerpt
-from .personal_routing import TaskOptions
+from .personal_routing import MAX_PRIVATE_TEXT, TaskOptions
 from .project_messages import ordinary_messages, project_failure_reason
-from .routing import Intent
+from .routing import PrivateIntent
 from .workspace_engine import check_workspace_engine
 
 MessageSourceKind = Literal["chat_thread", "bot_group"]
@@ -218,7 +218,7 @@ class MessageLinks:
             require_experts=require_experts,
             source_thread=source_id,
             command_id="chat:" + hashlib.sha256(f"{source_id}\0{command_id}".encode()).hexdigest(),
-            intent=Intent(goal=instruction, visibility="private"),
+            intent=PrivateIntent(goal=instruction, visibility="private"),
             criteria="只报告有实际依据的变更和未核实的内容。"
             if execution and execution.has_workspace
             else "先写结论或交付内容，再简要说明做了什么、哪些未核实。不要声称执行过外部操作。",
@@ -288,7 +288,7 @@ class MessageLinks:
         require_confirmation: Callable[[DatabasePool], bool] | None = None,
         continuation: Continuation | None = None,
     ) -> LinkedTaskMessage:
-        if not task_id or not message_id or not text.strip() or len(text) > 4000:
+        if not task_id or not message_id or not text.strip() or len(text) > MAX_PRIVATE_TEXT:
             raise ControlError("clarification_required")
         item = next(
             (

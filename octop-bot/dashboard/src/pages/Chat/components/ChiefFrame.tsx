@@ -4,6 +4,7 @@ import type {
   ReceiptQuote,
 } from "../../../api/modules/organizationMessages";
 import { TaskArchiveContext, useTaskArchive } from "../hooks/useTaskQueue";
+import { TaskChoiceContext, type TaskChoiceActions } from "./TaskChoiceCard";
 import { useCurrentUser } from "../../../hooks/useCurrentUser";
 import type { ChatMessage } from "../hooks/sseHelpers";
 import {
@@ -38,6 +39,7 @@ type Selection = {
   quote?: ReceiptQuote;
 };
 interface Props {
+  choice?: TaskChoiceActions | null;
   chief?: string | null;
   messages?: readonly ChatMessage[];
   compactChat?: boolean;
@@ -85,6 +87,7 @@ function restored(scope: string): Selection | null {
 }
 
 export function ChiefFrame({
+  choice,
   chief,
   messages,
   compactChat,
@@ -290,7 +293,9 @@ export function ChiefFrame({
             value={split ? conversation.root.group_id : undefined}
           >
             <HandoffReceipts.Provider value={receipts}>
-              {children}
+              <TaskChoiceContext.Provider value={choice ?? null}>
+                {children}
+              </TaskChoiceContext.Provider>
             </HandoffReceipts.Provider>
           </SelectedHandoff.Provider>
         </div>

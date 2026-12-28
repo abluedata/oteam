@@ -18,7 +18,7 @@ from .dispatch_proposals import prior_acceptance
 from .goals import Goal, Goals
 from .personal_actions import PersonalAction, action_key, fingerprint
 from .personal_experts import assigned_expert, chief_runner, private_task_thread
-from .personal_routing import TaskOptions
+from .personal_routing import MAX_PRIVATE_TEXT, TaskOptions
 
 if TYPE_CHECKING:
     from .message_links import LinkedTaskMessage, MessageLinks
@@ -90,7 +90,7 @@ class Continuation:
             or not self.task_id
             or not mid
             or not text.strip()
-            or len(text) > 4000
+            or len(text) > MAX_PRIVATE_TEXT
             or bool(question_id) != (action == "reply")
         ):
             raise ControlError("invalid")

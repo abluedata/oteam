@@ -114,6 +114,7 @@ def check_recipients(
     assignments: Iterable[tuple[str, str]],
     *,
     named_by_owner: str = "",
+    original_request: str = "",
 ) -> None:
     """Validate each job before starting a batch and again inside its write transaction."""
     source = private_task_thread(db, owner, tid).agent_id
@@ -126,5 +127,15 @@ def check_recipients(
     for text, recipient in assignments:
         approved = named_by_owner == recipient and can_join_bot_group(row)
         candidates = roster if approved else addressed_experts(row, roster, text)
+        if original_request and not approved:
+            # Changing the instructions on a signed card preserves an explicit
+            # nomination, unless the edit addresses another expert or retracts it.
+            peers = {r.agent_id for r in candidates if r.agent_id != source}
+            if peers and recipient not in peers:
+                raise ControlError("expert_unavailable")
+            if not peers and recipient != source:
+                previous = addressed_experts(row, roster, original_request)
+                if not any(r.agent_id == recipient and r.name in text for r in previous):
+                    candidates = previous
         if declines_dispatch(text) or not any(r.agent_id == recipient for r in candidates):
             raise ControlError("expert_unavailable")

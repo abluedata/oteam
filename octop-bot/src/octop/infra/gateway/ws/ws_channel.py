@@ -194,25 +194,30 @@ class WebSocketChannel(BaseChannel):
                 )
             current = message
             while True:
+                text_only = True
                 saw_tool_result = False
                 preempted = False
                 stream = processor.iter_turn_chunks(current)
                 async for chunk in stream:
                     chunk_type = str(chunk.get("type") or "") if isinstance(chunk, dict) else ""
                     if preempted and chunk_type not in ("done", "error"):
-                        # Cancel already landed at the tool boundary. Later
-                        # tokens are not in the checkpoint — do not show them.
+                        # A superseded draft must not stream over its revision.
                         continue
+                    if chunk_type in (
+                        "tool_call_chunk",
+                        "tool_result",
+                        "attachment",
+                        "hitl_required",
+                    ):
+                        text_only = False
                     if (
                         not preempted
                         and chunk_type in ("token", "tool_call_chunk")
-                        and saw_tool_result
-                        and self._steer.has_pending(thread_id)
+                        and (saw_tool_result or text_only)
+                        and self._steer.has_pending(thread_id, revision_only=not saw_tool_result)
                     ):
-                        # First model output after a completed tools superstep.
-                        # Drop this chunk: the checkpoint still ends at the
-                        # tool results, and the client must not render text
-                        # the continuation will not see.
+                        # Normal steers wait for the next tools boundary. Explicit
+                        # text revisions can also stop the obsolete draft early.
                         preempted = True
                         self._steer.set_phase(thread_id, "between_model_steps")
                         cancel = getattr(processor, "cancel_agent_stream", None)
@@ -255,6 +260,8 @@ class WebSocketChannel(BaseChannel):
                     if chunk_type == "tool_result":
                         saw_tool_result = True
                         self._steer.set_phase(thread_id, "awaiting_tools")
+                    elif chunk_type == "tool_call_chunk":
+                        saw_tool_result = False
                 if failed or self._steer.is_hitl_paused(thread_id):
                     break
                 await close_event_stream(stream)
@@ -301,11 +308,7 @@ class WebSocketChannel(BaseChannel):
                         "thread_id": thread_id,
                     },
                 )
-                current = _continuation_inbound(
-                    message,
-                    text=outcome.text,
-                    blocks=outcome.content_blocks,
-                )
+                current = _continuation_inbound(message, outcome)
         except Exception as exc:
             failed = True
             logger.exception("websocket turn failed")
@@ -490,16 +493,12 @@ def _media_kind(media: ContentPart) -> str:
     return "file"
 
 
-def _continuation_inbound(
-    original: InboundMessage,
-    *,
-    text: str,
-    blocks: tuple[dict[str, Any], ...] = (),
-) -> InboundMessage:
+def _continuation_inbound(original: InboundMessage, bundle: DrainBundle) -> InboundMessage:
     """Clone inbound for a steer continuation (same thread / connection)."""
     meta = dict(original.metadata or {})
     meta.pop("_resume_of", None)
-    content = _content_from_steer(text, blocks)
+    meta["client_message_id"] = bundle.message_id
+    content = _content_from_steer(bundle.text, bundle.content_blocks)
     attachments = inbound_attachments_from_parts(content)
     if attachments:
         meta[INBOUND_ATTACHMENTS_KEY] = attachments
@@ -554,6 +553,7 @@ async def resume_parked_steers(
         logger.error("steer resume has no dashboard queue thread=%s", thread_id)
         return
     meta = steer.continuation_metadata(thread_id)
+    meta["client_message_id"] = bundle.message_id
     meta["thread_id"] = thread_id
     meta["session_key"] = session_key
     # Subscribers already on the thread receive the turn. This id only

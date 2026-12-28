@@ -1,4 +1,5 @@
 import { useLayoutEffect, useRef, useState } from "react";
+import { MAX_PRIVATE_TEXT } from "../utils/coordinationCommands";
 import { useTranslation } from "react-i18next";
 import {
   externalAgentLabels,
@@ -130,7 +131,7 @@ export function HandoffComposer({
     const body = text.trim();
     if (!canSendAny || busy.current || hidden || (reply && !reply.valid))
       return false;
-    if (!body || body.length > 4000) {
+    if (!body || Array.from(body).length > MAX_PRIVATE_TEXT) {
       setError(t(body ? "handoffPane.tooLong" : "handoffPane.imageText"));
       return false;
     }

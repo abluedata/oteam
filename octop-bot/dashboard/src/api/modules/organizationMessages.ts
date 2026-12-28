@@ -154,7 +154,7 @@ export interface LinkGoalMessageInput {
 }
 
 export interface ParallelReply {
-  kind: "answer" | "clarify" | "accepted" | "proposal" | "inactive";
+  kind: "answer" | "clarify" | "accepted" | "proposal" | "inactive" | "steered";
   message_id: string;
   text?: string;
   tool?: string;
@@ -162,6 +162,11 @@ export interface ParallelReply {
 }
 
 export interface ParallelPreview {
+  attachment?: {
+    filename: string;
+    workspace_path: string;
+    media_type: string;
+  } | null;
   message_id: string;
   text: string;
   timestamp: number;
@@ -169,14 +174,20 @@ export interface ParallelPreview {
 }
 
 export const organizationMessagesApi = {
-  parallelPending: (source: string, signal: AbortSignal) =>
-    request<ParallelPreview[]>(
-      `/organization/chat-coordination/parallel?source_id=${encodeURIComponent(
-        source,
-      )}`,
+  parallelPending: (
+    source: string,
+    signal: AbortSignal,
+    checking: string[] = [],
+  ) => {
+    const query = new URLSearchParams({ source_id: source });
+    for (const id of checking) query.append("checking", id);
+    return request<ParallelPreview[]>(
+      `/organization/chat-coordination/parallel?${query}`,
       { signal, cache: "no-store" },
-    ),
+    );
+  },
   parallel: (body: {
+    attachment?: { filename: string; workspace_path: string; sha256: string };
     source_id: string;
     command_id: string;
     text: string;
@@ -224,6 +235,7 @@ export const organizationMessagesApi = {
       body: JSON.stringify(body),
     }),
   continueTask: (body: {
+    expected_action?: "append" | "reply" | "reopen";
     quote?: ReceiptQuote;
     source_id: string;
     task_id: string;

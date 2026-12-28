@@ -26,14 +26,13 @@ def _filename(name: str) -> bool:
     )
 
 
-class TextUpload(BaseModel):
+class TextFile(BaseModel):
     model_config = ConfigDict(extra="forbid", strict=True, frozen=True)
     kind: Literal["file"] = "file"
     media_type: Literal["text/plain"] = "text/plain"
     workspace_path: str
     filename: str
     sha256: str = Field(pattern="^[0-9a-f]{64}$")
-    message_id: str = Field(min_length=1)
 
     @field_validator("workspace_path")
     @classmethod
@@ -48,6 +47,10 @@ class TextUpload(BaseModel):
         if not _filename(name):
             raise ValueError("invalid TXT name")
         return name
+
+
+class TextUpload(TextFile):
+    message_id: str = Field(min_length=1)
 
 
 def decode_text(data: bytes) -> str:

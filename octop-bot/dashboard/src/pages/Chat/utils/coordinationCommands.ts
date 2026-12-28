@@ -33,19 +33,40 @@ export function coordinationCommand(value: string): Command | null {
   return null;
 }
 
+export const MAX_PRIVATE_TEXT = 12000;
+
+export function parallelFile(attachments: EnqueueChatItemInput["attachments"]) {
+  if (attachments?.length !== 1) return;
+  const [file] = attachments;
+  if (
+    file.kind !== "file" ||
+    !file.textHandoff ||
+    !file.workspacePath ||
+    !file.filename ||
+    !file.textDigest ||
+    !/^[a-f0-9]{64}$/.test(file.textDigest)
+  )
+    return;
+  return {
+    filename: file.filename,
+    workspace_path: file.workspacePath,
+    sha256: file.textDigest,
+  };
+}
+
 export function isParallelText({
   text,
   attachments,
   composerContext: ctx,
 }: EnqueueChatItemInput) {
   return (
-    !attachments?.length &&
+    (!attachments?.length || (!!text.trim() && !!parallelFile(attachments))) &&
     !ctx?.skills?.length &&
     !ctx?.connectors?.length &&
     !ctx?.knowledgeBaseIds?.length &&
     !ctx?.targetAgents?.length &&
     !text.trimStart().startsWith("/") &&
-    Array.from(text).length <= 4000 &&
+    Array.from(text).length <= MAX_PRIVATE_TEXT &&
     !coordinationCommand(text)
   );
 }

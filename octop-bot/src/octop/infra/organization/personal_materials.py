@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import re
 from typing import Any
 
 from octop.infra.db.pool import DatabasePool
@@ -41,8 +42,41 @@ def check_budget(*parts: str) -> None:
         raise ControlError("context_budget")
 
 
+TASK_PREFIXES = ("result:", "file:")
+
+
+def check_material_scope(text: str, refs: list[str]) -> None:
+    """An explicit exclusion narrows the material, never authorizes a recipient."""
+    for prefix, nouns in (
+        ("result:", r"(?:交付(?:结果|物)|结果|成果)"),
+        ("file:", r"(?:原始?|源)?(?:附件|文件|TXT)"),
+    ):
+        if any(ref.startswith(prefix) for ref in refs) and re.search(
+            rf"(?:不要|不得|禁止|不|别|勿)\s*(?:转发?|发送?|引用|携带|包含|带上?|转交)\s*{nouns}",
+            text,
+            re.I,
+        ):
+            raise ControlError("dispatch_declined")
+
+
+def has_task_material(materials: str) -> bool:
+    if not materials:
+        return False
+    try:
+        header = json.loads(materials.partition("\n")[0])
+    except ValueError:
+        return False
+    return isinstance(header, dict) and any(ref.startswith(TASK_PREFIXES) for ref in header)
+
+
 def referenced_material(
-    db: DatabasePool, owner: int, tid: str, turn: dict[str, Any], refs: list[str]
+    db: DatabasePool,
+    owner: int,
+    tid: str,
+    turn: dict[str, Any],
+    refs: list[str],
+    *,
+    verifying: bool = False,
 ) -> str:
     private_task_thread(db, owner, tid)
     mid = str(turn["message_id"])
@@ -52,12 +86,26 @@ def referenced_material(
         raise ControlError("source_conflict")
     if not refs:
         return ""
-    if len(refs) > 32 or not turn.get("history_ready") or repo.projection_status(tid) != "ready":
+    check_material_scope(text=turn["text"], refs=refs)
+    if len(refs) > 32 or (
+        any(not ref.startswith(TASK_PREFIXES) for ref in refs)
+        and (not turn.get("history_ready") or repo.projection_status(tid) != "ready")
+    ):
         raise ControlError("clarify_missing_material")
     visible = turn.get("refs") or {}
     sources: dict[str, str] = {}
     bodies: list[str] = []
     for ref in dict.fromkeys(refs):
+        if ref.startswith(TASK_PREFIXES):
+            from .personal_actions import task_material
+
+            expected = (turn.get("task_refs") or {}).get(ref)
+            if not verifying and not expected:
+                raise ControlError("clarify_missing_material")
+            body, digest = task_material(db, owner, tid, ref, expected)
+            sources[ref] = digest
+            bodies.append(f"[source_message_id={json.dumps(ref, ensure_ascii=False)}]\n{body}")
+            continue
         if not ref or ref == mid or ref not in visible:
             raise ControlError("clarify_missing_material")
         row = repo.anchored_message(tid, None, ref)
@@ -101,5 +149,5 @@ def verify_source(
         "history_ready": True,
         "history_end": ThreadMessageRepo(db).head(tid),
     }
-    if referenced_material(db, owner, tid, turn, list(sources)) != materials:
+    if referenced_material(db, owner, tid, turn, list(sources), verifying=True) != materials:
         raise ControlError("clarify_missing_material")

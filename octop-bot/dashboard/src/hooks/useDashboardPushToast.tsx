@@ -341,6 +341,7 @@ export function useDashboardPushToast(
           sessionId: parsed.thread_id,
           agentId: parsed.agent_id,
         });
+        if (parsed.refresh_only) return;
         const permission = readSystemNotifyPermission(
           window.isSecureContext,
           typeof Notification === "undefined" ? undefined : Notification,

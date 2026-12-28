@@ -10,14 +10,15 @@ from typing import TYPE_CHECKING, Any
 
 from octop.infra.db.pool import DatabasePool
 from octop.infra.db.repos.settings import SettingsRepo
+from octop.infra.db.repos.thread_messages import ThreadMessageRepo
 from octop.infra.gateway.media.private_text import TextUpload
 from octop.infra.run_control import Command, ControlError, Snapshot
 
 from .goals import Goal, Goals
 from .personal_addressees import check_recipients
 from .personal_experts import assigned_expert, private_task_thread
-from .personal_images import PersonalImage
-from .personal_materials import check_budget, verify_source
+from .personal_images import PersonalImage, matches_upload_turn
+from .personal_materials import check_budget, has_task_material, verify_source
 
 if TYPE_CHECKING:
     from .personal_continuation import Continuation
@@ -145,7 +146,9 @@ class PersonalAction:
 
             check_proposal(db, self.owner, self.tid, self.mid, self.proposal_id)
         else:
-            if self.require_confirmation and self.require_confirmation(db):
+            if has_task_material(self.materials) or (
+                self.require_confirmation and self.require_confirmation(db)
+            ):
                 raise ControlError("confirmation_required")
             verify_source(
                 db, self.owner, self.tid, self.mid, self.text, self.materials, images, text_file
@@ -176,13 +179,20 @@ class PersonalAction:
                 raise ControlError("stale")
         else:
             words = instruction if batch.requests and not batch.excerpts else self.text
-            named = ""
+            named = original_request = ""
             if self.proposal_id:
                 from .dispatch_proposals import reviewed_recipient
 
-                named = reviewed_recipient(db, self.owner, self.tid, self.mid, self.proposal_id)
+                named, original_request = reviewed_recipient(
+                    db, self.owner, self.tid, self.mid, self.proposal_id
+                )
             check_recipients(
-                db, self.owner, self.tid, ((words, target) for target in ids), named_by_owner=named
+                db,
+                self.owner,
+                self.tid,
+                ((words, target) for target in ids),
+                named_by_owner=named,
+                original_request=original_request,
             )
         if self.continuation:
             if batch.requests or self.text != instruction:
@@ -283,6 +293,9 @@ class PersonalAction:
 
 @dataclass(frozen=True)
 class _CompletedRound:
+    version: dict[str, Any]
+    source_message_id: str
+    text_file: TextUpload | None
     parent_id: str
     memory: str
     header: str
@@ -302,7 +315,7 @@ def _completed_round(
     goal = Goals(db).read(owner, gid)
     with db.connect() as conn:
         row = conn.execute(
-            """SELECT l.source_id, l.agent_id, l.created_by, l.source_kind, g.memory
+            """SELECT l.source_id, l.agent_id, l.created_by, l.source_kind, l.source_message_id, g.memory
                FROM organization_message_links l JOIN bot_groups g ON g.group_id=l.group_id
                WHERE l.group_id=? ORDER BY l.id LIMIT 1""",
             (gid,),
@@ -340,6 +353,13 @@ def _completed_round(
             if change.materials:
                 updates.append(f"[references]\n{change.materials}\n")
         return _CompletedRound(
+            version={
+                "run_id": snap.run_id,
+                "generation": snap.generation,
+                "requirements_version": snap.requirements_version,
+            },
+            source_message_id=row["source_message_id"] or "",
+            text_file=goal.plan.execution.text_file if goal.plan.execution else None,
             parent_id=goal.plan.parent_task_id,
             memory=row["memory"],
             header=f"\n[parent_task_id={gid} run={snap.run_id} version={snap.requirements_version}]\n",
@@ -369,6 +389,36 @@ def check_latest(
         ).fetchone()
     if prior:
         raise ControlError("stale")
+
+
+def task_material(
+    db: DatabasePool, owner: int, tid: str, ref: str, expected: dict[str, Any] | None
+) -> tuple[str, str]:
+    """Read only one reviewed artifact. Never export prior prompts, memory or workspace paths."""
+    from .personal_continuation import single_text_task
+
+    kind, _, gid = ref.partition(":")
+    chief = private_task_thread(db, owner, tid)
+    goal = Goals(db).read(owner, gid)
+    if kind not in ("result", "file") or not single_text_task(goal):
+        raise ControlError("clarify_missing_material")
+    check_latest(db, owner, tid, gid)
+    item = _completed_round(db, owner, tid, chief.agent_id, gid, goal.plan.experts[0].agent_id)
+    if expected is not None and item.version != expected:
+        raise ControlError("stale")
+    body = item.result
+    if kind == "file":
+        upload = item.text_file
+        if not upload or upload.message_id != item.source_message_id:
+            raise ControlError("clarify_missing_material")
+        row = ThreadMessageRepo(db).anchored_message(tid, None, upload.message_id)
+        if not row or not matches_upload_turn(row, owner, item.request, [upload.model_dump()]):
+            raise ControlError("clarify_missing_material")
+        # matches_upload_turn checked the canonical TXT envelope and original SHA-256.
+        content = json.loads(row.message_json)["data"]["content"]
+        raw = json.loads(content[len(item.request) + 2 :])["txt_material"]
+        body = upload.filename + "\n" + raw
+    return body, fingerprint(ref, item.version, body)
 
 
 def parent_material(db: DatabasePool, owner: int, tid: str, gid: str, assistant: str) -> str:

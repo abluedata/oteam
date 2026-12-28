@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import hashlib
 import mimetypes
 from pathlib import Path
 from typing import Any
@@ -20,6 +21,7 @@ from octop.api.deps import current_user, get_server
 from octop.config import DEFAULT_MAX_UPLOAD_MB, upload_mb_to_bytes
 from octop.infra.gateway.media.attachment_hints import sniff_image_media_type
 from octop.infra.gateway.media.inbound_store import INBOUND_EXTENSION_MEDIA_TYPES
+from octop.infra.gateway.media.private_text import MAX_TEXT_BYTES
 from octop.infra.organization.personal_images import validated_image_digest
 from octop.infra.organization.personal_panel import authorize_upload
 from octop.infra.remote_access.adapter import control_errors
@@ -108,4 +110,6 @@ async def upload_attachment(
         payload["upload_id"] = await asyncio.to_thread(
             target.issue, server.services.db, user.id, stored.data_path, stored.media_type, digest
         )
+    elif stored.media_type == "text/plain" and 0 < len(data) <= MAX_TEXT_BYTES:
+        payload["text_sha256"] = hashlib.sha256(data).hexdigest()
     return payload

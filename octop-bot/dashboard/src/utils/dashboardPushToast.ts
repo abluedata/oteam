@@ -1,5 +1,6 @@
 export type DashboardPushEvent = {
   type: "dashboard_push";
+  refresh_only?: true;
   agent_id: string;
   thread_id: string;
   text: string;
@@ -16,8 +17,17 @@ export function parseDashboardPushFrame(
   const agentId = typeof obj.agent_id === "string" ? obj.agent_id.trim() : "";
   const threadId =
     typeof obj.thread_id === "string" ? obj.thread_id.trim() : "";
+  if (!agentId || !threadId) return null;
+  if (obj.refresh_only === true)
+    return {
+      type: "dashboard_push",
+      refresh_only: true,
+      agent_id: agentId,
+      thread_id: threadId,
+      text: "",
+    };
   const text = typeof obj.text === "string" ? obj.text : "";
-  if (!agentId || !threadId || !text.trim()) return null;
+  if (!text.trim()) return null;
   const name = typeof obj.agent_name === "string" ? obj.agent_name.trim() : "";
   return {
     type: "dashboard_push",

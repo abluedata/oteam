@@ -39,10 +39,12 @@ export function useInboxLabels(
   contact: ExpertConversation,
 ) {
   const { t } = useTranslation();
-  const related = groups.some(
-    ({ root }) =>
-      root.agent_id === contact.id || isExpertSource(root, contact.chiefId),
-  );
+  const related =
+    (!groups.length && !contact.assignment && Boolean(contact.chiefId)) ||
+    groups.some(
+      ({ root }) =>
+        root.agent_id === contact.id || isExpertSource(root, contact.chiefId),
+    );
   return {
     heading: related
       ? t("chat.workspace.relatedTasks", "相关任务")

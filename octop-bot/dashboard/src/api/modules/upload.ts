@@ -4,6 +4,7 @@ export type HandoffUpload = { source_id: string; task_id: string };
 
 export interface UploadResponse {
   upload_id?: string;
+  text_sha256?: string;
   path: string;
   workspace_path: string;
   filename: string;

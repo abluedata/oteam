@@ -53,6 +53,8 @@ _CONTINUATION_META_KEYS = frozenset(
         "reasoning_mode",
         "reasoning_effort",
         "conversation_mode",
+        "session_mode",
+        "octop_bot_browser",
         "hitl_policy",
         "target_agent_ids",
         COMPOSER_CTX_KEY,
@@ -290,10 +292,16 @@ class SteerCoordinator:
                 and not self._park_expired(state)
             )
 
-    def has_pending(self, thread_id: str) -> bool:
+    def has_pending(self, thread_id: str, *, revision_only: bool = False) -> bool:
         with self._lock:
             state = self._by_thread.get(thread_id.strip())
-            return state is not None and bool(state.queue)
+            if (
+                not state
+                or not state.queue
+                or (revision_only and state.phase not in STEERABLE_PHASES)
+            ):
+                return False
+            return not revision_only or any(item.revise for item in state.queue)
 
     def is_hitl_paused(self, thread_id: str) -> bool:
         with self._lock:
@@ -311,12 +319,7 @@ class SteerCoordinator:
             if key not in metadata:
                 continue
             value = metadata[key]
-            if isinstance(value, list):
-                kept[key] = list(value)
-            elif isinstance(value, dict):
-                kept[key] = dict(value)
-            else:
-                kept[key] = value
+            kept[key] = value.copy() if isinstance(value, (list, dict)) else value
         with self._lock:
             state = self._by_thread.get(thread_id.strip())
             if state is not None:
@@ -408,6 +411,7 @@ class SteerCoordinator:
         delivery: Delivery = "auto",
         hitl_paused: bool = False,
         content_blocks: list[dict[str, Any]] | None = None,
+        revise: bool = False,
     ) -> AdmitResult | None:
         """Return None when the caller should start a normal new turn (idle)."""
         cleaned = (text or "").strip()
@@ -523,7 +527,9 @@ class SteerCoordinator:
                     emit_queued=False,
                 )
 
-            if len(state.queue) >= STEER_DEPTH_CAP:
+            if len(state.queue) >= STEER_DEPTH_CAP or (
+                revise and state.continuation_count >= STEER_CONTINUATION_CAP
+            ):
                 return SteerAdmitReject(
                     reason="queue_full",
                     client_pending_id=cpid,
@@ -538,6 +544,7 @@ class SteerCoordinator:
                 text=cleaned,
                 preview=preview_text(cleaned) or _block_preview(blocks),
                 content_blocks=blocks,
+                revise=revise,
             )
             state.queue.append(item)
             state.known[cpid] = pending_id
@@ -564,15 +571,7 @@ class SteerCoordinator:
             state = self._by_thread.get(thread_id.strip())
             cpid = (client_pending_id or "").strip()
             pid = (pending_id or "").strip()
-            if not cpid or not pid:
-                return RemoveResult(
-                    status="already_gone",
-                    turn_id=turn_id,
-                    client_pending_id=cpid,
-                    pending_id=pid,
-                    already_gone=True,
-                )
-            if state is None or state.turn_id != turn_id.strip():
+            if not cpid or not pid or state is None or state.turn_id != turn_id.strip():
                 return RemoveResult(
                     status="already_gone",
                     turn_id=turn_id,

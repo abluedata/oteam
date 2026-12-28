@@ -13,7 +13,7 @@ from .goals import module_allowed
 from .personal_actions import action_key, reject_target, unstarted_reference
 from .personal_addressees import check_recipients
 from .personal_experts import expert_by_id_or_name, personal_experts, private_task_thread
-from .personal_routing import TaskOptions
+from .personal_routing import MAX_PRIVATE_TEXT, TaskOptions
 
 
 def validate_turn(db: DatabasePool, owner: int, tid: str, turn: dict[str, Any]) -> None:
@@ -24,7 +24,7 @@ def validate_turn(db: DatabasePool, owner: int, tid: str, turn: dict[str, Any]) 
         or not 0 < len(mid.strip()) <= 256
         or not isinstance(text, str)
         or not text.strip()
-        or len(text) > 4000
+        or len(text) > MAX_PRIVATE_TEXT
     ):
         raise ControlError("requires_private_text_turn")
     chief = private_task_thread(db, owner, tid)
@@ -172,7 +172,7 @@ def independent_options(
             tr("octop_bot.referenced_job", locale, index=i, request=turn["text"])
             for i in range(1, len(excerpts) + 1)
         )
-        if any(len(part) > 4000 for part in parts):
+        if any(len(part) > MAX_PRIVATE_TEXT for part in parts):
             raise ControlError("context_budget") from exc
     keys = assistant_ids or [assistant] * len(parts)
     runs = []

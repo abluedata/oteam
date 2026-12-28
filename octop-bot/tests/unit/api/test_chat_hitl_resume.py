@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+import asyncio
 import json
+from types import SimpleNamespace
 from typing import Any
 from unittest.mock import AsyncMock, MagicMock
 
@@ -10,6 +12,106 @@ import pytest
 
 from octop.api.routers.chat.routes import iter_dashboard_hitl_resume_sse
 from octop.infra.gateway.hitl.coordinator import HitlChannelCoordinator
+
+
+@pytest.mark.parametrize("drop", ["disconnect", "write_error", "connected", "next_turn"])
+async def test_approved_progress_finishes_once_on_refresh_and_only_invalidates_history(
+    monkeypatch, drop
+):
+    from fastapi import Request
+
+    from octop.api.routers.chat import history, routes
+    from octop.api.routers.chat.models import HitlResumeBody
+    from octop.infra.gateway.ws import ws_channel
+
+    row = SimpleNamespace(contributed=False, user_id=9)
+    monkeypatch.setattr(history, "_require_thread", lambda *_: row)
+    drained = AsyncMock()
+    monkeypatch.setattr(ws_channel, "resume_parked_steers", drained)
+    hitl = HitlChannelCoordinator()
+    record = hitl.store.register(
+        thread_id="private",
+        agent_id="expert",
+        user_id=9,
+        session_key="sk",
+        channel_type="dashboard",
+        action_requests=[{"name": "octop_bot_progress", "args": {}}],
+        review_configs=None,
+    )
+    first = asyncio.Event()
+    observed = asyncio.Event()
+    steps = []
+
+    async def resume(**kwargs):
+        steps.append("approved")
+        yield {"type": "tool_result", "output": "private choice"}
+        await observed.wait()
+        await asyncio.sleep(0)
+        steps.append("saved")
+        steer.get_state.return_value = (
+            SimpleNamespace(turn_id="other") if drop == "next_turn" else None
+        )
+        yield {"type": "done"}
+
+    notify = AsyncMock()
+    end = AsyncMock()
+    steer = MagicMock()
+    steer.get_state.return_value = SimpleNamespace(
+        turn_id="original", user_id=9, phase="hitl_paused", queue=[]
+    )
+    gateway = SimpleNamespace(
+        processor=SimpleNamespace(hitl_coordinator=hitl, iter_hitl_resume_chunks=resume),
+        ws_hub=SimpleNamespace(
+            push_to_user=notify, push_to_thread=end, is_turn_active=lambda _: False
+        ),
+        steer=steer,
+    )
+    server = SimpleNamespace(app_runtime=SimpleNamespace(gateway=gateway))
+    spec = "2.4" if drop == "write_error" else "2.3"
+    scope = {"type": "http", "headers": [], "asgi": {"spec_version": spec}}
+
+    async def receive():
+        await first.wait()
+        if drop in ("disconnect", "next_turn"):
+            observed.set()
+            return {"type": "http.disconnect"}
+        await asyncio.Event().wait()
+
+    async def send(message):
+        if not message.get("body"):
+            return
+        first.set()
+        if drop == "write_error":
+            observed.set()
+            raise OSError("client closed")
+        if drop == "connected":
+            observed.set()
+
+    body = HitlResumeBody(
+        thread_id="private", pending_id=record.pending_id, decisions=[{"type": "approve"}]
+    )
+    response = await routes.resume_hitl(
+        "expert", body, Request(scope, receive=receive), user=SimpleNamespace(id=9), server=server
+    )
+    await asyncio.wait_for(response(scope, receive, send), 2)
+    assert steps == ["approved", "saved"] and record.status == "approved"
+    drained.assert_awaited_once()
+    if drop in ("connected", "next_turn"):
+        end.assert_not_awaited()
+    else:
+        end.assert_awaited_once_with("private", {"type": "turn.ended", "turn_id": "original"})
+    if drop == "connected":
+        notify.assert_not_awaited()
+    else:
+        notify.assert_awaited_once_with(
+            9,
+            {
+                "type": "dashboard_push",
+                "refresh_only": True,
+                "agent_id": "expert",
+                "thread_id": "private",
+            },
+        )
 
 
 def _parse_sse_chunks(raw: str) -> list[dict[str, Any]]:

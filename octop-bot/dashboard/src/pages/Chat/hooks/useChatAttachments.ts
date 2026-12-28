@@ -141,7 +141,7 @@ export function useChatAttachments(
               ...(chief &&
               !handoff &&
               (await canTransferText(file, res.media_type))
-                ? { textHandoff: true }
+                ? { textHandoff: true, textDigest: res.text_sha256 }
                 : {}),
               ...(handoff
                 ? { uploadId: res.upload_id, uploadTaskId: handoff.task_id }

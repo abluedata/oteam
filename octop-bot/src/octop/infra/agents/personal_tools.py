@@ -38,9 +38,10 @@ from octop.infra.organization.personal_intent import (
     selected_options,
     validate_turn,
 )
-from octop.infra.organization.personal_materials import referenced_material
+from octop.infra.organization.personal_materials import has_task_material, referenced_material
 from octop.infra.organization.personal_routing import TaskOptions
 from octop.infra.organization.research_context import authorize_sources
+from octop.infra.organization.task_choices import progress, task_choices
 from octop.infra.run_control import ControlError
 from octop.infra.workspaces.delegation import WorkspaceBinding, WorkspaceMode, authorized_workspaces
 
@@ -97,47 +98,6 @@ def needs_confirmation(
             options, personal_experts(db, owner, bound=True, source_thread=tid)
         )
     )
-
-
-def progress(item: LinkedTaskMessage) -> dict[str, Any]:
-    return {
-        "task_id": item.group_id,
-        "title": item.title,
-        "workspace": item.workspace_name,
-        "conflicts": item.workspace_conflicts,
-        "status": item.status,
-        "parent_task_id": item.parent_task_id,
-        "requirements_version": item.requirements_version,
-        "can_guide": item.can_guide and not item.workspace_name and not item.workspace_mounts,
-        "delivery_status": item.delivery_status,
-        "delivery_error": item.delivery_error,
-        "selection_reason": item.selection_reason,
-        "selected": item.selected_experts,
-        "interruption": item.interruption,
-        "question_expired": item.question_expired,
-        "question_id": item.question_id,
-        "question_text": item.question_text,
-        "executors": list(
-            dict.fromkeys(
-                s.expert_name
-                for s in item.execution_steps
-                if s.expert_name and s.executor_ack == "responded"
-            )
-        ),
-        "steps": [
-            {
-                "name": s.expert_name,
-                "runner": s.runner,
-                "step": s.node,
-                "task": s.assignment,
-                "status": s.status,
-                "executor_ack": s.executor_ack,
-                "error": s.error,
-            }
-            for s in item.execution_steps
-        ],
-        "result": item.result_excerpt,
-    }
 
 
 def personal_tools(
@@ -359,7 +319,9 @@ def personal_tools(
                 )
                 choices = [options] * len(parts)
             for choice in choices:
-                if not await asyncio.to_thread(needs_confirmation, db, owner, turn, choice):
+                if not has_task_material(materials) and not await asyncio.to_thread(
+                    needs_confirmation, db, owner, turn, choice
+                ):
                     continue
                 if assignments:
                     # Reformatting cannot resolve a genuine confirmation requirement.
@@ -491,6 +453,7 @@ def personal_tools(
                         raise
             if updated is None and (
                 action == "reopen"
+                or has_task_material(materials)
                 or goal.plan.external_runners
                 or await asyncio.to_thread(needs_confirmation, db, owner, turn, options)
             ):
@@ -573,14 +536,17 @@ def personal_tools(
         """Answer one open expert question. This cannot approve execution or accept delivery."""
         return await guide(task_id, refs, "reply", question_id=question_id)
 
-    async def octop_bot_progress() -> dict[str, Any]:
+    async def octop_bot_progress(choose: bool = False) -> dict[str, Any]:
         """Read only this conversation's work. Report actual executors and selection_reason.
-        A saved report does not confirm client receipt. Never re-dispatch."""
+        Use choose=true only to ask the user which task to continue. Never re-dispatch."""
         await asyncio.to_thread(require_owner)
         ctx = context()
         tasks, tid = registry.personal_tasks, ctx.get("thread_id")
         if not tasks or not tid or not ctx.get("personal_request"):
             return {"status": "requires_private_chat"}
+        if choose:
+            card = await asyncio.to_thread(task_choices, tasks, owner, tid, ctx["personal_request"])
+            return card or {"status": "no_eligible_task"}
         items = await asyncio.to_thread(tasks.personal_progress, owner, tid)
         return (
             {"assignments": [progress(item) for item in items]}

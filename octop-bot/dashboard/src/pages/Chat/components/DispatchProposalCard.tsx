@@ -369,16 +369,21 @@ function CardBody({
                 >
                   <div className={styles.citationMeta}>
                     <span>
-                      引用 {idx + 1}
+                      {item.id.startsWith("result:")
+                        ? t("dispatchProposal.taskResult", "任务交付结果")
+                        : item.id.startsWith("file:")
+                        ? t("dispatchProposal.originalFile", "原始 TXT 附件")
+                        : t("dispatchProposal.messageReference", "引用")}{" "}
+                      {idx + 1}
                       {item.timeLabel ? ` · ${item.timeLabel}` : ""}
                     </span>
-                    {item.id && (
+                    {item.id && !/^(result|file):/.test(item.id) && (
                       <button
                         type="button"
                         className={styles.citationJump}
                         onClick={() => jumpToMessageAnchor(item.id)}
                       >
-                        定位原消息
+                        {t("dispatchProposal.locateOriginal", "定位原消息")}
                       </button>
                     )}
                   </div>
