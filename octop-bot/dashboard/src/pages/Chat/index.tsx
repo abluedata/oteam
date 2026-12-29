@@ -1751,6 +1751,7 @@ export default function ChatPage(props: ChatPageProps = {}) {
     ],
   );
 
+  const showUtilityRail = !embedded && !inFreeGroup && !isMobile && chiefChat;
   return (
     <ChatFilePreviewProvider
       openFilePreview={openFileAt}
@@ -1798,9 +1799,7 @@ export default function ChatPage(props: ChatPageProps = {}) {
             onCloseDock={handleDockClose}
             onDelegateFollowUp={chiefChat ? wrappedHandleSend : undefined}
             railLaunchers={miraRailLaunchers}
-            showUtilityRail={
-              !embedded && !inFreeGroup && !isMobile && chiefChat
-            }
+            showUtilityRail={showUtilityRail}
             dockSlot={
               !inFreeGroup ? (
                 <ChatDockPanels
@@ -2091,6 +2090,7 @@ export default function ChatPage(props: ChatPageProps = {}) {
                         chiefChat ? (
                           <MiraLeftHeaderBar
                             tasks={miraTasks}
+                            showTaskQueue={!showUtilityRail}
                             searchOpen={miraSearchOpen}
                             onToggleSearch={() =>
                               setMiraSearchOpen((open) => !open)

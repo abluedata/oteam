@@ -79,7 +79,7 @@ const running = task(3, "running");
 const failed = task(4, "failed");
 const paused = task(5, "paused");
 
-function bars(tasks: LinkedTaskMessage[]) {
+function bars(tasks: LinkedTaskMessage[], showUtilityRail = true) {
   const detail = vi.fn(),
     refresh = vi.fn().mockResolvedValue(undefined);
   const request = vi
@@ -104,7 +104,7 @@ function bars(tasks: LinkedTaskMessage[]) {
         chief="chief"
         threadId="thread"
         items={items}
-        showUtilityRail
+        showUtilityRail={showUtilityRail}
         dockOpen={false}
         onCloseDock={vi.fn()}
         openDetail={detail}
@@ -117,6 +117,7 @@ function bars(tasks: LinkedTaskMessage[]) {
       >
         <MiraLeftHeaderBar
           tasks={items}
+          showTaskQueue={!showUtilityRail}
           searchOpen={false}
           onToggleSearch={vi.fn()}
           profileLabel="个人"
@@ -254,15 +255,30 @@ it("opens archived cards as read-only history without a fallback to the coordina
   expect(send).not.toHaveBeenCalled();
 });
 
+it("renders only one task queue entry when the right utility rail is enabled", () => {
+  const desktop = bars([done, running], true);
+  expect(screen.getAllByRole("button", { name: "任务队列" })).toHaveLength(1);
+  expect(screen.getByTestId("mira-right-utility-rail")).toBeInTheDocument();
+  expect(screen.queryByTestId("mira-running-tasks-pill")).toBeNull();
+  desktop.unmount();
+
+  bars([done, running], false);
+  expect(screen.queryByTestId("mira-right-utility-rail")).toBeNull();
+  expect(screen.getByTestId("mira-running-tasks-pill")).toBeInTheDocument();
+});
+
 it("ranks pending answers first and counts running, paused and expired separately", async () => {
-  bars([
-    done,
-    failed,
-    paused,
-    running,
-    task(7, "waiting", { question_text: "已过期", question_expired: true }),
-    waiting,
-  ]);
+  bars(
+    [
+      done,
+      failed,
+      paused,
+      running,
+      task(7, "waiting", { question_text: "已过期", question_expired: true }),
+      waiting,
+    ],
+    false,
+  );
   const top = screen.getByTestId("mira-running-tasks-pill");
   expect(top).toHaveTextContent("待回答 1");
   expect(top).toHaveTextContent("运行中 1");
@@ -331,7 +347,7 @@ it("keeps archive and restore usable when storage is readable but full", async (
   }
 });
 it("does not count an unanswered question or a paused task as running", () => {
-  bars([waiting, paused]);
+  bars([waiting, paused], false);
   expect(screen.getByTestId("mira-running-tasks-pill")).not.toHaveTextContent(
     "运行中",
   );

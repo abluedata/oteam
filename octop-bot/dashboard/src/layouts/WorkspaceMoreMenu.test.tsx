@@ -20,11 +20,39 @@ const sections = [
 ];
 
 describe("workspace navigation menu", () => {
-  it("offers Apps when Sessions is available, including when Sessions is pinned", () => {
+  it("shows grouped items like knowledge-bases in More without duplicating pinned Apps", () => {
     const navigate = vi.fn();
     render(
       <WorkspaceMoreMenu
-        sections={[{ items: [item("sessions")] }]}
+        sections={[
+          { items: [item("sessions"), item("apps")] },
+          { id: "settings", items: [item("knowledge-bases")] },
+        ]}
+        excludeKeys={["sessions", "apps"]}
+        selectedKey="apps"
+        onNavigate={navigate}
+        onCustomize={vi.fn()}
+      />,
+    );
+    fireEvent.click(screen.getByRole("button", { name: "common.more" }));
+    expect(screen.queryByRole("menuitem", { name: "nav.apps" })).toBeNull();
+    expect(
+      screen.queryByRole("menuitem", { name: "workspaceApps.title" }),
+    ).toBeNull();
+    fireEvent.click(
+      screen.getByRole("menuitem", { name: "nav.knowledge-bases" }),
+    );
+    expect(navigate).toHaveBeenCalledWith("/knowledge-bases");
+  });
+
+  it("picks up Apps in More when the user moves it into a group", () => {
+    const navigate = vi.fn();
+    render(
+      <WorkspaceMoreMenu
+        sections={[
+          { items: [item("sessions")] },
+          { id: "settings", items: [item("apps")] },
+        ]}
         excludeKeys={["sessions"]}
         selectedKey="sessions"
         onNavigate={navigate}
@@ -32,10 +60,8 @@ describe("workspace navigation menu", () => {
       />,
     );
     fireEvent.click(screen.getByRole("button", { name: "common.more" }));
-    fireEvent.click(
-      screen.getByRole("menuitem", { name: "workspaceApps.title" }),
-    );
-    expect(navigate).toHaveBeenCalledWith("/sessions?apps=1");
+    fireEvent.click(screen.getByRole("menuitem", { name: "nav.apps" }));
+    expect(navigate).toHaveBeenCalledWith("/apps");
   });
 
   it("keeps accessible business items in More and routes admin destinations to the account menu", async () => {

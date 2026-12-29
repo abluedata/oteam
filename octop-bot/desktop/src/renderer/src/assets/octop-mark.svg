@@ -2,29 +2,29 @@
   <defs>
     <linearGradient id="m_g0" x1="56" y1="30" x2="216" y2="148" gradientUnits="userSpaceOnUse">
       <stop offset="0%" stop-color="#38BDF8"/>
-      <stop offset="52%" stop-color="#2563EB"/>
-      <stop offset="100%" stop-color="#4F46E5"/>
+      <stop offset="52%" stop-color="#3B82F6"/>
+      <stop offset="100%" stop-color="#6366F1"/>
     </linearGradient>
     <linearGradient id="m_g1" x1="214" y1="118" x2="96" y2="230" gradientUnits="userSpaceOnUse">
       <stop offset="0%" stop-color="#4F46E5"/>
-      <stop offset="55%" stop-color="#6366F1"/>
+      <stop offset="52%" stop-color="#6366F1"/>
       <stop offset="100%" stop-color="#8B5CF6"/>
     </linearGradient>
     <linearGradient id="m_g2" x1="68" y1="210" x2="108" y2="42" gradientUnits="userSpaceOnUse">
-      <stop offset="0%" stop-color="#7C3AED"/>
+      <stop offset="0%" stop-color="#8B5CF6"/>
       <stop offset="50%" stop-color="#3B82F6"/>
-      <stop offset="100%" stop-color="#0EA5E9"/>
+      <stop offset="100%" stop-color="#38BDF8"/>
     </linearGradient>
-    <linearGradient id="m_spark" x1="104" y1="104" x2="152" y2="152" gradientUnits="userSpaceOnUse">
+    <linearGradient id="m_spark" x1="101" y1="101" x2="155" y2="155" gradientUnits="userSpaceOnUse">
       <stop offset="0%" stop-color="#38BDF8"/>
       <stop offset="100%" stop-color="#818CF8"/>
     </linearGradient>
   </defs>
-    <path d="M 79.17 36.17 A 104.00 104.00 0 0 1 176.83 36.17 A 18.00 18.00 0 0 1 159.92 67.96 A 68.00 68.00 0 0 0 96.08 67.96 A 18.00 18.00 0 0 1 79.17 36.17 Z" fill="url(#m_g0)"/>
-    <path d="M 231.94 131.63 A 104.00 104.00 0 0 1 183.11 216.20 A 18.00 18.00 0 0 1 164.03 185.67 A 68.00 68.00 0 0 0 195.96 130.37 A 18.00 18.00 0 0 1 231.94 131.63 Z" fill="url(#m_g1)"/>
-    <path d="M 72.89 216.20 A 104.00 104.00 0 0 1 24.06 131.63 A 18.00 18.00 0 0 1 60.04 130.37 A 68.00 68.00 0 0 0 91.97 185.67 A 18.00 18.00 0 0 1 72.89 216.20 Z" fill="url(#m_g2)"/>
-    <circle cx="202.48" cy="85.00" r="15" fill="url(#m_g0)"/>
-    <circle cx="128.00" cy="214.00" r="15" fill="url(#m_g1)"/>
-    <circle cx="53.52" cy="85.00" r="15" fill="url(#m_g2)"/>
-    <path d="M 128.00 101.00 Q 132.68 123.33 155.00 128.00 Q 132.68 132.68 128.00 155.00 Q 123.33 132.68 101.00 128.00 Q 123.33 123.33 128.00 101.00 Z" fill="url(#m_spark)"/>
+  <path d="M 79.17 36.17 A 104.00 104.00 0 0 1 176.83 36.17 A 18.00 18.00 0 0 1 159.92 67.96 A 68.00 68.00 0 0 0 96.08 67.96 A 18.00 18.00 0 0 1 79.17 36.17 Z" fill="url(#m_g0)"/>
+  <path d="M 231.94 131.63 A 104.00 104.00 0 0 1 183.11 216.20 A 18.00 18.00 0 0 1 164.03 185.67 A 68.00 68.00 0 0 0 195.96 130.37 A 18.00 18.00 0 0 1 231.94 131.63 Z" fill="url(#m_g1)"/>
+  <path d="M 72.89 216.20 A 104.00 104.00 0 0 1 24.06 131.63 A 18.00 18.00 0 0 1 60.04 130.37 A 68.00 68.00 0 0 0 91.97 185.67 A 18.00 18.00 0 0 1 72.89 216.20 Z" fill="url(#m_g2)"/>
+  <circle cx="202.48" cy="85.00" r="15" fill="url(#m_g0)"/>
+  <circle cx="128.00" cy="214.00" r="15" fill="url(#m_g1)"/>
+  <circle cx="53.52" cy="85.00" r="15" fill="url(#m_g2)"/>
+  <path d="M 128.00 101.00 Q 132.68 123.33 155.00 128.00 Q 132.68 132.68 128.00 155.00 Q 123.33 132.68 101.00 128.00 Q 123.33 123.33 128.00 101.00 Z" fill="url(#m_spark)"/>
 </svg>

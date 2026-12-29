@@ -95,6 +95,46 @@ _ROLE_LOOKS = (
     (("视觉", "美术", "设计", "design", "illustrat"), Character(shape="gem", color="magenta")),
     (("数据", "分析", "运营", "analytics", "analyst"), Character(shape="hex", color="cyan")),
 )
+_SHAPE_PORTRAIT_IDS: dict[str, str] = {
+    "gumdrop": "default",
+    "star": "scene-marketing",
+    "moon": "scene-content-creation",
+    "gem": "scene-design",
+    "hex": "scene-data",
+    "peanut": "general-assistant",
+    "bunny": "expert-docs",
+    "kitty": "scene-tech",
+    "acorn": "karpathy-knowledge-base",
+    "wave": "scene-media",
+    "squircle": "office-automation",
+    "zed": "expert-engineering",
+    "saucer": "multi-agent-orchestrator",
+    "beacon": "ai-safety-guardian",
+    "plus": "scene-healthcare",
+    "magnet": "business-operations",
+    "pebbles": "expert-flowchart",
+    "cushion": "scene-education",
+    "ring": "ai-coding-coach",
+}
+
+
+def portrait_url_for_shape(shape: str) -> str:
+    """Map a legacy or selected character shape to a modern Oteam portrait URL."""
+    from octop.infra.agents.experts.catalog import builtin_expert_avatar_url
+
+    return builtin_expert_avatar_url(_SHAPE_PORTRAIT_IDS.get(shape, "default"))
+
+
+def fallback_expert_portrait(row: AgentRow, shape: str) -> str:
+    """Deterministic modern portrait for historical experts without a stored ``icon_url``."""
+    from octop.infra.agents.experts.catalog import builtin_expert_avatar_url
+
+    title = row.name.casefold()
+    if "会议记录" in title or "meeting scribe" in title:
+        return builtin_expert_avatar_url("expert-docs")
+    if "研究员" in title or "researcher" in title:
+        return builtin_expert_avatar_url("karpathy-knowledge-base")
+    return portrait_url_for_shape(shape)
 
 
 def default_assistant_portrait(name: str, owner: int, existing: list[AgentRow]) -> str:
@@ -186,6 +226,34 @@ def bot_appearance(
     look = pref.selected or pref.original
     photo = bool(row.icon_url and pref.source != "character")
     return Appearance(shape=look.shape, color=look.color, source="photo" if photo else "character")
+
+
+def bot_card_appearance(
+    settings: SettingsRepo, row: AgentRow, chief_id: str, cached: dict[str, str] | None = None
+) -> tuple[Appearance, str | None]:
+    """Resolve both ``avatar`` metadata and a modern ``icon_url`` for workspace bot cards."""
+    from octop.infra.agents.experts.avatar import display_agent_icon_url
+
+    _, pref = _preference(settings, row, chief_id, cached)
+    look = pref.selected or pref.original
+    stored_url = display_agent_icon_url(
+        agent_id=row.agent_id, stored=row.icon_url, updated_at=row.updated_at
+    )
+    photo = bool(stored_url and pref.source != "character")
+    avatar = Appearance(
+        shape=look.shape, color=look.color, source="photo" if photo else "character"
+    )
+    if photo:
+        return avatar, stored_url
+    if look.shape == "octop":
+        return avatar, None
+    if row.agent_id == chief_id:
+        return avatar, portrait_url_for_shape(look.shape)
+    if pref.selected is not None:
+        return avatar, portrait_url_for_shape(look.shape)
+    if stored_url:
+        return avatar, stored_url
+    return avatar, fallback_expert_portrait(row, look.shape)
 
 
 def set_character(

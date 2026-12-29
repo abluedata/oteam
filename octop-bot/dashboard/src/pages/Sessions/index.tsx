@@ -455,7 +455,8 @@ export default function SessionsPage() {
                 </div>
               ) : overview?.initialized === false &&
                 !routeSessionKey &&
-                !routeAgentId ? (
+                !routeAgentId &&
+                !activePane.app ? (
                 <div style={{ padding: 20, width: "100%", overflowY: "auto" }}>
                   <SessionInitPanel onCompleted={() => void load()} />
                 </div>

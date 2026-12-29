@@ -79,8 +79,8 @@
   align-items: center;
   justify-content: center;
   width: 100%;
-  min-height: 54px;
-  margin-bottom: 4px;
+  min-height: 50px;
+  margin-bottom: 6px;
 }
 
 .brand,
@@ -95,7 +95,9 @@
     color 0.17s,
     box-shadow 0.17s,
     border-color 0.17s,
+    transform 0.17s,
     width 0.17s,
+    height 0.17s,
     min-height 0.17s,
     border-radius 0.17s;
 }
@@ -105,20 +107,73 @@
   align-items: center;
   justify-content: center;
   flex: none;
-  width: 48px;
-  height: 48px;
+  width: 38px;
+  height: 38px;
   padding: 0;
-  border-radius: 12px;
+  border-radius: 11px;
+  border: 1px solid rgba(79, 70, 229, 0.12);
+  background: linear-gradient(
+    155deg,
+    rgba(255, 255, 255, 0.96),
+    rgba(244, 247, 255, 0.86)
+  );
+  box-shadow:
+    0 1px 2px rgba(15, 23, 42, 0.04),
+    0 4px 12px -4px rgba(79, 70, 229, 0.14),
+    inset 0 1px 0 rgba(255, 255, 255, 0.9);
 
-  &:hover .mark {
-    transform: rotate(-10deg);
+  &:hover {
+    border-color: rgba(79, 70, 229, 0.22);
+    background: linear-gradient(
+      155deg,
+      rgba(255, 255, 255, 1),
+      rgba(238, 242, 255, 0.94)
+    );
+    box-shadow:
+      0 2px 6px rgba(15, 23, 42, 0.05),
+      0 6px 16px -4px rgba(79, 70, 229, 0.2),
+      inset 0 1px 0 rgba(255, 255, 255, 0.96);
+
+    .mark {
+      transform: rotate(-8deg) scale(1.03);
+    }
+  }
+
+  &:active {
+    transform: scale(0.96);
+  }
+}
+
+:global(html[data-theme="dark"]) .brand {
+  border-color: rgba(165, 180, 252, 0.18);
+  background: linear-gradient(
+    155deg,
+    rgba(99, 102, 241, 0.16),
+    rgba(30, 35, 62, 0.72)
+  );
+  box-shadow:
+    0 1px 2px rgba(0, 0, 0, 0.28),
+    0 6px 16px -6px rgba(99, 102, 241, 0.28),
+    inset 0 1px 0 rgba(255, 255, 255, 0.1);
+
+  &:hover {
+    border-color: rgba(165, 180, 252, 0.28);
+    background: linear-gradient(
+      155deg,
+      rgba(99, 102, 241, 0.24),
+      rgba(37, 43, 76, 0.82)
+    );
+    box-shadow:
+      0 2px 8px rgba(0, 0, 0, 0.32),
+      0 8px 18px -6px rgba(99, 102, 241, 0.36),
+      inset 0 1px 0 rgba(255, 255, 255, 0.14);
   }
 }
 
 .mark {
   display: block;
-  width: 40px;
-  height: 40px;
+  width: 24px;
+  height: 24px;
   transition:
     transform 0.2s ease-out,
     width 0.17s,
@@ -126,7 +181,7 @@
 }
 
 :global(html[data-theme="dark"]) .mark {
-  filter: brightness(1.22) saturate(0.9);
+  filter: brightness(1.12) saturate(0.96);
 }
 
 .places {
@@ -204,18 +259,18 @@
 
 .rail[data-collapsed="true"] {
   .mast {
-    min-height: 48px;
+    min-height: 46px;
   }
 
   .brand {
-    width: 40px;
-    height: 40px;
+    width: 34px;
+    height: 34px;
     border-radius: 10px;
   }
 
   .mark {
-    width: 33px;
-    height: 33px;
+    width: 21px;
+    height: 21px;
   }
 
   .place {
@@ -323,7 +378,8 @@
     transition: none;
   }
 
-  .brand:hover .mark {
+  .brand:hover .mark,
+  .brand:active {
     transform: none;
   }
 }

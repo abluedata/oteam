@@ -31,7 +31,8 @@ describe("WelcomeScreen avatars", () => {
       "data-shape",
       "star",
     );
-    expect(container.querySelector("img")).toBeNull();
+    expect(container.querySelector("img")?.src).toContain(agent.icon_url);
+    expect(container.querySelector('[data-bot-avatar="docs"] svg')).toBeNull();
 
     const next = { ...agent, agent_id: "git", icon_url: "/git.png" };
     rerender(<WelcomeScreen {...props} agent={next} />);

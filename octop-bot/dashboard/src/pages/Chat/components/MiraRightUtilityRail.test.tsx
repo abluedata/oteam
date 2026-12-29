@@ -3,6 +3,7 @@ import { MemoryRouter } from "react-router-dom";
 import { expect, it, vi } from "vitest";
 import type { LinkedTaskMessage } from "../../../api/modules/organizationMessages";
 import { ChiefFrame } from "./ChiefFrame";
+import { MiraLeftHeaderBar } from "./MiraChromeControls";
 import { MiraRightUtilityRail } from "./MiraRightUtilityRail";
 
 const task: LinkedTaskMessage = {
@@ -128,4 +129,67 @@ it("keeps the utility rail at the far right after the workspace dock panel", () 
     "data-active",
     "true",
   );
+});
+
+it("does not duplicate the task queue trigger between header bar and utility rail", () => {
+  const { rerender } = render(
+    <MemoryRouter>
+      <ChiefFrame
+        className="chat-main"
+        chief="chief"
+        threadId="thread"
+        items={[task]}
+        showUtilityRail
+        dockOpen={false}
+        onCloseDock={vi.fn()}
+        openDetail={vi.fn()}
+        rememberLinkedTask={vi.fn()}
+        refreshLinks={vi.fn()}
+      >
+        <MiraLeftHeaderBar
+          tasks={[task]}
+          showTaskQueue={false}
+          searchOpen={false}
+          onToggleSearch={vi.fn()}
+          profileLabel="个人"
+          onOpenProfile={vi.fn()}
+          onOpenDetail={vi.fn()}
+        />
+      </ChiefFrame>
+    </MemoryRouter>,
+  );
+
+  expect(screen.getByTestId("mira-right-utility-rail")).toBeInTheDocument();
+  expect(screen.getAllByRole("button", { name: "任务队列" })).toHaveLength(1);
+  expect(screen.queryByTestId("mira-running-tasks-pill")).toBeNull();
+
+  rerender(
+    <MemoryRouter>
+      <ChiefFrame
+        className="chat-main"
+        chief="chief"
+        threadId="thread"
+        items={[task]}
+        showUtilityRail={false}
+        dockOpen={false}
+        onCloseDock={vi.fn()}
+        openDetail={vi.fn()}
+        rememberLinkedTask={vi.fn()}
+        refreshLinks={vi.fn()}
+      >
+        <MiraLeftHeaderBar
+          tasks={[task]}
+          showTaskQueue
+          searchOpen={false}
+          onToggleSearch={vi.fn()}
+          profileLabel="个人"
+          onOpenProfile={vi.fn()}
+          onOpenDetail={vi.fn()}
+        />
+      </ChiefFrame>
+    </MemoryRouter>,
+  );
+
+  expect(screen.queryByTestId("mira-right-utility-rail")).toBeNull();
+  expect(screen.getByTestId("mira-running-tasks-pill")).toBeInTheDocument();
 });

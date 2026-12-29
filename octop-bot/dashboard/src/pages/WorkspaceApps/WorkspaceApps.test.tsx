@@ -7,10 +7,11 @@ import {
   within,
 } from "@testing-library/react";
 import { afterEach, beforeAll, expect, it, vi } from "vitest";
-import { MemoryRouter, Route, Routes } from "react-router-dom";
+import { MemoryRouter, Route, Routes, useLocation } from "react-router-dom";
 import { createInstance } from "i18next";
 import { JSDOM } from "jsdom";
 import { I18nextProvider } from "react-i18next";
+import type { OctopUser } from "../../api/modules/auth";
 import {
   createWorkspaceAppsApi,
   type AppCatalog,
@@ -18,10 +19,18 @@ import {
   type WorkspaceApp,
 } from "../../api/modules/workspaceApps";
 import { workspaceAppsApi } from "../../api/modules/workspaceAppsClient";
+import { CurrentUserProvider } from "../../hooks/useCurrentUser";
 import zh from "../../locales/zh.json";
 import en from "../../locales/en.json";
+import { SessionApps } from "../Sessions/SessionApps";
+import { SessionVisibility } from "../Sessions/sessionVisibility";
 import { WorkspaceAppsHost } from "./WorkspaceAppsHost";
+import { WorkspaceAppsPageView } from "./index";
 import PublicAppPage from "./PublicAppPage";
+import {
+  clearConsumedWorkspaceAppComposeTokens,
+  type WorkspaceAppComposeState,
+} from "./appComposeHandoff";
 import { starterHtml, templates } from "./templates";
 import { appDocument } from "./AppFrame";
 
@@ -42,6 +51,7 @@ beforeAll(async () => {
 });
 afterEach(() => {
   vi.restoreAllMocks();
+  clearConsumedWorkspaceAppComposeTokens();
 });
 
 const app: WorkspaceApp = {
@@ -533,4 +543,221 @@ it("builds bilingual single-file templates with escaped titles, no private promp
       }
     }
   }
+});
+
+it("renders the standalone /apps page with custom AppFeatureIcon, prominent create CTA, and hands off a new draft to /sessions once", async () => {
+  const catalog: AppCatalog = {
+    apps: [],
+    can_create: true,
+    customized: false,
+    admin: false,
+    pins: [],
+    settings: { defaults: [], who_creates: "members" },
+    timezone: "UTC",
+  };
+  const api = createWorkspaceAppsApi(async () => {
+    throw new Error("Unexpected API request");
+  }, "https://example.test");
+  vi.spyOn(api, "list").mockResolvedValue(catalog);
+  vi.spyOn(api, "create").mockImplementation(async ({ html: _, ...draft }) => ({
+    ...app,
+    ...draft,
+  }));
+  const loadSessions = vi.fn(async () => true);
+  const openDraft = vi.fn(() => true);
+  vi.spyOn(workspaceAppsApi, "list").mockResolvedValue({
+    ...catalog,
+    apps: [{ ...app, title: "巡检助手" }],
+  });
+  vi.spyOn(workspaceAppsApi, "page").mockResolvedValue({
+    ...page,
+    title: "巡检助手",
+  });
+
+  const user = {
+    id: 1,
+    username: "ada",
+    role: "user",
+    permissions: ["chat", "octop_bot"],
+  } as OctopUser;
+  let lastSessionState: unknown;
+  function SessionsReceiver() {
+    const loc = useLocation();
+    lastSessionState = loc.state;
+    return (
+      <SessionVisibility.Provider value={true}>
+        <SessionApps
+          narrow={false}
+          session={null}
+          load={loadSessions}
+          openDraft={openDraft}
+        />
+      </SessionVisibility.Provider>
+    );
+  }
+
+  const { container } = render(
+    <CurrentUserProvider user={user} setUser={() => undefined}>
+      <I18nextProvider i18n={i18n}>
+        <MemoryRouter initialEntries={["/apps"]}>
+          <Routes>
+            <Route path="/apps" element={<WorkspaceAppsPageView api={api} />} />
+            <Route path="/sessions" element={<SessionsReceiver />} />
+          </Routes>
+        </MemoryRouter>
+      </I18nextProvider>
+    </CurrentUserProvider>,
+  );
+
+  expect(await screen.findByText("还没有应用")).toBeInTheDocument();
+  expect(
+    container.querySelector('svg[data-icon="app-feature"]'),
+  ).toBeInTheDocument();
+  const createButtons = screen.getAllByRole("button", { name: "创建应用" });
+  expect(createButtons.length).toBeGreaterThanOrEqual(2);
+
+  fireEvent.click(createButtons[0]);
+  const dialog = screen.getByRole("dialog", { name: "创建应用" });
+  fireEvent.change(within(dialog).getByLabelText("应用名称"), {
+    target: { value: "巡检助手" },
+  });
+  fireEvent.change(within(dialog).getByLabelText("想做一个什么样的应用"), {
+    target: { value: "展示巡检清单与异常汇总" },
+  });
+  fireEvent.click(within(dialog).getByRole("button", { name: "下一步" }));
+
+  await waitFor(() => expect(api.create).toHaveBeenCalledOnce());
+  await waitFor(() => expect(openDraft).toHaveBeenCalledOnce());
+  expect(openDraft).toHaveBeenCalledWith(
+    "apps-7",
+    expect.stringContaining("巡检助手"),
+    { id: app.id, title: "巡检助手" },
+  );
+  // Router state is cleared immediately after consumption so refresh never replays it.
+  expect(lastSessionState).toBeNull();
+});
+
+it("lists pinned, draft, review, and all apps on /apps, supports inline preview and compose handoff", async () => {
+  const live = { ...app, id: "app_live", title: "发布看板", version: 2 };
+  const reviewItem = {
+    ...app,
+    id: "app_review",
+    title: "审批表单",
+    mine: false,
+    version: 0,
+    pending_version: 1,
+    workspace_id: null,
+  };
+  let catalog: AppCatalog = {
+    apps: [app, live, reviewItem],
+    can_create: true,
+    customized: false,
+    admin: true,
+    pins: [live.id],
+    settings: { defaults: [], who_creates: "members" },
+    timezone: "UTC",
+  };
+  const api = createWorkspaceAppsApi(async () => {
+    throw new Error("Unexpected API request");
+  }, "https://example.test");
+  vi.spyOn(api, "list").mockImplementation(async () => catalog);
+  vi.spyOn(api, "page").mockImplementation(async (id, version) => ({
+    ...page,
+    title: catalog.apps.find((item) => item.id === id)!.title,
+    version: version ?? 1,
+  }));
+  vi.spyOn(api, "pins").mockImplementation(async (pins) => {
+    catalog = { ...catalog, pins: pins ?? [] };
+    return catalog;
+  });
+  vi.spyOn(api, "prepare").mockResolvedValue(app);
+
+  let receivedState: WorkspaceAppComposeState | null = null;
+  function SessionsSpy() {
+    receivedState = useLocation().state as WorkspaceAppComposeState | null;
+    return <div data-testid="sessions-landing">sessions</div>;
+  }
+
+  render(
+    <I18nextProvider i18n={i18n}>
+      <MemoryRouter initialEntries={["/apps"]}>
+        <Routes>
+          <Route path="/apps" element={<WorkspaceAppsPageView api={api} />} />
+          <Route path="/sessions" element={<SessionsSpy />} />
+        </Routes>
+      </MemoryRouter>
+    </I18nextProvider>,
+  );
+
+  expect(await screen.findByText("待我审核")).toBeInTheDocument();
+  expect(screen.getByText("已固定")).toBeInTheDocument();
+  expect(screen.getByText("我的草稿")).toBeInTheDocument();
+  expect(screen.getByText("全部")).toBeInTheDocument();
+
+  // Search filters cards across title/author/brief.
+  const searchbox = screen.getByRole("searchbox", { name: "搜索应用" });
+  fireEvent.change(searchbox, { target: { value: "发布看板" } });
+  expect(screen.queryByText("审批表单")).toBeNull();
+  fireEvent.click(screen.getByRole("button", { name: "清空搜索" }));
+  expect(screen.getAllByText("审批表单").length).toBeGreaterThan(0);
+
+  // Open live preview right inside /apps.
+  fireEvent.click(screen.getAllByRole("button", { name: "打开" })[0]);
+  await findFrame("审批表单");
+
+  // Pin an unpinned draft card.
+  const draftCard = document.querySelector<HTMLElement>(
+    `article[data-app-id="${app.id}"]`,
+  )!;
+  fireEvent.click(
+    within(draftCard).getByRole("button", { name: "固定到右边栏" }),
+  );
+  await waitFor(() => expect(api.pins).toHaveBeenCalledWith([live.id, app.id]));
+
+  // Trigger "交给智能体修改" on the owned draft card -> prepares and hands off to /sessions.
+  fireEvent.click(
+    within(draftCard).getByRole("button", { name: "交给智能体修改" }),
+  );
+  await waitFor(() => expect(api.prepare).toHaveBeenCalledWith(app.id));
+  expect(await screen.findByTestId("sessions-landing")).toBeInTheDocument();
+  expect(receivedState?.workspaceAppCompose?.workspaceId).toBe("apps-7");
+  expect(receivedState?.workspaceAppCompose?.app).toEqual({
+    id: app.id,
+    title: app.title,
+  });
+});
+
+it("does not replay a consumed compose handoff if Sessions remounts with stale state", async () => {
+  const loadSessions = vi.fn(async () => true);
+  const openDraft = vi.fn(() => true);
+  const state: WorkspaceAppComposeState = {
+    workspaceAppCompose: {
+      token: "tok-once-only",
+      workspaceId: "apps-9",
+      draft: "build once",
+      app: { id: app.id, title: app.title },
+      openPreview: false,
+    },
+  };
+  const ui = (
+    <I18nextProvider i18n={i18n}>
+      <MemoryRouter initialEntries={[{ pathname: "/sessions", state }]}>
+        <SessionVisibility.Provider value={true}>
+          <SessionApps
+            narrow={false}
+            session={null}
+            load={loadSessions}
+            openDraft={openDraft}
+          />
+        </SessionVisibility.Provider>
+      </MemoryRouter>
+    </I18nextProvider>
+  );
+  const first = render(ui);
+  await waitFor(() => expect(openDraft).toHaveBeenCalledTimes(1));
+  first.unmount();
+
+  render(ui);
+  await new Promise((resolve) => setTimeout(resolve, 20));
+  expect(openDraft).toHaveBeenCalledTimes(1);
 });

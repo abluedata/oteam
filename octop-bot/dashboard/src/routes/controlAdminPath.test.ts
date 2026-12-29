@@ -85,6 +85,15 @@ describe("pathPermissionKeys", () => {
     expect(pathPermissionKeys("/sessions/agent-1")).toEqual([
       ...PERM.octopBotGroups,
     ]);
+    expect(pathPermissionKeys("/apps")).toEqual([...PERM.octopBotGroups]);
+    expect(pathPermissionKeys("/apps/app_123")).toEqual([
+      ...PERM.octopBotGroups,
+    ]);
+    expect(NAV_PERMISSIONS.apps).toEqual(PERM.octopBotGroups);
+    expect(routeNeedsPermission("/apps")).toBe(true);
+    expect(routeNeedsPermission("/apps/:appId")).toBe(true);
+    expect(resolveSelectedKey("/apps")).toBe("apps");
+    expect(resolveSelectedKey("/apps/app_123")).toBe("apps");
     expect(pathPermissionKeys("/octop-bot")).toEqual([...PERM.octopBot]);
     expect(pathPermissionKeys("/octop-bot/groups/g1")).toEqual([
       ...PERM.octopBotGroups,

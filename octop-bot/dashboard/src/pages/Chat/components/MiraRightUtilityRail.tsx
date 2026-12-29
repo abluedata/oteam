@@ -60,6 +60,10 @@ export function MiraRightUtilityRail({
   const { completed: completedCount, needsAttention } = queue;
   const count = queue.current.length;
 
+  const rosterAgents = agents
+    .filter((a) => a.state === "running" || a.kind === "managed")
+    .slice(0, 12);
+
   return (
     <aside
       className={styles.rightRail}
@@ -76,10 +80,8 @@ export function MiraRightUtilityRail({
         content={
           activeTab === "agents" ? (
             <div className={styles.popoverList}>
-              {agents
-                .filter((a) => a.state === "running" || a.kind === "managed")
-                .slice(0, 12)
-                .map((agent) => (
+              {rosterAgents.length > 0 ? (
+                rosterAgents.map((agent) => (
                   <div
                     key={agent.agent_id}
                     className={styles.popoverItem}
@@ -97,7 +99,12 @@ export function MiraRightUtilityRail({
                       <small>{agent.description || agent.agent_id}</small>
                     </span>
                   </div>
-                ))}
+                ))
+              ) : (
+                <div className={styles.queueEmpty}>
+                  {t("mira.noExperts", "暂无可用专家")}
+                </div>
+              )}
             </div>
           ) : null
         }

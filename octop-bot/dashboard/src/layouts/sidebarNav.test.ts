@@ -20,7 +20,9 @@ describe("sidebarNav", () => {
       expect(isGroupedNavKey(key)).toBe(true);
     }
     expect(isGroupedNavKey("chat")).toBe(false);
+    expect(isGroupedNavKey("apps")).toBe(false);
     expect(isGroupedNavKey("experts")).toBe(false);
+    expect(isGroupedNavKey("knowledge-bases")).toBe(true);
   });
 
   it("places grouped keys only under sections with groupKey", () => {
@@ -82,7 +84,13 @@ describe("sidebarNav", () => {
       section.items.map((item) => item.key),
     );
     // Legacy octop_bot_myai seamlessly grants the unified chat nav item
-    expect(keys).toEqual(["chat", "sessions", "workspaces", "octop-bot"]);
+    expect(keys).toEqual([
+      "chat",
+      "sessions",
+      "workspaces",
+      "octop-bot",
+      "apps",
+    ]);
     expect(keys).not.toContain("octop-bot-exp");
 
     const tasksOnly = {
@@ -94,7 +102,24 @@ describe("sidebarNav", () => {
     const tasksKeys = buildNavSections(tasksOnly).flatMap((section) =>
       section.items.map((item) => item.key),
     );
-    expect(tasksKeys).toEqual(["sessions", "workspaces", "octop-bot"]);
+    expect(tasksKeys).toEqual(["sessions", "workspaces", "octop-bot", "apps"]);
     expect(tasksKeys).not.toContain("chat");
+
+    const adminSections = buildNavSections(adminUser, { mobileEnabled: true });
+    const topKeys = adminSections[0]?.items.map((item) => item.key) ?? [];
+    const settingsKeys =
+      adminSections
+        .find((section) => section.id === "settings")
+        ?.items.map((item) => item.key) ?? [];
+    expect(topKeys).toEqual([
+      "chat",
+      "sessions",
+      "workspaces",
+      "octop-bot",
+      "apps",
+      "experts",
+    ]);
+    expect(settingsKeys).toContain("knowledge-bases");
+    expect(topKeys).not.toContain("knowledge-bases");
   });
 });

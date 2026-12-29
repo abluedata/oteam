@@ -79,11 +79,12 @@ export default function Header({ onToggle, isMobile }: HeaderProps) {
         )}
         <img
           src={mobileLogoSrc}
-          alt="octop"
+          alt="Oteam"
+          draggable={false}
           style={{
-            height: 36,
+            height: 32,
             width: "auto",
-            maxWidth: 160,
+            maxWidth: 152,
             objectFit: "contain",
             flexShrink: 0,
             display: "block",

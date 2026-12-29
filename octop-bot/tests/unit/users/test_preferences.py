@@ -138,6 +138,36 @@ def test_sidebar_phone_settings_can_be_explicitly_hidden() -> None:
     assert saved["items"][0]["hidden"] is True
 
 
+def test_sidebar_apps_key_supported_and_synced_with_frontend() -> None:
+    import re
+    from pathlib import Path
+
+    from octop.infra.users.preferences import SIDEBAR_NAV_KEYS
+
+    assert "apps" in SIDEBAR_NAV_KEYS
+    layout = {
+        "groups": [{"id": "settings"}],
+        "items": [
+            {"key": "apps"},
+            {"key": "knowledge-bases", "group": "settings"},
+        ],
+    }
+    saved = get_sidebar_nav_from_json(merge_sidebar_nav_json("{}", layout))
+    assert saved is not None
+    assert saved["items"] == [
+        {"key": "apps"},
+        {"key": "knowledge-bases", "group": "settings"},
+    ]
+
+    nav_ts = (
+        Path(__file__).resolve().parents[3] / "dashboard/src/layouts/sidebarNav.tsx"
+    ).read_text(encoding="utf-8")
+    match = re.search(r"export const SIDEBAR_NAV_KEYS = \[(.*?)\] as const;", nav_ts, re.S)
+    assert match is not None
+    frontend_keys = set(re.findall(r'"([^"]+)"', match.group(1)))
+    assert frontend_keys == set(SIDEBAR_NAV_KEYS)
+
+
 def test_sidebar_nav_rejects_unknown_item_and_dangling_group() -> None:
     with pytest.raises(OctopError) as ei:
         validate_sidebar_nav({"groups": [], "items": [{"key": "not-a-nav"}]})

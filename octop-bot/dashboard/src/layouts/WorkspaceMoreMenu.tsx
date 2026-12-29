@@ -1,5 +1,5 @@
 import { useId, useRef, useState } from "react";
-import { Ellipsis, Grid2X2, SlidersHorizontal, Smartphone } from "lucide-react";
+import { Ellipsis, SlidersHorizontal, Smartphone } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import type { NavSection } from "./sidebarNav";
 import WorkspaceMenuSurface from "./WorkspaceMenuSurface";
@@ -89,22 +89,6 @@ export default function WorkspaceMoreMenu({
             </div>
           ))}
           <div className={styles.group}>
-            {sections.some(({ items }) =>
-              items.some(({ key }) => key === "sessions"),
-            ) && (
-              <button
-                type="button"
-                role="menuitem"
-                data-nav-key="workspace-apps"
-                onClick={() => {
-                  setOpen(false);
-                  onNavigate("/sessions?apps=1");
-                }}
-              >
-                <Grid2X2 size={15} />
-                {t("workspaceApps.title")}
-              </button>
-            )}
             {sections.some(({ items }) =>
               items.some(({ key }) => key === "octop-bot" || key === "chat"),
             ) && (

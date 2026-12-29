@@ -6,8 +6,7 @@ import asyncio
 from typing import TYPE_CHECKING, Any
 
 from octop.i18n import tr
-from octop.infra.agents.bot_appearance import appearance_prefix, bot_appearance
-from octop.infra.agents.experts.avatar import display_agent_icon_url
+from octop.infra.agents.bot_appearance import appearance_prefix, bot_card_appearance
 from octop.infra.agents.settings.profile import parse_config_json
 from octop.infra.errors import ErrorCode, OctopError
 from octop.infra.utils.locale import resolve_user_locale
@@ -58,7 +57,7 @@ def assert_removable_bot(repos: RepoBundle, row: AgentRow) -> None:
 def bot_card(
     row: AgentRow, chief_id: str, settings: SettingsRepo, cached: dict[str, str] | None = None
 ) -> dict[str, Any]:
-    avatar = bot_appearance(settings, row, chief_id, cached)
+    avatar, icon_url = bot_card_appearance(settings, row, chief_id, cached)
     return {
         "agent_id": row.agent_id,
         "name": row.name,
@@ -66,11 +65,7 @@ def bot_card(
         "avatar": avatar.model_dump(),
         "color": row.color,
         "icon_name": row.icon_name,
-        "icon_url": display_agent_icon_url(
-            agent_id=row.agent_id, stored=row.icon_url, updated_at=row.updated_at
-        )
-        if avatar.source == "photo"
-        else None,
+        "icon_url": icon_url,
         "kind": row.kind,
         "is_main": row.agent_id == chief_id,
         "is_private": is_private_bot(row),

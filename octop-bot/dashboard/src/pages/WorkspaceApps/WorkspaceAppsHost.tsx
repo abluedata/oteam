@@ -1,5 +1,4 @@
 import { useEffect, useRef, useState } from "react";
-import { Grid2X2 } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import type {
   AppCatalog,
@@ -9,6 +8,7 @@ import type {
   WorkspaceAppsApi,
 } from "../../api/modules/workspaceApps";
 import { apiErrorMessage } from "../../utils/apiError";
+import { AppFeatureIcon } from "./AppFeatureIcon";
 import { AppLibrary } from "./AppLibrary";
 import { AppViewer } from "./AppViewer";
 import { appPrompt } from "./templates";
@@ -34,6 +34,7 @@ interface Props {
   narrow: boolean;
   inlineTrigger?: boolean;
   requestedId?: string;
+  draftPreviewRequest?: { id: string; key: number };
   activeAppId?: string;
   open: boolean;
   setOpen: (value: boolean) => void;
@@ -52,6 +53,7 @@ export function WorkspaceAppsHost({
   narrow,
   inlineTrigger,
   requestedId,
+  draftPreviewRequest,
   activeAppId,
   open,
   setOpen,
@@ -66,6 +68,7 @@ export function WorkspaceAppsHost({
   const [selection, setSelection] = useState<Selection>();
   const [dirty, setDirty] = useState(false);
   const lastKey = useRef(0);
+  const lastDraftPreviewKey = useRef(0);
   const previousApp = useRef(activeAppId);
   const shown = visible && open;
 
@@ -98,6 +101,38 @@ export function WorkspaceAppsHost({
       setError(t("workspaceApps.linkUnavailable"));
     }
   }, [catalog, shown, requestedId, dirty, setOpen, error, t]);
+
+  useEffect(() => {
+    if (
+      !visible ||
+      narrow ||
+      !draftPreviewRequest ||
+      draftPreviewRequest.key === lastDraftPreviewKey.current
+    )
+      return;
+    lastDraftPreviewKey.current = draftPreviewRequest.key;
+    let current = true;
+    api.list().then(
+      (result) => {
+        if (!current) return;
+        setCatalog(result);
+        const item = result.apps.find(
+          (candidate) =>
+            candidate.id === draftPreviewRequest.id && candidate.mine,
+        );
+        if (item && !dirty) {
+          setSelection({ app: item, mode: "draft", key: ++lastKey.current });
+          setOpen(false);
+        }
+      },
+      () => {
+        /* keep draft session tab open even if preview refresh fails */
+      },
+    );
+    return () => {
+      current = false;
+    };
+  }, [api, visible, narrow, draftPreviewRequest, dirty, setOpen]);
 
   useEffect(() => {
     if (previousApp.current === activeAppId) return;
@@ -182,7 +217,7 @@ export function WorkspaceAppsHost({
       title={t("workspaceApps.title")}
       onClick={() => setOpen(!open)}
     >
-      <Grid2X2 size={18} strokeWidth={1.8} />
+      <AppFeatureIcon size={18} strokeWidth={1.8} />
     </button>
   );
   return (

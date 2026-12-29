@@ -34,4 +34,10 @@ describe("Header", () => {
     const { container } = render(<Header isMobile={false} />);
     expect(container).toBeEmptyDOMElement();
   });
+
+  it("renders the unified Oteam brand alt text on mobile", () => {
+    render(<Header isMobile onToggle={() => undefined} />);
+    expect(screen.getByAltText("Oteam")).toBeInTheDocument();
+    expect(screen.queryByAltText(/octop/i)).toBeNull();
+  });
 });

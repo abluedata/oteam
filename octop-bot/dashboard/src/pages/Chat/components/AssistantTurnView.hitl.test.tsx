@@ -4,6 +4,7 @@ import type { ChatMessage } from "../hooks/useChat";
 import { COLLAPSE_THINKING_TEAM_KEY } from "../hooks/useCollapseThinking";
 import styles from "../index.module.less";
 import AssistantTurnView from "./AssistantTurnView";
+import { TaskChoiceContext } from "./TaskChoiceCard";
 
 vi.mock("react-i18next", () => ({
   useTranslation: () => ({
@@ -397,4 +398,129 @@ it("withdraws a draft in its original chat and removes the pending click instruc
   } finally {
     inspect.mockRestore();
   }
+});
+
+describe("AssistantTurnView standalone card avatars", () => {
+  const proposalMsg = (id: string) =>
+    message({
+      id,
+      toolData: {
+        name: "octop_bot_propose_dispatch",
+        output: JSON.stringify({
+          type: "dispatch_proposal",
+          proposal_id: id,
+          title: "派活草案",
+          summary: "摘要",
+          collaboration: "auto",
+          workspaces: [],
+          questions: [],
+        }),
+      },
+    });
+
+  const choiceMsg = (sourceId = "thread-1") =>
+    message({
+      id: "choice-1",
+      toolData: {
+        name: "mcp__octop-agents__octop_bot_progress",
+        output: JSON.stringify({
+          type: "task_choice",
+          command_id: "b".repeat(64),
+          source_id: sourceId,
+          original_text: "补充一句",
+          choices: [
+            {
+              title: "任务 A",
+              expert_id: "dev",
+              expert_name: "开发专家",
+              task_id: "job-1",
+              action: "reopen",
+              generation: 1,
+              requirements_version: 1,
+              run_id: "run-1",
+            },
+          ],
+        }),
+      },
+    });
+
+  it("shows a single top-aligned avatar for a proposal-only turn and avoids duplicating it on a following answer", () => {
+    const { container, rerender } = render(
+      <AssistantTurnView messages={[proposalMsg("solo")]} />,
+    );
+    const soloCard = screen.getByTestId("dispatch-proposal-card-solo");
+    expect(soloCard.parentElement).toHaveClass(styles.turnInset);
+    expect(
+      soloCard.parentElement?.querySelector(`.${styles.avatarCol}`),
+    ).toBeTruthy();
+    expect(container.querySelectorAll(`.${styles.avatarCol}`)).toHaveLength(1);
+
+    rerender(
+      <AssistantTurnView
+        messages={[
+          proposalMsg("with-answer"),
+          message({ id: "ans", content: "草案已就绪" }),
+        ]}
+      />,
+    );
+    const withAnswerCard = screen.getByTestId(
+      "dispatch-proposal-card-with-answer",
+    );
+    expect(
+      withAnswerCard.parentElement?.querySelector(`.${styles.avatarCol}`),
+    ).toBeTruthy();
+    expect(container.querySelectorAll(`.${styles.avatarCol}`)).toHaveLength(1);
+
+    rerender(
+      <AssistantTurnView
+        messages={[
+          message({
+            id: "tool-read",
+            toolData: { name: "read_file", arguments: "{}", output: "ok" },
+          }),
+          proposalMsg("with-summary"),
+        ]}
+      />,
+    );
+    const summaryCard = screen.getByTestId(
+      "dispatch-proposal-card-with-summary",
+    );
+    expect(
+      summaryCard.parentElement?.querySelector(`.${styles.avatarCol}`),
+    ).toBeNull();
+    expect(
+      container.querySelector(
+        `.${styles.processSummaryRow} .${styles.avatarCol}`,
+      ),
+    ).toBeTruthy();
+    expect(container.querySelectorAll(`.${styles.avatarCol}`)).toHaveLength(1);
+  });
+
+  it("attaches the turn avatar to TaskChoiceCard only when the choice card renders for the active thread", () => {
+    const { container, rerender } = render(
+      <TaskChoiceContext.Provider
+        value={{ source: "thread-1", refresh: vi.fn(), draft: vi.fn() }}
+      >
+        <AssistantTurnView messages={[choiceMsg("thread-1")]} />
+      </TaskChoiceContext.Provider>,
+    );
+    expect(container.querySelectorAll(`.${styles.avatarCol}`)).toHaveLength(1);
+
+    rerender(
+      <TaskChoiceContext.Provider
+        value={{ source: "other-thread", refresh: vi.fn(), draft: vi.fn() }}
+      >
+        <AssistantTurnView
+          messages={[
+            choiceMsg("thread-1"),
+            message({ id: "fallback", content: "普通回复" }),
+          ]}
+        />
+      </TaskChoiceContext.Provider>,
+    );
+    expect(container.querySelectorAll(`.${styles.avatarCol}`)).toHaveLength(1);
+    expect(
+      container.querySelector(`.${styles.messageBubble} .${styles.avatarCol}`),
+    ).toBeTruthy();
+  });
 });

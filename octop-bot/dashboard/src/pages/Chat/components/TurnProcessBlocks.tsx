@@ -41,15 +41,82 @@ function hasFoldContent(
   return split.processSteps.some((step) => step.kind === "decision");
 }
 
-/** Process summary (fold) and rich tool UIs as **sibling** blocks — not nested. */
-export function TurnProcessBlocks({
+export type TurnAvatarOwner =
+  | "summary"
+  | "proposal"
+  | "choice"
+  | "answer"
+  | "error"
+  | null;
+
+/** Pick the first visible row in a turn segment that should carry the avatar. */
+export function resolveTurnAvatarOwner(flags: {
+  hasSummary: boolean;
+  hasProposal: boolean;
+  hasChoice: boolean;
+  hasAnswer: boolean;
+  hasError: boolean;
+}): TurnAvatarOwner {
+  if (flags.hasSummary) return "summary";
+  if (flags.hasProposal) return "proposal";
+  if (flags.hasChoice) return "choice";
+  if (flags.hasAnswer) return "answer";
+  if (flags.hasError) return "error";
+  return null;
+}
+
+export interface TurnAvatarSegmentInput {
+  split: AssistantTurnSplit;
+  hasProposal: boolean;
+  firstChoiceIdx: number;
+  hasError?: boolean;
+}
+
+/** Assign at most one avatar across HITL segments and the trailing turn body. */
+export function planTurnAvatars(
+  segments: ReadonlyArray<TurnAvatarSegmentInput>,
+  trailing: TurnAvatarSegmentInput,
+  opts: { compactProcess: boolean; deferLoneDecision: boolean },
+) {
+  let assigned = false;
+  const claim = (input: TurnAvatarSegmentInput) => {
+    const showProcess =
+      !opts.compactProcess &&
+      turnHasVisibleProcess(input.split, {
+        deferLoneDecision: opts.deferLoneDecision,
+      });
+    const hasSummary =
+      !opts.compactProcess &&
+      turnHasProcessSummary(input.split, {
+        deferLoneDecision: opts.deferLoneDecision,
+      });
+    const raw = resolveTurnAvatarOwner({
+      hasSummary,
+      hasProposal: input.hasProposal,
+      hasChoice: input.firstChoiceIdx >= 0,
+      hasAnswer: Boolean(input.split.answerMessage),
+      hasError: input.hasError ?? Boolean(input.split.errorMessages?.length),
+    });
+    const owner: TurnAvatarOwner =
+      !assigned && raw ? ((assigned = true), raw) : null;
+    return { showProcess, owner, firstChoiceIdx: input.firstChoiceIdx };
+  };
+  return {
+    segments: segments.map(claim),
+    trailing: claim(trailing),
+  };
+}
+
+/** Shared speaker avatar column for process rows and standalone turn cards. */
+export function TurnAvatarCol({
   split,
   isStreaming,
-  onAcpPermissionSelect,
-  hideToolMedia,
   agentId,
-  showAvatar = false,
-}: TurnProcessBlocksProps) {
+}: {
+  split: AssistantTurnSplit;
+  isStreaming: boolean;
+  agentId: string | null;
+}) {
   const { t } = useTranslation();
   const { agents, activeAgent } = useAgent();
   const isTeamRoom = isTeamAgent(activeAgent);
@@ -79,6 +146,37 @@ export function TurnProcessBlocks({
   const avatarProfileId = hostSpeaker
     ? activeAgent?.agent_id
     : speakerId || shareFace?.name || undefined;
+
+  if (!expert && !shareFace && !avatarProfileId) return null;
+
+  return (
+    <div className={styles.avatarCol}>
+      <ExpertMessageAvatar
+        working={isStreaming}
+        name={faceName || avatarProfileId}
+        color={faceColor}
+        iconName={faceIconName}
+        iconUrl={faceIconUrl}
+        tooltip={avatarTooltip}
+        profileAgentId={avatarProfileId}
+        managedRunner={managedRunnerId(expert)}
+        {...incomingShareProps(expert)}
+      />
+    </div>
+  );
+}
+
+/** Process summary (fold) and rich tool UIs as **sibling** blocks — not nested. */
+export function TurnProcessBlocks({
+  split,
+  isStreaming,
+  onAcpPermissionSelect,
+  hideToolMedia,
+  agentId,
+  showAvatar = false,
+}: TurnProcessBlocksProps) {
+  const { activeAgent } = useAgent();
+  const isTeamRoom = isTeamAgent(activeAgent);
   const rendererVersion = useToolRendererVersion();
   const { pinned, folded } = useMemo(
     () => partitionPinnedTools(split),
@@ -95,20 +193,12 @@ export function TurnProcessBlocks({
     <>
       {showFold ? (
         <div className={styles.processSummaryRow}>
-          {showAvatar && (expert || shareFace || avatarProfileId) ? (
-            <div className={styles.avatarCol}>
-              <ExpertMessageAvatar
-                working={isStreaming}
-                name={faceName || avatarProfileId}
-                color={faceColor}
-                iconName={faceIconName}
-                iconUrl={faceIconUrl}
-                tooltip={avatarTooltip}
-                profileAgentId={avatarProfileId}
-                managedRunner={managedRunnerId(expert)}
-                {...incomingShareProps(expert)}
-              />
-            </div>
+          {showAvatar ? (
+            <TurnAvatarCol
+              split={split}
+              isStreaming={isStreaming}
+              agentId={agentId}
+            />
           ) : null}
           <AssistantProcessSummary
             split={folded}

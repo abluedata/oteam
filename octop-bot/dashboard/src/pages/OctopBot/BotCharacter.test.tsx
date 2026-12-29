@@ -40,7 +40,7 @@ describe("Octop Bot character identity", () => {
     fireEvent.error(container.querySelector("img")!);
     expect(container.querySelector("img")).toHaveAttribute("src", octopMascot);
   });
-  it("restores the Octop mascot for a saved Chief whale and offers only unbranded looks", () => {
+  it("restores the Octop mascot for a saved Chief whale and offers only modern Oteam portraits", () => {
     const choose = vi.fn();
     function Picker() {
       const [value, setValue] = useState<AppearanceChoice | null>(null);
@@ -57,6 +57,7 @@ describe("Octop Bot character identity", () => {
     }
     const { container } = render(<Picker />);
     expect(screen.queryByRole("button", { name: /whale/i })).toBeNull();
+    expect(container.querySelector("svg")).toBeNull();
     const octop = screen.getByRole("button", {
       name: "octopBot.avatar.shapes.octop",
     });
@@ -68,32 +69,52 @@ describe("Octop Bot character identity", () => {
       color: "blue",
     });
     expect(container.querySelector('input[type="color"]')).toBeNull();
-    fireEvent.click(
-      screen.getByRole("button", { name: "octopBot.avatar.shapes.star" }),
+    const starBtn = screen.getByRole("button", {
+      name: "octopBot.avatar.shapes.star",
+    });
+    expect(starBtn.querySelector("img")?.getAttribute("src")).toContain(
+      "/experts/avatars/scene-marketing.svg",
     );
-    expect(container.querySelector('input[type="color"]')).not.toBeNull();
+    fireEvent.click(starBtn);
+    expect(container.querySelector('input[type="color"]')).toBeNull();
     expect(screen.queryByRole("button", { name: /deepseek/i })).toBeNull();
+    expect(
+      container
+        .querySelector('[data-bot-avatar="chief"] img')
+        ?.getAttribute("src"),
+    ).toContain("/experts/avatars/scene-marketing.svg");
     fireEvent.click(screen.getByRole("button", { name: "common.reset" }));
     expect(
       container.querySelector('[data-bot-avatar="chief"] img'),
     ).toHaveAttribute("src", octopMascot);
   });
-  it("gives identical gradient characters distinct paint references, eyes and independent live state", () => {
+  it("maps legacy green-star character looks to modern Oteam portraits while keeping live badges", () => {
     const look = {
       shape: "star",
-      color: "aurora",
+      color: "green",
       source: "character" as const,
+    };
+    const expert: WorkspaceBot = {
+      agent_id: "oteam-expert",
+      name: "oteam 项目专家",
+      is_main: false,
+      is_private: true,
+      avatar: look,
     };
     const { container } = render(
       <>
         <BotCharacter bot={chief} look={look} />
-        <BotCharacter bot={chief} look={look} state="waiting" />
+        <BotCharacter bot={expert} state="waiting" />
       </>,
     );
-    const gradients = container.querySelectorAll("linearGradient");
-    expect(gradients).toHaveLength(2);
-    expect(gradients[0].id).not.toBe(gradients[1].id);
-    expect(container.querySelectorAll("ellipse")).toHaveLength(4);
+    expect(container.querySelectorAll("ellipse")).toHaveLength(0);
+    const images = container.querySelectorAll("img");
+    expect(images).toHaveLength(2);
+    for (const img of images) {
+      expect(img.getAttribute("src")).toContain(
+        "/experts/avatars/scene-marketing.svg",
+      );
+    }
     expect(
       screen.getByRole("img", { name: "octopBot.avatar.chief" }),
     ).toBeInTheDocument();
@@ -120,7 +141,7 @@ describe("Octop Bot character identity", () => {
     rerender(<GroupCharacter members={[chief, chief]} size={112} />);
     expect(container.querySelector("source")).toBeNull();
   });
-  it("retains an uploaded photo and falls back to the same character when that photo fails", () => {
+  it("retains an uploaded photo and falls back to a modern Oteam portrait when that photo fails", () => {
     const bot = {
       ...chief,
       is_main: false,
@@ -134,22 +155,41 @@ describe("Octop Bot character identity", () => {
     expect(img).toHaveAttribute("src", "/picture.png");
     expect(container.querySelector("picture")).toBeNull();
     fireEvent.error(img);
-    expect(
-      container.querySelectorAll(
-        '[data-shape="gumdrop"][data-ink="blue"] ellipse',
-      ),
-    ).toHaveLength(2);
+    const fallback = container.querySelector(
+      '[data-shape="gumdrop"][data-ink="blue"] img',
+    );
+    expect(fallback?.getAttribute("src")).toContain(
+      "/experts/avatars/default.svg",
+    );
+    expect(container.querySelector("ellipse")).toBeNull();
   });
-  it("shows three identities and the remaining count for a large group", () => {
+  it("shows three modern identities without legacy cartoon SVGs and the remaining count for a large group", () => {
     const { container } = render(
       <GroupCharacter
-        members={Array.from({ length: 5 }, (_, i) => ({
-          ...chief,
-          agent_id: String(i),
-        }))}
+        members={[
+          chief,
+          {
+            agent_id: "m1",
+            name: "oteam 项目专家",
+            is_main: false,
+            is_private: false,
+            avatar: { shape: "star", color: "green", source: "character" },
+          },
+          {
+            agent_id: "m2",
+            name: "代码专家",
+            is_main: false,
+            is_private: false,
+            avatar: { shape: "kitty", color: "violet", source: "character" },
+          },
+          { ...chief, agent_id: "m3" },
+          { ...chief, agent_id: "m4" },
+        ]}
       />,
     );
     expect(container.querySelectorAll("[data-bot-avatar]")).toHaveLength(3);
+    expect(container.querySelectorAll("img")).toHaveLength(3);
+    expect(container.querySelector("svg")).toBeNull();
     expect(screen.getByText("+2")).toBeInTheDocument();
   });
 });

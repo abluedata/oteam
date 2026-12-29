@@ -26,6 +26,7 @@ import styles from "./MiraChromeControls.module.less";
 
 export function MiraLeftHeaderBar({
   tasks,
+  showTaskQueue = true,
   searchOpen,
   onToggleSearch,
   profileLabel,
@@ -34,6 +35,7 @@ export function MiraLeftHeaderBar({
   teamBridgeAction,
 }: {
   tasks: LinkedTaskMessage[];
+  showTaskQueue?: boolean;
   searchOpen: boolean;
   onToggleSearch: () => void;
   profileLabel: string;
@@ -52,7 +54,7 @@ export function MiraLeftHeaderBar({
 
   return (
     <div className={styles.headerCluster} data-testid="mira-header-actions">
-      {visible.length > 0 && (
+      {showTaskQueue && visible.length > 0 && (
         <Popover
           trigger="click"
           placement="bottomRight"
@@ -304,6 +306,7 @@ export function MiraBubbleHoverActions({
       {extra ?? (
         <button
           type="button"
+          title={t("common.more", "更多")}
           aria-label={t("common.more", "更多")}
           onClick={() => {
             if (meta.content) void navigator.clipboard?.writeText(meta.content);

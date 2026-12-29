@@ -3,6 +3,7 @@ const ROUTE_PREFETCHERS: Record<string, () => Promise<unknown>> = {
   "/chat": () => import("../pages/Chat"),
   "/sessions": () => import("../pages/Sessions"),
   "/workspaces": () => import("../pages/Workspaces"),
+  "/apps": () => import("../pages/WorkspaceApps"),
   "/team-tasks": () => import("../pages/OctopBot"),
   "/octop-bot": () => import("../pages/OctopBot"),
   "/experts": () => import("../pages/Experts"),

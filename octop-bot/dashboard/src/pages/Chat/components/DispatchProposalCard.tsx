@@ -191,7 +191,9 @@ function CardBody({
     return (
       <section className={styles.card} data-stale="true" role="status">
         <span className={styles.title}>{title}</span>
-        <span>{t("dispatchProposal.stopped", "已取消本次草案")}</span>
+        <span className={styles.subtitle}>
+          {t("dispatchProposal.stopped", "已取消本次草案")}
+        </span>
       </section>
     );
   }

@@ -112,6 +112,7 @@ export const NAV_PERMISSIONS = {
   chat: PERM.chat,
   sessions: PERM.octopBotGroups,
   workspaces: PERM.octopBotGroups,
+  apps: PERM.octopBotGroups,
   "octop-bot": PERM.octopBot,
   "team-tasks": PERM.octopBot,
   "octop-bot-exp": PERM.octopBotExp,
@@ -345,6 +346,9 @@ export function pathPermissionKeys(rawPathname: string): PermissionKeys | null {
     return "admin";
   }
   if (pathname === "/workspaces" || pathname.startsWith("/workspaces/")) {
+    return PERM.octopBotGroups;
+  }
+  if (pathname === "/apps" || pathname.startsWith("/apps/")) {
     return PERM.octopBotGroups;
   }
   if (pathname === "/sessions" || pathname.startsWith("/sessions/")) {

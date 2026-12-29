@@ -39,9 +39,10 @@ describe("sidebarNavLayout", () => {
       "sessions",
       "workspaces",
       "octop-bot",
-      "knowledge-bases",
+      "apps",
       "experts",
     ]);
+    expect(editor.itemsByGroup.settings).toContain("knowledge-bases");
     expect(editor.groups.map((group) => group.id)).toEqual([
       "settings",
       "control",
@@ -75,6 +76,7 @@ describe("sidebarNavLayout", () => {
       "sessions",
       "workspaces",
       "octop-bot",
+      "apps",
       "octop-bot-exp",
     ]);
     expect(applied[1]?.title).toBe("配置");
@@ -94,6 +96,7 @@ describe("sidebarNavLayout", () => {
       "sessions",
       "workspaces",
       "octop-bot",
+      "apps",
       "octop-bot-exp",
     ]);
     expect(editor.hidden).toContain("experts");
@@ -170,5 +173,21 @@ describe("sidebarNavLayout", () => {
     expect(editor.groups.at(-1)?.name).toBe("常用");
     const applied = sectionsFromLayout(catalog(), layoutFromEditor(editor));
     expect(applied.some((section) => section.id === "c_aabbccdd")).toBe(false);
+  });
+
+  it("respects explicit hiding or grouping of apps once saved in layout", () => {
+    const hiddenApps = editorFromCatalog(catalog(), {
+      groups: [{ id: "settings" }],
+      items: [{ key: "chat" }, { key: "apps", hidden: true }],
+    });
+    expect(hiddenApps.ungrouped).not.toContain("apps");
+    expect(hiddenApps.hidden).toContain("apps");
+
+    const groupedApps = editorFromCatalog(catalog(), {
+      groups: [{ id: "settings" }],
+      items: [{ key: "chat" }, { key: "apps", group: "settings" }],
+    });
+    expect(groupedApps.ungrouped).not.toContain("apps");
+    expect(groupedApps.itemsByGroup.settings).toContain("apps");
   });
 });

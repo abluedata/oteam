@@ -1,4 +1,4 @@
-import { useMemo } from "react";
+import { useContext, useMemo, type ReactNode } from "react";
 import { ChevronRight, Globe } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import cx from "classnames";
@@ -19,8 +19,9 @@ import {
 import MessageBubble from "./MessageBubble";
 import { ToolMediaStrip } from "./ToolMediaStrip";
 import {
+  planTurnAvatars,
+  TurnAvatarCol,
   TurnProcessBlocks,
-  turnHasProcessSummary,
   turnHasVisibleProcess,
 } from "./TurnProcessBlocks";
 import { collectTurnToolMedia } from "../../../utils/collectTurnToolMedia";
@@ -42,7 +43,7 @@ import { useDispatchReceipts } from "../hooks/useDispatchReceipts";
 import { proposalGuidance } from "../utils/dispatchOutcome";
 import { separateCreations } from "../../OctopBot/creationEvents";
 import { separateTaskChoices, type ChoiceCard } from "../utils/taskChoice";
-import { TaskChoiceCard } from "./TaskChoiceCard";
+import { TaskChoiceCard, TaskChoiceContext } from "./TaskChoiceCard";
 
 interface AssistantTurnViewProps {
   messages: ChatMessage[];
@@ -128,6 +129,7 @@ export default function AssistantTurnView({
 }: AssistantTurnViewProps) {
   const { t } = useTranslation();
   const { activeAgentId } = useAgent();
+  const taskChoiceSource = useContext(TaskChoiceContext)?.source;
   const agentId = agentIdProp ?? activeAgentId;
   const speakerAgentId =
     messages.map((item) => messageSpeakerId(item)).find(Boolean) || agentId;
@@ -231,21 +233,15 @@ export default function AssistantTurnView({
   // own, then folding it in, flashes a one-line row. Hold that row until the
   // reply has tools or the turn settles.
   const deferLoneDecision = turnStreaming && !hasPendingHitl;
+  const isVisibleChoice = (card: ChoiceCard) =>
+    Boolean(taskChoiceSource && taskChoiceSource === card.source_id);
   const firstProcessSegmentIdx = compactProcess
     ? -1
     : segmentProcess.findIndex(({ split }) =>
         hasProcessContent(split, deferLoneDecision),
       );
-  const firstSummaryIdx = compactProcess
-    ? -1
-    : segmentProcess.findIndex(({ split }) =>
-        turnHasProcessSummary(split, { deferLoneDecision }),
-      );
   const showTrailingProcess =
     !compactProcess && hasProcessContent(trailingSplit, deferLoneDecision);
-  const trailingHasSummary =
-    !compactProcess &&
-    turnHasProcessSummary(trailingSplit, { deferLoneDecision });
   const anyProcessShown = firstProcessSegmentIdx >= 0 || showTrailingProcess;
   const errors = [...(trailingSplit.errorMessages ?? [])];
   const last = messages.at(-1);
@@ -322,20 +318,62 @@ export default function AssistantTurnView({
   // would shift the layout before the avatar and the first status settle.
   if (!hasVisibleTurn) return null;
 
-  const renderChoice = (card: ChoiceCard) => (
-    <div key={card.command_id} className={styles.turnInset}>
-      <TaskChoiceCard card={card} />
+  const avatarPlan = planTurnAvatars(
+    segmentProcess.map(({ split, proposals, cards }) => ({
+      split,
+      hasProposal: proposals.length > 0,
+      firstChoiceIdx: cards.findIndex(isVisibleChoice),
+    })),
+    {
+      split: trailingSplit,
+      hasProposal: trailingProposals.length > 0,
+      firstChoiceIdx: trailing.cards.findIndex(isVisibleChoice),
+      hasError: errors.length > 0,
+    },
+    { compactProcess, deferLoneDecision },
+  );
+  const segmentAvatar = avatarPlan.segments;
+  const trailingAvatar = avatarPlan.trailing.owner;
+  const trailingFirstChoiceIdx = avatarPlan.trailing.firstChoiceIdx;
+  const renderInset = (
+    key: string,
+    node: ReactNode,
+    show: boolean,
+    streaming: boolean,
+  ) => (
+    <div key={key} className={styles.turnInset}>
+      {show && (
+        <TurnAvatarCol
+          split={fullSplit}
+          isStreaming={streaming}
+          agentId={speakerAgentId}
+        />
+      )}
+      {node}
     </div>
   );
-  const renderProposal = (proposal: DispatchProposal) => (
-    <div key={proposal.proposal_id} className={styles.turnInset}>
+  const renderChoice = (card: ChoiceCard, show: boolean, streaming: boolean) =>
+    renderInset(
+      card.command_id,
+      <TaskChoiceCard card={card} />,
+      show,
+      streaming,
+    );
+  const renderProposal = (
+    proposal: DispatchProposal,
+    show: boolean,
+    streaming: boolean,
+  ) =>
+    renderInset(
+      proposal.proposal_id,
       <DispatchProposalCard
         proposal={proposal}
         onConfirm={onConfirmDispatchProposal}
         sourceId={dispatchSourceId}
-      />
-    </div>
-  );
+      />,
+      show,
+      streaming,
+    );
 
   const bubbleProps = {
     agentId,
@@ -366,17 +404,18 @@ export default function AssistantTurnView({
     ));
   }
 
+  const trailingStreaming = turnStreaming && !hasPendingHitl;
   const trailingBody = (
     <>
       {showTrailingProcess ? (
         <>
           <TurnProcessBlocks
             split={trailingSplit}
-            isStreaming={turnStreaming && !hasPendingHitl}
+            isStreaming={trailingStreaming}
             onAcpPermissionSelect={onAcpPermissionSelect}
             hideToolMedia={hasToolMedia}
             agentId={speakerAgentId}
-            showAvatar={firstSummaryIdx < 0 && trailingHasSummary}
+            showAvatar={trailingAvatar === "summary"}
           />
           {todoPanel && firstProcessSegmentIdx < 0 ? (
             <div className={styles.turnInset}>{todoPanel}</div>
@@ -396,8 +435,20 @@ export default function AssistantTurnView({
       {trailingCreations.length > 0 && (
         <BotCreationEvents items={trailingCreations} />
       )}
-      {trailingProposals.map(renderProposal)}
-      {trailing.cards.map(renderChoice)}
+      {trailingProposals.map((proposal, idx) =>
+        renderProposal(
+          proposal,
+          trailingAvatar === "proposal" && idx === 0,
+          trailingStreaming,
+        ),
+      )}
+      {trailing.cards.map((card, idx) =>
+        renderChoice(
+          card,
+          trailingAvatar === "choice" && idx === trailingFirstChoiceIdx,
+          trailingStreaming,
+        ),
+      )}
       {trailingSplit.answerMessage ? (
         <div className={styles.assistantTurnAnswer}>
           <MessageBubble
@@ -409,17 +460,12 @@ export default function AssistantTurnView({
               accepted,
               stopped,
             )}
-            showAvatar={firstSummaryIdx < 0 && !trailingHasSummary}
+            showAvatar={trailingAvatar === "answer"}
             isLatestAssistant={isLatestAssistantTurn && !turnStreaming}
           />
         </div>
       ) : null}
-      {renderErrors(
-        errors,
-        firstSummaryIdx < 0 &&
-          !trailingHasSummary &&
-          !trailingSplit.answerMessage,
-      )}
+      {renderErrors(errors, trailingAvatar === "error")}
       {knowledgeCitations.length > 0 ? (
         <div className={styles.turnInset}>
           <KnowledgeCitationsStrip citations={knowledgeCitations} />
@@ -470,9 +516,8 @@ export default function AssistantTurnView({
   return (
     <div className={styles.assistantTurn}>
       {todoAtTop ? <div className={styles.turnInset}>{todoAtTop}</div> : null}
-      {segmentProcess.map(({ split, hitl, created, proposals }, idx) => {
-        const showProcess =
-          !compactProcess && hasProcessContent(split, deferLoneDecision);
+      {segmentProcess.map(({ split, hitl, created, proposals, cards }, idx) => {
+        const { showProcess, owner, firstChoiceIdx } = segmentAvatar[idx];
         // Freeze process spinner while a pending approval card is open.
         const processStreaming =
           turnStreaming &&
@@ -489,7 +534,7 @@ export default function AssistantTurnView({
                   onAcpPermissionSelect={onAcpPermissionSelect}
                   hideToolMedia={hasToolMedia}
                   agentId={speakerAgentId}
-                  showAvatar={idx === firstSummaryIdx}
+                  showAvatar={owner === "summary"}
                 />
                 {todoPanel && idx === firstProcessSegmentIdx ? (
                   <div className={styles.turnInset}>{todoPanel}</div>
@@ -497,8 +542,20 @@ export default function AssistantTurnView({
               </>
             ) : null}
             {created.length > 0 && <BotCreationEvents items={created} />}
-            {proposals.map(renderProposal)}
-            {segmentProcess[idx].cards.map(renderChoice)}
+            {proposals.map((proposal, pIdx) =>
+              renderProposal(
+                proposal,
+                owner === "proposal" && pIdx === 0,
+                processStreaming,
+              ),
+            )}
+            {cards.map((card, cIdx) =>
+              renderChoice(
+                card,
+                owner === "choice" && cIdx === firstChoiceIdx,
+                processStreaming,
+              ),
+            )}
             {split.answerMessage ? (
               <div className={styles.assistantTurnAnswer}>
                 <MessageBubble
@@ -510,14 +567,11 @@ export default function AssistantTurnView({
                     accepted,
                     stopped,
                   )}
-                  showAvatar={!showProcess}
+                  showAvatar={owner === "answer"}
                 />
               </div>
             ) : null}
-            {renderErrors(
-              split.errorMessages,
-              !showProcess && !split.answerMessage,
-            )}
+            {renderErrors(split.errorMessages, owner === "error")}
             <MessageBubble
               message={hitl}
               agentId={agentId}

@@ -1,27 +1,93 @@
-import { useId, useState, type CSSProperties } from "react";
+import { useState, type CSSProperties } from "react";
 import { Star, UserRound } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import type { BotAppearance, WorkspaceBot } from "../../api/modules/octopBot";
+import {
+  expertPortraitSrc,
+  expertPresetSrc,
+} from "../../components/AvatarPicker/presets/expert";
 import { useAuthImageSrc } from "../../hooks/useAuthImageSrc";
 import { resolveExpertAvatarUrl } from "../Experts/components/iconForName";
 // Static first frame of public/octop-mascot-peek.webp, trimmed for small avatars.
 import octopMascot from "../../assets/avatars/octop-mascot.webp";
-import data from "../../vendor/ds-bot/characters.json";
 import styles from "./characters.module.less";
 
-// Vector geometry and inks from DS Bot. Attribution and Apache license in /licenses/ds-bot.txt.
-type Geometry = {
-  body: string;
-  shade: string;
-  light?: string;
-  eyes: number[][];
-  paints?: (string | number)[][];
+// Map every legacy/stored character shape to a modern Oteam expert SVG portrait
+// so historical records never render legacy cartoon SVGs.
+const SHAPE_PORTRAIT_IDS: Record<string, string> = {
+  gumdrop: "default",
+  star: "scene-marketing",
+  moon: "scene-content-creation",
+  gem: "scene-design",
+  hex: "scene-data",
+  peanut: "general-assistant",
+  bunny: "expert-docs",
+  kitty: "scene-tech",
+  acorn: "karpathy-knowledge-base",
+  wave: "scene-media",
+  squircle: "office-automation",
+  zed: "expert-engineering",
+  saucer: "multi-agent-orchestrator",
+  beacon: "ai-safety-guardian",
+  plus: "scene-healthcare",
+  magnet: "business-operations",
+  pebbles: "expert-flowchart",
+  cushion: "scene-education",
+  ring: "ai-coding-coach",
 };
-const shapes: Record<string, Geometry> = data.shapes;
-const inks: Record<string, string[]> = data.inks;
+
+const FALLBACK_PORTRAIT_IDS = [
+  "default",
+  "scene-default",
+  "expert-flowchart",
+  "office-automation",
+  "multi-agent-orchestrator",
+  "scene-tech",
+  "business-operations",
+  "ai-coding-coach",
+  "general-assistant",
+] as const;
+
+const INKS: Record<string, readonly [string, string]> = {
+  charcoal: ["#141416", "#F1F2F4"],
+  graphite: ["#2D2D2D", "#D6D6DA"],
+  rose: ["#EC2F6B", "#FF5A7A"],
+  sky: ["#0AA8D6", "#2EE6E0"],
+  tangerine: ["#FF6900", "#FF8A2E"],
+  cobalt: ["#082DFF", "#5C78FF"],
+  black: ["#000000", "#FFFFFF"],
+  brown: ["#9A6B44", "#7C5332"],
+  red: ["#FF3E51", "#E02135"],
+  orange: ["#FF6B1A", "#FF5E00"],
+  yellow: ["#FFB020", "#F59E0B"],
+  green: ["#10B981", "#059669"],
+  cyan: ["#06B6D4", "#0891B2"],
+  blue: ["#2563EB", "#3B82F6"],
+  violet: ["#8B5CF6", "#7C3AED"],
+  magenta: ["#F43F85", "#E11D74"],
+  gray: ["#8A8F98", "#6E737B"],
+  aurora: ["#00B8D4", "#2EE6E0"],
+};
+
 export const octopCharacter = { shape: "octop", color: "blue" } as const;
-export const shapeIds = [octopCharacter.shape, ...Object.keys(shapes)];
-export const inkIds = Object.keys(inks);
+export const shapeIds = [
+  octopCharacter.shape,
+  ...Object.keys(SHAPE_PORTRAIT_IDS),
+];
+export const inkIds = Object.keys(INKS);
+
+export function portraitUrlForCharacter(shape: string, seed?: string): string {
+  const mapped = SHAPE_PORTRAIT_IDS[shape];
+  if (mapped) return expertPortraitSrc(expertPresetSrc(mapped));
+  const key = seed || shape || "default";
+  const hash = Array.from(key).reduce(
+    (n, c) => (n * 31 + c.charCodeAt(0)) >>> 0,
+    0,
+  );
+  const fallbackId = FALLBACK_PORTRAIT_IDS[hash % FALLBACK_PORTRAIT_IDS.length];
+  return expertPortraitSrc(expertPresetSrc(fallbackId));
+}
+
 export function appearanceOf(bot?: WorkspaceBot): BotAppearance {
   const appearance: BotAppearance = bot?.avatar ?? {
     ...(bot?.is_main ? octopCharacter : { shape: "gumdrop", color: "blue" }),
@@ -29,6 +95,7 @@ export function appearanceOf(bot?: WorkspaceBot): BotAppearance {
   };
   return visibleAppearance(appearance, bot?.is_main);
 }
+
 function visibleAppearance(look: BotAppearance, chief = false): BotAppearance {
   if (look.shape === "whale" && chief) return { ...look, ...octopCharacter };
   return {
@@ -37,20 +104,23 @@ function visibleAppearance(look: BotAppearance, chief = false): BotAppearance {
     color: look.color === "deepseek" ? "blue" : look.color,
   };
 }
+
 export type BotMotion =
   | "idle"
   | "working"
   | "thinking"
   | "searching"
   | "waiting";
+
 export function colorStyle(color: string): CSSProperties {
   const hex = /^#[0-9a-f]{6}$/i.test(color) ? color : undefined;
-  const [light, dark] = inks[color] ?? [
-    hex || inks.blue[0],
-    hex || inks.blue[1],
+  const [light, dark] = INKS[color] ?? [
+    hex || INKS.blue[0],
+    hex || INKS.blue[1],
   ];
   return { "--bot-color": light, "--bot-dark": dark } as CSSProperties;
 }
+
 export function BotCharacter({
   bot,
   look: requestedLook,
@@ -74,22 +144,26 @@ export function BotCharacter({
   const look = requestedLook
     ? visibleAppearance(requestedLook, bot?.is_main)
     : appearanceOf(bot);
-  const id = "bot-" + useId().replace(/[^a-zA-Z0-9_-]/g, "");
   const seed = bot?.agent_id || look.shape + look.color;
   const phase = Array.from(seed).reduce(
     (n, c) => (n * 31 + c.charCodeAt(0)) >>> 0,
     0,
   );
-  const def = shapes[look.shape] ?? shapes.gumdrop;
-  const url =
-    look.source === "photo"
-      ? resolveExpertAvatarUrl(photo ?? bot?.icon_url)
-      : null;
+  const chief = Boolean(bot?.is_main);
+  const isMascot = look.shape === octopCharacter.shape;
+  const preferExplicitPhoto =
+    look.source === "photo" ||
+    (!requestedLook && !isMascot && !chief && Boolean(photo ?? bot?.icon_url));
+  const url = preferExplicitPhoto
+    ? resolveExpertAvatarUrl(photo ?? bot?.icon_url)
+    : null;
   const { src } = useAuthImageSrc(url ?? "");
   const [failed, setFailed] = useState("");
   const [hovered, setHovered] = useState(false);
-  const chief = Boolean(bot?.is_main);
   const showPhoto = Boolean(src && src !== failed);
+  const fallbackPortraitUrl = isMascot
+    ? null
+    : portraitUrlForCharacter(look.shape, bot?.agent_id);
   const badge = !badges
     ? null
     : state === "waiting"
@@ -105,9 +179,7 @@ export function BotCharacter({
     <span
       data-bot-avatar={bot?.agent_id}
       data-shape={look.shape}
-      data-ink={
-        look.shape === octopCharacter.shape ? octopCharacter.color : look.color
-      }
+      data-ink={isMascot ? octopCharacter.color : look.color}
       data-motion={state}
       data-chief={chief || undefined}
       data-hovered={(!chief && hovered) || undefined}
@@ -137,7 +209,7 @@ export function BotCharacter({
           draggable={false}
           onError={() => setFailed(src)}
         />
-      ) : look.shape === octopCharacter.shape ? (
+      ) : isMascot ? (
         size >= 48 && animatedPortrait && (chief || hovered) ? (
           <picture className={styles.mascotPortrait}>
             <source
@@ -162,70 +234,12 @@ export function BotCharacter({
           />
         )
       ) : (
-        <svg className={styles.model} viewBox="0 0 100 100" aria-hidden="true">
-          <defs>
-            {look.color === "aurora" && (
-              <linearGradient
-                id={id + "g"}
-                gradientUnits="userSpaceOnUse"
-                x1="18"
-                y1="10"
-                x2="78"
-                y2="92"
-              >
-                {data.gradients.aurora.map(([offset, color]) => (
-                  <stop
-                    key={offset}
-                    offset={offset}
-                    stopColor={String(color)}
-                  />
-                ))}
-              </linearGradient>
-            )}
-          </defs>
-          <g fillRule="evenodd">
-            <path
-              d={def.body}
-              fill={look.color === "aurora" ? `url(#${id}g)` : "currentColor"}
-            />
-            {def.paints?.map(([d, color, opacity], i) => (
-              <path
-                key={i}
-                d={String(d)}
-                fill={String(color)}
-                fillOpacity={opacity}
-              />
-            ))}
-            <path d={def.shade} fill="#000" fillOpacity=".07" />
-            {def.light && <path d={def.light} fill="#fff" fillOpacity=".36" />}
-          </g>
-          <g className={styles.face}>
-            {def.eyes.map(([x, y, w, h, angle], i) => (
-              <g key={i} transform={`translate(${x} ${y}) rotate(${angle})`}>
-                <g className={styles.eye}>
-                  <rect
-                    width={w}
-                    height={h}
-                    x={-w / 2}
-                    y={-h / 2}
-                    rx={w / 2}
-                    fill="#fffcf5"
-                  />
-                  {size >= 24 && (
-                    <ellipse
-                      className={styles.pupil}
-                      cx={w * 0.07}
-                      cy={h * 0.05}
-                      rx={w * 0.28}
-                      ry={h * 0.22}
-                      fill="#2d2833"
-                    />
-                  )}
-                </g>
-              </g>
-            ))}
-          </g>
-        </svg>
+        <img
+          className={styles.photo}
+          src={fallbackPortraitUrl ?? portraitUrlForCharacter("gumdrop")}
+          alt=""
+          draggable={false}
+        />
       )}
       {badge && (
         <span
@@ -246,6 +260,7 @@ export function BotCharacter({
     </span>
   );
 }
+
 export function GroupCharacter({
   members,
   size = 36,

@@ -254,9 +254,13 @@ describe("组织协作导航平铺项", () => {
     localStorage.removeItem(LAYOUT_MODE_KEY);
   });
 
-  it("提供独立消息、会话、工作区和看板按钮，通过更多进入团队要求", async () => {
+  it("提供独立消息、会话、工作区、看板与应用按钮，通过更多进入团队要求与知识库", async () => {
+    const userWithKb = {
+      ...defaultUser,
+      permissions: [...(defaultUser.permissions ?? []), "knowledge_bases"],
+    } as OctopUser;
     render(
-      <CurrentUserProvider user={defaultUser} setUser={() => undefined}>
+      <CurrentUserProvider user={userWithKb} setUser={() => undefined}>
         <LayoutModeProvider>
           <MemoryRouter initialEntries={["/chat"]}>
             <Sidebar
@@ -295,11 +299,20 @@ describe("组织协作导航平铺项", () => {
     expect(
       screen.getByRole("button", { name: "nav.octopBotBoard" }),
     ).toBeInTheDocument();
+    expect(
+      screen.getByRole("button", { name: "nav.apps" }),
+    ).toBeInTheDocument();
+    expect(
+      screen.queryByRole("button", { name: "nav.knowledgeBases" }),
+    ).not.toBeInTheDocument();
     await userEvent
       .setup()
       .click(screen.getByRole("button", { name: "common.more" }));
     expect(
       screen.getByRole("menuitem", { name: "nav.octopBotExp" }),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByRole("menuitem", { name: "nav.knowledgeBases" }),
     ).toBeInTheDocument();
   });
 

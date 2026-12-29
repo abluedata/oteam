@@ -17,8 +17,8 @@ export const USER_AVATAR_PRESETS: AvatarPreset[] = [
   {
     id: "user",
     labelKey: "adminUsers.avatarIconUser",
-    bg: "#e8f1ff",
-    fg: "#175cd3",
+    bg: "color-mix(in srgb, var(--fn-color-brand, #4f46e5) 14%, var(--fn-bg-elevated, #ffffff))",
+    fg: "var(--fn-text-brand, #175cd3)",
     Icon: UserRound,
     tone: "tinted",
   },

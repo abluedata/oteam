@@ -75,18 +75,25 @@ async def test_existing_team_gets_distinct_roles_and_owner_can_switch_appearance
         return {row["agent_id"]: row for row in response.json()["bots"]}
 
     existing = await cards()
+    expected_role_portraits = {
+        "plan": "/experts/avatars/scene-marketing.svg",
+        "write": "/experts/avatars/scene-content-creation.svg",
+        "art": "/experts/avatars/scene-design.svg",
+        "data": "/experts/avatars/scene-data.svg",
+    }
     for agent, _, shape, color in roles:
         assert (existing[agent]["avatar"]["shape"], existing[agent]["avatar"]["color"]) == (
             shape,
             color,
         )
+        assert existing[agent]["icon_url"] == expected_role_portraits[agent]
     assert existing["art"]["avatar"]["source"] == "photo"
     assert existing["art"]["icon_url"] == "/experts/avatars/scene-design.svg"
     change = {"shape": "kitty", "color": "#a12bc4"}
     saved = await client.put(resource, json=change, headers=auth)
     assert saved.json() == {**change, "source": "character"}
     repo.update_config("art", name="Renamed")
-    assert (await cards())["art"]["icon_url"] is None
+    assert (await cards())["art"]["icon_url"] == "/experts/avatars/scene-tech.svg"
     assert (await client.put(resource, json=change, headers=alice)).status_code == 404
     assert (
         await client.put(resource, json={"shape": "kitty", "color": "bad"}, headers=auth)
@@ -94,6 +101,7 @@ async def test_existing_team_gets_distinct_roles_and_owner_can_switch_appearance
     reset = await client.delete(resource, headers=auth)
     assert reset.json() == {"shape": "gem", "color": "magenta", "source": "character"}
     assert repo.get("art").icon_url == "/experts/avatars/scene-design.svg"
+    assert (await cards())["art"]["icon_url"] == "/experts/avatars/scene-design.svg"
 
 
 async def test_new_assistants_keep_their_robot_portrait_across_chat_and_roster(env_admin_alice):
@@ -135,7 +143,7 @@ async def test_new_assistants_keep_their_robot_portrait_across_chat_and_roster(e
     response.raise_for_status()
     changed = (await cards())[first]
     assert changed["avatar"] == {**manual, "source": "character"}
-    assert changed["icon_url"] is None
+    assert changed["icon_url"] == "/experts/avatars/scene-tech.svg"
 
 
 async def test_new_unnamed_roles_are_visually_distinct_in_the_same_sidebar(env_admin_alice):
@@ -190,3 +198,19 @@ async def test_blank_expert_drawer_uses_distinct_portraits_and_keeps_an_explicit
     bot = next(b for b in cards if b["agent_id"] == second["agent_id"])
     assert bot["avatar"]["source"] == "photo"
     assert bot["icon_url"] == first["icon_url"]
+
+
+async def test_historical_expert_without_icon_url_gets_modern_portrait_fallback(env_admin_alice):
+    client, server, auth, _ = env_admin_alice
+    workspace = (await client.get("/api/octop-bot/workspace", headers=auth)).json()
+    chief = workspace["chief_id"]
+    owner = server.services.agent_repo.get(chief).user_id
+    server.services.agent_repo.create(agent_id="AGT001", name="oteam 项目专家", user_id=owner)
+    server.services.settings_repo.set(
+        f"octop_bot:appearance:{owner}:AGT001",
+        json.dumps({"original": {"shape": "star", "color": "green"}, "source": "character"}),
+    )
+    bots = (await client.get("/api/octop-bot/workspace", headers=auth)).json()["bots"]
+    card = next(b for b in bots if b["agent_id"] == "AGT001")
+    assert card["avatar"] == {"shape": "star", "color": "green", "source": "character"}
+    assert card["icon_url"] == "/experts/avatars/scene-marketing.svg"

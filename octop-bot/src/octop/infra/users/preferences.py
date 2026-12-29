@@ -26,6 +26,7 @@ SIDEBAR_NAV_KEYS = frozenset(
         "sessions",
         "workspaces",
         "octop-bot",
+        "apps",
         "octop-bot-exp",
         "experts",
         "tasks",

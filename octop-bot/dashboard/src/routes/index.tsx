@@ -9,6 +9,7 @@ const RemotePage = lazy(() => import("../pages/Remote"));
 const ReplayPage = lazy(() => import("../pages/Remote/ReplayPage"));
 const SessionsPage = lazy(() => import("../pages/Sessions"));
 const WorkspacesPage = lazy(() => import("../pages/Workspaces"));
+const WorkspaceAppsPage = lazy(() => import("../pages/WorkspaceApps"));
 const OctopBotPage = lazy(() => import("../pages/OctopBot"));
 const BotGettingStartedPage = lazy(
   () => import("../pages/OctopBot/BotGettingStarted"),
@@ -100,6 +101,7 @@ export const pathToKey: Record<string, string> = {
   "/chat": "chat",
   "/sessions": "sessions",
   "/workspaces": "workspaces",
+  "/apps": "apps",
   "/team-tasks": "octop-bot",
   "/octop-bot": "octop-bot",
   "/octop-bot/experiences": "octop-bot-exp",
@@ -164,6 +166,7 @@ export const FULLSCREEN_PATHS = new Set([
   "/chat",
   "/sessions",
   "/workspaces",
+  "/apps",
   "/team-tasks",
   "/octop-bot",
   "/octop-bot/experiences",
@@ -209,6 +212,7 @@ export function resolveSelectedKey(pathname: string): string {
   }
   if (norm.startsWith("/octop-bot/")) return "octop-bot";
   if (norm.startsWith("/workspaces/")) return "workspaces";
+  if (norm.startsWith("/apps/")) return "apps";
   if (norm.startsWith("/sessions/")) return "sessions";
   if (norm.startsWith("/team-tasks/")) return "octop-bot";
   if (norm.startsWith("/chat/")) return "chat";
@@ -233,6 +237,8 @@ export const routeConfigs: RouteConfig[] = [
   { path: "/sessions/:agentId/:threadId", element: <SessionsPage /> },
   { path: "/workspaces", element: <WorkspacesPage /> },
   { path: "/workspaces/:workspaceId", element: <WorkspacesPage /> },
+  { path: "/apps", element: <WorkspaceAppsPage /> },
+  { path: "/apps/:appId", element: <WorkspaceAppsPage /> },
   { path: "/team-tasks", element: <RedirectPreserveSearch to="/octop-bot" /> },
   { path: "/team-tasks/:groupId", element: <OctopBotPage /> },
   { path: "/octop-bot", element: <OctopBotPage /> },

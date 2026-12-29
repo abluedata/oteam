@@ -24,6 +24,7 @@ import {
   TerminalSquare,
 } from "lucide-react";
 import type { OctopUser } from "../api/modules/auth";
+import { AppFeatureIcon } from "../pages/WorkspaceApps/AppFeatureIcon";
 import { isDesktopShell } from "../utils/desktopBridge";
 import { navAllowed, userCan } from "../utils/permissions";
 
@@ -73,6 +74,7 @@ export const SIDEBAR_NAV_KEYS = [
   "sessions",
   "workspaces",
   "octop-bot",
+  "apps",
   "octop-bot-exp",
   "experts",
   "tasks",
@@ -132,6 +134,7 @@ export function navSectionLabel(
  */
 export const SIDEBAR_GROUPED_NAV_KEYS = [
   "octop-bot-exp",
+  "knowledge-bases",
   "tasks",
   "token-usage",
   "personalization",
@@ -194,12 +197,12 @@ export function buildNavSections(
       labelKey: "nav.octopBotBoard",
     });
   }
-  if (navAllowed(user, "knowledge-bases")) {
+  if (navAllowed(user, "apps")) {
     topItems.push({
-      key: "knowledge-bases",
-      path: "/knowledge-bases",
-      icon: <LibraryBig size={iconSize} strokeWidth={iconStroke} />,
-      labelKey: "nav.knowledgeBases",
+      key: "apps",
+      path: "/apps",
+      icon: <AppFeatureIcon size={iconSize} strokeWidth={iconStroke} />,
+      labelKey: "nav.apps",
     });
   }
   if (navAllowed(user, "experts")) {
@@ -220,6 +223,14 @@ export function buildNavSections(
       path: "/octop-bot/experiences",
       icon: <Award size={iconSize} strokeWidth={iconStroke} />,
       labelKey: "nav.octopBotExp",
+    });
+  }
+  if (navAllowed(user, "knowledge-bases")) {
+    settingsItems.push({
+      key: "knowledge-bases",
+      path: "/knowledge-bases",
+      icon: <LibraryBig size={iconSize} strokeWidth={iconStroke} />,
+      labelKey: "nav.knowledgeBases",
     });
   }
   if (navAllowed(user, "personalization")) {

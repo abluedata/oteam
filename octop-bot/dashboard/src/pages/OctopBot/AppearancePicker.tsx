@@ -10,8 +10,6 @@ import { apiErrorMessage } from "../../utils/apiError";
 import {
   BotCharacter,
   appearanceOf,
-  colorStyle,
-  inkIds,
   octopCharacter,
   shapeIds,
 } from "./BotCharacter";
@@ -22,6 +20,7 @@ export type AppearanceChoice =
   | { kind: "character"; shape: string; color: string }
   | { kind: "photo"; photo: AvatarPhoto }
   | { kind: "reset" };
+
 export async function saveAppearance(id: string, choice: AppearanceChoice) {
   if (choice.kind === "character")
     await botAppearanceApi.set(id, choice.shape, choice.color);
@@ -29,6 +28,7 @@ export async function saveAppearance(id: string, choice: AppearanceChoice) {
     await botAppearanceApi.photo(id, choice.photo.id);
   else await botAppearanceApi.reset(id);
 }
+
 export function AppearancePicker({
   bot,
   value,
@@ -53,7 +53,6 @@ export function AppearancePicker({
       : value?.kind === "reset"
       ? "character"
       : look.source;
-  const gradient = "linear-gradient(135deg,#A4FFB0,#00F0E4,#2E9EF7)";
   return (
     <div className={styles.picker}>
       <div className={styles.preview}>
@@ -99,84 +98,43 @@ export function AppearancePicker({
           }}
         />
       ) : (
-        <>
-          <div className={styles.shapeGrid}>
-            {shapeIds.map((shape) => (
-              <button
-                key={shape}
-                type="button"
-                className={styles.choice}
-                aria-label={t("octopBot.avatar.shapes." + shape)}
-                title={t("octopBot.avatar.shapes." + shape)}
-                aria-pressed={
-                  look.shape === shape &&
-                  source === "character" &&
-                  value?.kind !== "reset"
-                }
-                onClick={() =>
-                  onChange({
-                    kind: "character",
-                    shape,
-                    color:
-                      shape === octopCharacter.shape
-                        ? octopCharacter.color
-                        : look.color,
-                  })
-                }
-              >
-                <BotCharacter
-                  look={{ shape, color: look.color, source: "character" }}
-                  size={32}
-                  badges={false}
-                />
-              </button>
-            ))}
-          </div>
-          {look.shape !== octopCharacter.shape && (
-            <div className={styles.colors}>
-              {inkIds.map((color) => (
-                <button
-                  type="button"
-                  key={color}
-                  className={styles.swatch}
-                  style={{
-                    ...colorStyle(color),
-                    background: color === "aurora" ? gradient : undefined,
-                  }}
-                  aria-label={t("octopBot.avatar.inks." + color)}
-                  title={t("octopBot.avatar.inks." + color)}
-                  aria-pressed={
-                    look.color === color &&
-                    source === "character" &&
-                    value?.kind !== "reset"
-                  }
-                  onClick={() =>
-                    onChange({ kind: "character", shape: look.shape, color })
-                  }
-                />
-              ))}
-              <input
-                className={styles.customColor}
-                type="color"
-                aria-label={t("octopBot.avatar.customColor")}
-                value={
-                  /^#[\da-f]{6}$/i.test(look.color) ? look.color : "#2563eb"
-                }
-                onChange={(e) =>
-                  onChange({
-                    kind: "character",
-                    shape: look.shape,
-                    color: e.target.value,
-                  })
-                }
+        <div className={styles.shapeGrid}>
+          {shapeIds.map((shape) => (
+            <button
+              key={shape}
+              type="button"
+              className={styles.choice}
+              aria-label={t("octopBot.avatar.shapes." + shape)}
+              title={t("octopBot.avatar.shapes." + shape)}
+              aria-pressed={
+                look.shape === shape &&
+                source === "character" &&
+                value?.kind !== "reset"
+              }
+              onClick={() =>
+                onChange({
+                  kind: "character",
+                  shape,
+                  color:
+                    shape === octopCharacter.shape
+                      ? octopCharacter.color
+                      : look.color,
+                })
+              }
+            >
+              <BotCharacter
+                look={{ shape, color: look.color, source: "character" }}
+                size={34}
+                badges={false}
               />
-            </div>
-          )}
-        </>
+            </button>
+          ))}
+        </div>
       )}
     </div>
   );
 }
+
 export default function AppearanceModal({
   bot,
   onClose,

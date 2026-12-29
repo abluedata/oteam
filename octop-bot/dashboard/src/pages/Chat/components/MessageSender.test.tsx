@@ -132,4 +132,64 @@ describe("MessageSender", () => {
     fireEvent.click(btn);
     expect(onOpen).toHaveBeenCalledWith("doctor");
   });
+
+  it("renders a modern Oteam portrait instead of a green star for legacy character experts and prefers expert iconUrl", () => {
+    const roster = [
+      {
+        agent_id: "legacy-star",
+        name: "oteam 项目专家",
+        is_main: false,
+        is_private: true,
+        avatar: {
+          shape: "star",
+          color: "green",
+          source: "character" as const,
+        },
+      },
+      {
+        agent_id: "with-icon",
+        name: "文档专家",
+        is_main: false,
+        is_private: true,
+        avatar: {
+          shape: "star",
+          color: "green",
+          source: "character" as const,
+        },
+      },
+    ];
+    const { container } = render(
+      <ChatAgentProfileProvider
+        canOpen
+        onOpen={vi.fn()}
+        appearanceAgentId="legacy-star"
+        roster={roster}
+      >
+        <ExpertMessageAvatar
+          name="oteam 项目专家"
+          profileAgentId="legacy-star"
+        />
+        <ExpertMessageAvatar
+          name="文档专家"
+          profileAgentId="with-icon"
+          iconUrl="/experts/avatars/expert-docs.svg"
+        />
+      </ChatAgentProfileProvider>,
+    );
+    const legacyImg = container.querySelector(
+      "[data-bot-avatar='legacy-star'] img",
+    );
+    expect(legacyImg?.getAttribute("src")).toContain(
+      "/experts/avatars/scene-marketing.svg",
+    );
+    expect(
+      container.querySelector("[data-bot-avatar='legacy-star'] svg"),
+    ).toBeNull();
+    const withIconImg = container.querySelector(
+      "[data-bot-avatar='with-icon'] img",
+    );
+    expect(withIconImg?.getAttribute("src")).toContain(
+      "/experts/avatars/expert-docs.svg",
+    );
+  });
 });

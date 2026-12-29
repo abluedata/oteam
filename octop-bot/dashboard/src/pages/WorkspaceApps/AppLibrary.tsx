@@ -6,7 +6,6 @@ import {
   CircleHelp,
   Ellipsis,
   Globe2,
-  Grid2X2,
   Info,
   MessageSquarePlus,
   Pin,
@@ -30,6 +29,7 @@ import type {
   WorkspaceAppsApi,
 } from "../../api/modules/workspaceApps";
 import { apiErrorMessage } from "../../utils/apiError";
+import { AppFeatureIcon } from "./AppFeatureIcon";
 import { AppForm, AppSettingsForm, TemplateChoices } from "./AppForms";
 import type { AppMode } from "./WorkspaceAppsHost";
 import styles from "./library.module.less";
@@ -454,7 +454,11 @@ export function AppLibrary({
             ) : (
               <div className={styles.empty}>
                 <div className={styles.emptyIcon}>
-                  {internal ? <Grid2X2 size={21} /> : <Globe2 size={22} />}
+                  {internal ? (
+                    <AppFeatureIcon size={21} />
+                  ) : (
+                    <Globe2 size={22} />
+                  )}
                 </div>
                 <h2>
                   {t(
