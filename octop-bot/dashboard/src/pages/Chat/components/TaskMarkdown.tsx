@@ -14,6 +14,11 @@ export function TaskMarkdown({ children }: { children: string }) {
               {children}
             </a>
           ),
+          table: ({ children, ...props }) => (
+            <div className="mira-task-table-wrap">
+              <table {...props}>{children}</table>
+            </div>
+          ),
         }}
       >
         {children}

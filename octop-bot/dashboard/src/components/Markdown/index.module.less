@@ -1,15 +1,15 @@
 .markdownBody {
-  line-height: 1.7;
+  line-height: var(--fn-chat-line-height, 1.62);
   min-width: 0;
   max-width: 100%;
   word-break: break-word;
   word-wrap: break-word;
   overflow-wrap: break-word;
-  font-size: 15px;
+  font-size: var(--fn-chat-font-size, 13.5px);
   color: var(--fn-text-primary);
 
   @media (max-width: 767px) {
-    font-size: 16px;
+    font-size: 14.5px;
   }
 
   > :first-child {
@@ -26,34 +26,49 @@
   h4,
   h5,
   h6 {
-    margin-top: 1em;
-    margin-bottom: 0.5em;
+    margin-top: 0.9em;
+    margin-bottom: 0.4em;
     font-weight: 600;
     line-height: 1.4;
+    color: var(--fn-text-primary);
   }
 
   h1 {
-    font-size: 1.5em;
-  }
-  h2 {
     font-size: 1.3em;
   }
+  h2 {
+    font-size: 1.18em;
+  }
   h3 {
-    font-size: 1.17em;
+    font-size: 1.08em;
+  }
+
+  strong,
+  b {
+    font-weight: 600;
+    color: var(--fn-text-primary);
   }
 
   p {
-    margin: 0.5em 0;
+    margin: 0 0 8px;
+
+    &:last-child {
+      margin-bottom: 0;
+    }
   }
 
   ul,
   ol {
-    padding-left: 1.5em;
-    margin: 0.5em 0;
+    padding-left: 1.4em;
+    margin: 4px 0 8px;
+
+    &:last-child {
+      margin-bottom: 0;
+    }
   }
 
   li {
-    margin: 0.25em 0;
+    margin: 2px 0;
 
     // GFM task list checkbox
     input[type="checkbox"] {
@@ -62,23 +77,27 @@
   }
 
   blockquote {
-    margin: 0.5em 0;
-    padding: 4px 12px;
-    border-left: 3px solid var(--fn-border-primary);
+    margin: 4px 0 8px;
+    padding: 1px 0 1px 10px;
+    border-left: 2px solid var(--fn-chat-quote-bar, var(--fn-border-strong));
     color: var(--fn-text-tertiary);
-    background: var(--fn-bg-secondary);
-    border-radius: 0 4px 4px 0;
+    background: transparent;
+    border-radius: 0;
+    font-size: 12.5px;
+    line-height: 1.5;
   }
 
   hr {
     border: none;
-    border-top: 1px solid var(--fn-border-secondary);
-    margin: 1em 0;
+    border-top: 1px solid
+      var(--fn-chat-table-border, var(--fn-border-secondary));
+    margin: 10px 0;
   }
 
   img {
     max-width: 100%;
-    border-radius: 6px;
+    border-radius: 8px;
+    border: 1px solid var(--fn-chat-table-border, var(--fn-border-secondary));
   }
 
   a {
@@ -214,35 +233,50 @@
 
 /* ---- Table ---- */
 .tableWrapper {
-  margin: 0.75em 0;
+  margin: 10px 0;
   overflow-x: auto;
   border-radius: 8px;
-  border: 1px solid var(--fn-border-secondary);
+  border: 1px solid var(--fn-chat-table-border, var(--fn-border-secondary));
+  background: var(--fn-chat-table-bg, var(--fn-bg-primary));
 
   table {
     width: 100%;
     border-collapse: collapse;
     font-size: 13px;
+    line-height: 1.5;
+    font-variant-numeric: tabular-nums;
 
     th,
     td {
       padding: 8px 12px;
       text-align: left;
-      border-bottom: 1px solid var(--fn-border-secondary);
+      border: none;
+      border-bottom: 1px solid
+        var(--fn-chat-table-border, var(--fn-border-secondary));
+
+      @media (max-width: 767px) {
+        padding: 6px 8px;
+        font-size: 12.5px;
+      }
     }
 
     th {
-      background: var(--fn-bg-tertiary, rgba(0, 0, 0, 0.04));
+      background: var(--fn-chat-table-head-bg, var(--fn-bg-tertiary));
       font-weight: 600;
-      color: var(--fn-text-secondary);
+      font-size: 12.5px;
+      color: var(--fn-text-primary);
+    }
+
+    td {
+      color: var(--fn-text-primary);
     }
 
     tr:last-child td {
       border-bottom: none;
     }
 
-    tr:hover td {
-      background: var(--fn-bg-secondary);
+    tbody tr:hover td {
+      background: color-mix(in srgb, var(--fn-text-primary) 2.5%, transparent);
     }
   }
 }

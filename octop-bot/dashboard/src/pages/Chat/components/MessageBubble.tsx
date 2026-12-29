@@ -138,6 +138,20 @@ function formatElapsedSeconds(durationMs: number | undefined): string | null {
   return seconds < 10 ? seconds.toFixed(1) : String(Math.round(seconds));
 }
 
+function extractMessageModel(message: ChatMessage): string | undefined {
+  const meta = message.metadata;
+  if (!meta || typeof meta !== "object") return undefined;
+  const resp = meta.response_metadata;
+  const raw =
+    (resp && typeof resp === "object"
+      ? (resp as Record<string, unknown>).model_name ??
+        (resp as Record<string, unknown>).model
+      : undefined) ?? meta.model;
+  if (typeof raw !== "string") return undefined;
+  const trimmed = raw.trim();
+  return trimmed || undefined;
+}
+
 function formatTokenUsage(
   usage: ChatMessage["usage"],
   labels: {
@@ -229,34 +243,12 @@ function RefreshableImage({
   }, [resolvedUrl, agentId, workspacePath, mediaType, setSrc]);
 
   if (loadState === "loading") {
-    return (
-      <div
-        aria-hidden
-        style={{
-          width: 300,
-          height: 300,
-          backgroundColor: "#f0f0f0",
-          borderRadius: 8,
-        }}
-      />
-    );
+    return <div aria-hidden className={styles.messageImagePlaceholder} />;
   }
 
   if (loadState === "error" || !src) {
     return (
-      <div
-        style={{
-          width: 300,
-          height: 300,
-          backgroundColor: "#fff1f0",
-          borderRadius: 8,
-          display: "flex",
-          alignItems: "center",
-          justifyContent: "center",
-          color: "#cf1322",
-          fontSize: 12,
-        }}
-      >
+      <div className={styles.messageImageError}>
         {t("chat.imageLoadFailed")}
       </div>
     );
@@ -268,13 +260,6 @@ function RefreshableImage({
       src={src}
       alt={filename || `image-${idx}`}
       className={styles.messageImage}
-      width="auto"
-      style={{
-        maxWidth: 300,
-        maxHeight: 300,
-        borderRadius: 8,
-        objectFit: "contain",
-      }}
       onError={handleError}
     />
   );
@@ -295,7 +280,14 @@ function ImageGallery({
   if (!images || images.length === 0) return null;
 
   return (
-    <div className={styles.messageImages}>
+    <div
+      className={cx(
+        styles.messageImages,
+        images.length > 1
+          ? styles.messageImagesStrip
+          : styles.messageImagesSingle,
+      )}
+    >
       <Image.PreviewGroup>
         {images.map((img, idx) => (
           <RefreshableImage
@@ -829,6 +821,7 @@ function MessageBubble({
     (isUser || groupPosition === "first" || groupPosition === "only") &&
     (isUser || showAvatar);
   const sentAt = formatMessageTime(message.timestamp, serverTimezone);
+  const modelLabel = !isUser ? extractMessageModel(message) : undefined;
   const senderAvatar = !showSender ? null : isUser ? (
     <Tooltip title={userName || undefined} mouseEnterDelay={0.35}>
       <MessageSender
@@ -909,7 +902,7 @@ function MessageBubble({
         compact && styles.compactBubble,
       )}
     >
-      {!isUser && senderAvatar ? (
+      {senderAvatar ? (
         <div className={styles.avatarCol}>{senderAvatar}</div>
       ) : null}
       {showUserComposerTags ? (
@@ -920,8 +913,10 @@ function MessageBubble({
       ) : null}
       <div
         className={styles.bubbleContent}
+        data-sender-header={showSender ? "true" : undefined}
         data-sender-name={isUser ? userName : faceName}
-        data-sender-time={sentAt}
+        data-sender-time={sentAt || undefined}
+        data-sender-model={modelLabel}
       >
         {isUser ? (
           <div className={styles.userMsgRow}>
@@ -994,7 +989,6 @@ function MessageBubble({
                 className={cx(styles.assistantText, groupCls)}
                 data-quote-body=""
               >
-                {attachmentList}
                 {message.role === "assistant" &&
                 message.id.startsWith("handoff:") ? (
                   <HandoffReceipt messageId={message.id}>
@@ -1003,6 +997,7 @@ function MessageBubble({
                 ) : (
                   answer
                 )}
+                {attachmentList}
               </div>
             )}
           </>
@@ -1164,9 +1159,6 @@ function MessageBubble({
           );
         })()}
       </div>
-      {isUser && senderAvatar ? (
-        <div className={styles.avatarCol}>{senderAvatar}</div>
-      ) : null}
     </div>
   );
 }

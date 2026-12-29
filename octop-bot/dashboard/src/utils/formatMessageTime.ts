@@ -133,6 +133,24 @@ export function calendarDaysAgo(
   );
 }
 
+/**
+ * Format a chat date divider pill label ("Today", "Yesterday", or YYYY-MM-DD)
+ * in the server timezone. Returns null for unset/synthetic timestamps (< 1 day).
+ */
+export function formatChatDateDivider(
+  tsMs: number,
+  timeZone: string | undefined,
+  labels: { today: string; yesterday: string },
+): string | null {
+  if (!Number.isFinite(tsMs) || tsMs <= 86_400_000) return null;
+  const ymd = formatServerYmd(tsMs, timeZone);
+  if (!ymd) return null;
+  const days = calendarDaysAgo(tsMs, timeZone);
+  if (days === 0) return labels.today;
+  if (days === 1) return labels.yesterday;
+  return ymd;
+}
+
 export function formatMessageTime(tsMs: number, timeZone?: string): string {
   if (!tsMs || tsMs <= 0) return "";
   const d = new Date(tsMs);

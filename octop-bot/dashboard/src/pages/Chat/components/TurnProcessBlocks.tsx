@@ -16,6 +16,8 @@ import {
   resolveSpeakerFace,
 } from "../../../utils/teamAgent";
 import { rewritePeerSpeakerId } from "../../../utils/remoteExpert";
+import { useServerTimezone } from "../../../hooks/useServerTimezone";
+import { formatMessageTime } from "../../../utils/formatMessageTime";
 import { useTranslation } from "react-i18next";
 import styles from "../index.module.less";
 
@@ -175,7 +177,8 @@ export function TurnProcessBlocks({
   agentId,
   showAvatar = false,
 }: TurnProcessBlocksProps) {
-  const { activeAgent } = useAgent();
+  const { agents, activeAgent } = useAgent();
+  const serverTimezone = useServerTimezone();
   const isTeamRoom = isTeamAgent(activeAgent);
   const rendererVersion = useToolRendererVersion();
   const { pinned, folded } = useMemo(
@@ -186,6 +189,27 @@ export function TurnProcessBlocks({
   const showFold = hasFoldContent(folded, {
     deferLoneDecision: isStreaming,
   });
+
+  const speakerId =
+    rewritePeerSpeakerId(activeAgent?.agent_id, agentId) || agentId;
+  const hostSpeaker = isTeamHostSpeaker(
+    isTeamRoom,
+    speakerId,
+    activeAgent?.agent_id,
+  );
+  const expert =
+    resolveSpeakerFace(agents, activeAgent?.members, speakerId) ||
+    (!isTeamRoom || hostSpeaker ? activeAgent : undefined);
+  const shareFace =
+    split.answerMessage?.speakerFace ||
+    split.tools.find((item) => item.speakerFace)?.speakerFace ||
+    undefined;
+  const faceName = expert?.name || shareFace?.name || undefined;
+  const turnTimestamp =
+    split.answerMessage?.timestamp ||
+    split.tools.find((item) => item.timestamp > 0)?.timestamp ||
+    0;
+  const sentAt = formatMessageTime(turnTimestamp, serverTimezone);
 
   if (!showFold && pinned.length === 0) return null;
 
@@ -200,15 +224,22 @@ export function TurnProcessBlocks({
               agentId={agentId}
             />
           ) : null}
-          <AssistantProcessSummary
-            split={folded}
-            statsSplit={split}
-            isStreaming={isStreaming}
-            isTeam={isTeamRoom}
-            onAcpPermissionSelect={onAcpPermissionSelect}
-            hideToolMedia={hideToolMedia}
-            agentId={agentId}
-          />
+          <div
+            className={styles.processSummaryCol}
+            data-sender-header={showAvatar ? "true" : undefined}
+            data-sender-name={showAvatar ? faceName : undefined}
+            data-sender-time={showAvatar && sentAt ? sentAt : undefined}
+          >
+            <AssistantProcessSummary
+              split={folded}
+              statsSplit={split}
+              isStreaming={isStreaming}
+              isTeam={isTeamRoom}
+              onAcpPermissionSelect={onAcpPermissionSelect}
+              hideToolMedia={hideToolMedia}
+              agentId={agentId}
+            />
+          </div>
         </div>
       ) : null}
       {pinned.length > 0 ? (

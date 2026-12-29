@@ -60,34 +60,30 @@
   display: flex;
   align-items: center;
   justify-content: center;
-  gap: 10px;
-  margin: 18px 0 22px;
+  width: fit-content;
+  margin: 14px auto 12px;
+  padding: 2px 12px;
+  border-radius: 999px;
+  background: var(--fn-chat-date-pill-bg, #f1f2f5);
   text-align: center;
-  font-size: 11px;
-  line-height: 16px;
-  color: var(--bot-muted, var(--fn-text-tertiary));
+  font-size: 11.5px;
+  line-height: 18px;
+  color: var(--fn-text-tertiary);
   font-variant-numeric: tabular-nums;
-  &::before,
-  &::after {
-    content: "";
-    width: 28px;
-    height: 1px;
-    background: var(--bot-line, var(--fn-border-secondary));
-  }
 }
 .greetingRow {
   display: flex;
   align-items: flex-start;
-  gap: 8px;
+  gap: 10px;
 }
 .greetingAvatar {
-  width: 30px;
+  width: 32px;
   flex: none;
-  padding-top: 3px;
+  padding-top: 2px;
 }
 .greetingContent {
   min-width: 0;
-  max-width: min(78%, 600px);
+  max-width: min(100%, 720px);
 }
 .greetingContent > .incoming {
   white-space: pre-line;
@@ -99,73 +95,60 @@
   box-sizing: border-box;
   overflow-wrap: anywhere;
   padding: 10px 14px;
-  font-size: 14px;
-  line-height: 1.65;
+  font-size: var(--fn-chat-font-size, 13.5px);
+  line-height: var(--fn-chat-line-height, 1.62);
+  color: var(--fn-text-primary);
   border: 0;
-  border-radius: 15px;
+  border-radius: var(--fn-chat-bubble-radius, 12px);
   box-shadow: none;
 }
 .outgoing blockquote {
-  color: inherit;
-  border-inline-start-color: currentColor;
-  background: color-mix(in srgb, currentColor 10%, transparent);
+  color: var(--fn-text-tertiary);
+  border-inline-start: 2px solid
+    var(--fn-chat-quote-bar, var(--fn-border-strong));
+  background: transparent;
+  padding: 1px 0 1px 10px;
+  font-size: 12.5px;
+  line-height: 1.5;
 }
 .quotedReply {
-  --fn-text-primary: var(--bot-outgoing-ink);
-  --fn-text-secondary: var(--bot-outgoing-ink);
-  --fn-text-tertiary: var(--bot-outgoing-ink);
-  --fn-bg-secondary: color-mix(
-    in srgb,
-    var(--bot-outgoing-ink) 10%,
-    var(--bot-outgoing)
-  );
-  --fn-bg-tertiary: var(--fn-bg-secondary);
-  --fn-primary: var(--bot-outgoing-ink);
   white-space: normal;
 }
 .incoming {
-  background: var(--bot-card, var(--fn-bg-elevated));
-  border: 1px solid var(--bot-line, var(--fn-border-secondary));
-  border-start-start-radius: 5px;
-  color: var(--bot-ink, var(--fn-text-primary));
+  background: var(--fn-chat-assistant-bubble-bg, #f3f4f6);
 }
 .outgoing {
-  border-start-end-radius: 5px;
-  background: var(--bot-outgoing, #222);
-  color: var(--bot-outgoing-ink, white);
+  background: var(--fn-chat-user-bubble-bg, #eaefff);
+  max-width: min(100%, 720px);
 }
 .conversation .botMessage,
 .conversation .userMessage {
-  grid-template-columns: 30px minmax(0, 1fr);
-  column-gap: 8px;
-  margin: 0 0 13px;
+  grid-template-columns: 32px minmax(0, 1fr);
+  column-gap: 10px;
+  margin: 0 0 14px;
 }
-.botMessage.botMessage > .body {
+.botMessage.botMessage > .body,
+.userMessage.userMessage > .body {
   grid-column: 2;
   grid-row: 1;
   justify-self: start;
-  max-width: min(94%, 680px);
-}
-.userMessage.userMessage > .body {
-  grid-column: 1 / -1;
-  justify-self: end;
-  max-width: min(78%, 610px);
+  max-width: 100%;
 }
 .conversation .body .incoming,
 .conversation .body .outgoing {
-  padding: 11px 15px;
-  font-size: 14px;
-  line-height: 1.65;
+  padding: 10px 14px;
+  border: 0;
+  border-radius: var(--fn-chat-bubble-radius, 12px);
+  font-size: var(--fn-chat-font-size, 13.5px);
+  line-height: var(--fn-chat-line-height, 1.62);
+  color: var(--fn-text-primary);
 }
 .conversation .body .incoming {
-  border: 1px solid var(--bot-line, var(--fn-border-secondary));
-  border-radius: 5px 16px 16px;
-  background: var(--bot-card, var(--fn-bg-elevated));
+  background: var(--fn-chat-assistant-bubble-bg, #f3f4f6);
 }
 .conversation .body .outgoing {
-  border-radius: 16px 5px 16px 16px;
-  background: var(--bot-outgoing, #222);
-  color: var(--bot-outgoing-ink, white);
+  background: var(--fn-chat-user-bubble-bg, #eaefff);
+  max-width: min(100%, 720px);
 }
 .meta {
   color: var(--bot-muted, var(--fn-text-tertiary));

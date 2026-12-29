@@ -30,6 +30,7 @@ import { groupConsecutiveAssistantMessages } from "../utils/messageGrouping";
 import { resolveLiveSpeakerNames } from "../utils/liveSpeakerLabel";
 import { useEmbeddedChat } from "../ChatRouteContext";
 import { useAgent } from "../../../context/AgentContext";
+import { useServerTimezone } from "../../../hooks/useServerTimezone";
 import {
   nextCanLoadOlder,
   shouldAutoFillOlderHistory,
@@ -108,6 +109,7 @@ export default function MessageList(props: MessageListProps) {
 
   const { t } = useTranslation();
   const { agents, activeAgent } = useAgent();
+  const serverTimezone = useServerTimezone();
   const virtuosoRef = useRef<VirtuosoHandle | null>(null);
   const wrapperRef = useRef<HTMLDivElement | null>(null);
   const containerRef = useRef<HTMLDivElement | null>(null);
@@ -616,6 +618,10 @@ export default function MessageList(props: MessageListProps) {
 
   const groupContext = useMemo<GroupRenderContext>(
     () => ({
+      messageGroups,
+      serverTimezone,
+      todayLabel: t("tokenUsage.today", "今天"),
+      yesterdayLabel: t("tokenUsage.yesterday", "昨天"),
       agentId,
       composerLookups,
       isStreaming,
@@ -649,6 +655,9 @@ export default function MessageList(props: MessageListProps) {
       renderAfterGroup,
     }),
     [
+      messageGroups,
+      serverTimezone,
+      t,
       agentId,
       composerLookups,
       isStreaming,

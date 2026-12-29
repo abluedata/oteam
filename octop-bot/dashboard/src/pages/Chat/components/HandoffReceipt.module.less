@@ -1,17 +1,18 @@
 .source {
-  padding-inline-start: 9px;
-  border-inline-start: 2px solid var(--fn-text-tertiary);
-  color: var(--fn-text-secondary);
-  font-size: 13px;
-  line-height: 1.5;
-  margin: 2px 0 6px;
+  padding-inline-start: 8px;
+  border-inline-start: 2px solid
+    var(--fn-chat-quote-bar, var(--fn-border-strong));
+  color: var(--fn-text-tertiary);
+  font-size: 12px;
+  line-height: 1.45;
+  margin: 0 0 6px;
   overflow: hidden;
   white-space: nowrap;
   text-overflow: ellipsis;
-  max-width: 42em;
+  max-width: 100%;
 }
 .reason {
-  font-size: 14px;
+  font-size: var(--fn-chat-font-size, 13.5px);
   overflow-wrap: anywhere;
 }
 .progress {

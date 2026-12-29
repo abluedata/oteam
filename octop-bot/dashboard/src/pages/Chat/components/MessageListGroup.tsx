@@ -1,10 +1,56 @@
 import type { ComponentProps, ReactNode } from "react";
 import type { EmbeddedMessageSlotMeta } from "../ChatRouteContext";
 import type { MessageGroup } from "../utils/messageGrouping";
+import {
+  formatChatDateDivider,
+  formatServerYmd,
+} from "../../../utils/formatMessageTime";
 import type { ComposerTagLookups } from "./UserMessageComposerTags";
 import AssistantTurnView from "./AssistantTurnView";
 import MessageBubble from "./MessageBubble";
 import { isLiveAssistantTurn } from "./liveAssistantTurn";
+import styles from "../index.module.less";
+
+const MIN_REAL_TIMESTAMP_MS = 86_400_000;
+
+function groupTimestampMs(group: MessageGroup | undefined): number {
+  if (!group) return 0;
+  for (const m of group.messages) {
+    if (
+      typeof m.timestamp === "number" &&
+      m.timestamp > MIN_REAL_TIMESTAMP_MS
+    ) {
+      return m.timestamp;
+    }
+  }
+  return 0;
+}
+
+function resolveDateDivider(
+  groups: readonly MessageGroup[] | undefined,
+  groupIndex: number,
+  timeZone: string | undefined,
+  todayLabel: string | undefined,
+  yesterdayLabel: string | undefined,
+): { label: string; iso: string } | null {
+  if (!groups) return null;
+  const ts = groupTimestampMs(groups[groupIndex]);
+  if (!ts) return null;
+  const ymd = formatServerYmd(ts, timeZone);
+  if (!ymd) return null;
+  for (let i = groupIndex - 1; i >= 0; i--) {
+    const prevTs = groupTimestampMs(groups[i]);
+    if (prevTs) {
+      if (formatServerYmd(prevTs, timeZone) === ymd) return null;
+      break;
+    }
+  }
+  const label = formatChatDateDivider(ts, timeZone, {
+    today: todayLabel || ymd,
+    yesterday: yesterdayLabel || ymd,
+  });
+  return label ? { label, iso: new Date(ts).toISOString() } : null;
+}
 
 export interface MessageDisplayProps
   extends Omit<
@@ -21,6 +67,10 @@ export interface MessageDisplayProps
 }
 
 export interface GroupRenderContext extends MessageDisplayProps {
+  messageGroups?: readonly MessageGroup[];
+  serverTimezone?: string;
+  todayLabel?: string;
+  yesterdayLabel?: string;
   lastBrowserGroupIndex: number;
   lastAssistantGroupIndex: number;
   lastUserGroupIndex: number;
@@ -35,6 +85,20 @@ export function renderMessageGroup(
   groupIndex: number,
   ctx: GroupRenderContext,
 ) {
+  const dateDivider = resolveDateDivider(
+    ctx.messageGroups,
+    groupIndex,
+    ctx.serverTimezone,
+    ctx.todayLabel,
+    ctx.yesterdayLabel,
+  );
+  const datePill = dateDivider ? (
+    <div className={styles.dateDivider}>
+      <time className={styles.datePill} dateTime={dateDivider.iso}>
+        {dateDivider.label}
+      </time>
+    </div>
+  ) : null;
   const openBrowserHandler =
     ctx.onOpenBrowser && groupIndex === ctx.lastBrowserGroupIndex
       ? ctx.onOpenBrowser
@@ -67,6 +131,7 @@ export function renderMessageGroup(
           ctx.registerBubbleRef(msg.id, el);
         }}
       >
+        {datePill}
         <MessageBubble
           message={msg}
           agentId={ctx.agentId}
@@ -103,6 +168,7 @@ export function renderMessageGroup(
         }
       }}
     >
+      {datePill}
       {groupSlotMeta && ctx.renderMessageBadge?.(groupSlotMeta)}
       <AssistantTurnView
         messages={messages}

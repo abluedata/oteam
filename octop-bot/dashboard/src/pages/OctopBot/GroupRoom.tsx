@@ -19,9 +19,9 @@ import {
 } from "antd";
 import {
   ArrowUp,
-  ArrowDown,
   BookOpen,
   ChevronRight,
+  ChevronsDown,
   Flag,
   Folder,
   Link2,
@@ -49,6 +49,7 @@ import LazyMarkdown from "../../components/Markdown/LazyMarkdown";
 import { useServerTimezone } from "../../hooks/useServerTimezone";
 import { apiErrorMessage } from "../../utils/apiError";
 import {
+  formatChatDateDivider,
   formatMessageTime,
   formatServerHourMinute,
   formatServerYmd,
@@ -70,7 +71,7 @@ import {
   BotCharacter,
   GroupCharacter,
 } from "./BotCharacter";
-import ExpertAgentAvatar from "../Chat/components/ExpertAgentAvatar";
+import { ProfileAvatar } from "../Admin/Users/ProfileAvatar";
 import { GoalForm } from "./GroupForms";
 import GroupMemory from "./GroupMemory";
 import GroupFiles from "./GroupFiles";
@@ -777,14 +778,15 @@ function GroupRoomView({
                   ? inputs.get(row.request_id)
                   : undefined;
               const stamp = row.created_at * 1000;
-              const date =
-                standalone &&
-                (!index ||
-                  formatServerYmd(stamp, timezone) !==
-                    formatServerYmd(
-                      rows[index - 1].created_at * 1000,
-                      timezone,
-                    ));
+              const dateLabel =
+                !index ||
+                formatServerYmd(stamp, timezone) !==
+                  formatServerYmd(rows[index - 1].created_at * 1000, timezone)
+                  ? formatChatDateDivider(stamp, timezone, {
+                      today: t("tokenUsage.today", "今天"),
+                      yesterday: t("tokenUsage.yesterday", "昨天"),
+                    })
+                  : null;
               if (row.role === "event")
                 return (
                   <div
@@ -812,12 +814,12 @@ function GroupRoomView({
                 : undefined;
               return (
                 <Fragment key={row.message_id}>
-                  {date && (
+                  {dateLabel && (
                     <time
                       className={conversation.date}
                       dateTime={new Date(stamp).toISOString()}
                     >
-                      {formatServerYmd(stamp, timezone)}
+                      {dateLabel}
                     </time>
                   )}
                   {standalone &&
@@ -841,13 +843,16 @@ function GroupRoomView({
                     }
                   >
                     {row.role === "user" ? (
-                      standalone ? null : (
-                        <ExpertAgentAvatar iconName="user" size={30} />
-                      )
+                      <ProfileAvatar
+                        url={user?.avatar_url}
+                        icon={user?.avatar_icon}
+                        kind="user"
+                        className={groupStyles.userAvatar}
+                      />
                     ) : (
                       <BotCharacter
                         bot={speaker}
-                        size={30}
+                        size={32}
                         admin={row.agent_id === group.admin_id}
                       />
                     )}
@@ -890,7 +895,7 @@ function GroupRoomView({
                             ? formatServerHourMinute(stamp, timezone)
                             : formatMessageTime(stamp, timezone)}
                         </small>
-                        {standalone && row.text.trim() && (
+                        {row.text.trim() && (
                           <span className={directory.messageActions}>
                             <CopyButton text={row.text} />
                             <QuoteButton
@@ -905,16 +910,12 @@ function GroupRoomView({
                       </header>
                       <div
                         data-quote-body=""
-                        className={
-                          standalone
-                            ? [
-                                directory.bubble,
-                                row.role === "user"
-                                  ? conversation.outgoing
-                                  : conversation.incoming,
-                              ].join(" ")
-                            : directory.transparent
-                        }
+                        className={[
+                          directory.bubble,
+                          row.role === "user"
+                            ? conversation.outgoing
+                            : conversation.incoming,
+                        ].join(" ")}
                       >
                         {row.role === "error" ? (
                           <Alert
@@ -997,7 +998,7 @@ function GroupRoomView({
                   >
                     <BotCharacter
                       bot={speaker}
-                      size={30}
+                      size={32}
                       admin={draft.agent_id === group.admin_id}
                       state="working"
                     />
@@ -1020,13 +1021,10 @@ function GroupRoomView({
                         )}
                       </header>
                       <div
-                        className={
-                          standalone
-                            ? [directory.bubble, conversation.incoming].join(
-                                " ",
-                              )
-                            : directory.transparent
-                        }
+                        className={[
+                          directory.bubble,
+                          conversation.incoming,
+                        ].join(" ")}
                       >
                         {draft.text.trim() ? (
                           <LazyMarkdown content={draft.text} isStreaming />
@@ -1042,13 +1040,23 @@ function GroupRoomView({
           {away && (
             <Button
               className={groupStyles.jump}
-              icon={<ArrowDown size={14} />}
+              icon={<ChevronsDown size={15} />}
               size="small"
+              aria-label={
+                newMessages
+                  ? t("botGroupChat.newMessages", { count: newMessages })
+                  : t("botGroupChat.latest")
+              }
+              title={
+                newMessages
+                  ? t("botGroupChat.newMessages", { count: newMessages })
+                  : t("botGroupChat.latest")
+              }
               onClick={jumpToLatest}
             >
               {newMessages
                 ? t("botGroupChat.newMessages", { count: newMessages })
-                : t("botGroupChat.latest")}
+                : null}
             </Button>
           )}
         </div>

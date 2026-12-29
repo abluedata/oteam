@@ -122,6 +122,20 @@ html[data-theme="light"] {
   --fn-assistant-bubble-border: rgba(79, 70, 229, 0.13);
   --fn-assistant-glow-color: 79, 70, 229;
 
+  /* ---- Unified Mira chat surface & bubble tokens ---- */
+  --fn-chat-user-bubble-bg: #eaefff;
+  --fn-chat-assistant-bubble-bg: #f3f4f6;
+  --fn-chat-bubble-radius: 12px;
+  --fn-chat-font-size: 13.5px;
+  --fn-chat-line-height: 1.62;
+  --fn-chat-quote-bar: rgba(15, 23, 42, 0.22);
+  --fn-chat-date-pill-bg: #f1f2f5;
+  --fn-chat-process-pill-bg: rgba(15, 23, 42, 0.055);
+  --fn-chat-table-bg: rgba(255, 255, 255, 0.42);
+  --fn-chat-table-head-bg: rgba(15, 23, 42, 0.055);
+  --fn-chat-table-border: rgba(15, 23, 42, 0.08);
+  --fn-chat-hover-pill-shadow: 0 2px 8px rgba(15, 23, 42, 0.08);
+
   /* ---- Semantic ---- */
   --fn-color-success: #10b981;
   --fn-color-success-border: #6ee7b7;
@@ -339,6 +353,28 @@ html[data-theme="dark"] {
   --fn-assistant-bubble-border: rgba(129, 140, 248, 0.16);
   --fn-assistant-glow-color: 129, 140, 248;
 
+  /* ---- Unified Mira chat surface & bubble tokens ---- */
+  --fn-chat-user-bubble-bg: color-mix(
+    in srgb,
+    var(--fn-color-brand) 20%,
+    var(--fn-bg-elevated)
+  );
+  --fn-chat-assistant-bubble-bg: color-mix(
+    in srgb,
+    #ffffff 6.5%,
+    var(--fn-bg-elevated)
+  );
+  --fn-chat-bubble-radius: 12px;
+  --fn-chat-font-size: 13.5px;
+  --fn-chat-line-height: 1.62;
+  --fn-chat-quote-bar: rgba(255, 255, 255, 0.24);
+  --fn-chat-date-pill-bg: rgba(255, 255, 255, 0.08);
+  --fn-chat-process-pill-bg: rgba(255, 255, 255, 0.075);
+  --fn-chat-table-bg: rgba(255, 255, 255, 0.025);
+  --fn-chat-table-head-bg: rgba(255, 255, 255, 0.06);
+  --fn-chat-table-border: rgba(255, 255, 255, 0.09);
+  --fn-chat-hover-pill-shadow: 0 2px 10px rgba(0, 0, 0, 0.36);
+
   /* ---- Semantic ---- */
   --fn-color-success: #34d399;
   --fn-color-success-border: rgba(52, 211, 153, 0.25);
@@ -480,6 +516,11 @@ html[data-palette="rose"]:not([data-theme="dark"]) {
   );
   --fn-assistant-bubble-border: rgba(232, 93, 117, 0.12);
   --fn-assistant-glow-color: 232, 93, 117;
+  --fn-chat-user-bubble-bg: color-mix(
+    in srgb,
+    var(--fn-color-brand) 10%,
+    var(--fn-bg-elevated)
+  );
   --fn-tag-channel-text: #e85d75;
   --fn-shadow-brand: 0 4px 14px rgba(232, 93, 117, 0.18);
   --fn-shadow-brand-lg: 0 8px 24px rgba(232, 93, 117, 0.24);
@@ -749,6 +790,11 @@ html[data-palette="teal"]:not([data-theme="dark"]) {
   );
   --fn-assistant-bubble-border: rgba(13, 148, 136, 0.12);
   --fn-assistant-glow-color: 13, 148, 136;
+  --fn-chat-user-bubble-bg: color-mix(
+    in srgb,
+    var(--fn-color-brand) 10%,
+    var(--fn-bg-elevated)
+  );
   --fn-tag-channel-text: #0d9488;
   --fn-shadow-brand: 0 4px 14px rgba(13, 148, 136, 0.18);
   --fn-shadow-brand-lg: 0 8px 24px rgba(13, 148, 136, 0.24);
@@ -820,6 +866,11 @@ html[data-palette="violet"]:not([data-theme="dark"]) {
   );
   --fn-assistant-bubble-border: rgba(124, 58, 237, 0.12);
   --fn-assistant-glow-color: 124, 58, 237;
+  --fn-chat-user-bubble-bg: color-mix(
+    in srgb,
+    var(--fn-color-brand) 10%,
+    var(--fn-bg-elevated)
+  );
   --fn-tag-channel-text: #7c3aed;
   --fn-shadow-brand: 0 4px 14px rgba(124, 58, 237, 0.18);
   --fn-shadow-brand-lg: 0 8px 24px rgba(124, 58, 237, 0.24);
@@ -891,6 +942,11 @@ html[data-palette="emerald"]:not([data-theme="dark"]) {
   );
   --fn-assistant-bubble-border: rgba(16, 185, 129, 0.12);
   --fn-assistant-glow-color: 16, 185, 129;
+  --fn-chat-user-bubble-bg: color-mix(
+    in srgb,
+    var(--fn-color-brand) 10%,
+    var(--fn-bg-elevated)
+  );
   --fn-tag-channel-text: #047857;
   --fn-shadow-brand: 0 4px 14px rgba(16, 185, 129, 0.18);
   --fn-shadow-brand-lg: 0 8px 24px rgba(16, 185, 129, 0.24);
@@ -962,6 +1018,11 @@ html[data-palette="amber"]:not([data-theme="dark"]) {
   );
   --fn-assistant-bubble-border: rgba(245, 158, 11, 0.14);
   --fn-assistant-glow-color: 245, 158, 11;
+  --fn-chat-user-bubble-bg: color-mix(
+    in srgb,
+    var(--fn-color-brand) 10%,
+    var(--fn-bg-elevated)
+  );
   --fn-tag-channel-text: #b45309;
   --fn-shadow-brand: 0 4px 14px rgba(245, 158, 11, 0.18);
   --fn-shadow-brand-lg: 0 8px 24px rgba(245, 158, 11, 0.24);
@@ -1033,6 +1094,11 @@ html[data-palette="slate"]:not([data-theme="dark"]) {
   );
   --fn-assistant-bubble-border: rgba(100, 116, 139, 0.14);
   --fn-assistant-glow-color: 100, 116, 139;
+  --fn-chat-user-bubble-bg: color-mix(
+    in srgb,
+    var(--fn-color-brand) 10%,
+    var(--fn-bg-elevated)
+  );
   --fn-tag-channel-text: #475569;
   --fn-shadow-brand: 0 4px 14px rgba(100, 116, 139, 0.16);
   --fn-shadow-brand-lg: 0 8px 24px rgba(100, 116, 139, 0.22);

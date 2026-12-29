@@ -1,0 +1,157 @@
+/* Mira left-aligned split-pane message stream, frameless bubbles, tables, and scroll button. */
+.historyWrap {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+}
+.history {
+  min-width: 0;
+  min-height: 0;
+  flex: 1;
+  overflow: auto;
+  overscroll-behavior: contain;
+  padding: 12px 16px 48px;
+  scrollbar-width: thin;
+}
+.scrollBottomBtn {
+  position: absolute;
+  right: 16px;
+  bottom: 14px;
+  z-index: 6;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 34px;
+  height: 34px;
+  padding: 0;
+  border-radius: 50%;
+  border: 1px solid var(--fn-border-primary);
+  background: var(--fn-bg-elevated);
+  color: var(--fn-text-secondary);
+  box-shadow: var(--fn-chat-hover-pill-shadow);
+  cursor: pointer;
+  &:hover {
+    color: var(--fn-text-primary);
+    border-color: var(--fn-border-strong);
+  }
+}
+.meta {
+  display: flex;
+  align-items: baseline;
+  gap: 6px;
+  font-size: 12px;
+  line-height: 18px;
+  font-weight: 500;
+  color: var(--fn-text-secondary);
+  time {
+    font-size: 11.5px;
+    font-weight: 400;
+    color: var(--fn-text-tertiary);
+    font-variant-numeric: tabular-nums;
+  }
+}
+.reply,
+.userBubble {
+  box-sizing: border-box;
+  overflow-wrap: anywhere;
+  margin-top: 4px;
+  width: fit-content;
+  max-width: 100%;
+  padding: 10px 14px;
+  border: 0;
+  border-radius: var(--fn-chat-bubble-radius, 12px);
+  font-size: var(--fn-chat-font-size, 13.5px);
+  line-height: var(--fn-chat-line-height, 1.62);
+  box-shadow: none;
+}
+.attached {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  color: var(--fn-text-secondary);
+}
+.userBubble {
+  background: var(--question-bg);
+  max-width: min(100%, 720px);
+  white-space: pre-wrap;
+}
+.reply {
+  background: var(--reply-bg);
+  p,
+  ol,
+  ul,
+  pre,
+  blockquote {
+    margin: 0 0 8px;
+  }
+  :last-child {
+    margin-bottom: 0;
+  }
+  strong,
+  b {
+    font-weight: 600;
+    color: var(--fn-text-primary);
+  }
+  ul,
+  ol {
+    padding-left: 1.4em;
+  }
+  h1,
+  h2,
+  h3 {
+    margin: 8px 0 4px;
+    font-size: 14px;
+    font-weight: 600;
+  }
+  blockquote {
+    border-left: 2px solid var(--fn-chat-quote-bar, var(--fn-border-strong));
+    padding-left: 8px;
+    color: var(--fn-text-tertiary);
+    font-size: 12px;
+    line-height: 1.5;
+  }
+  pre {
+    overflow: auto;
+    background: var(--fn-bg-elevated);
+    border-radius: 8px;
+    padding: 10px;
+  }
+  :global(.mira-task-table-wrap) {
+    margin: 8px 0;
+    overflow-x: auto;
+    border-radius: 8px;
+    border: 1px solid var(--fn-chat-table-border, var(--fn-border-secondary));
+    background: var(--fn-chat-table-bg, var(--fn-bg-primary));
+  }
+  table {
+    width: 100%;
+    border-collapse: collapse;
+    font-size: 13px;
+    line-height: 1.5;
+    font-variant-numeric: tabular-nums;
+  }
+  th,
+  td {
+    padding: 8px 12px;
+    text-align: left;
+    border: none;
+    border-bottom: 1px solid
+      var(--fn-chat-table-border, var(--fn-border-secondary));
+  }
+  th {
+    background: var(--fn-chat-table-head-bg, var(--fn-bg-tertiary));
+    font-weight: 600;
+    font-size: 12.5px;
+  }
+  tr:last-child td {
+    border-bottom: none;
+  }
+  button.detail {
+    width: auto;
+    margin-left: 6px;
+    color: var(--fn-color-brand);
+  }
+}

@@ -5,6 +5,7 @@ import {
   ChevronDown,
   ChevronRight,
   ChevronUp,
+  ChevronsDown,
   FolderClosed,
   ListChecks,
   Maximize2,
@@ -121,6 +122,7 @@ export function HandoffConversation(props: Props) {
   const [contextOpen, setContextOpen] = useState(false);
   const [originOpen, setOriginOpen] = useState(false);
   const [olderCollapsed, setOlderCollapsed] = useState(true);
+  const [scrolledUp, setScrolledUp] = useState(false);
   const [deliverablesOpen, setDeliverablesOpen] = useState(false);
   const [dismissedDeliverableKey, setDismissedDeliverableKey] = useState("");
 
@@ -301,144 +303,187 @@ export function HandoffConversation(props: Props) {
           )}
         </div>
       )}
-      <div
-        className={styles.history}
-        ref={scroller}
-        onScroll={(e) => {
-          const el = e.currentTarget;
-          pinned.current =
-            el.scrollHeight - el.scrollTop - el.clientHeight < 64;
-        }}
-      >
-        <div>
-          {rounds.length > 2 && (
-            <div className={styles.olderDivider}>
-              <button
-                type="button"
-                onClick={() => setOlderCollapsed((v) => !v)}
-              >
-                <span>
-                  {olderCollapsed
-                    ? t("mira.olderRounds", {
-                        count: hiddenRoundCount,
-                        defaultValue: `更早的 ${hiddenRoundCount} 条`,
-                      })
-                    : t("mira.collapseOlder", "收起较早记录")}
-                </span>
-                {olderCollapsed ? (
-                  <ChevronDown size={13} />
-                ) : (
-                  <ChevronUp size={13} />
-                )}
-              </button>
-            </div>
-          )}
-          {displayedRounds.map((item) => {
-            const current = assignedSteps(item).find((s) => s.agent === expert);
-            const userAvatar = (
-              <ProfileAvatar
-                url={user?.avatar_url}
-                icon={user?.avatar_icon}
-                kind="user"
-                className={styles.userAvatar}
-              />
-            );
-            const expertAvatar = (
-              <SharedAgentAvatar
-                bot={profile}
-                iconName={actor?.icon_name}
-                iconUrl={actor?.icon_url}
-                color={actor?.color}
-                size={32}
-                iconSize={22}
-                motion={item.status === "running" ? "working" : "idle"}
-              />
-            );
-            const assignment = current?.assignment?.trim();
-            const request = item.request_text?.trim() || item.title;
-            const updates = item.guidance_history?.length
-              ? item.guidance_history
-              : item.guidance
-              ? [item.guidance]
-              : [];
-            return (
-              <section key={item.group_id}>
-                <article className={styles.message + " " + styles.own}>
-                  {userAvatar}
-                  <div className={styles.content}>
-                    <div className={styles.meta}>
-                      {me}{" "}
-                      <time>
-                        {formatMessageTime(item.created_at * 1000, zone)}
-                      </time>
+      <div className={styles.historyWrap}>
+        <div
+          className={styles.history}
+          ref={scroller}
+          onScroll={(e) => {
+            const el = e.currentTarget;
+            const atBottom =
+              el.scrollHeight - el.scrollTop - el.clientHeight < 64;
+            pinned.current = atBottom;
+            setScrolledUp(!atBottom);
+          }}
+        >
+          <div>
+            {rounds.length > 2 && (
+              <div className={styles.olderDivider}>
+                <button
+                  type="button"
+                  onClick={() => setOlderCollapsed((v) => !v)}
+                >
+                  <span>
+                    {olderCollapsed
+                      ? t("mira.olderRounds", {
+                          count: hiddenRoundCount,
+                          defaultValue: `更早的 ${hiddenRoundCount} 条`,
+                        })
+                      : t("mira.collapseOlder", "收起较早记录")}
+                  </span>
+                  {olderCollapsed ? (
+                    <ChevronDown size={13} />
+                  ) : (
+                    <ChevronUp size={13} />
+                  )}
+                </button>
+              </div>
+            )}
+            {displayedRounds.map((item) => {
+              const current = assignedSteps(item).find(
+                (s) => s.agent === expert,
+              );
+              const userAvatar = (
+                <ProfileAvatar
+                  url={user?.avatar_url}
+                  icon={user?.avatar_icon}
+                  kind="user"
+                  className={styles.userAvatar}
+                />
+              );
+              const expertAvatar = (
+                <SharedAgentAvatar
+                  bot={profile}
+                  iconName={actor?.icon_name}
+                  iconUrl={actor?.icon_url}
+                  color={actor?.color}
+                  size={32}
+                  iconSize={22}
+                  motion={item.status === "running" ? "working" : "idle"}
+                />
+              );
+              const assignment = current?.assignment?.trim();
+              const request = item.request_text?.trim() || item.title;
+              const updates = item.guidance_history?.length
+                ? item.guidance_history
+                : item.guidance
+                ? [item.guidance]
+                : [];
+              return (
+                <section key={item.group_id}>
+                  <article className={styles.message + " " + styles.own}>
+                    {userAvatar}
+                    <div className={styles.content}>
+                      <div className={styles.meta}>
+                        {me}{" "}
+                        <time>
+                          {formatMessageTime(item.created_at * 1000, zone)}
+                        </time>
+                      </div>
+                      <div className={styles.userBubble}>
+                        <HandoffMaterial
+                          key={
+                            item.run_id +
+                            ":" +
+                            item.generation +
+                            ":" +
+                            item.requirements_version
+                          }
+                          item={item}
+                        />
+                        {request}
+                      </div>
                     </div>
-                    <div className={styles.userBubble}>
-                      <HandoffMaterial
-                        key={
-                          item.run_id +
-                          ":" +
-                          item.generation +
-                          ":" +
-                          item.requirements_version
-                        }
-                        item={item}
-                      />
-                      {request}
-                    </div>
-                  </div>
-                </article>
-                {updates.map((line, index) => {
-                  const question = item.question_history?.[index];
-                  return (
-                    <div key={index}>
-                      {question && (
-                        <article className={styles.message}>
-                          {expertAvatar}
+                  </article>
+                  {updates.map((line, index) => {
+                    const question = item.question_history?.[index];
+                    return (
+                      <div key={index}>
+                        {question && (
+                          <article className={styles.message}>
+                            {expertAvatar}
+                            <div className={styles.content}>
+                              <div className={styles.meta}>
+                                {current?.expert_name || name}{" "}
+                                <time>
+                                  {formatMessageTime(
+                                    item.created_at * 1000,
+                                    zone,
+                                  )}
+                                </time>
+                              </div>
+                              <div className={styles.reply}>{question}</div>
+                            </div>
+                          </article>
+                        )}
+                        <article className={styles.message + " " + styles.own}>
+                          {userAvatar}
                           <div className={styles.content}>
                             <div className={styles.meta}>
-                              {current?.expert_name || name}
+                              {me}{" "}
+                              <time>
+                                {formatMessageTime(
+                                  item.created_at * 1000,
+                                  zone,
+                                )}
+                              </time>
                             </div>
-                            <div className={styles.reply}>{question}</div>
+                            <div className={styles.userBubble}>{line}</div>
                           </div>
                         </article>
-                      )}
-                      <article className={styles.message + " " + styles.own}>
-                        {userAvatar}
-                        <div className={styles.content}>
-                          <div className={styles.meta}>{me}</div>
-                          <div className={styles.userBubble}>{line}</div>
-                        </div>
-                      </article>
+                      </div>
+                    );
+                  })}
+                  <article className={styles.message}>
+                    {expertAvatar}
+                    <div className={styles.content}>
+                      <div className={styles.meta}>
+                        {current?.expert_name || name}{" "}
+                        <time>
+                          {formatMessageTime(item.created_at * 1000, zone)}
+                        </time>
+                      </div>
+                      <div className={styles.reply}>
+                        {assignment && assignment !== request && (
+                          <blockquote>{assignment}</blockquote>
+                        )}
+                        <RoundAnswer
+                          key={JSON.stringify([
+                            current?.session_id,
+                            item.run_id,
+                            item.requirements_version,
+                          ])}
+                          item={item}
+                          step={current}
+                          openDetail={openDetail}
+                        />
+                      </div>
                     </div>
-                  );
-                })}
-                <article className={styles.message}>
-                  {expertAvatar}
-                  <div className={styles.content}>
-                    <div className={styles.meta}>
-                      {current?.expert_name || name}
-                    </div>
-                    <div className={styles.reply}>
-                      {assignment && assignment !== request && (
-                        <blockquote>{assignment}</blockquote>
-                      )}
-                      <RoundAnswer
-                        key={JSON.stringify([
-                          current?.session_id,
-                          item.run_id,
-                          item.requirements_version,
-                        ])}
-                        item={item}
-                        step={current}
-                        openDetail={openDetail}
-                      />
-                    </div>
-                  </div>
-                </article>
-              </section>
-            );
-          })}
+                  </article>
+                </section>
+              );
+            })}
+          </div>
         </div>
+        {scrolledUp && (
+          <button
+            type="button"
+            className={styles.scrollBottomBtn}
+            title={t("chat.scrollToBottom", "回到底部")}
+            aria-label={t("chat.scrollToBottom", "回到底部")}
+            onClick={() => {
+              pinned.current = true;
+              setScrolledUp(false);
+              if (scroller.current) {
+                scroller.current.scrollTo({
+                  top: scroller.current.scrollHeight,
+                  behavior: "smooth",
+                });
+              }
+            }}
+          >
+            <ChevronsDown size={16} strokeWidth={2} aria-hidden />
+          </button>
+        )}
       </div>
       {showDeliverables && (
         <div className={styles.deliverablesBar}>

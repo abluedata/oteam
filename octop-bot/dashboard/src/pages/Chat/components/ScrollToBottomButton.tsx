@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { ChevronDown } from "lucide-react";
+import { ChevronsDown } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import cx from "classnames";
 import styles from "../index.module.less";
@@ -91,8 +91,8 @@ export default function ScrollToBottomButton({
       aria-hidden={!actuallyVisible}
       tabIndex={actuallyVisible ? 0 : -1}
     >
-      <ChevronDown size={14} strokeWidth={2} aria-hidden />
-      <span>{label}</span>
+      <ChevronsDown size={16} strokeWidth={2} aria-hidden />
+      <span className={styles.srOnly}>{label}</span>
     </button>
   );
 }

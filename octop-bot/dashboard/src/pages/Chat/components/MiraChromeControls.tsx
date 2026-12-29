@@ -58,6 +58,7 @@ export function MiraLeftHeaderBar({
         <Popover
           trigger="click"
           placement="bottomRight"
+          align={{ offset: [0, 8] }}
           title={t("mira.taskQueue", "任务队列")}
           open={popoverOpen}
           onOpenChange={setPopoverOpen}

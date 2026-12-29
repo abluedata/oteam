@@ -7,7 +7,7 @@ import { useEmbeddedChat } from "../ChatRouteContext";
 import styles from "../index.module.less";
 
 /** Shared message-row avatar size. */
-export const MESSAGE_AVATAR_SIZE = 36;
+export const MESSAGE_AVATAR_SIZE = 32;
 
 interface MessageSenderProps {
   name: string;
