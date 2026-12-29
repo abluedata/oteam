@@ -155,4 +155,38 @@ describe("AvatarDropdown personal settings", () => {
       document.querySelector(".ant-drawer-right, .octop-drawer-right"),
     ).toBeTruthy();
   });
+
+  it("collapses dense admin entries under an expandable group to keep the popup compact", async () => {
+    const view = userEvent.setup();
+    render(
+      <AvatarDropdown
+        user={{
+          ...user,
+          role: "admin",
+          permissions: ["*"],
+        }}
+        placement="sidebar"
+        compact
+      />,
+    );
+    await view.click(screen.getByRole("button", { name: "Ada" }));
+
+    const adminToggle = screen.getByRole("button", { name: /nav\.admin/ });
+    expect(adminToggle).toHaveAttribute("aria-expanded", "false");
+    expect(screen.queryByRole("button", { name: "nav.adminUsers" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "nav.models" })).toBeNull();
+    expect(
+      screen.queryByRole("button", { name: "account.checkUpdates" }),
+    ).toBeNull();
+
+    await view.click(adminToggle);
+    expect(adminToggle).toHaveAttribute("aria-expanded", "true");
+    expect(
+      screen.getByRole("button", { name: "nav.adminUsers" }),
+    ).toBeVisible();
+    expect(screen.getByRole("button", { name: "nav.models" })).toBeVisible();
+    expect(
+      screen.getByRole("button", { name: "account.checkUpdates" }),
+    ).toBeVisible();
+  });
 });

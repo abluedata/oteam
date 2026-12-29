@@ -15,7 +15,6 @@ import {
   Settings,
   Palette,
   CircleHelp,
-  RefreshCw,
   KeyRound,
   ShieldCheck,
   SlidersHorizontal,
@@ -50,6 +49,7 @@ import {
   ProfileAvatarPicker,
 } from "../pages/Admin/Users/ProfileAvatar";
 import { buildNavSections } from "../layouts/sidebarNav";
+import AccountAdminMenuGroup from "./AccountAdminMenuGroup";
 import AccountMenuLauncher from "./AccountMenuLauncher";
 import styles from "./AvatarDropdown.module.less";
 
@@ -390,40 +390,16 @@ export default function AvatarDropdown({
         <span>{t("account.security")}</span>
       </button>
 
-      {adminItems.length > 0 && (
-        <div className={styles.management}>
-          <div className={styles.managementLabel}>{t("nav.admin")}</div>
-          {adminItems.map((item) => (
-            <button
-              type="button"
-              key={item.key}
-              className={styles.menuItem}
-              onClick={() => {
-                setMenuOpen(false);
-                onBeforeOpenSettings?.();
-                navigate(item.path);
-              }}
-            >
-              {item.icon}
-              <span>{t(item.labelKey)}</span>
-            </button>
-          ))}
-        </div>
-      )}
-
-      {userCan(user, "update") && (
-        <button
-          type="button"
-          className={styles.menuItem}
-          onClick={() => {
-            setMenuOpen(false);
-            navigate("/admin/advanced?tab=updates");
-          }}
-        >
-          <RefreshCw size={16} strokeWidth={1.8} />
-          <span>{t("account.checkUpdates")}</span>
-        </button>
-      )}
+      <AccountAdminMenuGroup
+        adminItems={adminItems}
+        canCheckUpdates={userCan(user, "update")}
+        currentPath={location.pathname ?? ""}
+        onSelect={(path) => {
+          setMenuOpen(false);
+          onBeforeOpenSettings?.();
+          navigate(path);
+        }}
+      />
 
       <Divider className={styles.menuDivider} />
 

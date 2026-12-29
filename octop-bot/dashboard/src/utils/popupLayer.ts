@@ -54,3 +54,20 @@ export function menuTop(
     Math.min(top, window.innerHeight - height - gap),
   );
 }
+
+/**
+ * Horizontal position for a compact popover menu triggered from the left rail.
+ * Keeps the menu flush beside the navigation rail (not pushed past the
+ * secondary directory), clamped within the viewport on narrow screens.
+ */
+export function railMenuLeft(
+  anchor: Pick<DOMRect, "right">,
+  width: number,
+  navRight = 0,
+) {
+  const gap = 8;
+  const margin = 8;
+  const edge = Math.max(anchor.right, navRight);
+  const maxLeft = Math.max(margin, window.innerWidth - width - margin);
+  return Math.min(Math.max(margin, Math.round(edge + gap)), maxLeft);
+}

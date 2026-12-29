@@ -1,6 +1,6 @@
 import { useEffect, useLayoutEffect, useRef, type ReactNode } from "react";
 import { createPortal } from "react-dom";
-import { menuTop, workspacePopupBounds } from "../utils/popupLayer";
+import { menuTop, railMenuLeft } from "../utils/popupLayer";
 import styles from "./WorkspaceMoreMenu.module.less";
 
 interface Props {
@@ -13,7 +13,7 @@ interface Props {
   role?: "menu" | "dialog";
 }
 
-/** A rail popup stays alongside the complete directory. No backdrop intercepts navigation. */
+/** A rail popup opens directly beside its navigation rail trigger. */
 export default function WorkspaceMenuSurface({
   anchor,
   children,
@@ -29,14 +29,13 @@ export default function WorkspaceMenuSurface({
 
   useLayoutEffect(() => {
     const el = ref.current!;
+    const nav = anchor.closest<HTMLElement>("[data-oteam-navigation]");
     const align = () => {
+      const anchorRect = anchor.getBoundingClientRect();
+      const navRight = nav ? nav.getBoundingClientRect().right : 0;
+      el.style.left = railMenuLeft(anchorRect, el.offsetWidth, navRight) + "px";
       el.style.top =
-        menuTop(
-          anchor.getBoundingClientRect(),
-          el.offsetHeight,
-          alignBottom,
-          workspacePopupBounds().top,
-        ) + "px";
+        menuTop(anchorRect, el.offsetHeight, alignBottom, 0) + "px";
     };
     align();
     const resize =
@@ -44,6 +43,7 @@ export default function WorkspaceMenuSurface({
         ? undefined
         : new ResizeObserver(align);
     resize?.observe(anchor);
+    if (nav) resize?.observe(nav);
     resize?.observe(el);
     window.addEventListener("resize", align);
     window.addEventListener("scroll", align, true);

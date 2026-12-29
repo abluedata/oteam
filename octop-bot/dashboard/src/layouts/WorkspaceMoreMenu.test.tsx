@@ -2,7 +2,11 @@ import { fireEvent, render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { describe, expect, it, vi } from "vitest";
 import WorkspaceMoreMenu from "./WorkspaceMoreMenu";
-import { menuTop, workspacePopupBounds } from "../utils/popupLayer";
+import {
+  menuTop,
+  railMenuLeft,
+  workspacePopupBounds,
+} from "../utils/popupLayer";
 
 vi.mock("react-i18next", () => ({
   useTranslation: () => ({ t: (key: string) => key }),
@@ -138,5 +142,53 @@ describe("workspace navigation menu", () => {
     );
     expect(workspacePopupBounds()).toMatchObject({ left: 54, top: 210 });
     expect(menuTop(box(54, 54, 40), 500, true, 210)).toBe(216);
+  });
+
+  it("anchors rail popover menus flush beside the left rail instead of past the directory", () => {
+    const box = (right: number, width: number, height: number) => ({
+      x: right - width,
+      y: 0,
+      width,
+      height,
+      left: right - width,
+      right,
+      top: 0,
+      bottom: height,
+      toJSON: () => ({}),
+    });
+    expect(railMenuLeft({ right: 66 }, 220, 76)).toBe(84);
+    expect(railMenuLeft({ right: 220 }, 240, 220)).toBe(228);
+    expect(railMenuLeft({ right: window.innerWidth - 20 }, 240, 0)).toBe(
+      Math.max(8, window.innerWidth - 248),
+    );
+
+    const { container } = render(
+      <>
+        <nav data-oteam-navigation="">
+          <WorkspaceMoreMenu
+            sections={sections}
+            excludeKeys={["chat"]}
+            selectedKey="experts"
+            onNavigate={vi.fn()}
+            onCustomize={vi.fn()}
+          />
+        </nav>
+        <aside data-oteam-directory="" />
+      </>,
+    );
+    const [rail, directory] = Array.from(container.children);
+    const trigger = screen.getByRole("button", { name: "common.more" });
+    vi.spyOn(rail, "getBoundingClientRect").mockReturnValue(box(76, 76, 800));
+    vi.spyOn(directory, "getBoundingClientRect").mockReturnValue(
+      box(340, 264, 800),
+    );
+    vi.spyOn(trigger, "getBoundingClientRect").mockReturnValue({
+      ...box(66, 56, 56),
+      top: 420,
+      bottom: 476,
+    });
+    fireEvent.click(trigger);
+    const surface = screen.getByRole("menu", { name: "common.more" });
+    expect(surface.style.left).toBe("84px");
   });
 });
