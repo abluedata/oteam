@@ -79,6 +79,8 @@ it("opens distinct expert tabs beside the same chat, keeps workspace and drops r
   expect(screen.queryByText("研发分工")).toBeNull();
   fireEvent.click(screen.getByText("研发专家"));
   expect(screen.getByText("/chat/main · 4 · right")).toBeVisible();
+  fireEvent.click(screen.getByRole("button", { name: /独立页打开/ }));
+  expect(screen.getByText(/\/chat\/%E7%A0%94%E5%8F%91\/thr_1/)).toBeVisible();
   rerender(view({ ...item, link_id: 43, revoked: true }));
   expect(screen.queryByText("研发/thr_1")).toBeNull();
 });

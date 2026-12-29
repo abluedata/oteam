@@ -1,5 +1,4 @@
 import { useCallback, useEffect, useState } from "react";
-import { useNavigate } from "react-router-dom";
 import { Drawer } from "antd";
 import {
   aiTeamApi,
@@ -280,7 +279,6 @@ export function WorkspaceModalsHost({
   onCreateManagedBot,
   onRefreshNativeWorkspace,
 }: WorkspaceModalsHostProps) {
-  const navigate = useNavigate();
   const {
     bundle,
     activeTeamId,
@@ -376,11 +374,8 @@ export function WorkspaceModalsHost({
         prefill={dialogs.newTaskPrefill}
         defaultControlled={dialogs.newTaskDefaultControlled}
         onControlledCreated={({ target_id }) => {
-          if (dialogs.newTaskDefaultControlled) {
-            navigate(`/remote?target_id=${encodeURIComponent(target_id)}`);
-            return;
-          }
           toast("已发布受控任务并同步到看板", "success");
+          onOpenTaskDetail(target_id);
           void loadBundle();
         }}
         onCreated={(res) => {

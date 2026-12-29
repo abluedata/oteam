@@ -1,4 +1,7 @@
-import type { LinkedTaskMessage } from "../../../api/modules/organizationMessages";
+import type {
+  LinkedTaskMessage,
+  WorkspaceMountSummary,
+} from "../../../api/modules/organizationMessages";
 import {
   assignedSteps,
   taskConversations,
@@ -88,6 +91,68 @@ export function queueGroups(items: LinkedTaskMessage[]) {
       ({ latest: a }, { latest: b }) =>
         priority(a) - priority(b) || b.link_id - a.link_id,
     );
+}
+
+export interface TaskDeliverablesSummary {
+  hasDeliverables: boolean;
+  deliveryText: string;
+  mergedMounts: WorkspaceMountSummary[];
+  mergedCount: number;
+  conflicts: string[];
+}
+
+/**
+ * Only real outputs count as deliverables: delivery text, merged file writes,
+ * or merge conflicts. Read-only / untouched workspace mounts belong to context.
+ */
+export function resolveTaskDeliverables(
+  item: LinkedTaskMessage | null | undefined,
+  report?: string | null,
+): TaskDeliverablesSummary {
+  if (!item || item.revoked) {
+    return {
+      hasDeliverables: false,
+      deliveryText: "",
+      mergedMounts: [],
+      mergedCount: 0,
+      conflicts: [],
+    };
+  }
+  const deliveryText = (report || item.result_excerpt || "").trim();
+  const mergedMounts = (item.workspace_mounts ?? []).filter(
+    (mount) => mount.mode === "write" && mount.merged_count > 0,
+  );
+  const mergedCount = mergedMounts.reduce(
+    (total, mount) => total + mount.merged_count,
+    0,
+  );
+  const conflicts = Array.from(
+    new Set([
+      ...(item.workspace_conflicts ?? []),
+      ...(item.workspace_mounts ?? []).flatMap(
+        (mount) => mount.conflicts ?? [],
+      ),
+    ]),
+  );
+  return {
+    hasDeliverables: Boolean(
+      deliveryText || mergedCount > 0 || conflicts.length > 0,
+    ),
+    deliveryText,
+    mergedMounts,
+    mergedCount,
+    conflicts,
+  };
+}
+
+export function mergeTasksByLinkId(
+  primary: readonly LinkedTaskMessage[],
+  secondary: readonly LinkedTaskMessage[],
+): LinkedTaskMessage[] {
+  const byLink = new Map<number, LinkedTaskMessage>();
+  for (const item of primary) byLink.set(item.link_id, item);
+  for (const item of secondary) byLink.set(item.link_id, item);
+  return Array.from(byLink.values());
 }
 
 export function primaryExpertOfTask(item: LinkedTaskMessage): {

@@ -1,22 +1,26 @@
 :global(div):has(> .panel) {
   position: relative;
   box-sizing: border-box;
-  padding-inline-end: min(44%, 560px);
+  padding-inline-end: min(44%, 520px);
 }
 .panel {
   position: absolute;
   inset-block: 0;
   inset-inline-end: 0;
-  width: min(44%, 560px);
+  width: min(44%, 520px);
+  min-width: min(100%, 380px);
   z-index: 30;
   display: flex;
   flex-direction: column;
   background: var(--fn-bg-primary);
   color: var(--fn-text-primary);
-  border-inline-start: 1px solid var(--fn-border-secondary);
+  border-inline-start: 1px solid var(--fn-border-primary);
+  box-shadow: -6px 0 24px rgba(15, 23, 42, 0.08);
   outline: none;
   &[data-expanded="true"] {
     width: 100%;
+    min-width: 0;
+    box-shadow: none;
   }
   @media (prefers-reduced-motion: no-preference) {
     transition: width 0.18s ease;
@@ -24,13 +28,56 @@
   > header {
     display: flex;
     align-items: center;
-    gap: 4px;
-    padding: 10px;
-    border-bottom: 1px solid var(--fn-border-secondary);
+    gap: 6px;
+    padding: 10px 14px;
+    border-bottom: 1px solid var(--fn-border-primary);
   }
 }
 .expand {
   margin-inline-start: auto;
+}
+.titleCluster {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  min-width: 0;
+  svg {
+    color: var(--fn-color-brand);
+    flex: none;
+  }
+  strong {
+    font-size: 14px;
+    font-weight: 600;
+    white-space: nowrap;
+  }
+}
+.statusBadge {
+  display: inline-flex;
+  align-items: center;
+  padding: 1px 7px;
+  border-radius: var(--fn-radius-full);
+  font-size: 11.5px;
+  font-weight: 500;
+  background: color-mix(in srgb, currentColor 10%, transparent);
+  color: var(--fn-text-secondary);
+  &[data-tone="running"] {
+    color: var(--fn-color-brand);
+  }
+  &[data-tone="success"] {
+    color: var(--fn-color-success);
+  }
+  &[data-tone="warning"] {
+    color: var(--fn-color-warning-text);
+  }
+  &[data-tone="error"] {
+    color: var(--fn-color-danger);
+  }
+}
+.copyBtn {
+  margin-inline-start: auto;
+  + .expand {
+    margin-inline-start: 0;
+  }
 }
 .body:not([hidden]) {
   display: flex;
@@ -39,32 +86,82 @@
   min-height: 0;
 }
 .report {
+  flex: 1;
+  min-height: 0;
   padding: 16px;
   overflow: auto;
   overflow-wrap: anywhere;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
 }
-// In an expert chat, details replace the cards and keep the chat on the right.
-@media (min-width: 768px) {
-  :global(div[data-expert-task]):has(> .panel) {
-    --card-width: min(44%, 300px);
-    padding-inline: var(--card-width) 0;
-    > .panel {
-      inset-inline: 0 auto;
-      border-inline: none;
-      border-inline-end: 1px solid var(--fn-border-secondary);
-      &:not([data-expanded="true"]) {
-        width: var(--card-width);
-      }
-    }
+.deliverableAlert {
+  flex: none;
+}
+.workspaceOutputs {
+  flex: none;
+  border: 1px solid var(--fn-border-primary);
+  border-radius: 10px;
+  background: var(--fn-bg-secondary);
+  padding: 10px 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.workspaceOutputsTitle {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--fn-text-primary);
+  svg {
+    color: var(--fn-color-brand);
   }
 }
-
+.workspaceOutputRow {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 12px;
+  padding: 5px 8px;
+  border-radius: 7px;
+  background: var(--fn-bg-primary);
+  border: 1px solid var(--fn-border-secondary);
+  span {
+    color: var(--fn-text-secondary);
+  }
+}
+.emptyDeliverable {
+  margin: 28px auto;
+  max-width: 280px;
+  text-align: center;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+  color: var(--fn-text-secondary);
+  svg {
+    color: var(--fn-text-tertiary);
+  }
+  strong {
+    color: var(--fn-text-primary);
+    font-size: 14px;
+  }
+  span {
+    font-size: 12.5px;
+    line-height: 1.5;
+  }
+}
 @media (max-width: 767px) {
   :global(div):has(> .panel) {
     padding-inline-end: 0;
   }
   .panel {
     width: 100%;
+    min-width: 0;
+    box-shadow: none;
   }
   .panel .expand {
     display: none;

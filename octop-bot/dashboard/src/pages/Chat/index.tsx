@@ -780,6 +780,7 @@ export default function ChatPage(props: ChatPageProps = {}) {
     activeAgentId: resolvedAgentId,
     createSession,
     onClearComposer: () => chatInputRef.current?.setPrefillText(""),
+    onPrefillComposer: (t) => chatInputRef.current?.setPrefillText(t),
   });
   const expertBoard = publishTask.expertBoard;
   const chiefChat = Boolean(privateAssistant || (personalChat && !embedded));
@@ -1765,7 +1766,7 @@ export default function ChatPage(props: ChatPageProps = {}) {
         openTabs={openTabs}
         activeTabId={activeTabId}
         openExpertTab={openExpertTab}
-        expertTasks={publishTask.inlineResults.linkedTasks}
+        expertTasks={publishTask.allExpertTasks}
         openToolUiPanel={openToolUiTab}
         closeToolUiPanel={closeToolUiPanel}
         focusToolUiPanel={focusToolUiTab}
@@ -1774,7 +1775,6 @@ export default function ChatPage(props: ChatPageProps = {}) {
         {!embedded && chatSidebarPanel}
         <div
           data-oteam-workspace={embedded ? undefined : "conversations"}
-          data-expert-task={publishTask.expertDetailOpen || undefined}
           className={cx(
             styles.chatPage,
             !inFreeGroup && dockIsResizing && styles.panelResizeActive,

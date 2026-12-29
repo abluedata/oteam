@@ -92,13 +92,27 @@ export function useTaskReturn(
     panel?: string;
     step?: string | null;
     result: boolean;
+    deliverableOnly?: boolean;
+    governance?: boolean;
   }>({ result: false });
   useEffect(() => {
-    setPanel({ panel: back?.panel, step: back?.step, result: !!back?.result });
+    setPanel({
+      panel: back?.panel,
+      step: back?.step,
+      result: !!back?.result,
+      deliverableOnly: !!back?.result,
+      governance: false,
+    });
   }, [back, sourceId, kind, agent, location.key]);
   const openDetail = useCallback(
-    (group: string, step?: string, result = false) =>
-      setPanel({ panel: group, step, result }),
+    (group: string, step?: string, result = false, governance = false) =>
+      setPanel({
+        panel: group,
+        step,
+        result,
+        deliverableOnly: result,
+        governance: !result && governance,
+      }),
     [],
   );
   return { panel, setPanel, openDetail, returnGroup };

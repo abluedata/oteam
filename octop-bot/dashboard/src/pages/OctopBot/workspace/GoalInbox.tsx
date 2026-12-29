@@ -65,7 +65,7 @@ function Entries({ groupId, workspaceId, userId, ownerId, onControl }: Props) {
       .then(({ items }) => {
         if (!active) return;
         setItems(
-          items
+          (items ?? [])
             .filter(
               (item) =>
                 item.group_id === groupId &&

@@ -5,9 +5,8 @@ import { useTaskReturn } from "../components/taskReturn";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { useChatNavigate } from "../ChatRouteContext";
-import { Button, Input, Modal } from "antd";
-import { LockKeyhole, Target } from "lucide-react";
-import styles from "../components/PersonalExecutionOptions.module.less";
+import { Button } from "antd";
+import { Target } from "lucide-react";
 import { message as antMessage } from "@/utils/antdMessage";
 import { aiTeamApi, type AiTeamOverview } from "../../../api/modules/octopBot";
 import {
@@ -17,10 +16,10 @@ import {
   type TaskMessageSourceKind,
 } from "../../../api/modules/organizationMessages";
 import {
-  PersonalExecutionOptions,
   defaultExecution,
   authorizedRunners,
 } from "../components/PersonalExecutionOptions";
+import { PersonalHandoffModal } from "../components/PersonalHandoffModal";
 import { useCurrentUser } from "../../../hooks/useCurrentUser";
 import { navAllowed } from "../../../utils/permissions";
 import {
@@ -33,6 +32,7 @@ import { useChatCoordination } from "./useChatCoordination";
 import { onSessionEvent, onToolEvent } from "./chatStore";
 import { PublishedTaskDetailDrawer } from "../components/PublishedTaskMessagesBar";
 import { isTaskMutationTool } from "../utils/dispatchProposal";
+import { mergeTasksByLinkId } from "../utils/miraTaskHelpers";
 
 export interface ChatTaskPublishOptions {
   preserveComposer?: boolean;
@@ -49,6 +49,7 @@ interface UseChatPublishTaskParams {
   directView?: "chief" | ExpertContact;
   createSession?: () => { resolvedId: Promise<string> };
   onClearComposer?: () => void;
+  onPrefillComposer?: (text: string) => void;
 }
 
 export function useChatPublishTask({
@@ -61,6 +62,7 @@ export function useChatPublishTask({
   directView,
   createSession,
   onClearComposer,
+  onPrefillComposer,
 }: UseChatPublishTaskParams) {
   const { t } = useTranslation();
   const user = useCurrentUser();
@@ -431,8 +433,18 @@ export function useChatPublishTask({
     ),
     [chief, loading, refreshLinks, panel, openDetail, setPanel],
   );
-  const selectedTask = [...visibleItems, ...board.items].find(
+  const allExpertTasks = useMemo(
+    () => mergeTasksByLinkId(visibleItems, board.items),
+    [visibleItems, board.items],
+  );
+  const selectedTask = allExpertTasks.find(
     (item) => item.group_id === detailGroupId,
+  );
+  const failureDiagnosis = Boolean(
+    !panel.result &&
+      !panel.governance &&
+      selectedTask?.status === "failed" &&
+      !selectedTask?.revoked,
   );
   const cards = hasLinkedTasks ? renderLinkedTasks(threadCards, false) : null;
 
@@ -456,65 +468,25 @@ export function useChatPublishTask({
 
   const overlays = canPublish ? (
     <>
-      <Modal
-        title={t("chat.publishTask.handoff", "给小o 派活")}
-        centered
-        classNames={{
-          content: styles.dialog,
-          body: styles.body,
-          footer: styles.footer,
-        }}
+      <PersonalHandoffModal
         open={isCoordinationChat && personalDraft !== null}
-        onCancel={() => setPersonalDraft(null)}
-        closable={!submitting}
-        maskClosable={!submitting}
-        keyboard={!submitting}
-        destroyOnHidden
-        footer={[
-          <Button
-            key="delegate"
-            type="primary"
-            loading={submitting}
-            disabled={!canSubmit}
-            onClick={() => void publishPersonal()}
-          >
-            {t("chat.publishTask.confirmHandoff", "确认派活")}
-          </Button>,
-        ]}
-      >
-        <p className={styles.privacy}>
-          <LockKeyhole size={14} aria-hidden />
-          {t(
-            "chat.publishTask.personalHint",
-            "仅自己可见。小o会在这里回报结果，也可在看板的「小o 任务」中查看。",
-          )}
-        </p>
-        <Input.TextArea
-          value={personalDraft ?? ""}
-          autoFocus
-          allowClear
-          disabled={submitting}
-          placeholder={t("chat.publishTask.taskPrompt", "希望小o 完成什么？")}
-          onChange={(event) => {
-            setAuthorized(false);
-            setPersonalDraft(event.target.value);
-          }}
-          aria-label={t("chat.publishTask.taskPrompt", "希望小o 完成什么？")}
-          rows={4}
-          maxLength={4000}
-          showCount
-        />
-        <PersonalExecutionOptions
-          value={execution}
-          disabled={submitting}
-          authorized={authorized}
-          onAuthorize={setAuthorized}
-          onChange={(next) => {
-            setAuthorized(false);
-            setExecution(next);
-          }}
-        />
-      </Modal>
+        draft={personalDraft}
+        execution={execution}
+        authorized={authorized}
+        submitting={submitting}
+        canSubmit={canSubmit}
+        onClose={() => setPersonalDraft(null)}
+        onDraftChange={(value) => {
+          setAuthorized(false);
+          setPersonalDraft(value);
+        }}
+        onExecutionChange={(next) => {
+          setAuthorized(false);
+          setExecution(next);
+        }}
+        onAuthorize={setAuthorized}
+        onSubmit={() => void publishPersonal()}
+      />
       <NewTaskModal
         open={isCoordinationChat && modalOpen}
         onClose={() => setModalOpen(false)}
@@ -533,7 +505,13 @@ export function useChatPublishTask({
         groupId={selectedTask?.group_id ?? null}
         task={selectedTask}
         showResult={panel.result}
-        onResultChange={(result) => setPanel({ ...panel, result })}
+        deliverableOnly={panel.deliverableOnly}
+        governanceMode={panel.governance}
+        failureDiagnosis={failureDiagnosis}
+        onPrefillRetry={onPrefillComposer}
+        onResultChange={(result) =>
+          setPanel({ ...panel, result, deliverableOnly: false })
+        }
         focusStepId={panel.step}
         overview={overview}
         loading={overviewLoading}
@@ -558,10 +536,10 @@ export function useChatPublishTask({
     expertOrigin: board.expertOrigin,
     handoff: { openDetail, refreshLinks, rememberLinkedTask },
     expertBoard: board.inbox ? board : undefined,
-    taskBoard: selectedTask ? null : board.lane,
+    taskBoard: board.lane,
+    allExpertTasks,
     cards: isCoordinationChat ? null : cards,
     detailOpen: canPublish && Boolean(selectedTask),
-    expertDetailOpen: !!(board.lane && selectedTask?.personal_chat),
     hasInlineTasks: isCoordinationChat && hasLinkedTasks,
     inlineResults: {
       assignmentBrief: canPublish ? board.assignmentBrief : undefined,

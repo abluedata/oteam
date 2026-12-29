@@ -2,7 +2,7 @@ import { explainPersonalStepError } from "./personalStepHelpers";
 import { rememberTask } from "./taskReturn";
 import styles from "./TaskMessages.module.less";
 import { PersonalExecutionProgress } from "./PersonalExecutionProgress";
-import { useState } from "react";
+import { useState, type ComponentProps } from "react";
 import { useTranslation } from "react-i18next";
 import { useLocation, useNavigate } from "react-router-dom";
 import { Button, Popconfirm, Space, Tooltip, Typography } from "antd";
@@ -19,7 +19,6 @@ import {
   Target,
 } from "lucide-react";
 import { message as antMessage } from "@/utils/antdMessage";
-import type { AiTeamOverview } from "../../../api/modules/octopBot";
 import {
   type LinkedTaskMessage,
   type LinkedTaskPending,
@@ -583,15 +582,8 @@ export function PublishedTaskMessagesBar({
 export function PublishedTaskDetailDrawer({
   groupId,
   ...props
-}: {
+}: Omit<ComponentProps<typeof TaskPanel>, "groupId"> & {
   groupId: string | null;
-  task?: LinkedTaskMessage | null;
-  showResult?: boolean;
-  onResultChange?: (value: boolean) => void;
-  focusStepId?: string | null;
-  overview: AiTeamOverview | null;
-  loading: boolean;
-  onClose: () => void;
 }) {
   return groupId ? (
     <TaskPanel key={groupId} groupId={groupId} {...props} />

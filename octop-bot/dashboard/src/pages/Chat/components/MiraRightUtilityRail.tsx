@@ -18,6 +18,7 @@ import { useAgent } from "../../../context/AgentContext";
 import type { OpenDetail } from "./ExpertConversationCard";
 import ExpertAgentAvatar from "./ExpertAgentAvatar";
 import { useTaskQueue } from "../hooks/useTaskQueue";
+import { resolveTaskDeliverables } from "../utils/miraTaskHelpers";
 import { AssistantQueue } from "./AssistantQueue";
 import styles from "./MiraChromeControls.module.less";
 
@@ -53,9 +54,22 @@ export function MiraRightUtilityRail({
 
   const visible = tasks.filter((item) => !item.revoked);
   const selected = visible.find((item) => item.group_id === selectedGroupId);
+  const selectedDeliverables = selected
+    ? resolveTaskDeliverables(selected)
+    : null;
+  const hasSelectedDeliverables = Boolean(
+    selectedDeliverables?.hasDeliverables,
+  );
   const hasFiles = Boolean(
     !selectedGroupId && launchers?.modifiedCount && launchers.onOpenFiles,
   );
+  const deliverablesDisabled = !hasSelectedDeliverables && !hasFiles;
+  const deliverableBadge =
+    selectedDeliverables && selectedDeliverables.mergedCount > 0
+      ? selectedDeliverables.mergedCount
+      : hasFiles
+      ? launchers?.modifiedCount
+      : undefined;
   const queue = useTaskQueue(tasks);
   const { completed: completedCount, needsAttention } = queue;
   const count = queue.current.length;
@@ -120,21 +134,29 @@ export function MiraRightUtilityRail({
         </button>
       </Popover>
 
-      <Tooltip title={t("mira.deliverables", "产物")} placement="left">
+      <Tooltip
+        title={
+          deliverablesDisabled && selected
+            ? t("mira.deliverablesPending", "暂无产出，任务完成后可查看")
+            : t("mira.deliverables", "产物")
+        }
+        placement="left"
+      >
         <button
           type="button"
           className={styles.railBtn}
           aria-label={t("mira.deliverables", "产物")}
-          disabled={!selected?.result_excerpt?.trim() && !hasFiles}
+          disabled={deliverablesDisabled}
           onClick={() => {
-            if (selected) onOpenDetail(selected.group_id, undefined, true);
+            if (selected && hasSelectedDeliverables)
+              onOpenDetail(selected.group_id, undefined, true);
             else if (hasFiles) launchers?.onOpenFiles?.();
           }}
         >
           <FileText size={17} />
-          {hasFiles && (
-            <span className={styles.railBadge}>{launchers?.modifiedCount}</span>
-          )}
+          {deliverableBadge ? (
+            <span className={styles.railBadge}>{deliverableBadge}</span>
+          ) : null}
         </button>
       </Tooltip>
 

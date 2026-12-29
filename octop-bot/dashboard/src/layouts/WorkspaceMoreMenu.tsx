@@ -37,6 +37,9 @@ export default function WorkspaceMoreMenu({
       ),
     )
     .filter((items) => items.length);
+  const hasPhoneSettings = groups.some((items) =>
+    items.some((item) => item.key === "phone-settings"),
+  );
   return (
     <>
       <button
@@ -89,23 +92,24 @@ export default function WorkspaceMoreMenu({
             </div>
           ))}
           <div className={styles.group}>
-            {sections.some(({ items }) =>
-              items.some(({ key }) => key === "octop-bot" || key === "chat"),
-            ) && (
-              <button
-                type="button"
-                role="menuitem"
-                data-nav-key="remote"
-                aria-current={selectedKey === "remote" ? "page" : undefined}
-                onClick={() => {
-                  setOpen(false);
-                  onNavigate("/remote");
-                }}
-              >
-                <Smartphone size={15} />
-                {t("remote.title")}
-              </button>
-            )}
+            {!hasPhoneSettings &&
+              sections.some(({ items }) =>
+                items.some(({ key }) => key === "octop-bot" || key === "chat"),
+              ) && (
+                <button
+                  type="button"
+                  role="menuitem"
+                  data-nav-key="remote"
+                  aria-current={selectedKey === "remote" ? "page" : undefined}
+                  onClick={() => {
+                    setOpen(false);
+                    onNavigate("/remote");
+                  }}
+                >
+                  <Smartphone size={15} />
+                  {t("remote.title")}
+                </button>
+              )}
             <button
               type="button"
               role="menuitem"

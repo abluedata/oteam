@@ -1,25 +1,28 @@
 import { useLayoutEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { Dropdown } from "antd";
+import { Dropdown, Popconfirm } from "antd";
 import {
   ChevronDown,
   ChevronRight,
   ChevronUp,
   ChevronsDown,
-  FolderClosed,
-  ListChecks,
   Maximize2,
   Minimize2,
   MoreHorizontal,
-  Package,
   RefreshCw,
+  ShieldCheck,
   Sparkles,
+  Square,
   X,
 } from "lucide-react";
+import { message as antMessage } from "@/utils/antdMessage";
 import {
   hasExpertThread,
   type LinkedTaskMessage,
 } from "../../../api/modules/organizationMessages";
+import { desktopApi } from "../../../api/modules/remote/desktop";
+import { newId } from "../../../api/modules/remote/types";
+import { apiErrorMessage } from "../../../utils/apiError";
 import type { ChatAttachment } from "../hooks/useChat";
 import { HandoffMaterial } from "./HandoffMaterial";
 import { HandoffComposer, type HandoffComposerProps } from "./HandoffComposer";
@@ -29,6 +32,7 @@ import { useCurrentUser } from "../../../hooks/useCurrentUser";
 import { useServerTimezone } from "../../../hooks/useServerTimezone";
 import { formatMessageTime } from "../../../utils/formatMessageTime";
 import { useChatNavigate } from "../ChatRouteContext";
+import { useChatToolDock } from "../ChatToolDockContext";
 import type { WorkspaceBot } from "../../../api/modules/octopBot/botWorkspace";
 import {
   assignedSteps,
@@ -36,9 +40,11 @@ import {
 } from "../utils/taskConversations";
 import { SharedAgentAvatar } from "./SharedAgentAvatar";
 import type { OpenDetail } from "./ExpertConversationCard";
+import { HandoffDeliverablesBar } from "./HandoffDeliverablesBar";
 import { RoundAnswer } from "./RoundAnswer";
 import {
   isTeamTask,
+  resolveTaskDeliverables,
   taskParticipants,
   TEAM_SUMMARY,
 } from "../utils/miraTaskHelpers";
@@ -76,6 +82,7 @@ export function HandoffConversation(props: Props) {
     : conversation.rounds;
   const { t } = useTranslation();
   const navigate = useChatNavigate();
+  const dock = useChatToolDock();
   const user = useCurrentUser();
   const me = user?.display_name || user?.username || t("handoffPane.me");
   const zone = useServerTimezone();
@@ -117,14 +124,48 @@ export function HandoffConversation(props: Props) {
     return () => observer.disconnect();
   }, [latest.group_id, latest.requirements_version, latest.status]);
   const expand = t(expanded ? "handoffPane.restore" : "handoffPane.expand");
-  const detail = () => openDetail(latest.group_id, step?.node);
+  const openGovernance = () =>
+    openDetail(latest.group_id, step?.node, false, true);
   const session = step && hasExpertThread(step) ? step.session_id : undefined;
   const [contextOpen, setContextOpen] = useState(false);
   const [originOpen, setOriginOpen] = useState(false);
   const [olderCollapsed, setOlderCollapsed] = useState(true);
+  const [stopping, setStopping] = useState(false);
   const [scrolledUp, setScrolledUp] = useState(false);
-  const [deliverablesOpen, setDeliverablesOpen] = useState(false);
-  const [dismissedDeliverableKey, setDismissedDeliverableKey] = useState("");
+
+  const canQuickStop =
+    !previous &&
+    !latest.revoked &&
+    Boolean(latest.run_id) &&
+    latest.can_stop &&
+    ["accepted", "running", "waiting", "paused"].includes(latest.status);
+  const stopCurrentTask = async () => {
+    if (!latest.run_id || stopping) return;
+    setStopping(true);
+    try {
+      await desktopApi.command({
+        target_type: "team_task",
+        target_id: latest.group_id,
+        run_id: latest.run_id,
+        command_id: newId(),
+        kind: "stop",
+        generation: latest.generation,
+        requirements_version: latest.requirements_version,
+      });
+      antMessage.success(t("chat.publishTask.stoppedToast", "已请求叫停"));
+      await props.refreshLinks();
+    } catch (err) {
+      antMessage.error(
+        apiErrorMessage(
+          err,
+          t("chat.publishTask.actionFailed", "任务操作失败"),
+          t,
+        ),
+      );
+    } finally {
+      setStopping(false);
+    }
+  };
 
   const originText = (root.request_text || root.title || "").trim();
   const originTime = formatMessageTime(root.created_at * 1000, zone);
@@ -133,20 +174,8 @@ export function HandoffConversation(props: Props) {
     title?.trim() || step?.assignment?.trim().split("\n")[0]?.slice(0, 48);
 
   const mounts = latest.workspace_mounts ?? [];
-  const delivery = props.report || latest.result_excerpt;
+  const deliverables = resolveTaskDeliverables(latest, props.report);
   const deliverableKey = `${latest.group_id}:${latest.generation}:${latest.requirements_version}`;
-  const hasDeliverables =
-    mounts.length > 0 ||
-    Boolean(latest.workspace_name) ||
-    Boolean(delivery?.trim());
-  const showDeliverables =
-    hasDeliverables && dismissedDeliverableKey !== deliverableKey;
-  const deliverableSummary = mounts.length
-    ? t("mira.deliverablesMounts", {
-        count: mounts.length,
-        defaultValue: `工作区 ${mounts.length} 项`,
-      })
-    : t("mira.deliverablesReport", "交付摘要 1");
 
   const hiddenRoundCount =
     olderCollapsed && rounds.length > 2 ? rounds.length - 2 : 0;
@@ -168,6 +197,31 @@ export function HandoffConversation(props: Props) {
             <span>{name}</span>
           </div>
         </div>
+        {canQuickStop && (
+          <Popconfirm
+            title={t("chat.publishTask.stopConfirmTitle", {
+              title: semanticTitle || latest.title,
+              defaultValue: `叫停「${semanticTitle || latest.title}」？`,
+            })}
+            description={t(
+              "chat.publishTask.stopConfirmDesc",
+              "已完成的操作会保留。",
+            )}
+            okText={t("chat.publishTask.confirmStop", "确认叫停")}
+            okButtonProps={{ danger: true }}
+            onConfirm={() => void stopCurrentTask()}
+          >
+            <button
+              type="button"
+              className={styles.stopBtn}
+              disabled={stopping}
+              aria-label={t("chat.publishTask.stop", "叫停")}
+            >
+              <Square size={11} aria-hidden />
+              <span>{t("chat.publishTask.stop", "叫停")}</span>
+            </button>
+          </Popconfirm>
+        )}
         <button
           type="button"
           data-sparkle="true"
@@ -183,26 +237,37 @@ export function HandoffConversation(props: Props) {
           trigger={["click"]}
           menu={{
             items: [
-              ...(session
+              ...(session && step
                 ? [
                     {
                       key: "full",
                       label: t("handoffPane.openExpert"),
-                      onClick: () =>
+                      onClick: () => {
+                        if (dock?.openExpertTab) {
+                          dock.openExpertTab({
+                            agentId: expert,
+                            linkId: latest.link_id,
+                            node: step.node,
+                            sessionId: session,
+                            name,
+                          });
+                          return;
+                        }
                         navigate(
                           "/chat/" +
                             encodeURIComponent(expert) +
                             "/" +
                             encodeURIComponent(session),
-                        ),
+                        );
+                      },
                     },
                   ]
                 : []),
               {
                 key: "progress",
-                icon: <ListChecks size={14} />,
-                label: t("chat.workspace.handoffProgress"),
-                onClick: detail,
+                icon: <ShieldCheck size={14} />,
+                label: t("handoffPane.taskControlAndAuth", "任务控制与授权"),
+                onClick: openGovernance,
               },
               {
                 key: "refresh",
@@ -485,82 +550,12 @@ export function HandoffConversation(props: Props) {
           </button>
         )}
       </div>
-      {showDeliverables && (
-        <div className={styles.deliverablesBar}>
-          <div className={styles.deliverablesHead}>
-            <button
-              type="button"
-              className={styles.deliverablesToggle}
-              onClick={() => setDeliverablesOpen((v) => !v)}
-            >
-              <Package size={14} aria-hidden />
-              <strong>{t("mira.deliverables", "产物")}</strong>
-              <span>
-                {t("mira.deliverablesRound", {
-                  round: rounds.length,
-                  summary: deliverableSummary,
-                  defaultValue: `第 ${rounds.length} 轮 · ${deliverableSummary}`,
-                })}
-              </span>
-              {deliverablesOpen ? (
-                <ChevronDown size={14} aria-hidden />
-              ) : (
-                <ChevronUp size={14} aria-hidden />
-              )}
-            </button>
-            <button
-              type="button"
-              style={{
-                border: 0,
-                background: "transparent",
-                cursor: "pointer",
-                color: "var(--fn-text-tertiary)",
-                padding: 2,
-              }}
-              aria-label={t("common.close", "关闭")}
-              onClick={() => setDismissedDeliverableKey(deliverableKey)}
-            >
-              <X size={13} />
-            </button>
-          </div>
-          {deliverablesOpen && (
-            <div className={styles.deliverablesList}>
-              {mounts.map((m) => (
-                <div
-                  key={m.workspace_id}
-                  style={{ display: "flex", alignItems: "center", gap: 6 }}
-                >
-                  <FolderClosed size={13} />
-                  <strong>{m.name}</strong>
-                  <span>
-                    (
-                    {m.mode === "read"
-                      ? t("handoffPane.readMount")
-                      : t("handoffPane.writeMount", { count: m.merged_count })}
-                    )
-                  </span>
-                </div>
-              ))}
-              {delivery && (
-                <div className={styles.deliveryText}>{delivery}</div>
-              )}
-              {latest.workspace_conflicts?.length ? (
-                <div>
-                  {t("handoffPane.conflicts")} ·{" "}
-                  {latest.workspace_conflicts.join(" · ")}
-                </div>
-              ) : null}
-              <button
-                type="button"
-                className={styles.detail}
-                onClick={() => openDetail(latest.group_id, undefined, true)}
-              >
-                {t("handoffPane.fullDelivery", "查看完整交付")}
-              </button>
-            </div>
-          )}
-        </div>
-      )}
+      <HandoffDeliverablesBar
+        deliverables={deliverables}
+        deliverableKey={deliverableKey}
+        round={rounds.length}
+        onOpenFullDelivery={() => openDetail(latest.group_id, undefined, true)}
+      />
       {previous && (
         <div className={styles.olderDivider}>
           <button type="button" onClick={previous.onLatest}>

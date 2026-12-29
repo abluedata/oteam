@@ -9,18 +9,52 @@
   font-size: 14px;
   line-height: 1.65;
   > header {
-    padding: 14px 20px;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    padding: 12px 16px;
     border-bottom: 1px solid var(--fn-border-primary);
-    strong {
-      display: -webkit-box;
-      -webkit-box-orient: vertical;
-      -webkit-line-clamp: 2;
-      overflow: hidden;
-    }
-    div {
-      font-size: 12px;
-      color: var(--fn-text-secondary);
-    }
+  }
+}
+.headerText {
+  flex: 1;
+  min-width: 0;
+  strong {
+    display: -webkit-box;
+    -webkit-box-orient: vertical;
+    -webkit-line-clamp: 2;
+    overflow: hidden;
+  }
+  div {
+    font-size: 12px;
+    color: var(--fn-text-secondary);
+  }
+}
+.openStandaloneBtn {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  height: 28px;
+  padding: 0 9px;
+  border-radius: 7px;
+  border: 1px solid var(--fn-border-primary);
+  background: var(--fn-bg-primary);
+  color: var(--fn-text-secondary);
+  font: inherit;
+  font-size: 12px;
+  font-weight: 500;
+  cursor: pointer;
+  white-space: nowrap;
+  &:hover {
+    color: var(--fn-color-brand);
+    border-color: color-mix(in srgb, var(--fn-color-brand) 32%, transparent);
+    background: color-mix(
+      in srgb,
+      var(--fn-color-brand) 6%,
+      var(--fn-bg-primary)
+    );
   }
 }
 .chat {

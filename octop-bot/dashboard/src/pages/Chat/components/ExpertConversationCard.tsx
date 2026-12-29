@@ -32,6 +32,7 @@ export type OpenDetail = (
   group: string,
   step?: string,
   result?: boolean,
+  governance?: boolean,
 ) => void;
 
 export function useInboxLabels(

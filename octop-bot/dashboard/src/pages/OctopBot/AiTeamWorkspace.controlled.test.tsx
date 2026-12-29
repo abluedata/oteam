@@ -80,11 +80,8 @@ it("opens the unified publish modal with controlled mode ON via ?new=controlled 
       expect.objectContaining({ method: "POST" }),
     ),
   );
-  await waitFor(() =>
-    expect(screen.getByRole("status")).toHaveTextContent(
-      "/remote?target_id=group%20a",
-    ),
-  );
+  await waitFor(() => expect(select).toHaveBeenCalledWith("group a"));
+  expect(screen.getByRole("status")).not.toHaveTextContent("/remote");
   const call = vi
     .mocked(transport.request)
     .mock.calls.find(([path]) => path === "/organization/goals");
@@ -316,12 +313,15 @@ it("shows the plan instead of the legacy composer and confirms owner revocation"
   fireEvent.click(
     screen.getByRole("button", { name: "controlledGoal.revoke" }),
   );
-  expect(transport.request).toHaveBeenCalledTimes(1);
+  expect(transport.request).not.toHaveBeenCalledWith(
+    "/organization/goals/goal-1/revoke",
+    expect.anything(),
+  );
   fireEvent.click(
     await screen.findByRole("button", { name: "controlledGoal.confirm" }),
   );
   await screen.findByText("controlledGoal.revoked");
-  expect(transport.request).toHaveBeenLastCalledWith(
+  expect(transport.request).toHaveBeenCalledWith(
     "/organization/goals/goal-1/revoke",
     { method: "POST" },
   );
@@ -330,18 +330,73 @@ it("shows the plan instead of the legacy composer and confirms owner revocation"
   ).not.toBeInTheDocument();
 });
 
-it("offers a non-owner only the control link", async () => {
+it("keeps non-owner controls in-place without jumping to /remote and hides revocation", async () => {
   controlledTask(2);
-  const control = await screen.findByRole("button", {
-    name: "controlledGoal.control",
-  });
+  await screen.findByText("验收采购计划原型");
+  expect(
+    screen.queryByRole("button", { name: "controlledGoal.control" }),
+  ).not.toBeInTheDocument();
   expect(
     screen.queryByRole("button", { name: "controlledGoal.revoke" }),
   ).not.toBeInTheDocument();
-  fireEvent.click(control);
-  await waitFor(() =>
-    expect(screen.getByText("/remote?target_id=goal-1")).toBeVisible(),
+  expect(screen.getByRole("status")).not.toHaveTextContent("/remote");
+});
+
+it("slims down personal task governance drawer when compactGovernance is enabled", async () => {
+  vi.mocked(transport.request).mockResolvedValueOnce({
+    group_id: "private-task",
+    project_id: "xiao-o",
+    owner_id: 1,
+    name: "跨仓库联调开发",
+    plan: {
+      personal_chat: true,
+      strategy: "single",
+      workspace_grant: { name: "ai-team" },
+      experts: [{ agent_id: "dev", name: "工程专家" }],
+      decider: 1,
+      visibility: "private",
+      intent: {
+        goal: "很长的目标正文不需要在治理面板重复铺开",
+        mode: "auto",
+        source_ids: [],
+        action_budget: 16,
+      },
+      nodes: [
+        {
+          node_id: "draft-0",
+          kind: "Agent",
+          action: "draft",
+          agent: "dev",
+          children: [],
+        },
+      ],
+    },
+  });
+  render(
+    <MemoryRouter>
+      <ControlledGoalDetail
+        inDrawer
+        compactGovernance
+        groupId="private-task"
+        overview={buildOverview()}
+      />
+    </MemoryRouter>,
   );
+  expect(await screen.findByTestId("compact-governance-summary")).toBeVisible();
+  expect(screen.getByText(/ai-team/)).toBeVisible();
+  expect(screen.getByText("工程专家")).toBeVisible();
+  expect(
+    screen.queryByText("很长的目标正文不需要在治理面板重复铺开"),
+  ).not.toBeInTheDocument();
+  expect(
+    screen.queryByText("chat.publishTask.execution.progress"),
+  ).not.toBeInTheDocument();
+  expect(
+    screen.queryByRole("button", { name: "controlledGoal.control" }),
+  ).not.toBeInTheDocument();
+  expect(
+    screen.getByRole("button", { name: "controlledGoal.revoke" }),
+  ).toBeVisible();
 });
 
 it.each([true, false])(

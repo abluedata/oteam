@@ -1,6 +1,7 @@
 import { lazy, Suspense, useMemo, useState } from "react";
 import { Spin } from "antd";
-import { ChatRouteContext } from "../ChatRouteContext";
+import { ArrowUpRight } from "lucide-react";
+import { ChatRouteContext, useChatNavigate } from "../ChatRouteContext";
 import { useTranslation } from "react-i18next";
 import { hasExpertThread } from "../../../api/modules/organizationMessages";
 import { useChatToolDock } from "../ChatToolDockContext";
@@ -12,6 +13,7 @@ const ChatPage = lazy(() => import("../index"));
 
 export default function ExpertTaskPanel({ target }: { target: ExpertTarget }) {
   const { t } = useTranslation();
+  const navigate = useChatNavigate();
   const [missing, setMissing] = useState(false);
   const { agentId, sessionId, name } = target;
   const host = useMemo(
@@ -43,11 +45,27 @@ export default function ExpertTaskPanel({ target }: { target: ExpertTarget }) {
   return (
     <section className={styles.panel} aria-label={target.name}>
       <header>
-        <strong>{task.title}</strong>
-        <div>
-          #{task.link_id} · {step.expert_name} ·{" "}
-          {t("remote.status." + step.status, step.status)}
+        <div className={styles.headerText}>
+          <strong>{task.title}</strong>
+          <div>
+            #{task.link_id} · {step.expert_name} ·{" "}
+            {t("remote.status." + step.status, step.status)}
+          </div>
         </div>
+        <button
+          type="button"
+          className={styles.openStandaloneBtn}
+          onClick={() =>
+            navigate(
+              `/chat/${encodeURIComponent(agentId)}/${encodeURIComponent(
+                sessionId,
+              )}`,
+            )
+          }
+        >
+          <span>{t("handoffPane.openStandalone", "独立页打开")}</span>
+          <ArrowUpRight size={13} aria-hidden />
+        </button>
       </header>
       <details className={styles.summary}>
         <summary>
