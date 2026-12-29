@@ -59,7 +59,7 @@ def test_pg_migrate_and_user_roundtrip() -> None:
         _reset_public_schema(pool)
         run_migrations(pool)
         with pool.connect() as conn:
-            assert conn.execute("SELECT version FROM _schema_version").fetchone()["version"] == 43
+            assert conn.execute("SELECT version FROM _schema_version").fetchone()["version"] == 44
         repo = UserRepo(pool)
         username = f"pg_tester_{uuid.uuid4().hex[:8]}"
         uid = repo.create(username=username, password_hash="x", role="user")

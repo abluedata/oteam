@@ -1,8 +1,9 @@
-import { useEffect, useRef, useState } from "react";
+import { lazy, Suspense, useEffect, useRef, useState } from "react";
 import {
   Bot,
   Code2,
   Info,
+  PanelsTopLeft,
   Maximize2,
   Minimize2,
   RefreshCw,
@@ -20,10 +21,14 @@ import type {
 } from "../../api/modules/workspaceApps";
 import { apiErrorMessage } from "../../utils/apiError";
 import { useHorizontalResize } from "../../hooks/useHorizontalResize";
+import { AppQuestion, useAppQuestion } from "./AppQuestion";
 import { AppFrame } from "./AppFrame";
 import { AppManagement, type AppTool } from "./AppManagement";
 import type { AppMode } from "./WorkspaceAppsHost";
 import styles from "./viewer.module.less";
+
+const BusinessBoard = lazy(() => import("./BusinessBoard"));
+const BoardEditor = lazy(() => import("./BoardEditor"));
 
 interface Props {
   app: WorkspaceApp;
@@ -82,7 +87,8 @@ export function AppViewer({
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState(warning ?? "");
   const lastRunning = useRef(running);
-  const editing = tool === "source";
+  const { ask, question, done } = useAppQuestion();
+  const editing = tool === "source" || tool === "design";
   const dirty = editing && source !== page?.html;
   const manage = app.mine || catalog.admin;
   const canEdit = app.mine && target === 0;
@@ -321,12 +327,21 @@ export function AppViewer({
             <X size={16} />
           </button>
         </header>
-        {message && (
+        {message && tool !== "design" && (
           <div className={styles.error} role="alert">
             {message}
           </div>
         )}
-        {tool && tool !== "source" && (
+        {question && page && (
+          <AppQuestion
+            api={api}
+            id={app.id}
+            version={page.version}
+            prompt={question.prompt}
+            onDone={done}
+          />
+        )}
+        {tool && tool !== "source" && tool !== "design" && (
           <AppManagement
             key={tool}
             app={app}
@@ -352,6 +367,20 @@ export function AppViewer({
           <p role="status" className={styles.center}>
             {t("workspaceApps.loading")}
           </p>
+        ) : tool === "design" ? (
+          <Suspense fallback={<p>{t("workspaceApps.loading")}</p>}>
+            <BoardEditor
+              html={page.html}
+              busy={busy}
+              error={message}
+              onChange={setSource}
+              onSave={save}
+              onClose={() => {
+                if (!dirty || window.confirm(t("workspaceApps.discard")))
+                  setTool(undefined);
+              }}
+            />
+          </Suspense>
         ) : editing ? (
           <>
             <textarea
@@ -384,12 +413,28 @@ export function AppViewer({
           </>
         ) : (
           <>
-            <AppFrame
-              key={page.version}
-              appId={app.id}
-              api={personal ? api : undefined}
-              page={page}
-            />
+            {page.template === "tracker" ? (
+              <Suspense fallback={<p>{t("workspaceApps.loading")}</p>}>
+                <BusinessBoard
+                  managed={manage}
+                  key={page.version}
+                  id={app.id}
+                  page={page}
+                  api={personal ? api : undefined}
+                  active={active}
+                  timezone={catalog.timezone}
+                  ask={ask}
+                />
+              </Suspense>
+            ) : (
+              <AppFrame
+                ask={ask}
+                key={page.version}
+                appId={app.id}
+                api={personal ? api : undefined}
+                page={page}
+              />
+            )}
             {page.template === "feedback" && (
               <p className={styles.notice}>
                 {t("workspaceApps.feedbackPreview")}
@@ -405,6 +450,19 @@ export function AppViewer({
                   >
                     <Bot size={15} />
                     {t("workspaceApps.edit")}
+                  </button>
+                )}
+                {page.template === "tracker" && canEdit && !narrow && (
+                  <button
+                    className={styles.secondary}
+                    disabled={busy}
+                    onClick={() => {
+                      setSource(page.html);
+                      open("design");
+                    }}
+                  >
+                    <PanelsTopLeft size={15} />
+                    {t("workspaceApps.board.design")}
                   </button>
                 )}
                 {app.pending_version ? (

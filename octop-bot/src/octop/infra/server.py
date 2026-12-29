@@ -413,8 +413,10 @@ class OctopServer:
             install_auto_renewal_job(cron_mgr, paths=self.paths)
 
             from octop.infra.backup.auto import install_auto_backup_job
+            from octop.infra.workspace_apps.sources import install_app_sync
 
             install_auto_backup_job(cron_mgr, server=self)
+            install_app_sync(cron_mgr, self)
 
         registry.set_cron_manager(cron_mgr)
         registry.set_team_processor(gateway.processor.teams)

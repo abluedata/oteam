@@ -3,6 +3,7 @@ import type {
   AppPage,
   WorkspaceAppsApi,
 } from "../../api/modules/workspaceApps";
+import { bridge } from "./appSdk";
 import styles from "./viewer.module.less";
 
 const policy = [
@@ -16,35 +17,6 @@ const policy = [
   "base-uri 'none'",
 ].join("; ");
 
-// Only the original document receives this port. A frame navigation does not
-// hand the next document the user's data or an authenticated HTTP client.
-const bridge = `<script>
-(() => {
-  const channel = new MessageChannel();
-  const pending = new Map();
-  let serial = 0;
-  channel.port1.onmessage = ({data}) => {
-    const call = pending.get(data.id);
-    if (!call) return;
-    pending.delete(data.id);
-    if (!data.ok) call.reject(new Error("storage"));
-    else call.resolve(data.value);
-  };
-  function request(op, value) {
-    return new Promise((resolve, reject) => {
-      const id = ++serial;
-      channel.port1.postMessage({ id, op, value });
-      pending.set(id, {resolve, reject});
-    });
-  }
-  window.oteam = Object.freeze({
-    load: () => request("load"),
-    save: value => request("save", value)
-  });
-  parent.postMessage("oteam:app-ready", "*", [channel.port2]);
-})();
-</script>`;
-
 export function appDocument(html: string, storage: boolean) {
   return `<!doctype html><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="${policy}"><meta name="referrer" content="no-referrer">${
     storage ? bridge : ""
@@ -55,15 +27,18 @@ export function AppFrame({
   page,
   api,
   appId,
+  ask,
 }: {
   page: AppPage;
   api?: WorkspaceAppsApi;
   appId?: string;
+  ask?: (prompt: string) => Promise<string>;
 }) {
   const frame = useRef<HTMLIFrameElement>(null);
   useLayoutEffect(() => {
     if (!api || !appId) return;
     let port: MessagePort | undefined;
+    let disconnect: (() => void) | undefined;
     const connect = (event: MessageEvent) => {
       if (
         port ||
@@ -75,38 +50,28 @@ export function AppFrame({
         return;
       const channel = event.ports[0];
       port = channel;
-      channel.onmessage = async ({ data }) => {
-        const id = data?.id;
-        if (!Number.isSafeInteger(id)) return;
-        try {
-          if (data.op === "load") {
-            const { content } = await api.readData(appId);
-            channel.postMessage({
-              id,
-              ok: true,
-              value: content ? JSON.parse(content) : null,
-            });
-          } else if (data.op === "save") {
-            const content = JSON.stringify(data.value);
-            if (
-              content === undefined ||
-              new TextEncoder().encode(content).length > 65536
-            )
-              throw new Error("size");
-            await api.saveData(appId, content);
-            channel.postMessage({ id, ok: true });
+      void import("./appTools")
+        .then(({ connectAppTools }) => {
+          if (port === channel) {
+            disconnect = connectAppTools(
+              channel,
+              api,
+              appId,
+              page.version,
+              ask ?? (() => Promise.reject()),
+            );
           }
-        } catch {
-          channel.postMessage({ id, ok: false });
-        }
-      };
+        })
+        .catch(() => channel.close());
     };
     window.addEventListener("message", connect);
     return () => {
       window.removeEventListener("message", connect);
+      disconnect?.();
       port?.close();
+      port = undefined;
     };
-  }, [api, appId, page.html]);
+  }, [api, appId, page.html, page.version, ask]);
   return (
     <iframe
       ref={frame}

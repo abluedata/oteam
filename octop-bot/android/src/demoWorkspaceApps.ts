@@ -12,21 +12,23 @@ import {
 
 export function createDemoWorkspaceApps(): WorkspaceAppsApi {
   const now = Math.floor(Date.now() / 1000);
-  const apps = templates.internal.map<WorkspaceApp>((template) => ({
-    ...example(i18n.t, template),
-    id: template,
-    template,
-    audience: "internal",
-    author: "Oteam",
-    version: 1,
-    mine: false,
-    file: null,
-    workspace_id: null,
-    pending_version: 0,
-    paused: false,
-    created_at: now,
-    updated_at: now,
-  }));
+  const apps = templates.internal
+    .filter((item) => item !== "tracker")
+    .map<WorkspaceApp>((template) => ({
+      ...example(i18n.t, template),
+      id: template,
+      template,
+      audience: "internal",
+      author: "Oteam",
+      version: 1,
+      mine: false,
+      file: null,
+      workspace_id: null,
+      pending_version: 0,
+      paused: false,
+      created_at: now,
+      updated_at: now,
+    }));
   const data = new Map<string, string>();
   let pins: string[] | null = null;
   const list = async (): Promise<AppCatalog> => ({
@@ -65,6 +67,13 @@ export function createDemoWorkspaceApps(): WorkspaceAppsApi {
       data.set(id, content);
       return { content };
     },
+    runtime: unavailable,
+    access: unavailable,
+    configure: unavailable,
+    sync: unavailable,
+    experts: unavailable,
+    ask: unavailable,
+    ingestUrl: () => "",
     create: unavailable,
     settings: unavailable,
     prepare: unavailable,

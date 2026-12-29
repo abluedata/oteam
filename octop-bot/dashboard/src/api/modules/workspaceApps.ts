@@ -4,6 +4,7 @@ export type AppTemplate =
   | "release"
   | "radar"
   | "revenue"
+  | "tracker"
   | "showcase"
   | "feedback"
   | "events";
@@ -79,6 +80,44 @@ export interface AppEvent {
   resolved: boolean;
 }
 
+export type AppRowData = Record<string, unknown>;
+export interface AppRecord {
+  id: string;
+  revision: number;
+  data: AppRowData;
+  updated_at: number;
+}
+export type AppOperation = { table: string } & (
+  | { op: "list"; limit?: number; after?: string }
+  | { op: "insert"; data: AppRowData }
+  | { op: "update"; id: string; revision: number; data: AppRowData }
+  | { op: "delete"; id: string; revision: number }
+  | { op: "summary"; field: string }
+);
+export interface AppResult {
+  rows: AppRecord[];
+  cursor?: string | null;
+  writable: boolean;
+  agent: boolean;
+  summary?: { count: number; sum: number } | null;
+}
+export interface AppPolicy {
+  revision: number;
+  members: "none" | "read" | "write";
+  readers: string[];
+  writers: string[];
+  url: string;
+  agent: boolean;
+  ingest: boolean;
+  interval_minutes: number;
+}
+export interface AppAccessInfo extends AppPolicy {
+  has_token: boolean;
+  last_run: number;
+  last_status: string;
+}
+export type AppExpert = { id: string; name: string };
+
 export type AppRequest = <T>(
   path: string,
   method?: "GET" | "POST" | "PUT" | "DELETE",
@@ -118,6 +157,22 @@ export function createWorkspaceAppsApi(call: AppRequest, host: string) {
       },
     ) => call<WorkspaceApp>(`${appPath(id)}/actions`, "POST", body),
     remove: (id: string) => call<{ ok: boolean }>(appPath(id), "DELETE"),
+    runtime: (id: string, version: number, action: AppOperation) =>
+      call<AppResult>(`${appPath(id)}/runtime`, "POST", { version, action }),
+    access: (id: string) => call<AppAccessInfo>(`${appPath(id)}/access`),
+    configure: (id: string, body: AppPolicy & { token?: string }) =>
+      call<AppAccessInfo>(`${appPath(id)}/access`, "PUT", body),
+    sync: (id: string, version: number) =>
+      call<{ ok: boolean }>(`${appPath(id)}/sync`, "POST", { version }),
+    experts: (id: string, version: number) =>
+      call<AppExpert[]>(`${appPath(id)}/experts?version=${version}`),
+    ask: (id: string, version: number, agent_id: string, prompt: string) =>
+      call<{ text: string }>(`${appPath(id)}/ask`, "POST", {
+        version,
+        agent_id,
+        prompt,
+      }),
+    ingestUrl: (id: string) => `${host}/api${appPath(id)}/ingest`,
     readData: (id: string) =>
       call<{ content: string }>(`${appPath(id)}/document`),
     saveData: (id: string, content: string) =>

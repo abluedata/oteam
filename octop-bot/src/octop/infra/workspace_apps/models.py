@@ -13,7 +13,9 @@ from pydantic import (
 )
 
 Audience = Literal["internal", "external"]
-Template = Literal["blank", "release", "radar", "revenue", "showcase", "feedback", "events"]
+Template = Literal[
+    "blank", "release", "radar", "revenue", "tracker", "showcase", "feedback", "events"
+]
 AppId = Annotated[str, StringConstraints(pattern=r"^app_[0-9a-z]{26}$")]
 PageSource = Annotated[str, StringConstraints(min_length=1, max_length=1024 * 1024)]
 PlainText = Annotated[str, StringConstraints(pattern=r"^[^\x00]*$")]

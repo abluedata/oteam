@@ -7,6 +7,7 @@ import type {
   WorkspaceApp,
   WorkspaceAppsApi,
 } from "../../api/modules/workspaceApps";
+import { AppAccessPanel } from "./AppAccessPanel";
 import { AppHistory, AppInbox, AppInfo } from "./AppPanels";
 import styles from "./viewer.module.less";
 
@@ -15,6 +16,8 @@ export type AppTool =
   | "about"
   | "history"
   | "inbox"
+  | "access"
+  | "design"
   | "source"
   | "remove"
   | AppAction;
@@ -22,7 +25,7 @@ export type AppTool =
 interface Props {
   app: WorkspaceApp;
   page?: AppPage;
-  tool: Exclude<AppTool, "source">;
+  tool: Exclude<AppTool, "source" | "design">;
   admin: boolean;
   api: WorkspaceAppsApi;
   timezone: string;
@@ -104,6 +107,11 @@ export function AppManagement({
           {t("workspaceApps.withdraw")}
         </button>
       )}
+      {admin && app.audience === "internal" && (
+        <button className={styles.secondary} onClick={() => onTool("access")}>
+          {t("workspaceApps.access")}
+        </button>
+      )}
       {inbox && (
         <button className={styles.secondary} onClick={() => onTool("inbox")}>
           <Inbox size={14} />
@@ -135,7 +143,7 @@ export function AppManagement({
   const detail = { app, api, timezone };
   const home = tool === "manage" || !managed;
   return (
-    <section className={styles.panel}>
+    <section className={styles.panel} data-tool={tool}>
       <div className={styles.panelHeading}>
         {!home && (
           <button
@@ -166,6 +174,8 @@ export function AppManagement({
           )}
           <AppInfo {...detail} />
         </>
+      ) : tool === "access" ? (
+        admin && <AppAccessPanel {...detail} />
       ) : tool === "history" ? (
         <AppHistory {...detail} onView={(value) => onTool(undefined, value)} />
       ) : tool === "inbox" ? (

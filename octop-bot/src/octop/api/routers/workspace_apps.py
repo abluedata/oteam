@@ -7,6 +7,7 @@ from fastapi import APIRouter, Depends, Query, Response
 from octop.api.deps import get_server, require_admin, require_any_permission
 from octop.infra.server import OctopServer
 from octop.infra.users.identity import User
+from octop.infra.workspace_apps.experts import ask, experts
 from octop.infra.workspace_apps.models import (
     AppId,
     AppReviewAction,
@@ -24,7 +25,20 @@ from octop.infra.workspace_apps.models import (
     WorkspaceAppSummary,
     WorkspaceAppVersion,
 )
+from octop.infra.workspace_apps.runtime import AppCapabilities
+from octop.infra.workspace_apps.runtime_models import (
+    AppAccessInfo,
+    AppAnswer,
+    AppAsk,
+    AppExpert,
+    AppIngest,
+    AppLiveRequest,
+    AppRuntimeRequest,
+    AppRuntimeResult,
+    ConfigureAppAccess,
+)
 from octop.infra.workspace_apps.service import WorkspaceApps
+from octop.infra.workspace_apps.sources import sync_manual
 
 router = APIRouter(tags=["workspace"])
 Member = Annotated[User, Depends(require_any_permission("octop_bot", "chat", "octop_bot_myai"))]
@@ -38,6 +52,80 @@ def app_service(response: Response, server: OctopServer = Depends(get_server)) -
 
 
 Apps = Annotated[WorkspaceApps, Depends(app_service)]
+
+
+@router.post(
+    "/workspace-apps/{app_id}/sync",
+    summary="Refresh the approved app source",
+    response_model=WorkspaceAppReceipt,
+)
+async def sync_app_source(
+    app_id: AppId, body: AppLiveRequest, user: Admin, apps: Apps
+) -> WorkspaceAppReceipt:
+    await sync_manual(apps, user, app_id, body.version)
+    return WorkspaceAppReceipt()
+
+
+@router.get(
+    "/workspace-apps/{app_id}/experts",
+    summary="List eligible personal experts for an app question",
+    response_model=list[AppExpert],
+)
+def app_experts(
+    app_id: AppId, user: Member, apps: Apps, version: int = Query(gt=0)
+) -> list[AppExpert]:
+    return experts(apps, user, app_id, version)
+
+
+@router.post(
+    "/workspace-apps/{app_id}/ask",
+    summary="Ask a personal expert from a live app",
+    response_model=AppAnswer,
+)
+async def ask_app_expert(
+    app_id: AppId, body: AppAsk, user: Member, apps: Apps, server: OctopServer = Depends(get_server)
+) -> AppAnswer:
+    return await ask(apps, server.app_runtime, user, app_id, body)
+
+
+@router.get(
+    "/workspace-apps/{app_id}/access",
+    summary="Inspect internal app grants without credentials",
+    response_model=AppAccessInfo,
+)
+def app_access(app_id: AppId, user: Admin, apps: Apps) -> AppAccessInfo:
+    return AppCapabilities(apps).access(user, app_id)
+
+
+@router.put(
+    "/workspace-apps/{app_id}/access",
+    summary="Set member access and approved data source",
+    response_model=AppAccessInfo,
+)
+def configure_app_access(
+    app_id: AppId, body: ConfigureAppAccess, user: Admin, apps: Apps
+) -> AppAccessInfo:
+    return AppCapabilities(apps).configure(user, app_id, body)
+
+
+@router.post(
+    "/workspace-apps/{app_id}/runtime",
+    summary="Run a version-bound internal app table operation",
+    response_model=AppRuntimeResult,
+)
+def run_app_operation(
+    app_id: AppId, body: AppRuntimeRequest, user: Member, apps: Apps
+) -> AppRuntimeResult:
+    return AppCapabilities(apps).execute(user, app_id, body)
+
+
+@router.post(
+    "/workspace-apps/{app_id}/ingest",
+    summary="Append an authenticated event to a live internal app",
+    response_model=AppRuntimeResult,
+)
+def ingest_app_record(app_id: AppId, body: AppIngest, user: Member, apps: Apps) -> AppRuntimeResult:
+    return AppCapabilities(apps).ingest(user, app_id, body)
 
 
 @router.get(

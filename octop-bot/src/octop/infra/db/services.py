@@ -14,6 +14,7 @@ from octop.infra.crypto.sealed_repos import (
 )
 from octop.infra.db.pool import DatabasePool
 from octop.infra.db.repos.agents import AgentRepo
+from octop.infra.db.repos.app_runtime import AppRuntimeRepo
 from octop.infra.db.repos.audit import AuditRepo
 from octop.infra.db.repos.auth_challenges import AuthChallengeRepo
 from octop.infra.db.repos.backends import BackendRepo
@@ -98,6 +99,7 @@ class RepoBundle:
     profile_avatar_repo: ProfileAvatarRepo
     control_file_repo: ControlFileRepo
     workspace_app_repo: WorkspaceAppRepo
+    app_runtime_repo: AppRuntimeRepo
 
     @property
     def browser_access(self) -> BrowserAccess:
@@ -147,6 +149,7 @@ class RepoBundle:
             profile_avatar_repo=ProfileAvatarRepo(db),
             control_file_repo=ControlFileRepo(db),
             workspace_app_repo=WorkspaceAppRepo(db),
+            app_runtime_repo=AppRuntimeRepo(db),
         )
 
 
@@ -167,6 +170,10 @@ class SharedServices:
     @property
     def workspace_app_repo(self) -> WorkspaceAppRepo:
         return self.repos.workspace_app_repo
+
+    @property
+    def app_runtime_repo(self) -> AppRuntimeRepo:
+        return self.repos.app_runtime_repo
 
     @property
     def user_repo(self) -> UserRepo:

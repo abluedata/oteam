@@ -22,6 +22,8 @@ class WorkspaceAppRow:
     version: int
     pending_version: int
     last_version: int
+    policy: str
+    policy_revision: int
     paused: bool
     created_at: int
     updated_at: int
@@ -40,6 +42,8 @@ class WorkspaceAppRow:
             version=row["version"],
             pending_version=row["pending_version"],
             last_version=row["last_version"],
+            policy=row["policy"],
+            policy_revision=row["policy_revision"],
             paused=bool(row["paused"]),
             created_at=row["created_at"],
             updated_at=row["updated_at"],
@@ -62,8 +66,10 @@ class AppEventRow:
 
 
 _SELECT = """
-SELECT a.*, COALESCE(NULLIF(u.display_name, ''), u.username) AS author
+SELECT a.*, COALESCE(p.policy, '{}') AS policy, COALESCE(p.revision, 0) AS policy_revision,
+       COALESCE(NULLIF(u.display_name, ''), u.username) AS author
 FROM workspace_apps a JOIN users u ON u.id = a.owner_id
+LEFT JOIN workspace_app_access p ON p.app_id = a.app_id
 """
 _INBOX_HAS_ROOM = """(SELECT COUNT(*) FROM workspace_app_events
                       WHERE app_id = ? AND resolved = 0) < 100"""

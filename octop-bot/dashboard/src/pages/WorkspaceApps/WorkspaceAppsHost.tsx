@@ -106,21 +106,22 @@ export function WorkspaceAppsHost({
     if (
       !visible ||
       narrow ||
+      dirty ||
       !draftPreviewRequest ||
       draftPreviewRequest.key === lastDraftPreviewKey.current
     )
       return;
-    lastDraftPreviewKey.current = draftPreviewRequest.key;
     let current = true;
     api.list().then(
       (result) => {
         if (!current) return;
         setCatalog(result);
+        lastDraftPreviewKey.current = draftPreviewRequest.key;
         const item = result.apps.find(
           (candidate) =>
             candidate.id === draftPreviewRequest.id && candidate.mine,
         );
-        if (item && !dirty) {
+        if (item) {
           setSelection({ app: item, mode: "draft", key: ++lastKey.current });
           setOpen(false);
         }

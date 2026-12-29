@@ -633,6 +633,10 @@ it("renders the standalone /apps page with custom AppFeatureIcon, prominent crea
     expect.stringContaining("巡检助手"),
     { id: app.id, title: "巡检助手" },
   );
+  expect(await findFrame("巡检助手")).toHaveAttribute(
+    "sandbox",
+    "allow-scripts",
+  );
   // Router state is cleared immediately after consumption so refresh never replays it.
   expect(lastSessionState).toBeNull();
 });

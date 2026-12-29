@@ -1,3 +1,4 @@
+import { boardHtml, defaultBoard } from "./boardSpec";
 import type { TFunction } from "i18next";
 import type {
   AppAudience,
@@ -7,7 +8,7 @@ import type {
 } from "../../api/modules/workspaceApps";
 
 export const templates: Record<AppAudience, AppTemplate[]> = {
-  internal: ["release", "radar", "revenue"],
+  internal: ["release", "tracker", "radar", "revenue"],
   external: ["showcase", "feedback", "events"],
 };
 
@@ -31,8 +32,12 @@ export function appPrompt(t: TFunction, app: WorkspaceApp, edit: boolean) {
       },
     ),
     app.brief,
-    t("workspaceApps.fileInstruction"),
-    app.audience === "internal"
+    app.template === "tracker"
+      ? t("workspaceApps.boardInstruction")
+      : t("workspaceApps.fileInstruction"),
+    app.template === "tracker"
+      ? ""
+      : app.audience === "internal"
       ? t("workspaceApps.dataInstruction")
       : t("workspaceApps.publicInstruction"),
     app.template === "feedback" ? t("workspaceApps.formInstruction") : "",
@@ -222,6 +227,8 @@ export function starterHtml(
   t: TFunction,
   locale: string,
 ) {
+  if (draft.template === "tracker")
+    return boardHtml(defaultBoard(draft.title, t));
   const title = escapeHtml(draft.title);
   const kind = draft.template;
   const text = (key: string) => escapeHtml(t(`workspaceApps.sample.${key}`));

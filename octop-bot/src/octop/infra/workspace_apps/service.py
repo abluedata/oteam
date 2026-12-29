@@ -30,6 +30,7 @@ from octop.infra.workspace_apps.models import (
     WorkspaceAppSummary,
     WorkspaceAppVersion,
 )
+from octop.infra.workspace_apps.runtime_models import AppPolicy, BoardDefinition
 from octop.infra.workspaces.app_directory import app_workspace_id, app_workspace_root
 from octop.infra.workspaces.local_sessions_init import show_workspace
 from octop.infra.workspaces.text_edit import save_workspace_text
@@ -78,6 +79,20 @@ def _live(row: WorkspaceAppRow) -> bool:
     return row.version > 0 and not row.paused
 
 
+def _visible(row: WorkspaceAppRow, user: User) -> bool:
+    return (
+        user.is_admin
+        or row.owner_id == user.id
+        or (
+            _live(row)
+            and (
+                row.audience == "external"
+                or AppPolicy.model_validate_json(row.policy).role(user.id) != "none"
+            )
+        )
+    )
+
+
 class WorkspaceApps:
     def __init__(self, services: SharedServices) -> None:
         self.services = services
@@ -87,11 +102,17 @@ class WorkspaceApps:
     def _get(self, app_id: str, user: User | None = None) -> WorkspaceAppRow:
         row = self.repo.get(app_id)
         if row is not None:
-            if user is not None and (user.is_admin or row.owner_id == user.id):
+            if user is not None and _visible(row, user):
                 return row
-            if _live(row) and (user is not None or row.audience == "external"):
+            if user is None and _live(row) and row.audience == "external":
                 return row
         raise OctopError.localized(ErrorCode.NOT_FOUND)
+
+    def internal_app(self, app_id: str, user: User) -> WorkspaceAppRow:
+        row = self._get(app_id, user)
+        if row.audience != "internal":
+            raise OctopError.localized(ErrorCode.FORBIDDEN)
+        return row
 
     def _managed(self, app_id: str, user: User, *, author_only: bool = False) -> WorkspaceAppRow:
         row = self._get(app_id, user)
@@ -125,7 +146,11 @@ class WorkspaceApps:
 
     def catalog(self, user: User) -> WorkspaceAppCatalog:
         settings = self._settings()
-        rows = self.repo.list_visible(user.id, admin=user.is_admin)
+        rows = [
+            row
+            for row in self.repo.list_visible(user.id, admin=user.is_admin)
+            if _visible(row, user)
+        ]
         visible = {row.id for row in rows}
         available = {row.id for row in rows if _live(row) and row.audience == "internal"}
         settings.defaults = [key for key in settings.defaults if key in available]
@@ -238,6 +263,15 @@ class WorkspaceApps:
             raise OctopError.localized(ErrorCode.FORBIDDEN)
         if action == "submit":
             html = self._draft(row)
+            if row.template == "tracker":
+                # Authors can fix malformed files in the draft editor. Only
+                # a board the dashboard can actually render may enter review.
+                _, _, tail = html.partition('<script type="application/json" id="oteam-board">')
+                raw, end, _ = tail.partition("</script>")
+                try:
+                    BoardDefinition.model_validate_json(raw if end else "")
+                except ValueError as exc:
+                    raise OctopError.localized(ErrorCode.WORKSPACE_APP_BOARD) from exc
             changed = (
                 body.expected == html
                 and body.version == row.version

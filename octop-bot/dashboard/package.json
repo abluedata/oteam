@@ -29,9 +29,14 @@
     "@codemirror/search": "^6.7.3",
     "@codemirror/state": "^6.7.6",
     "@codemirror/view": "^6.44.2",
+    "@json-render/core": "0.24.0",
+    "@json-render/react": "0.24.0",
     "@lezer/highlight": "^1.2.5",
     "@mermaid-js/parser": "^1.1.0",
+    "@modelcontextprotocol/client": "2.6.0",
+    "@modelcontextprotocol/ext-apps": "2.2.0",
     "@monaco-editor/react": "^4.7.0",
+    "@puckeditor/core": "0.24.3",
     "@tiptap/core": "3.35.3",
     "@tiptap/extension-image": "3.35.3",
     "@tiptap/extension-list": "3.35.3",
@@ -71,7 +76,8 @@
     "rehype-katex": "^7.0.1",
     "remark-gfm": "^4.0.1",
     "remark-math": "^6.0.0",
-    "xlsx": "^0.18.5"
+    "xlsx": "^0.18.5",
+    "zod": "4.6.7"
   },
   "overrides": {
     "serialize-javascript": "^7.0.3",
