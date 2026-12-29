@@ -1,4 +1,4 @@
-"""Long-lived, owner-only permission for Xiao O to work in a registered folder."""
+"""Owner-scoped workspace access for standing delegation and confirmed tasks."""
 
 from __future__ import annotations
 
@@ -68,6 +68,7 @@ class WorkspaceGrant(BaseModel):
     name: str
     revision: str
     identity: str
+    task_only: bool = Field(default=False, exclude_if=lambda v: not v)
     alias: str = Field(default="", exclude_if=lambda value: not value)
     mode: WorkspaceMode = Field(default="write", exclude_if=lambda value: value == "write")
 
@@ -119,7 +120,12 @@ def set_delegation(db: DatabasePool, owner: int, workspace_id: str, enabled: boo
     key = _prefix(owner) + workspace_id
     if not enabled:
         # Revocation must remain possible after the directory disappears or policy changes.
-        repo.delete(key)
+        # Rotate even without standing access so old task snapshots stay invalid.
+        if repo.get(key) is None:
+            row = get_code_source_row(db, owner, workspace_id)
+            if row["created_by"] != owner or row["source_type"] != "local_dir":
+                raise OctopError.localized(ErrorCode.FORBIDDEN)
+        repo.set(key, "revoked:" + new_ulid())
         return False
     root = _root(db, owner, workspace_id)
     identity = _identity(root)
@@ -128,9 +134,18 @@ def set_delegation(db: DatabasePool, owner: int, workspace_id: str, enabled: boo
     return True
 
 
+def _task_revision(owner: int, value: str | None) -> str:
+    if value and not value.startswith("revoked:"):
+        raise OctopError.localized(ErrorCode.FORBIDDEN)
+    return f"task:{owner}:{value or 'initial'}"
+
+
 def authorized_root(db: DatabasePool, owner: int, grant: WorkspaceGrant) -> Path:
     value = SettingsRepo(db).get(_prefix(owner) + grant.workspace_id)
-    if value != f"{grant.revision}:{grant.identity}":
+    if grant.task_only:
+        if grant.revision != _task_revision(owner, value):
+            raise OctopError.localized(ErrorCode.FORBIDDEN)
+    elif value != f"{grant.revision}:{grant.identity}":
         raise OctopError.localized(ErrorCode.FORBIDDEN)
     root = _root(db, owner, grant.workspace_id)
     if _identity(root) != grant.identity:
@@ -138,9 +153,23 @@ def authorized_root(db: DatabasePool, owner: int, grant: WorkspaceGrant) -> Path
     return root
 
 
-def workspace_grant(db: DatabasePool, owner: int, workspace_id: str) -> WorkspaceGrant:
+def workspace_grant(
+    db: DatabasePool, owner: int, workspace_id: str, *, task_only: bool = False
+) -> WorkspaceGrant:
     value = SettingsRepo(db).get(_prefix(owner) + workspace_id)
-    if not value:
+    if task_only:
+        # Never store a one-task snapshot in the reusable delegation list.
+        root = _root(db, owner, workspace_id)
+        row = get_code_source_row(db, owner, workspace_id)
+        return WorkspaceGrant(
+            workspace_id=workspace_id,
+            name=str(row["name"]),
+            task_only=True,
+            revision=_task_revision(owner, value),
+            identity=_identity(root),
+            mode="read",
+        )
+    if not value or value.startswith("revoked:"):
         raise OctopError.localized(ErrorCode.FORBIDDEN)
     row = get_code_source_row(db, owner, workspace_id)
     revision, _, identity = value.partition(":")

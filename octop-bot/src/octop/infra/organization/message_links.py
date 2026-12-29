@@ -20,7 +20,6 @@ from octop.infra.run_control.commands import APPROVAL
 from octop.infra.run_control.contracts import Command
 from octop.infra.run_control.journal import State
 from octop.infra.workspaces.assignment_copy import open_assignment
-from octop.infra.workspaces.delegation import assign_mount_grants, workspace_grant
 
 from .goals import Goal, PersonalChatGoal, module_allowed
 from .personal_actions import AssignmentBatch, PersonalAction, parent_material
@@ -135,6 +134,7 @@ class MessageLinks:
         proposal_id: str = "",
         parent_task_id: str = "",
         batch: AssignmentBatch | None = None,
+        task_workspace_ids: frozenset[str] = frozenset(),
         original: str = "",
         require_confirmation: Callable[[DatabasePool], bool] | None = None,
         continuation: Continuation | None = None,
@@ -236,13 +236,11 @@ class MessageLinks:
                     self.read_link, user_id, prior, "chat_thread", source_id
                 )
         if goal.execution.has_workspace:
-            resolved = await asyncio.to_thread(
-                lambda: [
-                    (workspace_grant(self.db, user_id, b.workspace_id), b)
-                    for b in goal.execution.requested_bindings
-                ]
-            )
-            grants = assign_mount_grants(resolved)
+            if task_workspace_ids:
+                if not action or not proposal_id:
+                    raise ControlError("workspace_forbidden")
+                goal._task_workspace_ids = task_workspace_ids
+            grants = await asyncio.to_thread(goal.resolve_mounts, self.db, user_id)
             sessions = self.runs.org.sessions
             if not sessions:
                 raise ControlError("expert_unavailable")

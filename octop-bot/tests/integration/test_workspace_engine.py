@@ -20,7 +20,7 @@ from octop.infra.workspaces.assignment_copy import (
     AssignmentCopy,
     bind_assignment,
 )
-from octop.infra.workspaces.delegation import set_delegation
+from octop.infra.workspaces.delegation import authorized_workspaces, set_delegation
 from tests.integration.test_chief_handoffs import chief, invoke, prepare_turn  # noqa: F401
 from tests.support.auth import create_agent
 
@@ -212,7 +212,7 @@ def job(workspace_job, monkeypatch):
                     if data.readonly and name == "edit_file":
                         break
                     raw = {"server": server.name, "tool": name, "arguments": args}
-                    if data.readonly:
+                    if data.readonly and self.mode == "plan":
                         raw = {"ServerName": server.name, "ToolName": name, "Arguments": args}
                     await self.agent.session_update(
                         session_id,
@@ -223,7 +223,7 @@ def job(workspace_job, monkeypatch):
                             raw_input=raw,
                         ),
                     )
-                    if data.readonly:
+                    if data.readonly and self.mode == "plan":
                         approval = await self.agent.request_permission(
                             session_id=session_id,
                             tool_call=acp.schema.ToolCallUpdate(tool_call_id=name),
@@ -289,6 +289,51 @@ async def test_global_workspace_engine_without_direct_provider(job, runner, mode
     assert (job.root / "start.md").read_bytes() == b"after"
     assert (await job.client.post(job.rpc_urls[0], json={"method": "tools/list"})).is_error
     assert (await job.delegate())["accepted"] and len(job.calls) == 2
+
+
+@pytest.mark.parametrize("mode", ["read", "write"])
+async def test_codex_workspace_confirmed_for_one_job_only(job, mode):
+    engines.set_external_execution_engine(job.services.settings_repo, "codex", model="selected")
+    disable_direct(job)
+    await job.manager.on_execution_engine_changed()
+    set_delegation(job.services.db, job.owner, job.wid, False)
+    draft = await job.delegate()
+    assert draft["workspaces"][0]["task_access"] and not job.calls and not job.copies
+    job.readonly = mode == "read"
+    body = {
+        "source_id": job.tid,
+        "proposal_id": draft["proposal_id"],
+        "version": draft["version"],
+        "workspace_modes": {job.wid: mode},
+        "task_workspace_ids": [job.wid],
+    }
+    url = "/api/organization/chat-coordination/confirm"
+    accepted = await job.client.post(url, headers=job.auth, json=body)
+    assert accepted.status_code == 200, accepted.text
+    org = job.tasks.runs.org
+    run = accepted.json()["run_id"]
+    snap = await org.drain(org.principal(job.owner), run)
+    assert snap.status == "completed", snap.steps
+    assert (job.root / "start.md").read_bytes() == (b"before" if job.readonly else b"after")
+    assert job.copies[0].grant.task_only and job.copies[0].grant.mode == mode
+    assert not authorized_workspaces(job.services.db, job.owner)
+    again = await job.client.post(url, headers=job.auth, json=body)
+    assert again.json()["run_id"] == run
+    manual = {
+        "source_id": job.tid,
+        "command_id": "new-job",
+        "instruction": TEXT,
+        "execution": {"workspace_id": job.wid, "assistant": job.expert},
+    }
+    path = "/api/organization/chat-coordination"
+    forged = await job.client.post(
+        path, headers=job.auth, json={**manual, "task_workspace_ids": [job.wid]}
+    )
+    assert forged.status_code == 422
+    assert (await job.client.post(path, headers=job.auth, json=manual)).status_code in {403, 409}
+    assert len(job.tasks.personal_progress(job.owner, job.tid)) == 1
+    assert len(job.calls) == 2
+    assert (await job.client.post(job.rpc_urls[0], json={"method": "tools/list"})).is_error
 
 
 async def test_workspace_team_uses_global_model_and_scopes_files_to_experts(job):

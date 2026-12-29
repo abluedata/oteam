@@ -107,6 +107,27 @@ def test_revoked_or_replaced_root_cannot_publish_even_after_new_grant(granted):
     assert not set_delegation(db, owner, wid, False)
 
 
+def test_task_snapshot_requires_owner_and_stops_on_revocation(granted):
+    root, copy = granted
+    job = copy("old job")
+    db, owner, wid = job.db, job.owner, job.grant.workspace_id
+    set_delegation(db, owner, wid, False)
+    with pytest.raises(OctopError):
+        workspace_grant(db, owner + 1, wid, task_only=True)
+    grant = workspace_grant(db, owner, wid, task_only=True)
+    assert grant.mode == "read" and not authorized_workspaces(db, owner)
+    snap = SimpleNamespace(run_id="task", generation=1, requirements_version=1)
+    task = AssignmentCopy.for_run(db, owner, grant, snap)
+    task.prepare()
+    task.before_tool("read_file", "intro.md")
+    with pytest.raises(ControlError, match="workspace_readonly"):
+        task.before_tool("write_file", "intro.md")
+    set_delegation(db, owner, wid, False)
+    with pytest.raises(ControlError, match="workspace_revoked"):
+        task.before_tool("read_file", "intro.md")
+    assert (root / "intro.md").read_bytes().startswith(b"first")
+
+
 def test_file_scope_and_intervening_edits(granted):
     root, copy = granted
     job = copy("one")
@@ -310,6 +331,9 @@ async def test_propose_dispatch_resolves_statuses_and_flags_parent_dir(env, tmp_
     assert by_name["plugin-ego-lite"]["status"] == "needs_grant"
     assert by_name["plugin-ego-lite"]["workspace_id"] == wid_b
     assert by_name["plugin-ego-lite"]["mode"] == "read"
+    assert by_name["plugin-ego-lite"]["task_access"] is True
+    assert not by_name["ai-team"].get("task_access")
+    assert not by_name["new-repo"].get("task_access")
     assert by_name["new-repo"]["status"] == "unregistered"
     assert by_name["ce"]["warning"] == "parent_directory"
     assert result["questions"][0]["default"] == "按类型二选一"

@@ -208,12 +208,96 @@ describe("DispatchProposalCard", () => {
     expect(screen.getByText("已受理")).toBeVisible();
   });
 
-  it("requires separate workspace authorization before dispatch", () => {
+  it("confirms a registered workspace for this task only, in a mixed draft", async () => {
+    const onConfirm = vi.fn().mockResolvedValue(true);
+    const proposal: DispatchProposal = {
+      ...sampleProposal,
+      workspaces: [
+        sampleProposal.workspaces[0],
+        { ...sampleProposal.workspaces[1], task_access: true },
+      ],
+    };
+    render(<DispatchProposalCard proposal={proposal} onConfirm={onConfirm} />);
+    expect(screen.getByText("仅本次任务")).toBeVisible();
+    const button = screen.getByRole("button", { name: "授权并派活" });
+    expect(button).toBeDisabled();
+    fireEvent.click(screen.getByRole("checkbox", { name: "plugin-ego-lite" }));
+    expect(button).toBeDisabled();
+    fireEvent.click(screen.getByRole("checkbox", { name: "ai-team" }));
+    expect(screen.getAllByRole("radio", { name: "可写" })[1]).toBeDisabled();
+    fireEvent.click(screen.getAllByRole("radio", { name: "可写" })[0]);
+    fireEvent.click(button);
+    expect(await screen.findByText("已受理")).toBeVisible();
+    expect(onConfirm).toHaveBeenCalledWith({
+      proposal_id: proposal.proposal_id,
+      version: 1,
+      answers: { cred: "按类型二选一" },
+      workspace_modes: { "ws-a": "write", "ws-b": "read" },
+      task_workspace_ids: ["ws-b"],
+    });
+    expect(workspacesApi.setDelegation).not.toHaveBeenCalled();
+  });
+
+  it("lets the user approve two new task copies with explicit write access", async () => {
+    const onConfirm = vi.fn().mockResolvedValue(true);
+    const proposal: DispatchProposal = {
+      ...sampleProposal,
+      experts: [{ agent_id: "engineer", name: "工程专家" }],
+      runner: "codex",
+      workspaces: sampleProposal.workspaces.slice(0, 2).map((ws) => ({
+        ...ws,
+        status: "needs_grant",
+        mode: "write",
+        task_access: true,
+      })),
+    };
+    render(<DispatchProposalCard proposal={proposal} onConfirm={onConfirm} />);
+    const submit = screen.getByRole("button", { name: "授权并派活" });
+    expect(screen.getAllByText("仅本次任务")).toHaveLength(2);
+    const boxes = screen.getAllByRole("checkbox");
+    fireEvent.click(boxes[0]);
+    expect(submit).toBeDisabled();
+    fireEvent.click(boxes[1]);
+    screen
+      .getAllByRole("radio", { name: "只读" })
+      .forEach((input) =>
+        expect(input).toHaveAttribute("aria-checked", "true"),
+      );
+    const writable = screen.getAllByRole("radio", { name: "可写" });
+    fireEvent.click(writable[0]);
+    fireEvent.click(boxes[0]);
+    expect(submit).toBeDisabled();
+    fireEvent.click(boxes[0]);
+    expect(writable[0]).toHaveAttribute("aria-checked", "false");
+    fireEvent.click(writable[0]);
+    fireEvent.click(writable[1]);
+    fireEvent.click(submit);
+    expect(await screen.findByText("已受理")).toBeVisible();
+    expect(onConfirm).toHaveBeenCalledWith(
+      expect.objectContaining({
+        workspace_modes: { "ws-a": "write", "ws-b": "write" },
+        task_workspace_ids: ["ws-a", "ws-b"],
+      }),
+    );
+    expect(workspacesApi.setDelegation).not.toHaveBeenCalled();
+  });
+
+  it("asks for a fresh draft for older registered mounts without a task snapshot", () => {
+    const proposal = {
+      ...sampleProposal,
+      workspaces: [sampleProposal.workspaces[1]],
+    };
+    render(<DispatchProposalCard proposal={proposal} onConfirm={vi.fn()} />);
+    expect(screen.getByText(/旧卡不支持单次授权/)).toBeVisible();
+    expect(screen.getByRole("button", { name: "确认派活" })).toBeDisabled();
+  });
+
+  it("blocks legacy and unregistered mounts", () => {
     const onConfirm = vi.fn();
     render(
       <DispatchProposalCard proposal={sampleProposal} onConfirm={onConfirm} />,
     );
-    expect(screen.getByText(/单独授权/)).toBeInTheDocument();
+    expect(screen.getByText(/登记缺失的项目/)).toBeInTheDocument();
     const submit = screen.getByRole("button", { name: "确认派活" });
     expect(submit).toBeDisabled();
     fireEvent.click(submit);
@@ -376,7 +460,7 @@ it("keeps a legacy follow-up with a technical title readable and blocked until a
   );
   expect(screen.getByText("原任务")).toBeVisible();
   screen.getAllByText(/old-id/).forEach((row) => expect(row).not.toBeVisible());
-  expect(screen.getByText(/单独授权/)).toBeVisible();
+  expect(screen.getByText(/登记缺失的项目/)).toBeVisible();
   expect(screen.getByRole("button", { name: "确认续聊" })).toBeDisabled();
 });
 

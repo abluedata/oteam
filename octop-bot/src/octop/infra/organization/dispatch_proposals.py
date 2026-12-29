@@ -53,6 +53,7 @@ class _ProposalRef(BaseModel):
 class DispatchConfirmation(_ProposalRef):
     answers: dict[str, str] = Field(default_factory=dict, max_length=5)
     workspace_modes: dict[str, WorkspaceMode] = Field(default_factory=dict, max_length=8)
+    task_workspace_ids: list[str] = Field(default_factory=list, max_length=8)
 
 
 class DispatchReview(_ProposalRef):
@@ -144,9 +145,10 @@ def _grants(db: DatabasePool, owner: int, card: dict[str, Any]) -> list[Workspac
     try:
         grants = []
         for item in card["workspaces"]:
-            if item["status"] != "authorized":
+            task_only = item["status"] == "needs_grant" and item.get("task_access") is True
+            if item["status"] != "authorized" and not task_only:
                 continue
-            grant = workspace_grant(db, owner, item["workspace_id"])
+            grant = workspace_grant(db, owner, item["workspace_id"], task_only=task_only)
             if (
                 grant.name != item["name"]
                 or str(authorized_root(db, owner, grant)) != item["location"]
@@ -369,6 +371,11 @@ def _selection(draft: _Draft, body: DispatchConfirmation) -> tuple[TaskOptions, 
         ws["workspace_id"] for ws in card["workspaces"]
     }:
         raise ControlError("invalid")
+    # Only an explicit human confirmation of the server-frozen folders can
+    # authorize task copies. Old clients and old drafts fail closed.
+    task_ids = [g.workspace_id for g in draft.grants if g.task_only]
+    if sorted(task_ids) != sorted(body.task_workspace_ids):
+        raise ControlError("workspace_forbidden")
     choices = []
     for q in card["questions"]:
         answer = body.answers[q["id"]]
@@ -388,7 +395,9 @@ def _selection(draft: _Draft, body: DispatchConfirmation) -> tuple[TaskOptions, 
         for ws in card["workspaces"]:
             wid = ws["workspace_id"]
             mode = body.workspace_modes[wid]
-            if ws["status"] != "authorized" or (mode == "write" and ws["mode"] != mode):
+            if (ws["status"] != "authorized" and wid not in task_ids) or (
+                mode == "write" and ws["mode"] != mode
+            ):
                 raise ControlError("workspace_forbidden")
             bindings.append(WorkspaceBinding(workspace_id=wid, alias=ws["alias"], mode=mode))
         options = TaskOptions.model_validate(
@@ -434,6 +443,7 @@ async def confirm(links: MessageLinks, owner: int, body: DispatchConfirmation) -
         materials=materials,
         proposal_id=body.proposal_id,
         parent_task_id=card["task_id"],
+        task_workspace_ids=frozenset(g.workspace_id for g in draft.grants if g.task_only),
     )
 
 

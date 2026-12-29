@@ -3,7 +3,6 @@ import { useCurrentUser } from "../../../hooks/useCurrentUser";
 import { useProposalReview } from "../hooks/useProposalReview";
 import { ReviewControls } from "./DispatchProposalReview";
 import {
-  AlertTriangle,
   CheckCircle2,
   ChevronDown,
   ChevronRight,
@@ -12,7 +11,7 @@ import {
   FolderGit2,
   Send,
 } from "lucide-react";
-import { Button, Checkbox, Tag } from "antd";
+import { Button, Tag } from "antd";
 import { confirmationLabel } from "../utils/dispatchOutcome";
 import { useTranslation } from "react-i18next";
 import type { DispatchProposalConfirmPayload } from "../../../api/modules/organizationMessages";
@@ -24,32 +23,16 @@ import {
 } from "../utils/dispatchProposalCitations";
 import type {
   DispatchProposal,
-  DispatchProposalWorkspace,
   WorkspaceMountMode,
 } from "../utils/dispatchProposal";
+import { taskAccess } from "../utils/dispatchProposal";
+import { DispatchWorkspaceAccess } from "./DispatchWorkspaceAccess";
 import styles from "./DispatchProposalCard.module.less";
 
 interface DispatchProposalCardProps {
   proposal: DispatchProposal;
   sourceId?: string | null;
   onConfirm?: (payload: DispatchProposalConfirmPayload) => Promise<boolean>;
-}
-
-function statusTag(
-  status: DispatchProposalWorkspace["status"],
-  t: ReturnType<typeof useTranslation>["t"],
-) {
-  const [color, label] = {
-    authorized: ["green", t("dispatchProposal.authorized", "已授权")],
-    needs_grant: ["gold", t("dispatchProposal.needsGrant", "待授权")],
-    unregistered: ["blue", t("dispatchProposal.unregistered", "待登记并授权")],
-    invalid: ["red", t("dispatchProposal.invalid", "目录无效")],
-  }[status];
-  return (
-    <Tag color={color} style={{ margin: 0, borderRadius: 999, fontSize: 11 }}>
-      {label}
-    </Tag>
-  );
 }
 
 export default function DispatchProposalCard(props: DispatchProposalCardProps) {
@@ -103,7 +86,13 @@ function CardBody({
   const [error, setError] = useState("");
   const [collapsed, setCollapsed] = useState(dispatched || fromSession);
 
-  const needsAuth = items.some((ws) => ws.status !== "authorized");
+  const taskIds = items.filter(taskAccess).map((ws) => ws.workspace_id);
+  const needsAuth = items.some(
+    (ws) =>
+      !ws.workspace_id ||
+      !ws.exists ||
+      (ws.status !== "authorized" && !taskAccess(ws)),
+  );
   const disabled =
     review.locked ||
     !onConfirm ||
@@ -150,9 +139,11 @@ function CardBody({
             .join(", ")}
         </span>
       )}
-      {proposal.runner && (
+      {(proposal.runner || items.length > 0) && (
         <span className={styles.metaPill}>
-          {t("dispatchProposal.runner", "执行引擎")} · {proposal.runner}
+          {t("dispatchProposal.runner", "执行引擎")} ·{" "}
+          {proposal.runner ||
+            t("dispatchProposal.defaultRunner", "全局默认模型")}
         </span>
       )}
       {proposal.text_filename && (
@@ -181,6 +172,7 @@ function CardBody({
         proposal_id: proposal.proposal_id,
         version: proposal.version,
         workspace_modes: modes,
+        ...(taskIds.length ? { task_workspace_ids: taskIds } : {}),
         answers,
       });
       if (ok) {
@@ -395,107 +387,12 @@ function CardBody({
         )}
       </div>
 
-      {items.length > 0 && (
-        <div className={styles.section}>
-          <span className={styles.sectionLabel}>
-            {t("dispatchProposal.workspaces", "挂载工作区")}
-          </span>
-          <div className={styles.wsList}>
-            {items.map((ws, idx) => {
-              const id = ws.workspace_id;
-              const checked = Boolean(modes[id]);
-              return (
-                <div
-                  className={styles.wsRow}
-                  data-checked={checked ? "true" : undefined}
-                  key={`${ws.alias}-${idx}`}
-                >
-                  <div className={styles.wsMain}>
-                    <Checkbox
-                      checked={checked}
-                      disabled={disabled}
-                      onChange={(e) => {
-                        const next = { ...modes };
-                        if (e.target.checked) next[id] = "read";
-                        else delete next[id];
-                        setModes(next);
-                      }}
-                      aria-label={ws.name || ws.location}
-                    />
-                    <div className={styles.wsMeta}>
-                      <div className={styles.wsNameRow}>
-                        <strong>{ws.name || ws.alias}</strong>
-                        {items.length > 1 &&
-                          ws.alias &&
-                          ws.alias !== ws.name && (
-                            <span className={styles.wsAlias}>{ws.alias}/</span>
-                          )}
-                        {statusTag(ws.status, t)}
-                      </div>
-                      <span
-                        className={styles.wsPath}
-                        title={ws.location || ws.display_path}
-                      >
-                        {ws.location || ws.display_path}
-                      </span>
-                      {ws.warning === "parent_directory" && (
-                        <span className={styles.wsWarning}>
-                          <AlertTriangle size={12} aria-hidden />
-                          {t(
-                            "dispatchProposal.parentWarning",
-                            "该目录包含多个子仓库。若只需部分仓库，请重新生成草案。",
-                          )}
-                        </span>
-                      )}
-                    </div>
-                  </div>
-                  {ws.status !== "invalid" && (
-                    <div
-                      className={styles.wsControls}
-                      role="radiogroup"
-                      aria-label={`${ws.name || ws.alias} ${t(
-                        "dispatchProposal.permissions",
-                        "权限",
-                      )}`}
-                    >
-                      {(["read", "write"] as const).map((modeVal) => {
-                        const active = (modes[id] ?? "read") === modeVal;
-                        return (
-                          <button
-                            key={modeVal}
-                            type="button"
-                            role="radio"
-                            aria-checked={active}
-                            disabled={
-                              disabled ||
-                              !modes[id] ||
-                              (modeVal === "write" && ws.mode !== "write")
-                            }
-                            className={`${styles.modeBtn} ${
-                              active
-                                ? modeVal === "write"
-                                  ? styles.modeBtnActiveWrite
-                                  : styles.modeBtnActiveRead
-                                : ""
-                            }`}
-                            onClick={() =>
-                              setModes((prev) => ({ ...prev, [id]: modeVal }))
-                            }
-                          >
-                            {modeVal === "write"
-                              ? t("dispatchProposal.modeWrite", "可写")
-                              : t("dispatchProposal.modeRead", "只读")}
-                          </button>
-                        );
-                      })}
-                    </div>
-                  )}
-                </div>
-              );
-            })}
-          </div>
-        </div>
-      )}
+      <DispatchWorkspaceAccess
+        items={items}
+        disabled={disabled}
+        modes={modes}
+        setModes={setModes}
+      />
 
       {proposal.questions.length > 0 && (
         <div className={styles.section}>
@@ -540,15 +437,28 @@ function CardBody({
 
       {error && <div className={styles.error}>{error}</div>}
 
-      <div className={styles.footer}>
+      <div
+        className={styles.footer}
+        data-workspaces={items.length > 0 || undefined}
+      >
         <span className={styles.hint}>
           {!dispatched &&
             (stale
               ? t("dispatchProposal.stale", "草案已失效，请重新生成。")
+              : needsAuth && items.every((ws) => ws.exists && ws.workspace_id)
+              ? t(
+                  "dispatchProposal.legacyHint",
+                  "这张旧卡不支持单次授权，请在当前对话中重新生成草案。",
+                )
               : needsAuth
               ? t(
                   "dispatchProposal.authHint",
-                  "请先在工作区页面登记目录并单独授权，然后重新生成草案。",
+                  "请在「工作区」核对目录并登记缺失的项目，再生成新草案。",
+                )
+              : taskIds.length
+              ? t(
+                  "dispatchProposal.taskHint",
+                  "逐项勾选，默认只读。执行引擎会收到任务和读取的文件内容。选择可写会把副本中的增删改合并回原目录。",
                 )
               : items.length > 0
               ? t(

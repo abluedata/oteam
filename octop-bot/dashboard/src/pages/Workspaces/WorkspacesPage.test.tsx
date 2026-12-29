@@ -225,19 +225,19 @@ describe("WorkspacesPage", () => {
       items: initial.items.map((i: object) => ({ ...i })),
     }));
     render(<WorkspacesPage />);
-    await user.click(await screen.findByRole("button", { name: "授权小o" }));
+    await user.click(await screen.findByRole("button", { name: "长期授权" }));
     await waitFor(() =>
-      expect(screen.getByText(/允许小o操作「ai-team」/)).toBeVisible(),
+      expect(screen.getByText(/允许后续任务使用「ai-team」/)).toBeVisible(),
     );
     expect(screen.getByText(/授权一直有效/)).toBeInTheDocument();
     expect(mockApi.setDelegation).not.toHaveBeenCalled();
-    await user.click(screen.getAllByRole("button", { name: "授权小o" })[1]);
+    await user.click(screen.getAllByRole("button", { name: "长期授权" })[1]);
     expect(mockApi.setDelegation).toHaveBeenCalledExactlyOnceWith(
       item.id,
       true,
     );
     await user.click(
-      await screen.findByRole("button", { name: "已授权小o · 撤回" }),
+      await screen.findByRole("button", { name: "已长期授权 · 撤回" }),
     );
     await waitFor(() =>
       expect(mockApi.setDelegation).toHaveBeenLastCalledWith(item.id, false),

@@ -10,8 +10,18 @@ export interface DispatchProposalWorkspace {
   alias: string;
   status: "authorized" | "needs_grant" | "unregistered" | "invalid";
   exists: boolean;
+  task_access?: boolean;
   mode: WorkspaceMountMode;
   warning?: "" | "parent_directory";
+}
+
+export function taskAccess(ws: DispatchProposalWorkspace) {
+  return (
+    ws.status === "needs_grant" &&
+    ws.task_access === true &&
+    ws.exists &&
+    !!ws.workspace_id
+  );
 }
 
 export interface DispatchProposalQuestion {
@@ -121,7 +131,8 @@ export function extractDispatchProposal(
         typeof entry.display_path === "string" ? entry.display_path : "",
       alias: typeof entry.alias === "string" ? entry.alias : "",
       status,
-      exists: Boolean(entry.exists),
+      exists: entry.exists === true,
+      task_access: entry.task_access === true,
       mode,
       warning: entry.warning === "parent_directory" ? "parent_directory" : "",
     });

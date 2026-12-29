@@ -15,6 +15,7 @@ export interface DispatchProposalConfirmPayload {
   version: number;
   answers: Record<string, string>;
   workspace_modes: Record<string, WorkspaceMountMode>;
+  task_workspace_ids?: string[];
 }
 
 export interface DispatchReviewRequest {

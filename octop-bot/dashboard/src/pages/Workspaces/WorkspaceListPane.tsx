@@ -45,7 +45,7 @@ function WorkspaceDelegation({
       setPending(false);
     }
   }
-  const grant = t("workspaceDelegation.grant", "授权小o");
+  const grant = t("workspaceDelegation.grant", "长期授权");
   const button = (
     <Button
       type="text"
@@ -67,7 +67,7 @@ function WorkspaceDelegation({
       }}
     >
       {workspace.delegated
-        ? t("workspaceDelegation.revoke", "已授权小o · 撤回")
+        ? t("workspaceDelegation.revoke", "已长期授权 · 撤回")
         : grant}
     </Button>
   );
@@ -75,12 +75,12 @@ function WorkspaceDelegation({
     button
   ) : (
     <Popconfirm
-      title={t("workspaceDelegation.title", "允许小o操作「{{name}}」？", {
+      title={t("workspaceDelegation.title", "允许后续任务使用「{{name}}」？", {
         name: workspace.name,
       })}
       description={t(
         "workspaceDelegation.detail",
-        "此后你在任何私聊中都可以让小o安排专家读写这个工作区。每件任务使用独立副本，完成后合并文件的新增、修改和删除。冲突会保留原文件并向你报告。授权一直有效，直到你撤回。",
+        "你可以直接指定专家，也可以由小o分派。后续任务可使用这个工作区。每件任务使用独立副本，完成后合并文件的新增、修改和删除。冲突会保留原文件并向你报告。授权一直有效，直到你撤回。",
       )}
       styles={{
         root: { maxWidth: "min(350px, 90vw)", overflowWrap: "anywhere" },

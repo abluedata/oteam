@@ -2,6 +2,7 @@ import type { TFunction } from "i18next";
 import type { ChatMessage, ToolCallData } from "../hooks/sseHelpers";
 import {
   chiefToolName,
+  taskAccess,
   isTaskMutationTool,
   type DispatchProposal,
 } from "./dispatchProposal";
@@ -100,6 +101,8 @@ export function confirmationLabel(proposal: DispatchProposal, t: TFunction) {
     ? t("dispatchProposal.reply", "确认回答")
     : proposal.action === "reopen"
     ? t("dispatchProposal.reopen", "确认续聊")
+    : proposal.workspaces.some(taskAccess)
+    ? t("dispatchProposal.confirmTaskAccess", "授权并派活")
     : t("dispatchProposal.confirmDispatch", "确认派活");
 }
 
@@ -125,7 +128,7 @@ export function proposalGuidance(
   const update = (text: string) =>
     text
       .replace(
-        /(^|[。\n，：！]\s*)((?:请(?:在(?:此|上方|下方)?卡片(?:上|中)?|在上方|在下方)?)?点击\s*(?:卡片上的?)?\s*[「“《"【]?)(发布任务|确认派活|确认追加|确认回答|确认续聊|请求打断并追加)([」”》"】]?(?:完成确认)?)(?=[\s。！,，]|$)/g,
+        /(^|[。\n，：！]\s*)((?:请(?:在(?:此|上方|下方)?卡片(?:上|中)?|在上方|在下方)?)?点击\s*(?:卡片上的?)?\s*[「“《"【]?)(发布任务|授权并派活|确认派活|确认追加|确认回答|确认续聊|请求打断并追加)([」”》"】]?(?:完成确认)?)(?=[\s。！,，]|$)/g,
         (
           full,
           start: string,
@@ -133,12 +136,17 @@ export function proposalGuidance(
           button: string,
           after: string,
         ) => {
-          if (button !== "发布任务" && button !== label) return full;
+          if (
+            button !== "发布任务" &&
+            button !== label &&
+            !(button === "确认派活" && label === "授权并派活")
+          )
+            return full;
           return start + (replacement || before + label + after);
         },
       )
       .replace(
-        /(^|[.!]\s+)((?:please\s+)?click\s+["“]?)(publish task|confirm dispatch|confirm answer|confirm follow-up|confirm addition|request interruption and add instructions)\b(["”]?)/gi,
+        /(^|[.!]\s+)((?:please\s+)?click\s+["“]?)(publish task|allow and dispatch|confirm dispatch|confirm answer|confirm follow-up|confirm addition|request interruption and add instructions)\b(["”]?)/gi,
         (
           full,
           start: string,
@@ -149,6 +157,10 @@ export function proposalGuidance(
           if (
             !["publish task", label.toLowerCase()].includes(
               button.toLowerCase(),
+            ) &&
+            !(
+              button.toLowerCase() === "confirm dispatch" &&
+              label === "Allow and dispatch"
             )
           )
             return full;

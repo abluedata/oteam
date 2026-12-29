@@ -188,6 +188,38 @@ def test_stale_confirmation_rolls_back_new_goal(drafts, monkeypatch, change):
     assert not drafts.calls
 
 
+@pytest.mark.parametrize(
+    "change", ["missing", "extra", "duplicate", "upgrade", "replace", "toggle", "revoke"]
+)
+def test_task_workspace_rejects_unconfirmed_or_stale_access(drafts, tmp_path, monkeypatch, change):
+    monkeypatch.setenv("OCTOP_HOME", str(tmp_path / "home"))
+    root = tmp_path / "project"
+    root.mkdir()
+    wid = add_local_workspace(
+        drafts.db, drafts.owner, location=str(root), name="project", is_admin=True
+    )["id"]
+    card = drafts.make(workspaces=[ProposedWorkspace(path_or_id=wid)])
+    assert card["workspaces"][0]["task_access"]
+    ids = {"missing": [], "extra": [wid, "other"], "duplicate": [wid, wid]}.get(change, [wid])
+    mode = "write" if change == "upgrade" else "read"
+    body = {**confirmation(card), "workspace_modes": {wid: mode}, "task_workspace_ids": ids}
+    if change == "replace":
+        root.rename(tmp_path / "original")
+        root.mkdir()
+    if change == "toggle":
+        set_delegation(drafts.db, drafts.owner, wid, True)
+    if change in {"toggle", "revoke"}:
+        set_delegation(drafts.db, drafts.owner, wid, False)
+    response = drafts.client.post(URL, json=body)
+    assert response.status_code == 409
+    reason = (
+        "workspace_revoked" if change in {"replace", "toggle", "revoke"} else "workspace_forbidden"
+    )
+    assert reason in response.text
+    assert not drafts.calls
+    assert not authorized_workspaces(drafts.db, drafts.owner)
+
+
 def test_workspace_is_never_granted_or_upgraded_by_a_card(drafts, tmp_path, monkeypatch):
     monkeypatch.setenv("OCTOP_HOME", str(tmp_path / "home"))
     root = tmp_path / "project"

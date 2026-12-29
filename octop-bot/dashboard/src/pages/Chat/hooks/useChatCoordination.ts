@@ -152,6 +152,9 @@ export function useChatCoordination({
           version: payload.version,
           answers: payload.answers,
           workspace_modes: payload.workspace_modes,
+          ...(payload.task_workspace_ids?.length
+            ? { task_workspace_ids: payload.task_workspace_ids }
+            : {}),
         });
         onAccepted(task);
         return true;

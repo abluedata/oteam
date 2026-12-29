@@ -9,7 +9,7 @@ from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from typing import Any
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, PrivateAttr
 
 from octop.infra.bot_groups.ai_team_domain.code_sources import get_code_source_row
 from octop.infra.bot_groups.ai_team_domain.isolation import (
@@ -31,7 +31,7 @@ from octop.infra.run_control.journal import State
 from octop.infra.users.identity import User
 from octop.infra.users.permissions import user_has_permission
 from octop.infra.utils.ulid import new_ulid
-from octop.infra.workspaces.delegation import assign_mount_grants, workspace_grant
+from octop.infra.workspaces.delegation import WorkspaceGrant, assign_mount_grants, workspace_grant
 
 from .adaptive import control_outputs, resolve_nodes
 from .personal_experts import chief_runner, personal_experts
@@ -64,6 +64,17 @@ class PersonalChatGoal(NewGoal):
     execution: TaskOptions = Field(
         default_factory=TaskOptions, exclude_if=lambda v: v == TaskOptions()
     )
+
+    # Never accepted as part of an API/agent payload. Set only for confirmed drafts.
+    _task_workspace_ids: frozenset[str] = PrivateAttr(default_factory=frozenset)
+
+    def resolve_mounts(self, db: DatabasePool, owner: int) -> list[WorkspaceGrant]:
+        grants = []
+        for binding in self.execution.requested_bindings:
+            wid = binding.workspace_id
+            grant = workspace_grant(db, owner, wid, task_only=wid in self._task_workspace_ids)
+            grants.append((grant, binding))
+        return assign_mount_grants(grants)
 
 
 class Goal(BaseModel):
@@ -363,12 +374,8 @@ class Goals:
             plan.original_text = request.original_text
         plan.chief_runner = leader
         plan.workspace_engine = workspace_engine
-        if execution and execution.has_workspace:
-            resolved = [
-                (workspace_grant(db, user_id, b.workspace_id), b)
-                for b in execution.requested_bindings
-            ]
-            assigned = assign_mount_grants(resolved)
+        if isinstance(request, PersonalChatGoal) and request.execution.has_workspace:
+            assigned = request.resolve_mounts(db, user_id)
             if len(assigned) == 1:
                 plan.workspace_grant = assigned[0]
             else:

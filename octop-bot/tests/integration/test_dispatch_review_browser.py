@@ -118,3 +118,115 @@ async def test_pending_card_after_reload(private_match, monkeypatch, stop):
         except Exception:
             await shot(page, f"dispatch-diagnostic-{stop}")
             raise
+
+
+async def test_expert_chat_confirms_two_task_folders(app_client, tmp_path, monkeypatch):
+    from playwright.async_api import expect
+
+    from octop.infra.agents.middleware.bot_workspace import BotWorkspaceTools
+    from octop.infra.agents.middleware.team_file_target import run_assignment_tool
+    from octop.infra.workspaces.assignment_copy import current_target
+    from octop.infra.workspaces.delegation import authorized_workspaces
+    from tests.integration import test_chief_handoffs as handoffs
+    from tests.support.auth import auth_header, bootstrap_admin, create_agent, seed_openai_provider
+
+    client, server, home = app_client
+    await bootstrap_admin(client, home)
+    auth = await auth_header(client)
+    await seed_openai_provider(client, auth)
+    manager = server.app_runtime.agent_registry
+    (await client.get("/api/octop-bot/workspace", headers=auth)).raise_for_status()
+    expert = await create_agent(client, auth, name="工程专家")
+    row = manager.get_row(expert)
+    tid = (await client.post(f"/api/agents/{expert}/threads", headers=auth)).json()["thread_id"]
+    tasks = manager.personal_tasks
+    middleware = next(
+        m for m in manager._build_harness_config(row).middleware if isinstance(m, BotWorkspaceTools)
+    )
+    names = ["ai-team", "plugin-ego-lite"]
+    ids = []
+    for name in names:
+        root = tmp_path / name
+        root.mkdir()
+        spec = {"name": name, "location": str(root)}
+        ids.append((await client.post("/api/workspaces", headers=auth, json=spec)).json()["id"])
+    text = "请在 ai-team 和 plugin-ego-lite 两个项目中核对接口，将联调结果写入第一个项目。"
+    mid = "files"
+    req = handoffs.prepare_turn(manager, row, tid, mid, text)
+    tool = "octop_bot_propose_dispatch"
+    args = {
+        "assistant": expert,
+        "title": "两仓接口联调",
+        "summary": text,
+        "workspaces": [{"path_or_id": name, "mode": "write"} for name in names],
+    }
+    [card] = await handoffs.invoke(middleware, req, tool, **args)
+    assert all(w["task_access"] for w in card["workspaces"])
+    messages = await manager.get_agent(expert).aappend_messages(
+        tid,
+        [
+            HumanMessage(content=text, id=mid, additional_kwargs={AUTHOR_USER_ID_KEY: row.user_id}),
+            AIMessage(
+                content="", id="start", tool_calls=[{"name": tool, "id": "draft", "args": args}]
+            ),
+            ToolMessage(
+                content=json.dumps(card, ensure_ascii=False),
+                id="card",
+                tool_call_id="draft",
+                name=tool,
+            ),
+            AIMessage(content="请确认工作区。", id="end"),
+        ],
+    )
+    ThreadMessageRepo(tasks.db).append_if_ready(
+        tid, message_inputs(messages, dedupe_missing_ids=True)
+    )
+    calls = []
+
+    async def ping(row, *, model_id):
+        return {"ok": True}
+
+    async def stream(self, request):
+        target = current_target()
+        assert target.agent_id == expert and target.thread_id != tid
+        assert [g.mode for g in target.mounts.grants] == ["write", "read"]
+        assert all(g.task_only for g in target.mounts.grants)
+        calls.append(target.thread_id)
+        await run_assignment_tool(
+            target, "write_file", {"file_path": "ai-team/report.md", "content": "OK"}
+        )
+        yield {"type": "token", "node": "agent", "content": "OK"}
+        yield {"type": "state_snapshot", "data": {"messages": [AIMessage(content="OK")]}}
+
+    monkeypatch.setattr("octop.infra.agents.providers.probe.probe_provider_row", ping)
+    monkeypatch.setattr(type(manager.get_agent(expert)), "stream", stream)
+    async with dashboard(client, auth) as (page, _, sent):
+        await page.set_viewport_size({"width": 1440, "height": 960})
+        await page.goto(f"/chat/{expert}/{tid}", wait_until="domcontentloaded")
+        region = page.get_by_role("region", name="派活确认草案")
+        submit = region.get_by_role("button", name="授权并派活", exact=True)
+        await expect(submit).to_be_disabled(timeout=18000)
+        await expect(region.get_by_text("仅本次任务", exact=True)).to_have_count(2)
+        await region.get_by_role("checkbox", name=names[0]).check()
+        await expect(submit).to_be_disabled()
+        await region.get_by_role("checkbox", name=names[1]).check()
+        await expect(submit).to_be_enabled()
+        await region.get_by_role("radio", name="可写").first.click()
+        assert not calls and not tasks.personal_progress(row.user_id, tid)
+        await shot(page, "expert-two-folders")
+        await page.set_viewport_size({"width": 960, "height": 780})
+        await expect(submit).to_be_in_viewport()
+        await shot(page, "expert-two-folders-narrow")
+        async with page.expect_response(
+            lambda r: r.request.method == "POST" and r.url.endswith("/chat-coordination/confirm")
+        ) as pending:
+            await submit.click()
+        resp = await pending.value
+        assert resp.status == 200, await resp.text()
+        assert resp.request.post_data_json["task_workspace_ids"] == ids
+        org = tasks.runs.org
+        snap = await org.drain(org.principal(row.user_id), (await resp.json())["run_id"])
+        assert snap.status == "completed" and len(calls) == 1 and not sent
+        assert (tmp_path / names[0] / "report.md").read_text() == "OK"
+        assert not (tmp_path / names[1] / "report.md").exists()
+        assert not authorized_workspaces(tasks.db, row.user_id)

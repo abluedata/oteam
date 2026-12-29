@@ -126,7 +126,10 @@ export function PersonalExecutionOptions({
                     "workspaceDelegation.loadFailed",
                     "未能加载工作区，请重试。",
                   )
-                : t("workspaceDelegation.empty", "请先在「工作区」中授权小o。")
+                : t(
+                    "workspaceDelegation.empty",
+                    "这里列出已长期授权的工作区。单次使用可在私聊中说明项目。",
+                  )
             }
             onOpenChange={(open) => {
               if (open) void loadWorkspaces();

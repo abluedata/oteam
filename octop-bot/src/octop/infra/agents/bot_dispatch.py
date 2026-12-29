@@ -146,6 +146,7 @@ def build_dispatch_proposal(
                 "location": loc,
                 "display_path": match["display_path"],
                 "status": status,
+                **({"task_access": True} if status == "needs_grant" else {}),
                 "exists": match["exists"],
                 "mode": item.mode,
                 "warning": "",
@@ -190,7 +191,7 @@ def build_dispatch_proposal(
                 and Path(c["location"]).resolve() != cand_path
                 and Path(c["location"]).resolve().is_relative_to(cand_path)
             ]
-            if len(child_repos) >= 2:
+            if child_repos:
                 entry["warning"] = "parent_directory"
         base = item.alias.strip() or sanitize_workspace_alias(entry["name"], f"ws-{idx}")
         alias = base

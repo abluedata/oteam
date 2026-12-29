@@ -243,7 +243,8 @@ def personal_tools(
         earlier user material. When the user corrects an unstarted batch, reference
         ONE earlier message via refs, quote its original job slices unchanged, and use
         the updated recipients in assistant_ids. workspace is read-only. To request
-        writes pass workspaces with mode=write. If a confirmation appears, stop. Never substitute
+        writes pass workspaces with mode=write. A registered project can be confirmed
+        for this job without standing access. If a confirmation appears, stop. Never substitute
         an unavailable recipient. For follow-ups use octop_bot_tell_task, never this tool.
         Current uploaded images or a single TXT are passed automatically. To look up a public release pass
         public_sources=["owner/repo"], or use an exact public HTTPS URL from the user."""
@@ -308,7 +309,16 @@ def personal_tools(
                 for entry in entries:
                     matches = [g for g in grants if entry.workspace in (g.workspace_id, g.name)]
                     if len(matches) != 1:
-                        raise ControlError("workspace_not_authorized")
+                        if assignments is not None:
+                            raise ControlError("workspace_not_authorized")
+                        # A single job can request access in its immutable draft.
+                        mounts = [
+                            ProposedWorkspace(path_or_id=e.workspace, alias=e.alias, mode=e.mode)
+                            for e in entries
+                        ]
+                        return await asyncio.to_thread(
+                            prepare, tid, turn, materials, options, mounts
+                        )
                     bindings.append(
                         WorkspaceBinding(
                             workspace_id=matches[0].workspace_id, alias=entry.alias, mode=entry.mode

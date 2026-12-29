@@ -419,6 +419,14 @@
   gap: 10px;
   flex-wrap: wrap;
   padding-top: 2px;
+
+  &[data-workspaces="true"] {
+    justify-content: flex-end;
+
+    .hint:not(:empty) {
+      flex-basis: 100%;
+    }
+  }
 }
 
 .hint {
