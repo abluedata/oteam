@@ -1,4 +1,4 @@
-import { useEffect } from "react";
+import { useEffect, useRef, useState } from "react";
 import cx from "classnames";
 import { X } from "lucide-react";
 import { useTranslation } from "react-i18next";
@@ -18,6 +18,7 @@ export type AppsModalKind = "create" | "settings" | "help" | null;
 
 interface Props {
   modal: AppsModalKind;
+  narrow: boolean;
   audience: AppAudience;
   template: AppTemplate;
   catalog?: AppCatalog;
@@ -26,13 +27,14 @@ interface Props {
   onAudienceChange: (value: AppAudience) => void;
   onTemplateChange: (value: AppTemplate) => void;
   onClose: () => void;
-  onCreate: (draft: AppDraft) => void;
+  onCreate: (draft: AppDraft, preview: boolean) => void;
   onSaveSettings: (value: AppSettings) => void;
   onResetPins: () => void;
 }
 
 export function AppsPageModals({
   modal,
+  narrow,
   audience,
   template,
   catalog,
@@ -47,17 +49,26 @@ export function AppsPageModals({
 }: Props) {
   const { t } = useTranslation();
 
+  const dialog = useRef<HTMLDialogElement>(null);
+  const [dirty, setDirty] = useState(false);
+  const discard = () => !dirty || window.confirm(t("workspaceApps.discard"));
   useEffect(() => {
-    if (!modal) return;
-    const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key === "Escape" && !busy) onClose();
-    };
-    window.addEventListener("keydown", onKeyDown);
-    return () => window.removeEventListener("keydown", onKeyDown);
-  }, [modal, busy, onClose]);
+    const element = dialog.current;
+    if (!element) return;
+    element.showModal();
+    const title = element.querySelector<HTMLInputElement>('input[type="text"]');
+    if (title && !title.value) title.focus();
+    return () => element.close();
+  }, [modal]);
 
   if (!modal) return null;
 
+  const choices: AppTemplate[] = ["blank", ...templates[audience]];
+  const name = (id: AppTemplate) =>
+    id === "blank" ? t("workspaceApps.blank") : example(t, id).title;
+  const choose = (id: AppTemplate) => {
+    if (!busy && template !== id && discard()) onTemplateChange(id);
+  };
   const heading =
     modal === "create"
       ? t("workspaceApps.createApp")
@@ -66,19 +77,21 @@ export function AppsPageModals({
       : t("workspaceApps.help");
 
   return (
-    <div
+    <dialog
+      ref={dialog}
       className={styles.backdrop}
+      aria-label={heading}
+      aria-busy={busy}
+      onCancel={(event) => {
+        event.preventDefault();
+        if (!busy && discard()) onClose();
+      }}
       onClick={(event) => {
-        if (event.target === event.currentTarget && !busy) onClose();
+        if (event.target === event.currentTarget && !busy && discard())
+          onClose();
       }}
     >
-      <div
-        role="dialog"
-        aria-modal="true"
-        aria-label={heading}
-        aria-busy={busy}
-        className={styles.modal}
-      >
+      <div className={styles.modal}>
         <header className={styles.modalHead}>
           <h2>{heading}</h2>
           <button
@@ -86,7 +99,9 @@ export function AppsPageModals({
             className={styles.iconBtn}
             disabled={busy}
             aria-label={t("workspaceApps.close")}
-            onClick={onClose}
+            onClick={() => {
+              if (discard()) onClose();
+            }}
           >
             <X size={17} />
           </button>
@@ -98,10 +113,15 @@ export function AppsPageModals({
           </div>
         )}
 
-        <div className={styles.modalBody}>
+        <div
+          className={cx(
+            styles.modalBody,
+            modal === "create" && styles.createBody,
+          )}
+        >
           {modal === "create" && (
             <>
-              <div className={styles.modalField}>
+              <div className={cx(styles.modalField, styles.audience)}>
                 <span>{t("workspaceApps.audience")}</span>
                 <div className={styles.tabs}>
                   {(["internal", "external"] as const).map((value) => (
@@ -112,6 +132,7 @@ export function AppsPageModals({
                       aria-pressed={audience === value}
                       disabled={busy}
                       onClick={() => {
+                        if (value === audience || !discard()) return;
                         onAudienceChange(value);
                         onTemplateChange("blank");
                       }}
@@ -124,29 +145,37 @@ export function AppsPageModals({
 
               <div className={styles.modalField}>
                 <span>{t("workspaceApps.chooseTemplate")}</span>
-                <div className={styles.templateChips}>
-                  <button
-                    type="button"
-                    className={styles.chip}
-                    aria-pressed={template === "blank"}
+                {narrow ? (
+                  <select
+                    value={template}
+                    aria-label={t("workspaceApps.chooseTemplate")}
                     disabled={busy}
-                    onClick={() => onTemplateChange("blank")}
+                    onChange={(event) =>
+                      choose(event.target.value as AppTemplate)
+                    }
                   >
-                    {t("workspaceApps.blank")}
-                  </button>
-                  {templates[audience].map((id) => (
-                    <button
-                      key={id}
-                      type="button"
-                      className={styles.chip}
-                      aria-pressed={template === id}
-                      disabled={busy}
-                      onClick={() => onTemplateChange(id)}
-                    >
-                      {example(t, id).title}
-                    </button>
-                  ))}
-                </div>
+                    {choices.map((id) => (
+                      <option key={id} value={id}>
+                        {name(id)}
+                      </option>
+                    ))}
+                  </select>
+                ) : (
+                  <div className={styles.templateChips}>
+                    {choices.map((id) => (
+                      <button
+                        key={id}
+                        type="button"
+                        className={styles.chip}
+                        aria-pressed={template === id}
+                        disabled={busy}
+                        onClick={() => choose(id)}
+                      >
+                        {name(id)}
+                      </button>
+                    ))}
+                  </div>
+                )}
               </div>
 
               <div
@@ -161,7 +190,11 @@ export function AppsPageModals({
                   initial={template}
                   busy={busy}
                   onCreate={onCreate}
-                  onCancel={onClose}
+                  onCancel={() => {
+                    if (discard()) onClose();
+                  }}
+                  onDirty={setDirty}
+                  onExample={onTemplateChange}
                 />
               </div>
             </>
@@ -192,6 +225,6 @@ export function AppsPageModals({
           )}
         </div>
       </div>
-    </div>
+    </dialog>
   );
 }

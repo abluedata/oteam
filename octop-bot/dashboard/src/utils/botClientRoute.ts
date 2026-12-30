@@ -31,7 +31,20 @@ function hasControlChars(value: string): boolean {
   return false;
 }
 
-/** Allowed in-app team workspace routes preserved across web login / session expiry. */
+const appLink = /^\/(?:apps\/|sessions\?apps=)app_[0-9a-z]{26}$/;
+
+/** Only the member's app id should survive login, never other session parameters. */
+export function memberAppPath(pathname: string, search: string) {
+  let path = pathname.replace(/\/$/, "");
+  if (path === "/sessions") {
+    const apps = new URLSearchParams(search).getAll("apps");
+    if (apps.length !== 1) return;
+    path = `/sessions?apps=${apps[0]}`;
+  }
+  if (appLink.test(path)) return path;
+}
+
+/** Allowed team, workspace and application routes across web login / session expiry. */
 export function isWebTeamReturnPath(path: string): boolean {
   if (hasControlChars(path)) return false;
   return (
@@ -39,7 +52,9 @@ export function isWebTeamReturnPath(path: string): boolean {
       path,
     ) ||
     /^\/chat\/groups\/[^/?#\\]+\/?$/.test(path) ||
-    /^\/workspaces(?:\/[A-Za-z0-9_-]+)?\/?$/.test(path)
+    /^\/workspaces(?:\/[A-Za-z0-9_-]+)?\/?$/.test(path) ||
+    /^\/apps\/?$/.test(path) ||
+    appLink.test(path)
   );
 }
 
@@ -69,11 +84,10 @@ export function sanitizeInternalRedirect(
 }
 
 const RETURN_KEY = "octop.bot.login-return";
-export function rememberBotLoginPath(path: string) {
-  if (hasControlChars(path)) return;
-  if (isWebTeamReturnPath(path)) {
-    sessionStorage.setItem(RETURN_KEY, path);
-  }
+export function rememberBotLoginPath(path: string, search = "") {
+  const destination = memberAppPath(path, search) ?? path;
+  if (isWebTeamReturnPath(destination))
+    sessionStorage.setItem(RETURN_KEY, destination);
 }
 
 export function loginDestination(fallback = "/chat", consume = true): string {

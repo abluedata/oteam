@@ -12,7 +12,6 @@ import {
   Select,
   Spin,
   Switch,
-  Tag,
   Table,
   Upload,
 } from "antd";
@@ -45,6 +44,7 @@ import { apiErrorMessage } from "../../../utils/apiError";
 import { saveBlobAsFile } from "../../../utils/saveBlobAsFile";
 import { formatServerIsoDateTime } from "../../../utils/formatMessageTime";
 import { TabPanelHeader } from "../AdvancedSettings/TabPanelHeader";
+import { BackupContentsTags, DraftRestoreNote } from "./BackupContentsTags";
 import { MirrorStatusTag, RemoteBackupSection } from "./RemoteBackupSection";
 import styles from "./index.module.less";
 
@@ -60,22 +60,6 @@ const PRESET_SCHEDULES = new Set([
 
 function triggerDownload(blob: Blob, filename: string) {
   return saveBlobAsFile(blob, filename);
-}
-
-function BackupContentsTags({ row }: { row: BackupFileItem }) {
-  const { t } = useTranslation();
-  return (
-    <div className={styles.contentTags}>
-      {row.includes_config ? <Tag>{t("backup.tagConfig")}</Tag> : null}
-      {row.includes_workspaces ? <Tag>{t("backup.tagWorkspaces")}</Tag> : null}
-      {row.includes_skill_packages ? (
-        <Tag>{t("backup.tagSkillPackages")}</Tag>
-      ) : null}
-      {row.includes_plugins ? <Tag>{t("backup.tagPlugins")}</Tag> : null}
-      {row.includes_knowledge ? <Tag>{t("backup.tagKnowledge")}</Tag> : null}
-      {row.includes_chats ? <Tag>{t("backup.tagChatsYes")}</Tag> : null}
-    </div>
-  );
 }
 
 function formatSize(bytes: number): string {
@@ -934,6 +918,7 @@ export default function BackupRestorePanel() {
         {pendingRestore?.includes_chats === false ? (
           <p className={styles.restoreNote}>{t("backup.restoreKeepChats")}</p>
         ) : null}
+        <DraftRestoreNote row={pendingRestore} />
         {pendingRestore?.includes_workspaces === false ? (
           <p className={styles.restoreNote}>
             {t("backup.restoreNoWorkspaces")}

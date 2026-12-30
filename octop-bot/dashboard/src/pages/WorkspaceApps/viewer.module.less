@@ -119,15 +119,42 @@
   }
 }
 .frame {
-  display: block;
+  position: relative;
   flex: 1;
   width: 100%;
   min-height: 0;
   background: var(--fn-bg-primary);
-  border: 0;
-  color-scheme: light;
+  > iframe {
+    position: absolute;
+    inset: 0;
+    width: 100%;
+    height: 100%;
+    border: 0;
+    color-scheme: light;
+  }
+  > .loading {
+    position: absolute;
+    inset: 0;
+    display: grid;
+    place-items: center;
+    color: var(--fn-text-secondary);
+    background: var(--fn-bg-primary);
+    font-size: 13px;
+  }
+  > .missedClick {
+    position: absolute;
+    inset: auto 12px 12px;
+    padding: 10px 12px;
+    border: 1px solid var(--fn-border-primary);
+    border-radius: 10px;
+    background: var(--fn-bg-primary);
+    color: var(--fn-text-primary);
+    box-shadow: var(--fn-shadow-xl);
+    font-size: 14px;
+    pointer-events: none;
+  }
 }
-:global([data-theme="dark"]) .frame {
+:global([data-theme="dark"]) .frame > iframe {
   color-scheme: dark;
 }
 .panel {
@@ -137,6 +164,11 @@
   gap: 12px;
   max-height: 50%;
   padding: 0 16px 14px;
+  &[data-tool="access"] {
+    max-height: 82%;
+    padding-bottom: 0;
+    scroll-padding-block: 46px 84px;
+  }
   overflow-y: auto;
   overscroll-behavior: contain;
   border-bottom: 1px solid var(--fn-border-primary);
@@ -157,7 +189,7 @@
       padding: 5px 8px;
       font-size: 12px;
       &[aria-pressed="true"] {
-        color: var(--fn-color-brand);
+        color: @appAccentText;
         background: var(--fn-color-brand-bg);
         border-color: var(--fn-color-brand-border);
       }
@@ -256,6 +288,17 @@
       flex: 0 1 330px;
       max-height: 48dvh;
     }
+    @media (max-width: 799px) {
+      .publicForm {
+        flex: none;
+        max-height: 66dvh;
+        padding: 14px;
+        gap: 8px;
+        textarea {
+          height: calc(3lh + 18px);
+        }
+      }
+    }
     @media (min-width: 800px) {
       display: grid;
       grid-template-columns: minmax(0, 1fr) minmax(320px, 40%);
@@ -277,6 +320,17 @@
       }
     }
   }
+}
+.viewer {
+  form.publicForm {
+    width: calc(100% - 28px);
+    margin-block: 10px;
+    padding: 12px;
+    flex-shrink: 0;
+  }
+}
+.viewer,
+.publicPage {
   .publicForm {
     display: flex;
     flex-direction: column;
@@ -296,20 +350,18 @@
     }
     textarea {
       display: block;
-      margin-top: 10px;
+      margin-top: 8px;
+      font-size: 16px;
       font-weight: 400;
     }
     button {
       align-self: flex-end;
+      min-height: 40px;
       padding: 8px 16px;
-      background: var(--fn-color-brand);
-      color: var(--fn-color-on-brand);
-      &:hover:not(:disabled) {
-        background: var(--fn-color-brand-hover);
-      }
+      .actionColors();
     }
     [role="alert"] {
-      color: var(--fn-text-danger);
+      color: @appDangerText;
     }
   }
 }
@@ -338,5 +390,79 @@
         width: 31px;
       }
     }
+  }
+}
+
+:global([data-theme="dark"]) .viewer dialog {
+  color-scheme: dark;
+}
+
+@media (max-width: 767px), (max-height: 670px) {
+  .viewer {
+    dialog[open] {
+      scroll-padding-bottom: 68px;
+      .footer {
+        position: sticky;
+        bottom: -2px;
+        background: var(--fn-bg-elevated);
+        padding-top: 8px;
+        z-index: 1;
+      }
+      button {
+        min-height: 40px;
+      }
+      textarea,
+      select {
+        font-size: 16px;
+      }
+    }
+    .panelHeading .iconBtn {
+      width: 36px;
+      height: 36px;
+    }
+    .panel .footer button {
+      min-height: 38px;
+    }
+    .panel form input:not([type="checkbox"]),
+    .panel form select {
+      font-size: 16px;
+    }
+  }
+}
+
+.missingDraft {
+  margin: auto;
+  padding: 16px;
+  overflow: auto;
+  min-height: 0;
+  text-align: center;
+  color: var(--fn-text-secondary);
+}
+.recovery {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 12px;
+  max-width: 360px;
+  overflow-wrap: anywhere;
+  line-height: 1.65;
+  margin: 0 auto 10px;
+  strong {
+    font-size: 16px;
+    color: var(--fn-text-primary);
+  }
+  p {
+    margin: 0;
+    text-align: start;
+    color: inherit;
+  }
+  textarea {
+    font: 14px/1.6 var(--fn-font-mono, monospace);
+    color: var(--fn-text-primary);
+  }
+  button {
+    min-height: 40px;
+  }
+  input[hidden] {
+    display: none;
   }
 }

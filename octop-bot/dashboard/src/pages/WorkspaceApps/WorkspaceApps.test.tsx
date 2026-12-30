@@ -1,5 +1,6 @@
 import { useState } from "react";
 import {
+  act,
   fireEvent,
   render,
   screen,
@@ -173,7 +174,7 @@ it("prefills a private single-file template, opens its preview and leaves sendin
   );
   click("换一个例子");
   expect(screen.getByLabelText("应用名称")).toHaveValue("代码与发版看板");
-  click("下一步");
+  click("AI 定制");
   const frame = await findFrame("代码与发版看板");
   expect(frame).toHaveAttribute("sandbox", "allow-scripts");
   expect(frame.getAttribute("srcdoc")).toContain("window.oteam");
@@ -228,7 +229,7 @@ it("opens an external feedback draft on a phone without publishing the brief", a
   fireEvent.change(screen.getByLabelText("想做一个什么样的应用"), {
     target: { value: "Private request" },
   });
-  click("下一步");
+  click("AI 定制");
   await waitFor(() => expect(onCompose).toHaveBeenCalledOnce());
   const input = vi.mocked(api.create).mock.calls[0][0];
   expect(input.audience).toBe("external");
@@ -237,6 +238,58 @@ it("opens an external feedback draft on a phone without publishing the brief", a
   expect(api.change).not.toHaveBeenCalled();
   expect(screen.queryByRole("dialog")).toBeNull();
   expect(screen.queryByTitle("反馈表单")).toBeNull();
+});
+
+it("keeps a showcase's public copy separate from its creation brief", async () => {
+  const { api, onCompose } = setup({}, true);
+  await screen.findByText("还没有应用");
+  click("对外");
+  click("新建应用");
+  click(/作品展示/);
+  const copy = screen.getByLabelText("作品介绍（上架后公开）");
+  fireEvent.change(copy, { target: { value: "公开案例 <工程> & 进度" } });
+  const discard = vi.spyOn(window, "confirm").mockReturnValue(false);
+  click("换一个例子");
+  expect(discard).toHaveBeenCalledOnce();
+  expect(copy).toHaveValue("公开案例 <工程> & 进度");
+  fireEvent.change(screen.getByLabelText("想做一个什么样的应用"), {
+    target: { value: "内部制作说明" },
+  });
+  click("创建并试用");
+  await waitFor(() => expect(api.create).toHaveBeenCalledOnce());
+  const input = vi.mocked(api.create).mock.calls[0][0];
+  expect(input.brief).toBe("内部制作说明");
+  expect(input.html).not.toContain(input.brief);
+  expect(input.html).toContain("公开案例 &lt;工程&gt; &amp; 进度");
+  expect(onCompose).not.toHaveBeenCalled();
+});
+
+it.each([true, false])(
+  "opens a template directly for a hands-on trial without creating a chat (narrow=%s)",
+  async (narrow) => {
+    const { api, onCompose } = setup({}, narrow);
+    fireEvent.click(await screen.findByText("合同履约看板"));
+    click("创建并试用");
+    expect(await findFrame("合同履约看板")).toBeVisible();
+    expect(api.create).toHaveBeenCalledTimes(1);
+    expect(onCompose).not.toHaveBeenCalled();
+    expect(api.change).not.toHaveBeenCalled();
+  },
+);
+
+it("keeps typed requirements if a user cancels closing the creation dialog", async () => {
+  setup();
+  fireEvent.click(await screen.findByText("营收大盘"));
+  const confirm = vi.spyOn(window, "confirm").mockReturnValue(false);
+  fireEvent.change(screen.getByLabelText("想做一个什么样的应用"), {
+    target: { value: "新写的要求" },
+  });
+  click("换一个例子");
+  click("取消");
+  expect(confirm).toHaveBeenCalledTimes(2);
+  expect(screen.getByLabelText("想做一个什么样的应用")).toHaveValue(
+    "新写的要求",
+  );
 });
 
 it("filters by author, pins an app and respects the creation policy", async () => {
@@ -329,7 +382,11 @@ it("shows an unavailable notice instead of opening a private draft through a mem
   expect(await screen.findByRole("alert")).toHaveTextContent(
     zh.workspaceApps.linkUnavailable,
   );
+  expect(screen.queryByText(app.title)).toBeNull();
+  expect(screen.queryByText("新建应用")).toBeNull();
   expect(api.page).not.toHaveBeenCalled();
+  click("关闭");
+  expect(screen.queryByRole("dialog")).toBeNull();
 });
 
 it("saves administrator defaults only for live internal apps", async () => {
@@ -420,10 +477,33 @@ it("shows the frozen version to a reviewer, without the private data bridge, bef
     workspace_id: null,
   };
   const { api } = setup({ apps: [submitted], admin: true });
+  vi.spyOn(api, "access")
+    .mockRejectedValueOnce(new Error("read failed"))
+    .mockResolvedValue({
+      revision: 7,
+      members: "none",
+      writers: ["admin-test"],
+      readers: ["yu", "li"],
+      agent: true,
+      ingest: false,
+      url: "https://api.example.test/snapshot",
+      interval_minutes: 0,
+      has_token: true,
+      last_run: 0,
+      last_status: "",
+    });
   fireEvent.click((await screen.findAllByText(app.title))[0]);
   await findFrame(app.title);
   click("审核 v3");
+  expect(await screen.findByText(/无法核实访问范围/)).toBeVisible();
+  expect(button("通过并上架")).toBeDisabled();
+  click("重试");
   await waitFor(() => expect(button("通过并上架")).toBeEnabled());
+  expect(
+    screen.getByText(/其他成员不可见.*1 人可编辑.*2 人只读/),
+  ).toBeVisible();
+  expect(screen.getByText(/已启用.*专家分析.*数据源/)).toBeVisible();
+  expect(screen.queryByText(/api\.example\.test/)).toBeNull();
   expect(api.page).toHaveBeenLastCalledWith(app.id, 3);
   expect((await findFrame(app.title)).getAttribute("srcdoc")).not.toContain(
     "window.oteam",
@@ -433,7 +513,11 @@ it("shows the frozen version to a reviewer, without the private data bridge, bef
   await waitFor(() =>
     expect(api.change).toHaveBeenCalledWith(
       app.id,
-      expect.objectContaining({ action: "approve", version: 3 }),
+      expect.objectContaining({
+        action: "approve",
+        version: 3,
+        policy_revision: 7,
+      }),
     ),
   );
 });
@@ -463,13 +547,55 @@ it("renders feedback in the host and never sends the guest a data channel", asyn
     target: { value: " Works " },
   });
   click("提交反馈");
-  expect(await screen.findByRole("status")).toHaveTextContent("已收到反馈");
-  expect(submit).toHaveBeenCalledWith("demo", "Works");
+  expect(await screen.findByText("已收到反馈，谢谢！")).toHaveAttribute(
+    "role",
+    "status",
+  );
+  expect(submit).toHaveBeenCalledWith(
+    "demo",
+    "Works",
+    expect.stringMatching(/^[0-9a-f]{32}$/),
+    1,
+  );
+});
+
+it("keeps a guest's message through a lost receipt, full inbox and changed version", async () => {
+  vi.spyOn(workspaceAppsApi, "publicPage").mockResolvedValue({
+    ...page,
+    version: 2,
+    template: "feedback",
+  });
+  const post = vi
+    .spyOn(workspaceAppsApi, "feedback")
+    .mockRejectedValueOnce({ status: 429 })
+    .mockRejectedValueOnce(new TypeError("offline"))
+    .mockRejectedValueOnce({ status: 409 });
+  render(
+    <I18nextProvider i18n={i18n}>
+      <MemoryRouter initialEntries={["/share/apps/notice"]}>
+        <Routes>
+          <Route path="/share/apps/:appId" element={<PublicAppPage />} />
+        </Routes>
+      </MemoryRouter>
+    </I18nextProvider>,
+  );
+  const field = await screen.findByLabelText("你的反馈");
+  fireEvent.change(field, { target: { value: "请告知交期" } });
+  click("提交反馈");
+  expect(await screen.findByRole("alert")).toHaveTextContent("收件箱已满");
+  click("提交反馈");
+  await screen.findByText(/暂时无法确认是否收到/);
+  expect(field).toHaveValue("请告知交期");
+  click("重试提交");
+  await screen.findByText(/请先复制/);
+  expect(field).toHaveValue("请告知交期");
+  expect(button("提交反馈")).toBeDisabled();
+  expect(post.mock.calls[0]).toEqual(post.mock.calls[2]);
 });
 
 it("preserves an import while changing chart dates, sources and priorities", async () => {
   for (const template of ["revenue", "radar", "release"] as const) {
-    const save = vi.fn(async (_value: string[][]) => {});
+    const save = vi.fn(async (_value: string[][]) => true);
     const html = starterHtml(
       { title: "Board", brief: "Test", audience: "internal", template },
       i18n.t,
@@ -478,11 +604,18 @@ it("preserves an import while changing chart dates, sources and priorities", asy
     const dom = new JSDOM(html, {
       runScripts: "dangerously",
       beforeParse(win) {
-        Object.assign(win, { oteam: { load: async () => null, save } });
+        Object.assign(win, {
+          oteam: { load: async () => null, saveIfUnchanged: save },
+        });
       },
     });
     try {
       const doc = dom.window.document;
+      await waitFor(() =>
+        expect(doc.querySelector<HTMLButtonElement>("#apply")!.disabled).toBe(
+          false,
+        ),
+      );
       const setFilter = (id: string, value: string) => {
         const control = doc.querySelector<HTMLSelectElement>("#" + id)!;
         control.value = value;
@@ -492,7 +625,9 @@ it("preserves an import while changing chart dates, sources and priorities", asy
       editor.value = template === "revenue" ? "12-01,240.75,12" : "A,B,1";
       const typed = editor.value;
       if (template === "revenue") {
+        expect(doc.querySelectorAll(".entry")).toHaveLength(30);
         setFilter("period", "7");
+        expect(doc.querySelectorAll(".entry")).toHaveLength(7);
         expect(
           doc.querySelector("polyline")?.getAttribute("points")?.split(" "),
         ).toHaveLength(7);
@@ -508,8 +643,11 @@ it("preserves an import while changing chart dates, sources and priorities", asy
       await waitFor(() =>
         expect(doc.querySelector("#badge")?.textContent).toBe("我的数据"),
       );
-      if (template === "revenue")
+      if (template === "revenue") {
         expect(doc.querySelector("#stats")?.textContent).toContain("240.75");
+        expect(doc.querySelector("#trend")?.textContent).toContain("仅有 1 天");
+        expect(doc.querySelector("#trend polygon")).toBeNull();
+      }
     } finally {
       dom.window.close();
     }
@@ -632,6 +770,10 @@ it("renders the standalone /apps page with custom AppFeatureIcon, prominent crea
     "apps-7",
     expect.stringContaining("巡检助手"),
     { id: app.id, title: "巡检助手" },
+  );
+  expect(await findFrame("巡检助手")).toHaveAttribute(
+    "sandbox",
+    "allow-scripts",
   );
   // Router state is cleared immediately after consumption so refresh never replays it.
   expect(lastSessionState).toBeNull();
@@ -758,6 +900,90 @@ it("does not replay a consumed compose handoff if Sessions remounts with stale s
   first.unmount();
 
   render(ui);
-  await new Promise((resolve) => setTimeout(resolve, 20));
+  await act(async () => {
+    await new Promise((resolve) => setTimeout(resolve, 20));
+  });
   expect(openDraft).toHaveBeenCalledTimes(1);
+});
+
+it("makes a failed personal load visible, then imports spreadsheet rows without silently counting impossible dates", async () => {
+  const load = vi
+    .fn()
+    .mockRejectedValueOnce(new TypeError("offline"))
+    .mockResolvedValueOnce(null);
+  const save = vi.fn(async (_value: string[][]) => true);
+  const dom = new JSDOM(
+    starterHtml(
+      { title: "Board", brief: "", audience: "internal", template: "revenue" },
+      i18n.t,
+      "zh",
+    ),
+    {
+      runScripts: "dangerously",
+      beforeParse(win) {
+        Object.assign(win, { oteam: { load, saveIfUnchanged: save } });
+      },
+    },
+  );
+  try {
+    const doc = dom.window.document;
+    const apply = doc.querySelector<HTMLButtonElement>("#apply")!;
+    const text = doc.querySelector<HTMLTextAreaElement>("#source")!;
+    const status = () => doc.querySelector("#status")?.textContent;
+    await waitFor(() =>
+      expect(doc.querySelector("#loadProblem")?.textContent).toContain("读取"),
+    );
+    expect(apply.disabled).toBe(true);
+    const typed =
+      "日期\t营收\t退款金额\n2028/2/29\t1,250.50\t1\n2028/3/15\t200\t2";
+    text.value = typed;
+    doc.querySelector<HTMLButtonElement>("#retry")!.click();
+    await waitFor(() => expect(apply.disabled).toBe(false));
+    expect(text.value).toBe(typed);
+    apply.click();
+    await waitFor(() => expect(status()).toContain("已保存"));
+    expect(save).toHaveBeenCalledWith([
+      ["2028/2/29", "1250.50", "1"],
+      ["2028/3/15", "200", "2"],
+    ]);
+    expect(
+      doc.querySelector("#stats article:nth-child(2) b")?.textContent,
+    ).toBe("200");
+    expect(doc.querySelector("#trend")?.textContent).toContain("缺少");
+    expect(doc.querySelectorAll(".entry")).toHaveLength(2);
+    const period = doc.querySelector<HTMLSelectElement>("#period")!;
+    period.value = "7";
+    period.dispatchEvent(new dom.window.Event("change"));
+    expect(doc.querySelectorAll(".entry")).toHaveLength(1);
+    expect(doc.querySelector("#trend svg")).toBeNull();
+    for (const [input, hint] of [
+      ["2030-02-29,1,0", "日期"],
+      ["2030-01-01\t10,01\t2", "金额"],
+      ["2030-01-01,1,0\n2029-12-31,100,0", "顺序"],
+      ["12-01,9e100,0", "金额"],
+      [Array(201).fill("12-01,123,4").join("\n"), "200"],
+    ]) {
+      text.value = input;
+      apply.click();
+      expect(status()).toContain(hint);
+      expect(save).toHaveBeenCalledOnce();
+    }
+  } finally {
+    dom.window.close();
+  }
+});
+
+it("shows all templates from Sessions when the team already has an internal app", async () => {
+  const { api } = setup({ apps: [app] }, true);
+  fireEvent.click(await screen.findByRole("button", { name: "新建应用" }));
+  expect(screen.getByText("选择应用模板")).toBeVisible();
+  expect(screen.getByRole("button", { name: "空白应用" })).toBeEnabled();
+  click(/合同履约看板/);
+  expect(screen.getByLabelText("应用名称")).toHaveValue("合同履约看板");
+  click("创建并试用");
+  await waitFor(() =>
+    expect(api.create).toHaveBeenCalledWith(
+      expect.objectContaining({ template: "tracker" }),
+    ),
+  );
 });

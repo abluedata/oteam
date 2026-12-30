@@ -20,6 +20,7 @@ import { useDesktopChromeStyle } from "../hooks/useDesktopChrome";
 import { useUserRole } from "../hooks/useUserRole";
 import { useCurrentUser, useSetCurrentUser } from "../hooks/useCurrentUser";
 import { navAllowed } from "../utils/permissions";
+import { memberAppPath } from "../utils/botClientRoute";
 import { useUpdateStatus } from "../hooks/useUpdateStatus";
 import { prefetchRoute } from "../routes/prefetch";
 import { useServerCapabilities } from "../hooks/useServerCapabilities";
@@ -473,7 +474,11 @@ export default function Sidebar({
     [catalog, isMinimal, isMobile],
   );
   const [onboardingOpen, setOnboardingOpen] = useState(false);
-  const onboardingChecked = useRef(false);
+  // An app link opens a specific task. Don't cover it with the general
+  // tour or mark that tour completed. The next regular visit can show it.
+  const onboardingChecked = useRef(
+    Boolean(memberAppPath(location.pathname, location.search)),
+  );
   const hasOnboarding = useMemo(
     () => buildOnboardingSteps(user).length > 0,
     [user],

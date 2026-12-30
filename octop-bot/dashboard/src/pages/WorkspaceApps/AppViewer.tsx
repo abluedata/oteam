@@ -1,8 +1,16 @@
-import { useEffect, useRef, useState } from "react";
+import {
+  lazy,
+  Suspense,
+  useCallback,
+  useEffect,
+  useRef,
+  useState,
+} from "react";
 import {
   Bot,
   Code2,
   Info,
+  PanelsTopLeft,
   Maximize2,
   Minimize2,
   RefreshCw,
@@ -20,10 +28,22 @@ import type {
 } from "../../api/modules/workspaceApps";
 import { apiErrorMessage } from "../../utils/apiError";
 import { useHorizontalResize } from "../../hooks/useHorizontalResize";
+import { AppQuestion, useAppQuestion } from "./AppQuestion";
+import { AppFeedback } from "./AppFeedback";
 import { AppFrame } from "./AppFrame";
+import { AppLoadError, AppInputRecovery, readDraftFile } from "./AppLoadError";
+import {
+  useFrameAccess,
+  usePendingEdits,
+  responseStatus,
+  startVersion,
+} from "./appRefresh";
 import { AppManagement, type AppTool } from "./AppManagement";
 import type { AppMode } from "./WorkspaceAppsHost";
 import styles from "./viewer.module.less";
+
+const BusinessBoard = lazy(() => import("./BusinessBoard"));
+const BoardEditor = lazy(() => import("./BoardEditor"));
 
 interface Props {
   app: WorkspaceApp;
@@ -39,13 +59,6 @@ interface Props {
   onCompose: (app: WorkspaceApp, useInChat: boolean) => Promise<void>;
   onChange: (app?: WorkspaceApp) => void;
   onRefresh: () => Promise<WorkspaceApp | undefined>;
-}
-
-function startVersion(app: WorkspaceApp, mode: AppMode) {
-  if (mode === "draft" || mode === "submit") return 0;
-  if (!app.mine && app.pending_version && (!app.version || mode === "manage"))
-    return app.pending_version;
-  return !app.version || app.paused ? 0 : undefined;
 }
 
 export function AppViewer({
@@ -81,14 +94,39 @@ export function AppViewer({
   const [source, setSource] = useState("");
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState(warning ?? "");
+  const [entryDirty, setEntryDirty] = useState(false);
+  const [panelDirty, setPanelDirty] = useState(false);
+  const [boardRefresh, setBoardRefresh] = useState(0);
   const lastRunning = useRef(running);
-  const editing = tool === "source";
-  const dirty = editing && source !== page?.html;
+  const { ask, question, done, cancel } = useAppQuestion();
+  const editing = tool === "source" || tool === "design";
   const manage = app.mine || catalog.admin;
+  const live = target === undefined;
   const canEdit = app.mine && target === 0;
-  const personal =
-    app.audience === "internal" && (target === undefined || canEdit);
+  const personal = app.audience === "internal" && (live || canEdit);
+  const deny = useCallback((error: unknown) => {
+    setPage(undefined);
+    setFailed(error);
+    setTool(undefined);
+  }, []);
+  const { recovery, frameDirty } = useFrameAccess(
+    api,
+    app.id,
+    personal ? page : undefined,
+    active,
+    cancel,
+    setEntryDirty,
+    deny,
+  );
+  const dirty =
+    (editing && source !== page?.html) ||
+    entryDirty ||
+    panelDirty ||
+    !!recovery;
   const expandedMode = narrow || expanded;
+  const expandLabel = t(
+    expanded ? "workspaceApps.restore" : "workspaceApps.expand",
+  );
   const info = manage ? "manage" : "about";
   const panelLabel = t(`workspaceApps.${info}`);
 
@@ -110,17 +148,20 @@ export function AppViewer({
   }, [api, app.id, target, refresh]);
 
   useEffect(() => {
-    if (lastRunning.current && !running && !editing && target === 0)
+    if (lastRunning.current && !running && !editing && !dirty && target === 0)
       setRefresh((n) => n + 1);
     lastRunning.current = running;
-  }, [running, editing, target]);
+  }, [running, editing, dirty, target]);
 
-  useEffect(() => {
-    onDirty(dirty);
-  }, [onDirty, dirty]);
+  usePendingEdits(dirty, onDirty);
 
+  function discard() {
+    if (dirty && !window.confirm(t("workspaceApps.discard"))) return false;
+    setPanelDirty(false);
+    return true;
+  }
   function open(tool?: AppTool, version?: number) {
-    if (dirty && !window.confirm(t("workspaceApps.discard"))) return;
+    if (!discard()) return;
     setTool(tool);
     setMessage("");
     if (version !== undefined && version !== target) {
@@ -133,12 +174,19 @@ export function AppViewer({
     setRefresh((n) => n + 1);
   }
   function reloadApp() {
+    if (!discard()) return;
+    if (panelDirty) setTool(undefined);
     void run(async () => {
       const updated = await onRefresh();
       if (!updated) {
         setPage(undefined);
         setTool(undefined);
         setFailed(new Error(t("workspaceApps.linkUnavailable")));
+        return;
+      }
+      const sameBoard = live && !tool && !dirty && page?.template === "tracker";
+      if (sameBoard && !updated.paused && page.version === updated.version) {
+        setBoardRefresh((n) => n + 1);
         return;
       }
       if (
@@ -164,7 +212,11 @@ export function AppViewer({
       setBusy(false);
     }
   }
-  function change(action: AppAction | "remove", note: string) {
+  function change(
+    action: AppAction | "remove",
+    note: string,
+    policyRevision?: number,
+  ) {
     void run(async () => {
       if (action === "remove") {
         await api.remove(app.id);
@@ -175,13 +227,23 @@ export function AppViewer({
         action === "approve" || action === "return" || action === "withdraw"
           ? app.pending_version
           : app.version;
-      const updated = await api.change(app.id, {
-        action,
-        version,
-        note,
-        expected: action === "submit" ? page?.html : undefined,
-      });
+      const updated = await api
+        .change(app.id, {
+          action,
+          version,
+          note,
+          expected: action === "submit" ? page?.html : undefined,
+          policy_revision: policyRevision,
+        })
+        .catch((err) => {
+          if (policyRevision !== undefined && responseStatus(err) === 409) {
+            setTool("manage");
+            throw new Error(t("workspaceApps.reviewAccess.changed"));
+          }
+          throw err;
+        });
       onChange(updated);
+      setPanelDirty(false);
       setTool("manage");
       setTarget(updated.version && !updated.paused ? undefined : 0);
       reload();
@@ -199,7 +261,6 @@ export function AppViewer({
   const versionLabel = page?.version
     ? `v${page.version}`
     : t("workspaceApps.draftLabel");
-  const live = target === undefined;
   return (
     <>
       {!expandedMode && (
@@ -224,6 +285,7 @@ export function AppViewer({
               disabled={busy}
               value={live ? "live" : String(target)}
               onChange={(e) => {
+                if (!discard()) return;
                 const value = e.target.value;
                 setTool(undefined);
                 setMessage("");
@@ -300,12 +362,8 @@ export function AppViewer({
           {!narrow && (
             <button
               className={styles.iconBtn}
-              aria-label={t(
-                expanded ? "workspaceApps.restore" : "workspaceApps.expand",
-              )}
-              title={t(
-                expanded ? "workspaceApps.restore" : "workspaceApps.expand",
-              )}
+              aria-label={expandLabel}
+              title={expandLabel}
               onClick={() => setExpanded(!expanded)}
             >
               {expanded ? <Minimize2 size={15} /> : <Maximize2 size={15} />}
@@ -321,14 +379,26 @@ export function AppViewer({
             <X size={16} />
           </button>
         </header>
-        {message && (
+        {message && tool !== "design" && (
           <div className={styles.error} role="alert">
             {message}
           </div>
         )}
-        {tool && tool !== "source" && (
+        {question && page && (
+          <AppQuestion
+            api={api}
+            id={app.id}
+            version={page.version}
+            prompt={question.prompt}
+            editable={page.template === "tracker"}
+            onDone={done}
+          />
+        )}
+        {tool && tool !== "source" && tool !== "design" && (
           <AppManagement
-            key={tool}
+            key={
+              tool === "approve" || tool === "resume" ? tool + refresh : tool
+            }
             app={app}
             admin={catalog.admin}
             api={api}
@@ -337,21 +407,53 @@ export function AppViewer({
             tool={tool}
             busy={busy}
             onTool={open}
+            onDirty={setPanelDirty}
+            onDataChange={() => setBoardRefresh((n) => n + 1)}
             onChange={change}
             onEdit={edit}
           />
         )}
         {failed ? (
-          <div className={styles.center} role="alert">
-            <p>{apiErrorMessage(failed, t("workspaceApps.failed"), t)}</p>
-            <button className={styles.link} disabled={busy} onClick={reloadApp}>
-              {t("workspaceApps.retry")}
-            </button>
-          </div>
+          <AppLoadError
+            error={failed}
+            busy={busy}
+            canEdit={canEdit}
+            onReload={reloadApp}
+            onRecover={(selection) =>
+              void run(async () => {
+                const html =
+                  typeof selection === "number"
+                    ? (await api.page(app.id, selection)).html
+                    : await readDraftFile(
+                        selection,
+                        t("apiErrors.WORKSPACE_APP_INVALID"),
+                      );
+                setPage(await api.save(app.id, html, null));
+                setTool(undefined);
+                setFailed(undefined);
+              })
+            }
+          />
         ) : !page ? (
           <p role="status" className={styles.center}>
             {t("workspaceApps.loading")}
           </p>
+        ) : recovery ? (
+          <AppInputRecovery {...recovery} busy={busy} onReload={reloadApp} />
+        ) : tool === "design" ? (
+          <Suspense fallback={<p>{t("workspaceApps.loading")}</p>}>
+            <BoardEditor
+              html={page.html}
+              busy={busy}
+              error={message}
+              onChange={setSource}
+              onSave={save}
+              onClose={() => {
+                if (!dirty || window.confirm(t("workspaceApps.discard")))
+                  setTool(undefined);
+              }}
+            />
+          </Suspense>
         ) : editing ? (
           <>
             <textarea
@@ -384,16 +486,41 @@ export function AppViewer({
           </>
         ) : (
           <>
-            <AppFrame
-              key={page.version}
-              appId={app.id}
-              api={personal ? api : undefined}
-              page={page}
-            />
-            {page.template === "feedback" && (
-              <p className={styles.notice}>
-                {t("workspaceApps.feedbackPreview")}
-              </p>
+            {page.template === "tracker" ? (
+              <Suspense fallback={<p>{t("workspaceApps.loading")}</p>}>
+                <BusinessBoard
+                  managed={manage}
+                  onDirty={setEntryDirty}
+                  onReload={reloadApp}
+                  onDisallowExpert={cancel}
+                  refreshKey={boardRefresh}
+                  entryDirty={entryDirty}
+                  onAdopt={(next) => {
+                    setPage(next);
+                    void onRefresh().catch(() =>
+                      setMessage(t("workspaceApps.failed")),
+                    );
+                  }}
+                  id={app.id}
+                  page={page}
+                  api={personal ? api : undefined}
+                  active={active}
+                  timezone={catalog.timezone}
+                  ask={ask}
+                />
+              </Suspense>
+            ) : (
+              <AppFrame
+                ask={ask}
+                onDirty={frameDirty}
+                key={page.version}
+                appId={app.id}
+                api={personal ? api : undefined}
+                page={page}
+              />
+            )}
+            {page.template === "feedback" && !tool && (
+              <AppFeedback key={page.version} onDirty={setEntryDirty} />
             )}
             {!tool && manage && (
               <div className={styles.bottom}>
@@ -405,6 +532,31 @@ export function AppViewer({
                   >
                     <Bot size={15} />
                     {t("workspaceApps.edit")}
+                  </button>
+                )}
+                {catalog.admin &&
+                  app.audience === "internal" &&
+                  live &&
+                  !app.pending_version && (
+                    <button
+                      className={styles.secondary}
+                      disabled={busy}
+                      onClick={() => open("access")}
+                    >
+                      {t("workspaceApps.access")}
+                    </button>
+                  )}
+                {page.template === "tracker" && canEdit && !narrow && (
+                  <button
+                    className={styles.secondary}
+                    disabled={busy}
+                    onClick={() => {
+                      setSource(page.html);
+                      open("design");
+                    }}
+                  >
+                    <PanelsTopLeft size={15} />
+                    {t("workspaceApps.board.design")}
                   </button>
                 )}
                 {app.pending_version ? (

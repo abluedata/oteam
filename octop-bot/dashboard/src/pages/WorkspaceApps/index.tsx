@@ -26,6 +26,7 @@ import { copyText } from "../../utils/copyText";
 import { navAllowed } from "../../utils/permissions";
 import { AppCard, AppsEmptyState } from "./AppCard";
 import { AppFeatureIcon } from "./AppFeatureIcon";
+import { AppLinkStatus } from "./AppLoadError";
 import { AppsPageModals, type AppsModalKind } from "./AppsPageModals";
 import { AppViewer } from "./AppViewer";
 import { createWorkspaceAppComposeState } from "./appComposeHandoff";
@@ -65,18 +66,22 @@ export function WorkspaceAppsPageView({
   const [createAudience, setCreateAudience] = useState<AppAudience>("internal");
   const [createTemplate, setCreateTemplate] = useState<AppTemplate>("blank");
   const lastKey = useRef(0);
-  const deepLinkApplied = useRef<string | undefined>(undefined);
+  const [checking, setChecking] = useState(true);
 
   useEffect(() => {
     let active = true;
     setError("");
+    setChecking(true);
     api.list().then(
       (result) => {
-        if (active) setCatalog(result);
+        if (!active) return;
+        setCatalog(result);
+        setChecking(false);
       },
       (err) => {
         if (active) {
           setError(apiErrorMessage(err, t("workspaceApps.failed"), t));
+          setChecking(false);
         }
       },
     );
@@ -85,26 +90,24 @@ export function WorkspaceAppsPageView({
     };
   }, [api, refresh, t]);
 
+  const linked = appId && !dirty && selection?.app.id !== appId;
+  const target =
+    linked && !checking && !error
+      ? catalog?.apps.find(
+          (item) =>
+            item.id === appId &&
+            (item.mine || catalog.admin || (item.version && !item.paused)),
+        )
+      : undefined;
   useEffect(() => {
-    if (!appId || !catalog || deepLinkApplied.current === appId || dirty) {
-      return;
-    }
-    deepLinkApplied.current = appId;
-    const target = catalog.apps.find((item) => item.id === appId);
-    if (
-      target &&
-      (target.mine || catalog.admin || (target.version && !target.paused))
-    ) {
-      setAudience(target.audience);
-      setSelection({
-        app: target,
-        mode: target.version && !target.paused ? "open" : "draft",
-        key: ++lastKey.current,
-      });
-    } else {
-      setNotice(t("workspaceApps.linkUnavailable"));
-    }
-  }, [appId, catalog, dirty, t]);
+    if (!target) return;
+    setAudience(target.audience);
+    setSelection({
+      app: target,
+      mode: target.version && !target.paused ? "open" : "draft",
+      key: ++lastKey.current,
+    });
+  }, [target]);
 
   const counts = useMemo(() => {
     const apps = catalog?.apps ?? [];
@@ -214,11 +217,15 @@ export function WorkspaceAppsPageView({
     });
   }
 
-  async function createApp(draft: AppDraft) {
+  async function createApp(draft: AppDraft, preview: boolean) {
     const created = await api.create(draft);
     setCatalog((prev) => prev && { ...prev, apps: [created, ...prev.apps] });
     setAudience(created.audience);
     setModal(null);
+    if (preview) {
+      openViewer(created, "draft");
+      return;
+    }
     if (!created.workspace_id) {
       openViewer(created, "draft", t("workspaceApps.workspaceFailed"));
       return;
@@ -291,6 +298,23 @@ export function WorkspaceAppsPageView({
           })}
         </div>
       </section>
+    );
+  }
+
+  if (linked) {
+    return (
+      <div className={styles.page}>
+        <AppLinkStatus
+          inline
+          error={
+            checking || target
+              ? ""
+              : error || t("workspaceApps.linkUnavailable")
+          }
+          onReload={() => setRefresh((n) => n + 1)}
+          onClose={closeViewer}
+        />
+      </div>
     );
   }
 
@@ -501,6 +525,7 @@ export function WorkspaceAppsPageView({
             return updated;
           }}
           onChange={(updated) => {
+            if (!updated && appId) navigate("/apps", { replace: true });
             setRefresh((n) => n + 1);
             setCatalog(
               (current) =>
@@ -528,6 +553,7 @@ export function WorkspaceAppsPageView({
 
       <AppsPageModals
         modal={modal}
+        narrow={narrow}
         audience={createAudience}
         template={createTemplate}
         catalog={catalog}
@@ -539,7 +565,7 @@ export function WorkspaceAppsPageView({
           setNotice("");
           setModal(null);
         }}
-        onCreate={(draft) => void run(() => createApp(draft))}
+        onCreate={(draft, preview) => void run(() => createApp(draft, preview))}
         onSaveSettings={(value) =>
           void run(async () => {
             setCatalog(await api.settings(value));

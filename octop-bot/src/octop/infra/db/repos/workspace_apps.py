@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
-from typing import Literal
+from typing import Any, Literal
 
 from octop.infra.db.pool import DatabasePool
 from octop.infra.db.repos._base import DbRow, map_rows, now_ts
@@ -22,6 +22,8 @@ class WorkspaceAppRow:
     version: int
     pending_version: int
     last_version: int
+    policy: str
+    policy_revision: int
     paused: bool
     created_at: int
     updated_at: int
@@ -40,6 +42,8 @@ class WorkspaceAppRow:
             version=row["version"],
             pending_version=row["pending_version"],
             last_version=row["last_version"],
+            policy=row["policy"],
+            policy_revision=row["policy_revision"],
             paused=bool(row["paused"]),
             created_at=row["created_at"],
             updated_at=row["updated_at"],
@@ -62,8 +66,10 @@ class AppEventRow:
 
 
 _SELECT = """
-SELECT a.*, COALESCE(NULLIF(u.display_name, ''), u.username) AS author
+SELECT a.*, COALESCE(p.policy, '{}') AS policy, COALESCE(p.revision, 0) AS policy_revision,
+       COALESCE(NULLIF(u.display_name, ''), u.username) AS author
 FROM workspace_apps a JOIN users u ON u.id = a.owner_id
+LEFT JOIN workspace_app_access p ON p.app_id = a.app_id
 """
 _INBOX_HAS_ROOM = """(SELECT COUNT(*) FROM workspace_app_events
                       WHERE app_id = ? AND resolved = 0) < 100"""
@@ -100,6 +106,13 @@ class WorkspaceAppRepo:
             row = conn.execute(_SELECT + " WHERE a.app_id = ?", (app_id,)).fetchone()
         return WorkspaceAppRow.from_row(row) if row else None
 
+    def draft_owners(self) -> list[tuple[int, str]]:
+        with self._db.connect() as conn:
+            rows = conn.execute(
+                "SELECT owner_id, app_id FROM workspace_apps ORDER BY owner_id, id"
+            ).fetchall()
+        return [(int(row["owner_id"]), str(row["app_id"])) for row in rows]
+
     def touch(self, app_id: str) -> None:
         with self._db.transaction() as conn:
             conn.execute(
@@ -124,8 +137,37 @@ class WorkspaceAppRepo:
             )
         return True
 
-    def decide(self, app_id: str, version: int, decision: str, note: str) -> bool:
+    def _lock_app(self, conn: Any, app_id: str) -> DbRow | None:
+        # Capacity checks and release decisions need a fresh snapshot AFTER
+        # acquiring the same parent lock. SQLite uses BEGIN IMMEDIATE.
+        lock = " FOR UPDATE" if self._db.dialect == "postgresql" else ""
+        row: DbRow | None = conn.execute(
+            "SELECT version, paused FROM workspace_apps WHERE app_id = ?" + lock, (app_id,)
+        ).fetchone()
+        return row
+
+    def _access_matches(self, conn: Any, app_id: str, revision: int | None) -> bool:
+        if revision is None:
+            return True
+        if not self._lock_app(conn, app_id):
+            return False
+        current = conn.execute(
+            "SELECT revision FROM workspace_app_access WHERE app_id = ?", (app_id,)
+        ).fetchone()
+        return bool((current["revision"] if current else 0) == revision)
+
+    def decide(
+        self,
+        app_id: str,
+        version: int,
+        decision: str,
+        note: str,
+        *,
+        policy_revision: int | None = None,
+    ) -> bool:
         with self._db.transaction() as conn:
+            if not self._access_matches(conn, app_id, policy_revision):
+                return False
             changed = conn.execute(
                 """UPDATE workspace_apps SET pending_version = 0, updated_at = ?,
                        version = CASE WHEN ? = 'approved' THEN ? ELSE version END
@@ -141,8 +183,12 @@ class WorkspaceAppRepo:
             )
         return True
 
-    def set_paused(self, app_id: str, version: int, paused: bool) -> bool:
+    def set_paused(
+        self, app_id: str, version: int, paused: bool, *, policy_revision: int | None = None
+    ) -> bool:
         with self._db.transaction() as conn:
+            if not self._access_matches(conn, app_id, policy_revision):
+                return False
             return bool(
                 conn.execute(
                     """UPDATE workspace_apps SET paused = ?, updated_at = ?
@@ -172,33 +218,69 @@ class WorkspaceAppRepo:
         with self._db.transaction() as conn:
             conn.execute("DELETE FROM workspace_apps WHERE app_id = ?", (app_id,))
 
-    def read_document(self, app_id: str, user_id: int) -> str | None:
-        with self._db.connect() as conn:
-            row = conn.execute(
-                "SELECT content FROM workspace_app_documents WHERE app_id = ? AND user_id = ?",
-                (app_id, user_id),
-            ).fetchone()
-        return str(row["content"]) if row else None
+    def _document(self, conn: Any, app: WorkspaceAppRow, user_id: int) -> str | None:
+        # Empty content is a valid first read. No parent means the version
+        # or grant used to authorize this request is no longer current.
+        row = conn.execute(
+            """SELECT d.content FROM workspace_apps a
+            LEFT JOIN workspace_app_access p ON p.app_id = a.app_id
+            LEFT JOIN workspace_app_documents d ON d.app_id = a.app_id AND d.user_id = ?
+            WHERE a.app_id = ? AND a.version = ? AND a.paused = ?
+              AND COALESCE(p.revision, 0) = ?""",
+            (user_id, app.id, app.version, int(app.paused), app.policy_revision),
+        ).fetchone()
+        return str(row["content"] or "") if row else None
 
-    def write_document(self, app_id: str, user_id: int, content: str) -> None:
+    def read_document(self, app: WorkspaceAppRow, user_id: int) -> str | None:
+        with self._db.connect() as conn:
+            return self._document(conn, app, user_id)
+
+    def write_document(
+        self, app: WorkspaceAppRow, user_id: int, content: str, *, expected: str | None
+    ) -> bool:
         with self._db.transaction() as conn:
+            # First saves have no document row to lock. Serialize them with
+            # changes to access and publishing, including legacy PUTs.
+            if not self._lock_app(conn, app.id):
+                return False
+            current = self._document(conn, app, user_id)
+            if current is None:
+                return False
+            if current == content:
+                return True
+            if expected is not None and current != expected:
+                return False
             conn.execute(
                 """INSERT INTO workspace_app_documents(app_id, user_id, content) VALUES (?, ?, ?)
                    ON CONFLICT(app_id, user_id) DO UPDATE SET content = excluded.content""",
-                (app_id, user_id, content),
+                (app.id, user_id, content),
             )
+            return True
 
-    def receive(self, app_id: str, event_id: str, message: str, version: int) -> bool:
+    def receive(
+        self, app_id: str, event_id: str, message: str, version: int
+    ) -> Literal["ok", "full", "missing", "changed"]:
         with self._db.transaction() as conn:
-            return bool(
-                conn.execute(
-                    """INSERT INTO workspace_app_events(app_id, event_id, message, created_at)
-                   SELECT app_id, ?, ?, ? FROM workspace_apps
-                   WHERE app_id = ? AND paused = 0 AND version = ? AND version > 0 AND """
-                    + _INBOX_HAS_ROOM,
-                    (event_id, message, now_ts(), app_id, version, app_id),
-                ).rowcount
-            )
+            app = self._lock_app(conn, app_id)
+            if not app or app["paused"] or not app["version"]:
+                return "missing"
+            # A lost receipt can be retried even if the inbox subsequently filled
+            # or its owner marked this submission as handled.
+            previous = conn.execute(
+                "SELECT message FROM workspace_app_events WHERE app_id = ? AND event_id = ?",
+                (app_id, event_id),
+            ).fetchone()
+            if previous:
+                return "ok" if previous["message"] == message else "changed"
+            if app["version"] != version:
+                return "changed"
+            saved = conn.execute(
+                """INSERT INTO workspace_app_events(app_id, event_id, message, created_at)
+                   SELECT ?, ?, ?, ? WHERE """
+                + _INBOX_HAS_ROOM,
+                (app_id, event_id, message, now_ts(), app_id),
+            ).rowcount
+            return "ok" if saved else "full"
 
     def events(self, app_id: str, *, resolved: bool) -> list[AppEventRow]:
         with self._db.connect() as conn:
@@ -213,6 +295,8 @@ class WorkspaceAppRepo:
         self, app_id: str, event_id: str, resolved: bool
     ) -> Literal["ok", "missing", "full"]:
         with self._db.transaction() as conn:
+            if not self._lock_app(conn, app_id):
+                return "missing"
             changed = conn.execute(
                 """UPDATE workspace_app_events SET resolved = ?
                    WHERE app_id = ? AND event_id = ? AND (? = 1 OR resolved = 0 OR """

@@ -3,6 +3,7 @@ import {
   botClientDestination,
   isWebTeamReturnPath,
   loginDestination,
+  memberAppPath,
   rememberBotLoginPath,
   sanitizeInternalRedirect,
 } from "./botClientRoute";
@@ -26,9 +27,55 @@ describe("standalone Bot navigation", () => {
   ])("maps %s into the chat client", (url, expected) => {
     expect(botClientDestination(url)).toBe(expected);
   });
+  it("only defers the welcome tour for a specific linked app", () => {
+    const id = "app_01m123456789abcdefghjkmnpq";
+    expect(memberAppPath("/apps", "")).toBeUndefined();
+    expect(memberAppPath("/sessions", "?apps=1")).toBeUndefined();
+    expect(memberAppPath("/chat", `?apps=${id}`)).toBeUndefined();
+    expect(memberAppPath(`/apps/${id}/`, "")).toBe(`/apps/${id}`);
+    expect(memberAppPath("/sessions", `?apps=${id}`)).toBe(
+      `/sessions?apps=${id}`,
+    );
+  });
   it("preserves normal dashboard login destinations", () => {
     rememberBotLoginPath("/octop-bot/settings");
     expect(loginDestination("/tasks")).toBe("/tasks");
+  });
+  it("remembers just a shared application through sign-in and consumes it once", () => {
+    const app = "app_01m123456789abcdefghjkmnpq";
+    rememberBotLoginPath("/sessions", `?apps=${app}&campaign=mail`);
+    expect(loginDestination("/chat", false)).toBe(`/sessions?apps=${app}`);
+    expect(loginDestination()).toBe(`/sessions?apps=${app}`);
+    expect(loginDestination()).toBe("/chat");
+    for (const path of ["/apps", `/apps/${app}`]) {
+      rememberBotLoginPath(path, "?mode=draft");
+      expect(loginDestination()).toBe(path);
+    }
+  });
+
+  it("never treats other session parameters or arbitrary app paths as login destinations", () => {
+    const app = "app_01m123456789abcdefghjkmnpq";
+    for (const search of [
+      "?apps=1",
+      "?apps=../settings",
+      "?apps=app_short",
+      "?apps=//other.test",
+      `?apps=${app}&apps=${app}`,
+      `?apps=${app}%0A`,
+      `?apps=${app}%2Fa`,
+    ]) {
+      rememberBotLoginPath("/sessions", search);
+      expect(loginDestination()).toBe("/chat");
+    }
+    for (const path of [
+      "/sessions",
+      "/apps/other",
+      `/apps/${app}/draft`,
+      `/sessions?apps=${app}&other=1`,
+      `/sessions?apps=${app}#details`,
+    ]) {
+      expect(isWebTeamReturnPath(path)).toBe(false);
+    }
   });
   it("preserves web team-task paths across login and OAuth peek, then consumes once", () => {
     rememberBotLoginPath("/octop-bot/groups/group_kb_123");

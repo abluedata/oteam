@@ -23,7 +23,7 @@ def _paths(home: Path | None = None) -> PathLayout:
 
 @click.group()
 def backup() -> None:
-    """Backup and restore database + local agent workspaces."""
+    """Back up and restore the database, local agent workspaces and app drafts."""
 
 
 @backup.command("create")
@@ -34,7 +34,9 @@ def backup() -> None:
     "--home", type=click.Path(path_type=Path), default=None, help="Octop home (default ~/.octop)."
 )
 @click.option("--no-config", is_flag=True, help="Do not include config.json / env.")
-@click.option("--no-workspaces", is_flag=True, help="Do not include agent workspaces.")
+@click.option(
+    "--no-workspaces", is_flag=True, help="Omit agent workspaces and editable app drafts."
+)
 @click.option("--no-skill-packages", is_flag=True, help="Do not include global skill packages.")
 @click.option("--no-plugins", is_flag=True, help="Do not include installed plugins.")
 @click.option("--no-knowledge", is_flag=True, help="Do not include knowledge base files.")

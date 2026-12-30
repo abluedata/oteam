@@ -10,6 +10,7 @@ import type {
 import { apiErrorMessage } from "../../utils/apiError";
 import { AppFeatureIcon } from "./AppFeatureIcon";
 import { AppLibrary } from "./AppLibrary";
+import { AppLinkStatus } from "./AppLoadError";
 import { AppViewer } from "./AppViewer";
 import { appPrompt } from "./templates";
 import styles from "./library.module.less";
@@ -63,6 +64,7 @@ export function WorkspaceAppsHost({
 }: Props) {
   const { t } = useTranslation();
   const [catalog, setCatalog] = useState<AppCatalog>();
+  const [checking, setChecking] = useState(true);
   const [error, setError] = useState("");
   const [refresh, setRefresh] = useState(0);
   const [selection, setSelection] = useState<Selection>();
@@ -70,20 +72,25 @@ export function WorkspaceAppsHost({
   const lastKey = useRef(0);
   const lastDraftPreviewKey = useRef(0);
   const previousApp = useRef(activeAppId);
-  const shown = visible && open;
+  // Keep the member URL copyable and reloadable until the viewer closes.
+  const viewingLink = requestedId && requestedId === selection?.app.id;
+  const shown = visible && open && !viewingLink;
 
   useEffect(() => {
     if (!visible || (!shown && narrow)) return;
     let current = true;
     setError("");
+    setChecking(true);
     api.list().then(
       (result) => {
         if (!current) return;
         setCatalog(result);
+        setChecking(false);
       },
       (err) => {
-        if (current)
-          setError(apiErrorMessage(err, t("workspaceApps.failed"), t));
+        if (!current) return;
+        setError(apiErrorMessage(err, t("workspaceApps.failed"), t));
+        setChecking(false);
       },
     );
     return () => {
@@ -91,36 +98,38 @@ export function WorkspaceAppsHost({
     };
   }, [api, visible, shown, narrow, refresh, t]);
 
+  const linked = shown && requestedId && !dirty;
+  const released =
+    linked && !checking && !error
+      ? catalog?.apps.find(
+          (app) => app.id === requestedId && app.version && !app.paused,
+        )
+      : undefined;
   useEffect(() => {
-    if (!shown || !requestedId || !catalog || dirty) return;
-    const item = catalog.apps.find((app) => app.id === requestedId);
-    if (item?.version && !item.paused) {
-      setSelection({ app: item, mode: "open", key: ++lastKey.current });
-      setOpen(false);
-    } else if (!error) {
-      setError(t("workspaceApps.linkUnavailable"));
-    }
-  }, [catalog, shown, requestedId, dirty, setOpen, error, t]);
+    if (!released) return;
+    setSelection({ app: released, mode: "open", key: ++lastKey.current });
+  }, [released]);
 
   useEffect(() => {
     if (
       !visible ||
       narrow ||
+      dirty ||
       !draftPreviewRequest ||
       draftPreviewRequest.key === lastDraftPreviewKey.current
     )
       return;
-    lastDraftPreviewKey.current = draftPreviewRequest.key;
     let current = true;
     api.list().then(
       (result) => {
         if (!current) return;
         setCatalog(result);
+        lastDraftPreviewKey.current = draftPreviewRequest.key;
         const item = result.apps.find(
           (candidate) =>
             candidate.id === draftPreviewRequest.id && candidate.mine,
         );
-        if (item && !dirty) {
+        if (item) {
           setSelection({ app: item, mode: "draft", key: ++lastKey.current });
           setOpen(false);
         }
@@ -163,6 +172,7 @@ export function WorkspaceAppsHost({
   function close() {
     if (!discard()) return;
     setDirty(false);
+    if (viewingLink) setOpen(false);
     setSelection(undefined);
   }
   async function compose(app: WorkspaceApp, useInChat: boolean) {
@@ -182,9 +192,13 @@ export function WorkspaceAppsHost({
       setSelection(undefined);
     } else view(ready, "draft");
   }
-  async function create(draft: AppDraft) {
+  async function create(draft: AppDraft, preview: boolean) {
     const created = await api.create(draft);
     setCatalog((prev) => prev && { ...prev, apps: [created, ...prev.apps] });
+    if (preview) {
+      view(created, "draft");
+      return;
+    }
     try {
       await onCompose(created.workspace_id!, appPrompt(t, created, false), {
         id: created.id,
@@ -252,6 +266,7 @@ export function WorkspaceAppsHost({
             return app;
           }}
           onChange={(app) => {
+            if (!app && viewingLink) setOpen(false);
             setRefresh((n) => n + 1);
             setCatalog(
               (current) =>
@@ -292,7 +307,14 @@ export function WorkspaceAppsHost({
       ) : (
         inlineTrigger && trigger
       )}
-      {shown && (!requestedId || error || dirty) && (
+      {linked && !released && (
+        <AppLinkStatus
+          error={checking ? "" : error || t("workspaceApps.linkUnavailable")}
+          onReload={() => setRefresh((n) => n + 1)}
+          onClose={() => setOpen(false)}
+        />
+      )}
+      {shown && !linked && (
         <AppLibrary
           api={api}
           catalog={catalog}

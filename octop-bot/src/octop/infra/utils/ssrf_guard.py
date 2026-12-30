@@ -62,7 +62,7 @@ def _parse_https_host(url: str) -> tuple[str, int | None]:
 def _check_ip_not_private(ip_str: str) -> None:
     addr = ipaddress.ip_address(ip_str)
     if (
-        addr.is_private
+        not addr.is_global
         or addr.is_loopback
         or addr.is_link_local
         or addr.is_reserved
@@ -230,6 +230,7 @@ async def safe_request(
     data: typing.Any | None = None,
     headers: dict[str, str] | None = None,
     timeout: float = 20.0,
+    max_bytes: int | None = None,
 ) -> httpx.Response:
     """Validate, resolve, pin the IP, and perform an outbound HTTPS request.
 
@@ -243,8 +244,32 @@ async def safe_request(
     pin_ip = await _resolve_validated_ip(url)
     # Rebuild the request URL from validated components so the outbound call
     # does not reuse the original user-controlled string (CWE-918 / CodeQL).
-    netloc = f"{host}:{port}" if port is not None else host
-    request_url = urlunparse(("https", netloc, parsed.path or "/", "", parsed.query, ""))
-    transport = PinnedIPTransport(host, pin_ip)
+    authority = f"[{host}]" if ":" in host else host
+    netloc = f"{authority}:{port}" if port is not None else authority
+    request_url = urlunparse(("https", netloc, parsed.path or "/", parsed.params, parsed.query, ""))
+    transport = await asyncio.get_running_loop().run_in_executor(
+        None, PinnedIPTransport, host, pin_ip
+    )
     async with httpx.AsyncClient(transport=transport, timeout=timeout) as client:
-        return await client.request(method, request_url, json=json, data=data, headers=headers)
+        if max_bytes is None:
+            return await client.request(method, request_url, json=json, data=data, headers=headers)
+        async with client.stream(
+            method,
+            request_url,
+            json=json,
+            data=data,
+            headers={**(headers or {}), "Accept-Encoding": "identity"},
+        ) as response:
+            if response.headers.get("content-encoding", "identity").lower() != "identity":
+                raise UnsafeOutboundUrl("compressed response not allowed")
+            payload = bytearray()
+            async for chunk in response.aiter_raw():
+                if len(payload) + len(chunk) > max_bytes:
+                    raise UnsafeOutboundUrl("response too large")
+                payload.extend(chunk)
+            return httpx.Response(
+                response.status_code,
+                headers=response.headers,
+                content=bytes(payload),
+                request=response.request,
+            )

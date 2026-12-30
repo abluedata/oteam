@@ -17,6 +17,8 @@ export interface BackupFileItem {
   includes_plugins?: boolean;
   includes_knowledge?: boolean;
   includes_chats?: boolean;
+  app_drafts?: number;
+  app_drafts_skipped?: number;
   remote_status?: RemoteMirrorStatus;
   remote_checked_at?: string;
   remote_detail?: string;
@@ -165,6 +167,8 @@ export const backupApi = {
     name: string;
     agents: number;
     workspace_files: number;
+    app_drafts?: number;
+    app_drafts_skipped?: number;
   }> => {
     const qs = restoreConfig ? "" : "?restore_config=false";
     return request(

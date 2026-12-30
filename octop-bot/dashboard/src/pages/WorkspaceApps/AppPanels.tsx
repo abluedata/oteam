@@ -10,6 +10,7 @@ import type {
 import { apiErrorMessage } from "../../utils/apiError";
 import { copyText } from "../../utils/copyText";
 import { formatServerDateTime } from "../../utils/formatMessageTime";
+import notices from "./THIRD_PARTY_NOTICES.txt?url";
 import styles from "./viewer.module.less";
 
 interface PanelProps {
@@ -69,7 +70,18 @@ export function AppInfo({ app, api, timezone }: PanelProps) {
       </small>
       {app.brief && <p>{app.brief}</p>}
       {app.file && <code>{app.file}</code>}
-      {!external && <p>{t("workspaceApps.storageHint")}</p>}
+      {!external && (
+        <>
+          <p>{t("workspaceApps.storageHint")}</p>
+          <a
+            className={styles.link}
+            href={notices}
+            download="OTeam-apps-licenses.txt"
+          >
+            {t("workspaceApps.notices")}
+          </a>
+        </>
+      )}
       {app.version && !app.paused && url ? (
         <>
           <Address

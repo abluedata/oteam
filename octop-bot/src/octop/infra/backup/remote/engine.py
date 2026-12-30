@@ -51,7 +51,7 @@ def sha256_file(path: Path) -> str:
     return digest.hexdigest()
 
 
-def _flags_to_dict(flags: BackupContentFlags) -> dict[str, bool]:
+def _flags_to_dict(flags: BackupContentFlags) -> dict[str, bool | int]:
     return {
         "includes_config": flags.includes_config,
         "includes_workspaces": flags.includes_workspaces,
@@ -59,6 +59,8 @@ def _flags_to_dict(flags: BackupContentFlags) -> dict[str, bool]:
         "includes_plugins": flags.includes_plugins,
         "includes_knowledge": flags.includes_knowledge,
         "includes_chats": flags.includes_chats,
+        "app_drafts": flags.app_drafts,
+        "app_drafts_skipped": flags.app_drafts_skipped,
     }
 
 
@@ -70,6 +72,8 @@ def _flags_from_dict(raw: dict[str, Any]) -> BackupContentFlags:
         includes_plugins=bool(raw.get("includes_plugins", True)),
         includes_knowledge=bool(raw.get("includes_knowledge", True)),
         includes_chats=bool(raw.get("includes_chats", True)),
+        app_drafts=max(0, int(raw.get("app_drafts", 0))),
+        app_drafts_skipped=max(0, int(raw.get("app_drafts_skipped", 0))),
     )
 
 
@@ -125,12 +129,7 @@ class RemoteBackupEngine:
                 "size": obj.size,
                 "modified_at": modified,
                 "created_at": created,
-                "includes_config": flags.includes_config,
-                "includes_workspaces": flags.includes_workspaces,
-                "includes_skill_packages": flags.includes_skill_packages,
-                "includes_plugins": flags.includes_plugins,
-                "includes_knowledge": flags.includes_knowledge,
-                "includes_chats": flags.includes_chats,
+                **_flags_to_dict(flags),
                 "remote_status": "remote_ok",
             }
             mirror = self._index.get(obj.name)

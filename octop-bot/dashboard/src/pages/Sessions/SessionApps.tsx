@@ -21,13 +21,15 @@ import styles from "./Sessions.module.less";
 export function MobileAppButton() {
   const narrow = useIsMobile();
   const { t } = useTranslation();
-  const [, setSearchParams] = useSearchParams();
+  const [params, setSearchParams] = useSearchParams();
   if (!narrow) return null;
   return (
     <button
       type="button"
       className={styles.iconBtn}
       aria-label={t("workspaceApps.title")}
+      aria-haspopup="dialog"
+      aria-expanded={params.get("apps") === "1"}
       onClick={() =>
         setSearchParams(
           (prev) => {

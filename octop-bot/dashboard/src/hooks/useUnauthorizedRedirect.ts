@@ -13,13 +13,14 @@ import { rememberBotLoginPath } from "../utils/botClientRoute";
 export function useUnauthorizedRedirect(): void {
   const navigate = useNavigate();
   const location = useLocation();
-  const pathnameRef = useRef(location.pathname);
-  pathnameRef.current = location.pathname;
+  const locationRef = useRef(location);
+  locationRef.current = location;
 
   useEffect(() => {
     const handler = (event: Event) => {
       event.preventDefault();
-      rememberBotLoginPath(pathnameRef.current);
+      const { pathname, search } = locationRef.current;
+      rememberBotLoginPath(pathname, search);
       navigate("/login", { replace: true });
     };
     window.addEventListener(UNAUTHORIZED_EVENT, handler);

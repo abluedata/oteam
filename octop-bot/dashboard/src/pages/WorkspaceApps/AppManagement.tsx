@@ -1,12 +1,14 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { ArrowLeft, Bot, History, Inbox, X } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import type {
   AppAction,
+  AppAccessInfo,
   AppPage,
   WorkspaceApp,
   WorkspaceAppsApi,
 } from "../../api/modules/workspaceApps";
+import { AppAccessPanel } from "./AppAccessPanel";
 import { AppHistory, AppInbox, AppInfo } from "./AppPanels";
 import styles from "./viewer.module.less";
 
@@ -15,6 +17,8 @@ export type AppTool =
   | "about"
   | "history"
   | "inbox"
+  | "access"
+  | "design"
   | "source"
   | "remove"
   | AppAction;
@@ -22,14 +26,20 @@ export type AppTool =
 interface Props {
   app: WorkspaceApp;
   page?: AppPage;
-  tool: Exclude<AppTool, "source">;
+  tool: Exclude<AppTool, "source" | "design">;
   admin: boolean;
   api: WorkspaceAppsApi;
   timezone: string;
   busy: boolean;
   onTool: (tool?: AppTool, version?: number) => void;
   onEdit: () => void;
-  onChange: (action: AppAction | "remove", note: string) => void;
+  onDirty: (dirty: boolean) => void;
+  onDataChange: () => void;
+  onChange: (
+    action: AppAction | "remove",
+    note: string,
+    policyRevision?: number,
+  ) => void;
 }
 
 export function AppManagement({
@@ -42,12 +52,43 @@ export function AppManagement({
   busy,
   onTool,
   onEdit,
+  onDirty,
+  onDataChange,
   onChange,
 }: Props) {
   const { t } = useTranslation();
   const [note, setNote] = useState("");
   const { version, pending_version: pending, mine, paused } = app;
   const managed = mine || admin;
+  const review =
+    admin &&
+    app.audience === "internal" &&
+    (tool === "approve" || tool === "resume");
+  const [access, setAccess] = useState<AppAccessInfo>();
+  const [failed, setFailed] = useState(false);
+  const [attempt, retry] = useState(0);
+  useEffect(() => {
+    if (!review) return;
+    let active = true;
+    setAccess(undefined);
+    setFailed(false);
+    api.access(app.id).then(
+      (value) => {
+        if (active) setAccess(value);
+      },
+      () => {
+        if (active) setFailed(true);
+      },
+    );
+    return () => {
+      active = false;
+    };
+  }, [api, app.id, review, attempt]);
+  const capabilities = [
+    access?.agent && t("workspaceApps.reviewAccess.expert"),
+    access?.ingest && t("workspaceApps.board.events"),
+    access?.url && t("workspaceApps.accessPanel.source"),
+  ].filter(Boolean);
   const inbox = app.template === "feedback" || app.template === "events";
   const preview =
     tool === "submit"
@@ -104,6 +145,11 @@ export function AppManagement({
           {t("workspaceApps.withdraw")}
         </button>
       )}
+      {admin && app.audience === "internal" && (
+        <button className={styles.secondary} onClick={() => onTool("access")}>
+          {t("workspaceApps.access")}
+        </button>
+      )}
       {inbox && (
         <button className={styles.secondary} onClick={() => onTool("inbox")}>
           <Inbox size={14} />
@@ -135,7 +181,7 @@ export function AppManagement({
   const detail = { app, api, timezone };
   const home = tool === "manage" || !managed;
   return (
-    <section className={styles.panel}>
+    <section className={styles.panel} data-tool={tool}>
       <div className={styles.panelHeading}>
         {!home && (
           <button
@@ -166,6 +212,14 @@ export function AppManagement({
           )}
           <AppInfo {...detail} />
         </>
+      ) : tool === "access" ? (
+        admin && (
+          <AppAccessPanel
+            {...detail}
+            onDirty={onDirty}
+            onDataChange={onDataChange}
+          />
+        )
       ) : tool === "history" ? (
         <AppHistory {...detail} onView={(value) => onTool(undefined, value)} />
       ) : tool === "inbox" ? (
@@ -178,14 +232,59 @@ export function AppManagement({
               version: preview,
             })}
           </p>
-          {(tool === "submit" || tool === "approve" || tool === "resume") && (
-            <p className={styles.notice}>
-              {t(
-                app.audience === "external"
-                  ? "workspaceApps.externalScope"
-                  : "workspaceApps.internalScope",
-              )}
-            </p>
+          {review ? (
+            access ? (
+              <div className={styles.notice}>
+                <strong>
+                  {t("workspaceApps.reviewAccess.scope", {
+                    role: t("workspaceApps.accessPanel." + access.members),
+                    writers: access.writers.length,
+                    readers: access.readers.length,
+                  })}
+                </strong>
+                <div>{t("workspaceApps.reviewAccess.managers")}</div>
+                {capabilities.length > 0 && (
+                  <div>
+                    {t("workspaceApps.reviewAccess.enabled", {
+                      features: capabilities.join(" · "),
+                    })}
+                  </div>
+                )}
+                {access.url && (
+                  <div>{t("workspaceApps.accessPanel.sourceVisible")}</div>
+                )}
+                <button
+                  className={styles.link}
+                  disabled={busy}
+                  onClick={() => onTool("access")}
+                >
+                  {t("workspaceApps.access")}
+                </button>
+              </div>
+            ) : failed ? (
+              <div role="alert" className={styles.error}>
+                {t("workspaceApps.reviewAccess.unavailable")}
+                <button
+                  className={styles.link}
+                  disabled={busy}
+                  onClick={() => retry((n) => n + 1)}
+                >
+                  {t("workspaceApps.retry")}
+                </button>
+              </div>
+            ) : (
+              <p role="status">{t("workspaceApps.loading")}</p>
+            )
+          ) : (
+            (tool === "submit" || tool === "approve" || tool === "resume") && (
+              <p className={styles.notice}>
+                {t(
+                  app.audience === "external"
+                    ? "workspaceApps.externalScope"
+                    : "workspaceApps.internalScope",
+                )}
+              </p>
+            )
           )}
           {tool === "return" && (
             <textarea
@@ -194,7 +293,10 @@ export function AppManagement({
               placeholder={t("workspaceApps.note")}
               aria-label={t("workspaceApps.note")}
               value={note}
-              onChange={(e) => setNote(e.target.value)}
+              onChange={(e) => {
+                setNote(e.target.value);
+                onDirty(!!e.target.value);
+              }}
             />
           )}
           <div className={styles.footer}>
@@ -207,8 +309,14 @@ export function AppManagement({
             </button>
             <button
               className={tool === "remove" ? styles.danger : styles.primary}
-              disabled={busy || !ready}
-              onClick={() => onChange(tool, note.trim())}
+              disabled={busy || !ready || (review && !access)}
+              onClick={() =>
+                onChange(
+                  tool,
+                  note.trim(),
+                  review ? access?.revision : undefined,
+                )
+              }
             >
               {t(`workspaceApps.${tool}`)}
             </button>

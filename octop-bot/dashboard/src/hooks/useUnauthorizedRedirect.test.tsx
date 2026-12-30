@@ -3,12 +3,14 @@ import { act, render, screen } from "@testing-library/react";
 import { MemoryRouter, Route, Routes } from "react-router-dom";
 import { UNAUTHORIZED_EVENT } from "../api/request";
 import { useUnauthorizedRedirect } from "./useUnauthorizedRedirect";
+import { loginDestination } from "../utils/botClientRoute";
 
 function Harness() {
   useUnauthorizedRedirect();
   return (
     <Routes>
       <Route path="/chat" element={<div>chat screen</div>} />
+      <Route path="/sessions" element={<div>sessions</div>} />
       <Route path="/login" element={<div>login screen</div>} />
     </Routes>
   );
@@ -23,6 +25,18 @@ function dispatchUnauthorized(): Event {
 }
 
 describe("useUnauthorizedRedirect", () => {
+  it("retains an application link if the initial session has expired", () => {
+    const link = "/sessions?apps=app_01m123456789abcdefghjkmnpq";
+    render(
+      <MemoryRouter initialEntries={[link]}>
+        <Harness />
+      </MemoryRouter>,
+    );
+    dispatchUnauthorized();
+    expect(screen.getByText("login screen")).toBeInTheDocument();
+    expect(loginDestination()).toBe(link);
+  });
+
   it("routes to /login inside the SPA and cancels the hard navigation", () => {
     render(
       <MemoryRouter initialEntries={["/chat"]}>

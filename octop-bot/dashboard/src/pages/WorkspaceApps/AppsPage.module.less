@@ -51,7 +51,7 @@
   place-items: center;
   background: var(--fn-color-brand-bg);
   border: 1px solid var(--fn-color-brand-border);
-  color: var(--fn-color-brand);
+  color: @appAccentText;
 }
 
 .titleText {
@@ -86,12 +86,8 @@
   font-size: 13px;
   font-weight: 600;
   white-space: nowrap;
-  color: var(--fn-color-on-brand);
-  background: var(--fn-color-brand);
+  .actionColors();
   box-shadow: 0 2px 8px var(--fn-color-brand-shadow);
-  &:hover:not(:disabled) {
-    background: var(--fn-color-brand-hover);
-  }
 }
 
 .toolbar {
@@ -144,7 +140,7 @@
 
 .tabBtn[aria-pressed="true"] .tabCount {
   background: var(--fn-color-brand-bg);
-  color: var(--fn-color-brand);
+  color: @appAccentText;
 }
 
 .searchWrap {
@@ -272,7 +268,7 @@
   font-size: 16px;
   font-weight: 650;
   background: var(--fn-color-brand-bg);
-  color: var(--fn-color-brand);
+  color: @appAccentText;
 }
 
 .cardMeta {
@@ -311,15 +307,23 @@
   color: var(--fn-text-secondary);
   &[data-state="live"] {
     background: var(--fn-bg-success-light);
-    color: var(--fn-color-success);
+    color: color-mix(
+      in srgb,
+      var(--fn-color-success) 55%,
+      var(--fn-text-primary)
+    );
   }
   &[data-state="pending"] {
     background: var(--fn-bg-warning-light);
-    color: var(--fn-color-warning-text);
+    color: color-mix(
+      in srgb,
+      var(--fn-color-warning-text) 65%,
+      var(--fn-text-primary)
+    );
   }
   &[data-state="paused"] {
     background: var(--fn-bg-danger-light);
-    color: var(--fn-text-danger);
+    color: @appDangerText;
   }
 }
 
@@ -373,7 +377,7 @@
   color: var(--fn-text-secondary);
   background: var(--fn-bg-secondary);
   &:hover:not(:disabled) {
-    color: var(--fn-color-brand);
+    color: @appAccentText;
     background: var(--fn-color-brand-bg);
   }
 }
@@ -437,7 +441,7 @@
   place-items: center;
   background: var(--fn-color-brand-bg);
   border: 1px solid var(--fn-color-brand-border);
-  color: var(--fn-color-brand);
+  color: @appAccentText;
   margin-bottom: 4px;
 }
 
