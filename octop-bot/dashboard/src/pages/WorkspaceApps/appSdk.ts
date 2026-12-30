@@ -56,6 +56,8 @@ export const bridge = `<script>
   window.oteam = Object.freeze({
     load: () => call("load"),
     save: value => call("save", {value}),
+    saveIfUnchanged: value => call("save", {value, guarded:true}),
+    setDirty: (dirty, text) => port.postMessage({jsonrpc:"2.0",method:"notifications/oteam/dirty",params:{dirty:!!dirty,text}}),
     table,
     ask: prompt => call("ask",{prompt}),
     tools: Object.freeze({call})

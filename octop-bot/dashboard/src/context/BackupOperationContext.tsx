@@ -100,8 +100,15 @@ export function BackupOperationProvider({ children }: { children: ReactNode }) {
     async (options: CreateBackupOptions) => {
       if (!beginLocal("create")) return false;
       try {
-        await backupApi.createBackup(options);
-        message.success(t("backup.createSuccess"));
+        const { item } = await backupApi.createBackup(options);
+        if (item.app_drafts_skipped) {
+          message.warning(
+            t("backup.unreadableDrafts", { count: item.app_drafts_skipped }),
+            12,
+          );
+        } else {
+          message.success(t("backup.createSuccess"));
+        }
         notifySettled();
         return true;
       } catch (err: unknown) {
@@ -119,8 +126,15 @@ export function BackupOperationProvider({ children }: { children: ReactNode }) {
   const runAutoBackup = useCallback(async () => {
     if (!beginLocal("auto")) return false;
     try {
-      await backupApi.runAutoBackup();
-      message.success(t("backup.autoRunSuccess"));
+      const { item } = await backupApi.runAutoBackup();
+      if (item.app_drafts_skipped) {
+        message.warning(
+          t("backup.unreadableDrafts", { count: item.app_drafts_skipped }),
+          12,
+        );
+      } else {
+        message.success(t("backup.autoRunSuccess"));
+      }
       notifySettled();
       return true;
     } catch (err: unknown) {
@@ -143,8 +157,15 @@ export function BackupOperationProvider({ children }: { children: ReactNode }) {
           t("backup.importSuccess", {
             agents: result.agents,
             files: result.workspace_files,
+            drafts: result.app_drafts ?? 0,
           }),
         );
+        if (result.app_drafts_skipped) {
+          message.warning(
+            t("backup.reviewDrafts", { count: result.app_drafts_skipped }),
+            12,
+          );
+        }
         notifySettled();
         return true;
       } catch (err: unknown) {

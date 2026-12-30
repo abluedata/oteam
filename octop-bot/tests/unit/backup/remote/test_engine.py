@@ -144,3 +144,25 @@ async def test_ensure_local_downloads_when_missing(layout: PathLayout) -> None:
     assert dest.read_bytes() == b"from-cloud"
     again = await engine.ensure_local(name)
     assert again == dest
+
+
+@pytest.mark.asyncio
+async def test_catalog_reports_app_draft_counts_from_mirror_metadata(
+    layout: PathLayout, tmp_path: Path
+) -> None:
+    import tarfile
+    from io import BytesIO
+
+    name = "octop-backup-20260701T010000Z.tar.gz"
+    archive = tmp_path / name
+    metadata = b'{"app_drafts":2,"app_drafts_skipped":1}'
+    with tarfile.open(archive, "w:gz") as tf:
+        info = tarfile.TarInfo("manifest.json")
+        info.size = len(metadata)
+        tf.addfile(info, BytesIO(metadata))
+    provider = _FakeProvider()
+    engine = RemoteBackupEngine(paths=layout, provider=provider)
+    assert (await engine.mirror(archive)).status == "remote_ok"
+    assert not (layout.backups_dir / name).exists()
+    [entry] = await engine.list_catalog()
+    assert entry["app_drafts"] == 2 and entry["app_drafts_skipped"] == 1

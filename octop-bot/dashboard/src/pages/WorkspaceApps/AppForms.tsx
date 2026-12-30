@@ -1,4 +1,4 @@
-import { useState, type FormEvent } from "react";
+import { useEffect, useState } from "react";
 import { ChevronRight, Lightbulb, RefreshCw } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import type {
@@ -48,30 +48,46 @@ export function AppForm({
   busy,
   onCreate,
   onCancel,
+  onDirty,
+  onExample,
 }: {
   audience: AppAudience;
   initial: AppTemplate;
   busy: boolean;
-  onCreate: (draft: AppDraft) => void;
+  onCreate: (draft: AppDraft, preview: boolean) => void;
+  onDirty: (value: boolean) => void;
+  onExample?: (template: AppTemplate) => void;
   onCancel: () => void;
 }) {
   const { t, i18n } = useTranslation();
   const choices = templates[audience];
   const [template, setTemplate] = useState(initial);
   const first =
-    initial === "blank" ? { title: "", brief: "" } : example(t, initial);
+    template === "blank" ? { title: "", brief: "" } : example(t, template);
   const [title, setTitle] = useState(first.title);
   const [brief, setBrief] = useState(first.brief);
+  const [publicIntro, setPublicIntro] = useState("");
   const valid = Boolean(title.trim() && brief.trim());
+  const dirty = title !== first.title || brief !== first.brief || !!publicIntro;
+  const preset = template !== "blank";
+  useEffect(() => {
+    onDirty(dirty);
+    return () => onDirty(false);
+  }, [onDirty, dirty]);
   function nextExample() {
+    if (dirty && !window.confirm(t("workspaceApps.discard"))) return;
     const next = choices[(choices.indexOf(template) + 1) % choices.length];
+    if (onExample) {
+      onExample(next);
+      return;
+    }
     const value = example(t, next);
     setTemplate(next);
     setTitle(value.title);
     setBrief(value.brief);
+    setPublicIntro("");
   }
-  function submit(event: FormEvent) {
-    event.preventDefault();
+  function create(preview: boolean) {
     if (busy || !valid) return;
     const input = {
       title: title.trim(),
@@ -79,21 +95,35 @@ export function AppForm({
       template,
       audience,
     };
-    onCreate({
-      ...input,
-      html: starterHtml(input, t, i18n.resolvedLanguage || i18n.language),
-    });
+    onCreate(
+      {
+        ...input,
+        html: starterHtml(
+          { ...input, publicIntro },
+          t,
+          i18n.resolvedLanguage || i18n.language,
+        ),
+      },
+      preview,
+    );
   }
   return (
-    <form className={styles.form} onSubmit={submit}>
-      <p>{t("workspaceApps.createHint")}</p>
+    <form
+      className={styles.form}
+      onSubmit={(e) => {
+        e.preventDefault();
+        create(preset);
+      }}
+    >
+      <p>{t(preset ? "workspaceApps.tryHint" : "workspaceApps.createHint")}</p>
       {audience === "external" && (
         <p className={styles.notice}>{t("workspaceApps.externalHint")}</p>
       )}
       <label>
         {t("workspaceApps.name")}
         <input
-          autoFocus
+          type="text"
+          autoFocus={!preset}
           maxLength={60}
           required
           value={title}
@@ -101,6 +131,18 @@ export function AppForm({
           placeholder={t("workspaceApps.nameHint")}
         />
       </label>
+      {template === "showcase" && (
+        <label>
+          {t("workspaceApps.publicIntro")}
+          <textarea
+            rows={3}
+            maxLength={2000}
+            value={publicIntro}
+            placeholder={t("workspaceApps.publicIntroHint")}
+            onChange={(e) => setPublicIntro(e.target.value)}
+          />
+        </label>
+      )}
       <div className={styles.labelRow}>
         <label htmlFor="workspace-app-brief">
           {t("workspaceApps.requirement")}
@@ -141,12 +183,22 @@ export function AppForm({
         >
           {t("workspaceApps.cancel")}
         </button>
+        {preset && (
+          <button
+            type="button"
+            className={styles.secondary}
+            disabled={busy || !valid}
+            onClick={() => create(false)}
+          >
+            {t("workspaceApps.customize")}
+          </button>
+        )}
         <button
           className={styles.primary}
           type="submit"
           disabled={busy || !valid}
         >
-          {t("workspaceApps.next")}
+          {t(preset ? "workspaceApps.createTrial" : "workspaceApps.next")}
         </button>
       </div>
     </form>

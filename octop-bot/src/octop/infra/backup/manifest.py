@@ -33,6 +33,8 @@ class BackupManifest:
     includes_plugins: bool = False
     includes_knowledge: bool = False
     includes_chats: bool = True
+    app_drafts: int = 0
+    app_drafts_skipped: int = 0
 
     def to_json(self) -> str:
         payload: dict[str, Any] = {
@@ -50,6 +52,8 @@ class BackupManifest:
             "includes_plugins": self.includes_plugins,
             "includes_knowledge": self.includes_knowledge,
             "includes_chats": self.includes_chats,
+            "app_drafts": self.app_drafts,
+            "app_drafts_skipped": self.app_drafts_skipped,
             "agents": [asdict(a) for a in self.agents],
         }
         return json.dumps(payload, indent=2, ensure_ascii=False)
@@ -89,6 +93,8 @@ class BackupManifest:
             ),
             # Legacy archives dumped the full database; missing key means chats are present.
             includes_chats=bool(data["includes_chats"]) if "includes_chats" in data else True,
+            app_drafts=max(0, int(data.get("app_drafts", 0))),
+            app_drafts_skipped=max(0, int(data.get("app_drafts_skipped", 0))),
         )
 
     @classmethod

@@ -31,7 +31,7 @@
   cursor: pointer;
   &:hover,
   &[data-active] {
-    color: var(--fn-color-brand);
+    color: @appAccentText;
     border-color: var(--fn-color-brand-border);
     background: var(--fn-color-brand-bg);
   }
@@ -44,8 +44,34 @@
   .controls();
 }
 
+.linkStatus {
+  .controls();
+  display: grid;
+  gap: 12px;
+  box-sizing: border-box;
+  width: min(100%, 480px);
+  max-height: 100%;
+  overflow-y: auto;
+  background: var(--fn-bg-elevated);
+  margin: auto;
+  padding: 24px;
+  border-radius: 14px;
+  p {
+    font-size: 14px;
+    color: var(--fn-text-secondary);
+    overflow-wrap: anywhere;
+  }
+  .footer button {
+    min-height: 44px;
+    padding-inline: 16px;
+  }
+}
+
 .dialog {
   .controls();
+  &[data-centered]:has(.linkStatus) {
+    overflow-y: auto;
+  }
   --dialog-height: calc(100dvh - 68px);
   position: fixed;
   padding: 0;
@@ -148,7 +174,7 @@
     }
     &:hover:not(:disabled) {
       background: none;
-      color: var(--fn-color-brand);
+      color: @appAccentText;
     }
   }
   h2,
@@ -181,7 +207,7 @@
   place-items: center;
   border-radius: 9px;
   background: var(--fn-color-brand-bg);
-  color: var(--fn-color-brand);
+  color: @appAccentText;
 }
 .emptyIcon {
   width: 40px;
@@ -282,7 +308,7 @@
     }
     &[data-pinned] {
       opacity: 1;
-      color: var(--fn-color-brand);
+      color: @appAccentText;
     }
   }
   &:hover,
@@ -323,6 +349,7 @@
   .notice {
     margin: 0;
   }
+  label > textarea,
   input:not([type="checkbox"]):not([type="radio"]) {
     margin-top: 6px;
     font-weight: 400;
@@ -379,5 +406,45 @@
       width: 16px;
       height: 16px;
     }
+  }
+}
+
+@media (max-width: 767px), (max-height: 720px) {
+  .content {
+    scroll-padding-bottom: 78px;
+  }
+  .controlsScope,
+  .dialog {
+    form.form {
+      flex: none;
+      gap: 10px;
+      padding-bottom: 0;
+      input,
+      textarea {
+        font-size: 16px;
+      }
+      .footer {
+        position: sticky;
+        bottom: 0;
+        z-index: 1;
+        background: var(--fn-bg-elevated);
+        border-top: 1px solid var(--fn-border-secondary);
+        padding-block: 8px;
+        gap: 6px;
+        flex-wrap: nowrap;
+        button {
+          min-height: 42px;
+          padding-inline: 9px;
+          line-height: 1.3;
+          white-space: normal;
+        }
+      }
+    }
+  }
+}
+
+@media (max-width: 480px) and (max-height: 640px) {
+  .controlsScope form.form textarea {
+    height: calc(4lh + 18px);
   }
 }

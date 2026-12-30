@@ -17,6 +17,7 @@ Template = Literal[
     "blank", "release", "radar", "revenue", "tracker", "showcase", "feedback", "events"
 ]
 AppId = Annotated[str, StringConstraints(pattern=r"^app_[0-9a-z]{26}$")]
+SubmissionId = Annotated[str, StringConstraints(pattern=r"^[0-9a-f]{32}$")]
 PageSource = Annotated[str, StringConstraints(min_length=1, max_length=1024 * 1024)]
 PlainText = Annotated[str, StringConstraints(pattern=r"^[^\x00]*$")]
 
@@ -89,12 +90,15 @@ class WorkspaceAppPage(BaseModel):
 
 class SaveAppDraft(AppInput):
     html: PageSource
-    expected: PageSource
+    expected: PageSource | None = Field(
+        description="Current source, or explicit null to recover a missing draft without overwriting a file."
+    )
 
 
 class AppReviewAction(AppInput):
     action: Literal["submit", "approve", "return", "withdraw", "pause", "resume"]
     version: int = Field(ge=0)
+    policy_revision: int | None = Field(default=None, ge=0, le=2147483646, strict=True)
     expected: PageSource | None = None
     note: PlainText = Field(default="", max_length=500)
 
@@ -126,7 +130,21 @@ class WorkspaceAppDocument(AppInput):
         return content
 
 
+class SaveAppDocument(WorkspaceAppDocument):
+    # The host binds a running release. Drafts and older clients omit this.
+    version: int | None = Field(default=None, gt=0, strict=True)
+    # Missing on legacy saves. An empty string means the reader saw no document.
+    expected: str | None = Field(default=None, max_length=65536)
+
+    @field_validator("expected")
+    @classmethod
+    def validate_expected(cls, value: str | None) -> str | None:
+        return WorkspaceAppDocument.validate_content(value) if value is not None else None
+
+
 class WorkspaceAppEventInput(AppInput):
+    request_id: SubmissionId | None = None
+    version: int | None = Field(default=None, gt=0, strict=True)
     message: Annotated[
         PlainText, StringConstraints(strip_whitespace=True, min_length=1, max_length=2000)
     ]

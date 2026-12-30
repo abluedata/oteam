@@ -19,6 +19,7 @@ from octop.infra.agents.workspace.dir import (
     system_files_path_from_config,
     workspace_dir_from_config_json,
 )
+from octop.infra.backup.app_drafts import DRAFTS_DIR, restore_app_drafts, stage_app_drafts
 from octop.infra.backup.chats import (
     CHAT_TABLES_CHILD_FIRST,
     capture_chat_tables,
@@ -271,6 +272,8 @@ def create_system_backup(
                 # Credentials stay on this instance. The copy must not carry them.
                 redact_secrets_from_sqlite_file(db_dest)
 
+            if include_workspaces:
+                stage_app_drafts(root, paths, pool, manifest)
             manifest_path = root / _MANIFEST_NAME
             manifest_path.write_text(manifest.to_json(), encoding="utf-8")
 
@@ -294,6 +297,7 @@ def create_system_backup(
                 if include_config and env_path.is_file():
                     tf.add(root / _CONFIG_DIR / "env", arcname=f"{_CONFIG_DIR}/env")
                 if include_workspaces:
+                    _add_dir(tf, root / DRAFTS_DIR, DRAFTS_DIR, skip_chats=False)
                     for row in agent_rows:
                         agent_id = str(row.agent_id)
                         try:
@@ -704,29 +708,20 @@ def restore_system_backup(
             shutil.copy2(src_file, dest)
             restored_workspaces += 1
 
-        restored_skill_package_files = 0
-        if manifest.includes_skill_packages:
-            restored_skill_package_files = _replace_tree_from_archive(
-                extracted,
-                paths.skill_packages_dir,
-                _SKILL_PACKAGES_DIR,
-            )
+        drafts, skipped_drafts = restore_app_drafts(extracted, paths, pool, manifest)
 
-        restored_plugin_files = 0
-        if manifest.includes_plugins:
-            restored_plugin_files = _replace_tree_from_archive(
-                extracted,
-                paths.plugins_dir,
-                _PLUGINS_DIR,
-            )
+        def restore_tree(enabled: bool, dest: Path, name: str) -> int:
+            return _replace_tree_from_archive(extracted, dest, name) if enabled else 0
 
-        restored_knowledge_files = 0
-        if manifest.includes_knowledge:
-            restored_knowledge_files = _replace_tree_from_archive(
-                extracted,
-                paths.knowledge_dir,
-                _KNOWLEDGE_DIR,
-            )
+        restored_skill_package_files = restore_tree(
+            manifest.includes_skill_packages, paths.skill_packages_dir, _SKILL_PACKAGES_DIR
+        )
+        restored_plugin_files = restore_tree(
+            manifest.includes_plugins, paths.plugins_dir, _PLUGINS_DIR
+        )
+        restored_knowledge_files = restore_tree(
+            manifest.includes_knowledge, paths.knowledge_dir, _KNOWLEDGE_DIR
+        )
 
         preserved_chat_rows, skipped_chat_rows = (
             restore_preserved_chats(pool, saved_chats) if saved_chats is not None else (0, 0)
@@ -742,6 +737,8 @@ def restore_system_backup(
         "octop_version": manifest.octop_version,
         "agents": len(manifest.agents),
         "workspace_files": restored_workspaces,
+        "app_drafts": drafts,
+        "app_drafts_skipped": skipped_drafts,
         "skill_package_files": restored_skill_package_files,
         "plugin_files": restored_plugin_files,
         "knowledge_files": restored_knowledge_files,

@@ -2,12 +2,16 @@
 
 from __future__ import annotations
 
+import hashlib
 import json
 import math
 from dataclasses import dataclass
+from time import time
 
-from octop.infra.crypto.fernet import seal_text
-from octop.infra.db.repos.app_runtime import AppRecord, RuntimeScope
+from cryptography.fernet import InvalidToken
+
+from octop.infra.crypto.fernet import decrypt_str, seal_text
+from octop.infra.db.repos.app_runtime import SYNC_COOLDOWN_SECONDS, AppRecord, RuntimeScope
 from octop.infra.db.repos.workspace_apps import WorkspaceAppRow
 from octop.infra.errors import ErrorCode, OctopError
 from octop.infra.users.identity import User
@@ -22,8 +26,13 @@ from octop.infra.workspace_apps.runtime_models import (
     AppRecordView,
     AppRuntimeRequest,
     AppRuntimeResult,
+    BoardChangeInfo,
+    BoardChanges,
+    BoardSyncInfo,
+    CheckApp,
     ConfigureAppAccess,
     DeleteRecord,
+    ImportBoardEntries,
     InsertRecord,
     ListRecords,
     SummarizeRecords,
@@ -33,6 +42,14 @@ from octop.infra.workspace_apps.runtime_models import (
 from octop.infra.workspace_apps.service import WorkspaceApps
 
 APP_SECRET_PURPOSE = "workspace_app_fernet"
+
+
+def _sync_status(status: str, started: int) -> str:
+    # A stopped worker cannot finish its claim. Once a new run is allowed
+    # the previous claim must not keep showing as active indefinitely.
+    if status == "running" and started + SYNC_COOLDOWN_SECONDS <= time():
+        return "failed"
+    return status
 
 
 @dataclass(frozen=True)
@@ -73,6 +90,16 @@ class AppCapabilities:
         def names(ids: list[int]) -> list[str]:
             return [item.username for uid in ids if (item := self.services.user_repo.get(uid))]
 
+        # Backups do not carry the instance's encryption key. Only the administrator
+        # needs this signal. Do not return a credential or contact the upstream.
+        unavailable = False
+        if row["credential"]:
+            try:
+                decrypt_str(
+                    self.services.secret_repo, APP_SECRET_PURPOSE, row["credential"].encode("ascii")
+                )
+            except (InvalidToken, ValueError):
+                unavailable = True
         return AppAccessInfo(
             revision=row["revision"],
             members=policy.members,
@@ -83,8 +110,9 @@ class AppCapabilities:
             url=row["endpoint"],
             interval_minutes=row["interval_minutes"],
             has_token=bool(row["credential"]),
+            token_unavailable=unavailable,
             last_run=row["last_run"],
-            last_status=row["last_status"],
+            last_status=_sync_status(row["last_status"], row["last_run"]),
         )
 
     def configure(self, user: User, app_id: str, body: ConfigureAppAccess) -> AppAccessInfo:
@@ -106,12 +134,15 @@ class AppCapabilities:
             # Never send a saved secret to a different destination.
             raise OctopError.localized(ErrorCode.WORKSPACE_APP_ACCESS)
 
-        def members(names: list[str]) -> list[int]:
+        def members(field: str, names: list[str]) -> list[int]:
             ids = []
-            for name in names:
+            for index, name in enumerate(names):
                 account = self.services.user_repo.get_by_username(name)
                 if not account or account.disabled:
-                    raise OctopError.localized(ErrorCode.WORKSPACE_APP_ACCESS)
+                    raise OctopError.localized(
+                        ErrorCode.WORKSPACE_APP_ACCESS,
+                        details={"field": field, "index": index},
+                    )
                 ids.append(account.id)
             return list(dict.fromkeys(ids))
 
@@ -120,8 +151,8 @@ class AppCapabilities:
             agent=body.agent,
             ingest=body.ingest,
             source=bool(body.url),
-            readers=members(body.readers),
-            writers=members(body.writers),
+            readers=members("readers", body.readers),
+            writers=members("writers", body.writers),
         )
         if set(policy.readers).intersection(policy.writers):
             raise OctopError.localized(ErrorCode.WORKSPACE_APP_ACCESS)
@@ -163,8 +194,50 @@ class AppCapabilities:
     def execute(self, user: User, app_id: str, body: AppRuntimeRequest) -> AppRuntimeResult:
         grant = self.grant(user, app_id, body.version)
         action = body.action
+        if isinstance(action, CheckApp):
+            return AppRuntimeResult(writable=grant.writable, agent=grant.agent)
         writable = grant.writable and action.table not in ("source", "events")
         result = AppRuntimeResult(writable=writable, agent=grant.agent)
+        if isinstance(action, BoardChanges):
+            if not grant.tracker or action.table in ("source", "events"):
+                raise OctopError.localized(ErrorCode.FORBIDDEN)
+            snapshot = self.repo.board_changes(
+                grant.scope, action.table, source=grant.source, known=action.known
+            )
+            if snapshot is None:
+                raise OctopError.localized(ErrorCode.WORKSPACE_APP_CHANGED)
+            changes = BoardChangeInfo(checked_at=int(time()), stamps=snapshot.stamps)
+            if action.known is not None:
+                changes.tables = {
+                    name: [_view(row) for row in records]
+                    for name, records in snapshot.tables.items()
+                }
+            if grant.source:
+                changes.sync = BoardSyncInfo(
+                    status=_sync_status(snapshot.last_status, snapshot.last_run),
+                    last_run=snapshot.last_run,
+                )
+            result.changes = changes
+            return result
+        if isinstance(action, ImportBoardEntries):
+            if not grant.tracker or not writable:
+                raise OctopError.localized(ErrorCode.FORBIDDEN)
+            expected = {action.table: action.stamp}
+            expected.update(action.feed_stamps.items())
+            saved = self.repo.import_records(
+                grant.scope,
+                action.table,
+                user.id,
+                expected,
+                [(new_ulid().lower(), record_json(item.model_dump())) for item in action.records],
+                max_rows=MAX_ROWS,
+                max_total=MAX_TOTAL,
+            )
+            if saved == "changed":
+                raise OctopError.localized(ErrorCode.WORKSPACE_APP_CHANGED)
+            if saved == "full":
+                raise OctopError.localized(ErrorCode.WORKSPACE_APP_LIMIT)
+            return result
         if action.table == "source" and not grant.source:
             if isinstance(action, ListRecords):
                 return result
@@ -200,21 +273,53 @@ class AppCapabilities:
         self, user: User, grant: Grant, action: InsertRecord | UpdateRecord | DeleteRecord
     ) -> AppRuntimeResult:
         tracking_key = None
+        expected_feed = None
         if grant.tracker and action.table != "events" and not isinstance(action, DeleteRecord):
             origin = action.data.get("sourceKey")
             if isinstance(origin, str):
                 tracking_key = origin
+                if isinstance(action, InsertRecord):
+                    feed, _, key = origin.partition(":")
+                    if (
+                        not grant.scope.version
+                        or not action.feed_stamp
+                        or not key
+                        or feed not in ("source", "events")
+                        or (feed == "source" and not grant.source)
+                    ):
+                        raise OctopError.localized(ErrorCode.WORKSPACE_APP_CHANGED)
+                    expected_feed = (feed, action.feed_stamp)
+        request_id = action.request_id if isinstance(action, InsertRecord) else None
+        if request_id:
+            # Reuse the public id for a retry by the same user in the same data space.
+            seed = json.dumps((*grant.scope.key(action.table), user.id, request_id))
+            record_id = hashlib.sha256(seed.encode()).hexdigest()[:26]
+        else:
+            record_id = new_ulid().lower() if isinstance(action, InsertRecord) else action.id
         row = self.repo.mutate(
             grant.scope,
             action.table,
             user.id,
-            new_ulid().lower() if isinstance(action, InsertRecord) else action.id,
+            record_id,
             0 if isinstance(action, InsertRecord) else action.revision,
             record_json(action.data) if isinstance(action, (InsertRecord, UpdateRecord)) else None,
             tracking_key=tracking_key,
+            expected_feed=expected_feed,
             max_rows=MAX_ROWS,
             max_total=MAX_TOTAL,
+            retryable=bool(request_id),
+            recover_only=isinstance(action, InsertRecord) and action.recover_only,
         )
+        if row == "missing":
+            raise OctopError.localized(
+                ErrorCode.WORKSPACE_APP_CHANGED, details={"record_id": record_id, "missing": True}
+            )
+        if row == "existing":
+            # Let the same author reconcile a lost acknowledgement with an
+            # ordinary revision-checked edit. Never echo either payload.
+            raise OctopError.localized(
+                ErrorCode.WORKSPACE_APP_CHANGED, details={"record_id": record_id}
+            )
         if row == "changed":
             raise OctopError.localized(ErrorCode.WORKSPACE_APP_CHANGED)
         if row == "full":

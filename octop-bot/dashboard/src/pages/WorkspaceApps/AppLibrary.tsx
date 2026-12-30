@@ -45,7 +45,7 @@ interface Props {
   onOpen: (item: WorkspaceApp, mode?: AppMode) => void;
   onShareToChat?: (title: string, url: string) => Promise<void>;
   onCompose: (item: WorkspaceApp, useInChat: boolean) => Promise<void>;
-  onCreate: (draft: AppDraft) => Promise<void>;
+  onCreate: (draft: AppDraft, preview: boolean) => Promise<void>;
   editing: boolean;
 }
 
@@ -90,6 +90,7 @@ export function AppLibrary({
     (item) => catalog?.admin && item.pending_version,
   );
   const myPins = matches.filter((item) => catalog?.pins.includes(item.id));
+  const [dirty, setDirty] = useState(false);
   const canCreate = !!catalog?.can_create && !editing;
   const list = screen === "list";
   const title =
@@ -108,7 +109,7 @@ export function AppLibrary({
     setScreen(next);
   }
   function back() {
-    if (busy) return;
+    if (busy || (dirty && !window.confirm(t("workspaceApps.discard")))) return;
     if (list) onClose();
     else go("list");
   }
@@ -310,7 +311,9 @@ export function AppLibrary({
     <button
       type="button"
       className={styles.primary}
-      onClick={() => (internal ? start("blank") : go("templates"))}
+      onClick={() =>
+        internal && !items.length ? start("blank") : go("templates")
+      }
     >
       <Plus size={15} />
       {t("workspaceApps.new")}
@@ -498,7 +501,13 @@ export function AppLibrary({
         )}
         {screen === "templates" && (
           <div className={styles.form}>
-            <p>{t("workspaceApps.externalHint")}</p>
+            <p>
+              {t(
+                internal
+                  ? "workspaceApps.quickStart"
+                  : "workspaceApps.externalHint",
+              )}
+            </p>
             <TemplateChoices audience={audience} onChoose={start} />
             <button
               type="button"
@@ -516,7 +525,8 @@ export function AppLibrary({
             audience={audience}
             busy={busy}
             onCancel={back}
-            onCreate={(draft) => run(() => onCreate(draft))}
+            onDirty={setDirty}
+            onCreate={(draft, preview) => run(() => onCreate(draft, preview))}
           />
         )}
         {screen === "settings" && catalog && (

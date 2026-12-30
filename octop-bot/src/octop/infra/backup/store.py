@@ -72,6 +72,8 @@ class BackupFileInfo:
     includes_plugins: bool = True
     includes_knowledge: bool = True
     includes_chats: bool = True
+    app_drafts: int = 0
+    app_drafts_skipped: int = 0
 
     def to_dict(self) -> dict[str, str | int | bool]:
         return {
@@ -85,6 +87,8 @@ class BackupFileInfo:
             "includes_plugins": self.includes_plugins,
             "includes_knowledge": self.includes_knowledge,
             "includes_chats": self.includes_chats,
+            "app_drafts": self.app_drafts,
+            "app_drafts_skipped": self.app_drafts_skipped,
         }
 
 
@@ -132,6 +136,8 @@ def backup_file_info(path: Path) -> BackupFileInfo:
         includes_plugins=contents.includes_plugins,
         includes_knowledge=contents.includes_knowledge,
         includes_chats=contents.includes_chats,
+        app_drafts=contents.app_drafts,
+        app_drafts_skipped=contents.app_drafts_skipped,
     )
 
 
@@ -143,6 +149,8 @@ class BackupContentFlags:
     includes_plugins: bool = True
     includes_knowledge: bool = True
     includes_chats: bool = True
+    app_drafts: int = 0
+    app_drafts_skipped: int = 0
 
 
 _FULL_CONTENTS = BackupContentFlags()
@@ -185,11 +193,14 @@ def peek_backup_contents(path: Path) -> BackupContentFlags:
         return _FULL_CONTENTS
     return BackupContentFlags(
         includes_config=bool(manifest.includes_config or manifest.includes_env),
-        includes_workspaces=any(entry.workspace_included for entry in manifest.agents),
+        includes_workspaces=bool(manifest.app_drafts)
+        or any(entry.workspace_included for entry in manifest.agents),
         includes_skill_packages=bool(manifest.includes_skill_packages),
         includes_plugins=bool(manifest.includes_plugins),
         includes_knowledge=bool(manifest.includes_knowledge),
         includes_chats=bool(manifest.includes_chats),
+        app_drafts=manifest.app_drafts,
+        app_drafts_skipped=manifest.app_drafts_skipped,
     )
 
 

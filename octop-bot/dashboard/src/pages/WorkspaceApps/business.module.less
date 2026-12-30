@@ -1,4 +1,6 @@
-.board {
+@import (reference) "./controls.less";
+
+div.board {
   flex: 1;
   min-height: 0;
   container-type: inline-size;
@@ -24,12 +26,21 @@
 }
 .scope {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: 6px;
   font-size: 12px;
   color: var(--fn-text-secondary);
   margin-bottom: 6px;
-  &::before {
+  time {
+    margin-inline-start: auto;
+    font-variant-numeric: tabular-nums;
+    white-space: nowrap;
+  }
+  > span::before {
+    display: inline-block;
+    margin-inline-end: 6px;
+    vertical-align: middle;
     content: "";
     background: var(--fn-color-brand);
     height: 6px;
@@ -37,7 +48,7 @@
     border-radius: 50%;
   }
 }
-.summary {
+section.summary {
   padding-block: 8px 20px;
   h3 {
     margin-bottom: 10px;
@@ -66,8 +77,8 @@
       font-variant-numeric: tabular-nums;
       color: var(--fn-text-primary);
     }
-    &[data-status="late"] strong {
-      color: var(--fn-text-danger);
+    &[data-status="late"]:not([data-empty]) strong {
+      color: @appDangerText;
     }
   }
 }
@@ -82,6 +93,15 @@
   align-items: center;
   gap: 8px;
 }
+.entryActions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.ledger .line {
+  flex-wrap: wrap;
+}
 .line {
   justify-content: space-between;
   margin-bottom: 10px;
@@ -94,24 +114,111 @@
     min-width: 0;
   }
 }
-.entry,
+dialog.entry {
+  width: min(440px, calc(100vw - 28px));
+  max-height: min(88dvh, 760px);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  box-sizing: border-box;
+  margin: auto;
+  padding: 20px;
+  border: 1px solid var(--fn-border-primary);
+  border-radius: 16px;
+  color: var(--fn-text-primary);
+  background: var(--fn-bg-elevated);
+  &::backdrop {
+    background: rgb(0 0 0 / 36%);
+  }
+  form {
+    display: grid;
+    min-width: 0;
+    gap: 12px;
+  }
+  h2 {
+    font-size: 17px;
+    margin: 0;
+  }
+  .fields {
+    margin: 0;
+    gap: 12px;
+  }
+  label {
+    min-width: 0;
+    display: grid;
+    gap: 5px;
+    color: var(--fn-text-secondary);
+  }
+  input {
+    color: var(--fn-text-primary);
+  }
+  .fields label {
+    flex-basis: 128px;
+  }
+}
 .answer {
   padding: 12px;
   background: var(--fn-bg-secondary);
   border-radius: 10px;
   margin-bottom: 12px;
-  label {
-    display: grid;
-    gap: 4px;
-    color: var(--fn-text-secondary);
-    font-size: 12px;
-  }
   p {
     white-space: pre-wrap;
+    margin-block: 8px;
   }
+}
+.pager,
+.warning {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.pager {
+  justify-content: space-between;
+  margin-top: 12px;
+  flex-wrap: wrap;
+}
+.warning,
+.conflict {
+  color: var(--fn-text-primary);
+  background: var(--fn-bg-warning-light);
+  padding: 10px 12px;
+  border-radius: 9px;
+  font-size: 13px;
+  line-height: 1.55;
+  overflow-wrap: anywhere;
+  button {
+    flex: none;
+  }
+  p {
+    margin-block: 4px;
+    color: inherit;
+  }
+}
+.warning {
+  margin-bottom: 12px;
+  span {
+    flex: 1;
+  }
+}
+.board > .warning {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+}
+.ledger p.saved {
+  margin-bottom: 10px;
+  color: @appAccentText;
+}
+.ledger {
+  scroll-margin-top: 8px;
 }
 .row {
   display: grid;
+  scroll-margin-block: 8px;
+  &:focus {
+    outline: 2px solid var(--fn-color-brand-border);
+    outline-offset: -1px;
+    border-radius: 8px;
+  }
   grid-template-columns: minmax(0, 1fr) auto auto;
   gap: 5px 10px;
   padding-block: 14px;
@@ -129,10 +236,10 @@
     color: var(--fn-text-secondary);
   }
   &[data-status="late"] span {
-    color: var(--fn-text-danger);
+    color: @appDangerText;
   }
   &[data-status="done"] span {
-    color: var(--fn-color-brand);
+    color: @appAccentText;
   }
 }
 .actions {
@@ -151,7 +258,29 @@
     justify-content: flex-end;
   }
 }
+@media (max-width: 600px) {
+  .row .actions button,
+  dialog.entry form button,
+  .ledger .pager button,
+  .ledger .line button {
+    min-height: 40px;
+    min-width: 40px;
+  }
+  div.board .ledger input,
+  dialog.entry form input {
+    font-size: 16px;
+  }
+  dialog.entry {
+    padding: 16px;
+  }
+}
 .empty {
+  strong {
+    color: var(--fn-text-primary);
+  }
+  p {
+    max-width: 320px;
+  }
   display: grid;
   justify-items: center;
   text-align: center;
@@ -171,6 +300,10 @@
     gap: 6px;
     font-weight: 500;
     cursor: pointer;
+  }
+  summary small {
+    margin-left: auto;
+    font-variant-numeric: tabular-nums;
   }
   &:not([open]) summary svg {
     transform: rotate(-90deg);
@@ -192,8 +325,30 @@
     font: inherit;
   }
 }
-.question {
-  width: min(430px, 82vw);
+dialog.question {
+  width: min(470px, calc(100vw - 28px));
+  box-sizing: border-box;
+  margin: auto;
+  padding: 18px;
+  max-height: 88dvh;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  > p {
+    margin-bottom: 12px;
+  }
+  label {
+    display: grid;
+    gap: 6px;
+    margin-bottom: 12px;
+  }
+  textarea {
+    font-size: 14px;
+    line-height: 1.6;
+  }
+  pre {
+    margin: 10px 0;
+  }
+
   border: 1px solid var(--fn-border-primary);
   background: var(--fn-bg-elevated);
   border-radius: 14px;
@@ -225,6 +380,18 @@
     font-size: 14px;
   }
 }
+.fieldError {
+  flex: 1 0 100%;
+  font-size: 13px;
+  line-height: 1.5;
+  color: @appDangerText;
+  overflow-wrap: anywhere;
+}
+form.access {
+  input[aria-invalid="true"] {
+    border-color: var(--fn-text-danger);
+  }
+}
 .accessActions {
   align-items: center;
   small {
@@ -251,8 +418,7 @@
       color: var(--fn-text-primary);
       background: var(--fn-bg-secondary);
       &:last-child {
-        color: var(--fn-color-on-brand);
-        background: var(--fn-color-brand);
+        .actionColors();
         border-color: var(--fn-color-brand);
       }
       &:disabled {
@@ -318,7 +484,7 @@
     font-size: 14px;
     gap: 10px;
     svg:first-child {
-      color: var(--fn-color-brand);
+      color: @appAccentText;
     }
     svg:last-child {
       margin-left: auto;

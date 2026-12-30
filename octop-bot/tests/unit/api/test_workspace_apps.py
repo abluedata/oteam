@@ -221,6 +221,90 @@ def test_personal_storage_round_trips_json_and_limits_encoded_bytes(store):
     assert store.client.get(path).json()["content"] == content
 
 
+def test_personal_save_does_not_overwrite_another_window_or_repeat_a_lost_write(store):
+    key = create(store)["id"]
+    path = f"{PATH}/{key}/document"
+    c = store.client
+    first = {"content": '[["初次录入"]]', "expected": ""}
+    assert c.put(path, json=first).json() == {"content": first["content"]}
+    assert c.put(path, json=first).is_success
+    assert c.put(path, json={"content": "[]", "expected": ""}).status_code == 409
+    changed = {"content": '[["电脑更新"]]', "expected": first["content"]}
+    assert c.put(path, json=changed).is_success
+    assert c.put(path, json=first).status_code == 409
+    assert c.put(path, json={**changed, "content": '[["手机旧稿"]]'}).status_code == 409
+    assert c.get(path).json() == {"content": changed["content"]}
+    for bad in ("a" * 65537, "图" * 23000, "not json"):
+        assert c.put(path, json={"content": "[]", "expected": bad}).status_code == 422
+    # Legacy apps can still save without having loaded first.
+    assert c.put(path, json={"content": "[]"}).is_success
+    assert c.get(path).json() == {"content": "[]"}
+
+
+def test_personal_document_is_bound_to_the_open_release_until_the_user_switches(store):
+    key = create(store)["id"]
+    path = f"{PATH}/{key}/document"
+    client = store.client
+    body = {"content": "[10]", "version": 1, "expected": ""}
+    assert client.put(path, json=body).status_code == 409
+    for version in (1, 2):
+        store.sign_in(store.owner)
+        assert change(store, key, "submit", version - 1, expected=HTML).is_success
+        store.sign_in(store.admin)
+        assert change(store, key, "approve", version).is_success
+        store.sign_in(store.other)
+        if version == 1:
+            assert client.put(path, json=body).is_success
+            assert client.get(path + "?version=1").json() == {"content": "[10]"}
+    # Even a matching baseline cannot authorize old code after a release.
+    assert client.get(path + "?version=1").status_code == 409
+    old = {"content": "[20]", "version": 1}
+    assert client.put(path, json=old).status_code == 409
+    assert client.put(path, json={**old, "expected": "[10]"}).status_code == 409
+    assert client.get(path + "?version=2").json() == {"content": "[10]"}
+    assert client.put(path, json={**old, "version": 2, "expected": "[10]"}).is_success
+    assert client.get(path).json() == {"content": "[20]"}
+    assert client.get(path + "?version=0").status_code == 422
+    assert client.put(path, json={**old, "version": 0}).status_code == 422
+    store.sign_in(store.admin)
+    assert change(store, key, "pause", 2).is_success
+    store.sign_in(store.owner)
+    assert client.get(path + "?version=2").status_code == 409
+    assert client.put(path, json={**old, "version": 2}).status_code == 409
+    assert client.get(path).is_success  # The author's draft still has personal storage.
+
+
+def test_personal_first_save_is_atomic_and_rechecks_access(store):
+    from concurrent.futures import ThreadPoolExecutor
+    from threading import Barrier
+
+    key = create(store)["id"]
+    assert change(store, key, "submit", 0, expected=HTML).is_success
+    store.sign_in(store.admin)
+    assert change(store, key, "approve", 1).is_success
+    repo = store.services.workspace_app_repo
+    snapshot = repo.get(key)
+    start = Barrier(8)
+
+    def save(i):
+        start.wait(timeout=15)
+        return repo.write_document(snapshot, store.owner.id, str(i), expected="")
+
+    with ThreadPoolExecutor(max_workers=8) as pool:
+        results = list(pool.map(save, range(8)))
+    assert sum(results) == 1
+    assert repo.read_document(snapshot, store.owner.id) == str(results.index(True))
+    assert repo.read_document(snapshot, store.other.id) == ""
+    policy = {"revision": 0, "members": "none"}
+    assert store.client.put(f"{PATH}/{key}/access", json=policy).is_success
+    assert repo.read_document(snapshot, store.other.id) is None
+    assert not repo.write_document(snapshot, store.other.id, "1", expected="")
+    before_pause = repo.get(key)
+    assert change(store, key, "pause", 1).is_success
+    assert not repo.write_document(before_pause, store.owner.id, "2", expected="")
+    assert repo.read_document(before_pause, store.owner.id) is None
+
+
 def test_personal_pins_default_pins_and_admin_only_creation(store):
     c = store.client
     app = create(store)
@@ -314,7 +398,7 @@ def test_full_inbox_blocks_new_and_reopened_messages_until_there_is_room(store):
     assert c.put(item, json={"resolved": True}).status_code == 200
     repo = store.services.workspace_app_repo
     for i in range(100):
-        assert repo.receive(key, f"item-{i}", str(i), 1)
+        assert repo.receive(key, f"item-{i}", str(i), 1) == "ok"
     assert c.post(feedback, json={"message": "new"}).status_code == 429
     assert c.put(item, json={"resolved": False}).status_code == 429
     assert c.put(inbox + "/missing", json={"resolved": False}).status_code == 404
@@ -354,3 +438,97 @@ def test_app_workspace_obeys_user_root_and_rejects_linked_entry(store, tmp_path)
     os.link(source, path)
     assert store.client.get(f"{PATH}/{app['id']}/page?version=0").status_code == 403
     assert change(store, app["id"], "submit", 0, expected="not an app").status_code == 403
+
+
+@pytest.mark.parametrize("template", ["feedback", "events"])
+def test_delivery_retry_confirms_the_original_without_reopening_or_overwriting(store, template):
+    key = create(store, audience="external", template=template)["id"]
+    assert change(store, key, "submit", 0, expected=HTML).is_success
+    store.sign_in(store.admin)
+    assert change(store, key, "approve", 1).is_success
+    inbox = f"{PATH}/{key}/events"
+    endpoint = f"/api/shares/apps/{key}/feedback" if template == "feedback" else inbox
+    c = store.client
+    body = {"message": "one", "request_id": "a" * 32, "version": 1}
+    assert c.post(endpoint, json=body).json() == {"ok": True}
+    assert c.post(endpoint, json=body).is_success
+    entries = c.get(inbox).json()
+    assert len(entries) == 1
+    assert c.put(inbox + "/" + entries[0]["id"], json={"resolved": True}).is_success
+    assert c.post(endpoint, json=body).is_success
+    other = {**body, "message": "another"}
+    response = c.post(endpoint, json=other)
+    assert response.status_code == 409 and "another" not in response.text
+    assert not c.get(inbox).json()
+    assert c.get(inbox + "?resolved=true").json()[0]["message"] == "one"
+    assert c.post(endpoint, json={**other, "request_id": "bad"}).status_code == 422
+    assert c.post(endpoint, json={**other, "request_id": "b" * 32, "version": 2}).status_code == 409
+    assert c.post(endpoint, json={**other, "request_id": "b" * 32}).is_success
+    assert change(store, key, "pause", 1).is_success
+    assert c.post(endpoint, json=body).status_code == 404
+
+
+def test_deliveries_and_reopening_share_the_last_free_inbox_slot(store):
+    from concurrent.futures import ThreadPoolExecutor
+    from threading import Barrier
+
+    key = create(store, audience="external", template="feedback")["id"]
+    assert change(store, key, "submit", 0, expected=HTML).is_success
+    store.sign_in(store.admin)
+    assert change(store, key, "approve", 1).is_success
+    repo = store.services.workspace_app_repo
+    for i in range(4):
+        assert repo.receive(key, f"prior-{i}", "old", 1) == "ok"
+        assert repo.resolve(key, f"prior-{i}", True) == "ok"
+    for i in range(99):
+        assert repo.receive(key, f"pending-{i}", "pending", 1) == "ok"
+    start = Barrier(8)
+
+    def submit(i):
+        # Start with all connections ready. Lazy creation can otherwise serialize the test.
+        if store.services.db.dialect == "postgresql":
+            with store.services.db.connect():
+                start.wait(timeout=15)
+        start.wait(timeout=15)
+        if i < 4:
+            return repo.resolve(key, f"prior-{i}", False) == "ok"
+        return repo.receive(key, f"new-{i}", "new", 1) == "ok"
+
+    with ThreadPoolExecutor(max_workers=8) as pool:
+        assert sum(pool.map(submit, range(8))) == 1
+
+
+@pytest.mark.parametrize("move_root", [True, False])
+def test_only_author_can_recover_a_missing_draft_without_replacing_existing_edits(
+    store, tmp_path, move_root
+):
+    app = create(store)
+    key = app["id"]
+    path = f"{PATH}/{key}"
+    c = store.client
+    assert change(store, key, "submit", 0, expected=HTML).is_success
+    store.sign_in(store.admin)
+    assert change(store, key, "approve", 1).is_success
+    store.sign_in(store.owner)
+    workspace = creation_workspace(store.services, store.owner, app["workspace_id"], None).root
+    draft = workspace / app["file"]
+    displaced = workspace if move_root else draft
+    displaced.rename(tmp_path / "separate-copy")
+    response = c.get(path + "/page?version=0")
+    assert response.status_code == 404
+    assert response.json()["error"]["details"] == {"draft_missing": True, "last_version": 1}
+    body = {"html": "<h1>Recovered</h1>", "expected": None}
+    store.sign_in(store.other)
+    assert c.put(path + "/draft", json=body).status_code == 403
+    store.sign_in(store.admin)
+    assert c.put(path + "/draft", json=body).status_code == 403
+    store.sign_in(store.owner)
+    assert c.put(path + "/draft", json={"html": HTML}).status_code == 422
+    assert not draft.exists()
+    assert c.put(path + "/draft", json=body).is_success
+    stale = c.put(path + "/draft", json={**body, "html": "other editor"})
+    assert stale.status_code == 409
+    assert draft.read_text() == body["html"]
+    assert c.get(path + "/page?version=0").json()["html"] == body["html"]
+    assert c.get(path + "/page").json()["html"] == HTML
+    assert c.get(path + "/versions").json()[0]["version"] == 1

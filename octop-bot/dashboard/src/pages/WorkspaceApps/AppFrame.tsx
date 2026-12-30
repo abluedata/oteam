@@ -1,10 +1,15 @@
-import { useLayoutEffect, useRef } from "react";
+import { useLayoutEffect, useRef, useState } from "react";
+import { useTranslation } from "react-i18next";
 import type {
   AppPage,
   WorkspaceAppsApi,
 } from "../../api/modules/workspaceApps";
 import { bridge } from "./appSdk";
 import styles from "./viewer.module.less";
+
+// In rapid-open tests, taps still hit the outer frame up to 111 ms after
+// mounting. Use elapsed paint time so high-refresh displays get the same guard.
+const frameWarmupMs = 120;
 
 const policy = [
   "default-src 'none'",
@@ -28,13 +33,50 @@ export function AppFrame({
   api,
   appId,
   ask,
+  onDirty,
 }: {
   page: AppPage;
   api?: WorkspaceAppsApi;
   appId?: string;
   ask?: (prompt: string) => Promise<string>;
+  onDirty?: (dirty: boolean, text?: string) => void;
 }) {
+  const { t } = useTranslation();
   const frame = useRef<HTMLIFrameElement>(null);
+  const [ready, setReady] = useState(false);
+  const [missed, setMissed] = useState(false);
+  const dismiss = useRef(0);
+  const paint = useRef(0);
+  const storage = Boolean(api && appId);
+  useLayoutEffect(() => {
+    setReady(false);
+    setMissed(false);
+    return () => {
+      cancelAnimationFrame(paint.current);
+      window.clearTimeout(dismiss.current);
+    };
+  }, [page.html, storage]);
+
+  function frameClicked() {
+    // Clicks inside a document never bubble to its iframe element. If the
+    // browser hit the frame itself, only notify the user. Never resend.
+    if (!ready) return;
+    setMissed(true);
+    window.clearTimeout(dismiss.current);
+    dismiss.current = window.setTimeout(() => setMissed(false), 5000);
+  }
+
+  function loaded() {
+    cancelAnimationFrame(paint.current);
+    paint.current = requestAnimationFrame((firstPaint) => {
+      const reveal = (now: number) => {
+        if (now - firstPaint >= frameWarmupMs) setReady(true);
+        else paint.current = requestAnimationFrame(reveal);
+      };
+      paint.current = requestAnimationFrame(reveal);
+    });
+  }
+
   useLayoutEffect(() => {
     if (!api || !appId) return;
     let port: MessagePort | undefined;
@@ -59,6 +101,7 @@ export function AppFrame({
               appId,
               page.version,
               ask ?? (() => Promise.reject()),
+              onDirty,
             );
           }
         })
@@ -70,16 +113,31 @@ export function AppFrame({
       disconnect?.();
       port?.close();
       port = undefined;
+      onDirty?.(false);
     };
-  }, [api, appId, page.html, page.version, ask]);
+  }, [api, appId, page.html, page.version, ask, onDirty]);
   return (
-    <iframe
-      ref={frame}
-      title={page.title}
-      className={styles.frame}
-      sandbox="allow-scripts"
-      referrerPolicy="no-referrer"
-      srcDoc={appDocument(page.html, Boolean(api && appId))}
-    />
+    <div className={styles.frame} aria-busy={!ready}>
+      <iframe
+        ref={frame}
+        title={page.title}
+        tabIndex={ready ? undefined : -1}
+        sandbox="allow-scripts"
+        referrerPolicy="no-referrer"
+        srcDoc={appDocument(page.html, storage)}
+        onLoad={loaded}
+        onClick={frameClicked}
+      />
+      {!ready && (
+        <div className={styles.loading} role="status">
+          {t("workspaceApps.loading")}
+        </div>
+      )}
+      {ready && missed && (
+        <div className={styles.missedClick} role="status">
+          {t("workspaceApps.missedClick")}
+        </div>
+      )}
+    </div>
   );
 }

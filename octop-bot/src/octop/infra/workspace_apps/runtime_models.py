@@ -1,7 +1,8 @@
 """Validated, bounded inputs for the internal app bridge."""
 
 import json
-from typing import Annotated, Literal
+from datetime import date
+from typing import Annotated, Literal, Self
 from urllib.parse import urlsplit
 
 from pydantic import (
@@ -10,10 +11,11 @@ from pydantic import (
     SecretStr,
     StringConstraints,
     field_validator,
+    model_validator,
 )
 
 from octop.infra.utils.ssrf_guard import is_private_or_local_host, validate_https_url
-from octop.infra.workspace_apps.models import AppInput
+from octop.infra.workspace_apps.models import AppInput, SubmissionId
 
 TableName = Annotated[str, StringConstraints(pattern=r"^[a-z][a-z0-9_]{0,39}$")]
 RecordId = Annotated[str, StringConstraints(pattern=r"^[0-9a-z]{26}$")]
@@ -95,6 +97,7 @@ class ConfigureAppAccess(AppAccess):
 
 class AppAccessInfo(AppAccess):
     has_token: bool = False
+    token_unavailable: bool = False
     last_run: int = 0
     last_status: str = ""
 
@@ -132,9 +135,78 @@ class ListRecords(AppInput):
     limit: int = Field(default=100, ge=1, le=100)
 
 
+class CheckApp(AppInput):
+    op: Literal["check"]
+
+
+BoardStamp = Annotated[str, StringConstraints(pattern=r"^([0-9a-f]{64})?$")]
+
+
+class BoardChanges(AppInput):
+    op: Literal["changes"]
+    table: TableName
+    known: dict[TableName, BoardStamp] | None = Field(default=None, max_length=3)
+
+    @model_validator(mode="after")
+    def board_tables(self) -> Self:
+        if self.known is not None and (
+            self.table not in self.known or self.known.keys() - {self.table, "source", "events"}
+        ):
+            raise ValueError("invalid board tables")
+        return self
+
+
+class BoardSyncInfo(AppInput):
+    status: str
+    last_run: int
+
+
+class BoardChangeInfo(AppInput):
+    checked_at: int
+    stamps: dict[str, str] = Field(default_factory=dict)
+    sync: BoardSyncInfo | None = None
+    tables: dict[str, list[AppRecordView]] | None = None
+
+
+class BoardEntry(AppInput):
+    title: Annotated[
+        str,
+        StringConstraints(
+            strip_whitespace=True, min_length=1, max_length=140, pattern=r"^[^\x00\r\n\t]+$"
+        ),
+    ]
+    owner: Annotated[
+        str, StringConstraints(strip_whitespace=True, max_length=80, pattern=r"^[^\x00\r\n\t]*$")
+    ] = ""
+    due: str = Field(pattern=r"^[0-9]{4}-[0-9]{2}-[0-9]{2}$")
+    done: bool = Field(default=False, strict=True)
+
+    @field_validator("due")
+    @classmethod
+    def valid_date(cls, value: str) -> str:
+        return date.fromisoformat(value).isoformat()
+
+
+class ImportBoardEntries(AppInput):
+    op: Literal["import"]
+    table: TableName
+    stamp: BoardStamp
+    feed_stamps: dict[Literal["source", "events"], BoardStamp] = Field(default_factory=dict)
+    records: list[BoardEntry] = Field(min_length=1, max_length=200)
+
+
 class InsertRecord(RecordData):
     op: Literal["insert"]
     table: TableName
+    feed_stamp: BoardStamp | None = None
+    request_id: SubmissionId | None = None
+    recover_only: bool = Field(default=False, strict=True)
+
+    @model_validator(mode="after")
+    def validate_recovery(self) -> Self:
+        if self.recover_only and not self.request_id:
+            raise ValueError("request_id required for recovery")
+        return self
 
 
 class UpdateRecord(RecordRef, RecordData):
@@ -155,9 +227,16 @@ class SummarizeRecords(AppInput):
 
 class AppRuntimeRequest(AppInput):
     version: Revision
-    action: ListRecords | InsertRecord | UpdateRecord | DeleteRecord | SummarizeRecords = Field(
-        discriminator="op"
-    )
+    action: (
+        BoardChanges
+        | CheckApp
+        | ImportBoardEntries
+        | ListRecords
+        | InsertRecord
+        | UpdateRecord
+        | DeleteRecord
+        | SummarizeRecords
+    ) = Field(discriminator="op")
 
 
 class AppRuntimeResult(AppInput):
@@ -166,6 +245,7 @@ class AppRuntimeResult(AppInput):
     rows: list[AppRecordView] = Field(default_factory=list)
     cursor: str | None = None
     summary: dict[str, float] | None = None
+    changes: BoardChangeInfo | None = None
 
 
 class AppIngest(RecordData):

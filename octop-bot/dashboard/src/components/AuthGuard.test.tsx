@@ -4,6 +4,7 @@ import userEvent from "@testing-library/user-event";
 import { MemoryRouter, Route, Routes, useNavigate } from "react-router-dom";
 import { useEffect } from "react";
 import AuthGuard from "./AuthGuard";
+import { loginDestination } from "../utils/botClientRoute";
 
 vi.mock("../api/modules/auth", () => ({
   authApi: {
@@ -30,6 +31,26 @@ describe("AuthGuard offline boot", () => {
     vi.mocked(authApi.me).mockReset();
     vi.mocked(getAuthToken).mockReset();
     vi.mocked(getAuthToken).mockReturnValue(null);
+  });
+
+  it("keeps the shared app when a new browser is sent to sign in", async () => {
+    const link = "/sessions?apps=app_01m123456789abcdefghjkmnpq";
+    vi.mocked(authApi.getAuthStatus).mockResolvedValue({
+      setup_required: false,
+      has_admin: true,
+    } as never);
+    render(
+      <MemoryRouter initialEntries={[link]}>
+        <Routes>
+          <Route path="/sessions" element={<AuthGuard>private</AuthGuard>} />
+          <Route path="/login" element={<div>Sign in</div>} />
+        </Routes>
+      </MemoryRouter>,
+    );
+    expect(await screen.findByText("Sign in")).toBeInTheDocument();
+    expect(screen.queryByText("private")).toBeNull();
+    expect(loginDestination()).toBe(link);
+    expect(loginDestination()).toBe("/chat");
   });
 
   it("shows offline panel instead of the protected shell when setup/status fails", async () => {

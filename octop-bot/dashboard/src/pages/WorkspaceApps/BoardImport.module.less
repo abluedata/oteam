@@ -1,0 +1,128 @@
+@import (reference) "./controls.less";
+
+dialog.sheet[open] {
+  width: min(620px, calc(100vw - 28px));
+  form {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  h2 {
+    overflow-wrap: anywhere;
+  }
+  p {
+    font-size: 13px;
+  }
+  textarea {
+    font-size: 14px;
+    tab-size: 3;
+    resize: vertical;
+  }
+  p.scope {
+    color: var(--fn-text-secondary);
+    font-size: 12px;
+  }
+  .errors,
+  .recheck,
+  p.skipped {
+    font-size: 13px;
+    line-height: 1.5;
+    padding: 8px 10px;
+    border-radius: 8px;
+  }
+  .errors {
+    color: @appDangerText;
+    background: var(--fn-bg-danger-light);
+    max-height: 16dvh;
+    overflow: auto;
+  }
+  .recheck {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    button {
+      flex: none;
+    }
+  }
+  .recheck,
+  p.skipped {
+    color: var(--fn-text-primary);
+    background: var(--fn-bg-warning-light);
+  }
+}
+.preview {
+  max-height: 28dvh;
+  overflow: auto;
+  border: 1px solid var(--fn-border-primary);
+  border-radius: 9px;
+  table {
+    width: 100%;
+    border-spacing: 0;
+    table-layout: fixed;
+    font-size: 13px;
+  }
+  th,
+  td {
+    text-align: left;
+    padding: 7px;
+    overflow-wrap: anywhere;
+  }
+  th {
+    background: var(--fn-bg-secondary);
+    position: sticky;
+    top: 0;
+    font-weight: 500;
+  }
+  th:first-child {
+    width: 36%;
+  }
+  th:nth-child(3) {
+    width: 108px;
+  }
+  th:last-child {
+    width: 15%;
+  }
+  td:nth-child(3) {
+    white-space: nowrap;
+    font-variant-numeric: tabular-nums;
+  }
+  td {
+    border-top: 1px solid var(--fn-border-primary);
+  }
+}
+@media (max-width: 440px) {
+  .preview {
+    th,
+    td {
+      padding: 6px 4px;
+      font-size: 12px;
+    }
+    th:first-child {
+      width: 28%;
+    }
+    th:nth-child(3) {
+      width: 88px;
+    }
+    th:last-child {
+      width: 18%;
+    }
+  }
+  dialog.sheet[open] textarea {
+    font-size: 16px;
+  }
+}
+
+@media (max-height: 670px) {
+  dialog.sheet[open] {
+    form {
+      gap: 7px;
+    }
+    textarea {
+      height: 76px;
+    }
+    p {
+      line-height: 1.45;
+    }
+    .preview {
+      max-height: 20dvh;
+    }
+  }
+}

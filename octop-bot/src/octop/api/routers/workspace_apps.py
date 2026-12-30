@@ -12,6 +12,7 @@ from octop.infra.workspace_apps.models import (
     AppId,
     AppReviewAction,
     CreateWorkspaceApp,
+    SaveAppDocument,
     SaveAppDraft,
     WorkspaceAppCatalog,
     WorkspaceAppDocument,
@@ -189,7 +190,7 @@ def prepare_app_session(app_id: AppId, user: Member, apps: Apps) -> WorkspaceApp
 
 @router.put(
     "/workspace-apps/{app_id}/draft",
-    summary="Save a draft if its source is unchanged",
+    summary="Save an unchanged draft or restore a missing draft",
     response_model=WorkspaceAppPage,
 )
 def save_app_draft(app_id: AppId, body: SaveAppDraft, user: Member, apps: Apps) -> WorkspaceAppPage:
@@ -231,8 +232,13 @@ def remove_app(app_id: AppId, user: Member, apps: Apps) -> WorkspaceAppReceipt:
     summary="Read personal app data",
     response_model=WorkspaceAppDocument,
 )
-def read_app_document(app_id: AppId, user: Member, apps: Apps) -> WorkspaceAppDocument:
-    return apps.document(user, app_id)
+def read_app_document(
+    app_id: AppId,
+    user: Member,
+    apps: Apps,
+    version: int | None = Query(None, gt=0, description="Active release for this page"),
+) -> WorkspaceAppDocument:
+    return apps.document(user, app_id, version=version)
 
 
 @router.put(
@@ -241,7 +247,7 @@ def read_app_document(app_id: AppId, user: Member, apps: Apps) -> WorkspaceAppDo
     response_model=WorkspaceAppDocument,
 )
 def save_app_document(
-    app_id: AppId, body: WorkspaceAppDocument, user: Member, apps: Apps
+    app_id: AppId, body: SaveAppDocument, user: Member, apps: Apps
 ) -> WorkspaceAppDocument:
     return apps.document(user, app_id, body)
 
@@ -265,7 +271,7 @@ def list_app_events(
 def receive_app_event(
     app_id: AppId, body: WorkspaceAppEventInput, user: Member, apps: Apps
 ) -> WorkspaceAppReceipt:
-    apps.receive(app_id, body.message, user)
+    apps.receive(app_id, body, user)
     return WorkspaceAppReceipt()
 
 
@@ -298,5 +304,5 @@ def public_app_page(app_id: AppId, apps: Apps) -> WorkspaceAppPage:
 def post_app_feedback(
     app_id: AppId, body: WorkspaceAppEventInput, apps: Apps
 ) -> WorkspaceAppReceipt:
-    apps.receive(app_id, body.message)
+    apps.receive(app_id, body)
     return WorkspaceAppReceipt()

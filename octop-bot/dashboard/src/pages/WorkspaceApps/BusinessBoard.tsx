@@ -1,6 +1,7 @@
 import {
   createContext,
   useContext,
+  useEffect,
   useState,
   useMemo,
   type ReactNode,
@@ -11,29 +12,23 @@ import {
   type ComponentRegistry,
   type ComponentRenderProps,
 } from "@json-render/react";
-import {
-  AlertCircle,
-  Bot,
-  Check,
-  ChevronDown,
-  Circle,
-  CircleCheck,
-  FileText,
-  Pencil,
-  Plus,
-  Trash2,
-} from "lucide-react";
+import { AlertCircle, ChevronDown, RefreshCw } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import type {
   AppPage,
   AppRecord,
-  AppOperation,
-  AppRowData,
   WorkspaceAppsApi,
 } from "../../api/modules/workspaceApps";
 import { apiErrorMessage } from "../../utils/apiError";
+import {
+  formatServerDateTime,
+  formatServerClock,
+  formatServerMonthDayClock,
+} from "../../utils/formatMessageTime";
 import { readBoard, renderSpec, type BoardSpec } from "./boardSpec";
-import { useBoardRows } from "./boardRows";
+import { useBoardRows, recordStatus, type Filter } from "./boardRows";
+import { responseStatus } from "./appRefresh";
+import { BoardRecords, Pager, pageSize } from "./BoardRecords";
 import controls from "./viewer.module.less";
 import styles from "./business.module.less";
 
@@ -45,28 +40,24 @@ type Props = {
   ask: (text: string) => Promise<string>;
   active: boolean;
   managed?: boolean;
+  refreshKey?: number;
+  onReload?: () => void;
+  onAdopt?: (next: AppPage) => void;
+  entryDirty?: boolean;
+  onDisallowExpert?: () => void;
+  onDirty?: (dirty: boolean) => void;
 };
 type TextBlock = ComponentRenderProps<{ text: string }>;
-type Filter = "all" | "open" | "late" | "done";
 
-function day(timeZone: string) {
+function day(timeZone: string, checked: number) {
   return new Intl.DateTimeFormat("sv-SE", {
     timeZone,
     year: "numeric",
     month: "2-digit",
     day: "2-digit",
-  }).format(new Date());
+  }).format(new Date(checked || Date.now()));
 }
-function field(value: unknown) {
-  return typeof value === "string" ? value : "";
-}
-function status(row: AppRecord, today: string) {
-  return row.data.done === true
-    ? "done"
-    : field(row.data.due) && field(row.data.due) < today
-    ? "late"
-    : "open";
-}
+
 const Context = createContext<
   | (Props &
       ReturnType<typeof useBoardRows> & {
@@ -74,6 +65,7 @@ const Context = createContext<
         today: string;
         filter: Filter;
         setFilter: (v: Filter) => void;
+        warning?: ReactNode;
       })
   | null
 >(null);
@@ -81,7 +73,11 @@ const Context = createContext<
 function Summary({ element }: TextBlock) {
   const { result, today, filter, setFilter } = useContext(Context)!;
   const { t } = useTranslation();
-  const rows = result?.rows ?? [];
+  const counts = useMemo(() => {
+    const totals = { all: result?.rows.length ?? 0, open: 0, late: 0, done: 0 };
+    for (const row of result?.rows ?? []) totals[recordStatus(row, today)]++;
+    return totals;
+  }, [result, today]);
   return (
     <section aria-label={element.props.text} className={styles.summary}>
       <h3>{element.props.text}</h3>
@@ -90,15 +86,13 @@ function Summary({ element }: TextBlock) {
           <button
             key={key}
             data-status={key}
+            data-empty={counts[key] === 0 || undefined}
             aria-pressed={key === filter}
+            disabled={!result}
             onClick={() => setFilter(key)}
           >
             {t("workspaceApps.board." + key)}
-            <strong>
-              {key === "all"
-                ? rows.length
-                : rows.filter((row) => status(row, today) === key).length}
-            </strong>
+            <strong>{result ? counts[key] : "—"}</strong>
           </button>
         ))}
       </div>
@@ -106,316 +100,14 @@ function Summary({ element }: TextBlock) {
   );
 }
 
-function RecordForm({
-  row,
-  busy,
-  onSave,
-  onClose,
-}: {
-  row: AppRecord | null;
-  busy: boolean;
-  onSave: (data: AppRowData) => void;
-  onClose: () => void;
-}) {
-  const { board } = useContext(Context)!;
-  const { t } = useTranslation();
-  const [title, setTitle] = useState(field(row?.data.title));
-  const [owner, setOwner] = useState(field(row?.data.owner));
-  const [due, setDue] = useState(field(row?.data.due));
-  return (
-    <form
-      className={styles.entry}
-      onSubmit={(e) => {
-        e.preventDefault();
-        if (title.trim() && due)
-          onSave({
-            ...row?.data,
-            title: title.trim(),
-            owner: owner.trim(),
-            due,
-            done: row?.data.done === true,
-          });
-      }}
-    >
-      <label>
-        {board.label}
-        <input
-          required
-          maxLength={140}
-          value={title}
-          onChange={(e) => setTitle(e.target.value)}
-        />
-      </label>
-      <div className={styles.fields}>
-        <label>
-          {t("workspaceApps.board.owner")}
-          <input
-            maxLength={80}
-            value={owner}
-            onChange={(e) => setOwner(e.target.value)}
-          />
-        </label>
-        <label>
-          {t("workspaceApps.board.due")}
-          <input
-            type="date"
-            required
-            value={due}
-            onChange={(e) => setDue(e.target.value)}
-          />
-        </label>
-      </div>
-      <div className={controls.footer}>
-        <button
-          type="button"
-          disabled={busy}
-          onClick={onClose}
-          className={controls.secondary}
-        >
-          {t("workspaceApps.cancel")}
-        </button>
-        <button
-          disabled={busy || !title.trim() || !due}
-          className={controls.primary}
-        >
-          {t("workspaceApps.board.save")}
-        </button>
-      </div>
-    </form>
-  );
-}
-
 function Records({ element }: TextBlock) {
-  const { api, id, page, board, filter, today, result, reload, ask, origins } =
-    useContext(Context)!;
-  const { t } = useTranslation();
-  const [editing, setEditing] = useState<AppRecord | null>();
-  const [busy, setBusy] = useState(false);
-  const [message, setMessage] = useState("");
-  const [answer, setAnswer] = useState("");
-  const [search, setSearch] = useState("");
-  const table = board.table;
-  const writable = !!result?.writable;
-  const items = (result?.rows ?? [])
-    .filter(
-      (row) =>
-        (filter === "all" || status(row, today) === filter) &&
-        [row.data.title, row.data.owner].some((value) =>
-          field(value).toLowerCase().includes(search.trim().toLowerCase()),
-        ),
-    )
-    .sort((a, b) => field(a.data.due).localeCompare(field(b.data.due)));
-  async function save(action: AppOperation) {
-    if (!api || !writable || busy) return;
-    setBusy(true);
-    setMessage("");
-    try {
-      await api.runtime(id, page.version, action);
-      setEditing(undefined);
-      setSearch("");
-    } catch (e) {
-      setMessage(apiErrorMessage(e, t("workspaceApps.failed"), t));
-    } finally {
-      reload();
-      setBusy(false);
-    }
-  }
-  async function analyze(row: AppRecord) {
-    setAnswer("");
-    setBusy(true);
-    setMessage("");
-    try {
-      setAnswer(
-        await ask(
-          t("workspaceApps.board.prompt", { data: JSON.stringify(row.data) }),
-        ),
-      );
-    } catch {
-      setMessage(t("workspaceApps.board.cancelled"));
-    } finally {
-      setBusy(false);
-    }
-  }
+  const ctx = useContext(Context)!;
   return (
-    <section className={styles.ledger}>
-      <div className={styles.line}>
-        <h3>{element.props.text}</h3>
-        {writable && editing === undefined && (
-          <button
-            disabled={busy}
-            className={controls.primary}
-            onClick={() => setEditing(null)}
-          >
-            <Plus size={14} />
-            {t("workspaceApps.board.add")}
-          </button>
-        )}
-      </div>
-      {editing !== undefined && writable && (
-        <RecordForm
-          row={editing}
-          busy={busy}
-          onClose={() => setEditing(undefined)}
-          onSave={(data) =>
-            void save(
-              editing
-                ? {
-                    table,
-                    op: "update",
-                    id: editing.id,
-                    revision: editing.revision,
-                    data,
-                  }
-                : { table, op: "insert", data },
-            )
-          }
-        />
-      )}
-      {message && (
-        <p role="alert" className={controls.error}>
-          {message}
-        </p>
-      )}
-      {answer && (
-        <div className={styles.answer} role="status">
-          <strong>{t("workspaceApps.board.analysis")}</strong>
-          <p>{answer}</p>
-        </div>
-      )}
-      {!!result?.rows.length && (
-        <input
-          type="search"
-          aria-label={t("workspaceApps.board.search")}
-          placeholder={t("workspaceApps.board.search")}
-          value={search}
-          onChange={(e) => setSearch(e.target.value)}
-        />
-      )}
-      {!items.length && (
-        <div className={styles.empty}>
-          <FileText size={23} />
-          <p>
-            {t(
-              result?.rows.length
-                ? "workspaceApps.noMatches"
-                : "workspaceApps.board.empty",
-            )}
-          </p>
-        </div>
-      )}
-      {items.map((row) => {
-        const state = status(row, today);
-        const origin = origins.get(row.id);
-        const ref = { table, id: row.id, revision: row.revision };
-        const locked = busy || editing !== undefined;
-        return (
-          <article key={row.id} data-status={state} className={styles.row}>
-            <div>
-              <strong>{field(row.data.title) || "—"}</strong>
-              <small>
-                {[
-                  origin && t("workspaceApps.board." + origin.table),
-                  field(row.data.owner),
-                  field(row.data.due),
-                ]
-                  .filter(Boolean)
-                  .join(" · ")}
-              </small>
-            </div>
-            <span>
-              {state === "late" ? (
-                <AlertCircle size={13} />
-              ) : state === "done" ? (
-                <CircleCheck size={13} />
-              ) : (
-                <Circle size={12} />
-              )}
-              {t("workspaceApps.board." + state)}
-            </span>
-            <div className={styles.actions}>
-              {result?.agent && (
-                <button
-                  disabled={locked}
-                  className={controls.link}
-                  onClick={() => void analyze(row)}
-                >
-                  <Bot size={15} />
-                  {t("workspaceApps.board.ask")}
-                </button>
-              )}
-              {writable && origin && (
-                <button
-                  disabled={locked}
-                  className={controls.link}
-                  onClick={() =>
-                    void save({
-                      op: "insert",
-                      table,
-                      data: {
-                        title: field(row.data.title),
-                        due: field(row.data.due),
-                        owner: field(row.data.owner),
-                        done: row.data.done === true,
-                        sourceKey: origin.key,
-                      },
-                    })
-                  }
-                >
-                  {t("workspaceApps.board.track")}
-                </button>
-              )}
-              {writable && !origin && (
-                <>
-                  <button
-                    disabled={locked}
-                    className={controls.link}
-                    onClick={() =>
-                      void save({
-                        ...ref,
-                        op: "update",
-                        data: { ...row.data, done: state !== "done" },
-                      })
-                    }
-                  >
-                    <Check size={14} />
-                    {t(
-                      state === "done"
-                        ? "workspaceApps.board.reopen"
-                        : "workspaceApps.board.complete",
-                    )}
-                  </button>
-                  <button
-                    disabled={locked}
-                    className={controls.iconBtn}
-                    aria-label={t("workspaceApps.board.edit")}
-                    onClick={() => setEditing(row)}
-                  >
-                    <Pencil size={14} />
-                  </button>
-                  <button
-                    disabled={locked}
-                    className={controls.iconBtn}
-                    aria-label={t("workspaceApps.board.remove")}
-                    onClick={() => {
-                      if (
-                        window.confirm(
-                          t("workspaceApps.board.deleteConfirm", {
-                            title: field(row.data.title),
-                          }),
-                        )
-                      )
-                        void save({ ...ref, op: "delete" });
-                    }}
-                  >
-                    <Trash2 size={14} />
-                  </button>
-                </>
-              )}
-            </div>
-          </article>
-        );
-      })}
-    </section>
+    <BoardRecords
+      {...ctx}
+      version={ctx.page.version}
+      heading={element.props.text}
+    />
   );
 }
 
@@ -423,11 +115,25 @@ function Incoming({ element }: TextBlock) {
   const ctx = useContext(Context)!;
   const { t } = useTranslation();
   const table = element.type === "Source" ? "source" : "events";
-  const { result, failure, reload } = ctx.feeds[table];
+  const rows = ctx.feeds?.get(table) ?? [];
   const [error, setError] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [expanded, setExpanded] = useState(false);
+  const [page, setPage] = useState(0);
+  const current = Math.max(
+    0,
+    Math.min(page, Math.ceil(rows.length / pageSize) - 1),
+  );
+  const sync = ctx.result?.changes?.sync;
   if (!ctx.page.version || !ctx.api) return null;
   async function remove(row: AppRecord) {
-    if (!window.confirm(t("workspaceApps.board.removeEventConfirm"))) return;
+    if (
+      busy ||
+      ctx.failure ||
+      !window.confirm(t("workspaceApps.board.removeEventConfirm"))
+    )
+      return;
+    setBusy(true);
     try {
       await ctx.api!.runtime(ctx.id, ctx.page.version, {
         op: "delete",
@@ -436,44 +142,66 @@ function Incoming({ element }: TextBlock) {
         revision: row.revision,
       });
       setError("");
-      reload();
     } catch (e) {
+      if ([401, 404].includes(responseStatus(e))) ctx.fail(e);
       setError(apiErrorMessage(e, t("workspaceApps.failed"), t));
+    } finally {
+      setBusy(false);
+      ctx.reload();
     }
   }
   return (
-    <details className={styles.feed}>
-      {error && <p role="alert">{error}</p>}
+    <details
+      className={styles.feed}
+      onToggle={(event) => setExpanded(event.currentTarget.open)}
+    >
       <summary>
         <ChevronDown size={15} />
         {element.props.text}
+        <small>{rows.length}</small>
       </summary>
-      {failure ? (
-        <button className={controls.link} onClick={reload}>
-          {failure} · {t("workspaceApps.retry")}
-        </button>
-      ) : !result ? (
-        <p>{t("workspaceApps.loading")}</p>
-      ) : !result.rows.length ? (
-        <p>{t("workspaceApps.board.noInput")}</p>
-      ) : (
-        result.rows.map((row) => (
-          <div key={row.id}>
-            <pre>{JSON.stringify(row.data, null, 2)}</pre>
-            {table === "events" && ctx.managed && (
-              <button
-                className={controls.danger}
-                onClick={() => void remove(row)}
-              >
-                {t("workspaceApps.board.removeEvent")}
-              </button>
-            )}
-          </div>
-        ))
+      {expanded && (
+        <>
+          {error && <p role="alert">{error}</p>}
+          {table === "source" && sync && (
+            <p>
+              {sync.last_run > 0
+                ? formatServerDateTime(sync.last_run, ctx.timezone) +
+                  " · " +
+                  t("workspaceApps.accessPanel." + sync.status)
+                : t("workspaceApps.board.pendingSync")}
+            </p>
+          )}
+          {rows.length ? (
+            <>
+              <p>{t("workspaceApps.board.trackHint")}</p>
+              {rows
+                .slice(current * pageSize, (current + 1) * pageSize)
+                .map((row) => (
+                  <div key={row.id}>
+                    <pre>{JSON.stringify(row.data, null, 2)}</pre>
+                    {table === "events" && ctx.managed && (
+                      <button
+                        disabled={busy || !!ctx.failure}
+                        className={controls.danger}
+                        onClick={() => void remove(row)}
+                      >
+                        {t("workspaceApps.board.removeEvent")}
+                      </button>
+                    )}
+                  </div>
+                ))}
+              <Pager page={current} count={rows.length} onPage={setPage} />
+            </>
+          ) : (
+            <p>{t("workspaceApps.board.noInput")}</p>
+          )}
+        </>
       )}
     </details>
   );
 }
+
 const registry: ComponentRegistry = {
   Board: ({ children }: { children?: ReactNode }) => <>{children}</>,
   Heading: ({ element }: TextBlock) => <h2>{element.props.text}</h2>,
@@ -489,42 +217,154 @@ function Board(props: Props & { board: BoardSpec }) {
   const state = useBoardRows(props, props.board);
   const [filter, setFilter] = useState<Filter>("all");
   const spec = useMemo(() => renderSpec(props.board), [props.board]);
+  const { failure, checked, result } = state;
+  const sync = props.board.blocks.some((b) => b.type === "Source")
+    ? result?.changes?.sync
+    : undefined;
+  const snapshotAt = state.feeds?.get("source")?.[0]?.updated_at;
+  const disallowed =
+    failure === "denied" || failure === "changed" || result?.agent === false;
+  const { onDisallowExpert } = props;
+  useEffect(() => {
+    if (disallowed) onDisallowExpert?.();
+  }, [disallowed, onDisallowExpert]);
+  const next =
+    failure === "changed" && props.entryDirty ? state.release : undefined;
+  const incoming = next && readBoard(next.html);
+  const compatible =
+    incoming &&
+    props.onAdopt &&
+    incoming.table === props.board.table &&
+    incoming.label === props.board.label &&
+    incoming.blocks.some((b) => b.type === "Records");
+  const issue = next
+    ? compatible
+      ? "released"
+      : "reconfigured"
+    : failure === "offline" && result
+    ? "stale"
+    : failure;
+  const warning = failure && (
+    <div className={styles.warning} role="alert">
+      <AlertCircle size={16} />
+      <span>
+        {t("workspaceApps.board." + issue, {
+          version: next?.version,
+          time: formatServerMonthDayClock(checked, props.timezone, {
+            withSeconds: true,
+          }),
+        })}
+      </span>
+      <button
+        className={controls.link}
+        type="button"
+        onClick={
+          compatible && next
+            ? () => props.onAdopt?.(next)
+            : failure === "offline"
+            ? state.reload
+            : props.onReload ?? state.reload
+        }
+      >
+        <RefreshCw size={14} />
+        {t(
+          compatible
+            ? "workspaceApps.board.adopt"
+            : failure === "changed"
+            ? "workspaceApps.refresh"
+            : "workspaceApps.retry",
+        )}
+      </button>
+    </div>
+  );
   return (
     <div className={styles.board}>
-      <div className={styles.scope}>
-        {t(
-          !props.api
-            ? "workspaceApps.board.preview"
-            : !props.page.version
-            ? "workspaceApps.board.draft"
-            : state.result?.writable
-            ? "workspaceApps.board.shared"
-            : "workspaceApps.board.read",
-        )}
-      </div>
-      {state.failure ? (
-        <p role="alert">
-          {state.failure}{" "}
-          <button className={controls.link} onClick={state.reload}>
-            {t("workspaceApps.retry")}
-          </button>
-        </p>
-      ) : props.api && !state.result ? (
-        <p>{t("workspaceApps.loading")}</p>
+      {warning}
+      {props.api && !state.result ? (
+        !failure && <p role="status">{t("workspaceApps.loading")}</p>
       ) : (
-        <Context.Provider
-          value={{
-            ...props,
-            ...state,
-            filter,
-            setFilter,
-            today: day(props.timezone),
-          }}
-        >
-          <JSONUIProvider registry={registry}>
-            <Renderer spec={spec} registry={registry} />
-          </JSONUIProvider>
-        </Context.Provider>
+        <>
+          <div className={styles.scope}>
+            <span>
+              {t(
+                !props.api
+                  ? "workspaceApps.board.preview"
+                  : !props.page.version
+                  ? "workspaceApps.board.draft"
+                  : result?.writable
+                  ? "workspaceApps.board.shared"
+                  : "workspaceApps.board.read",
+              )}
+            </span>
+            {props.api && props.page.version > 0 && checked > 0 && !failure && (
+              <time
+                dateTime={new Date(checked).toISOString()}
+                title={t("workspaceApps.board.checkHint", {
+                  time: formatServerDateTime(checked / 1000, props.timezone),
+                })}
+              >
+                {t("workspaceApps.board.checked", {
+                  time: formatServerClock(checked, props.timezone, true),
+                })}
+              </time>
+            )}
+          </div>
+          {sync &&
+            (sync.status === "failed" ? (
+              <div className={styles.warning} role="status">
+                <AlertCircle size={16} />
+                {t(
+                  snapshotAt
+                    ? "workspaceApps.board.oldSource"
+                    : "workspaceApps.board.noSnapshot",
+                  {
+                    time: formatServerDateTime(sync.last_run, props.timezone),
+                    snapshot: snapshotAt
+                      ? formatServerDateTime(snapshotAt, props.timezone)
+                      : "",
+                  },
+                )}
+              </div>
+            ) : (
+              <p role="status">
+                {sync.status === "ok"
+                  ? t("workspaceApps.board.synced", {
+                      time: formatServerDateTime(sync.last_run, props.timezone),
+                    })
+                  : sync.status === "running"
+                  ? t("workspaceApps.accessPanel.running")
+                  : t("workspaceApps.board.pendingSync")}
+              </p>
+            ))}
+          {state.skipped.invalid > 0 && (
+            <p role="status">
+              {t("workspaceApps.board.invalidFeed", {
+                count: state.skipped.invalid,
+              })}
+            </p>
+          )}
+          {state.skipped.duplicate > 0 && (
+            <p role="status">
+              {t("workspaceApps.board.duplicateFeed", {
+                count: state.skipped.duplicate,
+              })}
+            </p>
+          )}
+          <Context.Provider
+            value={{
+              ...props,
+              ...state,
+              filter,
+              setFilter,
+              warning,
+              today: day(props.timezone, checked),
+            }}
+          >
+            <JSONUIProvider registry={registry}>
+              <Renderer spec={spec} registry={registry} />
+            </JSONUIProvider>
+          </Context.Provider>
+        </>
       )}
     </div>
   );
@@ -533,7 +373,11 @@ export default function BusinessBoard(props: Props) {
   const { t } = useTranslation();
   const board = useMemo(() => readBoard(props.page.html), [props.page.html]);
   return board ? (
-    <Board {...props} board={board} />
+    <Board
+      key={[props.id, !!props.page.version, board.table, !!props.api].join("-")}
+      {...props}
+      board={board}
+    />
   ) : (
     <p role="alert" className={controls.error}>
       {t("workspaceApps.board.invalid")}

@@ -40,6 +40,16 @@ def _disable_remote_market(monkeypatch: pytest.MonkeyPatch) -> None:
 
 
 @pytest.fixture
+def isolated_app_sessions(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Keep the Sessions sidebar off local CLI accounts during app browser tests."""
+    from octop.infra.workspaces import local_sessions_acp
+
+    monkeypatch.setenv("OCTOP_DISABLE_EXTERNAL_ACP_PROBE", "1")
+    # The session stream event belongs to the server's per-test asyncio loop.
+    monkeypatch.setattr(local_sessions_acp, "_update_event", None)
+
+
+@pytest.fixture
 async def app_client(
     tmp_octop_home: Path,
 ) -> AsyncIterator[tuple[httpx.AsyncClient, OctopServer, Path]]:

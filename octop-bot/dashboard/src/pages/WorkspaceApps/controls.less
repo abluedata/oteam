@@ -1,3 +1,29 @@
+// Keep text legible on tinted controls and white labels on bright palettes.
+@appAccentText: color-mix(
+  in srgb,
+  var(--fn-text-brand) 70%,
+  var(--fn-text-primary)
+);
+@appDangerText: color-mix(
+  in srgb,
+  var(--fn-text-danger) 72%,
+  var(--fn-text-primary)
+);
+
+.actionColors() {
+  color: var(--fn-color-on-brand);
+  background: color-mix(in srgb, var(--fn-color-brand) 93%, black);
+  &:hover:not(:disabled) {
+    background: var(--fn-color-brand-hover);
+  }
+  :global([data-palette="rose"]) & {
+    background: color-mix(in srgb, var(--fn-color-brand) 67%, black);
+    &:hover:not(:disabled) {
+      background: color-mix(in srgb, var(--fn-color-brand-hover) 67%, black);
+    }
+  }
+}
+
 .controls() {
   font-size: 13px;
   color: var(--fn-text-primary);
@@ -54,7 +80,7 @@
       border-color: var(--fn-border-focus);
     }
     &::placeholder {
-      color: var(--fn-text-placeholder);
+      color: var(--fn-text-tertiary);
     }
   }
   textarea {
@@ -81,7 +107,7 @@
     flex: none;
     &[aria-pressed="true"] {
       background: var(--fn-color-brand-bg);
-      color: var(--fn-color-brand);
+      color: @appAccentText;
     }
   }
   .primary,
@@ -93,17 +119,13 @@
     font-weight: 500;
   }
   .primary {
-    color: var(--fn-color-on-brand);
-    background: var(--fn-color-brand);
-    &:hover:not(:disabled) {
-      background: var(--fn-color-brand-hover);
-    }
+    .actionColors();
   }
   .secondary {
     border: 1px solid var(--fn-border-primary);
   }
   .danger {
-    color: var(--fn-text-danger);
+    color: @appDangerText;
     &:hover:not(:disabled) {
       background: var(--fn-bg-danger-light);
     }
@@ -119,7 +141,7 @@
   }
   .error {
     background: var(--fn-bg-danger-light);
-    color: var(--fn-text-danger);
+    color: @appDangerText;
     button {
       text-decoration: underline;
     }
@@ -142,7 +164,7 @@
     text-align: center;
   }
   .link {
-    color: var(--fn-color-brand);
+    color: @appAccentText;
     font-size: 12px;
     padding: 3px 5px;
     &:hover:not(:disabled) {

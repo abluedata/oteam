@@ -39,8 +39,8 @@ interface AuthGuardProps {
 export default function AuthGuard({ children }: AuthGuardProps) {
   const navigate = useNavigate();
   const location = useLocation();
-  const currentPath = useRef(location.pathname);
-  currentPath.current = location.pathname;
+  const locationRef = useRef(location);
+  locationRef.current = location;
   const navigateRef = useRef(navigate);
   navigateRef.current = navigate;
 
@@ -57,6 +57,10 @@ export default function AuthGuard({ children }: AuthGuardProps) {
 
   useEffect(() => {
     let cancelled = false;
+    const rememberPath = () => {
+      const { pathname, search } = locationRef.current;
+      rememberBotLoginPath(pathname, search);
+    };
 
     const check = async () => {
       setOffline(false);
@@ -66,7 +70,7 @@ export default function AuthGuard({ children }: AuthGuardProps) {
         // No admin yet → push to setup wizard; drop any leftover JWT from a
         // previous install so background prefetch cannot stampede lockdown.
         if (status.setup_required) {
-          rememberBotLoginPath(currentPath.current);
+          rememberPath();
           clearAuthToken();
           if (!cancelled) navigateRef.current("/setup", { replace: true });
           return;
@@ -75,7 +79,7 @@ export default function AuthGuard({ children }: AuthGuardProps) {
         // Setup done. Need a token.
         const token = getAuthToken();
         if (!token) {
-          rememberBotLoginPath(currentPath.current);
+          rememberPath();
           if (!cancelled) {
             setAuthed(false);
             // Stay on the spinner until navigation away completes — do not
@@ -98,7 +102,7 @@ export default function AuthGuard({ children }: AuthGuardProps) {
           }
         } catch (err) {
           if (cancelled) return;
-          rememberBotLoginPath(currentPath.current);
+          rememberPath();
           if (isNetworkFetchError(err)) {
             setOffline(true);
             setChecking(false);

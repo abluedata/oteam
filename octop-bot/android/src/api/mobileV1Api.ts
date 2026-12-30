@@ -24,7 +24,9 @@ import type {
   StandaloneWorkspaceListResponse,
 } from "@dashboard/api/modules/workspaces";
 import { normalizeServerUrl } from "../storage/serverConfig";
+import { responseError } from "@dashboard/api/responseError";
 import {
+  appTimeoutMs,
   createWorkspaceAppsApi,
   type WorkspaceAppsApi,
 } from "@dashboard/api/modules/workspaceApps";
@@ -111,7 +113,12 @@ async function reqJson<T>(
   serverUrl: string,
   token: string,
   path: string,
-  options: { method?: string; body?: unknown; timeoutMs?: number } = {},
+  options: {
+    method?: string;
+    body?: unknown;
+    timeoutMs?: number;
+    structuredErrors?: boolean;
+  } = {},
 ): Promise<T> {
   const base = normalizeServerUrl(serverUrl);
   if (!base) throw new Error("请先填写 Oteam 服务地址");
@@ -136,6 +143,7 @@ async function reqJson<T>(
       body:
         options.body !== undefined ? JSON.stringify(options.body) : undefined,
     });
+    if (!resp.ok && options.structuredErrors) throw await responseError(resp);
     const text = await resp.text();
     let data: unknown = null;
     try {
@@ -166,7 +174,13 @@ export function createAccountV1Api(
 ): MobileV1Api {
   return {
     apps: createWorkspaceAppsApi(
-      (path, method, body) => reqJson(serverUrl, token, path, { method, body }),
+      (path, method, body) =>
+        reqJson(serverUrl, token, path, {
+          method,
+          body,
+          structuredErrors: true,
+          timeoutMs: appTimeoutMs(path),
+        }),
       normalizeServerUrl(serverUrl),
     ),
     listLocalSessions: (status = "all") =>

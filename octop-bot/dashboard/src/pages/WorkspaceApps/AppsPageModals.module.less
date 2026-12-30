@@ -5,8 +5,19 @@
   inset: 0;
   z-index: 1080;
   background: color-mix(in srgb, var(--fn-text-primary) 26%, transparent);
-  display: grid;
+  width: 100%;
+  height: 100dvh;
+  max-width: none;
+  max-height: none;
+  border: 0;
+  margin: 0;
   place-items: center;
+  &[open] {
+    display: grid;
+  }
+  &::backdrop {
+    background: transparent;
+  }
   padding: 16px;
   box-sizing: border-box;
 }
@@ -39,6 +50,8 @@
 
 .modalBody {
   overflow-y: auto;
+  overscroll-behavior: contain;
+  scroll-padding-bottom: 78px;
   padding: 14px 20px 20px;
   display: flex;
   flex-direction: column;
@@ -46,6 +59,7 @@
 }
 
 .modalField {
+  flex: none;
   display: flex;
   flex-direction: column;
   gap: 7px;
@@ -57,6 +71,7 @@
 }
 
 .modalFormWrap {
+  flex: none;
   margin: -10px -16px -16px;
 }
 
@@ -104,7 +119,7 @@
   &[aria-pressed="true"] {
     border-color: var(--fn-color-brand);
     background: var(--fn-color-brand-bg);
-    color: var(--fn-color-brand);
+    color: @appAccentText;
     font-weight: 600;
   }
 }
@@ -124,5 +139,45 @@
     p {
       font-size: 13px;
     }
+  }
+}
+
+@media (max-width: 767px), (max-height: 720px) {
+  .modalBody.createBody {
+    padding-bottom: 0;
+    .modalFormWrap {
+      margin-bottom: 0;
+    }
+  }
+}
+@media (max-width: 480px) {
+  .backdrop {
+    padding: 8px;
+  }
+  .modal {
+    max-height: calc(100dvh - 16px);
+  }
+  .modalHead {
+    padding: 6px 8px 6px 14px;
+  }
+  .modalBody {
+    padding: 10px 14px 16px;
+    gap: 10px;
+  }
+  .audience {
+    flex-direction: row;
+    align-items: center;
+    gap: 14px;
+  }
+  .modal select {
+    min-height: 40px;
+    font-size: 16px;
+  }
+  .modal .tabBtn {
+    min-height: 34px;
+  }
+  .modal .iconBtn {
+    width: 36px;
+    height: 36px;
   }
 }

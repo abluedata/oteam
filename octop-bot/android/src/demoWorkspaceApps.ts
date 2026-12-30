@@ -63,12 +63,17 @@ export function createDemoWorkspaceApps(): WorkspaceAppsApi {
     async readData(id) {
       return { content: data.get(id) ?? "" };
     },
-    async saveData(id, content) {
+    async saveData(id, content, expected) {
+      const current = data.get(id) ?? "";
+      if (expected !== undefined && expected !== current && content !== current)
+        throw Object.assign(new Error(), { status: 409 });
       data.set(id, content);
       return { content };
     },
     runtime: unavailable,
+    check: async () => ({ agent: false, writable: false }),
     access: unavailable,
+    accountOptions: unavailable,
     configure: unavailable,
     sync: unavailable,
     experts: unavailable,

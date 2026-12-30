@@ -75,18 +75,24 @@ export function readBoard(html: string): BoardSpec | null {
 }
 
 export function renderSpec(board: BoardSpec): Spec {
+  // Keep an open record form mounted if an author reorders the surrounding
+  // display blocks when publishing a new version of the same table.
+  let records = 0;
+  const keys = board.blocks.map((b, idx) =>
+    b.type === "Records" ? "records" + records++ : "item" + idx,
+  );
   const spec: Spec = {
     root: "root",
     elements: {
       root: {
         type: "Board",
         props: {},
-        children: board.blocks.map((_, idx) => "item" + idx),
+        children: keys,
       },
     },
   };
   board.blocks.forEach(({ type, text }, i) => {
-    spec.elements["item" + i] = { type, props: { text } };
+    spec.elements[keys[i]] = { type, props: { text } };
   });
   return spec;
 }
