@@ -15,13 +15,13 @@ def test_phone_keys_restricted_and_stable(tmp_path):
     folder = tmp_path / "credentials"
     cloud.initialize(folder)
     first = cloud.load(folder)
-    assert (folder / "host.json").stat().st_mode & 0o077 == 0
     assert len(first.digest) == 64
     assert len(base64.b64decode(first.pin)) == 65
     with pytest.raises(FileExistsError):
         cloud.initialize(folder)
     assert cloud.load(folder).pin == first.pin
     if os.name != "nt":
+        assert (folder / "host.json").stat().st_mode & 0o077 == 0
         (folder / "host.json").chmod(0o644)
         with pytest.raises(PermissionError):
             cloud.load(folder)

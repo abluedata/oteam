@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import os
 import subprocess
 import sys
 import time
@@ -85,24 +86,26 @@ def test_is_heavy_pytest_config_distinguishes_full_and_targeted(
     assert is_heavy_pytest_config(single_cfg, threshold=25) is False
 
 
-def test_machine_heavy_lock_serializes_processes_and_releases_on_eof(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
+@pytest.fixture
+def lock_file(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     lock_file = tmp_path / "machine.lock"
     monkeypatch.setenv("OCTOP_MACHINE_LOCK_PATH", str(lock_file))
     monkeypatch.delenv("CI", raising=False)
     monkeypatch.delenv("OCTOP_NO_TEST_LOCK", raising=False)
     monkeypatch.delenv("PYTEST_XDIST_WORKER", raising=False)
     monkeypatch.delenv("OCTOP_HEAVY_LOCK_OWNER_PID", raising=False)
+    return lock_file
 
+
+@pytest.mark.skipif(os.name == "posix", reason="Non-POSIX hosts have no flock")
+def test_machine_heavy_lock_is_inactive_without_posix(lock_file: Path) -> None:
+    assert MachineHeavyLock(tool="pytest").acquire() is False
+    assert not lock_file.exists()
+
+
+@pytest.mark.skipif(os.name != "posix", reason="Requires POSIX flock")
+def test_machine_heavy_lock_serializes_processes_and_releases_on_eof(lock_file: Path) -> None:
     script = Path(__file__).resolve().parents[1] / "support" / "machine_test_lock.py"
-    env = {
-        k: v
-        for k, v in __import__("os").environ.items()
-        if k
-        not in {"CI", "OCTOP_NO_TEST_LOCK", "PYTEST_XDIST_WORKER", "OCTOP_HEAVY_LOCK_OWNER_PID"}
-    }
-    env["OCTOP_MACHINE_LOCK_PATH"] = str(lock_file)
 
     holder = subprocess.Popen(
         [sys.executable, str(script), "--hold-stdin", "vitest"],
@@ -110,7 +113,6 @@ def test_machine_heavy_lock_serializes_processes_and_releases_on_eof(
         stdout=subprocess.PIPE,
         stderr=subprocess.PIPE,
         text=True,
-        env=env,
     )
     try:
         assert holder.stdout is not None
@@ -132,7 +134,6 @@ def test_machine_heavy_lock_serializes_processes_and_releases_on_eof(
             stdout=subprocess.PIPE,
             stderr=subprocess.PIPE,
             text=True,
-            env=env,
             cwd=Path(__file__).resolve().parents[2],
         )
         time.sleep(0.25)
