@@ -9,7 +9,7 @@ from typing import Any
 
 from octop.infra.run_control.journal import State
 
-from .common import _now, server_zoneinfo, task_module_allowed
+from .common import _now, server_zoneinfo, task_module_allowed, task_module_user_ids
 
 
 def task_visibility(conn: Any, caller: int) -> tuple[str, tuple[int | str, ...]]:
@@ -202,9 +202,13 @@ def batch_collaborator_rows(conn: Any, group_ids: list[str]) -> dict[str, list[A
         """,
         tuple(group_ids),
     ).fetchall()
+    eligible = task_module_user_ids(
+        conn, {r["user_id"] for r in rows if r["status"] != "confirmed"}
+    )
     out: dict[str, list[Any]] = {gid: [] for gid in group_ids}
     for row in rows:
-        out.setdefault(str(row["group_id"]), []).append(row)
+        if row["status"] == "confirmed" or row["user_id"] in eligible:
+            out[str(row["group_id"])].append(row)
     return out
 
 

@@ -21,10 +21,14 @@ ProbeStatus = Literal[
     "quota_limited",
     "binary_missing",
     "node_missing",
+    "adapter_timeout",
+    "account_timeout",
     "protocol_error",
     "network_error",
 ]
 AccountErrorStatus = Literal[
+    "adapter_timeout",
+    "account_timeout",
     "auth_required",
     "quota_limited",
     "network_error",
@@ -288,6 +292,10 @@ def detect_external_error_reply(text: str | None) -> str | None:
 
 def classify_account_error(raw_error: str) -> tuple[AccountErrorStatus, str]:
     lower = (raw_error or "").lower()
+    if lower == "timed out waiting for acp":
+        return "adapter_timeout", "adapter_timeout"
+    if lower == "timed out waiting for reply":
+        return "account_timeout", "account_timeout"
     if (
         "-32000" in lower
         or "authentication required" in lower
@@ -542,6 +550,8 @@ def probe_status_summary(
         "binary_missing": f"未找到 {label}，请先按下方说明安装并登录。",
         "node_missing": f"缺少运行 {label} 所需的组件（Node.js），请安装后再试。",
         "network_error": f"无法连接 {label}，请检查网络后重试。",
+        "adapter_timeout": f"{label} 适配器安装或启动超时。请检查主机上的适配器是否已安装，再重新检测。",
+        "account_timeout": f"{label} 已启动，但账号验证超时。请稍后重新检测。",
         "protocol_error": f"无法启动 {label}，请更新到最新版后重新检测。",
     }
     en_map = {
@@ -552,6 +562,8 @@ def probe_status_summary(
         "binary_missing": f"{label} was not found on this machine. Install and sign in first.",
         "node_missing": f"A required runtime component (Node.js) for {label} is missing. Install it first.",
         "network_error": f"Could not reach {label}. Check your network connection and retry.",
+        "adapter_timeout": f"{label} adapter installation or startup timed out. Check the adapter installation on the host and retry.",
+        "account_timeout": f"{label} started, but account verification timed out. Try again later.",
         "protocol_error": f"Could not start {label}. Update to the latest version and check again.",
     }
     return (en_map if en else zh_map).get(status, "")

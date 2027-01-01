@@ -3,10 +3,47 @@ import { Check } from "lucide-react";
 import type {
   AiTeamTaskSummary,
   AiTeamUser,
+  TaskSopSummary,
 } from "../../../../api/modules/octopBot";
+import { runtimeStatusMeta } from "../sopCanvas/SopCanvasNodeCard";
 import { taskStatusMeta } from "../../aiTeamUtils";
 import styles from "../../AiTeamWorkspace.module.less";
 import { BoardCodeBadge, HumanAvatar } from "./DecisionRequestCard";
+
+function TaskSopMiniStrip({ sop }: { sop?: TaskSopSummary | null }) {
+  if (!sop) return null;
+  return (
+    <div className={styles.sopCardMiniStrip} title="点击进入运行态 SOP 画布">
+      <span className={`${styles.sopStatusPill} ${styles.sopPillBrand}`}>
+        SOP · {sop.sop_name}
+      </span>
+      {sop.nodes.map((sn) => (
+        <span
+          key={sn.id}
+          title={`${sn.name} · ${runtimeStatusMeta(sn.kind, sn.status).label}`}
+          className={`${styles.sopCardMiniNode} ${
+            sn.status === "done"
+              ? styles.sopCardMiniNodeDone
+              : sn.status === "failed"
+              ? styles.sopCardMiniNodeFailed
+              : sn.status === "waiting" ||
+                sn.status === "overridden" ||
+                sn.status === "running"
+              ? styles.sopCardMiniNodeWaiting
+              : ""
+          }`}
+        >
+          {sn.short_name || sn.name.slice(0, 6)}
+          {sn.id === sop.active_node_id &&
+            ` · ${runtimeStatusMeta(sn.kind, sn.status).label}`}
+        </span>
+      ))}
+      {sop.has_rework && (
+        <span className={styles.sopCardMiniLoop}>↺ 含回退环</span>
+      )}
+    </div>
+  );
+}
 
 function ControlledTaskCard({
   task,
@@ -110,6 +147,7 @@ export function PendingCollabTaskCard({
           你需要重点看：
           {myCol?.focus || currentUser?.responsibility || "核对本岗位相关内容"}
         </div>
+        <TaskSopMiniStrip sop={task.sop_summary} />
         <div
           style={{
             display: "flex",
@@ -165,6 +203,8 @@ export function PendingOwnerWaitingCard({
     return <ControlledTaskCard task={task} onSelectTask={onSelectTask} />;
   const verNum = task.current_version || 1;
   const stage = task.pipeline_stage;
+  const sop = task.sop_summary;
+  const active = sop?.nodes.find((n) => n.id === sop.active_node_id);
   const desc =
     stage === "exec_stopped"
       ? `已由${
@@ -182,6 +222,14 @@ export function PendingOwnerWaitingCard({
       ? task.current_version > 0
         ? `本轮改稿已暂停（当前第 ${verNum} 版），可进入继续任务或补充修改意见`
         : "任务已暂停，可进入继续任务或补充说明"
+      : sop
+      ? sop.blocked
+        ? sop.blocking_reason || "SOP 流程受阻，请进入画布查看凭据"
+        : active
+        ? `${active.name} · ${
+            runtimeStatusMeta(active.kind, active.status).label
+          }`
+        : "流程已完成，等待签收"
       : stage === "error"
       ? canManageLlm
         ? `AI 未能生成方案（${
@@ -192,7 +240,9 @@ export function PendingOwnerWaitingCard({
           }），请联系管理员检查模型连接，完成后进入重试`
       : `参与人都已确认，第 ${verNum} 版等你验收并保存交付物`;
   const isRed =
-    stage === "error" || stage === "exec_stopped" || Boolean(task.conflict);
+    Boolean(sop?.blocked || task.conflict) ||
+    stage === "error" ||
+    stage === "exec_stopped";
 
   return (
     <button
@@ -217,6 +267,7 @@ export function PendingOwnerWaitingCard({
           </span>
         </div>
         <div className={styles.decisionCtx}>{desc}</div>
+        <TaskSopMiniStrip sop={task.sop_summary} />
         {task.code_source && (
           <div
             style={{
@@ -323,83 +374,87 @@ export function TaskBoardCard({
           </div>
         </div>
 
-        <div className={styles.relayStrip}>
-          <span className={`${styles.pipeStep} ${styles.pipeDone}`}>
-            <span className={styles.pipeCheck}>✓</span>
-            <span>{creatorName}提出</span>
-          </span>
-          <span className={styles.pipeArrow}>›</span>
-          <span
-            className={`${styles.pipeStep} ${
-              task.pipeline_stage === "paused"
-                ? styles.pipeWarn
-                : hasDraft
-                ? styles.pipeDone
-                : styles.pipeActive
-            }`}
-          >
-            {task.pipeline_stage === "paused" ? (
-              hasDraft ? (
-                `本轮改稿已暂停 · 当前第 ${task.current_version} 版`
-              ) : (
-                "AI 起草已暂停"
-              )
-            ) : hasDraft ? (
-              <>
-                <span className={styles.pipeCheck}>✓</span>
-                <span>AI 初稿</span>
-              </>
-            ) : (
-              "AI 起草中"
-            )}
-          </span>
-          <span className={styles.pipeArrow}>›</span>
-          {collabs.length > 0 && (
-            <>
-              <span
-                className={`${styles.pipeStep} ${
-                  confirmedCnt === collabs.length
-                    ? styles.pipeDone
-                    : hasDraft &&
-                      !isTaskWorking &&
-                      task.pipeline_stage !== "paused"
-                    ? styles.pipeWarn
-                    : ""
-                }`}
-              >
-                {confirmedCnt === collabs.length && (
+        {task.sop_summary ? (
+          <TaskSopMiniStrip sop={task.sop_summary} />
+        ) : (
+          <div className={styles.relayStrip}>
+            <span className={`${styles.pipeStep} ${styles.pipeDone}`}>
+              <span className={styles.pipeCheck}>✓</span>
+              <span>{creatorName}提出</span>
+            </span>
+            <span className={styles.pipeArrow}>›</span>
+            <span
+              className={`${styles.pipeStep} ${
+                task.pipeline_stage === "paused"
+                  ? styles.pipeWarn
+                  : hasDraft
+                  ? styles.pipeDone
+                  : styles.pipeActive
+              }`}
+            >
+              {task.pipeline_stage === "paused" ? (
+                hasDraft ? (
+                  `本轮改稿已暂停 · 当前第 ${task.current_version} 版`
+                ) : (
+                  "AI 起草已暂停"
+                )
+              ) : hasDraft ? (
+                <>
                   <span className={styles.pipeCheck}>✓</span>
-                )}
-                <span>
-                  确认 {confirmedCnt}/{collabs.length}
-                </span>
-              </span>
-              <span className={styles.pipeArrow}>›</span>
-            </>
-          )}
-          <span
-            className={`${styles.pipeStep} ${
-              task.pipeline_stage === "approved"
-                ? styles.pipeDone
-                : hasDraft &&
-                  !isTaskWorking &&
-                  task.pipeline_stage !== "paused" &&
-                  confirmedCnt === collabs.length &&
-                  !task.conflict
-                ? styles.pipeWarn
-                : ""
-            }`}
-          >
-            {task.pipeline_stage === "approved" ? (
+                  <span>AI 初稿</span>
+                </>
+              ) : (
+                "AI 起草中"
+              )}
+            </span>
+            <span className={styles.pipeArrow}>›</span>
+            {collabs.length > 0 && (
               <>
-                <span className={styles.pipeCheck}>✓</span>
-                <span>{approverName}已完成</span>
+                <span
+                  className={`${styles.pipeStep} ${
+                    confirmedCnt === collabs.length
+                      ? styles.pipeDone
+                      : hasDraft &&
+                        !isTaskWorking &&
+                        task.pipeline_stage !== "paused"
+                      ? styles.pipeWarn
+                      : ""
+                  }`}
+                >
+                  {confirmedCnt === collabs.length && (
+                    <span className={styles.pipeCheck}>✓</span>
+                  )}
+                  <span>
+                    确认 {confirmedCnt}/{collabs.length}
+                  </span>
+                </span>
+                <span className={styles.pipeArrow}>›</span>
               </>
-            ) : (
-              `待${approverName}确认`
             )}
-          </span>
-        </div>
+            <span
+              className={`${styles.pipeStep} ${
+                task.pipeline_stage === "approved"
+                  ? styles.pipeDone
+                  : hasDraft &&
+                    !isTaskWorking &&
+                    task.pipeline_stage !== "paused" &&
+                    confirmedCnt === collabs.length &&
+                    !task.conflict
+                  ? styles.pipeWarn
+                  : ""
+              }`}
+            >
+              {task.pipeline_stage === "approved" ? (
+                <>
+                  <span className={styles.pipeCheck}>✓</span>
+                  <span>{approverName}已完成</span>
+                </>
+              ) : (
+                `待${approverName}确认`
+              )}
+            </span>
+          </div>
+        )}
 
         <div className={styles.boardCardMetaRow}>
           <div
@@ -451,7 +506,9 @@ export function TaskBoardCard({
             ? `发起/最终确认：${approverName}`
             : `发起：${creatorName} · 最终确认：${approverName}`}
         </span>
-        <span className={styles.boardCardEnter}>进入修改 ›</span>
+        <span className={styles.boardCardEnter}>
+          {task.sop_summary ? "查看画布" : "进入修改"} ›
+        </span>
       </div>
     </button>
   );

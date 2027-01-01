@@ -18,10 +18,18 @@ from typing import Any
 from octop_harness.acp.models import ACPConfig, ACPRunnerConfig
 
 from octop.infra.agents.settings.acp_catalog import ACP_RUNNERS
+from octop.infra.agents.settings.codex_launch import codex_adapter_argv
 from octop.infra.db.repos.agents import AgentRepo, AgentRow
 from octop.infra.db.repos.settings import SettingsRepo
 
 logger = logging.getLogger(__name__)
+
+
+def is_npx_launch(command: str, args: Sequence[str]) -> bool:
+    """Windows resolves npx.cmd to node.exe + npx-cli.js before launch."""
+    return Path(command).name.lower() in {"npx", "npx.cmd", "npx.exe"} or (
+        bool(args) and Path(args[0]).name.lower() == "npx-cli.js"
+    )
 
 
 @asynccontextmanager
@@ -29,10 +37,7 @@ async def adapter_launch_dir(
     command: str, args: Sequence[str], cwd: str | None
 ) -> AsyncIterator[str | None]:
     """Keep npx adapters out of project package-manager policies. ACP session cwd is separate."""
-    npx = Path(command).name.lower() in {"npx", "npx.cmd"} or (
-        bool(args) and Path(args[0]).name.lower() == "npx-cli.js"
-    )
-    if not npx or not any(
+    if not is_npx_launch(command, args) or not any(
         re.fullmatch(r"(?:@[\w.-]+/)?[\w.-]+-acp(?:@[\w.~-]+)?", a) for a in args
     ):
         yield cwd
@@ -60,7 +65,8 @@ def pi_bridge_argv() -> tuple[str, list[str]]:
 
 
 def host_runner_argv(command: str, args: list[str], env: dict[str, str]) -> tuple[str, list[str]]:
-    """Resolve Windows ACP commands from ``env['PATH']`` and bypass npm's ``npx.cmd`` shim."""
+    """Resolve the default Codex adapter and bypass npm's Windows npx.cmd shim."""
+    command, args = codex_adapter_argv(command, args, env)
     if sys.platform != "win32" or not command:
         return command, args
     search_path = env.get("PATH")

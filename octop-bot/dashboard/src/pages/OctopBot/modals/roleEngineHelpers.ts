@@ -4,6 +4,7 @@ import {
   type ExternalAgentId,
 } from "../../../api/modules/externalAgents";
 import type { ActiveExecutionEngineState } from "../../../api/modules/executionEngine";
+import type { SopTemplate } from "../../../api/modules/octopBot/sop";
 import type {
   AiTeamAvailableRole,
   AiTeamPipelineRole,
@@ -229,6 +230,26 @@ export function decodeCompactEngineValue(
     };
   }
   return { ...INHERIT_ROLE_ENGINE };
+}
+
+export function sopSelectionValue(template: SopTemplate) {
+  return `${template.sop_id}:${template.published_version_id ?? ""}`;
+}
+
+export function buildTaskAssignment(
+  sopSelection: string | null,
+  roleIds: string[],
+  overrides: Record<string, AiTeamRoleEngineSpec>,
+) {
+  if (sopSelection) {
+    const [sop_template_id, sop_version_id] = sopSelection.split(":");
+    if (!sop_version_id) throw new Error("请先选择可用的 SOP 发布版本");
+    return { sop_template_id, sop_version_id };
+  }
+  return {
+    member_agent_ids: roleIds.length ? roleIds : undefined,
+    role_engines: buildTaskRoleEnginesMap(roleIds, overrides),
+  };
 }
 
 export function buildTaskRoleEnginesMap(

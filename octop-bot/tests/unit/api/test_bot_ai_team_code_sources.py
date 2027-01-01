@@ -25,6 +25,7 @@ from octop.infra.bot_groups.ai_team_domain.code_sources import (
 )
 from octop.infra.db.migrate import run_migrations
 from octop.infra.db.pool import SqlitePool
+from octop.infra.db.repos.users import UserRepo
 from octop.infra.users.identity import User
 from octop.infra.users.permissions import BASELINE_PERMISSIONS
 
@@ -60,6 +61,7 @@ def code_sources_api_env() -> Iterator[tuple[TestClient, dict[str, User], Sqlite
             }
             admin_user = state["current"]
             member_user = _make_user(users_map["xiaozhang_demo"]["id"], "xiaozhang_demo", "user")
+            UserRepo(pool).set_permissions(member_user.id, list(member_user.permissions))
             ext_user = _make_user(users_map["wang_external"]["id"], "wang_external", "user")
 
             app = FastAPI()

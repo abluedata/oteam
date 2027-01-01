@@ -552,6 +552,12 @@
     "diff": "Source mismatch",
     "examples": "Example states"
   },
+  "aiTeamSop": {
+    "childStep": "Subflow · {{name}}",
+    "reviewInput": "Output to review",
+    "approverOnly": "Only the task approver can sign off on this subflow",
+    "signoffChild": "Sign off on subflow"
+  },
   "aiTeamCode": {
     "annotate": "Comment on {{lines}}",
     "selectLines": "Select code to add a line comment",
@@ -1172,6 +1178,7 @@
     "AGENT_NOT_RUNNING": "This expert is not enabled.",
     "CHECKPOINT_DELETE_FAILED": "Conversation data was not deleted. The thread is still here; try again.",
     "THREAD_TURN_ACTIVE": "A reply is still in progress. Stop it, then delete this conversation.",
+    "CONFLICT": "The data has changed. Refresh and try again.",
     "CHAT_MESSAGE_CONFLICT": "This message ID belongs to different content. Check the conversation before sending again.",
     "PRIVATE_TASK_CONFIRMATION_REQUIRED": "Execution settings changed. Ask Xiao O to confirm again before continuing.",
     "PRIVATE_TASK_MODEL_UNAVAILABLE": "The selected model or reasoning effort is unavailable. Choose again.",
@@ -5811,6 +5818,9 @@
       "statusAuthRequired": "Sign-in required",
       "statusQuotaLimited": "Quota limited",
       "statusNetworkError": "Network error",
+      "statusAdapterTimeout": "Adapter startup timed out",
+      "statusAccountTimeout": "Account verification timed out",
+      "checkingCodex": "Starting Codex and verifying the account. The first adapter download may take a few minutes.",
       "statusProtocolError": "Failed to start",
       "statusNodeMissing": "Missing component",
       "statusMissing": "Not installed",

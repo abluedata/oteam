@@ -12,9 +12,10 @@ from collections.abc import Callable
 from dataclasses import dataclass, replace
 from typing import Any, Literal, cast
 
-from octop.infra.agents.settings.acp import host_runner_argv, pi_bridge_argv
+from octop.infra.agents.settings.acp import host_runner_argv, is_npx_launch, pi_bridge_argv
 from octop.infra.agents.settings.acp_catalog import ACP_RUNNERS, RunnerSpec
 from octop.infra.agents.settings.acp_host import (
+    _INSTALL_TIMEOUT_SEC,
     _handshake,
     _host_env,
     _host_script,
@@ -56,6 +57,9 @@ _ACCOUNT_PROBE_PROMPT = "Reply with OK only. Do not use any tools."
 
 # In-process cache of the most recent probe result per runner.
 _PROBE_CACHE: dict[str, dict[str, Any]] = {}
+_INFLIGHT_PROBES: dict[
+    tuple[asyncio.AbstractEventLoop, str], tuple[bool, asyncio.Task[ExternalAgentProbeResult]]
+] = {}
 
 
 def execution_runner_spec(runner: str) -> RunnerSpec | None:
@@ -110,7 +114,7 @@ async def probe_account_session(
     from acp.schema import ClientCapabilities, Implementation, TextContentBlock
 
     client = _ProbeClient()
-    launch, launch_args = host_runner_argv(command, args, env)
+    launch, launch_args = await asyncio.to_thread(host_runner_argv, command, args, env)
     launch_env = env
     is_agy = is_antigravity_command(launch, launch_args)
     if is_agy:
@@ -125,9 +129,13 @@ async def probe_account_session(
         "default_model": "",
         "default_thought_level": "",
     }
+    startup_timeout = (
+        _INSTALL_TIMEOUT_SEC if is_npx_launch(launch, launch_args) else _ACCOUNT_PROBE_TIMEOUT_S
+    )
+    protocol_ok = False
     with tempfile.TemporaryDirectory(prefix="octop-ext-probe-") as probe_dir:
         try:
-            async with asyncio.timeout(_ACCOUNT_PROBE_TIMEOUT_S):
+            async with asyncio.timeout(startup_timeout) as deadline:
                 async with spawn_agent_process(
                     cast(Any, client),
                     launch,
@@ -144,6 +152,10 @@ async def probe_account_session(
                         version = getattr(initialized, "protocol_version", None)
                         if version != PROTOCOL_VERSION:
                             return False, [], f"protocol {version}", catalog
+                        protocol_ok = True
+                        deadline.reschedule(
+                            asyncio.get_running_loop().time() + _ACCOUNT_PROBE_TIMEOUT_S
+                        )
                         session = await conn.new_session(cwd=probe_dir)
                         catalog = extract_session_catalog(session)
                         advertised = list(catalog["available_models"])
@@ -177,7 +189,7 @@ async def probe_account_session(
                         pid = getattr(process, "pid", None)
                         if isinstance(pid, int) and getattr(process, "returncode", None) is None:
                             with contextlib.suppress(Exception):
-                                _kill_process(pid)
+                                await asyncio.to_thread(_kill_process, pid)
             reply_text = client.text.strip()
             if reply_text:
                 err_reply = detect_error_fn(reply_text)
@@ -186,6 +198,8 @@ async def probe_account_session(
                 return True, advertised, "", catalog
             return False, advertised, "empty reply", catalog
         except TimeoutError:
+            if not protocol_ok:
+                return False, [], "timed out waiting for ACP", catalog
             reply_text = client.text.strip()
             if reply_text:
                 err_reply = detect_error_fn(reply_text)
@@ -241,10 +255,35 @@ async def probe_external_agent(
     settings_repo: Any = None,
     hooks: ProbeHooks = _DEFAULT_HOOKS,
 ) -> ExternalAgentProbeResult:
-    """Probe a fixed built-in external agent (binary -> protocol -> optional account check)."""
+    """Share a live host probe across checks, engine switches and team preflight."""
     clean = runner.strip()
     if not is_supported_external_agent(clean):
         raise OctopError(ErrorCode.SLASH_BAD_ARGS, f"unsupported external agent: {runner!r}")
+    key = (asyncio.get_running_loop(), clean)
+    while (pending := _INFLIGHT_PROBES.get(key)) and not pending[1].done():
+        full, task = pending
+        result = await asyncio.shield(task)
+        if full or not check_account:
+            return replace(
+                result,
+                summary=probe_status_summary(result.status, label=result.label, locale=locale),
+                login_steps=external_agent_login_steps(clean, locale=locale),
+            )
+        # An initialize-only check cannot satisfy a request to verify the account.
+    task = asyncio.create_task(_probe_once(clean, check_account, locale, settings_repo, hooks))
+    _INFLIGHT_PROBES[key] = (check_account, task)
+
+    def clear(done: asyncio.Task[ExternalAgentProbeResult]) -> None:
+        if _INFLIGHT_PROBES.get(key) == (check_account, done):
+            del _INFLIGHT_PROBES[key]
+
+    task.add_done_callback(clear)
+    return await asyncio.shield(task)
+
+
+async def _probe_once(
+    clean: str, check_account: bool, locale: str, settings_repo: Any, hooks: ProbeHooks
+) -> ExternalAgentProbeResult:
     spec = execution_runner_spec(clean)
     plat = hooks.platform_key()
     label = external_agent_label(clean)
@@ -362,6 +401,7 @@ async def probe_external_agent(
 
     # Full 4-level probe: verifies binary + ACP initialize + live account/login readiness.
     probe_raw: Any = await hooks.probe_account_session(adapter, launch_args, host_env)
+    now_ts = int(time.time())
     if len(probe_raw) == 4:
         ok, advertised_models, err_text, probed_catalog = probe_raw
     else:
@@ -420,8 +460,8 @@ async def probe_external_agent(
         label=label,
         status=err_status,
         binary_found=True,
-        protocol_ok=err_status in {"auth_required", "quota_limited"},
-        account_checked=True,
+        protocol_ok=err_status in {"auth_required", "quota_limited", "account_timeout"},
+        account_checked=err_status != "adapter_timeout",
         account_ok=False,
         version=version,
         command=launch,

@@ -14,7 +14,6 @@ import {
   ShieldAlert,
 } from "lucide-react";
 import { useTranslation } from "react-i18next";
-import type { TFunction } from "i18next";
 import cx from "classnames";
 import { message } from "@/utils/antdMessage";
 import {
@@ -25,88 +24,13 @@ import {
 import { RunnerIcon } from "../../../../../components/ModelIcon";
 import { runnerIcon } from "../../../../Agent/ACP/constants";
 import { apiErrorMessage } from "../../../../../utils/apiError";
+import { failedProbe, statusTagMeta } from "./externalAgentStatus";
 import styles from "../../index.module.less";
 
 interface ExternalAgentsSectionProps {
   executionEngine: ExecutionEnginePayload | null;
   compact?: boolean;
   onChanged: () => void | Promise<void>;
-}
-
-function isAgentHealthy(status: ExternalAgentStatus["status"]): boolean {
-  return status === "ready" || status === "installed";
-}
-
-function statusTagMeta(
-  agent: ExternalAgentStatus,
-  isActive: boolean,
-  policyAllowed: boolean,
-  t: TFunction,
-): { color: string; label: string } {
-  if (!policyAllowed) {
-    return {
-      color: "default",
-      label: t("models.externalAgents.statusPolicyBlocked", "管理员未开启"),
-    };
-  }
-  if (isActive) {
-    if (isAgentHealthy(agent.status)) {
-      return {
-        color: "success",
-        label: t("models.externalAgents.statusActive", "当前使用中"),
-      };
-    }
-    return {
-      color: "warning",
-      label: t(
-        "models.externalAgents.statusActiveUnavailable",
-        "使用中 · 暂不可用",
-      ),
-    };
-  }
-  switch (agent.status) {
-    case "ready":
-      return {
-        color: "green",
-        label: t("models.externalAgents.statusReady", "已就绪"),
-      };
-    case "installed":
-      return {
-        color: "blue",
-        label: t("models.externalAgents.statusInstalled", "已安装，待验证"),
-      };
-    case "auth_required":
-      return {
-        color: "orange",
-        label: t("models.externalAgents.statusAuthRequired", "未登录"),
-      };
-    case "quota_limited":
-      return {
-        color: "gold",
-        label: t("models.externalAgents.statusQuotaLimited", "额度受限"),
-      };
-    case "network_error":
-      return {
-        color: "orange",
-        label: t("models.externalAgents.statusNetworkError", "网络异常"),
-      };
-    case "protocol_error":
-      return {
-        color: "red",
-        label: t("models.externalAgents.statusProtocolError", "启动失败"),
-      };
-    case "node_missing":
-      return {
-        color: "orange",
-        label: t("models.externalAgents.statusNodeMissing", "缺少必需组件"),
-      };
-    case "binary_missing":
-    default:
-      return {
-        color: "default",
-        label: t("models.externalAgents.statusMissing", "未安装"),
-      };
-  }
 }
 
 export function ExternalAgentsSection({
@@ -118,7 +42,7 @@ export function ExternalAgentsSection({
   const [agents, setAgents] = useState<ExternalAgentStatus[]>(
     executionEngine?.external_agents ?? [],
   );
-  const [probing, setProbing] = useState<string | null>(null);
+  const [probing, setProbing] = useState<Record<string, boolean>>({});
   const [applying, setApplying] = useState<string | null>(null);
   const [switchingOff, setSwitchingOff] = useState(false);
   const [policySaving, setPolicySaving] = useState(false);
@@ -182,7 +106,7 @@ export function ExternalAgentsSection({
   };
 
   const handleProbe = async (runner: string) => {
-    setProbing(runner);
+    setProbing((prev) => ({ ...prev, [runner]: true }));
     try {
       const result = await executionEngineApi.probe(runner);
       updateAgentCard(result);
@@ -193,7 +117,6 @@ export function ExternalAgentsSection({
           }),
         );
       } else {
-        setExpandedGuides((prev) => ({ ...prev, [runner]: true }));
         message.warning(result.summary);
       }
     } catch (err) {
@@ -205,7 +128,7 @@ export function ExternalAgentsSection({
         ),
       );
     } finally {
-      setProbing(null);
+      setProbing((prev) => ({ ...prev, [runner]: false }));
     }
   };
 
@@ -226,13 +149,18 @@ export function ExternalAgentsSection({
       );
       await onChanged();
     } catch (err) {
+      const probe = failedProbe(err, agent.runner);
+      if (probe) {
+        updateAgentCard(probe);
+        message.error(probe.summary);
+        return;
+      }
       try {
         const latest = await executionEngineApi.get();
         setAgents(latest.external_agents);
       } catch {
         // Ignore refresh error; surface the original apply error below.
       }
-      setExpandedGuides((prev) => ({ ...prev, [agent.runner]: true }));
       message.error(
         apiErrorMessage(
           err,
@@ -424,6 +352,7 @@ export function ExternalAgentsSection({
       >
         {agents.map((agent) => {
           const isActive = activeRunner === agent.runner;
+          const busy = probing[agent.runner] || applying === agent.runner;
           const badge = statusTagMeta(agent, isActive, policyAllowed, t);
           const needsGuide =
             agent.status === "binary_missing" ||
@@ -434,6 +363,9 @@ export function ExternalAgentsSection({
           const guideOpen = expandedGuides[agent.runner] ?? needsGuide;
           const cannotApply =
             !canManage ||
+            probing[agent.runner] ||
+            applying !== null ||
+            switchingOff ||
             !policyAllowed ||
             agent.status === "binary_missing" ||
             agent.status === "node_missing";
@@ -480,7 +412,14 @@ export function ExternalAgentsSection({
                 </div>
 
                 {policyAllowed && (
-                  <p className={styles.externalAgentSummary}>{agent.summary}</p>
+                  <p className={styles.externalAgentSummary} aria-live="polite">
+                    {busy && agent.runner === "codex"
+                      ? t(
+                          "models.externalAgents.checkingCodex",
+                          "正在启动并验证 Codex。首次下载适配器可能需要几分钟。",
+                        )
+                      : agent.summary}
+                  </p>
                 )}
 
                 {(agent.model_options?.length ||
@@ -596,8 +535,8 @@ export function ExternalAgentsSection({
                     <Button
                       size="small"
                       icon={<RefreshCw size={13} />}
-                      loading={probing === agent.runner}
-                      disabled={!canManage}
+                      loading={probing[agent.runner]}
+                      disabled={!canManage || busy}
                       onClick={() => void handleProbe(agent.runner)}
                     >
                       {t("models.externalAgents.checkStatus", "检测是否可用")}
@@ -619,7 +558,7 @@ export function ExternalAgentsSection({
                         <Button
                           size="small"
                           loading={switchingOff}
-                          disabled={!canManage}
+                          disabled={!canManage || busy || applying !== null}
                           onClick={handleSwitchBackToModel}
                         >
                           {hasRegularModel

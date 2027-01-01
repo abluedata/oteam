@@ -11,7 +11,7 @@ from typing import Any, Protocol
 
 from octop.infra.db.pool import DatabasePool
 
-from .common import _now, _task_row
+from .common import AiTeamInputError, _now, _task_row
 from .external_runner import ExternalStageResult, StageKind, run_external_agent_stage
 from .llm import LLMCallResult, call_llm_chat_async
 
@@ -125,6 +125,11 @@ def check_pipeline_lease(conn: Any, group_id: str, lease: tuple[str, str]) -> No
     ).fetchone()
     if active is None:
         raise ExpiredPipelineLeaseError
+
+
+def assert_standard_pipeline(conn: Any, group_id: str) -> None:
+    if conn.execute("SELECT 1 FROM task_sop_runs WHERE group_id=?", (group_id,)).fetchone():
+        raise AiTeamInputError("该任务由 SOP 驱动，请在运行画布中操作对应节点")
 
 
 def apply_pipeline_stage(conn: Any, group_id: str, stage: str) -> None:

@@ -149,14 +149,25 @@ def task_scope_visible(user_id: int, row: Any) -> bool:
     return bool(scope == "workspace" or (scope == "task" and row["approver_user_id"] == user_id))
 
 
+def task_module_user_ids(conn: Any, user_ids: set[int]) -> set[int]:
+    """Resolve current task access in one query, including the admin bypass."""
+    if not user_ids:
+        return set()
+    placeholders = ",".join("?" for _ in user_ids)
+    rows = conn.execute(
+        f"SELECT * FROM users WHERE disabled=0 AND id IN ({placeholders})", tuple(user_ids)
+    ).fetchall()
+    return {
+        u.id
+        for u in map(UserRow.from_row, rows)
+        if user_has_permission(
+            User(u.id, u.username, u.role, u.display_name, permissions=u.permissions), "octop_bot"
+        )
+    }
+
+
 def task_module_allowed(conn: Any, user_id: int) -> bool:
-    row = conn.execute("SELECT * FROM users WHERE id=? AND disabled=0", (user_id,)).fetchone()
-    if not row:
-        return False
-    u = UserRow.from_row(row)
-    return user_has_permission(
-        User(u.id, u.username, u.role, u.display_name, permissions=u.permissions), "octop_bot"
-    )
+    return user_id in task_module_user_ids(conn, {user_id})
 
 
 def controlled_task_visible(conn: Any, user_id: int, row: Any) -> bool:

@@ -25,25 +25,18 @@ from .events import (
     task_event_hub,
     task_lease_heartbeat,
 )
-from .external_runner import StageKind
 from .pipeline_context import assemble_pipeline_run_context
 from .pipeline_guards import (
     ExpiredPipelineLeaseError,
     ModelExecutionError,
     apply_pipeline_stage,
     check_pipeline_lease,
-    current_external_stage_runner,
-    current_llm_chat_runner,
     extract_planner_requests,
     inspect_team_deliverable,
     parse_check_result,
 )
-from .pipeline_launch import (
-    FrozenPipelinePlan,
-    ResolvedRoleEngine,
-    build_node_workspace_prompt,
-    preflight_task_group_async,
-)
+from .pipeline_launch import FrozenPipelinePlan, preflight_task_group_async
+from .pipeline_stage import RoleStageRunner
 from .project_review import (
     code_instructions,
     distribute,
@@ -53,7 +46,6 @@ from .project_review import (
     roster,
 )
 from .task_workspace import (
-    TaskWorkspace,
     collect_workspace_outcome,
     lock_task_workspace_scope,
     persist_workspace_outcome,
@@ -146,114 +138,7 @@ async def execute_pipeline_stages(
         elif cancel_event is not None:
             cancel_event.set()
 
-    task_ws: TaskWorkspace | None = None
     active_plan: FrozenPipelinePlan | None = frozen_plan
-
-    async def ask(
-        role: dict[str, Any],
-        instruction: str,
-        user_prompt: str,
-        *,
-        node_key: str,
-        stream: bool = False,
-        stage: StageKind = "executing",
-    ) -> tuple[str, ResolvedRoleEngine]:
-        _ensure_not_paused()
-        assert active_plan is not None
-        eng = active_plan.engine_for(role)
-        ws_note = build_node_workspace_prompt(task_ws, stage=stage, engine_kind=eng.kind)
-        full_user_prompt = f"{ws_note}\n\n{user_prompt}"
-
-        def on_delta(piece: str) -> None:
-            if _is_paused():
-                return
-            task_event_hub.publish(
-                gid,
-                "draft_delta",
-                {
-                    "request_id": lease[0],
-                    "node_key": node_key,
-                    "stage": stage,
-                    "agent_id": role["agent_id"],
-                    "role_name": role["name"],
-                    "engine_label": eng.engine_label,
-                    "delta": piece,
-                },
-            )
-
-        def on_event(event_type: str, payload: dict[str, Any]) -> None:
-            if _is_paused():
-                return
-            task_event_hub.publish(
-                gid,
-                event_type,
-                {
-                    "request_id": lease[0],
-                    "node_key": node_key,
-                    "agent_id": role["agent_id"],
-                    "role_name": role["name"],
-                    "engine_label": eng.engine_label,
-                    **payload,
-                },
-            )
-
-        system = "\n\n".join(filter(None, [str(role.get("system_prompt") or ""), instruction]))
-        if eng.kind == "external":
-            assert task_ws is not None
-            stage_prompt = f"{system}\n\n{full_user_prompt}" if system else full_user_prompt
-            ext_runner = current_external_stage_runner()
-            ext_result = await ext_runner(
-                runner=eng.runner,
-                stage=stage,
-                cwd=task_ws.work_dir,
-                prompt=stage_prompt,
-                model=eng.model,
-                thought_level=eng.thought_level,
-                strict_options=eng.explicit_options,
-                on_delta=on_delta if stream else None,
-                on_event=on_event,
-                cancel_event=cancel_event,
-                register_cancel_hook=register_cancel_hook,
-            )
-            _ensure_not_paused()
-            if not ext_result.ok or not ext_result.text:
-                raise ModelExecutionError(
-                    ext_result.error_message or "外部智能体执行失败，请检查状态后重试",
-                    error_code=ext_result.error_code or "external_execution_failed",
-                )
-            return ext_result.text, eng
-
-        on_event(
-            "engine_started",
-            {
-                "runner": "",
-                "engine_kind": "model",
-                "engine_label": eng.engine_label,
-                "model": eng.model,
-                "stage": stage,
-            },
-        )
-        llm_runner = current_llm_chat_runner()
-        result = await llm_runner(
-            db,
-            [{"role": "system", "content": system}, {"role": "user", "content": full_user_prompt}],
-            runtime=runtime,
-            caller_user=caller_user,
-            caller_user_id=caller_user_id,
-            group_id=gid,
-            agent_id=role["agent_id"],
-            preferred_model=eng.model or None,
-            pinned_provider=eng.provider_name or None,
-            bypass_gateway=eng.bypass_gateway,
-            max_tokens=2800 if stream else 1200,
-            on_delta=on_delta if stream else None,
-            cancel_event=cancel_event,
-            register_cancel_hook=register_cancel_hook,
-        )
-        _ensure_not_paused()
-        if not result.text:
-            raise ModelExecutionError(result.error or "模型返回内容为空，请重试")
-        return result.text, eng
 
     def set_stage(stage: str) -> None:
         _ensure_not_paused()
@@ -319,6 +204,18 @@ async def execute_pipeline_stages(
                 if task_ws is not None:
                     await stack.enter_async_context(task_workspace_lock(task_ws))
 
+                ask = RoleStageRunner(
+                    db=db,
+                    group_id=gid,
+                    request_id=lease[0],
+                    caller_user_id=caller_user_id,
+                    runtime=runtime,
+                    caller_user=caller_user,
+                    plan=active_plan,
+                    task_ws=task_ws,
+                    cancel_event=cancel_event,
+                    register_cancel_hook=register_cancel_hook,
+                ).ask
                 roles = list(active_plan.roles)
                 planner, checker = roles[0], roles[-1]
                 executors = [r for r in roles if r["role_slot"] == "executor"] or [roles[0]]

@@ -4,6 +4,7 @@ import {
   Bot,
   ChevronDown,
   Compass,
+  GitBranch,
   Menu,
   Plus,
   Search,
@@ -91,6 +92,7 @@ interface WorkspaceStageHeaderProps {
   onOpenMobileSidebar: () => void;
   onOpenTeamsModal: () => void;
   onOpenRolesDrawer: () => void;
+  onOpenSopStudio?: () => void;
   tourTotalSteps: number;
   tourActive: boolean;
   safeTourIdx: number;
@@ -118,6 +120,7 @@ export function WorkspaceStageHeader({
   onOpenMobileSidebar,
   onOpenTeamsModal,
   onOpenRolesDrawer,
+  onOpenSopStudio,
   tourTotalSteps,
   tourActive,
   safeTourIdx,
@@ -249,6 +252,18 @@ export function WorkspaceStageHeader({
               </button>
             )}
           </div>
+        )}
+
+        {onOpenSopStudio && canTeamTasks && (
+          <button
+            type="button"
+            className={styles.stageBtn}
+            aria-label="SOP 画布"
+            onClick={onOpenSopStudio}
+          >
+            <GitBranch size={14} />
+            <span className={styles.hideOnNarrow}>SOP 画布</span>
+          </button>
         )}
 
         <button

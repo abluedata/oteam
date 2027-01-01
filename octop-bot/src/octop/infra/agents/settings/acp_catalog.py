@@ -116,19 +116,19 @@ ACP_RUNNERS: dict[str, RunnerSpec] = {
         scripts={
             "linux": _posix(
                 "curl -fsSL https://chatgpt.com/codex/install.sh | sh\n"
-                "# ACP starts with: npx -y @agentclientprotocol/codex-acp\n"
+                "# Uses codex-acp if installed, otherwise a pinned adapter via npx.\n"
                 "# Or pre-install: npm install -g @agentclientprotocol/codex-acp\n"
                 "# Install Node.js if npx is not on PATH."
             ),
             "darwin": _posix(
                 "curl -fsSL https://chatgpt.com/codex/install.sh | sh\n"
-                "# ACP starts with: npx -y @agentclientprotocol/codex-acp\n"
+                "# Uses codex-acp if installed, otherwise a pinned adapter via npx.\n"
                 "# Or pre-install: npm install -g @agentclientprotocol/codex-acp\n"
                 "# Install Node.js if npx is not on PATH."
             ),
             "win32": _win(
                 "irm https://chatgpt.com/codex/install.ps1 | iex\n"
-                "# ACP starts with: npx -y @agentclientprotocol/codex-acp\n"
+                "# Uses codex-acp if installed, otherwise a pinned adapter via npx.\n"
                 "# Or pre-install: npm install -g @agentclientprotocol/codex-acp\n"
                 "# Install Node.js if npx is not on PATH."
             ),

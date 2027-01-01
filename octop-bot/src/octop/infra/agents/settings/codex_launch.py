@@ -15,8 +15,32 @@ from collections.abc import Mapping, Sequence
 from pathlib import Path
 
 CODEX_ACP_ARGS = ("-y", "@agentclientprotocol/codex-acp")
+_CODEX_ACP_VERSION = "2.18.0"
 _CODEX_PATH_KEY = "CODEX_PATH"
 _CODEX_ACP_BIN_NAMES = frozenset({"codex-acp", "codex-acp.exe", "codex-acp.cmd", "codex-acp.bat"})
+
+
+def codex_adapter_argv(
+    command: str, args: Sequence[str], env: Mapping[str, str]
+) -> tuple[str, list[str]]:
+    """Resolve the built-in adapter without updating a shared, unversioned npx cache."""
+    if command != "npx" or tuple(args) != CODEX_ACP_ARGS:
+        return command, list(args)
+    path = env.get("PATH")
+    adapter = shutil.which("codex-acp", path=path)
+    if adapter:
+        return adapter, []
+    if sys.platform == "win32":
+        # npm can leave an installed package without its .cmd shim. Only use the
+        # host Codex npm prefix, never a project-relative node_modules directory.
+        cli = shutil.which("codex", path=path)
+        node = shutil.which("node", path=path)
+        if cli and node and Path(cli).is_absolute() and Path(cli).suffix.lower() == ".cmd":
+            script = Path(cli).parent / "node_modules/@agentclientprotocol/codex-acp/dist/index.js"
+            if script.is_file():
+                return node, [str(script)]
+    yes, package = CODEX_ACP_ARGS
+    return "npx", [yes, "--prefer-offline", f"{package}@{_CODEX_ACP_VERSION}"]
 
 
 def is_codex_acp_command(command: str, args: Sequence[str] = ()) -> bool:
@@ -73,6 +97,7 @@ def apply_codex_launch_env(
 
 __all__ = [
     "apply_codex_launch_env",
+    "codex_adapter_argv",
     "is_codex_acp_command",
     "resolve_host_codex_binary",
 ]

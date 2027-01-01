@@ -1,0 +1,320 @@
+/* SOP Canvas Stage, Edges, Flow Nodes & Studio/Runtime Layouts (Token-driven) */
+
+.sopCanvasStage {
+  position: relative;
+  flex: 1;
+  min-height: 360px;
+  overflow: hidden;
+  background-color: var(--bg-canvas);
+  background-image: radial-gradient(var(--border-strong) 1px, transparent 1px);
+  background-size: 20px 20px;
+  user-select: none;
+  touch-action: none;
+  cursor: grab;
+}
+.sopCanvasStagePanning {
+  cursor: grabbing;
+}
+.sopCanvasStageConnecting {
+  cursor: crosshair;
+}
+
+.sopCanvasViewport {
+  position: absolute;
+  inset: 0;
+  transform-origin: 0 0;
+  will-change: transform;
+}
+
+.sopCanvasEdgesSvg {
+  position: absolute;
+  left: 0;
+  top: 0;
+  width: 3200px;
+  height: 1800px;
+  overflow: visible;
+  pointer-events: none;
+}
+
+.sopEdgeHit {
+  fill: none;
+  stroke: transparent;
+  stroke-width: 16;
+  pointer-events: stroke;
+  cursor: pointer;
+}
+.sopEdgePath {
+  fill: none;
+  stroke: var(--text-muted);
+  stroke-width: 2.2;
+  transition:
+    stroke 0.15s ease,
+    stroke-width 0.15s ease;
+}
+.sopEdgeDone {
+  stroke: var(--accent-green);
+  stroke-width: 2.5;
+}
+.sopEdgeRework {
+  stroke: var(--accent-red);
+  stroke-width: 2.3;
+  stroke-dasharray: 6 5;
+}
+.sopEdgeCond {
+  stroke: var(--accent-amber);
+  stroke-width: 2.3;
+  stroke-dasharray: 4 3;
+}
+.sopEdgeSelected {
+  stroke: var(--accent-blue);
+  stroke-width: 3.2;
+}
+.sopEdgeFlashing {
+  stroke: var(--accent-red);
+  stroke-width: 3.4;
+  stroke-dasharray: 8 4;
+}
+
+.sopEdgeLabel {
+  position: absolute;
+  transform: translate(-50%, -50%);
+  padding: 2px 8px;
+  border-radius: 999px;
+  font-size: 10.5px;
+  font-weight: 600;
+  background: var(--bg-surface);
+  color: var(--text-secondary);
+  border: 1px solid var(--border-default);
+  box-shadow: var(--shadow-card);
+  white-space: nowrap;
+  cursor: pointer;
+  z-index: 4;
+}
+.sopEdgeLabelRework {
+  color: var(--accent-red);
+  border-color: var(--accent-red-border);
+  background: var(--accent-red-bg);
+}
+.sopEdgeLabelCond {
+  color: var(--accent-amber);
+  border-color: var(--accent-amber-border);
+  background: var(--accent-amber-bg);
+}
+.sopEdgeLabelSelected {
+  border-color: var(--accent-blue);
+  color: var(--accent-blue);
+}
+
+.sopFlowNode {
+  position: absolute;
+  width: 236px;
+  min-height: 138px;
+  background: var(--bg-surface);
+  border: 1.5px solid var(--border-strong);
+  border-radius: 12px;
+  box-shadow: var(--shadow-card);
+  overflow: visible;
+  cursor: pointer;
+  z-index: 5;
+  transition:
+    border-color 0.15s ease,
+    box-shadow 0.15s ease;
+}
+.sopFlowNode:hover {
+  border-color: var(--accent-blue);
+  box-shadow: var(--shadow-card-hover);
+}
+.sopFlowNodeSelected {
+  border-color: var(--accent-blue);
+  box-shadow: var(--shadow-tour-spotlight);
+  z-index: 7;
+}
+.sopNodeDone {
+  border-color: var(--accent-green-border);
+}
+.sopNodeFailed {
+  border-color: var(--accent-red);
+}
+.sopNodeWaiting {
+  border-color: var(--accent-amber);
+}
+.sopNodeRunning {
+  border-color: var(--accent-blue);
+}
+
+.sopNodeAccent {
+  height: 5px;
+  border-radius: 10px 10px 0 0;
+}
+.sopAccentBrand {
+  background: var(--accent-blue);
+}
+.sopAccentInfo {
+  background: var(--accent-info);
+}
+.sopAccentAmber {
+  background: var(--accent-amber);
+}
+.sopAccentSky {
+  background: var(--accent-sky);
+}
+.sopAccentPurple {
+  background: var(--accent-purple);
+}
+
+.sopNodeInner {
+  padding: 10px 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.sopNodeHead {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+}
+.sopKindTag {
+  font-size: 10.5px;
+  font-weight: 700;
+  padding: 1px 7px;
+  border-radius: 6px;
+}
+.sopKindAgent {
+  background: var(--accent-brand-light);
+  color: var(--accent-blue);
+}
+.sopKindCheck {
+  background: var(--accent-info-bg);
+  color: var(--accent-info);
+}
+.sopKindHuman {
+  background: var(--accent-amber-bg);
+  color: var(--accent-amber);
+}
+.sopKindPreview {
+  background: var(--accent-info-bg);
+  color: var(--accent-sky);
+}
+.sopKindSub {
+  background: var(--accent-purple-bg);
+  color: var(--accent-purple);
+}
+.sopNodeShortTag {
+  font-size: 10.5px;
+  color: var(--text-muted);
+}
+.sopNodeTitle {
+  font-size: 13px;
+  font-weight: 700;
+  color: var(--text-primary);
+  line-height: 1.3;
+}
+.sopNodeSub {
+  font-size: 11.5px;
+  color: var(--text-secondary);
+  line-height: 1.4;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+  min-height: 32px;
+}
+.sopNodeFoot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  padding-top: 6px;
+  border-top: 1px solid var(--border-subtle);
+  font-size: 11px;
+  color: var(--text-muted);
+}
+.sopNodeRole {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.sopCodeChip {
+  font-size: 10.5px;
+  font-weight: 600;
+  padding: 1px 6px;
+  border-radius: 5px;
+  background: var(--bg-surface-2);
+  color: var(--text-secondary);
+  border: 1px solid var(--border-default);
+}
+.sopCodeChipOk {
+  background: var(--accent-green-bg);
+  color: var(--accent-green);
+  border-color: var(--accent-green-border);
+}
+.sopCodeChipErr {
+  background: var(--accent-red-bg);
+  color: var(--accent-red);
+  border-color: var(--accent-red-border);
+}
+
+.sopPort {
+  position: absolute;
+  width: 12px;
+  height: 12px;
+  border-radius: 50%;
+  border: 2px solid var(--bg-surface);
+  z-index: 9;
+  transition: transform 0.12s ease;
+}
+.sopPort:hover {
+  transform: scale(1.28);
+}
+.sopPortIn {
+  left: -7px;
+  top: 62px;
+  background: var(--text-muted);
+}
+.sopPortOut {
+  right: -7px;
+  top: 52px;
+  background: var(--accent-green);
+  cursor: crosshair;
+}
+.sopPortFail {
+  right: -7px;
+  top: 96px;
+  background: var(--accent-red);
+  cursor: crosshair;
+}
+
+.sopCanvasTopBar,
+.sopCanvasBottomBar {
+  position: absolute;
+  left: 12px;
+  right: 12px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+  z-index: 12;
+  pointer-events: none;
+}
+.sopCanvasTopBar {
+  top: 12px;
+}
+.sopCanvasBottomBar {
+  bottom: 12px;
+}
+.sopCanvasPillBar {
+  pointer-events: auto;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 5px 10px;
+  border-radius: 10px;
+  background: var(--bg-surface);
+  border: 1px solid var(--border-default);
+  box-shadow: var(--shadow-card);
+  font-size: 12px;
+  color: var(--text-primary);
+}

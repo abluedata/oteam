@@ -99,6 +99,8 @@ async def test_acp_detect_and_connect_enable_only_verified_runners(env, monkeypa
 
     client, srv, auth, original = env
     engine = get_execution_engine(srv.services.settings_repo)
+    # Codex resolves installed adapters from PATH before the mocked binary lookup.
+    monkeypatch.setattr(acp_host, "_host_env", lambda extra: {"PATH": str(tmp_path)})
     # A generic "agent" command does not identify Cursor, and npx alone does not identify Pi.
     available = {"npx", "codex", "gemini", "goose", "agent"}
     monkeypatch.setattr(

@@ -36,6 +36,8 @@ class CreateTaskInput(BaseModel):
     acceptance_criteria: str = Field(default="", max_length=4000)
     approver_user_id: int | None = Field(default=None, ge=1)
     team_id: str | None = Field(default=None, max_length=120)
+    sop_template_id: str | None = None
+    sop_version_id: str | None = None
     member_agent_ids: list[str] | None = Field(default=None, max_length=16)
     role_engines: dict[str, AiTeamRoleEngineSpecInput] | None = None
     code_source_id: str | None = Field(default=None, max_length=120)

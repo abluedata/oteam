@@ -177,7 +177,8 @@ export function DeliverableRightPanel({
 
   const stage = activeGroup?.pipeline_stage;
   const isWorking =
-    stage === "planning" || stage === "executing" || stage === "checking";
+    !activeGroup?.sop_summary &&
+    (stage === "planning" || stage === "executing" || stage === "checking");
   const approverName =
     activeGroup?.approver_name || activeGroup?.owner_name || "负责人";
   const collabs = activeGroup?.collaborators ?? [];
@@ -189,6 +190,7 @@ export function DeliverableRightPanel({
   const effectiveDocMode = docMode === "diff" && prevVer ? "diff" : "doc";
 
   const showingWorkspace = workspaceTabOpen && rightDockTab === "workspace";
+  const showActions = !showingWorkspace && !activeGroup?.sop_summary;
 
   return (
     <>
@@ -371,7 +373,9 @@ export function DeliverableRightPanel({
             >
               <Sparkles size={18} />
               <div>
-                {stage === "need_info"
+                {activeGroup.sop_summary
+                  ? "暂无交付物，请在 SOP 运行态画布查看节点进度。"
+                  : stage === "need_info"
                   ? "回答左侧问题后，AI 团队会立即生成第 1 版方案。"
                   : stage === "paused"
                   ? "任务已暂停。继续任务将按原要求重新生成；也可以在左侧补充说明后再生成。"
@@ -608,7 +612,7 @@ export function DeliverableRightPanel({
         </div>
 
         {/* Right Panel Footer */}
-        {!showingWorkspace && activeGroup && curVer && !isWorking && (
+        {showActions && activeGroup && curVer && !isWorking && (
           <div className={styles.acceptFooter}>
             <div className={styles.acceptBar}>
               {!isLatestVersion ? (

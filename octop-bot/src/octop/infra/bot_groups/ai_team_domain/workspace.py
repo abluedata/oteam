@@ -40,6 +40,7 @@ from .isolation import (
 )
 from .llm import get_llm_config
 from .requirement_projection import list_team_requirements
+from .sop_store import get_task_sop_summaries_batch, list_sop_templates, read_sop_run
 from .task_projection import (
     batch_collaborator_rows,
     batch_exp_authors,
@@ -90,6 +91,7 @@ def _extract_task_workspace(task: Any, *, is_admin: bool = False) -> dict[str, A
 def _format_task_summary(
     conn: Any,
     task: Any,
+    caller_user_id: int,
     *,
     is_admin: bool = False,
     batch: dict[str, Any] | None = None,
@@ -163,12 +165,30 @@ def _format_task_summary(
     collaborators = (
         [format_collaborator_row(r) for r in batch["collabs"].get(gid, [])]
         if batch is not None
-        else list_task_collaborators(conn, gid, task["user_group_id"])
+        else list_task_collaborators(conn, gid)
     )
     tz = batch["tz"] if batch is not None else None
     roles = _parse_pipeline_roles(task)
+    sop_summary = None
     if controlled:
         roles = [{k: r[k] for k in ("agent_id", "name", "role_slot", "order")} for r in roles]
+    elif task["user_group_id"] or caller_user_id in (creator, approver):
+        summaries = (
+            batch["sops"] if batch is not None else get_task_sop_summaries_batch(conn, [gid])
+        )
+        sop_summary = summaries.get(gid)
+        if sop_summary:
+            roles = []
+            active_node = next(
+                (n for n in sop_summary["nodes"] if n["id"] == sop_summary["active_node_id"]), None
+            )
+            if stage not in ("exec_countdown", "executing_actions", "exec_stopped"):
+                if sop_summary["status"] == "signed_off":
+                    stage, preview = "approved", "SOP 已签收"
+                else:
+                    running = active_node and active_node["status"] == "running"
+                    stage = "executing" if running else "awaiting_human"
+                    preview = active_node["name"] if active_node else "待签收"
     return {
         "group_id": gid,
         "group_kind": "task",
@@ -184,9 +204,10 @@ def _format_task_summary(
         "project_id": str(task["project_id"]),
         "goal": goal,
         "pipeline_stage": stage,
-        "error_message": str(task["error_message"]),
+        "error_message": "" if sop_summary else str(task["error_message"]),
         "archived_at": task["archived_at"],
         "pipeline_roles": roles,
+        "sop_summary": sop_summary,
         "revision_count": int(task["revision_count"]),
         "current_version": version,
         "collaborators": collaborators,
@@ -239,9 +260,13 @@ def _list_task_rows(
             "exp_authors": batch_exp_authors(conn, exp_ids),
             "names": batch_person_names(conn, user_ids),
             "collabs": batch_collaborator_rows(conn, all_gids),
+            "sops": get_task_sop_summaries_batch(conn, all_gids),
             "tz": server_zoneinfo(),
         }
-        return [_format_task_summary(conn, row, is_admin=is_admin, batch=batch) for row in rows]
+        return [
+            _format_task_summary(conn, row, caller_user_id, is_admin=is_admin, batch=batch)
+            for row in rows
+        ]
 
 
 def _board(
@@ -346,8 +371,11 @@ def get_task_detail(
         resolved_team = _assert_group_team_access(db, caller_user_id, task)
         if team_id and resolved_team and resolved_team != team_id:
             raise OctopError.localized(ErrorCode.FORBIDDEN)
-        group = _format_task_summary(conn, task, is_admin=_is_user_admin(conn, caller_user_id))
-        if not group["controlled"]:
+        group = _format_task_summary(
+            conn, task, caller_user_id, is_admin=_is_user_admin(conn, caller_user_id)
+        )
+        sop_run = read_sop_run(conn, group_id) if group["sop_summary"] else None
+        if not group["controlled"] and not sop_run:
             owner_uid = int(task["user_id"])
             group["pipeline_roles"] = _refresh_pipeline_roles(
                 db,
@@ -362,6 +390,7 @@ def get_task_detail(
         requests = list_human_requests(conn, group_id)
     return {
         "group": group,
+        "sop_run": sop_run,
         "group_messages": messages,
         "group_citations": citations,
         "stale_requirement_ids": stale_ids,
@@ -421,7 +450,10 @@ def get_workspace_bundle(
                             or explicit_team == resolved_team_id
                         ):
                             selected = _format_task_summary(
-                                conn, explicit_row, is_admin=_is_user_admin(conn, caller_user_id)
+                                conn,
+                                explicit_row,
+                                caller_user_id,
+                                is_admin=_is_user_admin(conn, caller_user_id),
                             )
     else:
         selected = tasks[0] if tasks else None
@@ -429,10 +461,13 @@ def get_workspace_bundle(
     messages: list[dict[str, Any]] = []
     citations: list[dict[str, Any]] = []
     stale_ids: list[str] = []
+    sop_run = None
     human_requests = list(board["human_requests"])
     with db.connect() as conn:
         caller_is_admin = _is_user_admin(conn, caller_user_id)
         if selected:
+            if selected.get("sop_summary"):
+                sop_run = read_sop_run(conn, selected["group_id"])
             versions, messages, citations, stale_ids = load_task_detail_parts(
                 conn, selected["group_id"], selected, _member_title
             )
@@ -446,7 +481,9 @@ def get_workspace_bundle(
         **board,
         "human_requests": human_requests,
         "group": selected,
+        "sop_run": sop_run,
         "users": users,
+        "sop_templates": list_sop_templates(db, caller_user_id, team_id=board["active_team_id"]),
         "available_roles": list_available_roles(db, caller_user_id, team_id=resolved_team_id),
         "code_sources": list_code_sources(
             db, caller_user_id, team_id=resolved_team_id, is_admin=caller_is_admin

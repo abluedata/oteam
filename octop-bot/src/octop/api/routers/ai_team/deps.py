@@ -34,7 +34,9 @@ def crop_overview_for_user(bundle: dict[str, Any], user: User) -> dict[str, Any]
     can_exp = user_has_permission(user, "octop_bot_exp")
     if not can_tasks:
         bundle["tasks"] = []
+        bundle["pending_collaborations"] = []
         bundle["group"] = None
+        bundle["sop_run"] = None
         bundle["group_messages"] = []
         bundle["deliverable_versions"] = []
         bundle["group_citations"] = []

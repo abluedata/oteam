@@ -461,6 +461,7 @@ export function resetAiTeamWorkspaceTestEnv(): void {
       buildTaskSummary({ group_id: gid });
     return {
       group: grp,
+      sop_run: ov.sop_run,
       group_messages: ov.group_messages,
       group_citations: ov.group_citations,
       stale_requirement_ids: ov.stale_requirement_ids,

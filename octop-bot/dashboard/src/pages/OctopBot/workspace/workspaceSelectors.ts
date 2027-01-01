@@ -46,6 +46,7 @@ export interface NewTaskPrefill {
   name?: string;
   goal?: string;
   input_content?: string;
+  sop_template_id?: string | null;
 }
 
 export interface RememberModalState {
@@ -192,6 +193,7 @@ export function deriveActiveTaskContext(params: {
   const isTaskApprover = Boolean(activeGroup && approverId === currentUserId);
   const canEditTaskRoles = Boolean(
     activeGroup &&
+      !activeGroup.sop_summary &&
       !activeGroup.archived_at &&
       activeGroup.pipeline_stage !== "approved" &&
       activeGroup.pipeline_stage !== "exec_countdown" &&
@@ -246,10 +248,11 @@ export function deriveDeliverableViewContext(params: {
     staleReqIds,
   } = params;
 
-  const activeRoles: AiTeamPipelineRole[] =
-    activeGroup?.pipeline_roles && activeGroup.pipeline_roles.length > 0
-      ? activeGroup.pipeline_roles
-      : DEFAULT_ROLES;
+  const activeRoles: AiTeamPipelineRole[] = activeGroup?.sop_summary
+    ? []
+    : activeGroup?.pipeline_roles && activeGroup.pipeline_roles.length > 0
+    ? activeGroup.pipeline_roles
+    : DEFAULT_ROLES;
 
   const latestVer: AiTeamDeliverableVersion | null = versions[0] ?? null;
   let curVer: AiTeamDeliverableVersion | null = null;

@@ -1,3 +1,5 @@
+import type { SopTemplate, TaskSopRun, TaskSopSummary } from "./sop";
+
 export type AiTeamRoleEngineMode = "inherit" | "external" | "model";
 
 export interface AiTeamRoleEngineSpec {
@@ -310,6 +312,7 @@ export interface AiTeamTaskSummary {
   applied_author_ids?: number[];
   referenced_rules_count?: number;
   code_source?: AiTeamTaskCodeBinding | null;
+  sop_summary?: TaskSopSummary | null;
   task_workspace?: {
     mode: string;
     work_dir?: string;
@@ -411,6 +414,8 @@ export interface AiTeamOverview {
   live_draft?: AiTeamLiveDraft | null;
   project_requirements: AiTeamRequirement[];
   team_experiences: AiTeamExperience[];
+  sop_templates?: SopTemplate[];
+  sop_run?: TaskSopRun | null;
 }
 
 export interface AiTeamTasksListResponse {
@@ -434,6 +439,7 @@ export interface AiTeamTaskDetail {
   live_activity?: AiTeamLiveActivitySnapshot | null;
   team_experiences: AiTeamExperience[];
   human_requests?: AiTeamHumanRequest[];
+  sop_run?: TaskSopRun | null;
 }
 
 export interface AiTeamTaskEvent {

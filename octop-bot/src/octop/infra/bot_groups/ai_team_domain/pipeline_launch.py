@@ -27,6 +27,7 @@ from .llm_resolver import LEGACY_LLM_PROVIDER, resolve_strict_api_model
 from .pipeline_guards import (
     EXTERNAL_POLICY_BLOCKED_MESSAGE,
     ModelExecutionError,
+    assert_standard_pipeline,
     current_external_stage_runner,
     current_llm_chat_runner,
 )
@@ -38,7 +39,6 @@ from .role_engine_store import (
 
 ACCOUNT_VERIFY_TTL_S = 300
 ACCOUNT_FAIL_TTL_S = 15
-_INFLIGHT_ACCOUNT_PROBES: dict[tuple[int, str], asyncio.Task[ee.ExternalAgentProbeResult]] = {}
 
 
 @dataclass(frozen=True)
@@ -89,30 +89,6 @@ def _format_probe_failure(runner: str, info: dict[str, Any]) -> str:
     return summary or f"{label} 当前不可用，请先在「模型配置 → 本地 → 外部智能体」检测并登录。"
 
 
-async def _probe_runner_singleflight(
-    settings_repo: SettingsRepo, runner: str
-) -> ee.ExternalAgentProbeResult:
-    loop = asyncio.get_running_loop()
-    key = (id(loop), runner)
-    task = _INFLIGHT_ACCOUNT_PROBES.get(key)
-    if task is None or task.done():
-
-        async def _run() -> ee.ExternalAgentProbeResult:
-            return await ee.probe_external_agent(
-                runner, check_account=True, settings_repo=settings_repo
-            )
-
-        task = asyncio.create_task(_run())
-        _INFLIGHT_ACCOUNT_PROBES[key] = task
-
-        def _clear(_done: asyncio.Task[Any]) -> None:
-            if _INFLIGHT_ACCOUNT_PROBES.get(key) is task:
-                _INFLIGHT_ACCOUNT_PROBES.pop(key, None)
-
-        task.add_done_callback(_clear)
-    return await asyncio.shield(task)
-
-
 async def ensure_external_runner_ready_async(db: DatabasePool, runner: str) -> None:
     """Verify binary existence and 5-minute cached (or live ``check_account=True``) login."""
     settings_repo = SettingsRepo(db)
@@ -149,7 +125,7 @@ async def ensure_external_runner_ready_async(db: DatabasePool, runner: str) -> N
         ):
             raise AiTeamInputError(_format_probe_failure(runner, cached))
 
-    res = await _probe_runner_singleflight(settings_repo, runner)
+    res = await ee.probe_external_agent(runner, check_account=True, settings_repo=settings_repo)
     if res.status != "ready" or not res.account_ok:
         raise AiTeamInputError(_format_probe_failure(runner, res.to_dict()))
 
@@ -396,6 +372,29 @@ async def preflight_roles_plan_async(
     )
 
 
+def resolve_question_role(
+    db: DatabasePool, conn: Any, group: Any, team_id: str | None, version: int
+) -> dict[str, Any]:
+    owner = int(group["user_id"])
+    author = conn.execute(
+        """SELECT d.author_agent_id, d.author_label FROM deliverable_versions d
+           JOIN task_sop_runs r ON r.group_id=d.group_id WHERE d.group_id=? AND d.version=?""",
+        (group["group_id"], version),
+    ).fetchone()
+    if author:
+        roles = [
+            {
+                "agent_id": author["author_agent_id"],
+                "name": author["author_label"] or "SOP 专家",
+                "role_slot": "executor",
+            }
+        ]
+    else:
+        roles = parse_pipeline_roles(group)
+    roles = refresh_pipeline_roles(db, owner, roles, team_id=team_id, exact_scope_owner_id=owner)
+    return next((r for r in reversed(roles) if r["role_slot"] == "executor"), roles[-1])
+
+
 async def preflight_task_group_async(
     db: DatabasePool,
     group: Any,
@@ -406,6 +405,8 @@ async def preflight_task_group_async(
     raise_model_exec_error: bool = False,
 ) -> FrozenPipelinePlan:
     """Refresh stored task roles under the task owner's scope and run full preflight."""
+    with db.connect() as conn:
+        assert_standard_pipeline(conn, group["group_id"])
     owner_uid = int(group["user_id"])
     team_id = str(group["user_group_id"] or "").strip() or None
     refreshed = refresh_pipeline_roles(

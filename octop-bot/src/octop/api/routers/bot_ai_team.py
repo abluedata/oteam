@@ -81,6 +81,7 @@ from octop.api.routers.ai_team.schemas import (
     TeamMemberDutiesInput,
     ThreadVisibilityPatch,
 )
+from octop.api.routers.ai_team.sop import router as sop_router
 from octop.api.routers.ai_team.tasks import (
     archive_team_task,
     cancel_task_execution,
@@ -131,6 +132,7 @@ for _sub in (
     deliverables_qa_router,
     experiences_router,
     code_sources_router,
+    sop_router,
 ):
     mount_subrouter(router, _sub)
 

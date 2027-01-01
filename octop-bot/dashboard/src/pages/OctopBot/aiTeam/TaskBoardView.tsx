@@ -6,7 +6,9 @@ import type {
   AiTeamRequirement,
   AiTeamTaskSummary,
   AiTeamUser,
+  SopTemplate,
 } from "../../../api/modules/octopBot";
+import { SopTemplatesSection } from "./sopCanvas/SopTemplatesSection";
 import { STARTER_EXAMPLES } from "../aiTeamUtils";
 import styles from "../AiTeamWorkspace.module.less";
 import {
@@ -55,6 +57,7 @@ export interface TaskBoardViewProps {
   pendingCollaborations: AiTeamTaskSummary[];
   requirements: AiTeamRequirement[];
   experiences: AiTeamExperience[];
+  sopTemplates?: SopTemplate[];
   boardStatusFilter: BoardStatusFilter;
   canManageLlm?: boolean;
   showArchived?: boolean;
@@ -71,12 +74,21 @@ export interface TaskBoardViewProps {
   canSaveAsRule?: boolean;
   onJumpToRules?: () => void;
   onOpenNewTask: (prefillPrompt?: string) => void;
+  onOpenSopStudio?: (sopId: string | null) => void;
+  onLaunchWithSop?: (sop: SopTemplate) => void;
+  onOpenSopLibrary?: () => void;
 }
 
 function TaskBoardEmptyOnboarding({
   onOpenNewTask,
+  sopTemplates,
+  onOpenSopStudio,
+  onLaunchWithSop,
 }: {
   onOpenNewTask: (prefillPrompt?: string) => void;
+  sopTemplates?: SopTemplate[];
+  onOpenSopStudio?: (sopId: string | null) => void;
+  onLaunchWithSop?: (sop: SopTemplate) => void;
 }) {
   return (
     <section className={`${styles.boardWrap} ${styles.viewEnter}`}>
@@ -163,6 +175,16 @@ function TaskBoardEmptyOnboarding({
               ))}
             </div>
           </div>
+
+          {onOpenSopStudio && onLaunchWithSop && (
+            <SopTemplatesSection
+              templates={sopTemplates ?? []}
+              compact
+              onCreateNew={() => onOpenSopStudio(null)}
+              onOpenStudio={(id) => onOpenSopStudio(id)}
+              onLaunchWithSop={onLaunchWithSop}
+            />
+          )}
         </div>
       </div>
     </section>
@@ -178,6 +200,7 @@ export function TaskBoardView({
   pendingCollaborations,
   requirements,
   experiences,
+  sopTemplates = [],
   boardStatusFilter,
   canManageLlm = false,
   showArchived = false,
@@ -190,8 +213,12 @@ export function TaskBoardView({
   canSaveAsRule = true,
   onJumpToRules,
   onOpenNewTask,
+  onOpenSopStudio,
+  onLaunchWithSop,
+  onOpenSopLibrary,
 }: TaskBoardViewProps) {
   const [confirmingGid, setConfirmingGid] = useState<string | null>(null);
+  const [onlySopFilter, setOnlySopFilter] = useState(false);
   const myId = currentUser?.id ?? 0;
 
   const {
@@ -211,6 +238,7 @@ export function TaskBoardView({
     requirements,
     experiences,
     boardStatusFilter,
+    onlySopFilter,
     myId,
     searchQuery,
   });
@@ -222,7 +250,14 @@ export function TaskBoardView({
   };
 
   if (tasks.length === 0 && myPendingReqs.length === 0) {
-    return <TaskBoardEmptyOnboarding onOpenNewTask={onOpenNewTask} />;
+    return (
+      <TaskBoardEmptyOnboarding
+        onOpenNewTask={onOpenNewTask}
+        sopTemplates={sopTemplates}
+        onOpenSopStudio={onOpenSopStudio}
+        onLaunchWithSop={onLaunchWithSop}
+      />
+    );
   }
 
   return (
@@ -234,8 +269,14 @@ export function TaskBoardView({
             boardStatusFilter={boardStatusFilter}
             filterCounts={filterCounts}
             showArchived={showArchived}
+            onlySopFilter={onlySopFilter}
             displayTaskCount={displayTaskCount}
             onToggleShowArchived={onToggleShowArchived}
+            onToggleOnlySop={
+              tasks.some((t) => Boolean(t.sop_summary))
+                ? setOnlySopFilter
+                : undefined
+            }
             onChangeFilter={onChangeFilter}
           />
 
@@ -304,6 +345,18 @@ export function TaskBoardView({
             )}
           </div>
         </section>
+
+        {/* Section 2: 团队 SOP 画布模板 */}
+        {onOpenSopStudio && onLaunchWithSop && (
+          <SopTemplatesSection
+            templates={sopTemplates}
+            compact
+            onCreateNew={() => onOpenSopStudio(null)}
+            onOpenStudio={(id) => onOpenSopStudio(id)}
+            onLaunchWithSop={onLaunchWithSop}
+            onOpenAll={onOpenSopLibrary}
+          />
+        )}
 
         {/* Section 3: 最近新增的团队要求 */}
         <TaskBoardRecentRulesSection

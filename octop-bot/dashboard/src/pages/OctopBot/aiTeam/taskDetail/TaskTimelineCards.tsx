@@ -403,7 +403,7 @@ export function TaskTimelineStatusCards({
         ),
       )}
 
-      {stage === "paused" && !rightCollapsed && (
+      {stage === "paused" && !activeGroup?.sop_summary && !rightCollapsed && (
         <div
           className={`${styles.bubble} ${styles.bubblePaused}`}
           style={{ maxWidth: 640 }}
@@ -434,7 +434,7 @@ export function TaskTimelineStatusCards({
         </div>
       )}
 
-      {stage === "error" && (
+      {stage === "error" && !activeGroup?.sop_summary && (
         <div
           className={`${styles.bubble} ${styles.bubbleHalt}`}
           style={{ maxWidth: 640 }}

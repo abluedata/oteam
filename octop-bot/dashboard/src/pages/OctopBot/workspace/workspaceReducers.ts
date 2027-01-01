@@ -31,6 +31,7 @@ export function mergeStrictTaskDetailIntoOverview(
   return {
     ...ov,
     group: detail.group,
+    sop_run: detail.sop_run ?? null,
     group_messages: detail.group_messages,
     group_citations: detail.group_citations,
     stale_requirement_ids: detail.stale_requirement_ids,
@@ -59,6 +60,7 @@ export function mergeLiveTaskDetailIntoBundle(
   return {
     ...prev,
     group: detail.group,
+    sop_run: detail.sop_run ?? null,
     group_messages: detail.group_messages,
     group_citations: detail.group_citations,
     stale_requirement_ids: detail.stale_requirement_ids,
@@ -96,6 +98,7 @@ export function mergeBoundCodeSourceIntoBundle(
   return {
     ...prev,
     group: detail.group,
+    sop_run: detail.sop_run ?? null,
     group_messages: detail.group_messages,
     tasks: prev.tasks.map((t) =>
       t.group_id === detail.group.group_id ? detail.group : t,

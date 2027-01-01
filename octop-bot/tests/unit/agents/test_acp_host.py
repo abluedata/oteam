@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import os
 from pathlib import Path
 
@@ -96,6 +97,48 @@ def test_windows_npx_runner_keeps_arguments_out_of_the_shell(tmp_path, monkeypat
     )
 
 
+def test_codex_default_uses_installed_adapter_and_leaves_custom_launches_alone(
+    tmp_path, monkeypatch
+):
+    from octop.infra.agents.settings import acp, execution_engine
+    from octop.infra.agents.settings.codex_launch import CODEX_ACP_ARGS
+
+    env = {"PATH": str(tmp_path)}
+    bins = {"codex": "codex.cmd", "node": "node.exe", "npx": "npx.cmd"}
+
+    def which(name, path=None):
+        if name in {str(tmp_path / exe) for exe in bins.values()}:
+            return name
+        return str(tmp_path / bins[name]) if name in bins and path == env["PATH"] else None
+
+    monkeypatch.setattr(acp.sys, "platform", "win32")
+    monkeypatch.setattr(acp.shutil, "which", which)
+    monkeypatch.setattr(execution_engine, "_host_env", lambda extra: env)
+    args = list(CODEX_ACP_ARGS)
+    command, fallback = acp.host_runner_argv("npx", args, env)
+    assert command == str(tmp_path / bins["npx"])
+    assert "--prefer-offline" in fallback
+    assert fallback[-1].startswith("@agentclientprotocol/codex-acp@")
+    script = tmp_path / "node_modules" / "@agentclientprotocol" / "codex-acp" / "dist" / "index.js"
+    script.parent.mkdir(parents=True)
+    script.touch()
+    assert acp.host_runner_argv("npx", args, env) == (str(tmp_path / "node.exe"), [str(script)])
+    cfg = execution_engine.external_runner_config_for("codex")
+    assert (cfg.command, cfg.args) == (str(tmp_path / "node.exe"), [str(script)])
+    assert cfg.env["CODEX_PATH"] == str(tmp_path / "codex.cmd")
+    bins["codex-acp"] = "codex-acp.exe"
+    assert acp.host_runner_argv("npx", args, env) == (str(tmp_path / "codex-acp.exe"), [])
+    custom = ["-y", "@agentclientprotocol/codex-acp@1.0.0"]
+    assert acp.host_runner_argv("npx", custom, env) == (str(tmp_path / bins["npx"]), custom)
+    del bins["npx"]
+    assert execution_engine.quick_external_agent_snapshot("codex")["binary_found"] is True
+    monkeypatch.setattr(acp_host, "_host_env", lambda extra: env)
+    assert acp_host.acp_host_detect({}) == [
+        {"runner": "codex", "path": str(tmp_path / "codex.cmd"), "enabled": False}
+    ]
+    assert acp_host.acp_host_detect({"codex": {"command": "npx", "args": custom}}) == []
+
+
 def test_windows_non_npx_runner_resolves_from_env_path(tmp_path, monkeypatch):
     from octop.infra.agents.settings import acp
 
@@ -111,6 +154,42 @@ def test_windows_non_npx_runner_resolves_from_env_path(tmp_path, monkeypatch):
         str(agy),
         ["acp"],
     )
+
+
+@pytest.mark.parametrize(
+    ("command", "args"), [("npx", ["-y", "adapter"]), ("node.exe", ["npx-cli.js"])]
+)
+async def test_npx_startup_has_its_own_budget_before_the_account_deadline(
+    monkeypatch, command, args
+):
+    from contextlib import asynccontextmanager
+    from types import SimpleNamespace
+
+    import acp
+
+    from octop.infra.agents.settings import execution_engine_probe as probe
+
+    async def initialize(**kwargs):
+        await asyncio.sleep(0)
+        return SimpleNamespace(protocol_version=acp.PROTOCOL_VERSION)
+
+    async def new_session(**kwargs):
+        await asyncio.sleep(0)
+        raise AssertionError("account deadline should have cancelled this call")
+
+    @asynccontextmanager
+    async def spawn(*args, **kwargs):
+        yield (
+            SimpleNamespace(initialize=initialize, new_session=new_session),
+            SimpleNamespace(returncode=0),
+        )
+
+    monkeypatch.setattr(acp, "spawn_agent_process", spawn)
+    monkeypatch.setattr(probe, "_ACCOUNT_PROBE_TIMEOUT_S", 0)
+    monkeypatch.setattr(probe, "host_runner_argv", lambda cmd, argv, env: (cmd, argv))
+    ok, _, detail, _ = await probe.probe_account_session(command, args, {})
+    assert not ok
+    assert probe.classify_account_error(detail)[0] == "account_timeout"
 
 
 @pytest.mark.asyncio

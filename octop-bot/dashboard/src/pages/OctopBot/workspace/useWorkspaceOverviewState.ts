@@ -8,6 +8,7 @@ import {
   type AiTeamRequirement,
   type AiTeamTaskDetail,
   type AiTeamTaskSummary,
+  type TaskSopRun,
 } from "../../../api/modules/octopBot";
 import {
   directoryTaskKey,
@@ -62,21 +63,28 @@ export function useWorkspaceOverviewState({
 }: UseWorkspaceOverviewStateParams) {
   const [toasts, setToasts] = useState<ToastMessage[]>([]);
   const toastSeq = useRef(1);
+  const toastTimers = useRef(new Map<number, number>());
+  useEffect(() => {
+    const timers = toastTimers.current;
+    return () => timers.forEach((timer) => window.clearTimeout(timer));
+  }, []);
 
   const dismissToast = useCallback((id: number) => {
+    window.clearTimeout(toastTimers.current.get(id));
+    toastTimers.current.delete(id);
     setToasts((prev) => prev.filter((item) => item.id !== id));
   }, []);
 
-  const toast: ToastFn = useCallback((text, tone = "info", action) => {
-    const id = toastSeq.current++;
-    setToasts((prev) => [...prev.slice(-3), { id, text, tone, action }]);
-    window.setTimeout(
-      () => {
-        setToasts((prev) => prev.filter((item) => item.id !== id));
-      },
-      action ? 6800 : 4000,
-    );
-  }, []);
+  const toast: ToastFn = useCallback(
+    (text, tone = "info", action) => {
+      const id = toastSeq.current++;
+      setToasts((prev) => [...prev.slice(-3), { id, text, tone, action }]);
+      const delay = action ? 6800 : 4000;
+      const timer = window.setTimeout(() => dismissToast(id), delay);
+      toastTimers.current.set(id, timer);
+    },
+    [dismissToast],
+  );
 
   const [bundle, setBundle] = useState<AiTeamOverview | null>(null);
   const [loading, setLoading] = useState(true);
@@ -185,8 +193,7 @@ export function useWorkspaceOverviewState({
           }
           if (seq !== loadSeqRef.current) return null;
           setUrlTaskError(null);
-          const taskTeamId =
-            detail.group.user_group_id || initialTid || null;
+          const taskTeamId = detail.group.user_group_id || initialTid || null;
           const teamChanged = Boolean(taskTeamId && taskTeamId !== initialTid);
           if (taskTeamId && taskTeamId !== curActiveTeamId) {
             queryDefaultsRef.current.activeTeamId = taskTeamId;
@@ -533,6 +540,15 @@ export function useWorkspaceOverviewState({
     [],
   );
 
+  const applySopRun = useCallback((run: TaskSopRun) => {
+    setBundle((prev) =>
+      prev?.sop_run?.run_id === run.run_id &&
+      prev.sop_run.transitions.length <= run.transitions.length
+        ? { ...prev, sop_run: run }
+        : prev,
+    );
+  }, []);
+
   const applyPausedTaskDetail = useCallback(
     (gid: string, detail: AiTeamTaskDetail) => {
       setBundle((prev) => mergePausedTaskDetailIntoBundle(prev, detail, gid));
@@ -572,6 +588,7 @@ export function useWorkspaceOverviewState({
     patchAvailableRoles,
     updateCodeSources,
     applyLiveTaskDetail,
+    applySopRun,
     applyPausedTaskDetail,
     applyCodeSourceTaskDetail,
   };

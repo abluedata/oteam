@@ -190,6 +190,8 @@ export const aiTeamTasksApi = {
     code_source_id?: string | null;
     code_branch?: string;
     code_subdirectory?: string;
+    sop_template_id?: string | null;
+    sop_version_id?: string | null;
   }) =>
     request<
       AiTeamOverview & {

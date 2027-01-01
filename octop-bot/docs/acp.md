@@ -56,7 +56,7 @@ Legacy per-agent `config_json.acp.runners` is migrated to the user-global store 
 
 Install the CLI on the host where `octop run` executes. Put it on `PATH` or configure an absolute path in the runner drawer. The drawer shows platform-specific installation instructions from the [runner catalog](../src/octop/infra/agents/settings/acp_catalog.py). Its protocol probe checks only `initialize`.
 
-Claude Code, Codex and Pi use `npx`, which may download the adapter on first connection. They require Node.js and the agent's CLI. Qwen Code requires Node.js 20+.
+Claude Code and Pi use `npx`, which may download the adapter on first connection. The default Codex runner first looks for an installed `codex-acp`. On Windows it can also use the adapter installed alongside the npm Codex CLI when its command shim is missing. Otherwise it uses a pinned adapter version through `npx --prefer-offline`. Install Node.js and the agent's CLI on the host. Qwen Code requires Node.js 20+.
 
 You can disable a built-in runner and keep its ID. Use **Add runner** to add a custom command.
 

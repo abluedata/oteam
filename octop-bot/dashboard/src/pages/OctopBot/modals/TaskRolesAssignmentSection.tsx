@@ -196,6 +196,7 @@ export function TaskRolesAssignmentSection({
 }
 
 export interface NewTaskAdvancedRolesSectionProps {
+  sop?: boolean;
   advancedOpen: boolean;
   onToggleAdvanced: () => void;
   customTitle: string;
@@ -211,6 +212,7 @@ export interface NewTaskAdvancedRolesSectionProps {
 }
 
 export function NewTaskAdvancedRolesSection({
+  sop,
   advancedOpen,
   onToggleAdvanced,
   customTitle,
@@ -259,7 +261,9 @@ export function NewTaskAdvancedRolesSection({
               transition: "transform 180ms ease",
             }}
           />
-          可选设置（自定义任务标题 / 调整 AI 成员顺序与引擎）
+          {sop
+            ? "可选设置（自定义任务标题）"
+            : "可选设置（自定义任务标题 / 调整 AI 成员顺序与引擎）"}
         </span>
         <span style={{ color: "var(--fn-color-brand, #4f46e5)" }}>
           {advancedOpen ? "收起" : "展开"}
@@ -286,85 +290,87 @@ export function NewTaskAdvancedRolesSection({
               onChange={(e) => onCustomTitleChange(e.target.value)}
             />
           </div>
-          <div>
-            <div style={{ fontSize: 12, marginBottom: 6 }}>
-              参与的 AI 成员、顺序与引擎（已选 {selectedRoleIds.length} 个）
-            </div>
-            <div
-              style={{
-                display: "flex",
-                flexWrap: "wrap",
-                gap: 6,
-                marginBottom: 8,
-              }}
-            >
-              {availableRoles.map((r) => (
-                <Checkbox
-                  key={r.agent_id}
-                  checked={selectedRoleIds.includes(r.agent_id)}
-                  onChange={() => onToggleRole(r.agent_id)}
-                >
-                  {r.name}
-                </Checkbox>
-              ))}
-            </div>
-            <div style={{ display: "flex", flexDirection: "column", gap: 6 }}>
-              {selectedRoleIds.map((aid, idx) => {
-                const meta = roleMap.get(aid);
-                return (
-                  <div
-                    key={aid}
-                    style={{
-                      display: "flex",
-                      alignItems: "center",
-                      justifyContent: "space-between",
-                      gap: 8,
-                      padding: "5px 8px",
-                      borderRadius: 8,
-                      background: "var(--fn-bg-primary, #ffffff)",
-                      border: "1px solid var(--fn-border-secondary, #e5e7eb)",
-                    }}
+          {!sop && (
+            <div>
+              <div style={{ fontSize: 12, marginBottom: 6 }}>
+                参与的 AI 成员、顺序与引擎（已选 {selectedRoleIds.length} 个）
+              </div>
+              <div
+                style={{
+                  display: "flex",
+                  flexWrap: "wrap",
+                  gap: 6,
+                  marginBottom: 8,
+                }}
+              >
+                {availableRoles.map((r) => (
+                  <Checkbox
+                    key={r.agent_id}
+                    checked={selectedRoleIds.includes(r.agent_id)}
+                    onChange={() => onToggleRole(r.agent_id)}
                   >
-                    <span style={{ fontSize: 12.5, fontWeight: 500 }}>
-                      {idx + 1}. {meta?.name || aid}{" "}
-                      <span
-                        style={{
-                          fontSize: 11.5,
-                          color: "var(--fn-text-tertiary, #6b7280)",
-                        }}
-                      >
-                        ({roleSlotLabel(idx, selectedRoleIds.length)})
-                      </span>
-                    </span>
+                    {r.name}
+                  </Checkbox>
+                ))}
+              </div>
+              <div style={{ display: "flex", flexDirection: "column", gap: 6 }}>
+                {selectedRoleIds.map((aid, idx) => {
+                  const meta = roleMap.get(aid);
+                  return (
                     <div
+                      key={aid}
                       style={{
-                        display: "inline-flex",
+                        display: "flex",
                         alignItems: "center",
-                        gap: 6,
+                        justifyContent: "space-between",
+                        gap: 8,
+                        padding: "5px 8px",
+                        borderRadius: 8,
+                        background: "var(--fn-bg-primary, #ffffff)",
+                        border: "1px solid var(--fn-border-secondary, #e5e7eb)",
                       }}
                     >
-                      <TaskRoleInlineEngineSelect
-                        role={meta}
-                        override={taskRoleEngines[aid]}
-                        catalog={catalog}
-                        onChange={(spec) => onChangeRoleEngine(aid, spec)}
-                      />
-                      <ArrowUp
-                        size={13}
-                        style={{ cursor: "pointer" }}
-                        onClick={() => onMoveRole(idx, -1)}
-                      />
-                      <ArrowDown
-                        size={13}
-                        style={{ cursor: "pointer" }}
-                        onClick={() => onMoveRole(idx, 1)}
-                      />
+                      <span style={{ fontSize: 12.5, fontWeight: 500 }}>
+                        {idx + 1}. {meta?.name || aid}{" "}
+                        <span
+                          style={{
+                            fontSize: 11.5,
+                            color: "var(--fn-text-tertiary, #6b7280)",
+                          }}
+                        >
+                          ({roleSlotLabel(idx, selectedRoleIds.length)})
+                        </span>
+                      </span>
+                      <div
+                        style={{
+                          display: "inline-flex",
+                          alignItems: "center",
+                          gap: 6,
+                        }}
+                      >
+                        <TaskRoleInlineEngineSelect
+                          role={meta}
+                          override={taskRoleEngines[aid]}
+                          catalog={catalog}
+                          onChange={(spec) => onChangeRoleEngine(aid, spec)}
+                        />
+                        <ArrowUp
+                          size={13}
+                          style={{ cursor: "pointer" }}
+                          onClick={() => onMoveRole(idx, -1)}
+                        />
+                        <ArrowDown
+                          size={13}
+                          style={{ cursor: "pointer" }}
+                          onClick={() => onMoveRole(idx, 1)}
+                        />
+                      </div>
                     </div>
-                  </div>
-                );
-              })}
+                  );
+                })}
+              </div>
             </div>
-          </div>
+          )}
         </div>
       )}
     </div>

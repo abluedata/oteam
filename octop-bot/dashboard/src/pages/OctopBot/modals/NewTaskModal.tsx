@@ -28,8 +28,9 @@ import {
 import { NewTaskComposerSection } from "./NewTaskComposerSection";
 import { NewTaskMetaFields } from "./NewTaskMetaFields";
 import { useExecutionEngineCatalog } from "./RoleEngineFields";
-import { buildTaskRoleEnginesMap } from "./roleEngineHelpers";
+import { buildTaskAssignment } from "./roleEngineHelpers";
 import { NewTaskAdvancedRolesSection } from "./TaskRolesAssignmentSection";
+import { SopPickerField } from "../aiTeam/sopCanvas/SopPickerField";
 import {
   ControlledExecutionFields,
   controlledFailure,
@@ -58,6 +59,7 @@ export function NewTaskModal({
   users = [],
   availableRoles,
   codeSources,
+  sopTemplates,
   onCodeSourcesChanged,
   activeTeamId,
   projects = [],
@@ -86,6 +88,7 @@ export function NewTaskModal({
   const engineCatalog = useExecutionEngineCatalog(open);
   const [codeSelection, setCodeSelection] =
     useState<CodeSourceSelection | null>(null);
+  const [selectedSopId, setSelectedSopId] = useState<string | null>(null);
   const [codeHintDismissed, setCodeHintDismissed] = useState(false);
   const [codePickerOpenSignal, setCodePickerOpenSignal] = useState(0);
   const [advancedOpen, setAdvancedOpen] = useState(false);
@@ -207,6 +210,7 @@ export function NewTaskModal({
     setCustomTitle(nextDraft.customTitle);
     setAttachFiles(nextDraft.attachFiles);
     setCodeSelection(nextDraft.codeSelection);
+    setSelectedSopId(prefill?.sop_template_id ?? null);
     setAdvancedOpen(Boolean(nextDraft.customTitle));
     setApproverId(latestUserId || latestUsers[0]?.id || 0);
     setSelectedRoleIds(resolveDefaultNewTaskRoleIds(latestRoles));
@@ -417,11 +421,6 @@ export function NewTaskModal({
         onClose();
         return;
       }
-      const roleEngines = buildTaskRoleEnginesMap(
-        selectedRoleIds,
-        taskRoleEngines,
-        false,
-      );
       const res = await aiTeamApi.createTask({
         chat_source: origin,
         name: title,
@@ -431,9 +430,7 @@ export function NewTaskModal({
         approver_user_id: approverId || undefined,
         team_id: activeTeamId || undefined,
         project_id: projectId.trim() || undefined,
-        member_agent_ids:
-          selectedRoleIds.length > 0 ? selectedRoleIds : undefined,
-        role_engines: roleEngines,
+        ...buildTaskAssignment(selectedSopId, selectedRoleIds, taskRoleEngines),
         code_source_id: codeSelection?.source_id || undefined,
         code_branch: codeSelection?.branch || undefined,
         code_subdirectory: codeSelection?.subdirectory || undefined,
@@ -441,7 +438,12 @@ export function NewTaskModal({
       resetLocalDraft();
       if (origin) await chatPublication?.created(origin, res.group?.group_id);
       else {
-        toast(`已交给 AI 团队处理「${title}」`, "success");
+        toast(
+          selectedSopId
+            ? `已按 SOP 发布「${title}」`
+            : `已交给 AI 团队处理「${title}」`,
+          "success",
+        );
         onCreated?.(res);
       }
       onClose();
@@ -486,8 +488,9 @@ export function NewTaskModal({
     >
       <Space direction="vertical" style={{ width: "100%" }} size={12}>
         <div style={{ fontSize: 12.5, color: "var(--fn-text-secondary)" }}>
-          提出需求后，AI
-          会自动邀请相关同事一起修改和确认（也可指定他人最终确认），大家确认前不会自己直接通过。
+          {selectedSopId && !controlledMode
+            ? "发布后按画布顺序推进。人工节点等待提交，专家节点就绪后自动执行。"
+            : "提出需求后，AI 会自动邀请相关同事一起修改和确认（也可指定他人最终确认），大家确认前不会自己直接通过。"}
         </div>
 
         <NewTaskComposerSection
@@ -513,6 +516,14 @@ export function NewTaskModal({
           hideCodePicker={controlledMode}
           toast={toast}
         />
+
+        {!controlledMode && (
+          <SopPickerField
+            templates={sopTemplates}
+            value={selectedSopId}
+            onChange={setSelectedSopId}
+          />
+        )}
 
         <NewTaskMetaFields
           projectId={projectId}
@@ -564,6 +575,7 @@ export function NewTaskModal({
 
         {!controlledMode && (
           <NewTaskAdvancedRolesSection
+            sop={!!selectedSopId}
             advancedOpen={advancedOpen}
             onToggleAdvanced={() => setAdvancedOpen((v) => !v)}
             customTitle={customTitle}

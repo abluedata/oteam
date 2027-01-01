@@ -8,6 +8,7 @@ import {
 import { MemoryRouter, useLocation } from "react-router-dom";
 import { beforeEach, expect, it, vi } from "vitest";
 import * as transport from "../../api/request";
+import type { Target, Snapshot } from "../../api/modules/remote/types";
 import { aiTeamApi } from "../../api/modules/octopBot";
 import AiTeamWorkspace from "./AiTeamWorkspace";
 import { ControlledGoalDetail } from "./workspace/ControlledGoalDetail";
@@ -54,13 +55,19 @@ function show(path = "/octop-bot?new=controlled", groupId?: string) {
   return select;
 }
 
+async function defaultRequest(path: string) {
+  if (path === "/organization/goals") return { target_id: "group a" };
+  if (path === "/remote/targets") return { items: [] };
+  throw new Error("Unexpected request: " + path);
+}
+
 beforeEach(() => {
   resetAiTeamWorkspaceTestEnv();
   vi.spyOn(aiTeamApi, "overview").mockResolvedValue(buildOverview());
   vi.spyOn(aiTeamApi, "roles").mockResolvedValue(
     buildOverview().available_roles,
   );
-  vi.spyOn(transport, "request").mockResolvedValue({ target_id: "group a" });
+  vi.spyOn(transport, "request").mockImplementation(defaultRequest);
 });
 
 it("opens the unified publish modal with controlled mode ON via ?new=controlled and submits a goal", async () => {
@@ -137,10 +144,8 @@ it("reuses command_id on manual retry and keeps personal goals private", async (
     buildOverview({ active_team_id: null, teams: [] }),
   );
   vi.mocked(transport.request).mockImplementation(async (path) => {
-    if (path === "/organization/goals") {
-      throw new Error("lost receipt");
-    }
-    return { target_id: "group a" };
+    if (path === "/organization/goals") throw new Error("lost receipt");
+    return defaultRequest(path);
   });
   show();
   const dialog = within(await screen.findByRole("dialog"));
@@ -151,7 +156,7 @@ it("reuses command_id on manual retry and keeps personal goals private", async (
   fireEvent.click(submit);
   await screen.findByText("lost receipt");
 
-  vi.mocked(transport.request).mockResolvedValue({ target_id: "group a" });
+  vi.mocked(transport.request).mockImplementation(defaultRequest);
   fireEvent.click(submit);
   await waitFor(() =>
     expect(
@@ -175,13 +180,54 @@ function controlledTask(owner: number) {
   vi.mocked(aiTeamApi.overview).mockResolvedValue(
     buildOverview({ group, tasks: [group] }),
   );
-  vi.mocked(transport.request).mockResolvedValueOnce({
+  const decider = owner === 1 ? 2 : 1;
+  const target = {
+    target_type: "team_task",
+    target_id: group.group_id,
+    title: "验收采购计划原型",
+    run_id: "run-1",
+    status: "waiting",
+    capabilities:
+      owner === 1
+        ? ["append", "pause", "stop", "reply", "authorize_execution"]
+        : [
+            "reply",
+            "confirm_prototype",
+            "confirm_decision",
+            "accept_delivery",
+            "reject",
+          ],
+  } satisfies Target;
+  const snapshot: Snapshot = {
+    ...target,
+    stream_id: "stream-1",
+    epoch: 1,
+    through_seq: 1,
+    generation: 1,
+    requirements_version: 1,
+    pending: [
+      {
+        pending_id: "prototype-1",
+        kind: "prototype",
+        seat_id: "decider",
+        assignee_id: decider,
+        requirements_version: 1,
+        revision: 1,
+        summary: "确认采购原型",
+        expires_at: 0,
+      },
+    ],
+    steps: [],
+    appends: [],
+    messages: [],
+  };
+  const goal = {
     group_id: group.group_id,
     owner_id: owner,
     project_id: "demo",
     revoked: false,
     plan: {
-      decider: 2,
+      decider,
       visibility: "task",
       intent: {
         goal: "验收采购计划原型",
@@ -220,6 +266,15 @@ function controlledTask(owner: number) {
         },
       ],
     },
+  };
+  vi.mocked(transport.request).mockImplementation(async (path) => {
+    if (path === "/organization/goals/goal-1") return goal;
+    if (path === "/remote/targets") return { items: [target] };
+    if (path.startsWith("/remote/runs/run-1?")) return snapshot;
+    if (path.startsWith("/remote/runs/run-1/events?")) return { events: [] };
+    if (path === "/organization/goals/goal-1/revoke")
+      return { target_id: group.group_id };
+    throw new Error("Unexpected request: " + path);
   });
   show("/team-tasks/goal-1", "goal-1");
 }
@@ -306,6 +361,14 @@ it("shows the plan instead of the legacy composer and confirms owner revocation"
   expect(screen.getByText("contract")).toBeVisible();
   expect(screen.getByText("controlledGoal.buildContract")).toBeVisible();
   expect(screen.getByText("verify")).toBeVisible();
+  await waitFor(() => {
+    expect(
+      screen.getByRole("button", { name: "remote.action.pause" }),
+    ).toBeEnabled();
+    expect(
+      screen.getByRole("button", { name: "remote.action.stop" }),
+    ).toBeEnabled();
+  });
   expect(aiTeamApi.subscribeTaskEvents).not.toHaveBeenCalled();
   expect(
     screen.queryByText("已完成第 2 版方案修订，补充了对账与退回验证说明。"),
@@ -321,6 +384,12 @@ it("shows the plan instead of the legacy composer and confirms owner revocation"
     await screen.findByRole("button", { name: "controlledGoal.confirm" }),
   );
   await screen.findByText("controlledGoal.revoked");
+  expect(
+    screen.queryByRole("button", { name: "remote.action.pause" }),
+  ).not.toBeInTheDocument();
+  expect(
+    screen.queryByRole("button", { name: "remote.action.stop" }),
+  ).not.toBeInTheDocument();
   expect(transport.request).toHaveBeenCalledWith(
     "/organization/goals/goal-1/revoke",
     { method: "POST" },
@@ -333,6 +402,18 @@ it("shows the plan instead of the legacy composer and confirms owner revocation"
 it("keeps non-owner controls in-place without jumping to /remote and hides revocation", async () => {
   controlledTask(2);
   await screen.findByText("验收采购计划原型");
+  const controls = within(await screen.findByTestId("goal-inline-controls"));
+  expect(
+    await controls.findByRole("button", {
+      name: "remote.action.confirm_prototype",
+    }),
+  ).toBeEnabled();
+  expect(
+    controls.getByRole("button", { name: "remote.action.reject" }),
+  ).toBeEnabled();
+  expect(
+    screen.queryByRole("button", { name: "remote.action.stop" }),
+  ).not.toBeInTheDocument();
   expect(
     screen.queryByRole("button", { name: "controlledGoal.control" }),
   ).not.toBeInTheDocument();

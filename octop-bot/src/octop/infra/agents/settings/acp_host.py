@@ -19,10 +19,11 @@ import tempfile
 from pathlib import Path
 from typing import Any, cast
 
-from octop.infra.agents.settings.acp import host_cli_path, host_runner_argv
+from octop.infra.agents.settings.acp import host_cli_path, host_runner_argv, is_npx_launch
 from octop.infra.agents.settings.acp_catalog import ACP_RUNNERS, RunnerSpec
 from octop.infra.agents.settings.codex_launch import (
     apply_codex_launch_env,
+    codex_adapter_argv,
     is_codex_acp_command,
 )
 
@@ -55,9 +56,7 @@ def _host_env(extra: dict[str, str] | None) -> dict[str, str]:
 
 
 def _which(name: str, env: dict[str, str]) -> str | None:
-    if not name:
-        return None
-    return shutil.which(name, path=env.get("PATH"))
+    return shutil.which(name, path=env.get("PATH")) if name else None
 
 
 def _shell_ok(plat: str) -> bool:
@@ -88,10 +87,11 @@ def _missing_binary(
     command: str,
     spec: RunnerSpec | None,
     env: dict[str, str],
+    args: list[str] | None = None,
 ) -> str | None:
-    if not command:
-        return "command_missing"
-    if _which(command, env) is None:
+    argv = spec.args if args is None and spec else args or []
+    launcher, _ = codex_adapter_argv(command, argv, env)
+    if _which(launcher, env) is None:
         leaf = Path(command).name.lower()
         if leaf in {"npx", "npx.cmd", "npm", "npm.cmd"}:
             return "node_missing"
@@ -251,11 +251,11 @@ async def _handshake(
         is_antigravity_command,
     )
 
-    npx = Path(command).name.lower().startswith("npx")
-    timeout = _NPX_PROBE_TIMEOUT_SEC if npx else _PROBE_TIMEOUT_SEC
-    if session_dir:
-        timeout = 180 if npx else 60
     command, args = await asyncio.to_thread(host_runner_argv, command, args, env)
+    npx = is_npx_launch(command, args)
+    timeout = _NPX_PROBE_TIMEOUT_SEC if npx else _PROBE_TIMEOUT_SEC
+    if session_dir or (npx and is_codex_acp_command(command, args)):
+        timeout = _INSTALL_TIMEOUT_SEC if npx else 60
     launch_cwd = session_dir or str(Path.home())
     launch_env = env
     if is_antigravity_command(command, args):
@@ -312,7 +312,8 @@ def acp_host_detect(runners: dict[str, Any]) -> list[dict[str, Any]]:
         saved = runners.get(name, {})
         command = saved.get("command", spec.command)
         launch_env = {**env, **saved.get("env", {})}
-        path = _which(command, launch_env)
+        launcher, _ = codex_adapter_argv(command, saved.get("args", spec.args), launch_env)
+        path = _which(launcher, launch_env)
         if path and _uses_adapter(spec, command):
             path = _which(spec.cli, launch_env)
         if path:
@@ -324,7 +325,9 @@ async def acp_host_connect(spec: RunnerSpec, saved: dict[str, Any]) -> tuple[boo
     """Check authentication in a temporary ACP session without sending a prompt."""
     env = await asyncio.to_thread(_host_env, saved["env"])
     command = saved["command"]
-    missing = await asyncio.to_thread(_missing_binary, command=command, spec=spec, env=env)
+    missing = await asyncio.to_thread(
+        _missing_binary, command=command, spec=spec, env=env, args=saved["args"]
+    )
     if missing:
         return False, missing
     cwd = await asyncio.to_thread(tempfile.TemporaryDirectory, prefix="oteam-connect-")
@@ -488,13 +491,13 @@ async def acp_host_status(
     installed_now = False
     install_error = ""
 
-    missing = _missing_binary(command=launch, spec=spec, env=host_env)
+    missing = _missing_binary(command=launch, spec=spec, env=host_env, args=launch_args)
     auto = _can_auto(spec, plat, acp_ok=False) and missing is not None
     if attempt_install and auto and missing is not None:
         ok, install_error = await asyncio.to_thread(_run_install, script, plat)
         installed_now = ok
         host_env = _host_env(env)
-        missing = _missing_binary(command=launch, spec=spec, env=host_env)
+        missing = _missing_binary(command=launch, spec=spec, env=host_env, args=launch_args)
 
     acp_ok = False
     acp_detail = ""
@@ -558,7 +561,7 @@ async def acp_host_ask(
     spec = ACP_RUNNERS.get(runner.strip())
     launch, launch_args = _resolve_launch(spec, command=command, args=args)
     host_env = _host_env(env)
-    missing = _missing_binary(command=launch, spec=spec, env=host_env)
+    missing = _missing_binary(command=launch, spec=spec, env=host_env, args=launch_args)
     if missing is not None or not launch:
         return {
             "ok": False,

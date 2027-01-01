@@ -318,6 +318,15 @@ def test_p1_decomposed_subsystems_are_strictly_acyclic_and_public() -> None:
                 "pipeline_controls",
                 "pipeline_qa",
                 "pipeline",
+                "sop_models",
+                "sop_checks",
+                "sop_subflow",
+                "sop_store",
+                "sop_runtime",
+                "sop_expert",
+                "sop_dispatch",
+                "pipeline_stage",
+                "sop_ai_edit",
             ),
         ),
         (
@@ -341,12 +350,13 @@ def test_p1_decomposed_subsystems_are_strictly_acyclic_and_public() -> None:
                 "deliverables_qa",
                 "experiences",
                 "code_sources",
+                "sop_schemas",
+                "sop",
             ),
         ),
     ]
     private_violations: list[str] = []
     cycle_violations: list[str] = []
-
     for folder, pkg_prefix, member_names in subsystem_groups:
         member_set = set(member_names)
         graph: dict[str, set[str]] = {m: set() for m in member_names}

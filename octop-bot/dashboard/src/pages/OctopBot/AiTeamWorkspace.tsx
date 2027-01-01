@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import { useSearchParams } from "react-router-dom";
 import { ControlledGoalDetail } from "./workspace/ControlledGoalDetail";
 import { XiaoOTaskSpace } from "./workspace/XiaoOTaskSpace";
@@ -9,6 +9,7 @@ import type { AiTeamOverview } from "../../api/modules/octopBot";
 import { useCurrentUser } from "../../hooks/useCurrentUser";
 import { useIsMobile } from "../../hooks/useIsMobile";
 import { ExperienceLibraryView } from "./aiTeam/ExperienceLibraryView";
+import { SopStudioView } from "./aiTeam/sopCanvas/SopStudioView";
 import { TaskBoardView } from "./aiTeam/TaskBoardView";
 import styles from "./AiTeamWorkspace.module.less";
 import { useTaskDetailRuntime } from "./workspace/useTaskDetailRuntime";
@@ -310,6 +311,16 @@ export default function AiTeamWorkspace({
   });
 
   const effectiveTeamId = activeTeamId ?? bundle?.active_team_id ?? null;
+  const sopTemplates = bundle?.sop_templates ?? EMPTY_LIST;
+  const [studioSopId, openSopStudio] = useState<string | null>();
+  const closeSopStudio = () => openSopStudio(undefined);
+  const handleLaunchWithSop = (sop: (typeof sopTemplates)[number]) => {
+    closeSopStudio();
+    dialogs.openSopNewTask(sop);
+  };
+  const reloadSopBundle = useCallback(async () => {
+    await loadBundle(selectedGroupId, effectiveTeamId);
+  }, [loadBundle, selectedGroupId, effectiveTeamId]);
 
   useEffect(() => {
     if (!creatingGoal) return;
@@ -406,6 +417,7 @@ export default function AiTeamWorkspace({
           }
           onOpenTeamsModal={() => dialogs.setTeamsModalOpen(true)}
           onOpenRolesDrawer={() => dialogs.setAiRolesModalOpen(true)}
+          onOpenSopStudio={() => openSopStudio(sopTemplates[0]?.sop_id ?? null)}
           tourTotalSteps={tour.availableTourSteps.length}
           tourActive={tour.tourActive}
           safeTourIdx={tour.safeTourIdx}
@@ -445,86 +457,121 @@ export default function AiTeamWorkspace({
             onSelectTask={selectTask}
           />
 
-          {activeNav === "tasks" && taskSubView === "board" && (
-            <TaskBoardView
-              currentUser={bundle?.current_user ?? null}
-              users={users}
-              tasks={tasks}
-              activeGroup={taskCtx.activeGroup}
-              humanRequests={humanRequests}
-              pendingCollaborations={pendingCollaborations}
-              requirements={projectRequirements}
-              experiences={teamExperiences}
-              boardStatusFilter={overview.boardStatusFilter}
-              canManageLlm={permissions.canManageLlm}
-              showArchived={overview.showArchived}
-              searchQuery={overview.searchQuery}
-              onToggleShowArchived={overview.toggleShowArchived}
-              onChangeFilter={overview.setBoardStatusFilter}
-              onSelectTask={selectTask}
-              onQuickConfirmCollaborator={
-                collabRules.handleQuickConfirmCollaborator
-              }
-              onReplyHumanRequest={collabRules.handleReplyHumanRequest}
-              canSaveAsRule={permissions.canTeamExp}
-              onJumpToRules={
-                permissions.canTeamExp ? () => onChangeNav("exp") : undefined
-              }
-              onOpenNewTask={dialogs.openBoardNewTask}
-            />
-          )}
-
-          {activeNav === "tasks" && taskSubView === "detail" && (
-            <WorkspaceDetailFallbackPane
-              urlTaskError={urlTaskError}
-              switchingTask={taskCtx.switchingTask}
-              onReturnToBoard={handleBackToBoard}
-            />
-          )}
-
-          {showDetailPanels && taskCtx.controlledGroup && bundle && (
-            <ControlledGoalDetail
-              key={
-                taskCtx.currentUserId + ":" + taskCtx.controlledGroup.group_id
-              }
-              groupId={taskCtx.controlledGroup.group_id}
-              overview={bundle}
-              onBack={handleBackToBoard}
-            />
-          )}
-          {showDetailPanels && !taskCtx.controlledGroup && (
-            <WorkspaceTaskDetailPane
-              overview={overview}
-              layout={layout}
-              dialogs={dialogs}
-              taskCtx={taskCtx}
-              deliverable={deliverable}
-              versions={versions}
-              runtime={runtime}
-              lifecycle={lifecycle}
-              collabRules={collabRules}
-              permissions={permissions}
-              effectiveTeamId={effectiveTeamId}
-              onBackToBoard={handleBackToBoard}
-              onOpenLlmConfig={onOpenBotSettings}
-              onMarkReviseDiffDone={() => tour.markTourStepDone("revise_diff")}
-            />
-          )}
-
-          {activeNav === "exp" && (
-            <ExperienceLibraryView
-              currentUserId={taskCtx.currentUserId}
-              requirements={projectRequirements}
-              experiences={teamExperiences}
-              statusFilter={overview.expStatusFilter}
-              searchQuery={overview.searchQuery}
-              onChangeFilter={overview.setExpStatusFilter}
-              onEditRequirement={dialogs.openEditRequirement}
-              onEditExperience={dialogs.setExpEditTarget}
-              onDisableExperience={collabRules.handleDisableExperience}
-              onReload={() => loadBundle()}
+          {studioSopId !== undefined ? (
+            <SopStudioView
+              templates={sopTemplates}
+              initialSopId={studioSopId}
+              activeTeamId={effectiveTeamId}
+              roleOptions={bundle?.available_roles ?? EMPTY_LIST}
+              onBack={closeSopStudio}
+              onTemplatesChanged={reloadSopBundle}
+              onLaunchWithSop={handleLaunchWithSop}
               toast={toast}
             />
+          ) : (
+            <>
+              {activeNav === "tasks" && taskSubView === "board" && (
+                <TaskBoardView
+                  currentUser={bundle?.current_user ?? null}
+                  users={users}
+                  tasks={tasks}
+                  activeGroup={taskCtx.activeGroup}
+                  humanRequests={humanRequests}
+                  pendingCollaborations={pendingCollaborations}
+                  requirements={projectRequirements}
+                  experiences={teamExperiences}
+                  sopTemplates={sopTemplates}
+                  boardStatusFilter={overview.boardStatusFilter}
+                  canManageLlm={permissions.canManageLlm}
+                  showArchived={overview.showArchived}
+                  searchQuery={overview.searchQuery}
+                  onToggleShowArchived={overview.toggleShowArchived}
+                  onChangeFilter={overview.setBoardStatusFilter}
+                  onSelectTask={selectTask}
+                  onQuickConfirmCollaborator={
+                    collabRules.handleQuickConfirmCollaborator
+                  }
+                  onReplyHumanRequest={collabRules.handleReplyHumanRequest}
+                  canSaveAsRule={permissions.canTeamExp}
+                  onJumpToRules={
+                    permissions.canTeamExp
+                      ? () => onChangeNav("exp")
+                      : undefined
+                  }
+                  onOpenNewTask={dialogs.openBoardNewTask}
+                  onOpenSopStudio={openSopStudio}
+                  onLaunchWithSop={handleLaunchWithSop}
+                  onOpenSopLibrary={
+                    permissions.canTeamExp
+                      ? () => {
+                          overview.setExpStatusFilter("sop");
+                          onChangeNav("exp");
+                        }
+                      : undefined
+                  }
+                />
+              )}
+              {activeNav === "tasks" && taskSubView === "detail" && (
+                <WorkspaceDetailFallbackPane
+                  urlTaskError={urlTaskError}
+                  switchingTask={taskCtx.switchingTask}
+                  onReturnToBoard={handleBackToBoard}
+                />
+              )}
+              {showDetailPanels && taskCtx.controlledGroup && bundle && (
+                <ControlledGoalDetail
+                  key={
+                    taskCtx.currentUserId +
+                    ":" +
+                    taskCtx.controlledGroup.group_id
+                  }
+                  groupId={taskCtx.controlledGroup.group_id}
+                  overview={bundle}
+                  onBack={handleBackToBoard}
+                />
+              )}
+              {showDetailPanels && !taskCtx.controlledGroup && (
+                <WorkspaceTaskDetailPane
+                  overview={overview}
+                  layout={layout}
+                  dialogs={dialogs}
+                  taskCtx={taskCtx}
+                  deliverable={deliverable}
+                  versions={versions}
+                  runtime={runtime}
+                  lifecycle={lifecycle}
+                  collabRules={collabRules}
+                  permissions={permissions}
+                  effectiveTeamId={effectiveTeamId}
+                  onBackToBoard={handleBackToBoard}
+                  onOpenLlmConfig={onOpenBotSettings}
+                  onMarkReviseDiffDone={() =>
+                    tour.markTourStepDone("revise_diff")
+                  }
+                  onOpenSopStudio={openSopStudio}
+                  onSopTemplatesChanged={reloadSopBundle}
+                />
+              )}
+              {activeNav === "exp" && (
+                <ExperienceLibraryView
+                  currentUserId={taskCtx.currentUserId}
+                  activeTeamId={effectiveTeamId}
+                  requirements={projectRequirements}
+                  experiences={teamExperiences}
+                  sopTemplates={sopTemplates}
+                  statusFilter={overview.expStatusFilter}
+                  searchQuery={overview.searchQuery}
+                  onChangeFilter={overview.setExpStatusFilter}
+                  onEditRequirement={dialogs.openEditRequirement}
+                  onEditExperience={dialogs.setExpEditTarget}
+                  onDisableExperience={collabRules.handleDisableExperience}
+                  onOpenSopStudio={openSopStudio}
+                  onLaunchWithSop={handleLaunchWithSop}
+                  onReload={() => loadBundle()}
+                  toast={toast}
+                />
+              )}
+            </>
           )}
         </div>
 

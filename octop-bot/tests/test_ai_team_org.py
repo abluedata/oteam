@@ -483,6 +483,11 @@ def workspace(tmp_path):
     try:
         run_migrations(pool)
         bundle = ai_team.ensure_demo_seeded(pool)
+        with pool.transaction() as conn:
+            conn.execute(
+                "UPDATE users SET permissions=? WHERE username IN ('xiaozhang_demo', 'chenmin_demo')",
+                ('["octop_bot"]',),
+            )
         yield pool, {user["username"]: user["id"] for user in bundle["users"]}
     finally:
         pool.close()

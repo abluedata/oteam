@@ -2,9 +2,11 @@
 
 from __future__ import annotations
 
+import asyncio
 import pathlib
 import tempfile
-from collections.abc import Iterator
+from collections.abc import AsyncIterator, Iterator
+from contextlib import asynccontextmanager
 from types import SimpleNamespace
 from typing import Any
 from unittest.mock import AsyncMock
@@ -193,6 +195,73 @@ async def test_probe_antigravity_and_codex_four_level_classification(
     assert ready_res.status == "ready"
     assert ready_res.is_ready is True
     assert ready_res.available_models == ["gpt-5.6-sol", "gpt-5.6-terra"]
+
+
+async def test_overlapping_probe_and_switch_share_the_account_session(ee_env, monkeypatch):
+    from httpx import ASGITransport, AsyncClient
+
+    started, switch_started = asyncio.Event(), asyncio.Event()
+    calls = 0
+
+    async def session(*args):
+        nonlocal calls
+        calls += 1
+        started.set()
+        await switch_started.wait()
+        return True, ["gpt-test"], ""
+
+    async def probe(runner, **kwargs):
+        if started.is_set():
+            switch_started.set()
+        return await ee.probe_external_agent(runner, **kwargs)
+
+    monkeypatch.setattr(ee, "_missing_binary", lambda **kw: None)
+    monkeypatch.setattr(ee, "_read_cli_version", lambda *args: "test")
+    monkeypatch.setattr(ee, "_probe_account_session", session)
+    monkeypatch.setattr(ee_router, "probe_external_agent", probe)
+    transport = ASGITransport(app=ee_env["client"].app)
+    async with (
+        AsyncClient(transport=transport, base_url="http://test") as client,
+        asyncio.timeout(5),
+    ):
+        first = asyncio.create_task(
+            client.post("/api/execution-engine/external-agents/codex/probe")
+        )
+        await started.wait()
+        switched = await client.put(
+            "/api/execution-engine", json={"kind": "external_agent", "runner": "codex"}
+        )
+        assert (await first).json()["account_ok"] is True
+        assert switched.json()["engine"]["runner"] == "codex"
+        assert calls == 1
+        await client.post("/api/execution-engine/external-agents/codex/probe")
+        assert calls == 2
+
+
+@pytest.mark.parametrize("phase", ["initialize", "new_session", "prompt"])
+async def test_probe_timeout_reports_failed_phase(ee_env, monkeypatch, phase):
+    import acp
+
+    connection = SimpleNamespace(
+        initialize=AsyncMock(return_value=SimpleNamespace(protocol_version=acp.PROTOCOL_VERSION)),
+        new_session=AsyncMock(return_value=SimpleNamespace(session_id="test")),
+        prompt=AsyncMock(),
+    )
+    getattr(connection, phase).side_effect = TimeoutError()
+
+    @asynccontextmanager
+    async def spawn(*args, **kwargs) -> AsyncIterator[Any]:
+        yield connection, SimpleNamespace(returncode=0)
+
+    monkeypatch.setattr(acp, "spawn_agent_process", spawn)
+    monkeypatch.setattr(ee, "_missing_binary", lambda **kw: None)
+    monkeypatch.setattr(ee, "_read_cli_version", lambda *args: "test")
+    result = await ee.probe_external_agent("codex", check_account=True)
+    assert result.status == ("adapter_timeout" if phase == "initialize" else "account_timeout")
+    assert not result.is_ready
+    assert result.protocol_ok == result.account_checked == (phase != "initialize")
+    assert "超时" in result.summary and "网络" not in result.summary
+    assert "timed out" in ee.quick_external_agent_snapshot("codex", locale="en")["summary"]
 
 
 def test_http_apply_and_multi_user_policy_enforcement(

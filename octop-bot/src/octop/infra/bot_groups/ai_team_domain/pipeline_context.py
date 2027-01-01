@@ -8,7 +8,7 @@ from typing import Any
 from octop.infra.db.pool import DatabasePool
 
 from .code_sources import build_code_context_prompt_block, refresh_task_code_snapshot_async
-from .common import AiTeamInputError, _json_object, _task_row
+from .common import AiTeamInputError, _json_object, _task_row, task_module_user_ids
 from .events import acquire_task_lease_in_conn, task_event_hub
 from .experiences import list_team_experiences
 from .isolation import list_demo_users
@@ -98,7 +98,11 @@ def match_initial_task_context(
     authors = {req["confirmed_by"] for req in requirements} | {
         exp["author_user_id"] for exp in experiences
     }
-    candidates = [user for user in members if user["id"] not in (approver_user_id, caller_user_id)]
+    with db.connect() as conn:
+        eligible = task_module_user_ids(
+            conn, {user["id"] for user in members} - {approver_user_id, caller_user_id}
+        )
+    candidates = [user for user in members if user["id"] in eligible]
     collaborators = [
         user
         for user in candidates
@@ -222,7 +226,8 @@ async def assemble_pipeline_run_context(
     db: DatabasePool,
     gid: str,
     *,
-    note: str,
+    note: str = "",
+    sop_input: str | None = None,
     external_runner: str | None = None,
     has_external: bool = False,
     lease: tuple[str, str] | None = None,
@@ -230,10 +235,13 @@ async def assemble_pipeline_run_context(
     """Refresh code snapshot, prepare isolated workspace if needed, and build the base prompt."""
     with db.connect() as conn:
         group = _task_row(conn, db, gid)
-        previous = conn.execute(
-            "SELECT content_md, input_doc_name FROM deliverable_versions WHERE group_id = ? AND version = ?",
-            (gid, group["current_version"]),
-        ).fetchone()
+        # A task-wide latest version may belong to another branch or a superseded run.
+        previous = None
+        if sop_input is None:
+            previous = conn.execute(
+                "SELECT content_md, input_doc_name FROM deliverable_versions WHERE group_id = ? AND version = ?",
+                (gid, group["current_version"]),
+            ).fetchone()
     raw_goal = str(group["goal"] or "")
     goal = extract_json_object(raw_goal)
     input_doc = str(
@@ -283,8 +291,12 @@ async def assemble_pipeline_run_context(
     prompt = (
         f"任务：{group['name']}\n项目：{group['project_id']}\n目标：{goal.get('goal', raw_goal)}\n"
         f"验收标准：{goal.get('criteria', '')}\n输入资料（{input_doc}）：\n{group['memory'] or ''}\n\n"
-        f"{context}\n\n" + (f"{code_block}\n\n" if code_block else "") + f"本轮修订意见：{note}\n"
+        f"{context}\n\n" + (f"{code_block}\n\n" if code_block else "")
     )
+    if sop_input is not None:
+        prompt += f"上游节点产出与反馈：\n{sop_input}"
+    else:
+        prompt += f"本轮修订意见：{note}\n"
     if previous:
         prompt += f"\n上一版交付物（保留其中有效内容）：\n{previous['content_md']}"
 

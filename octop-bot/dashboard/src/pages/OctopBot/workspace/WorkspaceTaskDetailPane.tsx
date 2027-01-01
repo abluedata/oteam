@@ -1,8 +1,12 @@
-import { useCallback, useEffect, useRef } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
+import { Button } from "antd";
 import { AnimatePresence, motion } from "motion/react";
-import type { AiTeamDeliverableVersion } from "../../../api/modules/octopBot";
+import type { AiTeamDeliverableVersion } from "../../../api/modules/octopBot/aiTeamTypes";
+import type { SopTemplate } from "../../../api/modules/octopBot/sop";
 import styles from "../AiTeamWorkspace.module.less";
 import { DeliverableRightPanel } from "../aiTeam/DeliverableRightPanel";
+import { SopTaskProgress } from "../aiTeam/sopCanvas/SopTaskProgress";
+import { TaskSopRuntimeView } from "../aiTeam/sopCanvas/TaskSopRuntimeView";
 import { TaskDetailMiddle } from "../aiTeam/TaskDetailMiddle";
 import type { TaskDetailRuntimeController } from "./useTaskDetailRuntime";
 import type { TaskLifecycleActionsController } from "./useTaskLifecycleActions";
@@ -32,6 +36,8 @@ interface WorkspaceTaskDetailPaneProps {
   onBackToBoard: () => void;
   onOpenLlmConfig: () => void;
   onMarkReviseDiffDone: () => void;
+  onOpenSopStudio?: (sopId: string | null) => void;
+  onSopTemplatesChanged?: () => Promise<void>;
 }
 
 export function WorkspaceTaskDetailPane({
@@ -49,8 +55,17 @@ export function WorkspaceTaskDetailPane({
   onBackToBoard,
   onOpenLlmConfig,
   onMarkReviseDiffDone,
+  onOpenSopStudio,
+  onSopTemplatesChanged,
 }: WorkspaceTaskDetailPaneProps) {
   const { bundle, loading, toast, updateCodeSources } = overview;
+  const latestBundle = useRef(bundle);
+  useEffect(() => {
+    latestBundle.current = bundle;
+    return () => {
+      latestBundle.current = null;
+    };
+  }, [bundle]);
   const users = bundle?.users ?? EMPTY_LIST;
   const messages = bundle?.group_messages ?? EMPTY_LIST;
   const groupCitations = bundle?.group_citations ?? EMPTY_LIST;
@@ -94,8 +109,116 @@ export function WorkspaceTaskDetailPane({
   };
 
   const current = taskCtx.activeGroup;
+  const sopRun =
+    current && bundle?.sop_run?.group_id === current.group_id
+      ? bundle.sop_run
+      : null;
+  const [decisionDrafts, setDecisionDrafts] = useState<Record<string, string>>(
+    {},
+  );
+  const [collabRunId, setCollabRunId] = useState<string | null>(null);
+  const isTaskOwner = Boolean(
+    current &&
+      (current.creator_user_id ?? current.owner_user_id) ===
+        taskCtx.currentUserId,
+  );
+
+  if (current && sopRun && collabRunId !== sopRun.run_id) {
+    return (
+      <div
+        style={{
+          gridColumn: "1 / -1",
+          display: "flex",
+          flexDirection: "column",
+          minHeight: 0,
+          overflow: "hidden",
+        }}
+      >
+        <div
+          style={{
+            display: "flex",
+            alignItems: "center",
+            justifyContent: "space-between",
+            gap: 8,
+            flexWrap: "wrap",
+            padding: "8px 14px",
+            borderBottom: "1px solid var(--border-default)",
+            background: "var(--bg-surface)",
+          }}
+        >
+          <div
+            style={{
+              display: "flex",
+              alignItems: "center",
+              gap: 8,
+              flexWrap: "wrap",
+              minWidth: 0,
+            }}
+          >
+            <Button size="small" onClick={onBackToBoard}>
+              ← 返回看板
+            </Button>
+            <strong style={{ wordBreak: "break-word" }}>{current.name}</strong>
+          </div>
+          <div style={{ display: "flex", gap: 6, flexWrap: "wrap" }}>
+            <Button
+              size="small"
+              type="primary"
+              onClick={() => setCollabRunId(null)}
+            >
+              SOP 运行态画布
+            </Button>
+            <Button size="small" onClick={() => setCollabRunId(sopRun.run_id)}>
+              协同对话与交付物
+            </Button>
+          </div>
+        </div>
+        <TaskSopRuntimeView
+          key={sopRun.run_id}
+          groupId={current.group_id}
+          taskTitle={current.name}
+          taskGoal={current.goal}
+          decisionDrafts={decisionDrafts}
+          onChangeDecisionDraft={(key, value) =>
+            setDecisionDrafts((drafts) => {
+              const next = { ...drafts };
+              if (value) next[key] = value;
+              else delete next[key];
+              return next;
+            })
+          }
+          highRisk={current.execution_plan?.has_high_risk}
+          isTaskOwner={isTaskOwner}
+          isTaskApprover={taskCtx.isTaskApprover}
+          activeTeamId={effectiveTeamId}
+          roleOptions={bundle?.available_roles ?? EMPTY_LIST}
+          run={sopRun}
+          onRunUpdated={overview.applySopRun}
+          onEditTemplate={(sid) => onOpenSopStudio?.(sid)}
+          onCapturedTemplate={(tpl: SopTemplate) => {
+            const snapshot = latestBundle.current;
+            if (snapshot?.sop_run?.run_id !== sopRun.run_id) return;
+            overview.applyOverviewSnapshot({
+              ...snapshot,
+              sop_templates: [
+                tpl,
+                ...(snapshot.sop_templates ?? []).filter(
+                  (item) => item.sop_id !== tpl.sop_id,
+                ),
+              ],
+            });
+            onOpenSopStudio?.(tpl.sop_id);
+            void onSopTemplatesChanged?.();
+          }}
+          toast={toast}
+        />
+      </div>
+    );
+  }
+
   const reviewVersion = deliverable.curVer?.version;
   const codeReview =
+    !current?.sop_summary &&
     current?.pipeline_stage === "awaiting_human" &&
     current.code_source &&
     !current.archived_at &&
@@ -111,6 +234,14 @@ export function WorkspaceTaskDetailPane({
   return (
     <>
       <TaskDetailMiddle
+        sopProgress={
+          sopRun && (
+            <SopTaskProgress
+              run={sopRun}
+              onOpenCanvas={() => setCollabRunId(null)}
+            />
+          )
+        }
         loading={loading}
         currentUserId={taskCtx.currentUserId}
         currentUserDisplayName={taskCtx.currentUserName}
@@ -130,9 +261,11 @@ export function WorkspaceTaskDetailPane({
         humanRequests={humanRequests}
         composerText={runtime.composerText}
         composerMode={runtime.activeComposerMode}
-        onChangeComposerMode={runtime.changeComposerMode}
+        onChangeComposerMode={sopRun ? undefined : runtime.changeComposerMode}
         qaStreaming={runtime.qaStreaming}
-        onAdoptQaAsRevision={lifecycle.handleAdoptQaAsRevision}
+        onAdoptQaAsRevision={
+          sopRun ? undefined : lifecycle.handleAdoptQaAsRevision
+        }
         pendingAttach={runtime.pendingAttach}
         sendingMsg={lifecycle.sendingMsg}
         pausingTask={lifecycle.pausingTask}
@@ -163,8 +296,8 @@ export function WorkspaceTaskDetailPane({
         onReplyHumanRequest={collabRules.handleReplyHumanRequest}
         canSaveAsRule={permissions.canTeamExp}
         onCreateHumanRequest={collabRules.handleCreateHumanRequest}
-        onPauseTask={lifecycle.handlePauseTask}
-        onResumeTask={lifecycle.handleResumeTask}
+        onPauseTask={sopRun ? undefined : lifecycle.handlePauseTask}
+        onResumeTask={sopRun ? undefined : lifecycle.handleResumeTask}
         onRetryTask={lifecycle.handleRetryTask}
         onOpenLlmConfig={onOpenLlmConfig}
         onStartExecNow={lifecycle.handleStartExecNow}
@@ -252,8 +385,8 @@ export function WorkspaceTaskDetailPane({
             : Promise.resolve()
         }
         onRequestApprove={() => dialogs.setApproveModalOpen(true)}
-        onPauseTask={lifecycle.handlePauseTask}
-        onResumeTask={lifecycle.handleResumeTask}
+        onPauseTask={sopRun ? undefined : lifecycle.handlePauseTask}
+        onResumeTask={sopRun ? undefined : lifecycle.handleResumeTask}
         onStartExecNow={lifecycle.handleStartExecNow}
         onCancelExecCountdown={() => lifecycle.handleCancelExecCountdown()}
         onEmergencyStopExec={lifecycle.handleEmergencyStopExec}

@@ -33,6 +33,7 @@ from .common import (
     seal_setting_secret,
 )
 from .isolation import _resolve_active_team_id, _team_scope
+from .sop_code_context import detach_deleted_code_source
 from .task_workspace_sync import lease_still_valid
 
 CodeSourceType = Literal["git", "local_dir", "server_dir"]
@@ -528,10 +529,7 @@ def delete_code_source(
     if not is_admin and int(existing["created_by"]) != caller_user_id:
         raise OctopError(ErrorCode.FORBIDDEN, "仅创建人或管理员可删除该代码项目")
     with db.transaction() as conn:
-        conn.execute(
-            "UPDATE bot_groups SET code_source_id = NULL WHERE code_source_id = ?",
-            (source_id,),
-        )
+        detach_deleted_code_source(conn, source_id, caller_user_id)
         conn.execute("DELETE FROM ai_team_code_sources WHERE source_id = ?", (source_id,))
     return {"deleted": True, "source_id": source_id}
 
@@ -921,7 +919,8 @@ async def refresh_task_code_snapshot_async(
         if row is None:
             return None
         sid = str(row["code_source_id"] or "")
-        ctx = _json_object(row["code_context_json"])
+        snapshot = row["code_context_json"] or ""
+        ctx = _json_object(snapshot)
         has_code_ctx = bool(ctx.get("source_type") or ctx.get("location") or ctx.get("source_id"))
         if not sid and not has_code_ctx:
             return None
@@ -1061,8 +1060,9 @@ async def refresh_task_code_snapshot_async(
         if not lease_still_valid(conn, group_id, lease):
             return updated
         conn.execute(
-            "UPDATE bot_groups SET code_context_json = ? WHERE group_id = ? AND control_scope = '' AND COALESCE(code_source_id, '') = ?",
-            (json.dumps(updated, ensure_ascii=False), group_id, sid),
+            """UPDATE bot_groups SET code_context_json = ? WHERE group_id = ? AND control_scope = ''
+               AND COALESCE(code_source_id, '') = ? AND COALESCE(code_context_json, '') = ?""",
+            (json.dumps(updated, ensure_ascii=False), group_id, sid, snapshot),
         )
     return updated
 

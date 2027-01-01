@@ -11,6 +11,8 @@ export type ExternalAgentProbeStatus =
   | "auth_required"
   | "quota_limited"
   | "network_error"
+  | "adapter_timeout"
+  | "account_timeout"
   | "protocol_error";
 
 export interface ExternalAgentOption {

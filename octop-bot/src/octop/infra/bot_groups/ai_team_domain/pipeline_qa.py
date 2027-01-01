@@ -24,7 +24,7 @@ from .common import (
     _user_display_name,
 )
 from .events import _append_group_msg, spawn_ai_team_task, task_event_hub
-from .isolation import assert_group_team_access, parse_pipeline_roles, refresh_pipeline_roles
+from .isolation import assert_group_team_access
 from .pipeline_context import (
     build_revision_response,
     load_pipeline_context,
@@ -36,6 +36,7 @@ from .pipeline_guards import (
     DRAFT_STAGES,
     EXEC_STAGES,
     ModelExecutionError,
+    assert_standard_pipeline,
     current_external_stage_runner,
     current_llm_chat_runner,
     extract_json_object,
@@ -46,6 +47,7 @@ from .pipeline_launch import (
     assert_group_unchanged_after_preflight,
     preflight_roles_plan_async,
     preflight_task_group_async,
+    resolve_question_role,
 )
 
 logger = logging.getLogger(__name__)
@@ -89,6 +91,7 @@ def _validate_feedback_state(
     from .collaboration import detect_opinion_conflict
 
     assert_group_team_access(db, caller_user_id, group)
+    assert_standard_pipeline(conn, group["group_id"])
     stage = str(group["pipeline_stage"])
     current = int(group["current_version"])
     if group["archived_at"] is not None or stage in EXEC_STAGES:
@@ -504,19 +507,16 @@ async def ask_task_question_async(
         if current < 1:
             raise AiTeamInputError("尚未生成报告，请先完成初稿后再提问")
         owner_uid = int(group["user_id"])
-        roles = refresh_pipeline_roles(
-            db,
-            owner_uid,
-            parse_pipeline_roles(group),
-            team_id=task_team,
-            exact_scope_owner_id=owner_uid,
-        )
-        executors = [r for r in roles if r["role_slot"] == "executor"] or [roles[-1]]
-        responder = dict(executors[-1])
         target_version = version if (version is not None and 1 <= version <= current) else current
 
+        responder = resolve_question_role(db, conn, group, task_team, target_version)
     qa_plan = await preflight_roles_plan_async(
-        db, roles=[responder], team_id=task_team, owner_user_id=owner_uid, runtime=runtime
+        db,
+        roles=[responder],
+        team_id=task_team,
+        owner_user_id=owner_uid,
+        runtime=runtime,
+        check_eligibility=bool(responder["agent_id"]),
     )
     responder_engine = qa_plan.engine_for(responder)
 

@@ -146,11 +146,13 @@ export function useTaskDetailRuntime({
     groupId: activeGroup?.group_id ?? null,
     stage: activeGroup?.pipeline_stage ?? null,
     version: activeGroup?.current_version ?? null,
+    sop: Boolean(activeGroup?.sop_summary),
   });
   activeGroupMetaRef.current = {
     groupId: activeGroup?.group_id ?? null,
     stage: activeGroup?.pipeline_stage ?? null,
     version: activeGroup?.current_version ?? null,
+    sop: Boolean(activeGroup?.sop_summary),
   };
 
   // Stage transition notifications & remember-experience prompt
@@ -167,6 +169,7 @@ export function useTaskDetailRuntime({
 
     if (
       gid &&
+      !activeGroup?.sop_summary &&
       prevStageRef.current &&
       prevStageRef.current.groupId === gid &&
       prevStageRef.current.stage !== stage
@@ -236,6 +239,7 @@ export function useTaskDetailRuntime({
     activeGroup?.pipeline_stage,
     activeGroup?.current_version,
     activeGroup?.error_message,
+    activeGroup?.sop_summary,
     activeGroup?.name,
     activeGroup?.approver_user_id,
     activeGroup?.owner_user_id,
@@ -350,6 +354,7 @@ export function useTaskDetailRuntime({
               const meta = activeGroupMetaRef.current;
               const matchesLoaded =
                 !hasReceivedSnapshot &&
+                !meta.sop &&
                 meta.groupId === gid &&
                 meta.stage === evt.pipeline_stage &&
                 meta.version === evt.current_version;

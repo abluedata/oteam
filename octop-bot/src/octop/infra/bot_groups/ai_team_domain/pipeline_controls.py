@@ -16,7 +16,7 @@ from .pipeline_context import (
     prepare_pipeline_run,
 )
 from .pipeline_execution import launch_pipeline_task
-from .pipeline_guards import DRAFT_STAGES, apply_pipeline_stage
+from .pipeline_guards import DRAFT_STAGES, apply_pipeline_stage, assert_standard_pipeline
 from .pipeline_launch import assert_group_unchanged_after_preflight, preflight_task_group_async
 
 
@@ -31,6 +31,7 @@ async def pause_task_pipeline_async(
     with db.transaction() as conn:
         group = _task_row(conn, db, group_id, caller_user_id, lock=True)
         assert_group_team_access(db, caller_user_id, group)
+        assert_standard_pipeline(conn, group_id)
         if group["archived_at"] is not None:
             raise AiTeamInputError("已归档任务无法暂停")
         if str(group["pipeline_stage"]) not in DRAFT_STAGES:

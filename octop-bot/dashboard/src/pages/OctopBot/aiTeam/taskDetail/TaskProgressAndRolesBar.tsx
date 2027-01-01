@@ -37,6 +37,7 @@ import {
 import styles from "../../AiTeamWorkspace.module.less";
 
 export interface TaskProgressAndRolesBarProps {
+  sopProgress?: React.ReactNode;
   loading: boolean;
   users: AiTeamUser[];
   activeGroup: AiTeamTaskSummary | null;
@@ -74,6 +75,7 @@ export interface TaskProgressAndRolesBarProps {
 }
 
 export function TaskProgressAndRolesBar({
+  sopProgress,
   loading,
   users,
   activeGroup,
@@ -362,7 +364,8 @@ export function TaskProgressAndRolesBar({
         )}
       </div>
 
-      {activeGroup && (
+      {sopProgress}
+      {activeGroup && !activeGroup.sop_summary && (
         <div className={styles.pipelineBar}>
           <span className={styles.stripLabel}>协同进度：</span>
           <span className={`${styles.pipeStep} ${styles.pipeDone}`}>

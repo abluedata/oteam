@@ -3,6 +3,7 @@ import type {
   AiTeamUser,
   AiTeamAvailableRole,
   AiTeamCodeSource,
+  SopTemplate,
 } from "../../../api/modules/octopBot";
 import type { TaskChatSource } from "../../../api/modules/octopBot/controlledGoals";
 import type { ToastFn } from "./modalHelpers";
@@ -12,6 +13,7 @@ export interface NewTaskModalPrefill {
   name?: string;
   goal?: string;
   input_content?: string;
+  sop_template_id?: string | null;
 }
 
 export interface NewTaskModalProps {
@@ -21,6 +23,7 @@ export interface NewTaskModalProps {
   users?: AiTeamUser[];
   availableRoles: AiTeamAvailableRole[];
   codeSources?: AiTeamCodeSource[];
+  sopTemplates?: SopTemplate[];
   onCodeSourcesChanged?: (items: AiTeamCodeSource[]) => void;
   activeTeamId?: string | null;
   projects?: string[];

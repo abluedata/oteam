@@ -7,6 +7,7 @@ import {
   type AiTeamExperience,
   type AiTeamOverview,
   type AiTeamRequirement,
+  type SopTemplate,
 } from "../../../api/modules/octopBot";
 import { GuidedTourDock } from "../aiTeam/GuidedTourDock";
 import type { RightDockTabId } from "../aiTeam/RightDockHeaderBar";
@@ -106,6 +107,16 @@ export function useWorkspaceDialogs({
 
   const openBoardNewTask = useCallback((prefillPrompt?: string) => {
     setNewTaskPrefill(prefillPrompt ? { goal: prefillPrompt } : null);
+    setNewTaskDefaultControlled(false);
+    setNewTaskOpen(true);
+  }, []);
+
+  const openSopNewTask = useCallback((sop: SopTemplate) => {
+    setNewTaskPrefill({
+      name: `${sop.name}任务`,
+      goal: sop.description || `按「${sop.name}」SOP 画布执行`,
+      sop_template_id: sop.sop_id,
+    });
     setNewTaskDefaultControlled(false);
     setNewTaskOpen(true);
   }, []);
@@ -211,6 +222,7 @@ export function useWorkspaceDialogs({
     newTaskPrefill,
     openBlankNewTask,
     openBoardNewTask,
+    openSopNewTask,
     openProjectNewTask,
     citeDrawerMsgPk,
     setCiteDrawerMsgPk,
@@ -331,7 +343,10 @@ export function WorkspaceModalsHost({
         activeTeamId={effectiveTeamId}
         hasRunningTask={taskCtx.hasRunningTask}
         taskContext={
-          activeNav === "tasks" && taskSubView === "detail" && activeGroup
+          activeNav === "tasks" &&
+          taskSubView === "detail" &&
+          activeGroup &&
+          !activeGroup.sop_summary
             ? {
                 taskId: activeGroup.group_id,
                 taskName: activeGroup.name ?? "",
@@ -364,6 +379,7 @@ export function WorkspaceModalsHost({
         users={users}
         availableRoles={bundle?.available_roles ?? EMPTY_LIST}
         codeSources={bundle?.code_sources}
+        sopTemplates={bundle?.sop_templates}
         onCodeSourcesChanged={updateCodeSources}
         activeTeamId={effectiveTeamId}
         projects={[

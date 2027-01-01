@@ -17,9 +17,10 @@ from octop.infra.db.pool import DatabasePool
 from octop.infra.errors import ErrorCode, OctopError
 from octop.infra.utils.ulid import new_ulid
 
-from .common import _insert_group_message, _now, assert_legacy_task
+from .common import _insert_group_message, _json_object, _now, assert_legacy_task
 from .event_hub import TaskEventHub as TaskEventHub
 from .event_hub import task_event_hub as task_event_hub
+from .pipeline_guards import DRAFT_STAGES, apply_pipeline_stage
 
 LEASE_SECONDS = 120
 
@@ -372,41 +373,128 @@ async def drain_execution_timers(timeout: float = 5.0) -> None:
     await _drain_tasks(_TIMER_TASKS, timeout=timeout)
 
 
+def _interrupt_sop_node(
+    conn: Any, run: Any, version: int, now: int, key: str, request_id: str
+) -> bool:
+    """Record lost execution without inferring an exit code or replaying external actions."""
+    states = json.loads(run["node_states_json"])
+    # A repair and its rechecks share one lease. The original turn names the repair.
+    key = next((k for k, s in states.items() if s.get("lease_request_id") == request_id), key)
+    state = states.get(key, {})
+    if state.get("status") != "running" or state.get("lease_request_id", request_id) != request_id:
+        return False
+    node = next(n for n in json.loads(run["graph_json"])["nodes"] if n["id"] == key)
+    reason = "节点执行中断，结果尚未确认。请核对已有更改后手动重跑。"
+    receipt = new_ulid()
+    state.pop("lease_request_id", None)
+    state.setdefault("receipt_versions", {})[receipt] = version
+    state.update(
+        status="failed",
+        summary=reason,
+        exit_code=None,
+        attempt=state["attempt"] + 1,
+        last_receipt_id=receipt,
+        deliverable_version=version,
+    )
+    conn.execute(
+        "UPDATE task_sop_runs SET status='blocked', node_states_json=?, updated_at=? WHERE run_id=?",
+        (json.dumps(states), now, run["run_id"]),
+    )
+    conn.execute(
+        """INSERT INTO sop_node_receipts
+           (receipt_id,run_id,group_id,node_id,attempt,node_kind,check_id,passed,summary,created_at)
+           VALUES (?,?,?,?,?,?,?,0,?,?)""",
+        (
+            receipt,
+            run["run_id"],
+            run["group_id"],
+            key,
+            state["attempt"],
+            node["kind"],
+            node["check_id"],
+            reason,
+            now,
+        ),
+    )
+    conn.execute(
+        """INSERT INTO sop_transitions
+           (transition_id,run_id,group_id,from_node_id,action,actor_user_id,actor_name,reason,receipt_id,created_at)
+           VALUES (?,?,?,?,'interrupted',0,'系统',?,?,?)""",
+        (new_ulid(), run["run_id"], run["group_id"], key, reason, receipt, now),
+    )
+    return True
+
+
 def recover_ai_team_turn(
-    db: DatabasePool, turn: dict[str, Any], runtime: Any | None = None
+    db: DatabasePool,
+    turn: dict[str, Any],
+    runtime: Any | None = None,
+    *,
+    failed_token: str | None = None,
 ) -> None:
     gid = str(turn["group_id"])
     req_id = str(turn["request_id"])
-    approver_uid: int | None = None
+    sop_stage = ""
     with db.transaction() as conn:
         # Enforce canonical lock order: bot_groups FIRST, then bot_group_turns.
         suffix = " FOR UPDATE" if db.dialect in ("postgres", "postgresql") else ""
         row = conn.execute(
-            "SELECT approver_user_id, pipeline_stage FROM bot_groups "
+            "SELECT approver_user_id, pipeline_stage, current_version FROM bot_groups "
             "WHERE group_id = ? AND group_kind = 'task' AND control_scope = ''" + suffix,
             (gid,),
         ).fetchone()
         now = _now()
         released = conn.execute(
             "UPDATE bot_group_turns SET finished = 1, lease_until = 0 "
-            "WHERE group_id = ? AND request_id = ? AND finished = 0 AND lease_until <= ?",
-            (gid, req_id, now),
+            "WHERE group_id = ? AND request_id = ? AND finished = 0 "
+            "AND (lease_until <= ? OR lease_token = ?)",
+            (gid, req_id, now, failed_token),
         )
-        if not released.rowcount or row is None:
+        if row is None:
             return
-        if row["pipeline_stage"] not in ("planning", "executing", "checking"):
+        sop_node = ""
+        if req_id.startswith("ai-team:sop:"):
+            lease = conn.execute(
+                "SELECT input_json FROM bot_group_turns WHERE group_id=? AND request_id=? AND finished=1",
+                (gid, req_id),
+            ).fetchone()
+            if lease is None:
+                return
+            sop_node = _json_object(lease["input_json"]).get("node_id", "")
+            if not sop_node:
+                return
+        elif not released.rowcount or row["pipeline_stage"] not in DRAFT_STAGES:
             return
-        if conn.execute(
+        other_active = conn.execute(
             "SELECT 1 FROM bot_group_turns WHERE group_id = ? AND finished = 0 AND lease_until > ?",
             (gid, now),
-        ).fetchone():
+        ).fetchone()
+        if other_active and not sop_node:
             return
-        conn.execute(
-            "UPDATE bot_groups SET pipeline_stage = 'error', error_message = ? WHERE group_id = ?",
-            ("服务重启中断了任务，请重新运行。", gid),
-        )
-        approver_uid = int(row["approver_user_id"])
-    if approver_uid is None:
+        run = conn.execute(
+            "SELECT * FROM task_sop_runs WHERE group_id=?" + suffix, (gid,)
+        ).fetchone()
+        if run is not None:
+            if sop_node and not _interrupt_sop_node(
+                conn, run, row["current_version"], now, sop_node, req_id
+            ):
+                return
+            if other_active:
+                return
+            sop_stage = row["pipeline_stage"]
+            if sop_stage in DRAFT_STAGES:
+                sop_stage = "approved" if run["status"] == "signed_off" else "awaiting_human"
+                apply_pipeline_stage(conn, gid, sop_stage)
+        elif sop_node:
+            return
+        else:
+            conn.execute(
+                "UPDATE bot_groups SET pipeline_stage = 'error', error_message = ? WHERE group_id = ?",
+                ("服务重启中断了任务，请重新运行。", gid),
+            )
+            approver_uid = int(row["approver_user_id"])
+    if sop_stage:
+        task_event_hub.publish(gid, "stage_changed", {"pipeline_stage": sop_stage})
         return
     try:
         asyncio.get_running_loop()

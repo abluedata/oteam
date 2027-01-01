@@ -245,6 +245,8 @@ async def create_task(
         acceptance_criteria=body.acceptance_criteria,
         approver_user_id=body.approver_user_id,
         team_id=body.team_id,
+        sop_template_id=body.sop_template_id,
+        sop_version_id=body.sop_version_id,
         member_agent_ids=body.member_agent_ids,
         role_engines=body.role_engines,
         code_source_id=body.code_source_id,

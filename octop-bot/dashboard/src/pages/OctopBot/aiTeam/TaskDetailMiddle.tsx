@@ -27,6 +27,7 @@ import styles from "../AiTeamWorkspace.module.less";
 export { AiRoleAvatar, aiRoleBadgeMeta, type QaStreamingState };
 
 export interface TaskDetailMiddleProps {
+  sopProgress?: React.ReactNode;
   loading: boolean;
   currentUserId: number;
   currentUserDisplayName: string;
@@ -100,6 +101,7 @@ export interface TaskDetailMiddleProps {
 }
 
 export function TaskDetailMiddle({
+  sopProgress,
   loading,
   currentUserId,
   currentUserDisplayName,
@@ -209,6 +211,7 @@ export function TaskDetailMiddle({
       }}
     >
       <TaskProgressAndRolesBar
+        sopProgress={sopProgress}
         loading={loading}
         users={users}
         activeGroup={activeGroup}

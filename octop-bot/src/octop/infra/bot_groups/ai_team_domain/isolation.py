@@ -9,7 +9,7 @@ from typing import Any
 from octop.infra.db.pool import DatabasePool
 from octop.infra.errors import ErrorCode, OctopError
 
-from .common import DEFAULT_PIPELINE_ROLES
+from .common import DEFAULT_PIPELINE_ROLES, task_module_user_ids
 from .common import task_scope_visible as task_scope_visible
 from .role_engine_store import (
     PRESET_ROLE_DEFAULT_DESCS,
@@ -188,28 +188,36 @@ def list_demo_users(
             """,
             tuple(params),
         ).fetchall()
+        eligible = task_module_user_ids(
+            conn, allowed if allowed is not None else {r["id"] for r in rows}
+        )
+        placeholders = ",".join("?" for _ in eligible) or "NULL"
         pending_rows = conn.execute(
             f"""
             WITH visible AS (
                 SELECT g.* FROM bot_groups g
                 WHERE g.group_kind = 'task' AND g.control_scope='' AND g.archived_at IS NULL AND {scope}
+            ), unconfirmed AS (
+                SELECT c.group_id, c.user_id FROM task_collaborators c
+                JOIN visible g ON g.group_id = c.group_id
+                WHERE c.status <> 'confirmed' AND g.pipeline_stage = 'awaiting_human'
+                  AND c.user_id IN ({placeholders})
             ), pending AS (
                 SELECT r.target_user_id AS user_id FROM task_human_requests r
                 JOIN visible g ON g.group_id = r.group_id WHERE r.status = 'pending'
                 UNION ALL
-                SELECT c.user_id FROM task_collaborators c JOIN visible g ON g.group_id = c.group_id
-                WHERE c.status <> 'confirmed' AND g.pipeline_stage = 'awaiting_human'
+                SELECT user_id FROM unconfirmed
                 UNION ALL
                 SELECT g.approver_user_id FROM visible g
                 WHERE g.pipeline_stage IN ('need_info', 'error', 'exec_stopped') OR (
                     g.pipeline_stage = 'awaiting_human' AND g.conflict_json IS NULL
-                    AND NOT EXISTS (SELECT 1 FROM task_collaborators c WHERE c.group_id = g.group_id AND c.status <> 'confirmed')
+                    AND NOT EXISTS (SELECT 1 FROM unconfirmed c WHERE c.group_id = g.group_id)
                     AND NOT EXISTS (SELECT 1 FROM task_human_requests r WHERE r.group_id = g.group_id AND r.status = 'pending')
                 )
             )
             SELECT user_id, COUNT(*) AS pending_count FROM pending GROUP BY user_id
             """,
-            tuple(scope_params),
+            (*scope_params, *eligible),
         ).fetchall()
         counts = {r["user_id"]: int(r["pending_count"]) for r in pending_rows}
         if caller_user_id is not None:

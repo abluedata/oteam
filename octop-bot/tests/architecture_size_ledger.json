@@ -120,7 +120,6 @@
     "dashboard/src/pages/Settings/Models/components/modals/ModelListEditor.tsx": 1101,
     "dashboard/src/pages/Settings/Models/components/modals/ProviderConfigModal.tsx": 1450,
     "dashboard/src/pages/Settings/Models/components/sections/ActiveModelPool.tsx": 767,
-    "dashboard/src/pages/Settings/Models/components/sections/ExternalAgentsSection.tsx": 660,
     "dashboard/src/pages/Settings/Models/index.module.less": 1857,
     "dashboard/src/pages/Setup/setup.module.less": 527,
     "dashboard/src/pages/Setup/steps/ModelStep.tsx": 1296,

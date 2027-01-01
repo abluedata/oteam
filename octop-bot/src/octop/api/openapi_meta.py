@@ -144,6 +144,10 @@ OPENAPI_TAGS: list[dict[str, str]] = [
         "description": "Expert teams: roster, create/edit, and member dispatch.",
     },
     {
+        "name": "ai-team-sop",
+        "description": "Team SOP templates, task runs, check receipts, previews and sign-off.",
+    },
+    {
         "name": "text-assist",
         "description": (
             "One-shot LLM polish/generate for form copy and chat composer prompts. "

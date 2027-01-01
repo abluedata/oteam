@@ -18,6 +18,8 @@ from .common import (
     _now,
     _person_name,
     _task_row,
+    task_module_allowed,
+    task_module_user_ids,
 )
 from .conflict_detector import detect_opinion_conflict as detect_opinion_conflict
 from .events import task_event_hub
@@ -30,6 +32,7 @@ from .isolation import (
 )
 from .pipeline import _EXEC_STAGES, _launch_pipeline, _prepare_pipeline, _updated_task_detail
 from .pipeline_launch import assert_group_unchanged_after_preflight, preflight_task_group_async
+from .task_projection import batch_collaborator_rows
 from .threads import _insert_requirement
 
 
@@ -68,16 +71,8 @@ def format_collaborator_row(row: Any) -> dict[str, Any]:
     }
 
 
-def list_task_collaborators(conn: Any, group_id: str, team_id: str | None) -> list[dict[str, Any]]:
-    rows = conn.execute(
-        """
-        SELECT c.*, u.username, u.display_name, u.role, m.role_title
-        FROM task_collaborators c JOIN users u ON u.id = c.user_id
-        LEFT JOIN user_group_member m ON m.user_id = c.user_id AND m.user_group_id = ?
-        WHERE c.group_id = ? ORDER BY c.created_at, c.user_id
-        """,
-        (team_id, group_id),
-    ).fetchall()
+def list_task_collaborators(conn: Any, group_id: str) -> list[dict[str, Any]]:
+    rows = batch_collaborator_rows(conn, [group_id])[group_id]
     return [format_collaborator_row(row) for row in rows]
 
 
@@ -120,13 +115,15 @@ def manage_task_collaborator(
             if user_id == group["approver_user_id"]:
                 raise AiTeamInputError("验收人已参与任务，无需设为协作者")
             if action == "add":
+                if not task_module_allowed(conn, user_id):
+                    raise AiTeamInputError("请选择具备团队任务权限的协作者")
                 _put_collaborator(conn, group_id, user_id, status="pending", focus=focus)
             else:
                 conn.execute(
                     "DELETE FROM task_collaborators WHERE group_id = ? AND user_id = ?",
                     (group_id, user_id),
                 )
-        collaborators = list_task_collaborators(conn, group_id, team)
+        collaborators = list_task_collaborators(conn, group_id)
     task_event_hub.publish(group_id, "collaborators_updated", {"collaborators": collaborators})
     return {"group_id": group_id, "collaborators": collaborators}
 
@@ -155,14 +152,15 @@ def set_task_approver(
                 "DELETE FROM task_collaborators WHERE group_id = ? AND user_id = ?",
                 (group_id, approver_user_id),
             )
-            _put_collaborator(
-                conn,
-                group_id,
-                previous,
-                status="confirmed" if previous == group["creator_user_id"] else "pending",
-            )
+            if task_module_allowed(conn, previous):
+                _put_collaborator(
+                    conn,
+                    group_id,
+                    previous,
+                    status="confirmed" if previous == group["creator_user_id"] else "pending",
+                )
         name = _person_name(conn, approver_user_id)
-        collaborators = list_task_collaborators(conn, group_id, team)
+        collaborators = list_task_collaborators(conn, group_id)
     result = {
         "group_id": group_id,
         "approver_user_id": approver_user_id,
@@ -210,11 +208,17 @@ async def resolve_task_conflict_async(
         note = f"团队已统一「{conflict['topic']}」的口径：{chosen_option}"
         lease = _prepare_pipeline(conn, db, group, note=note)
         conn.execute("UPDATE bot_groups SET conflict_json = NULL WHERE group_id = ?", (group_id,))
-        conn.execute(
-            "UPDATE task_collaborators SET status = CASE WHEN user_id = ? THEN 'confirmed' ELSE 'pending' END, "
-            "updated_at = ? WHERE group_id = ?",
-            (caller_user_id, _now(), group_id),
-        )
+        rows = conn.execute(
+            "SELECT user_id FROM task_collaborators WHERE group_id = ?", (group_id,)
+        ).fetchall()
+        eligible = task_module_user_ids(conn, {row["user_id"] for row in rows})
+        if eligible:
+            placeholders = ",".join("?" for _ in eligible)
+            conn.execute(
+                "UPDATE task_collaborators SET status = CASE WHEN user_id = ? THEN 'confirmed' ELSE 'pending' END, "
+                f"updated_at = ? WHERE group_id = ? AND user_id IN ({placeholders})",
+                (caller_user_id, _now(), group_id, *eligible),
+            )
         _human_message(conn, group_id, caller_user_id, "human:conflict_resolved", note)
     task_event_hub.publish(group_id, "conflict_resolved", {"conflict": None})
     _launch_pipeline(

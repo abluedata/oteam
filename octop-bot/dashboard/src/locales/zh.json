@@ -552,6 +552,12 @@
     "diff": "全文有差异",
     "examples": "状态示例"
   },
+  "aiTeamSop": {
+    "childStep": "子流程 · {{name}}",
+    "reviewInput": "待审核产出",
+    "approverOnly": "仅任务验收人可签收子流程",
+    "signoffChild": "确认签收子流程"
+  },
   "aiTeamCode": {
     "annotate": "批注 {{lines}}",
     "selectLines": "选中代码后可添加行批注",
@@ -1172,6 +1178,7 @@
     "AGENT_NOT_RUNNING": "此专家未启用。",
     "CHECKPOINT_DELETE_FAILED": "对话数据没有删除，会话已保留，请重试。",
     "THREAD_TURN_ACTIVE": "回复进行中，请先停止再删除。",
+    "CONFLICT": "数据已更新，请刷新后重试。",
     "CHAT_MESSAGE_CONFLICT": "这条消息的编号与先前内容冲突。请核对聊天记录后重新发送。",
     "PRIVATE_TASK_CONFIRMATION_REQUIRED": "任务执行设置已变化，请交给小o重新确认后继续。",
     "PRIVATE_TASK_MODEL_UNAVAILABLE": "所选模型或推理强度不可用，请重新选择。",
@@ -5811,6 +5818,9 @@
       "statusAuthRequired": "未登录",
       "statusQuotaLimited": "额度受限",
       "statusNetworkError": "网络异常",
+      "statusAdapterTimeout": "适配器启动超时",
+      "statusAccountTimeout": "账号验证超时",
+      "checkingCodex": "正在启动并验证 Codex。首次下载适配器可能需要几分钟。",
       "statusProtocolError": "启动失败",
       "statusNodeMissing": "缺少必需组件",
       "statusMissing": "未安装",

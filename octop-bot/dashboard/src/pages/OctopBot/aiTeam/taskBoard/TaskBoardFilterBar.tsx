@@ -28,6 +28,7 @@ export function deriveTaskBoardData(params: {
   requirements: AiTeamRequirement[];
   experiences: AiTeamExperience[];
   boardStatusFilter: BoardStatusFilter;
+  onlySopFilter?: boolean;
   myId: number;
   searchQuery: string;
 }) {
@@ -38,6 +39,7 @@ export function deriveTaskBoardData(params: {
     requirements,
     experiences,
     boardStatusFilter,
+    onlySopFilter = false,
     myId,
     searchQuery,
   } = params;
@@ -52,6 +54,7 @@ export function deriveTaskBoardData(params: {
     });
 
   const visibleTasks = tasks.filter((t) => {
+    if (onlySopFilter && !t.sop_summary) return false;
     if (!q) return true;
     return (
       t.name.toLowerCase().includes(q) ||
@@ -59,7 +62,8 @@ export function deriveTaskBoardData(params: {
       (t.owner_name || "").toLowerCase().includes(q) ||
       (t.creator_name || "").toLowerCase().includes(q) ||
       (t.code_source?.name || "").toLowerCase().includes(q) ||
-      (t.code_source?.branch || "").toLowerCase().includes(q)
+      (t.code_source?.branch || "").toLowerCase().includes(q) ||
+      (t.sop_summary?.sop_name || "").toLowerCase().includes(q)
     );
   });
   const visibleTaskIds = new Set(visibleTasks.map((t) => t.group_id));
@@ -155,8 +159,10 @@ export interface TaskBoardFilterBarProps {
   boardStatusFilter: BoardStatusFilter;
   filterCounts: Record<BoardStatusFilter, number>;
   showArchived?: boolean;
+  onlySopFilter?: boolean;
   displayTaskCount: number;
   onToggleShowArchived?: (next: boolean) => void;
+  onToggleOnlySop?: (next: boolean) => void;
   onChangeFilter: (next: BoardStatusFilter) => void;
 }
 
@@ -170,8 +176,10 @@ export function TaskBoardFilterBar({
   boardStatusFilter,
   filterCounts,
   showArchived = false,
+  onlySopFilter = false,
   displayTaskCount,
   onToggleShowArchived,
+  onToggleOnlySop,
   onChangeFilter,
 }: TaskBoardFilterBarProps) {
   return (
@@ -220,6 +228,17 @@ export function TaskBoardFilterBar({
         </div>
       </div>
       <div className={styles.boardFilterRight}>
+        {onToggleOnlySop && (
+          <button
+            type="button"
+            className={`${styles.boardFilterPill} ${
+              onlySopFilter ? styles.boardFilterPillActive : ""
+            }`}
+            onClick={() => onToggleOnlySop(!onlySopFilter)}
+          >
+            只看套用 SOP
+          </button>
+        )}
         {onToggleShowArchived && (
           <button
             type="button"

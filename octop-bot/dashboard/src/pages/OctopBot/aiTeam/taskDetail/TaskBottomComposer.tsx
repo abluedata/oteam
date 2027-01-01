@@ -108,6 +108,7 @@ export function TaskBottomComposer({
   }, [otherMembers, askTargetId]);
 
   if (!activeGroup) return null;
+  if (activeGroup.sop_summary && (!canToggleQaMode || isWorking)) return null;
 
   const { placeholder, sendLabel } = deriveComposerCopy({
     stage,

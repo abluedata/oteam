@@ -2,12 +2,14 @@
 
 from __future__ import annotations
 
+import asyncio
 import json
 from typing import Any
 
 from octop.infra.bot_groups.task_origin import TaskOrigin
 from octop.infra.db.pool import DatabasePool
 from octop.infra.errors import ErrorCode, OctopError
+from octop.infra.organization.transaction import RunPool
 from octop.infra.utils.ulid import new_ulid
 
 from .code_sources import (
@@ -22,6 +24,7 @@ from .common import (
     AiTeamInputError,
     _clean_title,
     _insert_group_message,
+    _json_object,
     _now,
     _task_row,
     _user_display_name,
@@ -30,7 +33,6 @@ from .events import _append_group_msg, task_event_hub
 from .external_runner import run_external_agent_stage
 from .isolation import (
     _assert_group_team_access,
-    _parse_pipeline_roles,
     _resolve_active_team_id,
     _resolve_pipeline_roles,
     list_demo_users,
@@ -49,7 +51,6 @@ from .pipeline_controls import (
 )
 from .pipeline_execution import execute_pipeline_stages, launch_pipeline_task
 from .pipeline_guards import (
-    DRAFT_STAGES,
     EXEC_STAGES,
     configure_pipeline_engine_getters,
     inspect_team_deliverable,
@@ -62,6 +63,10 @@ from .pipeline_qa import (
     reject_deliverable_version_async,
 )
 from .role_engine_store import apply_task_engine_overrides, parse_role_engines_map
+from .sop_code_context import invalidate_sop_code_receipts
+from .sop_dispatch import dispatch_sop
+from .sop_runtime import init_task_sop_run
+from .task_settings import update_task_settings
 from .threads import get_citation_provenance
 
 configure_pipeline_engine_getters(
@@ -96,6 +101,8 @@ async def create_task_and_run_pipeline_async(
     code_source_id: str | None = None,
     code_branch: str = "",
     code_subdirectory: str = "",
+    sop_template_id: str | None = None,
+    sop_version_id: str | None = None,
     runtime: Any | None = None,
     caller_user: Any | None = None,
 ) -> dict[str, Any]:
@@ -112,13 +119,18 @@ async def create_task_and_run_pipeline_async(
     approver = approver_user_id if approver_user_id is not None else caller_user_id
     if not any(user["id"] == approver for user in members):
         raise OctopError(ErrorCode.FORBIDDEN, "验收人必须是同团队成员")
-    roles = _resolve_pipeline_roles(db, caller_user_id, member_agent_ids, team_id=team)
-    if role_engines:
+    has_sop = sop_template_id is not None or sop_version_id is not None
+    roles = (
+        []
+        if has_sop
+        else _resolve_pipeline_roles(db, caller_user_id, member_agent_ids, team_id=team)
+    )
+    if role_engines and not has_sop:
         overrides = parse_role_engines_map(
             role_engines, allowed_agent_ids={r["agent_id"] for r in roles}, strict=True
         )
         roles = apply_task_engine_overrides(roles, overrides)
-    planner, executor, checker = resolve_role_agents(roles)
+    planner, executor, checker = ("", "", "") if has_sop else resolve_role_agents(roles)
     matched = match_initial_task_context(
         db,
         caller_user_id=caller_user_id,
@@ -128,7 +140,11 @@ async def create_task_and_run_pipeline_async(
         members=members,
         approver_user_id=approver,
     )
-    need_info = len((goal + input_content).strip()) < 10 and len(requested_name) < 10
+    need_info = (
+        not has_sop and len((goal + input_content).strip()) < 10 and len(requested_name) < 10
+    )
+    stage = "awaiting_human" if has_sop else "need_info" if need_info else "planning"
+    goal_doc = {"goal": goal, "criteria": acceptance_criteria, "input_doc_name": input_doc_name}
     bound_source_id = (code_source_id or "").strip() or None
     bound_branch = normalize_and_validate_branch(code_branch) if bound_source_id else ""
     bound_subdir = normalize_and_validate_subdirectory(code_subdirectory) if bound_source_id else ""
@@ -136,10 +152,7 @@ async def create_task_and_run_pipeline_async(
     if bound_source_id:
         source_row = get_code_source_row(db, caller_user_id, bound_source_id, team_id=team)
         bound_code_ctx = build_initial_code_context(
-            source_row,
-            branch=bound_branch,
-            subdirectory=bound_subdir,
-            group_id=gid,
+            source_row, branch=bound_branch, subdirectory=bound_subdir, group_id=gid
         )
         bound_branch = str(bound_code_ctx.get("branch") or "")
         bound_subdir = str(bound_code_ctx.get("subdirectory") or "")
@@ -147,7 +160,7 @@ async def create_task_and_run_pipeline_async(
             project_id = str(source_row["project_id"]).strip()
 
     frozen_plan = None
-    if not need_info:
+    if not has_sop and not need_info:
         frozen_plan = await preflight_roles_plan_async(
             db,
             roles=roles,
@@ -157,6 +170,7 @@ async def create_task_and_run_pipeline_async(
             check_eligibility=False,
         )
 
+    sop_run = None
     lease = None
     with db.transaction() as conn:
         conn.execute(
@@ -176,21 +190,14 @@ async def create_task_and_run_pipeline_async(
                 name,
                 planner,
                 json.dumps([role["agent_id"] for role in roles]),
-                json.dumps(
-                    {
-                        "goal": goal,
-                        "criteria": acceptance_criteria,
-                        "input_doc_name": input_doc_name,
-                    },
-                    ensure_ascii=False,
-                ),
+                json.dumps(goal_doc, ensure_ascii=False),
                 input_content,
                 ts,
                 project_id,
                 planner,
                 executor,
                 checker,
-                "need_info" if need_info else "planning",
+                stage,
                 team,
                 json.dumps(roles, ensure_ascii=False),
                 bound_source_id,
@@ -199,6 +206,16 @@ async def create_task_and_run_pipeline_async(
                 json.dumps(bound_code_ctx, ensure_ascii=False) if bound_code_ctx else None,
             ),
         )
+        if has_sop:
+            sop_run = init_task_sop_run(
+                db,
+                group_id=gid,
+                sop_id=sop_template_id or "",
+                caller_user_id=caller_user_id,
+                team_id=team,
+                sop_version_id=sop_version_id,
+                conn=conn,
+            )
         if chat_source:
             chat_source.bind(conn, caller_user_id, gid, controlled=False)
         if bound_source_id:
@@ -239,9 +256,16 @@ async def create_task_and_run_pipeline_async(
                 slot="stage-1:planner",
                 text="请补充任务目标与背景资料。需要交付什么成果？有哪些必须满足的验收条件？",
             )
-        else:
+        elif not has_sop:
             lease = _prepare_pipeline(conn, db, _task_row(conn, db, gid))
-    if lease is not None:
+    running = lease is not None
+    if sop_run is not None:
+        sop_run = dispatch_sop(
+            db, caller_user_id, sop_run, runtime=runtime, caller_user=caller_user
+        )
+        running = any(state["status"] == "running" for state in sop_run["node_states"].values())
+        stage = "executing" if running else "awaiting_human"
+    elif lease is not None:
         _launch_pipeline(
             db,
             gid,
@@ -252,141 +276,8 @@ async def create_task_and_run_pipeline_async(
             frozen_plan=frozen_plan,
         )
     bundle = get_workspace_bundle(db, caller_user_id, group_id=gid, team_id=team)
-    bundle.update(
-        build_revision_response(
-            gid, running=lease is not None, stage="need_info" if need_info else "planning"
-        )
-    )
+    bundle.update(build_revision_response(gid, running=running, stage=stage))
     return bundle
-
-
-def update_task_settings(
-    db: DatabasePool,
-    *,
-    caller_user_id: int,
-    group_id: str,
-    name: str | None = None,
-    project_id: str | None = None,
-    member_agent_ids: list[str] | None = None,
-    role_engines: dict[str, Any] | None = None,
-) -> dict[str, Any]:
-    """Update a deliverable task's metadata, custom role pipeline, and per-task role engines."""
-    from .workspace import get_workspace_bundle
-
-    caller_name = _user_display_name(db, caller_user_id)
-    roles_changed = False
-    engines_changed = False
-    pipeline_roles: list[dict[str, Any]] = []
-
-    with db.connect() as conn:
-        preview_row = _task_row(conn, db, group_id, caller_user_id)
-    task_team_id = _assert_group_team_access(db, caller_user_id, preview_row)
-    allowed_owners = {
-        int(preview_row["user_id"]),
-        int(preview_row["creator_user_id"] or preview_row["user_id"]),
-        int(preview_row["approver_user_id"] or preview_row["user_id"]),
-    }
-    if int(caller_user_id) not in allowed_owners:
-        raise OctopError(ErrorCode.FORBIDDEN, "仅任务发起人或最终确认人可修改任务设置与参与角色")
-
-    resolved_roles: list[dict[str, Any]] | None = None
-    if member_agent_ids is not None:
-        cleaned_ids = [aid.strip() for aid in member_agent_ids if aid and aid.strip()]
-        if not cleaned_ids:
-            raise AiTeamInputError("至少需要保留 1 位 AI 成员参与任务")
-        resolved_roles = _resolve_pipeline_roles(
-            db, caller_user_id, cleaned_ids, team_id=task_team_id
-        )
-
-    with db.transaction() as conn:
-        g_row = _task_row(conn, db, group_id, caller_user_id, lock=True)
-        new_name = (name or "").strip() or str(g_row["name"])
-        new_project = (project_id or "").strip() or str(g_row["project_id"] or "default")
-        previous_roles = _parse_pipeline_roles(g_row)
-        prev_overrides = {
-            str(r["agent_id"]): r["task_engine"]
-            for r in previous_roles
-            if isinstance(r.get("task_engine"), dict)
-        }
-
-        if resolved_roles is not None or role_engines is not None:
-            stage = str(g_row["pipeline_stage"] or "")
-            if g_row["archived_at"] is not None:
-                raise AiTeamInputError("已归档任务请先恢复归档后再调整 AI 分工")
-            if stage == "approved":
-                raise AiTeamInputError("已完成任务不可再修改 AI 分工")
-            if stage in EXEC_STAGES:
-                raise AiTeamInputError("请先结束当前执行流程后再调整 AI 分工")
-            has_active_lease = (
-                conn.execute(
-                    "SELECT 1 FROM bot_group_turns WHERE group_id = ? AND finished = 0 AND lease_until > ?",
-                    (group_id, _now()),
-                ).fetchone()
-                is not None
-            )
-            if stage in DRAFT_STAGES or has_active_lease:
-                raise AiTeamInputError("AI 正在执行中，请先暂停任务后再调整 AI 分工")
-            base_roles = resolved_roles if resolved_roles is not None else previous_roles
-            if resolved_roles is not None:
-                base_roles = [
-                    {**r, "task_engine": prev_overrides[r["agent_id"]]}
-                    if r["agent_id"] in prev_overrides
-                    else dict(r)
-                    for r in base_roles
-                ]
-            if role_engines is not None:
-                overrides = parse_role_engines_map(
-                    role_engines,
-                    allowed_agent_ids={r["agent_id"] for r in base_roles},
-                    strict=True,
-                )
-                pipeline_roles = apply_task_engine_overrides(base_roles, overrides)
-            else:
-                pipeline_roles = base_roles
-            roles_changed = [r["agent_id"] for r in pipeline_roles] != [
-                r["agent_id"] for r in previous_roles
-            ]
-            engines_changed = [r.get("task_engine") for r in pipeline_roles] != [
-                r.get("task_engine") for r in previous_roles
-            ]
-        else:
-            pipeline_roles = previous_roles
-
-        member_ids = [r["agent_id"] for r in pipeline_roles]
-        first_role, last_role = pipeline_roles[0], pipeline_roles[-1]
-        exec_role = next((r for r in pipeline_roles if r.get("role_slot") == "executor"), None) or (
-            pipeline_roles[1] if len(pipeline_roles) >= 2 else first_role
-        )
-        conn.execute(
-            "UPDATE bot_groups SET name = ?, project_id = ?, admin_id = ?, member_ids = ?, "
-            "planner_agent_id = ?, executor_agent_id = ?, checker_agent_id = ?, pipeline_roles_json = ? "
-            "WHERE group_id = ?",
-            (
-                new_name,
-                new_project,
-                first_role["agent_id"],
-                json.dumps(member_ids, ensure_ascii=False),
-                first_role["agent_id"],
-                exec_role["agent_id"],
-                last_role["agent_id"],
-                json.dumps(pipeline_roles, ensure_ascii=False),
-                group_id,
-            ),
-        )
-        if roles_changed:
-            role_chain = " → ".join(str(r["name"]) for r in pipeline_roles)
-            _insert_group_message(
-                conn,
-                group_id,
-                role="system",
-                agent_id="ai-planner",
-                slot=f"system:roles:{_now()}",
-                text=f"{caller_name} 调整了本任务的 AI 分工：{role_chain}",
-            )
-
-    if member_agent_ids is not None or engines_changed:
-        task_event_hub.publish(group_id, "roles_updated", {"pipeline_roles": pipeline_roles})
-    return get_workspace_bundle(db, caller_user_id, group_id=group_id, team_id=task_team_id)
 
 
 async def bind_task_code_source_async(
@@ -401,8 +292,31 @@ async def bind_task_code_source_async(
     """Bind, adjust, or clear a task's linked code project (creator, approver, or collaborator)."""
     from .workspace import get_task_detail
 
-    with db.connect() as conn:
-        task = _task_row(conn, db, group_id, caller_user_id)
+    team_id, source_type = await asyncio.to_thread(
+        _bind_task_code_source,
+        RunPool(db),
+        caller_user_id,
+        group_id,
+        (code_source_id or "").strip() or None,
+        code_branch,
+        code_subdirectory,
+    )
+    if source_type in {"local_dir", "server_dir"}:
+        await refresh_task_code_snapshot_async(db, group_id)
+    task_event_hub.publish(group_id, "code_context_updated", {"group_id": group_id})
+    return await asyncio.to_thread(get_task_detail, db, caller_user_id, group_id, team_id=team_id)
+
+
+def _bind_task_code_source(
+    db: RunPool,
+    caller_user_id: int,
+    group_id: str,
+    source_id: str | None,
+    branch: str,
+    subdir: str,
+) -> tuple[str | None, str]:
+    with db.transaction() as conn:
+        task = _task_row(conn, db, group_id, caller_user_id, lock=True)
         team_id = _assert_group_team_access(db, caller_user_id, task)
         stage = str(task["pipeline_stage"] or "")
         if task["archived_at"] is not None or stage in EXEC_STAGES:
@@ -421,60 +335,60 @@ async def bind_task_code_source_async(
         if caller_user_id not in allowed_users:
             raise OctopError(ErrorCode.FORBIDDEN, "仅任务发起人、验收人或参与同事可关联代码项目")
 
-    cleaned_sid = (code_source_id or "").strip()
-    caller_name = _user_display_name(db, caller_user_id)
-    ts = _now()
-    if not cleaned_sid:
-        with db.transaction() as conn:
-            _task_row(conn, db, group_id, caller_user_id, lock=True)
-            conn.execute(
-                "UPDATE bot_groups SET code_source_id = NULL, code_branch = '', code_subdirectory = '', code_context_json = NULL WHERE group_id = ?",
-                (group_id,),
+        ctx: dict[str, Any] = {}
+        if source_id:
+            source = get_code_source_row(db, caller_user_id, source_id, team_id=team_id)
+            ctx = build_initial_code_context(
+                source,
+                branch=normalize_and_validate_branch(branch),
+                subdirectory=normalize_and_validate_subdirectory(subdir),
+                group_id=group_id,
             )
-            _insert_group_message(
-                conn,
-                group_id,
-                role="system",
-                agent_id="ai-planner",
-                slot=f"code:unbind:{ts}",
-                text=f"{caller_name} 已解除本任务的代码项目关联。",
-                created_at=ts,
-            )
-        task_event_hub.publish(group_id, "code_context_updated", {"group_id": group_id})
-        return get_task_detail(db, caller_user_id, group_id, team_id=team_id)
+        final_branch, final_sub = ctx.get("branch", ""), ctx.get("subdirectory", "")
+        previous = _json_object(task["code_context_json"])
+        if (
+            task["code_source_id"] == source_id
+            and (task["code_branch"] or "") == final_branch
+            and (task["code_subdirectory"] or "") == final_sub
+            and previous.get("location") == ctx.get("location")
+            and (source_id or not previous)
+            and conn.execute("SELECT 1 FROM task_sop_runs WHERE group_id=?", (group_id,)).fetchone()
+        ):
+            return team_id, ""
 
-    source_row = get_code_source_row(db, caller_user_id, cleaned_sid, team_id=team_id)
-    norm_branch = normalize_and_validate_branch(code_branch)
-    norm_sub = normalize_and_validate_subdirectory(code_subdirectory)
-    ctx = build_initial_code_context(
-        source_row, branch=norm_branch, subdirectory=norm_sub, group_id=group_id
-    )
-    final_branch, final_sub = str(ctx.get("branch") or ""), str(ctx.get("subdirectory") or "")
-    with db.transaction() as conn:
-        _task_row(conn, db, group_id, caller_user_id, lock=True)
+        invalidate_sop_code_receipts(conn, group_id, caller_user_id)
         conn.execute(
-            "UPDATE bot_groups SET code_source_id = ?, code_branch = ?, code_subdirectory = ?, code_context_json = ? WHERE group_id = ?",
-            (cleaned_sid, final_branch, final_sub, json.dumps(ctx, ensure_ascii=False), group_id),
+            """UPDATE bot_groups SET code_source_id=?, code_branch=?, code_subdirectory=?,
+               code_context_json=? WHERE group_id=?""",
+            (
+                source_id,
+                final_branch,
+                final_sub,
+                json.dumps(ctx, ensure_ascii=False) if ctx else None,
+                group_id,
+            ),
         )
-        touch_code_source_used(conn, cleaned_sid)
-        summary_parts = [f"「{ctx['name']}」"]
-        if final_branch:
-            summary_parts.append(f"分支 {final_branch}")
-        if final_sub:
-            summary_parts.append(f"子目录 {final_sub}")
+        caller_name = _user_display_name(db, caller_user_id)
+        ts = _now()
+        text = f"{caller_name} 已解除本任务的代码项目关联。"
+        if source_id:
+            touch_code_source_used(conn, source_id)
+            summary_parts = [f"「{ctx['name']}」"]
+            if final_branch:
+                summary_parts.append(f"分支 {final_branch}")
+            if final_sub:
+                summary_parts.append(f"子目录 {final_sub}")
+            text = f"{caller_name} 已关联代码项目：{' · '.join(summary_parts)}，后续起草与修订会自动参考该仓库上下文。"
         _insert_group_message(
             conn,
             group_id,
             role="system",
             agent_id="ai-planner",
-            slot=f"code:bind:{ts}",
-            text=f"{caller_name} 已关联代码项目：{' · '.join(summary_parts)}，后续起草与修订会自动参考该仓库上下文。",
+            slot=f"code:{'bind' if source_id else 'unbind'}:{ts}",
+            text=text,
             created_at=ts,
         )
-    if str(ctx.get("source_type") or "") in {"local_dir", "server_dir"}:
-        await refresh_task_code_snapshot_async(db, group_id)
-    task_event_hub.publish(group_id, "code_context_updated", {"group_id": group_id})
-    return get_task_detail(db, caller_user_id, group_id, team_id=team_id)
+        return team_id, ctx.get("source_type", "")
 
 
 def attach_citation_to_group(

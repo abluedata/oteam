@@ -1,6 +1,8 @@
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { Modal } from "antd";
+import { message } from "@/utils/antdMessage";
+import { ApiResponseError } from "../../../api/responseError";
 import {
   executionEngineApi,
   type ExecutionEnginePayload,
@@ -118,6 +120,81 @@ beforeEach(() => {
 });
 
 describe("ExternalAgentsSection & ActiveModelPool", () => {
+  it("shows the actual verification failure returned by the switch request", async () => {
+    const probe = makeAgent({
+      status: "account_timeout",
+      ready: false,
+      account_ok: false,
+      summary: "Codex 已启动，但账号验证超时。",
+    });
+    vi.mocked(executionEngineApi.set).mockRejectedValueOnce(
+      new ApiResponseError(
+        409,
+        {
+          code: "EXTERNAL_AGENT_UNAVAILABLE",
+          message: "当前外部智能体不可用",
+          details: { probe },
+        },
+        null,
+      ),
+    );
+    render(
+      <ExternalAgentsSection
+        executionEngine={makePayload()}
+        onChanged={vi.fn()}
+      />,
+    );
+    const apply = screen.getByRole("button", { name: "切换到 Codex" });
+    fireEvent.click(apply);
+    await waitFor(() =>
+      expect(message.error).toHaveBeenCalledWith(probe.summary),
+    );
+    expect(screen.getByText("账号验证超时")).toBeInTheDocument();
+    expect(screen.getByText(probe.summary)).toBeInTheDocument();
+    expect(apply).toBeEnabled();
+    expect(executionEngineApi.get).not.toHaveBeenCalled();
+  });
+
+  it("keeps check and switch mutually exclusive and restores both after a timeout", async () => {
+    let finishProbe!: (agent: ExternalAgentStatus) => void;
+    let finishSwitch!: (result: ExecutionEnginePayload) => void;
+    vi.mocked(executionEngineApi.probe).mockReturnValueOnce(
+      new Promise((resolve) => {
+        finishProbe = resolve;
+      }),
+    );
+    vi.mocked(executionEngineApi.set).mockReturnValueOnce(
+      new Promise((resolve) => {
+        finishSwitch = resolve;
+      }),
+    );
+    const payload = makePayload({ external_agents: [makeAgent()] });
+    render(
+      <ExternalAgentsSection executionEngine={payload} onChanged={vi.fn()} />,
+    );
+    const probe = screen.getByRole("button", { name: "检测是否可用" });
+    const apply = screen.getByRole("button", { name: "切换到 Codex" });
+    fireEvent.click(probe);
+    expect(apply).toBeDisabled();
+    fireEvent.click(apply);
+    expect(executionEngineApi.set).not.toHaveBeenCalled();
+    finishProbe(
+      makeAgent({
+        status: "adapter_timeout",
+        ready: false,
+        summary: "Codex 适配器启动超时。",
+      }),
+    );
+    expect(await screen.findByText("适配器启动超时")).toBeInTheDocument();
+    expect(apply).toBeEnabled();
+    fireEvent.click(apply);
+    expect(probe).toBeDisabled();
+    fireEvent.click(probe);
+    expect(executionEngineApi.probe).toHaveBeenCalledOnce();
+    finishSwitch(payload);
+    await waitFor(() => expect(probe).toBeEnabled());
+  });
+
   it("renders Codex & Antigravity cards and switches to Codex via executionEngineApi.set", async () => {
     const onChanged = vi.fn();
     vi.mocked(executionEngineApi.set).mockResolvedValue(

@@ -85,9 +85,7 @@ def test_close_waits_for_in_flight_connection(db: SqlitePool) -> None:
 
 def test_run_migrations_creates_tables(db: SqlitePool):
     with db.connect() as conn:
-        rows = conn.execute(
-            "SELECT name FROM sqlite_master WHERE type='table' ORDER BY name"
-        ).fetchall()
+        rows = conn.execute("SELECT name FROM sqlite_master WHERE type='table'").fetchall()
     names = {r["name"] for r in rows}
     expected = {
         "users",
@@ -125,6 +123,12 @@ def test_run_migrations_creates_tables(db: SqlitePool):
         "organization_goals",
         "organization_decisions",
         "organization_resources",
+        "team_sops",
+        "team_sop_versions",
+        "task_sop_runs",
+        "sop_node_receipts",
+        "sop_transitions",
+        "sop_artifacts",
     }
     assert expected.issubset(names)
     assert "knowledge_base_members" not in names
@@ -917,14 +921,14 @@ def test_034_upgrade_preserves_prior_database(tmp_path, monkeypatch):
         run_migrations(db)
         run_migrations(db)
         with db.connect() as conn:
-            assert conn.execute("SELECT version FROM _schema_version").fetchone()[0] == 43
+            assert conn.execute("SELECT version FROM _schema_version").fetchone()[0] == 44
             assert conn.execute("SELECT COUNT(*) FROM browser_grants").fetchone()[0] == 0
             assert conn.execute("SELECT COUNT(*) FROM browser_pages").fetchone()[0] == 0
             assert conn.execute("SELECT COUNT(*) FROM control_runs").fetchone()[0] == 0
             assert conn.execute("PRAGMA foreign_key_check").fetchall() == []
         assert UserRepo(db).get(user_id).username == "existing"
         assert any(v == 34 for v, _ in _discover_migrations("postgresql"))
-        assert max(v for v, _ in _discover_migrations("postgresql")) == 43
+        assert max(v for v, _ in _discover_migrations("postgresql")) == 44
     finally:
         db.close()
 
